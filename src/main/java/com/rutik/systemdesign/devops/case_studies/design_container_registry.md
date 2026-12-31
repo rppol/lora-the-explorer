@@ -2,7 +2,7 @@
 
 > A container registry is a content-addressable warehouse: every layer is a box labeled by its SHA-256 fingerprint, every image is a packing list that points at boxes, and 50 warehouses keep mirrored copies so no truck drives across the country for a box already on the shelf.
 
-**Key insight**: A registry is not a file server — it is a **content-addressable store with a thin manifest index on top**. Blobs are immutable and deduped by digest, manifests are mutable pointers, and 95% of every "pull" is just re-confirming bytes a node already has. Everything else — scanning, signing, replication, GC — is bookkeeping over that one invariant.
+**Key insight**: A registry is not a file server — it is a **content-addressable store with a thin manifest index on top**. Blobs are immutable and deduped by digest, manifests are immutable by digest, and nodes in the §2 example reuse 75% of the image bytes on each pull. Everything else — scanning, signing, replication, GC — is bookkeeping over that one invariant.
 
 ---
 
@@ -26,7 +26,7 @@
 ### Functional Requirements
 
 - **OCI push/pull**: Implement the OCI Distribution Spec v1.1 — `PUT/GET /v2/<name>/manifests/<ref>`, `POST/PATCH/PUT /v2/<name>/blobs/uploads/`, `GET /v2/<name>/blobs/<digest>`, chunked + monolithic upload, `HEAD` for existence checks.
-- **Content-addressable dedup**: Store each blob exactly once keyed by `sha256:<hex>`. A `HEAD blob` mount lets a push skip layers already present (cross-repo blob mount via `?mount=<digest>`).
+- **Content-addressable dedup**: Store each blob exactly once keyed by `sha256:<hex>`. `HEAD` checks whether the destination repository has the blob. `POST` with `?mount=<digest>&from=<repo>` can mount it from another repository.
 - **Vulnerability scanning**: Every pushed image scanned by Trivy. Results queryable; scan status gates promotion.
 - **Image signing + verification**: Sign images with cosign (keyless via Fulcio + transparency log in Rekor). Admission controller verifies signature + signer identity before a pod runs.
 - **Replication / geo-mirroring**: Replicate images to 3 regions (us-east-1, eu-west-1, ap-southeast-1) on push or on policy.
@@ -686,7 +686,7 @@ Two non-negotiables: (1) GC is **two-phase** — mark everything across all tags
 ### Decision 3: Synchronous vs asynchronous scanning
 
 - **Alternatives**: Block the push until Trivy passes vs scan async and gate at promotion.
-- **Rationale**: Async — pushes complete in seconds; scan (20-40 s) runs behind SQS. The **promotion gate**, not the push, enforces "no CRITICAL to prod." Synchronous scanning would add 30 s to every CI push and couple push availability to scan-worker availability.
+- **Rationale**: Async — pushes complete in seconds; scan (20-40 s) runs behind SQS. The promotion gate blocks critical findings with a fix available. Synchronous scanning would add 30 s to every CI push and couple push availability to scan-worker availability.
 - **Consequences**: A vulnerable image can exist in `dev` briefly, but admission + promotion gates prevent it reaching prod. Requires the gate to be the real enforcement point.
 
 ### Decision 4: Pull-through cache vs full mirror replication
@@ -913,7 +913,7 @@ When pull volume 10x's to 50M/day, the bottleneck is **not storage** (grows slow
 ## 11. Interview Discussion Points
 
 **Q: Why is a container registry content-addressable, and what does that buy you?**
-Because blobs are named by the SHA-256 of their content, identical layers are physically stored once regardless of how many images reference them. This buys deduplication (a shared base image stored once across 1,000 images), integrity verification (recompute the hash on pull), and trivial caching (a digest is a perfect cache key that never goes stale). The manifest plane on top is just mutable pointers into this immutable store — the same model as Git objects and refs.
+Because blobs are named by the SHA-256 of their content, identical layers are physically stored once regardless of how many images reference them. This buys deduplication (a shared base image stored once across 1,000 images), integrity verification (recompute the hash on pull), and trivial caching (a digest is a perfect cache key that never goes stale). Mutable tags point to immutable manifests, which list the blob digests.
 
 **Q: How do you keep manifest fetch p95 under 100 ms at 580 pulls/sec?**
 Serve manifests from a Redis cache fronting Postgres, since manifests are tiny (1-30 KB) and immutable by digest, so cache TTL can be long (10 min) with no staleness risk for digest lookups. Tags are mutable, so tag→digest resolution is cached separately with shorter TTL and invalidated on push. Postgres carries a read replica for the resolution queries; the actual manifest body is keyed by immutable digest and rarely misses cache.
@@ -922,7 +922,7 @@ Serve manifests from a Redis cache fronting Postgres, since manifests are tiny (
 From blob GETs that cross a region boundary at $0.02/GB; at naive scale this is 29 GB/s of origin egress. A regional pull-through cache at 98% hit ratio cuts origin egress 50x to ~0.58 GB/s because each blob crosses a region once and then serves locally forever. You replicate eagerly only for prod-critical images (failover readiness) and lazily (pull-through) for the long tail — eager-mirroring everything would balloon both storage (120 TB across the three regions) and egress.
 
 **Q: Why scan asynchronously instead of blocking the push?**
-Because Trivy takes 20-40 s and pushes must complete in seconds; blocking would add 30 s to every CI push and couple push availability to scan-worker availability. The real enforcement point is the promotion gate and the admission controller, which refuse to move or run an image whose digest hasn't passed scan. A vulnerable image may exist briefly in dev, but it can never reach prod — defense is at the gate, not the push.
+Because Trivy takes 20-40 s and pushes must complete in seconds; blocking would add 30 s to every CI push and couple push availability to scan-worker availability. The promotion gate requires a passing scan for the exact digest and blocks critical findings with a fix available. The admission controller checks the signature and signer identity.
 
 **Q: What is the difference between "signed" and "signed by someone I trust," and why does it matter at admission?**
 "Signed" only proves a valid signature exists; "signed by someone I trust" pins the OIDC issuer and the signer subject so only your CI workflow identity produces an admissible signature (see §4.3). Without pinning, any Fulcio-issued identity — including an attacker running a GitHub Action in any repo — can produce a "valid" keyless signature that passes a naive policy. The fix is mandatory issuer + subject pinning plus Rekor transparency-log inclusion.

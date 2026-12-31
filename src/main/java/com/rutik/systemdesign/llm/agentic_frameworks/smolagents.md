@@ -92,16 +92,20 @@ One LLM response can chain several tool calls inside a single sandboxed code blo
 ```
   Task: "Find the population of capital cities of EU countries"
 
-  ToolCallingAgent:
-    Call 1: list_eu_countries() → 27 countries
+  ToolCallingAgent (one tool per model turn):
+    Call 1: list_eu_countries() -> 27 countries
     Calls 2-28: get_capital(country) × 27
     Calls 29-55: get_population(city) × 27
-    Total: 55 LLM calls
+    Call 56: final_answer
+    Total: 56 LLM calls
 
   CodeAgent:
     Single response:
       countries = list_eu_countries()
-      data = [(c, get_capital(c), get_population(get_capital(c))) for c in countries]
+      data = []
+      for country in countries:
+          capital = get_capital(country)
+          data.append((country, capital, get_population(capital)))
       print(data)
     Total: 2-3 LLM calls
 ```

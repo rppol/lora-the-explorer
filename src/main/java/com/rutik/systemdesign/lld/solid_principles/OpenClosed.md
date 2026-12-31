@@ -146,7 +146,7 @@ public class AreaCalculator {
 
 Now adding `Hexagon`, `Pentagon`, or any future shape means writing a new class only. `AreaCalculator` and the existing shapes are never touched. Their tests never break.
 
-The class diagram below makes the OCP mechanism visible: `Shape` is the stable abstraction — the single "open" extension point — while `Circle`, `Rectangle`, and `Triangle` are interchangeable, unboundedly-growable implementations. `AreaCalculator` depends only on `Shape`, never on any concrete shape, so it is "closed" — it never needs to change again.
+The class diagram below makes the OCP mechanism visible: `Shape` is the stable abstraction — the single "open" extension point — while `Circle`, `Rectangle`, and `Triangle` are interchangeable, unboundedly-growable implementations. `AreaCalculator` depends only on `Shape`, never on any concrete shape, so it is "closed" — new shapes can be added without editing it.
 
 ```mermaid
 classDiagram

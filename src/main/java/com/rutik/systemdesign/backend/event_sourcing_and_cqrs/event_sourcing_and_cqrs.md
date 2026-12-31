@@ -318,7 +318,7 @@ sequence number 0:
 @Component
 public class OrderAggregateSnapshotTrigger {
 
-    private static final int SNAPSHOT_THRESHOLD = 50; // snapshot every 50 events
+    private static final int SNAPSHOT_THRESHOLD = 50;
 
     private final Snapshotter snapshotter; // injected by Axon/Spring
 
@@ -338,42 +338,41 @@ public class OrderAggregateSnapshotTrigger {
 
 **What it means.** "Loading an aggregate costs one event replay per event since it was created — so write down the state every 50 events and the cost stops growing with the aggregate's age."
 
-Without a snapshot, load time is `O(total events)` and therefore increases forever. With one, it is bounded by the threshold and never exceeds it, no matter how old the aggregate gets. The threshold does not make replay faster; it makes replay *constant*.
+Without a snapshot, load time is `O(total events)` and therefore increases forever. With a saved snapshot, the loader replays events after its version. A delayed snapshot can make replay exceed the configured threshold.
 
 | Symbol | What it is |
 |--------|------------|
 | `sequenceNumber` | Number of the event in its aggregate, from 0, so number 49 is the 50th event |
-| `SNAPSHOT_THRESHOLD` (50) | Write a snapshot every 50 events |
+| `SNAPSHOT_THRESHOLD` (50) | Schedule after event 51, then every 50 events |
 | `sequenceNumber % 50 == 0` | Fires exactly on the multiples. The `> 0` guard skips number 0 |
-| Events replayed on load | `sequenceNumber - (latest snapshot version)`, at most `threshold - 1`; before the first snapshot `sequenceNumber + 1`, at most `threshold` |
-| Worst-case replay | 50 events before the first snapshot (numbers 0 to 49), 49 after it |
-| Average replay | `(threshold − 1) / 2` = 24.5 events after the first snapshot |
+| Events replayed on load | `sequenceNumber - (latest snapshot version)`. Before the first snapshot saves, replay `sequenceNumber + 1` events |
+| Replay while the first snapshot is pending | Version 50 requires all 51 events |
+| Average replay | With snapshots saved on schedule and equally frequent replay counts of 0 through 49, the mean is 24.5 events |
 
-**Walk one example.** The same aggregate at three ages, with and without snapshots:
+**Walk one example.** Compare replay counts at four versions. Assume each scheduled snapshot has saved before the next load.
 
 ```
   version    no snapshot        with threshold 50
               (replay all)      snapshot at    replay
-     49            50              none          50        worst case
+     49            50              none          50
     120           121               100          20
   1,000         1,001             1,000           0        best case
  10,000        10,001            10,000           0
 
-  Bound:  replay <= 50 events, forever
-  A 10,000-event aggregate:  10,000 / 50  =  200x fewer events to load
+  If the snapshot is still pending, replay from the last saved version.
 ```
 
 **Why the threshold is a genuine tradeoff, not a bigger-is-better dial.** Lowering it shortens
-replay but multiplies snapshot writes and snapshot-table storage:
+replay but multiplies snapshot writes and snapshot-table storage. The table assumes snapshots save on schedule and all replay counts from zero to one less than the threshold are equally frequent.
 
 ```
-  threshold     avg replay     snapshots written per 10,000 events
-      10            4.5                    1,000
-      50           24.5                      200
-     500          249.5                       20
+  threshold     avg replay     snapshot requests per 10,000 events
+      10            4.5                      999
+      50           24.5                      199
+     500          249.5                       19
 ```
 
-Going from 50 to 10 buys 20 events of replay and costs 5x the snapshot writes — a bad trade,
+Going from 50 to 10 buys 20 events of replay and schedules about five times as many snapshots — a bad trade,
 since replaying 25 in-memory events is microseconds while each snapshot is a serialization plus
 a database write. Going from 50 to 500 saves 90% of the writes but pushes average replay to 250
 events, which starts to show up in aggregate load latency on hot entities. 50–100 is the usual

@@ -193,7 +193,7 @@ classDiagram
 | Deduplicate on the venue's `execId` | Trust the venue to send each report once | Venues resend after reconnects. The demo applies one fill twice without dedupe and ends with 120 shares for an order of 100 |
 | Idempotent entry on `clientOrderId` | Trust the app not to retry | Mobile apps retry on timeout. A second order would reserve a second time and could fill twice |
 | `PENDING_CANCEL` state | Mark canceled immediately on request | A fill can arrive between the request and the venue's confirmation. Marking canceled early either drops that fill or applies it to a closed order |
-| Reserve market buys at ask + 5% (collar) | Reserve at the last price | The price can move before the fill. The collar bounds the risk; unused cash is released on the fill. 5% is an illustrative product choice, not a rule |
+| Reserve market buys at ask + 5% (collar) | Reserve at the last price | The price can move before the fill. The collar sets the cash hold. A fill can cost more than the hold. The broker releases unused cash when the order closes. The demo uses 5%. |
 | Buying power = settled cash only | Count unsettled sale proceeds too | Conservative and simple. Real cash accounts may let customers buy with unsettled proceeds, with rules about selling before they settle (see the free-riding question) |
 | Never hold a lock while calling the venue | Route under the account lock | A venue call is I/O. Holding the account lock would block every other action on that account for the venue's latency, and the venue's callback would need the same lock |
 
@@ -536,9 +536,9 @@ US equities settle T+1: the SEC moved most broker-dealer transactions from T+2 t
 The demo uses the conservative rule: buying power is settled cash only, so a customer who sold on Friday cannot buy with those proceeds until Monday. Many brokers allow buying with unsettled proceeds, but then a customer who sells the new position before paying for it with settled funds is free-riding. Under Regulation T, if a security is sold before it was paid for in full, the account loses the privilege of delayed payment for 90 calendar days (12 CFR 220.8). Supporting this means tracking which positions were bought with unsettled money.
 
 **Q: How do you reserve cash for a market order that has no price?**
-**Short:** reserve the current ask plus a collar (5% here), and release the difference after the fill.
+**Short:** The demo adds 5% to the ask, rounds down to cents per share, and releases unused cash when the order closes.
 
-A market buy fills at whatever the venue offers, so the broker must reserve more than the current ask to cover a price move between accept and fill. The demo reserves `ask x 1.05`: 90 shares at a $99.90 ask reserve $9,440.10, fill at $99.90, and the unused part returns to settled cash. Without a quote, the order is rejected. The collar size is a risk decision; too small and a fast market overspends the reservation, too large and customers see orders rejected that they could afford.
+A market buy fills at whatever the venue offers, so the broker must reserve more than the current ask to cover a price move between accept and fill. The demo multiplies the ask by 1.05 and rounds down to cents per share. At a $99.90 ask, it reserves 90 × $104.89 = $9,440.10. It spends $8,991.00 at the $99.90 fill price and returns $449.10 to settled cash. Without a quote, the order is rejected. The collar size is a risk decision; too small and a fast market overspends the reservation, too large and customers see orders rejected that they could afford.
 
 **Q: How do you stop a customer selling the same shares twice with two open sell orders?**
 **Short:** reserve shares on each sell order; available shares are the position minus shares held by open sells.

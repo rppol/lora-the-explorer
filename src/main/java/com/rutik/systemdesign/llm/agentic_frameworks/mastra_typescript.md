@@ -437,20 +437,20 @@ You mostly shouldn't — edge runtimes cap execution (Cloudflare Workers allows 
 - Workers cold start with Mastra runtime: ~120ms
 
 ```
-t_parallel   = c + max(t)
-t_sequential = n x t
+t_parallel   = c + max(t_i)
+t_sequential = c + sum(t_i)
 
 speedup = t_sequential / t_parallel
 ```
 
-**Stated plainly.** "Four agents that do not need each other's answers cost the same wall time as one, so the review is as slow as its slowest reviewer rather than as slow as all four combined."
+**Stated plainly.** In this model, parallel execution pays the cold start and the duration of the slowest reviewer.
 
 | Symbol | What it is |
 |--------|------------|
 | `n` | Independent agent steps inside `.parallel()`, 4 here |
-| `t` | Duration of one agent's LLM call, ~3.9s once cold start is removed |
-| `n x t` | Sequential wall time — what `.parallel()` avoids |
-| `max(t)` | Parallel wall time, since the steps do not depend on one another |
+| `t_i` | Duration of reviewer i's call |
+| `c + sum(t_i)` | Sequential wall time |
+| `c + max(t_i)` | Parallel wall time |
 | `c` | Workers cold start, ~120ms, paid once per invocation regardless of `n` |
 
 **Walk one example.** Decompose the measured 4-second review:
@@ -458,18 +458,18 @@ speedup = t_sequential / t_parallel
 ```
   measured total                                  =  4.00s
   minus cold start c                              =  0.12s
-  LLM work visible to the user                    =  3.88s
+  slowest reviewer in the model                   =  3.88s
 
-  sequential would be   n x t  =  4 x 3.88        = 15.5s   -> "16s" in the lessons
-  speedup               15.5 / 4.0                =  3.9x
+  if all four take 3.88s
+    sequential  0.12 + 4 x 3.88                  = 15.64s
+    speedup     15.64 / 4.00                       =  3.91x
 
   cold start as a share of total
     parallel      0.12 / 4.00                     =  3.0%
-    sequential    0.12 / 15.5                     =  0.8%
+    sequential    0.12 / 15.64                     =  0.8%
 ```
 
-The speedup is 3.9× rather than a clean 4× precisely because of `c`: cold start is paid once
-either way, so it does not shrink when the LLM work does. That is a general property of
+In the equal-duration example, the cold start limits the speedup to 3.91 times. That is a general property of
 fixed overheads — parallelizing the variable part makes the fixed part a *larger* fraction
 of what remains, which is why the 120ms nobody worried about at 16s becomes 3% of the budget
 at 4s.
@@ -481,7 +481,7 @@ another's output. The dependency structure is what licenses `.parallel()`, not t
 needed another's findings, the arithmetic would collapse back toward `n x t` for that pair.
 
 **Lessons**:
-1. Workflow .parallel() with 4 independent agents kept latency low — sequential would have been 16s.
+1. Workflow `.parallel()` with four independent agents took four seconds. The equal-duration sequential estimate is about 16 seconds.
 2. Mastra's TypeScript types caught a schema mismatch between extractDiff and securityAgent during dev.
 3. Cloudflare Worker deployment was friction-free — `mastra deploy` to existing CF account.
 4. Memory's semantic recall over past reviews surprised maintainers — agent learned individual reviewer preferences.

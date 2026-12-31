@@ -594,7 +594,7 @@ The score measures the share of the clean-to-corrupted logit gap that a patch cl
 | the ratio | `0` = no change in the gap. `1` = the patch reaches the clean score |
 | `results[layer, pos]` | One cell of the heatmap. Bright = causally load-bearing |
 
-**Walk one example.** Use the Eiffel Tower / Colosseum pair from §5.3, scoring on `logit(" Paris") - logit(" Rome")`:
+**Walk one example.** Use the Eiffel Tower / Colosseum pair from §6.2, scoring on `logit(" Paris") - logit(" Rome")`:
 
 ```
   clean run     ("The Eiffel Tower is in the city of") : clean_diff     = +6.0

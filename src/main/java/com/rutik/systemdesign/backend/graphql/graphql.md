@@ -525,10 +525,10 @@ With `application/graphql-response+json`, a client reads the body whatever the s
 **Incremental delivery (`@defer`, `@stream`)** is not in the September 2025 edition. It is a working-draft RFC (September 2024 revision) that servers such as Apollo Router implement ahead of the spec. `@defer(if:, label:)` on a fragment and `@stream(if:, label:, initialCount:)` on a list field let the server send the fast part of a response first:
 
 ```
-  t=40 ms   payload 1: { data: {user: {name}}, pending: [{id:"0",path:["user"]}], hasNext: true }
-  t=120 ms  payload 2: { incremental: [{ id:"0", data: { orders: [..] } }], hasNext: true }
-  t=310 ms  payload 3: { incremental: [{ id:"0", data: { reviews: [..] } }],
-                         completed: [{ id:"0" }], hasNext: false }
+  t=40 ms   payload 1: { data: {user: {name}}, pending: [{id:"0",path:["user"]}, {id:"1",path:["user"]}], hasNext: true }
+  t=120 ms  payload 2: { incremental: [{ id:"0", data: { orders: [..] } }], completed: [{id:"0"}], hasNext: true }
+  t=310 ms  payload 3: { incremental: [{ id:"1", data: { reviews: [..] } }],
+                         completed: [{ id:"1" }], hasNext: false }
             first paint at 40 ms instead of 310 ms; the server does the same total work
 ```
 
@@ -576,7 +576,7 @@ Servers commonly send the payloads as a `multipart/mixed` HTTP response. Any pro
 
 **N+1 queries without DataLoader**: Every field resolver in GraphQL executes independently. Without DataLoader, resolving 100 user objects and their departments results in 101 database queries. DataLoader is not optional for production GraphQL — it is mandatory. Every resolver that loads related data must use a DataLoader.
 
-**Monitoring on HTTP status alone**: A partial success (some fields resolved, some failed) returns 2xx with an `errors` array alongside non-null `data`, and servers on the legacy `application/json` response type return 2xx even when execution fails entirely. Dashboards and circuit breakers keyed on non-2xx miss these errors. Serve `application/graphql-response+json` so total failures get 4xx/5xx, and count `errors` entries in instrumentation for partial ones.
+**Monitoring on HTTP status alone**: A partial success (some fields resolved, some failed) returns 2xx with an `errors` array alongside non-null `data`, and servers on the legacy `application/json` response type return 2xx even when execution fails entirely. Dashboards and circuit breakers keyed on non-2xx miss these errors. Serve `application/graphql-response+json` and count `errors` entries across status codes. A response with `data: null` and errors can return 294.
 
 **`@defer` behind a buffering proxy**: A team added `@defer` to a product page query so the price could paint before reviews, and saw no change in production. The CDN in front of the router buffered the whole `multipart/mixed` response before forwarding it, so the client got every payload at once at the old total latency. Fix: disable response buffering for the GraphQL route on every hop (CDN, ingress, service mesh), and check that compression does not hold back chunks; measure time to first payload, not total time.
 

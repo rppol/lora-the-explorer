@@ -971,7 +971,7 @@ Nov 5, 25 days before the provider retirement and 18 days before the freeze.
 
 **Release B: the refund tool.** Because refunds are irreversible, the ladder adds a dark launch.
 
-The first draft of the tool flag, and the one that shipped for the dry-run week:
+The first draft of the tool flag:
 
 ```yaml
 # BROKEN: live on approval, for every bundle, with no caps. A wrong-order-line refund on a split
@@ -980,6 +980,8 @@ tools:
   issue_refund:
     mode: live
 ```
+
+The dry-run week used the flag below.
 
 ```yaml
 # FIX: dry_run on the champion first (the tool validates and returns a simulated result), scoped

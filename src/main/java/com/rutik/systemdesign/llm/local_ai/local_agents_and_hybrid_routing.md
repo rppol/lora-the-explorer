@@ -98,8 +98,7 @@ will actually run, and treat the server port like an SSH port.
    that differs and stops there. Anything that changes early (a timestamp in the system prompt,
    the git status, a reordered tool list, a raised reasoning effort written into the first
    system block) re-processes everything after it. Dynamic information goes at the end, once.
-2. **Size the context for the agent.** Ollama's default context depends on VRAM: under 24 GiB
-   it is 4k, 24-48 GiB gives 32k, 48 GiB or more gives 256k. Ollama's own docs say agents and
+2. **Size the context for the agent.** Ollama v0.40.18 uses a 4K default below 23 GiB, 32K from 23 GiB to below 47 GiB, and 256K at 47 GiB or more. Ollama's own docs say agents and
    coding tools need at least 64,000 tokens. Set `OLLAMA_CONTEXT_LENGTH` (or `-c` on
    `llama-server`), then check the `CONTEXT` column of `ollama ps`. Never assume a constant.
 3. **Pick the model for the harness.** Tool-call formats, thinking-history handling and
@@ -452,7 +451,6 @@ in templates such as GLM-5.3-Flash's the effort is written into the first system
 ### 6.2 Size the context and verify it
 
 ```bash
-# Ollama: the default depends on VRAM (under 24 GiB: 4k, 24-48 GiB: 32k, 48 GiB or more: 256k).
 # Agents need at least 64000 per Ollama's context-length docs.
 OLLAMA_CONTEXT_LENGTH=64000 ollama serve
 

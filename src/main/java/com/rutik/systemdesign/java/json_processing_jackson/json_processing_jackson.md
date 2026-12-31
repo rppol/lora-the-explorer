@@ -79,8 +79,6 @@ flowchart TD
     STREAM --> TOK(["Tokens, one at a time\nyour code builds the value"])
 ```
 
-Reader note: this flowchart's nodes are intentionally left uncolored so the reader's automatic tinting applies uniformly.
-
 Default to data binding; drop to tree only when the shape genuinely varies; drop to streaming only when payload size or hot-path latency actually demands it — each step down costs more hand-written code for less convenience.
 
 ### Deserialization pipeline — bytes to POJO
@@ -419,9 +417,9 @@ JsonMapper mapper = JsonMapper.builder()
 For payloads too large to hold as a tree or a fully-materialized list, stream one element at a time with `MappingIterator` instead of `readValue(json, List.class)`:
 
 ```java
-try (JsonParser parser = MAPPER.createParser(hugeFile);
-     MappingIterator<InvoiceLine> it = MAPPER.readerFor(InvoiceLine.class)
-             .readValues(parser)) {
+// readValues(file) steps into the array; readValues(parser) does not and fails on '['
+try (MappingIterator<InvoiceLine> it = MAPPER.readerFor(InvoiceLine.class)
+             .readValues(hugeFile)) {
     while (it.hasNext()) {
         process(it.next());   // one InvoiceLine materialized at a time, not 2M of them
     }
@@ -552,8 +550,8 @@ JsonNode root = mapper.readTree(response.getInputStream());
 for (JsonNode record : root) { process(record); }
 
 // FIXED: stream element by element, one record resident at a time
-try (JsonParser p = mapper.createParser(response.getInputStream());
-     MappingIterator<ExportRecord> it = mapper.readerFor(ExportRecord.class).readValues(p)) {
+try (MappingIterator<ExportRecord> it =
+         mapper.readerFor(ExportRecord.class).readValues(response.getInputStream())) {
     while (it.hasNext()) { process(it.next()); }
 }
 ```
@@ -809,12 +807,11 @@ Keeping the two separate is what makes the design legible. Mapper reuse solves t
 
   the threshold that separates them
     1 MB cutoff -> a 50 MB manifest is 50x over, unambiguously the streaming path
-    war story 2's failure: the cutoff was 10 MB and a manifest reached ~10 MB,
-    landing right at the boundary where tree inflation (30-50 MB) still looked
-    survivable per request but was not survivable concurrently
+    original router: manifests just under 10 MB took the tree path
+    each could use about 30 to 50 MB of heap
 ```
 
-**Why the blast-radius framing matters.** With 200 partners, any single partner is 0.5% of traffic but can be 100% of the heap if their payload takes the wrong branch. That asymmetry — one partner's payload size determining whether the pod survives for the other 199 — is why the fix in war story 2 was a *hard cap that forces streaming*, not merely a larger threshold. A threshold is a guess about payload sizes; a hard cap is a guarantee about memory.
+**Why the blast-radius framing matters.** With 200 partners, any single partner is 0.5% of traffic but can be 100% of the heap if their payload takes the wrong branch. That asymmetry — one partner's payload size determining whether the pod survives for the other 199 — is why the fix in Pitfall 2 was a *hard cap that forces streaming*, not merely a larger threshold. A threshold is a guess about payload sizes; a hard cap is a guarantee about memory.
 
 #### Canonical event hierarchy — closed allowlist, not default typing
 
@@ -884,9 +881,8 @@ public final class WebhookMapper {
 ```java
 public void ingestBulkManifest(InputStream carrierManifest, WebhookMapper webhookMapper) {
     JsonMapper mapper = webhookMapper.rawMapper();
-    try (JsonParser parser = mapper.createParser(carrierManifest);
-         MappingIterator<ShipmentEvent> it =
-                 mapper.readerFor(ShipmentEvent.class).readValues(parser)) {
+    try (MappingIterator<ShipmentEvent> it =
+                 mapper.readerFor(ShipmentEvent.class).readValues(carrierManifest)) {
         while (it.hasNext()) {
             publish(it.next());   // one ShipmentEvent resident at a time, not 50 MB of them
         }
@@ -898,7 +894,7 @@ public void ingestBulkManifest(InputStream carrierManifest, WebhookMapper webhoo
 
 **1. The first version built a fresh mapper per webhook.** Early code called `JsonMapper.builder().build()` inside the request handler "to keep things simple." At 50,000 events/sec this alone consumed more CPU than the rest of the ingestion logic combined; switching to the shared, startup-built mapper above cut Jackson's share of CPU time by roughly an order of magnitude.
 
-**2. A carrier's manifest format grew past the in-memory threshold without anyone updating the router.** The size check initially compared against a 10 MB constant set when manifests were small; a carrier's holiday-season manifest crossed 10 MB, got routed down the tree/databind path instead of streaming, and the ingestion pod OOM'd. The fix paired the size threshold with a hard cap that forces streaming above any threshold, plus alerting when actual payload sizes approach it.
+**2. A carrier's manifests grew up to the in-memory threshold without anyone updating the router.** The size check initially compared against a 10 MB constant set when manifests were small; a carrier's holiday-season manifests reached just under 10 MB, so they still went down the tree/databind path instead of streaming, and several at once OOM'd the ingestion pod. The fix replaced the constant with a hard cap of 1 MB that forces streaming above it, plus alerting when actual payload sizes approach it.
 
 **3. `FAIL_ON_UNKNOWN_PROPERTIES` was turned on platform-wide to catch internal typos, and broke partner ingestion.** A payment partner added an undocumented `riskScore` field to their webhook; every event from that partner started failing with `UnrecognizedPropertyException`. The check went back off for the inbound boundary, as shown in the mapper configuration above, and moved to the *internal* canonical-event contract instead — the same feature, applied where both ends are owned.
 

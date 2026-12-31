@@ -129,7 +129,7 @@ That framing is why cosine, not raw dot product, is the retrieval default. A 30-
   d4          (-3,-4, 0)  -9 - 16 + 0 = -25    5     -25/(5x5)=-1.00  opposite direction
 ```
 
-Note `d1`: it is literally `2 x q`, twice as "long" as the query, yet scores a perfect 1.00. That is magnitude invariance doing its job — a long document is not penalized for being long. If you drop the `/(||q|| x ||d||)` divisor and rank by bare dot product, `d1` scores 50 while `d2` scores 12, and long chunks win the top-K purely for having more text in them.
+Note `d1`: it is literally `2 x q`, twice as "long" as the query, yet scores a perfect 1.00. Cosine ignores vector magnitude. With a bare dot product, `d1` scores 50 while `d2` scores 12 because `d1` has both a larger norm and a closer direction. The example gives no document lengths.
 
 ### 4.3 Retrieval
 
@@ -208,13 +208,13 @@ Step 3 — length normalization (b). Same 5 occurrences, two document lengths:
      300  0.25 + 0.75 x 0.75 = 0.8125     0.975         1.841
     1600  0.25 + 0.75 x 4.00 = 3.2500     3.900         1.236
 
-  The 1600-token document is penalized 33% for diluting the same 5 hits over 4x the text.
+  The 1600-token document is penalized 33% for diluting the same 5 hits over 5.33x as much text.
 
 Step 4 — final score for the short doc containing "X.Y.Z" twice:
   BM25 = 12.42 x 1.479 = 18.37
 ```
 
-**Why saturation exists.** Remove `k1` (equivalently, let it go to infinity) and the term-frequency component becomes raw count. A spam page repeating "regulation" 400 times would then outscore the actual regulation document that mentions it 6 times in context. The saturation curve above is the fix: going from 1 to 2 occurrences buys `+0.365`, but going from 20 to 100 buys only `+0.081`. Presence is strong evidence; repetition is weak evidence.
+**Why saturation exists.** Let `k1` go to infinity and the term-frequency component becomes the count divided by `1 - b + b × |D| / avgdl`. For documents of equal length, 400 mentions then beat six for the same term. Saturation reduces the reward for repetition: going from 1 to 2 occurrences buys `+0.365`, but going from 20 to 100 buys only `+0.081`. Presence is strong evidence; repetition is weak evidence.
 
 **Why length normalization exists.** Remove `b` (set `b = 0`) and the length factor collapses to `1`, so a 50,000-token document that mentions every query term once beats a tightly-focused 300-token chunk that is genuinely about the query. Set `b = 1` and it flips: long documents are penalized in full proportion to their length, which over-punishes legitimately comprehensive documents. `b = 0.75` is the empirical compromise — most of the correction, none of the overshoot.
 
@@ -278,7 +278,7 @@ Read the top two rows carefully: neither document topped both lists, and "Parent
     50        0.00909           55.5%            0.0200            2%
 ```
 
-With `k = 60`, rank 10 still carries 87% of rank 1's weight — the votes are nearly flat across the head of the list. With `k = 0` they collapse geometrically, and rank 1 is worth ten times rank 10.
+With `k = 60`, rank 10 still carries 87% of rank 1's weight — the votes are nearly flat across the head of the list. With `k = 0` the weights fall as 1/rank, and rank 1 is worth ten times rank 10.
 
 That flatness is exactly the point. Compare two documents:
 
@@ -571,7 +571,7 @@ With 100-token overlap:
   Chunk 1: "...the model was trained on datasets..."
   Chunk 2: "...trained on datasets from 2023..."
   → Same boundary appears in both chunks
-  → Both chunks contain complete information
+  → Chunk 2 keeps the complete training-data detail
 ```
 
 **The chunk arithmetic, decoded.** Chunk size and overlap are not two independent style choices — they jointly determine how many vectors you store, how much text you duplicate, and how much of the context window each retrieved chunk consumes:
@@ -579,7 +579,7 @@ With 100-token overlap:
 ```
   stride       = chunk_size - overlap
   num_chunks   = ceil( (doc_tokens - overlap) / stride )
-  duplication  = overlap / chunk_size
+  duplication ~= overlap / chunk_size    (share of stored tokens; of source length: overlap / stride)
   context_cost = top_k x chunk_size
 ```
 
@@ -595,11 +595,11 @@ With 100-token overlap:
 **Walk one example.** The production settings from §12 — 512-token chunks with 64-token overlap — over a 100,000-token document set, compared against two alternatives:
 
 ```
-  chunk  overlap  stride  num_chunks over 100,000 tokens        dup    ctx cost at top_k=5
+  chunk  overlap  stride  num_chunks over 100,000 tokens        extra  ctx cost at top_k=5
   -----  -------  ------  -----------------------------------   -----  -------------------
-    512       64     448  ceil((100000-64)/448)  =  224 chunks  12.5%   5 x 512 = 2,560 tok
-    256       50     206  ceil((100000-50)/206)  =  486 chunks  19.5%   5 x 256 = 1,280 tok
-   1024      100     924  ceil((100000-100)/924) =  109 chunks   9.8%   5 x1024 = 5,120 tok
+    512       64     448  ceil((100000-64)/448)  =  224 chunks  14.3%   5 x 512 = 2,560 tok
+    256       50     206  ceil((100000-50)/206)  =  486 chunks  24.3%   5 x 256 = 1,280 tok
+   1024      100     924  ceil((100000-100)/924) =  109 chunks  10.8%   5 x1024 = 5,120 tok
 
   Halving the chunk size from 512 to 256 does NOT double the chunk count -- it goes
   224 -> 486 (2.17x), because the fixed 50-64 token overlap eats a larger share of a
@@ -607,7 +607,7 @@ With 100-token overlap:
   and ANN search fan-out all scale with num_chunks.
 ```
 
-**Why overlap exists.** Set `overlap = 0` and `stride` equals `chunk_size`, giving the fewest chunks and zero duplication — but every chunk boundary is a hard cut, and any fact that straddles one is unretrievable by either neighbor, exactly the "trained on / datasets from 2023" split above. The 12.5% duplication at 512/64 is the insurance premium; the failure it prevents is a silent recall hole that no amount of reranking can recover, because the correct passage never enters the candidate set.
+**Why overlap exists.** Set `overlap = 0` and `stride` equals `chunk_size`, giving the fewest chunks and zero duplication — but every chunk boundary is a hard cut, and any fact that straddles one is unretrievable by either neighbor, exactly the "trained on / datasets from 2023" split above. At 512/64, the 223 overlaps add 14,272 tokens, or 14.272% of the source length. Overlap helps keep a boundary-spanning fact in at least one chunk.
 
 ### Metadata Filtering
 
@@ -707,7 +707,7 @@ They form a ladder of strictness: recall ignores order entirely, MRR looks only 
 
 One query, three very different verdicts: recall says the retriever was perfect, MRR says it wasted the top slot, NDCG says the ordering was 71% as good as it could have been. The results table in §14's case study reports NDCG@5 climbing `0.31 -> 0.58 -> 0.71 -> 0.79` across BM25, vector, hybrid and reranker stages — the reranker moves NDCG without moving recall much, because reranking reorders the candidate set rather than enlarging it.
 
-**Why the `log2(i + 1)` discount exists.** Drop it and DCG becomes a plain count of relevant documents, which is just recall again — position stops mattering, and a pipeline that buries the answer at rank 20 scores the same as one that puts it at rank 1. The `+1` inside the log is there so position 1 divides by `log2(2) = 1` rather than `log2(1) = 0`, which would be undefined. **Why divide by IDCG.** A query with 8 relevant documents can accumulate far more raw DCG than a query with 1, so averaging raw DCG across an eval set would let easy, answer-rich queries dominate the number. Normalizing by the best achievable score puts every query on the same `[0, 1]` ruler.
+**Why the `log2(i + 1)` discount exists.** Without the discount, DCG sums the relevance grades within the cutoff. With binary grades, the sum here is 3. Recall divides that count by all three relevant documents. Rank 20 contributes nothing to DCG@5. The `+1` inside the log is there so position 1 divides by `log2(2) = 1` rather than `log2(1) = 0`, which would be undefined. **Why divide by IDCG.** A query with 8 relevant documents can accumulate far more raw DCG than a query with 1, so averaging raw DCG across an eval set would let easy, answer-rich queries dominate the number. Normalizing by the best achievable score puts every query on the same `[0, 1]` ruler.
 
 ---
 
@@ -963,25 +963,22 @@ class HybridRetriever:
         self.index.add(embeddings.astype(np.float32))
         self.corpus = corpus
 
-    def search(self, query: str, k: int = 5, alpha: float = 0.6) -> list[tuple[int, float]]:
-        # Sparse scores
+    def search(self, query: str, k: int = 5) -> list[tuple[int, float]]:
         bm25_scores = self.bm25.get_scores(query.split())
-        bm25_ranks = {i: r for r, i in enumerate(np.argsort(-bm25_scores)[:50])}
-        # Dense scores
+        bm25_ids = np.argsort(-bm25_scores)[:50]
         q_emb = self.model.encode([query]).astype(np.float32)
-        _, dense_ids = self.index.search(q_emb, 50)
-        dense_ranks = {int(i): r for r, i in enumerate(dense_ids[0])}
-        # RRF fusion: score = Σ 1 / (k + rank)
-        all_ids = set(bm25_ranks) | set(dense_ranks)
-        rrf_scores = {
-            doc_id: (1 - alpha) / (60 + bm25_ranks.get(doc_id, 1000))
-                  + alpha / (60 + dense_ranks.get(doc_id, 1000))
-            for doc_id in all_ids
-        }
-        return sorted(rrf_scores.items(), key=lambda x: -x[1])[:k]
+        _, dense_ids = self.index.search(q_emb, min(50, len(self.corpus)))
+
+        rrf_scores: dict[int, float] = {}
+        for hits in (bm25_ids, dense_ids[0]):
+            for rank, doc_id in enumerate(hits, start=1):
+                if doc_id >= 0:
+                    doc_id = int(doc_id)
+                    rrf_scores[doc_id] = rrf_scores.get(doc_id, 0.0) + 1 / (60 + rank)
+        return sorted(rrf_scores.items(), key=lambda item: -item[1])[:k]
 ```
 
-**Chunking strategy for heterogeneous documents:**
+**Chunking strategy for heterogeneous documents:** Count words as a token estimate. Keep sentence boundaries where possible. A single sentence can exceed the chunk budget.
 
 ```python
 from dataclasses import dataclass
@@ -997,16 +994,14 @@ class Chunk:
 def chunk_document(text: str, doc_id: str, chunk_size: int = 512,
                    overlap: int = 64) -> list[Chunk]:
     sentences = text.split(". ")
-    chunks, current, current_tokens = [], [], 0
-    for sent in sentences:
-        tokens = len(sent.split())
-        if current_tokens + tokens > chunk_size and current:
+    chunks, current = [], []
+    for i, sent in enumerate(sentences):
+        words = (sent + ("." if i < len(sentences) - 1 else "")).split()
+        if current and len(current) + len(words) > chunk_size:
             chunks.append(" ".join(current))
-            # Keep last overlap tokens for context continuity
-            current = current[-overlap // 10:]
-            current_tokens = sum(len(s.split()) for s in current)
-        current.append(sent)
-        current_tokens += tokens
+            keep = min(overlap, max(0, chunk_size - len(words)))
+            current = current[-keep:] if keep else []
+        current.extend(words)
     if current:
         chunks.append(" ".join(current))
     return [Chunk(text=c, doc_id=doc_id, page=0, chunk_idx=i, metadata={})
@@ -1144,7 +1139,7 @@ response = llm.complete(prompt)
 Hybrid Search RRF Fusion:
   Query: "What is the parental leave policy for VP-level employees?"
   BM25 top-3: ["Parental Leave Policy v2.3", "VP Benefits Summary", "Leave Types Overview"]
-  Vector top-3: ["Parental Leave FAQ", "Benefits for Senior Employees", "Leave Policy"]
+  Vector top-3: ["Parental Leave FAQ", "Benefits for Senior Employees", "Parental Leave Policy v2.3"]
   RRF scores:
     "Parental Leave Policy v2.3": 1/(1+60) + 1/(3+60) = 0.0164 + 0.0159 = 0.0323
     "VP Benefits Summary":         1/(2+60) + 1/(5+60) = 0.0161 + 0.0154 = 0.0315
@@ -1584,7 +1579,7 @@ def validate_chunk_metadata(chunk: dict) -> list[str]:
 
 # FIX: Incremental re-embedding on document change events.
 # Document update webhook → re-chunk changed document only → re-embed →
-# upsert to vector DB (overwrite by doc_id prefix). Total: 30-60 seconds.
+# delete the old chunks and upsert the replacements. Total: 30-60 seconds.
 import asyncio
 from qdrant_client import AsyncQdrantClient
 
@@ -1613,6 +1608,8 @@ async def incremental_update(
 
 from qdrant_client import models as qmodels
 ```
+
+A search between deletion and insertion can miss the document. If reads need an uninterrupted view, write and verify a separate version before switching which version searches can see.
 
 **Metrics:**
 

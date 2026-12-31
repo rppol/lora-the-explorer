@@ -99,13 +99,13 @@ every PR survives team turnover; a rule that lives in a senior engineer's head d
 **Spec-first**: the OpenAPI/AsyncAPI document is written or edited first, then the handler
 is written to satisfy it (often with server-side request/response validation middleware
 that rejects anything the spec didn't declare). Drift happens when someone edits the
-handler under deadline pressure and "forgets to update the spec after" — which is why the
-diff-in-CI gate exists: it catches exactly that omission.
+handler without updating the spec. The diff gate compares spec revisions.
+Use a provider test against the contract to catch a handler-only change.
 
 **Code-first**: the contract is generated from annotations in the code itself
 (`springdoc-openapi` scanning `@RestController` methods, Buf generating a `.proto`-derived
-reflection descriptor). Drift here is subtler — the generated spec is *always* accurate to
-the code by construction, but it can drift from what was *promised*: a handler quietly
+reflection descriptor). Generation reflects the handler metadata at build time.
+The published copy can lag and the regenerated contract can break an earlier promise. A handler quietly
 returns a new field, the generator picks it up, the spec changes, and no human ever
 decided that change was intentional. The fix is the same diff gate, run against the
 *generated* spec on every PR — code-first does not remove the need for governance, it just
@@ -258,22 +258,25 @@ sequenceDiagram
     participant CI as CI Pipeline
     participant Reg as Contract Registry
 
-    Dev->>CI: Open PR with changed contract
-    CI->>CI: spectral lint contract.yaml
-    CI->>CI: oasdiff breaking --fail-on ERR base.yaml revision.yaml
-    alt breaking change found
-        CI-->>Dev: Fail check, merge blocked
-    else no breaking change
-        CI-->>Dev: Check passes, merge allowed
-        Dev->>CI: Merge to main
+    Dev->>CI: Open pull request
+    CI->>CI: Check which contract paths changed
+    opt OpenAPI contract changed
+        CI->>CI: Run Spectral lint and oasdiff
+    end
+    opt Protobuf contract changed
+        CI->>CI: Run Buf checks
+    end
+    CI-->>Dev: Report the required check result
+    opt Pull request merges
+        Dev->>CI: Push to main starts the publish workflow
         CI->>Reg: Publish new version
         Reg-->>CI: Version accepted
     end
 ```
 
-The `alt` branch is the whole point of this diagram: lint and diff both run unconditionally
-on every PR, but only a clean diff can merge, and the publish step runs after the merge. A
-linted-but-breaking contract never makes it to the registry.
+Run the required job in §6.4 on every PR. Inside that job, skip checks for
+contract paths that did not change. The OpenAPI diff runs only after lint passes.
+A separate workflow publishes on pushes to main.
 
 ### Deprecation lifecycle
 
@@ -479,40 +482,63 @@ nobody follows six months in.
 
 ```yaml
 name: contract-gate
-on:
-  pull_request:
-    paths:
-      - "contracts/**"
-      - "proto/**"
+on: pull_request
 
 jobs:
-  openapi-breaking-check:
+  check-contracts:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
+      - name: Check changed paths
+        id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/contract-paths"
+          if grep -q '^contracts/' "$RUNNER_TEMP/contract-paths"; then
+            echo 'openapi=true' >> "$GITHUB_OUTPUT"
+          fi
+          if grep -q '^proto/' "$RUNNER_TEMP/contract-paths"; then
+            echo 'protobuf=true' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Lint with Spectral
+        if: steps.paths.outputs.openapi == 'true'
         run: |
           npx @stoplight/spectral-cli lint contracts/orders-api.yaml \
             --ruleset .spectral.yaml --fail-severity=warn
 
-      - name: Fetch mainline contract
-        run: git show origin/main:contracts/orders-api.yaml > /tmp/base.yaml
+      - name: Read the base contract
+        if: steps.paths.outputs.openapi == 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: git show "$BASE:contracts/orders-api.yaml" > "$RUNNER_TEMP/base.yaml"
 
       - name: Check for breaking changes
+        if: steps.paths.outputs.openapi == 'true'
         run: |
           curl -sSfL https://raw.githubusercontent.com/oasdiff/oasdiff/main/install.sh | sh
-          ./oasdiff breaking --fail-on ERR /tmp/base.yaml contracts/orders-api.yaml
+          ./oasdiff breaking --fail-on ERR "$RUNNER_TEMP/base.yaml" contracts/orders-api.yaml
 
-  protobuf-breaking-check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
       - uses: bufbuild/buf-action@v1
+        if: steps.paths.outputs.protobuf == 'true'
         with:
-          breaking_against: ".git#branch=main"
+          push: false
+```
+
+Require the `check-contracts` job in the branch rules. Use this trigger for the
+separate registry publish workflow. Add the registry's publish steps to that workflow.
+
+```yaml
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'contracts/**'
+      - 'proto/**'
 ```
 
 `oasdiff breaking` takes the base and revision specs as positional arguments. By default it
@@ -829,7 +855,7 @@ A non-transitive check only compares version N to version N-1, so three consecut
 ## 13. Best Practices
 
 - **Lint every contract in CI**, with `--fail-severity` (or the equivalent) set high enough to actually block a merge — an advisory-only linter degrades into noise within a quarter.
-- **Diff against the mainline contract on every PR**, using `oasdiff breaking --fail-on ERR` for OpenAPI and `buf breaking` for Protobuf, both wired to fail the build on a nonzero exit code.
+- **Diff against the mainline contract on every contract PR**, using `oasdiff breaking --fail-on ERR` for OpenAPI and `buf breaking` for Protobuf, both wired to fail the build on a nonzero exit code.
 - **Never hand-edit a generated spec.** If it's code-first, regenerate it as a CI step and diff the regenerated output — editing the YAML directly guarantees the next regeneration silently reverts your fix.
 - **Publish the contract as a build artifact of every green pipeline run on main**, not a manual step — a registry or artifact store that only gets updated "when someone remembers" is not governance, it's a stale cache with extra steps.
 - **Make the registry, not the repository, the deploy gate** once more than one team consumes the contract — a compatibility check that runs locally in one team's CI cannot protect a consumer in a different repository that never ran it.

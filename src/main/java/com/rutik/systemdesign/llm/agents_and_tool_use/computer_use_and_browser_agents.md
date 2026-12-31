@@ -349,11 +349,11 @@ This is the single most important arithmetic in browser automation, and it is th
 ```
   grounding method            per step     8-step task        20-step task
     pixel (weak case)            70%       0.70^8 =  5.8%     0.70^20 = 0.08%
-    pixel (strong case)          85%       0.85^8 = 27.3%     0.85^20 =  3.9%
+    pixel (strong case)          85%       0.85^8 = 27.2%     0.85^20 =  3.9%
     accessibility tree           95%       0.95^8 = 66.3%     0.95^20 = 35.8%
 
   the per-step gap 85% -> 95% is 10 points
-  the 8-step task gap 27.3% -> 66.3% is 39 points
+  the 8-step task gap 27.2% -> 66.3% is 39 points
   the 20-step task gap  3.9% -> 35.8% is 32 points, a 9.2x ratio
 ```
 
@@ -385,14 +385,14 @@ Implication: computer use is appropriate for tasks with no API alternative,
 not for tasks where a structured API exists.
 ```
 
-**Put simply.** "Every action costs one full model call plus the physical time a browser needs to catch up — so task duration is just steps times that fixed toll."
+This latency estimate assumes one action per model response. Some responses contain several actions, which share one model call.
 
 The five components are strictly serial: nothing can be overlapped, because each stage needs the previous stage's output. That is what makes the model additive rather than a max.
 
 | Symbol | What it is |
 |--------|------------|
 | screenshot + encode | Capturing and base64-ing the frame. Grows with resolution, e.g. a `1280 x 800` display |
-| LLM API call | The dominant term. One full inference per action, with an image in the prompt |
+| LLM API call | One inference call in the single-action example, with an image in the prompt |
 | action execution | The click or keystroke itself. Genuinely fast |
 | page load / settle | Waiting for the next element to appear. The most variable term — the site controls it, not you |
 | total per step | The sum of all five. Multiplied by step count to get task duration |
@@ -661,7 +661,7 @@ A: Human-in-the-loop (HITL) is mandatory for irreversible actions. Architecture:
 
 **Q: What is the typical latency per computer use step and what drives it?**
 **Short:** A computer use step costs one to six seconds, dominated by the vision model's own LLM call.
-A: A single computer use step takes 1.5-6 seconds. Breakdown: screenshot capture (100-300ms) + base64 encoding (50-100ms) + LLM API call (1,000-3,000ms) + action execution (100-500ms) + page settle, waiting for the next element (200-2,000ms). The LLM call is the dominant cost at ~1-3 seconds. For a 20-step web task, total wall time is 30-120 seconds. Optimizations: (1) use accessibility tree instead of screenshot when possible — skips vision model call (~500ms savings per step); (2) stream screenshots at lower quality (lower bandwidth); (3) skip the settle wait for known-static pages; (4) pipeline: start the next screenshot while the previous action executes. Compare: API tool call completes in 200-1000ms — 3-10× faster than computer use per step.
+A: With one action per model response, a single computer use step takes 1.5-6 seconds. Breakdown: screenshot capture (100-300ms) + base64 encoding (50-100ms) + LLM API call (1,000-3,000ms) + action execution (100-500ms) + page settle, waiting for the next element (200-2,000ms). The LLM call is the dominant cost at ~1-3 seconds. For a 20-step web task, total wall time is 30-120 seconds. Optimizations: (1) use accessibility tree instead of screenshot when possible — skips vision model call (~500ms savings per step); (2) stream screenshots at lower quality (lower bandwidth); (3) skip the settle wait for known-static pages; (4) pipeline: start the next screenshot while the previous action executes. Compare: API tool call completes in 200-1000ms — 3-10× faster than computer use per step.
 
 **Q: How do you benchmark computer use agents?**
 **Short:** OSWorld and WebArena show agents still trail humans by large margins on real desktop and web navigation tasks.
@@ -689,7 +689,7 @@ A: Computer use agents executing real actions require layered safety: (1) action
 
 **Q: How does the latency of screenshot-based agents compare to API-based alternatives, and when is the difference acceptable?**
 **Short:** The five-to-ten-times slower screenshot loop is fine for background async work but not for real-time user-facing tasks.
-A: Screenshot-based computer use: 1.5-6 seconds per action step (screenshot capture 200ms + LLM vision call 1-3s + action execution 200ms + page settle 200-2000ms). For a 15-step workflow: 22-90 seconds total. API-based tool call: 200-1000ms per call. For 15 API calls: 3-15 seconds total. The latency difference is 5-10× per step, compounding to a 6-30× difference for a full task. This difference is acceptable when: the task is a background/asynchronous workflow where latency is not user-facing (daily report generation, overnight data entry); the task has no API alternative and would otherwise require manual human work; the task runs infrequently (once per day or per week). The difference is not acceptable when: the task is user-facing (user waits for result in real time), the task runs continuously or at high frequency, or there is a viable API alternative. Decision rule: compute cost-per-task for both approaches (API integration is one-time development cost + low runtime cost; computer use has zero development cost but high runtime cost per execution) and break-even on volume.
+A: Screenshot-based computer use, with one action per model response: 1.5-6 seconds per action step (screenshot capture 200ms + LLM vision call 1-3s + action execution 200ms + page settle 200-2000ms). For a 15-step workflow: 22-90 seconds total. API-based tool call: 200-1000ms per call. For 15 API calls: 3-15 seconds total. The latency difference is 5-10× per step, compounding to a 6-30× difference for a full task. This difference is acceptable when: the task is a background/asynchronous workflow where latency is not user-facing (daily report generation, overnight data entry); the task has no API alternative and would otherwise require manual human work; the task runs infrequently (once per day or per week). The difference is not acceptable when: the task is user-facing (user waits for result in real time), the task runs continuously or at high frequency, or there is a viable API alternative. Decision rule: compute cost-per-task for both approaches (API integration is one-time development cost + low runtime cost; computer use has zero development cost but high runtime cost per execution) and break-even on volume.
 
 **Q: How do you evaluate browser agent reliability across diverse web environments?**
 **Short:** Run each task multiple times across a diverse URL matrix and tag failures by root cause to compute pass@1 and pass@5.
@@ -834,33 +834,10 @@ class QABrowserAgent:
                                 screenshots=self.screenshots)
             try:
                 result = await self.execute_step(step)
-                self.action_log.append(result)
-                steps_executed += 1
-
-                # Verification screenshot after every write action
-                if step["action"] in ("fill", "click", "submit"):
-                    screenshot = await self.page.screenshot()
-                    self.screenshots.append({
-                        "step": steps_executed,
-                        "after_action": step,
-                        "screenshot": screenshot
-                    })
-
-                    # Verify with LLM: did action succeed?
-                    verified = await self.verify_action(step, screenshot)
-                    if not verified:
-                        return QAResult(
-                            status="failure",
-                            failed_step=step,
-                            steps_log=self.action_log,
-                            screenshots=self.screenshots,
-                            reproduction_steps=self.format_reproduction_steps()
-                        )
-            except ElementNotFound as e:
+            except ElementNotFound:
                 # Retry once with semantic search
                 try:
                     result = await self.semantic_find_and_act(step)
-                    self.action_log.append(result)
                 except ElementNotFound:
                     return QAResult(
                         status="failure",
@@ -868,6 +845,29 @@ class QABrowserAgent:
                         error="Element not found after retry",
                         steps_log=self.action_log,
                         screenshots=self.screenshots
+                    )
+
+            self.action_log.append(result)
+            steps_executed += 1
+
+            # Verification screenshot after every write action
+            if step["action"] in ("fill", "click", "submit"):
+                screenshot = await self.page.screenshot()
+                self.screenshots.append({
+                    "step": steps_executed,
+                    "after_action": step,
+                    "screenshot": screenshot
+                })
+
+                # Verify with LLM: did action succeed?
+                verified = await self.verify_action(step, screenshot)
+                if not verified:
+                    return QAResult(
+                        status="failure",
+                        failed_step=step,
+                        steps_log=self.action_log,
+                        screenshots=self.screenshots,
+                        reproduction_steps=self.format_reproduction_steps()
                     )
 
         # Final verification
@@ -910,12 +910,12 @@ async def run_full_qa_suite(scenarios: list[dict], max_concurrent: int = 10) -> 
 **Results**:
 
 - Test suite execution time: 42 minutes for 200 scenarios (10 parallel agents)
-- vs. manual QA: 16 hours for 200 scenarios (2 engineers × 2 days)
+- Manual QA for 200 scenarios takes 16 elapsed work hours and 32 engineer-hours (two engineers working in parallel for two eight-hour days).
 - Pass rate accuracy: 94% (agent correctly identifies pass/fail vs. manual human judgment)
 - False positive bug rate (agent reports bug where none exists): 3.2%
 - False negative rate (agent misses real bug): 6.1% — mostly bugs in D3.js chart rendering requiring complex visual verification
-- Cost per full suite run: $28 (200 scenarios × avg 8 steps × $0.018/step at mid-tier frontier model prices)
-- Human review time per release: reduced from 16 hours to 3 hours
+- Cost per full suite run is $28.80 (200 scenarios at 8 steps each and $0.018 per step).
+- Manual effort per release fell from 32 engineer-hours to 3 hours of review.
 
 **What it means.** "The suite bill is not per test — it is per LLM step, and the step count is what you are really buying."
 
@@ -932,7 +932,7 @@ Scenario count is the number teams quote; steps per scenario is the number that 
 
 ```
   total LLM steps      200 x 8              =  1,600 steps per suite run
-  suite cost           1,600 x $0.018       =  $28.80            (quoted $28)
+  suite cost           1,600 x $0.018       =  $28.80
   cost per scenario    $28.80 / 200         =  $0.144
 
   wall clock at 10 parallel agents:

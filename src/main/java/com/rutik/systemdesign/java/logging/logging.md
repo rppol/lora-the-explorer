@@ -126,7 +126,7 @@ flowchart TD
     NET --> SINK3
 ```
 
-SLF4J is a single, fixed API — only the binding-resolution step (§6) determines which concrete engine actually runs, and that engine's appenders determine the final sink. Nodes are intentionally left uncolored: the reader auto-tints an uncolored flowchart, but mixing in even one authored color renders the whole diagram flat gray.
+SLF4J is a single, fixed API — only the binding-resolution step (§6) determines which concrete engine actually runs, and that engine's appenders determine the final sink.
 
 ### Facade vs. Implementation — Classpath Binding
 
@@ -167,7 +167,7 @@ sequenceDiagram
     Filter->>Service: chain.doFilter()
     Service->>Logger: log.info("charge {}", orderId)
     Logger->>Queue: enqueue event (message + copied MDC map)
-    Queue-->>Service: returns immediately, non-blocking
+    Queue-->>Service: return after enqueueing (can wait for space)
     Queue->>Worker: dequeue event (background thread)
     Worker->>Worker: format via JSON encoder/layout
     Worker->>File: append formatted line
@@ -568,16 +568,17 @@ logger.error("Rejected request from: {}", userAgent);
 **Mitigation and fixes** (fastest to most complete):
 
 ```
-Immediate, no redeploy:  -Dlog4j2.formatMsgNoLookups=true          (only works on >= 2.10.0)
-Immediate, no redeploy:  remove org/apache/logging/log4j/core/lookup/JndiLookup.class from the jar
-Proper fix:              upgrade to the current 2.x release (the cluster was closed in 2.17.1)
+After JVM restart:       -Dlog4j2.formatMsgNoLookups=true          (>= 2.10.0, partial: Logger.printf and
+                         Thread Context lookups in the layout still reach JNDI)
+After JVM restart:       removing JndiLookup.class from the JAR disables that lookup
+Full fix:                upgrade to a supported 2.x release with fixes for the CVE cluster
 ```
 
 2.17.1 is the floor, not the target: today's supported line is Log4j 2.26.x, and pinning to the exact version that closed a four-year-old CVE cluster only means the next one finds you unpatched. The floor is 2.17.1 rather than 2.15.0 because the incident was a cluster of four CVEs discovered in quick succession: **CVE-2021-44228** (the original RCE), **CVE-2021-45046** (the 2.15.0 fix was incomplete for certain non-default configurations), **CVE-2021-45105** (a denial-of-service via uncontrolled recursion in lookups, fixed in 2.17.0), and **CVE-2021-44832** (a lower-severity RCE via JDBC Appender requiring attacker control of the logging configuration, fixed in 2.17.1). Log4j 1.x is **not** vulnerable to this specific flaw — it never had message-level lookup substitution — but it is not a safe fallback: it reached EOL in 2015 and has its own unpatched deserialization CVEs.
 
 ### Performance — Sync vs. Async, Caller Data, Throwable Cost
 
-A **synchronous** appender performs its I/O (disk write, network send) inline, on the calling thread, before the log call returns — meaning a slow disk or a saturated network directly adds to request latency. An **async** appender/logger hands the event to a queue or ring buffer and returns immediately, moving the I/O cost onto a background thread; the trade is a bounded window of potential event loss if the process crashes before the queue drains.
+A **synchronous** appender performs its I/O (disk write, network send) inline, on the calling thread, before the log call returns — meaning a slow disk or a saturated network directly adds to request latency. An **async** appender/logger hands the event to a queue or ring buffer and moves I/O to a background thread. If an event must enter a full Logback queue, `neverBlock=false` makes the caller wait. A crash can lose events that are still in the queue.
 
 `includeCallerData` (Logback) / equivalent caller-location capture (Log4j2) costs roughly **10-20x** a plain log call, because the only way to recover "which line called this" is to construct a stack-walking `Throwable` and inspect its frames — real, measurable overhead multiplied across every call site. Leave it `false` in production; enable it only while actively debugging.
 
@@ -685,7 +686,7 @@ Constructing any `Throwable` invokes `fillInStackTrace()`, which walks and captu
 
 ### War Story: Log4Shell Incident Response
 
-A mid-size SaaS company's security team received the public Log4Shell disclosure on a Friday afternoon (December 10, 2021). Their first scan found `log4j-core` on the classpath of 40+ services — some direct, most **transitive**, pulled in by frameworks and internal libraries nobody remembered added them. The immediate action, applied within hours across the fleet, was the zero-redeploy mitigation: setting `-Dlog4j2.formatMsgNoLookups=true` as a JVM flag via the deployment platform's environment-variable override, buying time without waiting for a build pipeline. Over the following week, every service was rebuilt against a Log4j2 release past the whole CVE cluster, and — critically — the team added a permanent CI gate (an OWASP Dependency-Check / Snyk scan failing the build on any known-CVE dependency, direct or transitive) so the NEXT ecosystem-wide CVE would be caught by automation, not by a Friday-afternoon fire drill. **Fix, generalized**: patch to the fixed version, not just the mitigation flag (2.15.0's fix was later found incomplete — CVE-2021-45046); treat "what's in my transitive dependency tree" as a continuously monitored question, not a one-time audit.
+A mid-size SaaS company's security team received the public Log4Shell disclosure on a Friday afternoon (December 10, 2021). Their first scan found `log4j-core` on the classpath of 40+ services — some direct, most **transitive**, pulled in by frameworks and internal libraries nobody remembered added them. The immediate action, applied within hours across the fleet, was the zero-redeploy mitigation: setting `-Dlog4j2.formatMsgNoLookups=true` as a JVM flag via the deployment platform's environment-variable override, which closes only a part of the attack paths but needs no build pipeline. Over the following week, every service was rebuilt against a Log4j2 release past the whole CVE cluster, and — critically — the team added a permanent CI gate (an OWASP Dependency-Check / Snyk scan failing the build on any known-CVE dependency, direct or transitive) so the NEXT ecosystem-wide CVE would be caught by automation, not by a Friday-afternoon fire drill. **Fix, generalized**: patch to the fixed version, not just the mitigation flag (it leaves `Logger.printf` and Thread Context lookups open, and 2.15.0's fix was later found incomplete — CVE-2021-45046); treat "what's in my transitive dependency tree" as a continuously monitored question, not a one-time audit.
 
 ### Other Pitfalls
 
@@ -791,7 +792,7 @@ Additivity means a logger's events propagate up to its parent logger's appenders
 **Q: How does Log4j2 achieve such high logging throughput with Async Loggers?**
 **Short:** Log4j2's Async Loggers use the lock-free LMAX Disruptor ring buffer to publish events with a single CAS.
 
-Log4j2's Async Loggers use the LMAX Disruptor, a lock-free ring buffer, so the calling thread publishes an event with a single CAS instead of taking a lock. A single background thread consumes events from the buffer in order and performs the actual formatting/I/O, while the caller returns immediately; Log4j2's own published benchmarks show Async Loggers sustaining throughput in the millions of messages per second on multi-core hardware, roughly an order of magnitude above a synchronous file appender doing a disk write per call. Two modes exist: "Mixed" (`<AsyncLogger>` tags on specific loggers) and "All Async" (`-Dlog4j2.contextSelector=...AsyncLoggerContextSelector`, routing every logger through the Disruptor).
+Log4j2's Async Loggers use the LMAX Disruptor, a lock-free ring buffer, so the calling thread publishes an event with a single CAS instead of taking a lock. A single background thread consumes events from the buffer in order and performs the actual formatting/I/O, and the caller can continue once it publishes the event. Log4j2's own published benchmarks show Async Loggers sustaining throughput in the millions of messages per second on multi-core hardware, roughly an order of magnitude above a synchronous file appender doing a disk write per call. Two modes exist: "Mixed" (`<AsyncLogger>` tags on specific loggers) and "All Async" (`-Dlog4j2.contextSelector=...AsyncLoggerContextSelector`, routing every logger through the Disruptor).
 
 **Q: Why is `includeCallerData`/caller-location capture expensive, and when should it be enabled?**
 **Short:** Caller-location capture requires a stack walk that costs roughly 10 to 20 times a plain log call.
@@ -831,7 +832,7 @@ Creating a `Throwable` calls `fillInStackTrace()`, which walks and captures ever
 **Q: When would you choose a synchronous appender over an asynchronous one?**
 **Short:** Choose synchronous appenders when durability matters more than latency, such as audit or compliance logs.
 
-Choose synchronous appenders when durability matters more than latency — low-volume batch jobs, audit trails, or compliance logs that must survive a crash. An async appender hands events to a queue and returns immediately, which is right for a request-handling thread in a high-throughput service, but it introduces a bounded window where a crash loses events still sitting in the queue. A nightly reconciliation job processing a fixed, modest volume of records usually has latency to spare and a much stronger requirement that every line reach disk, making synchronous writes the safer default there.
+Choose synchronous appenders when durability matters more than latency — low-volume batch jobs, audit trails, or compliance logs that must survive a crash. An async appender queues events for a worker. If a Logback event must enter a full queue and `neverBlock=false`, the caller waits. A crash can lose events still in the queue. A nightly reconciliation job processing a fixed, modest volume of records usually has latency to spare and a much stronger requirement that every line reach disk, making synchronous writes the safer default there.
 
 **Q: How does SLF4J locate its binding at runtime?**
 **Short:** SLF4J uses ServiceLoader to discover any jar declaring an SLF4JServiceProvider entry.
@@ -886,7 +887,7 @@ Choose the direct OTLP appender (`opentelemetry-logback-appender-1.0` / `opentel
 
 ### Designing the Logging Pipeline for a Payments Reconciliation Service
 
-**Scenario.** PayFlow, a fictional mid-size payments company, runs a customer-facing Payment API (Spring Boot, ~500 RPS peak) and a nightly batch **Reconciliation Service** that re-verifies 2M transactions against a card-network settlement file using a fixed 16-thread pool. Every log line must carry a `requestId` (API) or `reconciliationBatchId` (batch) so Kibana can reconstruct one transaction's full story across services. Constraints: async logging must add well under 1ms overhead to the request thread; retention is 30 days hot in Elasticsearch, 1 year cold in object storage; and — a hard PCI-DSS requirement — no full card number or CVV may ever reach a log line.
+**Scenario.** PayFlow, a fictional mid-size payments company, runs a customer-facing Payment API (Spring Boot, ~500 RPS peak) and a nightly batch **Reconciliation Service** that re-verifies 2M transactions against a card-network settlement file using a fixed 16-thread pool. Every log line must carry a `requestId` (API) or `reconciliationBatchId` (batch) so Kibana can reconstruct one transaction's full story across services. Constraints: async logging must add well under 1ms overhead to the request thread as long as the queue has room (with `neverBlock=false` from §6, a full queue blocks that thread); retention is 30 days hot in Elasticsearch, 1 year cold in object storage; and — a hard PCI-DSS requirement — no full card number or CVV may ever reach a log line.
 
 ```mermaid
 flowchart LR

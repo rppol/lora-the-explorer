@@ -415,7 +415,7 @@ Applying that here gives the order used below:
 2. **Product Catalog** — low write frequency, clean domain, 3 outbound FKs.
 3. **Inventory** — high write frequency, isolated domain, but 11 FKs to orders.
 4. **Orders** — 96 endpoints and the highest fan-in in the system. Migrated late.
-5. **Payments** — security-critical and audited; migrated last so the team has five slices of
+5. **Payments** — security-critical and audited; migrated last so the team has four slices of
    experience before touching money.
 
 **Search goes first for a reason that has nothing to do with search.** The first slice's real

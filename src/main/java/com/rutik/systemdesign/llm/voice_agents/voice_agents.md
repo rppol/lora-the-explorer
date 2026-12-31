@@ -576,7 +576,7 @@ Pipecat fans the call out to streaming STT while the LLM's text chunks flow back
 Latency Budget (pipeline, target p50 < 500ms, p99 < 1000ms,
 counted from the moment turn detection ends the turn, after the 900 ms of silence):
   STT streaming (Deepgram partial ready): 50ms
-  LLM first token (Sonnet 4.6 streaming): 180ms
+  LLM first token (Sonnet 5 streaming): 180ms
   TTS first chunk (ElevenLabs Flash):      75ms
   Audio buffering + Pipecat overhead:      80ms
   Twilio audio delivery:                   40ms
@@ -603,7 +603,7 @@ Twilio can deliver audio. Each arrow in the architecture diagram is an addition 
 
 ```
   STT streaming partial (Deepgram Nova-3)      50 ms
-  LLM first token (Sonnet 4.6 streaming)      180 ms
+  LLM first token (Sonnet 5 streaming)        180 ms
   TTS first chunk (ElevenLabs Flash)           75 ms
   Pipecat framing + buffering overhead         80 ms
   Twilio audio delivery                        40 ms
@@ -981,8 +981,8 @@ def fixed_log_redacted(transcript: str) -> None:
 | p99 first-audio-byte (after turn detection) | N/A | 880 ms (with tool call) |
 | DTMF payment flow rate | 30% | 100% (compliance) |
 | Customer satisfaction | 3.9/5 | 4.2/5 |
-| Cost per call (automated) | $4.80 (labor) | $0.27 (STT+LLM+TTS) |
-| Monthly cost (26 working days) | $374,400 (labor) | $14,200 infra + $119,808 labor for the other 32% |
+| Cost per call (automated) | $4.80 (labor) | $0.29 (STT, LLM, and TTS estimate) |
+| Monthly cost (26 working days) | $374,400 (labor) | $15,249 infrastructure + $119,808 labor |
 | STT API cost reduction | — | 63% (VAD gating) |
 
 **Put simply.** "Voice-agent cost follows the *minutes of conversation* more than the number of
@@ -1001,33 +1001,26 @@ per minute (§4.5) run on. Backend model tokens and tool calls are billed apart 
 | automation rate | Share of the 3,000 daily calls the agent finishes without a human. Achieved: 68% |
 | loaded labor cost | $4.80 per call — wages, benefits, and overhead, not just hourly pay |
 
-**Walk one example.** Build the $0.27 from the rate card, then scale it to the fleet:
+**Cost example.** Apply the midpoint of the rate range to the case study volume.
 
 ```
   handle time = 1 min 55 s = 115 s = 115 / 60 = 1.9167 min
 
   cost at the hybrid band's low end:  1.9167 x $0.10 = $0.192
-  cost at the rate of this stack:     1.9167 x $0.14 = $0.268  -> the $0.27 in the table
-  cost at the hybrid band's high end: 1.9167 x $0.20 = $0.383
+  cost at the midpoint:                115/60 x $0.15 = $0.2875
+  cost at the hybrid band's high end:  115/60 x $0.20 = $0.3833
 
-  savings per automated call = $4.80 - $0.27       = $4.53
-  ratio                      = $4.80 / $0.27       = 17.8x cheaper
+  automated calls per day    = 3,000 x 68% = 2,040
+  calls for human agents     = 3,000 - 2,040 = 960 per day
 
-  automated calls per day    = 3,000 x 68%         = 2,040
-  savings per day            = 2,040 x $4.53       = $9,241
-  savings per month          = 26 x $9,241         = $240,266   (26 working days)
-
-  labor before               = 3,000 x 26 x $4.80  = $374,400 per month
-  infra after                = 2,040 x 26 x $0.268 = $14,215, the $14,200 in the table
-  labor after                = 960 x 26 x $4.80    = $119,808 per month
-  saved                      = 374,400 - 14,200 - 119,808 = $240,392, a 64% cut
-                               ($240,266 above is the same saving with $0.27 in place of $0.268)
+  labor before               = 3,000 x 26 x $4.80    = $374,400 per month
+  infrastructure after      = 2,040 x 26 x $0.2875  =  $15,249 per month
+  labor after                =   960 x 26 x $4.80    = $119,808 per month
+  saved                      = $374,400 - $15,249 - $119,808 = $239,343 per month
 ```
 
-Notice how sensitive the whole model is to that single 115-second figure. The same call at 3 minutes
-costs `3 x $0.14 = $0.42` — a 57% cost increase from nothing but a slower conversation. That is the
-economic argument for the 425 ms latency budget and the 900 ms turn threshold: they are not just UX
-tuning, they are the two largest levers on handle time, and handle time *is* the bill.
+At the midpoint, the case exceeds the monthly infrastructure target by $249. A three-minute call
+at the same rate costs $0.45, about 57% more than the 115-second call.
 
 **Interview Q&As:**
 

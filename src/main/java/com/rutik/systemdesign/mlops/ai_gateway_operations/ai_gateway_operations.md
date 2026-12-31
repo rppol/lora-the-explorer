@@ -37,7 +37,7 @@ The unit of change here is the **gateway config**: model aliases, deployment lis
 
 **Why it matters.** The gateway is the only point that sees every model call in the company. That makes it the right place to enforce budgets and residency, and also the place where one bad edit has the largest blast radius. A routing bug in a gateway is a routing bug in every feature.
 
-**Key insight.** A gateway feature is only correct when it accounts for streaming and concurrency. Rate limits that count tokens after the response, retries that fire after the first byte, and PII un-redaction that waits for a full response all work in a demo with one blocking request and break with 60 concurrent streams.
+**Key insight.** A gateway feature is only correct when it accounts for streaming and concurrency. Charging tokens after the response can exceed the limit even for serial requests near the cap. Concurrent streams make the overshoot larger. Streaming also changes when a retry or PII un-redaction can run.
 
 ---
 

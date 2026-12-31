@@ -466,7 +466,7 @@ That framing is what makes VPC-CNI sizing a *day-zero* decision: nodes can be ad
   /21        11           2048            -5             2043
   /20        12           4096            -5             4091
 
-  Each step of -1 on the mask doubles the ceiling. Going /24 -> /20 is
+  Each step of -1 doubles the address count before the five reserved addresses. Going /24 -> /20 is
   4 steps, so 251 -> 4091: about 16x the Pods for zero extra nodes.
 ```
 

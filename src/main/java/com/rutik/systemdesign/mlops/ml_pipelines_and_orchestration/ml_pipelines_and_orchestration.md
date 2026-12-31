@@ -51,7 +51,7 @@ What changes when the steps are ML steps instead of ETL steps:
 - **Code is an input.** The container image digest and component version are part of the cache key. A bug fix to one step must invalidate that step and everything downstream of it, nothing else.
 - **Outputs are written once.** A step writes to a run-scoped location and publishes with a single atomic commit (rename, manifest write, table commit). A retry either finds the commit and exits, or starts over in a new location.
 - **Pass references, not payloads.** Parameters are small values (strings, numbers, ids). Datasets, models and indexes travel as artifact URIs in object storage.
-- **Size tasks by work, not by item.** One task per shard of 10 to 40 minutes of GPU work. Per-task overhead (scheduling, image pull, model load) is 30 to 120 seconds and must stay under 10% of the task.
+- **Size tasks by work, not by item.** One task per shard of 10 to 40 minutes of GPU work. Per-task overhead (scheduling, image pull, model load) is 30 to 120 seconds. For overhead under 10%, choose work that takes more than nine times the fixed cost.
 - **Separate infrastructure retries from logic failures.** Retry preemption, node loss and 5xx from a provider. Do not retry CUDA OOM, schema errors or a failed gate.
 - **Checkpoint anything over 30 minutes.** A GPU step longer than the expected time between preemptions must resume from its last checkpoint.
 - **Batch inference is not online inference in a loop.** Offline engines and Batch APIs exist because throughput-optimized batching costs less per token than an endpoint tuned for latency, and provider Batch APIs charge half the synchronous rate.
@@ -223,7 +223,7 @@ stateDiagram-v2
     Committed --> [*]
 ```
 
-Only the preemption edge loops back. A logic failure goes straight to `Failed`, because a retry would burn the same GPU hours to hit the same error.
+The diagram shows a retry after preemption. The retry table in §6.2 also covers other transient failures. A logic failure goes straight to `Failed`.
 
 ### Fan-out tree for an eval pipeline
 
@@ -324,8 +324,10 @@ def committed() -> bool:
     try:
         s3.head_object(Bucket=bucket, Key=marker)
         return True
-    except botocore.exceptions.ClientError:
-        return False
+    except botocore.exceptions.ClientError as error:
+        if error.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
+            return False
+        raise
 
 if not committed():
     attempt = f"labels/{run}/{shard}/{os.environ['ATTEMPT_ID']}/part-0.parquet"
@@ -333,8 +335,9 @@ if not committed():
     try:
         s3.put_object(Bucket=bucket, Key=marker, IfNoneMatch="*",
                       Body=json.dumps({"path": attempt}).encode())
-    except botocore.exceptions.ClientError:
-        pass                                       # another attempt committed first
+    except botocore.exceptions.ClientError as error:
+        if error.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
+            raise
 ```
 
 <!-- clip retry-writes-aside-and-commits-once -->
@@ -507,8 +510,8 @@ Batch API steps in a pipeline need three things: chunk the input to the provider
 An index build is a batch-inference pipeline (embed) followed by a CPU step (build ANN index) and a promotion step:
 
 1. Resolve corpus snapshot and embedding-model digest.
-2. Plan shards over changed documents only (diff against the previous snapshot's per-document content hashes).
-3. Embed changed shards in parallel; reuse cached vectors for unchanged documents keyed by `(doc_hash, model_digest)`.
+2. Plan shards for documents without vectors under the target model digest. For the same model, use content hashes to find changes.
+3. Embed those shards in parallel. Reuse vectors only when both the document hash and model digest match.
 4. Build the index into a new snapshot location.
 5. Run retrieval eval (recall@k on a labeled query set) against the new snapshot.
 6. On pass, write the snapshot id to the registry; promotion through an alias is a release step, covered in [RAG and Vector Index Lifecycle](../rag_and_vector_index_lifecycle/rag_and_vector_index_lifecycle.md).
@@ -600,10 +603,10 @@ Every trigger resolves its inputs to snapshot ids before the run starts and writ
 
 ### Shard size
 
-| Shard | Overhead | Preemption loss | Straggler effect |
+| Work per shard | Overhead at 90 s fixed cost | Preemption loss | Straggler effect |
 |---|---|---|---|
 | Under 2 min of work | 40% or more | Small | Low |
-| 10 to 40 min | Under 10% | Up to 40 min | Moderate |
+| 10 to 40 min | 3.6% to 13.0% | Up to 40 min | Moderate |
 | Over 2 h | Negligible | Hours | One slow shard sets the finish time |
 
 ---
@@ -700,7 +703,7 @@ An online endpoint is configured for low latency: small batches, headroom for sp
 **Q: An eval pipeline fans out one pod per eval case. What is the problem?**
 **Short:** Per-task overhead (scheduling, image pull, model load) dwarfs per-case work, and thousands of nodes can overflow the workflow object; fan out by slices of hundreds of cases.
 
-Each pod pays 30 to 120 seconds of fixed cost, and loading a judge model can add more. A case takes well under a second to generate or judge in a batch, so one pod per case spends nearly all its time on overhead. On Argo-backed KFP, thousands of nodes also grow the Workflow object toward etcd's 1.5 MiB request limit. Size each task for 10 to 40 minutes of work, keep the overhead share under 10%, and set `parallelism` to the GPU quota.
+Each pod pays 30 to 120 seconds of fixed cost, and loading a judge model can add more. A case takes well under a second to generate or judge in a batch, so one pod per case spends nearly all its time on overhead. On Argo-backed KFP, thousands of nodes also grow the Workflow object toward etcd's 1.5 MiB request limit. Start with 10 to 40 minutes of work per task. If the overhead share reaches 10%, increase the work per task. Set `parallelism` to the GPU quota.
 
 **Q: Which failures should a GPU step retry, and which should it not?**
 **Short:** Retry infrastructure failures such as preemption, node loss and provider 5xx; do not retry OOM, NaN loss, schema errors or a failed gate, which repeat deterministically.
@@ -781,7 +784,7 @@ Parallelism controls how many tasks run at once. Above the available GPUs, pods 
 - Write outputs to attempt-scoped locations and publish with one atomic commit; readers follow commits.
 - Classify failures inside the step and retry only infrastructure failures.
 - Checkpoint any GPU step over 30 minutes and resume on retry.
-- Size tasks for 10 to 40 minutes of work, with overhead under 10%; set parallelism to the GPU quota.
+- Start with 10 to 40 minutes of work per task. Increase the shard size if measured overhead reaches 10%. Set parallelism to the GPU quota.
 - Pass datasets and models as artifacts or versioned-store ids, never as parameters.
 - Split cheap CPU logic from GPU steps so a fix invalidates only what it changed.
 - Run batch inference on vLLM offline, Ray Data LLM or a provider Batch API, never through the live endpoint.

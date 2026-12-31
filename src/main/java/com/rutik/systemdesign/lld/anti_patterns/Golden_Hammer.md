@@ -66,10 +66,7 @@ public class SocialNetworkServiceViolation {
             ") " +
             "SELECT path FROM path WHERE user_id = ? ORDER BY depth LIMIT 1";
 
-        // Performs full recursive table scan — catastrophic at 10M+ rows.
-        // The recursive term expands every row into up to b children per level, so
-        // the CTE materializes up to b^d rows for average friend count b and the
-        // depth cap d = 6 above: at b = 100 that is 100^6 = 10^12 candidate paths.
+        // A cap of b neighbors bounds the rows by the sum of b^i for i from 0 through d.
         String pathStr = jdbc.queryForObject(sql, String.class, fromUserId, fromUserId, toUserId);
         return parsePathString(pathStr);
     }
@@ -82,7 +79,7 @@ public class SocialNetworkServiceViolation {
 
 // The right tool for this problem is a graph database (Neo4j)
 // or an in-memory BFS algorithm on an adjacency list.
-// The SQL solution works for 100 users and falls apart at 1 million.
+// A path containing 12 can wrongly reject user 2 because 12 contains the digit 2.
 ```
 
 ---
@@ -207,7 +204,7 @@ public class SocialNetworkService {
 
 // For truly large-scale graphs (> 100M edges): use Neo4j's native graph algorithms
 // For moderate-scale: in-memory BFS with periodic snapshots to PostgreSQL
-// For small-scale: even SQL recursive CTEs are fine
+// A corrected recursive CTE can suit a small, sparse graph.
 // The right answer depends on the actual scale requirements.
 ```
 
@@ -224,7 +221,7 @@ flowchart LR
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     A(["Shortest-path query"]) --> B{"Graph scale?"}
-    B -->|"approx. 100 users"| C("SQL recursive CTE<br/>(fine at this scale)")
+    B -->|"approx. 100 users"| C("Recursive CTE<br/>(check path IDs and branching)")
     B -->|"fits in memory"| D("In-memory BFS O(V+E)<br/>+ periodic Postgres snapshot")
     B -->|"over 100M edges"| E("Neo4j native<br/>graph algorithms")
     C --> F(["Right tool<br/>for the scale"])
@@ -323,11 +320,11 @@ Healthy standardization means a team consistently uses PostgreSQL for its variou
 
 **Q: Why does a SQL recursive CTE for social-graph shortest paths fail at scale?**
 **Short:** The recursive CTE performs a full recursive table scan whose candidate paths grow exponentially with depth.
-The recursive term expands every row into up to `b` children per level, so the CTE materializes up to `b^d` candidate rows for average friend count `b` and depth cap `d`. At a depth cap of 6 and an average of 100 friends per user, that's `100^6 = 10^12` candidate paths — a number that makes the query catastrophic well before reaching realistic social-graph scale. The right tool, an in-memory BFS on an adjacency list, is `O(V + E)` — linear in graph size rather than exponential in path depth, which is why it scales where the SQL approach cannot.
+If each row has at most `b` children, the bound through depth `d` is the sum of `b^i` for `i = 0` through `d`. With 100 children per row and no pruning, depth 6 alone has `100^6` rows. The total including the seed is 1,010,101,010,101 rows. The right tool, an in-memory BFS on an adjacency list, is `O(V + E)` — linear in graph size rather than exponential in path depth, which is why it scales where the SQL approach cannot.
 
 **Q: When is a SQL recursive CTE actually an acceptable choice for this same shortest-path problem?**
-**Short:** At small scale — roughly 100 users — where the exponential blowup never materializes in practice.
-The file's own scale-threshold flowchart makes this explicit: at approximately 100 users, an SQL recursive CTE is fine because the candidate-path explosion never reaches a size that matters in practice. Once the graph fits in memory but exceeds toy scale, in-memory BFS with periodic Postgres snapshots is the right tool; beyond roughly 100M edges, a native graph database like Neo4j becomes appropriate. The lesson is that "wrong tool" is scale-dependent — the same technology can be the pragmatic choice below a threshold and the Golden Hammer above it.
+**Short:** A recursive CTE can suit a small, sparse graph if it checks whole IDs when it detects cycles.
+On a small, sparse graph, a recursive CTE can be practical. It must compare whole path IDs to avoid skipping valid hops. Once the graph fits in memory but exceeds toy scale, in-memory BFS with periodic Postgres snapshots is the right tool; beyond roughly 100M edges, a native graph database like Neo4j becomes appropriate. The lesson is that "wrong tool" is scale-dependent — the same technology can be the pragmatic choice below a threshold and the Golden Hammer above it.
 
 **Q: What five factors typically cause a team to fall into Golden Hammer?**
 **Short:** Expertise bias, organizational momentum, premature adoption excitement, insufficient problem analysis, and risk aversion.

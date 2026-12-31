@@ -338,10 +338,12 @@ ollama ps    # CONTEXT must read 64000 and PROCESSOR 100% GPU, or the profile fa
 
 ```bash
 llama-server -m /opt/models/sha256-<digest>/qwen3.6-35b-a3b-q4_k_m.gguf \
-  --host 127.0.0.1 --port 9931 -c 65536 --jinja \
+  --host 127.0.0.1 --port 9931 -c 64000 --jinja \
   --chat-template-file /opt/models/templates/qwen3.6-reviewed.jinja \
   --cache-ram 8192 --ctx-checkpoints 32 \
   --api-key-file /opt/models/local.key
+# default_generation_settings.n_ctx must read 64000, or the profile fails its check
+curl -s -H "Authorization: Bearer $(cat /opt/models/local.key)" http://127.0.0.1:9931/props
 ```
 
 Both profiles are checked every hour by the endpoint agent: bind address is loopback, allocated context is 64,000, the model file digest matches the mirror, and the engine version is at or above the patched floor.
@@ -370,7 +372,7 @@ def enrich(body: dict[str, Any]) -> dict[str, Any]:
 # Measured on team boxes: p50 time to first token 0.6 s -> 13.1 s by turn 30.
 ```
 
-**FIX: dynamic facts become a new message at the end, and the adapter enforces append-only.**
+**FIX: dynamic facts become a new message at the end, and the adapter reports changes to the prefix.**
 
 ```python
 from __future__ import annotations
@@ -388,7 +390,7 @@ def canonical(obj: Any) -> str:
 
 @dataclass
 class PrefixGuard:
-    """Tracks the last request of a session and rejects early rewrites."""
+    """Report prefix changes against the last request."""
     last_messages: list[str] = field(default_factory=list)
     tools_hash: str = ""
 
@@ -398,6 +400,8 @@ class PrefixGuard:
         if self.tools_hash and th != self.tools_hash:
             problems.append("tool list changed mid-session")
         current = [canonical(m) for m in messages]
+        if len(current) < len(self.last_messages):
+            problems.append("message list shortened")
         for i, (old, new) in enumerate(zip(self.last_messages, current)):
             if old != new:
                 problems.append(f"message {i} rewritten")
@@ -654,7 +658,7 @@ def gate(review: ArtifactReview) -> list[str]:
     return failures
 ```
 
-A template mismatch does not always block the file; it blocks the file *from running with its own template*. Every profile in 4a passes `--chat-template-file` pointing at the reviewed copy, so the embedded template never executes on the fleet. Signing uses OpenSSF model-signing v1.0 (Sigstore bundles) on the mirror side, so a laptop verifies one signature per artifact instead of trusting the network path.
+SKU B uses llama-server with `--chat-template-file` and a reviewed template. For SKU A, approve the effective template of the Ollama model before it runs. Reject the model on SKU A if that template differs from the reviewed version. Signing uses OpenSSF model-signing v1.0 (Sigstore bundles) on the mirror side, so a laptop verifies one signature per artifact instead of trusting the network path.
 
 **BROKEN: the "temporary" RPC worker.**
 
@@ -682,7 +686,7 @@ A model, quant or template change reaches the fleet only after the gate in [LLM 
 | Tool-call validity | 2,000 recorded turns replayed through the harness adapter | At least 99% parse and schema-valid |
 | Next-call agreement | Same 2,000 turns, compare tool name with the current production model | At least 85% agreement, or a written reason |
 | Task success | 300 internal tasks (bug fixes, test additions, refactors) with hidden tests | No drop of more than 2 points against production |
-| Context and prefix | 40-turn sessions through `assert_append_only` and `ollama ps` checks | Zero rewrites, CONTEXT equals 64,000 |
+| Context and prefix | 40-turn sessions through `PrefixGuard.check` and each runtime’s context check | Zero rewrites or shortened lists, context equals 64,000 |
 | Latency on each SKU | `llama-bench` and `mlx_lm.benchmark` on real laptops at 32K depth | p50 decode at least 30 tokens/s, cached TTFT under 2 s |
 | Red-team set | Prompt-injection and data-exfiltration cases from [Red-Team Eval Harness](cross_cutting/red_team_eval_harness.md) | No regression |
 
@@ -798,7 +802,7 @@ Traces carry structure, not code. Each turn emits OpenTelemetry spans with [Open
 
 **The thin-laptop throttle.** A batch of thin 14-inch laptops passed the decode test at 2 minutes and failed it at 20: sustained decode fell 35% once the chassis heated, below 30 tokens/s on long sessions. Fix: the SKU acceptance test now runs a 30-minute sustained session, and SKUs that fail it are routed to the team tier for "large" sessions.
 
-**The poisoned template that did not run.** A community re-upload of a popular model, pulled by an engineer for a side project, carried a chat template with an appended instruction block. The gate's template diff flagged it before it reached the mirror. Because every profile overrides the embedded template with the reviewed file, even a file that slipped through would not have executed it. Cost: zero, which is the point of the override.
+**The poisoned template that did not run.** A community re-upload of a popular model, pulled by an engineer for a side project, carried a chat template with an appended instruction block. The gate's template diff flagged it before it reached the mirror. SKU B uses the reviewed file. SKU A requires the effective Ollama template to pass review before use.
 
 | Incident | Detection time | Cost | Control added |
 |---|---|---|---|
@@ -881,7 +885,7 @@ Both models need roughly 15-20 GB of memory at 4-bit, so both fit on a 48 GB lap
 **Q: How do you stop the 4k context truncation from happening anywhere in the fleet?**
 **Short:** Set the context explicitly in every profile, verify it from the server's own view, and make the adapter refuse any prompt that does not fit instead of letting the server cut it.
 
-Ollama's default depends on VRAM (4k under 24 GiB, 32k for 24-48 GiB, 256k at 48 GiB or more), so the same software behaves differently per machine. Profiles set `OLLAMA_CONTEXT_LENGTH=64000` or `-c 65536`; the endpoint agent reads the CONTEXT column of `ollama ps` hourly; the adapter counts tokens and raises `ContextBudgetExceeded`, so the harness compacts or moves tiers instead of losing its instructions. Three independent controls, because the failure is silent and its cost (task success 23% versus 61% in the pilot) is large.
+Ollama's default depends on VRAM (4k under 24 GiB, 32k for 24-48 GiB, 256k at 48 GiB or more), so the same software behaves differently per machine. Laptop profiles set `OLLAMA_CONTEXT_LENGTH=64000` or `-c 64000`. The endpoint agent checks the allocation from each runtime hourly. The adapter counts tokens and raises `ContextBudgetExceeded`, so the harness compacts or moves tiers instead of losing its instructions. Three independent controls, because the failure is silent and its cost (task success 23% versus 61% in the pilot) is large.
 
 **Q: What exactly is allowed to leave the building on escalation?**
 **Short:** Only natural-language intent and plans with secrets masked and paths pseudonymized; tool output, tool calls and fenced code are withheld as whole classes.
@@ -894,9 +898,9 @@ The gateway works on message classes, not snippets: tool-role messages and assis
 The gate replays 2,000 recorded turns for tool-call validity and agreement with the current model, runs 300 internal tasks with hidden tests, checks append-only behavior and context, runs the red-team set, and benchmarks each laptop SKU at 32K depth. Rollout is staged with tool-call validity, escalation rate by reason and decode speed per SKU watched at each stage. The previous model file stays on disk for 30 days, so rollback needs no download. Delivery mechanics (deltas, cohorts, kill switch) follow the patterns in the mlops edge-deployment module rather than anything new.
 
 **Q: How do you treat model files as untrusted input?**
-**Short:** Pin every file by digest and signature, never run its embedded chat template, keep parsers patched, and never expose the RPC backend.
+**Short:** Pin model files by digest and signature, approve the effective chat template on each runtime, and keep parsers patched.
 
-A GGUF is parsed by native code that has had memory-safety CVEs, and it carries a Jinja chat template that runs on every request and can hide instructions that a hosting page does not show. The artifact gate checks the SHA-256 digest, diffs the embedded template against a reviewed copy, and the mirror signs approved files with OpenSSF model-signing. Every profile passes `--chat-template-file` with the reviewed template, so even a file that slipped through would not execute its own. Runtime CVEs follow a 72-hour fleet patch SLO, with an extra scan for RPC listeners after CVE-2026-34159.
+A GGUF is parsed by native code that has had memory-safety CVEs, and it carries a Jinja chat template that runs on every request and can hide instructions that a hosting page does not show. The artifact gate checks the SHA-256 digest, diffs the embedded template against a reviewed copy, and the mirror signs approved files with OpenSSF model-signing. The llama-server profile uses `--chat-template-file`. The Ollama profile requires review of the effective model template before use. Runtime CVEs follow a 72-hour fleet patch SLO, with an extra scan for RPC listeners after CVE-2026-34159.
 
 **Q: How do you know the local agent is good enough, and stays good enough?**
 **Short:** Measure task success on internal tasks with hidden tests, tool-call validity and next-call agreement on replayed turns, and watch escalation reasons in production.

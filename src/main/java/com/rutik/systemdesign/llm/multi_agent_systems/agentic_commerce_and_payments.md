@@ -135,8 +135,7 @@ Credential Provider, Merchant, Merchant Payment Processor, and Trusted Surface �
 *agentic* when a non-deterministic LLM handles its communication. The **Trusted Surface, the
 consent UI, MUST be non-agentic**, and all validation MUST run in deterministic code whatever the
 role: §6.3's lesson written into a protocol as a requirement. And a Shopping Agent **MUST NOT**
-present a further open mandate until it has received a rejection receipt for the previous one,
-which stops one open mandate from silently authorizing several checkouts. There is no
+present a further open mandate until it has a rejection receipt for the previous one. Each checkout under the original mandate still needs a bound closed mandate and must meet its limits. There is no
 revoke-before-expiry mechanism in the spec at all, which is exactly why the "smallest `exp` that
 finishes the task" rule matters — a short expiry is the only revocation you get.
 
@@ -230,7 +229,8 @@ comes from comparing rows that never competed:
 
 | Question | Protocols that answer it |
 |---|---|
-| What did the user consent to, and can I prove it? | AP2 (mandates), Visa TAP (agent identity in the request) |
+| What did the user consent to, and can I prove it? | AP2 mandates |
+| Which agent sent this request? | Visa TAP |
 | How does an agent browse, build a cart, and check out with a merchant? | UCP, ACP |
 | How does money actually move? | x402 (stablecoin), Visa Intelligent Commerce / Mastercard Agent Pay (card tokens), ACP's Shared Payment Token (card via Stripe) |
 
@@ -238,8 +238,7 @@ AP2 and UCP compose deliberately — UCP owns discovery through post-purchase, A
 consent underneath it, and UCP's Checkout object is the very JWT an AP2 Checkout Mandate hashes.
 UCP and ACP genuinely compete for the merchant-integration slot: ACP is checkout-inside-the-AI-
 surface (ChatGPT, Copilot) settling through Stripe, while UCP spans the whole journey and is where
-Google, Shopify and the large retailers converged. x402 competes with neither — it is the only row
-that is purely a rail, and it is the only one that works below a dollar (§8).
+Google, Shopify and the large retailers converged. x402 supplies a payment rail for small transactions. At the example card rate in §8, a 50-cent payment incurs about 31 cents in fees.
 
 ---
 
@@ -1010,7 +1009,7 @@ An open mandate carries constraints and is not yet bound to any transaction; a c
 5. **Choose open-mandate constraints based on predictability and reversibility of the transaction category** (§Q15), not a one-size-fits-all threshold.
 6. **Treat agent signing-key compromise as a first-class threat model** (§10.3) — apply the same key-rotation rigor as service-to-service credentials, and set `exp` to the smallest value that finishes the task, since AP2 gives you no other revocation.
 7. **Keep the consent surface out of the LLM's path** (§3.1) — AP2 requires the Trusted Surface to be non-agentic and all validation to run in deterministic code; treat that as the design rule even on rails that don't demand it.
-8. **Use x402 (or similar micropayment rails) specifically for sub-dollar machine-to-machine transactions** — card-network economics don't work at that scale (§Q3).
+8. **Use x402 (or similar micropayment rails) specifically for sub-dollar machine-to-machine transactions** — fixed card fees can take most of a small payment (§Q3).
 9. **Apply least-privilege to delegated spending authority across agent hierarchies** (§Q13) — a sub-agent's mandate/token should be scoped to its sub-task, not inherited wholesale from the orchestrator.
 10. **Establish liability and dispute-handling policy for agent-initiated transactions BEFORE the first dispute** (§10.5) — this is still an evolving area industry-wide, and ad hoc resolution is worse than a pre-defined policy.
 11. **Re-evaluate human-in-the-loop thresholds against actual transaction-size distributions on a recurring cadence** (§10.4) — static thresholds drift out of calibration as usage evolves.

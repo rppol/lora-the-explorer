@@ -203,7 +203,7 @@ flowchart LR
     class I2,I3,I4 base
 ```
 
-*In pure CoR the chain halts the instant a handler processes the request (a configured `h3` would simply never be invoked); in impure CoR every handler runs and forwards regardless of outcome — this is why servlet `FilterChain` and Spring `HandlerInterceptor` are impure CoR (see the interview Q&A below).*
+*Pure CoR stops when a handler handles the request. In impure CoR, a handler can do work and still forward the request. A servlet filter can stop the chain by omitting `doFilter()`.*
 
 ---
 
@@ -558,8 +558,8 @@ A: Servlet FilterChain, Spring Security, OkHttp interceptors, Netty ChannelPipel
 A: No guarantee a request is handled. Must add a default handler. Chain order must be carefully managed. Debugging traversal is harder than direct dispatch.
 
 **Q: Can multiple handlers process the same request?**
-**Short:** Yes in impure CoR every handler runs, while pure CoR stops at the first handler that can process the request.
-A: Yes — in "impure" CoR (e.g., servlet filters), all handlers execute and each calls the next. In "pure" CoR, the first handler that can process the request stops the chain.
+**Short:** Multiple handlers can process the same request in impure CoR if each handler forwards it.
+A: Yes. Servlet filters can process a request and call the next filter. A filter that rejects a request can stop there. Pure CoR stops at the first handler that handles the request.
 
 **Q: How is Chain of Responsibility different from Decorator? They both wrap objects in a chain.**
 **Short:** CoR routes and may stop at the first matching handler, while every Decorator in the stack always runs.
@@ -618,7 +618,7 @@ A: Observer broadcasts a fact — order among listeners is unspecified, no liste
 - **Exception handling in distributed systems** — Retry → circuit breaker → fallback → dead-letter queue is a chain: each handler attempts to recover from failure; if it can't, it passes to the next recovery mechanism.
 - **IAM authorization** — AWS IAM evaluates policy statements as a chain: explicit Deny → SCPs → resource policies → identity policies → session policies. Each layer gets a chance to deny or allow before the final decision.
 
-**Worked in an LLD problem:** [URL Shortener](../../system_design_problems/UrlShortener.md) validates each long URL with a list of rules (length, scheme, no self-redirect, blocklist) where every handler runs and any one can reject, with the cheap checks first.
+**Worked in an LLD problem:** [URL Shortener](../../system_design_problems/UrlShortener.md) validates each long URL with a list of rules (length, scheme, no self-redirect, blocklist) where each handler can reject and stop the chain, with the cheap checks first.
 
 ---
 

@@ -12,7 +12,7 @@ The model learns to generate special tokens — [Retrieve], [Relevant], [Support
 
 > **One-line analogy**: Self-RAG trains the LLM to be its own fact-checker and librarian simultaneously — it knows when to look something up and immediately verifies that what it wrote matches what it found.
 
-**Mental model**: Standard RAG always retrieves, even for questions the LLM can answer from parametric knowledge ("What is 2+2?"). Self-RAG trains the model to recognize retrieval-worthy queries and emit a [Retrieve] token only when external knowledge is needed. After retrieval, the model evaluates each passage ([Relevant]/[Irrelevant]) and checks each generated statement for support ([Supported]/[No Support]). This makes retrieval adaptive and output verifiably grounded.
+**Mental model**: Standard RAG always retrieves, even for questions the LLM can answer from parametric knowledge ("What is 2+2?"). Self-RAG trains the model to recognize retrieval-worthy queries and emit a [Retrieve] token only when external knowledge is needed. After retrieval, the model evaluates each passage ([Relevant]/[Irrelevant]) and checks each generated statement for support ([Supported]/[No Support]). This makes retrieval adaptive. The support tokens express the model’s judgment and can mark an unsupported claim as supported.
 
 **Why it matters**: Self-RAG achieves better faithfulness and factuality than standard RAG while using fewer retrieval calls on average, because it skips retrieval for questions answerable from parametric knowledge and verifies grounding of every claim.
 
@@ -26,7 +26,7 @@ The model learns to generate special tokens — [Retrieve], [Relevant], [Support
 - **Passage relevance evaluation**: Not all retrieved passages are useful; the model explicitly scores each.
 - **Statement-level faithfulness checking**: Each generated statement is checked against retrieved context, not just the overall answer.
 - **Fine-tuning is required**: Self-RAG behaviors are learned; they cannot be injected via prompting alone into a standard LLM.
-- **Inference efficiency**: By skipping retrieval for simple queries, Self-RAG is faster than standard RAG on mixed query distributions.
+- **Inference efficiency**: Self-RAG can skip retrieval for simple queries. Total latency depends on how often it skips retrieval and how much work the reflection checks add.
 
 ---
 
@@ -225,7 +225,7 @@ Base model: Llama 2 7B or 13B (generator); Llama 2 7B (critic)
 ### 6.4 Inference Algorithm
 
 ```python
-def self_rag_generate(query: str, model, retriever, beam_width: int = 4):
+def self_rag_generate(query: str, model, retriever):
     # Step 1: Check if retrieval needed
     first_token = model.generate_next_token(query)
 
@@ -253,7 +253,9 @@ def self_rag_generate(query: str, model, retriever, beam_width: int = 4):
         support_score = compute_support_score(support_tokens)
         # [Supported] = 1.0, [Partially Supported] = 0.5, [No Support] = 0.0
 
-        # Get utility score
+        if support_score == 0:
+            continue
+
         utility = model.generate_utility_score(query, response)
 
         candidates.append({
@@ -271,7 +273,7 @@ def self_rag_generate(query: str, model, retriever, beam_width: int = 4):
     return best["response"]
 ```
 
-**What this actually says.** The selection rule `max(support_score x utility)` says: "among the answers I drafted, prefer the one that is both grounded in its passage and actually useful — and if it is grounded in nothing, it cannot win at any level of usefulness." Multiplication, not addition, is the load-bearing choice. The paper itself uses a weighted sum of token probabilities plus the text probability ([Advanced RAG 4.5](advanced_rag.md)); the product here is a simpler rule.
+**What this actually says.** The filter drops drafts with zero support. The product of support and utility ranks the drafts that remain. The paper itself uses a weighted sum of token probabilities plus the text probability ([Advanced RAG 4.5](advanced_rag.md)); the product here is a simpler rule.
 
 `support_score` itself is an average over the sentence-level reflection tokens, with the mapping the comment in the code states: `[Supported] = 1.0`, `[Partially Supported] = 0.5`, `[No Support] = 0.0`.
 
@@ -281,7 +283,6 @@ def self_rag_generate(query: str, model, retriever, beam_width: int = 4):
 | `[Supported]` / `[Partially]` / `[No Support]` | The three weights, 1.0 / 0.5 / 0.0 |
 | `utility` | The `[Utility]` reflection token, an integer 1-5 — is the answer any good as an answer |
 | `support x utility` | The ranking key; range `[0, 5]` because support is normalized and utility is not |
-| `beam_width` | How many candidate drafts are scored before the max is taken |
 | `0.85` | The confidence cut the Section 14 case study applies to `support_score` alone, after selection |
 
 **Walk one example.** Three candidate responses, each generated against a different relevant passage. `S` = `[Supported]`, `P` = `[Partially Supported]`, `N` = `[No Support]`:
@@ -304,11 +305,11 @@ def self_rag_generate(query: str, model, retriever, beam_width: int = 4):
     C3 : 0.90 > 0.85 -> "high"     C2 : 1.00 -> "high"     C1 : 0.62 -> "medium"
 ```
 
-**Why multiply instead of add.** Multiplication makes `support_score = 0` an absolute veto: a fluent, maximally useful hallucination scores `0.0 x 5 = 0.0` and can never be selected. Addition would let utility buy its way past ungroundedness. But multiplication is *not* a support-dominant rule either — a fully grounded but thin answer at `1.0 x 1 = 1.0` still loses to a half-grounded but substantive one at `0.5 x 3 = 1.5`. That asymmetry is deliberate: the rule tries to avoid unsupported claims, not to reward terseness.
+**Why multiply instead of add.** The product lowers the score of drafts with less support. An answer with full support and utility 1 scores 1.0. An answer with support 0.5 and utility 3 scores 1.5 and ranks higher.
 
 **Why `support_score` is a mean and not a count.** Dividing by sentence count normalizes for answer length, so a 5-sentence answer with one `[Partially Supported]` (0.9000) is not punished relative to a 3-sentence answer with none (1.0000) merely for saying more. Use a raw sum instead and the ranking collapses into "prefer the longest answer," since every additional `[Supported]` sentence would add another full point.
 
-**Where the reflection budget goes.** Each of these numbers costs a forward pass. Section 12 accounts for it: one `[Retrieve]` decision (~5-10 ms), one `[Relevant]` verdict per retrieved passage (5 passages = ~50-100 ms), and one support token per generated sentence (5 sentences = ~50-100 ms) — 150-250 ms of reflection on top of the generation itself, or 20-30% added latency. The passage evaluations are mutually independent, which is why Section 12 recommends batching them rather than looping as the code above does for clarity.
+**Where the reflection budget goes.** Each of these numbers costs a forward pass. Section 12 accounts for it: one `[Retrieve]` decision (~5-10 ms), one `[Relevant]` verdict per retrieved passage (5 passages = ~50-100 ms), and one support token per generated sentence (5 sentences = ~50-100 ms). Together they add 105 to 210 ms of reflection time. The passage evaluations are mutually independent, which is why Section 12 recommends batching them rather than looping as the code above does for clarity.
 
 ---
 
@@ -482,15 +483,15 @@ A: The annotation pipeline is the most labor-intensive part of Self-RAG. The pro
 
 **Q: How does Self-RAG complexity and training cost compare to CRAG's benefits, and when does each approach win?**
 **Short:** Self-RAG needs a fine-tunable model and dedicated ML capacity, while CRAG needs only a lightly trained cross-encoder and a web search API, making CRAG the pragmatic default.
-A: Self-RAG requires roughly 150K annotated training examples, a multi-GPU fine-tuning run, an inference-time reflection-token step that adds on the order of 20-30% latency, and an ongoing model maintenance burden when base models are updated. CRAG requires only a relevance evaluator (a cross-encoder, which can be pre-trained or lightly fine-tuned on 200-500 labeled pairs in hours), a web search API integration, and no model fine-tuning. Self-RAG wins when: you have a stable, small LLM you can fine-tune and maintain; query distribution is mixed (many simple queries that benefit from skipping retrieval); and statement-level faithfulness checking is essential. CRAG wins when: you use a proprietary API LLM that cannot be fine-tuned; your primary problem is retrieval gaps (out-of-KB queries) rather than faithfulness; and implementation speed matters. For most production teams, CRAG is the pragmatic first choice; Self-RAG is for teams with dedicated ML engineering capacity.
+A: Self-RAG requires roughly 150K annotated training examples, a multi-GPU fine-tuning run, additional inference time for reflection checks, and an ongoing model maintenance burden when base models are updated. CRAG requires only a relevance evaluator (a cross-encoder, which can be pre-trained or lightly fine-tuned on 200-500 labeled pairs in hours), a web search API integration, and no model fine-tuning. Self-RAG wins when: you have a stable, small LLM you can fine-tune and maintain; query distribution is mixed (many simple queries that benefit from skipping retrieval); and statement-level faithfulness checking is essential. CRAG wins when: you use a proprietary API LLM that cannot be fine-tuned; your primary problem is retrieval gaps (out-of-KB queries) rather than faithfulness; and implementation speed matters. For most production teams, CRAG is the pragmatic first choice; Self-RAG is for teams with dedicated ML engineering capacity.
 
 **Q: What are the fine-tuning data requirements for Self-RAG and how do they affect base model selection?**
 **Short:** Roughly 150K diverse, balanced annotated examples are needed, and models under 3B parameters struggle to generate reliable reflection tokens while keeping response quality.
 A: Self-RAG training requires roughly 150K annotated instruction-output pairs to learn reliable reflection token generation. With fewer examples, the model learns inconsistent patterns — sometimes generating [Retrieve] for trivial queries, sometimes [No Retrieve] for complex ones. Data composition matters as much as volume: the training set must include diverse query types (factual, reasoning, creative, multi-hop), diverse retrieval scenarios (relevant passages, irrelevant passages, no good passages), and balanced [Supported] / [No Support] examples. Base model selection: Self-RAG works best with models that already have strong instruction-following capabilities — the original paper uses Llama 2-7B and Llama 2-13B for the generator and Llama 2-7B for the critic (Mistral is not used in the paper; community ports exist but are not part of it). Larger models (13B vs. 7B) show better reflection token calibration (fewer false [Supported] labels) at the cost of 2× inference latency. Models under 3B parameters struggle to maintain response quality while generating reliable reflection tokens.
 
 **Q: What is the inference overhead of reflection token generation in Self-RAG and how does it affect production latency?**
-**Short:** Reflection token checks across retrieval, relevance, and support add roughly 150-250ms per query, about 20-30% more latency than a single-pass generation.
-A: Reflection token generation adds overhead at each decision point. [Retrieve] / [No Retrieve] is a single additional token prediction before retrieval — adds ~5-10ms. [Relevant] / [Irrelevant] evaluation per passage adds one LLM forward pass per retrieved passage — for 5 passages, approximately 50-100ms total. [Supported] / [Partially Supported] / [No Support] checking per generated sentence adds one prediction per sentence — for a 5-sentence response, approximately 50-100ms. Total reflection overhead: 150-250ms per query that triggers retrieval, compared to standard RAG's single generation pass. This is 20-30% additional latency, which is acceptable for most use cases. Optimization: batch [Relevant] evaluations for all passages in parallel (the evaluations are independent); generate response candidates in parallel when beam width > 1; use speculative decoding for reflection token prediction if the base model supports it.
+**Short:** The example spends 105 to 210 ms on reflection checks for five retrieved passages and a five-sentence answer.
+A: Reflection token generation adds overhead at each decision point. [Retrieve] / [No Retrieve] is a single additional token prediction before retrieval — adds ~5-10ms. [Relevant] / [Irrelevant] evaluation per passage adds one LLM forward pass per retrieved passage — for 5 passages, approximately 50-100ms total. [Supported] / [Partially Supported] / [No Support] checking per generated sentence adds one prediction per sentence — for a 5-sentence response, approximately 50-100ms. The three estimates add to 105 to 210 ms. Batch independent passage checks to reduce elapsed time.
 
 **Q: How do you adapt Self-RAG for production systems that cannot afford full fine-tuning?**
 **Short:** Approximate it with a prompted retrieval-necessity check, a post-generation faithfulness scorer, and confidence-based retrieval triggering using no-context logprobs.
@@ -588,8 +589,8 @@ Attorney Query
 
 **Key Design Decisions**:
 1. LoRA fine-tuning on Llama 2 13B rather than full fine-tuning — full fine-tuning of a 13B model in mixed precision needs far more than 40GB of VRAM per GPU once optimizer state is counted, and risks degrading the model's legal reasoning from pre-training; LoRA (rank=16, alpha=32) applied to every linear projection trains roughly 63M parameters, about 0.5% of the model, preserved base reasoning capabilities, and completed training in 4 days on 8× A100s.
-2. Hybrid BM25 + dense retrieval — legal research requires exact citation matching (case names, docket numbers, statutory references) where BM25 excels; semantic understanding for conceptual retrieval where dense retrieval excels; hybrid (RRF fusion) outperformed either alone by 18% Recall@5 on the firm's legal retrieval benchmark.
-3. Citation verification post-generation — the Self-RAG model's [Supported] tokens prevent hallucinated claims but cannot detect a case name that is real but miscited (wrong year, wrong court); a separate citation validator cross-references all cited cases against a Westlaw-format citation database, adding a second line of defense against citation errors.
+2. Hybrid BM25 + dense retrieval — legal research requires exact citation matching (case names, docket numbers, statutory references) where BM25 excels; semantic understanding for conceptual retrieval where dense retrieval excels; hybrid retrieval with RRF raises Recall@5 from 71% for dense-only retrieval to 89%, a gain of 18 percentage points on the firm's benchmark.
+3. Citation verification post-generation — The model can mark unsupported claims as [Supported]. A separate validator checks each cited case against a Westlaw-format database, including its year and court.
 4. [No Support] statement removal rather than regeneration — when a statement receives [No Support], removing it from the output (or flagging it) is safer than attempting to regenerate; regeneration loops can produce confidently wrong alternatives; attorneys prefer gaps over hallucinations.
 5. 77% retrieval trigger rate — the 23% of queries that get [No Retrieve] are definitional or procedural questions where the model's legal training is reliable; this saves retrieval cost on simple queries while ensuring complex research queries always retrieve.
 

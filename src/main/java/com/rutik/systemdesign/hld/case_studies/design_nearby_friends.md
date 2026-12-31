@@ -118,7 +118,9 @@ flowchart LR
 
     clientA(["Friend A<br/>mobile client"]) -->|"WS update<br/>30s-4min"| gwA("Connection<br/>gateway<br/>sticky-routed")
     gwA --> ingest("Location<br/>ingest service")
-    fg[("Friend graph<br/>+ consent")] -.->|"mutual + ghost<br/>mode check"| ingest
+    fg[("Friend graph<br/>+ consent")] -.->|"Ghost Mode"| ingest
+    fg -.->|"recipient consent"| gwB
+    fg -.->|"recipient consent"| gwC
     ingest --> store[("Live location<br/>store, TTL<br/>Redis")]
     ingest -->|"PUBLISH<br/>loc:userA"| pubsub{{"Pub/Sub<br/>fan-out"}}
     pubsub -->|"SUBSCRIBE<br/>loc:userA"| gwB("Connection<br/>gateway<br/>friend B shard")
@@ -136,7 +138,7 @@ flowchart LR
     class fg frozen
 ```
 
-*Every update is a fan-out event, not a search: the ingest service checks mutual consent once at write time, stores the fix in a self-expiring record, and publishes to a channel that only the sender's own online friends are subscribed to — no other component in the system ever scans for "who is nearby," because the recipient set is defined by the friend graph, not by geography.*
+*Ingest checks Ghost Mode, stores the fix in a self-expiring record, and publishes eligible updates to the sender's channel. Gateways build subscriptions from the friend graph and check recipient consent before forwarding.*
 
 ### Why There Is No Geo-Search Query Anywhere on the Hot Path
 Every other geo case study in this section (§1's table) puts a "find candidates near this point" query on its hot path. This one deliberately does not: the recipient set for any given update is **already known at publish time** — it's the sender's mutual-friend list intersected with who is currently online, both of which the ingest service resolves as ordinary lookups against the friend graph and the connection-routing table, not a spatial query. The geohash/S2 machinery this design does use (§4.e) exists for two narrower jobs — **suppressing redundant pushes when a friend hasn't materially moved**, and **choosing how much precision to reveal** — not for discovering who's nearby, because nobody is being discovered; they're already friends.
@@ -205,11 +207,11 @@ Subscriptions are opened and closed dynamically as friends come online and go of
 
 ### (b) Location Ingest — the Adaptive-Interval Client Contract
 
-The server does not tell the client "send every 30 seconds, always" — that fixed-interval policy is precisely what §9's first war story shows going wrong. Instead, the **client** decides its own send interval from local motion signals, and the server's only job on ingest is validate, check consent, and route:
+The server does not tell the client "send every 30 seconds, always" — that fixed-interval policy is precisely what §9's first war story shows going wrong. Instead, the **client** decides its own send interval from local motion signals, and the server's only job on ingest is validate, check Ghost Mode, and route:
 
 ```java
 public final class LocationIngestService {
-    private final FriendConsentStore consent;   // mutual opt-in + ghost-mode state, §4.f
+    private final FriendConsentStore consent;
     private final LiveLocationStore liveStore;   // TTL-backed record, §4.d
     private final GeoSuppressionFilter suppression; // §4.e -- skip redundant pushes
     private final PubSubClient pubsub;
@@ -224,7 +226,6 @@ public final class LocationIngestService {
         if (!materiallyMoved) {
             return; // §4.e -- same cell as last push, nothing new for friends to see
         }
-        List<String> onlineMutualFriends = consent.onlineMutualFriendsOf(userId);
         pubsub.publish("loc:" + userId, fix.toWireFormat());
         // fan-out delivery itself (§2's 825K/sec) happens via the gateways' existing
         // subscriptions (§4.a) -- this publish call does not iterate friends itself
@@ -271,16 +272,20 @@ Every gateway instance holding a connection for one of userA's online mutual fri
 sequenceDiagram
     participant A as Friend A device
     participant GwA as Gateway A
+    participant Ingest as Location ingest service
+    participant Store as Live location store
     participant PS as Pub/Sub broker
     participant GwB as Gateway B
     participant B as Friend B device
 
     A->>GwA: location fix, moving
-    GwA->>GwA: consent check, suppression check
-    GwA->>PS: PUBLISH loc:userA, lat, lng, ts
-    Note over PS: live-location TTL record<br/>refreshed in the same call
+    GwA->>Ingest: location fix
+    Ingest->>Ingest: Ghost Mode and suppression checks
+    Ingest->>Store: refresh live fix and TTL
+    Ingest->>PS: PUBLISH loc:userA, lat, lng, ts
     PS-->>GwB: delivered, GwB subscribed to loc:userA
-    GwB-->>B: push, precision-reduced per §4.f
+    GwB->>GwB: check recipient consent
+    GwB-->>B: push if allowed, with precision reduction
     Note over B: Friend A shown as 0.3 mi away, updated
 ```
 
@@ -324,7 +329,7 @@ public final class LiveLocationStore {
 
 A 10-minute TTL is a deliberate middle point: short enough that "Ghost Mode" (§4.f) and simply closing the app produce the same visible outcome to friends within a bounded, short window, long enough that a momentary network drop (a subway tunnel, an elevator) doesn't flicker a friend's pin to "offline" and back every few minutes.
 
-**A side benefit worth naming, though not the primary reason for the design (§2's storage/privacy arithmetic is): a user data-deletion request against this system is unusually simple to fulfill correctly.** Because §4.d holds no durable record and §4.b's ingest path never writes one, a request to delete a user's location data is satisfied by the TTL expiring on its own — there is no durable table to issue a `DELETE` against, no backup to purge, no async job to verify completed. A system that *did* durably log every fix (§2's counterfactual arithmetic) would need a real deletion pipeline reaching into backups and any downstream analytics copies; this design's ephemerality-by-default choice sidesteps that entire class of operational obligation as a structural consequence, not a feature built to satisfy it.
+For location deletion, remove the server’s live fix and send an invalidation to clients that received it. Clients must clear their cached fix on invalidation or expiry, including after reconnect.
 
 ### (e) Geospatial Cell-Key Lookup — Broken, Then Fixed
 
@@ -446,8 +451,8 @@ Two things worth naming about this fix in an interview: first, the true separati
 
 Three distinct controls, each closing a different exposure:
 
-1. **Mutual, per-friend opt-in** (§1, §4.b's `consent.isGhostMode`/`onlineMutualFriendsOf` calls) — a user is never visible to anyone who has not been explicitly, individually granted access, and that grant is revocable per-friend without disabling the feature entirely. This is checked at publish time (§4.b), not filtered out at read time, so an unauthorized recipient's gateway never even subscribes to the channel — there is no "hidden but technically delivered" state to worry about.
-2. **Ghost Mode** — an immediate, system-wide broadcast stop, independent of any per-friend setting, for the case where a user wants to be unreachable to everyone at once without renegotiating fifteen individual toggles. Checked first, before consent lookup, in §4.b's `ingest()` — cheapest check, evaluated earliest, on the hot path.
+1. **Mutual, per-friend opt-in**: Gateways build subscriptions from the consent graph. A revoked subscription can persist until the gateway processes its removal. Before forwarding a fix, verify that the recipient still has permission.
+2. **Ghost Mode** — an immediate, system-wide broadcast stop, independent of any per-friend setting, for the case where a user wants to be unreachable to everyone at once without renegotiating fifteen individual toggles. The ingest service checks Ghost Mode before it stores or publishes a fix (§4.b).
 3. **Precision reduction** — the default view a friend sees is **not** raw coordinates, it's a distance bucket computed server-side from the two live positions and revealed at a granularity that shrinks as the friend gets closer, mirroring the real product behavior described in §6:
 
 | True distance | Displayed precision | Why |
@@ -459,7 +464,7 @@ Three distinct controls, each closing a different exposure:
 
 The point of bucketing by default is specifically **anti-triangulation**: a viewer who could query a friend's exact position repeatedly over time could, in principle, extract far more (patterns, home address, routine) than any single query reveals — coarsening the response removes the raw material triangulation needs, independent of any rate limit on the query itself. [`../rate_limiting/rate_limiting.md`](../rate_limiting/rate_limiting.md)'s per-identity limiting is layered on top of this, not instead of it, for the same defense-in-depth reasoning [Flash-Sale Ticketing](./design_flash_sale_ticketing.md) §4.e uses for bot defense — no single control is airtight, the combination is what raises the cost of misuse.
 
-**Why this is worth taking as seriously as an authZ bug, not a UX nicety.** A location-sharing relationship is, by construction, granted between two people who trust each other at the moment the grant is made — the risk this design's controls exist for is what happens *after* that trust changes (a relationship ends badly, an account is compromised, a device is shared without the owner's knowledge) while the sharing grant is still technically active. Ghost Mode (§1, above) and immediate, symmetric revocation (§1's NFR) are the product-level answers; mutual consent enforced at the ingest choke point (§4.b) and precision bucketing (this table) are the technical ones. This is the same category of risk the industry-level "Detecting Unwanted Location Trackers" cooperation between Apple and Google (§6) exists to address for a physical Bluetooth tag rather than an app-based share — a different mechanism, the same underlying concern that a location-sharing capability, once granted, can outlive the relationship that justified granting it.
+**Why this is worth taking as seriously as an authZ bug, not a UX nicety.** A location-sharing relationship is, by construction, granted between two people who trust each other at the moment the grant is made — the risk this design's controls exist for is what happens *after* that trust changes (a relationship ends badly, an account is compromised, a device is shared without the owner's knowledge) while the sharing grant is still technically active. Ghost Mode (§1, above) and immediate, symmetric revocation (§1's NFR) are the product-level answers; mutual consent checked by the gateway before forwarding (§4.f) and precision bucketing (this table) are the technical ones. This is the same category of risk the industry-level "Detecting Unwanted Location Trackers" cooperation between Apple and Google (§6) exists to address for a physical Bluetooth tag rather than an app-based share — a different mechanism, the same underlying concern that a location-sharing capability, once granted, can outlive the relationship that justified granting it.
 
 **Consent-change auditability, separate from the live-location ephemerality (§4.d).** While the position data itself is deliberately not retained past its TTL, *when a consent grant was created or revoked* is a different kind of record — small, low-volume (consent toggles are rare, per §2), and genuinely useful for the user themselves ("did I actually turn off sharing with them, and when") as well as for investigating a `ConsentDriftAuditor` finding (§9) after the fact. This design keeps a durable, append-only log of consent state *transitions* (who granted or revoked sharing with whom, and when) entirely separate from the live position data — a small, bounded log of a rare event, not a location trail, and one that never contains a single lat/lng value.
 
@@ -476,7 +481,7 @@ Life360's own publicly stated battery-impact figure — **"about 10% shorter bat
 
 ### (h) Presence — What "Online Mutual Friend" Actually Means at the Data Layer
 
-Every fan-out decision in §4.b/§4.c depends on a call to `consent.onlineMutualFriendsOf(userId)` — a function this design has been citing without yet showing where "online" comes from. It is not derived from the WebSocket connection's mere existence, because a connection can go stale (a phone that lost signal without a clean TCP close) well before the transport layer notices — [`../realtime_updates/realtime_updates.md`](../realtime_updates/realtime_updates.md) covers the WS ping/pong heartbeat mechanics generally; this design's presence registry is what turns that heartbeat into an answer to "is this specific user currently reachable."
+The gateway uses `consent.onlineMutualFriendsOf(userId)` to resolve online recipients for subscriptions. Presence uses heartbeats because the WebSocket alone can linger after a phone disconnects.
 
 ```java
 public final class PresenceRegistry {
@@ -486,7 +491,7 @@ public final class PresenceRegistry {
     // presence must go stale well before the location record does, otherwise
     // a disconnected client would keep looking "online" for minutes after
     // the connection actually dropped.
-    private static final Duration PRESENCE_TTL = Duration.ofSeconds(45);
+    private static final Duration PRESENCE_TTL = Duration.ofSeconds(55);
 
     /** Called on WS connect and on every subsequent heartbeat frame. */
     public void heartbeat(String userId, String gatewayInstanceId, String region) {
@@ -636,7 +641,7 @@ It's also worth noting what these five examples *don't* converge on, since a rea
 | Geo cell-key encoding | Geohash (simplicity, string-prefix neighbor lookup) or S2/H3 (uniform-adjacency, per [Uber](./design_uber.md) §7's reasoning for switching) | Either works for §4.e's suppression/precision use — this design doesn't need H3's uniform-neighbor property as urgently as Uber's dispatch matching does, since precision tiers (§4.f) are coarse enough to absorb ordinary geohash corner distortion. |
 | Friend graph / consent store | A relational store (PostgreSQL/MySQL) or a graph-native store, read-through cached | Low write rate (friend adds/removes, consent toggles are rare relative to §2's location-update rate) — optimized for correctness and read latency, not throughput. |
 | Client location APIs | Android `FusedLocationProviderClient` (`Priority.PRIORITY_BALANCED_POWER_ACCURACY` / `PRIORITY_HIGH_ACCURACY`); iOS `CLLocationManager` standard + significant-change service | Current, non-deprecated platform APIs (§4.g) — the adaptive-interval logic (§4.b) is application code layered on top of these, not a replacement for them. |
-| Privacy / consent enforcement | Application-layer check in the ingest path (§4.b, §4.f), backed by [`../security_and_auth/security_and_auth.md`](../security_and_auth/security_and_auth.md)'s authZ patterns | Consent is enforced before publish, not filtered at read time — an unauthorized viewer's gateway is never subscribed in the first place. |
+| Privacy / consent enforcement | Ghost Mode check at ingest and recipient consent check at the gateway (§4.b, §4.f) | Gateways build subscriptions from the consent graph and check consent before forwarding. |
 | Presence registry | A separate small-key Redis/Valkey cluster (§4.h), isolated from the live-location store | Heartbeat-refreshed TTL keys, ~480K writes/sec (§10) — high volume but trivially small per-write, so it is provisioned for command throughput, not memory, exactly like the live-location store it is deliberately kept separate from. |
 | Cross-region relay | A lightweight internal forwarding bus (SQS/Pub/Sub-style, or a dedicated internal RPC fan-out) — deliberately not the same broker as in-region Pub/Sub (§4.i) | Low relative volume (§10's ~10% assumption); isolation here means a cross-region incident cannot degrade the majority same-region delivery path. |
 
@@ -683,7 +688,7 @@ public final class NearbyFriendsLoadTest {
 The property worth calling out in an interview: this harness validates **delivery latency between actual subscribed peers**, not just "can the gateway accept N connections" — a connection-count-only load test would pass even with a completely broken Pub/Sub fan-out layer, because opening a connection and successfully routing a message through it are different capabilities this design depends on separately (§4.a vs §4.c).
 
 ### What's ON, What's OFF, and What to Watch
-- **ON**: consent checks on every ingest call (§4.b), TTL refresh on every write (§4.d), adaptive-interval client logic (§4.g).
+- **ON**: Ghost Mode checks at ingest and consent checks before forwarding (§4.b, §4.f), TTL refresh on every write (§4.d), adaptive-interval client logic (§4.g).
 - **Monitored continuously**: fan-out delivery latency (p50/p99, target under §1's 5-second bound), subscription count per gateway instance (a runaway number signals a leak in the unsubscribe path, §4.a), and TTL-expired-without-explicit-disconnect rate (a proxy for "how often are we relying on the timeout instead of a clean signal," which should be a minority of disconnects, not the majority — a majority would suggest the client isn't sending clean disconnect/backgrounding signals).
 - **Kill-switch-equivalent**: a per-region **"pause all fan-out"** flag that stops publish without dropping ingested writes to the TTL store — friends stop receiving live pushes, but a client that later asks "what's my friend's current location" (a direct `get()`, §4.d) still gets a correct, fresh answer once fan-out resumes; this isolates a Pub/Sub-tier incident from the underlying data's correctness, the same isolation principle [Flash-Sale Ticketing](./design_flash_sale_ticketing.md) §8's kill-switch levels use.
 
@@ -730,11 +735,11 @@ The three stories below are **composite, illustrative incidents** — recurring 
 
 **Impact**: Under normal cellular network jitter, a meaningful fraction of connected users flipped between "online" and "offline" every few heartbeat cycles — each transition firing the `presence:online:*` / `presence:offline:*` events that drive `FriendSubscriptionManager`'s subscribe/unsubscribe calls (§4.a). Instead of a stable subscription set, gateway instances were churning through subscribe/unsubscribe pairs for the same friend-pairs repeatedly within seconds, driving Pub/Sub control-plane load (subscription management, not message delivery) well past what §2's steady-state 72M-subscription figure assumes for a population that is actually mostly stable. The visible symptom was friends' pins flickering to "offline" and back on the map every few seconds — worse for the product than a longer, honest staleness delay would have been.
 
-**Fixed**: `PRESENCE_TTL` widened to 45 seconds against a 25-second heartbeat interval (§4.h's current values) — enough margin that one missed heartbeat no longer flips presence state, while still bounding "how stale can 'online' be" to well under a minute. The generalizable point: **a liveness TTL needs headroom over its own refresh interval, not equality with it** — a TTL set exactly equal to the heartbeat period guarantees that ordinary network jitter, not just genuine disconnects, will trigger the expensive state-transition path.
+**Fixed**: `PRESENCE_TTL` widened to 55 seconds against a 25-second heartbeat interval (§4.h's current values) — enough margin that one missed heartbeat no longer flips presence state, while still bounding "how stale can 'online' be" to under a minute. The generalizable point: **a liveness TTL needs headroom over its own refresh interval, not equality with it** — a TTL set exactly equal to the heartbeat period guarantees that ordinary network jitter, not just genuine disconnects, will trigger the expensive state-transition path.
 
 ### Detecting a Consent Drift, If the Invariant Is Ever Broken
 
-§1 and §8 treat "an unauthorized viewer sees a friend's location" as this system's only Sev-1, the way [Flash-Sale Ticketing](./design_flash_sale_ticketing.md) §1 treats overselling as its hard invariant — and the same design instinct applies: assume the primary control (§4.b's consent check at ingest) can fail (a deploy regression, a bug in the consent-change propagation path §9's "Further Pitfalls" describes below) and build an independent detector rather than trusting the mechanism alone.
+§1 and §8 treat "an unauthorized viewer sees a friend's location" as this system's only Sev-1, the way [Flash-Sale Ticketing](./design_flash_sale_ticketing.md) §1 treats overselling as its hard invariant — and the same design instinct applies: assume the primary control (§4.f's consent check before forwarding) can fail (a deploy regression, a bug in the consent-change propagation path §9's "Further Pitfalls" describes below) and build an independent detector rather than trusting the mechanism alone.
 
 ```java
 public final class ConsentDriftAuditor {
@@ -762,7 +767,7 @@ Any incident this finds pages on-call at the Sev-1 priority §8 assigns, and —
 - **Redis Pub/Sub delivers to zero subscribers during a rolling gateway deploy without warning.** Because Pub/Sub has no backlog (§4.c), a subscriber that briefly drops during a deploy — even for milliseconds — misses whatever was published in that window, silently. The mitigation is architectural, not a broker setting: clients treat every reconnect as "re-fetch current state from §4.d's live store," never "resume from where the stream left off," so a missed Pub/Sub message is never actually consequential.
 - **A friend removed from someone's sharing list mid-session keeps receiving updates until their gateway processes the unsubscribe.** §4.a's `onFriendWentOnline`/consent-change hooks need to fire on every relevant graph mutation, not just at connection time — a consent change that only takes effect on the next reconnect leaves a real, if bounded, window where an ex-friend still sees live location, which is exactly the class of bug §9 War Story 2 treats as Sev-1.
 - **Suppressing "no material movement" (§4.e) can be over-tuned into suppressing real movement inside a dense urban cell.** A geohash-7 cell (~153m x 153m, per [`../geospatial_indexing/geospatial_indexing.md`](../geospatial_indexing/geospatial_indexing.md) §6.2) can contain an entire city block — a friend who walked from one end of that block to the other has "moved," in any sense a viewer cares about, without changing cell. The fix is comparing against the last *pushed* fix's exact coordinates via haversine distance (§4.e's `haversine_m`), using the cell only as a first-pass filter, never as the sole movement signal.
-- **The adaptive interval (§4.b, §4.g) and the presence heartbeat (§4.h) are easy to accidentally couple, and shouldn't be.** An early implementation reused the location-update send as the heartbeat signal, on the reasoning that "if they're sending a location, they're obviously online" — which meant a stationary user backed off to a 4-minute location interval (§4.b) also silently backed off to a 4-minute presence refresh, well past the 45-second `PRESENCE_TTL` (§4.h), flipping stationary users to "offline" during exactly the state that should be the most stable. The fix: **presence heartbeats run on their own fixed cadence, independent of the adaptive location-update interval** — liveness and position are different questions with different acceptable staleness windows, and collapsing them onto one signal ties the more time-sensitive one (presence) to the less time-sensitive one's back-off schedule.
+- **The adaptive interval (§4.b, §4.g) and the presence heartbeat (§4.h) are easy to accidentally couple, and shouldn't be.** An early implementation reused the location-update send as the heartbeat signal, on the reasoning that "if they're sending a location, they're obviously online" — which meant a stationary user backed off to a 4-minute location interval (§4.b) also silently backed off to a 4-minute presence refresh, well past the 55-second `PRESENCE_TTL` (§4.h), flipping stationary users to "offline" during exactly the state that should be the most stable. The fix: **presence heartbeats run on their own fixed cadence, independent of the adaptive location-update interval** — liveness and position are different questions with different acceptable staleness windows, and collapsing them onto one signal ties the more time-sensitive one (presence) to the less time-sensitive one's back-off schedule.
 - **Precision reduction (§4.f) applied only to the served response, not to what the client caches, leaves a stale full-precision value sitting on-device after a friend downgrades from "precise" back to bucketed sharing.** If an earlier session cached an exact pin under the old grant, revoking "precise location" (while leaving ordinary mutual sharing on) needs to also signal the client to discard that cached exact value, not just stop sending new ones — otherwise a viewer who never re-opens the map for that friend keeps seeing the last exact position indefinitely, technically consistent with what the server currently sends but not with what the friend actually agreed to going forward.
 
 ---
@@ -787,7 +792,7 @@ Any incident this finds pages on-call at the Sev-1 priority §8 assigns, and —
 | Tier | Peak load | Sizing basis | Provisioned capacity |
 |---|---|---|---|
 | Connection gateways | 12M concurrent connections | ~50K stable connections/instance | ~240 instances, per-region |
-| Location ingest service | 137,500 updates/sec | Stateless, CPU-bound on consent check + suppression check | Horizontally trivial; scales with ingest QPS directly |
+| Location ingest service | 137,500 updates/sec | Stateless, CPU-bound on Ghost Mode and suppression checks | Horizontally trivial; scales with ingest QPS directly |
 | Pub/Sub fan-out | 825,000 deliveries/sec | O(subscriber-count) per publish; sharded by publishing user | Sized off fan-out, not ingest — the 6x multiplier from §2 |
 | Live-location store | 137,500 writes/sec, ~2.4GB data | Write-rate and connection-count bound, not memory | Sharded primary + read replicas |
 | Presence registry | ~480,000 heartbeat writes/sec | Write-rate bound; small per-key payload | Dedicated cluster, isolated from the live-location store |
@@ -807,8 +812,8 @@ Scaling this same architecture from §2's 12M-concurrent-sharer assumption to a 
 ## 11. Interview Discussion Points
 
 **Q: Why doesn't this design run a "find nearby friends" geo-search the way Uber or a proximity service would?**
-**Short:** The recipient set is already known: it is the sender's online mutual friends, found by a friend-graph lookup at publish time, so no spatial search is needed.
-A: Because the recipient set is already known — it's the sender's mutual, currently-online friend list, resolved by a friend-graph lookup at publish time (§3, §5), not by scanning a spatial index over the whole connected population. A geo-search would answer a question this system never needs to ask, at a cost proportional to the searched population rather than the actual friend-count.
+**Short:** The recipient set is already known: it is the sender's online mutual friends, found from the friend graph when the gateway builds subscriptions, so no spatial search is needed.
+A: Because the recipient set is already known — it's the sender's mutual, currently-online friend list, resolved from the friend graph for gateway subscriptions (§3, §5), not by scanning a spatial index over the whole connected population. A geo-search would answer a question this system never needs to ask, at a cost proportional to the searched population rather than the actual friend-count.
 
 **Q: What's the actual multiplier between ingest QPS and fan-out QPS in this design, and why does it matter for capacity planning?**
 **Short:** About 6x: 137,500 ingested updates/sec become 825,000 pushes/sec, so sizing the Pub/Sub and gateway tiers off ingest under-provisions them sixfold.
@@ -842,9 +847,9 @@ A: The design treats every reconnect as "re-fetch current state from the live-lo
 **Short:** The live store expires with no durable backstop on purpose: no legitimate need for a friend's trail exists, and logging it would cost about a terabyte a day.
 A: Point to §4.d and §2: the live-location store is TTL-expiring with no durable backstop by design, both because there's no legitimate ongoing need for a friend's historical trail (unlike Uber's per-trip GPS trace, which exists for receipts and disputes) and because the storage cost of logging it (§2's worked arithmetic, upward of a terabyte a day at this design's scale) would be substantial for a feature whose entire value proposition is "right now."
 
-**Q: Why does this design put mutual consent enforcement in the ingest path rather than filtering at read time?**
-**Short:** Enforcing consent at publish means an unauthorized viewer's gateway is never subscribed, so no data is ever delivered and then hidden downstream.
-A: Enforcing at publish time (§4.b's `ingest()`) means an unauthorized viewer's gateway is never subscribed to that channel in the first place (§4.a) — there's no window where the data was technically delivered but supposed to be hidden downstream. §9 War Story 2 is exactly the failure mode of putting a privacy control somewhere other than the single choke point every code path is forced through.
+**Q: Where does this design enforce mutual consent for live updates?**
+**Short:** Gateways subscribe eligible friends and must check consent before forwarding updates from any stale subscription.
+A: The ingest path publishes to one channel per sender. Gateway subscriptions determine recipients. Recheck consent before forwarding, and remove the subscription when the consent change arrives.
 
 **Q: How would this design change if "nearby friends" needed to support discovering non-friends nearby too (a dating-app-adjacent feature)?**
 **Short:** Recipient discovery becomes a true geo-search over an open population, so the friend-graph fan-out goes and a geo-index query returns to the hot path.
@@ -867,8 +872,8 @@ A: It's functional but deprecated as of Redis 6.2.0, in favor of `GEOSEARCH` (al
 A: A connection can outlive its usefulness on the transport layer — a phone that lost signal mid-session doesn't always trigger a clean TCP close, so "does the gateway still hold a connection object" can say yes well after the user is actually unreachable. A heartbeat-refreshed, short-TTL presence registry (§4.h) fails safe: silence for longer than the TTL defaults to offline, rather than requiring an explicit close signal that an already-dead connection can't reliably send.
 
 **Q: What went wrong in §9 War Story 3, and why wasn't tightening the presence TTL further the obvious fix once flapping was noticed?**
-**Short:** The TTL equaled the heartbeat interval, so one delayed heartbeat flipped users offline, and the fix widened it to 45 seconds against a 25-second heartbeat.
-A: The TTL was already too tight — set equal to the heartbeat interval, so a single delayed heartbeat (ordinary network jitter, not a real disconnect) was enough to expire it. Tightening further would have made flapping worse, not better; the actual fix was widening the TTL relative to the heartbeat interval (§4.h's 45s TTL against a 25s heartbeat) so the registry has margin to absorb routine jitter before concluding a user is actually gone.
+**Short:** The TTL equaled the heartbeat interval, so one delayed heartbeat flipped users offline, and the fix widened it to 55 seconds against a 25-second heartbeat.
+A: The TTL was already too tight — set equal to the heartbeat interval, so a single delayed heartbeat (ordinary network jitter, not a real disconnect) was enough to expire it. Tightening further would have made flapping worse, not better; the actual fix was widening the TTL relative to the heartbeat interval (§4.h's 55s TTL against a 25s heartbeat) so the registry has margin to absorb routine jitter before concluding a user is actually gone.
 
 **Q: How would you detect that a consent-enforcement bug has leaked a friend's location to an unauthorized viewer, and what would you do about it?**
 **Short:** A background sampler compares live subscriptions with the consent graph, force-unsubscribes any drift, pages privacy on-call, and leaves user disclosure to a human.
@@ -887,16 +892,16 @@ A: Bucketing at the server (§4.f) controls what's sent, not what a client alrea
 A: The direct measurement is straightforward — tag every fan-out event at publish time with whether the recipient's presence record (§4.h) reports a different region than the publisher's, and track that ratio continuously rather than trusting the design-time assumption indefinitely. If the real cross-region share is meaningfully higher than assumed — a product with a more globally distributed friend graph than a typical case — §10's "~10% of fan-out volume" sizing for the cross-region relay under-provisions that tier specifically, while the same-region Pub/Sub tier is correspondingly over-provisioned; the fix is re-deriving §10's relay sizing from the measured ratio rather than the assumed one, not a change to the architecture itself.
 
 **Q: This design's write path (§4.b) never checks whether the friend list itself changed between two consecutive updates — could that cause a stale set of recipients to receive a push?**
-**Short:** No, because the online mutual-friend list is resolved fresh from the consent graph and presence registry on every publish, with no cache to go stale.
-A: No, and the reason is what makes `onlineMutualFriendsOf()` (§4.b, §4.h) safe to call fresh on every single publish rather than cached across calls: it's resolved from the live consent graph and presence registry at the moment of that specific publish, not carried over from a previous one. A friend removed a second ago simply isn't in the list `ingest()` resolves this time — there's no stale cached recipient set to go wrong, because there's no cache in that path to begin with; the cost of resolving it fresh every time is a handful of lookups against a small (~15-entry) friend list, cheap enough that caching it would be optimizing a part of the system that was never actually slow.
+**Short:** A revoked subscription can persist until the gateway processes the change, so check consent before forwarding.
+A: Yes. The publish call uses a sender channel, and existing subscriptions determine delivery to gateways. The gateway must check current consent before sending to the client, even if the unsubscribe message has yet to arrive.
 
 **Q: If you had to cut one component from this design to ship an MVP faster, which would you cut, and what would you tell stakeholders about the tradeoff?**
 **Short:** Cut the cross-region relay, because those pairs can fall back to last known location, while consent, presence and the TTL store are load-bearing for safety.
 A: The cross-region relay (§4.i) is the one component whose absence degrades gracefully rather than breaks anything — a first version could simply not deliver live updates to a cross-region friend pair (falling back to "last known location, tap to refresh" for that pair specifically) while every same-region pair, the assumed ~90% majority (§2, §4.i), works exactly as designed. Every other component — consent enforcement (§4.b, §4.f), the presence registry (§4.h), and the TTL-expiring live-location store (§4.d) — is load-bearing for correctness or privacy, not a scope-reduction candidate; cutting any of those doesn't ship a smaller MVP, it ships a version of the product with a real safety gap.
 
 **Q: Does the fact that this design holds no durable location history simplify anything about handling a user's data-deletion request?**
-**Short:** Yes, because the TTL-expiring live record is the only place a fix is written, so expiry satisfies deletion without a pipeline into backups or analytics.
-A: Yes, structurally rather than as a bolted-on compliance feature: because §4.d's live-location record is the only place a fix is ever written, and it TTL-expires on its own with no durable backstop (§2, §5), a deletion request is satisfied by that expiry rather than requiring a deletion pipeline that reaches into backups, replicas, and any downstream analytics copies. A design that durably logged every fix (§2's counterfactual storage arithmetic) would need to build and maintain that pipeline as ongoing operational surface; this design never has that surface to maintain in the first place.
+**Short:** The service holds only a live fix, but deletion also requires clients to clear cached positions.
+A: Remove the live location from the server and send an invalidation to clients. A disconnected client must expire its cached position locally and verify access on reconnect. Server TTL expiry alone cannot clear a client cache.
 
 **Q: What does the consent-change audit log (§4.f) store, and why doesn't keeping it undermine the "no historical trail" privacy default?**
 **Short:** It stores only when sharing between two user IDs was granted, revoked or changed tier, never a coordinate, so it cannot rebuild anyone's location trail.
@@ -913,7 +918,7 @@ A: It records *when a sharing relationship changed state* — granted, revoked, 
 - **The far end of the connection-density range for a persistent-connection fleet (Erlang/OTP ~2M connections/server) (§2)** -> [`./design_whatsapp.md`](./design_whatsapp.md)
 - **Consistent-hash-ring sticky routing underlying the connection gateway assignment (§3, §4.a)** -> [`../consistent_hashing/consistent_hashing.md`](../consistent_hashing/consistent_hashing.md)
 - **Per-identity rate limiting layered under the precision-reduction anti-triangulation defense (§4.f)** -> [`../rate_limiting/rate_limiting.md`](../rate_limiting/rate_limiting.md)
-- **AuthZ-by-default framing underlying mutual consent enforcement at the ingest choke point (§1, §4.f, §9 War Story 2)** -> [`../security_and_auth/security_and_auth.md`](../security_and_auth/security_and_auth.md)
+- **AuthZ-by-default framing underlying mutual consent checks at the gateway (§1, §4.f, §9 War Story 2)** -> [`../security_and_auth/security_and_auth.md`](../security_and_auth/security_and_auth.md)
 - **Durable-queue alternative to at-most-once Pub/Sub fan-out, and when that tradeoff would flip (§4.c, §5, §7)** -> [`../message_queues/message_queues.md`](../message_queues/message_queues.md)
 - **The in-memory-fronting-durable-store pattern this design deliberately does NOT use for live location, contrasted directly (§4.d, §5)** -> [`./design_flash_sale_ticketing.md`](./design_flash_sale_ticketing.md)
 - **Back-of-the-envelope QPS/storage/connection estimation methodology underlying every derivation in §2** -> [`../capacity_estimation/capacity_estimation.md`](../capacity_estimation/capacity_estimation.md)

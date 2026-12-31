@@ -42,7 +42,7 @@ Now add the accounting. When the post office hands an envelope to a courier, it 
 
 **Acknowledgement is per message, and it is the unit of delivery accounting.** A message delivered but not acknowledged is *unacked*: still owned by the queue, invisible to other consumers, automatically requeued if the channel or connection dies. Nothing in the system is offset-based except streams.
 
-**Durability is three independent switches, and all three must be on.** A durable exchange, a durable queue, and a persistent message (`delivery_mode=2`, or `durable=true` in AMQP 1.0). Miss any one and the message does not survive a broker restart. Miss *publisher confirms* on top of that and you do not even know whether it made it to disk.
+**Durability.** For a classic queue, use a durable queue and a persistent message (`delivery_mode=2`, or `durable=true` in AMQP 1.0). A durable exchange preserves routing across restarts. Use publisher confirms to check that the broker handled the publish.
 
 **Replication is Raft or nothing.** Quorum queues and streams replicate through Raft and require an online majority. Classic queues do not replicate at all. There is no third option since 4.0.
 
@@ -346,7 +346,7 @@ Connection connection = factory.newConnection("order-service-publisher");
 
 A channel is a lightweight virtual session multiplexed over the connection. Every frame carries a channel id, and the broker keeps per-channel state: the prefetch limit that each new consumer gets, the publisher-confirm sequence number, the transaction state, and the set of delivery tags currently outstanding. Channels are cheap on the wire and *not free on the broker* — each one is Erlang processes and memory — so both extremes are wrong. Opening a channel per message is churn; RabbitMQ's own guidance is that a channel-open rate consistently above **100/second** signals bad connection management, and `channel_max` plus `channel_max_per_node` exist to cap the damage.
 
-The non-thread-safety is structural, not an implementation detail. Publishing one message means writing three frames in order on the same channel id:
+The non-thread-safety is structural, not an implementation detail. Publishing a message writes the method, content header, and any body frames in order on one channel ID. Publishing one message means writing three frames in order on the same channel id if its body occupies one frame.
 
 ```
 +---------------------------+
@@ -429,7 +429,7 @@ Headers exchanges are the right answer when the routing dimensions are genuinely
 
 `confirm.select` puts a channel into confirm mode. From then on every published message gets a monotonically increasing sequence number on that channel, and the broker replies `basic.ack` once it has taken responsibility: for a transient message that means routed and enqueued; for a persistent message on a durable queue it means written to disk; for a quorum queue it means committed by a Raft majority. A `basic.nack` means the broker could not take responsibility — the message is lost and it is your job to republish.
 
-Confirms are **asynchronous and can be batched**: the `multiple` flag on an ack means "and every sequence number below this one." That is what makes them fast, and it is what makes the naive usage slow:
+Confirms are **asynchronous and can be batched**: the `multiple` flag on an ack means "this sequence number and all outstanding lower sequence numbers." That is what makes them fast, and it is what makes the naive usage slow:
 
 ```java
 // SLOW - one synchronous round trip per message. This is confirms used as if
@@ -565,7 +565,7 @@ Size it from latency, not from taste:
 
   Example - slow handler, external HTTP call:
     processing time = 2 s, RTT = 1 ms
-    prefetch >= (0.001 + 2) / 2 = 1.0005  ->  prefetch 1 or 2 is CORRECT here.
+    prefetch >= (0.001 + 2) / 2 = 1.0005  ->  prefetch 2 meets the inequality. Prefetch 1 limits in-flight work.
     A prefetch of 250 would park 249 messages in one worker's memory for
     over 8 minutes while its peers idle.
 ```
@@ -842,9 +842,9 @@ Most of the AMQP 0-9-1 property table is opaque metadata that RabbitMQ carries a
 
 | Property | Broker behaviour |
 |----------|------------------|
-| `delivery_mode` | **Read.** `2` = persistent, `1` = transient. This is the message half of the three durability switches |
+| `delivery_mode` | **Read.** `2` = persistent, `1` = transient. Use persistent mode for restart survival in durable classic queues |
 | `expiration` | **Read.** Per-message TTL in milliseconds, as a *string*. Subject to the head-of-queue evaluation trap |
-| `priority` | **Read.** Only meaningful on a queue declared with `x-max-priority` |
+| `priority` | **Read.** Used by classic queues with `x-max-priority` and by quorum queues without that argument |
 | `user_id` | **Read and validated.** If set, it must equal the connection's authenticated username or the broker rejects the publish with `PRECONDITION_FAILED` |
 | `reply_to` | **Read** only in the direct reply-to case; otherwise it is a convention between your services |
 | `content_type`, `content_encoding`, `correlation_id`, `message_id`, `timestamp`, `type`, `app_id`, `headers` | **Opaque.** Carried verbatim, never interpreted (except `headers`, which a headers exchange matches on) |
@@ -890,7 +890,7 @@ Both move messages between brokers; they are not interchangeable.
 
 **Shovel** is a broker-side client: it consumes from a source queue on broker A and republishes to an exchange on broker B, with its own acknowledgement and reconnection logic. It is a point-to-point pipe, configured statically or dynamically, and it is the right tool for one-directional transfer — draining a DLQ into a central cluster, migrating a queue during a cutover, or bridging a legacy broker. 4.2 added a "local" shovel protocol for efficient intra-cluster moves.
 
-**Federation** links *exchanges* or *queues* across brokers and propagates the topology: a federated exchange on the downstream broker recreates the upstream's bindings so only messages someone actually wants cross the link. That makes it the right tool for fan-out across regions where each region has different interests, and it tolerates the upstream being unreachable.
+**Federation** links *exchanges* or *queues* across brokers and propagates the topology: exchange federation copies downstream bindings to the upstream so it can forward matching messages. That makes it the right tool for fan-out across regions where each region has different interests, and it tolerates the upstream being unreachable.
 
 Rule of thumb: **Shovel when you know both endpoints and the direction; Federation when you want the bindings to decide what crosses the link.**
 
@@ -918,7 +918,7 @@ rabbitmqctl list_consumers queue_name channel_pid ack_required prefetch_count
 
 # Quorum queue specifics
 rabbitmq-queues quorum_status orders.processing        # leader, members, commit index
-rabbitmq-queues check_if_node_is_quorum_critical       # would draining this node lose quorum?
+rabbitmq-diagnostics check_if_node_is_quorum_critical       # would draining this node lose quorum?
 rabbitmq-queues grow rabbit@node-4 all                 # add a member to every QQ
 rabbitmq-queues shrink rabbit@node-2                   # remove members before decommissioning
 
@@ -1009,7 +1009,7 @@ rabbitmqctl enable_feature_flag all
 rabbitmqctl list_feature_flags name state | grep -v enabled   # must be empty
 ```
 
-Enabling `khepri_db` migrates all metadata from Mnesia to Khepri. Doing it as an explicit step on a healthy 4.2 cluster is a controlled operation you can watch; letting a 4.3 node do it during boot means the migration happens inside your upgrade window, on a node that is not yet serving traffic, with no easy way back. The release notes recommend the explicit route for exactly that reason.
+Enabling `khepri_db` migrates all metadata from Mnesia to Khepri. Enable `khepri_db` and complete the migration on the 4.2 cluster before upgrading to 4.3.
 
 A realistic 3.13 → 4.3 path is therefore three hops, not one: 3.13.7 → latest 4.1.x → latest 4.2.x (enable all flags including `khepri_db`) → 4.3.x. Before the first hop, you must have already migrated off mirrored classic queues, because 4.0 removes them. Going on to 4.4 is one more hop from the latest 4.3.x; if the same window also moves Erlang to OTP 28 or 29, upgrade to 4.3.7 or later first, because that is the first 4.3 patch that supports those Erlang series.
 
@@ -1166,7 +1166,7 @@ The bottom two rows are the same tradeoff Kafka makes, arrived at from the Rabbi
 A Python service opened a `BlockingConnection`, published one message, and closed it, inside a request handler. Under load the broker showed thousands of connections per minute and its CPU sat at 90% doing nothing but TLS handshakes and connection setup. Each AMQP connection costs a TCP handshake, an optional TLS handshake, a SASL exchange, and several Erlang processes on the broker; the actual publish is a rounding error next to that. Fix: one long-lived connection per process, a channel per thread (or a small channel pool), and `automaticRecovery` to handle reconnects. The measurable signal is `connection_created` rate in the management UI — if it is not near zero in steady state, this is your bug.
 
 **Pitfall 2 — Sharing a channel across threads.**
-A Java service used a single `Channel` field on a Spring singleton and published from the HTTP request threads. It worked in staging with one user and produced `UNEXPECTED_FRAME` connection errors under concurrency, roughly once per thousand publishes, each one killing the connection and every consumer on it. The cause is in §6: a publish is three frames on one channel id, and two threads interleaving them corrupts the stream. Fix: `ThreadLocal<Channel>`, a pooled channel with strict checkout, or a client abstraction that owns the serialisation (Spring's `RabbitTemplate` handles this for you — the bug is almost always hand-rolled code).
+A Java service used a single `Channel` field on a Spring singleton and published from the HTTP request threads. It worked in staging with one user and produced `UNEXPECTED_FRAME` connection errors under concurrency, roughly once per thousand publishes, each one killing the connection and every consumer on it. The cause is in §6: a publish uses a method frame, a header frame, and any body frames on one channel. Two threads can interleave those frames and corrupt the stream. Fix: `ThreadLocal<Channel>`, a pooled channel with strict checkout, or a client abstraction that owns the serialisation (Spring's `RabbitTemplate` handles this for you — the bug is almost always hand-rolled code).
 
 **Pitfall 3 — Unbounded prefetch turning ten workers into one.**
 
@@ -1232,7 +1232,7 @@ A retry service consumed from a DLQ and republished with the original message's 
 **CLI**
 - `rabbitmqctl` — node and cluster control, users, vhosts, policies, feature flags.
 - `rabbitmq-diagnostics` — health checks and observability. `check_running`, `check_local_alarms`, `check_port_connectivity` are the probe-worthy ones; `node_health_check` is deprecated.
-- `rabbitmq-queues` — quorum queue operations: `quorum_status`, `grow`, `shrink`, `check_if_node_is_quorum_critical`.
+- `rabbitmq-queues` — quorum queue operations: `quorum_status`, `grow`, and `shrink`.
 - `rabbitmq-streams` — stream operations: `stream_status`, `add_replica`, `delete_replica`.
 - `rabbitmq-plugins` — enable/disable plugins.
 - **rabbitmqadmin v2** — the standalone Rust CLI over the HTTP API, for scripting topology and exports. The v1 Python script's download endpoint was removed in 4.3.
@@ -1276,7 +1276,7 @@ Classic queue mirroring — the `ha-mode`, `ha-params`, `ha-sync-mode` policy fa
 **Q: Why is an AMQP channel not thread-safe?**
 **Short:** Publishing is a sequence of frames on one channel id, so two threads interleaving frames corrupts the stream and the broker closes the connection.
 
-Because a single logical publish is three frames written in order on the same channel id — a method frame, a content header frame, and one or more body frames. If two threads publish concurrently on one channel their frames interleave, the broker receives a header frame where it expects a body frame, and it terminates the connection with a framing error. There is no protocol-level recovery. There is a second, quieter reason too: publisher-confirm sequence numbers and transaction state are per channel, so two threads on one channel cannot tell which confirm belongs to which publish. The rule is one channel per thread, or a pool with strict checkout; connections are the expensive object and are safe to share, channels are the cheap object and are not.
+One publish writes a method frame, a content header frame, and any body frames on one channel ID. If two threads publish concurrently on one channel their frames interleave, the broker receives a header frame where it expects a body frame, and it terminates the connection with a framing error. There is no protocol-level recovery. There is a second, quieter reason too: publisher-confirm sequence numbers and transaction state are per channel, so two threads on one channel cannot tell which confirm belongs to which publish. The rule is one channel per thread, or a pool with strict checkout; connections are the expensive object and are safe to share, channels are the cheap object and are not.
 
 **Q: How do publisher confirms differ from AMQP transactions, and why are transactions about 250 times slower?**
 **Short:** Confirms are asynchronous and batched; a transaction commit is a synchronous fsync round trip per message, so the rate is bounded by latency.
@@ -1338,10 +1338,10 @@ Rejection (`basic.nack` or `basic.reject` with `requeue=false`), expiry (per-mes
 
 It does not match, and this is the single most common routing bug. In a topic binding key, `*` matches **exactly one** dot-separated word and `#` matches **zero or more**. So `order.*` matches `order.created` and `order.shipped` but never `order.created.eu`, which has three words. The binding people actually want is `order.#`. Working through the same routing key: `order.#` matches, `order.*.eu` matches, `#.eu` matches, `order.created.#` matches, and `order.created` alone does not because the binding is shorter with no wildcard to absorb the remainder. Internally RabbitMQ evaluates this against a trie rather than scanning bindings, and 4.3 replaced the Khepri topic routing projection with a trie backed by an `ordered_set` ETS table, which is what keeps topic exchanges with tens of thousands of bindings fast.
 
-**Q: What are the three switches required for a message to survive a broker restart?**
-**Short:** A durable exchange, a durable queue, and a persistent message — plus publisher confirms if you want to know it worked.
+**Q: What does a queued message need to survive a broker restart?**
+**Short:** On a classic queue, a persistent message needs a durable queue to survive a broker restart.
 
-A durable exchange, a durable queue, and a persistent message (`delivery_mode=2` in AMQP 0-9-1, or `durable=true` in AMQP 1.0 — note that 4.2 changed AMQP 1.0 messages without an explicit durability header to default to non-durable, per spec). Miss any one and the message is gone on restart. And durability alone is not a guarantee to the *publisher*: without publisher confirms, `basic.publish` is fire-and-forget and returns before the broker has written anything, so a broker crash in that window loses the message with no error anywhere. The complete recipe is all three switches plus asynchronous confirms with a bounded in-flight window and republish on nack. For quorum queues the confirm additionally means a Raft majority has the entry on disk, which is a materially stronger statement than "written to one node."
+A durable classic queue preserves persistent messages (`delivery_mode=2` in AMQP 0-9-1 or `durable=true` in AMQP 1.0). RabbitMQ quorum queues persist messages regardless of delivery mode. Durable exchanges preserve routing for future publishes. And durability alone is not a guarantee to the *publisher*: without publisher confirms, `basic.publish` is fire-and-forget and returns before the broker has written anything, so a broker crash in that window loses the message with no error anywhere. Use asynchronous confirms with a bounded in-flight window and republish on nack. For quorum queues the confirm additionally means a Raft majority has the entry on disk, which is a materially stronger statement than "written to one node."
 
 **Q: When would you pick a stream over a quorum queue?**
 **Short:** When multiple consumers need the same messages, when you need replay, or when a slow consumer must not cost you the data.
@@ -1384,9 +1384,9 @@ Because durability describes what the broker does after it accepts the message, 
 `x-overflow` decides what happens when a queue hits `x-max-length` or `x-max-length-bytes`. The default, `drop-head`, discards the **oldest** message to make room for the new one — in a FIFO work queue that is the item that has been waiting longest and is most likely to be someone's overdue order, and it happens with no error and no notification unless a dead-letter exchange is configured to catch the `maxlen` reason. `reject-publish` refuses the new message instead and nacks the publisher, turning the cap into real backpressure; `reject-publish-dlx` also dead-letters the refused message. Use `reject-publish` for anything that matters and reserve `drop-head` for telemetry where the newest sample genuinely supersedes the oldest. Note also that `x-dead-letter-strategy: at-least-once` on a quorum queue requires `reject-publish`, because durable dead-lettering cannot coexist with silently dropping the head.
 
 **Q: How do you use message priorities correctly?**
-**Short:** Declare a small `x-max-priority` and expect no preemption — a separate queue with dedicated consumers is the more reliable way to protect urgent work.
+**Short:** Set a small `x-max-priority` for classic queues and use dedicated consumers when urgent work needs its own capacity.
 
-Declare the queue with `x-max-priority` set to a **small** number of levels — a handful, never 255, since each level costs internal structure and memory and nobody uses more than a few. Then expect two things that surprise people. Priority **does not preempt**: a message already delivered stays with its consumer, so an urgent message arriving at a pool with prefetch 250 can wait behind up to 250 low-priority messages per consumer. And priority is **per queue**, so it does nothing about contention with work in other queues. RabbitMQ 4.3 improved the quorum queue story here with strict priorities, per-priority message counts, correct redelivery ordering and priority-aware expiration. Even so, when urgent work must have guaranteed capacity, the more reliable design is a separate queue with its own dedicated consumers rather than a priority level competing for the same prefetch window.
+For classic queues, set a small `x-max-priority`. Each level adds memory and processing cost. Quorum queues in RabbitMQ 4.3 enable priorities 0 through 31 by default. Then expect two things that surprise people. Priority **does not preempt**: a message already delivered stays with its consumer, so an urgent message arriving at a pool with prefetch 250 can wait behind up to 250 low-priority messages per consumer. And priority is **per queue**, so it does nothing about contention with work in other queues. RabbitMQ 4.3 improved the quorum queue story here with strict priorities, per-priority message counts, correct redelivery ordering and priority-aware expiration. Even so, when urgent work must have guaranteed capacity, the more reliable design is a separate queue with its own dedicated consumers rather than a priority level competing for the same prefetch window.
 
 **Q: What is the claim-check pattern and when do you need it with RabbitMQ?**
 **Short:** Store a large payload in object storage and publish only a reference, keeping big blobs out of the broker's memory and Raft log.
@@ -1431,7 +1431,7 @@ In 3.13 AMQP 1.0 was a plugin that translated every message into an AMQP 0-9-1 m
 - Cap every queue with `x-max-length` or `x-max-length-bytes`, and set `x-overflow: reject-publish` unless the data is genuinely disposable. The `drop-head` default deletes the oldest message, silently.
 - Express anything you might want to change later as a **policy**, not a queue argument. Arguments are immutable and beat policies for the same setting.
 - Set `default_queue_type` on each vhost so a client that forgets `x-queue-type` gets a quorum queue rather than a non-replicated classic one.
-- Keep `x-max-priority` small — a handful of levels, never 255 — and prefer a separate queue with its own consumers when high-priority work needs guaranteed capacity.
+- Keep `x-max-priority` small on classic queues and prefer a separate queue with its own consumers when high-priority work needs guaranteed capacity.
 - Use direct reply-to (`amq.rabbitmq.reply-to`) for RPC. A temporary queue per request is topology churn; a shared reply queue makes every client filter everyone else's replies.
 - Do not blanket-copy message properties when relaying. `user_id` is validated by the broker against the connection's authenticated user and will fail closed.
 
@@ -1551,4 +1551,4 @@ Consumer changes: `basicQos(50)` sized from a 25 ms average handler on a sub-mil
 | `UNEXPECTED_FRAME` drops | Several per day | 0 |
 | Consumer utilisation | 2 of 12 pods doing all the work | Even across 12 pods |
 
-**What made this a case study rather than a bug report** is that the most damaging finding produced no error anywhere. Unroutable messages were acked. The `ha-all` policy was accepted. Both looked like success. The two habits that would have caught either one cost nothing to adopt: publish with `mandatory=true` or through an exchange with an alternate exchange from day one, and after every major upgrade verify behaviour with `list_queues name type` rather than trusting that a configuration which is still accepted is still doing something.
+**What made this a case study rather than a bug report** is that the most damaging finding produced no error anywhere. The publisher saw TCP acknowledgments and had no AMQP publisher confirms. The `ha-all` policy was accepted. Both looked like success. The two habits that would have caught either one cost nothing to adopt: publish with `mandatory=true` or through an exchange with an alternate exchange from day one, and after every major upgrade verify behaviour with `list_queues name type` rather than trusting that a configuration which is still accepted is still doing something.

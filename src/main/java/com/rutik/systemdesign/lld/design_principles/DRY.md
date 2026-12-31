@@ -216,7 +216,7 @@ classDiagram
 
 **Benefits:**
 - Single place to fix bugs.
-- Consistent behavior guaranteed by design.
+- Callers that use the same version apply the same rule.
 - Easier to understand the system (one canonical place for each rule).
 
 **Costs:**
@@ -237,7 +237,7 @@ classDiagram
 
 **Use DRY when:**
 - Two or more places encode the same business rule, and a change to the rule must reach all of them.
-- The same constant, schema field or configuration value appears in more than one file.
+- The same constant, field, or configuration value appears in more than one file and encodes the same decision.
 - A bug fix was already applied to one copy and missed in another.
 
 **Do NOT apply DRY when:**

@@ -70,7 +70,7 @@ then move w5 1.45,3.45
 then paint w5 red
 
 > The failed word comes back. So the gateway tells the GPU: stop.
-quote Propagate the cancellation to the worker so the GPU slot frees immediately
+quote the server sends a cancellation so the worker can release its slot
 move w5 2,3
 then hide w5
 send G P[0] "stop" red
@@ -78,7 +78,7 @@ then hide oa
 set t "reader gone: the gateway stops the GPU"
 
 > Cem asks and gets the free place. No GPU time goes to a reader who left.
-quote so the worker stops generating and the slot frees immediately
+quote so the worker can stop generation and release the slot once it handles the cancellation
 show C
 then send C G "ask"
 then show oc from G

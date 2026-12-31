@@ -546,7 +546,7 @@ the first `size`. There is no need for one cursor per author.
 **Asking for newer posts is the harder direction.** A client that has post 100 asks for posts above 100. A slow fan-out can
 deliver post 98 after that answer. The client never asks for 98 again, because its position is already higher. Two fixes:
 
-- Ask from `newest - overlap`, where the overlap is longer than the p99 delivery time, and let the client drop repeats.
+- Ask for posts from the newest seen post time minus a time overlap. Drop repeats by post ID. Posts that arrive later than the overlap can still be missed.
 - Give each inbox its own arrival counter, and use that counter for "what is new". Keep the post id for scrolling down.
 
 **Gaps.** If a reader returns after a day, the newest page and the old page do not touch. Return a marker, and let the client
@@ -884,7 +884,7 @@ packed array and updates it with a server-side script.
 all pushed authors            109,000 inserts/s
 active followers only (40%)    44,000 inserts/s
 match evening, 3x             131,000 inserts/s     within the 500,000 available
-largest pushed post            50,000 x 40% = 20,000 inserts, under 0.1 s of capacity
+largest pushed post            900 x 40% = 360 inserts, under 1 ms of capacity
 ```
 
 **Step 4: size the reads.** Each open reads one inbox and about 70 pulled authors. Feed servers keep the newest 100 entries

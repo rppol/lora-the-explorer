@@ -224,9 +224,7 @@ flowchart LR
     class Drop src
 ```
 
-*Every span of every open trace sits in RAM for the whole `decision_wait` window — raising
-`num_traces` or lowering `decision_wait` to reduce evictions both raise memory pressure, which is
-the direct cause of the tail-sampling OOM in §10.*
+*The processor buffers pending trace spans until a decision or eviction. Raising `num_traces` can use more memory. Shortening `decision_wait` can reduce pressure but miss late spans.*
 
 ---
 
@@ -341,7 +339,7 @@ processors:
         - 'attributes["http.route"] == "/healthz"'
 
   tail_sampling:
-    decision_wait: 10s          # shorter window = less memory, more risk of premature eviction
+    decision_wait: 10s          # shorter wait can miss late spans
     num_traces: 50000           # circular buffer capacity; sizing drives collector RAM directly
     expected_new_traces_per_sec: 500
     policies:
@@ -359,6 +357,7 @@ connectors:
   # Generates RED metrics FROM the spans the collector already has, so a Timer does not have
   # to be hand-instrumented in every service just to get request-rate/error/duration dashboards.
   spanmetrics:
+    exclude_dimensions: [span.name]
     histogram:
       explicit:
         buckets: [50ms, 100ms, 250ms, 500ms, 1s, 2.5s, 5s]
@@ -470,10 +469,7 @@ truth until it reaches beta or GA.
 
 ## 10. Common Pitfalls
 
-**A minor agent bump silently emptied every HTTP dashboard.** A team pinned
-`opentelemetry-javaagent` to `latest` in their base Docker image. A routine rebuild picked up a
-version that had stabilized HTTP semantic conventions and began emitting `http.request.method`
-instead of `http.method`. No alert fired — the agent didn't error, the spans still exported
+**An HTTP semantic convention switch emptied dashboards that queried `http_method`.** A team set `OTEL_SEMCONV_STABILITY_OPT_IN=http` during an agent rebuild. Spans switched from `http.method` to `http.request.method`. No alert fired — the agent didn't error, the spans still exported
 successfully, they just carried different attribute names. Every Grafana panel and every
 `http_method` PromQL selector kept running, silently matching zero series, and showed flat "no
 data" that three different engineers individually dismissed as a quiet night before someone finally
@@ -533,10 +529,10 @@ A percentile tells you a distribution shape but discards every individual data p
 
 The application side can be correct, with an active span and a `SpanContext` bean that stamps trace and span IDs, and the dots can still be missing. Exemplar storage is a Prometheus feature flag. Without `--enable-feature=exemplar-storage` the server parses each exemplar and drops it, and nothing in the pipeline warns you. The format matters too: the classic text exposition has no field for exemplars, so only an OpenMetrics or protobuf scrape carries them. Prometheus asks for OpenMetrics by default, but a custom scraper or agent may not. To check, run `curl -H 'Accept: application/openmetrics-text; version=1.0.0'` against the metrics endpoint to see the exemplars at the source, then confirm the server flag. Spring Boot auto-configures the `SpanContext` bean when Micrometer Tracing is present, so a hand-written one is rarely the missing piece.
 
-**Q: What happened when a team let their OpenTelemetry Java agent auto-update past a semantic-convention stabilization?**
-**Short:** The agent silently renamed `http.method` to `http.request.method`, and every dashboard querying the old name went quietly blank.
+**Q: What happened when a team switched to the stable HTTP semantic conventions?**
+**Short:** Setting `OTEL_SEMCONV_STABILITY_OPT_IN=http` emptied the dashboards that queried `http_method`.
 
-The agent didn't error and spans kept exporting successfully — they just carried a different attribute key once HTTP conventions stabilized. Every panel and alert built on `http_method` matched zero series and rendered as flat "no data," which is far more dangerous than an error because it looks like a quiet night rather than a broken pipeline. The fix is prevention, not detection: pin the instrumentation agent version like any other dependency, and when you do migrate, set `OTEL_SEMCONV_STABILITY_OPT_IN=<domain>/dup` deliberately so both attribute names coexist while every consumer updates on a schedule you control, instead of finding out from a silent gap in the data.
+The agent didn't error and spans kept exporting successfully — setting `OTEL_SEMCONV_STABILITY_OPT_IN=http` changed the attribute key. Every panel and alert built on `http_method` matched zero series and rendered as flat "no data," which is far more dangerous than an error because it looks like a quiet night rather than a broken pipeline. The fix is prevention, not detection: pin the instrumentation agent version like any other dependency, and when you do migrate, set `OTEL_SEMCONV_STABILITY_OPT_IN=<domain>/dup` deliberately so both attribute names coexist while every consumer updates on a schedule you control, instead of finding out from a silent gap in the data.
 
 **Q: What do the OpenTelemetry semantic-convention stability tiers actually guarantee?**
 **Short:** Stable groups can never revert to a lower tier and their attribute names are locked; unstable tiers can still rename or drop attributes.
@@ -564,9 +560,9 @@ An eBPF profiler attaches at the kernel level and periodically samples the call 
 A tail-sampling decision — keep this trace because it errored or was slow, drop it otherwise — can only be made once all of a trace's spans have arrived somewhere. An agent tier deployed one-per-node has no such guarantee: a single trace's spans, generated by services scattered across many pods and nodes, can land on many different agent instances with no single one seeing the whole trace. The standard fix is a two-tier topology — lightweight agents doing local batching and resource detection forward everything to a smaller, centralized gateway tier, and it's the gateway that runs `tail_sampling`, because it's the only place guaranteed to eventually see every span of every trace.
 
 **Q: Why does buffering whole traces for tail sampling create a memory-sizing problem, and how do you size for it?**
-**Short:** The processor holds every open trace's spans in a circular buffer for the full `decision_wait` window, so memory scales with in-flight trace volume, not average.
+**Short:** The processor buffers pending trace spans until a sampling decision or eviction.
 
-`num_traces` sets the circular buffer's capacity and `decision_wait` (default 30s) sets how long a trace's spans sit in memory before a policy decision fires; every span of every currently-open trace occupies RAM for that whole window. If arrival rate exceeds what the buffer can hold before `decision_wait` elapses, the oldest undecided traces are evicted silently — meaning traces that would have been kept (an error, a slow request) can be dropped simply because the buffer filled first. Size `num_traces` and `expected_new_traces_per_sec` from peak traffic, not steady-state average, and alert on the processor's own dropped/evicted-trace metric rather than discovering the gap after an incident review finds a trace that should exist and doesn't.
+`num_traces` sets the circular buffer's capacity and `decision_wait` (default 30s) sets how long a trace's spans sit in memory before a policy decision fires; the buffer can evict traces before that window ends. If arrival rate exceeds what the buffer can hold before `decision_wait` elapses, the oldest undecided traces are evicted silently — meaning traces that would have been kept (an error, a slow request) can be dropped simply because the buffer filled first. Size `num_traces` and `expected_new_traces_per_sec` from peak traffic, not steady-state average, and alert on the processor's own dropped/evicted-trace metric rather than discovering the gap after an incident review finds a trace that should exist and doesn't.
 
 **Q: How do you stop paying twice for the same telemetry — once for spans, once for hand-instrumented request metrics?**
 **Short:** Use the `spanmetrics` connector to derive RED metrics directly from spans already flowing through the collector.
@@ -638,12 +634,8 @@ distinct raw, un-templated request paths (real IDs left in the URL, e.g. `/order
 were also present in span attributes and were being fed into `spanmetrics`'s dimension set
 alongside the route template.
 
-**The arithmetic.** With the raw path attribute included, `spanmetrics` was generating one metric
-series per unique `(path, method, status_class)` combination: `500 raw paths × 4 methods ×
-6 status classes = 12,000` series from a single connector, for 25 logical endpoints. Adding a
-`transform` processor ahead of `spanmetrics` to drop the raw `url.path` attribute wherever
-`http.route` was already populated (the config in §6) left only the 25 real templates in the
-dimension set: `25 templates × 4 methods × 6 status classes = 600` series. That is a
+**The arithmetic.** For one metric, with all other labels held fixed, `spanmetrics` generated one series per `(path, method, status_class)` combination: `500 raw paths × 4 methods ×
+6 status classes = 12,000` series from a single connector, for 25 logical endpoints. The team grouped by route template, removed raw-path dimensions, and excluded `span.name` because it contained raw paths. They kept spans without a route in the trace pipeline and omitted them from the connector. With the other labels still fixed, the connector used only the 25 route templates: `25 templates × 4 methods × 6 status classes = 600` series. That is a
 `12,000 / 600 = 20×` reduction in active series from this one connector, achieved entirely at the
 collector — zero application code changed, zero services redeployed.
 

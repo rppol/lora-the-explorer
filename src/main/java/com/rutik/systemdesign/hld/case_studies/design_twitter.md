@@ -693,7 +693,7 @@ Twitter/X's actual production stack (from public engineering blog posts and conf
 
 | Pitfall | Impact | Fix |
 |---|---|---|
-| Fan-out on write for everyone | 1 celebrity tweet -> 10M+ Redis writes, fan-out backlog | Hybrid model: pull celebrities (>10K followers) at read time |
+| Fan-out on write for everyone | 1 celebrity tweet -> 10M+ Redis writes, fan-out backlog | Hybrid model: pull celebrities (at least 10K followers) at read time |
 | Unbounded timeline cache | Slow cache misses, memory pressure | Cap at 800 tweet_ids/user; pre-warm Redis on login |
 | Sharding tweets by `user_id` | Write hotspot on a single shard for active users | Shard by Snowflake `tweet_id` (encodes time + machine), not `user_id` |
 | Naive trending counters | High CPU, lock contention at firehose volume | Count-Min Sketch + Kafka Streams approximate counting |
@@ -710,7 +710,7 @@ Twitter/X's actual production stack (from public engineering blog posts and conf
 - Writes that hit the failed master in the gap window are buffered in the fan-out service's local in-memory queue with retry.
 - Stale reads possible during the ~30s window: a user might miss a tweet posted right before failover.
 
-**TTR**: 30–45 seconds for full read/write recovery. Tweet itself is never lost (durable in Manhattan/MySQL); only the precomputed timeline index needs rebuild.
+**TTR**: 30–45 seconds for full read/write recovery. The tweet stays in the durable tweet store. This design uses Cassandra (§3), and the precomputed timeline index needs a rebuild.
 
 **Mitigation at scale**: many small shards rather than a few large ones — with ~200 shards, one master loss affects ~0.5% of users instead of the 5% above — each with 2 replicas (3 copies total), so a single failure never leaves a shard replica-less mid-failover.
 
@@ -739,8 +739,8 @@ Twitter/X's actual production stack (from public engineering blog posts and conf
 - Fan-out backlog grows; lag visible in "tweet appears in followers' timelines" metric.
 
 **Mitigation**:
-- **Hybrid timeline**: For users with >10K followers, *don't* push on write. Pull on read instead.
-- For users in the 1K–10K range: fan-out with rate limiting (max 50K writes/sec per tweet).
+- **Hybrid timeline**: For users with at least 10K followers, *don't* push on write. Pull on read instead.
+- For users in the range from 1K to under 10K followers: fan-out with rate limiting (max 50K writes/sec per tweet).
 - For sub-1K users: immediate fan-out.
 
 **TTR**: Tweets from celebrities are visible to followers within 5–30 seconds (vs. <1s for normal users). Acceptable tradeoff.
@@ -838,7 +838,7 @@ A: A user's **timeline** is the list of tweets *they posted* — a simple, appen
 A: Full-text search with near-real-time indexing, relevance scoring, and a rich query DSL is a solved problem — Elasticsearch/OpenSearch handle tokenization, ranking (BM25), and horizontal sharding out of the box, and integrate with Kafka for the async indexing pipeline this design already needs. Twitter built Earlybird in-house because, at the time, no open-source engine met their real-time indexing SLA at firehose volume — but that was a build-vs-buy call driven by scale most systems never reach. Proposing a custom inverted index *before* justifying why Elasticsearch can't meet the requirement is a red flag for over-engineering.
 
 **Q: A tweet from a 50M-follower account just went viral. Walk through what happens to your system and how you mitigate it.**
-A: Without mitigation, the fan-out service would attempt ~50M Redis writes for that single tweet, spiking Manhattan shard latency from 5ms to 200ms+ and backing up the Kafka fan-out queue (War Story 3 in §9). Because the account exceeds the celebrity threshold (>10K followers), the fan-out worker skips the push entirely — followers' timeline services instead pull this tweet at read time and merge it into their precomputed feed. For accounts in the 1K-10K range, fan-out writes are rate-limited (max 50K/sec) rather than an all-or-nothing cutoff, smoothing the spike. The practical effect: celebrity tweets reach followers in 5-30 seconds instead of <1 second — an explicit, documented trade-off rather than a cascading failure.
+A: Without mitigation, the fan-out service would attempt ~50M Redis writes for that single tweet, spiking Manhattan shard latency from 5ms to 200ms+ and backing up the Kafka fan-out queue (War Story 3 in §9). Because the account meets the celebrity threshold (at least 10K followers), the fan-out worker skips the push entirely — followers' timeline services instead pull this tweet at read time and merge it into their precomputed feed. For accounts in the range from 1K to under 10K followers, fan-out writes are rate-limited (max 50K/sec) rather than an all-or-nothing cutoff, smoothing the spike. The practical effect: celebrity tweets reach followers in 5-30 seconds instead of <1 second — an explicit, documented trade-off rather than a cascading failure.
 
 **Q: How would you shard the social graph (followers/following) at this scale?**
 A: Store the graph as an adjacency list — `(user_id, follower_id)` and `(user_id, followee_id)` — sharded by `user_id`, so "who does X follow" and "who follows X" are each single-shard range scans. The asymmetry is the hard part: a normal user has ~200 followees but a celebrity has 100M followers, so "who follows X" for a celebrity can't live on one shard — it needs its own sub-sharding (e.g., bucketed by follower_id range) purely for accounts above the celebrity threshold. Read replicas absorb the read-heavy "who do I follow" queries that drive fan-out and timeline merges.

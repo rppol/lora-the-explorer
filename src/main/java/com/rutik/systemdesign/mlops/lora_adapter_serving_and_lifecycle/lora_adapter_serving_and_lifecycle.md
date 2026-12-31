@@ -107,12 +107,11 @@ re-quantization to a 2,000-adapter retrain campaign, follows from forgetting tha
   already resident. Random or round-robin routing turns a cache into a miss generator.
 - **The load path is a privileged API.** Runtime load endpoints read arbitrary paths. They sit
   behind the control plane, never on the public listener.
-- **Validate at upload, not at first request.** Rank, target modules, format, unsupported PEFT
-  features and base digest are checked when the adapter enters the registry.
+- **Validate at upload, not at first request.** Check rank, format, and PEFT features at upload. Match target modules against the base model and take the base digest from a trusted training record.
 - **Each tenant's adapter has its own eval gate.** A global benchmark does not catch a
   regression on one customer's task.
 - **A base upgrade is a campaign with a tracker**, not a deploy. Old and new base pools run side
-  by side until every adapter has migrated, been exempted or been retired.
+  by side until every adapter migrates or leaves service. Exempt adapters keep using the old pool until their end date.
 - **Merge only what earns dedicated capacity.** Hot adapters with enough steady traffic to fill
   replicas get merged deployments; the long tail stays on the shared pool.
 
@@ -207,7 +206,7 @@ max_lora_rank 16, max_loras 16                 max_lora_rank 64, max_loras 16
 | base weights            16.1 GB      |       | base weights            16.1 GB      |
 | LoRA slots 16 x 84 MB    1.3 GB      |       | LoRA slots 16 x 336 MB   5.4 GB      |
 | activations, graphs     ~4.0 GB      |       | activations, graphs     ~4.0 GB      |
-| KV cache                ~50.6 GB     |       | KV cache                ~46.6 GB     |
+| KV cache                ~50.6 GB     |       | KV cache                ~46.5 GB     |
 |   = ~386k tokens at 128 KiB/token    |       |   = ~355k tokens at 128 KiB/token    |
 +--------------------------------------+       +--------------------------------------+
                                        delta: -4.0 GB KV, about 31k tokens,
@@ -543,8 +542,7 @@ def admit(adapter_dir: str, base: dict) -> dict:
 ```
 
 `base_model_digest` comes from the training job's record of the base it loaded, because the
-uploader's `base_model_name_or_path` is a name, not a digest. `rank_pool` is decided here, so the
-router never finds a misfit at request time. The serving name (`acme-v8`) comes from the registry.
+uploader's `base_model_name_or_path` is a name, not a digest. The sample copies the trainer’s base digest and records target modules. Check the target modules against the resolved base separately. The serving name (`acme-v8`) comes from the registry.
 
 ### 6.9 Base-model upgrade campaign
 
@@ -560,8 +558,7 @@ every adapter. The campaign for 2,000 adapters:
    share for top-tier tenants.
 5. Track state per adapter: `pending`, `retraining`, `eval_failed`, `canary`, `migrated`,
    `exempt` (tenant asked to stay), `retired`.
-6. Shrink the old pool as adapters leave; delete it when only `exempt` adapters remain, and
-   give those tenants a dated end of support.
+6. Shrink the old pool as adapters leave. Give exempt tenants an end date. Delete the pool after the last adapter leaves service.
 
 Cost scales with adapter count, not traffic. At 20 GPU-minutes per retrain on an 8B base, 2,000
 adapters is about 670 GPU-hours plus the eval runs, and two pools run in parallel for the

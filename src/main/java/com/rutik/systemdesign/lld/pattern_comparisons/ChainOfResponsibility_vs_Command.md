@@ -388,7 +388,7 @@ Use **Command** when:
 
 1. **Both decouple sender from receiver** — but differently. CoR decouples by not knowing *who* will handle. Command decouples by not knowing *when* the request will be executed.
 
-2. **CoR may not process the request at all** — In Command, execute() is always called (eventually). In CoR, the request can fall off the end of the chain with no handler claiming it.
+2. **CoR may not process the request at all**. A request can reach the end without a match. A command can also remain queued or be discarded before the invoker calls `execute()`.
 
 3. **CoR handlers are ordered** — the sequence matters. Command objects are typically independent and unordered (though undo stack order matters).
 
@@ -497,7 +497,7 @@ sequenceDiagram
     Note over O,Cmd: later, rollbackLast() pops the log and calls cmd.undo()
 ```
 
-`AutomatedRouter` either resolves the ticket itself (severity 1) or delegates down the chain to `HumanRouter`; either way `SupportOrchestrator` only ever calls `execute()` on whatever `Command` comes back, then logs it so `rollbackLast()` can undo it later.
+`AutomatedRouter` returns a command for a severity-1 ticket or passes the ticket to `HumanRouter`. `SupportOrchestrator` executes and logs the returned command, then calls its `undo()` on rollback.
 
 **Flow summary:**
 ```mermaid
@@ -532,9 +532,9 @@ This pattern is common in event-driven architectures, workflow engines, and API 
 CoR's sender fires a request into a chain without knowing which handler, if any, will claim it — the decoupling is about identity of the handler. Command's invoker knows exactly which receiver a command targets, but the command object can be stored, queued, or delayed before `execute()` ever runs — the decoupling is about timing. Confusing the two leads to using CoR when you actually need deferred execution, or Command when you actually need dynamic routing. Ask "does my sender know the target?" — if no, CoR; if yes but timing is flexible, Command.
 
 **Q: What happens in Chain of Responsibility if no handler in the chain claims the request?**
-**Short:** The request falls off the end of the chain unhandled, unlike Command where execute() always runs once invoked.
+**Short:** A request remains unhandled if every handler in the chain passes it on.
 
-In CoR, each handler either processes the request or forwards it to `nextHandler`; if the chain runs out of handlers, the request is silently dropped or logged as unhandled — this is a legitimate, designed-for outcome. Command has no equivalent gap: once `pressButton(command)` is called, `execute()` always fires against a known receiver. This asymmetry is why CoR chains typically end in a catch-all handler (like `L3Support` in the escalation example) to guarantee something eventually happens.
+In CoR, each handler either processes the request or forwards it to `nextHandler`; if the chain runs out of handlers, the request is silently dropped or logged as unhandled — this is a legitimate, designed-for outcome. The sample `pressButton(command)` calls `execute()` directly. An invoker that accepts queued commands can defer or discard them. A chain can use a catch-all handler such as `L3Support` to handle requests that reach the end.
 
 **Q: Why does the Command pattern's invoker never reference concrete receiver types like Light or Thermostat directly?**
 **Short:** The invoker only depends on the Command interface, so new receiver types never require invoker changes.
@@ -549,7 +549,7 @@ A plain method call like `thermostat.setTemperature(24)` discards the previous t
 **Q: When would you compose Chain of Responsibility with Command instead of using CoR alone?**
 **Short:** Combine them when you need CoR's dynamic routing plus Command's execute/undo/audit capability.
 
-If all you need is "find the right handler," plain CoR is enough. But when the routed action also needs to be logged, replayed, or undone — like the `SupportOrchestrator` example where `AutomatedRouter`/`HumanRouter` return a `Command` instead of handling the ticket directly — composing the two gives you dynamic handler selection AND a reversible audit trail. The orchestrator only ever calls `execute()` on whatever Command comes back, then pushes it onto an `auditLog` for later rollback.
+If all you need is "find the right handler," plain CoR is enough. But when the routed action also needs to be logged, replayed, or undone — like the `SupportOrchestrator` example where `AutomatedRouter`/`HumanRouter` return a `Command` instead of handling the ticket directly — composing the two gives you dynamic handler selection AND a reversible audit trail. The orchestrator calls `execute()` and pushes the command onto its `auditLog`. On rollback, it calls `undo()`.
 
 **Q: What is the key ordering difference between how CoR handlers behave and how an Invoker calls Commands?**
 **Short:** CoR handlers are strictly sequenced and typically only one acts; an Invoker can execute many independent Commands.
@@ -597,6 +597,6 @@ CoR's entire value proposition is resolving an unknown handler at runtime by try
 Testing a CoR handler in isolation is awkward because its behavior includes "does it forward correctly to the next handler," which requires either a real or mock `nextHandler` in the chain. A Command object, by contrast, is self-contained — you can construct one directly with a mock receiver and assert on `execute()`/`undo()` without any invoker or chain involved. This is one reason Command-based designs (job objects, macro recording) tend to have simpler unit tests than deep CoR chains.
 
 **Q: Why does Command support logging and replay more naturally than Chain of Responsibility does?**
-**Short:** A Command is a serializable object capturing exactly what happened, while a CoR request is transient input.
+**Short:** A command bundles a requested action and its inputs, which gives the system a place to define a replay record.
 
-Because a `ConcreteCommand` bundles the action, its parameters, and (via `undo()`) enough state to reverse it, the whole object can be serialized, persisted, and replayed later — this is exactly how event-sourced systems and job queues work. A CoR request, once it passes through the chain, leaves no durable trace unless a handler explicitly logs it; the chain itself has no notion of "this is a record I could replay." That durability gap is the practical reason audit trails and undo/redo systems are built on Command, not CoR.
+A command can represent work before execution and can hold state for undo after execution. To persist it, define a serializable record of the action and inputs. The example's commands hold live receivers. A chain can also log a request, but it needs explicit logging.

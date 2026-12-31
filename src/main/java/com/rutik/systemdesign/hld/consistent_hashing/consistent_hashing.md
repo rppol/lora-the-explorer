@@ -121,7 +121,7 @@ Consistent hashing maps both **nodes** and **keys** to the same circular hash sp
 
 ### Core property:
 
-When going from N to N+1 servers, only `1/(N+1)` of keys need to move — the theoretically optimal amount.
+When adding one server, only the keys in its new ranges move. With balanced ranges and uniform keys, this is about `1/(N+1)` of the keys.
 
 | Before → After | Keys remapped (consistent hashing) | Keys remapped (modulo) |
 |----------------|------------------------------------|------------------------|
@@ -140,7 +140,7 @@ xychart-beta
 
 Bars = naive modulo hashing, climbing toward ~99% of keys remapped as the cluster grows; line = consistent hashing, staying near ~1% — this divergence is the entire reason consistent hashing exists.
 
-**What this actually says.** "The new node has to be given *some* share of the data, and its fair share is one slot out of `N+1`. Consistent hashing moves exactly that share and not one key more."
+**What this actually says.** The new node takes its assigned ranges. With balanced ranges and an even key distribution, it takes about one share out of `N+1`.
 
 This is a lower bound, not a clever trick: any scheme that ends with `N+1` equally loaded nodes must relocate at least `1/(N+1)` of the keys, because the newcomer starts empty. Modulo hashing moves `N/(N+1)`, which is the *same fraction inverted* — it does the maximum where the minimum was available.
 
@@ -517,7 +517,7 @@ The successor, which owned that arc until now, streams only the keys in `(pred_o
 
 ### Migration with vnodes:
 
-With vnodes, a new physical node places V virtual nodes on the ring. Each vnode receives keys from a different previous owner (the successor of its position). Data migration happens from V different source nodes in parallel.
+With vnodes, a new physical node places V virtual nodes on the ring. Each new range comes from its previous owner. Copies can run in parallel across the source nodes, and one source can supply several ranges.
 
 ```mermaid
 flowchart LR
@@ -757,7 +757,7 @@ K's replica set is B plus the next two clockwise — C and D (RF=3); if B fails,
 Memcached does not have built-in consistent hashing — it is implemented in the client library. The most popular implementation is **ketama**, developed at Last.fm.
 
 - Maps each server to 160 virtual nodes on the ring.
-- When a server is added or removed, only ~1/N of keys miss (go to the wrong server) rather than all of them.
+- Only keys in reassigned ranges can miss because of the node change.
 - This dramatically reduces cache miss spikes during cluster changes.
 
 ### Riak
@@ -790,7 +790,7 @@ def get_node_rendezvous(key, nodes):
 
 | Dimension                  | Consistent Hashing (Ring)          | Rendezvous Hashing                  |
 |----------------------------|------------------------------------|-------------------------------------|
-| Disruption on node change  | O(1/N) keys move                   | O(1/N) keys move                    |
+| Disruption on node change  | About 1/N of keys with balanced ranges | About 1/N of keys with uniform hash scores |
 | Lookup time                | O(log N) (sorted ring)             | O(N) (score all nodes)              |
 | Memory                     | O(N * V) for vnodes                | O(N) just store node list           |
 | Load balancing             | Requires vnodes for even dist.     | Naturally even without vnodes       |
@@ -825,7 +825,7 @@ A third family worth knowing is **Maglev hashing** (Google), which replaces the 
 
 - **The backend holds per-key state** — a cache tier, a sharded database, a stateful session or connection tier. This is the whole point: a mapping that survives resize.
 - **The node set changes** — autoscaling, rolling deploys, spot-instance churn, or node failure. If nodes come and go, plain `hash(key) % N` remaps most keys every time.
-- **Node count is large** — the ring's O(log N) lookup and the 1/N disruption bound both get *better* relative to alternatives as N grows into the hundreds or thousands.
+- **Node count is large** — the ring's O(log N) lookup and its expected disruption with balanced ranges both get *better* relative to alternatives as N grows into the hundreds or thousands.
 - **You need deterministic, coordination-free routing** — every client computes the same answer from the same membership view, with no lookup service in the request path.
 - **Replica placement follows placement** — "next K nodes clockwise" gives you replica sets for free, which is why Dynamo-lineage stores are built on it.
 
@@ -924,9 +924,9 @@ A network partition leaves each side with a plausible-looking ring covering the 
 When N changes (node added or removed), most keys remap to different nodes — going from N to N+1 servers moves `N/(N+1)` of them. For a distributed cache this means a thundering herd of cache misses simultaneously hitting the backend database, causing overload and cascading failures.
 
 **Q: How does consistent hashing solve the remapping problem?**
-**Short:** Consistent hashing maps nodes and keys onto a ring, so adding or removing a node only moves 1/N of the keys.
+**Short:** Consistent hashing moves only the keys in reassigned ranges when a node joins or leaves.
 
-Both nodes and keys are mapped to the same circular hash space. A key is assigned to the first node clockwise from its hash position. When a node is added, only keys in the arc immediately preceding it move (to the new node). When a node is removed, only its keys move (to the next node). Total disruption is O(1/N) — the theoretical minimum.
+Both nodes and keys are mapped to the same circular hash space. A key is assigned to the first node clockwise from its hash position. When a node is added, only keys in the arc immediately preceding it move (to the new node). When a node is removed, only its keys move (to the next node). With balanced ranges and uniform keys, adding one node moves about `1/(N+1)` of the keys. Removing one of `N` balanced nodes moves about `1/N`.
 
 **Q: What happens when a node is added to a consistent hash ring?**
 **Short:** Adding a node to the ring only migrates the keys in the arc between its predecessor and its own position, taken from its successor.
@@ -956,7 +956,7 @@ A hotspot occurs when a single node receives disproportionate traffic, either du
 **Q: How does consistent hashing compare to Rendezvous hashing?**
 **Short:** Rendezvous hashing balances load without vnodes but costs O(N) per lookup versus the ring's O(log N).
 
-Both achieve O(1/N) key disruption on node changes. Rendezvous hashing has better natural load balance without needing vnodes, but has O(N) lookup cost (must score all nodes per key). Consistent hashing with vnodes has O(log N) lookup and is preferred for large clusters. Rendezvous hashing suits CDN routing where N is small.
+Both move about one node share on a membership change when the keys are evenly distributed. Rendezvous hashing has better natural load balance without needing vnodes, but has O(N) lookup cost (must score all nodes per key). Consistent hashing with vnodes has O(log N) lookup and is preferred for large clusters. Rendezvous hashing suits CDN routing where N is small.
 
 **Q: Why does Cassandra use Murmur3 instead of MD5 for hashing?**
 **Short:** Cassandra uses Murmur3 over MD5 purely for speed, since neither offers Cassandra a distribution advantage.
@@ -991,7 +991,7 @@ Too few vnodes means each node's ownership is just a handful of randomly-placed 
 **Q: How does Redis Cluster's hash-slot design differ from a classic consistent-hash ring?**
 **Short:** Redis Cluster uses 16,384 fixed, explicitly assigned hash slots instead of virtual-node ring positions.
 
-Redis Cluster divides the keyspace into a fixed 16,384 hash slots instead of a continuous ring. Each key maps to a slot via `CRC16(key) % 16384`, and each node owns an explicit, administrator-assigned range of slots rather than deriving ownership from virtual-node ring positions. This is simpler to operate — you can query which node owns slot 12182 directly — but it loses the ring's automatic "add a node, only 1/(N+1) of keys move" property, since slot migration is a manual (or externally orchestrated) operation per slot: `MIGRATE` moves the slot's keys one batch at a time, and Valkey 9.0 adds atomic slot migration that moves a whole slot in one step. It achieves similar minimal-disruption results to a ring in practice, but through explicit slot ownership rather than hash-position math, trading automation for operational transparency.
+Redis Cluster divides the keyspace into a fixed 16,384 hash slots instead of a continuous ring. Each key maps to a slot via `CRC16(key) % 16384`, and each node owns an explicit, administrator-assigned range of slots rather than deriving ownership from virtual-node ring positions. This is simpler to operate — you can query which node owns slot 12182 directly — but it loses the ring's automatic reassignment of the new node's ranges, since slot migration is a manual (or externally orchestrated) operation per slot: `MIGRATE` moves the slot's keys one batch at a time, and Valkey 9.0 adds atomic slot migration that moves a whole slot in one step. It achieves similar minimal-disruption results to a ring in practice, but through explicit slot ownership rather than hash-position math, trading automation for operational transparency.
 
 **Q: What is consistent hashing with bounded loads, and what does the balancing factor actually trade away?**
 **Short:** Bounded-load consistent hashing caps every node near the average load, trading cache locality for balance.
@@ -1064,7 +1064,7 @@ Adding 4 nodes changes N from 8 to 12. With modulo hashing:
 ```
 Fraction of keys remapped = 8/12 = ~67%
 ```
-500,000 * 0.67 = 335,000 cache misses/sec suddenly hit the database.
+With a 95% hit rate before the resize and cold moved keys, database load rises to about 341,667 queries/sec.
 The database handles ~50,000 queries/sec. Instant overload, cascading failure.
 
 ### Solution with Consistent Hashing
@@ -1080,8 +1080,8 @@ Add Node C9 (with 160 vnodes):
   Each vnode of C9 takes ownership from its successor (the previous owner).
   Expected fraction moved: 1/(8+1) = ~11%
 
-500,000 * 0.11 = 55,000 cache misses/sec
-This is above the database limit, so move the keys over time.
+500,000 x (0.05 + 0.95 / 9) = about 77,778 database queries/sec.
+This exceeds the database limit, so copy keys before cutover or stage the move.
 ```
 
 ### Migration procedure:
@@ -1118,39 +1118,27 @@ xychart-beta
 
 If all moved keys start cold, hit rate dips from 95% to ~84% (95% of the 8/9 of keys that stay) during the ~30-second window while 8 nodes become 9, then fully recovers; database load in that window is ~78,000 QPS, of which 25,000 are the normal misses — versus ~342,000 QPS for a naive modulo-hash resize (see the naive-hashing problem above).
 
-Adding new nodes in groups of 1–2 at a time, with monitoring between each addition, is the safe operational practice.
+Stage or prefill enough moved keys to keep total database misses at or below 50,000 per second. The normal 25,000 misses per second leave room for 25,000 more.
 
-**Stated plainly.** "Every key that gets remapped becomes one cache miss, and every cache miss becomes one database query — so the remap fraction is a direct multiplier on database load during a resize."
-
-That is the whole reason this is an availability problem and not a housekeeping problem. The remap fraction never touches the database directly; it converts, one-for-one, into read traffic that the cache was absorbing a moment earlier.
+**Stated plainly.** Requests that used to hit now miss when their keys move to a cold cache. Existing misses still reach the database.
 
 | Symbol | What it is |
 |--------|------------|
-| `R` | Cache lookup rate — 500,000 lookups/sec here |
-| remap fraction | Share of keys that changed owner during the resize |
-| miss surge | `R x remap fraction` — extra queries/sec arriving at the database |
-| DB ceiling | What the database can actually serve — ~50,000 queries/sec |
-| headroom | `DB ceiling - miss surge`. Negative means cascading failure |
+| `R` | Cache lookup rate |
+| `h` | Hit rate before resize, assumed equal for both groups |
+| `f` | Fraction of lookups for keys that move |
+| Normal misses | `R x (1 - h)` |
+| Extra misses | `R x f x h` while the moved keys are cold |
+| Headroom | Database capacity minus normal and extra misses |
 
-**Walk one example.** The same 500,000 lookups/sec, resized both ways:
+At 500,000 lookups/sec and a 95% hit rate, normal misses are 25,000/sec:
 
-```
-  modulo hashing, 8 -> 12 nodes
-    remap fraction  = 8/12          = 0.67
-    miss surge      = 500,000 x 0.67 = 335,000 q/s
-    DB ceiling                        =  50,000 q/s
-    headroom        = 50,000 - 335,000 = -285,000  -> 6.7x over. Outage.
+| Resize | Moved lookup share | Extra misses/sec | Total DB queries/sec | Headroom at 50,000/sec |
+|---|---:|---:|---:|---:|
+| Modulo, 8 to 12 | 2/3 | 316,667 | 341,667 | -291,667 |
+| Consistent hashing, 8 to 9 | 1/9 | 52,778 | 77,778 | -27,778 |
 
-  consistent hashing, 8 -> 9 nodes
-    remap fraction  = 1/(8+1)        = 0.11
-    miss surge      = 500,000 x 0.11 =  55,000 q/s
-    spread over the ~30s migration window, absorbed by
-    the 95% -> 84% hit-rate dip, not by a hard cutover
-
-  ratio of the two surges: 335,000 / 55,000 = 6.1x less database load
-```
-
-Note the second row is still above the 50,000 q/s ceiling on paper, and the 25,000 q/s of normal misses come on top — that is exactly why the guidance is to add 1–2 nodes at a time and watch. The arithmetic gives you the size of the risk; it does not remove it.
+The extra load is six times lower in the second example. Both cold cutovers exceed database capacity.
 
 ---
 
@@ -1280,10 +1268,10 @@ session.execute(ps.bind(userId, today, Instant.now(), "click", json));
 
 | Approach | Add-node cost | Load balance | Read complexity | Best for |
 |----------|--------------|--------------|-----------------|----------|
-| Consistent hash + 256 vnodes (chosen) | O(1/N) data moves | std dev ~6% | O(1) coordinator hop | Cassandra/Dynamo-style |
+| Consistent hash + 256 vnodes (chosen) | About 1/N of data with balanced ranges | std dev ~6% | O(1) coordinator hop | Cassandra/Dynamo-style |
 | Range sharding (HBase) | Manual split, expensive | Hotspot-prone | O(1) but skew issues | Sequential scans |
 | Modulo hashing | O(N) data moves on resize | Perfect when stable | O(1) | Fixed cluster sizes |
-| Rendezvous hashing | O(1/N) | Naturally balanced | O(N) per lookup | Small N (CDN routing) |
+| Rendezvous hashing | About 1/N of data with uniform hash scores | Naturally balanced | O(N) per lookup | Small N (CDN routing) |
 
 ### Metrics & Results
 

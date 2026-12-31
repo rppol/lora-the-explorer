@@ -96,7 +96,7 @@ Both hierarchies wrap the same interface, but the wrapping edge differs in kind:
 2. **Proxy doesn't add behavior** (usually) — A logging proxy adds logging infrastructure, but doesn't change what the method does. A Decorator fundamentally adds new behavior to the operation.
 3. **Decorator is additive and stackable** — You can wrap a coffee in milk, then whipped cream, then caramel. Each adds to the previous. Proxies are not typically stacked.
 4. **Proxy may be invisible** — The client code for `subject.request()` should be identical whether using a proxy or not. With Decorator, the client often explicitly wraps: `new MilkDecorator(new Coffee())`.
-5. **Virtual Proxy vs Decorator**: A virtual proxy delays object creation. A decorator adds behavior immediately upon creation.
+5. **Virtual Proxy vs Decorator**: A virtual proxy delays subject creation. A decorator can do its added work when a client calls a method.
 
 ---
 
@@ -446,7 +446,7 @@ Ask what breaks if the wrapper is removed and the client calls the real object d
 
 A Remote Proxy (an RMI stub or gRPC client stub) represents an object that physically lives on a different machine or process, and every call involves network marshaling regardless of cost — the "not present" is about location. A Virtual Proxy represents an object that exists locally but is expensive to construct — like `HighResolutionImage`'s disk load — and the "not present" is purely about deferred timing, with no network boundary involved at all. Both defer full access to the real object, but for structurally different reasons, which is why the table lists them as separate variants rather than one.
 
-**Q: Why does "Virtual Proxy delays object creation, Decorator adds behavior immediately upon creation" matter when reasoning about performance?**
-**Short:** A Virtual Proxy can avoid expensive work entirely if never used, while a Decorator's added behavior always runs at wrap time.
+**Q: When do a Virtual Proxy and a Decorator incur their costs?**
+**Short:** A Virtual Proxy defers subject creation until use, while a Decorator wrapper can defer its added behavior until a call.
 
-Because `ImageProxy` defers `HighResolutionImage` construction until `display()` is actually called, an application that creates a thousand `ImageProxy` objects but only displays ten pays the loading cost for just those ten. A Decorator provides no equivalent deferral — `new MilkDecorator(coffee)` and every other wrapper layer is fully constructed and ready the moment the chain is assembled, so its setup cost (however small) is paid immediately regardless of whether the wrapped operation is ever invoked. This is a direct performance consequence of the two patterns' differing lifecycle-control responsibilities.
+Because `ImageProxy` defers `HighResolutionImage` construction until `display()` is actually called, an application that creates a thousand `ImageProxy` objects but only displays ten pays the loading cost for just those ten. The Decorator allocates the wrapper when the chain is assembled. The coffee example adds the topping description and cost when the client calls those methods. This is a direct performance consequence of the two patterns' differing lifecycle-control responsibilities.

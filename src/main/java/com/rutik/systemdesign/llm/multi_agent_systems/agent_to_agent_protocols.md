@@ -133,8 +133,7 @@ SCREAMING_SNAKE_CASE with the enum name as a prefix. Every enum in the protocol 
 way, `Role` included — not just `TaskState`. A v0.3-era client comparing `status == "completed"`
 against a v1.0 server does not raise: it simply never matches, so the task looks like it is still
 running and the poll loop spins until it times out. Match on the new constants, and if you must
-interoperate with both, normalize by stripping the `TASK_STATE_` prefix and lowercasing rather
-than maintaining two comparison sets.
+interoperate with both, strip the `TASK_STATE_` prefix, lowercase the rest, and replace underscores with hyphens. For example, `TASK_STATE_INPUT_REQUIRED` becomes `input-required`.
 
 **Transport**: A2A v1.0 defines three bindings — **JSON-RPC 2.0**, **gRPC**, and **HTTP+JSON/REST**. Under the JSON-RPC binding the core methods are `a2a.message.send`, `a2a.message.sendStreaming`, `a2a.tasks.get`, `a2a.tasks.list`, `a2a.tasks.cancel`, `a2a.tasks.subscribe`, the `a2a.tasks.pushNotificationConfig.*` family, and `a2a.agent.getExtendedAgentCard`. Server-Sent Events (SSE) carry streaming responses; webhook callbacks carry push notifications on long tasks.
 
@@ -1302,7 +1301,7 @@ flowchart TD
     class AGG io
 ```
 
-The orchestrator fans out five A2A tasks in parallel — each specialist fetches its data through its own MCP tool — so elapsed time is bounded by the slowest agent (~8 minutes) instead of sequential execution (~40 minutes).
+The orchestrator starts five A2A tasks in parallel. The slowest specialist takes about eight minutes. Orchestration adds about one minute.
 
 **What it means.** "Running the five fetches at once turns a sum into a maximum, and a maximum
 over five roughly-equal agents is one fifth of the sum."
@@ -1352,7 +1351,7 @@ specialists talk to each other.
 
 **Key Design Decisions**
 
-*Parallel task delegation*: The orchestrator submits five A2A tasks simultaneously to the five specialist agents. Each specialist fetches its data via MCP tool calls. Total elapsed time is bounded by the slowest agent (~8 minutes) rather than sequential execution (~40 minutes).
+*Parallel task delegation*: The orchestrator submits five A2A tasks simultaneously to the five specialist agents. Each specialist fetches its data via MCP tool calls. The parallel fetch phase takes about eight minutes, and the complete report takes about nine.
 
 *Agent card capability routing*: The orchestrator queries the agent registry for agents with skills `market-data-fetch`, `position-calculation`, `credit-exposure-calc`, `counterparty-risk-score`, `regulatory-limit-check`. If a primary agent is unavailable, it automatically routes to a registered backup agent for the same skill.
 

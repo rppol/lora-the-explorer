@@ -26,7 +26,7 @@ These techniques are not mutually exclusive — production deployments often com
 
 **Why it matters**: Quantization determines how many GPUs you need, your hardware cost, and how many users you can serve per dollar. INT4 quantization can reduce a 4-GPU deployment to 1 GPU — 4× cost reduction with ~1-2% quality loss. For most business applications, this tradeoff is entirely acceptable.
 
-**Key insight**: The quality loss from INT4 quantization on MMLU (~1%) is usually far smaller than the quality gain from using a larger model — INT4 70B typically outperforms BF16 13B, giving you more capability at less memory.
+**Key insight**: The quality loss from INT4 quantization on MMLU (~1%) is usually far smaller than the quality gain from using a larger model — In this comparison, INT4 70B uses 35 GB of weights, and BF16 13B uses 26 GB. Compare task scores at those footprints.
 
 ---
 
@@ -79,11 +79,11 @@ Quantization is only ever two things: choosing a ruler (`scale`) and choosing wh
 |--------|---------------------|
 | `x` | One original FP16/FP32 weight. The thing you are about to destroy information about |
 | `q` | The stored integer code. This is the only thing that goes to disk and to HBM |
-| `x'` | The weight you get *back* after dequantizing. Never exactly equal to `x` |
+| `x'` | The decoded weight. It equals x when x is on the grid |
 | `scale` | The step size of the ruler, in real units. One integer tick = this much weight |
 | `zero_point` | Which integer code means real-value 0.0. Shifts the grid to sit over the data |
 | `q_min, q_max` | The ends of the integer grid. INT4 unsigned = 0..15; INT4 signed = -8..7; INT8 = -128..127 |
-| `round` | Round-to-nearest. This step, and only this step, is where quality is lost |
+| `round` | Round-to-nearest maps to a grid point. Clipping can add more error |
 | `clamp` | Saturate anything outside the grid to its edge. Protects against calibration outliers |
 | `x' - x` | The residual. GPTQ tries to cancel it; AWQ tries to shrink it where it matters |
 
@@ -113,13 +113,13 @@ Quantization is only ever two things: choosing a ruler (`scale`) and choosing wh
      0.91       9.750      10        11              +0.93333           +0.02333
      1.30      13.929      14        15              +1.30667           +0.00667
 
-  Worst error = 0.0333, and it can never exceed scale/2 = 0.0467 by construction.
+  Worst error here is 0.0333. Without clipping, the bound is scale/2 = 0.0467.
   Mean absolute error = 0.080 / 5 = 0.016   (about 1.1% of the 1.40 span)
 
   Storage: 5 weights × 16 bits = 80 bits  ->  5 × 4 bits = 20 bits (+ scale + zp)
 ```
 
-Two things to carry into an interview from that table. First, **the error is bounded by half a step, always** — that is the entire quality guarantee of round-to-nearest, and it is why halving the number of levels roughly doubles the error. Second, **the error is signed and uncorrelated across weights**, so in a 4096-wide matmul the errors partially cancel; this is why INT4 costs ~1-2% on benchmarks rather than the ~1% per-weight error you would naively fear.
+Round-to-nearest error is at most half a step when the rounded code fits. Clipping can add a much larger error. Model quality also depends on how errors combine across weights.
 
 **Why `zero_point` exists — the failure mode without it.** Drop `zero_point` (force it to 0) and the grid must be centred on real zero, so it has to stretch symmetrically to cover `[-max|w|, +max|w|]`. On the tensor above that is a 2.60 span instead of the 1.40 span the data actually occupies — you pay for negative range you never use. That is exactly the symmetric-vs-asymmetric tradeoff below.
 
@@ -150,9 +150,9 @@ Two things to carry into an interview from that table. First, **the error is bou
   Delta: 0.02914 -> 0.01600  =  1.8× lower error, for the cost of storing one
          extra integer per group.
 
-  Why: symmetric must cover the 2.60-wide span [-1.30, +1.30].
-       Asymmetric covers only the 1.40-wide span the data actually occupies.
-       Same 15 steps over a 1.9× narrower range = a 1.9× finer ruler.
+  Why: the centered interval [-1.30, +1.30] takes 14 signed steps.
+       The full -8..7 grid covers about 2.786 in 15 steps.
+       The asymmetric grid covers 1.40 in 15 steps, giving about half the step size.
 ```
 
 This is why the case study below quantizes with the asymmetric `W4A16_ASYM` scheme (`symmetric=False`, i.e. a stored zero point) rather than plain `W4A16`. Symmetric quantization is only competitive when the tensor is genuinely zero-centred (most trained weight matrices roughly are, which is why symmetric survives at all) — the moment a distribution is skewed, as activations and post-GELU tensors are, asymmetric wins outright.
@@ -200,11 +200,11 @@ This is why the case study below quantizes with the asymmetric `W4A16_ASYM` sche
     INT2          2      0.25        7e9 × 0.25  = 1.8 GB     70e9 × 0.25  =  17 GB
 
   Reading the 70B column against an 80 GB A100:
-      BF16 140 GB  -> 2 GPUs just to hold weights, 0 GB left for KV cache -> 4 GPUs
+      BF16 140 GB  -> 2 GPUs hold weights with 20 GB left before KV and overhead
       INT8  70 GB  -> 1 GPU holds it, ~10 GB spare -> tight; 2 GPUs in practice
       INT4  35 GB  -> 1 GPU holds it with 45 GB spare for KV cache -> 1-2 GPUs
 
-  This is the whole cost argument: the same model, the same math, 4× fewer GPUs.
+  The GPU count also depends on the KV cache and runtime overhead.
 ```
 
 These are **weights only**. A real deployment adds the KV cache (Section 4.3), activation buffers, and CUDA context — budget 10-20% on top, which is why the 35 GB INT4 model above is provisioned at ~38-40 GB.
@@ -279,7 +279,7 @@ The new `w2` is farther from its original value. The layer output is closer to 2
 [GPTQ](https://arxiv.org/html/2210.17323v2#S4) uses a fixed column order for all rows.
 Compensation adjusts only columns that the algorithm has yet to quantize.
 
-**Why the compensation term exists — the failure mode without it.** Remove step 3 and GPTQ degenerates to round-to-nearest: errors accumulate independently across 4096 columns instead of cancelling, and layer reconstruction error grows roughly with the square root of the column count. At INT8 that is survivable; at INT4 the step size doubles and the accumulated error is what produces the -4.2% naive-INT4 collapse in the case study chart below.
+**Why the compensation term exists — the failure mode without it.** Remove step 3 and GPTQ degenerates to round-to-nearest: errors accumulate independently across 4096 columns instead of cancelling, and layer reconstruction error grows roughly with the square root of the column count. At fixed range, the INT4 step is 17 times the INT8 step. The naive INT4 result in the case study is 4.2 percentage points below FP16.
 
 **AWQ (Activation-aware Weight Quantization):**
 ```
@@ -314,7 +314,7 @@ The scaling trick in step 3 is one identity, applied per input channel:
 
 **What the formula is telling you.** "Blow up the weights that matter before rounding them, and shrink their inputs by the same factor afterwards — the product is unchanged, but the important weights now sit on a coarser part of the grid where a rounding step is proportionally smaller."
 
-The insight is that quantization error is *absolute* (half a step, always) while what hurts quality is *relative* error. Scaling a salient channel up by `s` leaves the absolute error the same but divides the effective error by `s` once you rescale at inference.
+Without clipping, the absolute rounding error is at most half a step. Scaling a salient channel up by `s` leaves the absolute error the same but divides the effective error by `s` once you rescale at inference.
 
 | Symbol | What it actually is |
 |--------|---------------------|
@@ -468,7 +468,7 @@ Unlike weight memory, which is fixed the moment you load the model, **KV cache m
   ONE 128K FP16 request is 42.9 GB. The cache outweighs the model at ~107K tokens.
 ```
 
-That last line is the crossover the Section 12 Q&A refers to: `context_length > weight_bytes / (2 × layers × kv_heads × head_dim × bytes_per_element)`, which here is `35e9 / 327,680 ≈ 107K tokens`. Below it, quantize weights first. Above it, quantizing the KV cache is worth more than anything you can do to the weights — and note that GQA has *already* divided this by 8 (64 query heads down to 8 KV heads); without it the same request would need 343 GB.
+That last line is the crossover the Section 12 Q&A refers to: `total cached tokens (all active sequences) > weight_bytes / (2 × layers × kv_heads × head_dim × bytes_per_element)`, which here is `35e9 / 327,680 ≈ 107K tokens`. Below it, quantize weights first. Above it, quantizing the KV cache is worth more than anything you can do to the weights — and note that GQA has *already* divided this by 8 (64 query heads down to 8 KV heads); without it the same request would need 343 GB.
 
 **KIVI (2-bit KV cache):**
 - Asymmetric by tensor: the **key** cache has channel-wise outliers so it is quantized
@@ -479,7 +479,7 @@ That last line is the crossover the Section 12 Q&A refers to: `context_length > 
 - Best where KV cache otherwise dominates memory: long context and high batch
 
 **When KV cache quantization matters most:**
-- Long context (>16K tokens): KV cache > model weights in memory
+- Long context: FP16 KV exceeds 35 GB of INT4 weights at about 107K cached tokens across the batch.
 - High concurrency: more users → more KV cache → sooner OOM
 - GQA already helps (fewer KV heads), but KV quantization compounds the savings
 
@@ -511,7 +511,7 @@ FP8 is a floating-point format (8 bits) with two variants, distinct from INT8 in
 
 ```
 FP8 E4M3 (4 exponent bits, 3 mantissa): for weights and activations
-  Range: ±448.0   — handles large activation outliers without saturation
+  Finite range: -448.0 to +448.0 before scaling
   Precision: 8 distinct values between 1.0 and 2.0
 
 FP8 E5M2 (5 exponent bits, 2 mantissa): for gradients
@@ -522,7 +522,7 @@ INT8 for comparison:
   Range: -128 to 127 (integer grid, uniform steps)
   Problem: activation outliers (values at ±100s) saturate the fixed range,
            requiring careful per-channel or per-token scaling to avoid clipping
-  FP8 E4M3 handles outliers via floating-point exponent — no saturation
+  E4M3 represents larger magnitudes with coarser steps. An outlier of 400 fits in this finite range.
 ```
 
 **Read it like this.** "Spend your 8 bits differently: INT8 spends all of them on a ruler with evenly spaced marks, while FP8 spends some on an exponent — giving marks that are fine near zero and coarse far away, so one huge outlier no longer ruins the resolution for everything else."
@@ -598,7 +598,7 @@ Net: ~2× memory reduction vs BF16 training, ~2× faster Tensor Core throughput,
 
 ### 4.6 Activation Quantization (W8A8) and SmoothQuant
 
-Everything above quantizes **weights only**. The scheme name says so: `W4A16` is 4-bit weights, 16-bit activations, and the matmul still runs in FP16 — the INT4 weights are unpacked on the way into the Tensor Core. That buys bytes and only bytes. `W8A8` quantizes both operands, so the Tensor Core itself runs INT8 (or FP8) and you buy FLOPs as well. Core Principle 3 is about the second letter.
+In W4A16, weights use four bits and activations use 16 bits. A weight-only kernel unpacks the weights for the 16-bit matmul. That buys bytes and only bytes. `W8A8` quantizes both operands, so the Tensor Core itself runs INT8 (or FP8) and you buy FLOPs as well. Core Principle 3 is about the second letter.
 
 Section 4.5's outlier scenario is why that letter is hard, and production answers it two ways at once. First, **granularity and timing**: activations are quantized **per token** and **dynamically** — the scale is computed at runtime from the tensor in flight, because unlike a weight you have never seen this activation before. SmoothQuant's efficiency levels name the ladder: O1 = per-token dynamic (best quality), O2 = per-tensor dynamic, O3 = per-tensor **static** from calibration (no runtime reduction at all, and the most fragile). `INT8_W8A8` and `FP8_DYNAMIC` in llm-compressor are the dynamic presets.
 
@@ -650,7 +650,7 @@ Blackwell's fifth-generation Tensor Cores compute natively on 4-bit floating poi
   and the scale itself demoted from FP16 to 8 bits. Same formula, different knee.
 ```
 
-The two choices trade against each other exactly as you would expect: NVFP4's 16-element block hugs the local distribution more tightly and its E4M3 scale has mantissa bits (E8M0 has none, so a MXFP4 scale can only be a power of two), and it pays 5.9% more metadata for that. NVIDIA reports NVFP4 within ~1% of FP8 on language tasks — on DeepSeek-R1-0528, MMLU-Pro 85% FP8 versus 84% NVFP4 and AIME 2024 89% FP8 versus 91% NVFP4 — at 3.5× less memory than FP16 and 1.8× less than FP8.
+The two choices trade against each other exactly as you would expect: NVFP4's 16-element block hugs the local distribution more tightly and its E4M3 scale has mantissa bits (E8M0 has none, so a MXFP4 scale can only be a power of two). Block-scale metadata doubles from 0.25 to 0.50 bits per element. Total storage per element rises by 5.9% before the tensor scale. NVIDIA reports NVFP4 within ~1% of FP8 on language tasks — on DeepSeek-R1-0528, MMLU-Pro 85% FP8 versus 84% NVFP4 and AIME 2024 89% FP8 versus 91% NVFP4 — at 3.5× less memory than FP16 and 1.8× less than FP8.
 
 The production caveat is hardware speed, not loading. llm-compressor's `NVFP4` and `MXFP4` schemes target Blackwell Tensor Cores, which do the block grouping and dynamic scaling themselves: datacenter SM100 and consumer RTX 50 (SM120, supported for NVFP4 in vLLM since v0.10.1). For vLLM serving on Hopper and Ampere the 4-bit answer is still AWQ/GPTQ INT4 from 4.1. Local runtimes now load both formats on other hardware by dequantizing in software, which keeps the memory saving without the FP4 compute speedup: llama.cpp added an NVFP4 GGUF type on 2026-03-11 (next to MXFP4), with Hexagon NPU support on 2026-11-14 and Metal on 2026-11-23; MLX runs nvfp4 and mxfp8 on Metal since v0.30.3; and Ollama's MLX engine runs NVFP4 on Macs since its 2026-03-30 preview (see [Local AI](../local_ai/local_ai.md)). MXFP4 is the more portable of the two — it is an open OCP spec rather than a vendor format — which is why OpenAI shipped gpt-oss natively in MXFP4 at 4.25 bits per parameter, quantizing the MoE weights that carry 90%+ of the parameter count, so that gpt-oss-120b fits one 80 GB GPU and gpt-oss-20b runs in 16 GB. Serving-side flag names for both live in [vLLM Deep Dive](../vllm_deep_dive/vllm_deep_dive.md).
 
@@ -799,11 +799,10 @@ Key: by tracking (m, l) incrementally, softmax is computed without
 
   --- CHECK against one-shot softmax over all four scores ---
       exp([1,2,5,3] - 5) = [0.0183, 0.0498, 1.0000, 0.1353]
-      sum = 1.2034                          <- matches l = 1.203 exactly
+      sum = 1.2034                          <- both sums agree at this precision
 
-  Final: O / l   -> bit-for-bit the same answer as standard attention.
-  Flash Attention is EXACT, not an approximation. That is why "quality: 0%" in
-  the tradeoff table is a hard zero and not a rounding.
+  Final: O / l matches standard attention in exact arithmetic.
+  Floating-point results can differ because computations round in different orders.
 ```
 
 **Why the `exp(m - m_new)` term exists — the failure mode without it.** Drop it and every block's `exp` is taken relative to a *different* baseline, so the partial sums are on incompatible scales and `l` becomes meaningless — attention silently returns wrong numbers. Drop the max-subtraction entirely instead and `exp(s)` overflows FP16 at scores above ~11, which real attention logits routinely exceed. The term is doing two jobs at once: numerical safety and cross-block bookkeeping.
@@ -828,12 +827,12 @@ Key: by tracking (m, l) incrementally, softmax is computed without
       4 × 8192 × 8192 × 2 bytes = 5.37e8 bytes
       AI = 3.44e10 / 5.37e8 = 64 FLOP/byte      <- 64 < 156  MEMORY BOUND
 
-  Flash Attention HBM traffic — only Q, K, V in and O out:
-      4 × 8192 × 128 × 2 bytes = 8.4e6 bytes
-      AI = 3.44e10 / 8.4e6 = 4,100 FLOP/byte    <- 4,100 >> 156  COMPUTE BOUND
+  Tiled example with 128 rows per query tile and no reuse from L2:
+      Read Q and write O once. Read K and V for each of 64 query tiles.
+      Operand traffic = (2 + 2 × 64) × 8192 × 128 × 2 bytes ≈ 273 MB.
+      No full score or probability matrix goes to HBM.
 
-  Same FLOPs. 64× less HBM traffic. The kernel crosses the ridge point,
-  which is precisely why it runs 2-4× faster while computing identical values.
+  Tile size and cache reuse affect actual HBM traffic and kernel speed.
 ```
 
 **The same argument is why quantization speeds up decoding.** At batch size 1, generating one token reads every weight exactly once and does 2 FLOPs per weight:
@@ -955,7 +954,7 @@ The capacity buffer exists because GPUs need **statically shaped** tensors. You 
 
   Step 4 - total seats allocated
       8 experts × 2,560 = 20,480 seats for 16,384 assignments
-      -> 25% of allocated compute is deliberately left empty as insurance
+      -> 4,096 extra seats = 20% of capacity and 25% of assignments
 
   --- WHAT HAPPENS WHEN ROUTING IS UNEVEN ---
       Expert 3 is popular:  3,100 assignments arrive, C = 2,560
@@ -964,12 +963,13 @@ The capacity buffer exists because GPUs need **statically shaped** tensors. You 
       Expert 6 is unpopular: 900 assignments arrive
           -> 2,560 - 900 = 1,660 seats sit idle, burning GPU time on padding
 
-  Cost of raising capacity_factor to 1.5 to stop the drops:
+  Effect of raising capacity_factor to 1.5:
       C = 2,048 × 1.5 = 3,072 seats;  8 × 3,072 = 24,576 seats
-      -> 50% padding instead of 25%. You buy quality with wasted FLOPs.
+      -> Expert 3 still drops 28 assignments. Total seats exceed assignments by 8,192,
+         one third of allocated capacity before any drops.
 ```
 
-**Why the load-balancing auxiliary loss exists — the failure mode without it.** Routing is learned, and it has a runaway: an expert that is slightly better early gets more tokens, therefore more gradient, therefore gets better still. Left alone, 1-2 experts absorb nearly all traffic (**expert collapse**) — you pay to store 8 experts and get the quality of 2, while the popular ones drop tokens at the rate shown above and the rest are dead parameters. The `0.01 × auxiliary_loss` term penalises the variance in expert load, keeping the distribution flat enough that `capacity_factor = 1.25` is actually sufficient. DeepSeek-V3's 256-expert design attacks the same problem from the other side: with 256 slots instead of 8, random routing imbalance averages out far better, which is why fine-grained MoE can run at a lower capacity factor.
+**Why the load-balancing auxiliary loss exists — the failure mode without it.** Routing is learned, and it has a runaway: an expert that is slightly better early gets more tokens, therefore more gradient, therefore gets better still. Left alone, 1-2 experts absorb nearly all traffic (**expert collapse**) — you pay to store 8 experts and get the quality of 2, while the popular ones drop tokens at the rate shown above and the rest are dead parameters. The `0.01 × auxiliary_loss` term penalises the variance in expert load, keeping the distribution flatter, so fewer assignments overflow a given `capacity_factor`. DeepSeek-V3's 256-expert design attacks the same problem from the other side: with 256 slots instead of 8, random routing imbalance averages out far better, which is why fine-grained MoE can run at a lower capacity factor.
 
 **Fine-grained vs coarse-grained MoE:**
 ```
@@ -1119,7 +1119,7 @@ Selective checkpointing:
       -> the ~30-40% slowdown quoted above.
 ```
 
-The curve is flat near its minimum — anything from `s = 6` to `s = 14` is within a few percent of optimal on an 80-layer model — which is why frameworks default to "checkpoint every N blocks" with a round N rather than computing `√L` exactly. Selective checkpointing beats both by exploiting an asymmetry the formula ignores: attention activations are large and cheap to recompute, while layernorm activations are tiny, so checkpointing only the former captures most of the memory win for a fraction of the recompute.
+For 80 layers the estimate reaches its minimum at s ≈ 8.94. A segment of 14 layers uses about 10.2% more memory in this model. Selective checkpointing beats both by exploiting an asymmetry the formula ignores: attention activations are large and cheap to recompute, while layernorm activations are tiny, so checkpointing only the former captures most of the memory win for a fraction of the recompute.
 
 Not applicable during inference (no backward pass needed).
 
@@ -1237,12 +1237,11 @@ The second term is where distillation earns its keep. A hard label says "the ans
 
 Speculative decoding uses a small draft model to generate K candidate tokens, then a single target model forward pass verifies all K in parallel — producing 2-3× throughput improvement with zero quality loss (mathematically proven distribution equivalence).
 
-In the optimization stack, speculative decoding is deployed after quantization (because the draft model should also be quantized) and alongside PagedAttention. The accepted tokens per target pass scales with the acceptance rate α:
+In the optimization stack, speculative decoding is deployed after quantization (because the draft model should also be quantized) and alongside PagedAttention. The expected emitted tokens per target pass depend on the acceptance rate α:
 
 ```
-E[speedup] ≈ (1 - α^(K+1)) / (1 - α)   with K draft tokens
-α = 0.80, K = 4 → 3.36 tokens per target pass by the formula; ~3.2 measured once the
-                  draft model's own forward passes are charged
+E[emitted] ≈ (1 - α^(K+1)) / (1 - α)   with K draft tokens
+α = 0.80, K = 4 gives 3.36 tokens per target pass under constant acceptance.
 ```
 
 **What the formula is telling you.** "You keep the draft model's guesses only up to the first one the target model disagrees with — so the expected haul is a geometric series that stalls the moment the streak breaks."
@@ -1253,8 +1252,8 @@ The formula is just the sum `1 + α + α² + ... + α^K` written in closed form.
 |--------|---------------------|
 | `α` | Probability the target model agrees with any single draft token. Typically 0.6-0.85 |
 | `K` | How many tokens the draft model speculates ahead per target pass. Typically 3-5 |
-| `α^(K+1)` | The vanishing tail — the chance of an unbroken accept streak all the way through |
-| `E[speedup]` | Mean tokens produced per target-model forward pass. Baseline without speculation is 1 |
+| `α^(K+1)` | The next power beyond the last term in the sum. All K drafts pass with probability α^K |
+| `E[emitted]` | Mean tokens produced per target-model forward pass. Baseline without speculation is 1 |
 
 **Walk one example — α = 0.80, K = 4:**
 
@@ -1275,8 +1274,7 @@ The formula is just the sum `1 + α + α² + ... + α^K` written in closed form.
     = 0.67232 / 0.20
     = 3.36 tokens per target forward pass
 
-  Measured systems report ~3.2, not 3.36 — the gap is the draft model's own
-  forward passes, which are not free.
+  Draft computation increases the round latency. Measure wall-clock speedup separately.
 
   --- WHY K = 4 AND NOT K = 10 ---
       K = 2  -> (1 - 0.8³)/0.2 = 2.44     each extra K buys a lot
@@ -1405,7 +1403,7 @@ calibration set, and the only number that binds is the one your eval produces.
 
 1. **Evaluating only on general benchmarks**: INT4 may lose only 1% on MMLU but 10% on your domain task. Always evaluate on domain benchmarks.
 2. **Wrong calibration data**: GPTQ/AWQ quality is calibration-data-dependent. Calibrate on data similar to your use case.
-3. **Forgetting KV cache quantization**: Weight quantization caps out at a fixed saving, while KV cache grows with batch × context — at long context the cache can exceed the weights entirely (Section 4.3 works the crossover: ~107K tokens for a 70B at INT4). Quantize both, and compute which term dominates at your context length rather than assuming.
+3. **Forgetting KV cache quantization**: Weight quantization caps out at a fixed saving, while KV cache grows with batch × context — at long context the cache can exceed the weights entirely (Section 4.3 works the crossover: ~107K cached tokens across the batch for a 70B at INT4). Quantize both, and compute which term dominates at your context length rather than assuming.
 4. **MoE expert imbalance**: Without load balancing loss, some experts get all traffic; others get none. Always use auxiliary loss during MoE training.
 5. **Applying pruning without NVIDIA 2:4 sparsity**: Random unstructured pruning on GPU ≠ speedup. Only structured pruning (or 2:4 sparsity on A100+) gives actual speedup.
 
@@ -1511,7 +1509,7 @@ A: Both encode weights as 4-bit E2M1 values with a shared block scale; MXFP4 use
 - **Do not quantize the sensitive layers.** Leave `lm_head`, embeddings and layer norms in their original dtype — they are not compute bottlenecks (~0.5 GB on a 70B) but INT4 there costs 2-3% quality on its own.
 - **Quantize the base model first, then attach adapters.** Merging LoRA before quantization shifts the weight distribution AWQ calibrated against; QLoRA's shape — frozen 4-bit base, BF16 adapters on top — is the pattern to copy.
 - **Budget both memory terms, not just the weights.** Weight savings are fixed; KV cache grows with batch x context. Compute the crossover for your context length rather than assuming weights dominate, and add 10-20% on top of weight bytes for activation buffers and CUDA context.
-- **Set a quality SLA before quantizing and treat it as a hard gate.** INT3 on a 70B fits one A100 at 26 GB and looks attractive until the -6.5% MBPP lands at 3.25x a 2% budget. INT4 weights plus an FP8 KV cache is the production point that stays inside it.
+- **Set a quality SLA before quantizing and treat it as a hard gate.** INT3 on a 70B fits one A100 at 26 GB and looks attractive until the 6.5-point MBPP drop exceeds the two-point budget. INT4 weights plus an FP8 KV cache is the production point that stays inside it.
 - **Measure on your own eval, not a published delta.** INT4 can cost 1% on MMLU and 10% on your domain task; re-run your own benchmark on every scheme, calibration set and serving-stack change.
 - **Turn Flash Attention on unconditionally.** It is exact attention with no quality cost: FA-2 is the portable Ampere+ baseline, FA-3 on Hopper, FA-4 on Hopper/Blackwell where available.
 - **Quantize activations per token and dynamically.** Activation outliers make W8A8 the harder scheme; per-token dynamic (O1) computes the scale from the tensor in flight, while per-tensor static (O3) from calibration is the most fragile setting.
@@ -1523,7 +1521,7 @@ A: Both encode weights as 4-bit E2M1 values with a shared block scale; MXFP4 use
 
 ## 14. Case Study
 
-**Scenario (illustrative — the benchmark scores, RPS and latency figures below are this scenario's own load-test numbers, not published Llama-3-70B results):** An AI inference company deploys Llama-3-70B for a code generation product. Current state: FP16 model on 8×A100 80GB (TP=4, 2 replicas), throughput 80 RPS, GPU cost $11,680/month at $2/GPU-hour. Goal: apply AWQ 4-bit quantization to reduce GPU count by 50%, maintain MBPP (code benchmark) score within 2% of FP16 baseline, achieve 160+ RPS on reduced hardware, monthly savings > $5,000.
+**Scenario (illustrative — the benchmark scores, RPS and latency figures below are this scenario's own load-test numbers, not published Llama-3-70B results):** An AI inference company deploys Llama-3-70B for a code generation product. Current state: FP16 model on 8×A100 80GB (TP=4, 2 replicas), throughput 80 RPS, GPU cost $11,680/month at $2/GPU-hour. Goal: apply AWQ 4-bit quantization to reduce GPU count by 50%, keep the MBPP score within two percentage points of the FP16 baseline, achieve 160+ RPS on reduced hardware, monthly savings > $5,000.
 
 **Architecture:**
 
@@ -1555,7 +1553,7 @@ A: Both encode weights as 4-bit E2M1 values with a shared block scale; MXFP4 use
   │  Model VRAM: 70B × 0.5 bytes = 35 GB (~38 GB w/ scales)     │
   │  → Fits on 2×A100/replica, ~122 GB free for KV (61 GB/GPU)  │
   │  → 4×A100 total (2 replicas) vs 8×A100 before               │
-  │  MBPP score: 61.1% (-1.3% — within 2% SLA)                  │
+  │  MBPP score: 60.9% (1.5 points below FP16)                  │
   │  Throughput: 185 RPS (2.3× the FP16 baseline, half the GPUs)│
   └─────────────────────────────────────────────────────────────┘
 ```
@@ -1570,7 +1568,7 @@ xychart-beta
     bar [62.4, 62.4, 62.0, 61.1, 60.8, 58.2, 55.9]
 ```
 
-FP16/BF16 (2 bytes/param) are the 62.4% baseline; FP8 (1 byte) is near-lossless at -0.4%; AWQ INT4 (0.5 byte, 4x compression) loses 1.3% — within the 2% SLA — and edges out GPTQ INT4 (-1.6%); naive INT4 rounding (-4.2%) and INT3 (0.375 byte, -6.5%) are too lossy for code.
+The 62.4% baseline sets a 60.4% floor. FP8, AWQ INT4, and GPTQ INT4 clear it. Naive INT4 and INT3 miss it.
 
 **Key implementation — 3 Python code blocks:**
 
@@ -1869,7 +1867,7 @@ def fixed_check_gpu_capability() -> str:
 ```python
 # BROKEN: Apply INT3 quantization for additional 25% cost reduction.
 # 70B INT3 = 26 GB (fits on 1 A100 80GB) — seems attractive.
-# MBPP score: 55.9% (-6.5% vs FP16) — 4.5 points past the 2% SLA, i.e. 3.25x the budget.
+# MBPP score: 55.9%, or 6.5 points below FP16.
 # Code with subtle bugs generated at a rate customers notice → increased support.
 scheme_int3 = QuantizationArgs(     # too aggressive for code LLMs
     num_bits=3, type="int", strategy="group", group_size=64, symmetric=False
@@ -1877,7 +1875,7 @@ scheme_int3 = QuantizationArgs(     # too aggressive for code LLMs
 
 # FIX: INT4 with FP8 KV cache is the correct production point.
 # INT4 weights (0.5 byte) + FP8 KV cache = approximately 45-50 GB for 70B.
-# MBPP: -1.3% — within SLA. FP8 KV halves cache bytes vs FP16: 2x the concurrent sequences.
+# MBPP: 60.9%, 1.5 points below FP16.
 scheme_optimal = "W4A16_ASYM"       # weights; KV cache is a serving-side setting:
 kv_cache_dtype = "fp8"              # passed to vLLM at load, not baked into the checkpoint
 ```
@@ -1886,7 +1884,7 @@ kv_cache_dtype = "fp8"              # passed to vLLM at load, not baked into the
 
 | Metric | FP16 (8×A100) | AWQ INT4 (4×A100) | AWQ+FP8 KV (4×A100) |
 |--------|--------------|-------------------|---------------------|
-| MBPP score | 62.4% | 61.1% (-1.3%) | 60.9% (-1.5%) |
+| MBPP score | 62.4% | 61.1% (-1.3 points) | 60.9% (-1.5 points) |
 | HumanEval | 73.2% | 71.8% (-1.4%) | 71.5% (-1.7%) |
 | Throughput | 80 RPS | 165 RPS | 185 RPS |
 | p99 TTFT | 1,800ms | 780ms | 720ms |
@@ -1906,7 +1904,7 @@ GPTQ (Frantar et al. 2022) quantizes weights by minimizing the L2 reconstruction
 AWQ searches for per-channel scaling factors that minimize quantization error specifically on the calibration data distribution. Weight-activation interactions depend on which tokens are being processed — code uses different token patterns, different hot paths through the model, and different activation magnitude distributions than general text. If you calibrate on C4 (general web text) for a code LLM, AWQ optimizes scales for the wrong activation distribution, leaving code-specific activations suboptimally scaled. This adds approximately 3-4% MBPP quality loss versus domain-matched calibration — significant enough to exceed quality SLAs.
 
 **Q: What are the memory savings from INT4 quantization and how do they translate to deployment efficiency?**
-FP16 uses 2 bytes per parameter; INT4 uses 0.5 bytes — a 4× compression ratio. For Llama-3-70B: FP16 = 140 GB, INT4 = 35 GB. The immediate effect is model fit: FP16 requires 4×A100 (35 GB each, 140 GB total); INT4 fits on 2×A100 (17.5 GB each, plus group scale factors bringing it to ~38 GB). With 2×A100 per replica, ~122 GB of the 160 GB remains for KV cache — 61 GB per GPU against 45 GB per GPU in the FP16 deployment, so each GPU carries ~1.35× the concurrent sequences while the replica uses half as many GPUs. So INT4 both reduces hardware cost and increases concurrent serving capacity per GPU.
+FP16 uses 2 bytes per parameter; INT4 uses 0.5 bytes — a 4× compression ratio. For Llama-3-70B: FP16 = 140 GB, INT4 = 35 GB. The immediate effect is model fit: FP16 (140 GB) runs on 4×A100 per replica here (35 GB of weights each), because 2×80 GB cards would leave only 20 GB for KV cache and overhead; INT4 fits on 2×A100 (17.5 GB each, plus group scale factors bringing it to ~38 GB). With 2×A100 per replica, ~122 GB of the 160 GB remains for KV cache — 61 GB per GPU against 45 GB per GPU in the FP16 deployment, so each GPU carries ~1.35× the concurrent sequences while the replica uses half as many GPUs. So INT4 both reduces hardware cost and increases concurrent serving capacity per GPU.
 
 **Q: Which layers should NOT be quantized in an INT4 deployment?**
 Three categories: (1) Embedding layer (embed_tokens) — directly maps token IDs to dense vectors; INT4 causes vocabulary confusion between tokens with similar embeddings, losing 2-3% quality alone. (2) LM head (output projection) — the final layer that produces the vocabulary logits; quantization here spreads probability mass incorrectly, particularly affecting rare token predictions. (3) Layer norms — these have very small weight tensors that are not compute bottlenecks; quantizing them adds 0% speed benefit and some quality risk. AWQ excludes these by default. The quantization benefit comes from the large Linear layers in attention (Q/K/V/O projections) and FFN, which constitute > 99% of parameter count.

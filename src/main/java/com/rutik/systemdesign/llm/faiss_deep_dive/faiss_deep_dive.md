@@ -125,11 +125,9 @@ documentation and know what it is actually doing — and can tell when you do no
 database at all.
 
 **Key insight — the sentence the rest of the page unpacks.** *An index that lost information
-cannot tell you it lost information.* Every failure mode below is silent: an untrained index
-that you forgot to train still `add`s, a `IndexFlatIP` over un-normalised vectors still ranks,
-`nprobe = 1` still returns exactly `k` results, a removed id still leaves the array the right
-length, a post-filter still returns rows. There is no exception, no warning, no error code —
-only a recall number you did not measure. **The exact `IndexFlat` baseline is not optional
+cannot tell you it lost information.* Some failures return results with lower recall. Examples include unnormalized inner
+product, too few probes, and post-filtering that discards candidates. An untrained IVF index
+raises on `add`. **The exact `IndexFlat` baseline is not optional
 rigour; it is the only instrument the library gives you.**
 
 ---
@@ -261,15 +259,14 @@ exactly those with the uncompressed vectors, and returns the true top `k`.
 
 This is the single highest-leverage knob on a compressed index, and it is a *memory* decision
 rather than a latency one: `RFlat` re-adds `d*4` bytes per vector, so `IVFPQ64,RFlat` at
-d = 768 costs 3,144 bytes/vector, not 72 — you have thrown away the compression. Two ways to
-keep it:
+d = 768 costs 3,144 bytes/vector, not 72 — you have thrown away the compression. Keep it with:
 
-- `Refine(PQ25x12)` — refine with a *less* compressed code rather than with float32. At 25
-  sub-quantizers by 12 bits that is 37.5 bytes/vector on top of the base.
-- `PQ32x4fsr` — the `r` suffix on a fast-scan encoding means "re-rank the fast-scan candidates
-  using the same PQ codes at full precision", which costs **zero extra memory** and recovers
-  most of what 4-bit fast-scan gave up. It is nearly always the right default when you use
-  fast-scan at all.
+- `Refine(PQ24x12)` — refine with a *less* compressed code rather than with float32. At 24
+  sub-quantizers by 12 bits that is 36 bytes per vector on top of the base.
+
+The `r` suffix in `PQ32x4fsr` is not a refine stage. It selects residual encoding: the codes
+hold `x - centroid(x)` rather than `x`, at **zero extra memory**. It is nearly always the right
+default when you use IVF fast-scan.
 
 ### 4.6 Id mapping — and the renumbering that eats your database
 
@@ -374,7 +371,7 @@ in application order**, and each stage draws from a fixed vocabulary:
 | 2. Transform | yes | `PCA64`, `PCAR64`, `PCAW64`, `OPQ16_64`, `RR64`, `HR64`, `L2norm`, `ITQ256`, `Pad128` |
 | 3. Coarse | yes | `IVF4096`, `IVF65536_HNSW32`, `IMI2x9`, `HNSW32`, `NSG32` |
 | 4. Encoding | **no** | `Flat`, `PQ16`, `PQ16x12`, `PQ28x4fs`, `SQ8`, `SQ4`, `SQfp16`, `RaBitQ`, `RQ5x8`, `LSH`, `ZnLattice3x10_6` |
-| 5. Refine | yes | `RFlat`, `Refine(PQ25x12)`, or the `r` suffix in `PQ32x4fsr` |
+| 5. Refine | yes | `RFlat`, `Refine(PQ24x12)` |
 
 Now parse one, token by token:
 
@@ -384,8 +381,8 @@ Now parse one, token by token:
       |        |       |        |
       |        |       |        +-- ENCODING. 32 sub-quantizers x 4 bits =
       |        |       |            16 B/vector, fast-scan SIMD layout, and
-      |        |       |            the trailing r re-ranks with the same
-      |        |       |            codes at full precision -- free recall.
+      |        |       |            the trailing r encodes the residual from
+      |        |       |            the cell centroid. No refine stage.
       |        |       |            TRAINS a PQ codebook.
       |        |       |
       |        |       +----------- THE COARSE QUANTIZER'S OWN INDEX. The
@@ -402,9 +399,9 @@ Now parse one, token by token:
       |                             TRAINS by k-means. Needs 1.97M-16.8M
       |                             training vectors at this nlist.
       |
-      +---------------------------- VECTOR TRANSFORM. OPQ learns a rotation
-                                    of the 128-d input so that PQ's 32
-                                    sub-spaces carry equal variance. The 128
+      +---------------------------- VECTOR TRANSFORM. OPQ learns a projection
+                                    from 768 to 128 dimensions for
+                                    PQ's 32 subspaces. The 128
                                     must be a multiple of 32 -- ideally 4x.
                                     TRAINS. Applied on every add AND every
                                     query, automatically.
@@ -426,7 +423,7 @@ exact = faiss.index_factory(768, "Flat", faiss.METRIC_INNER_PRODUCT)
 #    ids preserved across removal, GPU-capable.
 safe = faiss.index_factory(768, "IVF65536_HNSW32,SQ8", faiss.METRIC_INNER_PRODUCT)
 
-# 3. Memory-bound at 100M+: 24 bytes/vector including the id, re-ranked for free.
+# 3. Memory-bound at 100M+: 24 bytes/vector including the id, residual-encoded.
 big = faiss.index_factory(768, "OPQ32_128,IVF262144_HNSW32,PQ32x4fsr",
                           faiss.METRIC_INNER_PRODUCT)
 
@@ -499,23 +496,16 @@ you — §9 prices it.
         |  nprobe list ids                             |  1 list id
         v                                             v
   +-----------------------------------------------------------------+
-  |  3  Encoding in the lists  PQ32x4fs                              |
-  |     search: LUT scan of codes           add: encode to 16 bytes  |
+  |  3  Encoding in the lists  PQ32x4fsr                             |
+  |     search: LUT scan, keep top k        add: encode to 16 bytes  |
   +-----------------------------------------------------------------+
-        |  k * k_factor candidates
-        v
-  +-----------------------------------------------------------------+
-  |  4  Refine                 the trailing "r"                      |
-  |     re-score candidates exactly, keep top k     (add: no-op)     |
-  +-----------------------------------------------------------------+
-        |
         v
   D (1, k) float32   I (1, k) int64
 ```
 
-The add path and the search path traverse the same four objects — that symmetry is why a
-transform belongs inside the index and not in your pipeline. Skip a stage on one side only,
-and there is no error, just wrong distances.
+Both paths use the same transform and coarse quantizer. Add stores the PQ code.
+Search scans the codes and keeps the top k. This string has no refine stage. An `IndexRefine`
+wrapper adds one, and its refine index also stores every vector on add.
 
 ### 5.3 The IVF search loop, annotated
 
@@ -601,30 +591,29 @@ invisible, and that invisibility is the whole reason IVF-PQ exists.
 At **d = 768, N = 100M, `nlist = 262144`, `nprobe = 32`**, holding the coarse level fixed and
 varying only the encoding slot:
 
-| Encoding | Code B | + id | Total B/vec | 100M index | Bytes scanned/query | Recall@10 (shape only) |
+| Encoding | Code B | + id | Total B/vec | 100M index | Estimated scan/query | Recall@10 (shape only) |
 |---|---|---|---|---|---|---|
-| `Flat` | 3,072 | 8 | 3,080 | **308 GB** | 117 MB | baseline |
-| `SQfp16` | 1,536 | 8 | 1,544 | 154 GB | 58 MB | ~1.00x |
-| `SQ8` | 768 | 8 | 776 | 77.6 GB | 29 MB | ~0.99x |
-| `PQ96` | 96 | 8 | 104 | 10.4 GB | 3.7 MB | ~0.92x |
-| `RaBitQ` | 96 + 8 | 8 | 112 | 11.2 GB | 4.0 MB | ~0.93x |
-| `PQ64` | 64 | 8 | 72 | **7.2 GB** | 2.4 MB | ~0.88x |
-| `PQ32x4fs` | 16 | 8 | 24 | 2.4 GB | 0.6 MB | ~0.70x |
-| `PQ32x4fsr` | 16 | 8 | 24 | 2.4 GB | 0.6 MB + rerank | ~0.85x |
-| `PQ64,RFlat` | 64 + 3,072 | 8 | 3,144 | 314 GB | 2.4 MB + rerank | ~0.99x |
+| `Flat` | 3,072 | 8 | 3,080 | **308 GB** | 37.60 MB | baseline |
+| `SQfp16` | 1,536 | 8 | 1,544 | 154.4 GB | 18.85 MB | ~1.00x |
+| `SQ8` | 768 | 8 | 776 | 77.6 GB | 9.47 MB | ~0.99x |
+| `PQ96` | 96 | 8 | 104 | 10.4 GB | 1.27 MB | ~0.92x |
+| `RaBitQ` | 96 + 8 | 8 | 112 | 11.2 GB | 1.37 MB | ~0.93x |
+| `PQ64` | 64 | 8 | 72 | **7.2 GB** | 0.88 MB | ~0.88x |
+| `PQ32x4fs` | 16 | 8 | 24 | 2.4 GB | 0.29 MB | ~0.70x |
+| `PQ32x4fsr` | 16 | 8 | 24 | 2.4 GB | 0.29 MB | ~0.85x |
+| `PQ64,RFlat` | 64 + 3,072 | 8 | 3,144 | 314.4 GB | 0.88 MB + rerank | ~0.99x |
 
-**The bytes columns are exact arithmetic** from the encoding definitions in §4.3, and
-`bytes scanned/query` is `total B/vec * nprobe * N / nlist` — the quantity that actually sets
-QPS on a bandwidth-bound scan. **The recall column is an ILLUSTRATIVE SHAPE, not a
+Estimated scan bytes use the initial code and ID width times `nprobe * N / nlist`.
+A query scans the actual sizes of its selected lists. Reranking reads extra data. **The recall column is an ILLUSTRATIVE SHAPE, not a
 measurement**: PQ error is a property of your embedding model's intrinsic dimensionality and
 of how much variance OPQ managed to equalise, and no fixed recall belongs to a code size. Two
 things do transfer, and they are the reason the table is here:
 
-1. **The knee is between `SQ8` and `PQ96`** — a 43x memory cut for a few points, then a much
+1. **The knee is between `SQ8` and `PQ96`** — about 7.5 times less space for codes and IDs, then a much
    steeper curve below 100 bytes.
 2. **`PQ64,RFlat` is a trap that looks like a win.** It reads as "compressed with refinement"
    and costs *more* than `Flat`, because `RFlat` stores the float32 vectors you just spent the
-   PQ codebook to avoid storing. `PQ32x4fsr` is the refinement that is actually free.
+   PQ codebook to avoid storing. `PQ32x4fsr` gains recall at no extra memory.
 
 Measure the real curve on your corpus with the recipe in §6.12; it is twenty lines of code and
 it is the only number that means anything.
@@ -649,8 +638,8 @@ xb = np.ascontiguousarray(emb, dtype="float32")   # do this once, explicitly
 index.add(xb)
 ```
 
-Two failures follow from skipping it. A `float64` corpus of 100M x 768 costs an extra 614 GB
-of transient allocation across the add loop, in copies you never see. And a **non-contiguous
+Converting 100 million 768-dimensional vectors makes 307.2 GB of float32 copies across
+the add loop. The float64 input itself occupies 614.4 GB. And a **non-contiguous
 slice** — `emb[:, :256]` after a Matryoshka truncation, or a transposed array — copies on
 every call including every `search`, which shows up as a latency floor nobody can explain.
 `[1.14.0]` shipped PEP 561 type stubs, so an IDE will now at least tell you the signature;
@@ -661,15 +650,13 @@ it will not tell you about the copy.
 This is the most common FAISS bug in RAG codebases, and it produces plausible results forever.
 
 ```python
-# BROKEN: IndexFlatIP over un-normalised embeddings.
-# No error. No warning. Ranking is dominated by vector length, so the
-# longest documents win every query regardless of what they say.
+# Raw inner product weights alignment by the database vector norm.
 import numpy as np
 import faiss
 
 index = faiss.IndexFlatIP(768)
 index.add(corpus_vecs)                   # raw model output, norms 0.6 to 14.2
-D, I = index.search(query_vec, 10)       # returns 10 rows, all of them long documents
+D, I = index.search(query_vec, 10)
 ```
 
 ```python
@@ -822,8 +809,8 @@ Practical rules:
 - **Use twice as many sub-quantizers at 4 bits as you would at 8.** `PQ32x4fs` (16 B) is the
   peer of `PQ16` (16 B), not of `PQ32` (32 B), and it is generally more accurate at equal
   bytes because 32 sub-spaces partition the vector more finely than 16.
-- **Always add the `r`.** `PQ32x4fsr` re-ranks the fast-scan shortlist using the same codes at
-  full 8-bit-table precision. Zero extra memory.
+- **Add the `r` on IVF indexes.** `PQ32x4fsr` encodes the residual from the cell centroid,
+  which usually quantizes more accurately. Zero extra memory.
 - **Fast-scan has no GPU implementation.** It is a CPU SIMD technique; on a GPU, plain
   `GpuIndexIVFPQ` is the fast path.
 - `[1.13.0]` added `IndexIVFRaBitQFastScan`, applying the same block layout to RaBitQ codes,
@@ -910,17 +897,16 @@ Suppose a tenant owns 2% of the corpus and you want `k = 10`:
                 P(at least 10 survive) ~= 0.99     <- 100x the work for
                                                       a 99% guarantee
 
-  k' =  2,048   the GPU hard ceiling on k. At p = 0.005 (0.5% tenant) even
-                this is not enough, and the query simply cannot be answered
-                by post-filtering at all.
+  k' =  2,048   at the GPU cap, p = 0.005 gives 10.24 expected matches.
+                Under independent sampling, about 57% of queries have at least ten.
 
-  Pre-filter with SearchParametersIVF(sel=...):  k' = 10.  Always 10.
+  With SearchParametersIVF(sel=...), request k = 10. Results can be short if the probed lists contain fewer matches.
 ```
 
 Two caveats that keep this honest. **The pre-filter does not make the scan cheaper** — it
 still walks the same `nprobe` lists, testing every code, and only skips the heap insert. If a
-tenant owns 0.5% of a 100M corpus, scanning 48,832 candidates to find ~244 of theirs is
-strictly worse than brute-forcing their own 500K vectors in a per-tenant `IndexFlat`. And
+tenant owns 0.5% of a 100M corpus, a scan of about 48,800 candidates yields about 244
+matches under uniform sampling. Measure it against exact search over the tenant’s 500,000 vectors. And
 **HNSW's selector is applied at result-collection time**, not during traversal: connectivity
 is preserved (the walk goes *through* filtered nodes) but the effective beam shrinks, so a
 selective filter on `IndexHNSWFlat` needs `efSearch` inflated well above `k` or it returns
@@ -1146,8 +1132,8 @@ Five things that invalidate a benchmark, in the order people get them wrong:
 
 1. **Ground truth from a different index.** It must come from `IndexFlat` with the *same
    metric* over the *same* vectors.
-2. **Queries drawn from the corpus.** Every query then has itself as an exact neighbour at
-   distance 0, inflating recall@1 to nearly 100% for any index. Hold out real queries.
+2. **Queries drawn from the corpus.** Under L2, each query has a zero-distance self-match.
+   Raw inner product can rank a longer aligned vector above it. Hold out real queries.
 3. **Batch size of 1.** FAISS parallelises over the query batch by default; single-query
    latency and batched throughput are different numbers and both are legitimate — say which
    one you measured.
@@ -1350,7 +1336,7 @@ or more, use the database, and use FAISS only in your eval harness.**
 6. **Writing a GPU index to disk.** `write_index` on a `GpuIndex` fails or produces something
    unusable. **Fix:** `index_gpu_to_cpu()` first, always.
 7. **`RFlat` added "for accuracy" on a PQ index.** Memory goes from 7.2 GB to 314 GB at 100M
-   vectors and the deployment OOMs at load. **Fix:** `x4fsr` or `Refine(PQ25x12)` (§4.5).
+   vectors and the deployment OOMs at load. **Fix:** drop `RFlat`, then use `x4fsr` codes or `Refine(PQ24x12)` (§4.5).
 8. **A float64 or non-contiguous array in the hot path.** A silent copy per call. Shows up as
    a latency floor with no profile hotspot in your code. **Fix:** `np.ascontiguousarray(x,
    dtype="float32")` once, at the boundary.
@@ -1459,8 +1445,8 @@ entirely different at `nlist = 1024` than at `nlist = 262144`. Use
 because it reaches through `IndexPreTransform` and `IndexRefine` wrappers. Then sweep it
 against an exact `IndexFlat` baseline and pick the point that meets your latency budget.
 
-**Q: You built an IndexFlatIP over embeddings and the longest documents win every query — why?**
-**Short:** Inner product ranks by magnitude as well as direction, so un-normalised vectors make length the dominant signal.
+**Q: Why can IndexFlatIP favor embeddings with larger norms?**
+**Short:** Inner product scores depend on vector alignment and magnitude, and unit normalization makes the scores equal cosine similarity.
 
 `IndexFlatIP` computes a raw dot product, which grows with either vector's norm, and embedding
 norms vary systematically with text length and model confidence. The result is a ranking by
@@ -1472,7 +1458,7 @@ applied to the corpus, every query, and every incremental add. The robust versio
 bypasses your wrapper.
 
 **Q: Explain the factory string OPQ32_128,IVF65536_HNSW32,PQ32x4fsr, token by token.**
-**Short:** OPQ rotates 768 dims to 128, IVF partitions into 65,536 HNSW-searched cells, and PQ stores 16-byte fast-scan codes that are re-ranked.
+**Short:** OPQ projects 768 dimensions to 128, IVF partitions into 65,536 cells, and each vector's residual gets a 16-byte fast-scan PQ code.
 
 Read it left to right as pipeline stages. `OPQ32_128` is a learned rotation that projects to
 128 dimensions and equalises variance across the 32 sub-spaces the following PQ will use — it
@@ -1481,8 +1467,8 @@ runs on every add and every query automatically. `IVF65536` partitions the rotat
 HNSW graph with M=32, turning the fixed per-query coarse cost from 65,536 distance
 computations into about fourteen graph hops. `PQ32x4fs` encodes each vector as 32
 sub-quantizers at 4 bits — 16 bytes — in the SIMD fast-scan layout, and the trailing `r`
-re-ranks the fast-scan shortlist with the same codes at full table precision, which costs no
-extra memory. Three stages train, in one `train()` call, from one representative sample.
+encodes the residual from the cell centroid rather than the vector, which costs no extra
+memory. Three stages train, in one `train()` call, from one representative sample.
 
 **Q: A tenant owns 2% of the corpus and you need k=10 for them. Why is post-filtering the wrong answer?**
 **Short:** Post-filtering needs k inflated by roughly 1/selectivity and still under-returns about half the time at that inflation.
@@ -1531,8 +1517,7 @@ Every ANN index has a recall/latency curve, and a single throughput number names
 without naming which curve or where on it. The comparable unit is a (recall@k, latency) pair
 measured against exact search on the *same* held-out queries. Four more things invalidate the
 number even when recall is quoted: ground truth computed from anything other than an
-`IndexFlat` with the same metric, queries drawn from the indexed corpus (each finds itself at
-distance 0 and recall@1 approaches 100% for any index), no warmup pass, and an unstated thread
+`IndexFlat` with the same metric, queries drawn from the indexed corpus (which include a zero-distance self-match under L2), no warmup pass, and an unstated thread
 count — `faiss.omp_set_num_threads` makes a 64-core result incomparable with an 8-core one.
 Say batch size too, since FAISS parallelises over the query batch.
 
@@ -1564,11 +1549,9 @@ deletion is not in the current requirements.
 
 `IndexRefineFlat` keeps the uncompressed vectors so it can exactly re-score the base index's
 `k * k_factor` candidates. At d=768 that is 3,072 bytes per vector added to a PQ64 index's 72,
-taking a 100M-vector index from 7.2 GB to 314 GB — worse than a plain `IndexFlat`. Two
-refinements that actually preserve the compression: `Refine(PQ25x12)`, which re-ranks with a
-*less* compressed code at 37.5 bytes per vector, and the `r` suffix on a fast-scan encoding
-(`PQ32x4fsr`), which re-ranks using the same 4-bit codes at full table precision for **zero
-extra memory**. Reach for `RFlat` only when you were going to store the float vectors anyway.
+taking a 100M-vector index from 7.2 GB to 314 GB — worse than a plain `IndexFlat`. To keep
+the compression, use `Refine(PQ24x12)`, which re-ranks with a *less* compressed code at 36
+bytes per vector. Reach for `RFlat` only when you were going to store the float vectors anyway.
 
 **Q: Why is FAISS not a vector database, and when does that distinction actually cost you?**
 **Short:** It has no durability contract, replication, filtering, multi-tenancy, auth, query language, backup or observability — twelve capabilities a database provides.
@@ -1627,8 +1610,7 @@ and a whole block of 32 interleaved codes can be scored with register shuffle in
 The scan becomes compute-bound and cache-resident instead of memory-latency-bound. It is not a
 downgrade at equal bytes because you use twice as many sub-quantizers: `PQ32x4fs` is 16 bytes,
 the peer of `PQ16` rather than of `PQ32`, and 32 sub-spaces partition the vector more finely
-than 16 do. Always append the `r` — `PQ32x4fsr` re-ranks the shortlist at full table precision
-for no extra memory. Note fast-scan is CPU SIMD only; on a GPU, plain `GpuIndexIVFPQ` is the
+than 16 do. Use the `r` on IVF: `PQ32x4fsr` encodes residuals for no extra memory. Note fast-scan is CPU SIMD only; on a GPU, plain `GpuIndexIVFPQ` is the
 fast path.
 
 **Q: What is RaBitQ and when would you choose it over PQ?**
@@ -1755,8 +1737,7 @@ installing `faiss-gpu-cuvs` does not make `GpuIndexIVFFlat` and friends use cuVS
 **Short:** Exhaustive search with IndexFlat over the same vectors and metric, batched on a GPU, on a held-out query set of a few thousand.
 
 You do not need ground truth for every query, only for a representative held-out sample —
-1,000 to 10,000 queries is plenty, and it must be *held out*, because queries drawn from the
-corpus each find themselves at distance zero and inflate recall@1 to nearly 100% for any index.
+1,000 to 10,000 queries is plenty, and it must be *held out*, because corpus queries include self-matches under L2 and can make recall look too high.
 Build `IndexFlat` with the same metric, move it to GPUs with `index_cpu_to_all_gpus` for the
 batch scan, and search once at your evaluation `k`. Cache the resulting id matrix as a file:
 it is a fixed asset for the corpus version and lets every later tuning sweep run in seconds.
@@ -1818,8 +1799,9 @@ At d=768 an exhaustive scan of 100K vectors is 307 MB of sequential reads throug
 matrix multiply — a few milliseconds, with 100% recall, no training, no parameters and no
 rebuild story. Below that scale an ANN index is pure operational overhead. The less obvious
 case is selective filtering: if a tenant owns 50,000 of your 100M vectors, an exact scan of
-their 50,000 is faster *and* exactly correct compared with probing 32 lists of a shared index
-and testing an `IDSelector` on 48,832 mostly-foreign candidates. This is why per-tenant flat
+their 50,000 is exactly correct, unlike probing 32 lists of a shared index
+and testing an `IDSelector` on 48,832 mostly-foreign candidates. It can also be faster, but a
+flat comparison costs more per vector than a PQ table lookup, so measure both. Per-tenant flat
 indexes are a legitimate multi-tenancy design below a few hundred thousand vectors per tenant,
 and why `IndexFlat` should be in your eval harness forever regardless of what you serve.
 
@@ -1853,7 +1835,7 @@ share a coarse quantizer, which means one training run every shard started from.
    category-sorted samples produce centroids describing a distribution you do not have.
 6. **Prefer `IVF..._HNSW32,<encoding>` over standalone HNSW at scale**, because it keeps
    removal, compression, GPU placement and distributed build.
-7. **Use `x4fsr`, not `RFlat`,** when you want refinement on a compressed index.
+7. **Use `Refine(PQ24x12)`, not `RFlat`,** when you want refinement on a compressed index.
 
 **Serving**
 
@@ -1921,8 +1903,8 @@ The arithmetic they should have run first:
   post-filter k' needed for 99% confidence           > 35,000
   GPU hard ceiling on k                              =  2,048
 
-  -> post-filtering cannot answer this query at any k. It is not a tuning
-     problem.
+  At the GPU cap, expected matches are 1.024. The probability of ten or more
+  matches is about 0.000014% under the independent sampling model.
 ```
 
 ### Incident 2 — the deletions that broke the mapping
@@ -1977,10 +1959,10 @@ Four decisions and why:
 
 | Decision | Why |
 |---|---|
-| `OPQ32_128,...,PQ32x4fsr` | 24 B/vector including the id: **40M x 24 = 0.96 GB**, down from 123 GB. `x4fsr` re-ranks for free, so most of the compression loss comes back |
+| `OPQ32_128,...,PQ32x4fsr` | 24 B/vector including the id: **40M x 24 = 0.96 GB**, down from 123 GB. `x4fsr` encodes residuals at no extra memory, which cuts quantization error |
 | `IVF262144_HNSW32` | 40M sits in the 10M–100M band; the HNSW coarse quantizer keeps the per-query centroid cost at ~18 hops instead of 262,144 scans |
 | Ids as `(tenant << 32) \| seq` | Turns tenant filtering into `IDSelectorRange` — one integer comparison per candidate, no bitmap to keep in sync with deletions |
-| `IO_FLAG_MMAP` + atomic swap | Six workers share one 0.96 GB page-cache copy; deploys stopped OOM-ing |
+| `IO_FLAG_MMAP` + atomic swap | Six workers share file-backed index pages. The codes and IDs take 0.96 GB, and centroids add 0.134 GB before graph overhead. |
 
 The tenant-range id scheme is the decision worth stealing. It cost nothing and it converted the
 most expensive filtering primitive (`IDSelectorBatch` over a materialised id list, fetched per
@@ -1991,14 +1973,14 @@ query from Postgres) into the cheapest one.
 Against exact ground truth on 5,000 held-out real support queries:
 
 ```
-  nprobe    recall@10    ms/query    memory
+  nprobe    recall@10    ms/query    codes and IDs
   ------    ---------    --------    ------
        1       0.412       0.9        0.96 GB
        8       0.771       2.1
       32       0.913       5.4
       64       0.946       9.8        <- chosen: fits the 15 ms retrieval budget
      128       0.961      18.7
-     256       0.968      36.2        <- 0.7 points for 3.7x the latency
+     256       0.968      36.2        <- vs 128 probes: +0.7 points at 1.94x latency
 
   Recall against the pre-redesign IndexFlatIP was 1.000 by definition -- and
   irrelevant, because post-filtering meant the median tenant received 0 of
@@ -2013,7 +1995,7 @@ and the id mapping in the picture describes a system nobody was running.
 
 | Metric | Before | After |
 |---|---|---|
-| Index memory | 123 GB x 6 workers | 0.96 GB, shared via mmap |
+| Index memory | 123 GB x 6 workers | 0.96 GB codes and IDs, plus centroids and graph overhead |
 | Median tenant results for `k=10` | 0–1 | 10 |
 | P95 retrieval latency | 340 ms (at `k=2000`) | 12 ms |
 | Deploy OOMs | Every deploy | None |

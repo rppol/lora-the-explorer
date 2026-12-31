@@ -433,9 +433,7 @@ Together AI, so treat the ~$0.88 row as a mid-range anchor rather than a quote.
 output volumes decides which model is actually cheapest for you."
 
 Reading down the Input column and picking the smallest number is the most common way to choose wrong.
-Output is priced 2-6x higher than input across this table, 5x on most rows, so a summarization workload (huge input,
-tiny output) and a generation workload (tiny input, huge output) rank the models differently even
-though the table is identical.
+The table includes equal input and output prices for serverless Llama 3.1 70B and an output price 8.33 times the input price for Gemini 3.5 Flash-Lite. Summarization and generation can rank models differently because they have different input and output volumes.
 
 | Symbol | What it is |
 |--------|------------|
@@ -497,7 +495,7 @@ Break-even:
 Rule of thumb:
   <$2,000/month API spend -> API is cheaper (no infra overhead)
   $2,000-$10,000/month -> evaluate break-even carefully
-  >$10,000/month API spend -> self-hosting almost always wins
+  >$10,000/month API spend -> self-hosting can win; price a fleet, one node serves ~$4,576
 ```
 
 **What the formula is telling you.** "Self-hosting is a fixed monthly rent; API is a per-token
@@ -550,13 +548,12 @@ committed capacity tightened, so a break-even computed on last year's rate card 
 Second, you need roughly **74% sustained utilization** to break even at today's committed rates,
 and sustained means averaged across nights, weekends, and troughs. A workload that peaks at
 2,000 tok/s during business hours and idles overnight is nowhere near 74%; real-world duty cycles
-of 15-25% are common, which puts most teams firmly on the API side even at volumes the
-$10,000/month rule of thumb would send to self-hosting.
+of 15-25% favor the API in this example. At full utilization the same node serves about $4,576 per month of equivalent API traffic.
 
 **Why the rule of thumb still works despite ignoring utilization.** It is stated in *dollars of API
 spend*, not tokens — and API spend is already utilization-adjusted, because you only pay for tokens
-you actually sent. A team spending $10,000/month on API is by definition pushing well past the
-break-even volume. The trap is applying the rule to *projected* or *peak-capacity* spend rather than
+you actually sent. A team spending $10,000/month on API is by definition pushing well past one node's
+break-even volume, but needs more than one node, so price the whole fleet at its real utilization. The trap is applying the rule to *projected* or *peak-capacity* spend rather than
 billed spend, which is exactly the error that produces an idle GPU cluster and a postmortem.
 
 ### Key Industry Dynamics
@@ -959,7 +956,7 @@ Payback period: < 1 month
 
 **Tradeoffs and Alternatives**
 
-- Alternative: use a single model for simplicity — valid at low volume (<500K tokens/day) where cost difference is below $100/month; routing adds complexity not worth the saving
+- Alternative: use one model to keep routing simple. At the stated mix and prices, the routing saving is below $100 per month below about 468,000 output tokens per day
 - Risk: quality regression if classifier misroutes — mitigated by logging all routing decisions and sampling 1% for human review weekly
 - Future: as open-weight 70B-class quality improves and self-hosting cost falls, migrate long-form from claude-sonnet-5-5 to self-hosted to eliminate the $300/month variable cost at high volume
 

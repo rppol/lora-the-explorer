@@ -174,7 +174,7 @@ Use Flyweight when **ALL** of the following are true:
 - **Improved performance for large datasets**: Fewer object allocations means less GC pressure and better cache locality.
 - **Centralized intrinsic state management**: The factory becomes the single source of truth for shared state.
 - **Transparent to clients**: Clients interact with flyweights via a standard interface and may not even know sharing is happening.
-- **Scales well**: Memory consumption grows with the number of *unique* intrinsic states, not total object count.
+- **Scales well**: Shared memory grows with unique intrinsic states. Each use still needs its own extrinsic state.
 - **Works well with Factory and Pool patterns**: Combines naturally with object pools for lifecycle management.
 
 ---
@@ -340,7 +340,7 @@ public final class GlyphFactory {
 
 // BROKEN equivalent for contrast:
 // if (!cache.containsKey(key)) cache.put(key, new GlyphData(...));   // TOCTOU race
-// Two threads can both see the key absent, both rasterize (5ms x 2 = 10ms wasted CPU),
+// Two threads can both see the key absent, both rasterize (10 ms total, of which 5 ms is redundant),
 // and both create distinct GlyphData objects — silently defeating the Flyweight.
 ```
 
@@ -367,7 +367,7 @@ public final class TextRenderer {
 
 ### Famous Codebase Usages
 
-- **`Integer.valueOf(int)`** — JLS §5.1.7 mandates caching for -128..127 (boundary can be raised via `-Djava.lang.Integer.IntegerCache.high=1023`). `Integer a = 127; Integer b = 127; a == b` is true; for 128, false. This is the canonical built-in Flyweight.
+- **`Integer.valueOf(int)`** caches -128 through 127 by API contract. JLS §5.1.7 separately requires equal references when boxing certain constant expressions, such as `127`. In HotSpot's default cache, `128` is outside the range. It falls inside the cache when the upper bound is `1023`. This is the canonical built-in Flyweight.
 - **`String.intern()`** — the JVM string pool. All string literals are interned (HotSpot resolves each literal lazily, the first time its `ldc` instruction runs); programmatic interning via `s.intern()`. Backing store is a native hash table in the JVM.
 - **`Boolean.valueOf(boolean)`** — only ever returns `Boolean.TRUE` or `Boolean.FALSE`; two instances total in the JVM.
 - **`Byte.valueOf`, `Short.valueOf`, `Character.valueOf`, `Long.valueOf`** — caches over standard ranges (-128..127 for Byte/Short/Long; 0..127 for Character).
@@ -440,7 +440,7 @@ public final class Session {
 - Memory: 10M character instances × 32 bytes (GlyphInstance) + 256 shared glyphs × 2KB = 320MB + 0.5MB. Without Flyweight: ~20GB. ~64x reduction; the difference between "fits in RAM" and "OOM kill".
 - Glyph rasterization: 5ms per glyph; under a 4-thread render warmup, naive code rasterizes each glyph 1-4 times. `computeIfAbsent` reduces this to exactly once — saving ~1s of wall-clock startup time for a 256-glyph font.
 - Frame render time with Flyweight: cache hit lookup ~30ns; the ~1,000 characters actually visible in a given frame stay well within the 16ms (60 FPS) budget — around 2.4ms of that frame in this scenario.
-- `Integer.valueOf`'s cache cannot be turned off: `IntegerCache` clamps the configured high to `Math.max(value, 127)`, so -128..127 is always cached — a floor the JLS requires. Only the upper bound is tunable (`-XX:AutoBoxCacheMax` / `-Djava.lang.Integer.IntegerCache.high`), and raising it trades a larger permanently-retained cache array for fewer autoboxing allocations.
+- HotSpot keeps -128 through 127 in the `Integer.valueOf` cache. Raising the upper limit with `-XX:AutoBoxCacheMax` retains a larger cache and can reduce boxing allocations.
 
 ### Migration Story
 
@@ -503,9 +503,9 @@ A: They share the goal of reducing object overhead but use opposite mechanisms �
 A: Because `computeIfAbsent` provides an atomic check-then-create operation that guarantees the expensive creation logic (e.g., glyph rasterization, regex compilation) runs at most once per key even under heavy concurrent access, without holding a coarse lock across the whole map for the duration of every lookup. A naive `if (!cache.containsKey(key)) cache.put(key, create())` is a classic TOCTOU (time-of-check-to-time-of-use) race — multiple threads can pass the check simultaneously and each perform the expensive creation, producing duplicate flyweight instances that defeat the entire pattern. `ConcurrentHashMap.computeIfAbsent` uses per-bucket locking internally (since Java 8), so unrelated keys don't contend at all, and the mapping function for a given key is guaranteed to execute only once. The practical guidance is to make `computeIfAbsent`'s mapping function side-effect-free and fast-failing, since the map holds an internal lock for that bucket while it runs — a slow or blocking mapping function can stall other threads requesting the same key.
 
 **Q: Give concrete numbers for Java's built-in Flyweight caches — what's the default range and how can it be tuned?**
-**Short:** Integer.valueOf caches -128 to 127 by default, and the upper bound is tunable via the IntegerCache.high JVM flag.
+**Short:** HotSpot caches -128 through 127 by default and can raise the upper limit with AutoBoxCacheMax.
 
-A: `Integer.valueOf(int)` caches boxed integers from -128 to 127 by default (256 instances total), as mandated by JLS §5.1.7, and `Character.valueOf` caches 0-127; the upper bound for `Integer` can be raised with the JVM flag `-Djava.lang.Integer.IntegerCache.high=1023` for workloads with many small positive integers (e.g., HTTP status-code-like values or array indices). Outside this range, every autoboxing operation (`Integer i = 200;`) allocates a fresh `Integer` object, which is why `Integer.valueOf(127) == Integer.valueOf(127)` is `true` but `Integer.valueOf(128) == Integer.valueOf(128)` is `false` — a classic interview trap when comparing boxed integers with `==` instead of `.equals()`. The practical guidance is to never rely on `==` for boxed numeric comparison regardless of cache range, since the cache is an implementation optimization, not a language guarantee for values outside -128..127.
+A: `Integer.valueOf(int)` caches -128 through 127 by API contract. HotSpot caches 256 values by default. With that setting, two calls to `Integer.valueOf(127)` share a reference, while two calls for `128` return distinct references. Use `.equals()` for numeric equality.
 
 **Q: When does applying Flyweight add complexity without real benefit?**
 **Short:** Flyweight adds needless complexity when object counts are small or intrinsic state is mostly unique across instances.
@@ -514,7 +514,7 @@ A: When the object count is small (hundreds, not hundreds of thousands or millio
 
 **Q: Why does comparing two boxed Integers with == work for 100 and fail for 1000?**
 **Short:** Small values come from a shared cache so both references point at one flyweight, while larger values are new objects that are never reference-equal.
-A: Because autoboxing routes through `Integer.valueOf`, which returns a cached shared instance for values in the small range the specification requires to be interned and allocates a fresh object outside it — so `==`, which compares references, is true for 100 and false for 1000 even though `equals` is true for both. This is the flyweight pattern producing a correctness trap: the sharing is an implementation detail that accidentally makes reference comparison appear to work, and the code passes every test written with small numbers before failing in production on a real identifier. The rule is absolute — compare boxed values with `equals`, or unbox to primitives first — and the same applies to any flyweight factory you write, so document that reference identity is not part of the contract. If callers genuinely need cheap identity comparison, guarantee interning for the entire value domain rather than a subrange, and say so explicitly.
+A: The JLS requires the same reference for two boxing conversions of the constant `100`. It leaves the identity of boxed `1000` unspecified. With HotSpot's default cache, two boxed values of `1000` have distinct references and compare equal with `equals`. This is the flyweight pattern producing a correctness trap: the sharing is an implementation detail that accidentally makes reference comparison appear to work, and the code passes every test written with small numbers before failing in production on a real identifier. The rule is absolute — compare boxed values with `equals`, or unbox to primitives first — and the same applies to any flyweight factory you write, so document that reference identity is not part of the contract. If callers genuinely need cheap identity comparison, guarantee interning for the entire value domain rather than a subrange, and say so explicitly.
 
 **Q: When does a flyweight cache become a memory leak?**
 **Short:** As soon as its keys come from user input, since the pool grows without bound and every entry is strongly reachable forever.

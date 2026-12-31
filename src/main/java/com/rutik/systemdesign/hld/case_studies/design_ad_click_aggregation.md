@@ -3,7 +3,7 @@
 
 > **Design intuition**: An ad click aggregation system is a tug-of-war between **two clocks that can never agree**. One clock belongs to the advertiser dashboard, which wants a number *now* — "how many clicks has my campaign gotten in the last five minutes?" — even if that number is approximate and might shift slightly later. The other clock belongs to the billing pipeline, which wants a number that is *exact and final* — "how many clicks will I invoice this advertiser for, in a way that will survive an audit?" — even if that number isn't available until hours after the event happened. Every architectural decision in this design (windowing, watermarks, Lambda vs. Kappa, HyperLogLog vs. exact counts) is really an answer to the question: **how much should the fast path know, and how much should we be willing to wait for the slow path to be right?**
 
-**Key insight**: The system must be explicit, at every layer, about which numbers are *provisional* and which are *final* — because at-least-once delivery, late-arriving mobile events, and stream-processing watermarks guarantee that the real-time count and the eventual batch-reconciled count for the same time window **will differ**, typically by 1-5%, and that difference is not a bug to be eliminated but a tradeoff to be managed and clearly labeled. A system that quietly presents a real-time number as if it were the final billed number — or that double-counts a redelivered event because nothing deduplicated it — turns an engineering approximation into a billing dispute, which is the single most expensive failure mode this design exists to prevent (§9).
+**Key insight**: The system must be explicit, at every layer, about which numbers are *provisional* and which are *final* — because duplicate deliveries and late events can make the real-time count differ from the batch count for the same window. A system that quietly presents a real-time number as if it were the final billed number — or that double-counts a redelivered event because nothing deduplicated it — turns an engineering approximation into a billing dispute, which is the single most expensive failure mode this design exists to prevent (§9).
 
 ---
 
@@ -22,9 +22,9 @@
 ### Non-Functional Requirements
 
 - **High throughput, bursty**: sustain **1,000,000 events/sec average**, bursting to **5,000,000 events/sec** during major events (a televised sporting event, a flash sale) — a 5x burst factor (§2).
-- **Near-real-time freshness**: dashboards reflect new events within **10-60 seconds** of ingestion for the "pulse" view (§4.3, §4.4).
+- **Near-real-time freshness**: the "pulse" view emits one-minute windows once event time advances 30 seconds past the window end. With event time keeping pace, this takes about 30 to 90 seconds after the event (§4.3, §4.4).
 - **Billing correctness over speed**: the daily reconciled aggregate must be **exact** — no double counting, no silent drops — even if it takes until the following morning to finalize. Correctness here is non-negotiable; latency is negotiable.
-- **Bounded discrepancy, clearly surfaced**: the real-time aggregate and the eventual batch aggregate for the same window will differ by a small, bounded percentage (target: **under 2-3%** under normal conditions, §9 War Story 2) — this discrepancy must be measurable and surfaced as a first-class metric (§8), not hidden.
+- **Bounded discrepancy, clearly surfaced**: the real-time aggregate and the eventual batch aggregate for the same window can differ (target: **under 2-3%** under normal conditions, §9 War Story 2) — this discrepancy must be measurable and surfaced as a first-class metric (§8), not hidden.
 - **High availability for ingestion**: the ingestion layer must never apply backpressure all the way to ad-serving — an ad click event must always be accepted (buffered if needed) even if downstream aggregation is temporarily behind.
 - **Long retention for raw events**: raw events are retained in a data lake for **weeks to months** to support reprocessing, audits, and advertiser disputes (§9 edge case, §10).
 
@@ -115,7 +115,7 @@ flowchart LR
 3. **Stream processing**: a Flink-style stream processor consumes each partition, assigns events to **tumbling time windows** (§4.2), deduplicates by `event_id` within a bounded window (§4.1), and maintains running counts per `(ad_id, advertiser_id, window, dimensions)`. **Watermarks** (§4.3) determine when a window is considered "complete enough" to emit.
 4. **Real-time serving**: emitted window aggregates are written to an OLAP store (Druid/Pinot/ClickHouse-style — columnar, optimized for fast group-by/filter queries over time-series data) that backs the dashboard's "pulse" and "corrected" views.
 5. **Raw event archival**: every event, regardless of stream-processing outcome, is also durably written to a data lake (object storage, columnar format) — this is both the audit trail and the input to the batch path.
-6. **Nightly batch reconciliation**: a batch job (Spark-style) re-reads the prior day's raw events from the data lake, performs **exact** deduplication and aggregation (no windowing approximations, no watermark cutoffs — it has the *entire* day's data, including events that arrived late), and writes the result as the **billing-grade** daily aggregate.
+6. **Nightly batch reconciliation**: a batch job (Spark-style) re-reads the prior day's raw events from the data lake, performs **exact** deduplication and aggregation (no windowing approximations, no watermark cutoffs — it reads the available day's data, including events that arrived late), and writes the result as the **billing-grade** daily aggregate.
 7. **Serving layer**: dashboards query the OLAP store for "pulse" (short watermark, most current) and "corrected" (longer watermark, more complete) numbers; the billing system queries the batch-reconciled daily aggregate exclusively.
 
 ### Windowing Diagram: Tumbling Windows and the Watermark Line
@@ -128,16 +128,16 @@ Event time ------------------------------------------------------------>
   | e1 e2 e3    e4   |   | e5  e6     e7    |   | e8   e9          |
   +------------------+   +------------------+   +------------------+
                                                             ^
-                                                   Processing time "now" = 12:03:45
+                                                   Latest event time = 12:03:45
                                                             |
-   Watermark = "now" - allowed lateness (e.g., 2 min)      |
+   Watermark = latest event time - configured delay (2 min)      |
    Watermark position --------------------------> 12:01:45
                           ^
                           |
-              Window [12:01-12:02) CLOSES here:
-              watermark (12:01:45) > window end (12:02:00)? NO -> not yet closed
+              Window [12:01-12:02):
+              watermark (12:01:45) >= window end (12:02:00)? NO -> not yet closed
               Window [12:00-12:01) CLOSES here:
-              watermark (12:01:45) > window end (12:01:00)? YES -> CLOSED, emitted
+              watermark (12:01:45) >= window end (12:01:00)? YES -> CLOSED, emitted
 
    A late event e_late with event_time=12:00:30 arriving at processing
    time 12:03:50 (AFTER window [12:00-12:01) already closed):
@@ -147,7 +147,7 @@ Event time ------------------------------------------------------------>
         events, which has no watermark cutoff
 ```
 
-The watermark is the system's running estimate of "we are unlikely to see any more events with event-time earlier than this." A 2-minute watermark delay means a window closes (and its aggregate is emitted to the real-time OLAP store) **2 minutes after** its end-time has passed — trading 2 minutes of latency for the ability to absorb up to 2 minutes of event reordering/delay before an event is considered "late" (§4.3, §5).
+The watermark is the system's running estimate of "we are unlikely to see any more events with event-time earlier than this." A 2-minute watermark delay means a window closes (and its aggregate is emitted to the real-time OLAP store) after the latest event time reaches 2 minutes past the window end — trading 2 minutes of latency for the ability to absorb up to 2 minutes of event reordering/delay before an event is considered "late" (§4.3, §5).
 
 ---
 
@@ -157,7 +157,7 @@ The watermark is the system's running estimate of "we are unlikely to see any mo
 
 At-least-once delivery (the default for the ingestion topic, cross-ref [`./design_distributed_message_queue.md`](./design_distributed_message_queue.md) §4.5) guarantees no event is silently lost — but it also guarantees that **retries and consumer-group rebalances can redeliver an event the stream processor already counted**. Every event therefore carries a client-generated `event_id` (a UUID, generated once at the point the click/impression is fired, and preserved across retries), and the stream processor maintains a **bounded deduplication cache** keyed by `event_id`.
 
-The cache must be bounded — holding every `event_id` ever seen would grow unboundedly — so it is sized to the **maximum expected redelivery delay** (§9 War Story 1): if redeliveries are expected within at most 10 minutes of the original delivery, a cache covering the last ~15 minutes of `event_id`s (with margin) catches essentially all duplicates the streaming layer will ever see. Anything older is assumed unique (a vanishingly rare false-negative) — and even that residual risk is closed by the batch path's *exact*, full-day deduplication (§4.4), which is why the streaming dedup cache only needs to be "good enough for real-time," not perfect.
+The cache must be bounded — holding every `event_id` ever seen would grow unboundedly — so it is sized to the **maximum expected redelivery delay** (§9 War Story 1): if redeliveries are expected within at most 10 minutes of the original delivery, a cache covering the last ~15 minutes of `event_id`s (with margin) catches essentially all duplicates the streaming layer will ever see. A task can count a replay if the ID has expired, been evicted, or belonged to another task — and even that residual risk is closed by the batch path's *exact*, full-day deduplication (§4.4), which is why the streaming dedup cache only needs to be "good enough for real-time," not perfect.
 
 ```java
 package com.rutik.systemdesign.hld.case_studies.adclick;
@@ -248,16 +248,16 @@ public class DeduplicatingAggregator {
     }
 
     public record AdEvent(String eventId, String adId, String advertiserId,
-                           String eventType, Instant eventTime,
+                           String campaignId, String eventType, Instant eventTime,
                            String geo, String deviceType, String placementId) {
         static AggregateKey keyOf(AdEvent e) { return AggregateKey.from(e); }
     }
 
-    public record AggregateKey(String adId, String advertiserId, String eventType,
-                                String geo, String deviceType) {
+    public record AggregateKey(String adId, String advertiserId, String campaignId, String eventType,
+                                String geo, String deviceType, String placementId) {
         static AggregateKey from(AdEvent e) {
-            return new AggregateKey(e.adId(), e.advertiserId(), e.eventType(),
-                                     e.geo(), e.deviceType());
+            return new AggregateKey(e.adId(), e.advertiserId(), e.campaignId(), e.eventType(),
+                                     e.geo(), e.deviceType(), e.placementId());
         }
     }
 }
@@ -388,29 +388,28 @@ public class TumblingWindowAggregator {
 
 The watermark is the **single dial that trades real-time latency for completeness**. `currentWatermark() = maxEventTimeSeen - watermarkDelay`. A window `[t, t+windowSize)` is considered closed once `watermark >= t+windowSize`, i.e., once `maxEventTimeSeen >= t + windowSize + watermarkDelay`.
 
-- **Short watermark delay (e.g., 30 seconds)**: windows close almost as soon as their end time passes. Dashboards update with very low latency ("pulse" view, §3) — but any event whose `event_time` falls in a window that has already closed is marked **late** and excluded from that window's real-time aggregate. With mobile clients that batch-upload events after being offline, a short watermark means a *meaningful fraction* of events routinely arrive after their window has closed (§9 War Story 2).
-- **Long watermark delay (e.g., 10-15 minutes)**: windows stay open longer, absorbing more reordering and delayed delivery before anything is marked late — at the cost of the real-time aggregate itself being 10-15 minutes behind wall-clock time.
+- **Short watermark delay (e.g., 30 seconds)**: windows close soon after their end if event time keeps pace. Dashboards update with very low latency ("pulse" view, §3) — but any event whose `event_time` falls in a window that has already closed is marked **late** and excluded from that window's real-time aggregate. With mobile clients that batch-upload events after being offline, a short watermark means a *meaningful fraction* of events routinely arrive after their window has closed (§9 War Story 2).
+- **Long watermark delay (e.g., 10-15 minutes)**: windows stay open until the latest event time reaches 10 to 15 minutes past the window end. Idle input can delay emission further.
 
-**What happens to a late event** (an event whose window has already closed and been emitted, §4.2's `onLateEvent` callback): it is **not dropped** — it is routed to a **side-output "late events" stream**. Two consumers of that stream:
-1. A **late-correction merge** process can issue a "correction" to the real-time OLAP store — incrementing the already-emitted aggregate for that window by the late event's contribution (Pinot supports upsert tables for exactly this purpose; Druid and ClickHouse take the correction as an extra delta row that the query-time `SUM` adds in).
-2. The **nightly batch job** (§4.4) reads from the raw event data lake directly, which has no watermark concept at all — every event, however late, is present and included in the exact daily aggregate.
+**What happens to a late event** (an event whose window has already closed and been emitted, §4.2's `onLateEvent` callback): it is **not dropped** — it is routed to a **side-output "late events" stream**. A **late-correction merge** process can issue a "correction" to the real-time OLAP store — incrementing the already-emitted aggregate for that window by the late event's contribution (Pinot supports upsert tables for exactly this purpose; Druid and ClickHouse take the correction as an extra delta row that the query-time `SUM` adds in).
+The **nightly batch job** (§4.4) reads the raw event data lake with no watermark cutoff. It includes events present at read time. Events arriving after that read require a rerun.
 
 This is the core of the "tiered reporting" design that resolves War Story 2 (§9): a short-watermark "pulse" view for monitoring trends in real time, a longer-watermark "corrected" view (further refined by late-correction merges) for advertiser-facing near-final numbers, and the batch-reconciled view as the unconditional final source of truth.
 
-A single window's lifecycle makes the "closed does not mean immutable" subtlety explicit: a window keeps accumulating events while open, closes once the watermark passes its end, and can still be revised by a late-correction merge after closing — only the nightly batch job's exact reconciliation is truly final.
+A single window's lifecycle makes the "closed does not mean immutable" subtlety explicit: a window keeps accumulating events while open, closes once the watermark reaches or passes its end, and can still be revised by a late-correction merge after closing — only the nightly batch job's exact reconciliation is truly final.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Open
     Open --> Open: event arrives<br/>in window range
-    Open --> Closed: watermark passes<br/>window end (§4.3)
+    Open --> Closed: watermark reaches or passes<br/>window end (§4.3)
     Closed --> LateCorrection: late event arrives<br/>side-output stream
     LateCorrection --> Closed: correction merged<br/>into OLAP aggregate
     Closed --> Reconciled: nightly batch job<br/>re-aggregates exact count (§4.4)
     Reconciled --> [*]
 ```
 
-*A window is mutable even after it "closes" — a late-correction merge (§4.3) can still revise its emitted aggregate; only the nightly batch job's reconciliation (§4.4) is the unconditional final state.*
+*A window closes when the watermark reaches or passes its end. A late-correction merge (§4.3) can revise the emitted aggregate. The nightly batch result is the billing source (§4.4).*
 
 ### 4.4 Lambda vs. Kappa Architecture — Why This Design Uses Lambda
 
@@ -540,7 +539,7 @@ flowchart LR
     class global train
 ```
 
-**What crosses regions, and what doesn't**: raw events never cross regions — ingestion, dedup (§4.1), windowing (§4.2), and watermarking (§4.3) operate entirely on locally-generated traffic, so a region's own "pulse"/"corrected" dashboards (§4.3) are fully self-contained and immune to cross-region network issues. Only **rollup outputs** (§4.5 — minute/hour/day aggregates, already orders of magnitude smaller than raw events, §10) ship to a global rollup aggregation layer on a schedule (e.g., hourly) rather than per event.
+**What crosses regions, and what doesn't**: Route every delivery of an event ID to its home region before counting it for billing. Each region keeps its raw archive and runs its own ingest, dedup, and windowing (§4.1 to §4.3). Only **rollup outputs** (§4.5 — minute/hour/day aggregates, already orders of magnitude smaller than raw events, §10) ship to a global rollup aggregation layer on a schedule (e.g., hourly) rather than per event.
 
 | Aspect | Within-Region (§4.1-4.7) | Cross-Region (Global Rollup, §4.8) |
 |---|---|---|
@@ -550,9 +549,9 @@ flowchart LR
 | Additive metrics | Tumbling-window sums (§4.2) | `SUM()` across regions |
 | Unique-count metrics | Per-region HLL sketch (§4.5) | `merge()` of per-region HLL sketches |
 | Failure isolation | A regional outage affects only that region's dashboards | A regional outage marks the global figure "partial," doesn't block other regions |
-| Billing | N/A — per-region raw events feed the global batch job directly | Global invoices aggregate raw events across all regions' data lakes (§4.4), bypassing the rollup-merge path entirely |
+| Billing | Reconcile events assigned to this home region | The invoice job combines regional batch outputs (§4.4) |
 
-**Merging regional rollups into global numbers**: for additive metrics, `global_rollup(ad_id, hour) = SUM(regional_rollup(ad_id, hour) for each region)` — a plain sum, since each region's count is already deduplicated within that region (§4.1) and a given user's session is, in the overwhelming majority of cases, served entirely by one region. For unique-user/reach metrics, the same **HLL mergeability** that powers the within-region rollup hierarchy (§4.5) extends across regions: `global_HLL(ad_id, hour) = merge(HLL_us_east, HLL_eu_west, HLL_ap_south)` — and because each sketch is a fixed ~12 KB regardless of region count (§4.5), adding a fourth or fifth region to the merge doesn't change the global job's footprint.
+**Merging regional rollups into global numbers**: for additive metrics, `global_rollup(ad_id, hour) = SUM(regional_rollup(ad_id, hour) for each region)` — a plain sum for billing once each event ID belongs to one region and that region's batch deduplicates it. For unique-user/reach metrics, the same **HLL mergeability** that powers the within-region rollup hierarchy (§4.5) extends across regions: `global_HLL(ad_id, hour) = merge(HLL_us_east, HLL_eu_west, HLL_ap_south)` — and because each sketch is a fixed ~12 KB regardless of region count (§4.5), adding a fourth or fifth region to the merge doesn't change the global job's footprint.
 
 **Worked example — global aggregation for `ad_id=a_001`, one hour**:
 
@@ -716,12 +715,12 @@ A naive `SUM()` of the three regional unique-user *estimates* (301,700) overcoun
 **Impact**: During a routine deploy, the stream-processing cluster underwent a consumer-group rebalance (cross-ref [`./design_distributed_message_queue.md`](./design_distributed_message_queue.md) §4.4) that took **~20 minutes** to stabilize — far longer than expected, because the deploy used the eager rebalancing strategy, and a large number of task instances restarted near-simultaneously. During those 20 minutes, multiple stream tasks briefly believed they owned the same partitions, and a meaningful number of events were processed by *two* tasks before the rebalance settled. The result: roughly **3% of events in the affected 20-minute window were counted twice**. Because click counts directly drive advertiser billing (§1), this inflated the billed click count for every campaign with traffic during that window — by the time the discrepancy was noticed (via the real-time-vs-batch comparison, §8), several advertisers had already seen the inflated real-time numbers and one had raised a billing dispute after the (also-affected, at the time) "corrected" view matched the inflated number.
 
 **Fixed**: Two changes, layered:
-1. **Idempotent aggregation via `event_id`** (§4.1's `DeduplicatingAggregator`): every event carries a client-generated `event_id`, and the stream processor maintains a bounded dedup cache sized to comfortably exceed the worst observed rebalance duration (the cache window was set to **30 minutes**, with headroom over the 20-minute incident) — any event delivered twice during a rebalance is now silently dropped on its second delivery, with no double-count.
+1. **Idempotent aggregation via `event_id`** (§4.1's `DeduplicatingAggregator`): every event carries a client-generated `event_id`, and the stream processor maintains a bounded dedup cache sized to comfortably exceed the worst observed rebalance duration (the cache window was set to **30 minutes**, with headroom over the 20-minute incident). A task drops a repeat only while its cache still holds that ID. A task restart, reassignment, or size-based eviction can let repeats through.
 2. **Nightly batch reconciliation as the unconditional billing source of truth** (§4.4): even if a future rebalance scenario somehow exceeded the dedup cache's window and let a duplicate through to the stream aggregate, the nightly batch job's *exact*, unbounded deduplication over the full day's raw events (§4.4) would still produce the correct billed number — the stream-layer double-count would affect only the "pulse"/"corrected" dashboard views (labeled as such, §4.3), never the invoice. This is the concrete payoff of the Lambda architecture decision in §5: a streaming-layer bug class (duplicate processing during rebalances) is *structurally* prevented from reaching billing, rather than requiring the streaming layer to be bug-free.
 
 ### War Story 2: An Aggressive Watermark Makes Real-Time Dashboards Under-Report Evening Clicks by 15% — Broken, Then Fixed
 
-**Broken**: The initial stream-processing configuration used a **short watermark delay of 30 seconds** uniformly for all dashboard views — chosen to maximize real-time freshness ("clicks per minute" updating almost instantly). Any event whose `event_time` fell more than 30 seconds behind the stream processor's `maxEventTimeSeen` was treated as late (§4.3) and excluded from the real-time aggregate, routed instead to the late-events side output for eventual batch reconciliation (§4.4) — which, at the time, ran only once nightly.
+**Broken**: The initial stream-processing configuration used a **short watermark delay of 30 seconds** uniformly for all dashboard views — chosen to maximize real-time freshness (one-minute counts emitted with a short delay). The processor treated an event as late once the watermark reached its window end (§4.3). It sent the event to the late-event stream. The nightly batch read the raw archive (§4.4).
 
 **Impact**: A significant fraction of the mobile client base used an app that **batches click events while the device is offline or on a poor connection**, uploading the batch once connectivity improves. This is extremely common in the evening (commute home, entering buildings with poor signal, switching from cellular to home WiFi) — a large wave of users would reconnect within a tight window each evening and upload several minutes to tens of minutes' worth of `event_time`-stamped (but late-arriving) click events all at once. With a 30-second watermark, **the overwhelming majority of these batched-upload events arrived after their window had already closed** and were routed to the late-events stream — not reflected in the real-time dashboard at all until the next nightly batch run. The real-time dashboard showed click counts for the evening hours running **roughly 15% below** what the batch job later confirmed as correct. Advertisers monitoring campaign performance in real time saw what looked like a sharp, unexplained evening dip in click activity — several paused or reduced bids on campaigns during exactly the hours those campaigns were *actually* performing normally, based on a dashboard artifact rather than reality. Support escalations followed once advertisers compared the (eventually-updated) next-day numbers against the real-time numbers they'd acted on.
 
@@ -741,7 +740,7 @@ The UI change — explicitly labeling which number is which, rather than present
 - Target sustained throughput: 1,000,000 events/sec average, 5,000,000 events/sec peak (§2).
 - Using the ~10 MB/sec/partition rule of thumb from the message-queue design (cross-ref [`./design_distributed_message_queue.md`](./design_distributed_message_queue.md) §2, §10): at 500 bytes/event (§2), one partition handles roughly `10MB / 500 bytes` = **~20,000 events/sec**.
 - For peak throughput: `5,000,000 / 20,000` = **~250 partitions minimum** for raw throughput headroom.
-- With 2x headroom for burstiness beyond the modeled 5x peak, and to keep per-partition `ad_id` cardinality manageable for the stream processor's per-partition state (§4.2): **~400-500 partitions**, partitioned by `ad_id` (consistent with the message-queue design's keyed-partitioning approach, cross-ref [`./design_distributed_message_queue.md`](./design_distributed_message_queue.md) §4.2).
+- With 1.6x to 2x capacity for burstiness beyond the modeled 5x peak, and to keep per-partition `ad_id` cardinality manageable for the stream processor's per-partition state (§4.2): **~400-500 partitions**, partitioned by `ad_id` (consistent with the message-queue design's keyed-partitioning approach, cross-ref [`./design_distributed_message_queue.md`](./design_distributed_message_queue.md) §4.2).
 
 ### Stream Processor Parallelism (Task Slots)
 
@@ -752,15 +751,15 @@ The UI change — explicitly labeling which number is which, rather than present
 ### Real-Time OLAP Storage for Rollup Retention
 
 - Minute rollups: ~2 GB/minute (§2) -> `2GB x 1440 min/day` = **~2.9 TB/day**. At a 14-day retention for minute-granularity data: **~40 TB**.
-- Hourly rollups: ~60x smaller per row-count, but retained far longer (months) — order-of-magnitude **~50-100 GB/month**, retained for 12 months -> **~600 GB - 1.2 TB**.
-- Daily rollups: negligible in comparison — low single-digit GB/year, retained indefinitely for historical reporting.
-- **Total real-time OLAP footprint**: dominated by the minute-level retention window, roughly **~40-50 TB** for a 14-day "pulse"/"corrected" lookback, comfortably within the storage envelope of a Druid/Pinot/ClickHouse cluster sized for this query volume.
+- Hourly rollups: at the assumed 60-fold reduction, **1.44 TB per 30-day month**, or **about 17 TB per year**.
+- Daily rollups: at the assumed 1,440-fold reduction, **730 GB per year**, retained indefinitely for historical reporting.
+- **Total real-time OLAP footprint**: dominated by the minute-level retention window, roughly **58 TB** for 14 days of minute rollups plus one year of hourly and daily rollups, comfortably within the storage envelope of a Druid/Pinot/ClickHouse cluster sized for this query volume.
 
 ### HyperLogLog Memory Budget
 
 - Per §4.5: each HLL sketch is ~12 KB at the 16,384-register (2^14) configuration, giving ~0.81% standard error.
 - Sketches are maintained per `(ad_id, dimension-combo, time-bucket)` for unique-user/reach metrics. At ~20 million non-zero aggregate rows/minute (§2) that need a unique-count sketch: `20,000,000 x 12 KB` = **~240 GB/minute** if every row maintained its own minute-level sketch indefinitely — clearly too much to retain at minute granularity for 14 days.
-- In practice, **HLL sketches are retained primarily at hourly and daily granularity** (where the row count drops by 60x and 1,440x respectively, mirroring the rollup hierarchy, §4.5): hourly HLL storage is roughly `20,000,000/60 x 12KB` ~= **~4 GB/hour-equivalent** for a full pass, but since hourly rows aggregate (not duplicate) minute rows, the actual *stored* hourly sketch count is on the order of `(non-zero ad_ids) x (dimension combos)` ~= low millions of sketches -> **low tens of GB** for a full day's hourly HLL sketches, comfortably bounded regardless of the underlying cardinality being estimated (this fixed-size property, independent of the billions of underlying `(ad_id, user_id)` pairs from §2, is HLL's entire value proposition).
+- Retain sketches at hourly and daily granularity for the breakdowns that need reach counts. Size each bucket by its distinct sketch keys. At 20 million such keys in one hour, that bucket alone takes about 240 GB. The full footprint depends on which keys get sketches and how many buckets the store keeps.
 
 ### Multi-Region Capacity
 
@@ -778,28 +777,29 @@ Each region provisions its ingestion partitions and stream-processor task slots 
 
 | Component | Sizing Basis | Estimated Footprint |
 |---|---|---|
-| Ingestion partitions | 5M events/sec peak / ~20K events/sec/partition, 2x headroom | ~400-500 partitions |
+| Ingestion partitions | 5M events/sec peak / ~20K events/sec/partition, 1.6x to 2x capacity | ~400-500 partitions |
 | Stream-processor task slots | ~1:1 with partitions at peak | ~400-500 slots |
 | Real-time OLAP (minute rollups, 14-day retention) | ~2GB/min x 1440 x 14 | ~40 TB |
-| Real-time OLAP (hourly + daily rollups, 12-month retention) | 60x/1,440x smaller per-row, longer retention | ~1-2 TB |
+| Real-time OLAP (hourly + daily rollups, 12-month retention) | 60-fold and 1,440-fold reductions in daily bytes | ~18 TB |
 | Raw event data lake (90-day retention) | ~9-14 TB/day compressed x 90 | ~1 PB |
-| HLL sketches (hourly/daily granularity) | Fixed ~12KB/sketch x low-millions of distinct (key, bucket) combos | Low tens of GB |
+| HLL sketches (hourly/daily granularity) | 12 KB per distinct sketch key per bucket | 240 GB per bucket at 20 million keys |
 
 ---
 
 ## 11. Interview Discussion Points
 
-**Q: Why will the real-time dashboard's click count and the final billing count for the same hour never exactly match, and is that okay?**
-A: The real-time count is produced by a watermark-bounded stream pipeline that closes windows after a fixed delay (§4.3) — any event whose `event_time` falls in a window after that window has already closed (most commonly, late-arriving mobile events from offline batching, §9 War Story 2) is excluded from the real-time number but *is* included in the nightly batch job's exact, unbounded aggregation (§4.4), which has no watermark cutoff at all. This produces a small, structural, and expected discrepancy — typically 1-3% (§1, §8) — and yes, it's okay, *provided* it's measured (§8's discrepancy metric), bounded, and the UI clearly labels which number is "live/approximate" versus "final" (§4.3's tiered reporting). What's *not* okay is presenting the real-time number as if it were the final billed number without that labeling — that's the product-level mistake in War Story 2.
+**Q: Why can the real-time dashboard's click count and the final billing count for the same hour differ, and is that okay?**
+**Short:** The real-time and billing counts can differ if an event reaches the stream after its window closes or the stream counts a replay twice.
+A: The stream excludes events that arrive after their window closes from its initial count (§4.3). The batch includes a late event if it is present when the job reads its input (§4.4). A later arrival needs another run. This can produce a discrepancy — typically 1-3% (§1, §8) — and yes, it's okay, *provided* it's measured (§8's discrepancy metric), bounded, and the UI clearly labels which number is "live/approximate" versus "final" (§4.3's tiered reporting). What's *not* okay is presenting the real-time number as if it were the final billed number without that labeling — that's the product-level mistake in War Story 2.
 
 **Q: What does a watermark actually control, and what's the failure mode of setting it too short or too long?**
-A: A watermark is the stream processor's running estimate of "we won't see event-times earlier than `maxEventTimeSeen - watermarkDelay` anymore" (§4.3) — it controls *when a window closes and is emitted*. Set it **too short** and a large fraction of legitimately-late-but-not-fraudulent events (offline mobile uploads, network retries) get excluded from the real-time aggregate and routed to late-correction, inflating the late-event rate and potentially causing visible dashboard discrepancies (War Story 2, §9). Set it **too long** and the real-time aggregate itself lags wall-clock time by the full delay — a 15-minute watermark means the "real-time" dashboard is structurally 15 minutes behind, which can itself violate a freshness SLA (§1's "10-60 seconds" target). The fix for this tension is not picking one value, but **tiered watermarks for different consumers** (§4.3, §9).
+A: A watermark is the stream processor's running estimate of "we won't see event-times earlier than `maxEventTimeSeen - watermarkDelay` anymore" (§4.3) — it controls *when a window closes and is emitted*. Set it **too short** and a large fraction of legitimately-late-but-not-fraudulent events (offline mobile uploads, network retries) get excluded from the real-time aggregate and routed to late-correction, inflating the late-event rate and potentially causing visible dashboard discrepancies (War Story 2, §9). A 15-minute delay holds each window until event time reaches 15 minutes past its end. Idle input can delay emission further. The fix for this tension is not picking one value, but **tiered watermarks for different consumers** (§4.3, §9).
 
 **Q: How do you achieve exactly-once *counting* on top of an at-least-once delivery guarantee?**
-A: Two layers (§4.1, §4.4). At the streaming layer, every event carries a client-generated `event_id`, and the stream processor maintains a **bounded deduplication cache** keyed by `event_id`, sized to comfortably exceed the maximum expected redelivery delay (e.g., from a consumer-group rebalance, §9 War Story 1) — a redelivered event is recognized and dropped on its second arrival. This is "good enough" but bounded — the cache can't grow unboundedly. The second layer, and the one that actually backs the "exactly-once" guarantee for billing, is the **nightly batch job** (§4.4), which deduplicates by `event_id` over the *entire* day's raw events with no cache-size limit at all — this is what makes the guarantee unconditional rather than "probably fine."
+A: Two layers (§4.1, §4.4). At the streaming layer, every event carries a client-generated `event_id`, and the stream processor maintains a **bounded deduplication cache** keyed by `event_id`, sized to comfortably exceed the maximum expected redelivery delay (e.g., from a consumer-group rebalance, §9 War Story 1). A task drops a replay if it still holds the event ID. The second layer, and the one that actually backs the "exactly-once" guarantee for billing, is the **nightly batch job** (§4.4), which deduplicates by `event_id` over the *entire* day's raw events with no cache-size limit at all — this is what makes the guarantee unconditional rather than "probably fine."
 
 **Q: Why use HyperLogLog instead of exact counting for unique users/reach metrics?**
-A: Because exact unique-counting requires storing (or being able to reconstruct) the actual set of distinct IDs, and that set's size scales with the underlying cardinality — at billions of `(ad_id, user_id)` pairs (§2), exact sets would require many terabytes and wouldn't merge cheaply across rollup levels (`unique_users(hour) != SUM(unique_users(minute))`, §4.5). HLL trades a small, **bounded** error (~0.81% at the standard 16,384-register configuration, ~12 KB/sketch regardless of cardinality, §4.5) for **fixed-size, mergeable** sketches — `HLL(hour) = merge(HLL(minute_1...60))` is correct and cheap. The hard rule (§4.5): HLL is fine for "estimated reach" on a dashboard, never for a number that appears on an invoice — invoiced click/impression counts are exact additive sums via the batch path (§4.4), not estimates.
+A: Because exact unique-counting requires storing (or being able to reconstruct) the actual set of distinct IDs, and that set's size scales with the underlying cardinality — at billions of `(ad_id, user_id)` pairs (§2), exact sets would require many terabytes and wouldn't merge cheaply across rollup levels (`unique_users(hour) != SUM(unique_users(minute))`, §4.5). HLL trades an estimate with about 0.81% relative standard error at 16,384 registers (§4.5) for **fixed-size, mergeable** sketches — `HLL(hour) = merge(HLL(minute_1...60))` is correct and cheap. The hard rule (§4.5): HLL is fine for "estimated reach" on a dashboard, never for a number that appears on an invoice — invoiced click/impression counts are exact additive sums via the batch path (§4.4), not estimates.
 
 **Q: A consumer-group rebalance causes duplicate processing for 20 minutes — what's the blast radius if there's no deduplication?**
 A: Every event processed twice during that window gets double-counted in the stream aggregate (War Story 1, §9) — for click events, this directly inflates the real-time *and*, if the rebalance window is shorter than the watermark delay, potentially the "corrected" view's billing-adjacent numbers too. The blast radius is bounded to "dashboard numbers are wrong for that window" *only if* the nightly batch path's exact, independent deduplication (§4.4) is the actual billing source of truth — which is precisely why this design insists on Lambda (§5) rather than trusting the stream path's numbers, bounded-cache dedup and all, to be billing-grade on their own.
@@ -814,7 +814,7 @@ A: Kappa (§4.4) would mean: no separate batch job, and "reprocessing" means rep
 A: The ingestion partition count and stream-processor task-slot count are provisioned for the 5x peak from the start (§2, §10) — 400-500 partitions/slots versus the ~80-100 that average load alone would require — so raw ingestion shouldn't be the first thing to break. The more likely stress point is **per-key (per-`ad_id`) skew**: a handful of `ad_id`s tied to the event (sponsored placements during the broadcast) can receive *disproportionately* more traffic than their partition was sized for, creating hot partitions even though the cluster-wide average is within capacity (§8's runbook step 2). The mitigation isn't necessarily "add more partitions" (disruptive, §5) — it's recognizing the skew via per-partition lag metrics and, if it's a recurring pattern (predictable high-traffic ads), pre-splitting those specific `ad_id`s across multiple partitions ahead of time.
 
 **Q: An advertiser disputes their billed click count, claiming it's higher than what they observed in their own tracking — how do you investigate?**
-A: Start from the **batch-reconciled daily aggregate** (§4.4) — that's the number on the invoice, and it's reproducible: re-run the batch job's deduplication and aggregation over the same raw-event date range (retained for 90 days, §2, §10) and confirm it matches the billed number. If it matches, the dispute is likely about *definition* differences (the advertiser's own tracking may use different dedup windows, attribution windows, or may not count the same event types) rather than a pipeline bug. If it *doesn't* match, check whether a late-correction merge (§4.3) was applied incorrectly, or whether a fraud-credit adjustment (§4.6) was or wasn't applied as expected — and crucially, because fraud-flagged events are *counted* but *separately credited* (§4.6), the dispute resolution should be able to show the advertiser both numbers distinctly: "raw counted clicks" and "fraud credits applied," rather than a single opaque final number.
+A: Start from the **batch-reconciled daily aggregate** (§4.4). Rerun the job with the invoice run's original input snapshot. Check that the result matches the billed number. If it matches, the dispute is likely about *definition* differences (the advertiser's own tracking may use different dedup windows, attribution windows, or may not count the same event types) rather than a pipeline bug. If it differs, compare the batch inputs and output for the invoice run, and check the fraud credits (§4.6) — and crucially, because fraud-flagged events are *counted* but *separately credited* (§4.6), the dispute resolution should be able to show the advertiser both numbers distinctly: "raw counted clicks" and "fraud credits applied," rather than a single opaque final number.
 
 **Q: How does the system handle an event whose `event_time` is near a UTC day boundary — could it land in different "days" in the stream vs. batch aggregates?**
 A: Yes, and this is a real edge case (§8's discrepancy runbook step 2). The stream path assigns an event to a window based on `event_time` and the watermark's view of "now" — an event with `event_time=23:59:58` processed at `00:00:05` the next day is still assigned to the prior day's last window (tumbling windows are defined on `event_time`, not processing time, §4.2). The batch job, reading the full day's partition from the data lake, must use the **same** day-boundary definition (`event_time`-based, UTC) when partitioning raw events for its daily run — if the data lake's raw-event partitioning instead used *ingestion* time (when the event was written to the lake) for some events near midnight, an event could be written to the "wrong" day's partition and excluded from that day's batch run entirely. The fix is consistent **event-time-based partitioning** throughout — both the stream windowing (§4.2) and the data lake's date partitioning (§3, §10) must key off `event_time`, never ingestion/processing time, for day-boundary consistency.

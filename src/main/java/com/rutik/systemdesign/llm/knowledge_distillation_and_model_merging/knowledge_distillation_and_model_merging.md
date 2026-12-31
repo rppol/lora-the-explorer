@@ -15,7 +15,7 @@ Knowledge distillation, model merging, and structured pruning are three compleme
 | Technique | Input | Output | Training Required | Typical Size Reduction |
 |---|---|---|---|---|
 | Knowledge distillation | Large teacher + small student architecture | Trained small student | Yes (hours to days) | 2-10x parameter reduction |
-| Model merging | 2+ fine-tuned models from same base | Single merged model | No (minutes) | 0x (same size as inputs) |
+| Model merging | 2+ fine-tuned models from same base | Single merged model | No (minutes) | 1x (same size as each input) |
 | Structured pruning | Trained model | Smaller model | Optional (fine-tuning recovery) | 1.5-3x parameter reduction |
 | Quantization (for comparison) | Trained model | Lower-precision model | Optional (calibration) | 2-4x memory reduction |
 
@@ -65,12 +65,12 @@ The student learns to match the teacher's full output probability distribution u
 Loss = alpha * CE(student_logits, hard_label) + (1 - alpha) * T^2 * KL(softmax(teacher_logits/T), softmax(student_logits/T))
 
 Where:
-  T = temperature (typically 2-20; higher = softer distribution, more dark knowledge)
+  T = temperature (above 1; higher = softer distribution, more dark knowledge)
   alpha = weight between hard label loss and distillation loss (typically 0.1-0.5)
   T^2 = scaling factor to compensate for gradient magnitude reduction at high temperature
 ```
 
-Higher temperature produces a softer probability distribution, making the relative probabilities of non-top tokens more visible. At T=1, the teacher might output (cat: 0.95, lynx: 0.04, dog: 0.01). At T=10, the same distribution becomes (cat: 0.40, lynx: 0.30, dog: 0.15) — now the student can learn that lynx is much more similar to cat than dog is.
+Higher temperature produces a softer probability distribution, making the relative probabilities of non-top tokens more visible. At T=1, the teacher might output (cat: 0.95, lynx: 0.04, dog: 0.01). At T=10, the probabilities round to cat 0.423, lynx 0.308, and dog 0.268.
 
 **What the formula is telling you.** "Grade the student on two things at once: getting the right answer (CE against the hard label), and getting the whole *shape* of the teacher's guess right (KL against the softened distribution) — and turn up the T^2 knob so that softening the shape does not quietly turn the second grade down."
 
@@ -81,7 +81,7 @@ The blend is the whole design. Pure hard-label training throws away the teacher'
 | `CE(student_logits, hard_label)` | Standard cross-entropy against the one correct answer. "Did you get it right?" |
 | `KL(p, q)` | How far the student's distribution `q` sits from the teacher's `p`. `0` when identical, growing as they disagree |
 | `softmax(logits/T)` | Divide every logit by `T` before softmaxing. Bigger `T` shrinks all the gaps, flattening the distribution |
-| `T` | Temperature, 2-20. `T=1` is the model's native distribution; higher `T` exposes the dark knowledge in the tail |
+| `T` | Temperature. `T=1` is the model's native distribution; higher `T` exposes the dark knowledge in the tail |
 | `alpha` | Mix weight, 0.1-0.5. Here it weights the *hard-label* term; the code in Section 14 uses the opposite convention (alpha on the soft term) — always check which |
 | `T^2` | Gradient rescue. The soft loss and its gradient shrink roughly as `1/T^2`; multiplying by `T^2` puts them back |
 
@@ -96,7 +96,7 @@ The blend is the whole design. Pure hard-label training throws away the teacher'
   T = 4   teacher p        0.5403   0.2428   0.1627   0.0542
           student q        0.4439   0.2692   0.2097   0.0771
           KL(p || q)                                = 0.0207   <- 3.0x smaller
-          x T^2 = x16                               = 0.3304   <- weight restored
+          x T^2 = x16                               = 0.3304   <- scaled loss
 
   Largest per-logit gradient of the soft term, (q - p)/T:
           T = 1                                     = 0.1101
@@ -104,7 +104,7 @@ The blend is the whole design. Pure hard-label training throws away the teacher'
           T = 4, with T^2                           = 0.3856   <- same order as T=1
 ```
 
-The student disagrees with the teacher by exactly the same amount in both rows — only the reading changed. Drop the `T^2` and raising `T` from 1 to 4 silently cuts the distillation gradient 4.6x, so the hard-label CE term takes over and `alpha` no longer means what you tuned it to mean. With `T^2` in place, `alpha` keeps a stable meaning across temperatures, which is the only reason you can sweep `T` on a validation set without re-tuning `alpha` every time.
+Raising T from 1 to 4 without scaling cuts the largest soft gradient by a factor of 4.6. Scaling by T² gives a gradient about 3.5 times the value at T=1. Choose T and alpha against the validation set.
 
 #### Feature Distillation
 
@@ -285,8 +285,7 @@ cheapest fit is to sit on one mode and leave the other empty.
       every sample is one the teacher rates as likely
 ```
 
-Reverse KL is only computable on student samples, because its expectation is over `q_S`. That
-is why it and on-policy training arrive together.
+For a fixed prefix, reverse KL is a sum over the vocabulary, weighted by the student probabilities. On-policy training uses prefixes from student generations.
 
 **MiniLLM (Gu, Dong, Wei and Huang, arXiv 2306.08543, ICLR 2024)** is the other on-policy recipe,
 submitted to arXiv in the same month as GKD (June 2023). It minimises sequence-level reverse KL and treats it as a
@@ -355,20 +354,19 @@ Limitation: Assumes parameters are in the same region of loss landscape (true fo
 
 #### SLERP (Spherical Linear Interpolation)
 
-Interpolate on the hypersphere rather than linearly, preserving the magnitude of weight vectors:
+For equal-length weight vectors, interpolate along the sphere to keep their norm:
 
 ```
 SLERP(w_A, w_B, t) = sin((1-t)*theta) / sin(theta) * w_A + sin(t*theta) / sin(theta) * w_B
 
 Where theta = arccos(w_A . w_B / (||w_A|| * ||w_B||)), t in [0, 1]
 
-Why better than linear: Linear interpolation can shrink weight magnitudes at t=0.5 (midpoint of two
-vectors is shorter than either). SLERP traverses the geodesic on the hypersphere, preserving norms.
+For equal-length vectors, SLERP follows the sphere at a constant radius.
 ```
 
 **Read it like this.** "Walk from model A to model B along the surface of a sphere instead of cutting straight across the middle — you arrive at the same place, but you never dip toward the origin on the way."
 
-Both interpolations are just "some of A plus some of B." The difference is entirely in the two coefficients: linear uses `(1-t)` and `t`, which always sum to 1 and therefore shrink the result whenever A and B point in different directions. SLERP uses coefficients that sum to *more* than 1, exactly enough to cancel the shrinkage.
+For equal-length vectors, linear interpolation shrinks the norm at interior points if the directions differ. The sine coefficients keep the norm fixed for equal-length, non-antipodal vectors.
 
 | Symbol | What it is |
 |--------|------------|
@@ -376,7 +374,7 @@ Both interpolations are just "some of A plus some of B." The difference is entir
 | `t` | How far along the path, `0` = pure A, `1` = pure B, `0.5` = midpoint |
 | `theta` | The angle between the two weight vectors. `0` = identical direction, 90 degrees = unrelated |
 | `w_A . w_B` | Dot product — how much the two vectors agree, before normalizing |
-| `\|\|w_A\|\|` | Length (L2 norm) of the vector. This is the quantity SLERP protects |
+| `\|\|w_A\|\|` | Length (L2 norm) of the vector. SLERP preserves this norm when the endpoint norms match |
 | `arccos(...)` | Turns "agreement fraction" back into an angle. Agreement 1.0 -> 0 degrees; 0.0 -> 90 degrees |
 | `sin((1-t)*theta) / sin(theta)` | A's coefficient. Note it does NOT equal `1-t` unless theta is tiny |
 
@@ -472,7 +470,7 @@ The rescale is what makes this safe rather than reckless. Dropping 90% of a delt
     DARE p = 0.9     : 0.10 x 0.10 =   1%
 ```
 
-At `p = 0.9`, 99% of parameters are touched by at most one model, so TIES's sign election has almost nothing left to arbitrate — and the 1% that do collide are the genuinely shared parameters worth arbitrating over. That is the whole reason DARE+TIES beats TIES alone.
+At p = 0.9 with independent masks, both models retain a given position with probability 1%. The mask does not test the importance of that overlap.
 
 DARE works well as a preprocessing step before TIES or linear merge.
 
@@ -525,10 +523,10 @@ The coefficients are the interesting part: `0.8` and `0.5` are not probabilities
     (+0.30 + -0.20) / 2 = +0.05  ->  merged weight = 2.0500
 
   Task arithmetic lands at 2.14 because the code skill was dialed to 0.8 and
-  math to 0.5 -- the two deltas no longer get equal votes, so they cannot cancel.
+  math to 0.5. These two weighted deltas give a net change of +0.14.
 ```
 
-Averaging is just task arithmetic with every coefficient pinned to `1/N`, which is exactly the setting that lets opposing deltas annihilate. Unequal coefficients are the cheapest available fix, and tuning them is why merge recipes are iterated in minutes rather than trained.
+Averaging uses the same coefficient for every task. Changing coefficients changes which deltas cancel.
 
 Task arithmetic enables modular capability composition without retraining.
 
@@ -537,7 +535,7 @@ Task arithmetic enables modular capability composition without retraining.
 Take different layers from different models to construct a new model:
 
 ```
-Example: Create 120-layer model from two 70B/80-layer models
+Example: Create an 80-layer model from two 70B models with 80 layers each
   Layers 0-39:  from model_A (general knowledge)
   Layers 40-79: from model_B (domain expertise)
 
@@ -800,7 +798,7 @@ This is the single most expensive misunderstanding in the pruning literature, an
                         (dense matrix, just smaller -- works on any GPU)
 ```
 
-Three identical "50% sparse" models; footprints of 14.00, 7.88, and 7.00 GB and speedups of 1.0x, 2.0x, and 1.5x. Note also that the percentages do not translate linearly into speed: the case study's Wanda **20%** structured prune takes 8B to `8 x 0.8 = 6.4B` params, which is a `1 / 0.8 = 1.25x` compute reduction — a 20% prune buys 20% less work, not 20% more speed on top of anything else. Always quote the deployment triple (footprint, wall-clock speedup, target hardware), never the sparsity alone.
+Three identical "50% sparse" models; footprints of 14.00, 7.88, and 7.00 GB and speedups of 1.0x, 2.0x, and 1.5x. Note also that the percentages do not translate linearly into speed: the case study prunes the model from 8B to 6.4B parameters, a 20% cut. Speed still depends on the structures removed and the kernels used. Always quote the deployment triple (footprint, wall-clock speedup, target hardware), never the sparsity alone.
 
 ---
 
@@ -816,7 +814,7 @@ T=5:  cat: 0.45,  lynx: 0.25,  dog: 0.12,  car: 0.02, ...
 T=20: cat: 0.15,  lynx: 0.12,  dog: 0.09,  car: 0.06, ...
 ```
 
-Higher temperature makes the distribution softer, exposing relative similarities between classes. The student learns richer relationships at higher T but with noisier gradients. Typical range: T=2-4 for classification, T=4-20 for language model distillation. The T^2 scaling in the loss formula compensates for the reduced gradient magnitude at high temperatures.
+Higher temperature makes the distribution softer, exposing relative similarities between classes. The student learns richer relationships at higher T but with noisier gradients. Sweep temperature on a validation set. Section 14 uses T=4 for language-model distillation. The T^2 scaling in the loss formula compensates for the reduced gradient magnitude at high temperatures.
 
 **In plain terms.** "Dividing every logit by T before the softmax squeezes all the gaps between them toward zero — and since softmax turns gaps into ratios, squeezing the gaps flattens the whole distribution."
 
@@ -845,15 +843,15 @@ The mechanism is one line of algebra: softmax cares only about *differences* of 
     T = 20 : exp(3.2 / 20) = exp(0.16) =  1.17
 ```
 
-At `T = 1` the student is told "cat, and nothing else matters" — car at `0.0001` carries no usable gradient. At `T = 5` cat is still the clear winner but lynx now holds a quarter of the mass, which is the dark knowledge you were after. At `T = 20` the distribution is nearly uniform: cat leads car by only 1.6x, so the teacher's actual opinion is drowning in noise. That degradation is the reason the recommended range tops out around 20 rather than going higher, and why temperature is tuned on a validation set rather than maximized.
+At `T = 1` the student is told "cat, and nothing else matters" — car at `0.0001` carries no usable gradient. At `T = 5` cat is still the clear winner but lynx now holds a quarter of the mass, which is the dark knowledge you were after. At `T = 20` the distribution is nearly uniform: cat leads car by only 1.6x, so the teacher's actual opinion is drowning in noise. That degradation is why temperature is tuned on a validation set rather than maximized.
 
 ### SLERP Geometric Interpretation
 
 Linear interpolation: `lerp(A, B, t) = (1-t)*A + t*B`
 
-At t=0.5, the interpolated vector has magnitude `||A|| * cos(theta/2)`, which is strictly less than `||A||` when A and B point in different directions. This magnitude shrinkage can degrade model quality.
+For equal-length A and B at t=0.5, the linearly interpolated vector has magnitude `||A|| * cos(theta/2)`, which is strictly less than `||A||` when A and B point in different directions. This magnitude shrinkage can degrade model quality.
 
-SLERP traverses the great circle on the unit hypersphere between A and B, maintaining constant magnitude throughout. For model weights, this means the merged model's weight norms are preserved, which empirically produces better results than linear interpolation.
+For equal-length endpoints, SLERP preserves their common norm along the arc. If the endpoints have different lengths, the formula does not preserve either norm.
 
 ### TIES Step-by-Step Example
 
@@ -862,19 +860,21 @@ Base model weights:  [1.0, 2.0, 3.0, 4.0, 5.0]
 Model A weights:     [1.2, 2.0, 2.5, 4.3, 5.0]  -> delta_A = [+0.2, 0.0, -0.5, +0.3, 0.0]
 Model B weights:     [0.9, 2.1, 3.4, 3.7, 5.0]  -> delta_B = [-0.1, +0.1, +0.4, -0.3, 0.0]
 
-Step 1 — TRIM (keep top 60%):
-  delta_A_trimmed = [+0.2, 0.0, -0.5, +0.3, 0.0]  -> [0.0, 0.0, -0.5, +0.3, 0.0]
-  delta_B_trimmed = [-0.1, +0.1, +0.4, -0.3, 0.0]  -> [0.0, 0.0, +0.4, -0.3, 0.0]
+Step 1: TRIM (keep top 60% by magnitude, lower index wins a tie)
+  delta_A_trimmed = [+0.2, 0.0, -0.5, +0.3, 0.0]
+  delta_B_trimmed = [-0.1, 0.0, +0.4, -0.3, 0.0]
 
-Step 2 — ELECT SIGN (per position):
+Step 2: ELECT SIGN (per position)
+  Position 1: A=+0.2, B=-0.1 -> sum=+0.1 -> elected sign = positive
   Position 3: A=-0.5, B=+0.4  -> |-0.5| > |+0.4| -> elected sign = negative
   Position 4: A=+0.3, B=-0.3  -> |+0.3| = |-0.3| -> tie, pick positive (convention)
 
-Step 3 — MERGE (average values matching elected sign):
+Step 3: MERGE (average values matching elected sign)
+  Position 1: elected=positive, A=+0.2 matches -> merged = +0.2
   Position 3: elected=negative, A=-0.5 matches, B=+0.4 discarded -> merged = -0.5
   Position 4: elected=positive, A=+0.3 matches, B=-0.3 discarded -> merged = +0.3
 
-Result = base + merged_delta = [1.0, 2.0, 2.5, 4.3, 5.0]
+Result = base + merged_delta = [1.2, 2.0, 2.5, 4.3, 5.0]
 ```
 
 ### SparseGPT Error Compensation
@@ -882,13 +882,10 @@ Result = base + merged_delta = [1.0, 2.0, 2.5, 4.3, 5.0]
 The key insight: when you prune weight W_ij, the output error is `W_ij * X_j`. SparseGPT distributes this error across remaining weights in the same row:
 
 ```
-For each pruned weight W_ij:
-  Error to compensate: e = W_ij * X_j
-  Update remaining weights: W_ik += -e * H_jk / H_kk for all surviving k in same row
-
-This is optimal in the least-squares sense: it minimizes ||WX - W'X||^2 where W' is the pruned matrix.
-The Hessian H = X^T * X captures input correlations, so the compensation accounts for
-how inputs are correlated.
+For a row with active coordinates, let G be the inverse Hessian on those coordinates.
+To set W_ij to zero, update each surviving W_ik by -W_ij * G[k,j] / G[j,j].
+This solves the one-weight constrained quadratic. SparseGPT groups updates
+using a Cholesky factor of the inverse Hessian.
 ```
 
 ### Quality Retention Numbers
@@ -1016,7 +1013,7 @@ A developer merges a math model and a code model using TIES. The merged model sc
 
 ### Pitfall 6: Temperature Too Low During Distillation
 
-A team trains a student at T=1 (standard temperature). The student learns hard labels well but fails to capture inter-class relationships. On ambiguous inputs where the teacher would output a spread distribution, the student produces overconfident (and often wrong) point predictions. Fix: use T=4-10 for classification tasks, T=2-4 for language model distillation. Always tune temperature on a validation set.
+A team trains a student at T=1 (standard temperature). The student learns hard labels well but fails to capture inter-class relationships. On ambiguous inputs where the teacher would output a spread distribution, the student produces overconfident (and often wrong) point predictions. Sweep temperature on a validation set and compare with T=1.
 
 ---
 
@@ -1043,7 +1040,7 @@ A team trains a student at T=1 (standard temperature). The student learns hard l
 
 **Q: What is knowledge distillation and how does temperature scaling affect the process?**
 **Short:** Distillation trains a student on the teacher's softened output distribution via KL divergence, where higher temperature exposes more dark knowledge about other tokens.
-Knowledge distillation trains a smaller student model to mimic a larger teacher model's output probability distribution using KL divergence loss. Temperature scaling (T=2-20) softens the teacher's output distribution, making the relative probabilities of non-top-1 predictions visible. At T=1, the teacher might assign 95% probability to the correct answer and 4% to a similar wrong answer — the student barely learns the relationship. At T=10, the distribution becomes (40%, 30%, ...), exposing that the teacher considers the two answers related. Higher temperature transfers more "dark knowledge" (relationships between outputs) but produces noisier gradients. The T^2 factor in the loss formula compensates for gradient magnitude reduction at high temperature. Typical values: T=2-4 for language model distillation, T=4-20 for classification.
+Knowledge distillation trains a smaller student model to mimic a larger teacher model's output probability distribution using KL divergence loss. Temperature scaling (T above 1) softens the teacher's output distribution, making the relative probabilities of non-top-1 predictions visible. At T=1, the teacher might assign 95% probability to the correct answer and 4% to a similar wrong answer — the student barely learns the relationship. At T=10, the three-class example gives about 42.3% for the top class and 30.8% for the similar class. Higher temperature transfers more "dark knowledge" (relationships between outputs) but produces noisier gradients. The T^2 factor in the loss formula compensates for gradient magnitude reduction at high temperature. Choose the temperature with a validation sweep.
 
 **Q: Compare logit-level distillation with data-level distillation. When would you choose each?**
 **Short:** Logit-level distillation needs teacher weight access and transfers dark knowledge for maximum quality, while data-level distillation only needs teacher API outputs.
@@ -1075,8 +1072,7 @@ every mode of the teacher's distribution, the minimum-loss solution spreads mass
 them, including the gaps between modes that the teacher rates as unlikely. Sampling from that
 student draws tokens from the gaps, which reads as fluent text the teacher would never write.
 Reverse KL, `KL(q_S || p_T)`, penalises the student wherever it puts mass the teacher does not, so
-the student concentrates on one mode and every sample is one the teacher considers likely. It is
-only computable on sequences the student samples, which ties it to on-policy training. MiniLLM
+the student concentrates on one mode and every sample is one the teacher considers likely. A fixed-prefix divergence is a vocabulary sum. For sequence-level training, student rollouts can estimate the expectation over prefixes. MiniLLM
 (Gu et al., ICLR 2024) optimises it with a policy gradient plus three stabilisers (single-step
 decomposition, 20% teacher-mixed sampling, length normalisation) and beat word-level KD by 6
 Rouge-L points on a 760M GPT-2 student; GKD and TRL's `DistillationTrainer` reach it with
@@ -1096,8 +1092,8 @@ TIES (Trim, Elect Sign, merge) solves the sign conflict problem in multi-model m
 DARE (Drop And REscale) samples a Bernoulli mask that zeroes a fraction p (typically 0.7-0.9) of each task vector's parameters, then rescales the survivors by 1/(1-p) so the expected magnitude of the delta is preserved. Dropping works because task vectors are massively redundant — fine-tuning spreads a small behavioral change across millions of tiny, mutually substitutable parameter deltas, so a random 10% subset (rescaled) reconstructs nearly the same function. The payoff for merging is interference reduction: with 90% of each model's delta zeroed, the probability that two task vectors touch the same parameter drops sharply, so far fewer sign conflicts ever reach the merge step. Use DARE as a preprocessing pass before TIES or linear merging — DARE+TIES is the recommended default for 3+ model merges.
 
 **Q: What is SLERP and why is it preferred over linear interpolation for model merging?**
-**Short:** SLERP interpolates along the hypersphere's great circle instead of a straight line, avoiding the magnitude shrinkage linear interpolation causes at intermediate points.
-SLERP (Spherical Linear Interpolation) interpolates between two weight vectors along the great circle on the unit hypersphere, rather than the straight line between them. The formula is: SLERP(A, B, t) = sin((1-t)*theta)/sin(theta) * A + sin(t*theta)/sin(theta) * B, where theta is the angle between A and B. It is preferred because linear interpolation shrinks vector magnitudes at intermediate points — at t=0.5, the interpolated vector has magnitude ||A||*cos(theta/2), which is less than ||A|| whenever A and B are not parallel. This magnitude shrinkage degrades model quality. SLERP preserves the norm throughout interpolation, maintaining the scale of weight matrices that the model's architecture was designed for. SLERP is the most popular method for merging exactly two models and is the default in mergekit.
+**Short:** SLERP follows a great-circle arc and preserves the common norm of equal-length endpoints.
+SLERP (Spherical Linear Interpolation) interpolates between two weight vectors along the great circle on the unit hypersphere, rather than the straight line between them. The formula is: SLERP(A, B, t) = sin((1-t)*theta)/sin(theta) * A + sin(t*theta)/sin(theta) * B, where theta is the angle between A and B. With equal-length endpoints, the linear midpoint has norm ||A|| × cos(theta/2). SLERP keeps their common norm along the arc. SLERP is the most popular method for merging exactly two models and is the default in mergekit.
 
 **Q: What are model soups, and when does averaging checkpoints from the same task help?**
 **Short:** A model soup averages same-task checkpoints from different hyperparameters or seeds, moving weights toward a flatter loss basin that generalizes better at zero extra cost.
@@ -1105,7 +1101,7 @@ A model soup is the plain average of the weights of multiple fine-tuning runs of
 
 **Q: How does SparseGPT achieve one-shot pruning without retraining?**
 **Short:** SparseGPT prunes column by column with inverse-Hessian calibration to redistribute each pruning error onto surviving weights, reaching 50% sparsity under 0.5 perplexity loss.
-SparseGPT prunes each layer's weight matrix column by column, using second-order (Hessian) information to compensate for pruning errors. For each column, it determines which weights to prune, then optimally adjusts the remaining weights to minimize the change in layer output. The compensation formula uses the inverse Hessian H^(-1) = (X^T * X)^(-1) computed from 128 calibration examples. When weight W_ij is pruned, the error W_ij * X_j is distributed across surviving weights in proportion to their input correlations: W_ik += -W_ij * H_jk / H_kk. This error compensation is what makes one-shot pruning viable — without it, accumulating pruning errors across thousands of weights would destroy model quality. SparseGPT achieves 50% sparsity with less than 0.5 perplexity increase on LLaMA models without any retraining.
+SparseGPT prunes each layer's weight matrix column by column, using second-order (Hessian) information to compensate for pruning errors. For each column, it determines which weights to prune, then optimally adjusts the remaining weights to minimize the change in layer output. The one-weight quadratic update uses the inverse Hessian G on the active coordinates. To prune W_ij, it adds -W_ij × G[k,j] / G[j,j] to each surviving W_ik. This error compensation is what makes one-shot pruning viable — without it, accumulating pruning errors across thousands of weights would destroy model quality. SparseGPT achieves 50% sparsity with less than 0.5 perplexity increase on LLaMA models without any retraining.
 
 **Q: What is Wanda and how does it improve upon magnitude pruning?**
 **Short:** Wanda scores weights by magnitude times input activation norm instead of magnitude alone, correctly discarding large weights connected to near-zero activations.
@@ -1169,9 +1165,9 @@ The first is length inflation: the student copies the teacher's deliberation len
 
 ## 14. Case Study
 
-### Design: Compress a 70B Model to 7B for Production Customer Support
+### Design: Compress a 70B Model for Production Customer Support
 
-**Problem**: A financial services company uses LLaMA 3 70B for customer support Q&A. The model handles 50K queries/day at $0.15/query ($7,500/day). The goal: deploy a 7B model that retains 90%+ quality on customer support tasks at <$0.02/query.
+**Problem**: A financial services company uses LLaMA 3 70B for customer support Q&A. The model handles 50K queries/day at $0.15/query ($7,500/day). The goal is a model in the 7B size class that retains at least 90% quality on customer support tasks at <$0.02/query.
 
 **Pipeline**:
 
@@ -1190,14 +1186,14 @@ Phase 2: Merge with Domain Specialization (1 day)
   Result: Merged model achieves 92% of teacher quality (+4% from domain knowledge)
 
 Phase 3: Structured Pruning (2 days)
-  Method: Wanda 20% structured pruning (remove 20% of attention heads)
+  Target: structured pruning that removes 20% of all parameters
   Recovery: 2000-step fine-tuning on 5K production examples
   Result: 6.4B effective parameters, 91% of teacher quality (1% regression from pruning)
 
 Phase 4: Quantization (1 hour)
   Method: AWQ INT4 quantization with calibration
   Result: 6.4B model at INT4 = ~3.5GB model file
-  Quality: 90% of teacher (0.5% regression from quantization)
+  Quality: 90% of teacher (1 percentage point below pre-quantization)
 
 Deployment:
   Serving: vLLM on 1x A10G GPU (vs 4x A100 for the 70B)
@@ -1206,15 +1202,15 @@ Deployment:
   Throughput: 200 QPS (vs 30 QPS for 70B)
 ```
 
-**What this actually says.** "Compression ratios multiply; quality retentions also multiply. Four stages that each look nearly free compound into 40x smaller — and into a quality figure that no single stage's number predicts."
+**What this actually says.** "Compression ratios multiply. The quality figures do not multiply: each one compares a stage with the same teacher. Four stages compound into 40x smaller, and the last figure is the quality you ship."
 
-This is the arithmetic that decides whether the project ships. Each phase is quoted in isolation ("1% regression", "0.5% regression"), but the business only ever sees the product of all four.
+The size ratios compound across the stages. The quality scores all use the same teacher as the reference.
 
 | Symbol | What it is |
 |--------|------------|
 | 70B FP16 | The teacher's footprint: 70e9 params x 2 bytes = 140 GB of weights |
-| 10x (distill) | Architecture change, 70B -> 7B class. The only stage that changes the model itself |
-| 1.25x (prune) | Wanda 20% structured: 8B -> 6.4B params. Compute drops by `1 / 0.8` |
+| 8.75x (distill) | At equal precision, 70B parameters become 8B |
+| 1.25x (prune) | Structured pruning takes the model from 8B to 6.4B parameters |
 | 4x (quantize) | AWQ INT4: 2 bytes/param -> 0.5 bytes/param. Same architecture, fewer bits |
 | "% of teacher" | Quality retention, measured against the teacher on the same held-out eval set |
 
@@ -1233,11 +1229,11 @@ This is the arithmetic that decides whether the project ships. Each phase is quo
     Phase 1 distill  ->  88% of teacher
     Phase 2 merge    ->  92%   (+4, domain knowledge recovered)
     Phase 3 prune    ->  91%   (-1)
-    Phase 4 quantize ->  90%   (-0.5, rounded)
+    Phase 4 quantize ->  90%   (-1 point)
 
   Cost at 50K queries/day:
     70B  : 50,000 x $0.150 = $7,500/day
-    7B   : 50,000 x $0.015 =   $750/day
+  6.4B   : 50,000 x $0.015 =   $750/day
     saved                  = $6,750/day = $2.46M/year
 ```
 
@@ -1245,7 +1241,7 @@ Two things fall out that the individual phase numbers hide. First, merging is th
 
 **Evaluation Results**:
 
-| Metric | 70B Teacher | 7B Distilled + Merged + Pruned | Retention |
+| Metric | 70B Teacher | 6.4B Model | Retention |
 |---|---|---|---|
 | Resolution rate | 83% | 79% | 95.2% |
 | Factual accuracy | 94% | 91% | 96.8% |
@@ -1309,11 +1305,11 @@ def expected_calibration_error(confidences: list[float], accuracies: list[bool],
 
 **Additional interview Q&As:**
 
-**What is the optimal distillation temperature and why does it matter?** Temperature controls the softness of the teacher's probability distribution used as training targets. At T=1, the distribution is sharply peaked (similar to hard labels). At T=4-8, the distribution spreads probability mass to near-synonym tokens, providing richer calibration signal to the student. Hinton's original paper showed T=4-8 works best for classification; for generative LLM distillation, T=2-4 is typical because excessively high temperatures introduce noise from low-probability tokens. The optimal value depends on the teacher's vocabulary size and task; calibrate by measuring student ECE at multiple temperature values on a held-out set.
+**What is the optimal distillation temperature and why does it matter?** Temperature controls the softness of the teacher's probability distribution used as training targets. At T=1, the distribution is sharply peaked (similar to hard labels). At higher T, the distribution spreads probability mass to near-synonym tokens, providing richer calibration signal to the student. Hinton's experiments show that the best temperature can change with student size. Section 14 uses T=4. The optimal value depends on the teacher's vocabulary size and task; calibrate by measuring student ECE at multiple temperature values on a held-out set.
 
 **How do you evaluate whether a distilled 7B model is ready to replace GPT-4 in production, and what acceptance criteria do you use?** Define a domain-specific evaluation set of 500-1,000 labeled examples covering all intent categories proportional to production traffic. Measure: (1) accuracy on domain eval (target: within 5% of teacher); (2) ECE < 0.05 for calibration; (3) P95 latency under target SLA; (4) cost per query at production RPS; (5) adversarial robustness (same jailbreak test set used for GPT-4). Run A/B test with 10% traffic for 2 weeks measuring downstream business metrics (resolution rate, CSAT, escalation rate). Accept only if all gates pass — partial passes require investigating the failing dimensions before full rollout.
 
-**What is SLERP model merging and when is it preferable to simple linear interpolation (LERP)?** SLERP (Spherical Linear Interpolation) interpolates between model weights along the surface of a high-dimensional sphere, preserving the magnitude of weight vectors during interpolation. LERP (Linear Interpolation) interpolates along a straight line, which shrinks weight magnitudes at the midpoint (by up to 29% for orthogonal vectors). For merging two fine-tuned LLM checkpoints that started from the same base model, SLERP produces better quality at the midpoint (t=0.5) because model weights lie in approximately spherical manifolds after pretraining. In practice, for models with billions of parameters, the quality difference between SLERP and LERP is small (1-3% on benchmarks) but SLERP is the default choice in MergeKit for production merges.
+**What is SLERP model merging and when is it preferable to simple linear interpolation (LERP)?** SLERP (Spherical Linear Interpolation) interpolates between model weights along the surface of a high-dimensional sphere, preserving the magnitude of weight vectors during interpolation when the two endpoints have equal length. LERP (Linear Interpolation) interpolates along a straight line, which shrinks weight magnitudes at the midpoint (by up to 29% for orthogonal vectors). For merging two fine-tuned LLM checkpoints that started from the same base model, SLERP produces better quality at the midpoint (t=0.5) because model weights lie in approximately spherical manifolds after pretraining. In practice, for models with billions of parameters, the quality difference between SLERP and LERP is small (1-3% on benchmarks) but SLERP is the default choice in MergeKit for production merges.
 
 **Quick-reference table:**
 

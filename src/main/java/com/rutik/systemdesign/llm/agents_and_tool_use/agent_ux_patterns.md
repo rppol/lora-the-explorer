@@ -72,7 +72,7 @@ The lesson for prioritization: streaming pays off superlinearly the worse your b
 ## 4. Types / Architectures / Strategies
 
 ### 4.1 Streaming Thoughts
-Surface chain-of-thought tokens via SSE as they arrive. Distinguish thinking text from final answer text in the UI (different color/styling). Critical for tasks >5s. Infrastructure patterns: [Streaming at Scale](../case_studies/cross_cutting/streaming_at_scale.md).
+Stream progress updates and available reasoning summaries through SSE. Give progress and final answers separate UI styles. Infrastructure patterns: [Streaming at Scale](../case_studies/cross_cutting/streaming_at_scale.md).
 
 ### 4.2 Interrupt and Resume
 User can pause a running agent, inject correction, resume from last checkpoint. Requires per-step checkpointing (LangGraph pattern — see [Durable Long-Running Agents](durable_long_running_agents.md)).
@@ -282,9 +282,9 @@ Two constants in this snippet interact, and the interaction is where the bugs li
         3            3 x 60 = 180       3.0
         8            8 x 60 = 480       8.0
 
-  A user who steps away for 5 minutes during an 8-gate run
-  does not delay it -- they deny every gate that expires, and the
-  agent re-plans around 5 phantom refusals.
+  Five 60s waits fit in a five-minute absence if the first starts
+  when the user leaves and the next four start without a gap.
+  The agent treats each timeout as a refusal.
 ```
 
 **Why fail-closed is still right.** The default could have been `True`, which would keep the agent moving, and it would be wrong: an unattended agent would then execute `charge_card` and `delete_file` with nobody watching, which is the exact scenario approval gates exist to prevent. The correct fix is not to flip the default but to distinguish the two cases in the return value — a denial and a timeout should reach the agent as different tool results, so it can re-plan around a real "no" but retry or escalate on silence. As written, the agent cannot tell them apart, and the Approval Gate Flow diagram's "agent re-plans" branch fires on both.
@@ -313,7 +313,7 @@ which ones need your input. Notifications fire the `Notification` hook with an
 tool, so "needs input" is a push, not something you discover by looking.
 
 That last point is the design rule, and the approval-gate arithmetic above is why. Attended,
-a 60-second gate timeout costs a distracted user five phantom refusals in an eight-gate run.
+a 60-second gate timeout can turn a missed prompt into a refusal.
 Detached, there is no timeout that helps: a 60-second default denies everything, and an
 infinite one parks the run forever. **A `needs_input` state with no out-of-band signal is
 worse than a crash** — a crash is at least observable, while a silently parked agent burns
@@ -418,13 +418,11 @@ async def bash_tool(command: str):
 
 **War story** (anonymized, illustrative — not a verified public record): A coding agent for a mid-sized engineering team auto-executed bash commands without approval. Within a week, a prompt injection in a fetched documentation page caused the agent to run `git reset --hard HEAD~30` on a developer's branch. After approval gates on git destructive operations: zero incidents in 6 months, developer confidence in the agent significantly increased (more usage, not less). Injection defense-in-depth beyond UI gates: [LLM Security](../llm_security/llm_security.md).
 
-**What this actually says.** "One incident per week became zero incidents per twenty-six weeks — a gate that catches 80% of mistakes should still have let about five through, so the observed zero is better than the headline number predicts."
-
-The `~80%` working figure from Section 2 and this war story's timeline are checkable against each other.
+The following example assumes a fixed weekly incident rate. The one reported incident does not establish that rate.
 
 | Symbol | What it is |
 |--------|------------|
-| `r` | Incident rate without gates. `1` per week, from the war story's "within a week" |
+| `r` | Assumed incident rate without gates, `1` per week |
 | `g` | Fraction of mistakes the gate catches. `0.80` working figure per Section 2 |
 | `1 - g` | Residual rate multiplier. `0.20` gets through |
 | `r x (1-g)` | Expected gated incident rate |
@@ -437,11 +435,9 @@ The `~80%` working figure from Section 2 and this war story's timeline are check
   gated, g = 0.80    :  1.0 x 0.20 x 26             =  5.2 incidents
   gated, g = 0.95    :  1.0 x 0.05 x 26             =  1.3 incidents
   observed           :                                 0.0 incidents
-
-  Zero observed against 5.2 expected -> the real g here is above 0.80.
 ```
 
-Two things explain the gap, and both are worth naming. First, the `~80%` figure is an average across all irreversible actions, while this deployment gated a narrow, high-signal category — git destructive operations matched by explicit regex — where detection is near-perfect. Second, and easy to miss: gates change user behaviour, not just outcomes. The war story reports usage *increased* after gating, which means the denominator grew while the numerator went to zero. A gate that catches 80% of mistakes on a fixed workload is a different thing from a gate that makes users trust the agent enough to hand it more work and still see none — the second is the result worth quoting in an interview.
+The example reports zero incidents after the gates went in. The risk per operation and the number of operations can both change, so the count alone does not give a catch rate.
 
 ### Pitfall 3: Agent UI goes silent after a model upgrade
 
@@ -459,7 +455,7 @@ elif block.type == "text":
     emit_answer(block.text)
 ```
 
-The model ID swap passes every functional test because no request errors and the final answer is unchanged. Only the user sees the difference: a spinner with no narration for the whole tool loop. Add a UI test that asserts at least one progress event per tool call, and read the provider's migration guide for response-shape changes, not only breaking request changes.
+The model ID swap passes every functional test because no request errors and the final answer is unchanged. Only the user sees the difference: a spinner with no narration for the whole tool loop. Test that the UI renders a supplied progress event and continues when a tool call has no progress event. Check the migration guide for changes to the response format.
 
 ---
 
@@ -480,8 +476,8 @@ The model ID swap passes every functional test because no request errors and the
 ## 12. Interview Questions with Answers
 
 **Q: Why is streaming thoughts important for agent UX?**
-**Short:** Streaming reasoning keeps users engaged during long agent processing instead of showing a blank screen.
-Without streaming, users see a blank screen for the duration of the agent's processing (often 5-30+ seconds). User attention drops sharply after 3-5 seconds of unexplained wait. Streaming the agent's reasoning (or even a "thinking..." indicator) keeps users engaged and lets them estimate completion time. Teams commonly report abandonment falling by roughly 3× on tasks longer than 5 seconds — a widely used planning rule of thumb rather than a published benchmark, so measure it on your own funnel.
+**Short:** Progress updates can keep users engaged while they wait for a long task.
+Without streaming, users see a blank screen for the duration of the agent's processing (often 5-30+ seconds). User attention drops sharply after 3-5 seconds of unexplained wait. Showing progress updates or a "thinking..." indicator keeps users engaged and lets them estimate completion time. Teams commonly report abandonment falling by roughly 3× on tasks longer than 5 seconds — a widely used planning rule of thumb rather than a published benchmark, so measure it on your own funnel.
 
 **Q: After upgrading to Claude Opus 5.5, your agent UI stops showing progress between tool calls, with no errors. Why?**
 **Short:** Opus 5.5 returns between-tool narration as thinking blocks that are empty at the default display; set thinking.display to "updates" and render them.
@@ -571,7 +567,7 @@ Every pattern inverts from pull to push: streaming becomes a persisted transcrip
 **Problem**: On-call engineers wanted an agent to help triage and resolve common alerts (disk full, cert expiring, slow query). Initial version had no approval gates; ran kubectl/aws-cli commands directly. Within 2 weeks: agent deleted a wrong pod (caused 11-minute outage); another time it auto-rotated a cert in production at 3am without warning.
 
 **UX redesign**:
-1. **Streaming thoughts**: agent's reasoning streamed live to a Slack thread.
+1. **Streaming thoughts**: agent progress updates streamed live to a Slack thread.
 2. **Approval gates**: any `kubectl delete`, `aws ... terminate`, `helm rollback`, certificate rotation in prod → required reaction from on-call (✓ to approve, ✗ to deny).
 3. **Step visualization**: agent posted plan as a checklist; updated emoji as each step completed.
 4. **Confidence signaling**: agent explicitly said "I'm certain" vs "Best guess" with reasoning.
@@ -586,7 +582,7 @@ Every pattern inverts from pull to push: streaming becomes a persisted transcrip
 - Engineer NPS for agent: +42 (was -8 before UX redesign)
 
 **Lessons**:
-1. Approval gates eliminated production incidents entirely — single highest-ROI change.
+1. The team recorded zero unauthorized destructive actions in the six months after adding approval gates.
 2. Streaming thoughts in Slack made the agent feel like "another engineer on the call" — built trust.
 3. Step visualization gave on-call engineers ability to predict resolution time, set customer expectations.
 4. Confidence signaling reduced "automatic acceptance" of suggestions — engineers caught 3 hallucinated config changes.

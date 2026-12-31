@@ -38,8 +38,8 @@ cost. Mechanics for each are in Section 6.
 | Family | What it does to the query | Members | Shared failure mode |
 |--------|--------------------------|---------|--------------------|
 | Clarify in place | One query in, one query out — made explicit and self-contained | Query rewriting, conversational rewriting | Over-transformation: the rewrite drifts off the user's actual intent, or paraphrases away proper nouns and numbers |
-| Change the embedding space | One query in, one *differently shaped* text out, embedded in place of the query | HyDE, step-back prompting | The substitute text is wrong — a hallucinated hypothesis or an over-general abstraction — and retrieval confidently follows it |
-| Split and merge | One query in, `N` queries out, results merged | Multi-query expansion, query decomposition | Noise and duplication; reranking after the merge stops being optional |
+| Substitute the embedded text | Embed a hypothetical answer in place of the question | HyDE | A wrong hypothesis can retrieve the wrong evidence |
+| Retrieve with several queries | Retrieve variants, background, or sub-questions, then combine results | Multi-query expansion, step-back prompting, query decomposition | Extra queries can add noise and duplicate results |
 
 | Technique | Output | LLM calls | Retrievals | Strongest on |
 |-----------|--------|-----------|------------|--------------|
@@ -50,13 +50,7 @@ cost. Mechanics for each are in Section 6.
 | Multi-query expansion | `N` alternative phrasings, merged and deduplicated | 1 | `N`, parallelizable | Broad queries with many valid phrasings; recall-limited retrieval |
 | Query decomposition | A dependency DAG of sub-questions | 1 planner + 1 synthesizer | One per node, concurrent per DAG level | Genuinely compound questions no single chunk answers |
 
-Two selection rules follow from the table. **Latency is a choice, cost is not**: the split
-and merge family multiplies retrieval cost by `N` no matter what, but the retrievals are
-independent, so wall-clock latency need not multiply. And **transformations compose** — a
-conversational rewrite that produces a standalone question, then decomposed into
-sub-questions, each expanded — but each stage multiplies both the bill and the chance that
-an early misreading of intent propagates through everything downstream. Add one at a time
-and measure recall on a labelled eval set before keeping it.
+Paraphrases and step-back queries can retrieve in parallel. A decomposition step waits for any sub-answers it uses. Each extra search adds retrieval work. You can combine transformations, but an early rewrite error can affect later searches. Add one stage at a time and measure recall on labeled examples.
 
 ---
 
@@ -141,7 +135,7 @@ def rewrite_query(raw_query: str, llm) -> str:
     return llm.generate(prompt).strip()
 ```
 
-When to use: when users ask follow-up questions with pronouns, when the domain has jargon, when query phrasing differs sharply from document language.
+Use this rewrite for jargon or when query phrasing differs from document language. For a pronoun that refers to an earlier turn, use the history-aware rewrite in Section 6.6.
 
 ### 6.2 HyDE (Hypothetical Document Embeddings)
 
@@ -263,7 +257,7 @@ Step-back is particularly effective for:
 
 ### 6.5 Query Decomposition
 
-Break a complex multi-hop question into sub-questions, answer each independently, then synthesize:
+Break a complex multi-hop question into sub-questions. Run independent searches together, then use their results for dependent steps.
 
 ```
 Complex: "Which companies in our portfolio had revenue growth >20% AND
@@ -305,7 +299,7 @@ Decomposition is the foundation of agentic RAG (see [agentic_rag.md](agentic_rag
 
 ### 6.6 Conversational Query Rewriting (Multi-Turn)
 
-Section 6.1 promises to resolve pronouns, but its `rewrite_query(raw_query, llm)` signature cannot: "How much did it cost?" contains no information about what `it` is. In a chat product this is not an edge case — after turn one, most queries are elliptical, and embedding "How much did it cost?" retrieves whatever the corpus says about cost in general. The transformation therefore takes two inputs, not one: the conversation history and the latest turn, producing a **standalone question** that is meaningful with the history thrown away.
+The single-turn `rewrite_query(raw_query, llm)` receives no chat history. For example, "How much did it cost?" contains no information about what `it` is. In a chat product this is not an edge case — after turn one, most queries are elliptical, and embedding "How much did it cost?" retrieves whatever the corpus says about cost in general. The transformation therefore takes two inputs, not one: the conversation history and the latest turn, producing a **standalone question** that is meaningful with the history thrown away.
 
 ```python
 from langchain.chains import create_history_aware_retriever
@@ -330,7 +324,7 @@ history_aware_retriever = create_history_aware_retriever(
 
 Three details carry the design. First, the empty-history short circuit: LangChain's helper branches on `not x.get("chat_history")` and skips the rewrite entirely on turn one, so the extra LLM call is paid only where it can help. Second, `"otherwise return it as is"` is the instruction that stops the rewriter from dragging a stale entity into a genuinely new question — the classic multi-turn failure is a user switching topics ("Now, what is the refund policy?") and the rewriter helpfully appending the previous product's name, which sends retrieval to the wrong document set. Third, window the history to the last 2-4 turns; feeding twenty turns raises both the rewrite cost and the odds that a long-dead entity resurfaces.
 
-Note that this defeats the transformed-query cache in Pitfall 6: the cache key is now `(history, question)`, and history is unique per conversation, so the hit rate collapses. Cache the retrieval results keyed on the **rewritten** standalone question instead — that key repeats across users, while the raw turn does not.
+A history-aware rewrite uses `(history, question)` as its cache key. Different histories can miss the cache even when the raw question repeats. Cache retrieval results by the rewritten standalone question to share hits across equivalent chats.
 
 ---
 
@@ -436,7 +430,7 @@ def multi_query_retrieve(query: str, llm, retriever, n_queries: int = 4):
 At the fan-out rates worked in Section 6.3, dedup typically removes 20-40% of the raw candidate count before a single reranker pass runs — fewer redundant cross-encoder calls, and no document wins a final slot purely for having been asked about five different ways. Reciprocal-rank fusion (RRF) is the alternative when you want overlap across variants to count as a positive relevance signal rather than being discarded outright.
 
 **4. No reranking after multi-query merge**
-Merging 4×20 = 80 candidates without reranking provides 80 documents to the LLM — too much noise, context window exceeded.
+Four query variants plus the original can return up to 100 candidates at 20 results per search. Passing them all can add noise or exceed the context window.
 Fix: Always rerank the merged set; pass only top-5 to 10 to the LLM.
 
 **5. Generating too many alternative queries**
@@ -477,8 +471,8 @@ A: Three primary failure modes. First, hallucinated hypotheses: if the LLM gener
 A: Multi-query expansion generates N alternative phrasings of the query (typically 3-5), retrieves candidates for each, then merges and deduplicates before reranking. It improves recall because different phrasings of the same question match different document phrasings — a document discussing "useState hook behavior" may not match "React state management" but does match "React useState hook." As a planning range, 3-5 variants are where the marginal-yield curve in Section 6.3 still pays for itself; the 30-50% recall@10 figure quoted in Section 8 is an illustrative estimate rather than a published benchmark, so verify it on your own eval set. Tradeoffs: N× retrieval cost, added LLM latency for generation, and the deduplication + reranking step becomes critical — without it you overwhelm the LLM with redundant context.
 
 **Q: What is the difference between step-back prompting and query decomposition?**
-**Short:** Step-back adds a more general query alongside the specific one for background context, while decomposition splits a multi-hop question into sequential sub-questions.
-A: Step-back prompting generates a more general version of the query to retrieve background context alongside the specific answer. It widens the retrieval scope. Query decomposition breaks a complex multi-hop question into specific sub-questions, each answered independently before synthesis. Step-back is additive (retrieve specific + general); decomposition is sequential (answer each sub-question in order). Use step-back for "why" questions needing background context; use decomposition for multi-hop questions like "who runs the company that acquired X?"
+**Short:** Step-back adds a background query, while decomposition splits a question into sub-questions and runs each when its inputs are ready.
+A: Step-back prompting generates a more general version of the query to retrieve background context alongside the specific answer. It widens the retrieval scope. Query decomposition breaks a complex question into sub-questions. Run independent sub-questions in parallel. A dependent sub-question waits for the answers it needs. Use step-back for "why" questions needing background context; use decomposition for multi-hop questions like "who runs the company that acquired X?"
 
 **Q: When should query rewriting not be used?**
 **Short:** Skip it for already-precise technical queries, latency budgets under 200ms, or when the rewriter hallucinates assumed context that silently misdirects retrieval.
@@ -513,8 +507,8 @@ A: At 10,000 queries/day, each transformation adds one LLM call. With gpt-6-luna
 A: HyDE fails in three distinct ways. First, the hallucinated hypothesis misleads retrieval: the LLM generates a confident but factually wrong hypothetical answer; retrieval finds documents matching the wrong hypothesis; the final answer cites plausible-sounding but incorrect sources. This is the most dangerous failure because it is silent — the system appears to work. Detection: on your eval set, compare HyDE recall against direct-embedding recall; any queries where HyDE recall is lower indicate hypothesis-driven misdirection. Second, distributional mismatch: the hypothetical answer's style or length differs significantly from corpus documents (e.g., conversational hypothesis vs. formal legal text), causing poor embedding alignment. Third, recency blindness: for recent events or rapidly changing data, the LLM's parametric knowledge generates an outdated hypothetical, steering retrieval to outdated documents. Mitigation for all three: classify queries by type (factual, conceptual, procedural, recent-event) and disable HyDE for types where it underperforms on your eval set.
 
 **Q: How do you apply query decomposition to complex comparative questions with multiple conditions?**
-**Short:** Generate one sub-query per logical condition, answer each independently, then apply the explicit AND/OR/comparison join as a final synthesis step.
-A: Generate one sub-query per condition, answer each independently, then apply the logical join (intersection or comparison) as an explicit final step. A question like "Which of our products had both above-average margin AND declining customer satisfaction in Q3?" needs at least three sub-queries: (1) "What is average product margin?", (2) "Which products had above-average margin in Q3?", (3) "Which products had declining customer satisfaction in Q3?" — then the intersection. The decomposition strategy is: identify the logical structure (AND, OR, greater-than, trend comparisons); generate one sub-query per condition; retrieve and answer each independently; then synthesize with the LLM by providing all sub-answers and asking for the final intersection or comparison. The decomposition LLM must produce executable sub-questions, not vague paraphrases. Validate decomposition quality by checking that answering all sub-questions in sequence is logically sufficient to answer the original question.
+**Short:** Answer independent sub-queries in parallel and resolve any dependencies before the final logical join.
+A: Generate sub-queries and identify their dependencies. Apply the logical join after the required answers are ready. A question like "Which of our products had both above-average margin AND declining customer satisfaction in Q3?" needs at least three sub-queries: (1) "What is average product margin?", (2) "Which products had above-average margin in Q3?", (3) "Which products had declining customer satisfaction in Q3?" — then the intersection. The decomposition strategy is: identify the logical structure (AND, OR, greater-than, trend comparisons); generate one sub-query per condition; answer each sub-query when its inputs are ready, and give all sub-answers to the LLM for the final intersection or comparison. The decomposition LLM must produce executable sub-questions, not vague paraphrases. Validate decomposition quality by checking that answering all sub-questions in sequence is logically sufficient to answer the original question.
 
 **Q: How do you measure the end-to-end impact of query transformation on RAG quality, accounting for both retrieval and generation?**
 **Short:** Track retrieval recall, context precision, final answer accuracy, and faithfulness together, since better recall doesn't always translate into better answers.
@@ -530,7 +524,7 @@ A: Query transformation degrades performance in four scenarios. First, over-tran
 
 **Q: How does a RAG chatbot retrieve for a follow-up question like "how much did it cost?"**
 **Short:** The system rewrites the turn into a standalone question using chat history before embedding it, since a bare pronoun carries no retrievable signal on its own.
-A: It rewrites the turn into a standalone question first, using the conversation history, and retrieves with that instead of the raw turn. Embedding "how much did it cost?" directly retrieves whatever the corpus says about cost in general, because the pronoun carries no signal — the resolution has to happen before the embedding, not inside it. The standard contract sends the LLM both the windowed chat history and the latest turn with an instruction of the form "formulate a standalone question which can be understood without the chat history; do NOT answer it, just reformulate it if needed and otherwise return it as is." LangChain packages this as `create_history_aware_retriever`, which branches on whether history exists: with an empty history the input goes straight to the retriever and no rewrite call is made, so turn one costs nothing extra. The "otherwise return it as is" clause is load-bearing — without it the rewriter drags the previous topic into a genuinely new question, the most common multi-turn retrieval failure. Two operational consequences: window the history to the last 2-4 turns so long-dead entities cannot resurface, and move your query cache off the raw turn (whose key now includes per-conversation history and never repeats) onto the rewritten standalone question, which does repeat across users.
+A: It rewrites the turn into a standalone question first, using the conversation history, and retrieves with that instead of the raw turn. Embedding "how much did it cost?" directly retrieves whatever the corpus says about cost in general, because the pronoun carries no signal — the resolution has to happen before the embedding, not inside it. The standard contract sends the LLM both the windowed chat history and the latest turn with an instruction of the form "formulate a standalone question which can be understood without the chat history; do NOT answer it, just reformulate it if needed and otherwise return it as is." LangChain packages this as `create_history_aware_retriever`, which branches on whether history exists: with an empty history the input goes straight to the retriever and no rewrite call is made, so turn one costs nothing extra. The "otherwise return it as is" clause is load-bearing — without it the rewriter drags the previous topic into a genuinely new question, the most common multi-turn retrieval failure. Two operational consequences: window the history to the last 2-4 turns so long-dead entities cannot resurface, and cache retrieval results by the rewritten question. The same raw turn can have different histories, but equivalent standalone questions can share a cache entry.
 
 ---
 
@@ -592,7 +586,7 @@ The query-type classifier routes each ticket to its optimal transformation — t
 **Key Design Decisions**:
 1. Query type classifier drives transformation strategy — applying HyDE to a precise error-code query degrades retrieval (the hypothetical answer may introduce unrelated terminology); the classifier routes each query type to its optimal transformation.
 2. Two-stage vague symptom handling (rewrite then HyDE) — rewriting first normalizes the customer's language to technical vocabulary; applying HyDE to the rewritten query (rather than the raw query) produces hypothetical answers in the correct technical register that align with documentation language.
-3. Cohere Rerank as the merge layer for multi-query — after generating 80 candidates from 4 query variants, Cohere Rerank scores all 80 against the original (untransformed) query; this prevents transformed query variants from steering the final ranking away from the customer's actual intent.
+3. Cohere Rerank scores the unique candidates against the original query. The default LangChain prompt asks for three variants, and the case also searches the original. The candidate count depends on how many variants the model returns and how many hits the base retriever returns per query.
 4. Resolution classifier for auto-escalation — a post-generation LLM classifier assesses whether the generated response directly answers the query; responses classified as unlikely to resolve are escalated to human agents rather than sent to the customer, preventing low-quality auto-responses from reaching customers.
 5. Query cache keyed on semantic similarity — query transformations are cached using near-duplicate detection (cosine similarity > 0.95 on query embeddings) rather than exact string match, avoiding re-transformation of semantically identical but differently phrased queries.
 
@@ -660,14 +654,14 @@ def transform_and_retrieve(ticket_text: str, query_type: str) -> list[Document]:
 |--------|-------------|--------------------------|
 | First-response resolution rate | 31% | 54% |
 | Human escalation rate | 69% | 46% |
-| Precise technical queries: Recall@5 | 78% | 79% (+1%) |
-| Vague symptom queries: Recall@5 | 38% | 67% (+29%) |
-| How-to queries: Recall@5 | 52% | 71% (+19%) |
+| Precise technical queries: Recall@5 | 78% | 79% (+1 pp) |
+| Vague symptom queries: Recall@5 | 38% | 67% (+29 pp) |
+| How-to queries: Recall@5 | 52% | 71% (+19 pp) |
 | Average query latency | 0.8s | 1.4s |
 | Transformation LLM cost per query | $0 | $0.0004 |
 
 **Tradeoffs and Alternatives**:
-- HyDE showed the largest recall improvement (+29%) for vague symptom queries but required careful A/B testing; an initial deployment without the query type classifier applied HyDE to all queries and degraded precise technical query recall by 8%, causing a rollback.
-- The resolution classifier adds 200ms and $0.0002 per query but prevents an estimated 15% of poor auto-responses from reaching customers; at 8,000 tickets/day, this saves approximately 1,200 customer-facing poor responses per day.
+- HyDE showed the largest recall gain (29 percentage points) for vague symptom queries but required careful A/B testing; an initial deployment without the query type classifier applied HyDE to all queries and degraded precise technical query recall by 8%, causing a rollback.
+- The resolution classifier adds 200ms and $0.0002 per query but prevents an estimated 15% of poor auto-responses from reaching customers.
 - Caching with semantic near-duplicate detection reduced transformation LLM calls by 34% (many support tickets reuse the same phrasing for common issues); average cache hit latency dropped to 0.2s for cached queries.
 - Considered fine-tuning a domain-specific embedding model on (ticket, resolution_article) pairs instead of query transformation; fine-tuning improved recall@5 by 12% on its own but required 3 weeks of ML engineering; query transformation delivered similar gains in 1 week and works atop any embedding model.

@@ -326,23 +326,22 @@ being fluently and confidently wrong.
     token logprobs      -0.05   -0.11   -0.02   -0.30   -0.07
     sum                 = -0.55
     mean                = -0.55 / 5   = -0.110
-    exp(-0.110)         = 0.896       -> ~90% average per-token confidence
+    exp(-0.110)         = 0.896       -> ~90% geometric mean token probability
     is -0.110 < -0.50?  = NO          -> PASS, return the cheap answer
 
   response B -- hedging, the model was picking among many options
     token logprobs      -1.20   -0.85   -2.10   -0.40   -1.55
     sum                 = -6.10
     mean                = -6.10 / 5   = -1.220
-    exp(-1.220)         = 0.295       -> ~30% average per-token confidence
+    exp(-1.220)         = 0.295       -> ~30% geometric mean token probability
     is -1.220 < -0.50?  = YES         -> FAIL, escalate to the next tier
 
   What the threshold means once you undo the log:
     exp(-0.5) = 0.607
-    -> "escalate whenever average per-token confidence drops below ~61%"
+    -> "escalate when the geometric mean token probability drops below about 61%"
 ```
 
-That last line is how the threshold should be tuned. `-0.5` is not a meaningful dial; "61% average
-per-token confidence" is, and it can be argued about with product owners.
+Tune the cutoff on measured task quality. The geometric mean is a score from the model's token probabilities.
 
 **Why the mean and not the sum.** Using the raw sum would make every long answer look uncertain —
 response A's `-0.55` over 5 tokens would become `-11.0` over 100 equally confident tokens and trip
@@ -437,7 +436,7 @@ answer = resp.json()["answers"][0]
 tier = answer["choice"] if answer["confidence"] >= 0.8 else "mid"   # unsure -> mid tier
 ```
 
-At 500 input tokens per query the router costs $0.00005 per call, or $500/day at 10M queries/day, about 2% of the $24,430/day the §14 router saves. Put only independent questions in one request; a decision that depends on another answer needs a second request.
+At 500 input tokens per query the router costs $0.00005 per call, or $500/day at 10M queries/day, about 2% of the $23,550/day the §14 router saves. Put only independent questions in one request; a decision that depends on another answer needs a second request.
 
 ### 6.3 Cost-Quality Optimization
 
@@ -657,7 +656,8 @@ That makes the shared system prompt a per-tier cost, and the tail tiers are wher
 an entry only survives if that tier sees another request for the same prefix inside the 5-minute TTL:
 
 ```
-  prefix stays warm on tier i  iff  lambda_prefix x w_i  >  1 / TTL
+  A hit requires a matching request before the cache expires.
+  Mean arrival rate on tier i: lambda_prefix x w_i. It does not bound any one gap.
 
   lambda_prefix   requests/second sharing this exact prefix (one tenant, one system prompt)
   w_i             share of that tenant's traffic the router sends to tier i
@@ -666,9 +666,10 @@ an entry only survives if that tier sees another request for the same prefix ins
   One tenant sending 1 request/minute against a 4,000-token system prompt,
   routed 70 / 25 / 5 across Haiku 5.5 / Sonnet 5.5 / Opus 5.5:
 
-    tier      w_i     arrivals on that tier     inside a 300s TTL?
+    If arrivals were evenly spaced on each tier:
+    tier      w_i     mean gap on that tier     inside a 300s TTL?
     Haiku     0.70    one per     86s           yes       -> reads at $0.01/1M
-    Sonnet    0.25    one per    240s           marginal
+    Sonnet    0.25    one per    240s           marginal, but yes (60s spare)
     Opus      0.05    one per     20 min        no        -> writes at $5.00/1M
 
     the Opus leg, on its prefix alone:
@@ -898,23 +899,18 @@ Step 2 -- price each direction (Haiku $0.00020, Sonnet $0.00400):
 Step 3 -- retune to the conservative 60% cheap-routing target:
 
     downward misroutes fall to ~6%   = 0.6M/day    (-900K/day)
-    upward misroutes rise to ~19%    = 1.9M/day
-                      1.9M x $0.00380                       = $7,220/day burned
+    upward misroutes rise to 31%    = 3.1M/day
+                      3.1M x $0.00380                       = $11,780/day in upward misroutes
 
-    incremental spend = $7,220 - $3,800                     = $3,420/day
+    Both settings have 85% of requests suited to the cheap route.
+    Total extra spend = 3.0M upgrades x $0.00380            = $11,400/day
 
 Step 4 -- price the trade:
 
-    $3,420/day  /  900,000 rescued users/day  =  $0.0038 per rescued user
-
-    Under four-tenths of a cent to turn a degraded answer into a correct one.
-    This is exactly the tier gap from Step 2 -- rescuing a user IS buying
-    them the upgrade, so the price can never be anything else.
+    $11,400/day / 900,000 fewer downward misroutes/day      ≈ $0.0127 per corrected route
 ```
 
-Step 4 is the sentence to bring to the meeting where someone proposes a more aggressive cost target.
-The exchange rate is fixed and knowable in advance: you are buying correct answers at the tier gap,
-and the only question is how many of them are worth four-tenths of a cent.
+The extra spend covers 900,000 corrected downward routes and 2.1 million extra upward routes. Both contribute to the cost per corrected route.
 
 **Why the two error directions must never be summed.** Reporting "25% error rate" invites the fix of
 "improve the classifier", which is slow and expensive. Reporting "15% downward, 10% upward" invites
@@ -940,7 +936,7 @@ Model retirements are routine and the notice window is finite: OpenAI announced 
 
 ### Pitfall 7: Not Accounting for Context Length in Routing
 
-A team's rule-based router sent all short queries (<500 tokens) to the cheap model. They did not account for system prompt length. A feature added a 2,000-token system prompt. Queries that appeared short were now 2,500+ tokens total, exceeding the cheap model's context window. Lesson: route on total token count (system prompt + conversation history + query), not just the user message length.
+A team's rule-based router sent all short queries (<500 tokens) to the cheap model. They did not account for system prompt length. A feature added a 2,000-token system prompt. The system prompt and a short query used up to 2,499 tokens before conversation history. The router needed to count the full prompt before checking the cheap model's limit. Lesson: route on total token count (system prompt + conversation history + query), not just the user message length.
 
 ---
 
@@ -1145,7 +1141,7 @@ Free-tier users are routed to Tier 1 by default with escalation only on cascade 
 
 Decision 3: Hard timeout on cascade path.
 
-Cascade path for code assistance: Haiku with 200ms timeout. If Haiku does not respond in 200ms, route directly to Sonnet (do not wait for Haiku response). This bounds P99 latency at 200ms + Sonnet latency (~400ms) = 600ms, within the 800ms P99 SLA.
+Cascade path for code assistance: Haiku with 200ms timeout. If Haiku does not respond in 200ms, route directly to Sonnet (do not wait for Haiku response). The timeout caps the Haiku wait at 200 ms. Measure p99 for the full fallback path, including Sonnet, routing, and network time, against the 800 ms target.
 
 Decision 4: Monthly classifier retraining.
 
@@ -1174,21 +1170,19 @@ Code Assistance (1M/day):
 
 ```
 Tier 1 (Haiku 5.5):  (4.8M + 1.65M + 1.00M) = 7.45M calls  @ ~$0.00020/call  = $1,490/day
-Tier 2 (Sonnet 5.5): (1.08M + 1.20M + 0.50M) = 2.78M calls  @ ~$0.00400/call  = $11,120/day
+Tier 2 (Sonnet 5.5): (1.08M + 1.20M + 0.50M + 0.22M) = 3.00M calls @ ~$0.00400/call = $12,000/day
 Tier 3 (Opus 5.5):   (0.12M + 0.15M + 0.10M) = 0.37M calls  @ ~$0.00800/call  = $2,960/day
-Total:               ~$15,570/day
+Total:               ~$16,450/day
 
 Baseline (all Sonnet 5.5): 10M * $0.004 = $40,000/day
-Savings: ~$24,430/day (~61% reduction)
+Savings: ~$23,550/day (~59% reduction)
 ```
 
 The Tier 1 line counts **calls, not queries**: code assistance is a cascade, so all 1.0M code
 queries pay a Haiku call first — including the 0.50M that then escalate to Tier 2 and the 0.10M
 that reach Tier 3. Counting only the 0.40M that passed the confidence check would understate the
 bill by 0.60M x $0.00020 = $120/day, which is the `P_esc x C_cheap` error from Section 6.3.
-The Tier 2 and Tier 3 lines, by contrast, count terminal destinations only: the intermediate legs
-of the queries that pass *through* Tier 2 on their way to Tier 3 (0.10M code + 0.12M support) are
-omitted, understating the projection by a further 0.22M x $0.00400 = $880/day.
+Tier 2 includes 0.22M intermediate calls on the way to Tier 3: 0.10M for code and 0.12M for support. Those calls cost $880 per day.
 
 **Quality Monitoring Implementation**
 
@@ -1245,7 +1239,7 @@ worth arguing about in an interview:
 
 **Interview Discussion Points**
 
-The 61% cost reduction sits below the headline figures quoted for routing benchmarks (RouteLLM's 3.66x on MT Bench is a 73% saving) for two structural reasons: the code assistance workload is inherently high-complexity and resists cheap-model routing, and with Haiku 5.5 at 1/20 of Sonnet 5.5 the Tier 1 calls are close to free, so the remaining bill is set by the 2.78M Tier 2 calls ($11,120 of $15,570, 71%). The next saving comes from moving traffic off Tier 2, not from squeezing Tier 1. Real-world savings depend heavily on workload composition and on the current price ladder, so re-run this arithmetic after every vendor repricing. The team should track actual savings weekly and recalibrate routing thresholds as the DistilBERT classifier improves with more labeled data. The key risk is quality regression in the code assistance path: code errors have high user impact (bugs in production code), so the cascade confidence threshold should be tuned conservatively and monitored daily.
+The 59% cost reduction sits below the headline figures quoted for routing benchmarks (RouteLLM's 3.66x on MT Bench is a 73% saving) for two structural reasons: the code assistance workload is inherently high-complexity and resists cheap-model routing, and with Haiku 5.5 at 1/20 of Sonnet 5.5 the Tier 1 calls are close to free, so the remaining bill is set by the 3.00M Tier 2 calls ($12,000 of $16,450, about 73%). The next saving comes from moving traffic off Tier 2, not from squeezing Tier 1. Real-world savings depend heavily on workload composition and on the current price ladder, so re-run this arithmetic after every vendor repricing. The team should track actual savings weekly and recalibrate routing thresholds as the DistilBERT classifier improves with more labeled data. The key risk is quality regression in the code assistance path: code errors have high user impact (bugs in production code), so the cascade confidence threshold should be tuned conservatively and monitored daily.
 
 ---
 

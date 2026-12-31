@@ -432,14 +432,24 @@ Haystack is more opinionated (everything is a pipeline, everything is a componen
 ## 10. Common Pitfalls
 
 **Pitfall 1: Connecting incompatible component outputs/inputs**
-Haystack catches type mismatches at `pipeline.connect()` time. But a common mistake: connecting a `str` output to an input expecting `List[str]`:
+Haystack checks socket types at `pipeline.connect()` time. A chat generator returns a list of `ChatMessage` objects. Use a component to extract text for a writer with a `str` input.
 ```python
-# Haystack raises PipelineConnectError immediately:
-# pipeline.connect("generator.replies", "writer.text")
-# where writer expects str, but replies is List[str]
-#
-# Fix:
-pipeline.connect("generator.replies[0]", "writer.text")  # index into list
+from haystack import component
+from haystack.dataclasses import ChatMessage
+
+
+@component
+class ReplyText:
+    @component.output_types(text=str)
+    def run(self, replies: list[ChatMessage]) -> dict[str, str]:
+        if not replies or replies[0].text is None:
+            raise ValueError("Expected a text reply")
+        return {"text": replies[0].text}
+
+
+pipeline.add_component("reply_text", ReplyText())
+pipeline.connect("generator.replies", "reply_text.replies")
+pipeline.connect("reply_text.text", "writer.text")
 ```
 
 **Pitfall 2: Using InMemoryDocumentStore in production**
@@ -635,10 +645,10 @@ flowchart LR
         QEMB(["Text embedder<br/>OpenAI"])
         MF(["MetadataFilter<br/>practice_area IN<br/>user.practice_areas"])
         RET(["Retriever<br/>OpenSearchEmbeddingRetriever<br/>top_k=20"])
-        RANK(["Reranker<br/>SentenceTransformersSimilarityRanker<br/>top_k=5"])
+        RANK(["Reranker<br/>SentenceTransformersSimilarityRanker<br/>top_k=3"])
         PB(["PromptBuilder +<br/>citation template"])
         GEN(["Chat generator<br/>gpt-6.2-sol"])
-        OUT(["Response +<br/>5 source citations"])
+        OUT(["Response +<br/>source citations"])
         UQ --> QEMB --> RET
         UQ --> MF --> RET
         RET --> RANK --> PB --> GEN --> OUT
@@ -686,10 +696,10 @@ pipeline.connect("access_control.filters", "retriever.filters")
 | Response latency P50 | 0.3s (keyword search) | 1.4s (embedding + rerank + generate) |
 | Response latency P99 | 0.8s | 3.1s |
 | Access control violations | N/A | 0 (filter at retrieval time) |
-| Citations provided | N/A | 100% (5 source docs per answer) |
+| Citations provided | N/A | 100% of answers |
 | Monthly AI cost | $0 | $2,800 (250K queries × avg $0.011) |
 
-**What it means.** "Every row in this table is a price paid for the row above it — precision tripled, and the invoice for that is 1.1 cents and one extra second per query."
+**What it means.** Top-five precision rose by 33 percentage points. The pipeline costs 1.1 cents per query and adds 1.1 seconds to median latency.
 
 | Symbol | What it is |
 |--------|------------|

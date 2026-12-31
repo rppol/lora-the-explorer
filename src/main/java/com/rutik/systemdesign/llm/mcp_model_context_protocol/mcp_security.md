@@ -313,9 +313,7 @@ async def connect_to_remote_mcp(mcp_url: str, client_id: str) -> AsyncIterator[C
 
 One parameter is missing above for brevity and must not be missing in real code: MCP requires the client to send an RFC 8707 `resource` parameter — the canonical URI of the MCP server — on **both** the authorization request and the token request. Without it the issued token is not audience-bound, and a malicious server that captured it could replay it against a different MCP server.
 
-**What it means.** "PKCE turns a stolen authorization code into a useless string, because the
-code alone cannot be redeemed — only whoever holds the 256-bit secret that was never transmitted
-can complete the exchange."
+**PKCE verifier.** The client sends a challenge in the authorization request. It keeps the verifier local until it sends it over TLS to the token endpoint. The authorization code alone cannot complete the exchange.
 
 The security rests on two quantities in that code: how much entropy `secrets.token_bytes(32)`
 produces, and the one-wayness of SHA-256. Both are worth reading as numbers.
@@ -662,12 +660,11 @@ decisions, and both are tuned toward the expensive side of the asymmetry rather 
 balanced accuracy.
 
 Note also the token-lifetime lever in element 2, which is the same reasoning in the time domain:
-a **30-minute TTL versus a 30-day credential is a 1,440x reduction in the window** a stolen token
-is useful for. That is what lesson 2 means by "eliminated a whole class of attacks" — not that
-theft became impossible, but that the value of a stolen token fell by three orders of magnitude.
+a **30-minute TTL versus a 30-day credential cuts the maximum lifetime by 1,440x**. How long a
+stolen token stays useful also depends on when it is stolen and when it is revoked. The token can still be reused before it expires.
 
 **Lessons**:
 1. Allowlist-only model felt restrictive at first; teams pushed back. Eventually accepted as the "iOS App Store model for AI tools."
-2. OAuth gateway was the single biggest security win — short-lived tokens eliminated whole class of credential reuse attacks.
+2. The OAuth gateway shortened the credential reuse window by issuing tokens that expire after 30 minutes.
 3. Audit logs caught both genuine attacks AND friendly-fire incidents (someone testing destructive tools in prod). Both valuable.
 4. Tool description filtering caught 2 attacks but had 8 false positives requiring manual review. Tuning ongoing.

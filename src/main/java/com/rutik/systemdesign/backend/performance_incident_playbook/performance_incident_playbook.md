@@ -74,7 +74,7 @@ Three of these are frequently misread as saturation because saturation is the me
 
 ### 4.2 The mitigation menu, ordered
 
-Ordered by time-to-effect for the cases where each applies. Read the whole table once in daylight, so at 3am you are choosing from a known list rather than inventing.
+Compare each action’s time to effect and the conditions where it applies.
 
 | Mitigation | Time to effect | Reversible | Risk | Use when |
 |------------|---------------|------------|------|----------|
@@ -284,7 +284,7 @@ wait
 echo "captured to $OUT - now mitigate"
 ```
 
-Everything in that script is **perishable**. A rollback restarts the JVM and the thread dump is gone. Killing the blocking session empties `pg_stat_activity`. Scaling out changes the pool statistics. Post-incident, the difference between "root cause: lock contention on `inventory`, confirmed by 214 sessions on `wait_event_type = Lock`" and "root cause: unknown, rolled back the flag" is usually these twelve seconds.
+Everything in that script is **perishable**. A rollback restarts the JVM and the thread dump is gone. Killing the blocking session empties `pg_stat_activity`. Scaling out changes the pool statistics. Post-incident, the difference between "root cause: lock contention on `inventory`, supported by sampled sessions on `wait_event_type = Lock`" and "root cause: unknown, rolled back the flag" is usually these twelve seconds.
 
 ### 6.3 Walking the triage tree
 
@@ -399,7 +399,7 @@ Two distinct endpoints. Reaching either one is a success; conflating them is not
 If it is 04:10 and you are resolved but not root-caused, **hand off**. That is a correct decision, not a failure, and it needs an artifact:
 
 ```markdown
-# HANDOFF - INC-4471 - resolved 02:34, not root-caused
+# HANDOFF - INC-4471 - resolved 02:44, cause under investigation
 
 MITIGATION IN PLACE: flag `checkout.addon_recs` at 0% (was ramping to 25% at 02:00).
   Cost: feature disabled for all users. Expiry: MUST be re-decided by 2026-08-29 17:00.
@@ -411,7 +411,7 @@ HYPOTHESES:
   [KILLED] dependency      - recommendations p99 12ms server-side, flat all night
   [KILLED] noisy neighbour - all 40 pods across 3 AZs degraded identically
   [KILLED] traffic spike   - RPS 2,900 flat, actually 4% DOWN during the incident
-  [OPEN]   lock contention - 214 sessions on wait_event_type=Lock at 02:20 (captured)
+  [OPEN]   lock contention - sampled sessions on wait_event_type=Lock at 02:20
 
 ARTIFACTS: /tmp/INC-4471/{threads.txt,pg_activity.txt,slow_traces.json,pool.json}
   Grafana: https://grafana/d/checkout?from=1787881440000&to=1787887800000
@@ -538,7 +538,7 @@ kubectl delete pod -l app=payments
 
 **Pitfall 4 — Profiling at 12% CPU.** A responder attached async-profiler to a service with an 800ms p99 and 12% CPU, spent 22 minutes collecting and reading, and found the widest frame at 4ms — because a CPU profiler structurally cannot see time a thread spends off-CPU. The time was in `epoll_wait` on a dependency socket. An off-CPU profile or, faster, a single trace waterfall would have named it in three minutes.
 
-**Pitfall 5 — Averaging the incident away.** A dashboard showing fleet mean latency moved from 240ms to 275ms throughout an incident in which 1 of 40 pods served every request in 1.6 seconds. That is all one bad pod in forty can do to an average — `0.025 x (1600 - 240) = 34ms` — and a 35ms move sits inside normal day-to-day variation. The p99 told the truth the whole time: 2.5% of requests were slow, so the slowest 1% were all on that pod and the fleet p99 sat at 1,600ms, four times the 400ms SLO. The team debated whether an incident was even happening for 14 minutes. **Split by instance and look at p99, never a fleet mean.**
+**Pitfall 5 — Averaging the incident away.** With equal traffic across 40 pods, one pod slowing from 240 ms to 1,600 ms raised the fleet mean to 274 ms. The change was `0.025 x (1600 - 240) = 34 ms`, within normal day-to-day variation. The p99 told the truth the whole time: 2.5% of requests were slow, so the slowest 1% were all on that pod and the fleet p99 sat at 1,600ms, four times the 400ms SLO. The team debated whether an incident was even happening for 14 minutes. **Split by instance and look at p99, never a fleet mean.**
 
 **Pitfall 6 — Raising the pool size.** With `hikaricp.connections.pending` climbing, a responder raised the pool from 20 to 60 per instance across 30 instances. That is 1,800 connections against a Postgres `max_connections` of 500, so connection establishment began failing outright and a latency incident became an availability incident. The queue simply moved from the application to the database, and got worse on the way. Pool sizing arithmetic belongs in daylight — [`connection_pooling_deep_dive`](../connection_pooling_deep_dive/connection_pooling_deep_dive.md).
 
@@ -635,7 +635,7 @@ A step within a single scrape interval means something switched, which narrows t
 **Q: How do you spot a noisy-neighbour or bad-host problem quickly?**
 **Short:** Plot the latency percentile grouped by instance and look for a bimodal distribution across the fleet.
 
-A fleet mean rises when a handful of instances are badly degraded, which reads as a service-wide problem and sends the investigation down the wrong branch. Grouping by instance immediately shows whether all instances moved together or a few separated — one measured incident had 1 of 40 pods at 1.6 seconds while 39 stayed at 240ms, and the fleet mean moved only 35ms while the p99 sat at 1,600ms. Confirm with node-level metrics and CPU steal time, then mitigate by draining or cordoning the affected instances, which costs a fraction of capacity and takes under a minute. Keep one bad instance alive and out of rotation for forensics rather than deleting all of them.
+A fleet mean rises when a handful of instances are badly degraded, which reads as a service-wide problem and sends the investigation down the wrong branch. Grouping by instance immediately shows whether all instances moved together or a few separated — in one incident, 40 pods served equal traffic. One pod took 1.6 seconds per request and the other 39 stayed at 240 ms. The fleet mean rose by 34 ms and p99 reached 1,600 ms. Confirm with node-level metrics and CPU steal time, then mitigate by draining or cordoning the affected instances, which costs a fraction of capacity and takes under a minute. Keep one bad instance alive and out of rotation for forensics rather than deleting all of them.
 
 **Q: During the incident, offered load to a dependency tripled. Is that the cause or a consequence?**
 **Short:** Almost certainly a consequence — retry amplification, where clients retry a slow dependency and multiply its load into a self-sustaining congested state.
@@ -757,17 +757,16 @@ Named subsystem in one minute. `recommendations` at 12ms **eliminates the depend
  pid  | state               | wait_event_type | wait_event    | xact_age | query
  8841 | active              | Lock            | transactionid | 00:00:04 | SELECT..inventory..FOR UPDATE
  8842 | active              | Lock            | tuple         | 00:00:04 | SELECT..inventory..FOR UPDATE
- ... 214 rows, 1 on transactionid and 213 on tuple, all the same statement ...
  9107 | idle in transaction | Client          | ClientRead    | 00:00:00 | SELECT..inventory..FOR UPDATE
 ```
 
-**214 sessions wait for one row.** The first one waits for the holder's transaction, and the others wait behind it for the tuple lock. The *holder* is in `ClientRead` — waiting on the network, inside its transaction, while holding the lock. That single row is the entire root cause visible in advance of understanding it: the lock holder is doing network I/O.
+**The sample shows lock contention.** One sampled session waits on a transaction ID and another waits on a tuple lock. The query returns up to 50 rows. The *holder* is in `ClientRead` — waiting on the network, inside its transaction, while holding the lock. That single row is the entire root cause visible in advance of understanding it: the lock holder is doing network I/O.
 
 **02:29 — the change is found.** Searching for anything that could put a network call inside that transaction, the responder checks the flag audit log and finds `checkout.addon_recs` ramped at 02:00. Fourteen minutes before onset, and the step at 02:14 is the point where the ramp reached the promoted SKU.
 
 **02:31 — mitigate.** Flag to 0%. p99 begins falling within 20 seconds.
 
-**02:34 — resolved.** p99 at 260ms, then 215ms. Held under 400ms for 10 minutes; **resolved declared at 02:44**.
+**02:34 recovery.** p99 at 260ms, then 215ms. Held under 400ms for 10 minutes; **resolved declared at 02:44**.
 
 **03:10 — root-caused.** Code review of the flagged path.
 
@@ -827,7 +826,7 @@ Measured after the fix: lock hold time 3.2ms, hot-row ceiling 312/s against 180/
 
 **The signal that should have caught it.** The p99 alert worked correctly and fired at 02:17, 3 minutes after onset — that part was fine. The gap was upstream: the flag ramp had **no automated canary analysis**, so a change reached 25% of the SKUs with nothing comparing flag-on to flag-off latency. A 5-minute automated comparison at 5% would have caught the longer lock hold time before the ramp reached the top SKU.
 
-**Could the load model have produced it?** No, and this was the second action item. The load test used uniform random SKUs over a 50,000-SKU catalogue, so no single row ever saw more than 0.06 reservations/s and a lock ceiling of 65/s was unreachable by construction. The production trigger was a promoted SKU taking 180/s. Fix: model SKU access as the fitted Zipf distribution measured from production, per [`workload_characterization_and_load_modelling`](../workload_characterization_and_load_modelling/workload_characterization_and_load_modelling.md). The re-modelled test reproduces the failure in 90 seconds.
+**SKU distribution.** The load test picked uniformly from 50,000 SKUs. At 2,900 requests/s, each SKU averaged 0.058 requests/s under that model. It did not model sustained concentration on a promoted SKU. The production trigger was a promoted SKU taking 180/s. Fix: model SKU access as the fitted Zipf distribution measured from production, per [`workload_characterization_and_load_modelling`](../workload_characterization_and_load_modelling/workload_characterization_and_load_modelling.md). The re-modelled test reproduces the failure in 90 seconds.
 
 **The regression test that now exists.**
 

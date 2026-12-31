@@ -375,21 +375,18 @@ are never counted, because the 24th is never recomputed.
 **FIX — overwrite the partition, recompute a trailing window:**
 
 ```sql
--- Spark SQL on a lakehouse table partitioned by order_date.
--- Recompute the last 3 days on every run to absorb late data.
--- Under the default static mode this statement replaces the WHOLE table.
-SET spark.sql.sources.partitionOverwriteMode = dynamic;
+-- Repeat for each date in the three-day window.
+SET spark.sql.sources.partitionOverwriteMode = static;
 INSERT OVERWRITE TABLE daily_revenue
-PARTITION (order_date)
-SELECT region, SUM(amount_minor) AS revenue_minor, order_date
+PARTITION (order_date = '2026-11-24')
+SELECT region, SUM(amount_minor) AS revenue_minor
 FROM silver_orders
-WHERE order_date BETWEEN DATE '2026-11-22' AND DATE '2026-11-24'
-  AND NOT is_deleted   -- a deleted order stays as a marked row, see 6.3
-GROUP BY order_date, region;
+WHERE order_date = DATE '2026-11-24' AND NOT is_deleted
+GROUP BY region;
 ```
 
-Re-running the job any number of times produces the same three partitions. The trailing
-window is sized from the measured lateness of the source (here, 99.9% of orders arrive
+Each run replaces the selected date partition, even when it has no output rows.
+The trailing window is sized from the measured lateness of the source (here, 99.9% of orders arrive
 within 48 hours, an illustrative figure). Money is aggregated in integer minor units, never
 floats.
 
@@ -963,7 +960,7 @@ Everything else stays batch.
 |---|---|---|
 | CDC over dumps and `updated_at` polling | Captures deletes, removes export load, seconds of lag | Replication slots to monitor; snapshot procedure per new table |
 | Iceberg lakehouse over the existing warehouse for Bronze and Silver | Raw history at object-storage prices, multiple engines (Flink, Spark, Trino) | Compaction, expiry and catalog operations owned by the platform team |
-| 15-minute Silver merges, nightly marts | Meets every consumer except fraud at low cost | Dashboards are at most about an hour behind |
+| 15-minute Silver merges, hourly and nightly marts | Meets batch reporting needs at low cost | Nightly marts wait for the next daily run |
 | One stream job for fraud features | The only seconds-level budget | A 24x7 job with state and on-call |
 | Gold revenue tested against the ledger | Ends the two-numbers problem | A dependency on the payments team's settled totals |
 
@@ -971,8 +968,7 @@ Everything else stays batch.
 
 - Load on primaries during extraction: from 4 to 5 hours of heavy reads nightly to
   continuous log decoding; no further checkout latency incidents from exports.
-- Freshness: Silver about 15 to 20 minutes behind the source, Gold about 1 hour, fraud
-  features about 10 seconds.
+- Freshness: Silver about 15 to 20 minutes behind the source. Gold dashboards refresh hourly, nightly marts refresh once per day, and fraud features lag about 10 seconds.
 - Deleted listings in reports: none after the first full Silver rebuild from Bronze.
 - Revenue disagreement between finance and growth dashboards: from about 4% to zero
   (both read one model); ledger reconciliation within 0.05% daily.

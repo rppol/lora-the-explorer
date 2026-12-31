@@ -24,7 +24,7 @@
 
 - **Collection**: collect logs from ~4000 services across ~50 Kubernetes clusters plus ~2000 VMs/bare-metal hosts. Support container stdout/stderr, file tails, syslog, and structured JSON.
 - **Parsing**: parse multiline stack traces (Java/Python), structured JSON, and common text formats (nginx, syslog RFC5424) into a normalized schema with `timestamp`, `service`, `level`, `trace_id`, `message`, and arbitrary structured fields.
-- **PII redaction**: redact emails, credit-card numbers, SSNs, bearer tokens, and configurable per-tenant patterns *before* the data lands in any queryable store.
+- **PII redaction**: redact emails, credit-card numbers, SSNs, bearer tokens, and configurable per-tenant patterns *before* the data lands in a user-facing query store.
 - **Buffering / backpressure**: absorb a 5x ingest surge for at least 4 hours without dropping a single log line.
 - **Storage tiers**: 30-day hot, queryable store; 1-year cold archive in object storage with on-demand rehydration.
 - **Query**: label-filter + full-text/grep over the hot tier; slower scan-and-rehydrate over the cold tier.
@@ -44,7 +44,7 @@
 | Query availability | 99.9% (read path may degrade before write path) |
 | Hot retention | **30 days** queryable |
 | Cold retention | **1 year** in object storage |
-| PII redaction | 100% of known patterns redacted pre-storage; zero plaintext PII in any index |
+| PII redaction | Redact known patterns before publishing to query stores. Restrict access to raw logs and the DLQ. |
 | Per-tenant blast radius | one tenant's volume spike must not degrade another tenant's ingest or query |
 | Cost target | < $1.2M/year all-in (see §2) |
 
@@ -69,7 +69,7 @@ All numbers derive from the §1 targets. The two lines that dominate the bill ar
 
 ```
 50 TB/day raw
-  / 86,400 s/day            = 0.58 TB per 86.4 ks = 580 MB/s average
+  / 86,400 s/day            ≈ 580 MB/s average
   x 5 (peak multiplier)     = 2.9 GB/s peak
 avg log line                = 1 KB
 events/sec average          = 580 MB/s / 1 KB = ~580,000 events/sec
@@ -488,7 +488,7 @@ source = '''
   .level = downcase(string(.level) ?? string(.severity) ?? "info")
   .service = string(.kubernetes.labels.app) ?? string(.service) ?? "unknown"
 
-  # --- PII redaction (BEFORE anything is stored; redact() walks every nested string field) ---
+  # --- Redact nested string fields before routing to query stores ---
   . = redact(., filters: [r'[\w.+-]+@[\w-]+\.[\w.-]+'], redactor: {"type": "text", "replacement": "[REDACTED_EMAIL]"})
   . = redact(., filters: [r'\b(?:\d[ -]*?){13,16}\b'], redactor: {"type": "text", "replacement": "[REDACTED_CC]"})
   . = redact(., filters: [r'\b\d{3}-\d{2}-\d{4}\b'], redactor: {"type": "text", "replacement": "[REDACTED_SSN]"})
@@ -524,7 +524,7 @@ topic = "logs.dlq"
 
 A plain-text stack trace has no parser here and goes to the DLQ, so Java and Python services log JSON.
 
-Two design rules encoded here: (1) **redact before store, never after** — a redaction job that runs on already-indexed data is a compliance gap because the plaintext PII existed, queryable, for the indexing window; (2) **parse failures go to a DLQ with alerting**, never to `/dev/null`, so a bad schema change surfaces as a DLQ-rate alert instead of silent data loss.
+Vector redacts the parsed event before it reaches query stores. `logs.raw` stores the original. The dropped-event path removes only `.message`, so other fields in `logs.dlq` can still contain sensitive data. Restrict access and retention on both topics.
 
 ### 4.4 Storage + tiering (Loki hot, S3 cold)
 
@@ -568,13 +568,12 @@ flowchart LR
 
 Loki's model: it indexes only **labels** (`service`, `level`, `tenant`, `cluster`), not log content. A query like `{service="checkout", level="error"} |= "timeout"` uses the index to find the right chunks, then greps the chunk contents for `timeout`. This is why Loki's index is ~1000x smaller than OpenSearch's — and why **high-cardinality labels are catastrophic** for it.
 
-**BROKEN** — a LogQL query (and a label scheme) that forces a full scan:
+**BROKEN**: a high-cardinality label scheme and a separate broad query.
 
 ```logql
 # Label scheme BROKEN: request_id is a label -> millions of streams
 {service="checkout", request_id="a1b2c3"} |= "error"
-# This alone creates one Loki stream per request_id -> index explodes,
-# ingesters OOM, and the "find one request" query must open every chunk.
+# The equality selector uses the index. Ingest still creates a stream per request ID.
 
 # Query BROKEN: no label selector narrow enough -> scans 30 days of all services
 {cluster="prod"} |= "error" | json | duration > 500
@@ -680,13 +679,13 @@ The sizing rule for the overrides is the tenant's p99 ingest over the last 30 da
 ### Decision 3: Redact PII in the processing tier (in-stream), not at the agent or post-storage
 
 - **Alternatives**: redact at the agent (CPU on every node); redact in a post-storage batch job.
-- **Rationale**: agent-side redaction burns CPU on 6000 nodes and can't easily use per-tenant rule sets; post-storage redaction leaves a compliance window where plaintext PII is queryable. In-stream redaction centralizes the rules, runs before any store, and scales independently.
+- **Rationale**: agent-side redaction burns CPU on 6000 nodes and can't easily use per-tenant rule sets; post-storage redaction leaves a compliance window where plaintext PII is queryable. In-stream redaction centralizes the rules and runs before the query stores. The raw topic and DLQ require restricted access.
 - **Consequences**: redaction is a single point that must never be bypassed — a bug here is a breach. Mitigated by a redaction unit-test gate (§8) and DLQ sampling for leak detection.
 
 ### Decision 4: 30-day hot + 1-year cold tiering, not uniform retention
 
 - **Alternatives**: 1-year hot (queryable) everywhere; 7-day only.
-- **Rationale**: query frequency drops ~exponentially with log age — >95% of queries hit the last 7 days, ~99% the last 30. Keeping a year hot would 12x the hot bill for ~1% of queries. Cold tier in S3 (+ Athena) serves the rare old query at 100x lower storage cost.
+- **Rationale**: query frequency drops ~exponentially with log age — >95% of queries hit the last 7 days, ~99% the last 30. Keeping a year hot would 12x the hot bill for ~1% of queries. Glacier Instant Retrieval costs about one-sixth as much per GB-month as S3 Standard at the §2 rates.
 - **Consequences**: cold queries are slow (seconds-to-minutes) and require a separate query path. Acceptable: old queries are forensic/compliance, not interactive.
 
 ### Decision 5: Fluent Bit for bulk collection, Vector for aggregation/transform nodes
@@ -831,7 +830,7 @@ Cardinality is the silent killer of both the log index *and* the metrics you use
 
 - **The high-cardinality label that OOM'd Loki** — A team set `request_id` as a Loki label "to make it searchable." Within 40 minutes the ingesters went from the usual 1.2M to **18M active streams**, heap-exhausted, and crash-looped — taking down log ingest for *all 120 tenants* for **~35 minutes**. Recovery required an emergency relabel rule to drop the label. Lesson: enforce label budgets in CI; `request_id` belongs in structured metadata, not labels.
 
-- **The redaction-after-index compliance gap** — An early version redacted PII in a nightly batch job over already-indexed data. An auditor found that emails and partial card numbers were *queryable* for up to 24h before the batch ran. This was a reportable compliance finding requiring re-indexing of 30 days of data (~1,500 TB reprocessed) and ~3 engineer-weeks. Lesson: redact in-stream, before any store (§4.3).
+- **The redaction-after-index compliance gap** — An early version redacted PII in a nightly batch job over already-indexed data. An auditor found that emails and partial card numbers were *queryable* for up to 24h before the batch ran. This was a reportable compliance finding requiring re-indexing of 30 days of data (~1,500 TB reprocessed) and ~3 engineer-weeks. Lesson: redact in-stream before logs reach query stores (§4.3).
 
 - **The unbounded query that cost $9,000 in one afternoon** — A Grafana dashboard with a 5s auto-refresh ran a 30-day, no-label-selector LogQL query. The query-frontend fanned it into ~12,000 subqueries scanning the full hot tier on every refresh, spiking querier compute and S3 GET costs. Before anyone noticed, S3 request charges plus burst autoscaling added **~$9K in an afternoon**. Fix: per-tenant query limits + result caching + sane default time ranges (§8 runbook 4).
 
@@ -925,7 +924,7 @@ Loki for the bulk path because it indexes only labels, making its index ~1000x s
 In Loki, each unique combination of label values is a separate stream; putting a high-cardinality field like `request_id` or `user_id` in a label creates millions of streams, exploding the index and OOMing ingesters. Prevent it with a CI lint that rejects high-cardinality labels, per-tenant stream-count limits, and by putting such fields in *structured metadata* or the log body instead. The same trap exists in metrics cardinality — see the cross-cutting doc.
 
 **Q: Where and why do you redact PII?**
-In the processing tier, in-stream, before any store. Agent-side redaction wastes CPU on thousands of nodes and can't easily apply per-tenant rules; post-storage redaction leaves a compliance window where plaintext PII is queryable. In-stream centralizes the rules and runs once before fan-out. You gate it with a CI assertion that runs a PII detector over the *post-redaction* output and fails the build if leak rate is non-zero.
+Vector redacts the event before fan-out to the query stores. The raw Kafka topic and the DLQ can still contain sensitive fields. Restrict access to both topics and test the redacted output in CI.
 
 **Q: How do you handle multiline logs like Java stack traces?**
 Reassemble at the agent so a full stack trace becomes a single Kafka message, using a start-pattern rule (e.g., lines beginning with a timestamp start a new record; continuation lines without one are appended). Doing it at the agent preserves ordering and avoids the much harder problem of reassembling interleaved lines across Kafka partitions downstream. Final structured parsing then happens in the processing tier.
@@ -946,7 +945,7 @@ The query-frontend enforces per-tenant limits — `max_query_length` (e.g., 31 d
 Kafka consumer-group lag is the canonical signal: it rises when processors or sinks can't keep up. An HPA scales processors on lag; if a specific sink (e.g., OpenSearch) is the bottleneck, you reroute that sink to S3-only temporarily and backfill, and you raise Kafka retention to buy runway. The whole point of the architecture is that backpressure shows up as *lag* (recoverable) rather than as *agent drops* (unrecoverable).
 
 **Q: How do you detect and recover from data loss if it does occur?**
-Alert on any non-zero `fluentbit_output_dropped_records_total` and any DLQ rate above 0.5% — these are the only places loss can originate. If drops occurred, identify the time window and node set, then rehydrate from the source log files if still present on disk (the agent's offset DB lets you re-read from the last committed offset), or replay from Kafka if the window is within retention. Prevention beats recovery: `unclean.leader.election=false`, filesystem agent buffers, `Retry_Limit no_limits`, and `rdkafka.message.timeout.ms 0` mean the recovery path almost never fires.
+Alert on Fluent Bit drops and a DLQ rate above 0.5%. Also alert when the oldest unread record nears Kafka retention because Kafka can delete unread data. If drops occurred, identify the time window and node set, then rehydrate from the source log files if still present on disk (the agent's offset DB lets you re-read from the last committed offset), or replay from Kafka if the window is within retention. Prevention beats recovery: `unclean.leader.election=false`, filesystem agent buffers, `Retry_Limit no_limits`, and `rdkafka.message.timeout.ms 0` mean the recovery path almost never fires.
 
 **Q: How would you scale this pipeline 10x to 500 TB/day?**
 Scale horizontally at every tier and shard by tenant/region: more Kafka partitions and brokers (partitions scale linearly with throughput), more processor replicas (stateless, just add nodes), and shard Loki/OpenSearch by tenant into separate cells to keep blast radius bounded. The real constraints at 10x are Kafka cross-AZ network cost, S3 request rates (use partitioned prefixes to avoid hot prefixes), and cardinality — which is why label discipline and per-tenant limits become even more critical. See the multi-cluster networking cross-cutting doc for the cross-region replication and federation cost model.

@@ -767,7 +767,7 @@ The server sees only half of the path. Every client reports, every 10 s (assumpt
 
 **What happened.** A recurring 9:00 all-hands with 400 participants. At 08:59:58, 150 people clicked the link within two seconds. Room placement used read-check-write (§4.b, broken). Four signalling nodes each saw an empty room record and each placed the room on a different SFU in two regions.
 
-**Impact (illustrative).** The meeting split into four groups that could not see each other. The host restarted the meeting at 09:06, and everyone rejoined. 400 people x 7 minutes = 46 person-hours lost, in a company-wide meeting, plus a support spike.
+**Impact (illustrative).** The meeting split into four groups that could not see each other. The host restarted the meeting at 09:06, and everyone rejoined. 400 people x 6 minutes = 40 person-hours lost, in a company-wide meeting, plus a support spike.
 
 **Fix.** Compare-and-set on a versioned room record with the epoch as a fencing token (§4.b), and SFUs that reject participants carrying an older epoch. Scheduled meetings with a large invite list are also pre-placed at T-5 minutes, so the first-joiner race never happens for them.
 

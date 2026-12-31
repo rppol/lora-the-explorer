@@ -480,12 +480,10 @@ def on_object_created(event):                              # consumer of the sto
         enqueue("process_asset", key=key)                  # a repeated event sends the job again
 ```
 
-The `WHERE status = 'PENDING'` clause is what makes the at-least-once storage event safe: S3
-documents that event notifications are delivered at least once, typically in seconds and
-sometimes a minute or longer, so the finalizer will see duplicates and must treat a zero-row
-update as success. The enqueue depends on the status, not on the row count: if the finalizer
-crashes after the `UPDATE`, the row says `UPLOADED` without a job, and the redelivered event sends
-it. The job starts with `UPDATE ... SET status = 'PROCESSING' WHERE status = 'UPLOADED'`, so only
+The `WHERE status = 'PENDING'` clause makes the row transition safe to repeat. S3 delivers
+event notifications at least once, so the finalizer must also handle duplicate events. After the state commit, keep the event unacknowledged until enqueue succeeds, or commit an
+outbox row with the state change. If the queue redelivers the unacknowledged event after a crash,
+the `UPLOADED` check lets the finalizer enqueue again. The job starts with `UPDATE ... SET status = 'PROCESSING' WHERE status = 'UPLOADED'`, so only
 one of two copies of a job wins the claim. A worker that dies after the claim leaves the row in
 `PROCESSING`. Give the claim a lease, so that a retry can take it over
 ([Long-Running Tasks §6.5](../long_running_tasks_and_workflows/long_running_tasks_and_workflows.md)). It is the same conditional-write discipline as

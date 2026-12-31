@@ -993,7 +993,7 @@ flowchart LR
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     metric(["metric + replicas"]) --> pods{"Pod replicas (HPA)<br/>desired = ceil(cur×m/target)"}
-    pods --> nodes{"Node count<br/>ceil(pod requests / allocatable)"}
+    pods --> nodes{"Node count<br/>whole pods per node"}
     nodes --> split{"Spot / on-demand split<br/>by interruption tolerance"}
     split --> cost(["monthly cost"])
 
@@ -1013,8 +1013,9 @@ desiredReplicas = ceil( currentReplicas × currentMetricValue / targetMetricValu
 
 **Node count from pending resource demand:**
 ```
-nodesNeeded = ceil( sum(pod CPU requests) / nodeAllocatableCPU )      # CPU-bound
-            = max( CPU-bound, memory-bound )                          # take binding dim
+For equal-size pods:
+podsPerNode = min(floor(nodeCPU / podCPU), floor(nodeMemory / podMemory))
+nodesNeeded = ceil(podCount / podsPerNode)
 effectiveNodes = ceil( nodesNeeded / targetUtilization )             # add headroom
 ```
 
@@ -1031,22 +1032,22 @@ Service tier at peak: **2,000 services × 12 replicas × 250m = 6,000 vCPU**, 12
 
 ```
 Node: m6i.2xlarge, allocatable 7.3 vCPU / 29 GiB
-CPU-bound nodes  = ceil(6000 / 7.3)   = 822
-Mem-bound nodes  = ceil(12000 / 29)   = 414
-Binding = CPU = 822 nodes (raw, at 100% packing)
+CPU-bound nodes = ceil(24,000 / floor(7.3 / 0.25)) = 828
+Mem-bound nodes = ceil(24,000 / floor(29 / 0.5)) = 414
+CPU limits packing to 29 pods per node.
 
-At 65% target util:  effectiveNodes = ceil(822 / 0.65) = 1265 nodes
+At 65% target util: effectiveNodes = ceil(828 / 0.65) = 1,274 nodes
 ```
 
 Cost at the 70/30 spot mix, with the example Spot price of §2:
 
 ```
-On-demand 30% = 380 nodes × $0.384 × 730 = $106,522/mo
-Spot      70% = 885 nodes × $0.1152 × 730 = $74,425/mo
-Total                                       $180,947/mo
+On-demand 30% = 383 nodes × $0.384 × 730 = $107,362.56/mo
+Spot      70% = 891 nodes × $0.1152 × 730 = $74,929.54/mo
+Total                                       $182,292.10/mo
 ```
 
-vs all-on-demand at this tier (1265 × $0.384 × 730 = **$354,605/mo**) -> **$173,658/mo (49%) saved** from the spot mix, on top of the elasticity savings from not static-provisioning for peak. Expected spot reclaims at the example rate: 885 × 0.05 = **~44 nodes/month**, each drained PDB-safely inside 120s.
+vs all-on-demand at this tier (1,274 × $0.384 × 730 = **$357,128/mo**) -> **$174,836/mo (49%) saved** from the spot mix, on top of the elasticity savings from not static-provisioning for peak. Expected spot reclaims at the example rate: 891 × 0.05 = **~45 nodes/month**, each drained PDB-safely inside 120s.
 
 ### Burst buffer (overprovisioning) sizing
 
@@ -1067,11 +1068,11 @@ For the full 2,600-node fleet a **5% warm-pool = 130 nodes** of pre-provisioned 
 Node recycling for patching must not breach any PDB. A CVE patch is a new AMI in the `EC2NodeClass`: Karpenter marks the old nodes as drifted and replaces them inside the disruption budget. With a 10% budget on a 2,600-node fleet:
 
 ```
-Concurrent disruptable nodes = 10% × 2600 = 260 nodes
-Time to recycle whole fleet  = (2600 / 260) × (drain+provision ~5 min) = 50 min
+Maximum concurrent disruptions = 10% × 2,600 = 260 nodes
+Time with ten full 5-minute batches = ceil(2,600 / 260) × 5 min = 50 min
 ```
 
-So a full fleet recycle for a CVE patch completes in **~50 minutes** without ever violating a PDB, provided every workload's PDB `minAvailable` leaves at least one replica evictable. `expireAfter: 168h` is different: Karpenter starts to drain a node when its own age passes 168 hours and the disruption budget does not limit that, so nodes that were born together also expire together, and only the PDBs slow the drain. A common trap: a 2-replica Deployment with `minAvailable: 2` is **un-disruptable** and will stall recycling forever unless the NodePool sets `terminationGracePeriod`. The policy gate rejects `minAvailable >= replicas`.
+The 50-minute estimate assumes PDBs allow 260 nodes per batch. A PDB that permits one eviction can still block a batch that contains several replicas of that workload. `expireAfter: 168h` is different: Karpenter starts the drain when a node reaches 168 hours. The disruption budget does not limit expiration, so nodes launched together can expire together. A blocking PDB or a Pod with `karpenter.sh/do-not-disrupt` can block the drain. The NodePool's `terminationGracePeriod`, if set, bounds that wait. A common trap: a 2-replica Deployment with `minAvailable: 2` is **un-disruptable** and will stall recycling forever unless the NodePool sets `terminationGracePeriod`. The policy gate rejects `minAvailable >= replicas`.
 
 See [`cross_cutting/kubernetes_production_hardening.md`](cross_cutting/kubernetes_production_hardening.md) for warm-pool and overprovisioning (pause-pod) patterns, and [`../cloud_cost_optimization_finops/cloud_cost_optimization_finops.md`](../cloud_cost_optimization_finops/cloud_cost_optimization_finops.md) for spot strategy and RI/Savings-Plan layering.
 

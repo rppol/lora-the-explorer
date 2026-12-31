@@ -6,7 +6,7 @@ Synthetic data generation uses LLMs to create training data for other LLMs — a
 
 This field addresses a fundamental bottleneck: human annotation is slow, expensive, and doesn't scale. A single GPT-4 API call can generate a training example in milliseconds for pennies; a human annotator takes minutes and costs dollars. The question is not whether to use synthetic data, but how to generate high-quality data that improves model capabilities.
 
-The LIMA paper (2023) demonstrated a counterintuitive insight: **1000 carefully curated, diverse examples outperformed 52,000 lower-quality examples**. Quality over quantity is the governing principle.
+The LIMA paper (2023) demonstrated a counterintuitive insight: **1,000 curated examples yielded responses that evaluators preferred to a baseline trained on 52,000 Alpaca examples**. Quality over quantity is the governing principle.
 
 For versioning synthetic datasets alongside human-labeled data, see [Dataset and Label Versioning](../../mlops/dataset_and_label_versioning/dataset_and_label_versioning.md).
 
@@ -20,7 +20,7 @@ For versioning synthetic datasets alongside human-labeled data, see [Dataset and
 
 **Why it matters**: Synthetic data is how Alpaca, WizardLM, and countless fine-tuned models were created at low cost. It's also how reasoning traces (for math, code) are bootstrapped. Without synthetic data, building specialized models would require massive human labeling budgets.
 
-**Key insight**: Quality beats quantity — 1000 carefully curated, diverse synthetic examples can outperform 52,000 lower-quality ones (LIMA paper). Filtering and quality scoring are as important as generation.
+**Key insight**: In LIMA, evaluators preferred the output of a model tuned on 1,000 curated examples to a baseline tuned on 52,000 Alpaca examples. Filtering and quality scoring are as important as generation.
 
 ---
 
@@ -635,7 +635,7 @@ Model collapse occurs when a model trained on outputs from itself or similar mod
   ┌──────────────────────────────────────────────────────────────┐
   │  800 human-annotated examples                                │
   │  + 2,000 unlabeled legal contracts (public domain, EDGAR)    │
-  │  + Legal clause taxonomy (50 clause types from CUAD dataset) │
+  │  + Legal clause taxonomy (41 clause types from CUAD dataset) │
   └─────────────────────────────┬────────────────────────────────┘
                                 │
                                 v Step 2: Self-Instruct Pipeline
@@ -1066,7 +1066,7 @@ def check_seed_coverage(seeds: list[dict], min_per_type: int = 15) -> dict[str, 
 def build_training_dataset(
     human_pairs: list[dict],         # 800 gold pairs
     synthetic_pairs: list[dict],     # 52,000 filtered synthetic
-    human_oversample_factor: int = 6,  # sample human data 6× to get ~18% of dataset
+    human_oversample_factor: int = 6,
 ) -> list[dict]:
     human_repeated = human_pairs * human_oversample_factor   # 4,800 samples
     combined = human_repeated + synthetic_pairs               # 56,800 total
@@ -1085,8 +1085,8 @@ def build_training_dataset(
 | Annotation cost | $120k | $3,800 (generation + judge) | — |
 | Training time (1×A100) | 45 min | 8 hours | — |
 | Diversity (distinct instruction n-grams) | 12,400 | 187,000 | — |
-| Dedup removal rate | — | 8.4% | — |
-| Judge filter removal rate | — | 22.7% | — |
+| Dedup removal rate | - | 8.04% | - |
+| Judge filter removal rate | - | 12.13% | - |
 | Final dataset size after filtering | 800 | 52,000 | — |
 
 **What the formula is telling you.** "Divide total spend by usable examples and you get the only
@@ -1157,7 +1157,7 @@ those 800 examples verbatim.
 Evol-Instruct (Xu et al. 2023, WizardLM) systematically evolves simple seed instructions into more complex, diverse variants using an LLM. Evolution types include: adding constraints, deepening reasoning requirements, creating adversarial variants, combining multiple concepts, and generating counterfactuals. Each seed generates 5 evolved variants; variants are used as seeds for the next round. The result is exponential growth in instruction complexity and diversity from a small seed set. WizardLM showed that 70k evolved pairs outperformed 175k random instructions on Alpaca benchmarks.
 
 **Q: Why is quality filtering more important than quantity for synthetic data?**
-LIMA (Zhou et al. 2023) demonstrated that 1,000 carefully curated examples outperform 50,000 randomly collected examples — the "less is more" finding for instruction tuning. Low-quality synthetic pairs (factual errors, instruction-following failures, near-duplicates) degrade fine-tuning by introducing noisy gradients that overwrite correct learned behaviors. The filtering pipeline (deduplication → length filter → LLM judge → diversity sampling) typically removes 40-60% of generated data, but the remaining dataset produces significantly better models. Target: precision over recall — it is better to have 50k high-quality pairs than 100k mixed-quality pairs.
+LIMA (Zhou et al. 2023) reported better rated outputs from 1,000 curated examples than from a baseline trained on 52,000 Alpaca examples. Low-quality synthetic pairs (factual errors, instruction-following failures, near-duplicates) degrade fine-tuning by introducing noisy gradients that overwrite correct learned behaviors. The filtering pipeline (deduplication → length filter → LLM judge → diversity sampling) typically removes 40-60% of generated data, but the remaining dataset produces significantly better models. Target: precision over recall — it is better to have 50k high-quality pairs than 100k mixed-quality pairs.
 
 **Q: How do you prevent data contamination when using public legal documents as training context?**
 Four techniques: (1) Anonymization — replace company names, person names, dates, and financial figures with generic placeholders before including text in training data; (2) Jurisdictional generalization — rewrite clauses to remove jurisdiction-specific identifiers; (3) Train-test split by document — never include any excerpt from a test document in training data; (4) Decontamination check — embed all test prompts and filter training pairs with cosine similarity > 0.9 to any test prompt. For healthcare and legal AI, data contamination is both a quality problem (model memorizes rather than generalizes) and a compliance problem (PII in training data).

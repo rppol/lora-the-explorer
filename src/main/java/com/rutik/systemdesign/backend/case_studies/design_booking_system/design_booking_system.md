@@ -15,7 +15,7 @@ The second insight follows from the first: **the lock is cheap; the queue behind
 ### Functional Requirements
 
 - Represent finite seat inventory per event; each seat is exactly one of `AVAILABLE`, `HELD`, or `SOLD` at any instant.
-- **No overselling**: at most one `CONFIRMED` booking may ever exist for a given physical seat, even when thousands of clients request it within the same millisecond.
+- **No overselling**: at most one active booking (`PENDING` or `CONFIRMED`) can exist at a time for a seat at a given event, even when thousands of clients request it within the same millisecond.
 - **Race safety**: two users click "Book Seat 12A" simultaneously — exactly one succeeds, the other gets a clean, fast rejection, never a silent double-write.
 - **Idempotency**: a client retry after a network timeout (the client never learned whether the first attempt succeeded) must not create a second booking for the same logical request.
 - **Two-phase flow**: `RESERVE` holds the seat while the user completes payment, `CONFIRM` finalizes on payment success, `RELEASE` restores the seat on hold expiry or payment failure — a seat is never permanently lost to an abandoned checkout.
@@ -130,10 +130,9 @@ Outbox churn (2 events per successful booking: RESERVED, then CONFIRMED or EXPIR
 Stated NFR: RESERVE p99 < 2 s
 Redis SETNX round trip:                          ~1 ms
 Postgres SELECT ... FOR UPDATE + writes (steps 4-11, uncontended): ~15-20 ms
-Idempotency + outbox insert (same transaction):  ~2 ms
 Network + serialization:                         ~10-30 ms
                                                   -----------
-Uncontended total:                                ~40-60 ms  (comfortably inside budget)
+Uncontended total:                                ~26-51 ms  (excludes the initial key and inventory lookups)
 At p99 during the hot-seat pileup, the number is dominated by lock-queue wait time —
 which is exactly why the contract at that point is fail-fast 409, not "wait in the
 queue until your turn." A design that lets that p99 be a queue wait instead of an
@@ -233,9 +232,9 @@ Two valid strategies exist; the choice depends on contention level.
 
 Optimistic locking with `@Version` is appropriate when contention is low: general seat selection on a half-empty flight. The JPA `@Version` field increments on every update. A concurrent update fails with `OptimisticLockException`, which is caught and retried. No database lock is held between read and write, so throughput is high. Under high contention, repeated retries degrade to near-zero throughput — the "thundering herd" effect makes optimistic locking impractical for concert releases.
 
-Pessimistic locking with `SELECT ... FOR UPDATE` is appropriate for high-contention scenarios. The database row is locked the moment it is read. Other transactions attempting to lock the same row block until the holder commits or rolls back. This serializes access at the cost of reduced concurrency. PostgreSQL's row-level locks mean only the specific seat row is locked, not the entire table, so other seats are unaffected.
+Pessimistic locking with `SELECT ... FOR UPDATE` is appropriate for high-contention scenarios. The database row is locked the moment it is read. Other transactions attempting to lock the same row block until the holder commits or rolls back. This serializes access at the cost of reduced concurrency. The seat lookup locks one seat row. Reservations for different seats at the same event can still wait on the shared inventory row.
 
-Distributed Redis lock is required when multiple JVM instances are running. Even with pessimistic locking in Postgres, two application nodes could both reach the database and contend at the DB level. A Redis SETNX (SET if Not eXists) with expiry acquires a named lock before the database is touched, ensuring only one node proceeds for a given seat at a time. This reduces database lock contention and provides a fast-fail path — see §2 for why that fast-fail path is what keeps a single hot seat from becoming a 100-second convoy.
+A distributed Redis lock reduces contention when multiple JVM instances are running. Even with pessimistic locking in Postgres, two application nodes could both reach the database and contend at the DB level. Try the Redis lock before the reservation transaction. PostgreSQL protects the seat if the Redis lease expires. This reduces database lock contention and provides a fast-fail path — see §2 for why that fast-fail path is what keeps a single hot seat from becoming a 100-second convoy.
 
 ```mermaid
 flowchart TD
@@ -252,7 +251,7 @@ flowchart TD
     contention -->|"high<br/>concert release"| pessimistic("Pessimistic lock<br/>SELECT ... FOR UPDATE")
     optimistic --> multiNode{"Multiple JVM<br/>instances?"}
     pessimistic --> multiNode
-    multiNode -->|"yes"| redisLock("Add Redis SETNX<br/>distributed lock<br/>before DB is touched")
+    multiNode -->|"yes"| redisLock("Add Redis SETNX<br/>distributed lock<br/>before reservation transaction")
     multiNode -->|"no"| singleNode(["Row lock alone<br/>is sufficient"])
 
     class start io
@@ -265,7 +264,7 @@ Contention level and node count are independent axes: contention alone picks `@V
 
 ### 4.2 The Idempotency-Key Lifecycle
 
-Every booking request carries a client-generated `bookingRequestId` (UUID). Before any business logic, the service checks the `idempotency_keys` table for this ID. If found, the previous result is returned directly. If not found, the request is processed and the result is persisted with the idempotency key. The check-and-insert is inside the same transaction as the booking, so concurrent retries with the same key race to insert — only one wins; the loser blocks on the uncommitted duplicate key, then gets a unique constraint violation once the winner commits. Note the mechanic that trips people up: in PostgreSQL that error puts the whole transaction into an aborted state, and `ROLLBACK` (or `ROLLBACK TO SAVEPOINT`) is the only way to regain control. The loser therefore cannot read the winning row in the failed transaction — it must roll back and re-read in a fresh one, which is exactly what the outer retry does.
+Every booking request carries a client-generated `bookingRequestId` (UUID). Before any business logic, the service checks the `idempotency_keys` table for this ID. If found, the previous result is returned directly. If not found, the request is processed and the result is persisted with the idempotency key. The service looks up the key before the booking transaction and inserts it inside the transaction. If two inserts reach the unique index, the second waits for the first transaction to finish. A commit by the first causes a unique constraint violation in the second. Note the mechanic that trips people up: in PostgreSQL that error puts the whole transaction into an aborted state, and `ROLLBACK` (or `ROLLBACK TO SAVEPOINT`) is the only way to regain control. After a duplicate-key error, roll back the booking transaction and read the winning result in a fresh transaction. The Java example omits this recovery.
 
 ```mermaid
 sequenceDiagram
@@ -276,11 +275,11 @@ sequenceDiagram
 
     O->>Svc: reserveSeat(key=X)
     R->>Svc: reserveSeat(key=X)
-    Svc->>Tbl: check-and-INSERT key=X<br/>inside booking txn
-    Svc->>Tbl: check-and-INSERT key=X<br/>inside booking txn
+    Svc->>Tbl: Look up key=X outside each booking transaction
+    Svc->>Tbl: Insert key=X inside each booking transaction
     Tbl-->>Svc: O's transaction<br/>commits first
     Tbl-->>Svc: R's transaction:<br/>unique constraint violation
-    Note over Svc: R's txn is aborted:<br/>rollback, re-read in a<br/>fresh transaction
+    Note over Svc: Recovery omitted from Java example<br/>Roll back R and read in a fresh transaction
     Svc-->>O: 201 Created<br/>new booking result
     Svc-->>R: 201 Created<br/>O's cached result
 ```
@@ -350,7 +349,7 @@ UPDATE seats
 -- affected rows == 0  -> someone else won it; return 409, no further work
 ```
 
-Postgres takes the row lock internally for the duration of this one statement and evaluates the `WHERE` clause under that lock, so the check-then-write race is structurally impossible — there is no window between "check" and "write" because they are the same statement. This is cheaper than an explicit `SELECT ... FOR UPDATE` followed by a separate `UPDATE` (one round trip instead of two) and it needs **no distributed lock at all for correctness** — Redis becomes a pure throughput optimization (fail fast before touching Postgres at all), never a safety mechanism.
+Postgres takes the row lock internally for the duration of this one statement and evaluates the `WHERE` clause under that lock, so the check-then-write race is structurally impossible — there is no window between "check" and "write" because they are the same statement. This is cheaper than an explicit `SELECT ... FOR UPDATE` followed by a separate `UPDATE` (one round trip instead of two) and it needs **no distributed lock at all for correctness** — Redis becomes a pure throughput optimization (fail fast before the reservation transaction), never a safety mechanism.
 
 The design actually used in this case study (§4.4 below) instead does the equivalent work as an explicit `SELECT ... FOR UPDATE` followed by validation and a write, because the extra round trip buys something the one-liner doesn't: the status check, the inventory decrement, the booking insert, and the outbox insert are all validated and performed together, with domain logic (idempotency, outbox events) attached in between the lock and the commit. Either form is correct; the one-liner is the *simplest* correct fix and the right answer if your interviewer asks "what is the least code that fixes this."
 
@@ -544,7 +543,7 @@ public class BookingService {
             throw new SoldOutException("Event " + request.getEventId() + " is sold out");
         }
 
-        // Step 3: Acquire distributed lock before touching the DB
+        // Step 3: Acquire distributed lock before the reservation transaction
         String lockValue = UUID.randomUUID().toString();
         boolean lockAcquired = distributedLock.tryAcquire(request.getSeatId(), lockValue);
         if (!lockAcquired) {
@@ -732,7 +731,7 @@ public class ReservationTransactionService {
 
 The booking service must emit a `BookingConfirmed` event to downstream services (email notification, analytics, loyalty points). Writing to the database and publishing to Kafka in two separate operations creates a dual-write problem: the DB write succeeds but Kafka publish fails (or vice versa). The outbox pattern writes an event record to an `outbox` table in the same transaction as the booking. A separate outbox poller reads unprocessed events and publishes them to Kafka, then marks them processed. This guarantees at-least-once event delivery with no data loss.
 
-Rather than counting available seats with `SELECT COUNT(*)` on every request (a full table scan under load), a pre-computed `available_seats` counter is maintained on the event row. Decrementing this counter in the same transaction as seat reservation ensures atomicity. The counter also acts as a fast-fail guard: if `available_seats = 0`, the request is rejected before acquiring any lock — this is what turns 85% of the on-sale spike's requests (§2) into a sub-millisecond rejection instead of a database round trip.
+Rather than counting available seats with `SELECT COUNT(*)` on every request (a full table scan under load), a pre-computed `available_seats` counter is maintained on the event row. Decrementing this counter in the same transaction as seat reservation ensures atomicity. The counter also acts as a fast-fail guard: if `available_seats = 0`, the service rejects the request after reading the counter from PostgreSQL and before it locks the seat.
 
 ```java
 @Component
@@ -930,7 +929,7 @@ Note which alert pages at a count of one: a double-booking means two customers h
 
 Symptoms: `available_seats` for an active event trending flat or down when holds should be expiring and returning seats to inventory; `ix_bookings_expiry` scan time climbing in slow-query logs.
 
-1. Confirm the sweeper is actually running: check the last successful `releaseExpiredHolds()` execution timestamp in logs/metrics, and check for index health on `bookings(expires_at) WHERE status = 'PENDING'` — a migration that drops and fails to recreate this partial index turns the sweeper's query into a sequential scan, which under load can silently exceed the 60-second `fixedDelay` and never complete a cycle. See §9 for the incident this produces.
+1. Confirm the sweeper is actually running: check the last successful `releaseExpiredHolds()` execution timestamp in logs/metrics, and check for index health on `bookings(expires_at) WHERE status = 'PENDING'` — a migration that drops and fails to recreate this partial index turns the sweeper's query into a sequential scan, which can lengthen each cycle under load. The 60-second delay starts after the run ends. See §9 for the incident this produces.
 2. Check for lock contention: the sweeper takes `PESSIMISTIC_WRITE` on each expired seat's row; if a stuck application transaction is holding one of those rows, the sweeper blocks on it.
 3. Mitigation: run a one-off manual sweep with a tighter `LIMIT` and more frequent scheduling until root cause is fixed; verify `available_seats` recovers to the expected count.
 
@@ -954,8 +953,8 @@ Symptoms: `tryAcquire()` calls timing out or erroring; `SeatLockConflictExceptio
 
 This is the booking-system analogue of the payment processor's "ledger and PSP disagree" runbook: two `CONFIRMED` bookings exist for one seat, which the `ux_one_active_booking_per_seat` index in §4.3 should make structurally impossible — so its existence means the index is missing, was dropped in a migration, or predates its introduction.
 
-1. Do not cancel either booking automatically. Pull both bookings' full history from `payment_audit_log`-equivalent event history: which one committed first by `created_at`, and which one's payment actually captured funds.
-2. The later-committing booking is the one to compensate: offer the affected customer an equivalent or better seat if inventory allows, or a full refund plus a goodwill credit if it does not — this is a business decision, not an engineering one, but engineering must present the facts (timestamps, payment status) clearly enough to make it fast. Restore the invariant immediately afterward by adding or repairing the missing unique index so a second occurrence is structurally prevented, not just alerted on.
+1. Do not cancel either booking automatically. Pull both bookings' full history from `payment_audit_log`-equivalent event history: check both bookings and identify which payments captured funds. The `created_at` column records creation time.
+2. Use the booking and payment history to decide which customer to compensate: offer the affected customer an equivalent or better seat if inventory allows, or a full refund plus a goodwill credit if it does not — this is a business decision, not an engineering one, but engineering must present the facts (timestamps, payment status) clearly enough to make it fast. Restore the invariant immediately afterward by adding or repairing the missing unique index so a second occurrence is structurally prevented, not just alerted on.
 3. Treat any occurrence as a P1 incident regardless of the dollar value — a double-booked seat is a customer standing at a gate with nowhere to sit, which is a reputational cost far larger than one ticket's price.
 
 ---
@@ -966,7 +965,7 @@ This is the booking-system analogue of the payment processor's "ledger and PSP d
 
 The lesson for this design is exactly the §2 arithmetic made real at a scale an order of magnitude past what most systems are ever asked to plan for: an admission gate sized for "four times the previous peak" would still have been short, because the actual multiplier was unknowable in advance. The architectural answer is not "predict the number correctly" — it is "make the admission gate itself cheap enough to reject load at the edge, so that even a wildly underestimated throttle fails safely instead of taking the booking service down with it." A gate that queues excess demand behind it (rather than shedding it) just relocates the overload from the seat lock to the queue infrastructure, which is functionally what happened here.
 
-**2. The hold-expiry sweeper that silently stopped — composite scenario, illustrative, not a specific reported incident.** A routine migration drops and fails to recreate the partial index `ix_bookings_expiry ON bookings(expires_at) WHERE status = 'PENDING'`. The `@Scheduled(fixedDelay = 60_000)` sweeper's query, now a sequential scan over a growing `bookings` table, starts taking longer than its own 60-second interval and effectively stops making forward progress — each invocation is still "running" when the next one would have started, so Spring's `fixedDelay` semantics simply push the next run later and later. Nobody notices immediately, because `available_seats` for a *quiet* event just looks flat, which is unremarkable.
+**2. Slow hold-expiry sweeper — composite scenario, illustrative, not a specific reported incident.** A routine migration drops and fails to recreate the partial index `ix_bookings_expiry ON bookings(expires_at) WHERE status = 'PENDING'`. The `@Scheduled(fixedDelay = 60_000)` sweeper's query, now a sequential scan over a growing `bookings` table, takes longer to finish. Spring waits 60 seconds after each run ends before starting the next run. Nobody notices immediately, because `available_seats` for a *quiet* event just looks flat, which is unremarkable.
 
 Forty minutes later, an on-call engineer investigating a customer complaint ("the event says sold out but I never got a confirmation") finds **12,000 `PENDING` bookings past their `expiresAt`**, all still holding seats that should have returned to `AVAILABLE`. At an average $85/seat, that is `12,000 x $85 = $1,020,000` of temporarily unsellable inventory during the incident window — not a permanent loss, since the seats are recoverable, but real lost sales for however long the event stayed technically "sold out" while it wasn't. The fix is a manual, set-based `UPDATE` to force-expire the stuck bookings and restore the counter, and the permanent fix is the one in Runbook 1: alert on sweeper cycle time, not just on sweeper aliveness.
 
@@ -977,7 +976,7 @@ Forty minutes later, an on-call engineer investigating a customer complaint ("th
 - **Trusting a fresh `UUID.randomUUID()` as the idempotency key on every retry.** A key must be the same across retries of the *same* logical request; a freshly generated one deduplicates nothing.
 - **Relying on the Redis lock alone for correctness.** Per §5's fencing-token discussion, a GC pause or scheduling stall can let a second client acquire the same Redis lock name while the first is still running — the Postgres row lock (or guarded `UPDATE`) must remain the authoritative guard, always. **Using `@Version` optimistic locking for a concert on-sale** is the same class of mistake in the other direction — correct, but it retries itself into near-zero effective throughput exactly when contention is highest.
 - **Forgetting the increment on hold release.** A `decrementAvailableSeats` with no matching `incrementAvailableSeats` in the expiry path means every abandoned checkout permanently shrinks the visible inventory, even though the seat is physically free.
-- **Assuming the payment webhook always arrives.** A `CONFIRM` step that only ever runs from an inbound webhook, with no reconciliation sweep against the payment provider's own record, leaves a `PENDING` booking stranded forever if the webhook is lost — see [`../design_payment_processor/design_payment_processor.md`](../design_payment_processor/design_payment_processor.md) §8 for the sweeper pattern that fixes this.
+- **Assuming the payment webhook always arrives.** A `CONFIRM` step that only ever runs from an inbound webhook, with no reconciliation sweep against the payment provider's own record, can leave a captured payment unmatched after the sweeper expires the booking — see [`../design_payment_processor/design_payment_processor.md`](../design_payment_processor/design_payment_processor.md) §8 for the sweeper pattern that fixes this.
 - **Skipping the partial unique index because "the application logic already prevents it."** Application logic has bugs; a database constraint does not care whose code called it.
 
 ---
@@ -990,10 +989,8 @@ Forty minutes later, an on-call engineer investigating a customer complaint ("th
 Booking transactions at on-sale peak:
   admitted requests/sec (§2 NFR):           10,000/sec
   of which reach the reservation txn
-  (85% fail at the fast-fail counter check
-   or the Redis lock before touching a row): 10,000 x 0.15 = 1,500/sec actually
-                                              executing the full reservation
-                                              transaction (steps 4-11)
+  (assume 15% enter the transaction):        10,000 x 0.15 = 1,500/sec
+  Budget separately for the initial key and inventory lookups.
 Transaction duration (uncontended):          ~15-20 ms
 Little's Law: L = lambda x W
   L = 1,500 x 0.018                          = 27 concurrent reservation transactions
@@ -1004,7 +1001,7 @@ HikariCP formula sanity check, 16-vCPU node:
               = (16 x 2) + 1                 = 33
 ```
 
-81 needed against a useful ceiling of 33 is the same gap the payment-processor design hits, and the same fix applies: **PgBouncer in transaction-pooling mode** in front of the primary, sized to `default_pool_size = 40-50` server connections shared across every booking-service instance's client pool. Per-instance HikariCP: `maximumPoolSize = 15`, `connectionTimeout = 2000` (fail fast — a slow pool wait during an on-sale converts a fast 409 into a slow one), `leakDetectionThreshold = 20000`.
+81 needed against a useful ceiling of 33 is the same gap the payment-processor design hits, and the same fix applies: **PgBouncer in transaction-pooling mode** in front of the primary, with `max_db_connections = 33` for the booking database. This cap covers all user pools for that database on one PgBouncer instance. If 81 transactions arrive together and 33 get connections, 48 wait. Measure the queue delay and database throughput under load. Per-instance HikariCP: `maximumPoolSize = 15`, `connectionTimeout = 2000` (fail fast — a slow pool wait during an on-sale converts a fast 409 into a slow one), `leakDetectionThreshold = 20000`.
 
 ### Redis
 
@@ -1058,9 +1055,9 @@ The autoscale-for-announced-events strategy mirrors the payment-processor design
 User A and User B both arrive at `reserveSeat()`. Both see `available_seats > 0` in the fast-fail check. Both attempt `distributedLock.tryAcquire("12A", ...)`. Redis SET NX is atomic — exactly one succeeds, say User A. User B gets `false` and receives a 429 with `Retry-After: 1`. User A proceeds to the Postgres `SELECT FOR UPDATE`, which locks row 12A. User A validates status=AVAILABLE, decrements inventory, marks seat HELD, creates booking, saves outbox event, saves idempotency key — all in one transaction. User A's transaction commits, distributed lock is released. User B retries after 1 second; the distributed lock is now free, but `SELECT FOR UPDATE` returns seat status=HELD, so User B gets a 409 SEAT_UNAVAILABLE.
 
 **Q: Why do you need both a Redis distributed lock AND a Postgres pessimistic lock?**
-**Short:** Redis cuts contention by serializing at the app tier, while the Postgres row lock is the real guard when a Redis lock expires early.
+**Short:** Redis reduces contention before the reservation transaction, and the PostgreSQL row lock protects the seat after lease expiry.
 
-They guard different failure modes. The Redis lock prevents multiple application nodes from even reaching the database concurrently for the same seat, reducing DB contention by serializing at the application tier, and per §2's arithmetic is what keeps a hot seat's contention from becoming a 100-second Postgres queue. The Postgres pessimistic lock is the authoritative guard — it handles the case where the Redis lock expires (e.g., the JVM pauses for GC longer than the lock TTL) and two nodes reach the DB simultaneously. Defense in depth: Redis reduces load on Postgres; Postgres is the safety net, and the design would still be correct — just slower under contention — with Redis removed entirely.
+They guard different failure modes. The Redis lock reduces contention on the seat row by rejecting concurrent attempts before the reservation transaction. The Postgres pessimistic lock is the authoritative guard — it handles the case where the Redis lock expires (e.g., the JVM pauses for GC longer than the lock TTL) and two nodes reach the DB simultaneously. Defense in depth: Redis reduces load on Postgres; Postgres is the safety net, and the design would still be correct — just slower under contention — with Redis removed entirely.
 
 **Q: What is the simplest possible correct fix for the double-booking bug, and when would you choose it over the two-lock design?**
 **Short:** One conditional UPDATE on status = 'AVAILABLE' with a row-count check; choose it when no other domain logic rides along with the status change.
@@ -1088,9 +1085,9 @@ A token-bucket or sliding-window rate limiter (see [`../../rate_limiting_in_dept
 The booking service should fail open at the lock layer: skip the Redis pre-check and fall straight through to the Postgres `SELECT ... FOR UPDATE` (or the guarded `UPDATE`). Correctness holds, because Redis was never the safety mechanism — only a throughput optimization. What is lost is the fast-fail behavior: contention on hot seats now queues directly on Postgres row locks, reproducing the "100-second convoy" arithmetic from §2, so watch connection-pool saturation closely and consider temporarily lowering the admission-gate throttle to compensate. No data reconciliation is needed on Redis recovery, because Redis never held state Postgres and the outbox didn't already have.
 
 **Q: How do you detect and recover from an oversold seat — two CONFIRMED bookings for the same physical seat?**
-**Short:** Restore the missing partial unique index first, then compensate the later-committing booking by hand and treat the incident as P1.
+**Short:** Treat the oversale as P1, resolve the conflicting bookings, and restore the partial unique index.
 
-First, this should be structurally impossible given the partial unique index `ux_one_active_booking_per_seat`, so its occurrence means that constraint is missing or was dropped — fix that immediately so a second occurrence can't happen. Then do not auto-cancel either booking: pull both bookings' timestamps and payment-capture status, treat the later-committing one as the one to compensate (an equivalent seat if inventory allows, otherwise a refund plus a goodwill credit), and treat the incident as P1 regardless of ticket price — a customer standing at a gate with no seat is a reputational cost, not just a financial one.
+Treat the incident as P1 and pause reservations for the affected event. Use the booking history and payment records to choose which customer to compensate. Resolve the duplicate active booking before restoring `ux_one_active_booking_per_seat`.
 
 **Q: Why choose pessimistic locking for concerts but optimistic for flights — what actually differs under contention?**
 **Short:** Optimistic retries are nearly free at low contention but become a retry storm on a hot row, where a held pessimistic lock gives bounded throughput.

@@ -1,7 +1,7 @@
 # System Design: Flash Sale / Ticketing System
 ## Intuition
 
-> **Design intuition**: Every other case study in this section fights uncertainty — you don't know when the next hotel search will land, when the next tweet will go viral, when the next Uber rider will open the app. A flash sale removes that uncertainty and replaces it with something harder: **you know the exact instant demand will exceed supply by two orders of magnitude, and you know it days in advance.** 50,000 seats. 2,000,000 people refreshing the page. One clock. That's not a capacity problem you can autoscale your way out of — autoscaling reacts to load that has already arrived, and this load arrives as a single vertical line at T+0, not a curve. The system has to be *pre-shaped* for the spike before the spike exists.
+> **Design intuition**: Every other case study in this section fights uncertainty — you don't know when the next hotel search will land, when the next tweet will go viral, when the next Uber rider will open the app. A flash sale removes that uncertainty and replaces it with something harder: **you know when the sale opens, and can size the edge for far more buyers than seats.** 50,000 seats. 2,000,000 people refreshing the page. One clock. That's not a capacity problem you can autoscale your way out of — autoscaling reacts to load that has already arrived, and this load arrives as a single vertical line at T+0, not a curve. The system has to be *pre-shaped* for the spike before the spike exists.
 
 **Key insight**: A flash sale is not "an e-commerce checkout under heavy load" — it is an **admission-control problem wearing a checkout's clothes**. The purchase logic itself (decrement inventory, charge a card, confirm) is small and, per [`./design_hotel_reservation.md`](./design_hotel_reservation.md), already solved by an atomic conditional update. What's new here is everything upstream of that: deciding, for two million simultaneous strangers, in what order and at what rate they are even allowed to *attempt* a purchase, without that decision itself becoming the bottleneck. Get the admission layer right and the purchase path is boring. Get it wrong and the purchase path never gets the chance to matter — the origin falls over on `GET /event/eras-tour` before a single seat is ever contested.
 
@@ -61,11 +61,11 @@ Averaging "1,000,000 buyers in 60 seconds" to a flat 17,000 req/sec understates 
 The **peak 5-second window runs at roughly 6x the 60-second average** — 110,000 req/sec, not 17,000 — because everyone who has the page bookmarked or the reminder set genuinely does refresh within the first few seconds of the advertised time. **This is the number the edge/CDN tier (§3) actually has to be provisioned against**, not the smoothed average — a capacity plan built off the 60-second average alone under-provisions the tier that takes the hardest hit, by close to an order of magnitude, in exactly the first few seconds when the sale's reputation (and, per §9 War Story 1, the rest of the stack's stability) is decided.
 
 ### Requests/Sec at Each Layer — and How Much Never Reaches Inventory
-- **Edge/CDN (static shell + queue-join call)**: absorbs the full 17,000 req/sec — this tier is stateless and horizontally trivial, the same as any CDN-fronted static page. **This is the layer that must absorb ~99% of the load**, because almost none of these 1,000,000 people can be served a seat.
+- **Edge/CDN (static shell + queue-join call)**: serves about 17,000 requests/sec on average and 110,000/sec at peak. At 2,000 admissions/sec, the gate holds back about 88% at the average arrival rate and 98.2% at the peak.
 - **Waiting-room admission-decision service**: receives one "join queue" call per buyer (~1,000,000 total, spread over the sale's opening seconds) and issues admission tokens at a rate the purchase backend has been sized for — say **2,000 admissions/sec**, chosen so the purchase path (§4.b) never sees more concurrent checkouts than it was load-tested against.
 - **Purchase/checkout path**: at 2,000 admissions/sec, and assuming each buyer takes ~15 seconds to pick seats and pay, that's a **steady-state concurrency of ~30,000 in-flight checkouts** — about 33 times fewer than the 1,000,000 who showed up, and a load profile the checkout tier can actually be capacity-planned against (§10).
 - **Inventory service**: for 50,000 seats sold across the sale's admitted population, that is **at most 50,000 successful decrement operations** total — trivial volume for any datastore. The inventory service's hard problem is not throughput, it is **correctness under contention on a tiny hot key set** (a handful of seat-map rows, or a single pooled counter per price tier, all being decremented by the entire first wave of admitted buyers within the same few seconds) — see §4.b.
-- **The headline number to defend in a design interview**: of **17,000 req/sec at the edge**, only **~2,000/sec** (12%) reach anything resembling a write path, and of *those*, the inventory service itself does at most a few hundred writes/sec at the very peak. **The admission layer's entire job is compressing an arrival peak of 110,000/sec to 2,000/sec, a rate the write path was actually built for** — that compression, not the write path itself, is where the engineering effort goes.
+- **Admission limit**: The gate reduces the peak from 110,000 arrivals/sec to 2,000 admissions/sec. At one successful checkout per admission, inventory and order creation can each see 2,000 writes/sec.
 
 ### Bandwidth and Connection Load
 - 1,000,000 concurrent long-poll or WebSocket connections for live queue-position updates, at roughly 200 bytes/update every 5 seconds, is **~40 MB/sec** of steady egress just for position pings — small in absolute terms but a connection-count problem (§4.a) more than a bandwidth one, similar in kind to WhatsApp's presence system.
@@ -232,7 +232,7 @@ public final class AdmissionTokenService {
             .withClaim("sale", saleId)
             .withIssuedAt(Date.from(now))
             .withExpiresAt(Date.from(now.plus(TOKEN_TTL)))
-            .withJWTId(UUID.randomUUID().toString()) // single-use, checked at §4.d
+            .withJWTId(UUID.randomUUID().toString()) 
             .sign(signingKey);
     }
 
@@ -249,7 +249,7 @@ public final class AdmissionTokenService {
 
 A **4-minute TTL** is deliberate: long enough to select seats and enter payment details, short enough that a buyer who is admitted but abandons the tab returns their effective "slot" to the system quickly (the slot is never explicitly reclaimed — inventory is what's actually scarce, and the hold in §4.d has its own, shorter TTL — but a short admission window bounds how long a distracted buyer can sit inside the purchase tier without transacting, keeping that tier's concurrency close to the planned 30,000 from §2).
 
-**Single-use enforcement.** JWT verification (above) proves the token is authentic and unexpired, but does not by itself stop the *same* valid token being presented twice — e.g., a buyer who opens the sale page in two tabs. The `jti` (JWT ID) claim set at issuance is checked against a short-lived seen-set at the point of first genuine use:
+**Single-use enforcement.** JWT verification (above) proves the token is authentic and unexpired, but does not by itself stop the *same* valid token being presented twice — e.g., a buyer who opens the sale page in two tabs. Before changing inventory, verify the token and bind its `jti` to the checkout attempt. The purchase sample in §4.d omits this check. This guard shows the initial claim:
 
 ```java
 public final class TokenReplayGuard {
@@ -263,7 +263,7 @@ public final class TokenReplayGuard {
 }
 ```
 
-This is the identical `SET NX` claim pattern as the idempotency key in §4.d, applied one step earlier in the flow — the token can only ever fund one entry into checkout, and a second tab presenting the same token is rejected before it can even attempt a purchase, rather than being allowed to race the first tab at the inventory layer.
+In production, store the checkout attempt ID in the claim. Let a retry of that attempt read its state. Reject a different attempt before it changes inventory.
 
 **The admission flow end to end**, from a buyer's first request to a usable token:
 
@@ -383,7 +383,7 @@ The fix costs nothing extra in the success path and removes the race window enti
 
 ### (c) Pre-Loading Inventory Into Memory, and Reconciling It Back
 
-Reading remaining-inventory from a durable relational store on every one of a few hundred writes/sec at peak is not, by itself, a scaling problem (§2 already showed inventory write volume is small). The reason flash-sale designs still pre-load inventory into an in-memory store ahead of the sale is **latency and blast-radius**, not throughput: a purchase call that touches the same durable store the rest of the platform's checkout depends on couples the sale's failure modes to everyone else's, and a durable store under connection-pool pressure adds tens of milliseconds exactly when the admission gate is trying to keep the purchase path fast enough to drain its queue.
+At full success, the inventory path handles up to 2,000 writes/sec, and checkout creates 2,000 order rows/sec. The reason flash-sale designs still pre-load inventory into an in-memory store ahead of the sale is **latency and blast-radius**, not throughput: a purchase call that touches the same durable store the rest of the platform's checkout depends on couples the sale's failure modes to everyone else's, and a durable store under connection-pool pressure adds tens of milliseconds exactly when the admission gate is trying to keep the purchase path fast enough to drain its queue.
 
 ```java
 public final class InventoryPreloader {
@@ -425,8 +425,6 @@ A flash sale guarantees retry storms: buyers double-tap "Buy Now" out of impatie
 public final class PurchaseController {
     public PurchaseResult purchase(String idempotencyKey, String admissionToken,
                                     String tierId, int quantity) {
-        // Single-use enforcement on the admission token itself (§4.a's jti claim) --
-        // a token cannot be redeemed twice even by a legitimate double-submit.
         Optional<PurchaseResult> existing = idempotencyStore.lookup(idempotencyKey);
         if (existing.isPresent()) {
             return existing.get(); // replay the original result -- no re-execution
@@ -447,7 +445,7 @@ public final class PurchaseController {
 }
 ```
 
-The idempotency key is client-generated once per checkout attempt (a UUID stored in the client before the first submit) and reused on every retry of that same attempt — this is the identical pattern [`./design_payment_system.md`](./design_payment_system.md) §4 uses for charge safety, applied one layer earlier so it also protects the inventory decrement, not just the payment capture.
+The client reuses one idempotency key per checkout attempt. This sample only replays a saved reservation. If the process dies between decrementing stock and saving the result, the 30-second claim can expire before the retry.
 
 ### (e) Bot and Scalper Defence — What Each Layer Actually Stops
 
@@ -493,7 +491,7 @@ Tuning `DIFFICULTY_BITS` is a direct lever: too low and it's free for a botnet t
 
 ### (f) Async Fulfilment — What the Buyer Sees While It Drains
 
-Checkout's synchronous path (§4.b–d) does the minimum needed to be safe: verify the admission token, atomically decrement inventory, capture payment authorization, write an outbox event, and return **202 Accepted** with an order reference — it does not wait for the confirmation email, the PDF ticket generation, or the loyalty-points credit before responding.
+The sample below sketches the order of checkout steps. The full flow saves the reservation atomically with its attempt ID, reuses that ID for payment authorization, and creates one order and outbox event for the attempt. Return the existing order reference on a completed retry.
 
 ```java
 public OrderAck checkout(CheckoutRequest req) {
@@ -505,6 +503,8 @@ public OrderAck checkout(CheckoutRequest req) {
     return new OrderAck(order.id(), OrderStatus.PROCESSING); // 202 -- buyer sees "confirming your order"
 }
 ```
+
+The sample calls payment and order creation again if the reservation is replayed. Production checkout needs a stable payment idempotency key and a unique order per attempt.
 
 Everything downstream — PDF ticket rendering, barcode generation, confirmation email/SMS ([`./design_notification_system.md`](./design_notification_system.md)), analytics, loyalty credit — drains from the outbox through [`../message_queues/message_queues.md`](../message_queues/message_queues.md) at a rate decoupled from checkout's peak. The buyer's UI polls the order-status endpoint (or receives a push) and flips from "Confirming your order..." to "You're going!" seconds later — a UX cost, but a bounded and honest one, versus holding the HTTP connection open through every downstream side effect and multiplying checkout's peak latency by however many of those steps are synchronous.
 
@@ -606,7 +606,7 @@ Per-seat locking (acquire a lock on `seat_14C`, check it's free, assign it) is t
 - **Managed waiting-room products** — rather than every retailer building §4.a from scratch, **Cloudflare Waiting Room** and **Queue-It** are the two widely deployed managed offerings. Cloudflare's product queues visitors once traffic crosses admin-configured thresholds (total active users, new-users-per-minute), supports **FIFO, Random, and Passthrough** queueing methods, and exposes a "Queue-All" mode as an emergency stop for the entire waiting room (source: [Cloudflare Waiting Room docs](https://developers.cloudflare.com/waiting-room/reference/queueing-methods/)). Queue-It positions its waiting room explicitly as a **pre-origin security checkpoint** for bot and abuse mitigation — filtering and throttling before traffic ever reaches the retailer's infrastructure — and, via a partnership with Akamai ("Hype Event Protection"), layers Akamai's bot-detection signal underneath its own queueing logic (source: [Queue-It Bot & Abuse Management](https://queue-it.com/developers/bots-abuse-management/); [Akamai blog on the Queue-It partnership](https://www.akamai.com/blog/security/protect-hype-events-bot-proof-launches-akamai-queue-it)).
 
 ### Synthesis Across §6's Examples
-Read side by side, the six examples above converge on the same architecture from different starting points — a ticketing platform (Ticketmaster), a national e-commerce event (Alibaba, Amazon, Flipkart), a single-merchant platform (Shopify), a hardware manufacturer's own drops (Xiaomi), a sneaker retailer's raffle system (Nike), and two purpose-built managed products (Cloudflare, Queue-It) all independently arrived at: an admission-controlled queue in front of the write path, a fairness policy chosen deliberately rather than defaulted to FIFO, and — wherever the account is detailed enough to say — a scarce-inventory decrement that must be atomic under contention. None of these companies started from each other's codebase; the convergence is evidence that this is closer to a law of the problem than a stylistic choice, in the same way most of this section's case studies converge on a handful of recurring primitives (hold-with-TTL, atomic conditional writes, cache-aside with staleness tradeoffs) regardless of the specific product built on top of them.
+The examples above converge on the same architecture from different starting points — a ticketing platform (Ticketmaster), a national e-commerce event (Alibaba, Amazon, Flipkart), a single-merchant platform (Shopify), a hardware manufacturer's own drops (Xiaomi), a sneaker retailer's raffle system (Nike), and two purpose-built managed products (Cloudflare, Queue-It) all independently arrived at: an admission-controlled queue in front of the write path, a fairness policy chosen deliberately rather than defaulted to FIFO, and — wherever the account is detailed enough to say — a scarce-inventory decrement that must be atomic under contention. None of these companies started from each other's codebase; the convergence is evidence that this is closer to a law of the problem than a stylistic choice, in the same way most of this section's case studies converge on a handful of recurring primitives (hold-with-TTL, atomic conditional writes, cache-aside with staleness tradeoffs) regardless of the specific product built on top of them.
 
 ---
 
@@ -732,15 +732,15 @@ The three war stories below are **composite, illustrative incidents** — recurr
 
 **Impact**: The database's connection pool saturated within the first 90 seconds of the sale opening, and because the waiting-room table lived in the same database instance as inventory (no isolation boundary, contrary to §3's guidance), checkout queries began timing out **before a single buyer had even been legitimately admitted**. The sale was paused 4 minutes in, after admitting fewer than 1% of the eventual sold quantity, and restarted 40 minutes later on a redesigned waiting room.
 
-**Fixed**: Position tracking moved to the atomic-counter design in §4.a — an in-memory increment-and-compare with no per-buyer row and no database write on the hot poll path at all. Polling load became O(1) per request against memory instead of O(1) *database writes* per request, and the isolation boundary (§3) was enforced by moving the waiting room to entirely separate infrastructure from checkout, so a waiting-room incident could no longer touch inventory even in principle. The lesson generalizes: **a component built to shed load must not share a failure domain, or a datastore, with the component it is shedding load for** — otherwise "the queue is slow" and "checkout is down" become the same incident.
+**Fixed**: Position tracking moved to the atomic-counter design in §4.a — an in-memory increment-and-compare with no per-buyer row and no database write on the hot poll path at all. Each poll reads memory and sums the preceding window counters. The waiting room runs on separate infrastructure from inventory, so it does not share the checkout database. The lesson generalizes: **a component built to shed load must not share a failure domain, or a datastore, with the component it is shedding load for** — otherwise "the queue is slow" and "checkout is down" become the same incident.
 
 ### War Story 2: The Cache Stampede at T+0
 
-**What happened**: The in-memory inventory store (§4.c) was deployed as a single-node cache with no read replicas, on the reasoning that write volume was low (§2 correctly predicted this) — but every one of the first wave of ~30,000 concurrently-admitted buyers (§2's steady-state concurrency estimate) issued a **read** of remaining-inventory to render the seat-selection UI before attempting a purchase, all within the same 1–2 second window right after admission opened.
+**What happened**: A single cache node served inventory reads. Admissions reached 2,000 buyers/sec. In the first two seconds, up to 4,000 admitted buyers could read the inventory for the seat picker. The 30,000 figure is steady-state concurrency after 15 seconds at that rate.
 
-**Impact**: 30,000 near-simultaneous reads against a single cache node, arriving as a burst rather than a steady rate, pushed the node's connection count past its configured limit; new connections began failing, and buyers who had just been admitted — the buyers the entire waiting room existed to protect — saw an error page at the last step instead of a seat map. Roughly 8% of the first admission wave had to be re-queued after the node was scaled out mid-incident, adding an average 6-minute delay for exactly the buyers who had "won" their place first.
+**Impact**: Several thousand opening reads against a single cache node, arriving as a burst rather than a steady rate, pushed the node's connection count past its configured limit; new connections began failing, and buyers who had just been admitted — the buyers the entire waiting room existed to protect — saw an error page at the last step instead of a seat map. Roughly 8% of the first admission wave had to be re-queued after the node was scaled out mid-incident, adding an average 6-minute delay for exactly the buyers who had "won" their place first.
 
-**Fixed**: Two changes. First, the in-memory tier was deployed as a **primary with multiple read replicas** from the start of the next sale, splitting the read burst across nodes while keeping the atomic decrement (§4.b, which must be a write) pinned to the primary. Second, the seat-selection UI was changed to render from a **short-lived, edge-cached snapshot of remaining-inventory** (refreshed every 1–2 seconds) rather than a live read per buyer — accepting a second or two of staleness on the *display* count, identical in spirit to [`./design_hotel_reservation.md`](./design_hotel_reservation.md) §9 War Story 2's search-cache TTL tradeoff, while keeping the *actual purchase decrement* on the strongly-consistent atomic path where staleness is never acceptable. The generalizable point: **admission control bounds write concurrency (§2), but does nothing to bound simultaneous read concurrency** — a wave of freshly-admitted buyers reading the same hot key at the same moment is its own stampede, and needs its own defense (read replicas, or a cached snapshot, per [`../../database/database_caching_patterns/database_caching_patterns.md`](../../database/database_caching_patterns/database_caching_patterns.md)).
+**Fixed**: Two changes. First, the in-memory tier was deployed as a **primary with multiple read replicas** from the start of the next sale, splitting the read burst across nodes while keeping the atomic decrement (§4.b, which must be a write) pinned to the primary. Second, the seat-selection UI was changed to render from a **short-lived, edge-cached snapshot of remaining-inventory** (refreshed every 1–2 seconds) rather than a live read per buyer — accepting a second or two of staleness on the *display* count, identical in spirit to [`./design_hotel_reservation.md`](./design_hotel_reservation.md) §9 War Story 2's search-cache TTL tradeoff, while keeping the *actual purchase decrement* on the strongly-consistent atomic path where staleness is never acceptable. The generalizable point: **admission control limits how many buyers enter, but admitted buyers can still read the same hot key together** — a wave of freshly-admitted buyers reading the same hot key at the same moment is its own stampede, and needs its own defense (read replicas, or a cached snapshot, per [`../../database/database_caching_patterns/database_caching_patterns.md`](../../database/database_caching_patterns/database_caching_patterns.md)).
 
 ### War Story 3: The Retry Storm That Doubled the Real Load
 
@@ -811,7 +811,7 @@ Resolution from there is a business decision layered on a technical one: the tec
 
 ### Sizing the Purchase Path
 - **~30,000 concurrent in-flight checkouts** (§2) at, say, 4 vCPU / 8GB application-server instances handling ~500 concurrent connections each (a conservative figure for a JVM service doing I/O-bound work) implies **~60 instances** provisioned for the sale window — small relative to a large platform's total fleet, and exactly the kind of short-lived, sale-specific scale-up the isolation boundary (§3) is what makes cheap: this fleet exists for an hour and is torn down after, without needing to be sized into the platform's steady-state baseline.
-- **Database connection budget**: with the durable store reconciling asynchronously (§4.c) rather than serving the hot path directly, its connection pool only needs to sustain the reconciliation job's throughput (a few hundred writes/sec) plus the durable order-write on each checkout (§4.f) — order of magnitude smaller than if it were serving live inventory reads too.
+- **Database connection budget**: At 2,000 successful checkouts/sec, order creation writes 2,000 durable order rows/sec. Allow capacity for outbox writes and inventory reconciliation too.
 
 ### Sizing the In-Memory Inventory Tier
 - Total keyspace for a 50,000-seat sale, broken into per-tier pooled counters plus per-seat assigned-seating keys, is a few hundred thousand small keys at most — trivial memory footprint (low tens of MB). The tier is sized for **connection count and read-burst headroom** (War Story 2), not data volume: provisioning for **~50,000 concurrent connections** across a primary plus several read replicas, informed directly by the §2 concurrency estimate, is the actual capacity-planning input, not RAM.
@@ -831,7 +831,7 @@ Resolution from there is a business decision layered on a technical one: the tec
 | Admission gate | 2,000 admissions/sec (chosen, §5) | Set below purchase path's tested ceiling with headroom | Single logical rate limiter, can run co-located with the waiting room |
 | Purchase path | ~30,000 concurrent in-flight checkouts | 500 concurrent conns/instance (I/O-bound JVM service) | ~60 application-server instances |
 | In-memory inventory | ~50,000 concurrent connections (read burst, War Story 2) | Connection count and read-burst headroom, not data volume | Primary + 3-4 read replicas |
-| Durable store | A few hundred writes/sec (reconciliation + order writes) | Small relative to platform baseline; sized for durability | Standard production-tier cluster, no special scale-up |
+| Durable store | 2,000 order rows/sec at full success, plus outbox and reconciliation writes | Small relative to platform baseline; sized for durability | Standard production-tier cluster, no special scale-up |
 | Async fulfilment | 50,000 total events for the sale | Drains over minutes, decoupled from admission rate | Standard queue-consumer fleet, no special scale-up |
 
 Reading the table top to bottom is itself the design's thesis: **each successive tier sees a smaller number than the one before it**, and that shrinkage — not the raw size of any single tier — is the thing being capacity-planned.
@@ -936,8 +936,8 @@ A: Yes, and that's exactly why those polls are answered by the waiting room's ow
 A: §8 assigns kill-switch authority to the on-call engineer directly, against pre-agreed numeric triggers (e.g., checkout error rate over a threshold for 30 seconds) decided days before the sale — the decision isn't "should we pull it," which would require real-time judgment and escalation, it's "has the pre-agreed condition been met," which is a mechanical check. Escalation to an incident commander only happens *after* the switch is pulled, for coordinating what comes next, not as a precondition for pulling it — putting an approval step in front of the switch itself would reintroduce exactly the reaction-time problem autoscaling has (§11, first question) in a different form.
 
 **Q: A buyer opens the sale in two browser tabs and gets admitted in both — what stops them from checking out twice with the same admission?**
-**Short:** The token's jti claim is checked once with SET NX when it first enters checkout, so the first tab wins the claim and the second tab is rejected before the inventory decrement.
-A: The `jti` (JWT ID) claim on the admission token is checked against a short-lived seen-set the first time the token is used to enter checkout (§4.a's `TokenReplayGuard`) — a `SET NX` claim identical in shape to the idempotency-key check in §4.d, just applied one step earlier. Whichever tab's request reaches the claim first wins it; the second tab's identical token is rejected at that point, before it can even reach the inventory decrement, rather than being allowed to race the first tab downstream.
+**Short:** Checkout must bind the verified token’s jti to one attempt before changing inventory.
+A: At checkout entry, verify the token and use its `jti` to claim one checkout attempt. A different attempt with the same token must fail before it changes inventory. A retry of the same attempt can recover its state. The purchase sample in §4.d omits the token check.
 
 **Q: Why does the design distinguish between the edge/CDN tier's peak (110,000 req/sec in the first 5 seconds) and the 60-second average (17,000 req/sec), instead of just capacity-planning off one number?**
 **Short:** The 60-second average suits total-volume questions, but the edge tier must handle the instantaneous peak, which runs about 6x higher in the first five seconds after T+0.

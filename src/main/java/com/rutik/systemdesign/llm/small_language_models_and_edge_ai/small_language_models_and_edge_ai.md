@@ -40,7 +40,7 @@ This page stays with phones, embedded devices and OS-provided models. Laptops, d
 
 **Mental model:** Think of a 70B model as a library with one million books. A 3B model is not a library with 40,000 random books — it is a library with 40,000 carefully chosen, high-signal books on the topics the model will actually be asked about. The librarian in the smaller library can answer domain questions faster and without you leaving the building.
 
-**Why it matters:** The majority of real-world language tasks — summarization, extraction, classification, simple Q&A, translation, code completion — do not require 70B-scale world knowledge. Deploying a 3B model on-device for these tasks eliminates API costs, eliminates latency, and eliminates the privacy risk of sending user data to a cloud endpoint.
+**Why it matters:** The majority of real-world language tasks — summarization, extraction, classification, simple Q&A, translation, code completion — do not require 70B-scale world knowledge. Deploying a 3B model on-device for these tasks avoids API charges, the network round trip, and sending prompts to a cloud endpoint. Local inference still takes time.
 
 **Key insight:** The gap between a 3B and a 70B model on structured, narrow tasks narrows dramatically with fine-tuning and quantization. The gap on open-ended general reasoning remains large and may never fully close at this parameter scale.
 
@@ -92,13 +92,13 @@ This page stays with phones, embedded devices and OS-provided models. Laptops, d
 
 ### 4.3 Quantization Schemes
 
-| Quantization | Bits | Size Reduction | Quality Impact | Use Case |
+| Quantization | Nominal bits | Weights-only ratio | Quality Impact | Use Case |
 |---|---|---|---|---|
 | FP16 | 16 | 1x (baseline) | None | GPU cloud baseline |
 | GPTQ Q8 | 8 | ~2x | Minimal (<0.5% perplexity) | High-memory edge GPU |
 | GGUF Q4_K_M | 4 | ~4x | Low (1–3% perplexity) | Standard on-device |
-| GGUF Q3_K_M | 3 | ~5.5x | Moderate (3–8% perplexity) | Very constrained RAM |
-| GGUF Q2_K | 2 | ~7x | High (>10% perplexity) | Last resort / embedding |
+| GGUF Q3_K_M | 3 | 5.33x | Moderate (3–8% perplexity) | Very constrained RAM |
+| GGUF Q2_K | 2 | 8x | High (>10% perplexity) | Last resort / embedding |
 | INT4 (AWQ) | 4 | ~4x | Low, activations preserved | Mobile NPU targets |
 
 Q4_K_M is the practical sweet spot for most edge deployments: it reduces a 3.8B Phi-3 model from 7.6 GB to approximately 2.4 GB while preserving 97%+ of the original model's task performance on most benchmarks.
@@ -109,13 +109,11 @@ size_reduction = 16 / bits
   bytes = params x bits / 8   <- 8 bits per byte
 ```
 
-**Stated plainly.** "Weights are just a long row of numbers. Shrink each number from 16 bits to 4 and the file shrinks by the same factor — the Size Reduction column is nothing more than `16 / bits`."
-
-The whole table is one division repeated. The reason the measured ratios land slightly *under* the nominal ones is that no quantization format stores only the weights: each block also carries scale factors, and those are kept in FP16.
+The ratios in the table use `16 / bits` for weights alone. Real files include scales, other metadata, and tensors stored at higher precision. The 2.4 GB Q4_K_M example is about 3.17x smaller than the 7.6 GB FP16 file.
 
 | Symbol | What it is |
 |--------|------------|
-| `bits` | How many bits each stored weight occupies. The only variable in the table |
+| `bits` | Nominal bits per quantized weight, before format overhead |
 | `16 / bits` | The size reduction versus the FP16 baseline. 4 bits → 4x, 8 bits → 2x |
 | `params x bits / 8` | Bytes of weight data. Divide by 8 because there are 8 bits in a byte |
 | "effective bits" | Real bits per weight *including* the per-block scale factors. Always a little above the nominal |
@@ -225,12 +223,12 @@ This is the single most common sizing mistake in edge deployment. Token generati
     1 / 0.000171 s                                      = 5,833 tokens/sec
 
   BANDWIDTH CEILING (what actually binds)
-    each token must stream all 1.9 GB of INT4 weights through the bus once
-      50 GB/s / 1.9 GB = 26.3 tokens/sec    <- low-end LPDDR5X
-      77 GB/s / 1.9 GB = 40.5 tokens/sec    <- high-end LPDDR5X
+    reading the 1.5 GB of raw INT4 weights once per token gives:
+      50 GB/s / 1.5 GB = 33.3 tokens/sec    <- low-end LPDDR5X
+      77 GB/s / 1.5 GB = 51.3 tokens/sec    <- high-end LPDDR5X
 
-  binding ceiling = min(5833, 26.3) = 26.3 tokens/sec
-  the TOPS estimate overstates decode by 5833 / 26.3 = 222x
+  binding ceiling at 50 GB/s = min(5833, 33.3) = 33.3 tokens/sec
+  the TOPS estimate is about 175x this ceiling
 ```
 
 Flagship parts with wider memory buses land at the 50-100 tokens/second quoted above — but the answer still tracks bandwidth, not TOPS. **Prefill is the exception**: processing a prompt reuses each loaded weight across every prompt token at once, so prefill really is compute-bound and really does scale with TOPS. That is why the M3 Pro numbers in Section 6.3 show ~200 tokens/sec prefill against ~35-50 tokens/sec decode on identical hardware. Estimate decode from `bandwidth / model size`, estimate prefill from `FLOPs / TOPS`, and never quote one number for both.
@@ -475,12 +473,11 @@ Step 3: Generate "code exercises"
   edge case explanations. Encourages reasoning traces.
 
 Step 4: Combine
-  ~52B high-quality tokens total for Phi-3 Mini.
-  Compare to LLaMA 2 7B: trained on 2T tokens of raw web data.
-  Quality beats quantity at this scale.
+  Microsoft reports 3.3T training tokens for Phi-3 Mini.
+  Meta reports 2T training tokens for Llama 2 7B and 13B.
 ```
 
-Phi-3 Mini (3.8B) matches LLaMA 2 13B on MMLU (68.8% vs 54.8%) using 38x fewer parameters and significantly fewer training tokens.
+Phi-3 Mini has 3.8B parameters and reports 68.8% on five-shot MMLU. Meta reports 54.8% for Llama 2 13B in its model card. These are results from separate evaluation setups. Llama 2 13B has about 3.42 times as many parameters.
 
 ### 6.2 Knowledge Distillation — Detailed Mechanics
 
@@ -1041,7 +1038,7 @@ Fine-tuning adapts a pretrained model to new data by updating weights via gradie
 
 **Q: Explain the tradeoff between Q4_K_M and Q8_0 GGUF quantization. When would you choose each?**
 **Short:** Q4_K_M gives about 4x size reduction at 1-3% perplexity loss for RAM-constrained mobile deployment, while Q8_0 gives 2x reduction at under 0.5% loss.
-Q4_K_M reduces weights to 4-bit with group-wise scaling (groups of 32), achieving ~4x size reduction from FP16 with approximately 1–3% perplexity degradation. Q8_0 uses 8-bit quantization with ~2x size reduction and minimal quality loss under 0.5% perplexity. Choose Q4_K_M for mobile/edge deployment where RAM is the primary constraint — a 3.8B model fits in 2.4 GB. Choose Q8_0 when running on a device with sufficient RAM (8+ GB) and quality on math, code, or structured output tasks is critical, since Q4 degrades these capabilities more than general text tasks.
+Q4_K_M reduces weights to 4-bit with group-wise scaling (groups of 32), giving a 4x weights-only ratio before format overhead with approximately 1–3% perplexity degradation. Q8_0 uses 8-bit quantization with ~2x size reduction and minimal quality loss under 0.5% perplexity. Choose Q4_K_M for mobile/edge deployment where RAM is the primary constraint — a 3.8B model fits in 2.4 GB. Choose Q8_0 when running on a device with sufficient RAM (8+ GB) and quality on math, code, or structured output tasks is critical, since Q4 degrades these capabilities more than general text tasks.
 
 **Q: How do you decide whether to run inference on-device versus sending a request to a cloud LLM?**
 **Short:** The on-device-versus-cloud decision hinges on privacy, offline connectivity, sub-100ms latency, task complexity, and context length, split by a hybrid router.
@@ -1101,7 +1098,7 @@ Mobile accelerators vary in supported operations, framework compatibility and me
 
 **Q: Why does a 35-45 TOPS phone NPU deliver only 50-100 tokens/second on a 3B model when the TOPS math suggests thousands?**
 **Short:** Decode is memory-bandwidth-bound, not compute-bound, so a phone's memory bus streaming model weights caps tokens/second far below what raw TOPS would suggest.
-Because token generation (decode) is memory-bandwidth-bound, not compute-bound — the TOPS rating measures peak INT8 matrix throughput, but producing each token requires streaming all ~1.9 GB of INT4 weights through the memory system. The compute math says a 3B model at ~6 GFLOPs/token on a 35 TOPS NPU needs only ~0.17 ms/token (~6,000 tokens/second), yet a phone's LPDDR5X bus delivers roughly 50-77 GB/s, putting the weight-streaming ceiling at bandwidth ÷ model bytes ≈ 25-40 tokens/second for a 1.9 GB model — three orders of magnitude below the compute figure, and scheduling overhead sits on top of that. TOPS matters mostly for prefill (prompt processing), which reuses each weight across all prompt tokens and is genuinely compute-bound — that is where the NPU's 5-10x advantage over CPU shows up. Practical guidance: estimate decode speed from memory bandwidth divided by model size, use TOPS only for prefill estimates, and benchmark the two phases separately on target hardware.
+Because token generation (decode) is memory-bandwidth-bound, not compute-bound — the TOPS rating measures peak INT8 matrix throughput, but producing each token requires streaming the 1.5 GB of raw INT4 weights through the memory system. The compute math says a 3B model at ~6 GFLOPs/token on a 35 TOPS NPU needs only ~0.17 ms/token (~6,000 tokens/second), yet a phone's LPDDR5X bus delivers roughly 50-77 GB/s, putting the weight-streaming ceiling at bandwidth ÷ model bytes ≈ 33-51 tokens/second for the 1.5 GB weights, before format and runtime overhead. TOPS matters mostly for prefill (prompt processing), which reuses each weight across all prompt tokens and is genuinely compute-bound — that is where the NPU's 5-10x advantage over CPU shows up. Practical guidance: estimate decode speed from memory bandwidth divided by model size, use TOPS only for prefill estimates, and benchmark the two phases separately on target hardware.
 
 **Q: You download a checkpoint named `-qat-int4-unquantized` expecting a 1 GB file and get a full-precision one. What happened?**
 **Short:** A QAT checkpoint ships full-precision weights that were trained to quantize cleanly, and you still have to run the quantization step yourself.
@@ -1150,7 +1147,7 @@ On a discrete-GPU machine the model must fit in VRAM and every tensor crosses a 
 
 #### Problem Statement
 
-Design an on-device AI assistant for a mobile productivity app targeting Android and iOS. The assistant must support three features: document summarization (PDF/text files up to 10 pages), language translation (20 supported language pairs), and simple Q&A on the user's notes. Requirements: fully functional offline, user data must never leave the device, response latency under 3 seconds for summarization, support devices with 4 GB RAM minimum (Android) and iPhone 12 / A14 chip minimum (iOS). App size budget: 50 MB for the app binary, model downloaded post-install.
+Design an on-device AI assistant for a mobile productivity app targeting Android and iOS. The assistant must support three features: document summarization (PDF/text files up to 10 pages), language translation (20 supported language pairs), and simple Q&A on the user's notes. Requirements: offline inference after the model download, user data stays on the device, progress updates during long summaries, support devices with 4 GB RAM minimum (Android) and iPhone 12 / A14 chip minimum (iOS). App size budget: 50 MB for the app binary, model downloaded post-install.
 
 #### Architecture Overview
 
@@ -1177,15 +1174,15 @@ MOBILE APP ARCHITECTURE
 |            +--------------+--------------+                   |
 |            v                             v                   |
 |  +------------------+       +--------------------------+     |
-|  | On-Device Model  |       | Cloud Fallback          |      |
-|  | (Primary)        |       | (Escalation Only)       |      |
-|  |                  |       | - Pages > 10             |     |
-|  | Phi-3 Mini Q4    |       | - Unsupported languages  |     |
+|  | On-Device Model  |       | Local Status             |     |
+|  |                  |       |                          |     |
+|  |                  |       | - Model downloading      |     |
+|  | Phi-3 Mini Q4    |       | - Unsupported input      |     |
 |  | GGUF (Android)   |       | - Low confidence output  |     |
-|  | Core ML (iOS)    |       | - User explicit request  |     |
+|  | Core ML (iOS)    |       | - Insufficient RAM       |     |
 |  |                  |       +--------------------------+     |
 |  | 2.4 GB on disk   |                                        |
-|  | ~3.2 GB in RAM   |                                        |
+|  | ~3.4 GB in RAM   |                                        |
 |  +------------------+                                        |
 +--------------------------------------------------------------+
 
@@ -1199,7 +1196,7 @@ First Launch -> Model Download Manager
   - Background download (2.4 GB GGUF or Core ML package)
   - Resume-capable (HTTPS range requests)
   - Progress UI: "Downloading AI features (2.4 GB)"
-  - Cloud fallback active during download
+  - Show download progress until AI features are ready
          |
          v
 Model Cache (~/.ai_assistant/models/)
@@ -1208,16 +1205,16 @@ Model Cache (~/.ai_assistant/models/)
          |
          v
 Model Loader (lazy, on first AI request)
-  - Load model into memory (~3.2 GB working set)
+  - Load model into memory (~3.4 GB working set at 4,096 tokens)
   - Check available RAM before loading
-  - If RAM < 3.5 GB available: route to cloud
+  - If RAM < 3.5 GB available: show that the model cannot load
 ```
 
 #### Key Design Decisions
 
 **Model Selection: Phi-3 Mini 3.8B Q4_K_M**
 
-Phi-3 Mini was selected over LLaMA 3.2 3B for two reasons: higher benchmark quality on instruction following and summarization tasks (Phi-3 Mini 3.8B matches LLaMA 3.2 8B on many tasks), and the MIT license with no usage restrictions. Q4_K_M quantization brings the working set to 3.2 GB — viable on 4 GB devices with careful memory management. The 128K training context (though runtime is limited to 4K on-device to control KV cache) provides good long-document summarization quality even at 4K context via chunking.
+Phi-3 Mini was selected over LLaMA 3.2 3B for two reasons: higher benchmark quality on instruction following and summarization tasks (Phi-3 Mini 3.8B matches LLaMA 3.2 8B on many tasks), and the MIT license with no usage restrictions. The Q4_K_M working set is about 3.4 GB at 4,096 tokens. Check available RAM before loading on a 4 GB device. The 128K training context (though runtime is limited to 4K on-device to control KV cache) provides good long-document summarization quality even at 4K context via chunking.
 
 For translation, a separate dedicated model was evaluated: NLLB-200 200M (Meta, 200M parameter encoder-decoder specialized for translation across 200 languages). At 400 MB Q8, it fits alongside the main model if RAM allows, and outperforms the general Phi-3 Mini at translation with 5x lower inference latency. The architecture uses NLLB-200 when available (flagship devices, 6+ GB RAM) and Phi-3 Mini for translation as fallback on 4 GB devices.
 
@@ -1240,7 +1237,7 @@ iOS:
 
 **Chunked Processing for Long Documents**
 
-Documents up to 10 pages (~5,000-8,000 tokens) exceed the safe on-device context window (4,096 tokens at 3.2 GB RAM working set). The solution uses a two-pass MapReduce approach:
+Documents up to 10 pages (~5,000-8,000 tokens) exceed the safe on-device context window (4,096 tokens at about 3.4 GB RAM working set). The solution uses a two-pass MapReduce approach:
 
 ```
 SUMMARIZATION PIPELINE (long document)
@@ -1257,6 +1254,7 @@ Chunking: Split into 2,048-token chunks with 200-token overlap
           [Chunk 2: tokens 1848-3896]
           [Chunk 3: tokens 3696-5744]
           [Chunk 4: tokens 5544-7592]
+          [Chunk 5: tokens 7392-8000]
         |
         v
 Map Pass: Summarize each chunk independently
@@ -1267,11 +1265,12 @@ Map Pass: Summarize each chunk independently
         v
 Reduce Pass: Combine chunk summaries into final summary
   Prompt: "Combine the following section summaries into one coherent summary: {summaries}"
-  Input: ~600-800 tokens (4 summaries)
+  Input: ~750-1000 tokens (5 summaries)
   Output: ~300-400 tokens
         |
         v
-Final Summary (~300 tokens, ~3 seconds total latency)
+Final Summary (~300-400 tokens)
+Decode alone at 50 tokens/sec: 21-28 seconds, before prefill
 ```
 
 **Q&A Over User Notes — Lightweight RAG Without a Vector DB**
@@ -1307,7 +1306,7 @@ all-MiniLM-L6-v2 choice:
   - 22M parameters, 90 MB on disk
   - Runs on CPU in ~10ms per embed on any modern phone
   - Sufficient quality for personal note retrieval
-  - Does not require loading the 3.2 GB main model
+  - Does not require loading the main model
 ```
 
 **Context Management for In-Session State**
@@ -1346,7 +1345,7 @@ public class OnDeviceContextManager {
 // Model lifecycle manager
 public class SLMInferenceEngine {
     private static final String MODEL_FILENAME = "phi3_mini_q4_k_m.gguf";
-    private static final long MIN_FREE_RAM_BYTES = 500 * 1024 * 1024L; // 500 MB headroom
+    private static final long MIN_FREE_RAM_BYTES = 3_500_000_000L;
 
     private long nativeModelHandle = 0;
     private final AtomicBoolean isLoaded = new AtomicBoolean(false);
@@ -1356,7 +1355,7 @@ public class SLMInferenceEngine {
         long availableRam = getAvailableRAM(context);
         if (availableRam < MIN_FREE_RAM_BYTES) {
             Log.w("SLM", "Insufficient RAM for on-device model: " + availableRam + " bytes free");
-            return false; // caller routes to cloud
+            return false;
         }
 
         File modelFile = new File(context.getFilesDir(), MODEL_FILENAME);
@@ -1404,11 +1403,11 @@ Gemma 2B (2B parameters) has a smaller RAM footprint (~1.5 GB Q4) but scores not
 On-device fine-tuning (federated learning style) requires gradient computation during inference, consuming 3-5x the memory of inference alone — infeasible on 4 GB devices. Personalization is instead handled through prompt engineering (injecting user preferences into the system prompt) and retrieval-augmented context from the notes index.
 
 **Alternative: Two smaller specialized models instead of one general model**
-Instead of Phi-3 Mini (3.8B) handling all tasks, use: Qwen2.5 1.5B Q4 for summarization/Q&A (~1.0 GB), NLLB-200 600M Q8 for translation (~600 MB). Total: ~1.6 GB RAM vs 3.2 GB. The tradeoff is lower quality on open-ended Q&A and summarization (Qwen2.5 1.5B vs Phi-3 Mini 3.8B), but viability on 2-3 GB RAM devices and faster loading. This is the correct architecture for apps targeting mid-range global markets (India, Southeast Asia) where 4 GB+ devices are less common.
+Instead of Phi-3 Mini (3.8B) handling all tasks, use: Qwen2.5 1.5B Q4 for summarization/Q&A (~1.0 GB), NLLB-200 600M Q8 for translation (~600 MB). Total: ~1.6 GB RAM vs ~3.4 GB at the main model's full context. The tradeoff is lower quality on open-ended Q&A and summarization (Qwen2.5 1.5B vs Phi-3 Mini 3.8B), but viability on 2-3 GB RAM devices and faster loading. This is the correct architecture for apps targeting mid-range global markets (India, Southeast Asia) where 4 GB+ devices are less common.
 
 #### Interview Discussion Points
 
 - How do you handle a user whose device runs out of RAM mid-inference? (Implement OOM handler that cancels inference, clears KV cache, shows partial result with "continue" option)
 - How do you update the on-device model without an app store update? (Out-of-band model download with version check at launch, SHA-256 verification, atomic file swap)
-- How do you measure whether the on-device model quality is sufficient in production? (Shadow mode: duplicate 1% of on-device requests to cloud, compare outputs using LLM-as-judge, alert when quality gap exceeds threshold)
+- How do you measure whether the on-device model quality is sufficient in production? (Run a labeled test set on target devices and use opt-in local feedback on real answers.)
 - What is your strategy if Phi-3 Mini is replaced by a better 3B model? (Model abstraction layer in the inference engine — swap the GGUF file and Core ML package without changing application code)

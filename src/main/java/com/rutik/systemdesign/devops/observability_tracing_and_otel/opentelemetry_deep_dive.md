@@ -25,7 +25,7 @@ The mistakes that follow from blurring them are concrete. Teams pin "OpenTelemet
 Four things, in descending order of how hard they were to obtain any other way:
 
 1. **Semantic conventions.** A published, versioned, machine-readable registry of attribute names. `http.request.method`, `db.query.text`, `service.name`. This is the real product — see §6.29.
-2. **A wire protocol.** OTLP: one protobuf schema, two transports (gRPC, and HTTP with a protobuf or JSON body), defined retry and throttle behaviour, so every backend can accept the same bytes.
+2. **A wire protocol.** OTLP: one protobuf schema, two transports (gRPC, and HTTP with a protobuf or JSON body), defined retry and throttle behaviour, so compatible senders and receivers can exchange telemetry.
 3. **An API/SDK split per language.** A library instruments against an API that is a no-op until an application installs an SDK, so instrumentation costs a consumer nothing.
 4. **A processing tier.** The Collector, a single binary that is receiver, transformer, sampler, buffer and fan-out.
 
@@ -47,7 +47,7 @@ Per-language, as of the status page: **Java** has traces, metrics and logs stabl
 
 ### A short history, because it explains the shape
 
-OpenTracing (2016, an API with no SDK) and OpenCensus (2017, a Google-originated SDK-and-agent with no vendor-neutral API) split the market and neither won. They merged into OpenTelemetry in **2019**. The merger is why the API/SDK separation is so pronounced — it is OpenTracing's thesis — and why the Collector exists at all, since it is OpenCensus's agent with the scope widened. Tracing stabilised first (spec 1.0, 2021), metrics next (2022-2023), logs after that by deliberately choosing to *bridge* existing loggers rather than replace them. Profiles is the first signal designed after graduation and is following the same slow path.
+OpenTracing (2016, an API with no SDK) and OpenCensus (2017, a Google-originated SDK-and-agent with no vendor-neutral API) split the market and neither won. They merged into OpenTelemetry in **2019**. The merger is why the API/SDK separation is so pronounced — it is OpenTracing's thesis — and why the Collector exists at all, since it is OpenCensus's agent with the scope widened. Tracing stabilised first (spec 1.0, 2021), metrics next (2022-2023), logs after that by deliberately choosing to *bridge* existing loggers rather than replace them. Profiles reached public alpha in March 2026.
 
 ### Disambiguation — five things called "OTel"
 
@@ -569,7 +569,7 @@ The async trap: **a callback is invoked once per collection per registered instr
 
 Every Sum and Histogram carries an `aggregation_temporality`:
 
-- **Cumulative** — successive points share the *same* start timestamp. Point N covers `(T0, TN]`. The value is a running total since process start.
+- **Cumulative.** Within an unbroken sequence, successive points share the *same* start timestamp. Point N covers `(T0, TN]`. A reset starts a new sequence with a new start timestamp.
 - **Delta** — successive points *advance* the start timestamp. Point N covers `(T(N-1), TN]`. The value is what happened in that window.
 
 ```
@@ -584,7 +584,7 @@ Every Sum and Histogram carries an `aggregation_temporality`:
 
 <!-- clip lost-point-costs-nothing-or-a-whole-window -->
 
-The tradeoff is **where the state lives**. Cumulative pushes state into the *sender*: the SDK must hold every time series for the process lifetime, which is memory proportional to cardinality. Delta pushes state into the *receiver*: the backend must remember the previous point to reconstruct a rate, but the sender is stateless and a short-lived process (a Lambda, a batch job, a serverless container) can report meaningfully instead of dying with an unsent partial total.
+The tradeoff is **where the state lives**. Cumulative pushes state into the *sender*: the SDK must hold every time series for the process lifetime, which is memory proportional to cardinality. A delta point carries the change and both interval endpoints, so the receiver can calculate an interval rate from that point. A receiver that converts deltas to cumulative totals must keep prior state. The sender only needs aggregation state for the current interval.
 
 Practical defaults: the OTLP exporter defaults to **cumulative**; Prometheus is natively cumulative and its OTLP ingestion path supports delta only behind the experimental `otlp-deltatocumulative` feature flag; several commercial backends prefer delta. Set it explicitly with `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta|cumulative|lowmemory` rather than discovering your backend's assumption during an incident. The Collector's `deltatocumulative` and `cumulativetodelta` processors convert between them, at the cost of holding the conversion state that the sender was not holding.
 
@@ -1698,7 +1698,7 @@ Tail sampling requires that one process see every span of a trace, because "did 
 **Q: Your span-derived RED metrics report a 40% error rate on a service you know has a 3% error rate — where is the bug?**
 **Short:** The span_metrics connector is downstream of tail sampling, so it counts survivors: 100% of errors and only 5% of successes.
 
-Tail sampling deliberately keeps every error trace and a small fraction of successes. If the metrics tap sits after it, the connector sees 30,000 errors and roughly 48,500 of 970,000 successes, which is an apparent error rate near 38%. The number is stable, plausible and completely wrong, which is why it survives review. Put the connector upstream of every sampler — in a separate `traces` pipeline that receives from the same receiver and forwards on to the sampling pipeline via a `forward` connector, so redaction still runs exactly once. The alternative, if you must sample first, is to weight each span by its adjusted count from `ot=th`, which is one of the concrete reasons to adopt consistent probability sampling.
+Tail sampling deliberately keeps every error trace and a small fraction of successes. If the metrics tap sits after it, the connector sees 30,000 errors and roughly 48,500 of 970,000 successes, which is an apparent error rate near 38%. The number is stable, plausible and completely wrong, which is why it survives review. Put the connector upstream of every sampler — in a separate `traces` pipeline that receives from the same receiver and forwards on to the sampling pipeline via a `forward` connector, so redaction still runs exactly once. Adjusted counts can correct consistent probability sampling. A head-sampling weight alone cannot correct later tail sampling that favors some outcomes.
 
 **Q: Your Collector is OOM-killed under load even though `memory_limiter` is configured — what is wrong?**
 **Short:** It is almost always placed after the processors that allocate; memory_limiter only works as the first processor, before enrichment and buffering.
@@ -1761,9 +1761,9 @@ A trace's spans are created wherever its services happen to be scheduled, which 
 Its job is consistency, not load distribution: it guarantees that all data sharing a key reaches the same downstream Collector. Routing keys are `traceID` (the default for traces, and the one tail sampling needs), `service` (default for logs and metrics, useful for anything aggregating per service), `resource`, `metric`, `streamID` and `attributes`. Resolvers are `static` (a fixed host list), `dns` (re-resolved on a timer, default 5s), `k8s` (watches `EndpointSlice` objects and needs RBAC), and `aws_cloud_map`. Stability is beta for traces and logs and development for metrics. Prefer the `k8s` resolver on Kubernetes, because the DNS resolver keeps routing to an evicted pod until its next poll. Be aware that any gateway rollout reshuffles the hash ring, so traces in flight during a deploy split across old and new members — which is another argument for a short `decision_wait` and a surge-then-drain rollout.
 
 **Q: Explain delta versus cumulative metric temporality, and who has to keep state in each.**
-**Short:** Cumulative points restate a running total from a fixed start time and keep state in the sender; delta points cover one window each and keep state in the backend.
+**Short:** The sender keeps a cumulative total for each unbroken sequence, while a receiver that sums delta windows keeps the total itself.
 
-With cumulative temporality every point shares the same start timestamp, so point N covers `(T0, TN]` and carries the total since process start. With delta, the start timestamp advances, so point N covers `(T(N-1), TN]` and carries only that window. The consequences are symmetric. Cumulative is robust to a lost point — the next one restates the total — but the sender must hold every time series for the process lifetime, which is memory proportional to cardinality. Delta loses a window permanently if a point is lost, but the sender is stateless, which is what makes it right for short-lived processes such as Lambda functions and batch jobs that would otherwise die holding an unsent total. The OTLP exporter defaults to cumulative; Prometheus is natively cumulative and its delta ingestion is behind the experimental `otlp-deltatocumulative` feature flag. Set `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` explicitly rather than discovering your backend's assumption during an incident.
+Cumulative within an unbroken sequence, successive points share the *same* start timestamp. Point N covers `(T0, TN]` and carries the total for that sequence. A reset starts a new sequence with its own start timestamp. With delta, the start timestamp advances, so point N covers `(T(N-1), TN]` and carries only that window. The consequences are symmetric. A later cumulative point in the same sequence can restate the total after a lost point. The sender keeps cumulative state for each series, so memory use grows with the number of series. Delta loses a window permanently if a point is lost, but the sender can discard an interval after export. A short-lived process still needs to flush its last interval. The OTLP exporter defaults to cumulative; Prometheus is natively cumulative and its delta ingestion is behind the experimental `otlp-deltatocumulative` feature flag. Set `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` explicitly rather than discovering your backend's assumption during an incident.
 
 **Q: How does consistent probability sampling work, and what do the `th` and `rv` fields mean?**
 **Short:** A trace carries 56 bits of randomness R; a sampler publishes a rejection threshold T as ot=th in tracestate; every stage keeps the span if and only if R is at least T.
@@ -1843,7 +1843,7 @@ Prometheus's default translation strategy is `UnderscoreEscapingWithSuffixes`. S
 **Q: Why do exemplars sometimes not appear, and what are the two conditions for getting them?**
 **Short:** The measurement must be recorded on a thread with an active sampled span, and the transport must carry exemplars; asynchronous instruments can never produce them.
 
-An exemplar is a sample measurement stored alongside an aggregated point, carrying the `trace_id` and `span_id` that were current when it was recorded — the thing that turns "p99 is 1.4s" into a clickable 1.4s trace. Condition one is context: a synchronous instrument called inside a recording span can attach one, while an asynchronous instrument runs its callback on the reader's thread with no request context and therefore never can. That is a strong reason to prefer a `Histogram` over an `ObservableGauge` of "last latency". Condition two is transport: OTLP carries exemplars natively, Prometheus needs exemplar storage enabled and OpenMetrics exposition, and `prometheusremotewrite` forwards them only if the receiving store accepts them. The third, less obvious cause is sampling: the default exemplar filter is `trace_based`, so at 1% head sampling 99% of buckets have nothing to point at. `OTEL_METRICS_EXEMPLAR_FILTER=always_on` restores them, but only helps if something downstream keeps those traces.
+An exemplar is a sample measurement stored alongside an aggregated point, carrying the `trace_id` and `span_id` that were current when it was recorded — the thing that turns "p99 is 1.4s" into a clickable 1.4s trace. Condition one is context: a synchronous instrument called inside a recording span can attach one, while an asynchronous instrument runs its callback on the reader's thread with no request context and therefore never can. That is a strong reason to prefer a `Histogram` over an `ObservableGauge` of "last latency". Condition two is transport: OTLP carries exemplars natively, Prometheus needs exemplar storage enabled and OpenMetrics exposition, and `prometheusremotewrite` forwards them only if the receiving store accepts them. The third, less obvious cause is sampling: the default exemplar filter is `trace_based`, so at 1% head sampling a bucket with few observations may have nothing to point at. `OTEL_METRICS_EXEMPLAR_FILTER=always_on` restores them, but only helps if something downstream keeps those traces.
 
 **Q: Which OTLP responses are retryable, and what message-size limits will you hit?**
 **Short:** Retry on 429, 502, 503 and 504 over HTTP or UNAVAILABLE, ABORTED and DEADLINE_EXCEEDED over gRPC; the trap is gRPC's 4 MiB default receive limit.
@@ -1954,19 +1954,19 @@ Agent DaemonSet per node for enrichment and `trace_id`-keyed routing; a gateway 
                              = 8.3% of what the gateway saw
                              = 4.16% of the original 4,200,000
 
-  stored span volume         48 GB x 0.0416 = 2.0 GB/day  (from 48 GB/day)
-  reduction                  95.8% of spans, 71% of the invoice
+  estimated stored spans     174,825 x 24 ≈ 4.2M/day (same mean spans per trace)
+  estimated stored bytes     48 GB x 0.041625 ≈ 2.0 GB/day (same mean bytes per trace)
+  reduction                  95.8% of traces, 71% of the invoice
 ```
 
-The invoice fell by less than the span count because the fixed platform costs and the metrics line did not move, and because the two Collector tiers are themselves compute. That gap between "95.8% fewer spans" and "71% cheaper" is the number worth remembering when someone promises a proportional saving.
+The invoice fell by less than the trace count. Fixed platform and metrics costs stayed the same, and both Collector tiers use compute.
 
 ### What broke
 
-**Failure 1 — the error rate that grew twelvefold overnight.** The `span_metrics` connector was wired into the gateway's traces pipeline after `tail_sampling`, because that was the natural place to put it in the config file. The morning after rollout, the platform error-rate dashboard read **29%** against a real rate of 2.4%. It was stable, it was consistent across services, and two engineers spent four hours looking for a regression in the payment path before someone noticed the number was arithmetically exactly what you get from `50,400 / (50,400 + 101,325 + 23,100)`.
+**Failure 1: Error rate after tail sampling.** The gateway ran the `span_metrics` connector after `tail_sampling`, so its metrics counted spans from retained traces only. In the trace counts above, errors rise from 2.4% before sampling to 28.83% of stored traces. The span error rate also depends on how many spans each trace has and which spans failed.
 
 ```yaml
-# BROKEN: the connector counts survivors, so it reports the sampling policy,
-# not the service. Errors are kept at 100% and successes at 5%.
+# The connector sees every error and slow trace, plus 5% of the rest.
 service:
   pipelines:
     traces:
@@ -2049,8 +2049,8 @@ With the Collector in place, the team added a synthetic probe that walked a requ
 | Measure | Before | After |
 |---|---|---|
 | Spans exported from applications | 100.8M/day | 50.4M/day (head 50%) |
-| Spans stored | 100.8M/day | 4.2M/day |
-| Trace storage | 48 GB/day raw | 2.0 GB/day raw |
+| Spans stored | 100.8M/day | About 4.2M/day, at the same mean spans per trace |
+| Trace storage | 48 GB/day raw | About 2.0 GB/day raw, at the same mean bytes per trace |
 | Error traces retained | 100% | 50% (all that head sampling lets through) |
 | Observability invoice | baseline | **-71%** |
 | Backend migration effort | 60 services re-instrumented | one exporter block |
@@ -2062,7 +2062,7 @@ The lesson the team wrote into its runbook is not about cost. It is that **every
 
 **Discussion questions:**
 
-1. The `span_metrics` connector reported 29% against a real 2.4%. Derive that number from the sampling policy, then explain why weighting spans by their `ot=th` adjusted count would have produced the right answer even downstream of the sampler.
+1. What is the error share among stored traces, and why does the same head-sampling weight on every retained span leave the measured ratio unchanged?
 2. Head sampling at 50% halved egress but also halved the error traces retained. Under what traffic and error-rate conditions is that trade wrong, and what would you change instead?
 3. The gateway scale-out broke tail sampling silently. Design a check — a metric, an assertion or a test — that would have caught it on the day of the scale-out rather than a fortnight later.
 4. Dual-emitting semantic conventions cost 6% more bytes for a week. Construct the case for and against making `<area>/dup` the permanent default across the estate.

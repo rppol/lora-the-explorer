@@ -24,7 +24,7 @@ Cross-region latency is not negligible. us-east-1 to eu-west-1 is approximately 
 
 **Mental model**: Think in two layers. The routing layer is global and cheap: it makes the "which region?" and "which pod?" decisions based on geography, health, and session affinity. The serving layer is local and expensive: it runs GPU inference, manages KV cache, and streams tokens. The routing layer must preserve GPU-level stickiness across its global view; the serving layer must never care about geography. These two concerns must not bleed into each other.
 
-**Why it matters**: Multi-region LLM serving is the infrastructure primitive that enables global SLAs, regulatory data residency compliance, and disaster recovery. The six case studies in this repo that reference it — ChatGPT, the LLM gateway, the GPU inference platform, the real-time translation service, the customer support bot, and the AI coding assistant — each depend on getting this topology right before any application-level optimization matters.
+Multi-region LLM serving affects regional availability, response time, and where customer data is processed. Section 14 applies the design to ChatGPT-style chat, code completion, an LLM gateway, real-time translation, and a GPU inference platform.
 
 **Key insight**: For LLM apps, "session affinity" is not a nicety — it is a performance primitive. A system that ignores KV cache locality and routes purely by load will burn 3–10× more GPU compute than necessary. GPU compute at $2–8/hour/H100 makes this a direct cost multiplier, not a theoretical concern.
 
@@ -38,7 +38,7 @@ Cross-region latency is not negligible. us-east-1 to eu-west-1 is approximately 
 
 **Async replication for user state; synchronous handling for in-flight requests**: User conversation history (the source of truth for resuming a session) must be durably stored in a cross-region replicated store (Redis Cluster with cross-region replication, or DynamoDB Global Tables). Async replication with a lag of 100–500 ms is acceptable because the primary serving path reads from the local replica. In-flight streaming responses must never be asynchronously replicated — they must be terminated and restarted on failover.
 
-**Active-active wastes capacity by design**: In a two-region active-active setup, each region must be provisioned to handle 100% of peak traffic in case the other region fails. This means 2× the GPU fleet for 1.0× of actual peak traffic. The capacity efficiency ratio is 50%. Active-passive with DNS failover achieves ~66% efficiency (one region at 100% normal load, standby at 33% warm idle). Single region with CDN edge achieves ~95% efficiency but loses regional availability.
+**Active-active wastes capacity by design**: In a two-region active-active setup, each region must be provisioned to handle 100% of peak traffic in case the other region fails. This means 2× the GPU fleet for 1.0× of actual peak traffic. The capacity efficiency ratio is 50%. With 100% primary capacity and 33% warm standby, active-passive uses about 75% of provisioned capacity at normal load. The standby must scale up to carry peak traffic after failover. Single region with CDN edge achieves ~95% efficiency but loses regional availability.
 
 **Model version consistency must be region-coordinated**: A phased rollout that deploys v3.1 in us-east-1 while eu-west-1 runs v3.0 will produce different outputs for identical prompts. Users whose sessions migrate across regions during failover see inconsistent behavior. Blue-green deployments must be coordinated across all regions before any traffic is shifted.
 
@@ -56,7 +56,7 @@ GPU clusters in 3+ regions. Anycast BGP or Cloudflare Load Balancing routes requ
 
 ### Strategy 3 — Active-Passive with DNS Failover
 
-Primary region handles all traffic. Secondary region is warm (model loaded, a fraction of GPUs active) but receives no user traffic. DNS TTL set to 60 seconds. On primary failure, Route 53 or Cloudflare DNS health-check-based failover updates the DNS record. RTO is 60–120 seconds (DNS TTL propagation + client retry). RPO is 0 for conversation history stored in cross-region replicated databases; the in-flight response at the moment of failure is lost.
+Primary region handles all traffic. Secondary region is warm (model loaded, a fraction of GPUs active) but receives no user traffic. DNS TTL set to 60 seconds. On primary failure, Route 53 or Cloudflare DNS health-check-based failover updates the DNS record. RTO is 60–120 seconds (DNS TTL propagation + client retry). Asynchronous replication can lose history writes that have not reached the secondary. The example allows 100 to 500 ms of lag. An unfinished response is separate from saved history.
 
 ### Strategy 4 — Regional Sharding by User Geography (GDPR-Driven)
 
@@ -66,10 +66,10 @@ EU users are permanently assigned to EU regions; US users to US regions. This is
 
 | Strategy | RTO | RPO | Cost Multiplier | Complexity | GPU Utilization | Data Residency |
 |----------|-----|-----|-----------------|------------|-----------------|----------------|
-| Single region + CDN | >10 min (region failure) | 0 (history in DB) | 1.0× | Low | ~90% | None |
-| Active-active anycast | 30–90 s | 0 | 2–3× | High | ~50% | Configurable |
-| Active-passive DNS | 60–120 s | 0 | 1.4–1.6× | Medium | ~65% | Configurable |
-| Regional sharding | 30–90 s (within region) | 0 | 1.5–2× | High | ~70% | Hard guarantee |
+| Single region + CDN | >10 min (region failure) | Depends on the history store | 1.0× | Low | ~90% | None |
+| Active-active anycast | 30-90 s | Async replication lag | 2–3× | High | ~50% | Configurable |
+| Active-passive DNS | 60-120 s | Async replication lag | 1.33× for a 33% standby | Medium | ~75% | Configurable |
+| Regional sharding | 30-90 s (within region) | Depends on the history store | 1.5–2× | High | ~70% | Hard guarantee |
 
 ---
 
@@ -132,7 +132,7 @@ The anycast LB picks the nearest healthy region while honoring `X-Session-ID`; i
        = 83                      = 83                      = 83
        |                         |                         |
        v                         v                         v
-  pod index 83 % 8 = 3     pod index 83 % 8 = 3     pod index 83 % 8 = 3
+  next ring slot: Pod 3     next ring slot: Pod 3     next ring slot: Pod 3
        |                         |                         |
        v                         v                         v
   +----------+              +----------+              +----------+
@@ -169,7 +169,7 @@ The anycast LB picks the nearest healthy region while honoring `X-Session-ID`; i
   t=30s eu-west-1 pod 3 has NO KV cache for this session (cache miss)
   |     Reads full conversation history from cross-region Redis
   |     Recomputes KV cache from conversation history (~500 ms)
-  |     Resumes generation from token N+1 (if client sent last_token_id)
+  |     Restarts generation because the partial answer is unavailable
   |
   t=31s Client receives first new token — failover complete
   |     Conversation continues in eu-west-1 for duration of session
@@ -251,7 +251,7 @@ import httpx
 class RegionStatus:
     name: str               # "us-east-1"
     endpoint: str           # "https://us-east-1.llm.internal"
-    gpu_capacity_pct: float # 0.0-1.0; fraction of GPUs not yet at max batch
+    gpu_capacity_pct: float # Used capacity as a fraction from zero to one.
     p50_latency_ms: float   # recent 50th-percentile inference latency
     healthy: bool           # health probe result
     gdpr_zone: str          # "EU" | "US" | "APAC" | "ANY"
@@ -273,7 +273,7 @@ class RegionRouter:
     4. Least-loaded fallback across any region
     """
 
-    CAPACITY_HEADROOM = 0.85   # reject a region if >85% GPU capacity used
+    CAPACITY_HEADROOM = 0.85   # prefer regions below 85% GPU use; use others only if none is below
     LATENCY_CEILING_MS = 500   # do not prefer regions above this p50 latency
 
     def __init__(self, regions: list[RegionStatus]):
@@ -286,28 +286,20 @@ class RegionRouter:
         session_home_region: Optional[str],  # where session was created
         user_data_residency: Optional[str],  # hard constraint: "EU" | None
     ) -> RegionStatus:
-        candidates = self._healthy_with_capacity()
-
+        candidates = [
+            region for region in self.regions
+            if region.healthy and (
+                user_data_residency is None or region.gdpr_zone in (user_data_residency, "ANY")
+            )
+        ]
         if not candidates:
-            # Last resort: any healthy region, ignore capacity
-            candidates = [r for r in self.regions if r.healthy]
-            if not candidates:
-                raise RuntimeError("All regions unhealthy — total outage")
+            raise RuntimeError("No healthy region meets residency requirements")
 
-        # Step 1: enforce data residency
-        if user_data_residency:
-            residency_candidates = [r for r in candidates
-                                    if r.gdpr_zone == user_data_residency
-                                    or r.gdpr_zone == "ANY"]
-            if residency_candidates:
-                candidates = residency_candidates
-            # If no residency-compliant region is healthy: raise — never route
-            # EU data to a non-EU region silently.
-            else:
-                raise RuntimeError(
-                    f"No healthy region for data residency zone "
-                    f"'{user_data_residency}' — cannot serve request"
-                )
+        with_headroom = [
+            region for region in candidates
+            if region.gpu_capacity_pct < self.CAPACITY_HEADROOM
+        ]
+        candidates = with_headroom or candidates
 
         # Step 2: prefer the session's home region (KV cache locality)
         if session_home_region:
@@ -326,11 +318,6 @@ class RegionRouter:
         # Step 4: global fallback — least loaded
         return min(candidates, key=lambda r: r.gpu_capacity_pct)
 
-    def _healthy_with_capacity(self) -> list[RegionStatus]:
-        return [
-            r for r in self.regions
-            if r.healthy and r.gpu_capacity_pct < self.CAPACITY_HEADROOM
-        ]
 ```
 
 ### Session Stickiness — BROKEN Version (Missing Session Affinity)
@@ -405,35 +392,24 @@ class StickyRouter:
 from enum import Enum
 
 class FailoverStrategy(Enum):
-    RESUME = "resume"   # client sends last_token_id; new region generates from N+1
+    RESUME = "resume"
     RESTART = "restart" # discard partial response; new region regenerates from scratch
 
 def decide_failover_strategy(
     tokens_delivered: int,
     total_estimated_tokens: int,
     session_history_bytes: int,
+    prefix_available: bool,
 ) -> FailoverStrategy:
     """
     Decide whether to resume or restart after a region failure mid-stream.
 
-    Resume is preferred when:
-    - Most of the response has been delivered (>70% complete)
-    - Conversation history is short (cheap to recompute KV cache)
-
-    Restart is preferred when:
-    - Early in the response (< 30% delivered) — user barely noticed
-    - History is long (resume requires loading and recomputing large context)
+    Resume requires the generated prefix through the last acknowledged token.
     """
     completion_fraction = tokens_delivered / max(total_estimated_tokens, 1)
-    history_is_large = session_history_bytes > 50_000  # ~12K tokens
-
-    if completion_fraction > 0.70 and not history_is_large:
+    if prefix_available and completion_fraction > 0.70 and session_history_bytes <= 50_000:
         return FailoverStrategy.RESUME
-    elif completion_fraction < 0.30:
-        return FailoverStrategy.RESTART
-    else:
-        # Mid-stream: default to restart for simplicity; resume if client supports it
-        return FailoverStrategy.RESTART
+    return FailoverStrategy.RESTART
 ```
 
 ### Model Weight Sync — Cross-Region Replication Strategy
@@ -514,7 +490,7 @@ def replicate_lora_adapter(
 | GPU cost multiplier | 1.0× | 2.0-3.0× | 1.4-1.6× | 1.5-2.0× |
 | Operational complexity | Low | High | Medium | Very High |
 | Data residency | Not guaranteed | Configurable | Configurable | Hard guarantee |
-| GPU utilization | ~90% | ~45-50% | ~65% | ~70% |
+| Capacity utilization | ~90% | ~45-50% | ~75% at 33% standby | ~70% |
 | KV cache hit rate | ~95% | ~90% (same-region) | ~95% (pre-failover) | ~95% |
 | Model version risk | Low | High (skew risk) | Low | Medium |
 
@@ -645,7 +621,7 @@ User_id is too coarse: one user may have 5 concurrent chat sessions that should 
 Active-active provides lower RTO (30–90 seconds vs 60–120 seconds), lower latency for geographically distributed users (requests served from local region vs all requests to primary), and higher availability SLA (99.99% vs 99.95%). The cost is 2–3× the GPU fleet because each region must handle 100% of peak traffic as a failover target, plus the engineering complexity of coordinating model deployments, session state replication, and GDPR routing enforcement globally. Active-passive is cheaper (1.4–1.6× multiplier) and simpler to operate, but the 60–120 second RTO is unacceptable for 99.99% SLA commitments and distant users always suffer the cross-region latency penalty.
 
 **Q: What is the RTO for a streaming LLM response when a region fails mid-stream?**
-RTO for in-flight streaming responses is 15–35 seconds in a well-designed active-active setup: approximately 5 seconds for the health probe to detect the failure, 10 seconds for anycast re-routing to propagate, and 5–20 seconds for the client to retry, reach the new region, load conversation history from cross-region Redis, recompute the KV cache, and resume generation. The KV cache cold start on the new region adds 100–500 ms per 1,000 tokens of conversation history. For active-passive with DNS failover, the RTO is 60–180 seconds. The in-flight response is always lost at the network layer — the question is only whether to resume from the last delivered token or restart generation.
+RTO for in-flight streaming responses is 15–35 seconds in a well-designed active-active setup: approximately 5 seconds for the health probe to detect the failure, 10 seconds for anycast re-routing to propagate, and 5–20 seconds for the client to retry, reach the new region, load conversation history and the saved generated prefix from cross-region Redis, recompute the KV cache, and resume generation (or restart it if the prefix was not saved). The KV cache cold start on the new region adds 100–500 ms per 1,000 tokens of conversation history. For active-passive with DNS failover, the RTO is 60–180 seconds. The in-flight response is always lost at the network layer — resume needs the exact generated prefix and its token offset. Otherwise the new pod restarts the answer.
 
 **Q: How would you enforce GDPR data residency in a multi-region routing layer?**
 Mint a JWT at authentication time that includes a `data_residency` claim (e.g., `"EU"` for users subject to GDPR). The routing proxy (Envoy, Nginx, or custom) validates this claim before forwarding the request and rejects any routing decision that would send an EU-tagged session to a non-EU pod. Critically, disable cross-region failover for EU-tagged sessions: serve a 503 with a `Retry-After` header rather than silently routing to us-east-1. Log every routing decision with the session's residency tag for audit purposes. Test failover paths explicitly: simulate eu-west-1 failure in staging and verify that EU user requests return 503 rather than reaching us-east-1.
@@ -657,7 +633,7 @@ Use S3 Cross-Region Replication with Replication Time Control (RTC), which guara
 Accelerator availability is regionally lopsided, so equal-sized regional clusters are almost always the wrong plan. No cloud publishes per-region GPU inventory, but the newest generations reliably land first and deepest in a few US regions, with narrower selection and tighter quotas elsewhere — so an active-active topology built on identical clusters over-provisions the capacity-constrained regions relative to their demand while under-provisioning the dense ones. Size each region from its own traffic share plus failover headroom, and derive the headroom explicitly: a region carrying 15% of normal traffic that must absorb 33% when the other two fail needs 33/15 = 2.2x its steady-state capacity. Then check that number against the quota you can actually obtain in that region — the answer often requires a capacity reservation or a multi-month commitment, and that constraint, not the arithmetic, is what decides the topology.
 
 **Q: What happens to a user's conversation if the pod serving it crashes mid-generation?**
-The streaming HTTP/2 connection is reset (RST). The client should implement retry with exponential backoff (50 ms base, 2× multiplier, max 10 seconds, with jitter) and resend the request with the same session_id header and a `last_token_index` indicating how many tokens were received. The routing proxy, using consistent hashing, maps the session_id to the next healthy pod in the ring (the failed pod has been ejected from the health pool). The new pod reads the full conversation history from Redis, recomputes the KV cache, and if `last_token_index` is provided, resumes generation from token N+1. The resume strategy is only worthwhile if >70% of the response was delivered; otherwise restart generation from scratch to avoid incoherent partial sentences.
+Reconnect with the same session ID. The replacement pod loads saved conversation history and rebuilds the KV cache. To resume the answer, the pod also needs the generated prefix through the last acknowledged token. With only conversation history and a token index, restart generation.
 
 **Q: How do you handle model version skew across regions during a phased rollout?**
 Use a global deployment gate: before shifting any traffic to a new model version, require that all regions have successfully loaded the new weights and passed inference health checks. Implement a DynamoDB Global Table entry with `current_model_version` and `deploying_model_version` fields. A region only marks itself as deployment-complete after loading weights and passing smoke tests. The traffic shift (DNS weight change or anycast policy update) is a single atomic operation that occurs only after all regions confirm readiness. Monitor for version skew during rollout using a Datadog metric `llm.model_version` tagged by region — alert if any two regions serving traffic differ by version.
@@ -698,7 +674,7 @@ Use S3 Cross-Region Replication with Replication Time Control (RTC) which guaran
 
 7. **Track KV cache hit rate as a first-class infrastructure metric.** A healthy multi-region deployment with sticky routing should see >90% cache hit rate in steady state. Instrument this metric per region and per model. A sudden drop in cache hit rate (e.g., after a rolling pod restart or routing configuration change) indicates that session affinity has broken and GPU costs will spike within hours.
 
-8. **Implement client-side retry with last_token_index for streaming resilience.** Clients should track how many tokens they have received from a streaming response. On connection reset, retry with `X-Last-Token-Index: N` so the new region can resume generation from token N+1 rather than restarting. This halves the user-visible disruption for mid-stream failures. Without this, every regional failover event produces a visible "response disappeared and restarted" experience.
+8. **Retry interrupted streams.** Use the token index to locate the resume point only when the destination can recover the generated prefix. Otherwise restart the answer.
 
 9. **Use LoRA adapters instead of full fine-tuned weights for multi-tenant multi-region serving.** A 70B base model (140 GB) replicated to 3 regions costs 420 GB of storage plus ~6 minutes of replication time. Ten customer LoRA adapters at 300 MB each total 3 GB — replicating all ten simultaneously takes under 30 seconds. Design adapter-per-tenant architectures that hot-swap adapters at inference time rather than maintaining separate full-model copies per customer.
 
@@ -724,7 +700,7 @@ The gateway's regional deployment follows the active-active pattern described in
 
 ### Real-Time Translation — Latency-Critical Routing
 
-The real-time translation case study (see [design_real_time_translation.md](../design_real_time_translation.md)) represents the most latency-sensitive workload in this repo: users expect sub-300 ms end-to-end latency for live speech translation. At this latency budget, the routing decision itself must complete in under 5 ms, and cross-region RTT (85–170 ms) consumes more than half the budget before inference even begins.
+The real-time translation case study (see [design_real_time_translation.md](../design_real_time_translation.md)) represents the most latency-sensitive workload in this repo: users expect sub-300 ms end-to-end latency for live speech translation. At this latency budget, the routing decision itself must complete in under 5 ms, and cross-region RTT of 85 to 170 ms consumes about 28% to 57% of the budget before inference.
 
 The real-time translation architecture is therefore forced into the strictest form of geographic routing: a user's requests must always land in the nearest region, with no cross-region fallback allowed (the 85+ ms penalty makes translation unusable). Regional isolation is enforced at the DNS layer with very short TTLs (30 seconds) and at the application layer via the `home_region` JWT claim. GPU capacity planning for this use case must assume that regional failures will result in service degradation (translation becomes unavailable in that geography) rather than cross-region failover — the latency cost of failover exceeds the usability threshold. This is the edge case where the analysis in Section 9's "When NOT to use active-active" applies: the multi-region topology cannot actually rescue the user experience when latency is this tight.
 

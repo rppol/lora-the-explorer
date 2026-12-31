@@ -108,7 +108,7 @@ Every write goes through the cache to the database synchronously.
 2. Cache writes to DB synchronously.
 3. Return success only after DB confirms.
 
-**Pros:** Cache is always consistent with DB; no stale reads after writes.
+**Pros:** A successful write waits for the database. A read can see the new cache value before the database confirms it.
 **Cons:** Write latency doubles; cache holds data that may never be read again (cache pollution).
 
 **Best for:** Write-heavy + read-heavy workloads where consistency is critical (e.g., financial ledgers, inventory).
@@ -252,7 +252,7 @@ sequenceDiagram
     Note over App,DB: Synchronous — write only completes after both confirm
 ```
 
-The write only returns success once the database has confirmed, so cache and DB are never out of sync — at the cost of doubled write latency.
+The cache can expose the new value before the database confirms the write. The application reports success after confirmation.
 
 ### Write-Back Flow
 
@@ -551,9 +551,9 @@ A: LFU is better when access patterns have long-lived "hot" keys that are not ne
 A: Redis uses a single-threaded event loop (I/O multiplexing via epoll/kqueue) avoiding lock contention. Since most operations are O(1) or O(log n) in-memory, CPU is rarely the bottleneck — network I/O is. Redis 6+ added threaded I/O for reading/writing, keeping command processing single-threaded.
 
 **Q: What is the difference between write-through and write-back?**
-**Short:** Write-through writes to cache and DB synchronously; write-back writes to cache and flushes to DB later.
+**Short:** Write-through waits for the database before it reports success, while write-back flushes the cache update to the database later.
 
-A: Write-through: writes go to cache AND DB synchronously — strong consistency, higher write latency. Write-back: writes go to cache only, DB is updated asynchronously — lower latency, risk of data loss.
+A: Write-through: writes go to the cache and database before success, which adds write latency. Write-back: writes go to cache only, DB is updated asynchronously — lower latency, risk of data loss.
 
 **Q: How would you design a cache for a leaderboard?**
 **Short:** A leaderboard cache is best built with a Redis sorted set, giving O(log n) rank and range queries.
@@ -728,7 +728,7 @@ flowchart LR
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     tweet(["New tweet"]) --> check{"Follower count?"}
-    check -->|"under 10k"| write("Fan-out on write<br/>sync push to feeds")
+    check -->|"under 10k"| write("Fan-out on write<br/>async push to feeds")
     check -->|"10k to 1M"| degraded("Fan-out on write<br/>async, lower priority")
     check -->|"over 1M"| read("Fan-out on read<br/>merge live, skip push")
 
@@ -744,7 +744,7 @@ flowchart LR
     class feed,l1 base
 ```
 
-Below 10k followers the tweet is pushed synchronously to every follower's feed; between 10k and 1M it is still pushed but asynchronously and lower-priority; above 1M followers (~1000 accounts) fan-out is skipped entirely and the timeline read merges celebrity tweets live from the L1 cache.
+The Kafka worker pushes the tweet to each follower's feed asynchronously for authors with up to 1M followers. The design assigns lower priority from 10k to 1M followers. Above 1M followers, reads merge celebrity tweets from the L1 cache.
 
 ### Implementation
 
@@ -838,7 +838,7 @@ Read the two blocks together: at 25s out only the unlucky-tail readers refresh (
 | Strategy           | Fan-out on Write | Fan-out on Read | Hybrid (chosen)  |
 |--------------------|------------------|-----------------|------------------|
 | Read latency       | ~5ms             | ~80ms           | ~15ms p50        |
-| Write amplification| O(followers)     | O(1)            | O(min(F, 10k))   |
+| Write amplification| O(followers)     | O(1)            | O(F) for push, O(1) for pull   |
 | Storage cost       | High (duplicated)| Low             | Medium           |
 | Celebrity scaling  | Broken           | Fine            | Fine             |
 | Code complexity    | Low              | Low             | High             |
@@ -935,7 +935,7 @@ Write-through synchronously updates cache on every write, blocking the producer.
 Each shard has a replica; Redis Cluster promotes it after the primary misses `cluster-node-timeout` (15s by default) plus about a second for the replica election. During failover, timeline reads on affected users fall back to DB reconstruction, protected by the per-key mutex to prevent stampede. The 800-tweet cap keeps reconstruction queries bounded.
 
 **Q: What's the memory cost per user timeline?**
-800 tweet IDs at 8 bytes each = 6.4KB raw, ~12KB with sorted-set overhead. 200M active users x 12KB = 2.4TB minimum. We provision 38TB to allow oversize celebrity-merge buffers and inactive user retention (last 30 days).
+800 tweet IDs at 8 bytes each = 6.4KB raw, ~12KB with sorted-set overhead. 200M active users x 12KB = 2.4TB minimum. The cluster uses 38 TB of its 50 TB budget, including celebrity-merge buffers and 30 days of inactive user retention.
 
 **Q: How do you decide the celebrity threshold of 10k?**
 Empirically: at 10k followers, fan-out completes in < 500ms with our Kafka throughput. Beyond 1M followers, fan-out latency exceeds the user's expected freshness window, and storage cost becomes prohibitive. Between 10k and 1M, fan-out is degraded (async, lower priority) but still pre-computed.

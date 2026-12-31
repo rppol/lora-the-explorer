@@ -25,11 +25,11 @@
 
 > **One-line analogy**: Thread-Safe Singleton is like ensuring only one president is inaugurated even if two election processes run simultaneously — you need coordination mechanisms to prevent two simultaneous "winners."
 
-**Mental model**: In single-threaded code, lazy Singleton is simple: check if instance is null, create if so, return it. With multiple threads, two threads can simultaneously pass the null check, both create instances, and return different objects — breaking the guarantee. The solutions range from eager initialization (create instance at class loading, before threads start) to double-checked locking with volatile (minimize synchronization overhead).
+**Mental model**: In single-threaded code, lazy Singleton is simple: check if instance is null, create if so, return it. With multiple threads, two threads can simultaneously pass the null check, both create instances, and return different objects — breaking the guarantee. The solutions range from eager initialization (create the instance when the class initializes) to double-checked locking with volatile (minimize synchronization overhead).
 
 **Why it matters**: Thread safety is invisible until it causes a production bug — often intermittent, hard to reproduce. Understanding the five thread-safe Singleton implementations (eager, synchronized method, DCL + volatile, Bill Pugh holder, enum) is a core Java concurrency interview topic.
 
-**Key insight**: The enum Singleton is the default (Effective Java Item 3): the JVM makes it thread-safe, serialization-safe and reflection-safe. When the class cannot be an enum, the Bill Pugh Holder Idiom gives lazy initialization through a nested class, with no synchronization overhead, because the JVM's class-loading lock makes it thread-safe.
+**Key insight**: The enum Singleton is the default (Effective Java Item 3): the JVM makes it thread-safe, serialization-safe and reflection-safe. When the class cannot be an enum, the Bill Pugh Holder Idiom uses synchronized initialization of a nested class to create the instance on first use.
 
 ---
 
@@ -495,7 +495,7 @@ Generally, you should not. Let Spring manage all beans as singletons. However, c
 - **Connection pool managers** — A HikariCP `HikariDataSource` is usually created once per JVM: as a Spring singleton bean, or in plain Java behind a holder-idiom field. The Bill Pugh Holder idiom ensures that under concurrent startup (multiple threads calling `getPool()` simultaneously), only one pool is created.
 - **Distributed configuration clients** — Config clients (Consul client, etcd client, Spring Cloud Config client) are Singletons: one instance holds the live config snapshot and propagates changes to all in-process subscribers. Thread safety is critical because config can be updated concurrently with reads.
 - **API gateway rate-limiter registry** — A `RateLimiterRegistry` Singleton manages per-client token buckets. Thread safety is required as hundreds of threads check and decrement counters simultaneously.
-- **Scaling caveat** — At system scale, a Singleton guarantees one instance per JVM process. With 20 replicas, you have 20 singletons. State that must be globally unique requires a distributed coordination layer (Redis, etcd), not a local Singleton.
+- **Scaling caveat** — A classic Singleton has one instance per defining class loader that initializes it. With one such loader per replica, 20 replicas have 20 instances. State that must be globally unique requires a distributed coordination layer (Redis, etcd), not a local Singleton.
 
 ---
 
@@ -507,9 +507,9 @@ Generally, you should not. Let Spring manage all beans as singletons. However, c
 Without `volatile`, the JVM can reorder object construction steps so the reference is published before the constructor runs. Another thread reading the non-null reference gets a partially constructed object.
 
 **Q: What makes the Holder idiom better than DCL?**
-**Short:** Holder relies on the JVM's inherently synchronized class loading, achieving thread safety with zero runtime overhead.
+**Short:** The JVM synchronizes the holder's first initialization, so the getter needs no explicit lock.
 
-Holder relies on JVM class loading (which is inherently synchronized) rather than explicit `synchronized` blocks or `volatile`. It achieves the same thread safety with no runtime overhead and is harder to implement incorrectly.
+The JVM synchronizes the holder's first initialization. It can skip the initialization lock on later calls once the holder class is initialized. The getter uses neither an explicit `synchronized` block nor a `volatile` field.
 
 **Q: How does Enum prevent serialization attacks?**
 **Short:** Enum deserialization uses Enum.valueOf instead of the constructor, always returning the existing singleton constant.
@@ -540,7 +540,7 @@ Every call to `getInstance()` acquires the method-level lock, including the mill
 
 ---
 
-**Q: Why is class loading in Eager Initialization considered thread-safe without any explicit lock?**
+**Q: Why is class initialization in Eager Initialization thread-safe without any explicit lock?**
 **Short:** Per JLS 12.4.2, class initialization, including static field initializers, is synchronized by the JVM through a per-class lock.
 
 The JVM initializes a class's static fields when the class is first initialized, on its first active use, and JLS 12.4.2 guarantees that class initialization itself is thread-safe — the JVM uses a per-class initialization lock so only one thread can run a class's static initializers, and every other thread requesting that class blocks until initialization completes. This means `private static final EagerSingleton INSTANCE = new EagerSingleton();` is created exactly once, before any thread can observe a partially-constructed instance, with zero explicit synchronization code required. It's the same underlying JVM guarantee that makes the Holder idiom work for lazy initialization.
@@ -590,6 +590,6 @@ Spring's default `@Scope("singleton")` guarantees exactly one bean instance per 
 ---
 
 **Q: At system scale, why doesn't a classic Singleton guarantee global uniqueness across a fleet of service replicas?**
-**Short:** A Singleton only guarantees one instance per JVM process, so 20 replicas produce 20 separate singletons.
+**Short:** Each defining class loader can have its own Singleton, so a fleet cannot share one through the pattern.
 
-A Singleton's guarantee is scoped to a single JVM process — with 20 horizontally-scaled service replicas, each running its own JVM, you have 20 independent singleton instances, not one shared instance across the fleet. State that genuinely must be globally unique — a distributed lock, a global counter, a single source of truth for configuration — requires a distributed coordination layer like Redis or etcd, because no in-process pattern can enforce uniqueness across process boundaries. This is the scaling caveat every connection-pool-manager or rate-limiter-registry Singleton example in this module implicitly assumes: correct within one JVM, and only within one JVM.
+A classic Singleton has one instance per defining class loader that initializes it. With one such loader in each of 20 JVMs, the fleet has 20 independent instances. State that genuinely must be globally unique — a distributed lock, a global counter, a single source of truth for configuration — requires a distributed coordination layer like Redis or etcd, because no in-process pattern can enforce uniqueness across process boundaries. This is the scaling caveat every connection-pool-manager or rate-limiter-registry Singleton example in this module implicitly assumes: correct within one JVM, and only within one JVM.

@@ -5,10 +5,8 @@ How independent processes agree on who goes first when everyone wants the same t
 
 ## 1. Concept Overview
 
-Coordination and contention is the study of what happens when two or more independent
-processes — separate machines, separate threads, separate browser tabs — try to read,
-modify, or claim the same piece of shared state at (nearly) the same instant. A single
-process never has this problem: its own call stack imposes an order. Distributed systems
+Contention occurs when callers try to modify or claim the same state at the same time.
+Callers can be threads, processes, or browser tabs. Distributed systems
 have no shared call stack, so "who goes first" has to be manufactured deliberately, with
 a mechanism, or it will be decided by accident — by whichever request's network packet
 happens to arrive a few milliseconds earlier.
@@ -351,22 +349,18 @@ def process_payout(account_id: str, amount_cents: int) -> None:
 ```
 
 ```sql
--- apply_payout_if_current: the write only succeeds if this token is
--- not lower than the highest one this account has ever accepted. A resumed,
--- long-paused caller with an old token loses this comparison every time.
+-- Reject a token lower than the highest token this row has accepted.
 UPDATE accounts
 SET balance = :new_balance,
     last_fencing_token = :fencing_token
 WHERE account_id = :account_id
   AND last_fencing_token <= :fencing_token;
--- 0 rows affected => the caller's lease has been superseded; abort.
+-- Abort if the update affects zero rows.
 ```
 
-The fix costs one extra column (`last_fencing_token`) and one extra predicate on an
-existing `UPDATE`. In exchange, it closes the window completely: even a caller that is
-paused for minutes and resumes with full confidence that it still holds the lock cannot
-corrupt the account, because the account itself — not the lock, not the caller — is the
-thing that says no.
+The resource rejects an older token once it accepts a higher one. A new lease
+by itself leaves the resource's stored token unchanged. Until the resource sees
+the new token, it can still accept a write with the old token.
 
 ### 6.2 Optimistic Concurrency with a Version Column
 
@@ -947,11 +941,8 @@ flowchart LR
 **1. Virtual waiting room (§4.8).** Every one of the 500,000 initial requests hits a
 lightweight admission gate first — not the seat map, not the database. The gate uses a
 token-bucket (see [Rate Limiting §4](../rate_limiting/rate_limiting.md)) sized to the
-checkout system's actual sustainable throughput, admitting perhaps 2,000 concurrent
-shoppers into the seat-selection experience at a time. Everyone else sees a live position
-counter. This single decision is what makes every mechanism downstream tractable — the
-seat inventory never sees more than a few thousand concurrent contenders instead of half a
-million.
+checkout system's sustainable admission rate. Everyone else sees a live position
+counter. A separate limit on active shoppers needs a count of admissions and departures.
 
 **2. Hold-with-TTL on seat selection (§4.4).** Selecting a seat doesn't buy it — it claims
 an 8-minute hold via the same atomic conditional pattern as §6.2:
@@ -966,17 +957,14 @@ RETURNING fencing_token;  -- the session keeps this as :token_from_hold for chec
 ```
 
 **3. Fencing-token enforcement at checkout.** Payment success converts a hold to a sale, but
-only if the hold's fencing token still matches — exactly §6.1's pattern, applied here to
-stop a buyer whose 8-minute hold *just* expired (their browser tab was paused, or their
-payment step took 8 minutes and 4 seconds) from completing a purchase against a seat that
-the expiry sweep has already released to someone else:
+only when the hold still has the matching token and its deadline has not passed at the sale check.
 
 ```sql
 UPDATE seats
 SET status = 'sold', held_by = NULL
 WHERE seat_id = :seat_id AND held_by = :session_id
-  AND fencing_token = :token_from_hold AND status = 'held';
--- 0 rows affected => hold expired and was reassigned; payment must be voided, not committed
+  AND fencing_token = :token_from_hold AND status = 'held'
+  AND held_until > clock_timestamp();
 ```
 
 **4. Expiry sweep.** A background worker scans `WHERE status = 'held' AND held_until <
@@ -1000,13 +988,13 @@ mechanics themselves.
 |---|---|---|
 | Waiting room admits by token bucket, not FIFO ticket number | Simpler, no need to persist arrival order for 500,000 sessions | Admission order isn't strictly first-come-first-served under bursty arrival |
 | 8-minute hold TTL, not shorter | Real checkout (address, payment) rarely completes faster; a too-short TTL causes routine involuntary hold loss (§10's TTL pitfall) | Legitimately interested buyers can occupy a seat for 8 minutes without paying |
-| Fencing token re-checked at payment commit, not just at hold acquire | Closes the exact GC-pause-style window from §5.1 — a paused checkout tab resuming after expiry must not silently commit | One extra conditional check on the highest-value write in the whole flow |
+| Token and deadline checked at sale | Expired and reassigned holds fail the update | One extra conditional check on the highest-value write in the whole flow |
 | Seat inventory sharded by section, not a single table | 50,000 rows split across sections spreads write contention across partitions instead of funneling every hold attempt through one table's lock manager | More complex cross-section "any available seat" queries for flexible buyers |
 
 ### Metrics and Results (Illustrative)
 
-- Admission gate throughput: ~2,000 concurrent active shoppers sustained, buyers behind the
-  gate see accurate position updates every few seconds.
+- Track admissions per second and active shopper count separately. A separate concurrency control caps the active count.
+  Buyers behind the gate see position updates every few seconds.
 - Hold-conflict rate at checkout: under 1% of holds fail the fencing-token re-check, nearly
   all attributable to buyers who let an 8-minute hold lapse rather than to a race.
 - Zero oversells: the fencing-token-guarded `UPDATE` makes a double-sale of one seat

@@ -186,7 +186,7 @@ int resolve(int cell) {
 
 ### The off-by-one trap: a ladder's top landing exactly on a snake's head
 
-Two jumps, entered independently, can collide in a way that's invisible reading either one alone: `new Jump(10, 50)` (a ladder, since `end > start`) and `new Jump(50, 30)` (a snake, since `end < start`). Neither jump is malformed by itself — cell 50 is a perfectly legal ladder top, and a perfectly legal snake head. The bug only exists in the *pair*: land on 10, climb the ladder to 50, and 50 is simultaneously a snake's mouth. Under single-hop resolution this "just" produces a surprising double-move-in-one-turn if left unvalidated; under a chained resolver (see above) a symmetric version of the same collision is exactly what produces the infinite loop. `Board`'s constructor validates against this directly — after collecting every jump's `start`, it checks every jump's `end` against that same set, and rejects the board if any coincide:
+Two jumps, entered independently, can collide in a way that's invisible reading either one alone: `new Jump(10, 50)` (a ladder, since `end > start`) and `new Jump(50, 30)` (a snake, since `end < start`). Neither jump is malformed by itself — cell 50 is a perfectly legal ladder top, and a perfectly legal snake head. The bug only exists in the *pair*: land on 10, climb the ladder to 50, and 50 is simultaneously a snake's mouth. Single-hop resolution stops at 50. A chained resolver would continue to 30. If the snake led back to 10 instead, the chained resolver would loop. `Board`'s constructor validates against this directly — after collecting every jump's `start`, it checks every jump's `end` against that same set, and rejects the board if any coincide:
 
 ```java
 Set<Integer> starts = map.keySet();
@@ -281,7 +281,7 @@ The player who just moved is re-queued at the back with `turnOrder.offer(current
 
 ## Sample Output
 
-Real output from `java SnakeAndLadder.java` (seeded `Random(42)` for the single die), trimmed to the turn-loop highlights — the full run is one line per turn plus a line per jump triggered:
+Output from the compiled `SnakeAndLadder` main class (seeded `Random(42)` for the single die). The excerpt omits some turns:
 
 ```
 === 1. Classic board, single die, exact-landing rule ===
@@ -371,7 +371,7 @@ After collecting every jump keyed by its `start`, the constructor checks every j
 **Q: Two jumps are each individually legal — a ladder from 10 to 50, a snake from 50 to 30. Why does building a `Board` with both reject them?**
 **Short:** cell 50 is simultaneously the ladder's destination and the snake's origin, which is exactly the chain-adjacency hazard.
 
-Neither jump is malformed in isolation: 50 is a perfectly ordinary ladder top, and a perfectly ordinary snake head. The problem only exists in the pair — a player climbing the ladder to 50 would immediately be sitting on a snake's mouth, which under single-hop resolution is at best a surprising double-move and under a chained resolver is precisely the shape that produces a cycle if the snake's tail ever pointed back toward 10. `Board` rejects the combination outright rather than trying to define "correct" behavior for it.
+Neither jump is malformed in isolation: 50 is a perfectly ordinary ladder top, and a perfectly ordinary snake head. The problem is at cell 50, where the ladder ends and the snake starts. One lookup stops at 50. Following the chain reaches 30, or loops if the snake leads back to 10. `Board` rejects the combination outright rather than trying to define "correct" behavior for it.
 
 **Q: Why is `Jump`'s type (`SNAKE` vs `LADDER`) derived from `start` and `end` instead of passed in as a constructor argument?**
 **Short:** deriving it from `end > start` makes a snake pointing the wrong direction structurally impossible, not just checked for.
@@ -414,14 +414,14 @@ Right now `Board.resolve()` assumes every effect is "move the player to a differ
 If validation lived in `BoardFactory` instead, a `Board` constructed any other way (a test building a board by hand, a future board-editor UI calling `new Board(...)` directly) would silently skip every check — duplicate starts, out-of-range jumps, chain-adjacency collisions — and `SnakeAndLadderGame` would have no way to tell a validated board from an unvalidated one, since both are the same `Board` type. Putting every check in the constructor makes "a `Board` object exists" and "this board is legal" the same fact, unconditionally, regardless of how it was built. `BoardFactory` exists purely for convenience — a fixed classic layout, or a randomized-placement retry loop — not for correctness.
 
 **Q: `BoardFactory.randomBoard()` retries on a placement collision instead of failing immediately — what's the tradeoff, and when does it actually fail?**
-**Short:** it retries up to 10,000 attempts before giving up, trading a little wasted work for a much higher success rate on modest boards.
+**Short:** The factory throws if 10,000 placement attempts leave any jump unplaced.
 
-Randomly picking two cells and hoping they don't collide with an already-placed jump's start or end gets less likely to succeed as more jumps are already placed on a fixed-size board — a naive single-attempt-per-jump approach would fail far more often than necessary on, say, a 10×10 board with 10 total jumps, where collisions are common but far from unavoidable. Retrying inside the loop (bounded at 10,000 attempts total, not per-jump) absorbs that flakiness for free; it only throws `IllegalStateException` when the requested `snakeCount + ladderCount` is genuinely too large to fit the board at all, which is the caller's configuration error to fix, not a transient one retrying further would resolve.
+Randomly picking two cells and hoping they don't collide with an already-placed jump's start or end gets less likely to succeed as more jumps are already placed on a fixed-size board — a naive single-attempt-per-jump approach would fail far more often than necessary on, say, a 10×10 board with 10 total jumps, where collisions are common but far from unavoidable. `randomBoard()` throws `IllegalStateException` if it cannot place all jumps in 10,000 attempts total. Even a feasible layout can exhaust that limit if the draws keep reusing endpoints.
 
 **Q: Why does `SnakeAndLadderGame.playTurn()` notify observers about the move and the jump as two separate calls (`onMove` then `onSnakeBite`/`onLadderClimb`) instead of one combined event?**
-**Short:** a move happens on every turn; a jump only sometimes does, and an observer may only care about one of the two.
+**Short:** The move event reports the dice landing, and a separate snake or ladder event reports any jump to the final cell.
 
-Every successful turn produces a move (dice-roll-driven), but only some of those moves land on a cell with a jump. Splitting the notification means an observer that only cares about snake bites (say, a "close call" highlight reel) doesn't have to filter every plain move out of a combined event, and an observer that wants a complete positional trail doesn't miss anything by only listening to `onMove`. It also mirrors how the game is actually experienced: the dice roll and the resulting slide happen as two visually distinct beats, not one.
+Every successful turn produces a move (dice-roll-driven), but only some of those moves land on a cell with a jump. An observer can listen just for snake bites. To reconstruct the full position trail, it needs `onMove` and the snake and ladder callbacks. It also mirrors how the game is actually experienced: the dice roll and the resulting slide happen as two visually distinct beats, not one.
 
 **Q: How does the classic board's jump layout in `BoardFactory.classicBoard()` satisfy the chain-adjacency rule, and how would you check a new layout does too before shipping it?**
 **Short:** none of its ten jump endpoints coincide with any of its ten jump starting cells — verified by comparing the two sets directly.
@@ -429,6 +429,6 @@ Every successful turn produces a move (dice-roll-driven), but only some of those
 The five ladder starts (4, 13, 33, 63, 71) and five snake starts (17, 54, 62, 89, 98) form one ten-element start set; the five ladder ends (25, 46, 49, 81, 91) and five snake ends (7, 34, 19, 68, 28) form a separate end set, and the two sets share no elements — which is exactly what `Board`'s constructor checks programmatically rather than by inspection. The general technique for validating any new hand-authored layout before shipping it is the same check the constructor already performs: compute the start set, then confirm no end value is a member of it; `Board`'s constructor doing this automatically means a bad hand-authored layout fails loudly at test time rather than shipping and surfacing as a runtime surprise.
 
 **Q: What would break if `Player.position` were mutated directly by an observer instead of only by `SnakeAndLadderGame`?**
-**Short:** the turn loop's own bookkeeping (win detection, re-queueing) would desynchronize from the player's actual board position.
+**Short:** An `onDiceRolled()` mutation can change the starting cell, while `playTurn()` overwrites an `onMove()` mutation before the win check.
 
-`playTurn()` decides whether to declare a winner and whether to re-queue the current player based on `current.position` immediately after it sets that field — if an observer's `onMove()` callback (invoked in that same method, before those checks) mutated `position` again, the win check would evaluate against a position `playTurn()` never actually computed or validated through `board.resolve()`, silently bypassing the win rule and the jump table entirely. Observers are notified, not given write access, specifically so the engine's own state transitions stay the single source of truth — the same reasoning `TaskHandle` in [`TaskScheduler.md`](TaskScheduler.md) uses to avoid handing callers a mutable reference to scheduler-internal state.
+`onDiceRolled()` runs before `playTurn()` reads the player's position to compute the target, so a callback could change the starting cell. `playTurn()` assigns `resolved` after `onMove()` and the jump callbacks. That assignment overwrites their changes before the win check. Passing a snapshot would keep callbacks from changing the live player.

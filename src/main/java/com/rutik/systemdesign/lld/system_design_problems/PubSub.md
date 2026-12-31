@@ -35,13 +35,13 @@ Interviewers phrase it as "design a pub-sub system", "design a message queue lik
 ### Functional
 1. Create topics with a fixed number of partitions.
 2. `publish(topic, key, payload)` returns the partition and offset; messages with the same key are delivered in publish order.
-3. Consumer groups: within a group each message goes to one member; each group independently receives every message (fan-out).
+3. Consumer groups divide each topic's partitions among their members. Each group can read the retained messages independently.
 4. Consumers pull batches with `poll(max)` and `commit()` their progress.
 5. When a member joins or leaves, partitions are reassigned and the new owner resumes from the last committed offset.
 6. Retention: keep the last N messages per partition.
 
 ### Non-Functional
-1. Publish O(1) and poll O(batch size). The `ArrayList` in the listing misses the first goal once retention is full, see [Implementation](#implementation).
+1. The design targets amortized O(1) per publish. The demo takes O(n) per publish at capacity, where n is the retained partition size. A partition read takes O(batch size).
 2. Thread-safe publish from many threads; each consumer used by one thread.
 3. At-least-once delivery for a group that stays inside retention: no committed-then-lost messages; duplicates are possible after a failure.
 4. A slow group must not slow down publishers or other groups.
@@ -311,14 +311,14 @@ All three `user-1` events land on partition 0 at offsets 0, 1, 2, so any consume
 Ordering exists only within a partition. A key hash sends every event of `order-42` to the same partition, where offsets fix their order, and the group assigns that partition to a single member. Ordering breaks if the producer retries out of order (Kafka uses idempotent producers with sequence numbers for this), if the partition count changes and the key moves, or if the consumer processes one partition's batch on several threads.
 
 **Q: What is the difference between a consumer group and a subscription to a topic?**
-**Short:** Members of one group share the topic's partitions so each message goes to one member, while separate groups each receive every message.
+**Short:** Members of one group divide the partitions, while separate groups each keep their own read position.
 
-A consumer group is a queue over the topic: billing has three members, each owns some partitions, and each message goes to the member that owns its partition. A second group, email, keeps its own offsets and sees all messages again. That is how one log serves both work-sharing and fan-out without copying messages per subscriber.
+A consumer group is a queue over the topic: billing has three members, each owns some partitions, and each message goes to the member that owns its partition. A second group, email, keeps its own offsets and reads the retained messages independently. That is how one log serves both work-sharing and fan-out without copying messages per subscriber.
 
 **Q: Why does committing the offset after processing give at-least-once and not exactly-once?**
-**Short:** If the consumer crashes after processing but before committing, the next owner resumes from the old offset and processes those messages again.
+**Short:** If a consumer crashes after processing and before committing, the next owner can process the same retained messages again.
 
-With commit-after-processing a consumer crash loses no message, because a message is only marked done after its effect happened. Retention can still drop messages that a slow group has not read. The gap between effect and commit is where duplicates come from. Make consumers idempotent (dedupe by message ID, or upsert by business key), or store the offset in the same transaction as the result, which turns the effect and the commit into one atomic step.
+Commit-after-processing lets a consumer retry messages that remain in retention after a crash. Retention can still drop unprocessed messages. The gap between effect and commit is where duplicates come from. Make consumers idempotent (dedupe by message ID, or upsert by business key), or store the offset in the same transaction as the result, which turns the effect and the commit into one atomic step.
 
 **Q: Why can't a consumer group use more consumers than partitions?**
 **Short:** Each partition is read by at most one member of a group to keep order, so members beyond the partition count get no partitions and sit idle.
@@ -338,7 +338,7 @@ A push broker must track each subscriber's capacity, buffer when it falls behind
 **Q: What happens during a rebalance, and why is it disruptive?**
 **Short:** Partition ownership moves between members; uncommitted work on moved partitions is redone, and with eager rebalancing every member stops consuming until the new assignment is set.
 
-On join or leave, the group computes a new assignment. A member losing a partition must stop reading it, and its uncommitted messages will be re-read by the new owner. Eager protocols revoke all partitions from all members first, pausing the whole group. Kafka's cooperative-sticky assignor moves only the partitions that must move, so most members keep consuming. The KIP-848 protocol, GA since Kafka 4.0 for consumers that set `group.protocol=consumer`, moves the assignment to the broker and is also incremental. Commit before giving up a partition to cut redelivery.
+On join or leave, the group computes a new assignment. A member losing a partition must stop reading it, and the new owner can re-read its uncommitted messages if they remain in retention. Eager protocols revoke all partitions from all members first, pausing the whole group. Kafka's cooperative-sticky assignor moves only the partitions that must move, so most members keep consuming. The KIP-848 protocol, GA since Kafka 4.0 for consumers that set `group.protocol=consumer`, moves the assignment to the broker and is also incremental. Commit before giving up a partition to cut redelivery.
 
 **Q: How do you handle a message that always fails processing (a poison message)?**
 **Short:** Retry a bounded number of times, then publish it to a dead-letter topic and commit past it, so the partition keeps moving.

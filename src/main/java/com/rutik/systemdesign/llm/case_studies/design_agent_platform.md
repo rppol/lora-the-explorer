@@ -80,24 +80,24 @@ Anchor numbers, carried through the rest of the file:
 
 **Turn volume.** `12,000 runs/day × 14 turns/run = 168,000 turns/day`. Spread uniformly that is `168,000 / 86,400 s ≈ 1.94 turns/sec` average — but agent traffic follows office hours, not a flat clock. If 80% of turns land in an 8-hour window: `(168,000 × 0.8) / 28,800 s ≈ 4.7 turns/sec` sustained, with request-level bursts several times higher when a tenant kicks off a batch job.
 
-The 80/8-hour assumption is a simplification of a curve that actually looks like this across a typical business day (used consistently for every sizing calculation in this file):
+The 80/8-hour assumption approximates this daily traffic curve.
 
 | Window | Share of daily turns | Approx turns/sec |
 |---|---|---|
-| Pre-9am | 3% | 0.6 |
-| 9am-11am (morning ramp) | 22% | 5.1 |
-| 11am-2pm (peak, standups + batch kickoffs) | 30% | 6.3 |
-| 2pm-5pm (afternoon) | 25% | 5.2 |
+| 7am-9am | 3% | 0.7 |
+| 9am-11am (peak) | 22% | 5.1 |
+| 11am-2pm (standups + batch kickoffs) | 30% | 4.7 |
+| 2pm-5pm (afternoon) | 25% | 3.9 |
 | 5pm-7pm (wind-down) | 15% | 3.5 |
-| Overnight | 5% | 0.3 |
+| 7pm-7am (overnight) | 5% | 0.2 |
 
-The flat 80%-in-8-hours split used for every Little's Law calculation in §10 is a deliberate simplification of this curve — it is close enough to the 11am-2pm true peak to size a pool that will not fall over, and simple enough to keep the arithmetic auditable. A team with real production data should substitute its own measured curve; the shape (a mid-day peak roughly 30-40% above the 8-hour average) is what matters more than these specific percentages.
+The 9am-5pm block carries 77% of daily turns, close to the 80% sizing assumption. The peak in this table is about 5.1 turns/s from 9am to 11am.
 
-**Token volume, and why it is not linear in turns.** Each turn re-sends the entire conversation so far — the exact O(N²) mechanism in [Agent Cost and Token Budgets](../agents_and_tool_use/agent_cost_and_token_budget.md#decoding-the-o-n-squared-claim). Model turn *i*'s context at roughly 800 growing tokens/turn (tool schemas already dominate this — see §4a), cumulative input for a 14-turn run is `800 × (14×15/2) = 800 × 105 = 84,000` input tokens billed pre-cache, plus `~300 output tokens × 14 turns = 4,200` output tokens. That is `~88,200 tokens/run` before prompt caching. At 12,000 runs/day: `~1.06 B tokens/day` pre-cache. Prompt caching on the repeated prefix (system prompt + tool schemas + early turns) typically knocks 70-85% off the *effective billed* input — call it a 75% reduction, leaving roughly `~290 M billed-equivalent tokens/day` flowing through the gateway. That pass-through spend is the gateway's problem to meter (see [Design an LLM Gateway §2](design_llm_gateway.md)); this platform's own line item is the *ledger's* job of reserving and settling against it in real time (§4d).
+**Token volume, and why it is not linear in turns.** Each turn re-sends the entire conversation so far — the exact O(N²) mechanism in [Agent Cost and Token Budgets](../agents_and_tool_use/agent_cost_and_token_budget.md#decoding-the-o-n-squared-claim). Model turn *i*'s context at roughly 800 growing tokens/turn (tool schemas already dominate this — see §4a), cumulative input for a 14-turn run is `800 × (14×15/2) = 800 × 105 = 84,000` input tokens billed pre-cache, plus `~300 output tokens × 14 turns = 4,200` output tokens. That is `~88,200 tokens/run` before prompt caching. At 12,000 runs/day: `~1.06 B tokens/day` pre-cache. Prompt caching on the repeated prefix (system prompt + tool schemas + early turns) typically knocks 70-85% off the *effective billed* input — call it a 75% reduction, leaving `302.4 M billed-equivalent tokens/day` flowing through the gateway. That pass-through spend is the gateway's problem to meter (see [Design an LLM Gateway §2](design_llm_gateway.md)); this platform's own line item is the *ledger's* job of reserving and settling against it in real time (§4d).
 
 **Sandbox concurrency, via Little's Law.** `12,000 × 8% = 960` sandboxed runs/day. Assume a typical sandbox session lasts 45 seconds (spin-up + code execution + teardown) and, like turns, concentrates 80% into an 8-hour window: `λ_peak = (960 × 0.8) / 28,800 s ≈ 0.0267/s`. `L = λW = 0.0267 × 45 ≈ 1.2` concurrent sandboxes on average during peak hours. That number looks tiny and is the reason a naive team under-provisions the pool — see §10 for why the *warm-pool* answer is not 2.
 
-**Trace volume.** Each turn emits one OTel span with attributes (model, tokens, tool name, latency, finish reason) at roughly 2 KB: `168,000 × 2 KB ≈ 336 MB/day` of structured span data. A 10% eval-replay sample also captures full request/response payloads at ~20 KB average: `16,800 × 20 KB ≈ 336 MB/day`. Call it `~670 MB/day` raw, `~150 MB/day` after compression — see §10 for retention-tier cost.
+**Trace volume.** Each turn emits one OTel span with attributes (model, tokens, tool name, latency, finish reason) at roughly 2 KB: `168,000 × 2 KB ≈ 336 MB/day` of structured span data. For sizing, assume a 10% aggregate sample captures full request/response payloads at ~20 KB average: `16,800 × 20 KB ≈ 336 MB/day`. Call it `~670 MB/day` raw, `~150 MB/day` after compression — see §10 for retention-tier cost.
 
 **Runtime worker sizing.** Most runs are short (mean well under the 4-minute p95), but the 6-hour tail matters disproportionately under Little's Law — worked out with the numbers substituted in §10.
 
@@ -110,11 +110,11 @@ The flat 80%-in-8-hours split used for every Little's Law calculation in §10 is
 | Turns/day | 168,000 | 12,000 runs × 14 turns |
 | Sustained turns/sec (peak 8h window) | ~4.7/s | (168,000 × 0.8) / 28,800 s |
 | Tokens/run pre-cache | ~88,200 | 84,000 input (cumulative) + 4,200 output |
-| Billed-equivalent tokens/day (post-cache) | ~290 M | 1.06 B pre-cache × 25% (75% cache offset) |
+| Billed-equivalent tokens/day (post-cache) | 302.4 M | (84,000 input x 25% + 4,200 output) x 12,000 runs |
 | Concurrent sandboxes, peak average | ~1.2 | Little's Law, λ=0.0267/s, W=45s |
 | Raw trace volume/day | ~670 MB | 336 MB metadata + 336 MB sampled payloads |
 | Compressed trace volume/day | ~150 MB | ~4.5x compression on structured spans |
-| Concurrent runtime workers, typical | ~30 | Little's Law, λ=0.333/s, W=90s |
+| Concurrent runtime workers, typical | ~30 | Little's Law, λ=0.332/s, W=90s |
 | Concurrent runtime workers, long-tail | ~7.5 | Little's Law, λ=0.000694/s, W=10,800s |
 
 Every number in this table is an *average*, not a ceiling — §10 applies the headroom multipliers each component actually needs before turning these into a provisioning plan.
@@ -316,7 +316,7 @@ reference: ./ticket-status-taxonomy.md
 
 The registry's job stops at "is this skill visible to this tenant, and is its manifest well-formed" — deciding *when* to load the reference material at inference time is the selection layer's job, not the registry's.
 
-**The canary-replay check** referenced repeatedly in §8's runbooks (a tool-schema rollout, a description edit) is what makes "un-deprecate only after a passing canary" an enforceable gate rather than a process document nobody follows. It replays a sample of the tool's recent real traffic against the candidate version and compares outcomes before promotion:
+**The canary-replay check** referenced repeatedly in §8's runbooks (a tool-schema rollout, a description edit) is what makes "un-deprecate only after a passing canary" an enforceable gate rather than a process document nobody follows. Replay the tool’s recent calls one tenant at a time. Supply that tenant’s visible tools so the ranker can compare the candidate with its siblings.
 
 ```python
 from dataclasses import dataclass
@@ -329,11 +329,13 @@ class ReplayResult:
     selection_match: int       # candidate is still ranked #1 for queries that picked this tool before
 
 
-def canary_replay(candidate: ToolVersion, recent_calls: list[dict], selector) -> ReplayResult:
+def canary_replay(candidate: ToolVersion, recent_calls: list[dict], visible: list[ToolVersion], selector) -> ReplayResult:
     """recent_calls: sampled (query, args_used, tool_id) tuples from the last
     N hours of production traffic for this tool_id, drawn from the trace
     store's spans (§4e) — never synthetic test cases, which is what let the
     §9 description-edit incident slip past a hand-written test suite."""
+    candidates = [tool for tool in visible if tool.tool_id != candidate.tool_id]
+    candidates.append(candidate)
     schema_valid = selection_match = 0
     for call in recent_calls:
         try:
@@ -341,7 +343,7 @@ def canary_replay(candidate: ToolVersion, recent_calls: list[dict], selector) ->
             schema_valid += 1
         except jsonschema.ValidationError:
             pass
-        ranked = selector.rank(call["query"], candidate_tools=[candidate])
+        ranked = selector.rank(call["query"], candidate_tools=candidates)
         if ranked and ranked[0].tool_id == candidate.tool_id:
             selection_match += 1
     return ReplayResult(len(recent_calls), schema_valid, selection_match)
@@ -360,7 +362,7 @@ A 98% threshold on both dimensions is deliberately strict for a `PLATFORM`-visib
 This platform does not reinvent durable execution — it adopts the pattern [Durable Long-Running Agents](../agents_and_tool_use/durable_long_running_agents.md) and [Agent Durability Patterns](cross_cutting/agent_durability_patterns.md) already establish (checkpoint-per-step, idempotency keys on every write-side-effect tool call, resume-on-restart) and is the reason a *shared* runtime is viable at all across 20 tenants: durability is what turns "the platform team redeployed the runtime on Tuesday" from an incident into a non-event. What the platform layer adds on top is multi-tenant **scheduling** — which tenant's runs get which worker slots — and the resume contract every tenant's agent code must honor:
 
 ```python
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 import uuid
 
@@ -372,7 +374,7 @@ class Checkpoint:
     step_index: int
     messages: list[dict]            # full conversation state up to this step
     idempotency_keys: dict[str, str]  # tool_call_id -> idempotency key already used
-    status: str                      # "running" | "paused" | "done" | "failed"
+    status: str                      # "running", "paused", "done", "failed", or "abandoned"
 
 
 class CheckpointStore:
@@ -392,10 +394,10 @@ class CheckpointStore:
 
 def resume_or_start(store: CheckpointStore, run_id: str, tenant: str) -> Checkpoint:
     existing = store.load(run_id)
-    if existing and existing.status == "running":
-        # crash recovery: pick up exactly where the last committed step left off,
-        # never re-execute a tool call that already has an idempotency key on record
-        return existing
+    if existing is not None:
+        if existing.tenant != tenant:
+            raise ValueError("Checkpoint belongs to a different tenant")
+        return replace(existing, status="running") if existing.status == "failed" else existing
     return Checkpoint(run_id=run_id, tenant=tenant, step_index=0, messages=[],
                        idempotency_keys={}, status="running")
 
@@ -423,9 +425,9 @@ stateDiagram-v2
     Abandoned --> [*]
 ```
 
-*"Failed" is not terminal — it is a state the runtime routes back into "Running" automatically, from the last committed checkpoint, which is the entire point of §4b's checkpoint store. Only "Abandoned" (a per-run retry ceiling exceeded, or the hard turn-count cap from §8) and "Done" end a run. A tenant's dashboard reads this same state machine — "paused" and "running" are the two states a human-in-the-loop tenant workflow needs to distinguish, and both survive a platform deploy identically.*
+The scheduler applies the retry ceiling before it calls `resume_or_start`. *"Failed" is not terminal — it is a state the runtime routes back into "Running" automatically, from the last committed checkpoint, which is the entire point of §4b's checkpoint store. Only "Abandoned" (a per-run retry ceiling exceeded, or the hard turn-count cap from §8) and "Done" end a run. A tenant's dashboard reads this same state machine — "paused" and "running" are the two states a human-in-the-loop tenant workflow needs to distinguish, and both survive a platform deploy identically.*
 
-The multi-tenant addition: worker pools are sized and rate-limited **per tenant**, not globally, so one tenant's 6-hour outlier run cannot starve another tenant's 4-minute median run of a worker slot — a fair-share scheduler, not a first-come queue:
+The multi-tenant addition: worker pools are sized and rate-limited **per tenant**, not globally, so one tenant's 6-hour outlier run cannot starve another tenant's typical 90-second run of a worker slot — a fair-share scheduler, not a first-come queue:
 
 ```python
 from dataclasses import dataclass
@@ -526,7 +528,7 @@ class NaiveBudgetLedger:
         return result
 ```
 
-With a $500 cap and 30 concurrent turns each costing ~$0.15, every one of the 30 reads `current = 0` (or close to it) before any of them has written back, so all 30 pass the check. Measured on a synthetic load test replaying this exact pattern: a $500 cap took the tenant to **$4,100** before the 31st turn's check finally saw an updated `current` — an 8.2x overrun, entirely from the race window, not from any single turn being expensive.
+With a $500 cap and $499.85 already spent, thirty concurrent $0.15 turns can all pass the check against the same balance. Once all thirty settle, spend reaches $504.35.
 
 ```mermaid
 sequenceDiagram
@@ -534,14 +536,14 @@ sequenceDiagram
     participant B as Turn B
     participant Ledger as Naive Ledger
 
-    A->>Ledger: read spend (0)
-    B->>Ledger: read spend (0)
+    A->>Ledger: read spend (499.85)
+    B->>Ledger: read spend (499.85)
     Note over A,B: both see the same pre-turn spend, LLM call takes 2-8s
     A->>A: run LLM call
     B->>B: run LLM call
     A->>Ledger: write spend += 0.15
     B->>Ledger: write spend += 0.15
-    Note over Ledger: final spend reflects only ONE turn's cost, the other overwrote it
+    Note over Ledger: if both writes settle, spend reaches 500.15
 ```
 
 *The failure is not that both turns exceeded the cap individually — each is a perfectly ordinary $0.15 call. It is that the check-read and the settle-write are two separate, unsynchronized operations, so any number of turns can pass the same stale check before any of them commits. Fixing the code to "check more often" does not close this window; only making the check and the increment one atomic operation does, which is exactly what `ReserveSettleLedger` below does.*
@@ -627,7 +629,7 @@ def tenants_near_cap(db, headroom_threshold: float = 0.10) -> list[str]:
 
 ### 4e. Trace Store
 
-Every span follows the OTel GenAI semantic conventions — see [OpenTelemetry for LLM Apps](cross_cutting/opentelemetry_for_llm_apps.md) for the attribute vocabulary (`gen_ai.provider.name`, `gen_ai.usage.input_tokens`, `gen_ai.response.finish_reasons`) and why LLM spans need conventions HTTP tracing never had to invent. The platform-specific pieces are (1) every span carries `tenant_id` and `run_id` as required attributes — not optional, enforced at the SDK wrapper level, because a trace query that cannot filter by tenant is a tenant-isolation gap in the observability layer itself — and (2) a two-tier sampling policy: 100% of span *metadata* (§2's 336 MB/day) always recorded for cost attribution and the budget ledger's audit trail, but only a 10% sample carries full request/response *payloads*, because payload retention is the PII and storage-cost driver (§9, §10).
+Every span follows the OTel GenAI semantic conventions — see [OpenTelemetry for LLM Apps](cross_cutting/opentelemetry_for_llm_apps.md) for the attribute vocabulary (`gen_ai.provider.name`, `gen_ai.usage.input_tokens`, `gen_ai.response.finish_reasons`) and why LLM spans need conventions HTTP tracing never had to invent. The platform-specific pieces are (1) every span carries `tenant_id` and `run_id` as required attributes — not optional, enforced at the SDK wrapper level, because a trace query that cannot filter by tenant is a tenant-isolation gap in the observability layer itself — and (2) a two-tier sampling policy: 100% of span *metadata* (§2's 336 MB/day) always recorded for cost attribution and the budget ledger's audit trail, and the trust tier sets the share of spans that carry full request and response payloads (10% for Standard and 100% for Elevated).
 
 ```json
 {
@@ -649,7 +651,7 @@ Every span follows the OTel GenAI semantic conventions — see [OpenTelemetry fo
 }
 ```
 
-`payload_sampled: false` on a metadata-only span is not an omission — it is the record that this specific turn was outside the 10% payload sample, which matters when a tenant later asks "why don't I see the request text for this run" and the answer needs to be "by design, at your configured sample rate" rather than "unknown, check the logs."
+`payload_sampled: false` on a metadata-only span is not an omission — it is the record that this specific turn was outside the payload sample set by the tenant's tier or override (10% by default), which matters when a tenant later asks "why don't I see the request text for this run" and the answer needs to be "by design, at your configured sample rate" rather than "unknown, check the logs."
 
 `tenant_id` and `run_id` are enforced at a thin SDK wrapper every runtime call goes through, rather than trusted to each call site to remember — the same defense-in-depth reasoning [Tenant Isolation Patterns](cross_cutting/tenant_isolation_patterns.md) applies to the retrieval layer applies here to the tracing layer:
 
@@ -681,16 +683,21 @@ def gen_ai_span(tracer, tenant_id: str, run_id: str, step_index: int, sample_pay
 An agent calling a tenant's own CRM or production database needs to prove *which run, on whose behalf, with what scope* — the same [confused-deputy](../mcp_model_context_protocol/mcp_security.md) problem MCP security already names, applied to the platform's own tool calls rather than to a third-party MCP server. The pattern is token exchange with audience scoping: the platform mints a short-lived, run-scoped token whose audience is the *specific downstream system* the tool is about to call, not a long-lived platform-wide credential a compromised tool could replay elsewhere.
 
 ```python
+import time
+
+
 def mint_scoped_token(run_id: str, tenant: str, tool_id: str, audience: str, ttl_seconds: int = 300) -> str:
     """OAuth 2.1 token-exchange pattern (RFC 8693), audience-scoped per call.
     Mirrors the short-lived-credential fix in mcp_security.md's Pitfall 1 —
     the platform never hands a tool a credential broader than the one call."""
+    issued_at = int(time.time())
     claims = {
         "sub": f"agent-run:{run_id}",
         "tenant": tenant,
         "aud": audience,          # e.g. "crm.internal.example.com" — nothing else accepts this token
         "tool": tool_id,
-        "exp": ttl_seconds,
+        "iat": issued_at,
+        "exp": issued_at + ttl_seconds,
     }
     return sign_jwt(claims)       # signing key held by the policy layer, never by tenant runtime code
 ```
@@ -710,7 +717,7 @@ Tying §4a-§4f together against one concrete run makes the interaction between 
 5. **Trace span** — the turn's span (§4e) records the tool id, token counts, and cost; because this tenant's tier samples 10% of payloads and this run was not sampled, only metadata is retained.
 6. **Turns 2-4** repeat the loop: search results come back, the model decides three tickets are stale, and each `crm.update_ticket_status` call gets its own fresh scoped token and its own idempotency key — closing ticket #A twice (a retried step after a hypothetical mid-run deploy) is a no-op, not a double-write, because the CRM's own idempotency handling recognizes the replayed key.
 7. **Settlement** — each turn's reservation settles against actual cost (§4d) as it completes; by turn 4 the ledger's running total for this run is the sum of four small, individually-metered charges, attributable down to the specific tool call that caused each one.
-8. **Done** — the run transitions to the terminal `Done` state (§4b's state diagram); the tenant's dashboard shows four turns, one skill used, three tools called, and a total cost in the low cents — all derived from spans emitted in step 5, with no separate accounting system to reconcile against.
+8. **Done** — the run transitions to the terminal `Done` state (§4b's state diagram); the tenant's dashboard shows four turns, one skill used, four calls across two tools, and a total cost in the low cents — all derived from spans emitted in step 5, with no separate accounting system to reconcile against.
 
 Nothing in this walkthrough is tenant-specific logic — the same eight steps run identically for any of the 20 tenants, which is the entire value proposition of the platform: the support-eng team wrote steps' worth of *prompting and tool selection*, and got checkpointing, budget enforcement, scoped credentials, and tracing for free.
 
@@ -725,7 +732,7 @@ Nothing in this walkthrough is tenant-specific logic — the same eight steps ru
 | Budget enforcement | Synchronous reserve-then-settle (§4d) | Async reconciliation (settle spend on a delay, alert on overage) | A hard stop before the overrun happens — async reconciliation is simpler to build but is a dashboard with a delay, and §4d's race shows exactly what that delay costs |
 | Tool registry ownership | Central platform team owns the registry, teams submit PRs | Each tenant team owns and hosts its own tool endpoints | Consistency of the schema-validation and versioning contract (§4a) — federated ownership means 20 different opinions on what "deprecated" means, and no single place enforces the description-length or visibility-allow-list invariants |
 | Build vs adopt | Thin in-house runtime on top of Temporal/Restate primitives | Build the full durable-execution engine from scratch | Nothing defensible — every real deployment of this pattern (§6) adopts an existing durable-execution or agent-framework layer for checkpointing; hand-rolling event sourcing and replay semantics is exactly the kind of undifferentiated infrastructure the platform exists to stop each tenant from re-solving |
-| Trace payload sampling | Uniform 10% platform-wide (§4e) | Per-tenant configurable sample rate | Simplicity of one global knob — but §9's trace-cost war story is exactly what a uniform rate costs a high-volume tenant, and §8's permanent fix (per-tenant rates) is Option B for a reason |
+| Trace payload sampling | Trust-tier defaults (§1) | Per-tenant configurable sample rate | Use the tier default and allow per-tenant changes for traffic and audit needs (§8) |
 | Identity model | Short-lived, audience-scoped tokens minted per tool call (§4f) | Long-lived platform-wide service credentials handed to each tool | Zero token-minting latency and simpler tool integration — at the cost of a confused-deputy blast radius equal to the credential's full privilege on every prompt-injection-triggered call, not just the legitimate one |
 
 The central tension underneath all five rows: every "Option A" trades a small, constant per-tenant tax (scheduling fairness overhead, warm-pool idle cost, reservation latency, a PR review) for removing a tail risk that is cheap to ignore right up until the day it is not (one tenant's crash freezing another's, a cold-start SLA miss during a demo, a budget overrun discovered a day late, a rogue tool schema shipped with no review). A platform team optimizing for "twenty teams shipped something" picks Option A on every row; a platform team optimizing for "this quarter's velocity" is tempted by Option B on all five and pays for it in incident count six months later (§9).
@@ -801,15 +808,15 @@ On-call ownership follows the control-plane/data-plane split from §3 — a data
 | Identity/token exposure | Security on-call | Platform SRE, for signing-key rotation |
 | Trace-store cost spike | Platform SRE | Whichever tenant's sample-rate change caused it |
 
-**A tool starts failing for one tenant.** Signal: per-tool, per-tenant error-rate dashboard (from §4e spans) spikes for `tenant_id=X, tool_id=Y` while every other tenant's calls to the same tool are healthy — this rules out an upstream outage in the tool's own backend and points at tenant-specific input or a recent schema change. Immediate mitigation: mark that tool version `deprecated` for that tenant only (visibility rules in §4a support a per-tenant override), which routes their agents' next resolution to the prior working version with zero redeploy. Permanent fix: the owning team's next registration must pass a canary check against a replay of the failing tenant's actual recent calls before it un-deprecates.
+**A tool starts failing for one tenant.** Signal: per-tool, per-tenant error-rate dashboard (from §4e spans) spikes for `tenant_id=X, tool_id=Y` while every other tenant's calls to the same tool are healthy — this rules out an upstream outage in the tool's own backend and points at tenant-specific input or a recent schema change. Immediate mitigation: route new runs for the affected tenant to the prior working version if the registry supports tenant overrides. The sample has a global version flag and no tenant override. Permanent fix: the owning team's next registration must pass a canary check against a replay of the failing tenant's actual recent calls before it un-deprecates.
 
 **A runaway agent loop.** Signal: a single `run_id` crosses a per-run turn-count threshold (e.g. 40 turns, well past the mean-14 baseline from §2) without reaching a terminal state. Immediate mitigation: the runtime enforces a hard per-run turn cap independent of the budget ledger — budget stops *spend*, this stops *time* — and force-terminates with the last checkpoint preserved for post-mortem replay. Permanent fix: if the pattern recurs for one tenant's agent design (e.g. a tool that returns an ambiguous result the model keeps re-querying), that is fed back to the tenant team, not silently patched around by raising the platform's cap.
 
 **Sandbox pool exhaustion.** Signal: sandbox acquisition latency (time from "runtime requests a sandbox" to "sandbox ready") crosses its SLA — the warm pool's steady-state size (§10) was sized for average concurrency, not a burst. Immediate mitigation: burst overflow to cold-start provisioning (accepting the latency hit) rather than queuing requests silently, because a silent queue looks like a hang to the calling tenant. Permanent fix: if bursts recur predictably (e.g. one tenant's nightly batch job), give that tenant a reserved sub-pool rather than resizing the shared pool for everyone's worst case.
 
-**A bad tool-schema rollout.** Signal: the description-length and schema-validation gates in §4a's `register_tool_version` catch malformed schemas at registration time, but a schema that is *valid* and still wrong (a renamed required parameter, a changed enum) passes validation and only shows up as a spike in tool-call parse failures downstream. Immediate mitigation: same per-tenant deprecation rollback as the tool-failure runbook above, scoped platform-wide this time since a schema-parse failure is not tenant-specific. Permanent fix: require a shadow-traffic canary (replay recent real calls against the new schema before promoting) for any change to a `PLATFORM`-visibility tool, since those affect all 20 tenants simultaneously.
+**A bad tool-schema rollout.** Signal: the description-length and schema-validation gates in §4a's `register_tool_version` catch malformed schemas at registration time, but a schema that is *valid* and still wrong (a renamed required parameter, a changed enum) passes validation and only shows up as a spike in tool-call parse failures downstream. Immediate mitigation: remove the failing version from selection for new runs and enable the prior version. Permanent fix: require a shadow-traffic canary (replay recent real calls against the new schema before promoting) for any change to a `PLATFORM`-visibility tool, since those affect all 20 tenants simultaneously.
 
-**Trace-store cost spike.** Signal: monthly storage bill for the trace store grows faster than §2's linear turn-volume projection. Immediate mitigation: audit the full-payload sample rate (§4e's 10%) — a tenant onboarding a high-volume batch agent without adjusting the platform-wide sample rate is the most common cause, since 10% of a 5x traffic increase is still a 5x storage increase. Permanent fix: per-tenant sample-rate configuration instead of one global 10%, so a high-volume, low-sensitivity workload (internal data processing) can run at 1% while a low-volume, high-scrutiny workload (an agent touching financial data) stays at 100%.
+**Trace-store cost spike.** Signal: monthly storage bill for the trace store grows faster than §2's linear turn-volume projection. Immediate mitigation: audit the tenant’s full-payload sample rate — a tenant onboarding a high-volume batch agent without adjusting the tenant’s sample rate is the most common cause, since 10% of a 5x traffic increase is still a 5x storage increase. Permanent fix: per-tenant overrides of tier defaults, so a high-volume, low-sensitivity workload (internal data processing) can run at 1% while a low-volume, high-scrutiny workload (an agent touching financial data) stays at 100%.
 
 **A scoped identity token is found in a log.** Signal: a security scan or a routine log audit surfaces a `gen_ai`-adjacent log line containing a signed JWT from §4f. Immediate mitigation: the token's short TTL (300 seconds, or 60 for regulated-tier per §1) is the first line of defense — confirm the token has already expired before treating this as an active-exposure incident, then rotate the signing key only if the TTL has not yet elapsed. Permanent fix: audit the logging middleware for anywhere a full request/response is logged verbatim rather than through the redaction path the trace store already applies (§4e), since a leak in ad-hoc debug logging bypasses the sampling and redaction the platform's own trace pipeline enforces.
 
@@ -819,13 +826,13 @@ On-call ownership follows the control-plane/data-plane split from §3 — a data
 
 ## 9. Common Pitfalls & War Stories
 
-**The budget race (§4d).** A naive check-then-write ledger let 30 concurrent turns for one tenant blow a $500 cap to **$4,100** — an 8.2x overrun purely from the race window between the check and the write, with no single turn behaving abnormally. Fixed by reserve-then-settle against an atomic DB increment.
+**The budget race (§4d).** Thirty concurrent $0.15 turns that pass the same check at $499.85 can take spend to $504.35 against a $500 cap. Reserve the estimated cost before each turn with an atomic database update.
 
 **A tool description change silently re-routed selections.** A team editing `crm.create_ticket`'s description for clarity (no schema change, no version bump needed by the letter of the versioning rule) shifted which tool the selection layer's retrieval ranked highest for ambiguous queries — see [Tool Selection at Scale](../agents_and_tool_use/tool_selection_at_scale.md) on why the description, not the name, drives selection. Post-incident measurement: **30% of calls that should have gone to the intended tool instead selected a similarly-worded sibling tool** for the following six hours, until the description was reverted. Fix: description edits now require the same canary-replay check as a schema change, not just a version bump.
 
 **A non-idempotent payment tool got retried after a deploy.** A tenant's agent was mid-tool-call when the platform runtime redeployed; the resumed run replayed the tool call because the idempotency key generation (§4b) had not yet been retrofitted onto that tenant's oldest agent, which predated the idempotency-key requirement. Result: **one duplicate charge, $340**, caught by the tenant's own downstream reconciliation the next day, not by the platform. Fix: idempotency keys became a registration-time requirement for any tool tagged as a write side-effect — `register_tool_version` now rejects a write-tagged tool with no idempotency-key contract documented in its schema.
 
-**Unbounded trace retention cost more than inference.** Before per-tenant sample-rate configuration (§8) existed, one data-heavy tenant's batch agent ran at the platform-wide 10% full-payload sample rate against 5x its projected traffic; the resulting trace-store bill for that tenant alone reached **roughly 40% of the tenant's own LLM inference spend for the month** — an observability cost nearly half the size of the workload it was observing. Fixed by per-tenant sample-rate tuning.
+**Trace storage reached 40% of inference spend.** Before per-tenant sample-rate configuration (§8) existed, one data-heavy tenant's batch agent ran at the Standard tier’s 10% full-payload sample rate against 5x its projected traffic; the resulting trace-store bill for that tenant alone reached **roughly 40% of the tenant's own LLM inference spend for the month** — an observability cost nearly half the size of the workload it was observing. Fixed by per-tenant sample-rate tuning.
 
 **A shared sandbox base image leaked one tenant's credentials into another's run.** An early sandbox image baked a shared service-account credential into the image filesystem for convenience (a temporary debugging shortcut that shipped to production); because the warm pool reused images across tenants without a full image reset between assignments, a code-execution call from tenant B could read a leftover credential file written during a prior tenant A session. No confirmed exfiltration was found in the post-incident audit, but the exposure window was measured at **11 days** before a routine image-hygiene review caught it. Fixed by mandatory filesystem wipe (not just process teardown) between any sandbox reassignment across tenant boundaries — see [Tenant Isolation Patterns](cross_cutting/tenant_isolation_patterns.md) on why "the process exited" is not the same isolation guarantee as "the filesystem was wiped."
 
@@ -845,21 +852,21 @@ The overflow path's cost is why 6-8 is the right target rather than sizing gener
 
 | Concurrent sandbox demand | Warm pool (8) response | All cold-start | Latency cost of relying on cold-start alone |
 |---|---|---|---|
-| 1-8 | Instant checkout | 100-500ms per request | Blows the p95 turn-latency budget from §1 on every sandboxed call |
-| 9-15 (burst) | Overflow to cold-start for the excess | 100-500ms per request | Acceptable — bounded to the burst tail only, not every call |
+| 1-8 | Instant checkout | 100-500ms per request | Adds 100-500 ms to every sandboxed call |
+| 9-15 (burst) | Overflow to cold-start for the excess | 100-500ms per request | Adds 100-500 ms to overflow calls |
 | 16+ (rare, correlated burst) | Overflow queue grows, checkout latency degrades | N/A | Signal to give the offending tenant a reserved sub-pool (§8) |
 
-An 8-worker warm pool costs roughly $2,500-4,000/month idle-inclusive (§10's infra table); an all-cold-start design would remove that idle cost but push 100% of sandboxed turns into the "blows the latency budget" row above — the warm pool is not a luxury, it is what makes the sandbox usable inside the platform's own latency SLA at all.
+An eight-worker warm pool costs roughly $2,500-4,000 per month including idle time. With cold starts, measure the combined overhead against the 3-second p95 budget.
 
 **Trace storage growth and retention tiers.** §2 gives `~150 MB/day` compressed. Over a 30-day hot-retention window (fast query path, used for live debugging and the budget ledger's audit trail): `150 MB × 30 ≈ 4.5 GB` hot. Beyond 30 days, drop full payloads and keep only span metadata (the always-100%-sampled 336 MB/day pre-compression, roughly `~75 MB/day` compressed) in a cold tier for compliance/audit — 1 year of cold metadata: `75 MB × 365 ≈ 27 GB`. Total steady-state storage footprint: roughly 4.5 GB hot + 27 GB cold, growing linearly with tenant count and turn volume, which is the number to re-derive whenever a new tenant's projected traffic is known in advance.
 
-**Runtime worker count, via Little's Law with the long tail included.** Two populations of runs need to be summed separately because their durations differ by three orders of magnitude:
-- *Typical runs*: mean duration ~90 seconds (most runs finish well under the 4-minute p95). At peak-hour arrival `λ_peak = (12,000 × 0.8) / 28,800 s ≈ 0.333/s`: `L_typical = λW = 0.333 × 90 ≈ 30` concurrent runs.
-- *Long-tail runs*: roughly 0.5% of runs (60/day) run for a mean ~3 hours (10,800 s) — the sandboxed, data-pipeline-shaped agents. `λ_tail = 60 / 86,400 s ≈ 0.000694/s`: `L_tail = 0.000694 × 10,800 ≈ 7.5` concurrent, from a population that is under 1% of daily run *count* but consumes a worker for three orders of magnitude longer than a typical run.
+**Runtime worker count, via Little's Law with the long tail included.** Two populations of runs need to be summed separately because the long-tail mean duration is 120 times the typical mean.
+- *Typical runs*: mean duration ~90 seconds (most runs finish well under the 4-minute p95). At peak-hour arrival `λ_peak = (11,940 x 0.8) / 28,800 s ≈ 0.332/s` and `L_typical = λW = 0.332 x 90 ≈ 30` concurrent runs.
+- *Long-tail runs*: roughly 0.5% of runs (60/day) run for a mean ~3 hours (10,800 s) — the sandboxed, data-pipeline-shaped agents. `λ_tail = 60 / 86,400 s ≈ 0.000694/s`: `L_tail = 0.000694 × 10,800 ≈ 7.5` concurrent, from a population that is under 1% of daily run *count* but consumes a worker 120 times as long as a typical run.
 
-Combined average concurrency: `30 + 7.5 ≈ 37.5`. With 2x headroom for burst absorption and to avoid the tail population starving the typical population of workers during a coincident spike: **~75-80 runtime workers**, provisioned so that long-tail runs are scheduled onto a separately-capped worker subset (§4b's fair-share point) rather than competing for the same slots as the 90-second median run.
+Combined average concurrency: `30 + 7.5 ≈ 37.5`. With 2x headroom for burst absorption and to avoid the tail population starving the typical population of workers during a coincident spike: **~75-80 runtime workers**, provisioned so that long-tail runs are scheduled onto a separately-capped worker subset (§4b's fair-share point) rather than competing for the same slots as the typical 90-second run.
 
-**Headroom policy.** Every number above assumes 80% of traffic lands in an 8-hour window; if a tenant's workload is genuinely 24/7 (a scheduled nightly batch outside business hours, for instance), that tenant's contribution to `λ` should be modeled on its own arrival curve rather than folded into the shared 80/8-hour assumption, or the shared pool will be sized wrong for both populations at once.
+**Headroom policy.** The example puts 80% of typical arrivals in eight hours and spreads long-tail arrivals across 24 hours. Size each worker pool using its own arrival curve.
 
 **Platform infrastructure spend, monthly.** This is the platform's *own* infra bill — the runtime workers, sandbox pool, trace store, and ledger database — not the pass-through LLM token spend, which the gateway meters separately (§2, [Design an LLM Gateway](design_llm_gateway.md)):
 
@@ -889,7 +896,7 @@ Because "check the budget, then run the turn, then record the spend" has a race 
 When a tenant's workload has a genuinely different trust or compliance boundary from the rest — a tenant processing regulated data where even transient co-location with other tenants' code on the same host is a compliance finding, not just a preference. For everyone else, the shared runtime's fair-share scheduling (§4b) delivers isolation good enough that the ~20x cost multiplier of dedicated infrastructure (§5) buys safety margin nobody needed.
 
 **Q: How do you version a tool without breaking agents that are mid-run against the old version?**
-Tools resolve by `tool_id` at call time (§4a), and a checkpointed run (§4b) that started against version N keeps calling version N until it completes, even if version N+1 is registered mid-run — the checkpoint's messages array already committed to N's schema shape, and swapping schemas under a live conversation would corrupt the tool-call/tool-result pairing the model has already reasoned about. Rollback and forward-version both work the same way: deprecate, don't delete, and let in-flight runs finish on whatever version they started with.
+Store the authorized tool version for each tool ID in the checkpoint before the run uses it. Resolve in-flight calls with that pin and retain old versions until those runs finish. The sample resolves the latest visible active version and does not persist a pin.
 
 **Q: How do you attribute a dollar to a team when one run touches four different models through the gateway?**
 Every model call the gateway makes on behalf of a run carries that run's `run_id` and `tenant_id` (§4e), so the gateway's own per-call cost (already computed there — see [Design an LLM Gateway](design_llm_gateway.md)) rolls up by `run_id` regardless of which of the four models served which turn. The platform's ledger doesn't need to know model-specific pricing; it needs the gateway to report cost-per-call tagged with the platform's IDs, and it sums.

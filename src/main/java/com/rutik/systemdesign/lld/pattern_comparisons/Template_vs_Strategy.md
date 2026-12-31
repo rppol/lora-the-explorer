@@ -369,7 +369,7 @@ sequenceDiagram
 
 *`validate()` and `audit()` are invariant — implemented once in the base class — while `readData()`/`processData()`/`saveData()` are delegated to whichever `ProcessingStrategy` was injected at construction; swap in a different strategy and this diagram is unchanged except for what `S` binds to.*
 
-This hybrid keeps the pipeline structure locked (Template Method) while making each step independently replaceable (Strategy) — the best of both worlds.
+The template fixes the pipeline order. Choose one strategy at construction to supply all three middle steps.
 
 ---
 
@@ -383,7 +383,7 @@ Template Method locks the overall order of steps in a `final` method and lets su
 **Q: Why is DataProcessor.process() declared final in the Template Method version?**
 **Short:** Marking process() final prevents subclasses from overriding the skeleton itself, only the individual steps.
 
-If `process()` weren't `final`, a subclass could override the entire pipeline order — reading data after processing it, or skipping `saveData()` altogether — defeating the whole point of enforcing a fixed algorithm structure. By making the template method `final` and only the individual steps (`readData()`, `processData()`) abstract or overridable, the base class guarantees every subclass follows the same sequence: read, process, save. This is the mechanism that makes Template Method fundamentally about the skeleton, not the steps.
+If `process()` weren't `final`, a subclass could override the entire pipeline order — reading data after processing it, or skipping `saveData()` altogether — defeating the whole point of enforcing a fixed algorithm structure. By making the template method `final` and leaving `readData()`, `processData()`, and `saveData()` as hooks, the base class guarantees every subclass follows the same sequence: read, process, save. This is the mechanism that makes Template Method fundamentally about the skeleton, not the steps.
 
 **Q: What is a "hook" in Template Method, and how does it differ from an abstract step?**
 **Short:** A hook has a default implementation subclasses may override; an abstract step has no default and must be overridden.

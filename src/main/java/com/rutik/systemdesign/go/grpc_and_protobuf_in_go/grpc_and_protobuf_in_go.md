@@ -136,8 +136,8 @@ by a newer plugin against a `.pb.go` from an older one is a normal, supported st
 Select with `option features.(pb.go).api_level = API_OPAQUE;` in an editions file, or
 `--go_opt=default_api_level=API_OPAQUE` on the command line. Opaque messages are built with
 a generated builder (`LogEntry_builder{...}.Build()`) rather than a struct literal. Most
-existing Go code is `API_OPEN`; everything on this page works at every level, because the
-getters are generated at all three.
+existing Go code is `API_OPEN`, and the samples on this page use its exported fields. The
+getters are generated at all three levels.
 
 ### The four RPC modes, as Go signatures
 
@@ -690,8 +690,9 @@ if s, ok := status.FromError(err); ok {
 }
 ```
 
-`status.FromError` returns `ok == false` for an error that never crossed a gRPC boundary,
-which is how you tell "the server said no" from "our own code failed before we asked".
+`status.FromError` returns `ok == false` for an error that carries no gRPC status, such as a raw
+`pgx` error. `ok == true` does not prove that the server answered: your own code can build a
+status, and the client library builds one too, such as `Unavailable` when it cannot connect.
 `codes.Internal` is the honest answer for anything you have not deliberately classified: the
 alternative is `codes.Unknown` with your raw `Error()` text on the wire, which has leaked
 SQL, hostnames and connection strings to external callers more than once.
@@ -736,7 +737,7 @@ below it.**
 gRPC multiplexes every RPC of one `ClientConn`-to-backend pair onto **one TCP connection**.
 A Kubernetes `ClusterIP` Service load-balances at L4 — it picks a pod when the TCP connection
 is established, and every subsequent RPC on that connection rides the same choice. Ten
-clients, ten connections, twenty pods: ten pods idle.
+clients, ten connections, twenty pods: at least ten pods idle.
 
 <!-- clip new-pods-get-no-calls -->
 
@@ -1047,14 +1048,14 @@ point, and a lint rule banning bare `return nil, err` from handlers is the backs
 ### Aggressive client keepalives triggered `too_many_pings`
 
 A team set `keepalive.ClientParameters{Time: 5 * time.Second, PermitWithoutStream: true}` to
-detect dead backends faster. The server's default enforcement policy allows a ping no more
-often than every 5 minutes, and only with an active stream. The server sent
+detect dead backends faster. The server's default `MinTime` is five minutes. Without
+active streams, its default policy checks a separate two-hour interval. grpc-go raised the 5 seconds to its
+10-second minimum, and the server allows two bad pings after the first one. At the fourth ping it sent
 `GOAWAY` with `ENHANCE_YOUR_CALM` and debug data `too_many_pings`; the client reconnected,
-pinged, and got kicked again — **a reconnect storm at roughly 12 reconnects per minute per
-client**, which showed up as a load-balancer alert, not a gRPC alert. Keepalive is a
-negotiated pair: whenever you tighten `ClientParameters.Time`, you must loosen the server's
-`EnforcementPolicy.MinTime` to match, and grpc-go refuses a client `Time` below 10 seconds
-regardless.
+pinged, and got kicked again. grpc-go doubles its ping interval after each such `GOAWAY`, so **each
+idle client lost its connection after about 40 seconds, then 80, then 160**. To allow
+frequent idle pings, set the server's `PermitWithoutStream` and match the client's
+interval to the server's `MinTime`.
 
 ### A 6 MB response silently became `ResourceExhausted` in production only
 
@@ -1084,7 +1085,7 @@ scales with tenant data should be a server-stream or a paged unary call.
 | **`bufconn`** (`google.golang.org/grpc/test/bufconn`) | In-memory listener for tests: full stack, no port. |
 | **`protocmp`** (`google.golang.org/protobuf/testing/protocmp`) | The `cmp` option set that makes message comparison correct. |
 | **`otelgrpc`** | OpenTelemetry instrumentation via `grpc.StatsHandler(otelgrpc.NewServerHandler())`. |
-| **`go vet`** | The copylocks analyzer is what catches a copied message. It runs by default under `go test`. |
+| **`go vet`** | The copylocks analyzer is what catches a copied message. Run `go vet ./...` in CI, because `go test` leaves copylocks out of its vet subset. |
 | **`protovalidate`** | Declarative validation rules in the `.proto` (CEL expressions), enforced at runtime by an interceptor. |
 
 ---
@@ -1099,8 +1100,8 @@ The generated struct's first field is `state protoimpl.MessageState`, which embe
 runtime but makes `go vet`'s copylocks analyzer report "passes lock by value" on any copy.
 Beside it sit `sizeCache` (a memoized marshalled size that a copy may carry incorrectly) and
 `unknownFields` (raw bytes for fields this binary does not know). Always pass `*Message`, and
-use `proto.Clone(m).(*T)` when you genuinely need an independent copy. `go vet` runs
-automatically under `go test`, so this is caught in CI for free if you do not suppress it.
+use `proto.Clone(m).(*T)` when you genuinely need an independent copy. `go test`
+leaves copylocks out of its vet subset, so run `go vet ./...` in CI to catch this.
 
 **Q: Why does reflect.DeepEqual give wrong answers on protobuf messages, and what do you use instead?**
 **Short:** It compares the unexported sizeCache and unknownFields, so two semantically identical messages can differ; use protocmp.Transform with cmp.Diff.
@@ -1247,26 +1248,25 @@ status's `details` field, which rides the trailers. The standard set covers most
 `PreconditionFailure`, `ErrorInfo` with a stable machine-readable reason. On the client,
 `status.FromError(err)` then a type switch over `s.Details()`. This is the difference between
 a client that can highlight the offending form field and one that regex-matches your error
-string — and `status.FromError` returning `ok == false` is also how you distinguish "the
-server said no" from "our own code failed before we ever sent the request".
+string. `status.FromError` returns `ok == false` only for an error that carries no gRPC status, so
+`ok == true` does not prove that the server answered.
 
 **Q: Your clients receive GOAWAY with ENHANCE_YOUR_CALM and too_many_pings. What happened?**
-**Short:** The client's keepalive ping interval is below the server's enforcement policy MinTime, so the server is deliberately disconnecting it.
+**Short:** The client sent pings more often than the server permits under its interval rule or its rule for connections without active streams.
 
-Keepalive is a negotiated pair. The server's `keepalive.EnforcementPolicy` defaults to
-`MinTime: 5 * time.Minute` and `PermitWithoutStream: false`; a client that sets
-`ClientParameters{Time: 5 * time.Second, PermitWithoutStream: true}` violates both, and the
-server kills the connection. The client reconnects, pings, and is killed again — a reconnect
-storm that surfaces as a load-balancer alert rather than a gRPC one. Whenever you tighten the
-client's ping interval you must loosen the server's `MinTime` to match (30 seconds on both
-sides is a reasonable pair), and grpc-go refuses a client `Time` below 10 seconds regardless.
+The default server `MinTime` is five minutes. With no active streams and
+`PermitWithoutStream: false`, the server checks a separate two-hour interval instead.
+In the idle example, grpc-go raises the client's five-second setting to ten seconds.
+After the first ping, the next three arrive too early. The third strike triggers
+`GOAWAY`. To allow frequent idle pings, set the server's `PermitWithoutStream` and
+match the client's interval to the server's `MinTime`.
 Pair that with a server-side `MaxConnectionAge` of about 30 minutes plus a grace period, so
 long-lived connections recycle and clients rediscover new backends.
 
 **Q: What does a oneof field look like in generated Go code?**
-**Short:** An unexported interface field with one generated wrapper struct per member, read with a type switch that must handle nil.
+**Short:** The Open API generates an exported field of an unexported interface type, with one wrapper type per oneof member.
 
-For `oneof contact { string phone = 5; string webhook_url = 6; }` the generator emits a field
+For `oneof contact { string phone = 5; string webhook_url = 6; }` the Open API generator emits a field
 `Contact isUser_Contact` and two wrapper types, `*User_Phone` and `*User_WebhookUrl`, each
 holding the single value. You set it with `u.Contact = &userv1.User_Phone{Phone: "+1555..."}`
 and read it with a type switch over `u.GetContact()`. Two traps: the `nil` case (nothing set)

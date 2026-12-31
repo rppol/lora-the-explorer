@@ -5,7 +5,7 @@ Book rooms and people for time slots without double-booking either, pick the rig
 
 > **Design intuition**: every room and every person is a calendar, and every calendar is a sorted list of non-overlapping intervals. Booking a meeting is "check N + 1 calendars for a clash, then insert into all of them at once". Everything else (room choice, free-slot search, notifications) sits on top of that one interval structure.
 
-**Key insight**: because intervals in one calendar never overlap, they are sorted by start and by end at the same time. So the only meeting that can clash with a new slot is the last one that starts before the new slot ends: one `TreeMap.lowerEntry(slot.end)` lookup, O(log n), no scan. Use half-open intervals `[start, end)` so a 10:00 to 10:30 meeting and a 10:30 to 11:00 meeting are back-to-back, not a conflict.
+**Key insight**: because intervals in one calendar never overlap, they are sorted by start and by end at the same time. So the last meeting that starts before the new slot ends is enough to detect a clash: one `TreeMap.lowerEntry(slot.end)` lookup, O(log n), no scan. Use half-open intervals `[start, end)` so a 10:00 to 10:30 meeting and a 10:30 to 11:00 meeting are back-to-back, not a conflict.
 
 **Full runnable implementation:** [`MeetingScheduler.java`](MeetingScheduler.java), one file, `main()` on `MeetingScheduler`. It demonstrates `MsCalendar`'s single-lookup conflict check, `MsSmallestFitSelector` choosing the smallest free room that fits and falling back to a larger one when the small rooms are busy, rejection when an attendee is already booked or no room is large enough, back-to-back meetings allowed by half-open intervals, a common-free-time search that merges every attendee's busy intervals, and `MsConsoleNotifier` receiving invites and cancellations through the Observer interface.
 
@@ -38,7 +38,7 @@ Variants appear as "design a meeting room booking system", "design Google Calend
 6. Attendees are notified on booking and cancellation.
 
 ### Non-Functional
-1. Conflict check O(log n) per calendar; booking O(A log n + R log n) for A attendees and R rooms.
+1. Conflict check O(log n) per calendar; booking O(A log A + (A + R) log n) for A attendees and R rooms, including sorting the attendees.
 2. Concurrent bookings must not double-book a room or a person.
 3. Room choice is a replaceable policy.
 
@@ -298,8 +298,8 @@ Output of `java MeetingScheduler` on JDK 25:
 
 ## Interview Questions with Answers
 
-**Q: Why can one `TreeMap.lowerEntry(end)` lookup detect every conflict?**
-**Short:** Meetings in one calendar never overlap, so sorted by start they are also sorted by end, and the last one starting before the new end is the only one that can overlap.
+**Q: Why can one `TreeMap.lowerEntry(end)` lookup tell whether a conflict exists?**
+**Short:** The last meeting that starts before the proposed end also ends last, so checking it is enough to detect an overlap.
 
 If any meeting overlaps the new slot, it starts before the slot's end. Among those, the last to start also ends last, because non-overlapping intervals cannot nest. So checking whether that one meeting ends after the slot's start answers the question for all of them in O(log n). The argument fails if a calendar may hold overlapping entries, such as tentative invitations, which then need an interval tree.
 
@@ -369,7 +369,7 @@ Hard requirements (capacity, video, wheelchair access) are filters: a room eithe
 Rooms are local to a building, so room scheduling partitions cleanly and each partition can use per-room locking or database constraints. People span offices, so their calendars live in a shared calendar service; a booking reserves the room in its partition and inserts attendee entries with conflict checks there, using a saga or two-phase approach if both must succeed together. Free-time queries for many people are read-heavy and can use cached busy intervals.
 
 **Q: Which edge cases does a booking API need to reject?**
-**Short:** Start not before end, slots in the past, an empty attendee list, a headcount above every room's capacity, and duplicate attendees, each with a clear error naming the cause.
+**Short:** Reject invalid or past slots, empty attendee sets, and headcounts above the largest room's capacity.
 
 The record constructor covers inverted and zero-length slots. Past slots and empty attendee sets are request validation. A headcount above the largest room fails fast before any search. Using a `Set` for attendees removes duplicates, so a person listed twice does not inflate the headcount or conflict with themselves. Reporting which attendee is busy and in which meeting, as the sample output does, lets the caller fix the request.
 

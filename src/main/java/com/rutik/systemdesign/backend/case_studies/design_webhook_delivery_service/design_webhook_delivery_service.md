@@ -303,7 +303,7 @@ public class OrderService {
 }
 ```
 
-A relay polls with `FOR UPDATE SKIP LOCKED` (identical mechanics to the payment case study's outbox relay — see [`../design_payment_processor/design_payment_processor.md`](../design_payment_processor/design_payment_processor.md)) and publishes to the event bus, keyed by `tenantId` so one tenant's events stay ordered relative to each other in the bus. The relay gives **at-least-once** publication, never exactly-once; the fan-out matcher downstream is what must tolerate a redelivered domain event without double-fanning-out, via a dedupe key of `(tenant_id, event_type, seq)`.
+A relay polls with `FOR UPDATE SKIP LOCKED` (identical mechanics to the payment case study's outbox relay — see [`../design_payment_processor/design_payment_processor.md`](../design_payment_processor/design_payment_processor.md)) and publishes to the event bus, keyed by `tenantId` to put a tenant's events on one partition. The partition preserves append order. Concurrent relay workers can append events out of database sequence. The relay gives **at-least-once** publication, never exactly-once; the fan-out matcher downstream is what must tolerate a redelivered domain event without double-fanning-out, via a dedupe key of `(tenant_id, event_type, seq)`.
 
 An equally valid alternative is CDC via Debezium tailing the WAL instead of polling — same guarantee, lower publish latency, higher operational surface. See [`../../messaging_patterns/messaging_patterns.md`](../../messaging_patterns/messaging_patterns.md) for the full tradeoff.
 
@@ -320,6 +320,7 @@ CREATE TABLE webhook_subscriptions (
     filter_jsonpath TEXT,                    -- optional: '$.total_minor > 500000'
     signing_secret_current  TEXT NOT NULL,   -- see 4.4 for rotation
     signing_secret_previous TEXT,
+    previous_secret_expires_at TIMESTAMPTZ,
     status        VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',  -- ACTIVE | DISABLED
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -648,7 +649,7 @@ public class RetryLadder {
 }
 ```
 
-A scheduler poller (`FOR UPDATE SKIP LOCKED` on `idx_tasks_due`, identical mechanics to the outbox relay in §4.1) picks up due tasks and hands them to the dispatcher. **Retryable outcomes** are connection failures, timeouts, `429`, and any `5xx`; **non-retryable** are any `3xx` and any other `4xx`. Both still count as a failure for the circuit breaker. A `400` or `404` means the receiver looked at the request and rejected it on its merits, and retrying it 7 times over 33 hours wastes a slot that a transient failure needs.
+A scheduler poller (`FOR UPDATE SKIP LOCKED` on `idx_tasks_due`, identical mechanics to the outbox relay in §4.1) picks up due tasks and hands them to the dispatcher. **Retryable outcomes** are connection failures, timeouts, `429`, and any `5xx`; **non-retryable** are any `3xx` and any other `4xx`. Both still count as a failure for the circuit breaker. A `400` or `404` means the receiver looked at the request and rejected it on its merits, and retrying it six times over roughly 33 hours wastes a slot that a transient failure needs.
 
 ### 4.6 SSRF-Safe Egress — Resolve, Validate, Then Pin
 
@@ -834,7 +835,7 @@ Redrive is dangerous specifically because it lets an operator generate deliverie
 
 **2. Redrive without a success check printed shipping labels twice - composite scenario.** A support engineer, investigating a customer's report of "missing" `order.shipped` webhooks, redrove every `order.shipped` delivery task for that tenant over the past 7 days — including ones that had, in fact, succeeded (the customer's own receiver had a display bug, not a delivery bug). The receiver's integration triggered an automated "print shipping label" workflow on that event with **no idempotency check of its own**. Roughly 340 orders received duplicate shipping labels, at an estimated $4.50 per wasted label plus manual reconciliation time — **~$1,530 in direct waste, plus a multi-hour support escalation.** This is precisely why Runbook 3 above requires a prior-success check before any redrive, and why the receiver-side dedup contract in §5 has to be stated loudly rather than assumed.
 
-**3. Secret rotation with no overlap window broke every integration at once.** An earlier version of this design rotated a tenant's signing secret by simply overwriting it — no `signing_secret_previous`, no grace period. The moment the new secret was generated, **every in-flight and subsequently-scheduled delivery started failing signature verification on the receiver side**, because the receiver's own deploy of the updated secret lagged the rotation by the time it takes a human to read an email and redeploy — typically hours. Every retry in the ladder during that window failed for the same non-fixable reason (wrong secret), burning the entire retry budget on a guaranteed failure. The fix is §4.4's dual-secret overlap: rotation is a *migration*, not a *cutover*, and it needs the same overlap discipline as any breaking API change.
+**3. Secret rotation with no overlap window broke every integration at once.** An earlier version of this design rotated a tenant's signing secret by simply overwriting it — no `signing_secret_previous`, no grace period. The moment the new secret was generated, deliveries signed with the new secret failed verification at receivers that still held the old secret, because the receiver's own deploy of the updated secret lagged the rotation by the time it takes a human to read an email and redeploy — typically hours. Every retry in the ladder during that window failed for the same non-fixable reason (wrong secret), burning the entire retry budget on a guaranteed failure. The fix is §4.4's dual-secret overlap: rotation is a *migration*, not a *cutover*, and it needs the same overlap discipline as any breaking API change.
 
 **4. Retrying a 4xx forever.** An early retry-classification bug treated *every* non-2xx as retryable, including `400` and `404`. A tenant's endpoint returning a permanent `404` (they had deleted the route but forgot to unsubscribe) consumed a full retry-ladder slot on every single event for that event type, for weeks, contributing measurably to the attempt-volume numbers in §2 for zero eventual benefit. Retryable must be a strict allowlist — timeouts, connection failures, `429`, `5xx` — never a denylist of "don't retry these two."
 
@@ -972,7 +973,7 @@ Because a signature over the body alone proves the body wasn't tampered with, bu
 **Q: How do you rotate a signing secret without breaking every integration simultaneously?**
 **Short:** Keep the old secret valid for a 24-hour overlap so receivers migrate before it expires.
 
-By never deleting the old secret at the moment of rotation — it becomes `signing_secret_previous` with a fixed expiry (24 hours here; Stripe allows up to 7 days), and during that window every delivery carries one signature per secret, so a receiver that holds either secret still verifies. Rotation is a migration with a grace period, not an atomic cutover; an atomic cutover is exactly the incident in §9 where every in-flight and freshly-scheduled delivery failed verification the instant the secret changed, because the receiver's own redeploy inevitably lags the rotation by however long it takes a human to notice an email and ship a fix.
+By never deleting the old secret at the moment of rotation — it becomes `signing_secret_previous` with a fixed expiry (24 hours here; Stripe allows up to 7 days), and during that window every delivery carries one signature per secret, so a receiver that holds either secret still verifies. Rotation is a migration with a grace period, not an atomic cutover; an atomic cutover is exactly the incident in §9 where deliveries signed with the new secret failed verification until receivers updated their copies, because the receiver's own redeploy inevitably lags the rotation by however long it takes a human to notice an email and ship a fix.
 
 **Q: Delivery is at-least-once. Whose job is it to handle a duplicate?**
 **Short:** The receiver deduplicates using the event's unique ID, since delivery cannot be exactly-once.
@@ -982,7 +983,7 @@ The receiver's, and the design says so explicitly rather than pretending otherwi
 **Q: A delivery gets a `404`. Do you retry it?**
 **Short:** No — a 4xx other than 429 means the receiver rejected the request on its merits.
 
-No, and this is a strict allowlist decision, not a denylist one: only timeouts, connection failures, `429`, and `5xx` are retryable. A `404` or `400` means the receiver looked at the request and explicitly rejected it — retrying it doesn't change the outcome, and doing so seven times over 33 hours burns a retry-ladder slot that a genuinely transient failure needs. This exact bug shipped once in an earlier version of this design (§9, pitfall 4): treating every non-2xx as retryable meant a tenant's stale `404` route consumed real capacity for weeks with a zero percent chance of ever succeeding.
+No, and this is a strict allowlist decision, not a denylist one: only timeouts, connection failures, `429`, and `5xx` are retryable. A `404` or `400` means the receiver looked at the request and explicitly rejected it — retrying it doesn't change the outcome, and doing so six times over roughly 33 hours burns a retry-ladder slot that a genuinely transient failure needs. This exact bug shipped once in an earlier version of this design (§9, pitfall 4): treating every non-2xx as retryable meant a tenant's stale `404` route consumed real capacity for weeks with a zero percent chance of ever succeeding.
 
 **Q: How do you prevent a webhook URL from being used to reach internal infrastructure?**
 **Short:** Resolve the URL's DNS, validate the resolved IP, then connect pinned to that exact address.

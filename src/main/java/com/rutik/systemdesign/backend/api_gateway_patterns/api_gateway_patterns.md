@@ -268,7 +268,7 @@ spring:
 
 The `server.webflux` segment in the prefix names which gateway you are configuring. Spring Cloud Gateway ships one module (and one property namespace) per web stack: `spring.cloud.gateway.server.webflux.*` for the reactive Netty-based server used throughout this module, and `spring.cloud.gateway.server.webmvc.*` for the blocking servlet one.
 
-**In plain terms.** "Every caller gets 100 requests per second forever, plus a one-time 200-request cushion for bursts — and a failed GET is retried three times with the wait doubling each round."
+**In plain terms.** "Each caller gets 100 tokens per second and can save up to 200 for a burst. A failed GET can retry three times with a longer wait each round."
 
 The two rate-limiter numbers are not redundant: `replenishRate` sets the sustainable budget, `burstCapacity` sets how much a client may spend faster than it earns. Sizing them independently is what lets a mobile app fire a burst of calls on cold start without being throttled, while still capping its long-run cost.
 
@@ -439,7 +439,7 @@ public class ProductCompositionController {
 | sequential latency | `L1 + L2 + L3 + L4` — the cost of `await`-ing one at a time |
 | parallel latency | `max(L1, L2, L3, L4)` — the cost of `Mono.zip` |
 
-**Walk one example.** Four real downstream p99s behind `/products/123/detail`:
+**Walk one example.** Four downstream call times for one request to `/products/123/detail`:
 
 ```
   catalog    :  40ms
@@ -452,7 +452,7 @@ public class ProductCompositionController {
   saved                                   80ms   (170 / 90 = 1.89x faster)
 ```
 
-Note what parallelism does *not* buy you: the aggregate can never be faster than `reviews` at 90ms. Speeding up catalog, pricing, and inventory changes nothing at all. Once you fan out, the only latency work that pays is on the slowest branch — which is also why one slow service silently sets the p99 of every composed endpoint that touches it.
+On this request, the aggregate can never be faster than `reviews` at 90ms. The slowest branch can differ on other requests. To find page p99, measure the page time for each request and rank those times.
 
 ### Fallback Controller
 
@@ -520,7 +520,7 @@ The latency row is the line the decision actually turns on. Treat the hop as a t
 | tax % | `hop / direct p99` — how much of the budget the gateway eats |
 | round trips saved | Client calls collapsed into one composed call |
 
-**Walk one example.** A single service call, then the same page built two ways, reusing the four service latencies from Section 6:
+**Walk one example.** A single service call, then the same page built two ways, reusing the four per-request service latencies from Section 6:
 
 ```
   one route, no aggregation
@@ -865,7 +865,7 @@ Phase 3: Implement Redis-backed rate limiting. All 35 services now rate-limited 
 
 Phase 4: Add circuit breakers with fallback routes for all 35 services. Fallback responses designed with product team.
 
-Phase 5: Introduce Mobile BFF and Web BFF. Mobile BFF returns compact payloads (no descriptions, reduced image URLs, pagination at 20 items). Web BFF returns full payloads with API composition for product detail pages.
+Phase 5: Introduce Mobile BFF, Web BFF, and Partner BFF. Partner BFF applies API-key quotas. Mobile BFF returns compact payloads (no descriptions, reduced image URLs, pagination at 20 items). Web BFF returns full payloads with API composition for product detail pages.
 
 **Architecture after migration**:
 ```mermaid

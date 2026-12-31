@@ -30,8 +30,7 @@ tooling makes:
   answer, or a malformed JSON object. The rollout gate has to read time to first token (TTFT),
   output length and online-eval scores, not only 5xx rates.
 - **Requests and caches are long-lived.** A long streamed generation can run for one to two minutes. A
-  multi-turn chat depends on a prefix cache that lives on one replica. Shifting a route weight
-  cuts streams and drops cache hits unless the cutover drains and pins sessions.
+  multi-turn chat depends on a prefix cache that lives on one replica. A route weight change affects new requests, which can miss the cache on the other pool. Drain pods before termination so streams already on them can finish.
 
 This page holds the **deployment strategy matrix** for the whole `mlops/` section (§4.1), and the
 mechanics of the strategies it owns: Recreate, rolling update, multi-host group rolling update
@@ -93,8 +92,7 @@ in one API call while the pods stay up.
 
 - **Capacity picks the strategy.** Count spare GPUs of the right type and zone first. A
   blue-green plan that needs 32 free H100s fails on a cluster with 8.
-- **Ready means it generates.** A real generation returns within the latency target; `/health`
-  answering is not enough.
+- **Ready means it generates.** A real generation returns within the probe timeout. Measure the production latency target separately.
 - **Traffic moves on routes, not pod counts.** Weight lives on an `HTTPRoute`, a mesh route or
   the platform's canary field. Pod counts follow the weight.
 - **Gate on model signals, canary against stable.** TTFT p95, error rate, output tokens,
@@ -568,8 +566,7 @@ Argo Rollouts writes it as a `blueGreen` strategy with `activeService`, `preview
 
 Use blue-green when the switch must be atomic for clients (a response schema change, a tokenizer
 change that breaks client-side token counting) and the capacity exists, or when the fleet is small
-enough that a second copy is cheap: an 8B model on 2 L40S GPUs. For large fleets, a canary that
-grows to 100% gets the same safety with one extra replica.
+enough that a second copy is cheap: an 8B model on 2 L40S GPUs. A canary can grow in stages with one spare replica. At full cutover, only that spare capacity can keep the old version warm.
 
 ### 6.8 LWS multi-host group rolling updates
 
@@ -823,8 +820,7 @@ from the registry while rollback to it is possible.
 
 A 70B fleet of 8 replicas x 4 H100 needs 32 more H100s for green. With a 2-hour soak and 24 hours
 of warm blue that is 832 GPU-hours, and many clusters do not have 32 spare GPUs of that type at
-all, so green pods sit `Pending`. A canary that grows to 100% gives the same rollback speed with
-one extra replica. Keep blue-green for small models or for changes that need an atomic switch,
+all, so green pods sit `Pending`. With one spare replica at 100% canary traffic, rollback can route to one warm old replica while the rest load. Keep blue-green for small models or for changes that need an atomic switch,
 such as a response schema or tokenizer change.
 
 **Q: A canary at 5% fails its TTFT gate, but the same build is fine in staging. What do you check first?**
@@ -1027,8 +1023,7 @@ rollback routes to the 2 warm v14 replicas and scales v14 from node cache in 2-3
 degraded TTFT for that window. The drill went into the runbook in
 [AI Incident Response and Reliability](../ai_incident_response_and_reliability/ai_incident_response_and_reliability.md).
 
-**Cost.** Shadow: 2 replicas x 4 GPUs x 48 h = 384 GPU-hours. Canary and ramp: about 380
-GPU-hours. Holding 2 v14 replicas warm for 7 days on 8 GPUs: 1,344 GPU-hours, the largest item,
+**Cost.** Shadow: 2 replicas x 4 GPUs x 48 h = 384 GPU-hours. Canary and ramp: 480 GPU-hours, including the failed 5% step. Holding 2 v14 replicas warm for 7 days on 8 GPUs: 1,344 GPU-hours, the largest item,
 accepted as the price of a fast first rollback step for a week. Replica sizing came from
 [Inference Autoscaling and Capacity Planning](../inference_autoscaling_and_capacity_planning/inference_autoscaling_and_capacity_planning.md).
 

@@ -35,7 +35,7 @@ send E U "ring" red
 
 > The jump ends after 40 s. But two more come, so that is 3 calls.
 quote briefly saturated for 20-40 seconds
-quote each transition generating a page-and-resolve pair
+quote Eight such cycles produced eight pages and eight resolution notices in 10 minutes
 follow now d1
 then follow now u2
 then send R E "call" red

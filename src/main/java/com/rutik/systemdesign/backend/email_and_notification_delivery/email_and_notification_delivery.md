@@ -357,7 +357,7 @@ final class EmailSender {
 }
 ```
 
-The idempotency row is inserted before the provider call. If the process crashes after the provider accepted the message but before `markSubmitted`, a retry finds the key and skips, which can lose that one email. The alternative ordering duplicates instead. Pick per class: for marketing, losing one is fine; for an OTP, the user can press "resend", which creates a new key.
+The idempotency row is inserted before the provider call. A crash after the key insert but before provider acceptance can lose the send because the retry skips it. After acceptance, a crash before `markSubmitted` loses the local submission record. The alternative ordering duplicates instead. Pick per class: for marketing, losing one is fine; for an OTP, the user can press "resend", which creates a new key.
 
 ### 6.4 Provider failover and the ambiguous timeout
 
@@ -683,7 +683,7 @@ void onOrderPaid(OrderPaid e) {
 
 **SPF `permerror` after adding one more vendor.** The root domain's SPF record grew to include a CRM, a helpdesk, two ESPs and a survey tool. The eleventh DNS lookup turned every SPF check into `permerror`, and DMARC began failing for any message that was not also DKIM-aligned. Fix: give each vendor its own MAIL FROM subdomain with its own SPF record, and rely on aligned DKIM per vendor.
 
-**Quiet hours computed in server time.** A digest job ran at 07:00 UTC for everyone, which is midnight on the US West Coast and noon in India. Users in the wrong zones received digests at night and complained. Fix: store the user's IANA time zone, compute the next window per user, and schedule from a delayed queue.
+**Quiet hours computed in server time.** A digest job ran at 07:00 UTC for everyone, which is 12:30 in India. On the US West Coast it is midnight in daylight time and 23:00 the previous day in standard time. Users in the wrong zones received digests at night and complained. Fix: store the user's IANA time zone, compute the next window per user, and schedule from a delayed queue.
 
 ---
 
@@ -752,7 +752,7 @@ A complaint arrives as an ARF report from a feedback loop, a Yahoo CFL report, o
 **Q: How do you make notification sending idempotent?**
 **Short:** Derive a deterministic key per logical message, insert it into a message log with a unique constraint before sending, and skip sends whose key exists.
 
-Event consumers and job runners retry, so the same "order paid" event can be processed several times. A key such as `receipt:{orderId}` or `pwreset:{tokenId}` makes every retry map to one row. Insert-then-send risks losing one message on a crash after the provider accepted; send-then-insert risks a duplicate. Choose per class, and also pass the key to the provider if it supports a provider-side idempotency key.
+Event consumers and job runners retry, so the same "order paid" event can be processed several times. A key such as `receipt:{orderId}` or `pwreset:{tokenId}` makes every retry map to one row. Insert-then-send can lose a message if the process crashes before the provider accepts it. send-then-insert risks a duplicate. Choose per class, and also pass the key to the provider if it supports a provider-side idempotency key.
 
 **Q: Why is failing over to a second email provider on a timeout risky?**
 **Short:** A timeout is ambiguous: the first provider may have accepted the message, and the second cannot deduplicate against it, so failover can send twice.
@@ -855,7 +855,8 @@ void worker(Notification n) {
 // FIX: priority routing, suppression, idempotency and class-specific domains.
 void enqueue(Notification n) {
     String queueName = switch (n.mailClass()) {
-        case TRANSACTIONAL -> n.topic().startsWith("otp") ? "otp_security" : "transactional";
+        case TRANSACTIONAL -> n.topic().startsWith("otp") || "security_alert".equals(n.topic())
+                ? "otp_security" : "transactional";
         case NOTIFICATION -> "transactional";
         case MARKETING -> "bulk";
     };

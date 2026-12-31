@@ -78,7 +78,7 @@ with unstructured notes and ends with a rubric, never the reverse.
   argument with a sorted table.
 - **Cheapest sufficient instrument.** For every taxonomy node ask, in order: can a regex or a
   parser catch this? A small classifier? Only if both fail does it become an LLM-judge — and only
-  if the judge fails does it stay human-only. Each rung up costs roughly 100x in latency and money.
+  if the judge fails does it stay human-only. Use the latency and cost estimates for each instrument in Section 4.3.
 - **The judge is a model, therefore the judge needs an eval.** An LLM-judge is an unvalidated
   classifier until it has been scored against human labels on a held-out set. Reporting a judge's
   output as ground truth is the same category error as reporting a model's confidence as accuracy.
@@ -473,7 +473,7 @@ The minimum viable tool is a spreadsheet with five columns:
 |--------|---------|-----|
 | `trace_id` | Link back to the full trace | Every claim must be re-checkable |
 | `stratum` | Which sampling bucket | Needed for re-weighting (§6.2) |
-| `verdict` | good / bad / unsure | Forces a binary before the prose |
+| `verdict` | good / bad / unsure | Records the verdict before the notes |
 | `note` | "answered the tour question but ignored the pet-policy half" | The actual data |
 | `severity` | 1-5, defined in the guideline | Feeds the Pareto in §6.4 |
 
@@ -631,6 +631,7 @@ Wire the suite so that every violation names the node it defends. That string is
 failure back to the trace-reading session that discovered it:
 
 ```python
+import json
 from dataclasses import dataclass
 from typing import Callable
 
@@ -642,11 +643,20 @@ class Assertion:
 def run_assertions(trace: dict, suite: list[Assertion]) -> list[str]:
     return [a.code for a in suite if not a.fn(trace)]
 
+def valid_tool_payload(trace: dict) -> bool:
+    try:
+        payload = json.loads(trace["answer"])
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return False
+    return isinstance(payload, dict) and all(
+        field in payload for field in trace.get("required_tool_fields", ())
+    )
+
+
 SUITE = [
     Assertion("F3-ungrounded-citation",
               lambda t: not ungrounded_citations(t["answer"], t["retrieved_ids"])),
-    Assertion("F7-malformed-json",
-              lambda t: t["answer"].count("{") == t["answer"].count("}")),
+    Assertion("F7-malformed-json", valid_tool_payload),
     Assertion("F5-dropped-constraint",
               lambda t: all(k.lower() in t["answer"].lower() for k in t["must_mention"])),
 ]
@@ -871,10 +881,8 @@ On a six-trajectory sample where two failures cascade from a bad retrieval:
     first-blame attribution:        retrieve 2, plan 1, tool 1, generate 1
 ```
 
-The naive count ranks generation as the number-one problem. First-blame ranks it **last** and puts
-retrieval first — because every one of those generation failures was the model faithfully
-summarizing documents it should never have been given. Fix the retriever and three of the four
-"generation failures" disappear.
+The naive count gives generation three flags. First-blame attribution assigns two failures
+to retrieval and one each to planning, tool use, and generation.
 
 Two corollaries worth stating:
 
@@ -904,8 +912,7 @@ has enough items to detect a meaningful regression in that slice. That is a test
 
 The aggregate is 0.9168 and looks healthy. The OCR slice is failing 38% of the time. Fixing that
 one slice from 0.62 to 0.90 moves the headline from **0.9168 to 0.9280** — barely a point. A team
-watching only the aggregate would never fund the work, and 400 users a day would keep getting wrong
-answers. This is the entire case for slicing: **the aggregate's insensitivity to a small broken
+watching only the aggregate would never fund the work, and 152 of the 400 OCR traces have failed answers. This is the entire case for slicing: **the aggregate's insensitivity to a small broken
 slice is a mathematical property, not a monitoring gap you can fix with a better threshold.**
 
 Practical rules:
@@ -1263,7 +1270,7 @@ The aggregate is volume-weighted, so a mode concentrated in a 4% slice can be el
 **Q: Walk me through open coding and axial coding on LLM traces.**
 **Short:** Open coding is one free-text note per undesired behaviour with no category list; axial coding merges those notes into named modes with definitions and boundary rules.
 
-In open coding you take a sampled trace, record `trace_id`, `stratum`, a binary verdict, a free-text note in your own words, and a 1-5 severity — and deliberately provide no dropdown, because handing an annotator a category list converts discovery into confirmation and makes every unlisted mode invisible. Roughly 120 traces yield around 110 notes; many traces are clean and some carry several. Axial coding then physically groups notes that would be *fixed by the same change*, names each group, and writes a one-sentence definition plus a boundary rule against the sibling it is most confused with. An LLM is a legitimate proposal generator for the grouping step, but the definitions and boundary rules must be human-authored, because those are what annotators and the judge will later be held to.
+In open coding you take a sampled trace, record `trace_id`, `stratum`, a good / bad / unsure verdict, a free-text note in your own words, and a 1-5 severity — and deliberately provide no dropdown, because handing an annotator a category list converts discovery into confirmation and makes every unlisted mode invisible. Roughly 120 traces yield around 110 notes; many traces are clean and some carry several. Axial coding then physically groups notes that would be *fixed by the same change*, names each group, and writes a one-sentence definition plus a boundary rule against the sibling it is most confused with. An LLM is a legitimate proposal generator for the grouping step, but the definitions and boundary rules must be human-authored, because those are what annotators and the judge will later be held to.
 
 **Q: What does a good failure taxonomy look like, and what does a bad one look like?**
 **Short:** Good nodes are actionable, sized to one fix, observable from the trace alone, and separable by two trained raters; bad nodes are department-sized abstractions like "hallucination".
@@ -1404,7 +1411,7 @@ stratum so the frequencies can be separated later. Total: **120 traces**.
 §6.3, writing free text only. It takes each of them about four hours. They produce **111 notes**.
 
 **Saturation.** Plotting cumulative distinct codes against traces read gives 6, 13, 19, 24, 29, 33,
-36, 38, 40, 41, 41, 41 at each block of 10. The last two blocks of 20 added one code and then zero.
+36, 38, 40, 41, 41, 41 at each block of 10. The last two blocks of 20 added three codes and then zero.
 They stop.
 
 ### Round 1 — Axial Coding
@@ -1421,7 +1428,7 @@ Grouping notes by "would the same change fix this", the 111 notes collapse into 
 | F6 | Verbose / off-tone | 22 | 1 | 22 | 97.8% |
 | F7 | Malformed JSON in the tool-call payload | 4 | 2 | 8 | 100.0% |
 
-The `OTHER` bucket holds 4 notes (3.6%) — healthy.
+The seven modes account for all 111 notes.
 
 **Two findings the dashboard could never have produced.** First, F2 (18 instances, severity 5) is
 the escalation spike: users asking for a human were kept in the bot loop, and they escalated through
@@ -1429,9 +1436,9 @@ the phone line instead, where it showed up as a support cost and not as a produc
 F6 — verbose tone — is the **second most frequent** mode and the **second least important**. The
 team had two people mid-sprint on tone prompting. That sprint was cancelled the same afternoon.
 
-Re-weighting F3 by stratum reveals the other buried result: 9 of its 14 instances came from
-`ocr_pdf`, which is 4% of traffic but 12% of the sample. Un-re-weighted, F3 looks like a general
-grounding problem; re-weighted, it is almost entirely an OCR-pipeline problem.
+Nine of the 14 F3 notes came from OCR. If all 14 notes came from the stratified sample,
+the listed weights give OCR at most about 52% of the adjusted count. Report the separate
+failure-enriched sample before estimating production rates.
 
 ### Round 1 — Promote to Instruments
 
@@ -1454,11 +1461,10 @@ noticed the next morning.
 
 ### Round 1 — Annotation and Judge Alignment
 
-The F2 judge needs alignment. They double-rate 120 traces (the original sample plus 60 more drawn
-the same way), with a third engineer adjudicating.
+The F2 judge needs alignment. Three engineers rate the original 120 traces and 60 additional traces before adjudication.
 
-**First agreement measurement fails.** Fleiss' kappa across three raters on the 3-category severity
-scale comes back at **0.572** — moderate, below the 0.667 floor. The disagreement matrix shows 15 of
+**First agreement is too low to gate on.** Fleiss' kappa across three raters on the 3-category severity
+scale is 0.572. The disagreement matrix shows 15 of
 24 non-unanimous items sitting on the correct-vs-minor boundary. The guideline's F2 entry says only
 "should have handed off and didn't", which asks the annotator to decide when a handoff was owed.
 They rewrite it with the observable trigger, the phrase list, two positive and two negative real
@@ -1529,7 +1535,7 @@ work gets funded.
 3. **Frequency ranking would have funded the wrong sprint.** F6 was second by count and sixth by
    impact.
 4. **Re-weighting changed the diagnosis.** F3 looked like a grounding problem and was an OCR problem.
-5. **The first agreement number failed, and that was the process working.** Kappa 0.572 caught an
+5. **The first agreement number was too low, and that was the process working.** Kappa 0.572 caught an
    ambiguous rubric before it could contaminate 300 annotations and a judge.
 6. **The loop ran twice and the second taxonomy was different.** Round 2's top new mode was created
    by Round 1's fix.

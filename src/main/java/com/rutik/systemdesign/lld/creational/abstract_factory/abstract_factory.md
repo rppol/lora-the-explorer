@@ -20,7 +20,7 @@ Provide an interface for creating **families of related or dependent objects** w
 
 **Mental model**: When you need multiple related objects that must work together (Button + TextField + Dialog all need to be Mac-style or Windows-style), creating them individually risks mismatches. Abstract Factory gives you a factory interface where each concrete factory creates a complete, consistent family. Swap the factory, and everything produced by it automatically coheres.
 
-**Why it matters**: Abstract Factory enforces product family consistency at the type system level. It's the pattern behind UI toolkits (Swing look-and-feels, JavaFX themes), database drivers (every `Statement` and `ResultSet` comes from the one driver's `Connection` that created it), and cross-platform abstraction layers.
+**Why it matters**: Abstract Factory groups the creation of related products. In this example, each factory implementation must return a consistent family. It's the pattern behind UI toolkits (Swing look-and-feels, JavaFX themes), database drivers (every `Statement` and `ResultSet` comes from the one driver's `Connection` that created it), and cross-platform abstraction layers.
 
 **Key insight**: The difference from Factory Method: Factory Method creates one product type; Abstract Factory creates a family of related products. If you're only dealing with one product, use Factory Method; use Abstract Factory when product compatibility matters.
 
@@ -58,7 +58,7 @@ The Abstract Factory pattern:
 4. **ConcreteProducts** implement the AbstractProduct interfaces — one per family.
 5. **Client** is initialized with a factory and uses it exclusively — never calls `new`.
 
-Swapping the factory object swaps the entire product family atomically.
+A client built with a different factory receives the corresponding product family.
 
 ---
 
@@ -159,7 +159,7 @@ ConcreteFactory1 realizes the "Family 1" set (ProductA1 + ProductB1); ConcreteFa
 
 - **Family consistency:** Enforces that products from the same factory work together — eliminates incompatibility bugs.
 - **Open/Closed Principle:** New families can be added by creating a new ConcreteFactory without changing client code.
-- **Swappable families:** Changing the factory object swaps the entire product family atomically.
+- **Swappable families:** Choose a different factory when you construct the client to supply a different product family.
 - **Loose coupling:** Client is decoupled from all concrete product classes.
 - **Single Responsibility:** Each ConcreteFactory knows how to create one family; each ConcreteProduct knows its own behavior.
 - **Easy testing:** Pass a test factory to inject fakes/mocks for all products simultaneously.
@@ -182,7 +182,7 @@ ConcreteFactory1 realizes the "Family 1" set (ProductA1 + ProductB1); ConcreteFa
 |----------|----------|
 | Family consistency (objects work together) | Easy extensibility of product types |
 | Full client decoupling | Simple structure (class count grows as N×M) |
-| Atomic family swap | Flexibility to mix products from different families |
+| One factory choice supplies a family | Flexibility to mix products from different families |
 | Testability via factory injection | Low overhead — this is a heavy-weight pattern |
 | Open/Closed for new families | Open/Closed for new product types (adding a type breaks all factories) |
 
@@ -625,7 +625,7 @@ A: Use Abstract Factory when creating an object requires *other related objects 
 A: The application code is written entirely against `java.sql.Connection`, `Statement`, `PreparedStatement`, and `ResultSet` — the AbstractProduct interfaces — and never imports `com.mysql.cj.jdbc.*` or `org.postgresql.*` directly. At startup, `DriverManager.getConnection(jdbcUrl, ...)` picks the registered `Driver` (the ConcreteFactory) whose `acceptsURL()` matches the URL scheme, and from that point on every `Statement`, `PreparedStatement`, and `ResultSet` created from that `Connection` belongs to the same driver family — switching from MySQL to PostgreSQL in production is a one-line change to the JDBC URL and driver dependency, with zero changes to DAO or repository code. This is the same mechanism behind Swing's `LookAndFeel`: `UIManager.setLookAndFeel(...)` swaps the entire `ButtonUI`/`TextFieldUI`/`ScrollBarUI` family in one call, and every subsequently rendered component picks up the new family automatically.
 
 **Q: How do you test code that depends on an Abstract Factory?**
-**Short:** Inject a test-double ConcreteFactory that returns fakes for every product, swapping the whole family atomically.
+**Short:** Construct the client with a test factory that supplies a fake for each product.
 
 A: Inject a test-double `ConcreteFactory` (e.g., `InMemoryNotificationFactory`) that returns fakes/stubs for every product method — since the client (`NotificationService`) depends only on the `NotificationFactory` interface, constructing it with the in-memory factory in a unit test requires zero mocking framework setup and exercises the exact same code path as production. The key benefit over mocking each product individually with Mockito is that the *whole family* swaps atomically and consistently — you don't risk a test where `EmailSender` is mocked but `AuditLogger` accidentally hits the real CloudWatch client. As an illustrative order of magnitude from the example in this module: `InMemoryNotificationFactory.createEmailSender().send()` runs in tens of nanoseconds vs. ~120ms for a real SendGrid HTTP call — roughly seven orders of magnitude, which is what makes running thousands of test cases per second feasible.
 

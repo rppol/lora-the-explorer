@@ -320,7 +320,7 @@ Job submission flow:
     - Checkpoint retention: 7 days after job completion
 ```
 
-**Real PyTorch training loop with FSDP:** gradient accumulation 8 steps (70B LoRA); bf16 halves memory (140GB -> 70GB); FSDP on 8x H100 shards 70B to ~20GB/GPU.
+**Real PyTorch training loop with FSDP:** gradient accumulation 8 steps (70B LoRA); BF16 weights take about 140 GB. FSDP across eight H100s uses about 17.5 GB per GPU for weight shards.
 
 ```python
 from __future__ import annotations
@@ -507,7 +507,7 @@ Mode 3: LLM-as-Judge Quality Scoring (runs in 15-45 minutes)
   - Aggregate: win rate of fine-tuned vs base, average score improvement
   - Judge cost at those list prices, ~1,800 input + ~200 output tokens per example:
       200 x (1,800 x $2e-6 + 200 x $1e-5) = 200 x $0.0056 = ~$1.12 per run
-    Billed to the tenant at a flat $4 evaluation fee (see 4.7)
+    Pass the $1.12 judge charge to the tenant if judging is enabled. Golden-set inference costs $4.00 separately.
 
 Regression detection:
   - If fine-tuned model scores worse than base on any metric by >5%: flag as regression
@@ -794,7 +794,7 @@ Cost components per training job:
      GPU-seconds = num_GPUs x wall_clock_seconds
      Cost = GPU-seconds x rate_per_GPU_second
      Rate: A100 80GB = $2.50/hr = $0.000694/sec
-     Example: 4x A100 for 6 hours = 4 x 21,600 x $0.000694 = $60.00
+     Example: 4 A100 GPUs for 5 h 20 min at $2.50/GPU-hour cost $53.33.
 
   2. Data processing:
      Validation compute: $0.10 per GB processed
@@ -805,7 +805,7 @@ Cost components per training job:
      Automated metrics: free (computed during training)
      Golden dataset inference: charged at inference rate ($0.01/1K tokens)
      LLM-as-judge: charged at judge model rate (pass-through)
-     Example: 200 golden examples = ~$4.00
+     Example: 200 golden examples cost $4.00 for inference and $1.12 if the judge runs.
 
   4. Storage:
      Dataset storage: $0.023/GB/month (S3 standard)
@@ -822,12 +822,12 @@ Cost estimation API (called before job submission):
   Response:
   {
     "estimated_cost": {
-      "gpu_compute": "$60.00",
+      "gpu_compute": "$53.33",
       "data_processing": "$0.30",
-      "evaluation": "$4.00",
-      "storage_monthly": "$0.07",
+      "evaluation": "$5.12",
+      "storage_monthly": "$0.012",
       "platform_fee": "$2.00",
-      "total_one_time": "$66.30",
+      "total_one_time": "$60.75",
       "confidence_interval": "$55-$80"
     },
     "estimated_duration": "5h 20m",

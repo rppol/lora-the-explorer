@@ -16,7 +16,7 @@ For versioning, testing, and releasing prompts in production, see [Prompt Lifecy
 
 > **One-line analogy**: Prompt engineering is like knowing exactly how to ask a question to get the answer you need — the same model gives dramatically different answers depending on how you phrase things.
 
-**Mental model**: An LLM generates the statistically most likely continuation of your prompt. If your prompt is vague or ambiguous, the model picks a generic continuation. If your prompt explicitly frames the task, shows examples, and asks the model to think step-by-step, you're narrowing the distribution of likely continuations toward exactly what you want. Chain-of-thought works because reasoning traces are common in training data — if you start a reasoning trace, the model continues it naturally.
+**Mental model**: An LLM predicts a distribution for each next token. Greedy decoding takes the highest-probability token at each step. Sampling can select other tokens. If your prompt is vague or ambiguous, the model picks a generic continuation. If your prompt explicitly frames the task, shows examples, and asks the model to think step-by-step, you're narrowing the distribution of likely continuations toward exactly what you want. Chain-of-thought works because reasoning traces are common in training data — if you start a reasoning trace, the model continues it naturally.
 
 **Why it matters**: Prompt engineering can deliver large task-specific gains at zero training cost — chain-of-thought alone lifted GPT-3 175B on GSM8K from 15.6% to 46.9% (Wei et al., 2022). For many applications, a well-designed system prompt + few-shot examples outperforms expensive fine-tuning. It's the first optimization any engineer should try.
 
@@ -79,7 +79,7 @@ daily cost = (k x t_ex) x R x ($/1M / 1,000,000)
 
 **The idea behind it.** "Every example you paste into the prompt is a fixed tax you pay on *every single request*, forever — so the question is never 'do more examples help?' but 'do they help more than they cost?'"
 
-That framing matters because the cost is recurring and traffic-scaled while the accuracy gain is one-time and bounded. Few-shot tokens are the one part of the bill that never amortizes.
+That framing matters because the cost is recurring and traffic-scaled while the accuracy gain is one-time and bounded. Uncached examples add input tokens on each request. A cache can reduce the cost of a shared prefix that contains the examples.
 
 | Symbol | What it is |
 |--------|------------|
@@ -102,12 +102,12 @@ That framing matters because the cost is recurring and traffic-scaled while the 
   at R = 1,000 requests/day and $3.00 per 1M input tokens:
     3-shot     375 x 1,000 =   375,000 tok/day  x $3/1M  =  $1.13/day
     8-shot   1,000 x 1,000 = 1,000,000 tok/day  x $3/1M  =  $3.00/day
-    delta                                                =  $1.87/day = $683/year
+    delta                                                =  $1.875/day ≈ $684/year
 ```
 
-The 4th through 8th examples cost $683/year at this traffic and land inside the same +5-15% band the 3rd example already reached. That is why "3-8 examples, more doesn't always help" is a budget statement as much as an accuracy one.
+The 4th through 8th examples cost about $684/year at this traffic and land inside the same +5-15% band the 3rd example already reached. That is why "3-8 examples, more doesn't always help" is a budget statement as much as an accuracy one.
 
-**Why `t_ex` matters more than `k`.** Teams tune the example *count* and ignore example *length*. Swapping five 125-token reviews for five 400-token support transcripts triples the same line item without changing `k` at all. Trim each demonstration to the shortest text that still shows the pattern — format is what the model copies, not content.
+**Why `t_ex` matters more than `k`.** Teams tune the example *count* and ignore example *length*. Swapping five 125-token reviews for five 400-token support transcripts multiplies the example-token cost by 3.2 without changing `k`. Trim each example to the text that shows the pattern.
 
 ### 4.3 Chain-of-Thought (CoT)
 
@@ -209,18 +209,19 @@ The asymmetry is the whole mechanism. There is exactly one right answer for the 
   token cost        10x                  latency: 10x serial, 1x if run in parallel
 ```
 
-**Why the real gain beats +3.3 points.** Strict majority is the pessimistic floor — it assumes the 4 wrong chains all agree with each other. They do not. An arithmetic slip lands on a different wrong number each time, so the wrong votes scatter and the correct answer usually wins by *plurality* with 2 or 3 votes, not 6:
+**Plurality voting.** Six correct votes guarantee a win. Fewer can win if the wrong votes go to different answers.
 
 ```
-  If the 4 wrong chains scatter across 4 distinct wrong answers, the correct answer
+  If the 8 wrong chains scatter across 8 distinct wrong answers, the correct answer
   wins with only 2 votes. Probability at least 2 of 10 chains are correct:
 
     P(0 correct) = 0.4^10                    = 0.000105
     P(1 correct) = 10 x 0.6 x 0.4^9          = 0.001573
     P(>= 2)      = 1 - 0.000105 - 0.001573   = 0.9983
 
-  So the true accuracy sits between 63.3% (all wrong answers collide) and 99.8%
-  (all wrong answers scatter). The reported +4-18 points is where real tasks land.
+  Outright wins: 63.3% if all wrong answers agree, 99.8% if they are all distinct.
+  With uniform random tie-breaking, the 5-5 split adds about 10.0 percentage
+  points when all wrong answers agree.
 ```
 
 Concentrated wrong answers are the failure case: if the model has a *systematic* bias — always off-by-one, always the same misread of the prompt — all 10 chains agree on the same wrong answer and voting confidently returns garbage. Self-consistency fixes noise, never bias.
@@ -467,16 +468,16 @@ They are not two dials doing the same job. Temperature reshapes the whole distri
 
 The nucleus size is what makes top-p adaptive: the same `p = 0.9` kept 2 tokens at low temperature and all 4 at high temperature, without anyone changing a setting. A fixed `top_k = 2` would have been right in the first case and badly wrong in the third.
 
-**Why top-p exists at all.** Temperature alone never zeroes anything out. At `τ = 1.0` the junk token `" awful"` still carries 0.032 probability, and a generation is hundreds of independent draws:
+**Why top-p exists at all.** Temperature alone never zeroes anything out. At `τ = 1.0`, the token `" awful"` has probability 0.032 for this prefix. For comparison, suppose 500 independent draws each had the same tail probability.
 
 ```
-  P(never sampling the 3.2% tail across a 500-token response)
+  P(never sampling the 3.2% tail across 500 independent draws)
     = (1 - 0.032)^500
     = 0.968^500
     = 0.0000001              <- about 1 in 10 million
 ```
 
-So without a truncation step, sampling at least one tail token per response is effectively guaranteed — one derailed token, and the model conditions on its own mistake for the rest of the generation. Top-p removes the tail from the draw instead of merely making it unlikely.
+During generation the prefix changes after each draw, so the example does not give a per-response probability. Top-p removes the tail of the distribution for each prefix before sampling.
 
 ### Prompt Token Limits and Context Management
 

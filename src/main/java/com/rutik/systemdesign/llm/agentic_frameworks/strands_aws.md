@@ -415,7 +415,7 @@ Yes. AWS announced Strands Agents 1.0 as production-ready on July 15, 2025, toge
 - Average triage time: 30-60 min → 90 seconds (agent's runtime)
 - Engineer time saved: 8-12 minutes per alarm (only need to read summary, not gather)
 - Cost: $0.04 per alarm (Bedrock Claude Sonnet via Strands)
-- ~$300/day total cost; saves ~150 engineer-hours/day across the team
+- Bedrock costs $8 to $20 per day. The team saves about 27 to 100 engineer-hours per day.
 - Confidence calibration: 92% of "high confidence" suggestions accepted by engineers
 
 ```

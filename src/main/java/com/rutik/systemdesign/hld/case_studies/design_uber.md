@@ -169,8 +169,9 @@ Geohash encodes a lat/lng coordinate into a short string (the full precision tab
 Precision 6: ~1.2 km × 0.6 km cell   (good for city-level density)
 Precision 7: ~153m × 153m cell        (good for street-level matching)
 
-Cells alternate shape with length: an even-length geohash splits longitude one
-extra time and comes out 2:1 wide, an odd-length one comes out roughly square.
+Each character adds five bits, starting with longitude. Even lengths split
+both axes equally, so cells are 2:1 in degrees. Odd lengths split longitude
+once more, so cells are square in degrees. Width in meters depends on latitude.
 
 Example: New York Times Square
   Lat: 40.7580, Lng: -73.9855
@@ -190,7 +191,7 @@ GEOADD drivers_available -73.9855 40.7580 "driver_abc"
 # Find drivers within 2km of rider
 GEOSEARCH drivers_available FROMLONLAT -73.9850 40.7575 BYRADIUS 2 km ASC COUNT 10
 
-# Response: [driver_abc (0.3km), driver_xyz (0.8km), driver_def (1.4km)]
+# Response: [driver_abc (0.07km), driver_xyz (0.8km), driver_def (1.4km)]
 
 # Remove driver when they go offline or get matched
 ZREM drivers_available "driver_abc"
@@ -298,7 +299,7 @@ xychart-beta
     bar [1.0, 1.2, 1.5, 2.0, 2.5, 3.0]
 ```
 
-The multiplier stays flat at 1.0x while supply keeps pace with demand, then steps up in five increments and hard-caps at 3.0x in most markets — a deliberate ceiling so surge never becomes unbounded during extreme demand spikes.
+The multiplier is 1.0x below a demand-to-supply ratio of 0.5. It then rises in five steps to the 3.0x cap shown here.
 
 ### Implementation
 - Surge Pricing Service subscribes to location updates and ride request events from Kafka

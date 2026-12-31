@@ -10,7 +10,7 @@
 
 The measured shape of that waste is stark. Published analyses of container startup consistently find that pulling dominates cold start, and that only a small fraction of an image's bytes are touched before the workload is serving. An ML inference image built on `pytorch/pytorch` with CUDA is several gigabytes compressed — the `2.16.0-cuda13.4-cudnn9-runtime` tag is roughly 3.5 GB compressed on Docker Hub and the matching `devel` tag is roughly 15 GB — and the process that starts is a Python interpreter that opens a few hundred megabytes of it.
 
-The reason is structural, not incidental, and it lives in the format. An OCI layer is a **tar archive, gzip-compressed, addressed by the digest of the compressed blob**. Tar has no index: to find one file you read from the beginning. Gzip is a single stream: to decompress byte 900,000,000 you must decompress the 899,999,999 before it. So the format makes random access impossible by construction, and "pull the whole thing first" is the only thing a runtime *can* do with it.
+A standard OCI layer stores a tar archive, with optional gzip or zstd compression, and its digest identifies the stored blob. A tar archive has no file index. Consider a layer encoded as one gzip member. Gzip is a single stream in this example: to decompress byte 900,000,000 you must decompress the 899,999,999 before it.
 
 **Lazy pulling** is the family of techniques that fixes this by making layers seekable — either by choosing a seekable compression format, or by shipping a separate index that says where each file lives inside the blob — so the snapshotter can mount the filesystem immediately and fetch chunks on demand.
 
@@ -22,7 +22,7 @@ Packaging model weights as OCI artifacts is covered in [Model Registry and Packa
 
 **One-line analogy.** A gzipped tar layer is a cassette tape: to hear track nine you spool through tracks one to eight. eStargz, SOCI and Nydus are the same music on a CD — an index at the front says where each track starts, so you drop the needle where you want.
 
-**Mental model.** Two things are stapled together in an OCI layer and lazy pulling is about separating them: *what the layer contains* (a set of files, with their paths, modes and contents) and *how the layer is encoded* (one gzip stream over one tar archive). The content is inherently random-access; the encoding destroys that. Every lazy-pull technique restores random access without changing the content, which is why they can stay compatible with registries and runtimes that know nothing about them.
+**Mental model.** A layer has file contents and an encoding. Lazy pulling lets the runtime read the files it needs first. The options below use indexes in or beside the layers, or a different file system format.
 
 **Why it matters.** Cold start is the dominant cost in three places that all grew in 2026: serverless containers, autoscaling from zero, and GPU nodes whose images carry CUDA, cuDNN and a model runtime. If pulling a 4 GB image takes 90 seconds, then your scale-out latency is 90 seconds no matter how fast your scheduler is, and your GPU sits idle at full cost for a minute and a half per node.
 
@@ -35,7 +35,7 @@ Packaging model weights as OCI artifacts is covered in [Model Registry and Packa
 - **Content addressing is the foundation.** Every blob is named by the digest of its bytes. That gives deduplication, integrity, and cacheability for free — and it also means changing a layer changes its name, which is why any format change is a re-push, not a rewrite.
 - **The manifest is a list of descriptors, not data.** A descriptor is `{mediaType, digest, size}` plus optional annotations. Everything in OCI is descriptors pointing at blobs; the media type is what tells a client how to interpret the bytes.
 - **The index is a manifest of manifests.** Multi-platform images are an `application/vnd.oci.image.index.v1+json` whose entries carry `platform` fields. The same mechanism now carries attestations and SBOMs.
-- **Compression is negotiable, structure is not.** gzip and zstd are both first-class layer encodings; the tar-inside-a-compressed-stream structure is fixed. Lazy pulling works inside that constraint rather than replacing it.
+- **Layer format.** Standard OCI layers use tar with optional gzip or zstd compression. eStargz keeps a tar-compatible layer, SOCI indexes existing layers, and Nydus converts them to RAFS.
 - **Backward compatibility is a design goal, not an accident.** eStargz is a *valid* tar.gz — an old runtime pulls and uses it normally, just without the laziness. SOCI does not touch the layers at all. This is why these techniques can be adopted per-node instead of per-organisation.
 - **Layers deduplicate; files do not.** OCI addresses whole compressed blobs, so two images sharing 99% of a layer's *files* but differing in one share nothing if that difference is inside the same layer. There is no content-defined chunking in the spec today.
 - **The snapshotter is the extension point.** containerd's snapshotter interface is where every one of these techniques plugs in, which is why they can be swapped per node without changing Kubernetes, the CRI, or the registry.
@@ -348,8 +348,8 @@ Signatures attach as referring artifacts. **Docker Content Trust / Notary v1 is 
 ## 12. Interview Questions with Answers
 
 **Q: Why can't a container runtime start a container before the whole image is downloaded?**
-**Short:** Because a layer is a tar archive inside a single gzip stream — tar has no index and gzip is not seekable, so no byte can be read without processing everything before it.
-The format forbids it. An OCI layer is a tar archive compressed as one gzip stream and addressed by the digest of that compressed blob. Tar has no index, so finding a file means reading from the beginning; gzip is a single stream, so decompressing byte N requires decompressing every byte before it. Random access is impossible by construction, which leaves "download everything, decompress everything, unpack everything, then start" as the only option a runtime has. Lazy pulling does not make the download faster — it restores random access so the download stops being on the critical path.
+**Short:** A runtime doing a full pull downloads and unpacks the image before it starts the container.
+With a layer encoded as one gzip stream, a runtime must decompress the earlier bytes to read a file near the end of the tar archive. Lazy pulling uses an index or an alternate format to fetch the files the container needs first.
 
 **Q: What is the essential difference between eStargz and SOCI?**
 **Short:** eStargz writes the index into the layer, so each layer gets a new digest; SOCI packs a separate index with the image, so the layers keep their digests.

@@ -174,7 +174,7 @@ sequenceDiagram
 - **Loose coupling** — Subject and Observers are decoupled; they interact only through interfaces.
 - **Open/Closed Principle** — new Observers can be added without modifying the Subject.
 - **Dynamic relationships** — Observers can attach/detach at runtime.
-- **Broadcast communication** — one state change notifies all registered observers simultaneously.
+- **Broadcast communication** — one state change can notify every registered observer in turn.
 - **Supports MVC** — the backbone of the Model-View-Controller architecture.
 - **Composable** — Observers can themselves be Subjects, enabling event chains.
 - **Testable** — mock Observers can verify that the Subject notifies correctly.
@@ -352,7 +352,7 @@ public class PaymentService {
             result.id(), req.merchantId(), req.amountCents(),
             req.currency(), result.status(), System.currentTimeMillis()
         ));
-        return result;  // the response does not wait for the subscribers
+        return result;
     }
 }
 

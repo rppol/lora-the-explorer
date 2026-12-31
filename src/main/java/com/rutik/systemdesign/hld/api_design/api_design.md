@@ -133,11 +133,11 @@ sequenceDiagram
     S-->>C: single response, all fields
 ```
 
-REST's resource-per-endpoint model costs 3 round trips to assemble one view; GraphQL's single query resolves the same data in 1 round trip.
+This serial REST example takes three round-trip intervals. Running both follow-ups in parallel takes two. The GraphQL query takes one.
 
 **The idea behind it.** "On a mobile network the server's processing time is almost irrelevant — what the user feels is the number of times the phone had to talk to the server, multiplied by the round-trip time. Collapsing three sequential requests into one is a 3x latency win before a single line of server code gets faster."
 
-The reason these round trips cannot overlap is that they are *dependent*: the client cannot request `/avatars/99` until the first response tells it the avatar ID is 99. Independent requests could be issued in parallel; a dependency chain must be paid serially, which is what makes it a latency problem rather than a throughput one.
+The requests run in sequence in this diagram. The client needs the user response to find the avatar ID. Once it has the ID, it can fetch the avatar and posts in parallel.
 
 | Symbol | What it is |
 |--------|------------|
@@ -145,7 +145,7 @@ The reason these round trips cannot overlap is that they are *dependent*: the cl
 | `k` | Sequential dependent round trips the client must make |
 | `latency` | Wall-clock time to assemble the view: `k x rt` |
 | `N` | List length in the N+1 shape — one request for the list, one per item |
-| `k_rest` | REST round trips: `3` in the diagram, `1 + N` in the general N+1 case |
+| `k_rest` | REST round-trip intervals: `3` in the diagram, or `2` if the `N` follow-up requests run in parallel |
 | `k_graphql` | GraphQL round trips: `1`, regardless of how many resources the query touches |
 
 **Walk one example.** The diagram's three-request sequence at a 100ms mobile round trip, then the same shape on a 50-item list:
@@ -156,12 +156,12 @@ The reason these round trips cannot overlap is that they are *dependent*: the cl
   saving                                          =   200 ms  (3x)
 
   N+1 on a 50-item list:
-    REST           : k = 1 + 50   ->  51 x 100ms  = 5,100 ms  (5.1 s)
-    GraphQL        : k = 1        ->   1 x 100ms  =   100 ms
-    saving                                        = 5,000 ms  (51x)
+    REST, parallel : k = 1 + 1   ->  2 x 100ms  = 200 ms  (51 requests)
+    GraphQL        : k = 1       ->  1 x 100ms  = 100 ms
+    saving                                       = 100 ms  (2x)
 ```
 
-The 51x figure is why this pattern gets called a problem rather than an inefficiency. Note though that GraphQL does not delete the work — it moves it server-side, where the same 50 lookups happen inside resolvers. That is precisely the "N+1 problem moves to server" entry in the Section 8 tradeoff table, and why DataLoader-style batching is mandatory rather than optional.
+Parallel REST calls still send 51 requests. GraphQL sends one request and moves the 50 item lookups into the server's resolvers. Batch resolver lookups when they would otherwise issue one query per item.
 
 ### gRPC Internal Service Communication
 
@@ -672,7 +672,7 @@ All errors return a consistent shape:
 
 Design the `POST /v1/payment_intents` endpoint at Stripe.
 
-- **Volume:** 1M payment requests/day, 25 req/sec average, 800 req/sec peak (Black Friday)
+- **Volume:** 1M payment requests/day, 11.6 req/sec average, 800 req/sec peak (Black Friday)
 - **Reliability:** every successful charge must be charged exactly once; clients retry on any 5xx or timeout
 - **Latency SLA:** p99 < 500ms, p50 < 120ms
 - **Correctness:** zero tolerance for double-charge — a single duplicate at $50k/incident credit cost
@@ -721,7 +721,7 @@ A Redis-backed idempotency check either short-circuits with a cached response (h
 
 3. **State machine: STARTED → SUCCEEDED / FAILED.** Recorded in Redis (STARTED is the lock key with its 60s TTL, a final state is a hash with 24h) and replicated to Postgres for durability. *Alternative rejected:* boolean done/not-done — cannot distinguish "in progress, please wait" from "completed, here's response".
 
-4. **Distributed lock during execution.** `SET key:lock STARTED NX PX 60000` blocks concurrent retries of the same key. Second request returns 409 `Conflict` with `retry_after`. The lock must last longer than the slowest handler: a retry that arrives after 60s, while the first request still runs, starts a second execution. *Alternative rejected:* allow parallel execution — both might call card network, causing double charge.
+4. **Distributed lock during execution.** `SET key:lock STARTED NX PX 60000` blocks concurrent retries of the same key. A retry that finds no saved result and cannot acquire the live lock returns 409 `Conflict` with `Retry-After`. The lock must last longer than the slowest handler: a retry that arrives after 60s, while the first request still runs, starts a second execution. *Alternative rejected:* allow parallel execution — both might call card network, causing double charge.
 
 5. **Payload hash validation.** Store sha256(body) with the key; reject 422 if a retry has a different payload. *Alternative rejected:* trust the key alone — broken client reusing a key for different requests would receive a stale, incorrect response.
 
@@ -733,7 +733,7 @@ A Redis-backed idempotency check either short-circuits with a cached response (h
 stateDiagram-v2
     [*] --> New
     New --> STARTED: request arrives, lock SET NX PX 60000
-    STARTED --> STARTED: retry within 60s returns 409
+    STARTED --> STARTED: retry finds no saved result and lock is live: 409
     STARTED --> New: lock expires, no completion (crash)
     STARTED --> SUCCEEDED: handler returns under 500
     STARTED --> FAILED: handler returns 500 or higher
@@ -741,7 +741,7 @@ stateDiagram-v2
     FAILED --> [*]: 24h TTL expiry
 ```
 
-The idempotency key's lifecycle is what makes retries safe: a same-key retry inside the 60-second lock window gets back a 409, a mid-flight crash lets the lock expire and reopens the key to a fresh attempt, and terminal SUCCEEDED/FAILED results are replayed to any retry for the full 24-hour TTL.
+A retry for a request with a live lock and no saved result gets a 409. The middleware replays saved results for 24 hours. If the process crashes after the card network accepts the charge, the lock can expire with no result to replay.
 
 <!-- clip idempotency-key-retry -->
 
@@ -936,10 +936,10 @@ The comparison is not close: $84k/year of Redis and Postgres removes roughly $36
 ### Interview Discussion Points
 
 **Q: Why not let the payment processor (card network) handle dedup?**
-Card networks have their own idempotency primitives (e.g., `transaction_id`), but they only protect the network leg. If our server crashes after charging the card but before persisting the charge record, the client retry would create a new card transaction. Application-layer idempotency covers the entire request lifecycle.
+The card network can deduplicate requests with the same transaction ID. The middleware stores the response after the charge call. If the process crashes in that gap and the retry uses a different transaction ID, it can charge again.
 
 **Q: How do you handle a request that times out mid-flight?**
-The server-side state stays in STARTED for up to 60s (lock TTL). A retry within that window sees STARTED and returns 409 with Retry-After. After the original completes, the state transitions to SUCCEEDED/FAILED and subsequent retries get the cached response. If the original truly dies (process crash), the lock expires and the next retry re-executes.
+A retry gets a 409 with `Retry-After` if it finds no saved result and the lock is live. Once the handler saves a result, later retries can replay it. If the process crashes before saving a result, the next retry can re-execute after the lock expires. The charge call needs a stable network transaction ID across those attempts.
 
 **Q: What if the cached response is stale (e.g., charge later refunded)?**
 The idempotency response is the response from the original POST — it does not change. The current state of the resource is queried separately via GET. Idempotency is about replay safety of the operation, not about reflecting current state.

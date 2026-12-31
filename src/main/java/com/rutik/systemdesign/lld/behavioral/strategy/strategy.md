@@ -235,7 +235,7 @@ from 6 hours to 45 minutes; regression scope narrowed to the new strategy module
 
 **Scale numbers:**
 - 1,000,000 transactions/day = ~11.6 TPS average, ~80 TPS at peak
-- Each strategy selection: < 0.5 ms (hash-map registry lookup, no I/O)
+- Each strategy selection: < 0.5 ms (illustrative for a scan of the configured strategies)
 - Stateless strategy objects: zero GC pressure — shared singletons across all threads
 - Adding Processor 4: 1 new class, 1 registry entry, 0 changes to existing strategies
 - Before Strategy refactor: 6-hour deploy cycle; After: 45-minute deploy cycle
@@ -383,7 +383,7 @@ public PaymentResult processPayment(PaymentRequest req) {
 
 ```java
 // FIX — Strategy registry: adding a new processor = 1 new class + 1 Spring @Component.
-// Zero changes to PaymentService, zero regression risk for existing strategies.
+// An earlier matching strategy takes precedence over later matches.
 // Open for extension, closed for modification.
 
 @Component

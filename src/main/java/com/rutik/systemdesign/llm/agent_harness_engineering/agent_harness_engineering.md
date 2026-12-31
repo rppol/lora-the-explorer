@@ -197,7 +197,7 @@ docs/
  cross-cutting concerns (auth, telemetry, feature flags) enter via "providers".
 ```
 
-**Caption.** OpenAI divided each business domain into a fixed ordered set of layers (Types, Config, Repo, Service, Runtime, UI), with cross-cutting concerns entering through a single Providers interface, and enforced it with custom linters and structural tests. The post gives the layer order and the "only forward" rule but not the import direction, so the grid above uses the conventional reading (a layer may import only earlier layers) and is this module's illustration, implemented in §6.2.
+**Caption.** OpenAI divided each business domain into a fixed ordered set of layers (Types, Config, Repo, Service, Runtime, UI), with cross-cutting concerns entering through a single Providers interface, and enforced it with custom linters and structural tests. The post gives the layer order and the "only forward" rule but not the import direction, so the grid above uses the conventional reading (a layer may import its own layer and earlier layers) and is this module's illustration, implemented in §6.2.
 
 ### 5.4 One long-running session pair (Anthropic's initializer and coding-agent pattern)
 
@@ -369,7 +369,7 @@ def check_file(path: Path, module: str) -> list[str]:
         elif RANK[t_layer] > RANK[layer]:
             messages.append(
                 f"{path}: layer '{layer}' imports later layer '{t_layer}' ('{target}'). "
-                f"Allowed order is {' -> '.join(LAYERS)}; a layer may import only earlier ones. "
+                f"Allowed order is {' -> '.join(LAYERS)}; a layer may import its own layer and earlier layers. "
                 f"Move the needed code down into '{layer}' or earlier, or invert the dependency "
                 f"by passing a callable in from '{t_layer}'.")
     return messages
@@ -379,7 +379,7 @@ The message does three things: names the rule, names the offending edge, and off
 
 ### 6.3 Session bootstrap and a feature list the agent cannot cheat
 
-Anthropic's initializer writes a feature list with every item `"passes": false`, tells coding agents to edit only the `passes` field, and found JSON safer than Markdown because "the model is less likely to inappropriately change or overwrite JSON files." The same pattern as code, with the one rule the agent cannot talk its way around: a feature flips to passing only when an independent verifier says so.
+Anthropic's initializer writes a feature list with every item `"passes": false`, tells coding agents to edit only the `passes` field, and found JSON safer than Markdown because "the model is less likely to inappropriately change or overwrite JSON files." The example sets `passes` only when the supplied `verify` callback returns true. An independent check needs a trusted caller and write controls on the feature file.
 
 ```python
 from __future__ import annotations
@@ -403,9 +403,9 @@ def mark_passing(root: Path, feature_id: str, verify: Callable[[dict], bool]) ->
     features = json.loads(path.read_text(encoding="utf-8"))
     for feature in features:
         if feature["id"] == feature_id:
-            if not verify(feature):  # end-to-end check, not the agent's opinion
+            if not verify(feature):
                 return False
-            feature["passes"] = True  # the ONLY field this function may change
+            feature["passes"] = True
             path.write_text(json.dumps(features, indent=2), encoding="utf-8")
             return True
     raise KeyError(feature_id)
@@ -422,7 +422,7 @@ def session_brief(root: Path) -> str:
             "Run init.sh and the end-to-end smoke test BEFORE starting new work.")
 ```
 
-The two failures this guards against are exactly Anthropic's first two: the agent that "declares victory on the entire project too early" (there is always a failing item left) and the agent that marks a feature done "without proper testing" (the verifier decides, not the agent).
+The two failures this guards against are exactly Anthropic's first two: the agent that "declares victory on the entire project too early" (the list tracks unfinished items) and the agent that marks a feature done "without proper testing" (the workflow calls for an end-to-end check).
 
 ### 6.4 The verification loop: cheap sensors first, bounded rounds, then a human
 
@@ -783,7 +783,7 @@ raise LintError(f"forbidden import: {target}")
 # FIXED: names the rule, the edge, and two concrete exits
 raise LintError(
     f"{module} (layer '{layer}') imports '{target}' (layer '{t_layer}'). "
-    f"A layer may import only earlier layers: {' -> '.join(LAYERS)}. "
+    f"A layer may import its own layer and earlier layers: {' -> '.join(LAYERS)}. "
     f"Move the needed code to '{layer}' or earlier, or pass a callable in from '{t_layer}'.")
 ```
 
@@ -826,10 +826,10 @@ def tests_untouched(base: str = "origin/main") -> bool:
     diff = subprocess.run(
         ["git", "diff", "--name-status", base, "--", "tests/"],
         capture_output=True, text=True, check=True).stdout.splitlines()
-    return not any(line.startswith(("D", "R")) for line in diff)  # deletions or renames fail the PR
+    return not any(line.startswith(("M", "T", "D", "R")) for line in diff)
 ```
 
-Pair it with the feature-list pattern in §6.3 so "done" is decided by a verifier driving the real app, not by the agent that wrote the code.
+Pair it with the feature-list pattern in §6.3 and run the end-to-end check against the real app.
 
 ### Pitfall (e): the generator grades its own homework
 
@@ -987,8 +987,8 @@ OpenAI required data shapes to be parsed at the boundary but did not prescribe a
 OpenAI: "When documentation falls short, we promote the rule into code." Böckeler's steering loop says the same: whenever an issue happens multiple times, improve the feedforward or feedback controls so it becomes less probable or impossible. The ladder is prose in a doc, then a skill or hook, then a lint or structural test, then a CI gate. Do not skip straight to the top for rare, low-cost issues. A lint has a maintenance cost and a false-positive cost, and a team that over-builds them trains agents (and people) to work around them.
 
 **Q: An agent keeps declaring features finished when they do not work end to end. What does the harness do about it?**
-**Short:** Replace the agent's judgment with a verifier: a structured feature list flipped only after end-to-end browser testing, plus a smoke test at the start of each session.
-Anthropic saw two related failures: later sessions looking around and declaring the project done, and features marked complete after unit tests or `curl` checks that missed end-to-end breakage. Fixes: an initializer writes a feature list (200+ items in the claude.ai-clone example, all failing), coding agents may only change the `passes` field, each session works on one feature, and "all testing as a human user would" via browser automation. Instructions like "it is unacceptable to remove or edit tests" help but are advisory, so add a CI check that tests were not deleted. A known limit: the agent could not see browser-native alert modals through the Puppeteer MCP.
+**Short:** Use a feature list, run end-to-end browser tests before marking a feature complete, and smoke-test at the start of each session.
+Anthropic saw two related failures: later sessions looking around and declaring the project done, and features marked complete after unit tests or `curl` checks that missed end-to-end breakage. Fixes: an initializer writes a feature list (200+ items in the claude.ai-clone example, all failing), coding agents may only change the `passes` field, each session works on one feature, and "all testing as a human user would" via browser automation. Instructions like "it is unacceptable to remove or edit tests" help but are advisory, so add a CI check that existing test files stay intact. A known limit: the agent could not see browser-native alert modals through the Puppeteer MCP.
 
 **Q: How do you decide between compaction, context resets, notes and sub-agents for a long task?**
 **Short:** Compaction preserves flow, resets give a clean slate at handoff cost, notes persist milestones cheaply, and sub-agents isolate noisy exploration; the right mix depends on the model.
@@ -1085,7 +1085,7 @@ jobs:
         run: python tools/check_knowledge_base.py
       - name: Layer boundaries (structural test, remediation messages)
         run: python -m pytest tests/structure -q
-      - name: Tests were not deleted or renamed
+      - name: Existing test files stay intact
         run: python tools/tests_untouched.py origin/main
 ```
 

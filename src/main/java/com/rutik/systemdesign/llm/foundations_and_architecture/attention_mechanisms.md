@@ -97,14 +97,12 @@ the `V` rows themselves: the outputs are averages, not sums.
 
   WITH the divide by 11.3137:  softmax([1.0, 0.0, -1.0])
       p = [ 0.665241,  0.244728,  0.090031 ]      <- a usable distribution
-      dp/ds at the peak = p(1-p) = 0.222695
-
-  Gradient at the peak is 1.825e+04 times larger once scaled.
+      dp/d(raw score) at the peak = p(1-p) / sqrt(128) = 0.01968
 ```
 
-Four orders of magnitude of gradient, recovered by one division. Note the failure is *silent* — an
-unscaled model still trains, it just learns far more slowly at large `d_k`, which is exactly why the
-term is easy to omit and hard to debug.
+The derivative with respect to the raw peak score is about 1,600 times larger. Note the failure is *silent* — an
+unscaled model still runs, but a saturated softmax passes very little gradient at large `d_k`, and the
+missing term is easy to omit and hard to debug.
 
 **Why softmax, not ReLU:** ReLU attention is not row-normalized — each position's output would be a sum of values weighted by non-negative (but not summing-to-1) scores, making the magnitude of the output scale with the number of attended tokens. Softmax ensures each row of the attention matrix sums to 1, making the output a convex combination of values regardless of sequence length. Additionally, softmax preserves a dense gradient signal to all attended positions (though with varying magnitude), while ReLU would zero out all but the attended ones.
 
@@ -162,7 +160,7 @@ HBM (slow, 2TB/s):          SRAM (fast, 19TB/s, ~20MB):
                              |  m (running max):   [B_r]
                              +-------------------+
 
-SRAM block size: B_r = B_c = sqrt(M/(4*d))  where M = SRAM size in elements
+Toy SRAM budget for B_r = B_c = B: 4Bd + B² elements, before softmax buffers
 
 For each block of Q (outer loop, B_r rows):
   For each block of K, V (inner loop, B_c rows):
@@ -177,7 +175,7 @@ Memory complexity: O(N * d) in HBM (no N^2 matrix!)
 HBM accesses: O(N^2 * d / M)  vs naive O(N^2)   --> M/d speedup
 ```
 
-**Put simply.** `B_r = B_c = sqrt(M/(4d))` says: "make the tile as large as will fit, given that four `[B, d]` blocks have to sit in SRAM at once." The `O(N)` vs `O(N^2)` claim then reduces to one fact — Flash Attention keeps `Q`, `K`, `V`, `O` in HBM and never writes `S`.
+**Put simply.** Four `[B, d]` blocks and one `[B, B]` score tile use `4Bd + B²` elements at equal widths. The kernel also needs room for softmax state. FlashAttention keeps the full `Q`, `K`, `V`, and `O` in HBM and computes scores one tile at a time.
 
 | Symbol | What it is |
 |--------|------------|
@@ -186,7 +184,7 @@ HBM accesses: O(N^2 * d / M)  vs naive O(N^2)   --> M/d speedup
 | `M` | SRAM capacity measured in *elements*, not bytes (divide bytes by dtype size) |
 | `B_r` | Rows of `Q` in one tile — the outer loop's step |
 | `B_c` | Rows of `K`/`V` in one tile — the inner loop's step |
-| `4` in `4d` | Four `[B, d]` blocks resident at once: `Q`, `K`, `V`, `O` |
+| `4Bd` | Four `[B, d]` blocks resident at once: `Q`, `K`, `V`, `O` |
 | `S` | The `[N, N]` score matrix — the thing that is never materialized |
 | `M/d` | HBM-traffic reduction factor versus naive attention |
 
@@ -201,20 +199,18 @@ HBM accesses: O(N^2 * d / M)  vs naive O(N^2)   --> M/d speedup
 
   tiled: never materialize S; keep only Q, K, V, O in HBM
       each is 8192 x 128 x 2 bytes = 2 MiB   ->  4 tensors = 8 MiB
-      128 MiB / 2 MiB = 64x smaller, and 64 = N/d -- the saving grows with N
+      128 MiB / 8 MiB = 16, and 16 = N/(4d) -- the saving grows with N
 
-  SRAM tile sizing:  B_r = B_c = sqrt(M / (4d)),  M = SRAM in elements
-      20 MB of SRAM in FP16  ->  M = 10,485,760 elements
-      sqrt(10,485,760 / (4 x 128)) = 143.1   ->  round down to B_r = B_c = 128
+  SRAM units: 20 MB / 2 bytes per FP16 value = 10,000,000 values
 
-  one 128x128 tile resident in SRAM (FP16):
+  toy working set for one 128x128 tile, before softmax state (FP16):
       Q,K,V,O blocks 4 x (128 x 128) + S block (128 x 128) = 5 x 16,384 values
-      x 2 bytes = 163,840 B = 160 KiB      fits A100's 192 KiB per-SM shared memory
+      x 2 bytes = 163,840 B = 160 KiB
       tiles to sweep at N=8192: (8192/128)^2 = 4,096
 ```
 
-The ratio to keep is `N/d`. At `N = 8192, d = 128` the score matrix is 64x the size of the tensors
-that replace it; double the context and it becomes 128x, because `S` grows quadratically while
+The ratio is `N/(4d)`. At `N = 8192, d = 128` the score matrix is 16 times the combined size of
+these four tensors. Double the context and the ratio rises to 32, because `S` grows quadratically while
 `Q, K, V, O` grow linearly. This is why tiling is not a constant-factor optimization — its payoff
 compounds with context length, which is precisely what made 100K+ windows tractable.
 
@@ -237,8 +233,9 @@ K_expanded = K.repeat_interleave(H // G, dim=2)  # [batch, seq, H, d_k]
 V_expanded = V.repeat_interleave(H // G, dim=2)  # [batch, seq, H, d_v]
 
 Now compute standard attention with Q, K_expanded, V_expanded.
-KV cache size: G * d_k * 2 bytes * seq_len per layer
-vs MHA: H * d_k * 2 bytes * seq_len per layer
+BF16 KV cache, if key and value widths match:
+GQA: 2 * G * d_k * 2 bytes * seq_len per layer
+MHA: 2 * H * d_k * 2 bytes * seq_len per layer
 Savings: H/G = 8/2 = 4x KV cache reduction
 ```
 
@@ -544,10 +541,9 @@ MHA is simply the special case `n_kv_heads == num_attention_heads`; MQA is the s
   ratios:  MHA/GQA = 64/8 = 8x     MHA/MQA = 64/1 = 64x     GQA/MQA = 8x
 ```
 
-Read the last column as a serving constraint, not a statistic. On one 80 GiB H100 the GQA cache
-alone permits `80 / 40 = 2` concurrent 128K sequences — before a single byte of model weights. The
-MHA variant at 320 GiB does not fit on an 8xH100 node once weights are resident, which is the whole
-reason GQA shipped. MQA's 5 GiB would allow 16 such sequences, and the quality it gives up versus
+With 80 GiB of memory, two 40 GiB GQA caches fill the budget before model weights. The MHA cache
+for one sequence and the weights take about 484 GB on the 8-GPU node in §14, before overhead.
+MQA uses 5 GiB per sequence in this example, and the quality it gives up versus
 GQA — largest on copying and retrieval — is the price of that further 8x.
 
 ### Multi-Head Latent Attention (DeepSeek-V2)
@@ -560,10 +556,11 @@ import torch.nn as nn
 class MultiHeadLatentAttention(nn.Module):
     """
     DeepSeek-V2's MLA: Compresses K, V into a low-dimensional latent space.
-    Cache the latent vector c (small) instead of full K and V (large).
+    This example caches the latent vector c and omits rotary position encoding.
 
     Standard GQA KV cache: num_kv_heads * d_head * 2 per token
-    MLA KV cache: d_c (e.g., 512) per token  (regardless of num_heads!)
+    This example stores d_c latent values per token. DeepSeek-V2 also stores
+    a shared rotary key, for 512 + 64 values per token per layer.
 
     At inference: decompress c -> K, V using learned matrices.
     This is 4-8x smaller than even GQA cache.
@@ -743,7 +740,7 @@ attention scheme is only real when its kernel is.
 
 ## 7. Real-World Examples
 
-**LLaMA 3 70B (GQA 8:1):** 64 Q heads, 8 KV heads, 128 d_head. KV cache per token = 2 × 80 layers × 8 heads × 128 dims × 2 bytes (BF16) = 327,680 bytes ≈ 320KB per token. At 128K context: 40GB KV cache per sequence — comparable to the model weights. Without GQA (MHA with 64 KV heads): 8× larger = 320GB — impossible to serve even on 8×H100.
+**LLaMA 3 70B (GQA 8:1):** 64 Q heads, 8 KV heads, 128 d_head. KV cache per token = 2 × 80 layers × 8 heads × 128 dims × 2 bytes (BF16) = 327,680 bytes ≈ 320KB per token. At 128K context: 40GB KV cache per sequence — comparable to the model weights. Without GQA (MHA with 64 KV heads): 8× larger = 320 GiB. One such cache and 140 GB of weights take about 484 GB before overhead.
 
 **Mistral 7B (Sliding Window + GQA):** Window size 4096, 32 Q heads, 8 KV heads. Rolling KV cache: 4096 × 8 × 128 × 2 × 32 layers × 2 bytes ≈ 536MB per sequence — fits comfortably in VRAM alongside model weights. Standard KV cache at 32K context would be 4GB per sequence.
 
@@ -862,7 +859,7 @@ output = torch.nn.functional.scaled_dot_product_attention(
 ### Pitfall 3: Forgetting causal mask with Flash Attention SDPA
 
 ```python
-# BROKEN: Omitting is_causal=True allows future tokens to attend to past
+# BROKEN: Omitting is_causal=True lets each token attend to later tokens
 # This is incorrect for decoder-only models during training
 output = F.scaled_dot_product_attention(q, k, v)   # NOT causal!
 # The model will see future tokens during training but not at inference -> train/inference mismatch
@@ -1054,7 +1051,7 @@ Model weights (LLaMA 3 70B, BF16): 70B × 2 bytes = 140GB
 KV cache (MHA, 128K, per user):
   2 × 80 layers × 64 heads × 128 dims × 131,072 tokens × 2 bytes = 344GB (320 GiB)
 
-1 user: 140GB (weights) + 344GB (KV) = 484GB  → barely fits 8x H100
+1 user: 140GB (weights) + 344GB (KV) = 484GB  → fits 8x H100 (640GB), ~156GB left
 50 users: impossible
 ```
 
@@ -1067,25 +1064,21 @@ KV cache per user: 2 × 80 × 8 × 128 × 128K × 2 = 42GB
 
 **Optimization stack applied:**
 
-1. KV cache INT8 quantization: 42GB → 21GB per user
-2. Prefix caching: System prompt (8K tokens, common to all users) shared: saves 8K/128K = 6.25% → ~21GB × (1-0.0625) = 19.7GB
+1. INT8 KV cache uses 21.475 GB per 131,072-token sequence before prefix sharing.
+2. One 8,192-token system prompt uses 1.342 GB. Each private suffix uses 20.133 GB.
 3. vLLM PagedAttention: cuts fragmentation waste to under 4%, so better than 96% KV cache utilization
 4. Tensor parallelism across 8 GPUs for weights: 140GB / 8 = 17.5GB per GPU for weights
-5. Pipeline parallelism for KV cache distribution: each GPU stores KV for 10 layers
+5. KV heads also use tensor parallelism. Each GPU stores one KV head across all 80 layers.
 
 **Final configuration:**
 
 ```
-Per GPU:
-  Weights: 17.5GB (tensor parallel)
-  KV cache: (80GB - 17.5GB) × 0.95 = 59.4GB available
-  Per user KV: 19.7GB / 8 (tensor parallel KV distribution) = 2.5GB per GPU
-  Concurrent users: floor(59.4 / 2.5) = 23 users per GPU × 8 GPUs...
-
-BUT: 8 GPUs tensor-parallel = 1 model instance
-  Total KV budget: 59.4GB × 8 = 475GB
-  Per user (full): 19.7GB
-  Concurrent: floor(475 / 19.7) = 24 users at 128K context
+One model instance across 8 GPUs:
+  Weights: 17.5 GB per GPU
+  Total KV budget: (80 GB - 17.5 GB) × 0.95 × 8 = 475 GB
+  Shared prefix: 1.342 GB
+  Private suffix per user: 20.133 GB
+  Concurrent: floor((475 - 1.342) / 20.133) = 23 users at 128K context
 
 TTFT: 128K prefill on 8×H100 with FA-3
   dense term      2 × 70e9 × 131,072                     = 1.8e16 FLOPs
@@ -1100,4 +1093,4 @@ TTFT: 128K prefill on 8×H100 with FA-3
 - INT8 KV quant: additional 2× at a small quality cost (measure on your own eval; vendors quote sub-0.5 PPL but it is workload-dependent)
 - vLLM PagedAttention: prevents the 60-80% KV fragmentation the SOSP 2023 paper measured in pre-paged systems, which would otherwise reduce effective users
 - Prefix caching: modest but free optimization for shared system prompts
-- Result: 24 concurrent users at 128K context, ~11s TTFT — meets the revised requirement
+- Result: 23 concurrent users at 128K context and about 11 s TTFT under these assumptions

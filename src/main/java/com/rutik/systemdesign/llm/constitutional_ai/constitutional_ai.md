@@ -330,7 +330,7 @@ versus $50,000-$500,000 for equivalent human-labeled preferences.
 BROKEN: Collecting 1M human preference labels for safety alignment of a 70B model
 
   Cost:       ~1M labels x $0.05-0.10/label = $50,000-$100,000 per training cycle
-  Time:       ~200 labels/hour/annotator = 5,000 person-hours = 3+ months at 50 annotators
+  Time:       200 labels/hour per annotator = 5,000 hours, or 2.5 weeks with 50 full-time annotators
   Consistency: Inter-annotator agreement for borderline safety cases: ~60-70%
   Welfare:    Annotators review harmful content 8 hours/day -> high turnover, trauma
   Iteration:  Constitution change requires full re-labeling cycle

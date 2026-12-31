@@ -319,7 +319,7 @@ flowchart LR
     class SNOW ext
 ```
 
-Solid arrows point from the case study that first teaches a pattern to a later one that reuses it. Dotted arrows mark a contrast, or the same idea reached on its own, rather than direct reuse. Every arrow points forward through the stages, so you can read the map left to right in the order of the Full Learning Path. Payment System and Hotel Reservation are the busiest sources in Stage 2: idempotency, sagas and hold-with-TTL reach Digital Wallet, Flash-Sale Ticketing, Online Auction, Local Delivery, Google Docs and Ad Serving. Instagram Photo Sharing is the busiest sink. It reuses the Twitter fan-out, the Object Storage byte plane, the YouTube rendition pipeline and the Distributed Cache tier. Stage 4 takes in the most: Key-Value Store, Message Queue, Ad Click Aggregation, Ad Serving and Stock Exchange each combine patterns from two or more earlier stages.
+Solid arrows point from the case study that first teaches a pattern to a later one that reuses it. Dotted arrows mark a contrast, or the same idea reached on its own, rather than direct reuse. The map shows links between studies in the same stage and across stages. Payment System and Hotel Reservation are the busiest sources in Stage 2: idempotency, sagas and hold-with-TTL reach Digital Wallet, Flash-Sale Ticketing, Online Auction, Local Delivery, Google Docs and Ad Serving. Instagram Photo Sharing is the busiest sink. It reuses the Twitter fan-out, the Object Storage byte plane, the YouTube rendition pipeline and the Distributed Cache tier. Stage 4 takes in the most: Key-Value Store, Message Queue, Ad Click Aggregation, Ad Serving and Stock Exchange each combine patterns from two or more earlier stages.
 
 ---
 

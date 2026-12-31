@@ -325,7 +325,7 @@ The subtlety that trips people: the ceiling depends on *how many components you 
 | Symbol | What it is |
 |--------|------------|
 | `~>` | The pessimistic constraint operator — an upper bound you did not have to write |
-| rightmost written component | The only part allowed to increase; where you stop typing sets the ceiling |
+| rightmost written component | This part and any parts to its right can increase. |
 | `>=` (loose) | No upper bound at all — a new major provider can land in CI unannounced |
 | `.terraform.lock.hcl` | Records the exact version *resolved*, so machines agree even within the range |
 
@@ -508,7 +508,7 @@ stateDiagram-v2
     Detected --> InSync: apply reverts cloud
 ```
 
-*A console edit silently moves the cloud out of sync with HCL — for example, someone widening a security group's ingress from port 80 to ports 80 and 22; `plan -refresh-only` is the only step that surfaces the gap, and remediation is always one of two choices: fold the change into HCL, or `apply` to revert the cloud back to the declared state.*
+*A console edit silently moves the cloud out of sync with HCL — for example, someone widening a security group's ingress from port 80 to ports 80 and 22; a normal plan refreshes state and checks for changes, and `plan -refresh-only` isolates drift from config changes, and remediation is always one of two choices: fold the change into HCL, or `apply` to revert the cloud back to the declared state.*
 
 ### Importing existing resources (bring unmanaged infra under Terraform)
 
@@ -532,7 +532,7 @@ Up to Terraform 1.15 an `import` block is valid only in the root module, so impo
 
 ### Keeping secrets out of state
 
-State stores every attribute in plaintext JSON, and `sensitive = true` only masks CLI output. Three features decide where a secret ends up:
+Terraform stores ordinary persisted values in state JSON, even when `sensitive = true` hides them in the CLI. Three features decide where a secret ends up:
 
 ```hcl
 # ephemeral resource (1.10+): read at plan/apply time, never written to plan or state
@@ -821,7 +821,7 @@ resource "aws_db_instance" "main" {
   storage_encrypted = true
   username          = "admin"
   password_wo         = jsondecode(ephemeral.aws_secretsmanager_secret_version.db.secret_string)["password"]
-  password_wo_version = 1               # write-only: never in plan or state; bump to push a rotated value
+  password_wo_version = 1               # Bump to send the new password.
 
   lifecycle {
     prevent_destroy = true              # apply errors out instead of destroying the DB

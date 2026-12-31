@@ -23,13 +23,10 @@ achieved by adding more cells, not by growing any one cell without bound — AWS
 Well-Architected framing puts it as trading "scale up" for "scale out," where growth means more
 copies of a size-capped unit rather than a bigger single unit.
 
-The payoff is arithmetic, not qualitative. With `n` cells, a failure that would have been total
-now caps out at `1/n` of the fleet. Ten cells turn what used to be a site-wide outage into a 10%
-incident; a hundred cells turn it into a 1% incident. Nothing about this claim requires the
-failure to be rare — it requires only that the failure domain be bounded, which is exactly what a
-cell boundary buys. The price is equally concrete: `n` copies of every piece of infrastructure,
-`n` sets of dashboards, and a router that becomes the one component every cell still shares — see
-§10 for what happens when that price is paid carelessly.
+One isolated cell failure directly affects that cell's share of traffic. With equal shares,
+that is `1/n`. The direct impact is 10% with ten cells and 1% with 100 cells. Each cell needs
+its own infrastructure and dashboards. The cells share a router, which can affect every cell
+if it fails (§10).
 
 This module treats cell-based architecture as its own topic because the reasoning it requires —
 sizing a blast radius, routing without recreating a shared failure domain, migrating a tenant
@@ -91,9 +88,8 @@ simplicity and reliability bar than anything running inside a cell (§4.2, §4.4
 
 **Blast radius is chosen, not discovered.** In a monolithic deployment, the blast radius of any
 given failure is "however much of the system happens to be coupled to the thing that broke," which
-is usually "everything," and is not a number anyone picked on purpose. In a cell architecture, the
-blast radius is `1/n` by construction, where `n` is a number an engineer chose when sizing the
-fleet (§4.1, §6). Cells convert blast radius from an emergent property you discover during an
+is usually "everything," and is not a number anyone picked on purpose. If one isolated cell fails and all `n` cells serve equal traffic, the direct
+impact is `1/n` of traffic. Survivors need spare capacity for any rerouted traffic (§6). Cells convert blast radius from an emergent property you discover during an
 incident into a design parameter you set during capacity planning.
 
 **Cells complement, not replace, [consistent hashing](../consistent_hashing/consistent_hashing.md)
@@ -642,7 +638,7 @@ A: They're two separate knobs solving two separate problems, and conflating them
 **Q: A cell architecture skipped bake time between deployment waves under a deadline — what specifically goes wrong, and why is this worse than it sounds?**
 **Short:** Skipping bake time means a bad release reaches every cell almost simultaneously, erasing the entire deployment-safety benefit cells exist to provide.
 
-A: The entire deployment-safety argument for cells depends on a bad release being caught during the *first* wave's bake period, before the second wave ships — that's what turns "100% of traffic gets the bad release" into "10% of traffic gets it, briefly, and the rest never do." If the bake period is compressed to near-zero because a release is late, every wave ships back to back with no observation window between them, and a bad release reaches close to 100% of traffic almost as fast as it would have in a monolith — except now the team has also paid the full operational cost of running `n` cells, `n` dashboards, and a router, and received essentially none of the safety benefit that cost was meant to buy. The wave-scheduling and bake-time mechanics that make this safe belong to [DevOps: Disaster Recovery and Resilience](../../devops/disaster_recovery_and_resilience/disaster_recovery_and_resilience.md), and the discipline point is that "we're behind schedule" is exactly the condition under which the bake period matters most, not the condition under which it's safe to cut.
+A: The bake gives the team time to detect faults while the release is in the canary cell. Skipping it sends the release to the next wave before that check. A fault that only appears in a later wave can still reach several cells.
 
 **Q: Derive the probability that two tenants fully collide, partially overlap, and don't overlap at all, for 8 cells with 2 cells assigned per tenant.**
 **Short:** With 8 cells and 2 per tenant: 53.6% share no cells, 42.9% share one cell, and 3.6% share both.
@@ -822,9 +818,8 @@ shared cells' real traffic).
 
 ### Results and Lessons
 
-Post-migration, a bad deploy that previously would have taken down all 40,000 organizations now
-reaches at most one shared cell — roughly 3,500 organizations, about 8.8% of the fleet — and is
-typically caught during that cell's 30-minute bake window before the second wave ships at all. The
+The first wave reaches one shared cell, about 3,500 organizations or 8.8% of the fleet.
+A defect that escapes the 30-minute bake can reach four shared cells in the second wave. The
 three enterprise customers, isolated in dedicated cells deployed last, have not experienced a
 platform-wide incident since the migration completed. The lesson the team keeps repeating in
 postmortems since: the single riskiest moment in the whole migration wasn't the data-cloning

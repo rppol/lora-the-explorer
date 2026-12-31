@@ -8,7 +8,8 @@
 tries to prove that no reference to it survives the function frame that created it. When the proof
 succeeds, the value lives in a stack slot: allocation is a register add, deallocation is the frame
 pop, and the garbage collector never learns the value existed. When the proof fails, the compiler
-rewrites the value into a `runtime.newobject` call and the collector inherits it forever.
+rewrites the value into a heap allocation, usually a `runtime.newobject` call, and the collector owns it
+until nothing refers to it.
 
 That single sentence is the whole subject, and everything else in this module is a consequence of it.
 The compiler is not guessing about performance and it is not applying a heuristic — it is running a
@@ -238,7 +239,8 @@ flowchart LR
     class ALLOC cost
 ```
 
-Five of the six shapes cost nothing. Only the last one — a string that outlives the expression — pays.
+Five of the six shapes allocate nothing on the heap. The fifth still copies up to 32 bytes into its stack
+buffer. Only the last one — a string that outlives the expression — pays for an allocation.
 
 ### Allocations per request, before and after one afternoon of `-m` reading
 
@@ -421,14 +423,18 @@ reserves a bounded stack slot, tests the requested length against it, and falls 
 `runtime.makeslice` only when the length does not fit.
 
 ```go
-// Go 1.25: 1 alloc/op regardless of what n turns out to be.
-// Go 1.26+: 0 allocs/op for the common small n, because the buffer never escapes.
-func checksum(r io.Reader, n int) (uint32, error) {
-    buf := make([]byte, n)
-    if _, err := io.ReadFull(r, buf); err != nil {
-        return 0, err
+// Go 1.25: one allocation for a non-empty name of runtime length.
+// Go 1.26+: 0 allocs/op for a short name, because buf never escapes. Pass buf to an
+// io.Reader instead, and the unknown Read method sends it to the heap again.
+func known(set map[string]bool, name []byte) bool {
+    buf := make([]byte, len(name))
+    for i, c := range name {
+        if 'A' <= c && c <= 'Z' {
+            c += 'a' - 'A'
+        }
+        buf[i] = c
     }
-    return crc32.ChecksumIEEE(buf), nil
+    return set[string(buf)] // elided map lookup: no string, and buf stays in the frame
 }
 ```
 
@@ -705,7 +711,7 @@ not sprinkle `unsafe.String` through a codebase, restructure so the conversion h
 |----------|-----------|-----------------|
 | Allocation cost | Zero — part of the frame | ~25 ns for a small object; up to 30% cheaper under 80 bytes `[1.27]` |
 | Deallocation cost | Zero — frame pop | Mark plus sweep, paid on every future cycle while live |
-| GC impact | None; never traced | One more pointer to trace, forever |
+| GC impact | None; never traced | One more pointer to trace, until it is unreachable |
 | Cache behaviour | Hot; the frame is in L1 | Cold; likely a miss on first touch |
 | Size limit | 64 KB implicit / 10 MB declared | Limited by `GOMEMLIMIT` and the machine |
 | Lifetime | Exactly the frame | Until unreachable |
@@ -1208,8 +1214,8 @@ into a heap profile.
 
 ### A metrics ingest endpoint at 45,000 requests per second
 
-**The service.** A single Go binary behind an ALB accepting batched metric points as JSON, validating
-them, and writing to a downstream time-series store. Six replicas, each a 4-CPU / 2 GiB pod, Go 1.27.
+**The service.** A single Go binary behind an ALB accepting batches of metric points as JSON, 12 points of
+one series per request, validating them, and writing to a downstream time-series store. Six replicas, each a 4-CPU / 2 GiB pod, Go 1.27.
 
 **The symptom.** GC CPU sat at **22% of wall time** according to `GODEBUG=gctrace=1`, p99 was
 **310 ms** against a 150 ms SLO, and the team's first instinct — raising `GOGC` to 300 — made p99
@@ -1243,11 +1249,11 @@ BenchmarkIngestRequest-8      42_118     28_400 ns/op     19_744 B/op     35 all
 **35 allocations per request** to parse a 12-point batch. Reading `-m=2` on the four named functions
 took under an hour.
 
-#### Fix 1 — the per-point log line
+#### Fix 1 — the per-request log line
 
 ```go
 // BROKEN: 9 allocations per REQUEST, from a debug line nobody read.
-// Two boxes plus a []any plus the formatted string, per point, per request.
+// Three boxes plus a []any plus the formatted string, for the first point of each batch.
 func (h *handler) logPoint(p Point) {
     log.Printf("point series=%s value=%f ts=%d", p.Series, p.Value, p.TS)
 }
@@ -1258,7 +1264,7 @@ BenchmarkLogPoint-8         6_204_118      191 ns/op      208 B/op      9 allocs
 ```
 
 ```go
-// FIX: level-gated structured logging, at request granularity, not per point.
+// FIX: level-gated structured logging, with the point count instead of one point.
 func (h *handler) logBatch(ctx context.Context, n int, src string) {
     if !h.log.Enabled(ctx, slog.LevelDebug) {
         return                                     // arguments never evaluated
@@ -1278,7 +1284,7 @@ cost is one atomic load. **9 allocations per request removed.**
 
 ```go
 // BROKEN: Sprintf boxes three values, builds a []any, and allocates the result,
-// then the map assignment retains a copy of the key. 6 allocs/op.
+// then the map assignment retains a copy of the key. 6 allocs/op, once per request.
 func (h *handler) seriesKey(p Point) string {
     return fmt.Sprintf("%s|%s|%d", p.Namespace, p.Metric, p.ShardID)
 }
@@ -1328,9 +1334,8 @@ pts := make([]Point, 0, hdr.Count)          // was: var pts []Point
 dec := json.NewDecoder(io.LimitReader(r.Body, maxBody))
 ```
 
-That removed 5 growth reallocations and 8 buffer allocations, and — because the intermediate buffer
-was what made the decoder's scratch slice escape — `[1.26]`'s slice stack allocation then kept two
-more per-call buffers in the frame. **15 allocations per request removed**, two of them for free.
+Pre-sizing removes the need to grow the slice. The combined decode changes saved 15
+allocations per request in the benchmark.
 
 #### Fix 4 — PGO
 
@@ -1370,12 +1375,8 @@ IngestRequest-8         35.00 ± 0%     5.00 ± 0%   -85.7% (p=0.000 n=10)
 | Replicas needed for peak | 6 | 3 |
 | `GOGC` | 100 (after a failed experiment at 300) | 100 |
 
-**The load-bearing observations.** First, the largest single win was **deleting a debug log line** —
-9 of the 30 allocations removed, from code that produced no value at all. Look there before you look
-anywhere clever. Second, `GOGC` was never the answer and the initial tuning attempt made things
-worse; high GC CPU with a *small* live heap always means churn. Third, one fix cascaded: removing the
-intermediate buffer let `[1.26]`'s slice stack allocation apply to two other buffers, which no one had
-targeted. Fourth, PGO's 5.9% arrived after the code work, on a build where the hot path was already
+**The load-bearing observations.** First, the debug log line had the largest logging cost. Removing it saved 9 of the 30 allocations. Second, `GOGC` was never the answer and the initial tuning attempt made things
+worse; high GC CPU with a *small* live heap always means churn. Third, removing the intermediate buffer and pre-sizing the point slice cut allocations in decoding. Fourth, PGO's 5.9% arrived after the code work, on a build where the hot path was already
 tight — it is a multiplier on clean code, not a substitute for it.
 
 **What the team made permanent.**
@@ -1384,7 +1385,7 @@ tight — it is a multiplier on clean code, not a substitute for it.
 |--------|-----|
 | `allocs/op` is a tracked metric in the benchmark suite, with a CI threshold | An allocation regression is invisible in latency until it is 20 of them |
 | `golangci-lint` with `perfsprint`, `prealloc`, `makezero` | Three of this module's failure modes are lintable |
-| No `fmt.Sprintf` or `log.Printf` inside a per-item loop, enforced in review | The single biggest win here, and the easiest to reintroduce |
+| No `fmt.Sprintf` or `log.Printf` on the request path, enforced in review | Removes the largest logging cost in the benchmark |
 | Weekly CI job refreshing `default.pgo` from merged production profiles | A committed profile that nobody updates decays quietly |
 | Every benchmark reported as `benchstat` output with `-count=10` | Single-run comparisons on a laptop are noise |
 

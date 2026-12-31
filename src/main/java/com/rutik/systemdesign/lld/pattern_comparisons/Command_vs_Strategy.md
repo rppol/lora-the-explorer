@@ -17,7 +17,7 @@ The pattern pages: [Command](../behavioral/command/command.md) and [Strategy](..
 
 **Why it matters**: Both use the same "encapsulate in an object" move but for different purposes. Confusing them leads to bloated Command objects that try to be algorithms, or stateless Strategies that accumulate request-specific state.
 
-**Key insight**: Command has identity and state (what was requested, when, by whom). Strategy is stateless and interchangeable. If you need undo, history, or queuing → Command. If you need runtime algorithm swapping → Strategy.
+**Key insight**: Command has identity and state (what was requested, when, by whom). Strategies are interchangeable and often stateless. If you need undo, history, or queuing → Command. If you need runtime algorithm swapping → Strategy.
 
 ---
 
@@ -496,7 +496,7 @@ Because a stateless `SortStrategy` has no per-call fields, the exact same instan
 **Q: A team adds an undo history to a Strategy Context by pushing each strategy it runs onto a stack. Why does undo still not work?**
 **Short:** A strategy keeps no record of what it changed, so the stack only says which algorithm ran, not how to reverse it; reversible steps need Command objects.
 
-Both `TextEditor` (Invoker) and `Sorter` (Context) hold a single field pointing at an interface and delegate work to it, which is why the two patterns look almost identical structurally. The difference is what the delegate remembers. `SortStrategy.sort(data)` is stateless: it rearranges the array and keeps nothing, so a stack of strategies can only replay "QuickSort ran here" and has no prior order to restore. A Command captures its receiver and the state it needs to reverse itself, such as the deleted text and its position, so `TextEditor` can pop it and call `undo()`. Once a Context needs a history, the objects it stores have become Commands, and the class should be renamed and reshaped as an Invoker that orchestrates a sequence of reversible operations.
+Both `TextEditor` (Invoker) and `Sorter` (Context) hold a single field pointing at an interface and delegate work to it, which is why the two patterns look almost identical structurally. The difference is what the delegate remembers. `SortStrategy.sort(data)` is stateless: it rearranges the array and keeps nothing, so a stack of strategies can only replay "QuickSort ran here" and has no prior order to restore. A Command captures its receiver and the state it needs to reverse itself, such as the deleted text and its position, so `TextEditor` can pop it and call `undo()`. Keeping a strategy history only records which algorithms ran. To undo a sort, a command can capture the original array order and restore it.
 
 **Q: If a payment system needs both "choose a payment method" and "log every transaction for refund," which pattern handles which concern?**
 **Short:** Strategy picks the payment method algorithm; Command wraps the transaction so it can be logged and reversed (refunded).

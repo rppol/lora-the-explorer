@@ -280,7 +280,7 @@ flowchart LR
     class doDestroy lossN
 ```
 
-`import` and `state mv` are safe, reviewable adoption/rename operations; `state rm` only stops Terraform from tracking a resource while it keeps running; only `destroy` actually removes the cloud object.
+`import` adopts a resource and `state mv` changes its state address. `state rm` stops Terraform from tracking an object. `destroy` deletes objects, and a regular apply can also delete or replace them.
 
 **Cross-state reads**:
 
@@ -487,13 +487,13 @@ The core fix is state splitting — independent states have independent locks, s
 
 ## 14. Case Study
 
-**Scenario**: A scale-up ran all infrastructure — VPC, RDS, EKS, ASGs, Route53, IAM — in a single S3 state with ~3,800 resources. Plan time was ~7 minutes, every change serialized behind one lock, and three teams contended daily. During a Friday incident, an engineer ran a targeted apply to "just fix the ALB," then a teammate's full CI apply, computing a diff against the now-inconsistent state, proposed **destroying and recreating the RDS instance**. It nearly auto-approved. Separately, a security audit found the state bucket had versioning but no SSE-KMS and a wildcard bucket policy — RDS master passwords were readable in plaintext.
+**Scenario**: A scale-up ran all infrastructure — VPC, RDS, EKS, ASGs, Route53, IAM — in a single S3 state with ~3,800 resources. Plan time was ~7 minutes, three teams shared the same unlocked state, and their changes could overlap. During a Friday incident, an engineer ran a targeted apply to "just fix the ALB," then a teammate's full CI apply, computing a diff against the now-inconsistent state, proposed **destroying and recreating the RDS instance**. It nearly auto-approved. Separately, a security audit found the state bucket had versioning but no SSE-KMS and a wildcard bucket policy — RDS master passwords were readable in plaintext.
 
-**Root cause**: monolithic state (huge blast radius, slow plans, single lock), `-target` leaving state inconsistent, and unencrypted/over-permissive state storage exposing secrets.
+**Root cause**: monolithic state (large blast radius, slow plans, and overlapping runs), `-target` leaving state inconsistent, and unencrypted/over-permissive state storage exposing secrets.
 
 ```hcl
 # BROKEN: one backend, one state key for everything. 3,800 resources,
-# 7-minute plans, one lock, secrets readable.
+# 7-minute plans and no state lock.
 terraform {
   backend "s3" {
     bucket = "acme-tfstate"

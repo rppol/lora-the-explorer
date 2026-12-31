@@ -52,16 +52,16 @@ A system can satisfy residency while failing sovereignty (EU-region AWS/Azure/GC
 
 ## 4. Types / Architectures / Strategies
 
-Six strategies, ordered from cheapest/weakest to most expensive/strongest. Latency is approximate cross-region write latency under normal operation; RPO/RTO are typical achievable ranges, not universal constants.
+Seven strategies with different cost and recovery tradeoffs. Latency is approximate cross-region write latency under normal operation; RPO/RTO are typical achievable ranges, not universal constants.
 
 | Strategy | RPO | RTO | Write latency | Relative cost | What it actually buys |
 |---|---|---|---|---|---|
-| Single-region + backups | Hours (last backup) | Hours-days (restore) | Local (~1-5ms) | 1x (baseline) | Nothing for regional outage; cheapest possible |
+| Single-region + backups | Hours (last backup) | Hours-days (restore) | Local (~1-5ms) | 1x (baseline) | Restore from cross-region backup after regional loss |
 | Active-passive (warm standby) | Seconds-minutes (async replication lag) | Minutes (promote + reroute) | Local | ~1.5-2x | Survives regional outage; standby capacity often idle |
 | Active-passive (cold standby) | Minutes-hours | Hours (provision + restore + reroute) | Local | ~1.1-1.3x | Cheapest DR with a real second region; slow to recover |
 | Read-local / write-global | Near-zero for the single write region | Minutes-low hours for write availability | Local reads, cross-region writes (~70-150ms) | ~1.5x | Fast global reads; writes still single-point-of-failure |
 | Active-active (multi-master) | Seconds (async) or zero (sync, at latency cost) | Seconds (health-check reroute) | Local (async) or cross-region (sync) | 2-3x | Best availability and latency; conflict resolution required |
-| Geo-partitioned (home-region per row) | Depends on per-partition replication | Depends on per-partition failover | Local for in-region traffic | 2-2.5x | Solves residency directly; cross-partition queries get expensive |
+| Geo-partitioned (home-region per row) | Depends on per-partition replication | Depends on per-partition failover | Local for in-region traffic | 1.55x in the worked example | Solves residency directly; cross-partition queries get expensive |
 | Follow-the-workload | Varies by data class | Varies | Local, wherever "local" currently is | 2-3x+ | Lowest latency for migrating users; highest operational complexity |
 
 ### 4.1 Single-Region with Cross-Region Backups
@@ -81,7 +81,7 @@ Six strategies, ordered from cheapest/weakest to most expensive/strongest. Laten
                               +--(async ship, ~250ms batches)--> eu-west-1 (standby, read-only)
 ```
 
-A fully provisioned, continuously-replicating standby in a second region, scaled to (or near) production capacity but receiving no live traffic. Promotion on failover is a data-plane operation (replica becomes primary) plus a control-plane operation (DNS/load-balancer cutover) — see §6.4 and §6.8 for why those two must be sequenced correctly. **RPO in practice: ~350ms-few seconds** at the batch/network/apply numbers worked in §6.6. **RTO in practice: ~120-150s for a fresh client, up to ~425s for a client holding a cached DNS answer** at a 300s TTL, per the phase-by-phase breakdown in §6.7 — unrehearsed and without automation, this routinely runs to tens of minutes instead (§10, Pitfall 1). **Cost multiple: ~2.0x baseline** when the standby is sized at full production capacity (§4.8's worked breakdown); cheaper only by trading away RTO safety margin.
+A fully provisioned, continuously-replicating standby in a second region, scaled to (or near) production capacity but receiving no live traffic. Promotion on failover is a data-plane operation (replica becomes primary) plus a control-plane operation (DNS/load-balancer cutover) — see §6.4 and §6.8 for why those two must be sequenced correctly. **RPO in practice: ~350ms-few seconds** at the batch/network/apply numbers worked in §6.6. **RTO in practice: 101 to 125 s for a fresh client, up to ~425s for a client holding a cached DNS answer** at a 300s TTL, per the phase-by-phase breakdown in §6.7 — unrehearsed and without automation, this routinely runs to tens of minutes instead (§10, Pitfall 1). **Cost multiple: ~2.0x baseline** when the standby is sized at full production capacity (§4.8's worked breakdown); cheaper only by trading away RTO safety margin.
 
 ### 4.3 Active-Passive (Cold Standby)
 
@@ -140,7 +140,7 @@ Each row/record is pinned to a "home region" — typically derived from the cust
 
 **RPO and RTO are not single numbers here — they're per-partition, and that's the point.** A partition's RPO/RTO is whatever its own internal replication and failover story provides, independently of every other partition's. Two configurations are common: (a) each partition lives in exactly one region with only intra-region (multi-AZ) replication, so it inherits that region's own multi-AZ RPO (near-zero, synchronous within-region) and RTO (seconds to low minutes, no cross-region promotion) for everyday failures, but is fully unavailable if the *entire region* goes dark — regional-outage RTO becomes "however long that region takes to recover," which can be hours (§7, the October 2025 AWS outage); or (b) each partition gets its own smaller multi-region pair *within* its permitted jurisdiction — an EU partition replicated across eu-west-1 and eu-central-1 rather than to the US — which restores regional survivability without crossing the residency boundary at all. CockroachDB's **Super Regions** feature is built for exactly configuration (b): grouping several cloud regions inside one jurisdiction (e.g., Ireland, Frankfurt, and Paris grouped as a "Europe" super region) so that a table's replicas are guaranteed to never leave that group, even while surviving the loss of any one region inside it — residency and regional survivability satisfied by the same declaration, requiring at least three regions in the group to make the survival math work per §6.5.
 
-It does not by itself solve sovereignty (§3, Principle 1) — the operator of the pinned region still matters, super-region or not. Cross-partition queries (a report spanning every jurisdiction) become genuinely expensive, the same cost [Database Sharding §4](../database_sharding/database_sharding.md) already documents for cross-shard queries generally, and the access-path problem in §12 Q6 (a query crossing the residency boundary even to *read* another partition) is unique to this strategy. **Cost multiple: ~2-2.5x baseline** for a two-jurisdiction split sized to each jurisdiction's own user base (§4.8's EU+US worked breakdown lands at ~1.55x for a modest EU footprint; a Super Regions configuration adds the cost of the extra in-jurisdiction regions in each group, typically pushing the multiple toward the higher end of the range).
+It does not by itself solve sovereignty (§3, Principle 1) — the operator of the pinned region still matters, super-region or not. Cross-partition queries (a report spanning every jurisdiction) become genuinely expensive, the same cost [Database Sharding §4](../database_sharding/database_sharding.md) already documents for cross-shard queries generally, and the access-path problem in §12 Q6 (a query crossing the residency boundary even to *read* another partition) is unique to this strategy. **Cost multiple: 1.55x in the EU+US example (§4.8).** Extra replicas within a jurisdiction increase that cost.
 
 ### 4.7 Follow-the-Workload
 
@@ -182,7 +182,7 @@ The relative-cost column in the table above hides a real decision: cost is drive
        to duplicate the OTHER region's data, only to serve its own)
 ```
 
-The lesson: "active-active costs 2-3x" and "geo-partitioned costs 2-2.5x" in the summary table are both real *ranges*, and where a specific design lands inside that range is a capacity-sizing decision, not a property of the strategy name alone — which is exactly why §13's advice is to size for the failover load in writing rather than trust the label.
+The worked geo-partitioned example costs 1.55x the baseline. Price each region and any in-region replicas for the load they must serve during failover.
 
 ---
 
@@ -241,20 +241,19 @@ sequenceDiagram
     participant B as Region B - standby
 
     Note over A,B: t=0, Region A fails silently
-    DNS->>A: health check #35;1, fails
-    Note over DNS: t=0-30s, 30s check interval
-    DNS->>A: health check #35;2, fails
-    DNS->>A: health check #35;3, fails
+    DNS->>A: t=30s, check #35;1 fails
+    DNS->>A: t=60s, check #35;2 fails
+    DNS->>A: t=90s, check #35;3 fails
     Note over DNS: 3 consecutive failures at t=90s, marks A unhealthy
     DNS->>B: promote B to primary
-    Note over B: t=90-150s, promotion, catch up replication lag
+    Note over B: t=90s, start promotion and replay queued WAL
     DNS-->>U: serve B's record, but client DNS cache TTL still holds old A record
     Note over U: cached clients keep hitting dead A until their TTL expires
     U->>B: new/expired-TTL clients resolve to B
-    Note over U,B: total observed RTO for a fresh client: about 90-150s. For a client with a 300s cached TTL, up to 300s longer
+    Note over U,B: Worked RTO: 101 to 125 s for a fresh client, up to 425 s with a cached 300 s TTL
 ```
 
-*Route 53's default health-check interval is 30 seconds with a 3-observation failure threshold, so detection alone costs about 90 seconds before any promotion begins — and every client still holding a cached DNS answer keeps hitting the dead region until its own TTL expires, which is why a low DNS TTL (30-60s) is part of the failover budget, not an afterthought (§6.4).*
+*The diagram assumes detection at 90 seconds. In a single-probe-stream model with 30-second starts, the third failed probe starts about 60 to 90 seconds after the outage. Its response or timeout adds time. Clients can retain the old DNS answer until their own TTL expires.*
 
 ### 5.3 Residency vs. Sovereignty — Two Independent Axes
 
@@ -386,7 +385,7 @@ The standard defenses: a majority-quorum requirement for accepting writes (a reg
 
 The steering tier decides how long clients keep going to the dead region, which is the last term in the RTO of §6.7. [Global Traffic Management](../global_traffic_management/global_traffic_management.md) owns the comparison of the three mechanisms, the failover sum, health checks for a region and the evacuation runbook. This page needs one fact about each:
 
-- **DNS failover** is limited by detection (about 90 seconds with Route 53 defaults, §5.2) plus the TTL that each client still holds. A steady-state TTL of 30-60s bounds the second part.
+- **DNS failover** is limited by detection (90 seconds in the example in §5.2) plus the TTL that each client still holds. A steady-state TTL of 30-60s bounds the second part.
 - **Anycast** has no TTL, but its speed depends on how the route disappears. When a router or link goes dark, neighbors move to the next announcement almost at once. A deliberate prefix withdrawal must spread through the BGP mesh. Cloudflare's own numbers put its internal convergence at around 20 seconds, and full internet-wide convergence at 2-15 minutes, because independent networks hunt for alternative paths. You also need your own address space and BGP relationships, so the worked example in §6.7 uses DNS.
 - **A global load balancer** (AWS Global Accelerator, Google Cloud's global external load balancer) runs the anycast for you and moves new connections after detection alone, with no client TTL. Traffic then passes through the provider's edge network.
 
@@ -397,9 +396,9 @@ A 3-region quorum-based cluster (e.g., a 3-region CockroachDB or Spanner-style d
 ```
   3 regions, replication factor 3, majority quorum = 2 of 3
 
-  Region A (2 votes worth of data) --\
-  Region B (2 votes worth of data) ---+--> majority = 2/3 reachable -> writes proceed
-  Region C (2 votes worth of data) --/
+  Region A (1 vote) --\
+  Region B (1 vote) ---+--> majority = 2/3 reachable -> writes proceed
+  Region C (1 vote) --/
 
   Region C goes dark (regional outage):
     remaining quorum = A + B = 2/3  -> still a majority -> cluster stays writable
@@ -431,16 +430,13 @@ A 3-region quorum-based cluster (e.g., a 3-region CockroachDB or Spanner-style d
 
   Contrast: a SYNC-TO-ALL write (not quorum, every replica must ack)
     must wait for the SLOWER round trip                                 -> ~70-90ms
-    -- the ~10-20ms gap between "wait for one" and "wait for all" is the
-       quorum write's entire latency advantage over full synchronous
-       replication, and it grows as more, farther-apart peer regions
-       are added (quorum's cost stays "wait for the closest," full-sync's
-       cost keeps climbing to "wait for the farthest")
+    The gap is the slower acknowledgment time minus the faster one.
+    These ranges allow a gap from 0 to 30 ms.
 ```
 
-This is the concrete mechanism behind §8's "quorum write" row: quorum buys RPO=0 durability at roughly the round trip to whichever peer region is *closer*, not the sum or the maximum of all peers — the same principle CAP Theorem's quorum treatment establishes at rack distance, just measured here in tens of milliseconds instead of tens of microseconds.
+Once the leader has stored the write, the first eligible peer acknowledgement completes the quorum. Either peer can respond first in the ranges shown.
 
-Google Cloud Spanner's multi-region configurations follow this shape explicitly: every multi-region instance spans at least three regions — a default leader region, a secondary read-write region, and a witness region — specifically so that losing the leader region still leaves a majority for Paxos-based consensus to keep operating, and Spanner publishes a 99.999% availability SLA (under five minutes of downtime per year) for multi-region configurations on that basis. CockroachDB's equivalent concept is named **Survival Goals**: a `REGION` survival goal (vs. the default `ZONE` goal) explicitly requires enough cross-region replica placement to survive a full region's loss, configured per database with a declarative SQL statement rather than left as an emergent property of wherever replicas happen to land.
+Google Cloud Spanner's multi-region configurations follow this shape explicitly: every multi-region instance spans at least three regions — a default leader region, a secondary read-write region, and a witness region — specifically so that losing the leader region still leaves a majority for Paxos-based consensus to keep operating, and Spanner publishes a 99.999% monthly uptime SLO for multi-region configurations on that basis. CockroachDB's equivalent concept is named **Survival Goals**: a `REGION` survival goal (vs. the default `ZONE` goal) explicitly requires enough cross-region replica placement to survive a full region's loss, configured per database with a declarative SQL statement rather than left as an emergent property of wherever replicas happen to land.
 
 ### 6.6 RPO Budgeting — Symbol Table and Worked Example
 
@@ -477,16 +473,16 @@ worst-case RPO     | batch interval + network + apply time
   and exposure, not a free efficiency win.
 ```
 
-**Why this matters for the sync-vs-async decision (§8).** The same arithmetic run with 0ms batch interval (fully synchronous, every write waits for the remote ack) drives worst-case RPO to 0 by construction — because there is no unacknowledged window left to lose — at the cost of moving that 80ms of network transit from "background replication cost" to "every single client-visible write latency," which is precisely the 90ms figure discussed in §12 Q3.
+**Why this matters for the sync-vs-async decision (§8).** With synchronous replication, the primary waits for the standby to store the write before it acknowledges the client. In this example, the acknowledgment adds about 180 ms: 80 ms each way plus 20 ms to apply. This protects acknowledged writes if the primary fails.
 
 ### 6.7 RTO Breakdown — Worked Example (DNS-Based Active-Passive)
 
-Continuing §5.2's timeline with the actual arithmetic behind the "~90-150s" figure:
+The phase durations for §5.2's failover:
 
 ```
 Phase                          | Typical duration | Cumulative
 --------------------------------|-------------------|------------
-Health-check detection          | 3 x 30s interval  |     90 s
+Health-check detection          | assumed 90 s      |     90 s
   (Route 53 default: 3 consecutive failed observations)
 Standby promotion               |     10-30 s       |    120 s
   (replica promoted to primary; replays any final queued WAL)
@@ -496,11 +492,11 @@ Client-side cached-TTL drain    |   0 to TTL seconds |  125 s to (125+TTL) s
   (any client holding a cached answer keeps hitting the dead
    region until ITS OWN cached TTL expires)
 --------------------------------|-------------------|------------
-Fresh client RTO                                    |   ~120-150 s
+Fresh client RTO                                    |   101 to 125 s
 Worst-case cached client RTO (TTL=300s)              |   ~425 s
 ```
 
-**The lever that is actually in the architect's control:** detection and promotion time are mostly fixed by the provider's health-check mechanics and the database's own promotion speed, but **DNS TTL is a config value set months in advance of any incident** — the difference between a 30s TTL and a 300s TTL is the difference between a ~150s worst-case RTO and a ~450s one, for zero additional infrastructure cost. This is why §13 lists lowering the TTL as a standing best practice rather than an incident-response action: it has to already be low before the incident starts, because changing it *during* the incident doesn't help the clients who already cached the old answer under the old, longer TTL. [Global Traffic Management](../global_traffic_management/global_traffic_management.md) §6.1 compares probe intervals, TTLs and a global proxy in code, for the steering part alone.
+**The lever that is actually in the architect's control:** detection and promotion time are mostly fixed by the provider's health-check mechanics and the database's own promotion speed, but **DNS TTL is a config value set months in advance of any incident** — the difference between a 30s TTL and a 300s TTL is the difference between a 155 s worst-case RTO and a 425 s one, for zero additional infrastructure cost. This is why §13 lists lowering the TTL as a standing best practice rather than an incident-response action: it has to already be low before the incident starts, because changing it *during* the incident doesn't help the clients who already cached the old answer under the old, longer TTL. [Global Traffic Management](../global_traffic_management/global_traffic_management.md) §6.1 compares probe intervals, TTLs and a global proxy in code, for the steering part alone.
 
 ### 6.8 Data-Plane vs. Control-Plane Failover
 
@@ -559,11 +555,11 @@ sequenceDiagram
 | Requirement | Single-region | Active-passive | Active-active | Geo-partitioned | Sovereign cloud offering |
 |---|---|---|---|---|---|
 | RPO | Hours (backup cadence, §4.1) | ~350ms-few sec async (§6.6); 0 if sync | 0 sync / ~350ms-few sec async (§4.5) | Per-partition — 0 intra-region, or region-scale if super-regioned (§4.6) | Depends on the region topology behind it, same as the strategy it wraps |
-| RTO | 4-12+ hrs (§4.1) | ~120-425s incl. TTL drain (§6.7) | Seconds — detection only, no promotion (§4.5) | Region-scoped; whole-region loss can equal single-region's RTO unless super-regioned | Same as the underlying strategy, plus any sovereign-specific promotion constraints |
+| RTO | 4-12+ hrs (§4.1) | 101 to 425 s incl. TTL drain (§6.7) | Seconds — detection only, no promotion (§4.5) | Region-scoped; whole-region loss can equal single-region's RTO unless super-regioned | Same as the underlying strategy, plus any sovereign-specific promotion constraints |
 | Regulatory posture: residency | Satisfied only for its one region's users | Satisfied only for whichever region is currently active | Satisfied only if writes are pinned per-region, not free-floating | Satisfied by design — the architecture's entire purpose | Satisfied — sovereign SKUs are built around a residency boundary |
 | Regulatory posture: sovereignty | Depends entirely on the operator's jurisdiction, unaffected by region choice | Same — unaffected by which region is active | Same — unaffected by which regions are live | Same — geo-partitioning alone does not change who operates the pinned region (§3, Principle 1) | This is the one column sovereign offerings are specifically built to change |
 | Operational complexity | Lowest | Low-medium | High | Medium-high | Medium-high, plus vendor lock-in to the sovereign SKU |
-| Cost multiplier vs. baseline | ~1.0-1.05x (§4.1) | ~2.0x at full-capacity standby (§4.8) | 2-3x (§4.8) | ~2-2.5x, higher with Super Regions (§4.6) | ~2-4x — sovereign SKUs price above standard regions for the same topology |
+| Cost multiplier vs. baseline | ~1.0-1.05x (§4.1) | ~2.0x at full-capacity standby (§4.8) | 2-3x (§4.8) | 1.55x in the worked example, higher with extra replicas (§4.6) | ~2-4x — sovereign SKUs price above standard regions for the same topology |
 
 ### Consistency vs. latency vs. cost, concretely
 
@@ -571,7 +567,7 @@ sequenceDiagram
 |---|---|---|---|
 | Synchronous cross-region replication | Every write pays full cross-region RTT (~70-150ms) | RPO = 0 | Highest — no capacity saved by idling a standby |
 | Asynchronous cross-region replication | Local write latency (~1-5ms) | RPO = replication lag (often 1-2s, up to tens of seconds under load) | Lower — standby/secondary can run leaner |
-| Quorum write (2-of-3 regions) | One cross-region RTT to the nearer of two remote regions, not both | RPO = 0 for acknowledged writes | Medium — pays for 3 full regions, not 2 |
+| Quorum write (2-of-3 regions) | Local durable write plus the first eligible peer acknowledgement | RPO = 0 for acknowledged writes | Medium — pays for 3 full regions, not 2 |
 
 **The regulatory-posture line item that doesn't show up in an infrastructure bill:** a Transfer Impact Assessment, ongoing SCC maintenance, and legal review of a sovereign-cloud contract are real, recurring costs that scale with headcount in the legal/compliance function, not with traffic — and they are the cost most often left off the "multi-region costs more" slide entirely.
 
@@ -721,8 +717,8 @@ If the US-region support tool queries the UK partition directly, that access its
 There is no exception, no merge, and typically no notification to the client whose write "lost" — the record simply reflects only the winning write going forward, and if clocks between the two regions have any skew, "last" can even disagree with real-world wall-clock order. This is the concrete cost of choosing LWW over a CRDT or an application-level merge (§6.2), and it is worth stating explicitly in a design review rather than leaving it implicit, because "silently drops concurrent writes" reads very differently from "handles conflicts."
 
 **Q: Route 53 health checks default to a 30-second interval with a 3-observation failure threshold. What RTO floor does that alone impose on a DNS-based failover, before any promotion work?**
-**Short:** About 90 seconds of pure detection time, before the standby is even promoted.
-Three consecutive failed 30-second checks means the earliest a failure is confirmed is 90 seconds after it began (worst case; best case slightly less depending on when in the interval the failure started), and only then does promotion (§5.2) begin — plus whatever the client's cached DNS TTL adds on top for clients that already resolved the dead region's address. A design that needs sub-30-second RTO cannot use default DNS-based failover at all and needs an anycast or global-load-balancer approach (§6.4) instead.
+**Short:** With 30-second probe starts, the third probe can start about 60 to 90 seconds after failure.
+With 30-second probe starts, the third probe can start about 60 to 90 seconds after failure. Add its time to fail for the detection time. The worked example assumes 90 seconds of detection (§6.7). Standby promotion and any remaining client DNS TTL add to that time. Route 53 aggregates observations from multiple health checkers.
 
 **Q: Why can't a single per-hop timeout budget just be set generously enough to cover any cross-region call, and be done with it?**
 **Short:** Generous per-hop timeouts add up across a call chain into an end-to-end delay far longer than any client will wait for.

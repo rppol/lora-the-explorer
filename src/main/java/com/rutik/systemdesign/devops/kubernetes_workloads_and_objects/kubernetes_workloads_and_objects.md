@@ -306,16 +306,16 @@ spec:
 ### Rolling-update arithmetic: what `maxSurge` and `maxUnavailable` actually schedule
 
 ```
-peak Pods      = replicas + maxSurge
+max non-terminating Pods = replicas + maxSurge
 floor of ready = replicas - maxUnavailable
 batch size     = maxSurge + maxUnavailable
-waves          = ceil(replicas / batch size)
+estimated waves = ceil(replicas / batch size)
 
 percentages resolve as:  maxUnavailable = floor(replicas x pct)
                          maxSurge       = ceil(replicas x pct)
 ```
 
-**What the formula is telling you.** "You are buying a capacity budget: `maxSurge` is how many extra Pods you will pay for during the rollout, `maxUnavailable` is how much serving capacity you will give up, and their sum is how fast the rollout can move."
+**What the formula is telling you.** "You are buying a capacity budget: `maxSurge` is how many extra Pods you will pay for during the rollout, `maxUnavailable` is how much serving capacity you will give up, and their sum gives the batch size for this estimate."
 
 The rounding directions are not symmetric, and that asymmetry is deliberate — Kubernetes rounds the *availability* loss down and the *capacity* spend up, so a percentage always errs toward staying available. It also refuses to let both settle at 0, which would make the rollout unable to progress at all.
 
@@ -324,8 +324,8 @@ The rounding directions are not symmetric, and that asymmetry is deliberate — 
 | `replicas` | Desired Pod count from the Deployment spec — 3 in the manifest above |
 | `maxSurge` | Extra Pods allowed above `replicas` while rolling; costs cluster headroom |
 | `maxUnavailable` | Ready Pods you allow to drop below `replicas`; costs serving capacity |
-| `batch size` | Pods the controller can be swapping at once — the rollout's step width |
-| `waves` | How many readiness-gated steps the whole rollout takes |
+| `batch size` | Pod replacements per batch in the idealized model |
+| `estimated waves` | Batch estimate assuming each full batch is ready before the next |
 | `floor` / `ceil` | Rounding applied to percentages: down for unavailable, up for surge |
 
 **Walk one example.** The manifest's `maxUnavailable: 0, maxSurge: 1` against the Tradeoffs table's `maxUnavailable: 25%`, at two replica counts:
@@ -343,7 +343,7 @@ The rounding directions are not symmetric, and that asymmetry is deliberate — 
                     -> peak 25, ready floor 15, batch 10, waves ceil(20/10) = 2
 ```
 
-At 3 replicas the "faster" 25% option is not faster at all — it rounds to exactly the zero-downtime setting, because `floor(0.75)` is 0. The two only diverge once `replicas x pct` reaches 1, and by 20 replicas the difference is stark: 2 waves instead of 20, paid for by letting ready Pods fall to 15. Wall-clock follows the wave count, so with the manifest's `periodSeconds: 5` readiness probe, a 20-replica rollout at batch 1 waits for 20 waves of readiness checks, one after the other, versus 2 waves at batch 10. Both rollouts check 20 new Pods. The peak does not count Pods that are shutting down: they still use CPU and memory until they exit.
+At 3 replicas the "faster" 25% option is has the same limits, because `floor(0.75)` is 0. The two only diverge once `replicas x pct` reaches 1, and by 20 replicas the difference is stark: the batch estimate drops from 20 waves to 2 by letting available Pods fall to 15. Both rollouts check 20 new Pods. The controller can proceed as individual Pods become available. Startup time and probe timing determine how long the rollout takes. Terminating Pods can raise the total above this count and still use CPU and memory until they exit.
 
 **Why `maxUnavailable: 0` needs headroom.** It forces every replacement Pod to be scheduled *before* any old Pod is removed, so the cluster must have room for at least `replicas + maxSurge` Pods at once — 4 in the manifest above. On a cluster with no spare capacity the surge Pod stays Pending and the rollout stalls indefinitely rather than degrading; that is the tradeoff the "capacity headroom vs availability" row is naming.
 

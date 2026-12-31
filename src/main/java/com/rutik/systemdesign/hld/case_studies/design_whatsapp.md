@@ -3,7 +3,7 @@
 
 > **Design intuition**: WhatsApp's core challenges are message delivery guarantees (at-least-once with acknowledgments), real-time presence (online/offline for 2 billion users), and end-to-end encryption (keys on device, not server). The persistent WebSocket connection architecture is what enables real-time message delivery without polling.
 
-**Key insight**: WhatsApp stores messages only until delivered — once a message reaches the recipient's device, it's deleted from servers. This is what enables end-to-end encryption: messages exist on servers only transiently, and in encrypted form. Server design is built around this "store and forward" with delivery receipts model.
+**Key insight**: WhatsApp deletes delivered chat messages from its delivery servers. It can retain encrypted media separately to support forwarding. The server holds ciphertext and lacks the keys to decrypt it.
 
 **System at a glance**: WhatsApp is a cross-platform messaging application with 3 billion monthly active users and over 2 billion daily actives (Meta, 2025), 100+ billion messages sent per day, 1-to-1 and group messaging (up to 1024 members), voice/video calls, end-to-end encryption for all messages, media sharing (photos, videos, documents, voice notes), and read receipts (single tick -> double tick -> blue ticks).
 

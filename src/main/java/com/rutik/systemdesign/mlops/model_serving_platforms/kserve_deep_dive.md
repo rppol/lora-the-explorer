@@ -374,13 +374,12 @@ spec:
 ```
 
 The cluster had no Prometheus Adapter. The HPA reads `wva_desired_replicas` through
-`external.metrics.k8s.io`; with no adapter, the HPA condition went to `Unknown` and the deployment
-stayed at 2 replicas through a traffic peak. The API type's own comment warns that scaling "will
+`external.metrics.k8s.io`. When the only external metric failed, the HPA set `ScalingActive=False`
+with reason `FailedGetExternalMetric`. The deployment stayed at 2 replicas through a traffic peak. The API type's own comment warns that scaling "will
 silently stop" in this case. The HPA logged metric-fetch failures as events, but nothing alerted,
 because no alert watched the HPA's conditions.
 
-The fix uses direct KEDA, which queries Prometheus itself, adds a hold value for metric outages, and
-waits for model load before evaluating triggers:
+Direct KEDA queries Prometheus and uses four replicas after three metric failures. The deployment has a two-replica floor and no idle replica count, so it stays out of KEDA's scale-to-zero path. Metric polling still runs independently of model readiness.
 
 ```yaml
 spec:
@@ -390,7 +389,6 @@ spec:
     keda:
       pollingInterval: 15
       cooldownPeriod: 600
-      initialCooldownPeriod: 300
       fallback:
         failureThreshold: 3
         replicas: 4
@@ -402,7 +400,7 @@ spec:
             threshold: "8"
 ```
 
-Alert on `kube_horizontalpodautoscaler_status_condition{condition="ScalingActive",status="false"}`
+Alert on `kube_horizontalpodautoscaler_status_condition{condition="ScalingActive",status=~"false|unknown"} == 1`
 for every generated autoscaler.
 
 For scale to zero, set `idleReplicaCount: 0`. It must be lower than `minReplicas` (which has a
@@ -641,7 +639,7 @@ admission is a feature: the alternative is a controller that silently picks one.
 workloads each take their own `scaling`.
 
 **Q: Autoscaling on an `LLMInferenceService` with WVA stopped working without errors. Where do you look?**
-**Short:** At the actuator: the WVA HPA actuator needs a Prometheus Adapter to read `wva_desired_replicas`, and without one the HPA goes to `Unknown` and stops scaling silently.
+**Short:** At the actuator: the WVA HPA actuator needs a Prometheus Adapter to read `wva_desired_replicas`, and without one the HPA cannot fetch the external metric.
 
 The KServe API comment says so directly. Check `kubectl describe hpa` for a `ScalingActive`
 condition of `False` or `Unknown`, and whether `external.metrics.k8s.io` is served. The KEDA
@@ -777,9 +775,9 @@ from S3 at about 100 MB/s effective) to 205 s (local volume plus engine start).
 
 **Decision 3: the 70B model on `LLMInferenceService`.** It became an `LLMInferenceService` with
 `router.scheduler: {}`, `parallelism.tensor: 4`, 4 replicas, and direct KEDA scaling on
-`vllm:num_requests_waiting` with `fallback.replicas: 4` and `initialCooldownPeriod: 300`. The team
-first tried WVA with the HPA actuator; staging showed the HPA at `Unknown` because the cluster had
-no Prometheus Adapter, which is how the §6.4 failure was caught before production. A staging test
+`vllm:num_requests_waiting` with `fallback.replicas: 4`. The team
+first tried WVA with the HPA actuator. Staging showed `ScalingActive=False` with reason
+`FailedGetExternalMetric` because the cluster had no Prometheus Adapter. A staging test
 also showed that the team's batch summarization path called a custom endpoint that the managed route
 sent to the catch-all Service; they moved it onto `/v1/chat/completions`.
 

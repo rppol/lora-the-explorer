@@ -257,7 +257,8 @@ sequenceDiagram
     G->>T: trace with requested and response model id
     T->>D: hourly batch per feature and model id
     D->>A: alarm on invoice-extract, cohort pa-large-0811
-    A->>A: bundle diff empty, cohort split 1.9x, 4 of 9 peers alarm
+    A->>A: compare matched input slices and replay fixed prompts
+    A->>A: probes show the drop on pa-large-0811 only
     A->>O: page with verdict provider and evidence link
     O->>G: kill switch blocks pa-large-0811 on all routes
     G->>P: requests pinned to pa-large-0611
@@ -463,7 +464,7 @@ attribution step reads three sources that do not depend on each other:
 | Source | Question it answers | Where it comes from |
 |---|---|---|
 | Bundle diff | Did any pinned field change in the window? | the lineage diff query in [AI Release Bundle and Lineage](cross_cutting/ai_release_bundle_and_lineage.md) |
-| Response model cohorts | Is the drop confined to a new returned model id? | `gen_ai.response.model` on each trace |
+| Matched response model cohorts | Does the gap persist on comparable inputs? | `gen_ai.response.model` on each trace |
 | Probes and peers | Do fixed prompts, and other features on the same id, also drop? | the probe suite and alarm rules in [AI Incident Response and Reliability](../ai_incident_response_and_reliability/ai_incident_response_and_reliability.md) §6.5, and the detector state of the other features |
 
 ```python
@@ -473,7 +474,7 @@ from dataclasses import dataclass
 @dataclass
 class Evidence:
     bundle_diff: list                      # changed bundle fields in the window, from the lineage diff
-    cohorts: dict                          # response model id -> (tasks, failures) in the window
+    matched_cohorts: dict
     probe_alarms: dict                     # model id -> probe alarm names
     peers_alarming: int                    # other features on the same model id that alarm
     peers_total: int
@@ -482,47 +483,47 @@ class Evidence:
 
 def attribute(e: Evidence) -> tuple:
     """Return (owner, first action) for a confirmed quality drop on one feature."""
-    rates = {m: f / n for m, (n, f) in e.cohorts.items() if n >= 200}
+    rates = {m: f / n for m, (n, f) in e.matched_cohorts.items() if n >= 200}
     new_ids = [m for m in rates if m != e.reference]
-    if new_ids:
-        worst = max(new_ids, key=rates.get)
-        if e.reference in rates and rates[worst] > 1.3 * rates[e.reference]:
-            return "provider", f"pin route to {e.reference}, block {worst}"
+    worst = max(new_ids, key=rates.get, default=None)
+    split = worst is not None and e.reference in rates and rates[worst] > 1.3 * rates[e.reference]
+    reference_alarms = e.probe_alarms.get(e.reference, ())
+    if split and not reference_alarms and "pass_rate_drop" in e.probe_alarms.get(worst, ()):
+        return "provider", f"pin route to {e.reference}, block {worst}"
     shared = e.peers_total and e.peers_alarming / e.peers_total >= 0.3
-    if e.probe_alarms.get(e.reference) and shared:
+    if reference_alarms and shared:
         return "provider", "fail over to the qualified alternate for every feature on this id"
     if e.bundle_diff:
         return "ours", f"roll back bundle; changed: {', '.join(e.bundle_diff)}"
-    if e.peers_alarming == 0 and not e.probe_alarms.get(e.reference):
+    if not split and e.peers_alarming == 0 and not any(e.probe_alarms.values()):
         return "world", "slice by input source and tenant; check upstream data"
     return "unknown", "hold mitigation on the alternate, escalate to provider with evidence"
 
 
-# Alias cohort split: two response model ids under one requested alias
-e = Evidence(bundle_diff=[], cohorts={"pa-large-0611": (2600, 210), "pa-large-0811": (1400, 162)},
+e = Evidence(bundle_diff=[], matched_cohorts={"pa-large-0611": (2600, 210), "pa-large-0811": (1400, 162)},
              probe_alarms={}, peers_alarming=4, peers_total=9, reference="pa-large-0611")
+assert attribute(e)[0] == "unknown"
+e.probe_alarms["pa-large-0811"] = ["pass_rate_drop"]
 assert attribute(e)[0] == "provider"
 
 # Pinned snapshot, same returned id, probes and peers drop: serving-side change
-e = Evidence(bundle_diff=[], cohorts={"pa-large-0611": (4000, 470)},
+e = Evidence(bundle_diff=[], matched_cohorts={"pa-large-0611": (4000, 470)},
              probe_alarms={"pa-large-0611": ["pass_rate_drop"]}, peers_alarming=5, peers_total=9,
              reference="pa-large-0611")
 assert attribute(e) == ("provider", "fail over to the qualified alternate for every feature on this id")
 
 # Our prompt changed and nobody else moved
-e = Evidence(bundle_diff=["prompts[extract-fields]"], cohorts={"pa-large-0611": (4000, 470)},
+e = Evidence(bundle_diff=["prompts[extract-fields]"], matched_cohorts={"pa-large-0611": (4000, 470)},
              probe_alarms={}, peers_alarming=0, peers_total=9, reference="pa-large-0611")
 assert attribute(e)[0] == "ours"
 
 # Nothing changed anywhere: look at the inputs
-e = Evidence(bundle_diff=[], cohorts={"pa-large-0611": (4000, 470)}, probe_alarms={},
+e = Evidence(bundle_diff=[], matched_cohorts={"pa-large-0611": (4000, 470)}, probe_alarms={},
              peers_alarming=0, peers_total=9, reference="pa-large-0611")
 assert attribute(e)[0] == "world"
 ```
 
-The order of the rules is deliberate. A cohort split is checked first because it is a
-contemporaneous comparison: both cohorts saw the same hour's inputs, the same bundle and the same
-judge, so a gap between them can only come from the model. A bundle diff is checked after it,
+Match input slices under the same bundle and judge before counting tasks and failures for `matched_cohorts`. Replay the same fixed prompts on both model IDs. The alias branch requires a matched gap, a pass-rate alarm on the new ID, and clean probes on the reference ID. Check the bundle diff next,
 because Acme ships about 300 bundles a week and almost every window contains some change; "we
 deployed at 10:02" is true in most incidents and causal in fewer. The second case, a pinned id
 with a serving-side change and no new returned id, is the Anthropic August 2025 pattern in §6:
@@ -953,7 +954,7 @@ be complete.
 
 ### Judge budget by feature
 
-Each feature's sample rate reaches 300 judged tasks in its target window (§2):
+The sample rates target 300 judged tasks per window (§2). At 10 tasks an hour, a full census yields only 240 judgments in 24 hours.
 
 | Feature tier | Tasks an hour | Target window | Sample rate | Judged a day |
 |---|---|---|---|---|
@@ -1007,11 +1008,9 @@ burn rate as the budget view, and add a CUSUM per (feature, response model id) w
 mix-adjusted reference to detect the change itself.
 
 **Q: How do you tell whether a quality drop was caused by your change or by the provider?**
-**Short:** Compare cohorts keyed on the returned model id first, then read probes and peer features, and only then the bundle diff, because a deploy happens in almost every window.
+**Short:** Check for a gap between model IDs on matched inputs, then check fixed-prompt probes, peer alarms, and the bundle diff before assigning a cause.
 
-A cohort split is a contemporaneous comparison: same hour, same inputs, same bundle, same judge,
-different model. If the new response id fails 1.3x more than the reference id, the provider changed
-something. If the id did not change, fixed-prompt probes and other features on the same id falling
+A cohort split controls for time, bundle, and judge. A higher failure rate under one returned ID is a clue. Check the input mix and fixed-prompt results before assigning cause. If the id did not change, fixed-prompt probes and other features on the same id falling
 together point to a serving-side change. A bundle diff alone is weak evidence at 300 releases a
 week. When the evidence is mixed, fail over anyway and keep the evidence for the vendor.
 

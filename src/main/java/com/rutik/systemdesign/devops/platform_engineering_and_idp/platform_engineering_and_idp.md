@@ -367,7 +367,7 @@ Platform team    = 4 FTE (plus hosting and licences)
 Net              = about +2 FTE, before incident and security effects
 
 Sensitivity: halve the toil estimate (h = 1.5) and the recurring line drops to 2.35 FTE,
-so the total is 3.75 FTE and the platform team no longer pays for itself on toil alone.
+so the total is 3.71 FTE and the platform team no longer pays for itself on toil alone.
 ```
 
 The lesson is the sensitivity line. The case usually depends on the toil estimate, so measure it before and after, and count the effects that are harder to price (time to find an owner during incidents, findings that never ship because the path blocks them) separately rather than inflating `h`.

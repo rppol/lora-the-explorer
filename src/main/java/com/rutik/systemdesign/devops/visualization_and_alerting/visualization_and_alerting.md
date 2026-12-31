@@ -119,9 +119,9 @@ The whole table is generated from one definition, `burn_rate = observed_bad_rati
                                                720h /  3   = 240h
 ```
 
-So the fast page fires having spent only 2% of the month's budget, while the slow ticket is allowed to spend 10% before it bothers anyone. That asymmetry is deliberate: a 14.4x burn would empty the entire month in 50 hours, so it must interrupt a human tonight; a 3x burn takes 240 hours to do the same damage and can wait for business hours.
+At constant traffic, the fast threshold corresponds to 2% of the monthly budget in one hour. The rule fires only when both windows stay above the threshold for 2 minutes. The 3x tier corresponds to 10% in one day. A steady 14.4x burn exhausts the budget in 50 hours, compared with 240 hours at 3x.
 
-**Why the threshold is written as `14.4 * 0.001` and not `0.0144`.** Keeping the budget factored out means one edit re-targets every rule. Move to a 99.95% SLO and the budget becomes `0.0005`, so the same 14.4x page now fires at a `0.0072` error ratio — half the previous trigger, because you promised twice the reliability. Hardcoding `0.0144` silently leaves the alert calibrated to the old, looser promise.
+**Why the threshold is written as `14.4 * 0.001` and not `0.0144`.** The budget factor is visible in each comparison. Update each occurrence when the SLO changes. Move to a 99.95% SLO and the budget becomes `0.0005`, so the same 14.4x page now fires at a `0.0072` error ratio — half the previous trigger, because the allowed failure rate falls from 0.1% to 0.05%. Hardcoding `0.0144` silently leaves the alert calibrated to the old, looser promise.
 
 ---
 
@@ -276,7 +276,9 @@ receivers:
               not at t = 45s: the group already notified, so updates are paced
 
   incident stays unresolved for 12h, repeat_interval = 4h
-              re-notified at 4h, 8h, 12h  ->  12 / 4 = 3 reminders
+              two reminders fit before 12h. Four hours after the update is
+              t = 4h05m30s. The check uses a strict comparison. With exact
+              5m ticks, the first eligible tick is t = 4h10m30s.
               if each 15s rule evaluation sent a notification you would instead get
               12 x 3600 / 15 = 2,880 notifications for one incident
 ```
@@ -318,7 +320,7 @@ groups:
 
 The short window (5m/30m) makes the alert clear quickly once the burn stops; the long window (1h/6h) confirms the burn is real before paging. Burn-rate math lives in [sre_principles_and_slos](../sre_principles_and_slos/sre_principles_and_slos.md).
 
-**Put simply.** "Fire only if the failure rate is 14.4 times the affordable rate *and* it is still that bad right now — the long window proves it happened, the short window proves it is still happening."
+**Put simply.** "The fast rule fires when both windows exceed 14.4 times the affordable failure rate for two minutes."
 
 | Symbol | What it is |
 |--------|------------|
@@ -337,7 +339,7 @@ The short window (5m/30m) makes the alert clear quickly once the burn stops; the
 
   30-day budget at 1,000 rps: 30x24x3600x1000 = 2,592,000,000 requests
                               allowed failures = x 0.001 = 2,592,000
-  51,840 / 2,592,000 = 0.02  ->  one hour just spent 2% of the month. Page.
+  51,840 / 2,592,000 = 0.02  ->  one hour spent 2% of the budget. This is exactly the threshold, so the > check is false.
 
   scenario          rate1h    rate5m    1h>thr   5m>thr   and   result
   real outage       0.0180    0.0210     yes      yes     yes   pages after for: 2m
@@ -630,7 +632,7 @@ A well-built dashboard hierarchy drills down: an overview shows all services' RE
 **Q: How exactly does a 14.4x burn rate translate to consuming 2% of a 30-day error budget in one hour?**
 **Short:** A 14.4x burn rate drains a 30-day budget 14.4 times faster than an even rate, consuming 14.4 times 1/720 of the budget — 2% — in a single hour.
 
-Burn rate equals the bad-event ratio divided by the error budget, so a 14.4x burn rate drains the 30-day budget 14.4 times faster than a rate that exhausts it in exactly 30 days. The error budget for a 99.9% SLO is 0.1% (0.001), and a flat rate that exhausts it in exactly 30 days would use 1/720 of the budget every hour, since 720 equals 24 times 30 hours; at 14.4 times that rate, one hour consumes 14.4 × (1/720), which is 0.02, or 2% of the entire budget in a single hour. The same arithmetic gives 6x over 6h as 5% and 3x over 1d as 10% — the design deliberately lets slower, less urgent burns consume a larger share of budget before their ticket-tier alert fires, while the fast page fires early, at only 2% consumed. When adapting these thresholds to a different SLO target, recompute the per-hour budget fraction first, one minus the SLO divided by 720, then choose multipliers based on how much budget you're willing to risk before paging.
+Burn rate equals the bad-event ratio divided by the error budget, so a 14.4x burn rate drains the 30-day budget 14.4 times faster than a rate that exhausts it in exactly 30 days. The error budget for a 99.9% SLO is 0.1% (0.001), and a flat rate that exhausts it in exactly 30 days would use 1/720 of the budget every hour, since 720 equals 24 times 30 hours; at 14.4 times that rate, one hour consumes 14.4 × (1/720), which is 0.02, or 2% of the entire budget in a single hour. The same arithmetic gives 6x over 6h as 5% and 3x over 1d as 10%. These percentages describe the thresholds at constant traffic. The fast rule fires after both windows stay above the threshold for 2 minutes. When adapting these thresholds to a different SLO target, recompute the per-hour budget fraction first, one minus the SLO divided by 720, then choose multipliers based on how much budget you're willing to risk before paging.
 
 **Q: What do `group_wait`, `group_interval`, and `repeat_interval` each control in an Alertmanager route?**
 **Short:** `group_wait` sets the wait before a new group's first notification, `group_interval` paces later updates, and `repeat_interval` controls re-notification of unresolved alerts.
@@ -749,7 +751,7 @@ After the rework, weekly pages dropped from ~400 to ~12, and every remaining pag
                                    25 / 3  =  8.3x faster detection
 ```
 
-At 2.4 pages per hour a responder cannot distinguish signal from noise, so the genuine 25-minute payment outage was statistically indistinguishable from the other 399 pages that week. At 1.7 pages per day, every buzz is worth reading — which is precisely why MTTD collapsed even though the detection *machinery* got no faster, only quieter.
+The old alert stream averaged 2.4 pages per hour. Customer reports surfaced the first outage after 25 minutes. The payment burn-rate alert caught the next outage in about 3 minutes, and grouping cut unrelated pages.
 
 **Outcome:** a ~97% reduction in pages, the elimination of fatigue, and a dramatic MTTD improvement on real incidents — proving that fewer, symptom-based, well-routed alerts catch more real problems than a flood of cause-based ones.
 

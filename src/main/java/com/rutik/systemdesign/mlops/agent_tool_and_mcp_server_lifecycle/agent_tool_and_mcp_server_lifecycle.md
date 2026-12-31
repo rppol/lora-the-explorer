@@ -48,7 +48,7 @@ The unit that gets released is the agent bundle: agent config plus the exact too
 - **Fail closed on drift.** If the live listing digest does not match the pinned digest, the agent either refuses to start that tool set or drops the changed tools, and an alert fires. Silently accepting the new listing is how rug pulls work.
 - **Gate on trajectories, not only outputs.** A final answer can be right while the agent called a refund tool it should not have. Gates measure tool selection, argument validity, step count, and forbidden calls, run several times per task.
 - **Record once, replay many.** Contract tests replay recorded tool responses so a gate run is deterministic and does not hit production APIs. Live calls run on a schedule to catch recording drift.
-- **Additive by default, versioned names for breaks.** New optional parameters and new tools are additive. Removing a parameter, narrowing a type, or changing semantics ships as a new tool name or a new server major version, with the old one deprecated on a dated schedule.
+- **Additive by default, versioned names for breaks.** New optional parameters and new tools are additive. Removing a parameter, narrowing a type, or changing semantics ships as a new tool name or a new server major version, with a dated migration schedule for existing callers.
 - **Scopes are versioned policy.** Which agent can call which tool with which OAuth scopes is a reviewed file with a version, not a console setting.
 - **Protocol versions are negotiated, not assumed.** Clients send a version per request and handle `UnsupportedProtocolVersionError`; dual-era support covers servers still on the handshake revisions.
 
@@ -290,10 +290,12 @@ def classify(old: dict, new: dict) -> str:
     return "additive"
 ```
 
-A billing team rewords the `refund_invoice` description, this returns `none`, the pipeline skips the trajectory eval, and the change ships. The fix classifies against what the model reads.
+A billing team rewords the `refund_invoice` description, this returns `none`, the pipeline skips the trajectory eval, and the change ships. For this gate, any model-visible change needs at least a trajectory eval.
 
 ```python
-# Fixed: any model-visible change needs at least a trajectory eval
+import json
+
+
 def classify(old: dict, new: dict) -> str:
     oi, ni = old["inputSchema"], new["inputSchema"]
     old_props, new_props = set(oi.get("properties", {})), set(ni.get("properties", {}))
@@ -303,16 +305,43 @@ def classify(old: dict, new: dict) -> str:
         return "breaking"                                   # newly required
     if old.get("outputSchema") != new.get("outputSchema"):
         return "breaking"                                   # code reads structuredContent
+    notes = {"description", "title", "default", "examples"}
+    root_fields = notes | {"properties", "required"}
+    if schema_fields(oi, root_fields) != schema_fields(ni, root_fields):
+        return "breaking"
+    param_fields = notes | {"enum"}
+    for p in old_props & new_props:
+        before, after = oi["properties"][p], ni["properties"][p]
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            if before != after:
+                return "breaking"
+            continue
+        if schema_fields(before, param_fields) != schema_fields(after, param_fields):
+            return "breaking"
+        if "enum" in after:
+            old_enum = {json.dumps(value, sort_keys=True) for value in before.get("enum", [])}
+            new_enum = {json.dumps(value, sort_keys=True) for value in after["enum"]}
+            if "enum" not in before or old_enum - new_enum:
+                return "breaking"
     for k in ("description", "annotations"):
         if old.get(k) != new.get(k):
             return "behavior"
     for p in old_props & new_props:
         if oi["properties"][p] != ni["properties"][p]:
-            return "behavior"                              # enum, type, param description
+            return "behavior"                              # enum addition, param description
     if new_props - old_props:
         return "additive"
+    if oi != ni:
+        return "behavior"
     return "cosmetic"
+
+
+def schema_fields(schema: dict, ignored: set) -> str:
+    fields = {key: value for key, value in schema.items() if key not in ignored}
+    return json.dumps(fields, sort_keys=True)
 ```
+
+The sample treats unhandled schema changes as breaking. This includes changes to array item schemas and to top-level `additionalProperties`.
 
 The pipeline maps `breaking` to a new major version or a new tool name, `behavior` and `additive` to a trajectory eval against every agent that pins the tool, and `cosmetic` to the schema diff alone.
 
@@ -642,7 +671,7 @@ Related pages: [Agent Harness Engineering](../../llm/agent_harness_engineering/a
 **Q: Why is a change to a tool's description treated as a release when no code changed?**
 **Short:** The model chooses tools by reading the description, so rewording it changes which calls the agent makes, which is a behavior change no unit test sees.
 
-The model's decision to call a tool, and with which arguments, is conditioned on the description text. Rewording "refund a disputed invoice" to "resolve billing complaints" widens the set of conversations that end in a refund, with the handler unchanged. Schema diffs and unit tests of the handler both pass. The only gate that sees it is a trajectory eval on the agents that pin the tool, ideally with a `forbidden_calls` check. Classify any change to `description`, `annotations`, enum values or parameter descriptions as a behavior change and route it through that eval.
+The model's decision to call a tool, and with which arguments, is conditioned on the description text. Rewording "refund a disputed invoice" to "resolve billing complaints" widens the set of conversations that end in a refund, with the handler unchanged. Schema diffs and unit tests of the handler both pass. The only gate that sees it is a trajectory eval on the agents that pin the tool, ideally with a `forbidden_calls` check. Classify changes to `description`, `annotations`, parameter descriptions, and enum additions as behavior changes. Send them through that eval. Adding an enum constraint or removing an allowed value is breaking.
 
 **Q: Your agent config pins `billing-mcp@2.4.1`. Can the tools your agent sees still change without a PR?**
 **Short:** Yes: a remote server can change its listing between requests and listings can vary by caller scopes, so pin a per-agent digest of the tool listing and refuse drift.
@@ -735,7 +764,7 @@ LiteLLM v1.106.0 is a concrete case: stdio MCP servers stop starting by default,
 
 - Pin dated model ids, prompt versions, exact server versions and per-agent listing digests in every agent config.
 - Allowlist tool names per agent inside each server; never expose a server's full listing by default.
-- Classify every tool change by what the model reads: `description`, enums and error texts are behavior changes.
+- Run behavior evals for changes to `description` or error text, and for enum additions.
 - Run contract tests in replay mode per PR and live against staging nightly; re-record on every pin bump.
 - Gate on trajectories with 3 to 5 runs per task: pass^k floor, champion regression margin, zero forbidden calls, cost ceiling.
 - Publish new versions without moving agents; agents move through their own PRs and per-tool flags starting at about 5%.
@@ -758,7 +787,7 @@ A composite scenario based on common incident patterns. A company runs three age
 
 **Root causes.**
 1. No pin: the support agent consumed the billing server's latest listing.
-2. No per-agent allowlist: the new enum value reached an agent that was never meant to use it.
+2. No per-agent enum restriction allowed the support agent to use the new reason.
 3. The release gate ran on agent releases only, not on tool releases, and it had no forbidden-call check.
 4. Telemetry recorded tool calls without agent version or server version, so the first two hours went to working out which change caused it.
 

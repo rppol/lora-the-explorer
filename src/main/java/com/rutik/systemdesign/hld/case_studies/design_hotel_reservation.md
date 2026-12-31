@@ -42,7 +42,7 @@
 ### Search (Read) Traffic
 - **200 million searches/day** globally (a search is "show me hotels in Paris, these dates").
 - 200,000,000 / 86,400 ~= **~2,300 searches/sec average**, peaking at roughly **3-4x average during seasonal/flash-sale spikes** -> **~8,000-9,000 searches/sec peak**.
-- A single search typically fans out to **50-200 candidate hotels** for the destination, and for a multi-night stay (avg ~3 nights) checks availability across **all 3 nights** for each candidate's relevant room types — so one "search" can imply tens of thousands of inventory-row lookups, which is exactly why this path is served from cache/read replicas, never the booking source of truth (§4.4).
+- A single search typically fans out to **50-200 candidate hotels** for the destination, and for a multi-night stay (avg ~3 nights) checks availability across **all 3 nights** for each candidate's relevant room types — so one search over 200 hotels, 3 room types, and 3 nights can check 1,800 inventory rows, which is exactly why this path is served from cache/read replicas, never the booking source of truth (§4.4).
 
 ### Booking (Write) Traffic
 - **2 million confirmed bookings/day** -> 2,000,000 / 86,400 ~= **~23 bookings/sec average**, peaking at **~150-200 bookings/sec** during flash sales or major events.
@@ -265,11 +265,7 @@ public class InventoryService {
             """, holdId);
 
         if (updated == 0) {
-            // The hold expired (or was already confirmed/released) before
-            // payment completed. Inventory has ALREADY been given back by
-            // the expiry worker. The charge already succeeded, so the caller
-            // must refund it and report the booking as failed.
-            throw new HoldExpiredException(holdId);
+            return recoverConfirmation(holdId, paymentReference);
         }
 
         UUID bookingId = UUID.randomUUID();
@@ -279,6 +275,26 @@ public class InventoryService {
             """, bookingId, holdId, paymentReference);
 
         return new Booking(bookingId, holdId, "CONFIRMED");
+    }
+
+    private Booking recoverConfirmation(UUID holdId, String paymentReference) {
+        List<Booking> bookings = jdbc.query("""
+            SELECT booking_id, status FROM bookings
+            WHERE hold_id = ? AND payment_reference = ? AND status = 'CONFIRMED'
+            """, (rs, row) -> new Booking(rs.getObject("booking_id", UUID.class),
+                holdId, rs.getString("status")), holdId, paymentReference);
+        if (!bookings.isEmpty()) {
+            return bookings.get(0);
+        }
+
+        List<Boolean> expired = jdbc.query("""
+            SELECT status = 'EXPIRED' OR (status = 'ACTIVE' AND expires_at <= now())
+            FROM holds WHERE hold_id = ?
+            """, (rs, row) -> rs.getBoolean(1), holdId);
+        if (expired.contains(true)) {
+            throw new HoldExpiredException(holdId);
+        }
+        throw new IllegalStateException("Hold cannot be confirmed: " + holdId);
     }
 
     /**
@@ -328,18 +344,18 @@ Every hold starts `ACTIVE` from `reserveRoom()`'s atomic decrement (§4.2) and t
 Three correctness properties worth calling out explicitly:
 
 1. **All-or-nothing across nights**: the `@Transactional` boundary around the per-night loop in `reserveRoom` is what prevents the "2 of 3 nights" failure mode described in §4.1 — a `SoldOutException` on night 3 rolls back the decrements already applied to nights 1 and 2. This holds **only because `SoldOutException` is unchecked**: Spring rolls back by default on `RuntimeException` and `Error` only, and its own reference explicitly states that "checked exceptions that are thrown from a transactional method do not result in a rollback in the default configuration" — so a checked `SoldOutException` here would silently commit the partial decrements.
-2. **Idempotency-key dedup**: a retried `reserveRoom` call (double-click, client timeout-and-retry) with the same `idempotencyKey` returns the *existing* hold rather than creating a second one and double-decrementing — the same pattern as [`./design_payment_system.md`](./design_payment_system.md) §4.1's `Idempotency-Key` handling, applied to inventory instead of charges.
-3. **`confirmHold` re-checks `expires_at`**: even if the hold row is still `ACTIVE` in the database, a `confirmHold` call arriving *after* `expires_at` must fail — otherwise a slow payment confirmation could "resurrect" a hold whose inventory the expiry worker already gave back to someone else, producing exactly the double-sell this design exists to prevent. The `WHERE status = 'ACTIVE' AND expires_at > now()` guard closes this window.
+2. **Idempotency-key dedup**: `reserveRoom` replays a committed hold it finds by key. Concurrent retries can both miss that lookup. The unique constraint prevents a second committed hold, but a retry can see sold out or hit the constraint. To return one result, claim the key before the decrement, or handle a losing transaction by looking up the winner after rollback.
+3. **`confirmHold` re-checks `expires_at`**: even if the hold row is still `ACTIVE` in the database, a `confirmHold` call arriving *after* `expires_at` must fail — otherwise a slow payment confirmation could "resurrect" a hold whose inventory the expiry worker already gave back to someone else, producing exactly the double-sell this design exists to prevent. The `WHERE status = 'ACTIVE' AND expires_at > now()` guard closes this window. Zero updated rows alone cannot tell the caller whether a booking exists or whether expiry has already released inventory.
 
 #### Approach C: Distributed Lock per (hotel_id, room_type, date-range)
 
-A third option: before touching inventory at all, acquire a distributed lock (e.g., Redis `SETNX` with a TTL, or a ZooKeeper/etcd lease) keyed by `(hotel_id, room_type_id, date_range)`, do the read-check-decrement under the lock, then release it.
+A third option: before touching inventory at all, acquire a distributed lock (e.g., Redis `SETNX` with a TTL, or a ZooKeeper/etcd lease) keyed by `(hotel_id, room_type_id, date_range)`, do the read-check-decrement under the lock, then release it. Different ranges can overlap: Friday to Sunday and Saturday to Monday lock different keys and both touch Saturday. A date-range lock alone cannot protect that row.
 
-This is **strictly worse than Approach B for this problem** and is included mainly so an interview candidate can articulate *why* it's worse: a lock held across a payment call (which can take seconds and occasionally times out) either has to have a TTL long enough to cover the slowest payment call (during which **no other booking attempt for that room-night can even be *evaluated*, not just "must wait briefly"**) or a TTL short enough to be safe (in which case it can expire mid-payment, and now two parties can both believe they hold the lock). Approach B sidesteps this entirely: the *decrement* happens immediately and atomically (sub-millisecond, Approach A's mechanism), and the *TTL* governs only how long the provisional state can persist before auto-reverting — no lock is held across the slow payment call at all. The "lock" in Approach B is really just the `holds` row plus its `expires_at`, which is a much cheaper thing to hold than a live distributed-lock lease.
+This is **strictly worse than Approach B for this problem** and is included mainly so an interview candidate can articulate *why* it's worse: a lock held across a payment call (which can take seconds and occasionally times out) either has to have a TTL long enough to cover the slowest payment call (during which **other booking attempts for that exact range must wait**) or a TTL short enough to be safe (in which case it can expire mid-payment, and now two parties can both believe they hold the lock). Approach B sidesteps this entirely: the *decrement* happens immediately and atomically (sub-millisecond, Approach A's mechanism), and the *TTL* governs only how long the provisional state can persist before auto-reverting — no lock is held across the slow payment call at all. The "lock" in Approach B is really just the `holds` row plus its `expires_at`, which is a much cheaper thing to hold than a live distributed-lock lease.
 
 | Dimension | A: Atomic decrement only | B: Hold-with-TTL (this design) | C: Distributed lock per date-range |
 |---|---|---|---|
-| Prevents double-sell | Yes, for the instant of the decrement | Yes, plus governs the provisional window | Yes, while the lock is held |
+| Prevents double-sell | Yes, for the instant of the decrement | Yes, plus governs the provisional window | Same key only while the lease is valid. Overlapping keys require a database guard. |
 | Handles "user abandoned checkout" | No — decrement is permanent with no undo path | Yes — TTL auto-reverts (§4.3) | Only if lock TTL is tuned correctly (hard) |
 | Blocks other bookers during payment | No | No — only the specific held room-nights are unavailable, other inventory is untouched | Yes — the lock itself is the bottleneck |
 | Operational complexity | Lowest | Moderate (needs the expiry worker, §4.3) | Highest (lock-service dependency, TTL tuning, fencing tokens) |
@@ -389,7 +405,7 @@ The saga's steps map onto the outbox/saga vocabulary from [`../distributed_trans
 - **Step 2 (external call)**: the Payment Service charge (cross-ref [`./design_payment_system.md`](./design_payment_system.md) §4.1-§4.3 for the idempotency-key and saga details of *that* step — this design does not re-derive them). This is the step that can fail for reasons outside the Booking Service's control and is correctly modeled as living *outside* any database transaction.
 - **Step 3 (Confirm)**: `confirmHold()` — flips the hold's status; **does not re-decrement inventory**, because the decrement already happened in Step 1. This mirrors [`./design_payment_system.md`](./design_payment_system.md) §4.3's observation that "ledger writes happen only after the PSP confirms success" — here, "inventory commitment becomes permanent only after payment confirms success," even though the *decrement itself* happened earlier, at hold time.
 - **Compensation (Step 2 fails)**: `releaseHold()` — the cheap compensation case, because the decrement is trivially reversible (increment back) and no payment was ever completed, so there's nothing on the Payment Service side to compensate either.
-- **Compensation (Step 2 succeeds, Step 3 fails)**: if the charge succeeds but `confirmHold()` throws `HoldExpiredException` because the hold expired first, the Booking Service refunds the charge through the Payment Service and tells the guest the booking failed. The room may already belong to someone else, so the system never confirms it.
+- **Compensation (Step 2 succeeds, Step 3 fails)**: Read the hold and booking before refunding. If the payment already has a confirmed booking, replay it. If the hold expired or was released without a booking, refund the payment. The expiry worker can release inventory after the failed confirmation.
 - **Compensation (TTL expiry, no Step 2/3 ever happens)**: the **Hold-Expiry Worker** is the saga's timeout-driven compensation path — a background job (typically a scheduled query against `idx_holds_expiry`, or a delayed-queue/TTL-index mechanism) that finds `ACTIVE` holds past `expires_at` and calls `releaseHold()` on each. This is the mechanism that makes "user closed the tab during checkout" a self-healing condition rather than a permanent inventory leak.
 
 ### 4.4 Search and Caching
@@ -400,7 +416,7 @@ The mitigation is **short TTLs, not invalidation**:
 
 - **Cache-aside** (cross-ref [`../caching/caching.md`](../caching/caching.md), [`../../database/database_caching_patterns/database_caching_patterns.md`](../../database/database_caching_patterns/database_caching_patterns.md)): the Search Service checks Redis first for `(hotel_id, room_type_id, date_range) -> {available_rooms, rate_cents}`; on a miss, it reads from an Inventory Service **read replica** (never the primary that the booking path writes to) and populates the cache.
 - **TTL of roughly 30-120 seconds** for availability/price data — short enough that a cached "available" result is very unlikely to still be wrong by the time the user clicks through to the hold step, but long enough to absorb the ~100:1 read amplification (§2's ~13.5M hot inventory rows, ~540MB) without hammering the read replicas at 8,000-9,000 searches/sec peak.
-- **The cache is allowed to be wrong in one direction only**: a cached "available" that has since sold out is an *inconvenience* (the hold attempt in §4.2 fails with `SoldOutException`, and the user sees "sorry, this room just sold out — here are similar options"). A cached "sold out" that is actually available is a **lost booking** (the user never even tries) — but this is the safer of the two failure modes for the *business* (no overbooking risk) even though it costs a conversion. The short TTL bounds *both* directions, but the system's hold step (§4.2) is the actual correctness backstop regardless of what the cache said.
+- **The cache can be stale in either direction**: a cached "available" that has since sold out is an *inconvenience* (the hold attempt in §4.2 fails with `SoldOutException`, and the user sees "sorry, this room just sold out — here are similar options"). A cached "sold out" that is actually available is a **lost booking** (the user never even tries) — but this is the safer of the two failure modes for the *business* (no overbooking risk) even though it costs a conversion. The short TTL bounds *both* directions, but the system's hold step (§4.2) is the actual correctness backstop regardless of what the cache said.
 - **Why this differs from CDN-style caching**: a CDN-cached map tile (cross-ref [`./design_google_maps.md`](./design_google_maps.md) §4.2) is cacheable for a long TTL precisely because *the underlying tile doesn't change due to other users' read traffic* — only an explicit map-data update changes it, and that update can bump a version number. Hotel availability changes as a **direct, continuous side effect of the read-heavy system's own success** (every booking is, from the cache's perspective, an uncoordinated write against data it's holding a stale copy of) — there's no "version bump" moment to key off of, only the passage of time. This is the fundamental reason availability search uses short-TTL cache-aside rather than long-TTL versioned caching.
 
 War Story 2 (§9) covers what happens when this TTL discipline is violated during a flash sale.
@@ -476,7 +492,7 @@ flowchart LR
 
 All four rate plans reference the same physical pool (§4.6) — `reserveRoom()`'s atomic decrement (§4.2) draws from this single shared count regardless of which rate plan the guest booked, which is why a hotel with 40 physical "Deluxe King" rooms sold across two rate plans still totals 40 room-nights consumed, never 80.
 
-A search result's "price" for a given `(hotel, room_type, dates)` is therefore computed by joining the **availability** from `inventory` (§4.1, "is there a room at all") with the **cheapest applicable** `rate_plan_overrides` row that satisfies the requested dates' restrictions (`min_stay_nights`, `closed_to_arrival`). Crucially, **the hold step (§4.2) still decrements `inventory.available_rooms`**, regardless of which rate plan the guest chose — the rate plan only determined the *price* and the *cancellation terms*, not which physical pool was decremented. This is why §4.2's `reserveRoom` signature takes `(hotelId, roomTypeId, ...)` rather than `(rate_plan_id, ...)`: the rate plan is recorded on the `holds`/`bookings` row (so the correct price and cancellation policy are honored at confirmation and at cancellation time, per §11's "rate locked at hold time" discussion) but is not part of the atomic decrement's identity.
+A search result's "price" for a given `(hotel, room_type, dates)` is therefore computed by joining the **availability** from `inventory` (§4.1, "is there a room at all") with the **cheapest applicable** `rate_plan_overrides` row that satisfies the requested dates' restrictions (`min_stay_nights`, `closed_to_arrival`). Crucially, **the hold step (§4.2) still decrements `inventory.available_rooms`**, regardless of which rate plan the guest chose — the rate plan only determined the *price* and the *cancellation terms*, not which physical pool was decremented. This is why §4.2's `reserveRoom` signature takes `(hotelId, roomTypeId, ...)` rather than `(rate_plan_id, ...)`: a price-locking implementation saves the chosen plan, quoted price, and cancellation terms at hold time. The sample only reserves inventory.
 
 **Restrictions and search filtering**: `min_stay_nights` and `closed_to_arrival` are evaluated **during search**, not at hold time — a search for a 1-night stay starting on a date with `min_stay_nights = 2` for a given rate plan simply excludes that rate plan from the results (it may still surface a *different* rate plan on the same room type that has no such restriction, or omit the room type from results entirely if no rate plan qualifies). This keeps restriction logic out of the hold/booking path entirely — by the time a hold is requested, the rate plan has already been validated as eligible for the requested dates, so `reserveRoom` (§4.2) only needs to worry about the atomic-decrement correctness problem, not restriction validation.
 
@@ -610,7 +626,7 @@ The unifying point: **the inventory decrement (§4.2) is synchronous and in the 
 
 ### Runbook: Inventory Accounting Mismatch (CRITICAL)
 
-1. **Page immediately** — `available_rooms` having drifted from `total_rooms - (active holds + confirmed bookings)` for any (hotel_id, room_type, date) means either inventory was decremented without a corresponding `holds`/`bookings` row (a silent overbooking risk) or a `holds`/`bookings` row exists with no corresponding decrement (inventory is being under-reported as available, costing bookings but not causing overbooking).
+1. **Page immediately** — `available_rooms` having drifted from `total_rooms - (active holds + confirmed bookings)` for any (hotel_id, room_type, date) means either inventory was decremented without a corresponding `holds`/`bookings` row (availability is too low) or a `holds`/`bookings` row exists with no corresponding decrement (availability is too high and can cause overbooking).
 2. Identify the specific `(hotel_id, room_type_id, stay_date)` row(s) via a query analogous to the payment ledger's `GROUP BY ... HAVING SUM(...) != 0` (cross-ref [`./design_payment_system.md`](./design_payment_system.md) §8) — this query should return zero rows under normal operation.
 3. Determine whether the drift is in the **overbooking-risk direction** (`available_rooms` too high relative to commitments) — if so, immediately and temporarily reduce `available_rooms` for the affected row(s) to a safe value (even to 0) to stop further bookings while investigating, since a guest showing up to no room is the worst-case outcome this entire design exists to prevent.
 4. Root-cause candidates: a `releaseHold()` that ran twice for the same hold (non-idempotent expiry worker re-processing), a direct write to `inventory.available_rooms` from a hotelier/PMS sync (§6) that didn't account for active holds, or a `confirmHold()` that incorrectly performed a *second* decrement (re-read §4.2's note that confirmation must not re-decrement).
@@ -682,7 +698,7 @@ WHERE hotel_id = 42 AND room_type_id = ? AND stay_date = '2026-12-31'
 --   SoldOutException -- the booking is correctly rejected.
 ```
 
-The fix costs nothing extra in the success case (it's the same number of statements) and, critically, **removes the window entirely** rather than narrowing it — there is no interleaving of two concurrent `reserveRoom` calls for the same row that can both succeed, because the database's row lock makes the second `UPDATE` wait for the first to commit (or roll back) before it can even evaluate its own `WHERE` clause against the now-updated value. This is the same `UPDATE ... WHERE balance >= ?` pattern as [`./design_payment_system.md`](./design_payment_system.md) §9 War Story 2's wallet-balance race — the lesson generalizes: **any "check a number, then change it" sequence across two statements is a race; collapse it to one statement.**
+The fix replaces a `SELECT` plus an `UPDATE` with one conditional `UPDATE` and removes the gap between the read and write — there is no interleaving of two concurrent `reserveRoom` calls for the same row that can both succeed, under the modeled Read Committed isolation. PostgreSQL can find a candidate row before waiting, then rechecks `WHERE` on the committed row version. This is the same `UPDATE ... WHERE balance >= ?` pattern as [`./design_payment_system.md`](./design_payment_system.md) §9 War Story 2's wallet-balance race — the lesson generalizes: **any "check a number, then change it" sequence across two statements is a race; collapse it to one statement.**
 
 <!-- clip last-item-sold-twice -->
 
@@ -712,7 +728,7 @@ The deeper lesson: a cache TTL is implicitly a bet about **how fast the underlyi
 
 - Peak search load: **~8,000-9,000 requests/sec** (§2).
 - At a >90% cache hit rate target (§8) and each search fanning out to 50-200 candidate hotels (§2), a single search can generate **tens to low-hundreds of Redis lookups** (one per `(hotel_id, room_type_id, date)` combination in range, often batched via pipelining/`MGET`). Budgeting ~100 Redis ops/search at 8,500 searches/sec peak -> **~850,000 Redis ops/sec** at peak — within range for a sharded Redis cluster (commodity nodes handle 100K+ ops/sec each), implying roughly **8-10 cache shard-nodes** at peak with headroom, before replication factor.
-- The <10% cache-miss traffic (~850/sec equivalent in hotel-lookups, translating to a smaller number of actual replica queries after batching) hits read replicas — sized with standard replica-per-shard provisioning, scaled by region per §4.5's locality discussion.
+- At a 10% miss rate, 850,000 cache key lookups/sec yield up to about 85,000 misses/sec before batching. Those misses reach read replicas (§4.5).
 
 ### Booking Service Fleet
 
@@ -722,7 +738,7 @@ The deeper lesson: a cache TTL is implicitly a bet about **how fast the underlyi
 
 ### Hold-Expiry Worker Sizing
 
-- At ~93 holds/sec average (§2) and a 12-minute TTL, holds expire (absent confirmation) at roughly the same rate they're created in steady state — the expiry worker must process on the order of **~70-90 expirations/sec average, 300-400/sec at peak** (accounting for the flash-sale hold-creation spike from §2 working through the TTL ~12 minutes later).
+- At 93 new holds/sec and 23 confirmations/sec, at most about 70 holds/sec expire on average in steady state. Early releases lower that rate. Size peak capacity for the unconfirmed part of the hold spike reaching its 12-minute expiry.
 - Each expiration is a `releaseHold()` call (§4.2) — a small transaction (1-3 row increments + 1 status update). A single worker instance can process several hundred such transactions/sec; **2-3 worker instances** with leader-election or partition-based ownership (each owning a slice of the `idx_holds_expiry` index, e.g., partitioned by `hotel_id` hash to align with §4.5's sharding) provide both throughput headroom and fault tolerance — a single worker instance is a single point of failure for "inventory gets returned to the pool," which directly impacts the search-availability accuracy this whole design is built around.
 
 ### Summary Table
@@ -780,7 +796,7 @@ A: Not necessarily — it's the expected behavior of the cache-staleness tradeof
 A: Look for any code path where availability is checked via a `SELECT` and the decrement happens in a *separate* statement — especially if there's any gap between them (an `if` check in application code, a call to another service, a cache lookup used as the check). The fix is always the same shape: collapse the check and the act into one atomic, conditional `UPDATE ... WHERE <condition>` and branch on **rows-affected**, not on a previously-read value. To detect it in production *before* a customer-facing incident, a useful technique is a reconciliation job (§8) that periodically verifies `available_rooms = total_rooms - (active holds + confirmed bookings)` for a sample of rows — any drift, even without a reported double-booking yet, indicates the invariant can be violated and is worth investigating proactively.
 
 **Q: How does the booking flow integrate with the payment system, and what happens if the payment step times out?**
-**Short:** The Booking Service charges with an idempotency key and retries the same key on timeout, and a success that lands after the hold expires gets refunded.
+**Short:** Retry payment with the same key, and refund a successful payment only after verifying the hold ended without a booking.
 A: The Booking Service calls the Payment Service (cross-ref [`./design_payment_system.md`](./design_payment_system.md)) with the held reservation's amount and an `Idempotency-Key`, exactly as that design's §4.1 describes for any charge. If the call times out, the Booking Service does **not** assume failure and immediately release the hold — because the payment might have actually succeeded on the PSP's side with the response lost in transit (the canonical scenario from [`./design_payment_system.md`](./design_payment_system.md) §9 War Story 1). Instead, the Booking Service retries the *same* idempotency key — Stripe/Adyen-style idempotency guarantees the retry either returns the original success (and `confirmHold()` proceeds) or the original failure (and `releaseHold()` proceeds) without double-charging. The hold's own TTL (§4.2) acts as the outer bound: if retries and ambiguity resolution can't complete before `expires_at`, the Hold-Expiry Worker releases the inventory regardless, and a payment that turns out to have succeeded *after* that point is reconciled and refunded — the same "flag, don't silently auto-resolve" philosophy as [`./design_payment_system.md`](./design_payment_system.md) §4.5's reconciliation job.
 
 **Q: Why is search traffic ~100x booking traffic, and how does that ratio shape the architecture?**
@@ -808,8 +824,8 @@ A: Start at the cache layer (§4.4) — confirm whether the Search Cache has a s
 A: Add an explicit, hotel-configured `overbooking_buffer` to the room-type's configuration, and adjust the `reserveRoom` guard from `available_rooms >= 1` to effectively allow `available_rooms >= 1 - overbooking_buffer` (equivalently, initialize `available_rooms = total_rooms + overbooking_buffer` and keep the `available_rooms >= 1` check unchanged, adjusting the `CHECK (available_rooms <= total_rooms)` constraint to `<= total_rooms + overbooking_buffer`). The key point for an interview: this must be an **explicit, visible, hotel-opted-in number** surfaced in the hotel's configuration and ideally in their operational dashboards — not a default behavior or a "fudge factor" baked into the system's logic, because the whole point of §1's NFR is that overbooking beyond a *configured tolerance* never happens. A hotel that sets `overbooking_buffer = 2` is making an informed business tradeoff (occasional walk-a-guest-to-a-sister-property costs vs. revenue from selling 2 extra room-nights that usually go unused due to no-shows) — the system's job is to make that number explicit and bounded, not to overbook by accident.
 
 **Q: What happens to an active hold if the underlying inventory row is being concurrently modified by a hotelier's rate/allotment update?**
-**Short:** The hold's decrement is already in available_rooms, so a hotelier update works on the current value, and the hold keeps the rate set when it was created.
-A: The hold's decrement (§4.2) already happened and is reflected in `available_rooms` — a subsequent hotelier update to `total_rooms` or rates operates on the *current* `available_rooms` value, which already accounts for the hold. The interesting case is a rate change: if a hotelier changes the per-night rate *after* a hold was created at the old rate, the hold/booking should honor the **rate at the time the hold was created** (stored on the `holds` row itself, not re-derived from `inventory.rate_cents` at confirmation time) — otherwise a guest could be quoted one price during checkout and charged a different one at confirmation, which is both a poor user experience and, depending on jurisdiction, a potential consumer-protection issue. This is analogous to a price being "locked in" at cart-checkout time in any e-commerce system.
+**Short:** Allotment updates must respect existing holds, and honoring a quoted rate requires storing it with the hold.
+A: The hold already reduces `available_rooms`. Apply allotment changes with that commitment included. To honor an earlier rate, save the quoted price and terms with the hold and copy them to the booking. The inventory sample does not save these fields.
 
 **Q: Why is the hold's TTL set to roughly 10-15 minutes — what determines that number?**
 **Short:** The TTL must outlast a normal checkout with 3-D Secure steps but stay short, so abandoned holds do not keep rooms from other buyers for long.

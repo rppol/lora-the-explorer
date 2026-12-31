@@ -559,7 +559,7 @@ def build_csp(meta_csp: dict | None, host_allow: set[str]) -> str:
     ])
 ```
 
-When a resource omits `_meta.ui.csp` the spec's restrictive default applies: `default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; connect-src 'none'`. No network at all unless declared and allowed.
+When a resource omits `_meta.ui.csp` the spec's restrictive default applies: `default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; connect-src 'none'`. This default blocks fetch, XHR, and WebSocket connections.
 
 **Relation to the pinned MCP spec.** MCP Apps is an *extension*, versioned by its own date (2026-01-26, with a `draft` directory beside it in the `ext-apps` repository) and negotiated through the extensions capability under the id `io.modelcontextprotocol/ui` with `mimeTypes: ["text/html;profile=mcp-app"]`. The repo's current core revision is `2026-07-28`, where per-request capabilities in `_meta` carry an `extensions` map and servers advertise theirs through `server/discover` (see [MCP Model Context Protocol](../mcp_model_context_protocol/mcp_model_context_protocol.md)). The extension's stable text shows its negotiation example in the `initialize` form, so check the extension's current spec for the stateless wire form before implementing a host against `2026-07-28`. The `ui/*` messages on the iframe `postMessage` channel are a separate JSON-RPC dialect and are unaffected by which core revision the host-to-server link uses.
 
@@ -877,9 +877,9 @@ The docs say events should be processed in the order received, events with the s
 Refunds have a known shape, and every extra model-designed element is attack surface and latency. Reserve dynamic schema for exploratory views where an invalid surface only costs a retry.
 
 **Q: What is the single most important control on the approval card?**
-**Short:** The card is rendered by the host from the structured tool arguments the server will execute, never from model-written text.
+**Short:** The host renders the approval fields from the same structured arguments the server will execute.
 
-If the displayed values and the executed values come from the same structured object, a prompt-injected narrative cannot disagree with the action.
+The structured fields show the values the server will execute. A separate model note can still disagree, so label it as untrusted.
 
 **Q: How would you extend this to a host that only supports MCP Apps?**
 **Short:** Ship the same A2UI renderer inside a `ui://` bundle and return `application/a2ui+json` from the tools, forwarding actions through `tools/call`.

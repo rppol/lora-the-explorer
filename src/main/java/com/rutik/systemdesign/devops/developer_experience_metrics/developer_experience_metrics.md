@@ -39,7 +39,7 @@ The [platform engineering module](../platform_engineering_and_idp/platform_engin
 
 **Why it matters.** Platform teams spend headcount on golden paths, faster CI and self-service infrastructure. Without measurement they cannot say which investment worked. With bad measurement they say the wrong thing confidently: deployment frequency doubles because teams split deploys, or change fail rate falls because the formula divides by staging deploys.
 
-**Key insight.** Every DORA number is a definition first and a query second. "Lead time" from merge and lead time from first commit differ by the review queue, which is often the largest part. Two tools that both report "change failure rate" can differ by 3x. Write the definitions down before you build the first dashboard, and keep them stable.
+**Key insight.** Every DORA number is a definition first and a query second. "Lead time" from merge and lead time from first commit differ by the time before merge, which includes the review queue. Two tools that both report "change failure rate" can differ by 3x. Write the definitions down before you build the first dashboard, and keep them stable.
 
 ---
 
@@ -64,7 +64,7 @@ The [platform engineering module](../platform_engineering_and_idp/platform_engin
 | Metric | dora.dev definition | Event needed | Computation | Usual trap |
 |--------|---------------------|--------------|-------------|-----------|
 | Change lead time | Time for a change to go from committed to version control to deployed in production | Commit timestamp, deployment finish, deployment-to-commit list | Per commit: `deploy_finished - committed_at`. Median and p90 per service per window | Starting the clock at merge, which hides review time |
-| Deployment frequency | Number of deployments over a period, or time between deployments | Successful production deployments | Count per service per day or week | Counting staging, no-op redeploys or rollbacks as new deploys |
+| Deployment frequency | Number of deployments over a period, or time between deployments | Successful production deployments | Count per service per day or week | Counting staging or same-digest redeploys |
 | Failed deployment recovery time | Time to recover from a deployment that fails and requires immediate intervention | Failed deployment, recovery (rollback, fix-forward deploy) | Median of `recovered_at - deploy_finished` for failed deploys | Using every incident's MTTR, including ones no deploy caused |
 | Change fail rate | Ratio of deployments that require immediate intervention following a deployment | Deployment flagged as needing intervention | `failed_deploys / deploys` | Dividing all incidents by all deploys |
 | Deployment rework rate | Ratio of deployments that are unplanned but happen as a result of an incident in production | Deployment flagged unplanned and incident-linked | `rework_deploys / deploys` | No field that marks a deploy as unplanned |
@@ -190,7 +190,7 @@ lead time from merge  (11:30 -> 16:00)                     4.5
 review queue          (6.5 + 18.0)                        24.5  = 79% of 31 h
 ```
 
-*The same change has a 31-hour lead time by DORA's definition and a 4.5-hour lead time by a merge-based tool. The difference is the review queue, which is the part a platform team is often asked to shrink.*
+*The same change has a 31-hour lead time by DORA's definition and a 4.5-hour lead time by a merge-based tool. The 26.5-hour difference includes 24.5 hours in review and 2 hours to open and merge the PR.*
 
 ### 5.4 How wide is a change fail rate?
 
@@ -274,7 +274,7 @@ CREATE TABLE incidents (
 );
 ```
 
-**Which commits did a deploy carry?** The deploy controller knows the new SHA. The previous successful production deploy of the same service knows the old one. The commits in between (`git rev-list old..new`) are the deploy's changes. Each SHA is credited to the **first** production deploy that contained it, so a rollback and redeploy does not reset the clock.
+**Which commits did a deploy carry?** The deploy controller knows the new SHA. The previous successful production deploy of the same service knows the old one. The commits in between (`git rev-list old..new`) are the deploy's changes. For each service, a SHA counts at the **first** production deploy that contained it, so a rollback and redeploy does not reset the clock.
 
 ### 6.2 Emitting deployment events from Argo CD
 
@@ -667,7 +667,7 @@ Typical gaming: splitting releases to raise deploy frequency, reopening tickets 
 
 ### Scenario: A DORA leaderboard improves every number and nothing gets faster
 
-A 300-engineer company with 40 services on Kubernetes and Argo CD bought a dashboard and ranked teams by deploy frequency and change failure rate. The numbers are illustrative; the definitions and failure modes are documented behavior. After two quarters, monthly deploys had doubled from 900 to 1,800 and the reported change failure rate was 2.0%. A DevEx survey answered by 210 engineers said 61% were interrupted weekly by CI waits, and two senior engineers had left citing "PR count" in their reviews.
+A 300-engineer company with 40 services on Kubernetes and Argo CD bought a dashboard and ranked teams by deploy frequency and change failure rate. The numbers are illustrative; the definitions and failure modes are documented behavior. After two quarters, monthly production syncs had doubled from 900 to 1,800 and the reported change failure rate was 2.0%. A DevEx survey answered by 210 engineers said 61% were interrupted weekly by CI waits, and two senior engineers had left citing "PR count" in their reviews.
 
 ```mermaid
 flowchart LR
@@ -712,21 +712,24 @@ FROM deployment_changes dc JOIN deployments d USING (deploy_id) JOIN changes c U
 
 ```sql
 -- FIX: production only, digest changed, linked failures, commit-based lead time.
-WITH prod AS (
+WITH changed_prod AS (
   SELECT * FROM deployments
   WHERE environment = 'production' AND status = 'success'
     AND image_digest IS DISTINCT FROM prev_digest
-    AND finished_at >= now() - interval '30 days'
+), prod AS (
+  SELECT * FROM changed_prod
+  WHERE finished_at >= now() - interval '30 days'
 ), first_deploy AS (
-  SELECT dc.sha, MIN(p.finished_at) AS deployed_at
-  FROM deployment_changes dc JOIN prod p USING (deploy_id)
-  GROUP BY dc.sha
+  SELECT dc.sha, p.service, MIN(p.finished_at) AS deployed_at
+  FROM deployment_changes dc JOIN changed_prod p USING (deploy_id)
+  GROUP BY dc.sha, p.service
 )
 SELECT
   (SELECT count(*) FROM prod)                                              AS deploys,
   (SELECT (count(*) FILTER (WHERE needs_intervention))::numeric / count(*) FROM prod) AS change_fail_rate,
   (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY f.deployed_at - c.committed_at)
-     FROM first_deploy f JOIN changes c USING (sha))                       AS lead_time_p50;
+     FROM first_deploy f JOIN changes c USING (sha)
+     WHERE f.deployed_at >= now() - interval '30 days')                       AS lead_time_p50;
 ```
 
 The corrected numbers showed the real bottleneck: the review queue and CI. The platform team removed the leaderboard, gave each team its own trend, and spent the quarter on remote build caching and test sharding ([CI/CD platforms](../ci_cd_platforms/ci_cd_platforms.md)). Review wait got its own panel and each team set its own review-response norm.
@@ -735,7 +738,7 @@ The corrected numbers showed the real bottleneck: the review queue and CI. The p
 
 | Metric | Reported before | Corrected before | After one quarter |
 |--------|-----------------|------------------|-------------------|
-| Production deploys per month | 1,800 (all syncs) | 1,100 (digest changed) | 1,150 |
+| Production deploys per month | 1,800 (all prod syncs) | 1,100 (digest changed) | 1,150 |
 | Change fail rate | 2.0% | 7.0% (77 of 1,100) | 5.2% (60 of 1,150) |
 | Lead time p50 | 6 h (from merge) | 31 h (from commit) | 19 h |
 | CI duration p50 / p90 | not tracked | 22 / 38 min | 9 / 14 min |
@@ -755,7 +758,7 @@ CI time saved (assumed 2 blocking runs/day)
 in FTE                     = 650 / 40                               = 16.25 (upper bound)
 ```
 
-The 27-point drop in the survey item is far outside both margins, so it is a real change. The change fail rate intervals still overlap (5.5% to 8.5% before, 3.9% to 6.5% after), so that drop needs another quarter of data to confirm.
+The share among respondents fell by 27 points. The margins describe sampling error and do not account for nonresponse. The possible rates across all 300 engineers overlap. The change fail rate intervals still overlap (5.5% to 8.5% before, 3.9% to 6.5% after), so that drop needs another quarter of data to confirm.
 
 **Stated plainly.** The dashboard did not lie about its data. It measured staging syncs, unrelated incidents and the post-merge pipeline, and the leaderboard rewarded teams for moving those numbers. The real lead time was five times the reported one, and most of it was waiting for review and CI.
 

@@ -41,7 +41,7 @@ You are building a 2D game with hundreds of enemy units. Each enemy has:
 - A behavior tree compiled from a script (expensive: parsing + compilation)
 - A handful of runtime fields: position, health, id (cheap to vary)
 
-Creating 500 enemy units by constructing each from scratch = 25 seconds of loading. Instead, you create one fully-initialized `EnemyPrototype` (load once = 50ms), then clone it 500 times (each clone: copy fields = microseconds), adjusting position and health per clone. Total: 50ms + negligible.
+Creating 500 units from scratch takes 25 seconds for sprites alone. Physics lookup and behavior tree compilation add time. With a prototype, initialize one unit and copy it 500 times.
 
 ### What We Need
 1. A way to copy a pre-built, expensive object cheaply.
@@ -112,7 +112,7 @@ Shallow:    [ name="Enemy" | health=100 | config ──────────>
 **Consequence:** If the clone mutates `config.speed`, the original also sees the change.
 
 ### Deep Copy
-Recursively copies all nested objects. Each level of the object graph produces a fresh, independent copy.
+A deep copy creates independent copies of the nested mutable objects. The game example copies per-entity state and shares the sprite array under a read-only convention.
 
 ```
 Original:   [ name="Enemy" | health=100 | config ──────────> Config{speed=5} ]
@@ -225,7 +225,7 @@ spawn hundreds of entity instances per second. Each entity type (Archer, Warrior
 - Per-instance fields: position, health, unique ID (cheap: nanosecond assignment)
 
 Without Prototype: spawning 500 Archers = 500 × (20ms + 10ms + 10ms) = 20 seconds of loading.
-With Prototype: load once (40ms total), clone 500 times (< 1 microsecond each) = 40ms total.
+With Prototype: load once (40ms total), clone 500 times (< 1 microsecond each) = less than 40.5 ms total.
 
 ```mermaid
 flowchart LR
@@ -250,7 +250,7 @@ flowchart LR
 
     subgraph RT["Wave: 500 archer spawns per sec"]
         direction LR
-        GC(["Clone the archer<br/>getClone('archer')<br/>deep copy, under<br/>1 microsecond"])
+        GC(["Clone the archer<br/>getClone('archer')<br/>copies state, shares sprites<br/>under 1 microsecond"])
         CU("setPosition / setHealth<br/>per-instance customize")
         WM(["worldMap.add(clone)<br/>independent of every other clone"])
         GC --> CU --> WM
@@ -281,9 +281,9 @@ The 40 ms sprite/AI/DB cost is paid once per entity type at startup; every one o
 ### Production-Grade Code: Game Entity Prototype Registry with Deep Clone (Java 17+)
 
 ```java
-// Compiles unchanged on the Java 17, 21, and 25 LTS releases.
+// The bootstrap calls project-specific factories whose implementations are omitted.
 // Production-grade Prototype pattern for a game entity prefab system.
-// Deep clone via copy constructor at every level — avoids java.lang.Cloneable pitfalls.
+// The copy constructor copies per-entity state and shares sprite data.
 
 // ── Mutable nested value objects (must be deep-copied) ──────────────────────────────────────
 public final class BehaviorTree {
@@ -628,8 +628,7 @@ The `clone()` approach is shown here for completeness when maintaining an existi
 ### Anti-Pattern 3: Using clone() for Deep Copy When the Object Graph Has Cycles
 
 A naive recursive deep-clone visits each nested object and recursively clones it. If the graph
-contains a cycle — object A references B, and B references A, or a shared root is reachable from
-multiple paths — the clone recurses infinitely and throws `StackOverflowError`. This is a real
+contains a cycle, such as A pointing to B and B pointing back to A, the clone recurses until it throws `StackOverflowError`. A shared object without a cycle can instead be copied more than once. This is a real
 failure mode in e-commerce engines where domain objects share pricing rules across multiple order
 items.
 

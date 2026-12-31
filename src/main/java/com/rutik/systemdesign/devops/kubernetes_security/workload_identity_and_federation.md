@@ -28,7 +28,7 @@ The word doing the work in the title is **federation**: two independently operat
 
 **Why it matters.** Static credentials are the most exfiltrated thing in a breach, and they do not expire, do not identify who used them, and do not stop being valid when the workload is deleted. Every control you build on top of a static key — rotation policy, vaulting, scanning — is compensating for a design that assumed a secret could stay secret.
 
-**Key insight.** **The workload never holds a secret it could leak, because it never holds a secret at all.** It holds a certificate whose private key was generated locally, never transmitted, and is replaced every few minutes. What it *proves* is not knowledge of a string but a property the platform observed — and that property, unlike a string, cannot be copied out of a log, a heap dump, or an environment variable.
+**Key insight.** The workload uses short-lived credentials based on properties the platform verified. An X.509 SVID has a locally generated private key. A JWT-SVID is a bearer credential. Protect both from disclosure.
 
 ---
 

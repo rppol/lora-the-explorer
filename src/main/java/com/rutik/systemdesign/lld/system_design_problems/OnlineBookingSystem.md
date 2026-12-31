@@ -3,7 +3,7 @@
 
 > **One-line analogy**: Online Booking is a concurrency problem dressed as a design problem — the interesting challenge isn't the class hierarchy, it's preventing two users from booking the same seat simultaneously at scale.
 
-**Mental model**: The functional model is straightforward: Show → Seats → Booking → Payment. The real design challenge is the seat reservation race condition. At BookMyShow scale (1M+ bookings/day), two users can click the same seat in milliseconds. Two families of fix exist and they are not the same thing: a **pessimistic** short-lived lock (`SELECT ... FOR UPDATE`, or a Redis key with a TTL) that holds the seat while the user pays, versus **optimistic** locking (a `version` column plus a conditional `UPDATE`) that lets both proceed and rejects the loser at commit time. Dynamic pricing (Strategy pattern) then applies multipliers based on seat type, show time, and membership tier.
+**Mental model**: The functional model is straightforward: Show → Seats → Booking → Payment. The real design challenge is the seat reservation race condition. At BookMyShow scale (1M+ bookings/day), two users can click the same seat in milliseconds. Two families of fix exist and they are not the same thing: a **pessimistic** short-lived lock (`SELECT ... FOR UPDATE`, or a Redis key with a TTL) that holds the seat while the user pays, versus **optimistic** locking (a `version` column plus a conditional `UPDATE`) that lets both read first and detects a stale version when the conditional update runs. Dynamic pricing (Strategy pattern) then applies multipliers based on seat type, show time, and membership tier.
 
 **Why it matters**: This problem combines Builder (complex Movie/Show construction), Strategy (pricing algorithms), Observer (email/SMS/loyalty notifications), and concurrency thinking — making it a comprehensive interview problem that tests both patterns and distributed systems instincts.
 
@@ -220,11 +220,11 @@ Both reads land in the same race window before either write commits, so both boo
 **1. Optimistic Locking (recommended for most systems)**
 ```sql
 UPDATE seats SET reserved = true, version = version + 1
-WHERE seat_id = 'A1' AND reserved = false AND version = :expectedVersion
+WHERE show_id = :showId AND seat_id = 'A1' AND reserved = false AND version = :expectedVersion
 -- If 0 rows updated → someone else got it first → retry
 ```
 
-This resolves the exact UserA/UserB race shown above: both transactions read the same `version`, but only the first `UPDATE` to commit advances it — the second's `WHERE version = :expectedVersion` then matches zero rows instead of silently overwriting.
+Both transactions can read the same `version`. Under Read Committed, once one commits the update, the other's conditional `UPDATE` matches zero rows.
 
 ```mermaid
 sequenceDiagram
@@ -232,18 +232,19 @@ sequenceDiagram
     participant UserB as User B
     participant DB as seats table
 
-    UserA->>DB: UPDATE ... WHERE seat_id='A1' AND version=5
+    UserA->>DB: UPDATE ... WHERE show_id='S1' AND seat_id='A1' AND version=5
     DB-->>UserA: 1 row updated, version to 6
-    UserB->>DB: UPDATE ... WHERE seat_id='A1' AND version=5
+    UserA->>DB: COMMIT
+    UserB->>DB: UPDATE ... WHERE show_id='S1' AND seat_id='A1' AND version=5
     DB-->>UserB: 0 rows updated, version already 6
-    Note over UserB: stale version — retry with version=6
+    Note over UserB: Re-read the seat before retrying
 ```
 
 UserB's compare-and-set fails cleanly instead of double-booking; the retry re-reads the seat at `version = 6` and, if it is now reserved, surfaces `SeatAlreadyTakenException` to the caller.
 
 **2. Pessimistic Locking**
 ```sql
-SELECT * FROM seats WHERE seat_id = 'A1' FOR UPDATE;
+SELECT * FROM seats WHERE show_id = :showId AND seat_id = 'A1' FOR UPDATE;
 -- Locks the row, others must wait
 ```
 
@@ -253,9 +254,9 @@ SELECT * FROM seats WHERE seat_id = 'A1' FOR UPDATE;
 
 ```java
 // Jedis
-String key   = "seat_lock:" + seatId;
+String key   = "seat_lock:" + showId + ":" + seatId;
 String token = UUID.randomUUID().toString();   // fencing token: only the owner may release
-String ok = jedis.set(key, token, SetParams.setParams().nx().px(10_000));
+String ok = jedis.set(key, token, SetParams.setParams().nx().px(600_000));
 if (ok == null) throw new SeatAlreadyTakenException(seatId);
 // ... take payment, then release with a compare-and-delete Lua script so a lock
 // that already expired and was re-acquired by someone else is never deleted.
@@ -407,9 +408,9 @@ Beyond having no timestamp for expiry, a bare boolean also can't answer "which u
 User A reads seat A1's status as available, and User B reads it as available too, both landing in the same race window before either has written anything back — this is the classic check-then-act gap, where the read and the write are two separate, non-atomic operations. Both then proceed to book, and both writes succeed independently because nothing enforced that the second write had to see the first write's result first. The fix in every case below is the same shape: replace the separate read-then-write with a single atomic check-and-set, so the second writer's attempt fails cleanly instead of silently overwriting the first.
 
 **Q: How does the optimistic-locking `version` column fix the UserA/UserB race?**
-**Short:** the second `UPDATE`'s `WHERE version = expectedVersion` matches zero rows once the first commit advances it.
+**Short:** Under Read Committed, the second conditional `UPDATE` matches zero rows once the first transaction commits a higher seat version.
 
-Both transactions read the same seat row at the same `version` (say, 5), but the update is `UPDATE seats SET reserved = true, version = version + 1 WHERE seat_id = 'A1' AND reserved = false AND version = 5` — only the first `UPDATE` to actually commit succeeds and advances the row to `version = 6`. The second transaction's identical `UPDATE ... WHERE version = 5` now matches zero rows, since the row is already at 6, so it fails cleanly (0 rows updated) instead of silently succeeding and double-booking the seat. The application detects the zero-row result and surfaces `SeatAlreadyTakenException`, or retries after re-reading the seat at its new version.
+Both transactions read the same seat row at version 5. Both run `UPDATE seats SET reserved = true, version = version + 1 WHERE show_id = :showId AND seat_id = 'A1' AND reserved = false AND version = 5`. Once the first transaction commits version 6, the second transaction's conditional update matches zero rows. The application detects the zero-row result and surfaces `SeatAlreadyTakenException`, or retries after re-reading the seat at its new version.
 
 **Q: Why is `SET key value NX PX <ms>` preferred over a separate `SETNX` followed by `EXPIRE`?**
 **Short:** the combined form is one atomic round trip; a crash between two separate calls leaves the lock permanently held.
@@ -439,7 +440,7 @@ Binary floating point cannot exactly represent monetary fractions, so repeated p
 **Q: Pessimistic vs optimistic locking — when would you pick `SELECT ... FOR UPDATE` over the version-column approach?**
 **Short:** pessimistic locking fits low-contention, short critical sections; optimistic fits high-concurrency with graceful retry.
 
-`SELECT ... FOR UPDATE` locks the row immediately and makes every other transaction wait, which is simple to reason about and avoids wasted work when contention is low or the locked section is brief — but at high concurrency it serializes transactions and can create queuing delays under load. The version-column approach lets every transaction proceed optimistically and only detects conflict at commit time, which scales better under high concurrency precisely because it doesn't block anyone up front — the tradeoff is that a losing transaction has already done its work and now has to retry, which needs to be a well-defined, user-facing flow rather than a silent failure. The page's own recommendation is optimistic locking for most high-traffic booking systems, reserving pessimistic locking for genuinely short, low-contention critical sections.
+`SELECT ... FOR UPDATE` takes a row lock and makes competing writers wait until the transaction ends. The version-column approach lets both transactions read without taking a write lock. A conditional `UPDATE` can wait for another writer, then return zero rows if the version changed. The application can surface the conflict or retry. The page's own recommendation is optimistic locking for most high-traffic booking systems, reserving pessimistic locking for genuinely short, low-contention critical sections.
 
 **Q: How would you add seat-lock expiry and cleanup to a booking system?**
 **Short:** Add an `expiresAt` timestamp to the reservation and a sweep (in-process scheduler or Redis TTL) that releases it.

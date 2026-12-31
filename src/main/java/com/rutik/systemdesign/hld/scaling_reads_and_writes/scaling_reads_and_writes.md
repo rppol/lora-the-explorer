@@ -432,8 +432,9 @@ multiplies database load by 100x. The full hit-rate derivation and the avalanche
 
 ### 6.4 Partition-Key Quality: Uniformity Beats Cardinality
 
-A partitioned store's write capacity is not `partitions x per_partition_limit`. It is
-`per_partition_limit / share_of_hottest_key`. DynamoDB states the per-partition ceiling plainly:
+With equal partition limits, write capacity is
+`per_partition_limit / share_of_hottest_partition`. A hot key bounds capacity from above.
+Several keys on the same partition can lower it further. DynamoDB states the per-partition ceiling plainly:
 every partition delivers at most **3,000 read units and 1,000 write units per second** (one
 write unit = one write per second of an item up to 1 KB). So:
 
@@ -446,10 +447,10 @@ write unit = one write per second of an item up to 1 KB). So:
 
   Partition key = customer_id, Zipf-skewed, top customer = 8% of writes
     hottest key share = 8%   -> 4,000 WCU on one key, limit 1,000 -> 75% of that customer throttled
-    adding partitions changes nothing: one key lives in one partition
+    adding partitions cannot raise this key's own limit
 
   Partition key = customer_id + "#" + (hash(event_id) % 8)
-    hottest key share = 1%   -> 500 WCU per sub-key, under 1,000 -> no throttling
+    hottest key share = 1%   -> 500 WCU per sub-key; check their combined load on each partition
     cost: reading "all events for customer X" now issues 8 queries and merges them
 ```
 
@@ -817,8 +818,7 @@ suffixes, aggregation, or an in-process copy for reads.
 **Short:** Uniform traffic per key first, enough distinct values second, and alignment with the dominant read filter third.
 
 A good key spreads traffic evenly, has enough distinct values, and matches the field most queries
-filter on. Uniformity matters most: write capacity is `per_partition_limit / hottest_key_share`,
-so one key at 8% of traffic caps the table no matter how many partitions exist. Cardinality
+filter on. Uniformity matters most. Divide the partition limit by the share of traffic on the busiest partition. A key with 8% of traffic sets an upper bound. Cardinality
 matters second: a date or a status column has too few values to spread. Query alignment matters
 third: if reads filter on a different field, every read becomes a scatter to all partitions.
 Check all three against production traffic before committing, because changing the key later is
@@ -1048,32 +1048,29 @@ def view_listing(listing_id):
 The delete races the replica: the next miss refills the cache from a replica that has not replayed
 the edit, and the stale row is then pinned for the full TTL for every viewer.
 
-**FIX — refill only from a source that has the write, and let the seller bypass the cache:**
+**Guarded reads and conditional cache refills:**
 
 ```python
 def edit_listing(listing_id, fields, session):
     primary.update("listings", listing_id, fields)
     lsn = primary.scalar("SELECT pg_current_wal_lsn() - '0/0'::pg_lsn")   # byte offset
-    session["min_lsn"] = lsn
-    cache.delete(f"listing:{listing_id}")
-    cache.set(f"listing_guard:{listing_id}", lsn, ttl=60)    # refill guard for every reader
+    session["min_lsn"] = max(lsn, session.get("min_lsn", lsn))
+    cache.invalidate_listing(listing_id, lsn)
 
 def view_listing(listing_id, session):
-    guard = cache.get(f"listing_guard:{listing_id}")
-    need = max([p for p in (guard, session.get("min_lsn")) if p], default=None)
-    if need is None:
-        hit = cache.get(f"listing:{listing_id}")
-        if hit:
-            return hit
+    generation, guard, hit = cache.read_listing(listing_id)
+    seller_lsn = session.get("min_lsn")
+    if seller_lsn is None and hit is not None:
+        return hit
+    need = max((p for p in (guard, seller_lsn) if p is not None), default=None)
     # replica whose pg_last_wal_replay_lsn() >= need, else the primary
     row = read_at_least(listing_id, need)
-    cache.set(f"listing:{listing_id}", row, ttl=300)         # safe: row is at least as new as the edit
+    if seller_lsn is None:
+        cache.store_listing_if_current(listing_id, generation, row, ttl=300)
     return row
 ```
 
-The guard key makes every refill within 60 s of an edit come from a caught-up source, so the
-cache cannot pin a pre-edit row; the seller's own session token covers their next reads even after
-the guard expires.
+`invalidate_listing` atomically keeps the greater guard LSN, advances the generation, and deletes the cached row. Retain the highest LSN in the listing's cache metadata so a delayed writer cannot lower it. `read_listing` reads the generation, guard, and cached row together. `store_listing_if_current` checks the generation and writes in one atomic operation. Use a generation that cannot repeat while a refill is in flight. Reads between the database commit and invalidation can still see the old row. The seller's session token covers reads that bypass the cache.
 
 ### Write Path: Four Rungs
 

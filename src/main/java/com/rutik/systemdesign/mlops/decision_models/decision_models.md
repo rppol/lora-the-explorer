@@ -95,7 +95,7 @@ code and your data, and they are where most production failures live.
 **Why it matters**: Classification inside LLM systems used to be a generative call with a prompt
 that said "answer with one word", followed by string parsing. That costs output tokens, adds decode
 latency, fails on "Billing." vs "billing", and gives no probability to threshold on. A decision
-endpoint reads the model's probability over the allowed answers in one prefill pass. The cost drops
+endpoint can read the model's probability over the allowed answers for one question in one prefill pass. The cost drops
 to input tokens only, latency drops to prefill time, and the output is a number you can calibrate,
 threshold and monitor.
 
@@ -283,7 +283,7 @@ and the band would both move left.
 ### 5.5 Same mean score, different decisions
 
 ```
-score question, levels 0..4, both answers return score = 2.0 (rounded)
+score question, levels 0..4, both scores round to the integer 2
 
 answer X (unimodal)                      answer Y (bimodal)
 level 0 | ##                    0.05     level 0 | ##################   0.45

@@ -155,7 +155,6 @@ public class ProductSearchService {
         // The author believed Comparator.comparing() had overhead.
         // After JIT inlining both perform the same.
         resultBuffer.sort((a, b) -> {
-            // Subtraction-based comparator — known Java gotcha: can overflow for large scores
             return b.getRelevanceScore() - a.getRelevanceScore();
         });
 
@@ -191,7 +190,7 @@ public class ProductSearchService {
 **What is wrong with this code:**
 - The hand-rolled LRU cache has a thread-safety bug — concurrent access can cause unbounded growth or cache corruption
 - The pre-allocated `resultBuffer` is an instance field reused across calls — under concurrent invocation it causes result contamination between callers
-- The subtraction-based comparator `b.getRelevanceScore() - a.getRelevanceScore()` can overflow for large integers, producing incorrect sort order
+- The subtraction-based comparator is safe for this example's scores from 0 to 7 but can overflow if the scoring range grows to span more than `Integer.MAX_VALUE`
 - The relevance scoring bit-flag logic has a bug: description matches contribute `0` (score |= 0 is a no-op) — the description branch is silently ignored
 - `String.intern()` on every query string pressures the JVM string table with no measurable benefit
 - None of these "optimizations" were benchmarked; the actual bottleneck (a missing database index on the `products` table) was never addressed
@@ -202,10 +201,10 @@ public class ProductSearchService {
 ## Why It's Harmful
 
 **Bugs Introduced by Complexity**
-Every manual optimization adds complexity. Complexity is where bugs live. The two production bugs in the example above — the thread-unsafe cache and the shared `resultBuffer` that leaks results between callers — plus the latent integer overflow in the comparator were introduced specifically by the "optimization" code, not by the business logic.
+Every manual optimization adds complexity. Complexity is where bugs live. The two production bugs in the example above — the thread-unsafe cache and the shared `resultBuffer` that leaks results between callers were introduced specifically by the "optimization" code, not by the business logic.
 
 **Time Wasted on Non-Bottlenecks**
-A profiler would immediately show that 95% of request latency in this service is spent in `repository.findByQuery()` waiting for a database round trip. All of the bit manipulation, custom caching, and buffer reuse optimize code that accounts for less than 1% of latency. The engineer spent two days optimizing the wrong thing.
+The profile attributes 94% of request latency to the database round trip in `repository.findByQuery()`. The engineer spent two days optimizing other code.
 
 **Unreadable Code Becomes Permanent**
 Once bit manipulation or clever tricks are merged, they rarely get cleaned up. Future engineers assume the complexity must serve a purpose and are afraid to simplify it. The code becomes permanently less readable for zero net performance gain.
@@ -285,7 +284,7 @@ public class ProductSearchService {
 - Caffeine cache replaces the broken hand-rolled LRU — thread-safe, TTL-configurable, production-hardened
 - No pre-allocated shared buffer — streams create transient collections that are GC'd efficiently
 - Readable relevance scoring — no bit flags, correct logic (description branch now works)
-- `Comparator.comparingInt()` replaces the overflow-prone subtraction comparator
+- `Comparator.comparingInt()` replaces the subtraction comparator
 - The code is shorter, correct, and easy to understand
 - The profiling comment at the top documents *why* only the cache was added and what the real bottleneck is
 
@@ -396,15 +395,15 @@ A high-frequency data ingestion service had its inner loop "optimized" over four
 Knuth's full 1974 quote is: "We should forget about small efficiencies, say about 97% of the time: premature optimization is the root of all evil. Yet we should not pass up our opportunities in that critical 3%." The sentence is almost always quoted with the second half cut off, which reverses the advice — Knuth is not saying never optimize, he's saying find the measured 3% first and then do optimize it. "Premature" specifically means optimizing before measurement has identified a real bottleneck, not optimizing early in a project's timeline.
 
 **Q: In the `ProductSearchService` example, what was the actual bottleneck, and how much time was spent on things that weren't it?**
-**Short:** 94% of latency was a database round trip; the two-day custom-cache-and-bit-manipulation effort touched a path under 6% of latency.
+**Short:** 94% of latency was a database round trip; the two-day custom-cache-and-bit-manipulation effort touched code outside that call.
 The refactored version's profiling comment states 94% of latency was `repository.findByQuery()` (a DB round trip), 4% was the relevance scoring loop, and 2% was everything else — meaning the hand-rolled LRU cache, manual string interning, bitwise bucket-size trick, and hand-rolled hash function collectively optimized code responsible for a small fraction of total latency, while the actual fix (an index on `products(name, description)`, tracked as DB-1042) was never addressed. The engineer spent two days optimizing the wrong thing entirely.
 
 **Q: What two production bugs did the "optimizations" in the violation example actually introduce?**
 **Short:** A thread-unsafe hand-rolled LRU cache, and a pre-allocated instance-field buffer reused unsafely across concurrent calls.
 The `LinkedHashMap` subclass implementing `removeEldestEntry()` has a non-thread-safe `size()` check that can let the cache grow unboundedly under concurrent load. Separately, `resultBuffer` is a pre-allocated `ArrayList` held as an instance field and reused across method calls under the mistaken belief that `ArrayList` allocation was expensive — under concurrent invocation, this causes results from one caller's search to bleed into another caller's results. Both bugs were introduced specifically by the optimization code, not by the underlying business logic.
 
-**Q: Why does `b.getRelevanceScore() - a.getRelevanceScore()` as a comparator have a hidden bug?**
-**Short:** Subtraction-based integer comparators can silently overflow for large score values, producing incorrect sort order.
+**Q: When can `b.getRelevanceScore() - a.getRelevanceScore()` give the wrong sort order?**
+**Short:** Subtraction can overflow when scores span more than `Integer.MAX_VALUE`, but this example's scores run from 0 to 7.
 Subtracting two `int` values to build a comparator's return value is a well-known Java gotcha: if the scores are large enough, the subtraction can overflow the `int` range and produce a result with the wrong sign, causing the sort to silently misorder elements without throwing any exception. `Comparator.comparingInt()` avoids this because it compares the extracted keys directly rather than subtracting them. The "Integer Overflow Bug in Production" scenario shows this exact pattern surviving in a real recommendation engine for years, only manifesting once score ranges grew large enough to trigger it.
 
 **Q: What is the Three-Phase Mantra for avoiding premature optimization?**

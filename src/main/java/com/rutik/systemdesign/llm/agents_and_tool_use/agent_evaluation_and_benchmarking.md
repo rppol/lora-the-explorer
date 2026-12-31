@@ -234,9 +234,7 @@ Per-level scores are the honest reporting format; a one-number score is what lea
 
 **Gaia2 (2025) is the successor, and it is a different shape of benchmark.** Gaia2 ships as
 part of Meta's Agents Research Environments (ARE), a simulated mobile universe with a tool
-surface the agent acts through rather than a set of web questions. It is 800 human-written
-scenarios spread across capability configurations of 200 each — execution, search,
-adaptability, time, ambiguity — plus agent-to-agent and noise conditions. The change that
+surface for the agent. The benchmark has 800 human-written scenarios, with 160 per core split for execution, search, adaptability, time, and ambiguity. It also includes agent-to-agent and noise conditions. The change that
 matters for evaluation design: **scenarios run asynchronously against a clock**. The world
 keeps moving while the agent thinks, so an agent that reaches the right answer too late fails,
 and a slow-but-accurate scaffold can score worse than a fast approximate one. That failure
@@ -275,13 +273,13 @@ The splits, and why the split is half the score:
   Verified      500 issues. Human-validated to be well-specified and solvable.
                 Deliberately easier: vague issues were filtered out
   Lite          300 issues. A cheap-to-run subset for iteration
-  Multimodal    517 test instances (617 total with the 102-instance dev split)
+  Multimodal    517 test instances (619 total with the 102-instance dev split)
                 drawn from 17 JavaScript libraries — UI, diagramming, charting,
                 syntax highlighting, mapping. Every instance carries at least one
                 image; annotators judged visual input necessary for 83.5% of them
   Bash Only     Verified, run with only a shell — no bespoke retrieval tooling
-  Pro           731 public (copyleft OSS) + 276 private (proprietary company
-                repos), 1,865 tasks in total across 41 repositories. Long-horizon:
+  Pro (v1)      731 public, 276 commercial, and 858 held-out tasks.
+                1,865 tasks across 41 repositories. Long-horizon:
                 hours to days of expert time, patches spanning multiple files
 ```
 
@@ -314,7 +312,7 @@ xychart-beta
     bar [1.31, 13.86, 18.0, 71.7, 79.2, 95.0, 61.5]
 ```
 
-**The bars are not directly comparable — each is on a different split, and the last two are not even on the same benchmark.** RAG GPT-4 resolved 30/2294 = 1.31% of the full test split (the paper's often-quoted 1.74% is GPT-4 with oracle file retrieval on a 25% sample, a different setting). Devin resolved 79/570 = 13.86% of a randomly chosen 25% subset. SWE-agent + GPT-4 resolved 54/300 = 18.0% on Lite and 286/2294 = 12.47% on the full split — the same system, 5.5 points apart, purely from the split. o3's 71.7% on Verified is an OpenAI-reported figure, not a leaderboard submission. live-SWE-agent reached 396/500 = 79.2% on Verified in Dec 2025. The 95.0% bar is the top *self-reported* Verified figure aggregated by llm-stats as of 2026-07-29 — that tracker lists 104 self-reported results and zero independently verified ones, on a split its own maintainers' primary consumer has since abandoned as contaminated. The 61.5% bar is the top entry on Scale's SWE-bench Pro public leaderboard (731 instances, several top entries run under the mini-swe-agent harness), retrieved the same day. **Read the last two bars together: the 33-point drop is what removing the answer key from the training corpus costs.** Always state the split, the scaffold, and whether anyone but the vendor ran it.
+**The bars are not directly comparable — each is on a different split, and the last two are not even on the same benchmark.** RAG GPT-4 resolved 30/2294 = 1.31% of the full test split (the paper's often-quoted 1.74% is GPT-4 with oracle file retrieval on a 25% sample, a different setting). Devin resolved 79/570 = 13.86% of a randomly chosen 25% subset. SWE-agent + GPT-4 resolved 54/300 = 18.0% on Lite and 286/2294 = 12.47% on the full split — the same system, 5.5 points apart, purely from the split. o3's 71.7% on Verified is an OpenAI-reported figure, not a leaderboard submission. live-SWE-agent reached 396/500 = 79.2% on Verified in Dec 2025. The 95.0% bar is the top *self-reported* Verified figure aggregated by llm-stats as of 2026-07-29 — that tracker lists 104 self-reported results and zero independently verified ones, on a split its own maintainers' primary consumer has since abandoned as contaminated. The 61.5% bar is the top entry on Scale's SWE-bench Pro public leaderboard (731 instances, several top entries run under the mini-swe-agent harness), retrieved the same day. The Verified and Pro bars compare different tasks and systems. They cannot isolate the effect of training exposure. Always state the split, the scaffold, and whether anyone but the vendor ran it.
 
 ```
 What a 20% resolve rate means in practice (the range SWE-bench Pro
@@ -357,8 +355,8 @@ That severity is the benchmark's greatest strength and its sharpest limitation. 
   rates averaged over repeated runs, so multiplying back out invents a
   count that was never a count. Only report a numerator you were given.
 
-  1.31% -> 95.00% on Verified is a 72x climb in roughly two years,
-  and a chunk of it is recall, not capability -- see the retirement note
+  1.31% is a Full result. 95.00% is a self-reported Verified result.
+  These scores use different splits.
 
   reading the "1 in 5" framing: at a 20% resolve rate,
     issues attempted per issue resolved = 1 / 0.20 = 5
@@ -503,13 +501,8 @@ Human trainers: solved 367 of 1,255 attempted = 29.2%, allowed to
   matched the reference 86.4% of the time.
 ```
 
-**What BrowseComp measures is persistence, and the numbers make that unusually legible.**
-Browsing access alone took GPT-4o from 0.6% to 1.9% — a rounding error. The jump to 51.5%
-came from an agent built to keep going: issue a query, read, reformulate, follow a lead
-sideways, backtrack. That is a scaffolding property, not a knowledge property, and the 27-point
-gap between the agent and the humans who *gave up after two hours* is the cleanest available
-evidence that search agents can now out-persist a motivated person on a narrow class of
-lookups.
+**BrowseComp model and human rates.**
+Deep Research scored 51.5%. The trainers marked 29.2% of attempted questions solved, a gap of 22.3 percentage points. They matched the reference answer on 317 of 1,255 questions, or 25.3%. That gives a 26.2-point gap against reference matches in the human sample.
 
 The construction method also solves a problem worth stealing for your own harness. Most eval
 sets are hard to grade because the answer is long; BrowseComp is hard to *solve* and trivial to
@@ -936,16 +929,15 @@ class EvalResults:
 pass@k: probability that at least 1 of k independent agent runs succeeds
 
 Calculation:
-  Run the agent k times on the same task with temperature > 0
-  n = k runs
+  Run the agent n times on the same task, with n >= k
   c = number of successful runs
   pass@k = 1 - C(n-c, k) / C(n, k)
 
 Example:
   Task run 5 times: 3 successes, 2 failures
   pass@1 = c/n = 3/5 = 0.60
-  pass@2 = 1 - (2/5)(1/5) / ... ≈ 0.84
-  pass@5 = 1 - 0/5 = 1.0 (at least one succeeds)
+  pass@2 = 1 - (2/5)(1/4) = 0.90
+  pass@5 = 1 - 0/1 = 1.0 (at least one succeeds)
 
 Usage:
   pass@1: production metric (single run reliability)
@@ -983,7 +975,7 @@ The formula is built as one minus the bad case because the bad case is the easy 
   pass@5 - pass@1 = 1.000 - 0.600 = 0.400   <- the variance gap
 ```
 
-**Two different pass@2 values, and why.** The combinatorial form above gives exactly `0.900`. The commonly quoted shortcut `1 - (1-p)^k` with `p = 0.60` gives `1 - 0.40^2 = 0.840` — the value shown in the example block. They differ because they answer slightly different questions: the shortcut assumes two *fresh, independent* runs each succeeding at rate 0.60 (sampling with replacement), while the combinatorial form draws 2 of the 5 runs you already have (without replacement). The without-replacement version is the unbiased estimator introduced with HumanEval and is what benchmark papers report; the shortcut is a biased plug-in that gets worse as `n` shrinks. With `n = 5` the disagreement is already 6 points, which is why you should never estimate pass@k from a success rate alone — you need `n` and `c`.
+**Two different pass@2 values, and why.** The combinatorial form above gives exactly `0.900`. The commonly quoted shortcut `1 - (1-p)^k` with `p = 0.60` gives `1 - 0.40^2 = 0.840` for fresh runs at that success rate. They differ because they answer slightly different questions: the shortcut assumes two *fresh, independent* runs each succeeding at rate 0.60 (sampling with replacement), while the combinatorial form draws 2 of the 5 runs you already have (without replacement). The without-replacement version is the unbiased estimator introduced with HumanEval and is what benchmark papers report; the shortcut is a biased plug-in that gets worse as `n` shrinks. With `n = 5` the disagreement is already 6 points, which is why you should never estimate pass@k from a success rate alone — you need `n` and `c`.
 
 **Why the pass@1-to-pass@5 gap is the number to watch.** `pass@1` is what a user experiences: one run, one shot. `pass@5` is what the agent is *capable* of when you can afford five attempts and have an oracle to pick the winner — which in production you usually do not. A gap of 0.400 says the capability is there but the reliability is not, and that is a scaffolding problem (better verification, retry-on-failure, self-checking) rather than a model problem. A small gap with a low `pass@1` says the opposite: the agent fails the same way every time, and no amount of retrying will help.
 
@@ -1475,7 +1467,7 @@ class CustomerServiceEvalSuite:
 - Adversarial suite maintenance: new attack patterns discovered through red teaming are added monthly; the suite grew from 50 to 78 cases over 6 months
 - Full trace logging generates ~2TB/month of trajectory data; retention policy set to 90 days with sampling-based long-term archival
 
-**In plain terms.** "Judging every trace costs more than the agent itself, so judge a fixed slice and accept that you are measuring the population through a straw."
+**In plain terms.** Judging every production trace would cost $240 per day. The agent itself costs $350 per day at the same volume.
 
 The 5% figure is not a rule of thumb — it is the output of a cost constraint meeting a detection requirement, and both sides are computable from numbers already stated above.
 
@@ -1485,7 +1477,7 @@ The 5% figure is not a rule of thumb — it is the output of a cost constraint m
 | `5%` | Sample rate. Fraction of traces that go to the LLM judge |
 | `$12/day` | Published judge spend at that rate. Divide by traces judged to get unit cost |
 | `$0.07` | Agent cost per ticket, from the Results section. The baseline judging is compared against |
-| `200-task` nightly | The other eval arm — a fixed dataset, not a sample. Deterministic, not statistical |
+| Nightly run | 200 regression tasks with judging, plus 50 safety tasks |
 
 **Walk one example.** Derive the unit economics, then price the alternatives:
 
@@ -1498,10 +1490,12 @@ The 5% figure is not a rule of thumb — it is the output of a cost constraint m
     5,000 x $0.048  =  $240 / day  =  $87,600 / year
     the 5% rate gives back 95% of that bill
 
-  compare the two eval arms:
-    judge on 5% sample     $12.00 / day
-    nightly 200-task run   200 x $0.07  =  $14.00 / night
-    combined                            =  $26.00 / day  =  $9,490 / year
+  combined evaluation (assume production rates apply to the nightly tasks):
+    judge on 5% sample                 =  $12.00 / day
+    nightly regression   200 x $0.07   =  $14.00 / night
+    nightly judging      200 x $0.048  =   $9.60 / night
+    nightly safety        50 x $0.07   =   $3.50 / night
+    combined                           =  $39.10 / day  =  about $14,272 / year
 
   detection power of the sample:
     a defect hitting 2% of tickets shows up as 250 x 0.02 = 5 flagged traces/day

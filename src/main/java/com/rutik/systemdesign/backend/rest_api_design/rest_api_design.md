@@ -154,7 +154,7 @@ That one sentence is the whole interview answer. Everything else — why page 1 
 
 <!-- clip offset-counts-keyset-seeks -->
 
-This is also why offset pagination gets *slower as the table grows* even for a fixed page number, and why it silently skips or duplicates rows when items are inserted between requests — the offset counts positions in a result set that shifted underneath it, while a cursor names an actual row that does not move.
+At the same page number and size, adding rows leaves the offset unchanged. Inserts between requests can shift positions and skip or duplicate rows. A cursor resumes from a sort key.
 
 ---
 
@@ -394,10 +394,8 @@ edit and the document quietly becomes a lie.
 A webhook is an API you *call* rather than serve, aimed at an endpoint you do not control and
 cannot trust. Two mechanisms carry the whole design.
 
-**Signing.** The receiver must be able to prove the request came from you and is not a replay.
-The common shape — Stripe's, and the one the **Standard Webhooks** specification codified (adopted
-by OpenAI, Anthropic, Google Gemini, Kong, Svix, Supabase, Vanta and Drata) — is HMAC-SHA256 over
-a string that includes a **timestamp**, sent in a header alongside it:
+**Signing.** The receiver verifies the request signature and checks its timestamp. Track processed event IDs to handle duplicates within the timestamp window.
+Stripe signs the timestamp and raw body with HMAC-SHA256. Standard Webhooks also signs the message ID. Here is the Stripe format.
 
 ```java
 // Sender: sign the timestamp AND the body, so the signature is not replayable forever
@@ -556,7 +554,7 @@ private String encodeCursor(Long id) {
 
 **Missing idempotency for creates**: A network timeout after a POST /orders reaches the server but before the response returns causes clients to retry, creating duplicate orders. Without idempotency keys, you need deduplication logic. With them, the server returns the original response for retries.
 
-**Offset pagination in production**: An application that works fine at launch fails when the database grows to millions of rows. `SELECT * FROM orders ORDER BY created_at OFFSET 500000 LIMIT 20` scans and discards 500,000 rows. Migrate to keyset pagination before this becomes a problem.
+**Offset pagination in production**: An application can slow down when users request deeper pages. `SELECT * FROM orders ORDER BY created_at OFFSET 500000 LIMIT 20` scans and discards 500,000 rows. Migrate to keyset pagination before this becomes a problem.
 
 **Inconsistent error formats**: Different endpoints returning different error structures (some with "message", others with "error", others with "detail") make client error handling a mess of special cases. Adopt RFC 9457 Problem Details across all endpoints from day one.
 
@@ -667,9 +665,9 @@ The client uses the Accept header to specify acceptable response formats: `Accep
 Implement at the API gateway or a filter/middleware layer. Return 429 Too Many Requests when the limit is exceeded, with headers: `X-RateLimit-Limit: 100`, `X-RateLimit-Remaining: 0`, `X-RateLimit-Reset: 1735689600` (epoch when window resets), `Retry-After: 60` (seconds). Know which of those are standardised and which are not: `Retry-After` is defined by RFC 9110, while the three `X-RateLimit-*` fields are a de facto convention with no specification behind them — clients guess at their semantics, and different APIs disagree on whether `Reset` is an epoch or a delta. The IETF work to replace them, `draft-ietf-httpapi-ratelimit-headers` (`RateLimit` and `RateLimit-Policy`), is still an active working-group draft (revision 12, November 2026) and has **not** been published as an RFC, so keep emitting the `X-` fields and treat the standardised pair as something to add later, not to switch to. Use sliding window or token bucket algorithms. Limit by API key, user ID, or IP depending on the use case.
 
 **Q: How do you sign a webhook so the receiver can trust it, and what is the most common way teams get it wrong?**
-**Short:** Sign an HMAC-SHA256 over a timestamp concatenated with the raw request body, send both in headers, and have the receiver verify inside a short replay window.
+**Short:** Verify the sender’s signature over the raw body and signed fields, check the timestamp, and deduplicate by event ID.
 
-Send an HMAC-SHA256 over `timestamp + "." + rawBody`, keyed by a per-endpoint secret, in a versioned signature header alongside the timestamp — this is Stripe's shape and the one the Standard Webhooks specification codified, now used by OpenAI, Anthropic, Kong, Svix and Supabase. The timestamp is what makes it non-replayable: the receiver rejects anything outside a window of about five minutes, so a captured request cannot be resent tomorrow. The mistake almost everyone makes once is verifying against a **deserialized-then-reserialized** body instead of the raw bytes — JSON key order and number formatting are not stable across libraries, so the signature matches in staging and fails intermittently in production; capture the raw body in a filter before your JSON parser sees it. Two smaller traps: compare with `MessageDigest.isEqual`, not `String.equals`, because the latter short-circuits and leaks the signature a byte at a time under timing analysis; and rotate secrets with an **overlap window** where both the old and new secret verify, or the rotation breaks every in-flight delivery simultaneously. If you want a standards-track alternative, RFC 9421 HTTP Message Signatures (Proposed Standard, February 2024) does the same job over a canonicalised request: `Signature-Input` names the covered components — `@method`, `@authority`, `@path`, `content-digest` — so you are signing a defined structure rather than a concatenation you invented.
+Stripe signs `timestamp + "." + rawBody`. Standard Webhooks also signs the message ID. The receiver rejects timestamps outside a window of about five minutes. It tracks processed event IDs to handle duplicates within that window. The mistake almost everyone makes once is verifying against a **deserialized-then-reserialized** body instead of the raw bytes — JSON key order and number formatting are not stable across libraries, so the signature matches in staging and fails intermittently in production; capture the raw body in a filter before your JSON parser sees it. Two smaller traps: compare with `MessageDigest.isEqual`, not `String.equals`, because the latter short-circuits and leaks the signature a byte at a time under timing analysis; and rotate secrets with an **overlap window** where both the old and new secret verify, or the rotation breaks every in-flight delivery simultaneously. If you want a standards-track alternative, RFC 9421 HTTP Message Signatures (Proposed Standard, February 2024) does the same job over a canonicalised request: `Signature-Input` names the covered components — `@method`, `@authority`, `@path`, `content-digest` — so you are signing a defined structure rather than a concatenation you invented.
 
 **Q: A customer's webhook endpoint has been down for an hour. What should your delivery system be doing?**
 **Short:** Retrying on a decelerating, jittered ladder bounded by a wall-clock deadline, with that endpoint isolated so its failure cannot block deliveries to anyone else.

@@ -248,7 +248,7 @@ counts, budgets, timings, hit rates) is an illustrative figure for this one hypo
 setup, chosen so the tradeoffs are concrete. Treat them as a worked example to reason
 against, not as published benchmarks for any real build tool.
 
-A monorepo build tool executes a task DAG of ~10,000 nodes (compile units, test groups, doc generation, packaging). `BuildTask` is the leaf (a single executable unit), `TaskGroup` is the composite (an aggregation that runs children in dependency order). `execute()` recurses the tree. Target: full graph traversal and scheduling decision in < 50ms; total build time bound by leaf execution, not by orchestration. Cache hit ratio of leaf outputs averages 92%, so most invocations skip work — but the composite must still walk every node to compute up-to-date status. Cycle detection is mandatory: a misconfigured `compileMain -> compileTest -> compileMain` cycle must be reported, not stack-overflow.
+A monorepo build tool executes a task DAG of ~10,000 nodes (compile units, test groups, doc generation, packaging). `BuildTask` is the shared interface. `LeafTask` runs one action, and `TaskGroup` visits its children in list order. `executeSafe()` detects cycles through child groups. A separate scheduler would need to read `dependencies()` to order tasks. Target: full graph traversal and scheduling decision in < 50ms; total build time bound by leaf execution, not by orchestration. Cache hit ratio of leaf outputs averages 92%, so most invocations skip work — but the composite must still walk every node to compute up-to-date status. Cycle detection is mandatory: a misconfigured `compileMain -> compileTest -> compileMain` cycle must be reported, not stack-overflow.
 
 ```
                  root: TaskGroup("build")

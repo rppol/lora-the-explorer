@@ -123,8 +123,8 @@ Repos:                       ~3,000 active
 Avg warm cache/repo:         2 GB  (node_modules + build cache + docker layers)
 Cache storage hot tier:      3,000 × 2 GB           = 6 TB
 Artifacts/job retained:      ~50 MB avg, 90-day retention
-Artifact writes/day:         800,000 × 50 MB        = 40 TB/day
-90-day artifact footprint:   40 TB × 90 × 0.4 (dedup/churn) ≈ 1.44 PB
+Artifact writes/active day:  800,000 × 50 MB        = 40 TB
+90-day artifact footprint:   40 TB × 66 active days × 0.4 (dedup/churn) ≈ 1.06 PB
                              (S3 Intelligent-Tiering; ~85% in IA/Glacier IR after 30d)
 Log storage (30d ≈ 1 month): 800,000 × 22 × 200 KB       ≈ 3.5 TB
 ```
@@ -273,7 +273,7 @@ flowchart LR
         tC("tenant C: j5, j6")
     end
 
-    rr{"weighted<br/>round-robin"}
+    rr{"round-robin"}
     dispatch(["dispatch to runners"])
 
     deploy -.->|"runnable jobs enqueue"| FQ
@@ -285,7 +285,7 @@ flowchart LR
     class dispatch io
 ```
 
-The scheduler dequeues runnable jobs but must enforce (a) DAG dependencies, (b) per-tenant max concurrency, and (c) global fleet cap, while preventing one tenant from starving others.
+The scheduler dequeues runnable jobs but must enforce (a) DAG dependencies, (b) per-tenant max concurrency, and (c) global fleet cap, while preventing one tenant from starving others. The sample below starts each tick at the first tenant in the list. To prevent starvation when slots are scarce, keep the round-robin position across ticks. With multiple scheduler replicas, share that position.
 
 ```go
 // scheduler.go — fair-share dispatch loop (executable-shaped)
@@ -312,8 +312,6 @@ func (s *Scheduler) dispatchTick(ctx context.Context) error {
         return nil // fleet saturated; jobs wait
     }
 
-    // Weighted round-robin across tenants prevents a 5,000-job monorepo
-    // merge from starving a 3-job team.
     tenants := s.activeTenants(ctx)
     for budget > 0 && len(tenants) > 0 {
         progressed := false
@@ -346,11 +344,7 @@ func (s *Scheduler) dispatchTick(ctx context.Context) error {
 
 // nextRunnable atomically CLAIMS the highest-priority job whose DAG deps are all DONE.
 func (s *Scheduler) nextRunnable(ctx context.Context, tenant string) (Job, bool) {
-    // The row lock from FOR UPDATE SKIP LOCKED only lives as long as the
-    // transaction, so a bare SELECT issued on the pool releases it the instant
-    // the implicit txn commits and two replicas can still claim the same row.
-    // Wrapping the select inside an UPDATE ... RETURNING flips the state in the
-    // same statement, which is what actually prevents double-dispatch.
+    // A separate SELECT on the pool releases its lock before the UPDATE.
     row := s.db.QueryRow(ctx, `
         UPDATE jobs SET state = 'dispatched'
         WHERE id = (
@@ -373,7 +367,7 @@ func (s *Scheduler) nextRunnable(ctx context.Context, tenant string) (Job, bool)
 }
 ```
 
-`FOR UPDATE SKIP LOCKED` inside an `UPDATE ... RETURNING` is the load-bearing detail: the lock and the state change land in one atomic statement, so 5 scheduler replicas can run concurrently for HA without double-dispatching a job.
+The statement locks the pending row and sets its state to `dispatched` together, so two replicas cannot claim the same pending row. Redis can redeliver unacknowledged messages. Workers must handle repeated delivery for the same job ID.
 
 ---
 
@@ -433,7 +427,7 @@ run_once_fixed() {
 run_once_fixed
 ```
 
-The Kubernetes side that guarantees one-job-per-pod:
+The Kubernetes template uses a runner image configured to write job files in `/work`:
 
 ```yaml
 # runner-pod-template.yaml — enforced by the runner controller
@@ -457,9 +451,14 @@ spec:
       limits:   { cpu: "2", memory: 8Gi }   # hard limit — noisy-neighbor protection
     securityContext:
       runAsNonRoot: true
-      readOnlyRootFilesystem: true          # writable work dir is an emptyDir, dies with pod
+      readOnlyRootFilesystem: true
       allowPrivilegeEscalation: false
       capabilities: { drop: ["ALL"] }
+    volumeMounts:
+    - { name: work, mountPath: /work }
+  volumes:
+  - name: work
+    emptyDir: {}
   nodeSelector: { workload: ci-ephemeral }  # taint isolates runner nodes from control plane
 ```
 
@@ -806,7 +805,7 @@ At 800k jobs/day × ~200 KB logs (~2,000 lines), per-line S3 PUTs would be 1.6 b
 
 ### Decision 7 — Per-tenant fair-share vs strict FIFO
 
-- **Decision**: Weighted round-robin fair-share across tenants.
+- **Decision**: Round-robin across dispatch ticks with per-tenant concurrency caps.
 - **Alternatives**: Global FIFO; strict priority.
 - **Rationale**: Global FIFO lets one tenant's 5,000-job monorepo merge starve everyone for 20 minutes. Fair-share bounds head-of-line blocking.
 - **Consequences**: A huge fan-out completes slightly slower under contention, by design.
@@ -931,7 +930,7 @@ Key metrics and their cardinality discipline: emit `job_start_latency_seconds` h
 
 **2. Unbounded cache ballooned to 340 TB.** As shown in §4.3, no eviction + per-branch cache keys grew an S3 bucket from 6 TB to **340 TB in 6 weeks**, an unbudgeted **$7,800/month** surprise on the cloud bill. The team only noticed via a FinOps cost-anomaly alert. Fix: per-tenant 50 GiB caps + LRU + 14-day lifecycle expiry.
 
-**3. Global FIFO let one merge starve everyone.** A 5,000-job monorepo merge entered a strict-FIFO queue and held the entire fleet for **23 minutes**. During that window ~600 other engineers' builds queued, and the company estimated **~150 engineer-hours of idle wait** that morning (at a loaded $100/hr ≈ **$15,000** of lost productivity in one incident). Fix: weighted fair-share (Decision 7).
+**3. Global FIFO let one merge starve everyone.** A 5,000-job monorepo merge entered a strict-FIFO queue and held the entire fleet for **23 minutes**. During that window ~600 other engineers' builds queued, and the company estimated **~150 engineer-hours of idle wait** that morning (at a loaded $100/hr ≈ **$15,000** of lost productivity in one incident). Fix: round-robin with per-tenant caps (Decision 7).
 
 **4. Spot interruptions silently failed jobs.** Before interruption handling, a region-wide Spot reclamation killed **~1,400 in-flight jobs** with no requeue; engineers saw red builds and re-pushed manually, doubling load and extending the incident to **40 minutes**. Fix: catch the 2-minute interruption notice, checkpoint state, mark the job `requeue`, and re-dispatch on a fresh runner; on-demand floor for the control-plane-adjacent path.
 
@@ -1026,7 +1025,7 @@ You decouple "boot a runner" from "assign a job" with a warm pool: keep at least
 Pull decouples the control plane from runner health and lets runners live behind firewalls (outbound-only), which is essential for bring-your-own-compute tenants. A dead runner simply stops pulling — there is no orphaned push to reconcile, no zombie assignment. The cost is a small poll latency, eliminated with long-poll / Redis Streams blocking reads.
 
 **Q: How do you stop one tenant's 5,000-job monorepo merge from starving everyone?**
-Weighted round-robin fair-share across tenants instead of global FIFO. Each dispatch tick distributes the available fleet budget across active tenants up to their per-tenant concurrency cap, so a giant fan-out gets a bounded share and small teams keep flowing. Strict FIFO caused a real 23-minute, ~$15k-productivity-loss incident; fair-share bounds head-of-line blocking by construction.
+Round-robin with per-tenant concurrency caps instead of global FIFO. Rotate the starting tenant across ticks and limit each tenant's concurrent jobs. If each tick has one free slot, starting with the same eligible tenant can give it every slot. Strict FIFO caused a real 23-minute, ~$15k-productivity-loss incident; fair-share bounds head-of-line blocking by construction.
 
 **Q: How do you guarantee zero cross-tenant secret leakage?**
 Three layers: (1) single-use runners so no state survives a job; (2) short-TTL (15-min) job-scoped tokens minted via OIDC, where Vault policy paths are templated by *verified* JWT claims (`tenant`, `env`) so a token for tenant A literally cannot address tenant B's path; (3) runtime isolation (gVisor/Firecracker) blocking the metadata endpoint and host paths. The isolation is also continuously asserted by an adversarial pipeline in the pre-rollout gate.
@@ -1035,7 +1034,7 @@ Three layers: (1) single-use runners so no state survives a job; (2) short-TTL (
 gVisor (syscall interception, single shared kernel sandbox) for the ~85% of trusted internal jobs because it is cheap and boots fast. Firecracker microVMs (true VM isolation, separate kernels) for untrusted work — fork PRs, public contributions, anything running third-party code — because syscall sandboxing is a weaker boundary than a hypervisor. The scheduler routes on a `trust_level` attribute.
 
 **Q: How is the control plane made HA while multiple scheduler replicas dispatch the same queue?**
-Job state lives transactionally in Postgres, and replicas claim jobs with `SELECT ... FOR UPDATE SKIP LOCKED`, so two replicas never grab the same row. Redis Streams carries the hot dispatch path with consumer groups (`XREADGROUP`) for at-least-once delivery, and the durable Postgres state is the reconciliation source of truth. This gives 99.9% control-plane availability without double-dispatch.
+In Postgres, one `UPDATE ... RETURNING` statement locks a runnable row with `FOR UPDATE SKIP LOCKED` and sets its state to `dispatched`. Redis Streams carries the hot dispatch path with consumer groups (`XREADGROUP`) for at-least-once delivery, and the durable Postgres state is the reconciliation source of truth. The SQL prevents duplicate claims of the pending row. Workers must handle Redis redelivery for the same job ID.
 
 **Q: A Spot interruption fires mid-job — what happens?**
 The runner traps the 2-minute interruption notice, marks the job `requeue` in Postgres (idempotently), flushes logs, and exits. The scheduler re-dispatches the job onto a fresh runner; because jobs are short (4 min) and steps are designed idempotent, the user sees at most a small delay, not a failure. An on-demand floor protects the small set of non-retryable, control-plane-adjacent jobs.

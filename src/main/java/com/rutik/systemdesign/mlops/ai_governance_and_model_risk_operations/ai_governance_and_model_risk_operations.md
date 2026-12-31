@@ -96,7 +96,7 @@ the only kind whose answers match production.
   independent validation. One process for all tiers is either too slow or too loose.
 - **Bind approval to a digest.** An approval of "fraud-scorer" approves nothing. An approval of
   bundle `sha256:4be1...` with an expiry approves exactly what will run.
-- **Separate author, approver and deployer.** Effective challenge (SR 26-2's term) needs
+- **Keep the approver independent.** Effective challenge (SR 26-2's term) needs
   expertise, independence and standing. Enforce the independence part in the toolchain, not in
   a policy PDF.
 - **Vendor models are your models.** A third-party API in a decision path carries the same risk
@@ -507,9 +507,9 @@ needs its own inventory record.
 
 ### 6.7 Third-party and vendor model risk
 
-SR 26-2 keeps vendor models in scope: the organization validates vendor products, builds an
+SR 26-2 covers vendor models within its scope. The bank validates those products, builds an
 understanding of the vendor model's design, development data and performance, and runs ongoing
-monitoring and outcomes analysis. For a hosted LLM API that means:
+monitoring and outcomes analysis. A hosted LLM falls outside SR 26-2. The bank can use these controls under its own risk policy.
 
 | Control | What it looks like for a model API |
 |---|---|
@@ -549,13 +549,14 @@ SELECT t.decided_at, t.bundle_digest, a.subject AS approver, a.signed_at,
        g.metric, g.slice, g.value, g.threshold
 FROM decision_trace t
 JOIN approval a ON a.bundle_digest = t.bundle_digest
+               AND a.signed_at <= t.decided_at
 JOIN gate_result g ON g.bundle_digest = t.bundle_digest
 WHERE t.case_id = 'APP-2026-118734';
 ```
 
 The second query is the one that separates governance systems. Without the bundle digest on the
 trace, the answer is "the model in production that week", and the approver of that week is a
-guess. With it, the answer is one row per fact and takes milliseconds.
+guess. The digest links each trace to approvals signed by decision time and gate results for that bundle. The join returns one row per approval and gate result pair.
 
 ### 6.9 Shadow AI discovery
 
@@ -906,7 +907,7 @@ write-scope additions to validation. Read-only tool additions can ship on gates 
 - Register systems, not files: one record per deployed AI system, listing its components by digest.
 - Compute the risk tier in code from versioned answers; let modifiers raise it and never lower it.
 - Bind every approval to a bundle digest, sign it, give it an expiry, and verify it at admission.
-- Enforce author, approver and deployer separation in policy, with roles from the identity provider.
+- Require an approver who differs from the author and deployer. Read roles from the identity provider.
 - Generate model and system cards per release; keep human-written fields versioned inside the record.
 - Use change envelopes for high-change, high-tier systems so validators review ranges, not every release.
 - Treat prompts, thresholds, tools and vendor snapshots as material-change candidates, decided by gates.

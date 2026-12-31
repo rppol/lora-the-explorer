@@ -42,10 +42,11 @@ building has thousands of tiny desks (goroutines on 2 KB stacks) that the facili
 reshuffles constantly. The C building has a few hundred large fixed offices and a
 management that will fire anyone who moves furniture. To visit C, a Go worker must first
 step off their movable desk onto a fixed one at the bridge entrance (the M's system stack),
-hand their building pass to a colleague so the Go building keeps running without them (the
-P is released), then cross. A pointer to a Go desk handed over at the bridge is only valid
-while the visitor stands there — the facilities team may move that desk the second they
-turn around.
+then cross. Their building pass (the P) stays with them at entry. A colleague can take it
+later so the Go building keeps running. A
+pointer to a Go desk handed over at the bridge is only valid while the visitor stands there,
+unless `runtime.Pinner` holds the desk in place — the facilities team may move an unpinned
+desk the second they turn around.
 
 **Why it matters**: nearly every cgo production incident is one of three shapes, and all
 three are visible in that image. A team crosses the bridge once per row instead of once per
@@ -189,15 +190,16 @@ sequenceDiagram
     participant CL as C library
 
     G->>RT: C.compress(buf)
-    RT->>M: switch g to the M system stack
-    Note over M: goroutine stack is 2 KB and movable<br/>C needs a fixed large stack
-    RT->>P: mark M as in a syscall
-    Note over P: P can now be handed to another M<br/>so other goroutines keep running
+    RT->>P: enter syscall
+    Note over P: P stays attached at entry<br/>sysmon can retake it later
+    RT->>M: switch to the M system stack
+    Note over M: C needs a fixed stack
     M->>CL: native call, no Go stack growth
     CL-->>M: return value
-    M->>RT: reacquire a P
-    Note over RT: may block briefly if all Ps are busy
-    RT->>G: switch back to the goroutine stack
+    M->>RT: switch back to the goroutine stack
+    RT->>P: exit syscall and reacquire a P
+    Note over RT: may block if all Ps are busy
+    RT-->>G: resume Go code
     Note over G: total fixed overhead 30-60 ns<br/>measure it on your own hardware
 ```
 Steps 2, 4 and 8 are the cost, and none of them scale with argument size. That is the whole
@@ -300,23 +302,19 @@ enough to hit the platform's command-line limit.
 A generated stub for `C.compress` compiles to roughly `runtime.cgocall(_cgo_compress, &args)`.
 `runtime.cgocall` does four things:
 
-1. Switches from the goroutine's stack to the M's **g0 system stack**. A goroutine stack
-   starts at 2 KB and grows by *copying* to a larger allocation; C code holds raw pointers
-   into its own frames and cannot survive a stack move, so C never runs on a goroutine
-   stack.
-2. Calls `entersyscall`, which puts the M's **P** into the `_Psyscall` state. The P stays
-   attached — nothing is handed off yet, which is why a 45 ns call returns straight into
-   its own P. Only if the call is still running when `sysmon` next sweeps, after roughly
-   20 µs, does the P get retaken and given to another M so goroutines keep running.
-3. Makes the native call.
+1. Calls `entersyscall`, which puts the goroutine into the `_Gsyscall` state. The P stays
+   attached at entry. Sysmon can retake it later.
+2. Switches to the M's **g0 system stack**. A goroutine stack starts at 2 KB and grows by
+   copying. C frames hold raw pointers into their stack, so C runs on the fixed stack.
+3. Makes the native call, then switches back to the goroutine stack.
 4. Calls `exitsyscall`, which tries to reacquire a P. If every P is busy, the returning
    goroutine is queued and the thread parks — this is where the tail of the latency
    distribution lives on a saturated machine.
 
 The consequence people miss: **a goroutine inside C is not preemptible.** Asynchronous
 preemption `[1.14]` works by delivering a signal that unwinds a Go frame; there is no Go
-frame to unwind. A C call that runs for 200 ms holds its M for 200 ms, and `sysmon` will
-spin up a replacement thread after roughly 20 µs of blocking.
+frame to unwind. A C call that runs for 200 ms holds its M for 200 ms. Sysmon can retake
+the P and pass it to another M.
 
 ### 6.3 The pointer-passing rules, exactly
 
@@ -379,8 +377,8 @@ text := unsafe.String((*byte)(unsafe.Pointer(cs)), n)
 
 `C.CString` allocates with `malloc`, so it is invisible to the Go GC and to `pprof`'s heap
 profile. A leaked `C.CString` shows up as RSS growth with a flat Go heap — the signature
-that sends teams hunting for a goroutine leak for two days. Every `C.CString` needs a
-`defer C.free` on the next line, with no exceptions, and a lint rule if your team is large.
+that sends teams hunting for a goroutine leak for two days. Outside a loop, every
+`C.CString` needs a `defer C.free` on the next line, and a lint rule if your team is large.
 
 `defer` inside a loop is the trap that follows: the frees all run at function exit, so a
 loop over 100,000 rows holds 100,000 C allocations live. Free explicitly inside the loop.
@@ -540,7 +538,7 @@ subprocess or `wazero` gives you an error value.
 
 ## 10. Common Pitfalls
 
-### 10.1 The per-element call in a loop — 450 ms of pure overhead
+### 10.1 The per-element call in a loop — 1.35 s of pure overhead
 
 A telemetry service enriched every incoming metric name through a C string-interning
 library. At 500,000 metrics/second the service could not keep up on 8 cores and the CPU
@@ -548,8 +546,9 @@ profile showed 68% of time in `runtime.cgocall` and `runtime.exitsyscall` — no
 library at all.
 
 ```go
-// BROKEN: one boundary crossing per element. 10M elements = ~450 ms of pure overhead,
-// before the C library does a single byte of useful work.
+// BROKEN: three boundary crossings per element (CString's malloc, intern, free).
+// 10M elements = 30M crossings = ~1.35 s of pure overhead, before the C library does a
+// single byte of useful work.
 func InternAll(names []string) []uint32 {
     out := make([]uint32, len(names))
     for i, n := range names {
@@ -676,14 +675,12 @@ binary actually chose.
 ## 12. Interview Questions with Answers
 
 **Q: Why is calling a C function from Go far more expensive than calling another Go function?**
-**Short:** Because the runtime must move the goroutine onto the M's g0 system stack and mark its P as in a syscall, a fixed 30-60 ns of setup per call.
+**Short:** A cgo call pays for syscall entry, a switch to the M's system stack, and the return to Go.
 
-An ordinary Go call is a jump plus a stack-bounds check, around 1–2 ns. A cgo call switches
-from the goroutine's 2 KB movable stack to the M's fixed g0 system stack, because C holds
-raw pointers into its frames and cannot survive the GC copying a stack. It then marks the M
-its P as being in a syscall, and reverses both on the way back. Note that the P is not handed
-away at that point — it stays attached, and only `sysmon` retakes it if the call outlives
-roughly 20 µs, so a short call never costs the scheduler a P at all. That overhead is fixed and independent of argument size — a call passing
+An ordinary Go call is a jump plus a stack-bounds check, around 1-2 ns. A cgo call enters
+a syscall, then switches from the movable goroutine stack to the M's fixed g0 stack. On
+return it switches back before exiting the syscall. The P stays attached at entry. Sysmon
+can retake it later. The fixed 30-60 ns overhead does not depend on argument size: a call passing
 one integer costs the same as one passing a megabyte pointer. Go `[1.26]` cut the baseline
 by about 30%, so quote a range and benchmark on the hardware you actually deploy to rather
 than trusting any single published figure.
@@ -760,8 +757,8 @@ thread for the full 200 ms.
 **Q: How can a cgo-heavy service end up with thousands of operating-system threads?**
 **Short:** Every blocked cgo call pins one thread, so N concurrent long C calls force the runtime to create N threads.
 
-When a cgo call is still running roughly 20 µs later, `sysmon` retakes the P — it was left
-attached at `entersyscall`, not detached — and hands it to another M so goroutines keep running — which means spawning or waking another thread. With
+The P stays attached at syscall entry. Sysmon can retake it later and pass it to another
+M so other goroutines can run. With
 a few hundred concurrent calls each taking 50–400 ms, thread count climbs into the
 thousands, every thread costs several megabytes of virtual address space plus kernel
 scheduling overhead, and context switching becomes the top profile entry. The runtime panics
@@ -937,9 +934,9 @@ nanoseconds.
 boundary so the Go side could apply a watermark between decode and encode.
 
 ```go
-// BROKEN: one cgo crossing per image row. A 3000-row image costs 3000 crossings,
-// about 135 us of pure boundary overhead per image before any work happens.
-// At 1200 images/s that is 162 ms of CPU per second burned on customs paperwork.
+// BROKEN: two cgo crossings per image row. A 3000-row image costs 6000 crossings,
+// about 270 us of pure boundary overhead per image before any work happens.
+// At 1200 images/s that is 324 ms of CPU per second burned on customs paperwork.
 func thumbnail(src *C.VipsImage, rows int) []byte {
     var out bytes.Buffer
     for y := 0; y < rows; y++ {
@@ -952,8 +949,8 @@ func thumbnail(src *C.VipsImage, rows int) []byte {
 }
 
 // FIX: move the loop into C. The watermark becomes a libvips composite operation
-// configured once, and the whole pipeline is a single crossing per image.
-// 3000 crossings -> 1 crossing. Boundary overhead per image: ~135 us -> ~45 ns.
+// configured once, and the whole pipeline is a single crossing per image, plus one C.free.
+// 6000 crossings -> 2 crossings. Boundary overhead per image: ~270 us -> ~90 ns.
 func thumbnail(src *C.VipsImage, wm *C.VipsImage, w, h int) ([]byte, error) {
     var out unsafe.Pointer // cgo maps the C out-param void** to *unsafe.Pointer
     var n C.size_t

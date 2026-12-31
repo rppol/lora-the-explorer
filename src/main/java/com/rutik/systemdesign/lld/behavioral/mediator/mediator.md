@@ -20,7 +20,7 @@ Define an object that encapsulates how a set of objects interact, promoting loos
 
 **Mental model**: When N components need to communicate with each other, you get N² potential connections — each component knows about all others. A Mediator centralizes communication: components only know about the Mediator, not each other. When Component A wants to interact with B, it tells the Mediator; the Mediator decides what to tell B (and potentially C, D). This reduces N² connections to N connections.
 
-**Why it matters**: Chat room systems (users send to room, room distributes to others), UI dialog boxes (changing one widget affects others through a DialogMediator) — both use Mediator semantics. An event bus has the same central hub but holds no coordination rules, so it is Observer with a broker in the middle (see [Observer vs Mediator](../../pattern_comparisons/Observer_vs_Mediator.md)). MVC's Controller is a Mediator between Model and View.
+**Why it matters**: Chat room systems (users send to room, room distributes to others), UI dialog boxes (changing one widget affects others through a DialogMediator) — both use Mediator semantics. An event bus can also connect peers through a hub. When it broadcasts by event type, it uses Observer-style dispatch. MVC's Controller is a Mediator between Model and View.
 
 **Key insight**: The tradeoff: Mediator reduces coupling between components but centralizes complexity in the Mediator itself — the Mediator becomes a god object if not designed carefully. Keep the Mediator focused on coordination logic only, not business logic.
 
@@ -173,7 +173,7 @@ PasswordField never references ConfirmPasswordField, SubmitButton, or StatusLabe
 - **Reusable components** — when components should be reusable across contexts but their interactions differ per context.
 - **UI component coordination** — form widgets that affect each other's state (enable/disable, show/hide, validate).
 - **Chat/messaging systems** — users send messages to the room (mediator), which distributes to other users.
-- **Event routing with rules**: a hub that decides which consumer handles each event. A plain event bus that only fans events out by type is Observer with a broker, not a Mediator.
+- **Event routing with rules**: a hub that decides which consumer handles each event. The checkout example uses Observer-style dispatch to connect its workflow steps.
 - **Workflow orchestration** — a workflow engine (mediator) coordinates the execution of workflow steps.
 - **Air traffic control / scheduling** — central coordinator managing competing resource requests.
 
@@ -256,7 +256,7 @@ PasswordField never references ConfirmPasswordField, SubmitButton, or StatusLabe
 
 ### Production Anchor: Checkout Mediator at 10k req/sec
 
-A large e-commerce checkout flow involves 8 collaborating services: cart, inventory, pricing, tax, payment, fraud, notification, audit. Without a mediator, each service ends up calling 3–5 others — yielding ~20 cross-service edges, ~12k LOC of intertwined calls, and one new service requiring touch-ups in 6 existing classes. With an `OrderMediator`, every service only knows the mediator interface; new collaborators plug in via a single registration.
+A large e-commerce checkout flow involves 8 collaborating services: cart, inventory, pricing, tax, payment, fraud, notification, audit. Without a mediator, each service calls 3 to 5 others, for 24 to 40 directed links and about 12k lines of intertwined calls. Adding a service requires changes in 6 existing classes. With an `OrderMediator`, every service only knows the mediator interface; new collaborators plug in via a single registration.
 
 Illustrative numbers for a Tomcat cluster (200 worker threads, 10k req/sec sustained) — order-of-magnitude, not a published benchmark:
 - p50 checkout latency: 38 ms (mediator overhead ~0.4 ms, mostly thread-safe dispatch).
@@ -420,7 +420,7 @@ public final class OrderMediator {
 public final class OrderMediator {
     private final OrderStateStore store;            // backed by sharded ConcurrentHashMap or Redis
     public void publish(OrderEvent e) {
-        store.computeIfAbsent(e.orderId(), Order::new).apply(e);   // atomic per-key
+        store.computeIfAbsent(e.orderId(), Order::new).apply(e);   // apply runs outside the atomic map operation
         dispatch(e);
     }
 }
@@ -503,7 +503,7 @@ A: Facade simplifies access to a complex subsystem (one-directional, no coordina
 
 **Q: You said Mediator is "often implemented using Observer internally" — what does that look like concretely?**
 **Short:** A Mediator's internal dispatch is frequently an Observer-style registry, but its coordination intent is what makes it a Mediator.
-A: The Mediator interface exposes a coordination contract (`notify(sender, event)` or `publish(event)`), but its internal implementation is frequently a registry of subscribers keyed by event type — exactly the Observer pattern's subject/observer relationship. When `publish(event)` is called, the mediator looks up all colleagues registered for that event type and calls their `onEvent()` callback, which IS Observer's `update()`. The distinction is at the *design intent* level, not the wiring: Observer's contract is "subject doesn't know who's listening, just broadcasts"; Mediator's contract is "colleagues coordinate through a hub that may apply routing logic, transform events, or call back into specific colleagues based on the sender's identity." `DefaultOrderMediator` in this file's production example literally uses a `Map<Class<? extends OrderEvent>, List<Colleague>>` — an Observer-style dispatch table — but the surrounding class is still "the Mediator" because of its coordination role.
+A: The Mediator interface exposes a coordination contract (`notify(sender, event)` or `publish(event)`), but its internal implementation is frequently a registry of subscribers keyed by event type — exactly the Observer pattern's subject/observer relationship. When `publish(event)` is called, the mediator looks up all colleagues registered for that event type and calls their `onEvent()` callback, which IS Observer's `update()`. The distinction is at the *design intent* level, not the wiring: Observer's contract is "subject doesn't know who's listening, just broadcasts"; Mediator's contract is "colleagues coordinate through a hub that may apply routing logic, transform events, or call back into specific colleagues based on the sender's identity." `DefaultOrderMediator` in this file's production example literally uses a `Map<Class<? extends OrderEvent>, List<Colleague>>` — an Observer-style dispatch table — and connects the checkout steps by carrying events between them. `InventoryColleague` decides when to reserve stock.
 
 **Q: Walk through a chat room example end-to-end — what role does each class play?**
 **Short:** ChatRoom is the concrete mediator and User is the colleague, so users never hold direct references to each other.
@@ -527,7 +527,7 @@ A: Nothing in the pattern prevents it — the mediator's job is to route, and if
 
 **Q: How do you tell a real Mediator from an ordinary service class that someone renamed?**
 **Short:** A Mediator exists so colleagues never reference each other; a service that its callers still call directly is just a service.
-A: The test is whether removing the mediator would force the participants to hold references to one another. In a genuine Mediator the colleagues know only the mediator, communication flows in both directions through it, and the coordination rules — who reacts to what, in what order — live in the mediator and nowhere else. A class named `OrderMediator` whose callers already know and invoke the same collaborators directly is not a mediator, it is a service with a misleading name, and the pattern's decoupling benefit is absent. This matters in an interview because the payoff you claim, turning n-squared peer wiring into n spokes, only exists if the peers really stopped wiring to each other; if they did not, say so and call it an orchestration service instead.
+A: The test is whether removing the mediator would force the participants to hold references to one another. In a genuine Mediator the colleagues know only the mediator, communication flows in both directions through it, and the hub manages delivery. In the checkout example, the colleagues decide what to do with the events they receive. A class named `OrderMediator` whose callers already know and invoke the same collaborators directly is not a mediator, it is a service with a misleading name, and the pattern's decoupling benefit is absent. This matters in an interview because the payoff you claim, turning n-squared peer wiring into n spokes, only exists if the peers really stopped wiring to each other; if they did not, say so and call it an orchestration service instead.
 
 **Q: How does a Mediator dispatch to the right colleague without a chain of instanceof checks?**
 **Short:** Register colleagues by an explicit event type or channel key so dispatch is a map lookup instead of a growing instanceof ladder.

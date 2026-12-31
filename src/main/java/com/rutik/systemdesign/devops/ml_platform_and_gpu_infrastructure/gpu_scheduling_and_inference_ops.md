@@ -2,7 +2,7 @@
 
 > **Version anchor (2026-11-25).** **vLLM v0.34.0** (2026-11-16) is current. It turns the **extensible KV cache on by default**, makes `gpu_memory_utilization` default to 1.0 (the release notes say most configs should now drop the flag), changes the default `--block-size` to 64, and removes Model Runner V1. The metric names are unchanged: the v1 engine's KV-cache gauge is `vllm:kv_cache_usage_perc`, and `vllm:gpu_cache_usage_perc` was the v0 name, the most-copied stale metric in autoscaling configs. **Gateway API Inference Extension v1.6.2** (2026-09-17): `InferencePool` is **v1/stable**; in v1.6.0 the alpha `InferenceObjective`, `InferenceModelRewrite` and `EndpointPickerConfig` were **removed from GAIE and migrated to `llm-d`**, so a manifest naming any of them no longer applies. **Karpenter v1.15.3** (2026-11-20) supports EC2 Capacity Blocks via `capacityReservationSelectorTerms` and `karpenter.sh/capacity-type: reserved`. **Kueue v0.20.7** (2026-11-19): since v0.20.0 Kueue **no longer serves `kueue.x-k8s.io/v1beta1`**, so every manifest here uses `v1beta2`. **Volcano v1.16.0** (2026-10-14), **KAI Scheduler v0.19.0** (2026-11-11, CNCF Sandbox, `kai-scheduler` GitHub org). **LeaderWorkerSet v1.0.0** (2026-10-16, `leaderworkerset.x-k8s.io/v1`); its native gang-scheduling integration is still alpha and opt-in. **NVIDIA Dynamo 1.0 went GA 2026-03-16**; Triton is folded into it as Dynamo-Triton. **P6-B200** (8x B200) and **P6e-GB200 UltraServers** (up to 72 GB200 in one NVLink domain) are the current AWS training generation. **Certified Kubernetes AI Conformance** launched 2025-11-11; the v1.37 checklist in `kubernetes-sigs/ai-conformance` has 8 MUST and 7 SHOULD requirements. Kubernetes 1.37 adds the alpha `CompositePodGroup` API.
 
-> **Pricing anchor (checked 2026-08-26).** On-Demand, `us-east-1`, Linux, shared tenancy, taken from **AWS's own Price List Bulk API** (`pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/us-east-1/index.json`, publication timestamp 2026-08-25T21:32:33Z) rather than from any reseller or aggregator: **`p5.48xlarge` $55.0400/hr**, **`p6-b200.48xlarge` $113.9328/hr**, **`g6e.xlarge` $1.8610/hr**, **`g6e.12xlarge` $10.49264/hr**, **`inf2.48xlarge` $12.98127/hr**. Every dollar figure below derives from these five and nothing else. (Worth knowing: **`trn2.48xlarge` has no On-Demand SKU in `us-east-1` at all** — it exists only in `us-east-2`, and there only through Capacity Blocks.) If you update one, recompute the tables rather than editing them individually. Throughput figures used in the cost-per-token arithmetic are **stated assumptions from your own benchmark**, never vendor claims — §6 says so explicitly at the point of use.
+> **Pricing anchor (checked 2026-08-26).** On-Demand, `us-east-1`, Linux, shared tenancy, taken from **AWS's own Price List Bulk API** (`pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/us-east-1/index.json`, publication timestamp 2026-08-25T21:32:33Z) rather than from any reseller or aggregator: **`p5.48xlarge` $55.0400/hr**, **`p6-b200.48xlarge` $113.9328/hr**, **`g6e.xlarge` $1.8610/hr**, **`g6e.12xlarge` $10.49264/hr**, **`inf2.48xlarge` $12.98127/hr**. The on-demand comparisons use these prices. The Capacity Block and invoice examples state their own prices. (Worth knowing: **`trn2.48xlarge` has no On-Demand SKU in `us-east-1` at all** — it exists only in `us-east-2`, and there only through Capacity Blocks.) If you update one, recompute the tables rather than editing them individually. Throughput figures used in the cost-per-token arithmetic are **stated assumptions from your own benchmark**, never vendor claims — §6 says so explicitly at the point of use.
 
 This page sits under [ml_platform_and_gpu_infrastructure](ml_platform_and_gpu_infrastructure.md). The parent owns the *substrate* — the GPU Operator, the device plugin, MIG and time-slicing mechanics, Karpenter GPU NodePools, and what the fleet costs. This page owns the *two workload shapes that substrate has to serve*, because they are different scheduling problems with opposite failure modes: **training is a gang, inference is a queue.**
 
@@ -518,8 +518,8 @@ The same arithmetic sets the actual utilization target:
 
 ```
   a replica held at 30% utilization costs 3.3x per token what the same
-  replica costs at 100%, because the denominator is what you paid for,
-  not what you used:
+  replica costs at 100%, assuming throughput tracks utilization.
+  Divide the list price by the fraction in use:
 
     effective cost = list cost / utilization
     $14.24/GPU-hr at 30% =  $47.47 per useful GPU-hour
@@ -584,7 +584,7 @@ The same arithmetic sets the actual utilization target:
 sum(vllm:num_requests_waiting{service="llama-serve"})
 ```
 
-**3. Partial gang admission.** Submitting a 32-rank job without a queueing layer means 24 Pods start, occupy 24 GPUs, and block indefinitely on ranks that cannot schedule because the GPUs are held by their own siblings. The cluster is fully utilized and doing nothing. `parallelism` in a plain `Job` does not give gang semantics; a queueing layer does.
+**3. Partial gang admission.** Submitting a 32-rank job without a queueing layer can start three of the four eight-GPU Pods, occupying 24 GPUs while the last Pod waits for capacity. The cluster is fully utilized and doing nothing. `parallelism` in a plain `Job` does not give gang semantics; a queueing layer does.
 
 <!-- clip half-placed-jobs-wait-for-each-other -->
 
@@ -598,7 +598,7 @@ sum(vllm:num_requests_waiting{service="llama-serve"})
 
 **7. Reporting GPU utilization from `DCGM_FI_DEV_GPU_UTIL_RATIO`.** It reports the fraction of time at least one kernel was resident, so a GPU running one tiny kernel in a loop reads near 1.0. Use `DCGM_FI_PROF_SM_UTIL_RATIO` (fraction of cycles with at least one warp active; the default counter list of dcgm-exporter leaves it off, so turn it on) for anything that informs a cost or capacity decision. A fleet "at 95% utilization" that is actually at 20% SM-active is the most common way GPU spend gets defended with a number that means nothing.
 
-**8. Round-robin in front of a prefix-heavy workload.** Every request lands on a cold replica and recomputes a prefix that was already resident somewhere else. The symptom is TTFT that is high and, more tellingly, *uniform* — cache-aware routing produces a bimodal TTFT distribution, and a suspiciously smooth one means the cache is doing nothing.
+**8. Round-robin in front of a prefix-heavy workload.** A request can land on a replica that has no copy of its prefix and recompute work another replica already did. Compare cache hit rate and TTFT with routing that uses prefix locality.
 
 **9. Serving a multi-node model with a StatefulSet.** Two 8-GPU Pods form one tensor/pipeline-parallel replica. One Pod OOMs and restarts alone; the survivor's NCCL communicator is gone, so it hangs on its next collective while its readiness probe still passes, and the load balancer keeps sending it traffic. FIX: deploy as a LeaderWorkerSet with `restartPolicy: RecreateGroupOnPodRestart`, so the whole group is rebuilt, and probe readiness on the leader's HTTP port.
 
@@ -637,7 +637,7 @@ Grep the repository for `kueue.x-k8s.io/v1beta1` and run the migration script be
 
 | Tool | Category | Role | Note |
 |---|---|---|---|
-| Kueue v0.20.7 / Volcano v1.16.0 / KAI Scheduler v0.19.0 | Gang admission, quota | Kueue suspends jobs until the whole gang plus topology fits; Volcano and KAI replace the scheduler for their Pods | Selection and quota policy: [mlops/gpu_cluster_scheduling_and_quotas](../../mlops/gpu_cluster_scheduling_and_quotas/gpu_cluster_scheduling_and_quotas.md). Kueue serves only `v1beta2` since v0.20.0 |
+| Kueue v0.20.7 / Volcano v1.16.0 / KAI Scheduler v0.19.0 | Gang admission, quota | Kueue checks quota and can check placement with Topology Aware Scheduling. Volcano and KAI replace the scheduler for their Pods | Selection and quota policy: [mlops/gpu_cluster_scheduling_and_quotas](../../mlops/gpu_cluster_scheduling_and_quotas/gpu_cluster_scheduling_and_quotas.md). Kueue serves only `v1beta2` since v0.20.0 |
 | vLLM v0.34.0 | Inference engine | Continuous batching, paged KV cache, the metrics above | Extensible KV cache on by default; engine internals belong to [llm/inference_engines](../../llm/inference_engines/inference_engines.md) |
 | Gateway API Inference Extension v1.6.2 | Routing | `InferencePool` (v1), Endpoint Picker | The alpha `InferenceObjective`/`InferenceModelRewrite`/`EndpointPickerConfig` CRDs and the full EPP both moved to `llm-d` in v1.6.0 |
 | KEDA | Autoscaling | Prometheus scaler on vLLM metrics; scale-to-zero | The bridge from engine metrics to replica count |
@@ -662,7 +662,7 @@ In an LLM server the CPU thread mostly blocks waiting on GPU kernels, so measure
 
 **Q: A 405B model runs as two 8-GPU Pods in a StatefulSet. One Pod restarts and the replica serves errors until someone deletes the other. Why, and what fixes it?**
 **Short:** The survivor's NCCL group died with its peer and a StatefulSet restarts Pods singly; a LeaderWorkerSet with `RecreateGroupOnPodRestart` rebuilds the whole group.
-Tensor- and pipeline-parallel ranks share one communicator. When one Pod restarts, the other keeps its process but its collectives can never complete, and a TCP readiness probe on the port still passes, so traffic keeps arriving. A StatefulSet manages Pods individually and has no concept of "these two are one replica". LeaderWorkerSet makes the group the unit: `replicas` counts groups, `size` counts Pods per group, `RecreateGroupOnPodRestart` (the default) deletes and recreates the leader and all workers when any one fails, rolling updates replace whole groups, and the HPA scales groups through the `/scale` subresource. Add `leaderworkerset.sigs.k8s.io/exclusive-topology` so each group lands in one network block, and admit groups through Kueue's LeaderWorkerSet integration for all-or-nothing placement.
+Tensor- and pipeline-parallel ranks share one communicator. When one Pod restarts, the other keeps its process but its collectives can never complete, and a TCP readiness probe on the port still passes, so traffic keeps arriving. A StatefulSet manages Pods individually and has no concept of "these two are one replica". LeaderWorkerSet makes the group the unit: `replicas` counts groups, `size` counts Pods per group, `RecreateGroupOnPodRestart` (the default) deletes and recreates the leader and all workers when any one fails, rolling updates replace whole groups, and the HPA scales groups through the `/scale` subresource. Add `leaderworkerset.sigs.k8s.io/exclusive-topology` so each group lands in one network block, and use Kueue's LeaderWorkerSet integration with Topology Aware Scheduling to check group placement before admission.
 
 **Q: Two notebooks share one GPU at half a card each and OOM each other. Why?**
 **Short:** A fractional-GPU request is usually only accounting; unless the sharing mode enforces memory (MIG, or an enforcing fractional mode), one container can take the whole card.
@@ -675,7 +675,7 @@ The CNCF program (launched 2025-11-11) requires base Kubernetes conformance plus
 **Q: Why is partial gang admission worse than not scheduling the job at all?**
 **Short:** The 24 scheduled ranks occupy the exact GPUs the remaining 8 need, so the job consumes the resource it is blocked on and makes zero progress.
 
-A distributed training job performs a collective every step, so it produces nothing until every rank is present — 24 of 32 ranks is not 75% of a job, it is 0% of a job holding 75% of the hardware. Worse, those 24 Pods are frequently blocking the very capacity the missing 8 would need, so the deadlock is self-sustaining and the cluster reports full utilization while doing no work. Plain `Job` parallelism gives you none of this protection; you need a queueing layer — Kueue for quota and fair-share on top of the default scheduler, or Volcano as a replacement scheduler — that keeps every Pod suspended until the whole gang fits. The native `Workload` API offers the same all-or-nothing primitive, Beta in 1.37 but still off by default, and gives you nothing else.
+A distributed training job performs a collective every step, so it produces nothing until every rank is present. With 24 of 32 ranks, the job holds 75% of the GPUs and makes no progress. Worse, those three eight-GPU Pods can hold capacity while the fourth waits, so the deadlock is self-sustaining and the cluster reports full utilization while doing no work. Plain `Job` parallelism can start only part of the gang. Kueue quota admission checks the quota for the whole workload. Configure Topology Aware Scheduling to check physical placement before admission. With `waitForPodsReady`, Kueue evicts and requeues a workload if its Pods fail to become ready within the timeout. Volcano provides gang scheduling with its own scheduler. The native `Workload` API offers the same all-or-nothing primitive, Beta in 1.37 but still off by default, and gives you nothing else.
 
 **Q: Your scale trigger references `vllm:gpu_cache_usage_perc` and never fires. Why?**
 **Short:** That is the v0 engine's name; the v1 engine renamed it to `vllm:kv_cache_usage_perc`, and a query on a non-existent metric returns empty rather than erroring.
@@ -833,7 +833,7 @@ advanced:
       scaleDown: {stabilizationWindowSeconds: 600}
 ```
 
-**Fix 2 — cache-aware routing.** Every request carried a ~1,800-token system prompt. Least-request routing spread them across cold replicas, so nearly every request paid full prefill. Moving to an `InferencePool` with the Endpoint Picker routed on prefix-cache locality instead.
+**Fix 2 — cache-aware routing.** Every request carried a ~1,800-token system prompt. Least-request routing could send a request to a replica without that prefix, adding prefill work. Moving to an `InferencePool` with the Endpoint Picker routed on prefix-cache locality instead.
 
 **Fix 3 — right-size the serving hardware.** Benchmarking showed the model, quantised and batched, fit and ran well on L40S. The per-GPU-hour arithmetic is decisive:
 

@@ -86,8 +86,7 @@ show bl
 expect 1 p15 red
 
 > A limit at 10% is quiet, but it only sees a slowdown of about 10% or more.
-quote BUT: minimum detectable regression is now 10%.
-quote The 3% creep this gate was built for is invisible.
+quote crossing probability after a true 10% rise = 50%
 hide bl
 hide tl
 move T P:20.5,110
@@ -100,7 +99,7 @@ then show p19
 then show p20
 
 > Commit 21 makes the code 3% slower. All results stay below the limit of 10%.
-quote The 3% creep this gate was built for is invisible.
+quote crossing probability after a true 3% rise = 0.98%
 set lg "blue: the code before commit 21, orange: the code since"
 then show p21
 then show p22
@@ -152,7 +151,6 @@ then show p40
 expect 20 p21+p22+p23+p24+p25+p26+p27+p28+p29+p30+p31+p32+p33+p34+p35+p36+p37+p38+p39+p40 orange
 
 > Try the cuts again. The best score is now at commit 21.
-quote minimum detectable step ~ 3% with 20 points after the change
 quote because a persistent 3% shift across 40 subsequent points is overwhelming evidence
 show C+D+sc
 fill D 16.8/20

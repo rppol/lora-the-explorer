@@ -113,7 +113,7 @@ quantifier still backtracks (forward instead of backward). Only possessive and
 atomic actually cut the exponential search tree.
 
 ```java
-// Greedy: <.+>  on "<a><b>"  -> matches the whole "<a><b>" then backtracks to "<a>"
+// Greedy: <.+>  on "<a><b>"  -> ".+" runs to the end, gives back one char, matches "<a><b>"
 // Lazy:   <.+?> on "<a><b>"  -> matches "<a>" directly (minimal), still can backtrack
 // Possessive: <.++> on "<a><b>" -> grabs "<a><b>", cannot give back the ">", FAILS
 ```
@@ -170,7 +170,7 @@ flowchart TD
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    S(["try each split of aaaa\ninput aaaaX, regex ^(a+)+$"]) --> W1["(aaaa)"]
+    S(["try each split of aaaa, 5 of 8 shown\ninput aaaaX, regex ^(a+)+$"]) --> W1["(aaaa)"]
     S --> W2["(aaa)(a)"]
     S --> W3["(aa)(aa)"]
     S --> W4["(aa)(a)(a)"]
@@ -531,15 +531,12 @@ private static final Pattern HOST_FLAT =
     Pattern.compile("^[a-z0-9]+(\\.[a-z0-9]+)*\\.[a-z]{2,}$");
 ```
 
-The general recipe: eliminate the nesting, or make the inner quantifier possessive
-so a failed tail cannot force a re-split. Note that FIX 3 is usually available for
-free — a nested `(X+)+` almost always matches the identical language as `X+`, so
-the nesting is an accident of authorship rather than a requirement.
+Remove redundant nesting, or use a possessive quantifier where the match never needs
+to give characters back. Check that the rewrite preserves the intended matches and captures.
 
 ### Mitigations beyond rewriting the pattern
 
-1. **Cap input length before matching.** `if (input.length() > 256) reject();` —
-   exponential in n is harmless when n is bounded to a small constant.
+1. **Cap input length before matching.** A cap bounds the input length. Measure the worst case within that cap.
 
 **Stated plainly.** "A length cap does not remove the exponent — it only fixes
 the value you raise 2 to, so the cap is safe exactly when 2 to that cap is a
@@ -575,11 +572,9 @@ moves the safe cap by only three or four characters, because you are trading a
 linear factor against an exponent. The commonly written `> 256` cap reduces the
 worst case by a factor no human cares about: it is still `2^255` attempts.
 
-So the cap is a genuine fix only for **polynomial** blowups — a quadratic
-`(\w+\s?)*`-style pattern at n = 256 is 256^2 = 65,536 steps, which really is
-free. Against a truly exponential shape a length cap buys nothing, and the term
-that has to change is the *pattern*: make the inner quantifier possessive or
-de-nest it, which is items 2 and 3 in this list rather than item 1.
+HotSpot can memoize failed positions in a top-level greedy loop. The same loop inside
+a quantified group can lose that protection. If the cap still permits excessive work,
+remove ambiguous nesting or use a linear-time engine that supports the pattern.
 2. **Prefer possessive/atomic** wherever the sub-expression should match greedily
    and never reconsider (most validation patterns qualify).
 3. **Anchor both ends** (`^...$` or `matches()`) to prune the search space.
@@ -624,7 +619,7 @@ matcher = pattern.matcher(new InterruptibleCharSequence(userInput));
 | Lookahead / lookbehind | Supported | **Not** supported |
 | Possessive / atomic groups | Supported | N/A (no backtracking to prevent) |
 | ReDoS exposure | Yes — the whole point of this file | None |
-| Capture-group semantics | Leftmost-greedy, familiar | Leftmost-longest (RE2 semantics differ) |
+| Capture-group semantics | Leftmost-first, as in Perl | Leftmost-first too; leftmost-longest only with the `LONGEST_MATCH` flag |
 | Memory | Small compiled graph | Can build a large DFA for big alternations |
 | Use when | Trusted patterns needing rich features | Untrusted patterns / DoS-sensitive paths |
 

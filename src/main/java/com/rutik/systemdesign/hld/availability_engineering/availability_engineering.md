@@ -344,8 +344,7 @@ simulated, 3 replicas, 5% shared: 99.9502%
 At three replicas the two models differ by a factor of about 500 in downtime. The floor is `beta x unavailability`, or 0.05%. Two actions
 lower it: remove shared causes, or make each shared event shorter. A sixth replica does neither.
 
-Is 5% realistic? Measure it. In your incident history, divide the minutes in which all copies were down by the minutes in which any copy was
-down. Google measured this for storage nodes and found that
+Is 5% realistic? Measure it. In your incident history, divide the downtime from causes shared by all copies by the total downtime of one copy. Google measured how often storage node failures clustered and found that
 [37% of node failures were part of a burst of at least two](https://www.cs.princeton.edu/courses/archive/spring13/cos598C/Ford.pdf). In its
 model, ignoring correlation overestimated data availability by at least two orders of magnitude.
 
@@ -530,8 +529,7 @@ nobody can diagnose and patch in 10 minutes. Changes must go out one shard at a 
 
 Two rules from the article help in reviews:
 
-- **The rule of the extra nine.** A critical dependency should offer one more nine than you do. With 5 to 10 of them, each can use only a tenth
-  or a twentieth of your budget.
+- **The rule of the extra nine.** A critical dependency should offer one more nine than you do. One extra nine gives each dependency a tenth of your budget. Five such dependencies use about half, and ten use about all of it.
 - **Count each unique dependency once.** `db` and `auth` appear at two places in the graph. They fail once, so they count once.
 
 The third output line is the useful one in a design review. Five dependencies at your own target spend five times your budget. No work inside

@@ -81,7 +81,7 @@ PostgreSQL 18 (released 2025-09-25) changes three things a query tuner relies on
 
 | Change | Before 18 | From 18 | What to do differently |
 |---|---|---|---|
-| B-tree skip scan | A multicolumn index helps only when the query constrains the leading column | The scan can generate an internal equality for each distinct leading value and search the index once per value | Before adding `(b)` next to an existing `(a, b)`, check whether skip scan already serves `WHERE b = ?` |
+| B-tree skip scan | A matching B-tree can supply sort order without a leading-column filter | The scan can generate an internal equality for each distinct leading value and search the index once per value | Before adding `(b)` next to an existing `(a, b)`, check whether skip scan already serves `WHERE b = ?` |
 | `EXPLAIN ANALYZE` | Buffer counts only with `BUFFERS` | `BUFFERS` included by default; index nodes report `Index Searches: N` | Read `shared hit` / `read` on every plan; use `Index Searches` to see skip scan at work |
 | Asynchronous I/O | Synchronous reads, plus `posix_fadvise` hints | `io_method` = `worker` (default, 3 `io_workers`), `io_uring`, or `sync`; used by sequential scans, bitmap heap scans, and vacuum | Re-measure seq-scan cost before assuming an index plan wins on cold data |
 
@@ -130,9 +130,7 @@ ORDER BY order_count DESC
 LIMIT 10;
 
 -- Output. This plan is SYNTHESIZED to teach the anatomy, not captured from a server: the
--- structure, the nesting and the cost relationships are correct and internally consistent
--- (every parent's startup cost exceeds its child's total), but no run produced these exact
--- numbers. Read it for how to walk a plan; run your own for figures you intend to quote.
+-- Illustrative costs. Limit can return rows once its child starts returning rows.
 -- Note the nesting: every child sits one level deeper than its parent.
 Limit  (cost=5678.34..5678.36 rows=10) (actual time=234.123..234.125 rows=10)
   -> Sort  (cost=5678.34..5698.34 rows=8000) (actual time=234.123..234.124 rows=10)
@@ -371,7 +369,7 @@ can be issued, is a second of latency that no index will fix.
 ```
 
 The scaling behaviour is what matters more than the absolute numbers. Double the page size and
-N+1 doubles its latency; the other three do not move at all. This is why an N+1 always ships
+the N+1 query count rises from 501 to 1,001, and the batch-fetch count rises from 11 to 21. The join and subselect keep the same query count but can return more rows. This is why an N+1 always ships
 clean — with 5 rows in the dev database it costs `6 x 2 = 12` ms and nobody notices.
 
 **Why `@BatchSize` is the compromise and not the answer.** It is `1 + ceil(N/size)`, so it never
@@ -417,10 +415,10 @@ public void getUsersWithOrders_shouldNot_triggerNPlusOne() {
 -- OFFSET pagination: performance degrades with deep pages
 -- Page 1: fast
 SELECT * FROM orders ORDER BY created_at DESC LIMIT 20 OFFSET 0;
--- Page 100: slow (skip 2000 rows)
-SELECT * FROM orders ORDER BY created_at DESC LIMIT 20 OFFSET 2000;
--- Page 10000: very slow (skip 200000 rows)
-SELECT * FROM orders ORDER BY created_at DESC LIMIT 20 OFFSET 200000;
+-- Page 100 skips 1980 rows.
+SELECT * FROM orders ORDER BY created_at DESC LIMIT 20 OFFSET 1980;
+-- Page 10000 skips 199980 rows.
+SELECT * FROM orders ORDER BY created_at DESC LIMIT 20 OFFSET 199980;
 -- Database must produce rows 0-200019, then discard 0-199999
 
 -- KEYSET pagination: O(1) regardless of depth
@@ -454,11 +452,9 @@ hardware- and cache-dependent — what transfers is the *shape*, not the millise
 | `LIMIT 20 OFFSET 200000` | Index Scan | 200,020 | 200,771 | 71 ms |
 | `LIMIT 20 OFFSET 1200000` | Index Scan | 1,200,020 | 1,204,519 | 399 ms |
 | keyset, **row comparison** `(created_at, id) < (?, ?)` | Index Scan, cursor as `Index Cond` | 20 | 23 | **0.16 ms** |
-| keyset, **OR rewrite** (same cursor, same data) | Index Scan + `Filter`, 1,200,001 `Rows Removed by Filter` | 1,200,020 | 1,204,520 | **571 ms** |
+| keyset, **OR rewrite** (same cursor, same data) | Index Scan + `Filter`, about 1.2 million `Rows Removed by Filter` | 1,200,020 | 1,204,520 | **571 ms** |
 
-Two things fall out of that table. First, OFFSET is linear in the offset — cost per row is constant,
-so 6x the offset is 6x the time, and no index removes it because the rows genuinely have to be
-produced and thrown away. Second, **the row-comparison form of keyset pagination is the load-bearing
+Two things fall out of that table. First, the scan must produce and skip the offset rows. Here a sixfold offset takes about 5.6 times as long. Second, **the row-comparison form of keyset pagination is the load-bearing
 detail.** The OR rewrite is not "more readable, same effect": PostgreSQL can push `(a, b) < (?, ?)`
 into the index as an `Index Cond` and seek straight to the cursor, but it cannot do that with the
 equivalent `OR`, which degrades to scanning the index from the top and discarding 1.2M rows in a
@@ -804,7 +800,7 @@ PostgreSQL 18 adds an AIO subsystem: a backend queues several block reads and ke
 
 **Problem** (illustrative walkthrough; the numbers are internally consistent, not a published incident): An order management system had a "Get Orders with Customer Details" endpoint taking 8 seconds to return 50 orders. The dashboard auto-refreshed roughly once a second for about 200 concurrent managers, so ~200 requests/s x 51 queries per request ≈ **10,200 DB queries/s**.
 
-**Where every latency below comes from.** All of them are *derived from the query-count model*, not captured from a server, and it is worth seeing the derivation so you can check the arithmetic rather than trust the figures. The endpoint issues 51 serial round trips, and at ~10,200 queries/s the database is saturated at 85% CPU, so each round trip costs roughly `8,000ms / 51 ≈ 157ms` — overwhelmingly queueing delay, not query work. That is the single number the rest follows from, and it is also why the fixes compound: collapsing 51 round trips to 1 removes 98% of them *and* takes the database out of saturation, so the one surviving query, which now joins 50 customers, returns in ~180ms: slower than one queued lookup at 157ms, but one round trip in place of 51.
+**Where every latency below comes from.** This example assumes latency values for the original request, join, and cache path. Dividing the original 8 seconds by 51 round trips gives about 157 ms per trip if the trips account for the full time. Query count alone gives neither the revised latency nor its p99.
 
 **Investigation**:
 1. datasource-proxy logging showed 51 queries per request (50 orders + 1 for order list).

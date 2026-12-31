@@ -269,7 +269,7 @@ At 14:41, instead of starting anything, dump what is already there — the
 14:32 spike is inside the rolling 6-hour window:
 
 ```bash
-jcmd 8421 JFR.dump name=0 filename=/tmp/incident-14-32.jfr
+jcmd 8421 JFR.dump name=1 filename=/tmp/incident-14-32.jfr
 jfr print --events jdk.JavaMonitorEnter --stack-depth 64 /tmp/incident-14-32.jfr
 ```
 
@@ -340,13 +340,13 @@ that ships events to an external system would use.
 ### Programmatic Recording, scoped to one operation
 
 ```java
+import jdk.jfr.Configuration;
 import jdk.jfr.Recording;
 import java.nio.file.Path;
 
 @PostMapping("/admin/diagnose")
 public ResponseEntity<String> diagnoseSlowEndpoint() throws Exception {
-    try (Recording recording = new Recording()) {
-        recording.setSettings(Recording.getConfiguration("profile"));
+    try (Recording recording = new Recording(Configuration.getConfiguration("profile"))) {
         recording.setDuration(Duration.ofSeconds(30));
         recording.setDestination(Path.of("/tmp/admin-diagnose.jfr"));
         recording.start();
@@ -639,10 +639,10 @@ JFR's allocation events (`jdk.ObjectAllocationInNewTLAB`, etc.) tell you what is
 
 Diagnostics tooling is not guaranteed to be in a minimal image — a JRE-only image can lack `jcmd`/`jfr`, and a distroless image additionally has no shell to run them from even if they were present. The workable middle ground is a `jlink`-built custom runtime that explicitly includes the `jdk.jcmd` and `jdk.jfr` modules, or a Kubernetes ephemeral debug container attached to the misbehaving pod's namespaces. This has to be decided at image-build time — see [JVM in Containers](jvm_in_containers.md) — because discovering it during an incident means the diagnosis becomes a redeploy.
 
-**Q: Why does a custom event's `@StackTrace` annotation default to off, and when would you turn it on?**
-**Short:** Stack capture is disabled by default for custom events because it substantially increases recording size; enable it only when you need the call site.
+**Q: Does a custom event record a stack trace by default, and when would you turn that off with `@StackTrace(false)`?**
+**Short:** Yes, a custom event records a stack trace unless you turn it off; do that for frequent events, because the traces dominate the recording size.
 
-Capturing a full stack trace on every commit of a high-frequency custom event can dominate the recording's size and defeat the purpose of a low-overhead always-on recorder. `@StackTrace(true)` (or the equivalent `.jfc` setting) is worth turning on when the event fires rarely enough that the size cost is acceptable and you specifically need to know the call site, not just that the event happened — for a high-frequency event, prefer adding a labeled field over enabling the stack trace.
+Yes, `@StackTrace` defaults to `true`, and an event class without the annotation records one as well. A full stack trace on every commit of a high-frequency custom event can dominate the recording's size and defeat the purpose of a low-overhead always-on recorder, so set `@StackTrace(false)` (or the equivalent `.jfc` setting) there and add a labeled field that names the call site. Keep the trace when the event fires rarely enough that the size cost is acceptable and you need to know the call site, not just that the event happened.
 
 **Q: What is the practical difference between `default.jfc` execution sampling and JEP 520's method timing for finding a hot method?**
 **Short:** Sampling finds candidates statistically across the whole JVM; method timing gives exact counts and durations for methods you already suspect.
@@ -661,7 +661,7 @@ Execution sampling under `default.jfc` runs cheaply across every thread and surf
 - **Ship a JFR baseline in every service's JVM args**, not as an opt-in:
   `-XX:StartFlightRecording:disk=true,maxage=6h,maxsize=2g,settings=default -XX:FlightRecorderOptions:repository=/var/jfr-repo`.
 - **Add a dump-on-alert runbook step.** The on-call response to a latency
-  or error-rate alert includes `jcmd <pid> JFR.dump name=0
+  or error-rate alert includes `jcmd <pid> JFR.dump name=1
   filename=/var/jfr-out/incident-$(date +%s).jfr` as a standard step, before
   restarting or redeploying anything that would lose the window.
 - **Set a retention policy for dumped files**, separate from the rolling
@@ -695,7 +695,7 @@ Execution sampling under `default.jfc` runs cheaply across every thread and surf
 ## 14. Case Study
 
 **Symptom.** A payment-processing service serving p50 latency around 40ms
-intermittently spiked to 2-3 second p99 latency for 30-90 second windows,
+intermittently spiked to 2.1-3.4 second p99 latency for 30-90 second windows,
 roughly twice a week, with no reliable trigger — load testing at 3x
 production traffic in staging never reproduced it.
 
@@ -713,7 +713,7 @@ next occurrence instead of starting anything new.
 **The third incident.** The alert fired at 03:14. The on-call dumped the
 already-running recording:
 ```bash
-jcmd 14203 JFR.dump name=0 filename=/var/jfr-out/incident-0314.jfr
+jcmd 14203 JFR.dump name=1 filename=/var/jfr-out/incident-0314.jfr
 ```
 Analysis (`jfr print --events jdk.JavaMonitorEnter --stack-depth 64`) showed
 a `jdk.JavaMonitorEnter` spike overlapping the latency window exactly: 340

@@ -53,7 +53,7 @@ expect 5 b2+b4+b5+b7+b10 orange
 expect 6 b0+b1+b3+b6+b8+b9 green
 
 > In order again, the five come last. Place 99 is one: p99 stays at 400 ms.
-quote at a 95% hit rate the 99th percentile request is a miss by definition
+quote In this case every miss was slower than every hit, so the 99th percentile request fell in the miss path
 set h "place"
 move b3 2.05,1.38
 move b6 2.05,1.6

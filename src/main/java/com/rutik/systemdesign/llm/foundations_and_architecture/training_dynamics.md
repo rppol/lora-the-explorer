@@ -41,7 +41,7 @@ Key insight: muP (Maximal Update Parametrization) is the most important practica
 
 **Critical batch size:** There exists a batch size beyond which additional parallelism yields diminishing returns — increasing batch further doesn't help (and may hurt) convergence. Below the critical batch size, gradient noise from mini-batching is "useful" — it acts as implicit regularization. Above it, the gradient is essentially a noise-free estimate of the true gradient, and the model learns the same amount per gradient update regardless of further batch size increase.
 
-**BF16 vs FP16:** BF16 uses 1 sign bit + 8 exponent bits + 7 mantissa bits (same exponent range as FP32). FP16 uses 1 + 5 + 10. The exponent range determines the maximum representable value. FP16 max: ~65,504; BF16 max: ~3.39×10^38. FP16's narrow range bites at both ends: the *underflow* side is the more common failure (small gradients flush to zero, which is why FP16 needs dynamic loss scaling at all), and the overflow side shows up in unscaled dot-product accumulations and in growing weight/activation magnitudes late in training. BF16 has the same dynamic range as FP32, so neither happens; the price is 3 fewer mantissa bits.
+**BF16 vs FP16:** BF16 uses 1 sign bit + 8 exponent bits + 7 mantissa bits (same exponent range as FP32). FP16 uses 1 + 5 + 10. The exponent range and the fraction width set the maximum value. FP16 max: ~65,504; BF16 max: ~3.39×10^38. FP16's narrow range bites at both ends: the *underflow* side is the more common failure (small gradients flush to zero, which is why FP16 needs dynamic loss scaling at all), and the overflow side shows up in unscaled dot-product accumulations and in growing weight/activation magnitudes late in training. BF16 has about the same range as FP32 and can still overflow or underflow. Its seven fraction bits give it less precision than FP16 or FP32.
 
 **muP (Maximal Update Parametrization):** Standard initialization and learning rate parametrization causes features and weights to scale with model width — hyperparameters that work for a 100M model don't work for a 7B model. muP reparametrizes so that updates are of the same magnitude at any width, enabling hyperparameter transfer across model scales.
 
@@ -225,14 +225,14 @@ moves late in training are large multiplicative changes in the model's uncertain
 | `-(1/N) * sum` | Negate (so lower is better) and average over tokens, making loss batch-size independent |
 | `loss` | Mean surprise in nats. `0.0` = perfect prediction; every extra nat is one `e`-fold more uncertainty |
 | `exp(loss)` | Perplexity — the effective branching factor, expressed in tokens |
-| `ln(V)` | Loss of a model guessing uniformly over a `V`-token vocabulary; the untrained ceiling |
+| `ln(V)` | Loss of a model guessing uniformly over a `V`-token vocabulary |
 
 **Walk one example.** Push this file's own loss values through `exp` and the training curve turns
 into a count of plausible next tokens:
 
 ```
                      loss (nats)   exp(loss) = perplexity   effectively choosing among
-  untrained (V=128K)    11.76           128,000.0           the entire 128K vocabulary
+  uniform (V=128K)      11.76           128,000.0           the entire 128K vocabulary
   step 2001              3.20                24.5           ~25 plausible next tokens
   step 50000             2.80                16.4           ~16 plausible next tokens
   step 51342             2.76                15.8           baseline just before the spike
@@ -246,7 +246,7 @@ into a count of plausible next tokens:
 
 The last two lines are the reason the §14 outcome cares about `2.31` vs the projected `2.28`:
 `exp(2.31) / exp(2.28) = exp(0.03) = 1.030`, a 3.0% higher branching factor — small, but a real
-model-quality gap bought by 200 wasted steps.
+model-quality gap in the case study.
 
 ### Learning Rate Warmup Theory
 
@@ -369,9 +369,7 @@ works unchanged under muP, where each group has a different base LR (§6, `get_m
 
 Two things fall out of the numbers. The cosine is deliberately *flat at both ends*: a quarter of the
 way through decay the LR has only dropped 12.7%, so most of training happens near peak, and the last
-stretch crawls so late updates barely move the weights. And the warmup is 2,000 steps out of 238,418
-— 0.84% of the run, matching the `max(1000, 0.01 * total_steps) = max(1000, 2384) = 2384` heuristic
-in Pitfall 3 to within a rounding.
+stretch crawls so late updates barely move the weights. The warmup is 2,000 steps, or 0.84% of the run. The heuristic in Pitfall 3 gives about 2,384 steps, so this warmup is about 16% shorter.
 
 ### Loss Spike Detection and Recovery
 
@@ -554,14 +552,9 @@ signal, not just a safety mechanism.
     total_norm = 4.8                       > max_norm 1.0 ?  YES
     scale = 1.0 / 4.8 = 0.2083
     every gradient shrinks to 20.83% of its length
-    effective LR for this one step = 3.0e-4 x 0.2083 = 6.25e-05
 ```
 
-Clipping did not *stop* the spike — the loss still went `2.76 -> 8.3` on the next step. What it did
-was cap the damage of one 4.8-norm step to the size of a 1.0-norm step, which is why the run
-recovered in 600 steps instead of diverging. Note also the last line: a step that clips at `4.8`
-silently trains at a 4.8x smaller learning rate. If clipping fires on most steps, the configured
-peak LR is fiction — that is the clip-fraction warning in §12.
+Clipping did not *stop* the spike — the loss still went `2.76 -> 8.3` on the next step. The clip caps the raw gradient norm at 1.0. AdamW uses that gradient to update both moments and applies weight decay separately. Frequent clipping means the optimizer often receives a rescaled gradient.
 
 **Read it like this.** The spike detector in `detect_gradient_spike` is a rolling-baseline rule:
 
@@ -656,12 +649,11 @@ def compare_floating_point_formats() -> None:
 
     Key difference: BF16 has the SAME exponent range as FP32
     FP16 max value: 2^15 × (2 - 2^{-10}) ≈ 65,504
-    BF16 max value: 2^127 × (2 - 2^{-7}) ≈ 3.39×10^38  (same as FP32)
+    BF16 max value: 2^127 × (2 - 2^{-7}) ≈ 3.3895×10^38
 
     Production implications:
     - Unscaled dot products grow with d_k. A pathological pre-softmax
-      accumulation can leave FP16's 65,504 ceiling; BF16 cannot overflow
-      anywhere FP32 would not.
+      accumulation can exceed FP16's limit of 65,504. BF16 has a higher limit.
     - Underflow is the more common FP16 failure: small gradients flush to
       zero, which is exactly why FP16 needs dynamic loss scaling and BF16
       does not.
@@ -1252,9 +1244,9 @@ QK-norm applies a per-head RMSNorm or LayerNorm to the query and key vectors bef
 The critical batch size is the point at which increasing batch size no longer improves convergence per gradient update. Below the critical batch, stochastic gradient estimates are noisy — each mini-batch gives a different gradient direction. Averaging more samples (larger batch) gives a better gradient estimate, and each step makes more progress. Above the critical batch, the gradient estimate is essentially noise-free — it closely approximates the true full-batch gradient. Additional samples provide redundant signal; doubling the batch from 1M tokens to 2M tokens doubles the compute cost per step but provides no additional gradient information per step. The linear scaling rule (double batch → double LR) is valid below and at the critical batch but fails above it (the LR increase is not justified by noise reduction). For GPT-3-class models, the critical batch is approximately 1-3 million tokens; for 70B models, ~2-5 million tokens. LAMB addresses this by adjusting LR per layer based on gradient-to-weight ratio, enabling effective training at larger batches.
 
 **Q: Explain BF16 vs FP16 for LLM training. Why is BF16 preferred?**
-**Short:** BF16 matches FP32's exponent range so it cannot overflow where FP32 would not, while FP16's narrow range forces risky dynamic loss scaling.
+**Short:** BF16 has a much wider range than FP16, which reduces the need for loss scaling.
 
-BF16 (brain floating point 16) and FP16 both use 16 bits but allocate exponent bits differently. BF16: 1 sign + 8 exponent + 7 mantissa bits. FP16: 1 sign + 5 exponent + 10 mantissa bits. The exponent determines the maximum representable value: FP16 max ≈ 65,504; BF16 max ≈ 3.39×10^38 (identical to FP32). LLM training produces numerical values that can approach or exceed FP16's range in several places: (1) unscaled dot-product accumulations grow with d_k and with activation magnitude; (2) gradient AllReduce across 1024+ GPUs accumulates values that can exceed 65K; (3) some model weights and activations grow during training beyond FP16 range. Note the softmax itself is not one of these places — every correct implementation subtracts the row max before exponentiating, so `exp()` never sees a large logit. BF16 never overflows for any value that FP32 would handle. The cost: BF16 has 7 mantissa bits vs FP16's 10 — lower precision in the significant digits. In practice, this precision difference does not matter for training because the important quantity (gradient direction) is determined by the exponent, not the mantissa. FP16 also requires dynamic loss scaling (multiplying loss by 128-512 before backward, dividing gradients after) to prevent underflow — this adds complexity and can fail silently. BF16 requires no loss scaling.
+BF16 (brain floating point 16) and FP16 both use 16 bits but allocate exponent bits differently. BF16: 1 sign + 8 exponent + 7 mantissa bits. FP16: 1 sign + 5 exponent + 10 mantissa bits. The exponent range and the fraction width set the maximum value: FP16 max ≈ 65,504; BF16 max ≈ 3.3895×10^38, compared with 3.4028×10^38 for FP32. LLM training produces numerical values that can approach or exceed FP16's range in several places: (1) unscaled dot-product accumulations grow with d_k and with activation magnitude; (2) gradient AllReduce across 1024+ GPUs accumulates values that can exceed 65K; (3) some model weights and activations grow during training beyond FP16 range. Note the softmax itself is not one of these places — every correct implementation subtracts the row max before exponentiating, so `exp()` never sees a large logit. BF16 can overflow near its upper limit. Its seven fraction bits give it less precision than FP16. FP16 also requires dynamic loss scaling (multiplying loss by 128-512 before backward, dividing gradients after) to prevent underflow — this adds complexity and can fail silently. BF16 requires no loss scaling.
 
 **Q: What is muP and how does it enable hyperparameter transfer across model scales?**
 **Short:** muP rescales initialization and learning rate by width so updates stay the same magnitude at any scale, letting hyperparameters transfer zero-shot from a small proxy.
@@ -1324,7 +1316,7 @@ Three categories of data quality issues that cause training spikes: (1) Binary-e
 **Q: What does gradient clipping actually do in LLM training, and how do you choose and monitor the threshold?**
 **Short:** Global-norm clipping rescales the whole gradient vector to a fixed length above a threshold, and the clip fraction, not the number itself, signals problems.
 
-A: Global-norm clipping rescales the whole gradient vector when its L2 norm exceeds `max_norm`, changing the step SIZE but never its direction. It computes that norm over ALL parameters' gradients concatenated and, if it exceeds `max_norm` (almost universally 1.0 for LLM pre-training), scales by `max_norm / total_norm` — which is why it is not equivalent to per-element clamping (`clip_value`), which distorts direction and is rarely used. Its job is damage control for the heavy-tailed gradient-noise distribution of transformer training: one bad batch (corrupted document, rare-token burst) can produce a gradient 100x normal and launch the loss spike cycle. The threshold itself is barely a hyperparameter — what matters is the clip FRACTION: healthy runs clip on roughly 1-5% of steps; clipping nearly every step means the effective LR is silently `max_norm/norm` times smaller than configured and something upstream is wrong (LR too high, warmup too short, bad data shard); clipping never means the threshold is so loose it is decorative. Log `total_norm` pre-clip every step — its rolling-average spike is the earliest observable warning before a visible loss spike, and post-mortems of divergence almost always start from that time series.
+A: Global-norm clipping rescales the whole gradient vector when its L2 norm exceeds `max_norm`, changing the raw gradient length and preserving its direction. It computes that norm over ALL parameters' gradients concatenated and, if it exceeds `max_norm` (almost universally 1.0 for LLM pre-training), scales by `max_norm / total_norm` — which is why it is not equivalent to per-element clamping (`clip_value`), which distorts direction and is rarely used. Its job is damage control for the heavy-tailed gradient-noise distribution of transformer training: one bad batch (corrupted document, rare-token burst) can produce a gradient 100x normal and launch the loss spike cycle. The threshold itself is barely a hyperparameter — what matters is the clip FRACTION: healthy runs clip on roughly 1-5% of steps; clipping nearly every step means most raw gradients are rescaled. Check the learning rate, warmup, and data; clipping never means the threshold is so loose it is decorative. Log `total_norm` pre-clip every step — its rolling-average spike is the earliest observable warning before a visible loss spike, and post-mortems of divergence almost always start from that time series.
 
 ---
 
@@ -1398,8 +1390,7 @@ for i, doc in enumerate(batch['documents']):
 
 **Recovery:**
 
-1. Roll back to checkpoint at step 51200 (200 steps lost. At 6 x 7e9 x 4.19e6 = 1.76e17 FLOPs
-   per step and 64 A100s delivering ~9.0e15 FLOPS at 45% MFU, that is ~20s/step, so ~1.1 hours)
+1. Roll back from step 51,343 to checkpoint 51,200. At 20 s per step, 143 lost steps take about 48 minutes.
 2. Block document from training: `filtered_shards.add("shard_0847.jsonl:doc_91234")`
 3. Resume with LR at 50% for 200 steps then return to schedule
 4. Add binary content filter: `is_binary = sum(ord(c) > 127 for c in doc) / len(doc) > 0.3`
@@ -1433,8 +1424,8 @@ def data_quality_filter(doc: str, ppl_model) -> bool:
 - Recovered within 600 steps after rollback
 - No further spikes in remaining 185K steps
 - Final loss: 2.31 (vs expected 2.28 from scaling law projection)
-- Loss gap attributable to: ~200 wasted steps + LR disruption = 0.03 loss units
-- Total cost of incident: ~$210 GPU compute (200 steps × 20s = 1.1h × 64 A100s × $3/h)
+- Final loss exceeds the projection by 0.03 loss units.
+- Compute cost of lost steps: about $153 (143 × 20 s × 64 GPUs at $3 per GPU-hour).
 - Cost if not caught early (run diverged and had to be redone from step 200K):
   200,000 steps × 20s = 1,111 h × 64 × $3/h ≈ $213K
 

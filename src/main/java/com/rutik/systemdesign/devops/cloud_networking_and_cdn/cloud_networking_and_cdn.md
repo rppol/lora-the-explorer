@@ -386,10 +386,10 @@ Two pieces of arithmetic sit underneath every `default_ttl` and cache-key decisi
 ```
 origin requests = (1 - h) x total requests          where h = cache hit ratio
 origin offload  = 1 / (1 - h)                       how many times smaller the origin load is
-hit ratio       h = 1 - 1 / (lambda x TTL)          lambda = requests/sec for one object at one edge
+hit ratio       h = (lambda x TTL) / (1 + lambda x TTL)
 ```
 
-**What this actually says.** "The origin only sees the misses, and an object only misses once per TTL window per edge — so the more requests that arrive inside one TTL, the closer the hit ratio gets to 1."
+For the hit-ratio formula, assume Poisson arrivals, immediate fills, no early eviction, and a TTL that starts at fill. Each cycle starts with one miss and then serves an average of `lambda × TTL` hits.
 
 The second line is the one people misjudge. Hit ratio feels linear but offload is a reciprocal, so the last few percentage points do almost all the work: going from 90% to 99% does not buy you 10% more, it buys you 10x more.
 
@@ -400,7 +400,7 @@ The second line is the one people misjudge. Hit ratio feels linear but offload i
 | `1 / (1 - h)` | Origin offload factor: how many edge requests each origin request now covers |
 | `lambda` | Request rate for one object at one edge location, per second |
 | `TTL` | How long the edge is allowed to reuse the cached copy (`default_ttl`, seconds) |
-| `lambda x TTL` | Requests arriving per TTL window — of which exactly one is a miss |
+| `lambda x TTL` | Expected hits between the fill and expiry |
 
 **Walk one example.** A site serving 100M requests/day, at the hit ratios this module names:
 
@@ -418,14 +418,14 @@ The section 14 team pushed static hit ratio "above 90%", which is the row that t
 **Walk one more.** Now the TTL relation, using this config's `default_ttl = 86400` (1 day) versus the 60s TTL from pitfall 4, for one object at one edge:
 
 ```
-   lambda (req/s)     TTL (s)     lambda x TTL     h = 1 - 1/(lambda x TTL)
+   lambda (req/s)     TTL (s)     lambda x TTL     h = lambda x TTL / (1 + lambda x TTL)
         2.00           86400          172800              99.9994%
         2.00            3600            7200              99.9861%
-        2.00              60             120              99.1667%
-        0.05              60               3              66.6667%
+        2.00              60             120              99.1736%
+        0.05              60               3              75.0000%
 ```
 
-A hot object is insensitive to TTL — at 2 req/s even a 60s TTL still hits 99.17%. A cold object is where TTL decides everything: at 0.05 req/s (one request every 20s), a 60s TTL yields only 3 requests per window, so 1 in 3 is a miss and the hit ratio collapses to 66.67%. This is why long TTLs plus versioned URLs (the section 8 "cache forever" row) matter most for the long tail, not for your homepage.
+At 2 requests per second, a 60-second TTL yields about 99.17% hits in this model. At 0.05 requests per second, it yields three hits per miss on average, or 75% hits.
 
 ### Origin Shield: one cache tier in front of the origin
 
@@ -783,7 +783,7 @@ flowchart LR
     class C frozen
 ```
 
-*A is peered with B, and B is peered with C, but A still cannot reach C — peering never forwards traffic through an intermediate VPC. Only a Transit Gateway (the hub-and-spoke diagram in section 5) gives every VPC transitive reachability.*
+*A is peered with B, and B is peered with C, but A still cannot reach C — peering never forwards traffic through an intermediate VPC. A Transit Gateway can provide transitive routes between attached VPCs. Cloud WAN can also provide transitive routing within a segment.*
 
 ```hcl
 # BROKEN: peer A<->B and B<->C, then expect A to reach C through B
@@ -850,7 +850,7 @@ average client blackhole    = detection + TTL / 2   (record changes land uniform
         60            60s =  1m            30s = 0.5m              60x faster
 ```
 
-Dropping the TTL from 3600s to 60s is a 60x improvement in the failover bound, which is the DNS part of the section 14 result. But note the floor: 60s of stale answers come on top of the detection time, and a faster health check does not make that part smaller. An anycast proxy removes the TTL term completely, because the IP address does not change. Detection time still applies to both designs, and section 4 gives the numbers.
+Dropping the TTL from 3,600 to 60 seconds cuts the maximum DNS cache wait by a factor of 60. After the record changes, the remaining cache wait is up to 60 seconds, or 30 seconds on average in this model. A 30-second detection time brings the worst case to about 90 seconds. An anycast proxy removes the TTL term completely, because the IP address does not change. Detection time still applies to both designs, and section 4 gives the numbers.
 
 
 **Pitfall 5: Origin Shield turned on for an API.** A team enables Origin Shield on every origin, including a JSON API that sends `Cache-Control: no-store`. The API's hit ratio stays at 0%, but every request now pays the shield charge and takes one more hop. FIX: enable the shield only on origins with cacheable content and a real duplicate-fetch problem, set its Region to the origin's Region, and confirm the gain with `OriginShieldHit` counts in the standard logs before you keep it.

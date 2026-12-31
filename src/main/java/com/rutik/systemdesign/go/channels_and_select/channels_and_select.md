@@ -8,10 +8,9 @@ A channel is a typed, thread-safe queue with a lock, a ring buffer, and two wait
 interesting half of it is the wait queues, not the buffer. `make(chan T, n)` allocates a single
 `runtime.hchan` struct on the heap holding a `qcount`, a `dataqsiz`, a pointer to an `n`-element
 circular buffer, `sendx` and `recvx` indices, a `closed` flag, a `sendq`, a `recvq`, and a
-`runtime.mutex`. Every send and every receive takes that mutex. Channels are not lock-free; they are a
-mutex-protected queue with a scheduler integration bolted on, and the scheduler integration is the whole
-value proposition. When a receiver has to wait, it does not spin and it does not block a thread — it
-wraps itself in a `sudog`, links that onto `recvq`, and calls `gopark`, freeing its OS thread entirely.
+`runtime.mutex`. A send or receive that transfers a value takes the channel lock.
+A nonblocking attempt can return without it. A receiver that waits links a `sudog` onto
+`recvq` and calls `gopark`, so the thread can run other goroutines.
 
 The unbuffered channel is the primitive worth understanding first, because it is not a queue with
 capacity zero — it is a **rendezvous**. Both parties block until both are present, and when they meet,
@@ -72,12 +71,13 @@ buffer capacity = burst you can absorb without blocking the producer
 
   make(chan Event, 6000) x 48 bytes per Event =  288 KB   -> cheap, absorbs the burst
   make(chan Event, 10)                        -> producer blocks after 5 ms of the burst
-  make(chan Event, 1000000)                   -> 48 MB, and 100 seconds of hidden latency
-                                                 before anyone notices the consumer is behind
+  make(chan Event, 1000000)                   -> 48 MB, takes 500 s of surplus to fill, and
+                                                 then holds 100 s of work for the consumer
 ```
 
 The last line is the real trap. An enormous buffer does not make the system faster; it makes the system
-**lie to you for 100 seconds** and then fall over with 48 MB of stale events that are now useless.
+**lie to you for 500 seconds** while it fills, and then fall over with 48 MB of stale events. A full
+buffer means that each new event waits 100 seconds for its turn.
 
 ---
 
@@ -88,9 +88,9 @@ Both goroutines must arrive. The value is copied straight from the sender's stac
 destination via `sendDirect`, bypassing any buffer. A completed unbuffered send therefore establishes
 happens-before in both directions.
 
-**2. Every channel operation takes the channel's lock.**
-`hchan` has a `runtime.mutex`. There is no lock-free fast path. This is the single most important fact
-for reasoning about channel performance against a `sync.Mutex` or an atomic.
+**2. A value transfer or close takes the channel lock.**
+A nonblocking attempt can return without the lock, and `len` and `cap` skip it. A nil
+channel has no lock.
 
 **3. Closing is a broadcast, not a destructor.**
 `close(ch)` sets a flag and wakes **every** goroutine parked in `recvq` and `sendq`. Receivers get the
@@ -191,10 +191,10 @@ Alignment carries the meaning, so this one stays ASCII.
    |    closed   = 0                                                   |
    |    sendx    = 4          <- next slot to write                    |
    |    recvx    = 1          <- next slot to read                     |
-   |    lock     = mutex      <- EVERY operation takes this            |
+   |    lock     = mutex      <- value transfers and close take it    |
    |    buf ----------------------+                                    |
-   |    recvq  [ sudog ] -> nil   |   goroutines parked waiting to recv |
-   |    sendq  [ sudog ] -> nil   |   goroutines parked waiting to send |
+   |    recvq  -> nil (nobody)    |   goroutines parked waiting to recv |
+   |    sendq  -> nil (nobody)    |   goroutines parked waiting to send |
    +------------------------------|------------------------------------+
                                   v
              index   0      1      2      3      4      5
@@ -347,7 +347,7 @@ type hchan struct {
 `make(chan T, n)` performs exactly one allocation when `T` contains no pointers (the `hchan` header and
 the buffer are allocated contiguously), and two otherwise. `cap` is fixed at creation; there is no
 `append` for channels. `len(ch)` returns `qcount` and `cap(ch)` returns `dataqsiz`, both read without
-the lock — which is why both are advisory only, as §6.9 explains.
+the lock — which is why `len` is advisory only, as §6.9 explains. `cap` never changes.
 
 ### 6.2 The `sudog`
 
@@ -579,8 +579,6 @@ leak in Go, and it is invisible in a heap profile because the goroutine is idle.
 // The choice among READY cases is uniform random, not source order.
 func demo() {
     a, b := make(chan int, 1), make(chan int, 1)
-    a <- 1
-    b <- 2
     counts := map[string]int{}
     for range 10000 {
         a <- 1
@@ -601,7 +599,7 @@ func demo() {
         default:
         }
     }
-    fmt.Println(counts) // roughly map[a:5000 b:5000], never map[a:10000 b:0]
+    fmt.Println(counts) // The counts usually cluster around 5,000 each.
 }
 ```
 
@@ -612,7 +610,8 @@ evaluation would cause.
 **Priority requires nesting**, since the language gives you none:
 
 ```go
-// Drain urgent completely before touching normal.
+// Take normal only when urgent was empty at the first check. If both arrive
+// while the inner select waits, either one can win.
 for {
     select {
     case job := <-urgent:
@@ -866,7 +865,7 @@ for range runtime.GOMAXPROCS(0) {
 }
 go func() { wg.Wait(); close(results) }()    // one closer, after all senders finish
 
-// FAN-OUT / FAN-IN with cancellation, no leaks.
+// FAN-OUT / FAN-IN with a cancellable send. The producer must close in.
 func fanOut(ctx context.Context, in <-chan Job, n int) <-chan Result {
     out := make(chan Result)
     var wg sync.WaitGroup
@@ -886,8 +885,9 @@ func fanOut(ctx context.Context, in <-chan Job, n int) <-chan Result {
 }
 ```
 
-Every one of those has the same two properties: exactly one goroutine closes each channel, and every
-blocking send sits in a `select` with a cancellation case. Those two rules eliminate most channel bugs.
+Nobody closes the semaphore. In both pools exactly one goroutine closes the output channel, after all
+senders finish. `fanOut` can cancel its output send. Add cancellation cases to the worker pool's result send
+and the semaphore's token acquisition when the consumer can leave early.
 
 ### 6.14 When a channel is the wrong tool
 
@@ -950,8 +950,8 @@ accumulating a backlog, which is the behaviour a scraper wants.
 |---|---|---|
 | Semantics | Rendezvous: sender blocks until a receiver takes it | Sender blocks only when the buffer is full |
 | Backpressure | Immediate and exact | Delayed by `cap` items |
-| Copies of the value | One, stack to stack | Two, sender to buffer to receiver |
-| Latency | Lowest for a handoff — no buffer hop | One extra copy |
+| Copies of the value | One, stack to stack | Two through the buffer, one when a receiver is already waiting |
+| Latency | Lowest for a handoff — no buffer hop | One extra copy when the value goes through the buffer |
 | Failure mode | Deadlock when one side is missing, and it is loud | Silent lag, then a burst of stale work |
 | Debuggability | The stack trace points at the blocked send | Queue depth hides the problem until it overflows |
 | Right for | Handoffs, synchronisation, strict backpressure | Burst absorption, semaphores, decoupling rates |
@@ -1055,9 +1055,11 @@ type service struct {
 }
 
 func (s *service) Shutdown() {
-    s.once.Do(func() { close(s.done) })   // idempotent: two Shutdown calls are safe
-    s.wg.Wait()                           // every sender has now returned
-    close(s.events)                       // one closer, after all senders are done
+    s.once.Do(func() {                    // idempotent: two Shutdown calls are safe
+        close(s.done)
+        s.wg.Wait()                       // every sender has now returned
+        close(s.events)                   // one closer, after all senders are done
+    })
 }
 
 func (s *service) consumePartition(p int) {
@@ -1149,10 +1151,11 @@ traffic spike, and the events it eventually processed were up to two minutes sta
 real-time alerting it fed.
 
 At 8,000 events/s with a consumer handling 7,500/s, a million-item buffer takes 33 minutes to fill, at
-which point it holds 48 MB of events averaging 16 minutes old. The buffer did not fix the imbalance; it
+which point it holds 48 MB of events averaging about a minute old, and each new event waits 133 seconds
+for its turn. The buffer did not fix the imbalance; it
 converted an immediate, visible symptom into a delayed, invisible one.
 
-The fix was a buffer of 8,000 — one second of surplus — plus a queue-depth metric and an alert:
+The fix was a buffer of 8,000 — 16 seconds of surplus, and about one second of lag when full — plus a queue-depth metric and an alert:
 
 ```go
 // Export the depth so the imbalance is visible BEFORE the buffer fills.
@@ -1183,7 +1186,6 @@ for {
 ```
 
 ```go
-// FIX: one Timer for the life of the loop, Reset per iteration. Zero allocations.
 t := time.NewTimer(10 * time.Millisecond)
 defer t.Stop()
 for {
@@ -1198,6 +1200,9 @@ for {
 }
 ```
 
+Reuse one timer and reset it after each flush. In the old loop, arrivals less than 10 ms apart
+can postpone a flush indefinitely.
+
 **Impact:** allocation rate fell 22%, GC cycles per minute went from 41 to 9, and p99 dropped 8 ms.
 Note that since timers became eagerly collectable when unreachable `[1.23]` this is an *allocation*
 problem rather than the far worse retention problem it once was — a `time.After(1 * time.Hour)` in a
@@ -1210,8 +1215,7 @@ dispatchers passed the check and only one got the item; the other blocked foreve
 holding a database transaction open. Connection-pool exhaustion followed within ninety seconds.
 
 `len(ch)` reads `qcount` without the lock, so it is a time-of-check-to-time-of-use race by construction.
-The correct non-blocking receive is `select` with `default`, which does the check and the take under one
-lock acquisition. **Impact:** the incident recurred four times over two months before the pattern was
+Use `select` with `default` to receive without waiting. A value transfer takes the channel lock. **Impact:** the incident recurred four times over two months before the pattern was
 recognised; a three-line change ended it. Keep `len(ch)` for metrics only.
 
 ---
@@ -1305,7 +1309,7 @@ The per-item cost is essentially unchanged: the same lock, the same copy, the sa
 is that the sender only blocks once `qcount` reaches `dataqsiz`, so a buffer of N absorbs a burst of N
 items before the producer feels the consumer's rate. Size it from that: surplus rate multiplied by the
 number of seconds of burst you intend to absorb. An oversized buffer is actively harmful because it
-hides a rate imbalance — a million-item buffer on an 8,000/s stream takes half an hour to fill and then
+hides a rate imbalance — a million-item buffer between an 8,000/s stream and a 7,500/s consumer takes half an hour to fill and then
 hands you megabytes of stale, useless work along with an out-of-memory kill. Default to unbuffered, and
 add capacity only when you can state the burst in items.
 
@@ -1361,7 +1365,7 @@ anything unusual, and only shows up in the goroutine profile as thousands of sta
 that never reallocates, with `sendx` and `recvx` wrapping modulo `dataqsiz`. `sendq` and `recvq` are
 linked lists of `sudog` structs, each representing one parked goroutine and carrying a pointer to that
 goroutine's value or destination. The `lock` is the fact people most often get wrong in interviews:
-channels are not lock-free, every single operation acquires that mutex, and that is precisely why a
+a send or receive that transfers a value acquires that mutex, which is why a
 channel costs several times more than a `sync.Mutex` for guarding a simple counter. An
 unbuffered channel has `dataqsiz == 0` and `buf == nil`, so it is only the two wait queues and the lock.
 
@@ -1438,8 +1442,7 @@ is the most common way a hand-rolled actor dies in production.
 `cap` is set at `make` time and never changes, so it is always safe. `len` returns `qcount` with no
 synchronisation, which makes `if len(ch) > 0 { v := <-ch }` a textbook time-of-check-to-time-of-use
 race: two goroutines can both pass the check while only one gets the item, and the loser blocks forever
-on a channel it believed was non-empty. The correct non-blocking receive is a `select` with a `default`,
-which performs the check and the take under a single lock acquisition. Keep `len(ch)` for observability
+on a channel it believed was non-empty. Use `select` with `default` to receive without waiting. A value transfer takes the channel lock. Keep `len(ch)` for observability
 — exporting queue depth as a metric is exactly what it is good for, and it is the number that reveals a
 slow consumer before the buffer overflows.
 
@@ -1603,28 +1606,33 @@ func (w *writer) run() {
 // in pipeline order so no downstream stage is starved before it drains.
 type pipeline struct {
     raw, valid, enriched chan Order
-    done                 chan struct{}
+    done                 chan struct{}   // tells the readers to stop
+    abort                context.CancelFunc // cancels the ctx that validators and enrichers send under
     writerDone           chan struct{}   // closed by the single writer when it returns
     once                 sync.Once
     readers, validators, enrichers sync.WaitGroup
 }
 
 func (p *pipeline) Shutdown(ctx context.Context) error {
-    p.once.Do(func() { close(p.done) })   // idempotent broadcast to every sender
+    p.once.Do(func() { go p.closeStages() }) // idempotent: a second call only waits
 
+    select {
+    case <-p.writerDone:
+        return nil
+    case <-ctx.Done():
+        p.abort()
+        return ctx.Err()
+    }
+}
+
+func (p *pipeline) closeStages() {
+    close(p.done)
     p.readers.Wait()
     close(p.raw)                          // all readers have returned
     p.validators.Wait()
     close(p.valid)                        // all validators have returned
     p.enrichers.Wait()
     close(p.enriched)                     // all enrichers have returned
-
-    select {
-    case <-p.writerDone:
-        return nil
-    case <-ctx.Done():
-        return ctx.Err()                  // bounded shutdown, not an unbounded wait
-    }
 }
 
 func (r *reader) run() {
@@ -1641,7 +1649,8 @@ func (r *reader) run() {
 
 ```go
 // FIX #2: nil out a closed input so its case leaves the poll order, and use
-// the nil-ness as the loop's own termination condition.
+// the nil-ness as the loop's own termination condition. It does not watch `done`:
+// it must drain both inputs before it returns, or a deploy loses orders.
 func (e *enricher) run() {
     defer e.wg.Done()
     prio, norm := e.priority, e.normal
@@ -1659,8 +1668,6 @@ func (e *enricher) run() {
                 continue
             }
             e.send(o)
-        case <-e.done:
-            return
         }
     }
 }
@@ -1670,7 +1677,7 @@ func (e *enricher) run() {
 func (e *enricher) send(o Order) {
     select {
     case e.out <- enrich(o):
-    case <-e.done:
+    case <-e.ctx.Done():                  // set by abort, after the shutdown deadline
     }
 }
 ```
@@ -1710,10 +1717,13 @@ func (w *writer) run() {
 }
 ```
 
+The deadline bounds `Shutdown`'s wait. To bound cleanup, pass a cancellable context to
+`consume` and `flush` too, and make both return on cancellation.
+
 **Step 4 — one more thing the fix exposed.** With the panics gone, the team discovered that `raw` had
-been declared `make(chan Order, 500000)`. Under a partition-rebalance spike the buffer filled with two
-minutes of orders, and the writer was persisting stale prices. They resized it to 25,000 — about one
-second of surplus at peak — and exported the depth:
+been declared `make(chan Order, 500000)`. During a partition rebalance, orders reached the buffer at about 500,000 per two minutes.
+The buffer filled, and the writer stored stale prices. The team cut the capacity to 25,000
+(about six seconds of arrivals at that rate) and exported the depth:
 
 ```go
 // Queue depth is the metric that reveals a rate imbalance BEFORE the buffer
@@ -1743,7 +1753,7 @@ func (p *pipeline) observe() {
 | GC cycles per minute | 38 | 11 |
 | p99 end-to-end latency | 340 ms | 61 ms |
 | Worst observed order staleness | 118 s | 1.4 s |
-| Shutdown time | unbounded | under 4 s, bounded by context |
+| Time spent waiting in `Shutdown` | unbounded | under 4 s, bounded by context |
 
 **What the team took away.**
 
@@ -1755,6 +1765,6 @@ func (p *pipeline) observe() {
 3. **Close stages in pipeline order, upstream first**, and only after that stage's senders have all
    returned. Closing everything at once starves stages that still had work buffered.
 4. **A buffer is a decision about how long you are willing to be lied to.** 500,000 items hid a
-   two-minute lag; 25,000 items surfaced it in one second. Export depth and alert on it.
+   two-minute lag; 25,000 items surfaced it in seconds. Export depth and alert on it.
 5. **Every blocking channel operation needs a cancellation case.** Three of the four bugs above were
    really one bug wearing different clothes: a goroutine with no way out.

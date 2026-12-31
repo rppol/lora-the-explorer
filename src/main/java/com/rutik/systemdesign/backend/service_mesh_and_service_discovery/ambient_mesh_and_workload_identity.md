@@ -6,7 +6,7 @@ Sidecar mode answers "how do I mesh a service" with one proxy per pod. Ambient m
 
 ## 1. Concept Overview
 
-Ambient mode splits the sidecar's two jobs — L4 transport security and L7 traffic management — into two independently deployed, independently scaled proxies. A per-node **ztunnel** handles mTLS, L4 authorization, and telemetry for every pod on its node, with no proxy running inside any pod. An optional per-namespace or per-service-account **waypoint** — a full Envoy, the same binary sidecar mode uses — sits in front of workloads that need HTTP-aware routing, retries, header-based rules, or L7 authorization. A namespace gets mTLS the moment it is labeled for ambient; it gets L7 only when a waypoint is deployed for it. Underneath both modes, and independently of Istio, **SPIFFE** defines what a workload identity actually is — a URI, not a hostname or an IP — and **SPIRE** is the reference implementation that issues and rotates the short-lived certificates carrying that identity. Cilium's own mesh takes a related but distinct path: eBPF replaces ztunnel's L4 job inside the kernel, and a shared per-node Envoy stands in for the waypoint when L7 is required.
+Ambient mode splits the sidecar's two jobs — L4 transport security and L7 traffic management — into two independently deployed, independently scaled proxies. A per-node **ztunnel** handles mTLS, L4 authorization, and telemetry for ambient pods on its node. These pods carry no sidecar. An optional **waypoint** handles Layer 7 traffic for selected destinations. Its GatewayClass selects Envoy or agentgateway (§6.4). A namespace gets mTLS the moment it is labeled for ambient; it gets L7 only when a waypoint is deployed for it. Underneath both modes, and independently of Istio, **SPIFFE** defines what a workload identity actually is — a URI, not a hostname or an IP — and **SPIRE** is the reference implementation that issues and rotates the short-lived certificates carrying that identity. Cilium's own mesh takes a related but distinct path: eBPF replaces ztunnel's L4 job inside the kernel, and a shared per-node Envoy stands in for the waypoint when L7 is required.
 
 ---
 
@@ -30,7 +30,7 @@ A sidecar is a bodyguard assigned to one person: it never leaves their side, but
 
 **Istio ambient mode components**:
 - `ztunnel`: one per node, Rust, L3/L4 only — mTLS, L4 authorization, telemetry. No HTTP parsing.
-- `waypoint`: optional, one per namespace or per service account, full Envoy — HTTP routing, retries, timeouts, L7 `AuthorizationPolicy` conditions (method, path, header, JWT claims).
+- `waypoint`: optional Layer 7 proxy for enrolled destinations. An Envoy waypoint can handle HTTP routing, retries, timeouts, and Layer 7 authorization.
 - `istiod`: unchanged — the same control plane that pushes xDS to sidecars pushes it to ztunnel and waypoints.
 - `istio-cni`: the node agent that sets up traffic capture for both sidecar and ambient pods; in ambient it is the *only* thing that touches iptables, not a per-pod init container.
 
@@ -149,7 +149,7 @@ metadata:
     istio.io/dataplane-mode: ambient
 ```
 
-Labeling the namespace does not retroactively touch pods that already have a sidecar injected — those keep their existing sidecar until they are redeployed. For a namespace with no prior injection, every new pod is captured by the local ztunnel as soon as it starts, with mTLS enforced between it and every other ambient or sidecar workload in the mesh, and zero waypoints required.
+Existing pods with a sidecar still use it after you label the namespace for ambient. Disable injection and restart those workloads to move them onto ztunnel. For a namespace with no prior injection, every new pod is captured by the local ztunnel as soon as it starts, with mTLS enforced between it and every other ambient or sidecar workload in the mesh, and zero waypoints required.
 
 ### 6.4 Adding L7 with a waypoint
 
@@ -179,9 +179,9 @@ metadata:
 
 A waypoint is itself a standard Kubernetes `Gateway` object using the Gateway API resource kind (§6.9), not an Istio-specific CRD — the same GatewayClass mechanism that underlies the modern proxy field in [`gateway_api_and_modern_proxies`](../api_gateway_patterns/gateway_api_and_modern_proxies.md) is reused here. `istio.io/waypoint-for: service` scopes it to Service-level traffic; `all` would also cover pod-to-pod traffic that bypasses a Service.
 
-**Choosing the waypoint proxy.** The `gatewayClassName` picks the proxy. `istio-waypoint` deploys Envoy. From Istio 1.31 (August 31, 2026), `istio-agentgateway-waypoint` deploys agentgateway instead, an open source proxy hosted by the Agentic AI Foundation that understands LLM provider, MCP, and agent-to-agent (A2A) traffic as well as HTTP and gRPC. Use it for a namespace whose L7 traffic is mostly agent and tool calls; keep Envoy where services depend on `EnvoyFilter`, which agentgateway does not read.
+**Choosing the waypoint proxy.** The `gatewayClassName` picks the proxy. `istio-waypoint` deploys Envoy. From Istio 1.31 (August 31, 2026), `istio-agentgateway-waypoint` deploys agentgateway instead, an open source proxy hosted by the Agentic AI Foundation that understands LLM provider, MCP, and agent-to-agent (A2A) traffic as well as HTTP and gRPC. Use it for a namespace whose L7 traffic is mostly agent and tool calls; migrate any sidecar filter before you switch. Agentgateway ignores `EnvoyFilter`, and Istio does not support it on Envoy waypoints.
 
-**Canarying a waypoint.** Since every request for the namespace or service crosses the waypoint, a bad waypoint config change is an outage for all of it. Istio 1.31 lets a service or namespace reference a primary and a canary waypoint (`istio.io/use-waypoint-canary`, `istio.io/use-waypoint-canary-namespace`), and the `istio.io/use-waypoint-canary-weight` annotation sends a set share of in-mesh connections to the canary with no client change. Raise the weight in steps and watch the canary's 5xx rate before cutting over.
+**Canarying a waypoint.** A bad waypoint configuration can disrupt traffic that crosses it. A Service-scoped waypoint does not handle calls sent directly to pod IPs. Istio 1.31 lets a service or namespace reference a primary and a canary waypoint (`istio.io/use-waypoint-canary`, `istio.io/use-waypoint-canary-namespace`), and the `istio.io/use-waypoint-canary-weight` annotation sends a set share of in-mesh connections to the canary with no client change. Raise the weight in steps and watch the canary's 5xx rate before cutting over.
 
 ### 6.5 SPIFFE identity anatomy
 
@@ -270,7 +270,7 @@ The only structural difference from an ingress `HTTPRoute` is the `parentRefs` t
 | Failure blast radius | One pod loses its proxy | One node's ztunnel restart affects every pod on that node |
 | Per-workload resource accounting | Exact — sidecar CPU/RAM is charged to the pod | Amortized across the node — no clean per-pod attribution |
 | L7 policy without extra infra | Always available | Requires deploying a waypoint |
-| Extending with EnvoyFilter | Well-trodden, per-pod | Only applies where a waypoint exists; ztunnel has no filter-chain extensibility |
+| Extending with EnvoyFilter | Per-pod Envoy patches | Istio does not support this API on waypoints, and ztunnel has no Envoy filter chain |
 | Certificate rotation | Per-pod SDS stream | Centralized at the node (ztunnel) or via SPIRE's Workload API |
 | Mixed-mode operation | N/A | Sidecar and ambient namespaces coexist in one mesh; sidecar-to-waypoint interop still has gaps |
 
@@ -298,11 +298,11 @@ The only structural difference from an ingress `HTTPRoute` is the `parentRefs` t
 
 **Per-pod cost attribution disappears.** A platform team that used sidecar CPU/RAM requests to charge back mesh overhead to individual teams loses that signal in ambient — ztunnel's cost is amortized across every pod on the node, with no built-in way to split it back out per workload.
 
-**Labeling a namespace `ambient` does not retroactively strip sidecars from running pods.** Existing injected pods keep their sidecar until they are redeployed; a rollout restart is required to actually move them onto the ztunnel path, and until that restart happens the namespace is running both proxies for those pods, not neither.
+**Labeling a namespace `ambient` does not retroactively strip sidecars from running pods.** Existing injected pods keep using their sidecar. Disable injection and restart the workloads to replace those pods. During the rollout, each replacement uses ztunnel while the remaining pods still use their sidecars.
 
 **Istio 1.31 artifacts are no longer published to Google-hosted locations.** From 1.31, nothing new goes to `gcr.io/istio-release`, `registry.istio.io`, or the GCS bucket. Images stay on Docker Hub, Helm charts move to `blob.istio.io/istio-release/charts`, and OCI charts move to `ghcr.io/istio/release/charts`. The project disables the old GCP-hosted artifacts in scheduled test windows on September 15, October 13, November 17, and December 8 to 9, 2026 (UTC), so a CI pipeline or cluster autoscaler pulling from `gcr.io/istio-release` fails during those windows. Pin the new registry and chart URLs, or mirror the images into your own registry.
 
-**`EnvoyFilter` resources written against the sidecar do not carry over to ztunnel.** Ztunnel has no Envoy filter chain to extend — any custom Lua, Wasm, or native filter logic that a service depended on under sidecar mode either needs a waypoint (which is a real Envoy and does support `EnvoyFilter`) or needs to move out of the mesh layer entirely.
+**`EnvoyFilter` resources written against the sidecar do not carry over to ztunnel.** Ztunnel has no Envoy filter chain. Agentgateway ignores `EnvoyFilter`, and Istio does not support this API on Envoy waypoints. Replace the sidecar filter with a supported waypoint extension or move its logic out of the mesh.
 
 ---
 
@@ -311,7 +311,7 @@ The only structural difference from an ingress `HTTPRoute` is the `parentRefs` t
 | Technology | Role |
 |---|---|
 | **Istio ztunnel** | Per-node L4 proxy: mTLS, L4 authorization, telemetry; no HTTP parsing |
-| **Istio waypoint** | Optional per-namespace/per-service-account Envoy for L7 routing and policy |
+| **Istio waypoint** | Optional proxy for Layer 7 routing and policy. The GatewayClass selects the proxy |
 | **agentgateway** | Alternative waypoint proxy (`istio-agentgateway-waypoint` GatewayClass, Istio 1.31) for LLM, MCP, and A2A traffic |
 | **istio-cni** | Node agent installing traffic-redirection rules for both sidecar and ambient pods |
 | **HBONE** | HTTP/2 CONNECT-based mTLS tunnel protocol between ztunnels and waypoints, port 15008 |
@@ -335,9 +335,9 @@ Ztunnel can only evaluate L4 attributes — source and destination identity, por
 Istio's own documentation describes sidecar mode as "well understood and thoroughly battle-tested," with a stable feature set that includes capabilities such as multi-cluster support that ambient's roadmap is still closing gaps on. The framing that matters for a migration decision is: ambient is the recommended default for *new* deployments because it is cheaper and simpler to operate, while existing sidecar deployments and workloads with advanced requirements sidecar still uniquely supports are not being pushed out. Conflating "not the new default" with "deprecated" is the trap — deprecated, frozen, and merely-no-longer-recommended-for-new-work are three different states, and sidecar mode is the last of the three.
 
 **Q: What happens to a pod's existing sidecar when you label its namespace for ambient mode?**
-**Short:** Nothing immediately — the running pod keeps its sidecar until it is redeployed.
+**Short:** The pod keeps using its sidecar until you disable injection and replace the pod.
 
-The `istio.io/dataplane-mode: ambient` namespace label changes how *new* pods are captured going forward; it does not reach into already-running pods and strip their injected sidecar. A pod that was injected before the label change keeps running both its own Envoy sidecar and, once it restarts, would additionally be captured by the node's ztunnel — so the actual migration step is a rollout restart of every deployment in the namespace, and until that restart completes the namespace is in a mixed state, not a clean cutover.
+The `istio.io/dataplane-mode: ambient` label leaves the injected sidecar in place. The sidecar still handles the pod's traffic. Disable injection and restart the workload to create replacement pods that use ztunnel.
 
 **Q: Why does a ztunnel crash or restart affect more pods than a sidecar crash does?**
 **Short:** One ztunnel serves every pod on its node, so its failure is a node-wide event instead of a single-pod one.
@@ -387,7 +387,7 @@ Kubernetes' projected bound ServiceAccount tokens are audience-scoped, time-boun
 **Q: What is the architectural difference between Istio ambient mode and Cilium's sidecar-free mesh?**
 **Short:** Ambient's ztunnel is a userspace L4 proxy; Cilium enforces L3/L4 entirely in-kernel via eBPF with no proxy hop at all.
 
-Istio ambient still runs a userspace process, ztunnel, in the traffic path for L4 — it is sidecar-free but not proxy-free. Cilium's default path has no proxy at L3/L4 whatsoever: policy enforcement, connection tracking, and load balancing happen inside the kernel via eBPF programs, so a pure L4 connection between two pods never leaves kernel space for a userspace hop. Both approaches converge for L7: ambient adds an optional per-namespace waypoint Envoy, and Cilium falls back to a shared per-node Envoy, only when a policy actually requires HTTP-level visibility — the difference at L7 is scope (per-namespace, separately scaled, versus per-node, shared) rather than mechanism.
+Istio ambient still runs a userspace process, ztunnel, in the traffic path for L4 — it is sidecar-free but not proxy-free. Cilium's default path has no proxy at L3/L4 whatsoever: policy enforcement, connection tracking, and load balancing happen inside the kernel via eBPF programs, so a pure L4 connection between two pods never leaves kernel space for a userspace hop. Both approaches converge for L7: ambient can use an optional Envoy waypoint, and Cilium falls back to a shared per-node Envoy, only when a policy actually requires HTTP-level visibility — the difference at L7 is scope (per-namespace, separately scaled, versus per-node, shared) rather than mechanism.
 
 **Q: What does GAMMA change about how HTTPRoute is used, and why reuse the same resource kind for mesh traffic instead of defining a new one?**
 **Short:** GAMMA lets HTTPRoute's parentRefs target a Service instead of a Gateway, reusing one resource for both ingress and mesh routing.
@@ -395,9 +395,9 @@ Istio ambient still runs a userspace process, ztunnel, in the traffic path for L
 An ingress `HTTPRoute` sets `parentRefs` to a `Gateway`, so a north-south traffic controller applies its rules. Under GAMMA, the identical `HTTPRoute` kind — same matches, same filters, same weighted `backendRefs` — sets `parentRefs` to a plain Kubernetes `Service`, and a mesh controller that implements the GAMMA extension, such as Istio, reconciles that route for east-west traffic between services in the cluster. Reusing the resource kind rather than inventing a mesh-specific one means an application team writes one routing language for both ingress and internal service-to-service traffic, and a canary rollout expressed with weighted `backendRefs` looks identical whether it is happening at the edge or purely inside the mesh.
 
 **Q: What breaks when a team relies on `EnvoyFilter` customizations and migrates from sidecar to ambient?**
-**Short:** EnvoyFilter has nothing to attach to on ztunnel — it only takes effect on a waypoint, which is a real Envoy.
+**Short:** Istio does not support carrying sidecar EnvoyFilter customizations over to the ambient data plane.
 
-`EnvoyFilter` resources work by patching the Envoy configuration a sidecar receives over xDS, and ztunnel has no Envoy filter chain to patch at all — it is a purpose-built L4 proxy, not a stripped-down Envoy. Any custom Lua script, Wasm module, or native filter logic a service depended on under sidecar mode needs a waypoint deployed in front of it after migration, since a waypoint is a genuine Envoy instance and does support `EnvoyFilter` the same way a sidecar did. A migration plan that inventories `AuthorizationPolicy` L7 conditions (§10) without also inventorying `EnvoyFilter` usage will hit this gap in production rather than in testing.
+`EnvoyFilter` patches the Envoy configuration a sidecar receives over xDS. Ztunnel has no Envoy filter chain to patch. Agentgateway ignores `EnvoyFilter`, and Istio does not support this API on Envoy waypoints. A migration plan that inventories `AuthorizationPolicy` L7 conditions (§10) without also inventorying `EnvoyFilter` usage will hit this gap in production rather than in testing.
 
 **Q: When should a team point Istio at SPIRE instead of using Istio's own built-in CA?**
 **Short:** When identity has to span more than one cluster, cloud, or non-Kubernetes workload that Istio's own attestation cannot see.
@@ -428,7 +428,7 @@ Istio ambient mode is designed to install on top of the CNI plugin a cluster alr
 
 **Scenario.** A payments platform team runs roughly 40 services in one Istio mesh, all in sidecar mode, and decides to migrate its `checkout` namespace to ambient first as a pilot — motivated by the resource-overhead numbers in the parent module's §8 and §12. This scenario is an illustrative composite built from documented Istio behavior (§10's fail-closed rule is verified against Istio's own documentation), not a specific reported incident.
 
-**What happened.** The team labeled the namespace `istio.io/dataplane-mode: ambient` and rolled every deployment so pods would pick up ztunnel. They did not deploy a waypoint, reasoning that `checkout` had no traffic-splitting or retry requirements that would need one. What they missed was an existing `AuthorizationPolicy`, written months earlier under sidecar mode, that allowed the `cart` service to call `order-service` only on `POST /v2/orders` — an L7 condition. The moment the rollout completed, every call from `cart` to `order-service` began failing: ztunnel could evaluate the source identity but not the HTTP method or path, and per Istio's documented fail-safe behavior, the policy became an implicit `DENY` for all traffic it selected. Checkout was down within minutes of the rollout finishing, not gradually — because the failure mode is a hard deny, not degraded service.
+**What happened.** The team labeled the namespace `istio.io/dataplane-mode: ambient`, disabled sidecar injection, and restarted each deployment. They did not deploy a waypoint, reasoning that `checkout` had no traffic-splitting or retry requirements that would need one. What they missed was an existing `AuthorizationPolicy`, written months earlier under sidecar mode, that allowed the `cart` service to call `order-service` only on `POST /v2/orders` — an L7 condition. The moment the rollout completed, every call from `cart` to `order-service` began failing: ztunnel could evaluate the source identity but not the HTTP method or path, and per Istio's documented fail-safe behavior, the policy became an implicit `DENY` for all traffic it selected. Checkout was down within minutes of the rollout finishing, not gradually — because the failure mode is a hard deny, not degraded service.
 
 **Diagnosis.** The on-call engineer's first read was a networking regression, since ztunnel's metrics showed HBONE connections from `cart` arriving with the correct SPIFFE identity — identity was fine, so the reflex was to rule out the mesh layer entirely. The actual signal was in the `AuthorizationPolicy` itself: any `AuthorizationPolicy` targeting an ambient workload with no waypoint and an L7 condition in its rules is a policy that cannot function in that configuration, and Istio's own tooling can be asked to evaluate whether a given policy would be enforced by a ztunnel or a waypoint.
 

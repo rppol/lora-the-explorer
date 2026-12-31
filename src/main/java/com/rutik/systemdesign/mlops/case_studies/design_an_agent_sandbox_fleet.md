@@ -1014,7 +1014,7 @@ cost per session hides.
 
 The fleet p99 is the warm distribution's quantile at `0.99 / (1 - c)` where `c` is the cold
 fraction. At `c = 0.5%` the warm path must hold its p99.5 under 1 s, which the 476 ms p99 budget
-leaves room for. At `c = 1%` the cold start sets the p99 and no tuning of the warm path helps.
+leaves room for. At exactly `c = 1%`, the nearest-rank p99 still falls in the warm group. Above 1%, it falls in the cold group.
 That is why this design pages on the warm hit ratio per cell (under 99% for 5 minutes) and
 treats the latency histogram as a secondary signal. A histogram that looks healthy for the first
 36 seconds of a surge hides the cold starts that follow.
@@ -1056,8 +1056,7 @@ directly means writing the scheduler, which E2B does and a Kubernetes platform s
 
 The token is minted at claim time and delivered over the bind call, never as a claim `env`,
 because that would put a secret in etcd and force a cold start. The proxy verifies signature,
-expiry, a revoked set and destination scope in constant time, then attaches a short-lived scoped
-credential. A prompt-injected agent can misuse its session's scopes until the session ends and
+expiry and revocation, then scans the token scopes for the destination before it attaches a short-lived scoped credential. A prompt-injected agent can misuse its session's scopes until the session ends and
 nothing more, and a stolen filesystem holds nothing reusable. Never trust a session header, which
 any sandbox can forge.
 

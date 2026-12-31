@@ -358,9 +358,8 @@ Strategy A: Pre-filter at query time (chosen)
   large IN-clause filters that slow down vector search.
 
   Solution: hierarchical filtering
-    - If user has access to entire team space -> filter by team_space_id (1 value)
-    - If user has access to a page tree root -> filter by subtree_root_id
-    - Only enumerate individual page_ids for pages outside team spaces
+    - Filter by team_space_id or subtree_root_id when all pages in that group are authorized.
+    - When permissions differ within a group, filter by authorized page IDs.
     - Typical filter size after optimization: 10-50 group IDs (not 50,000 page IDs)
 
 Strategy B: Separate collections per workspace + row-level security (rejected)
@@ -540,7 +539,7 @@ Isolation model: physical separation at the collection level
 Qdrant deployment:
   Each workspace gets its own Qdrant collection: "ws_{workspace_id}"
   Why not one giant collection with workspace_id filter?
-    - 4M workspaces x 40B chunks = operational nightmare in single collection
+    - 40B chunks total across 4M workspaces, or about 10,000 per workspace
     - HNSW index rebuild time for a single 40B-vector collection: hours
     - Tenant deletion (GDPR "right to erasure"): drop collection vs. delete-by-filter
 
@@ -909,7 +908,7 @@ Cross-reference: See [OpenTelemetry for LLM Apps](./cross_cutting/opentelemetry_
 
 ## 9. Common Pitfalls & War Stories
 
-Two scenarios show what these failures cost at this scale. A team-space permission revocation that propagates allow-by-default over its 15-minute window, at 15M queries/day, exposes the revoked pages to roughly 150K queries workspace-wide; in an enterprise tenant that is a reportable incident, and the reason propagation is deny-by-default. A Kafka consumer crash before offset commit with no reconciliation job left about 2% of new pages (roughly 1M pages a day at 50M change events) unsearchable until users complained, which surfaced as a 9-point drop in the "query success" metric a week later rather than as an alert.
+Two scenarios show what these failures cost at this scale. During a 15-minute permission propagation delay, the fleet serves about 156,250 queries at its average rate. Exposure depends on traffic to the affected team space and which queries retrieve the revoked pages. Deny access to those pages during propagation. The indexing incident can occur when the consumer commits an offset after an embedding failure without recording a retry. In a 50M-event day, a 2% failure rate represents one million change events
 
 ```
 1. Permission leakage (severity: critical)
@@ -947,7 +946,7 @@ Two scenarios show what these failures cost at this scale. A team-space permissi
 
 5. Indexing pipeline data loss
    Symptom: recently created pages never become searchable.
-   Cause: Kafka consumer crash before offset commit; embedding API timeout not retried.
+   Cause: offsets advanced after embedding timeouts without an index write or durable retry.
    Fix: at-least-once delivery with idempotent upserts (content_hash dedup); dead-letter
         queue for failed events; daily reconciliation job checks Core DB page list vs
         Qdrant chunk count per workspace.

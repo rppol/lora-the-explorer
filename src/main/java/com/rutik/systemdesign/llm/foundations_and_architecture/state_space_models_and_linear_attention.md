@@ -12,8 +12,7 @@
 State-space models (SSMs) and linear-attention variants are **sub-quadratic alternatives to
 self-attention**: instead of computing an O(N^2) attention matrix and growing a KV cache linearly
 with sequence length, they maintain a **fixed-size hidden state** that is updated one token at a
-time via a linear recurrence, giving **O(N) time and O(1) memory per generated token** regardless
-of how long the sequence gets.
+time via a linear recurrence. At fixed model size, generation takes **O(1) time per token** and **O(N) time for N tokens**. State memory stays O(1) in sequence length.
 
 The lineage runs from **S4** (2021, Structured State Space Sequence model — the first SSM to
 become competitive on long-range benchmarks via HiPPO initialization) through **Mamba** (2023,
@@ -105,7 +104,7 @@ move. "Half-life" is how many tokens until a stored value has decayed to half it
 ```
 
 A 100x swing in `delta` moves the memory horizon by 100x — from "still 90% intact ten tokens later"
-to "essentially erased in a single step." This is the whole selection mechanism in one number, and
+to "37% intact after one token and about 0.005% after ten." This is the whole selection mechanism in one number, and
 it is also Pitfall 10.4 in numeric form: let `delta` drift large and `A_bar` collapses toward `0`,
 so the state forgets everything each step and the model has no memory left to train.
 
@@ -121,9 +120,7 @@ The *same* linear recurrence can be computed three ways:
   structured (block-diagonal, semiseparable) matrix multiplication against the input sequence —
   used for **fast training on tensor cores** (§3.5).
 
-Mamba-1 breaks the convolutional view (because its `A,B,C` are input-dependent, i.e.
-time-*varying*) and instead relies on a **parallel scan** (§3.4) to get training-time parallelism
-back.
+In Mamba-1, the input changes `delta`, `B`, and `C`. The base `A` stays fixed, so `delta` changes the discrete transition `A_bar`. These changes rule out one fixed convolution kernel. A **parallel scan** (§3.4) gives parallelism during training.
 
 ### 3.3 The Selective Mechanism (Mamba)
 
@@ -197,9 +194,7 @@ Mamba-2's 2-8x training speedup over Mamba-1's scan-based kernel. (Caveat: this 
 every key and then weighting values — instead summarize all the keys and values into one small
 matrix first, and let each query read that summary."
 
-Softmax is what blocks this. `softmax(QK^T)V` normalizes across the `N` keys *before* multiplying
-by `V`, so the `N x N` matrix must exist before `V` is ever touched. Delete the softmax and the
-product is plain matrix multiplication, which is associative — you may bracket it either way.
+Softmax normalizes scores across keys for each query. It prevents this change in multiplication order. Tiled attention can still process score blocks and accumulate weighted values with a running normalizer. Without softmax, the product is associative.
 
 | Symbol | What it is |
 |--------|------------|
@@ -590,17 +585,22 @@ def associative_combine(
 def parallel_scan(A_seq: torch.Tensor, b_seq: torch.Tensor) -> torch.Tensor:
     """A_seq, b_seq: (seq_len, ...) -- per-step (A_t, B_t*x_t) pairs.
     Returns h_seq: (seq_len, ...) the cumulative recurrence h_t = A_t h_{t-1} + b_t.
-    Reference (Blelloch-style) tree scan; production kernels fuse this
-    with the discretization (§6.2) and never materialize A_seq/b_seq in HBM."""
+    Tree scan from a zero initial state. Production kernels can fuse
+    it with discretization (§6.2)."""
     n = A_seq.shape[0]
-    if n == 1:
+    if n <= 1:
         return b_seq
+
+    end = n - n % 2
     A_pairs, b_pairs = associative_combine(
-        (A_seq[0::2], b_seq[0::2]), (A_seq[1::2], b_seq[1::2])
+        (A_seq[:end:2], b_seq[:end:2]), (A_seq[1::2], b_seq[1::2])
     )
-    h_reduced = parallel_scan(A_pairs, b_pairs)   # log2(n) levels of recursion
-    # ... (expand h_reduced back to full resolution -- omitted for brevity)
-    return h_reduced
+    odd = parallel_scan(A_pairs, b_pairs)
+
+    states = b_seq.clone()
+    states[1::2] = odd
+    states[2::2] = A_seq[2::2] * odd[: (n - 1) // 2] + b_seq[2::2]
+    return states
 ```
 
 ### 6.5 The Delta Rule: Overwriting a Key Instead of Fading the Whole State
@@ -834,10 +834,10 @@ the start rather than discovering the gap during evaluation.
 **10.4 Discretization Numerical Instability**
 
 The discretization `A_bar = exp(delta * A)` (§3.1) can become numerically unstable if `delta` is
-too large (the exponential overflows toward 0, causing the state to "forget" everything in one
+too large (the exponential can underflow to 0, causing the state to "forget" everything in one
 step) or too small (the state barely updates, wasting model capacity). Mamba's
 parameterization — `delta = softplus(...)`, `A = -exp(A_log)` (ensuring `A < 0`, so `exp(delta*A)`
-is always in `(0,1)`) — exists specifically to keep this product in a numerically stable, bounded
+is in `(0,1)` in exact arithmetic) — exists specifically to keep this product in a numerically stable, bounded
 range; reimplementations that drop these constraints commonly diverge during training.
 
 **10.5 Conflating the Mamba-2 "Duality" With Full Softmax-Attention Equivalence**

@@ -2,7 +2,7 @@
 
 Ten case studies. Each designs the system that runs one mlops module at fleet scale: many features, many tenants, many devices, many sandboxes or many models at once. They stop where the neighboring sections start. The eval platform, the LLM gateway and the GPU inference platform themselves are in [llm/case_studies](../../llm/case_studies/case_studies.md). The ML platform and the experimentation platform are in [ml/case_studies](../../ml/case_studies/case_studies.md). The GPU cluster and ML platform infrastructure are in [devops/case_studies](../../devops/case_studies/case_studies.md).
 
-Every study uses the 11-section principal template and cites at least 4 `cross_cutting/` files. The shared reference for this section is [ai_release_bundle_and_lineage](cross_cutting/ai_release_bundle_and_lineage.md): all 10 studies key their design on the bundle digest it defines.
+Every study uses the 11-section principal template. The shared reference for this section is [ai_release_bundle_and_lineage](cross_cutting/ai_release_bundle_and_lineage.md): all 10 studies key their design on the bundle digest it defines.
 
 Tiers come from the `<!-- study-paths -->` block in [the section README](../README.md). `-` means Full path only.
 

@@ -216,8 +216,8 @@ set -euo pipefail
 DIGEST=$(yq '.images[] | select(.name == "ghcr.io/example/checkout") | .digest' \
            apps/checkout/overlays/stage/kustomization.yaml)
 
-# Refuse to promote something that is not immutable.
-[[ "$DIGEST" == sha256:* ]] || { echo "not a digest: $DIGEST" >&2; exit 1; }
+# Require a full SHA-256 digest.
+[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "not a digest: $DIGEST" >&2; exit 1; }
 
 yq -i "(.images[] | select(.name == \"ghcr.io/example/checkout\")).digest = \"$DIGEST\"" \
       apps/checkout/overlays/prod/kustomization.yaml
@@ -231,7 +231,7 @@ Approved by:   handled by CODEOWNERS on this PR"
 gh pr create --fill --base main
 ```
 
-The `[[ "$DIGEST" == sha256:* ]]` check is the load-bearing line. Without it, someone promoting from a tag-based overlay silently ships a mutable reference, and "what was running at 14:32" becomes unanswerable.
+The `[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]` check is the load-bearing line. Without it, someone promoting from a tag-based overlay silently ships a mutable reference, and "what was running at 14:32" becomes unanswerable.
 
 ### The same thing declared, with Kargo
 
@@ -395,7 +395,7 @@ If your rollback is `kubectl rollout undo`, you have a second mechanism that byp
 
 ## 10. Common Pitfalls
 
-**Promoting a tag.** The pipeline promotes `checkout:v1.4.2`. Someone repushes that tag with a hotfix and never tells the release manager. Staging and production now run different bytes under the same name, and no diff anywhere shows it. **Fix:** promote digests, and fail the promotion job if the reference does not start with `sha256:`. One line of shell prevents a whole class of unanswerable incidents.
+**Promoting a tag.** The pipeline promotes `checkout:v1.4.2`. Someone repushes that tag with a hotfix and never tells the release manager. Staging and production now run different bytes under the same name, and no diff anywhere shows it. **Fix:** promote digests, and fail the promotion job if the reference lacks a full SHA-256 digest. One line of shell prevents a whole class of unanswerable incidents.
 
 <!-- clip tag-moves-digest-stays -->
 
@@ -446,7 +446,7 @@ An **immutable artifact reference**, written into the target environment's exist
 
 **Q: Why promote a digest rather than a tag?**
 **Short:** A tag is mutable, so promoting one promotes a name that can be repointed later — meaning staging and production can run different bytes with no diff anywhere showing it.
-Because a tag is a mutable pointer. `checkout:v1.4.2` can be re-pushed at any time, so promoting it promotes a *name*, not an artifact: staging and production can end up running different bytes under identical references, with nothing in Git showing a difference. A digest is content-addressed and cannot be repointed. The practical guard is one line in the promotion job — refuse anything that does not start with `sha256:` — and the payoff is that "what exactly was running at 14:32 on Tuesday" has an answer. Signature verification builds on the same property: cosign binds to a digest, so a tag-based pipeline cannot meaningfully verify what it deployed.
+Because a tag is a mutable pointer. `checkout:v1.4.2` can be re-pushed at any time, so promoting it promotes a *name*, not an artifact: staging and production can end up running different bytes under identical references, with nothing in Git showing a difference. A digest is content-addressed and cannot be repointed. The practical guard is one line in the promotion job — require a full SHA-256 digest — and the payoff is that "what exactly was running at 14:32 on Tuesday" has an answer. Signature verification builds on the same property: cosign binds to a digest, so a tag-based pipeline cannot meaningfully verify what it deployed.
 
 **Q: What is Kargo and what problem do its five core CRDs solve?**
 **Short:** Kargo is a promotion controller whose Project, Warehouse, Freight, Stage and Promotion objects turn the promotion pipeline into declared, gated, auditable state rather than CI scripts.
@@ -500,7 +500,7 @@ The question is: *what exactly was running in production at 14:32 on Tuesday, wh
 
 ## 13. Best Practices
 
-- **Promote digests. Fail the job on anything that is not `sha256:`.** One line, and it prevents the whole class of unanswerable incidents.
+- **Promote digests. Require a full SHA-256 digest.** One line, and it prevents the whole class of unanswerable incidents.
 - **Build once.** The bytes in production are the bytes that were tested, or nothing before this step meant anything.
 - **Write exactly one field.** Never copy an environment directory, never merge an environment branch.
 - **Promote a coordinated set**, not individual artifacts — Freight, or one atomic commit containing every reference.
@@ -534,7 +534,7 @@ That is the part worth sitting with. **Every GitOps health check was green for e
 - 3 promoted an app image without its sidecar, on separate schedules.
 - 0 recorded who approved a production promotion — the workflows ran on merge, and merge required one review from anyone with write access.
 
-**Step one, and it was not the tooling.** A single shared reusable workflow replaced all forty, doing exactly four things: extract the digest from the upstream overlay, refuse anything not starting with `sha256:`, write it into the target overlay, open a PR. Two weeks of work, no new components, and it closed the directory-copy and mutable-tag classes outright. The `sleep` steps were deleted rather than replaced, because a gate that cannot fail is worse than no gate — at least the absence is visible.
+**Step one, and it was not the tooling.** A single shared reusable workflow replaced all forty, doing exactly four things: extract the digest from the upstream overlay, check that it is a full SHA-256 digest, write it into the target overlay, open a PR. Two weeks of work, no new components, and it closed the directory-copy and mutable-tag classes outright. The `sleep` steps were deleted rather than replaced, because a gate that cannot fail is worse than no gate — at least the absence is visible.
 
 **Step two: gates that assert.** Argo Rollouts `AnalysisTemplate`s per service, querying the error-budget burn rate and p99 the SRE team already had dashboards for. This was the slow part, and not for technical reasons: eight services had no usable SLI, and defining one meant a conversation with the owning team about what "working" meant. Those conversations were the most valuable output of the whole project.
 
@@ -542,7 +542,7 @@ That is the part worth sitting with. **Every GitOps health check was green for e
 
 **The pitfall they hit during the migration.** The first Kargo pipeline auto-promoted into prod. Kargo promotes a Stage by hand unless a promotion policy in the `ProjectConfig` sets `autoPromotionEnabled: true`, and the team's one policy used the selector `glob:*`, which also matches `prod`. Nothing broke, because the artifact was fine, but nobody had decided that production was automatic. The fix was a policy check in CI that rejects any `ProjectConfig` that turns on auto-promotion for a Stage named `prod*`. The general lesson: a wide selector decides for Stages that nobody thought about, and the guard belongs in the pipeline that defines the pipeline.
 
-**Where it landed.** One promotion path per service instead of forty, digests everywhere, gates that can fail and occasionally do, and a Promotion or PR record naming a human for every production change. The audit question has one answer now, and it fits in a paragraph.
+**Where it landed.** Twenty-eight services use the shared workflow and twelve use Kargo, with digests everywhere, gates that can fail and occasionally do, and a Promotion or PR record naming a human for every production change. The audit question has one answer now, and it fits in a paragraph.
 
 **What they would do differently.** Do the digest and directory-copy fix on day one as a standalone change — it was two weeks, it closed the actual incident's cause, and it was delayed six weeks by an argument about whether to adopt Kargo. The tooling debate was interesting; copying one field and not the folder was the fix.
 

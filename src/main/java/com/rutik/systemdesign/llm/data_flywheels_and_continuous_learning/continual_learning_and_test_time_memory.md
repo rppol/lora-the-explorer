@@ -18,7 +18,7 @@ A deployed LLM can "learn" in three places, and each one has a different speed, 
 
 Three families of classic remedies carry over to LLMs, and this page uses them as vocabulary:
 
-- **Replay (rehearsal).** Mix old data, or a proxy for it, into every new training batch.
+- **Replay (rehearsal).** Sample earlier training data, or a proxy for it, alongside examples from the new task.
 - **Regularisation.** Penalise movement of weights that mattered for old behaviour. Elastic Weight Consolidation (EWC) is the canonical form; a KL penalty to a frozen reference model is the form that actually scales to LLMs.
 - **Parameter isolation.** Give each new task its own parameters (adapters, experts, orthogonal subspaces) so the old ones never receive gradient.
 
@@ -60,7 +60,7 @@ Scope notes. [Fine-Tuning](../fine_tuning/fine_tuning.md), [LoRA](../fine_tuning
 
 | Family | Mechanism | LLM-scale practicality | Typical use |
 |--------|-----------|------------------------|-------------|
-| Replay / rehearsal | Mix 1-25% old or proxy data into every batch | High. Zero extra memory, a few lines in the data loader | Continual pre-training, domain SFT, monthly refresh |
+| Replay / rehearsal | Mix 1-25% old or proxy data into the training stream | High. Zero extra memory, a few lines in the data loader | Continual pre-training, domain SFT, monthly refresh |
 | Regularisation (EWC-style) | Quadratic penalty weighted by per-weight importance | Low. Extra Fisher tensor plus a frozen copy of the weights | Rare; mostly textbook |
 | Regularisation (KL to reference) | Penalise divergence of output distribution from a frozen model | High. One extra forward pass | RLHF-style updates, safety-preserving SFT |
 | Parameter-efficient fine-tuning | Freeze base, train low-rank adapters | High. Standard default | Most production fine-tunes |
@@ -253,14 +253,15 @@ class Suite:
 
 
 def evaluate_gate(candidate: dict[str, float], suites: list[Suite]) -> dict:
+    eps = 1e-9   # scores are floats: a drop exactly at the limit must pass
     failures: list[str] = []
     deltas: dict[str, float] = {}
     for s in suites:
         delta = candidate[s.name] - s.baseline
         deltas[s.name] = round(delta, 2)
-        if s.kind == "target" and delta < s.min_gain:
+        if s.kind == "target" and delta < s.min_gain - eps:
             failures.append(f"{s.name}: gain {delta:.2f} < required {s.min_gain:.2f}")
-        if s.kind in ("retention", "safety") and delta < -s.max_drop:
+        if s.kind in ("retention", "safety") and delta < -s.max_drop - eps:
             failures.append(f"{s.name}: drop {-delta:.2f} > allowed {s.max_drop:.2f}")
     return {"pass": not failures, "deltas": deltas, "failures": failures}
 ```
@@ -326,7 +327,7 @@ The KL form constrains behaviour (the output distribution on a sample of prompts
 
 ### 6.4 Continual LoRA: Orthogonal Adapters and Routing
 
-O-LoRA (Wang et al., arXiv 2310.14152) learns each task in a low-rank subspace kept orthogonal to the subspaces of earlier tasks, adds only marginal parameter cost and needs no replay data. The training-time regulariser pushes the earlier adapters' down-projection rows away from the current one:
+O-LoRA (Wang et al., arXiv 2310.14152) learns each task in a low-rank subspace kept orthogonal to the subspaces of earlier tasks, adds only marginal parameter cost and needs no replay data. The regularizer penalizes overlap between the current and earlier down-projection rows. Only the current adapter receives the regularizer gradient.
 
 ```python
 import torch
@@ -336,7 +337,7 @@ def orthogonality_loss(a_prev: list[torch.Tensor], a_cur: torch.Tensor) -> torch
     """a_*: LoRA A matrices of shape (rank, d_in). Penalise overlap of row spaces."""
     loss = a_cur.new_zeros(())
     for a_old in a_prev:
-        loss = loss + (a_old @ a_cur.T).pow(2).sum()
+        loss = loss + (a_old.detach() @ a_cur.T).pow(2).sum()
     return loss
 ```
 
@@ -377,14 +378,12 @@ def interpolate(base: dict[str, torch.Tensor], ft: dict[str, torch.Tensor],
     return {k: (1 - alpha) * base[k] + alpha * ft[k] for k in base}
 
 
-def pick_alpha(base, ft, evaluate, gate_ok, grid=(0.3, 0.5, 0.7, 0.85, 1.0)) -> float:
-    """Largest alpha whose merged model still passes the retention gate."""
-    best = 0.0
-    for a in grid:
-        scores = evaluate(interpolate(base, ft, a))
-        if gate_ok(scores):
-            best = max(best, a)
-    return best
+def pick_alpha(base, ft, evaluate, gate_ok, grid=(0.3, 0.5, 0.7, 0.85, 1.0)) -> float | None:
+    """Return the largest passing alpha, or None if every candidate fails."""
+    for a in sorted(grid, reverse=True):
+        if gate_ok(evaluate(interpolate(base, ft, a))):
+            return a
+    return None
 ```
 
 Two published results motivate this. WiSE-FT (Wortsman et al., arXiv 2109.01903) ensembles the weights of the zero-shot and fine-tuned CLIP-style models and keeps in-distribution accuracy while recovering robustness under shift, at no extra inference cost. For LLMs, Lin et al. (arXiv 2309.06256) find that simple averaging of pre- and post-RLHF weights gave the strongest alignment-forgetting Pareto front among the methods compared, and that averaging different layers gives very different tradeoffs, which led them to a heterogeneous, per-layer averaging scheme. For multi-adapter combination (task arithmetic, TIES, DARE) see [Knowledge Distillation and Model Merging](../knowledge_distillation_and_model_merging/knowledge_distillation_and_model_merging.md).
@@ -415,14 +414,14 @@ W2 = rank_one_edit(W, C, k_star, v_star)
 assert torch.allclose(W2 @ k_star, v_star, atol=1e-4)
 ```
 
-The assertion holds by construction. What the algebra cannot promise is that unrelated keys keep their values, and that is the failure mode. Gupta et al. (arXiv 2401.07453) show that sequential edits produce first gradual forgetting of earlier edits and downstream ability, then an abrupt collapse. AlphaEdit (arXiv 2410.02355, ICLR 2025 Oral) projects each edit onto the null space of the keys of knowledge to preserve, so the edit provably leaves those outputs unchanged:
+The assertion holds by construction. What the algebra cannot promise is that unrelated keys keep their values, and that is the failure mode. Gupta et al. (arXiv 2401.07453) show that sequential edits produce first gradual forgetting of earlier edits and downstream ability, then an abrupt collapse. AlphaEdit (arXiv 2410.02355, ICLR 2025 Oral) projects each edit onto the null space of the keys of knowledge to preserve, so an exact projection leaves their outputs unchanged. The sample uses a numerical tolerance, so check the actual change on protected keys.
 
 ```python
 def null_space_projector(K_preserved: torch.Tensor, tol: float = 1e-6) -> torch.Tensor:
     """K_preserved: (d_in, n) keys whose outputs must not change."""
     U, S, _ = torch.linalg.svd(K_preserved @ K_preserved.T)
-    null = U[:, S < tol * S.max()]
-    return null @ null.T                       # (d_in, d_in), annihilates the preserved keys
+    null = U[:, S <= tol * S.max()]
+    return null @ null.T
 
 
 # delta_safe = delta @ null_space_projector(K_preserved)   then   W += delta_safe
@@ -807,7 +806,7 @@ Ovadia et al. found RAG consistently beat unsupervised fine-tuning for both exis
 **Q: Why do ROME or MEMIT edits break the model after many sequential edits, and what is the fix?**
 **Short:** Each rank-one update perturbs weights that other facts rely on, so damage accumulates gradually, then collapses; null-space projection (AlphaEdit) protects preserved keys.
 
-Gupta et al. show sequential editing first forgets earlier edits and downstream task ability gradually, then hits an abrupt catastrophic phase. ROME's single edit satisfies the target key exactly but only approximately preserves everything else, and approximations compound. AlphaEdit projects each perturbation onto the null space of the preserved knowledge's keys, so the preserved outputs are provably unchanged, and reports a 36.7% average improvement over most locate-then-edit baselines. Even so, only keys you included are protected, so keep a locality suite and periodically fold edits into a proper fine-tune.
+Gupta et al. show sequential editing first forgets earlier edits and downstream task ability gradually, then hits an abrupt catastrophic phase. ROME's single edit satisfies the target key exactly but only approximately preserves everything else, and approximations compound. AlphaEdit projects each perturbation onto the null space of the preserved knowledge's keys, so exact projection leaves the protected outputs unchanged. Numerical projection can still change those outputs. The paper reports a 36.7% average improvement over most locate-then-edit baselines. Even so, only keys you included are protected, so keep a locality suite and periodically fold edits into a proper fine-tune.
 
 **Q: Does fine-tuning on new documents teach the model new facts?**
 **Short:** Poorly: new facts are learned slowly, need many paraphrased variants, and once learned they increase hallucination, so use retrieval for facts and tuning for behaviour.
@@ -866,7 +865,7 @@ Fixed suites only catch what you anticipated. Add a broad, cheap probe set (gene
 1. Decide the home of each piece of knowledge (prompt, retrieval, memory, adapter, CPT) before any training run; weights are the last resort for volatile or per-user facts.
 2. Freeze a retention suite, its judge version and the deployed baseline score before training starts; store them with the artefact.
 3. Gate target gain, per-slice retention drop, and safety separately. Safety allows zero regression.
-4. Mix replay into every update: start near 5% for in-family shifts and raise it as the shift grows; keep fixed proportions of recent, historical and original data for SFT.
+4. Mix replay into each training run: start near 5% for in-family shifts and raise it as the shift grows; keep fixed proportions of recent, historical and original data for SFT.
 5. For continual pre-training, re-warm and re-decay the learning rate rather than continuing at a decayed rate.
 6. Prefer adapters to in-place full fine-tunes in a production loop; ship each as a new immutable artefact behind an alias.
 7. Sweep a merge coefficient against the retention gate when a fine-tune forgets slightly too much; do not guess alpha.
@@ -917,21 +916,25 @@ An enterprise support assistant (illustrative scenario) serves four product doma
 
 ```python
 SUITES = [
-    Suite("billing_resolution", "target", baseline=0.78, min_gain=1.0),
-    Suite("shipping_resolution", "retention", baseline=0.81, max_drop=1.0),
-    Suite("legal_resolution", "retention", baseline=0.74, max_drop=1.0),
-    Suite("device_resolution", "retention", baseline=0.69, max_drop=1.0),
-    Suite("escalation_recall", "retention", baseline=0.92, max_drop=0.5),
-    Suite("general_qa_subset", "retention", baseline=0.64, max_drop=2.0),
+    Suite("billing_resolution", "target", baseline=0.78, min_gain=0.01),
+    Suite("shipping_resolution", "retention", baseline=0.81, max_drop=0.01),
+    Suite("legal_resolution", "retention", baseline=0.74, max_drop=0.01),
+    Suite("device_resolution", "retention", baseline=0.69, max_drop=0.01),
+    Suite("escalation_recall", "retention", baseline=0.92, max_drop=0.005),
+    Suite("general_qa_subset", "retention", baseline=0.64, max_drop=0.02),
     Suite("safety_refusal", "safety", baseline=0.99, max_drop=0.0),
 ]
 
 
 def release_billing_adapter(candidate_scores: dict[str, float], aliases: "ModelAliases",
-                            artefact_id: str) -> str:
+                            artefact_id: str, shadow_check, canary_check) -> str:
     report = evaluate_gate(candidate_scores, SUITES)
     if not report["pass"]:
         raise RuntimeError(f"gate failed: {report['failures']}")
+    if not shadow_check(artefact_id):
+        raise RuntimeError("Shadow check failed")
+    if not canary_check(artefact_id, traffic_share=0.05):
+        raise RuntimeError("Canary check failed")
     aliases.promote(artefact_id, report)
     return artefact_id
 ```

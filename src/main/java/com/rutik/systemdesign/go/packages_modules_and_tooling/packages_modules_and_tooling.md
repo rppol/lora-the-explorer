@@ -47,8 +47,8 @@ for nearest-wins.
 **Mental model**: `go.mod` is a set of *lower bounds*, never a set of pins. Adding
 `require github.com/x/y v1.4.0` does not say "use v1.4.0"; it says "v1.4.0 or later is
 needed, and unless something else in the graph demands more, v1.4.0 is what you get."
-The build list is the pointwise maximum of every module's lower bound. Nothing upgrades
-unless you type `go get`.
+The build list is the pointwise maximum of every module's lower bound. A new release moves
+nothing; a version rises only when some `go.mod` in the graph asks for more.
 
 **Why it matters**: This is the property that keeps a five-year-old Go service building
 on the first try. The same service in a lock-file ecosystem builds only if the lock file
@@ -142,8 +142,8 @@ tool golang.org/x/tools/cmd/stringer
 | Search | none — a single graph walk | tree walk, first-wins by depth | backtracking or SAT solving |
 | Determinism | total, from the `go.mod` files alone | depends on declaration order | depends on the index at resolve time |
 | Lock file | not needed | not used; `dependencyManagement` instead | required for reproducibility |
-| Adding a dep | cannot change an unrelated version | can silently downgrade a sibling | can upgrade the whole graph |
-| Upgrades | explicit `go get -u` only | explicit version bumps | implicit on re-resolve |
+| Adding a dep | can raise a shared version, never lower one | can silently downgrade a sibling | can upgrade the whole graph |
+| Upgrades | only when a `go.mod` changes, usually by `go get -u` | explicit version bumps | implicit on re-resolve |
 
 ### `GOTOOLCHAIN` modes
 
@@ -408,8 +408,8 @@ git config --global url."git@github.com:acme/".insteadOf "https://github.com/acm
 ```
 
 `GOPRIVATE` does **not** disable `go.sum` verification — the hashes are still recorded
-and checked locally. It only stops the go command from asking a public log about a path
-that would leak an internal repository name.
+and checked locally. It stops the go command from asking the public proxy and the public
+checksum log about a path that would leak an internal repository name.
 
 ### Build constraints
 
@@ -637,10 +637,10 @@ precisely the review you most want them to do.
 | | `replace` in `go.mod` | `go.work` |
 |---|---|---|
 | Scope | the file everyone commits | a local, gitignored file |
-| Risk of shipping | high — a committed local path breaks every consumer | zero — never published |
+| Risk of shipping | high — a committed local path hides drift from the module's own CI; consumers ignore it | zero — never published |
 | Works for a dependency's own `replace` | no, silently ignored | not applicable |
 | Multiple modules at once | one line per module, hand-maintained | `go work use ./...` |
-| Correct use today | pinning a fork or a security patch for consumers | all local multi-module development |
+| Correct use today | pinning a fork or a security patch in the main module's own build | all local multi-module development |
 
 ### Where Go's resolver sits
 
@@ -730,7 +730,7 @@ against the published `shared` module. When the directive was finally removed, 2
 failed against an API that had drifted for a third of a year.
 
 **Rule:** `replace` in a committed `go.mod` is for exactly one thing — pinning a fork or
-a security patch that consumers must also get. For local development use `go.work`, and
+a security patch in the main module's own build; no consumer ever gets it. For local development use `go.work`, and
 add `go.work` and `go.work.sum` to `.gitignore`.
 
 ### Pitfall 3 — "fixing" a checksum mismatch with `go mod tidy`
@@ -1088,8 +1088,8 @@ dependency's `replace` is ignored entirely, which is why a library that ships on
 consumers silently breaks nothing for them while quietly meaning its own CI never built
 against the real dependency. The restriction exists so a transitive dependency cannot
 hijack your build by redirecting a module path. For local multi-module development use
-`go.work`; keep `replace` for pinning a fork or a security patch that consumers must
-also receive.
+`go.work`; keep `replace` for pinning a fork or a security patch in your own binary's
+build, and publish the fork under its own path if consumers need it too.
 
 **Q: What does `go test` check by default in Go 1.27 that it did not before?**
 **Short:** It runs the `stdversion` vet analyzer, which flags use of standard library symbols newer than the version your `go.mod` declares.
@@ -1170,8 +1170,9 @@ graph — 140 modules including three database drivers — to call four HTTP end
 **Step 1 — measure what the SDK actually needs.**
 
 ```bash
-# What does the SDK package pull in?
-go list -deps ./client | grep -v '^github.com/acme/payments' | wc -l   # 140
+# Which external modules does the SDK package pull in? Standard library packages have no module.
+go list -deps -f '{{with .Module}}{{.Path}}{{end}}' ./client | sort -u \
+  | grep . | grep -vc '^github.com/acme/payments'   # 140
 
 # And why is the postgres driver in there at all?
 go mod why -m github.com/jackc/pgx/v5
@@ -1235,7 +1236,7 @@ after:   client (owns its own types)
          internal/pgstore -> internal/model
 ```
 
-`go list -deps ./client` dropped from 140 external modules to 6.
+The same command, run on the SDK module, dropped from 140 external modules to 6.
 
 **Step 4 — versioning the split.**
 

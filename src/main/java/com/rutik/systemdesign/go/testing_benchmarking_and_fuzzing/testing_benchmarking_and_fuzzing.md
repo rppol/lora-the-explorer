@@ -59,7 +59,7 @@ the common mistake is to use one for another's question.
 **Why it matters:** the four have wildly different failure modes when misapplied. Coverage
 mistaken for correctness produces a suite that executes every line and asserts nothing.
 Benchmarks without `-count` and `benchstat` produce confident numbers that are noise.
-Fuzzing without a property to check finds only panics. And a race-free test run proves
+Fuzzing without a property to check finds only panics and hangs. And a race-free test run proves
 nothing about the interleavings that did not happen to occur.
 
 **Key insight:** the largest single lever on a Go test suite is **determinism**, not speed —
@@ -1348,7 +1348,7 @@ A logistics platform's Go monorepo had 4,100 tests across 84 packages. CI took 1
 roughly 3% of runs failed for reasons unrelated to the change, and the team had responded by
 configuring three automatic retries — which took the observed failure rate to under 0.1% and
 meant nobody had read a test failure in months. Two production incidents in one quarter were
-later traced to races that a single clean `-race` run would have caught.
+later traced to races that a `-race` run over those code paths would have reported.
 
 **Step 1 — measure where the 19 minutes actually go.**
 
@@ -1377,10 +1377,10 @@ common: they tested timing behaviour by actually waiting.
 //
 // 1. It sleeps for 7 real seconds, and there are 340 tests like it.
 // 2. It asserts elapsed time with a 500 ms tolerance, which fails on a loaded
-//    CI runner roughly once in 30 runs -- this single test was 1.1% of the
+//    CI runner roughly once in 2,900 runs -- this single test was 1.1% of the
 //    suite's entire flake rate.
 // 3. The tolerance means it cannot assert the actual backoff SCHEDULE, so a bug
-//    that made the delays 1s/1s/1s instead of 1s/2s/4s would still pass.
+//    that made the delays 3s/2s/2s instead of 1s/2s/4s would still pass.
 func TestRetryBackoff(t *testing.T) {
     var attempts int
     c := &Client{MaxAttempts: 4, BaseDelay: time.Second,
@@ -1481,7 +1481,7 @@ truncated segment terminators, all now permanent seeds in `testdata/fuzz/`.
 | Automatic retries configured | 3 | 0 |
 | `-race` on every pull request | No (nightly only) | Yes |
 | Tests that could run in parallel | 61% | 97% |
-| Real bugs found during the migration | — | 5 (2 backoff, 3 fuzzing) |
+| Real bugs found during the migration | — | 14 (2 in timing code, 9 from test order, 3 from fuzzing) |
 | Data-race incidents in production, next 2 quarters | 2 | 0 |
 
 **What the team changed permanently.** `time.Sleep` in a `_test.go` file became a lint error

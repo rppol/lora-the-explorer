@@ -163,19 +163,32 @@ sequenceDiagram
     participant W as Warm pool controller
     A->>K: create SandboxClaim (warmPoolRef)
     K-->>C: watch event
-    C->>K: pick a ready pool member with a Pod IP and adopt it
-    alt warm member found within the grace period
-        C->>K: claim status Ready
-        K-->>A: Ready, pod IP
-    else no candidate, or env, or volumeClaimTemplates set
+    alt requested override violates template policy
+        C->>K: claim status Ready=False
+        K-->>A: rejected override
+    else permitted env or volumeClaimTemplates override
+        C->>K: create Sandbox from the template (cold)
+        K-->>A: Ready after full pod start
+    else warm candidate with a Pod IP
+        alt ready member available
+            C->>K: pick a ready pool member with a Pod IP and adopt it
+        else only an unready candidate
+            C->>K: adopt the unready candidate
+        end
+        par pool refill
+            K-->>W: pool member count dropped
+            W->>K: create replacement Sandbox (paced if configured)
+        and claim readiness
+            C->>K: claim status Ready once sandbox is ready
+            K-->>A: Ready, pod IP
+        end
+    else no eligible warm candidate
         C->>K: create Sandbox from the template (cold)
         K-->>A: Ready after full pod start
     end
-    K-->>W: pool member count dropped
-    W->>K: create replacement Sandbox (paced by max refill rate)
 ```
 
-A claim that sets `spec.env` or `spec.volumeClaimTemplates` skips the warm path entirely, even when the pool is full, because those fields cannot be applied to a running pod. By default the template rejects a claim with `env` (§6.4). For any other claim, the default wait for a warm candidate to report a Pod IP is 2 seconds (`--sandbox-claim-warm-candidate-grace-period`), after which the claim cold-starts.
+A claim that sets `spec.env` or `spec.volumeClaimTemplates` skips the warm path entirely, even when the pool is full, because those fields cannot be applied to a running pod. Template policy rejects disallowed overrides. A permitted override cold-starts (§6.4). For a claim eligible for warm adoption, the default wait for a Pod IP is 2 seconds (`--sandbox-claim-warm-candidate-grace-period`), after which the claim cold-starts.
 
 ### Sandbox lifecycle
 
@@ -265,11 +278,11 @@ t=45 s      339       3,600   first replacements become ready (created at t=0)
 t=60 s    1,839       2,100   replacements arrive at 100 per s
 t=81 s    3,939           0   recovered: T + deficit / refill rate = 45 + 3,600 / 100
 
-A second burst inside the 81 s window meets almost empty pools and cold-starts.
-This is worst until t=45 s. From then on 100 more are ready each second.
+Example at t=12 s: A second burst inside the 81 s window meets almost empty pools and cold-starts.
+From t=45 s, 100 more pods become ready each second. By t=80 s, 3,839 pods are ready, enough for another 3,600 claims.
 ```
 
-The recovery time is the replacement time plus the deficit divided by the refill rate. Raising the refill cap shortens the second term only. Only a shorter replacement time (snapshot restore, pre-pulled images, a smaller image) shortens the first.
+From burst start, full recovery takes the replacement time plus the deficit divided by the refill rate. In the table, it takes 69 s from burst end. Raising the refill cap shortens the second term only. Only a shorter replacement time (snapshot restore, pre-pulled images, a smaller image) shortens the first.
 
 <!-- clip burst-drains-the-pool-refill-comes-late -->
 
@@ -383,7 +396,7 @@ W  >=  q_p(mu)  ~  mu + z x sqrt(mu)            z = 2.33 for p99, 3.09 for p99.9
 
 All values are modeled (exact Poisson quantiles). Real session starts are correlated (a workday starting, an RL step launching a whole batch), so the independent-arrival figure is a floor. The honest sizing input is empirical: take the largest number of claims in any window of length `T` from a month of logs, and size to that with 10 to 20% headroom.
 
-**Refill feasibility.** Steady state needs `R >= lambda`, and the project measured a ceiling of about 70 to 85 sandboxes per second per `SandboxWarmPool` because reconciles are serialized per pool and each batch waits for its watch events. Above roughly 30 claims per second sustained, or a pool above 500 to 1,000 replicas, the project's guidance is to split capacity across pools (for example 4 pools of 450 instead of 1 of 1,800), set `--sandbox-warm-pool-concurrent-workers` to the pool count, and set a per-pool refill rate at or above the per-pool arrival rate. Under watch lag of `L` seconds a pool creates one batch per `L` seconds, and the cap limits a batch to one second of the rate. So the rule becomes `rate >= claims_per_s x L / pools`: keep the control plane fast before raising rates.
+**Refill feasibility.** Steady state needs `R >= lambda`, and the project measured a ceiling of about 70 to 85 sandboxes per second per `SandboxWarmPool` because reconciles are serialized per pool and each batch waits for its watch events. Above roughly 30 claims per second sustained, or a pool above 500 to 1,000 replicas, the project's guidance is to split capacity across pools (for example 4 pools of 450 instead of 1 of 1,800), set `--sandbox-warm-pool-concurrent-workers` to the pool count, and set a per-pool refill rate at or above the per-pool arrival rate. If a pool can refill only once per watch interval, it needs `claims_per_s x L / pools` replacements per batch, where `L` is the interval in seconds. Without pacing, compare that count with the configured batch cap. With pacing, use the smaller of that cap and the bucket capacity. The bucket holds one second of refill tokens, with a minimum capacity of one token.
 
 **Recovery.** Counted from the start of a burst of `B` claims, the pools need `T + B / R` seconds to recover, with `R` summed over all pools (the §5 table: 45 + 3,600 / 100 = 81 s). If bursts can repeat inside that window, `W` must cover the burst, not the mean.
 
@@ -427,7 +440,7 @@ The APF sizing rule is `seats(agent-sandbox-critical) >= 2 x demand-seats high w
 
 ### 6.4 What forces a cold start, and late binding
 
-A warm sandbox is already running. Anything the claim needs to inject at the pod level cannot be applied to it, so a claim that sets `spec.env` or `spec.volumeClaimTemplates` always cold-starts a fresh sandbox from the template, even when the pool has ready capacity. Template policy adds a second gate: `envVarsInjectionPolicy` defaults to `Disallowed`, so such a claim is rejected unless the template allows it, and allowing it does not make it fast. Two things are safe: `additionalPodMetadata` (labels and annotations are applied to the adopted sandbox in place, with label keys limited to an allowed domain prefix, default `sandbox.users.io`) and a network call into the running pod.
+A warm sandbox is already running. Anything the claim needs to inject at the pod level cannot be applied to it, so a claim that sets `spec.env` or `spec.volumeClaimTemplates` skips warm adoption. A new claim with a permitted override always cold-starts a fresh sandbox from the template, even when the pool has ready capacity. The default policy disallows both overrides. Two things are safe: `additionalPodMetadata` (labels and annotations are applied to the adopted sandbox in place, with label keys limited to an allowed domain prefix, default `sandbox.users.io`) and a network call into the running pod.
 
 <!-- clip env-on-claim-skips-the-full-pool -->
 
@@ -648,7 +661,7 @@ Read the exact `sandbox_status` label values from `/metrics` before writing a po
 | Warm hit ratio, interactive pools | 99% over 5 minutes | below 95% for 5 minutes (a pool is draining or a claim field forces cold starts) |
 | p99 claim startup, warm | 500 ms | above 1 s for 10 minutes |
 | Time to first instruction | session-specific, measured by the agent, p95 | 2x baseline |
-| Pool recovery time after a burst | `T + B / R` from §6.2 | observed above 1.5x the model |
+| Pool recovery time from burst start | `T + B / R` from §6.2 | observed above 1.5x the model |
 | Infra-caused session failure rate | under 0.5% | any step increase after a template or controller change |
 | Retained expired objects | zero past the retention period | growth in `agent_sandboxes{expired="true"}` (Sandboxes only) or in claims with reason `ClaimExpired` |
 
@@ -721,7 +734,7 @@ Time to Ready is not the SLI that matters. The agent-measured time from claim to
 
 Each entry below is either a behavior documented by the project or vendor, or an illustrative scenario built from those documented behaviors with the arithmetic shown. None is a claim about a named company's incident.
 
-**The env var that cold-started every claim.** A platform team wanted the user's API key inside the sandbox and added `spec.env` to each claim. The pool sat full of ready sandboxes, yet `launch_type="cold"` climbed to 100% and p50 claim latency moved from about 100 ms to the 42 to 50 s of a cold pod start, because a claim that sets `env` or `volumeClaimTemplates` "always cold-starts a fresh sandbox" and cannot adopt a running warm pod. Pool depth never dropped, so every pool alert stayed green. Fix: remove per-claim env, bind the session over the network after adoption (§6.4), and alert on the warm hit ratio, not pool depth.
+**The env var that cold-started every claim.** A platform team wanted the user's API key inside the sandbox and added `spec.env` to each claim. The pool sat full of ready sandboxes, yet `launch_type="cold"` climbed to 100% and p50 claim latency moved from about 100 ms to the 42 to 50 s of a cold pod start, because the template allowed `env` injection, which requires a cold start. Pool depth never dropped, so every pool alert stayed green. Fix: remove per-claim env, bind the session over the network after adoption (§6.4), and alert on the warm hit ratio, not pool depth.
 
 ```yaml
 # BROKEN: per-session secret in env, so every claim bypasses the warm pool and the
@@ -803,9 +816,9 @@ spec:
 ## 12. Interview Questions with Answers
 
 **Q: A sandbox pool is full, but claims take 45 seconds. What happened?**
-**Short:** A claim that sets spec.env or spec.volumeClaimTemplates cannot adopt a running warm pod, so it cold-starts from the template even with ready capacity; pass session data over a bind call instead.
+**Short:** A claim with a permitted environment or volume override starts cold, even when the pool is full.
 
-Warm adoption binds an existing pod, and an env var or a volume claim cannot be applied to a pod that is already running. The controller therefore skips the pool and creates a fresh sandbox from the template, which costs a full pod start (42 to 50 s p50 in the project's live test). Pool depth stays high, so depth alerts miss it. The other causes are an exhausted pool, a candidate that did not report a Pod IP inside the 2 s grace period, and a template mismatch. Alert on the warm hit ratio from `agent_sandbox_claim_creation_total{launch_type}`, keep per-session data out of the claim, and use late binding (§6.4).
+Warm adoption binds an existing pod, and an env var or a volume claim cannot be applied to a pod that is already running. The controller skips the pool and creates a fresh sandbox if the template permits the override. A full pod start took 42 to 50 s p50 in the project's live test. Pool depth stays high, so depth alerts miss it. The other causes are an exhausted pool, a candidate that did not report a Pod IP inside the 2 s grace period, and a template mismatch. Alert on the warm hit ratio from `agent_sandbox_claim_creation_total{launch_type}`, keep per-session data out of the claim, and use late binding (§6.4).
 
 **Q: How do you size a warm pool for 20 claims per second?**
 **Short:** Pool size is the arrivals during one replacement time: 20 x T plus a Poisson tail, so with T of 45 s you need about 900 plus 3 standard deviations, near 1,000, split into at least 2 pools.
@@ -845,7 +858,7 @@ The Kubernetes documentation lists targeting services by name and anything TLS r
 **Q: How do you keep long-lived credentials out of a sandbox?**
 **Short:** Route authenticated calls through an egress proxy that holds the real credential and maps a per-session token to the user, and deliver that token over the bind call with a lifetime no longer than the claim.
 
-Warm pods are created before any user is known, so pod-level identity cannot be per user, and per-claim identity association is on the project's roadmap but not shipped. Set `automountServiceAccountToken: false` (the template default), keep secrets out of `spec.env` (which also forces a cold start), and let the proxy exchange the session token for a scoped credential and log it. A prompt-injected agent can then misuse only its own session's capability, and a copied filesystem holds nothing reusable. Revoke at the proxy when the session ends.
+Warm pods are created before any user is known, so pod-level identity cannot be per user, and per-claim identity association is on the project's roadmap but not shipped. Set `automountServiceAccountToken: false` (the template default), keep secrets out of `spec.env` (which prevents warm adoption), and let the proxy exchange the session token for a scoped credential and log it. A prompt-injected agent can then misuse only its own session's capability, and a copied filesystem holds nothing reusable. Revoke at the proxy when the session ends.
 
 **Q: Why do expired sandboxes pile up, and how do you stop it?**
 **Short:** On expiry the pod and service are deleted but the CRD default shutdownPolicy is Retain, so the expired claim or bare Sandbox stays in etcd; set Delete explicitly and run a janitor for orphans.

@@ -39,7 +39,7 @@ For the two source lineages this file replaces, read [AutoGen](autogen.md) §1-2
 
 **Middleware is the cross-cutting seam.** Filters/interceptors (Semantic Kernel's contribution) let you inject logging, PII redaction, cost tracking, or approval gates around any agent or tool call without touching the agent's own logic.
 
-**Workflows are typed data-flow graphs, not broadcast conversations.** A `Workflow` built with `WorkflowBuilder` connects `@executor`-decorated nodes with typed edges and a `target_id` for routing. This directly replaces AutoGen's `GraphFlow` (also data-flow) and reframes `GroupChat`'s broadcast-to-all-agents model (control-flow) as an explicit graph instead.
+**Workflows are typed data-flow graphs.** A `Workflow` built with `WorkflowBuilder` connects `@executor`-decorated nodes with typed edges and a `target_id` for routing. AutoGen's `GraphFlow` uses a graph to order agent execution. Agent Framework executors declare the message types they send and receive. The builder checks that connected executors have compatible types.
 
 **Telemetry on, sensitive data off, by default.** AF emits OpenTelemetry spans, logs, and metrics against the GenAI semantic conventions automatically (`ENABLE_INSTRUMENTATION` defaults `true`). Prompt/completion/tool-argument content is NOT captured unless you explicitly opt in (`ENABLE_SENSITIVE_DATA` defaults `false`) — safe-by-default instrumentation, unlike frameworks that log everything until you turn it off.
 
@@ -252,8 +252,10 @@ async for chunk in agent.run("Summarize the attached report.", tools=tools, stre
 ### Building a Typed `Workflow`
 
 ```python
-from agent_framework import WorkflowBuilder, executor, WorkflowContext
 from dataclasses import dataclass
+from typing import Never
+
+from agent_framework import WorkflowBuilder, WorkflowContext, executor
 
 @dataclass
 class ScanRequest:
@@ -265,13 +267,13 @@ class ScanResult:
     findings: list[str]
 
 @executor
-async def start(ctx: WorkflowContext[ScanRequest]) -> None:
-    await ctx.send_message(ScanRequest(target="repo://main"))
+async def start(request: ScanRequest, ctx: WorkflowContext[ScanRequest]) -> None:
+    await ctx.send_message(request)
 
 @executor
-async def scan(ctx: WorkflowContext[ScanRequest], request: ScanRequest) -> None:
-    findings = run_static_analysis(request.target)  # your own scanner
-    await ctx.send_message(ScanResult(target=request.target, findings=findings))
+async def scan(request: ScanRequest, ctx: WorkflowContext[Never, ScanResult]) -> None:
+    findings = run_static_analysis(request.target)
+    await ctx.yield_output(ScanResult(target=request.target, findings=findings))
 
 workflow = (
     WorkflowBuilder(start_executor=start)
@@ -279,11 +281,11 @@ workflow = (
     .build()
 )
 
-async for event in workflow.run_stream(ScanRequest(target="repo://main")):
+async for event in workflow.run(ScanRequest(target="repo://main"), stream=True):
     print(event)
 ```
 
-Edges are typed (`ScanRequest` -> `ScanResult`); wiring `scan`'s output to an executor expecting a different type fails at build time rather than at run time, unlike AutoGen's untyped message-passing runtime.
+The edge from `start` to `scan` carries `ScanRequest`. The `scan` executor yields `ScanResult` as the workflow output.
 
 ### Checkpointing
 
@@ -303,25 +305,24 @@ workflow = (
 ### Human-in-the-Loop with `request_info()`
 
 ```python
-@executor
-async def risky_action(ctx: WorkflowContext[ScanResult], result: ScanResult) -> None:
-    if result.findings:
-        approval = await ctx.request_info(
-            prompt=f"{len(result.findings)} findings on {result.target}. Proceed with remediation?",
-            response_type=bool,
-        )
-        # execution pauses here; the workflow persists state and returns control
-        if not approval:
-            return
+from agent_framework import Executor, WorkflowContext, handler, response_handler
 
-@executor
-async def response_handler(ctx: WorkflowContext[bool], approved: bool) -> None:
-    # resumes the paused executor once a human supplies `approved`
-    if approved:
-        await apply_remediation()
+
+class ApprovalExecutor(Executor):
+    @handler
+    async def request_approval(self, result: ScanResult, ctx: WorkflowContext) -> None:
+        if result.findings:
+            await ctx.request_info(request_data=result, response_type=bool)
+
+    @response_handler
+    async def on_approval(
+        self, original_request: ScanResult, response: bool, ctx: WorkflowContext
+    ) -> None:
+        if response:
+            await apply_remediation(original_request.target)
 ```
 
-`ctx.request_info()` pauses the executor and surfaces a typed request to the caller; a matching `@response_handler` resumes execution once a human (or another system) supplies the response — the same request/response shape LangGraph's `interrupt()` provides, but tied to the workflow's typed edges rather than a compile-time `interrupt_before` list.
+`ctx.request_info()` sends a typed request to the caller. When a response arrives, the framework invokes the matching `@response_handler` method on the same executor.
 
 ### OpenTelemetry Instrumentation (Environment-Variable Enablement)
 
@@ -457,7 +458,7 @@ Read the two tables together, not separately: the first table's "Lock-in" row an
 
 **Do NOT use Microsoft Agent Framework when:**
 - Starting greenfield, Python-only, with no Azure dependency — [LangGraph](langgraph.md) is a thinner, more battle-tested equivalent with a larger community and no recent framework-wide rename
-- The team needs API stability today as a hard requirement — the February 2026 no-alias rename is a real precedent, and a framework at 1.15.0 minor-version cadence eight months past 1.0 GA is still moving fast
+- The team needs a stable API across minor upgrades. The February 2026 rename shipped without aliases, and the Python package reached 1.26.0 in November 2026.
 - The only need is a single tool-calling agent with no multi-agent or workflow requirement — a lighter SDK avoids carrying `Workflow`'s conceptual weight for no benefit
 - The team is not on Microsoft's cloud and has no reason to accept Foundry/Azure-identity-shaped lock-in
 
@@ -602,15 +603,15 @@ A plain Python function decorated with `@tool` (previously `@ai_function`, wrapp
 
 **Q: How does an AF `Workflow` differ from AutoGen's `GraphFlow`, conceptually?**
 **Short:** `Workflow` is data-flow with typed edges and `target_id` routing; `GraphFlow` is control-flow layered over AutoGen's broadcast runtime.
-`GraphFlow` was an extension over AutoGen's underlying event-driven actor model — agents as mailboxes exchanging loosely typed messages over `autogen-core`'s message bus, with graph structure imposed as control-flow constraints on top of that broadcast substrate. AF's `Workflow`, built with `WorkflowBuilder` and `@executor`-decorated nodes, is data-flow-native: edges carry a specific declared type, and a mismatch between what one executor emits and what the next expects is a build-time error, not a runtime surprise. Teams already using `GraphFlow` describe the smallest AutoGen-to-AF conceptual jump of any migration path, since AF formalizes an idea `GraphFlow` was already reaching for.
+`GraphFlow` controls execution order over AutoGen's underlying event-driven actor model — agents as mailboxes exchanging loosely typed messages over `autogen-core`'s message bus, with graph structure imposed as control-flow constraints on top of that broadcast substrate. AF's `Workflow`, built with `WorkflowBuilder` and `@executor`-decorated nodes, is data-flow-native: edges carry a specific declared type, and a mismatch between what one executor emits and what the next expects is a build-time error, not a runtime surprise. Teams already using `GraphFlow` describe the smallest AutoGen-to-AF conceptual jump of any migration path, since AF formalizes an idea `GraphFlow` was already reaching for.
 
 **Q: How does checkpointing work in an AF `Workflow`, and what problem does it solve?**
 **Short:** A `checkpoint_storage=` parameter on `WorkflowBuilder` persists state at each superstep boundary for crash and pause recovery.
 Passing `checkpoint_storage=FileCheckpointStorage(...)` (or another backend) to `WorkflowBuilder` makes the workflow persist its state after each superstep — the same problem LangGraph's per-node checkpointer solves, applied to AF's graph model. This matters for two cases: recovering after a crash mid-workflow without re-running already-completed executors, and pausing indefinitely at a `ctx.request_info()` human-in-the-loop gate without holding a process open while waiting for a response that might take hours or days.
 
 **Q: How does human-in-the-loop work in an AF `Workflow`?**
-**Short:** `ctx.request_info()` pauses an executor and surfaces a typed request; a matching `@response_handler` resumes it with the human's answer.
-An executor calls `await ctx.request_info(prompt=..., response_type=bool)` (or another response type); this pauses the workflow, persists its state via `checkpoint_storage`, and surfaces the request to whatever is driving the workflow. A separately decorated `@response_handler` executor receives the human's (or external system's) response and resumes execution from that point. This is the same request/response shape as LangGraph's `interrupt()`, but tied into AF's typed-edge model — the response type the handler expects is declared, not inferred at runtime.
+**Short:** The executor sends a typed request with `ctx.request_info()` and receives the answer in its matching `@response_handler` method.
+An executor calls `await ctx.request_info(request_data=..., response_type=bool)` to send a request. With checkpoint storage, the workflow can recover while waiting for the answer. The executor's matching `@response_handler` method receives the original request and the typed response.
 
 **Q: What telemetry does Agent Framework emit by default, and what is explicitly opt-in?**
 **Short:** OpenTelemetry GenAI-convention spans/logs/metrics emit by default; prompt and tool-argument content requires an explicit opt-in.
@@ -626,7 +627,7 @@ Agent Framework is the SDK you write agent code in; Microsoft Foundry Agent Serv
 
 **Q: When should a team NOT choose Agent Framework?**
 **Short:** For a greenfield Python-only project with no Azure need, where a thinner, longer-stable framework like LangGraph fits better.
-Two situations argue against AF: a greenfield, Python-only project with no Azure or .NET dependency, where LangGraph offers a comparably capable, more battle-tested alternative without AF's cross-language design overhead; and any team for whom API stability today is a hard requirement — the February 2026 no-alias rename is a real, recent precedent, and a framework still moving through minor versions at the pace AF has shown (1.15.0 roughly eight months past 1.0 GA) has not yet demonstrated the multi-year stability some teams need to plan around.
+Two situations argue against AF: a greenfield, Python-only project with no Azure or .NET dependency, where LangGraph offers a comparably capable, more battle-tested alternative without AF's cross-language design overhead; and any team for whom API stability today is a hard requirement — The February 2026 rename shipped without aliases. The Python package reached 1.26.0 in November 2026.
 
 **Q: How do you migrate an AutoGen `GraphFlow` to Agent Framework?**
 **Short:** Rebuild it as a `Workflow` — map its control-flow graph to typed `WorkflowBuilder` executors and edges, since names alone will not port.
@@ -652,7 +653,7 @@ Copilot Studio is Microsoft's low-code agent-authoring product; `agent-framework
 
 ## 13. Best Practices
 
-1. **Pin the package version and read the "significant changes" upgrade guide before bumping** — `agent-framework` is still moving through frequent minor releases (1.15.0 as of 2026-08-21), and the February 2026 rename shows breaking changes can ship with no compatibility shim.
+1. **Pin the package version.** Before upgrading `agent-framework`, read the upgrade guide. The February 2026 rename shipped without compatibility aliases.
 2. **Prefer the conceptual docs over the API reference until the reference catches up** — the rename exposed a real gap between Microsoft's conceptual and reference documentation; when they disagree, trust the one with the more recent update date.
 3. **Keep `ENABLE_SENSITIVE_DATA` off outside a trusted, access-controlled backend** — the safe default exists for a reason; only flip it against infrastructure scoped to the people who need to see raw prompt/tool-argument content.
 4. **Migrate a low-risk workload first, and prioritize by predecessor support posture** — an AutoGen codebase (community maintenance mode) has less runway than a Semantic Kernel one (supported to roughly April 2027), so sequence accordingly rather than treating both as equally urgent.

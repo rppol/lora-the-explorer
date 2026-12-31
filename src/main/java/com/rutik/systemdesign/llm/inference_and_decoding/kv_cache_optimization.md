@@ -19,7 +19,7 @@ Senior interviews probe this because **"how much memory does this deployment nee
 
 **Mental model**: Model weights are a **fixed** cost — 140GB for Llama-3-70B in BF16, regardless of how many users you serve or how long their conversations are. The KV cache is a **variable** cost that scales with `(context length) × (concurrent requests)`. At small scale, weights dominate. At long context and high concurrency, KV cache dominates — and unlike weights, it's a cost you pay *per request*, which means it's the term that determines how many users you can serve per GPU.
 
-**Why it matters**: Every "how many concurrent users can this GPU serve at 32K context" question — the bread-and-butter capacity-planning question for LLM infrastructure roles — reduces to: `(GPU memory − weights) / (per-token KV bytes × context length)`. Get the formula wrong by a factor of 2 (e.g., forgetting GQA's head-count reduction, or forgetting the factor of 2 for K *and* V) and your capacity plan is off by 2× — which in dollar terms at scale is real money.
+**Why it matters**: Every "how many concurrent users can this GPU serve at 32K context" question — the bread-and-butter capacity-planning question for LLM infrastructure roles — reduces to: `(GPU memory − weights) / (per-token KV bytes × context length)`. For Llama-3-70B, using query heads in place of KV heads overstates cache size by 8×. Counting only keys or only values understates it by 2×.
 
 **Key insight**: Almost every technique in this file is a different answer to the same question — **"the cache wants to grow without bound, but GPU memory is fixed; what do we throw away, shrink, or share?"** Eviction throws away tokens (betting that some tokens matter more than others). Quantization shrinks each entry (betting that lower precision doesn't matter much for K/V specifically). Cross-layer sharing shares entries across layers (betting that adjacent layers' K/V are redundant). GQA/MQA/MLA share entries across heads (betting that per-head K/V is redundant). None of these bets are free — they all trade some amount of quality or flexibility for memory, and the right combination depends entirely on your context-length and concurrency profile.
 
@@ -67,7 +67,7 @@ Per-token KV cache bytes:
  K and V   one entry      GQA/MQA/MLA   per-head dim    BF16=2, FP8=1,
  (×2)      per layer      shrink this     (often 128)    INT4=0.5
 
-Llama-3-70B:  2 × 80 × 8 × 128 × 2 bytes = 327,680 bytes ≈ 320 KB / token
+Llama-3-70B:  2 × 80 × 8 × 128 × 2 bytes = 327,680 bytes ≈ 320 KiB / token
 
 Total cache = (per-token bytes) × (sequence length) × (concurrent sequences)
 ```
@@ -96,7 +96,7 @@ The framing that matters is *per token*. Nothing here depends on the prompt's co
   x   2           bytes per BF16 element  (bytes per element)
   ------------------------------------------------------------
   = 327,680 bytes per token
-  = 327,680 / 1024 = 320 KB per token
+  = 327,680 / 1024 = 320 KiB per token
 ```
 
 The units cancel cleanly: `layers x heads/layer x elements/head x bytes/element = bytes`. If your
@@ -109,11 +109,11 @@ xychart-beta
     title "Llama-3-70B on 2x H100: KV per request (bars) vs 20GB headroom (line)"
     x-axis ["8K context", "32K context", "128K context"]
     y-axis "GB" 0 --> 45
-    bar "KV per request" [2.56, 10.24, 40.96]
+    bar "KV per request" [2.684, 10.737, 42.950]
     line "headroom" [20, 20, 20]
 ```
 
-Llama-3-70B's 140GB of BF16 weights already need 2×H100 (160GB), leaving only 20GB of headroom for KV cache — the flat line. Against it: 8K context (2.56GB/request) fits `20/2.56 ≈ 7` concurrent requests, 32K (10.24GB) fits `≈ 1`, and a single 128K request (40.96GB) does not fit at all without eviction/quantization/sharing. This is why a "128K context window" marketing number and "128K context window that 10 users can use concurrently" are completely different engineering problems.
+Llama-3-70B's 140GB of BF16 weights already need 2×H100 (160GB), leaving only 20GB of headroom for KV cache — the flat line. Against it: 8K context (2.684 GB/request) fits 7 concurrent requests, 32K (10.737 GB/request) fits 1, and a single 128K request (42.950 GB) does not fit at all without eviction/quantization/sharing. This is why a "128K context window" marketing number and "128K context window that 10 users can use concurrently" are completely different engineering problems.
 
 ### 5.3 Eviction strategies — cache layout comparison
 
@@ -122,8 +122,8 @@ Full KV cache (128K context, 70B model, ~41 GB):
   [tok_0][tok_1][tok_2] ......................... [tok_131067][tok_131071]
 
 StreamingLLM (fixed policy, fixed size, 516 of 131,072 = 0.4% kept):
-  [sink_0..3]                          [recent_(n-508)..n]
-   ^ first 4 tokens, NEVER evicted      ^ sliding window, last ~512 tokens
+  [sink_0..3]                          [recent_(n-511)..n]
+   ^ first 4 tokens, NEVER evicted      ^ sliding window, last 512 tokens
    (attention sinks)                    MID-CONTEXT IS GONE — model literally
                                          cannot recall it
 
@@ -230,33 +230,30 @@ That separation is the whole reason this formula is worth memorizing. The first 
 **Walk one example.** Llama-3-70B at 128K context, from raw bytes to a number you can put on a slide:
 
 ```
-  per-token bytes = 2 x 80 x 8 x 128 x 2 = 327,680 bytes      (= 320 KB)
+  per-token bytes = 2 x 80 x 8 x 128 x 2 = 327,680 bytes      (= 320 KiB)
 
   one request at seq_len = 131,072 tokens:
       327,680 bytes/token x 131,072 tokens = 42,949,672,960 bytes
 
   convert to GiB (divide by 1024 three times):
-      42,949,672,960 / 1024 = 41,943,040 KB
+      42,949,672,960 / 1024 = 41,943,040 KiB
       41,943,040     / 1024 =     40,960 MB
       40,960         / 1024 =         40 GiB
 
   scale to concurrency:
-      8 analysts x 40 GiB = 320 GiB   <- exactly a full 4x H100 80GB node, weights excluded
+      8 analysts x 40 GiB = 320 GiB = 343.60 GB, above 320 GB before weights
 ```
 
-One 128K request costs 40 GiB of pure cache — 29% of the model's own 140 GB of BF16 weights, for a
-single user. Eight of them need an entire 4-GPU node before a single weight is loaded.
+One 128K request costs 42.95 GB of cache, about 30.7% of the model's 140 GB of BF16 weights, for a
+single user. Eight caches exceed a four-card 320 GB budget before weights.
 
-**A note on the "GB" figures nearby.** The surrounding text's `2.56 / 10.24 / 40.96 GB` come from
-carrying the megabyte count and dividing by 1000; in binary units the same quantities are exactly
-`2.5 / 10 / 40 GiB`. The gap is about 2% and never changes a conclusion here, but state your unit
-in an interview — `40 GiB` and `42.9 GB` are the same cache.
+**GB and GiB.** At 8K, 32K, and 128K tokens, the caches use 2.684, 10.737, and 42.950 GB. Those sizes equal 2.5, 10, and 40 GiB.
 
 **Why the `2` is the factor people drop.** Attention needs both a Key (what this token can be matched against) and a Value (what gets returned when it matches). Cache only K and you can score the token but have nothing to retrieve; cache only V and you cannot decide whether to retrieve it. Forget the `2` and every capacity number you produce is exactly half of reality — the most expensive off-by-one in LLM infrastructure planning.
 
-**Sanity-check against weights**: Llama-3-70B weights in BF16 = `70e9 params × 2 bytes ≈ 140 GB`. A single request at 128K context (~41 GB KV) is already ~29% of the weight size — and 10 such requests (~410 GB) dwarf the weights entirely. This is the calculation behind Section 2's "weights are fixed, KV cache is variable, and variable wins at scale" claim.
+**Sanity-check against weights**: Llama-3-70B weights in BF16 = `70e9 params × 2 bytes ≈ 140 GB`. A single request at 128K context (42.95 GB of KV) uses about 30.7% of the weight size. Ten requests use about 429.5 GB of KV. This is the calculation behind Section 2's "weights are fixed, KV cache is variable, and variable wins at scale" claim.
 
-**Without GQA (MHA, 64 KV heads instead of 8)**: `per_token = 2 × 80 × 64 × 128 × 2 = 2,621,440 bytes ≈ 2.5 MB/token` — **8× larger**. This is the single most important number to internalize: GQA's 8× head-count reduction is an 8× reduction in the *dominant* serving-cost term, which is why essentially every production model since Llama-2-70B uses GQA. For *why* GQA preserves quality despite this reduction (the shared-projection derivation), see [attention_mechanisms.md](../foundations_and_architecture/attention_mechanisms.md).
+**Without GQA (MHA, 64 KV heads instead of 8)**: `per_token = 2 × 80 × 64 × 128 × 2 = 2,621,440 bytes ≈ 2.5 MiB/token` — **8× larger**. This is the single most important number to internalize: GQA's 8× head-count reduction is an 8× reduction in the *dominant* serving-cost term, which is why essentially every production model since Llama-2-70B uses GQA. For *why* GQA preserves quality despite this reduction (the shared-projection derivation), see [attention_mechanisms.md](../foundations_and_architecture/attention_mechanisms.md).
 
 ### 6.2 Capacity planning — the question every infra interview asks
 
@@ -277,11 +274,11 @@ def max_concurrent_requests(
     available_for_kv_gb = total_memory - model_weights_gb
     if available_for_kv_gb <= 0:
         return 0
-    kv_per_request_gb = (kv_bytes_per_token * context_len) / (1024 ** 3)
+    kv_per_request_gb = (kv_bytes_per_token * context_len) / 10**9
     return int(available_for_kv_gb / kv_per_request_gb)
 
 
-# 2x H100 80GB, Llama-3-70B BF16 (140GB weights), GQA 320KB/token
+# 2x H100 80GB, Llama-3-70B BF16 (140GB weights), GQA 320KiB/token
 print(max_concurrent_requests(80, 2, 140, 327_680, 8_192))    # 4 requests  @ 8K
 print(max_concurrent_requests(80, 2, 140, 327_680, 32_768))   # ~1 request  @ 32K
 print(max_concurrent_requests(80, 2, 140, 327_680, 131_072))  # 0 requests  @ 128K -- INFEASIBLE without eviction/quant
@@ -307,9 +304,9 @@ It is a landlord calculation, and the order of operations is the point: weights 
   available_for_kv    = 152 - 140                =  12 GB    <- only 8% of the fleet
 
   context      kv_per_request        available / per-request      max concurrent
-  8K           320KB x   8,192 =  2.5 GB    12 / 2.5 = 4.80   ->     4
-  32K          320KB x  32,768 = 10.0 GB    12 / 10  = 1.20   ->     1
-  128K         320KB x 131,072 = 40.0 GB    12 / 40  = 0.30   ->     0
+  8K        327,680 B x   8,192 =  2.684 GB    12 /  2.684 -> 4
+  32K       327,680 B x  32,768 = 10.737 GB    12 / 10.737 -> 1
+  128K      327,680 B x 131,072 = 42.950 GB    12 / 42.950 -> 0
 ```
 
 Read the last column downward: quadrupling the context window does not cut concurrency by four, it
@@ -318,7 +315,7 @@ cannot serve *one* 128K user, not that it serves a fraction of one.
 
 **Why the headroom fraction is not padding.** Drop `headroom_fraction` to 0 and the same fleet reports 20 GB available instead of 12 — a 67% larger answer, and a plan that OOMs the first time activations spike or the allocator fragments. The 5% is the difference between a capacity number you can page someone with and one you cannot.
 
-The 128K row is the entire motivation for Sections 6.5-6.9: **without eviction, quantization, or cross-layer sharing, a 2×H100 deployment cannot serve a single 128K-context request alongside its own weights** (40.96GB KV > 20GB headroom). This is not a hypothetical — it is the exact wall every team hits when a product manager asks "can we support 128K context" without asking "...for how many concurrent users."
+The 128K row is the entire motivation for Sections 6.5-6.9: **without eviction, quantization, or cross-layer sharing, a 2×H100 deployment cannot serve a single 128K-context request alongside its own weights** (42.950 GB KV > 12 GB after reserve). This is not a hypothetical — it is the exact wall every team hits when a product manager asks "can we support 128K context" without asking "...for how many concurrent users."
 
 ### 6.3 GQA / MQA / MLA — impact summary (derivation owned elsewhere)
 
@@ -351,7 +348,7 @@ Once you see the asymmetry, the whole GQA/MQA family stops being three architect
 **Walk one example.** Same 80-layer, 64-query-head, head_dim-128 model in BF16, varying only `num_kv_heads`:
 
 ```
-  variant   kv_heads   G     per-token bytes                  KB/token   @128K
+  variant   kv_heads   G     per-token bytes                  KiB/token   @128K
   MHA          64      1     2 x 80 x 64 x 128 x 2 = 2,621,440   2560     320 GiB
   GQA           8      8     2 x 80 x  8 x 128 x 2 =   327,680    320      40 GiB
   MQA           1     64     2 x 80 x  1 x 128 x 2 =    40,960     40       5 GiB
@@ -361,10 +358,9 @@ Once you see the asymmetry, the whole GQA/MQA family stops being three architect
 ```
 
 The savings ratio is not approximately G, it *is* G — every other factor in the formula is identical
-across the three rows. A 128K request costs 320 GiB under MHA and 40 GiB under GQA: four H100s versus
-half of one.
+across the three rows. A 128K request uses 343.60 GB of KV with MHA or 42.95 GB with GQA.
 
-**The failure mode this table exists to prevent.** Plug `num_attention_heads = 64` into the formula for a GQA model and you compute the MHA row — 2.5 MB/token instead of 320 KB/token, 320 GiB instead of 40 GiB at 128K. The error is silent, always in the direction of over-provisioning, and lands exactly on the factor G. Always read `num_key_value_heads` out of the model config; if a spec sheet only gives you one head count, it is the query count and you do not yet have enough information to size the cache.
+**The failure mode this table exists to prevent.** Plug `num_attention_heads = 64` into the formula for a GQA model and you compute the MHA row — 2.5 MiB/token instead of 320 KiB/token, 320 GiB instead of 40 GiB at 128K. The error is silent, always in the direction of over-provisioning, and lands exactly on the factor G. Always read `num_key_value_heads` out of the model config; if a spec sheet only gives you one head count, it is the query count and you do not yet have enough information to size the cache.
 
 The takeaway for *this* file: when you compute the Section 6.1 formula for a model, **`num_kv_heads` is an architectural fact you must look up per model** (not assume equals the number of attention heads reported in headline specs, which is usually the *query* head count) — getting this wrong is the single most common error in back-of-envelope KV cache sizing.
 
@@ -373,11 +369,11 @@ The takeaway for *this* file: when you compute the Section 6.1 formula for a mod
 Similarly, this file owns the `bytes_per_element` term's *effect* on the formula; the quantization *mechanism* (calibration, KIVI's per-channel/per-token asymmetric scheme, outlier handling) is covered in [optimization_and_quantization](../optimization_and_quantization/optimization_and_quantization.md) and its production serving in [vLLM Deep Dive](../vllm_deep_dive/vllm_deep_dive.md).
 
 ```
-BF16 (baseline):  bytes_per_element = 2   ->  320 KB/token (Llama-3-70B)
-FP8:              bytes_per_element = 1   ->  160 KB/token  (2x reduction)
-INT8:             bytes_per_element = 1   ->  160 KB/token  (2x reduction, needs calibration)
-INT4 / KIVI:      bytes_per_element = 0.5 ->   80 KB/token  (4x reduction)
-NVFP4:            bytes_per_element = 0.5625 -> 90 KB/token (3.6x; 0.5 B + one FP8 scale per 16)
+BF16 (baseline):  bytes_per_element = 2   ->  320 KiB/token (Llama-3-70B)
+FP8:              bytes_per_element = 1   ->  160 KiB/token  (2x reduction)
+INT8:             bytes_per_element = 1   ->  160 KiB/token  (2x reduction, needs calibration)
+INT4 / KIVI:      bytes_per_element = 0.5 ->   80 KiB/token  (4x reduction)
+NVFP4:            bytes_per_element = 0.5625 -> 90 KiB/token (3.6x; 0.5 B + one FP8 scale per 16)
 
 Quality impact (typical, calibrated):
   FP8/INT8 KV:  <0.5% perplexity degradation -- close to "free" on H100/H200 (native FP8)
@@ -405,7 +401,7 @@ Quantization is the only lever here that is *lossless in structure*: nothing is 
 **Walk one example.** One Llama-3-70B request at 128K context, changing only the precision:
 
 ```
-  format      bytes/elt per-token bytes                          KB/token   @131,072 tokens
+  format      bytes/elt per-token bytes                          KiB/token   @131,072 tokens
   BF16        2.0       2 x 80 x 8 x 128 x 2.0 =       327,680        320            40 GiB
   FP8 / INT8  1.0       2 x 80 x 8 x 128 x 1.0 =       163,840        160            20 GiB
   INT4 / KIVI 0.5       2 x 80 x 8 x 128 x 0.5 =        81,920         80            10 GiB
@@ -423,7 +419,7 @@ request, not the right to serve many.
 
 **Why 4-bit needs a smarter scheme than 8-bit.** K and V do not misbehave the same way. Key tensors carry a few channels with far larger magnitudes than the rest, so a single per-tensor scale spends its whole range on outliers and crushes everything else to zero; Value tensors are better behaved per channel but vary across tokens. KIVI's per-channel-K / per-token-V split exists precisely because a naive symmetric INT4 applied uniformly to both is where 4-bit KV quantization visibly breaks.
 
-The practical interaction with Section 6.2: quantizing KV from BF16 to FP8 turns the "128K context, 0 requests feasible" row into "128K context, 0 requests feasible" *still* (40.96GB / 2 = 20.48GB, still exceeds the 20GB headroom) — illustrating that **quantization alone is often insufficient at extreme context lengths, and must be combined with eviction or cross-layer sharing** (Section 14's case study works through exactly this combination).
+The practical interaction with Section 6.2: quantizing KV from BF16 to FP8 turns the "128K context, 0 requests feasible" row into "128K context, 0 requests feasible" *still* (42.950 GB / 2 = 21.475 GB, still above the headroom) — illustrating that **quantization alone is often insufficient at extreme context lengths, and must be combined with eviction or cross-layer sharing** (Section 14's case study works through exactly this combination).
 
 ### 6.5 H2O (Heavy-Hitter Oracle) — dynamic eviction
 
@@ -545,7 +541,6 @@ class StreamingLLMCache:
     def __init__(self, num_sink_tokens: int = 4, window_size: int = 1020):
         self.num_sink_tokens = num_sink_tokens
         self.window_size = window_size
-        # total cache size is FIXED: num_sink_tokens + window_size, forever
 
     def positions_to_keep(self, current_length: int) -> list[int]:
         if current_length <= self.num_sink_tokens + self.window_size:
@@ -565,27 +560,25 @@ class StreamingLLMCache:
 # eliminate the cliff entirely.
 ```
 
-**What this actually says.** "Stop letting the cache be a function of how long the conversation is. Fix its size at `sinks + window` and let old tokens fall off the end forever — the memory bill becomes a constant you choose in advance."
-
-Every other technique in this file makes `seq_len` smaller. StreamingLLM makes it *irrelevant*: the formula's `seq_len` term is replaced by a constant, which is what turns "runs until OOM" into "runs forever."
+The cache grows with the sequence until it reaches `sinks + window`. It then keeps the sinks and replaces the oldest recent entry as each token arrives.
 
 | Symbol | What it is |
 |--------|------------|
 | `num_sink_tokens` | First few positions, retained permanently. 4 is enough; they are a numerical attention dump, not content |
 | `window_size` | Count of most-recent tokens kept. The only tunable that costs real memory |
-| `sinks + window` | The **entire** cache size, at every point in the generation, forever |
-| `current_length` | Total tokens seen. Appears in the eviction check but **not** in the memory cost |
-| kept fraction | `(sinks + window) / current_length` — shrinks toward zero as the stream runs on |
+| `sinks + window` | Maximum cache size |
+| `current_length` | Total tokens seen. The number kept is the smaller of this and the cache limit |
+| kept fraction | 1 while the cache fills, then `(sinks + window) / current_length` |
 
-**Walk one example.** Llama-3-70B at 320 KB/token, comparing a full 128K cache against fixed-size policies:
+**Walk one example.** Llama-3-70B at 320 KiB/token, comparing a full 128K cache against fixed-size policies:
 
 ```
   policy                       tokens kept    cache size            vs full 128K
-  full 128K context              131,072      320KB x 131,072 = 40 GiB      1x
-  StreamingLLM (4 + 1020)          1,024      320KB x   1,024 = 0.31 GiB  128x
-  sinks + 2044 window              2,048      320KB x   2,048 = 0.63 GiB   64x
-  H2O at the toy 256+128 budget      384      320KB x     384 = 0.12 GiB  341x
-  H2O at the paper's ~20% budget  26,214      320KB x  26,214 = 8.0 GiB     5x
+  full 128K context              131,072      320KiB x 131,072 = 40 GiB      1x
+  StreamingLLM (4 + 1020)          1,024      320KiB x   1,024 = 0.31 GiB  128x
+  sinks + 2044 window              2,048      320KiB x   2,048 = 0.63 GiB   64x
+  H2O at the toy 256+128 budget      384      320KiB x     384 = 0.12 GiB  341x
+  H2O at the paper's ~20% budget  26,214      320KiB x  26,214 = 8.0 GiB     5x
 
   kept fraction for StreamingLLM at 128K:  1,024 / 131,072 = 0.78%
   kept fraction at 4M tokens streamed:     1,024 / 4,000,000 = 0.026%
@@ -660,7 +653,7 @@ This is the same trick GQA plays on heads, applied one axis over. That is also w
 **Walk one example.** Llama-3-70B geometry (8 KV heads, head_dim 128, BF16), varying only the cache-layer count:
 
 ```
-  config       kv_cache_layers   per-token bytes              KB/token   @128K
+  config       kv_cache_layers   per-token bytes              KiB/token   @128K
   standard             80        2 x 80 x 8 x 128 x 2 = 327,680   320    40.0 GiB
   CLA-2                40        2 x 40 x 8 x 128 x 2 = 163,840   160    20.0 GiB
   YOCO (one global)     1        2 x  1 x 8 x 128 x 2 =   4,096     4     0.5 GiB
@@ -671,7 +664,7 @@ This is the same trick GQA plays on heads, applied one axis over. That is also w
                                        cache is O(1) and does not)
 
   stacked with FP8 (bytes_per_element 2 -> 1):
-      CLA-2 + FP8 = 2 x 40 x 8 x 128 x 1 = 81,920 bytes = 80 KB/token = 10 GiB @128K
+      CLA-2 + FP8 = 2 x 40 x 8 x 128 x 1 = 81,920 bytes = 80 KiB/token = 10 GiB @128K
 ```
 
 CLA-2 and FP8 land on different factors, so they compose exactly: 2x times 2x is 4x, taking a 128K
@@ -710,8 +703,10 @@ def fixed_sliding_window_with_sinks(
     all_positions: list[int], window: int = 2044, num_sinks: int = 4
 ) -> list[int]:
     sinks = all_positions[:num_sinks]
-    recent = all_positions[-window:]
-    return sinks + recent  # total cache size: num_sinks + window = 2048, UNCHANGED
+    recent = all_positions[max(num_sinks, len(all_positions) - window):]
+    return sinks + recent
+
+# After filling: total cache size: num_sinks + window = 2048, UNCHANGED
 
 # The fix costs ZERO additional memory (still 2048 total positions) and
 # eliminates the cliff entirely -- this is precisely StreamingLLM's
@@ -734,7 +729,7 @@ Every technique above answers "the cache is too big" by making it smaller — ev
 
 This is lossless in a way eviction is not: the bytes that come back are the exact K/V tensors that were computed, so quality is untouched. What you trade is **latency for capacity** — a hit that has to climb back from host RAM is slower than a hit already in HBM, but still far faster than re-running prefill over the same prefix, which is the alternative.
 
-The economics are the same arithmetic as Section 6.2 run in reverse. Re-prefilling a 2,000-token prefix on Llama-3-70B costs a full compute-bound forward pass over 2,000 tokens; fetching that prefix's `320 KB/token x 2,000 = 640 MB` of KV over PCIe at ~50 GB/s costs ~13 ms. Whenever the transfer beats the recompute, offloading wins — which is why it pays off precisely on long shared prefixes and loses on short ones.
+The economics are the same arithmetic as Section 6.2 run in reverse. Re-prefilling a 2,000-token prefix on Llama-3-70B costs a full compute-bound forward pass over 2,000 tokens; fetching that prefix's `320 KiB/token x 2,000 = 655 MB` of KV over PCIe at ~50 GB/s costs ~13 ms. Whenever the transfer beats the recompute, offloading wins — which is why it pays off precisely on long shared prefixes and loses on short ones.
 
 In vLLM this is the `OffloadingConnector`, configured through `--kv-transfer-config` with `cpu_bytes_to_use` (total pinned host memory across workers), `block_size` (offloaded block size in tokens) and `eviction_policy` (`lru` or `arc`). CPU is the mandatory primary tier; filesystem, S3-compatible object storage via NIXL, and peer-to-peer sharing between vLLM instances over RDMA are optional secondary tiers. Transfers use `cudaMemcpyAsync` and overlap with model compute, so the GPU-core overhead is small. **LMCache** is the richer third-party layer over the same idea — a tiered store spanning GPU, CPU RAM, local SSD and remote backends (Redis/Valkey, S3, NIXL, Mooncake), and notable for reusing cached blocks at *any* position in the prompt rather than only at a shared prefix, using CacheBlend's selective recomputation to keep quality.
 
@@ -816,12 +811,12 @@ Two things to hold onto. First, this is the technique that makes prefix caching 
 ## 12. Interview Questions with Answers
 
 **Q1: Write out the KV cache memory formula and compute it for Llama-3-70B at 32K context with 10 concurrent users.**
-**Short:** Llama-3-70B's KV cache costs about 320KB per token, so 32K context for 10 users needs roughly 102GB, already exceeding one H100's 80GB before model weights.
-`bytes_per_token = 2 (K+V) × num_layers × num_kv_heads × head_dim × bytes_per_element`. For Llama-3-70B: `2 × 80 × 8 × 128 × 2 = 327,680 bytes ≈ 320 KB/token`. At 32K context: `320KB × 32,768 ≈ 10.24 GB` per request. At 10 concurrent users: `~102.4 GB` — exceeding a single H100 80GB's entire memory before accounting for the 140GB of model weights, which is why this configuration requires either multiple GPUs, KV quantization, eviction, or some combination (Section 6.4).
+**Short:** Llama-3-70B's KV cache uses 320 KiB per token, so 10 requests at 32K tokens need about 107 GB before model weights.
+`bytes_per_token = 2 (K+V) × num_layers × num_kv_heads × head_dim × bytes_per_element`. For Llama-3-70B: `2 × 80 × 8 × 128 × 2 = 327,680 bytes ≈ 320 KiB/token`. At 32K context: `327,680 bytes × 32,768 ≈ 10.737 GB` per request. At 10 concurrent users: about 107.4 GB — exceeding a single H100 80GB's entire memory before accounting for the 140GB of model weights, which is why this configuration requires either multiple GPUs, KV quantization, eviction, or some combination (Section 6.4).
 
 **Q2: Why does KV cache, not model weights, become the binding memory constraint at scale?**
 **Short:** Model weights are a fixed cost regardless of user count, but KV cache scales with context length times concurrency, capping how many users a GPU can serve.
-Model weights are a fixed cost — 140GB for Llama-3-70B in BF16, the same whether you serve 1 user or 100. KV cache scales linearly with `context_length × concurrent_requests` — at 128K context and 10 users, KV cache alone is ~410GB, roughly 3× the weights. Since weights are amortized across all users but KV cache is paid per-user, KV cache is the term that determines *how many users you can serve per GPU*, making it the binding constraint as concurrency or context length grows, regardless of how large the model is.
+Model weights are a fixed cost — 140GB for Llama-3-70B in BF16, the same whether you serve 1 user or 100. KV cache scales linearly with `context_length × concurrent_requests` — at 128K context and 10 users, KV cache alone is about 429.5 GB, roughly 3× the weights. Since weights are amortized across all users but KV cache is paid per-user, KV cache is the term that determines *how many users you can serve per GPU*, making it the binding constraint as concurrency or context length grows, regardless of how large the model is.
 
 **Q3: A model card says "64 attention heads." Why might this number alone be insufficient to compute the KV cache memory formula?**
 **Short:** GQA models advertise query head count, not the smaller KV head count the memory formula needs, so using the wrong one can overestimate KV cache by 8x.
@@ -881,11 +876,11 @@ They operate on different axes and are often confused. Preemption (covered in th
 
 **Q17: Design a back-of-envelope check: your team wants to support 50 concurrent users at 64K context on Llama-3-70B with 4×H100 80GB. Is this feasible, and what would you change if not?**
 **Short:** 50 users at 64K context on Llama-3-70B needs over 1TB of KV cache alone, more than 5x available headroom, requiring FP8 weights, FP8 KV, and eviction to fit.
-Weights: 140GB BF16 (or ~70GB if FP8-quantized). Total memory: 4×80GB = 320GB. At BF16 weights, headroom for KV = 320 - 140 = 180GB. Per-request KV at 64K with GQA/BF16: `320KB × 65,536 ≈ 21GB`. For 50 users: `50 × 21GB = 1,050GB` — over 5× the available headroom, even before accounting for weights. This is clearly infeasible as specified. Changes, roughly in order of "cheapest first": (1) FP8 weights (140GB→70GB, frees 70GB of headroom) and FP8 KV cache (21GB→10.5GB per request, `50×10.5=525GB`) — still infeasible. (2) Add SnapKV (3-5× reduction on top): `525GB / 4 ≈ 131GB` — close to the 250GB headroom (320-70), now plausible. (3) Alternatively, question the requirement: do all 50 users genuinely need 64K context simultaneously, or is that a P99 case that could be served by a separate pool with stricter concurrency limits while the common case (shorter context) runs on the main pool at full concurrency? The "back of envelope, then negotiate the requirement" pattern is often more valuable than any single technical lever.
+Weights: 140GB BF16 (or ~70GB if FP8-quantized). Total memory: 4×80GB = 320GB. At BF16 weights, headroom for KV = 320 - 140 = 180GB. Per-request KV at 64K with GQA/BF16: `320KiB × 65,536 ≈ 21GB`. For 50 users: `50 × 21GB = 1,050GB` — over 5× the available headroom, even before accounting for weights. This is clearly infeasible as specified. Changes, roughly in order of "cheapest first": (1) FP8 weights (140GB→70GB, frees 70GB of headroom) and FP8 KV cache (21GB→10.5GB per request, `50×10.5=525GB`) — still infeasible. (2) Add SnapKV (3-5× reduction on top): `525GB / 4 ≈ 131GB` — close to the 250GB headroom (320-70), now plausible. (3) Alternatively, question the requirement: do all 50 users genuinely need 64K context simultaneously, or is that a P99 case that could be served by a separate pool with stricter concurrency limits while the common case (shorter context) runs on the main pool at full concurrency? The "back of envelope, then negotiate the requirement" pattern is often more valuable than any single technical lever.
 
 **Q18: KV cache offloading is described as "lossless" while eviction is "lossy" — what exactly are you trading instead, and when does offloading beat simply recomputing the prefix?**
 **Short:** Offloading trades PCIe transfer latency for capacity by keeping exact KV tensors in host RAM, breaking even against recomputation for long shared prefixes.
-You trade latency and PCIe bandwidth for capacity: the bytes that come back are the exact K/V tensors, so quality is untouched, but a hit served from host RAM is slower than one already in HBM. Offloading copies completed KV blocks down a hierarchy — pinned host RAM first, then optionally NVMe, object storage, or a peer instance — instead of discarding them when GPU pages run short, so it extends the cache rather than shrinking it (Section 6.12). The break-even against recomputation is straightforward arithmetic: fetching a 2,000-token Llama-3-70B prefix is `320 KB/token × 2,000 = 640 MB`, about 13 ms over PCIe at ~50 GB/s, versus a full compute-bound prefill pass over those 2,000 tokens. Long shared prefixes clear that bar easily; short unique prompts do not, and paying the transfer for them is pure overhead. In vLLM this is the `OffloadingConnector` under `--kv-transfer-config` (`cpu_bytes_to_use`, `block_size`, `eviction_policy`), with LMCache as the richer tiered alternative that can also reuse blocks at non-prefix positions. The operational point worth stating: a GPU-only prefix cache is evicted as soon as pages are scarce, so the hit rate you measure at low load is not the hit rate you get at capacity — offloading is what makes prefix caching hold up under real concurrency.
+You trade latency and PCIe bandwidth for capacity: the bytes that come back are the exact K/V tensors, so quality is untouched, but a hit served from host RAM is slower than one already in HBM. Offloading copies completed KV blocks down a hierarchy — pinned host RAM first, then optionally NVMe, object storage, or a peer instance — instead of discarding them when GPU pages run short, so it extends the cache rather than shrinking it (Section 6.12). The break-even against recomputation is straightforward arithmetic: fetching a 2,000-token Llama-3-70B prefix is `320 KiB/token × 2,000 = 640 MB`, about 13 ms over PCIe at ~50 GB/s, versus a full compute-bound prefill pass over those 2,000 tokens. Long shared prefixes clear that bar easily; short unique prompts do not, and paying the transfer for them is pure overhead. In vLLM this is the `OffloadingConnector` under `--kv-transfer-config` (`cpu_bytes_to_use`, `block_size`, `eviction_policy`), with LMCache as the richer tiered alternative that can also reuse blocks at non-prefix positions. The operational point worth stating: a GPU-only prefix cache is evicted as soon as pages are scarce, so the hit rate you measure at low load is not the hit rate you get at capacity — offloading is what makes prefix caching hold up under real concurrency.
 
 ---
 
@@ -912,8 +907,8 @@ You trade latency and PCIe bandwidth for capacity: the bytes that come back are 
 Weights: 140 GB
 Total memory: 4 x 80GB = 320 GB
 Headroom for KV: 320 - 140 = 180 GB
-Per-request KV @ 128K: 320KB x 131,072 = ~41 GB
-Max concurrent @ 128K: 180 / 41 = 4 requests
+Per-request KV @ 128K: 327,680 B x 131,072 = 42.95 GB
+Max concurrent @ 128K: floor(180 / 42.95) = 4 requests
 
 Result: only 4 of the required 8 concurrent analysts can be served at
 full 128K context. The 5th request triggers vLLM preemption (request-
@@ -929,31 +924,29 @@ This is Section 6.2's formula with the numbers a real deployment produces, and t
 | Weights 140 GB | `70e9 params x 2 bytes` in BF16. Paid once, before any user |
 | Total 320 GB | `4 x 80GB` H100s |
 | Headroom 180 GB | `320 - 140`. All that remains for cache |
-| 320 KB/token | Section 6.1's per-token cost — GQA's 8 KV heads, **not** 64 query heads |
-| 41 GB per request | One analyst's 128K document held in cache |
+| 320 KiB/token | Section 6.1's per-token cost — GQA's 8 KV heads, **not** 64 query heads |
+| 42.95 GB per request | One analyst's 128K document held in cache |
 | Preemption | vLLM dropping a whole request's cache when the 5th arrives, then recomputing it — the stall the analyst sees |
 
 **Walk one example.** The v1 numbers, taken to the concurrency floor:
 
 ```
   headroom       = 320 - 140                      = 180 GB
-  per request    = 320KB x 131,072 = 42,949,672,960 bytes = 40 GiB
+  per request    = 327,680 B x 131,072 = 42.95 GB
 
-  max concurrent = 180 / 40 = 4.5  ->  floor  ->  4 analysts
+  max concurrent = floor(180 / 42.95) = 4 analysts
 
-  required 8 analysts x 40 GiB = 320 GiB  vs  180 GB headroom
-  shortfall factor = 320 / 180 = 1.8x short
+  required 8 analysts x 42.95 GB = 343.60 GB vs 180 GB headroom
+  required / available = 343.60 / 180 = 1.91
 ```
 
-Four served, eight required — and note the shortfall is only 1.8x, not 10x. That is why FP8 alone
-(a 2x lever, Section 6.4) clears it: the gap was always within reach of the cheapest tool, which is
-exactly why the team's later SnapKV work was headroom, not necessity.
+Four requests fit with BF16 weights and KV. FP8 weights and KV raise capacity above the target of eight.
 
 **v2 design** — applied levers in order of risk (cheapest/lowest-risk first):
 
-1. **FP8 weights + FP8 KV cache** (Section 6.4): weights 140GB→70GB (frees 70GB), per-request KV 41GB→20.5GB. New headroom: `320-70=250GB`. Max concurrent: `250/20.5 ≈ 12`. This alone clears the 8-analyst target with margin — H100/H200 FP8 is near-native-speed, and calibrated FP8 KV showed <0.5% degradation on the team's internal contract-QA eval set.
+1. **FP8 weights + FP8 KV cache** (Section 6.4): weights 140GB→70GB (frees 70GB), per-request KV from 42.95 GB to 21.475 GB. New headroom: `320 - 70 = 250 GB`. At this budget, 11 concurrent requests fit. This alone clears the 8-analyst target with margin — H100/H200 FP8 is near-native-speed, and calibrated FP8 KV showed <0.5% degradation on the team's internal contract-QA eval set.
 
-2. **Despite (1) clearing the target, the team ALSO enabled SnapKV** (Section 6.6) for a different reason: legal documents have a clear structure where "important" clauses (definitions, parties, key terms) are referenced repeatedly throughout a long contract, and the observation-window approach identified these consistently — reducing per-request KV further to ~6GB (3.4× additional reduction), raising theoretical max concurrency to ~40. This headroom was deliberately *not* used to raise the concurrency limit; instead it was reserved to absorb occasional requests exceeding 128K (amended contracts with attached exhibits) without triggering preemption.
+2. **Despite (1) clearing the target, the team ALSO enabled SnapKV** (Section 6.6) for a different reason: legal documents have a clear structure where "important" clauses (definitions, parties, key terms) are referenced repeatedly throughout a long contract, and the observation-window approach identified these consistently — reducing per-request KV further to ~6 GB (about 3.6× smaller), raising theoretical max concurrency to ~40. This headroom was deliberately *not* used to raise the concurrency limit; instead it was reserved to absorb occasional requests exceeding 128K (amended contracts with attached exhibits) without triggering preemption.
 
 3. **Validation against a needle-in-a-haystack eval specific to contract review** (Q11's guidance) — the team constructed a benchmark where a single clause (e.g., an indemnification cap) was placed at varying positions within real 100K+-token contracts, and the model was asked to retrieve and reason about it. SnapKV's observation-window pruning initially scored 94% retrieval accuracy on this benchmark vs. 99% for uncompressed — the 5-point gap was traced to clauses introduced via amendments *appended after* the observation window, which SnapKV's static pruning hadn't seen as "important" yet (Common Pitfall #4 / Q5). 
 

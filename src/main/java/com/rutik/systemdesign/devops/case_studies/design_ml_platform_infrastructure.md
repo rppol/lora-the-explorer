@@ -486,7 +486,7 @@ client.transition_model_version_stage(name="fraud-scorer", version=8, stage="Pro
 
 ```python
 # FIX: aliases. The eval gate moves @challenger; promotion after the canary moves @champion.
-# Rollback is pointing @champion back at the previous version, a single API call.
+# Rollback restores the previous Git pin and the corresponding alias.
 from mlflow import MlflowClient
 client = MlflowClient()
 client.set_registered_model_alias("fraud-scorer", "challenger", 8)   # passed offline eval
@@ -633,7 +633,7 @@ flowchart LR
 | Training cost | Spot + checkpoint | On-Demand | ~65% cheaper, training is restartable |
 | Serving stack | KServe + Triton | Plain Deployment, Ray Serve | Golden-path CRD, scale-to-zero, throughput |
 | Build vs buy | Build | SageMaker/Anyscale | Savings + control at this scale |
-| Promotion state | Registry aliases + version pinned in Git | Registry stages; "latest" | Deprecated stages; pinned versions are auditable and roll back with one alias move |
+| Promotion state | Registry aliases + version pinned in Git | Registry stages; "latest" | Deprecated stages; pinned versions are auditable and roll back by restoring the Git pin and alias |
 
 ---
 
@@ -733,7 +733,7 @@ The GPU fleet has utilization targets; the product layer has user-facing SLOs of
 | Job submission to admission (quota available) | p95 under 2 min | `TrainJob` creation to Kueue `Admitted` condition |
 | Tracking API availability | 99.9% monthly | non-5xx share of MLflow API requests |
 | Tracking write latency | p99 under 250 ms | MLflow server request histogram |
-| Promotion lead time (eval pass to 100% traffic) | under 4 h for tier-1 | `@challenger` set to `@champion` set |
+| Promotion lead time (eval pass to 100% traffic) | under 4 h for tier-1 | Offline evaluation passes to production routing reports 100% for the pinned artifact |
 | Registry/Git agreement | 100% of tier-1 endpoints | hourly reconciliation of alias versus pinned version |
 
 A 99.9% monthly target allows about 43 minutes of tracking-API errors a month; the burn-rate alerting for these follows the same multi-window pattern as serving ([`./cross_cutting/slo_error_budget_math.md`](./cross_cutting/slo_error_budget_math.md)).
@@ -750,7 +750,7 @@ Symptom: a team's jobs queue forever. Diagnosis: `kubectl get workloads` (Kueue)
 Symptom: DCGM ECC/XID alert on a node. Diagnosis: confirm via `nvidia-smi`/DCGM which GPU. Mitigation: cordon + drain (PDB-respecting; training checkpoints) per [`./cross_cutting/gpu_node_lifecycle.md`](./cross_cutting/gpu_node_lifecycle.md); Karpenter replaces it. Resolution: track failure rates per instance/AZ; open a support case if a host repeatedly fails.
 
 **Runbook 4 — Tracking server or registry degraded.**
-Symptom: training steps slow down while GPU utilization drops, or the deploy step times out resolving `@champion`. Diagnosis: MLflow server p99 and Postgres CPU/connection count; a team logging metrics one call per step (thousands of HTTP calls per run) is the usual cause; for the registry, compare the version behind `@champion` with the version pinned in the deployed `InferenceService` (they must match). Mitigation: rate-limit or batch the noisy client (`log_metrics`/`log_batch`), scale the tracking server horizontally (it is stateless in front of Postgres and S3), and if `@champion` and Git disagree, treat Git as the truth and re-point the alias. Resolution: client-side batching in the platform SDK, and an hourly reconciliation alert on alias versus deployed version.
+Symptom: training steps slow down while GPU utilization drops, or the deploy step times out resolving `@champion`. Diagnosis: MLflow server p99 and Postgres CPU/connection count; a client sending one HTTP call per metric can make 5,000 calls per run; for the registry, compare the version behind `@champion` with the version pinned in the deployed `InferenceService` (they must match). Mitigation: rate-limit or batch the noisy client (`log_metrics`/`log_batch`), scale the tracking server horizontally (it is stateless in front of Postgres and S3), and if `@champion` and Git disagree, treat Git as the truth and re-point the alias. Resolution: client-side batching in the platform SDK, and an hourly reconciliation alert on alias versus deployed version.
 
 **Runbook 5 — Cost spike / runaway provisioning.**
 Symptom: GPU-hours or spend alert spikes. Diagnosis: a buggy job or HPA creating Pods endlessly; which team/queue? Mitigation: the NodePool `limits` cap should have bounded it — if not, set/lower it; pause the offending queue. Resolution: per-team spend alerts; require quota for new workloads; post-incident review of the cap.
@@ -802,10 +802,9 @@ Per-replica serving sizing (from a capacity test, see [`../performance_and_load_
 ```
 measured: fraud-scorer sustains ~50 RPS/replica (MIG slice) at p99 < 150ms (knee at ~70 RPS)
 peak aggregate: 22,000 RPS across all models
-fleet check: 22,000 RPS / 120 replicas = ~180 RPS/replica on average, so the 120 slices are
-  enough only if most models cost far less GPU time per request than fraud-scorer. If every
-  model were like it, 22,000 / 50 = 440 slices = ~63 A100s. Measure each model; the heavy
-  ones are the ones re-tiered below
+fleet check: 22,000 RPS / 120 replicas ≈ 183 RPS per replica on average.
+  If every replica matched fraud-scorer, 22,000 / 50 = 440 slices, or about 63 A100s.
+  Check each model against its own request rate and measured capacity.
 for a 4,000-RPS model: 4000 / 50 = 80 replicas... -> but that's 80 slices = ~12 A100s for ONE model
   => such a hot model should get exclusive or larger MIG slices, not 1g.10gb. Re-tier it.
 HPA/KServe scaleTarget = 70% of knee = ~50 RPS/replica (leaves headroom for the ~15s scale lag)
@@ -862,7 +861,7 @@ Pipeline controller (Argo Workflows)
 ## 11. Interview Discussion Points
 
 **Q: Why is GPU utilization the headline metric for an ML platform, and how do you actually raise it from 22% to 65%?**
-Because GPUs are the dominant cost (often 60–80% of an ML org's cloud bill), so utilization *is* the dollar efficiency of the platform — 22% means you're paying ~3× for the work you get. You raise it with several compounding levers: MIG-slice serving so small models share cards instead of monopolizing them; gang-schedule and bin-pack training; let teams **borrow idle quota** within a cohort (Kueue) so reserved-but-unused GPUs do work; scale rarely-used models to zero; and use Karpenter consolidation to kill idle nodes fast. Crucially you measure DCGM *utilization*, not allocation — many fleets look "100% allocated" while SMs sit at 9%. The combination, not any single lever, gets you from 22% to 65%+.
+Because GPUs are the dominant cost (often 60–80% of an ML org's cloud bill), so utilization *is* the dollar efficiency of the platform — at 22% utilization, each busy GPU-hour takes about 4.55 provisioned GPU-hours. Moving from 22% to 65% nearly triples utilization. You raise it with several compounding levers: MIG-slice serving so small models share cards instead of monopolizing them; gang-schedule and bin-pack training; let teams **borrow idle quota** within a cohort (Kueue) so reserved-but-unused GPUs do work; scale rarely-used models to zero; and use Karpenter consolidation to kill idle nodes fast. Crucially you measure DCGM *utilization*, not allocation — many fleets look "100% allocated" while SMs sit at 9%. The combination, not any single lever, gets you from 22% to 65%+.
 
 **Q: Walk me through what happens when a data scientist submits a 32-GPU distributed training job.**
 They run `mlctl train submit`, creating a `TrainJob` labeled with their team's Kueue LocalQueue. Kueue checks the team's ClusterQueue quota; if the quota covers 32 GPUs (its own or borrowed from the cohort), it admits the job **atomically**, all 32 or none, avoiding the partial-placement deadlock. Volcano then places the 4 nodes (rank 0 included) topology-aware, packing GPUs onto NVLink-connected devices for fast all-reduce. If nodes are needed, Karpenter provisions Spot GPU instances, which go through the ~110s bring-up (driver→toolkit→device-plugin) gated by a startup taint. Workers start, checkpoint to S3 every ~6 minutes (so a Spot reclaim loses little), and on completion the model is logged to MLflow. The whole flow is self-service — the scientist never touched infrastructure.
@@ -898,7 +897,7 @@ A GPU waiting on data is as wasted as an idle one, and it's a common hidden caus
 Every registered version carries lineage tags written by the pipeline's register step: the git commit, the immutable dataset snapshot URI, a hash of that snapshot's object manifest, and the pipeline run ID, and the promotion gate refuses a version that lacks any of them. The deployed `InferenceService` pins the exact version, so the path is: deployed version → registry tags → commit and snapshot. Because training reads write-once, date-partitioned prefixes and the manifest hash proves nothing changed, "which data trained this?" is a lookup. Without it, the same question during an incident means reconstructing a training run from logs, which is exactly when nobody has time to.
 
 **Q: Why did the platform move model promotion from registry stages to aliases, and how does rollback work now?**
-MLflow deprecated Model Registry stages in 2.9.0, and they were the wrong shape anyway: one fixed set of global states per model, no way to name two candidates, and serving that resolved "whatever is in Production" at load time. Aliases are named, mutable pointers: the eval gate sets `@challenger`, the canary's success moves `@champion`, and the previous champion's version is recorded as a tag. Rollback is one call that points `@champion` back. The deploy step resolves the alias to a concrete version and artifact URI and commits that into the `InferenceService`, so the running model is pinned in Git even though the registry pointer moves.
+MLflow deprecated Model Registry stages in 2.9.0, and they were the wrong shape anyway: one fixed set of global states per model, no way to name two candidates, and serving that resolved "whatever is in Production" at load time. Aliases are named, mutable pointers: the eval gate sets `@challenger`, the canary's success moves `@champion`, and the previous champion's version is recorded as a tag. To roll back production, restore the old artifact URI in Git and let GitOps apply it. Point `@champion` back to the same version. The deploy step resolves the alias to a concrete version and artifact URI and commits that into the `InferenceService`, so the running model is pinned in Git even though the registry pointer moves.
 
 **Q: A preprocessing step takes two hours. How do you stop every hyperparameter experiment from re-running it, without serving stale data?**
 Memoize the step and make the key carry everything that determines its output. Argo Workflows' step-level memoization stores a template's outputs in a ConfigMap under a key you choose, with an optional `maxAge`; here the key combines the immutable dataset snapshot URI and the prep image digest, so a new run on the same data and code is a cache hit and any change to either is a miss. Because ConfigMaps are capped at 1 MiB, the cached output is a pointer to the prepared data in S3, not the data. The failure to avoid is a key that omits the code version: Argo does not hash the template, so the old output would be served after the prep logic changed.

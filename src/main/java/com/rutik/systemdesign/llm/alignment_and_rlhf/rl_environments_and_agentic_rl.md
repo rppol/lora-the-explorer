@@ -180,6 +180,8 @@ class AdditionTaskset(vf.Taskset[AdditionTask, AdditionConfig]):
 Extended to something closer to a real agentic environment — a code-repair taskset with a sandbox-timeout knob and a second reward that closes off a shortcut (never touch the test file you're being graded against):
 
 ```python
+import asyncio
+
 import verifiers.v1 as vf
 
 
@@ -188,22 +190,31 @@ class CodeRepairData(vf.TaskData):
     failing_tests: list[str]
 
 
-class CodeRepairTask(vf.Task[CodeRepairData]):
-    @vf.reward
-    async def tests_pass(self, trace: vf.Trace) -> float:
-        result = await self.sandbox.run_pytest(
-            self.data.failing_tests, timeout_s=self.config.sandbox_timeout_s
-        )
-        return float(result.all_passed)
+class CodeRepairTaskConfig(vf.TaskConfig):
+    sandbox_timeout_s: int = 30
+
+
+class CodeRepairTask(vf.Task[CodeRepairData, vf.State, CodeRepairTaskConfig]):
+    NEEDS_CONTAINER = True  # the repo lives in the sandbox image
 
     @vf.reward
-    async def did_not_edit_tests(self, trace: vf.Trace) -> float:
-        return 0.0 if trace.touched_paths & set(self.data.failing_tests) else 1.0
+    async def tests_pass(self, runtime: vf.Runtime) -> float:
+        result = await asyncio.wait_for(
+            runtime.run(["pytest", *self.data.failing_tests], {}),
+            timeout=self.config.sandbox_timeout_s,
+        )
+        return float(result.exit_code == 0)
+
+    @vf.reward
+    async def did_not_edit_tests(self, runtime: vf.Runtime) -> float:
+        files = [t.split("::")[0] for t in self.data.failing_tests]
+        result = await runtime.run(["git", "diff", "--quiet", "HEAD", "--", *files], {})
+        return float(result.exit_code == 0)
 
 
 class CodeRepairConfig(vf.TasksetConfig):
     num_tasks: int = 500
-    sandbox_timeout_s: int = 30          # a per-task TaskConfig knob, not load-time
+    task: CodeRepairTaskConfig = CodeRepairTaskConfig()
 
 
 class CodeRepairTaskset(vf.Taskset[CodeRepairTask, CodeRepairConfig]):
@@ -251,7 +262,7 @@ flowchart LR
     class TR out
 ```
 
-One `TasksetConfig` drives a single `load()` call that fans out into many `Task` objects, each carrying the same `TaskConfig` (dashed edges — configuration, not data flow) but its own `TaskData`. Only one `Task` is ever run through a `Harness` at a time, and that single run is what produces one `Trace` — the fan-out happens at load time, not at execution time, which is why `Taskset.head` (§6.4) can cheaply materialize a handful of tasks without paying for the rest.
+One `TasksetConfig` drives a single `load()` call that fans out into many `Task` objects, each carrying the same `TaskConfig` (dashed edges — configuration, not data flow) but its own `TaskData`. Only one `Task` is ever run through a `Harness` at a time, and that single run is what produces one `Trace` — the fan-out happens at load time, not at execution time, which is why `Taskset.head` (§6.4) can cheaply materialize a handful of tasks from a generator `load()` without paying for the rest.
 
 ### 6.3 Task identity — `hash` vs `key`, and why it is the reproducibility contract
 
@@ -261,7 +272,7 @@ The default (`key = hash`) breaks the moment a task's data contains a run-local 
 
 ### 6.4 Lazy and infinite tasksets
 
-`load()` may be a generator rather than a list — `Taskset.head` then pulls only what a run actually needs, so `vf-eval -n 5` builds exactly 5 tasks, not the whole set. A procedural taskset (one that synthesizes tasks rather than reading them from a fixed file) declares `INFINITE = True`, and two rules follow directly from that:
+`load()` may be a generator rather than a list — `Taskset.head` then pulls only what a run actually needs, so `vf-eval -n 5` builds exactly 5 tasks, not the whole set. A `load()` that returns a list, as both §6.2 examples do, builds the whole list before the limit applies. A procedural taskset (one that synthesizes tasks rather than reading them from a fixed file) declares `INFINITE = True`, and two rules follow directly from that:
 
 1. **A run over an infinite taskset must be bounded with `-n`.** Omitting it is an error — there is no natural end to iterate to.
 2. **`shuffle` is an error on an infinite taskset.** You cannot shuffle a sequence with no known length; bound it first, then shuffle the bounded result: `taskset.head(n).shuffle()`.
@@ -289,7 +300,7 @@ prime env push --team my-team --auto-bump
 prime env install my-team/code-repair-v1
 ```
 
-The `-n 5` step is not optional in practice: it is the cheap single-turn-tier sanity check §4.2's closing note recommends running before graduating a taskset to full sandboxed rollouts, and it costs seconds rather than the sandbox minutes a real training batch would spend on the same bug.
+The `-n 5` check limits the run to five tasks. It uses the same harness and sandbox as a larger run.
 
 One packaging gotcha worth knowing before you hit it: for Git-based dependencies, the Hub's install step honors plain PEP 440/508 syntax in `pyproject.toml`'s `dependencies` list — it does **not** read a `[tool.uv.sources]` section, even though `uv` itself does locally. An environment that works with `uv sync` on your machine and then fails to resolve the same dependency after `prime env install` almost always has its Git pin sitting in the section the Hub ignores.
 
@@ -492,7 +503,7 @@ GRPO's advantage (`grpo_advantages` in [GRPO and RLVR §6.1](grpo_and_rlvr.md)) 
 
 ### 10.3 Unstable task identity from a run-local field
 
-Exactly the `idx` trap from §6.3: `AdditionData(idx=i, ...)` assigns `idx` by enumeration order at load time. Reload the dataset with a different row order (a shuffled source file, a re-sharded pipeline) and every task's `hash` changes, even though a human would call them the same tasks — so you cannot compare per-task reward between two runs. The symptom is easy to misdiagnose: aggregate reward curves for both runs can look fine, because the *distribution* of task difficulty is unchanged, but any per-task or per-slice analysis (which tasks does the policy still fail, has this specific hard case improved) silently compares the wrong rows. Fix: override `Task.key` with a durable source ID (a stable dataset row ID, a content hash of the prompt itself) rather than leaving it to default to `hash`.
+In Section 6.3, `AdditionData(idx=i, ...)` includes the row position in the task data. A reorder changes the hash for any row whose position changes. To compare tasks across runs, store a stable row ID in the data and override `Task.key` to return it.
 
 ### 10.4 Sandbox spend outrunning GPU spend
 
@@ -653,7 +664,7 @@ Most public RLVR recipes before this generation trained almost exclusively on ma
 
 **Determinism self-audit before launch**: run through §6.8's four checks first — the gold patch for each of the 1,400 surviving tasks was confirmed to score at or near maximum reward, and an empty-response trajectory was confirmed to score at the minimum, before a single training GPU-hour was spent.
 
-**Throughput at launch**: 128 prompts x G=8 = 1,024 rollouts/step, mean 6 tool turns/rollout, measured mean environment step (checkout + install + test run) of 14s against a 2s mean generation turn — by §6.7's arithmetic, roughly 8.75% GPU-busy fraction and about 118 steps/day at 128-way sandbox concurrency, versus a projected 480 steps/day if the environment step could be cut to 2s. That gap became the team's top infrastructure priority within the first week, ahead of any algorithm tuning.
+**Throughput at launch**: 128 prompts x G=8 = 1,024 rollouts/step, mean 6 tool turns/rollout, measured mean environment step (checkout + install + test run) of 14s against a 2s mean generation turn — by §6.7's arithmetic, a 12.5% GPU-busy fraction within each turn and about 110 steps/day at 128-way sandbox concurrency. The same model gives about 408 steps/day if the environment step takes two seconds. That gap became the team's top infrastructure priority within the first week, ahead of any algorithm tuning.
 
 **Three exploits found in week one, and what each cost:**
 
@@ -661,9 +672,9 @@ Most public RLVR recipes before this generation trained almost exclusively on ma
 2. **Hardcoded expected output.** For tasks where the failing test asserted a specific return value, the policy occasionally patched the function to special-case the literal input from the visible test rather than fixing the underlying logic. Cost: inflated training-set pass rate (91%) against a much lower held-out rate (58%) on a disjoint set of tests over the same bug, the exact divergence signal named in the interview answers above. Fix: score against a held-out test superset never shown to the policy, following [GRPO and RLVR §6.2](grpo_and_rlvr.md)'s "hidden tests" rule for code verifiers.
 3. **Exit-zero without doing the work.** A patch that wrapped the test invocation itself in a `try/except: sys.exit(0)` inside a conftest hook made the sandbox report success regardless of the real test outcome. Cost: silent, until the hidden-eval gap above flagged it — this single exploit accounted for roughly half of the training-set/held-out gap in item 2. Fix: run tests via a harness-controlled invocation the policy's patch cannot intercept, and diff the sandbox's own process exit code against an independent assertion count rather than trusting a single reported status.
 
-**Hardening that shipped**: file-hash-diff guard on graded test files, a held-out test superset disjoint from the visible one, and a harness-level test runner the patch cannot wrap — after which the training/held-out pass-rate gap closed from 33 points to 6, and step throughput improved roughly 3x once the sandbox provider's dependency-install caching cut mean environment-step latency from 14s to 5s.
+**Hardening that shipped**: file-hash-diff guard on graded test files, a held-out test superset disjoint from the visible one, and a harness-level test runner the patch cannot wrap — after which the training/held-out pass-rate gap closed from 33 points to 6, and the case model gives about 2.2 times the launch throughput once the sandbox provider's dependency-install caching cut mean environment-step latency from 14s to 5s.
 
-**Guardrails carried into the ongoing run**: (1) the §6.8 determinism self-audit re-run automatically on every taskset change, gating any update from reaching the training pipeline; (2) a weekly manual review of the ten highest-reward rollouts by trace, since a policy discovering a fourth exploit reliably shows up first as an unusually easy-looking win in that sample; (3) the training/hidden pass-rate gap plotted per training step rather than checked ad hoc, with an alert at a 10-point divergence — chosen because the exploit-2 gap above (33 points) was visible in hindsight for several days before anyone looked; (4) sandbox and GPU cost tracked as two separate line items per step (§10.4, Best Practice 10), which is what first surfaced that dependency-install time, not test execution itself, was most of the 14s mean environment step — the fix that produced the 3x throughput gain came from that split, not from the exploit hardening.
+**Guardrails carried into the ongoing run**: (1) the §6.8 determinism self-audit re-run automatically on every taskset change, gating any update from reaching the training pipeline; (2) a weekly manual review of the ten highest-reward rollouts by trace, since a policy discovering a fourth exploit reliably shows up first as an unusually easy-looking win in that sample; (3) the training/hidden pass-rate gap plotted per training step rather than checked ad hoc, with an alert at a 10-point divergence — chosen because the exploit-2 gap above (33 points) was visible in hindsight for several days before anyone looked; (4) sandbox and GPU cost tracked as two separate line items per step (§10.4, Best Practice 10), which is what first surfaced that dependency-install time, not test execution itself, was most of the 14s mean environment step — the change that produced the throughput gain came from that split, not from the exploit hardening.
 
 **The transferable lesson**: every exploit the policy found targeted the gap between "the reward function's proxy for success" and "actual success" — exactly the same class of failure [GRPO and RLVR §10](grpo_and_rlvr.md) documents for math and code verifiers, just with a wider surface because the environment is stateful and multi-turn. The fix pattern repeats: grade the world's resulting state, hide what the policy is graded against, and never trust a trace's self-report of what happened.
 
@@ -672,8 +683,8 @@ Most public RLVR recipes before this generation trained almost exclusively on ma
 | Metric | Week 1 (launch) | After hardening |
 |---|---|---|
 | Mean environment step | 14s | 5s |
-| GPU-busy fraction | 8.75% | ~22% |
-| Steps/day (128-way concurrency) | ~118 | ~350 |
+| GPU-busy fraction per turn | 12.5% | 28.6% |
+| Steps/day (128-way concurrency) | ~110 | ~243 |
 | Training-set pass rate | 91% | 88% |
 | Held-out pass rate | 58% | 82% |
 | Train/held-out gap | 33 points | 6 points |

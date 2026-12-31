@@ -174,7 +174,7 @@ Cut in this order, and say which cuts you made:
    silent one does not.
 4. **Secondary features** — the third and fourth requirement on your checklist.
 
-Never cut: the primary flow, `main()`, or input validation. Those are the three axes.
+Keep the primary flow, `main()`, and input validation. These are the minimum deliverables.
 
 ### Worked pass/fail — Parking Lot at minute 90
 
@@ -354,7 +354,7 @@ stateDiagram-v2
     CANCELLED --> AVAILABLE : seat re-listed
 ```
 
-`RESERVED` is the only state with two exits (payment vs. timeout) — the same compareAndSet-style atomicity from Section 5 decides which one wins when two users race for it.
+Two users compete for the `AVAILABLE` to `RESERVED` transition. Once one user holds the seat, payment and timeout compete to end that hold. An atomic state change lets only one of those transitions succeed for that hold.
 
 **Ride (Ride Sharing):**
 ```mermaid
@@ -494,7 +494,7 @@ classDiagram
     ParkingTicket --> ParkingSpot
 ```
 
-This is a compression of the full diagram in [ParkingLot.md](ParkingLot.md), not a second design — same class names, same enum values, same five patterns. `ParkingLotSystem` is the only class with real behavior; everything below it is structure, which is what makes adding a `ParkingSpotType` value or a fourth `PricingStrategy` an additive change instead of a rewrite (see the "add a feature" Q&A below). Note where each pattern earns its place: Singleton on the lot, Strategy on pricing, Factory on vehicle creation, Observer between a floor and its display boards, and the `ParkingSpot` hierarchy that lets a vehicle ask for the spot type it needs rather than the lot mapping it.
+This is a compression of the full diagram in [ParkingLot.md](ParkingLot.md), not a second design — same class names, same enum values, same five patterns. `ParkingLotSystem` coordinates parking, tickets, and floors. The collaborating classes handle pricing, vehicle creation, and spot selection. Note where each pattern earns its place: Singleton on the lot, Strategy on pricing, Factory on vehicle creation, Observer between a floor and its display boards, and the `ParkingSpot` hierarchy that lets a vehicle ask for the spot type it needs rather than the lot mapping it.
 
 ### Vending Machine (State Pattern)
 

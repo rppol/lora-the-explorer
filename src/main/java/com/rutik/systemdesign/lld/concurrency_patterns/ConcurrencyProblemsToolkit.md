@@ -145,7 +145,7 @@ sequenceDiagram
     B->>B: print bar
     B->>FS: release(), 0 to 1
     F->>FS: acquire(), 1 to 0
-    Note over F,B: Exactly one permit exists across both semaphores,<br/>so exactly one thread can print at any moment.
+    Note over F,B: One turn is available or in use,<br/>so only one thread can print at a time.
 ```
 
 **H2O admission and grouping.** Semaphores admit at most 2 H and 1 O; the barrier releases them as one molecule and its action re-opens admission:
@@ -445,7 +445,7 @@ public void bar(Runnable printBar) throws InterruptedException {
 }
 ```
 
-The invariant: `fooTurn.permits + barTurn.permits == 1` between operations. Thread start order does not matter, because `bar` blocks on a semaphore at 0.
+One permit is available between turns. Both semaphore counts are zero during a print, while the printing thread holds the turn. Thread start order does not matter, because `bar` blocks on a semaphore at 0.
 
 ### 6.8 Print Zero Even Odd (LeetCode 1116)
 

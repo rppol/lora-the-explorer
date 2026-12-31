@@ -40,11 +40,9 @@ the architecture; everything else is a substitution inside one of them.
 |-----------------|----------------------|--------|-----------|
 | Correct | `score > 0.7` | Proceed to generation with the retrieved context unchanged | Retrieval succeeded; correction would only add latency |
 | Ambiguous | `0.3 < score <= 0.7` | Refine — keep the sentences that score above threshold, strip the rest | Partial relevance is salvageable; discarding it loses real signal |
-| Incorrect | `score <= 0.3` | Trigger the web search fallback and generate from external results | The knowledge base does not contain the answer at all |
+| Incorrect | `score <= 0.3` | Drop the document | The score is below the use threshold or equals it |
 
-The bands are per-document; the *pipeline* action is decided by aggregating them — all
-Correct proceeds, a Correct/Ambiguous mix refines, and all-Incorrect (or an empty result
-set) is what fires the fallback. Because the fallback needs every one of the `K` documents
+The local variant in Section 6.4 keeps Correct documents, refines Ambiguous documents, and drops Incorrect documents. It uses web search when all documents are Incorrect or retrieval returns none. The CRAG paper also uses web search for Ambiguous retrieval. Because the fallback needs every one of the `K` documents
 to fail, its trigger rate is extremely sensitive to the lower cut.
 
 Three implementation choices sit inside that skeleton:
@@ -81,19 +79,18 @@ flowchart TD
 
     Q([User Query]) --> KBR["Knowledge Base Retrieval"]
     KBR --> RE{"Relevance Evaluator\nscore each doc (0.0–1.0)"}
-    RE -->|"All CORRECT\n(scores > 0.7)"| GEN1["Generation"]
-    RE -->|"MIXED\n(some ambiguous)"| CR["Context Refinement\nextract relevant sentences"]
+    RE -->|"Correct only after dropping Incorrect"| GEN1["Generation"]
+    RE -->|"At least one Ambiguous document"| CR["Context Refinement\nextract relevant sentences"]
     CR --> GEN2["Generation\nwith refined context"]
-    RE -->|"All INCORRECT\n(scores < 0.3)"| WS["Web Search Fallback"]
+    RE -->|"All Incorrect or empty\n(scores at or below 0.3)"| WS["Web Search Fallback"]
     WS --> PF["Parse + Filter web results"]
-    PF --> CB["Combine with relevant KB content"]
-    CB --> GEN3["Generation\nwith web citations"]
+    PF --> GEN3["Generation\nwith web citations"]
     GEN1 --> ANS([Answer])
     GEN2 --> ANS
     GEN3 --> ANS
 
     class Q,ANS io
-    class KBR,CR,PF,CB train
+    class KBR,CR,PF train
     class RE mathOp
     class GEN1,GEN2,GEN3 frozen
     class WS req
@@ -107,7 +104,7 @@ Standard RAG:
 CRAG:
   Query → Retrieve → [Evaluate quality] → {
     Good:   Generate directly
-    Mixed:  Refine then Generate
+    Partial: Keep Correct, refine Ambiguous, and drop Incorrect
     Bad:    Web Search → Generate with web results
   }
 ```
@@ -133,9 +130,8 @@ Step 2: Relevance scoring per document
     score ≤ 0.3 → Incorrect (not relevant)
 
 Step 3: Decision logic
-  All documents Correct → proceed to generation with retrieved context
-  Mix of Correct + Ambiguous → refine (keep Correct, refine Ambiguous)
-  All documents Incorrect/Ambiguous → trigger web search
+  Keep Correct documents, refine Ambiguous documents, and drop Incorrect documents.
+  If all documents are Incorrect or retrieval is empty, use web search.
 ```
 
 ### Three-Bucket Relevance Thresholds
@@ -154,21 +150,22 @@ rather than blindly trusting whatever the retriever returned.
                             strip the rest
 
    Calibration knob:
-     raise 0.7  →  fewer docs trusted   →  more web search   (safer, slower, costlier)
-     lower 0.3  →  fewer web calls       →  more raw trust    (cheaper, riskier)
+     Raise the upper cut: some Correct documents move to Ambiguous.
+     Lower the lower cut: some Incorrect documents move to Ambiguous.
+     Only the lower cut changes the all-Incorrect fallback rate.
 ```
 
 The two cut points are the main tuning surface: they trade answer safety against latency and
 web-search cost, and should be calibrated on a labeled eval set, not guessed.
 
-**Read it like this.** The three-way rule is one number cut twice: "trust it, salvage it, or replace it." The two cut points are not opinions about relevance — they are the widths of three *routing buckets*, and moving either one redistributes traffic across three pipelines with three different costs.
+**Read it like this.** The three-way rule is one number cut twice: "trust it, salvage it, or replace it." The two cut points set the score ranges. Moving them changes how many documents the pipeline keeps, refines, or discards.
 
 | Symbol | What it is |
 |--------|------------|
 | `score` | Evaluator output in `[0, 1]` for one `(query, document)` pair |
 | `t_inc` | Lower cut, 0.3 by default; at or below it the document is discarded |
 | `t_cor` | Upper cut, 0.7 by default; above it the document is used verbatim |
-| `t_cor - t_inc` | Width of the ambiguous band — the fraction of scores routed to refinement |
+| `t_cor - t_inc` | Width of the Ambiguous score range. The fraction of documents in the band depends on their scores |
 | `K` | Documents retrieved per query, 5 in the pipeline above |
 | trigger rate | Fraction of queries where **all** `K` documents land in `incorrect` |
 
@@ -190,7 +187,7 @@ web-search cost, and should be calibrated on a labeled eval set, not guessed.
     band widths : incorrect 0.35 | ambiguous 0.30 | correct 0.35
     0.68 > 0.65            -> correct     (promoted)
     0.33 <= 0.35           -> incorrect   (demoted)
-    counts: 3 correct, 0 ambiguous, 2 incorrect -> route = ALL-CORRECT path
+    counts: 3 correct, 0 ambiguous, 2 incorrect -> route = keep Correct, drop Incorrect
 
   A 0.05 nudge on each cut promoted one document, demoted another, and
   emptied the refinement path entirely for this query. Nothing about the
@@ -238,7 +235,7 @@ Implementation:
 ### 6.3 Web Search Fallback
 
 ```
-Trigger condition: all retrieved documents score below threshold
+Local trigger: all retrieved documents score at or below the lower threshold
   OR no documents retrieved (empty knowledge base)
 
 Web search:
@@ -259,8 +256,8 @@ Web search:
      Apply same relevance evaluator to web results
      Keep only relevant web content
 
-  5. Combine refined knowledge base content (if any) with web content
-     Merge and dedup before generation
+  5. Use the web results as context in this variant.
+     The paper merges refined and web context for Ambiguous retrieval.
 ```
 
 ### 6.4 Full CRAG Pipeline
@@ -285,13 +282,12 @@ def crag_pipeline(
         score = relevance_evaluator.score(query, doc.text)
         label = (
             "correct" if score > correct_threshold else
-            "incorrect" if score < incorrect_threshold else
+            "incorrect" if score <= incorrect_threshold else
             "ambiguous"
         )
         scored_docs.append((doc, score, label))
 
     # Step 3: Decision
-    any_correct = any(label == "correct" for _, _, label in scored_docs)
     all_incorrect = all(label == "incorrect" for _, _, label in scored_docs)
 
     context_parts = []
@@ -303,9 +299,10 @@ def crag_pipeline(
                 context_parts.append(doc.text)
             elif label == "ambiguous":
                 refined = refine_document(query, doc.text, relevance_evaluator)
-                context_parts.append(refined)
+                if refined:
+                    context_parts.append(refined)
 
-    if all_incorrect or not any_correct:
+    if all_incorrect:
         # Trigger web search
         web_query = generate_web_query(query, llm)
         web_results = web_searcher.search(web_query, num_results=3)
@@ -391,7 +388,7 @@ Fix: Calibrate thresholds on a labeled (query, document, relevant: T/F) evaluati
 A web search fallback may retrieve biased, inaccurate, or outdated web pages, which is worse than using marginally relevant KB content.
 Fix: Filter web results by domain reputation; add source metadata to the LLM context ("Source: Wikipedia, Wikipedia.org, government websites preferred"); use a knowledge-graph-verified web search tool (Perplexity, Tavily with citation reliability scores).
 
-**3. Infinite refinement loop**
+**3. Near-empty refined context**
 Ambiguous documents sent through sentence-level refinement may produce near-empty context if no individual sentences score above the threshold.
 Fix: Set a minimum refined context size; if the refined ambiguous document has fewer than 100 tokens, discard it rather than passing empty/trivial context.
 
@@ -445,15 +442,17 @@ def calibrate_thresholds(evaluator, labeled_set: list[tuple[str, str, bool]]) ->
     assert t_incorrect < t_correct, "calibration collapsed the ambiguous band"
     return t_incorrect, t_correct
 
-def assert_bucket_health(scores: list[float], t_inc: float, t_cor: float) -> None:
+def assert_bucket_health(scores: list[float], t_inc: float) -> None:
+    if not scores:
+        return
     incorrect = sum(s <= t_inc for s in scores) / len(scores)
     assert incorrect < 0.90, (
-        f"{incorrect:.0%} of queries routed to web search -- "
+        f"{incorrect:.0%} of documents scored Incorrect. "
         "thresholds are likely stale for the current evaluator"
     )
 ```
 
-Recalibrating after every evaluator swap, plus a runtime guard that fails loudly when one bucket absorbs the vast majority of queries, catches the drift at deploy time instead of as a slow, silent rise in web-search fallback rate and cost.
+Recalibrate after each evaluator swap. The guard checks whether the Incorrect bucket contains at least 90% of scored documents. Monitor web search separately by query.
 
 ---
 
@@ -478,8 +477,8 @@ Recalibrating after every evaluator swap, plus a runtime guard that fails loudly
 A: Corrective RAG solves the retrieval quality gap: standard RAG feeds all retrieved documents to the LLM regardless of relevance, treating retrieval as infallible. When queries fall outside the knowledge base coverage (recent events, niche topics, stale documents), the retriever returns marginally related documents. The LLM then generates a confident answer grounded in wrong context — a hallucination that's hard to detect because it appears well-cited. CRAG intercepts this by evaluating retrieved document relevance before generation. If quality is too low, CRAG triggers a web search fallback, ensuring the LLM always has relevant context before generating.
 
 **Q: How does CRAG decide between using knowledge base results vs. triggering web search?**
-**Short:** A relevance evaluator scores each document; all above threshold use KB directly, mixed scores trigger sentence-level refinement, and all below threshold trigger web search.
-A: CRAG uses a relevance evaluator (cross-encoder or LLM classifier) to score each retrieved document against the query. Based on scores: all documents above the threshold (e.g., 0.7) → proceed with KB results; mixed quality (some above, some below) → refine the ambiguous documents (extract only relevant sentences) and combine with high-quality ones; all documents below threshold → trigger web search. In practice, the thresholds must be calibrated on a labeled evaluation set — miscalibrated thresholds either over-trigger web search (adding latency) or under-trigger (failing to correct bad retrieval).
+**Short:** This pipeline keeps Correct documents, refines Ambiguous documents, and searches the web only when retrieval is empty or every document is Incorrect.
+A: In the local variant, the evaluator scores each document against the query. Keep Correct documents, refine Ambiguous documents at sentence level, and discard Incorrect documents. Use web search when all documents are Incorrect or retrieval is empty. Calibrate both thresholds on labeled data.
 
 **Q: How do you calibrate the relevance evaluation thresholds in CRAG?**
 **Short:** Build a 200-300 labeled (query, document, relevance) set, pick the F1-maximizing threshold biased toward recall, then tune it from the live web-search trigger rate.
@@ -570,19 +569,19 @@ flowchart TD
     PQ(["Physician Query"]) --> KBR["Knowledge Base Retrieval<br/>45,000 guideline docs (quarterly updated)<br/>Vector DB: Pinecone, text-embedding-3-large<br/>Top-K = 5 documents retrieved"]
     KBR --> RE{"Relevance Evaluator<br/>Cross-encoder fine-tuned on medical pairs<br/>ms-marco-MiniLM-L-6-v2, fine-tuned on 500<br/>physician-labeled pairs; scores [0.0-1.0]"}
 
-    RE -->|"All CORRECT<br/>(scores > 0.65)"| UKB["Use KB context directly"]
+    RE -->|"Correct only after dropping Incorrect"| UKB["Use KB context directly"]
     UKB --> GEN1["LLM Generation"]
     GEN1 --> ANS1(["Answer with<br/>guideline citations"])
 
-    RE -->|"MIXED<br/>(some above 0.35, some below)"| SLR["Sentence-level refinement<br/>Extract relevant sentences from<br/>ambiguous documents"]
+    RE -->|"At least one Ambiguous document"| SLR["Sentence-level refinement<br/>Extract relevant sentences from<br/>ambiguous documents"]
     SLR --> GEN2["LLM Generation"]
     GEN2 --> ANS2(["Answer with<br/>refined context"])
 
-    RE -->|"All INCORRECT<br/>(scores < 0.35)"| PMF["PubMed Search Fallback<br/>Query reformulation: strip clinical<br/>context artifacts, add MeSH terms"]
+    RE -->|"All Incorrect or empty<br/>(scores at or below 0.35)"| PMF["PubMed Search Fallback<br/>Query reformulation: strip clinical<br/>context artifacts, add MeSH terms"]
     PMF --> PAPI["PubMed API<br/>clinical Boolean query search"]
     PAPI --> FETCH["Fetch top-3 abstracts<br/>+ results sections"]
     FETCH --> FILT["Apply relevance evaluator<br/>to PubMed results; keep score > 0.35"]
-    FILT --> COMB["Combine relevant<br/>KB + PubMed content"]
+    FILT --> COMB["Use filtered PubMed content"]
     COMB --> GEN3["LLM Generation<br/>explicit source labeling:<br/>'Based on PubMed literature<br/>(not official guidelines)'"]
     GEN3 --> DISC["Safety Disclaimer<br/>PubMed-only answers append a<br/>mandatory guideline-check notice"]
     DISC --> ANS3(["Physician-facing Answer<br/>with Source Attribution"])
@@ -630,7 +629,7 @@ def medical_crag(query: str) -> dict:
     labeled = [
         (doc, score,
          "correct" if score > CORRECT_THRESHOLD else
-         "incorrect" if score < INCORRECT_THRESHOLD else "ambiguous")
+         "incorrect" if score <= INCORRECT_THRESHOLD else "ambiguous")
         for doc, score in zip(kb_docs, scores)
     ]
 
@@ -681,7 +680,7 @@ def medical_crag(query: str) -> dict:
 | Physician trust rating (1-5 scale) | 3.1 | 4.3 |
 
 **Tradeoffs and Alternatives**:
-- PubMed fallback adds 3.2s latency for 22% of queries; physicians accepted this because slow-but-accurate is preferable to fast-but-wrong in a clinical context.
+- The PubMed path takes 3.2 s, 2.1 s longer than the knowledge base path. It handles 22% of queries.
 - Considered UpToDate and DynaMed (premium clinical decision support databases) as the web fallback instead of raw PubMed; rejected on enterprise API licensing cost (both are quoted per-institution and are not publicly priced — budget for a five- to six-figure annual contract and confirm with the vendor). PubMed's E-utilities API is free and proved sufficient in quality.
-- The sentence-level refinement step recovers useful content from 55% of ambiguous documents, saving PubMed API calls for 8% of queries that would otherwise have triggered the fallback.
+- Sentence-level refinement recovers useful content from 55% of Ambiguous documents. The relevance labels determine whether the pipeline calls PubMed.
 - Threshold calibration required 3 rounds of adjustment over 6 weeks as production query distribution proved more diverse than the development test set.

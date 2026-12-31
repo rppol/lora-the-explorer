@@ -132,7 +132,7 @@ short_code = hash[:7] = "e3d70bc"
 
 **Cons**:
 - **Hash collisions**: Two different URLs can produce same first 7 chars
-  - With 3.5T possibilities, the birthday bound puts a 50% chance of at least one collision at ~2.2M URLs (1.177 x sqrt(62^7))
+  - Seven hex characters give `16^7 = 268,435,456` codes. With uniform draws, about 19,300 URLs give a 50% chance of a duplicate code.
 - Must query DB to check if short_code is taken (on collision, take next 7 chars)
 - Non-sequential: no natural ordering
 
@@ -232,7 +232,7 @@ flowchart LR
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     Start{"Generate a 7-char<br/>short code"} -->|"Option A"| HashOpt("Hash the URL<br/>truncate to 7 chars")
-    HashOpt -->|"collisions past<br/>~2.2M URLs"| HashRej(["Rejected"])
+    HashOpt -->|"50% duplicate chance<br/>after ~19,300 draws"| HashRej(["Rejected"])
 
     Start -->|"Option B"| CounterOpt("Single auto-increment<br/>counter + Base62")
     CounterOpt -->|"guessable +<br/>single-writer bottleneck"| CounterRej(["Rejected"])
@@ -250,7 +250,7 @@ flowchart LR
     class Chosen train
 ```
 
-*Each rejected branch traces back to the Pros/Cons above: hashing collides past ~2.2M URLs (birthday bound on the 62^7 ~ 3.5T-code space, §2), a plain counter is sequential and single-writer, and a pre-generated pool works but adds ongoing maintenance — leaving the distributed counter as the only option with no collisions and no write bottleneck.*
+*Each rejected branch traces back to the Pros/Cons above: seven hex characters give about a 50% chance of a duplicate after 19,300 uniform draws (§2), a plain counter is sequential and single-writer, and a pre-generated pool works but adds ongoing maintenance — leaving the distributed counter as the only option with no collisions and no write bottleneck.*
 
 ---
 
@@ -260,7 +260,7 @@ flowchart LR
 | | 301 Permanent Redirect | 302 Temporary Redirect |
 |---|---|---|
 | Browser behavior | Caches the redirect; future clicks go directly to long URL (bypasses short URL server) | Always hits the short URL server |
-| Analytics | Breaks analytics after first click — browser never calls our server again | Every click goes through our server → can track all clicks |
+| Analytics | Breaks analytics after first click — browser never calls our server again | The origin logs requests it receives. Log edge hits at the CDN when it caches the redirect. |
 | Performance | Faster for repeat visits (no server hit) | Slight latency on every visit (server roundtrip) |
 | Use case | When the mapping is permanent and analytics aren't needed | When analytics tracking is required |
 
@@ -409,8 +409,11 @@ function getRedirectUrl(short_url):
        return url
   3. If not found (cache miss):
        url = cassandra.get(short_url)
-       if url is None or url.expired:
+       if url is None:
            return 404
+       if url.expired:
+           cassandra.markInactive(short_url)
+           return 410
        cache.set("url:" + short_url, url.long_url, ttl=...)
        log_click_event_async(short_url)
        return url.long_url
@@ -869,7 +872,7 @@ def is_rate_limited(user_id, limit=100, window=3600):
 **TTR**: 100ms for first request; subsequent requests served from edge cache at 0ms latency.
 
 ### War Story 5: Abuse Storm (Phishing Campaign)
-**Scenario**: An attacker creates 10M short URLs all pointing to phishing pages in a 1-hour burst.
+**Scenario**: An attacker creates up to 1M short URLs pointing to phishing pages in one hour.
 
 **Behavior**:
 - Rate limits (100 URLs/hour per IP for free tier) cap individual attackers.
@@ -956,7 +959,7 @@ def is_rate_limited(user_id, limit=100, window=3600):
 10. **Trade-offs and wrap-up** (1 min).
 
 **Q: Why is hashing the long URL with MD5/SHA256 and truncating it a bad approach for short-code generation?**
-A: Truncating a cryptographic hash to 7 characters throws away almost all of its collision resistance. With only 62^7 ~ 3.5 trillion possible codes, the birthday bound puts a 50% chance of at least one collision at ~2.2 million URLs (1.177 x sqrt(62^7)) — reached in under an hour at the 100M URLs/day this system targets. Every collision requires a database round-trip to detect and a retry with a different hash slice, adding latency and complexity exactly on the write path. A counter-based or pre-generated-pool approach (§4) avoids collisions entirely by construction.
+A: The example takes seven hex characters, which gives 268,435,456 codes. With uniform draws, the chance of a duplicate reaches about 50% at 19,300 URLs, or about 17 seconds at 100M URLs per day. Duplicate codes need a database check and retry. A unique counter value avoids this retry.
 
 **Q: Walk through Base62 encoding — why base62 and not base64 or base36?**
 A: Base62 uses [a-z, A-Z, 0-9] — 62 characters, all URL-safe without escaping, unlike base64's `+`, `/`, and `=` characters which need percent-encoding in a URL path. Base36 (lowercase letters + digits only) would need 8 characters instead of 7 to cover a comparable ID space (36^8 ~ 2.8 trillion vs. 62^7 ~ 3.5 trillion), making URLs longer for no benefit. Base62 is the sweet spot: maximum information density per character while staying URL-safe.

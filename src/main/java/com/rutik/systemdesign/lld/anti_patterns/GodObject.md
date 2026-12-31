@@ -143,7 +143,7 @@ public class UserManager {
 }
 ```
 
-This single class is responsible for authentication, session management, registration, profile management, password management, payments, notifications, and admin operations. It holds 7 collaborators as fields — `Database`, `EmailService`, `AuditLogger`, `PasswordEncoder`, `SessionStore`, `PaymentGateway`, `NotificationService` — and every one of them has to be stood up before any single method can be exercised.
+This single class is responsible for authentication, session management, registration, profile management, password management, payments, notifications, and admin operations. It holds 7 collaborators as fields — `Database`, `EmailService`, `AuditLogger`, `PasswordEncoder`, `SessionStore`, `PaymentGateway`, `NotificationService`.
 
 The class diagram below makes the hub-and-spoke shape concrete: one `UserManager` wired directly to every collaborator it needs, carrying auth, registration, profile, password, payment, and admin logic as its own methods.
 
@@ -194,7 +194,7 @@ classDiagram
 
 1. **Violates SRP**: The class has many reasons to change. A payment bug forces changes in the same file as authentication logic.
 2. **Tight coupling**: All callers depend on a single type, making substitution or mocking in tests very hard.
-3. **Testing nightmare**: Setting up a unit test for `login()` requires standing up all 7 collaborators, even though `login()` itself touches only 4 of them.
+3. **Test setup**: A test of `login()` needs a database, a password encoder, a session store, and an audit logger.
 4. **Merge conflicts**: Multiple developers editing the same large file creates constant conflicts.
 5. **Cognitive overload**: Nobody can hold the entire class in their head at once.
 6. **Impossible to reuse**: The class is too intertwined to extract a subset of its logic.
@@ -386,11 +386,11 @@ A legitimate orchestrator can be long because it coordinates many steps of a sin
 
 **Q: What are the concrete code smells that flag a God Object?**
 **Short:** Hundreds of lines, 10-15+ methods, vague names like Manager/Handler, and near-universal dependence on the class.
-Watch for: hundreds or thousands of lines of code; more than 10-15 methods; a vague class name like `Manager`, `Handler`, `Controller`, `Processor`, `Utils`, or `Helper`; nearly every other class in the codebase depending on this one; fields that are only used by a subset of the class's own methods; and unit testing the class requiring an enormous setup. In the example, `UserManager` needed all seven collaborators stood up before any single method could be exercised, even though most methods only touch two or three of them.
+Watch for: hundreds or thousands of lines of code; more than 10-15 methods; a vague class name like `Manager`, `Handler`, `Controller`, `Processor`, `Utils`, or `Helper`; nearly every other class in the codebase depending on this one; fields that are only used by a subset of the class's own methods; and unit testing the class requiring an enormous setup. In the example, `UserManager` holds seven collaborators, but `logout()` uses only two.
 
 **Q: Why does a God Object make unit testing so painful?**
-**Short:** Testing any one method forces you to construct every collaborator, even ones that method never touches.
-Setting up a unit test for `login()` in the God Object example requires standing up all seven collaborators — `Database`, `EmailService`, `AuditLogger`, `PasswordEncoder`, `SessionStore`, `PaymentGateway`, `NotificationService` — even though `login()` itself only touches four of them. After decomposition, `AuthenticationService` needs only `UserRepository`, `PasswordEncoder`, `SessionStore`, and `AuditLogger`, and can be tested in complete isolation from payments or registration. The mismatch between "what a method needs" and "what the class forces you to provide" is the direct cost of poor cohesion.
+**Short:** The methods in a God Object use different sets of collaborators, so test setup depends on which method runs.
+In the God Object, `login()` touches four collaborators and `logout()` uses only `SessionStore` and `AuditLogger`. The example shows no constructor that requires all seven. After decomposition, `AuthenticationService` needs only `UserRepository`, `PasswordEncoder`, `SessionStore`, and `AuditLogger`, and can be tested in complete isolation from payments or registration.
 
 **Q: Walk through how you would decompose a God Object using SRP.**
 **Short:** Identify cohesive method-and-field groups by responsibility, then extract each into its own focused class.
@@ -409,8 +409,8 @@ If you can't name a class without reaching for "Manager" or "Handler," that's a 
 Five causes compound over time: incremental growth where each new feature seems easier to bolt onto the existing class than to create a new one; lack of upfront design establishing responsibility boundaries; fear of creating new files; a single developer owning everything and keeping it all in one place for convenience; and deadline pressure where "we'll refactor later" never actually happens. No one sits down and designs a 2000-line `Manager` class on day one — it accumulates one shortcut at a time until it is unrecognizable.
 
 **Q: In the fixed design, why can SubscriptionService be tested without touching AuthenticationService at all?**
-**Short:** After decomposition each service holds only the collaborators its own methods need, so their dependency graphs don't overlap.
-`SubscriptionService` depends only on `UserRepository`, `PaymentGateway`, and `NotificationService` — none of which overlap with `AuthenticationService`'s `SessionStore` and `PasswordEncoder` dependencies except for the shared `UserRepository`. Because the class no longer holds `PasswordEncoder`, `SessionStore`, or `EmailService` as fields, a test for `subscribe()` never has to construct or mock them. This is the direct, testable payoff of SRP-based decomposition: each class's construction cost equals only what its own logic actually requires.
+**Short:** SubscriptionService can be tested on its own because it calls shared collaborators directly.
+`SubscriptionService` and `AuthenticationService` share `UserRepository`. The subscription test supplies its own repository and never constructs `AuthenticationService`. Because the class no longer holds `PasswordEncoder`, `SessionStore`, or `EmailService` as fields, a test for `subscribe()` never has to construct or mock them. This is the direct, testable payoff of SRP-based decomposition: each class's construction cost equals only what its own logic actually requires.
 
 **Q: What HLD-level anti-pattern mirrors the God Object at the system-design scale?**
 **Short:** The monolith and the "God service" are the same failure pattern one scale larger.
@@ -447,5 +447,5 @@ Because the God Object's methods and fields are entangled — payment logic sits
 **Key talking points:**
 - Name the principle violated: SRP
 - Describe the decomposition strategy: identify cohesive groups of methods and fields, extract into dedicated classes
-- Mention testability as a concrete consequence — every test has to mock all 7 collaborators, even the ones the method under test never calls
+- Use the different dependencies of `login()` and `logout()` to show how test setup varies by method
 - Mention merge conflict overhead as a practical team problem

@@ -4,7 +4,7 @@
 
 > **Design intuition**: ChatGPT is a conversational interface over a streaming LLM API — the complexity lies not in the model calls but in the serving infrastructure: continuous batching to handle millions of concurrent users, KV cache management for conversation history, and the real-time streaming architecture that makes responses feel instant.
 
-**Key insight for this design**: Multi-turn conversation requires keeping the full history in the context window, which grows linearly per turn. At scale, conversation history management, token cost optimization, and KV cache efficiency are the dominant engineering challenges — not the model itself.
+**Key insight for this design**: Store the full conversation separately. Send recent messages and a summary of older turns when the model context fills. At scale, conversation history management, token cost optimization, and KV cache efficiency are the dominant engineering challenges — not the model itself.
 
 ---
 
@@ -694,7 +694,7 @@ Further failures this design has to survive:
 
 **Recovery:** (1) Return a partial response with a message "Conversation context refreshed — continuing from recent messages." (2) Reduce the eviction aggressiveness: only evict conversations idle for >5 minutes, not the oldest by timestamp. (3) Store evicted context in a Redis cache keyed by session_id as a compressed byte array, re-inject on cache miss.
 
-**Prevention:** Set KV cache utilization alert at 80% (not 95%). Implement proactive conversation summarization when context length exceeds 8,000 tokens — summarize the oldest 4,000 tokens into a 500-token dense summary, reducing KV footprint by 87% for long conversations.
+**Prevention:** Set KV cache utilization alert at 80% (not 95%). Implement proactive conversation summarization when context length exceeds 8,000 tokens — summarize the oldest 4,000 tokens into 500 tokens. A 15,000-token prompt then uses 11,500 tokens, about 23% less KV for the same model.
 
 ```python
 # BROKEN: eviction based on LRU without preserving active long conversations
@@ -728,7 +728,7 @@ def evict_kv_blocks_safe(
 
 **Failure 2 — Token Budget Exhaustion in Streaming Response Causing Truncated Outputs**
 
-**Scenario:** A user asked a complex multi-part question. The response began streaming normally but was truncated at 3,800 tokens (max_tokens=4,096) mid-sentence, leaving the answer incomplete. The UI showed the truncated response without any indication it was cut off. 23% of users who received truncated responses did not send a follow-up message — they simply left.
+**Scenario:** A user asked a complex multi-part question. The response began streaming normally but reached the 4,096-token output cap and stopped mid-sentence, leaving the answer incomplete. The UI showed the truncated response without any indication it was cut off. 23% of users who received truncated responses did not send a follow-up message — they simply left.
 
 **Detection:** Tracked via `finish_reason: "length"` in API response metadata. A weekly report showed 8% of conversations ended with `finish_reason: "length"` — engineers had not noticed this metric.
 

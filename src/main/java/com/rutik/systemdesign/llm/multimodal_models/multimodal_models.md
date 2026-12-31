@@ -352,7 +352,7 @@ Image preprocessing:
   Image 224×224 with 14×14 patches = (224/14)² = 256 patch tokens
 
 High-resolution handling:
-  Problem: 1024×1024 image → 5329 patches → very long sequence
+  Problem: 1024×1024 image cropped to 1022×1022 → 5329 patches → very long sequence
   Solution 1: Resize down (loses detail)
   Solution 2: AnyRes (LLaVA-NeXT): divide into sub-images
     Encode each sub-image separately → concatenate tokens
@@ -382,7 +382,8 @@ The squaring is the entire story of VLM cost. Every complaint about high-resolut
   S = 224, P = 14   ->  224 / 14 = 16   ->  16^2  =   256 tokens
   S = 336, P = 14   ->  336 / 14 = 24   ->  24^2  =   576 tokens
   S = 224, P = 16   ->  224 / 16 = 14   ->  14^2  =   196 tokens
-  S = 1024, P = 14  -> 1024 / 14 = 73   ->  73^2  = 5,329 tokens
+  S = 1024, P = 14  -> crop to 1022: 73^2 = 5,329 tokens
+                     -> pad to 1036: 74^2 = 5,476 tokens
 
   224 -> 1024 is 4.6x wider, but:
       5,329 / 256 = 20.8x the tokens        <- area, not width
@@ -400,7 +401,7 @@ The squaring is the entire story of VLM cost. Every complaint about high-resolut
 **Walk one example.** Why tiling beats one giant encode:
 
 ```
-  one 1024x1024 encode :  N = 5,329
+  1024x1024 cropped to 1022x1022:  N = 5,329
                           attention pairs = 5,329^2   = 28,398,241
 
   one 224x224 encode   :  N =   256
@@ -408,7 +409,7 @@ The squaring is the entire story of VLM cost. Every complaint about high-resolut
 
   ratio = 28,398,241 / 65,536 = 433x the attention work for 20.8x the tokens
 
-  AnyRes instead: 1024 / 336 = 3 tiles per edge -> up to 4 tiles + 1 thumbnail
+  Two-by-two tiling example: resize to 672x672 -> 4 detail tiles + 1 thumbnail
                   5 x 576 = 2,880 tokens, and each tile self-attends over
                   only 576 tokens, not 5,329.
 ```
@@ -847,15 +848,15 @@ class IncrementalSearchEngine(MultimodalSearchEngine):
         self.index.add_with_ids(vecs, ids)
 ```
 
-**BROKEN: CLIP text encoder not normalized — cosine similarity inflated for short queries**
+**BROKEN: Dot products with unnormalized CLIP queries**
 
 ```python
 # BROKEN: missing L2 normalization on text side
-text_features = model.encode_text(tokens)  # raw logits, not unit vector
-# Dot product ≠ cosine similarity without normalization
-# Short 1-word queries have lower norm → artificially low similarity scores
-scores = (image_features @ text_features.T)  # wrong: mixing normalized + unnormalized
+text_features = model.encode_text(tokens)
+scores = image_features @ text_features.T
 ```
+
+With unit image vectors, the raw query norm scales all scores. For one nonzero query, that preserves their rank. A norm below one moves the scores toward zero.
 
 **FIX: Normalize both modalities before dot product**
 

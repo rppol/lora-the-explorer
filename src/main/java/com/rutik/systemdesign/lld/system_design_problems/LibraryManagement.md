@@ -236,14 +236,14 @@ The persistence layer mirrors the class model with explicit keys: `Book` is 1-to
 ## Interview Questions with Answers
 
 **Q: Why `Queue<String>` for reservations instead of `List`?**
-**Short:** FIFO ordering means `poll()` always hands the copy to whoever reserved first.
+**Short:** FIFO identifies the earliest waiter, and the service needs a hold if only that member may claim the copy.
 
-FIFO ordering — first member to reserve gets first pick when a copy becomes available. Queue's `poll()` naturally gives the next in line.
+`poll()` removes the earliest waiter and the demo sends that member a notice. The demo's `borrowBook()` only selects available copies. A claim must check the hold's owner and let that member borrow the reserved copy.
 
 **Q: Why `Loan` object instead of just tracking borrowDate in `BookCopy`?**
 **Short:** `Loan` is its own domain entity, enabling history, fine calculation, and reporting.
 
-A Loan is a domain concept with its own lifecycle (borrow → return → overdue). It enables loan history, fine calculation, and report generation. Single Responsibility.
+A Loan is a domain concept with its own lifecycle from checkout through return, with an overdue period if the due date passes while the loan is open. It enables loan history, fine calculation, and report generation. Single Responsibility.
 
 **Q: How is the reservation notification triggered?**
 **Short:** `returnBook()` checks the queue immediately and notifies the head waiter — event-driven, not polled.
@@ -283,7 +283,7 @@ A single event like `RESERVATION_AVAILABLE` needs three pieces of context at onc
 **Q: How would you add a `claimReservation` flow and an expiry sweep to a library's book reservations?**
 **Short:** Add a claim endpoint transitioning RESERVED to BORROWED, plus a scheduled sweep that re-offers on expiry.
 
-`claimReservation(memberId, isbn)` would check that `memberId` matches the head of that ISBN's reservation queue and the copy's status is `RESERVED`, then transition it to `BORROWED` and create the `Loan`, poll the member off the queue, and reject anyone else who tries to claim it. Alongside that, a `Reservation` needs an `expiresAt` timestamp (set when `returnBook()` marks the copy `RESERVED`), checked by a `ScheduledExecutorService` sweep or a background job. On expiry, the sweep must poll the *next* member in the queue and re-mark the copy `RESERVED` for them — not just drop it back to `AVAILABLE`, which would silently discard the remaining queue's priority order.
+`claimReservation(memberId, isbn)` would check that `memberId` matches the head of that ISBN's reservation queue and the copy's status is `RESERVED`, then transition it to `BORROWED`, create the `Loan`, and remove the member from the queue. This option would change `returnBook()` to keep the member at the head until claim or expiry. Alongside that, a `Reservation` needs an `expiresAt` timestamp (set when `returnBook()` marks the copy `RESERVED`), checked by a `ScheduledExecutorService` sweep or a background job. On expiry, the sweep removes the expired member. It offers the copy to the next waiter or marks it `AVAILABLE` if the queue is empty.
 
 **Q: Why `Map<isbn, Queue<memberId>>` for reservations instead of one global reservation list scanned per book?**
 **Short:** Keying by ISBN gives O(1) lookup of a book's exact waitlist instead of an O(n) scan of every reservation.

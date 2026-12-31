@@ -75,8 +75,8 @@ Improves recall when the answer could be phrased many ways
 The fan-out is cheap to describe and easy to under-budget. The cost model:
 
 ```
-  llm_calls    = 1 (decompose)  +  n_sub  +  1 (synthesize)
-  retrievals   = n_sub x fan_out
+  llm_calls    = 1 (decompose) + 1 (synthesize)
+  retrievals   = n_sub
   candidates   = n_sub x fan_out
   unique       = candidates x (1 - dup_rate)
   rerank_pairs = unique
@@ -84,15 +84,15 @@ The fan-out is cheap to describe and easy to under-budget. The cost model:
   latency_seq  = t_decompose + n_sub x t_retrieve + t_rerank + t_synth
 ```
 
-**The idea behind it.** "Splitting one query into `n` sub-queries multiplies everything downstream by `n` — retrieval calls, candidate documents, reranker work — while latency multiplies by `n` only if you forget to run the sub-queries in parallel."
+**The idea behind it.** Splitting one query into `n` sub-queries multiplies retrieval calls and raw candidates by `n`. Deduplication reduces reranker work. Parallel calls avoid adding the retrieval times.
 
-The asymmetry is the whole point: *cost* scales with `n_sub` no matter what you do, but *latency* is a choice. That is why §8 lists multi-query at `~1.5x` latency and `2x` cost rather than `3x` — the extra decompose and synthesize LLM calls are serial, but the three retrievals are not.
+In the example below, three parallel retrievals take about as long as one. Decomposition, reranking, and synthesis still run in sequence.
 
 | Symbol | What it is |
 |--------|------------|
 | `n_sub` | Number of sub-queries generated. Typically 3–5; beyond 5, returns flatten |
 | `fan_out` | Candidates retrieved per sub-query, before merging |
-| `dup_rate` | Fraction of candidates that appear under more than one sub-query |
+| `dup_rate` | Fraction of raw candidate entries removed during deduplication |
 | `unique` | What survives deduplication. What the reranker actually pays for |
 | `t_retrieve` | Wall-clock for one retrieval round |
 | `latency_par` | Sub-queries issued concurrently — `n_sub` cancels out of the retrieval term |
@@ -103,8 +103,7 @@ The asymmetry is the whole point: *cost* scales with `n_sub` no matter what you 
 ```
   quantity            standard RAG       multi-query (n_sub = 3)      multiplier
   ------------------  -----------------  ---------------------------  ----------
-  LLM calls               1 (generate)   1 + 3 + 1 = 5, but the 3 sub    ~2x
-                                         retrievals need no LLM -> 2
+  LLM calls               1 (generate)   1 + 1 = 2                        2x
   retrieval calls               1        3 x 1 = 3                        3x
   raw candidates              100        3 x 100 = 300                    3x
   unique after dedup          100        300 x (1 - 0.40) = 180          1.8x
@@ -136,7 +135,7 @@ The asymmetry is the whole point: *cost* scales with `n_sub` no matter what you 
 
 **Why `dup_rate` is the term that saves you.** Sub-queries are paraphrases of one question, so their result sets overlap heavily — 40% duplication is typical for a 3-way expansion of a single intent. Ignore deduplication and the reranker processes 300 pairs instead of 180, adding ~90ms and re-scoring the same documents multiple times, which also lets a document win the top-5 merely for having been retrieved three times. Deduplicate *before* reranking, not after.
 
-**Why `n_sub` has a ceiling.** Recall gain per extra sub-query decays as `dup_rate` climbs — the 4th and 5th paraphrases of one intent mostly re-retrieve what the first three already found — while cost stays strictly linear in `n_sub`. That is the shape behind §12's "10-30% recall improvement" for a technique that costs 2x: the win is real but bounded, and pushing `n_sub` to 10 buys almost nothing for 3x the spend.
+**Why `n_sub` has a ceiling.** Recall gain per extra sub-query can fall as the results overlap. Each extra sub-query adds a retrieval call and up to `fan_out` candidates. Reranking cost depends on how many new documents survive deduplication.
 
 **Step-back prompting**:
 ```
@@ -198,14 +197,14 @@ Two pieces of arithmetic govern whether this is affordable: what "community" mea
 ```
 Modularity (what Leiden maximizes when it cuts the graph into communities):
 
-              1                          k_i x k_j
-  Q = Sigma  ---- x Sigma   [ A_ij  -  ------------- ] x delta(c_i, c_j)
-       ij     2m      ij                    2m
+         1                        k_i x k_j
+  Q = ------ x Sigma_ij [ A_ij - ----------- ] x delta(c_i, c_j)
+        2m                           2m
 
 Hop fan-out (what a traversal costs):
 
-  nodes_at_hop_h    = d^h                       (d = average out-degree)
-  nodes_visited(H)  = Sigma over h=1..H of d^h
+  tree_nodes_at_hop_h = d^h                    (d = assumed branching factor)
+  tree_nodes_total(H) = Sigma over h=1..H of d^h
 ```
 
 **In plain terms (modularity).** "A good community is one where the nodes inside it are connected to each other *more than random chance would predict* given how many edges each node has."
@@ -234,24 +233,24 @@ The `- (k_i x k_j)/(2m)` subtraction is the entire idea. Without it, the algorit
   no edge, same community          0     0 - 0.80 = -0.80   yes, negative -- split them
   edge exists, diff communities    1     (delta = 0)  0.00  ignored
 
-  Now two HUB nodes, degree 18 each, in a graph where 2m = 20:
-  expected = (18 x 18)/20 = 16.2, but A_ij can only be 1
-  -> 1 - 16.2 = -15.2, a large penalty
+  Two hubs of degree 5 share an edge in a graph where 2m = 20:
+  expected = (5 x 5)/20 = 1.25
+  -> 1 - 1.25 = -0.25
 
-  Two hubs sharing one edge is NOT evidence they belong together. Two degree-1 nodes
-  sharing an edge (expected = 1/20 = 0.05, so +0.95) almost certainly do.
+  Two degree-1 nodes sharing one edge contribute a positive term:
+  expected = 1/20 = 0.05, so 1 - 0.05 = +0.95.
 ```
 
-**What this says (hop fan-out).** "Each additional hop multiplies the number of nodes you touch by the average degree, so traversal cost is exponential in hop count, not linear."
+**What this says (hop fan-out).** In a tree with branching factor `d`, each hop reaches `d` times as many nodes as the last. In a graph, different paths can reach the same node.
 
 | Symbol | What it is |
 |--------|------------|
 | `d` | Average out-degree. How many neighbours a typical node has |
 | `h` | Which hop you are on. Hop 1 = direct neighbours |
-| `H` | Maximum hop depth. The `graph_hop_depth=2` parameter in §14's code |
-| `d^h` | Nodes reachable at exactly hop `h` |
+| `H` | Maximum hop depth. The two-hop limit in §14's Cypher query |
+| `d^h` | Estimated nodes at hop `h` if each node has `d` new neighbors |
 
-**Walk one example (hop cost).** §14's legal graph with `hop_depth = 2`, assuming an average of 12 citation edges per case:
+**Walk one example (hop cost).** §14's legal graph with `hop_depth = 2`, using a tree estimate with 12 new citations per case:
 
 ```
   hop h    nodes at this hop   cumulative visited   Neo4j Cypher time (approx)
@@ -262,8 +261,8 @@ The `- (k_i x k_j)/(2m)` subtraction is the entire idea. Without it, the algorit
     4      12^4 =     20,736               22,620            ~14s
     5      12^5 =    248,832              271,452           ~170s
 
-  Going from H=2 to H=3 is a 12x jump in nodes and roughly 12x in latency; H=2 to H=4
-  is 145x. This is why hop_depth is capped at 2 and not left to the model to choose.
+  In this estimate, H=3 visits about 12x as many nodes as H=2. H=4 visits
+  145x as many. This is why hop_depth is capped at 2 and not left to the model to choose.
 ```
 
 **Why community summaries exist at all.** A global query ("What themes appear across all documents?") has no bounded traversal — answering it honestly means visiting every node, which the table above prices out immediately. Pre-computing one summary per community converts that unbounded traversal into a bounded retrieval over a much smaller set: §14's 500k cases collapse to 12,400 community summaries, a 40x reduction, and a global query becomes an ordinary vector search over those summaries. Remove the community layer and Graph RAG can still answer local queries by traversal but loses global queries entirely — which are the only queries it existed to solve.
@@ -626,10 +625,10 @@ Bi-encoder and cross-encoder scores look like the same kind of number and are no
   bi-encoder:     score = cosine(E(q), E(d))          -> bounded  [-1, 1], in practice [0, 1]
 
   cross-encoder:  logit = CrossEnc([q ; SEP ; d])     -> UNBOUNDED, roughly [-12, +12]
-                  prob  = sigma(logit) = 1 / (1 + e^-logit)   -> bounded (0, 1)
+                  score = sigma(logit) = 1 / (1 + e^-logit)   -> bounded (0, 1)
 ```
 
-**What this actually says.** "The bi-encoder measures an angle between two vectors it computed separately, so it is trapped between -1 and 1. The cross-encoder reads the query and document together and emits a raw, unbounded opinion — a logit — which only becomes a probability after you squash it."
+**What this actually says.** "The bi-encoder measures an angle between two vectors it computed separately, so it is trapped between -1 and 1. The cross-encoder reads the query and document together and emits an unbounded logit. Sigmoid maps it to a score between 0 and 1."
 
 | Symbol | What it is |
 |--------|------------|
@@ -638,12 +637,12 @@ Bi-encoder and cross-encoder scores look like the same kind of number and are no
 | `logit` | Raw pre-sigmoid output. Unbounded, model-specific scale, NOT a probability |
 | `sigma` | Squashes any real number into `(0, 1)` |
 | `e^-logit` | The exponential that makes sigmoid's S-curve |
-| `prob` | Calibrated relevance. This is what you can threshold across models |
+| `score` | Sigmoid of the logit. Fit thresholds on labeled data for each model |
 
 **Walk one example.** The same 5 candidates, scored both ways:
 
 ```
-  cand  bi-encoder cosine   cross-enc logit   sigma(logit) = prob      bi rank  cross rank
+  cand  bi-encoder cosine   cross-enc logit   sigma(logit) = score      bi rank  cross rank
   ----  -----------------   ---------------   --------------------     -------  ----------
    A          0.86               +8.20        1/(1+e^-8.20)  = 0.9997      1         1
    B          0.84               -3.10        1/(1+e^3.10)   = 0.0431      2         4
@@ -665,12 +664,9 @@ Bi-encoder and cross-encoder scores look like the same kind of number and are no
 
 ```
   MISTAKE 1: reusing a cosine threshold on logits.
-    "Keep anything above 0.7" was calibrated on cosines, where it is a strict cut
-    that would keep only A (0.86), B (0.84), C (0.81), D (0.79), E (0.77) -- all of
-    them. Applied to raw logits it keeps A, C and D (+8.20, +5.40, +1.20), because
-    on the logit scale 0.7 sits near the midpoint, not near the top. Applied to the
-    PROBABILITIES it keeps A, C and D again -- but now for the right reason, and D
-    (0.7685) is correctly marginal. Only the probability form means what you intended.
+    A cosine cutoff of 0.7 keeps all five candidates. The same cutoff on
+    logits keeps A, C, and D. It also keeps those three after sigmoid in this
+    example. Each cutoff acts on a different scale.
 
   MISTAKE 2: averaging the two scores directly.
     0.5 x 0.84 + 0.5 x (-3.10) = -1.13 for candidate B
@@ -679,7 +675,7 @@ Bi-encoder and cross-encoder scores look like the same kind of number and are no
     up to 4.10. The "50/50" blend is really ~90/10 in favor of the cross-encoder.
 ```
 
-Always apply `sigma` before comparing, thresholding, or blending cross-encoder output — and even then, remember that logit scales are *model-specific*. A `+5.0` from `bge-reranker-v2` and a `+5.0` from Cohere Rerank 3.5 do not mean the same thing, so any threshold must be recalibrated when you swap rerankers. This is the same incomparable-scales problem that pushes hybrid retrieval toward rank-based fusion instead of score blending.
+Set the cutoff on labeled data for the reranker and score scale you use. Sigmoid maps `+5.0` to about `0.9933` for any model. Two models can still have different relevance rates at that score. This is the same incomparable-scales problem that pushes hybrid retrieval toward rank-based fusion instead of score blending.
 
 ### Evaluation with RAGAS
 
@@ -943,12 +939,14 @@ Each strategy has a comprehensive standalone reference with 10+ senior-AI-engine
   │  5. Entity disambiguation: resolve "Delaware courts" →    │
   │     Delaware Court of Chancery + Delaware Supreme Court   │
   │  6. Context assembly: global summary + local chunks +     │
-  │     graph-traversed related cases (max 8000 tokens)       │
+  │     graph-traversed related cases (item limits below)     │
   │  7. claude-sonnet-5-5 generates answer with citations     │
   └────────────────────────────────────────────────────────────┘
 ```
 
-**Key implementation — 3 Python code blocks:**
+**Key implementation (3 Python code blocks):**
+
+Block 1 limits context by item count. For a token cap, count the assembled prompt with the model tokenizer.
 
 Block 1 — GraphRAG query pipeline with entity disambiguation:
 
@@ -978,7 +976,6 @@ class QueryContext:
     community_summaries: list[str]
     dense_chunks: list[dict[str, Any]]
     graph_related_cases: list[dict[str, Any]]
-    total_tokens: int
 
 
 async def graphrag_query(
@@ -989,8 +986,6 @@ async def graphrag_query(
     community_index: Any,
     top_k_dense: int = 20,
     top_k_community: int = 5,
-    graph_hop_depth: int = 2,
-    max_context_tokens: int = 8000,
 ) -> str:
     # Step 1: Extract entities from query
     entities = await extract_legal_entities(query)
@@ -1005,16 +1000,14 @@ async def graphrag_query(
     # Step 4: Graph traversal from retrieved cases
     case_ids = [r["case_id"] for r in dense_results if "case_id" in r]
     graph_context = await traverse_case_graph(
-        neo4j_driver, case_ids, entities, hop_depth=graph_hop_depth
+        neo4j_driver, case_ids, entities
     )
 
-    # Step 5: Assemble context within token budget
     ctx = _assemble_context(
         query=query,
         community_summaries=community_summaries,
         dense_chunks=dense_results,
         graph_cases=graph_context,
-        max_tokens=max_context_tokens,
     )
 
     # Step 6: Generate answer
@@ -1025,7 +1018,6 @@ async def traverse_case_graph(
     driver: Any,
     seed_case_ids: list[str],
     entities: list[LegalEntity],
-    hop_depth: int = 2,
 ) -> list[dict[str, Any]]:
     """
     BFS traversal of the legal citation graph.
@@ -1037,7 +1029,6 @@ async def traverse_case_graph(
             e.canonical_name for e in entities if e.type == "jurisdiction"
         ]
 
-        # Cypher: find cases within N hops, filtered by query jurisdictions
         query = """
         MATCH path = (seed:Case)-[:CITES|APPLIES|IN_JURISDICTION*1..2]-(related)
         WHERE seed.case_id IN $seed_ids
@@ -1111,16 +1102,13 @@ def _assemble_context(
     community_summaries: list[Any],
     dense_chunks: list[dict],
     graph_cases: list[dict],
-    max_tokens: int,
 ) -> QueryContext:
-    # Simplified assembly — production tracks tokens carefully
     return QueryContext(
         query=query,
         extracted_entities=[],
         community_summaries=[str(s) for s in community_summaries[:5]],
         dense_chunks=dense_chunks[:15],
         graph_related_cases=graph_cases[:10],
-        total_tokens=min(max_tokens, 6000),
     )
 ```
 
@@ -1281,8 +1269,6 @@ async def broken_traverse(
     return visited
 
 
-# FIX: BFS with visited set to prevent cycles.
-# Also: cap total nodes visited (500) to prevent token budget overflow.
 async def fixed_traverse_with_dedup(
     session: Any,
     start_cases: list[str],
@@ -1294,18 +1280,18 @@ async def fixed_traverse_with_dedup(
     result: list[str] = []
 
     for depth in range(max_depth):
-        if not queue or len(result) >= max_nodes:
+        if not queue or max_nodes <= 0:
             break
         next_queue: list[str] = []
         for case_id in queue:
-            if len(result) >= max_nodes:
-                break
             neighbors = await _get_neighbors(session, case_id)
             for n in neighbors:
                 if n not in visited:
                     visited.add(n)
                     next_queue.append(n)
                     result.append(n)
+                    if len(result) == max_nodes:
+                        return result
         queue = next_queue
     return result
 
@@ -1379,7 +1365,7 @@ Community detection (Leiden, Louvain algorithms) partitions the knowledge graph 
 Legal entities are highly ambiguous: "the court" can mean federal district court, circuit court, state trial court, or state supreme court. Disambiguation approaches: (1) Rule-based: domain + jurisdiction keywords trigger specific entity resolution ("Delaware" + "fiduciary" → Court of Chancery); (2) Context embedding: embed the surrounding sentence and nearest-neighbor search over entity embeddings to resolve the most contextually appropriate entity; (3) Neural NER + entity linking: Legal-BERT identifies mentions, a separate entity linking model maps them to knowledge graph nodes using learned representations. Unresolved entities should default to the most general node (all Delaware courts) rather than failing.
 
 **Q: How does GraphRAG handle cycles in the citation graph during traversal?**
-Legal citation graphs frequently contain cycles: modern cases cite foundational cases that cite even older cases that are cited back through their commentaries. BFS traversal without cycle detection visits the same node exponentially many times. The fix is a visited set tracking all seen node IDs during traversal — standard BFS cycle prevention. Additionally, bound the total nodes visited (50-100 in practice) to prevent token budget overflow from large graphs. The visited set also improves result quality by de-duplicating retrieved cases.
+Legal citation graphs frequently contain cycles: modern cases cite foundational cases that cite even older cases that are cited back through their commentaries. BFS traversal without cycle detection visits the same node exponentially many times. The fix is a visited set tracking all seen node IDs during traversal — standard BFS cycle prevention. The example returns at most 50 neighbors, excluding seeds. A separate token cap controls the size of their text. The visited set also improves result quality by de-duplicating retrieved cases.
 
 **Q: What is the latency trade-off of GraphRAG versus dense-only RAG?**
 Dense-only RAG: HNSW query ~8ms + LLM generation = 1-2s total. GraphRAG adds: entity extraction (~100ms NER), community summary retrieval (~50ms HNSW), graph traversal (20-100ms Neo4j Cypher, 2 hops), and context assembly (~20ms). Total: 3-4s for complex queries. The 2-3× latency increase is typically acceptable for research use cases where quality matters more than speed. For real-time applications, pre-compute common entity traversals and cache graph neighborhoods for high-frequency entities (top 1000 cases/doctrines).

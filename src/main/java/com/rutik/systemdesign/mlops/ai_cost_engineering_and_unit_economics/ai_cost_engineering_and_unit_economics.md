@@ -317,7 +317,7 @@ fixed AS (
   GROUP BY feature
 )
 SELECT s.feature,
-       COUNT(*)                                             AS tasks,
+       COUNT(s.task_id)                                     AS tasks,
        COUNT(*) FILTER (WHERE o.outcome = 'resolved')       AS successes,
        (SUM(s.usd) + COALESCE(MAX(f.usd), 0))
          / NULLIF(COUNT(*) FILTER (WHERE o.outcome = 'resolved'), 0) AS usd_per_success
@@ -329,7 +329,7 @@ GROUP BY s.feature;
 
 The `LEFT JOIN` to outcomes keeps abandoned tasks in the spend and out of the successes. Records
 with a null `task_id` (eval traffic, warmup, orphaned retries) collapse into one pseudo-task per
-feature and inflate its spend; give them their own `feature` value.
+feature. `COUNT(s.task_id)` excludes that row from the task count. `SUM(s.usd)` includes its cost.
 
 ### 6.2 Broken-then-fixed: a model swap gated on cost per call
 
@@ -644,8 +644,8 @@ The 5-minute window stops the alert from firing for an hour after a spike has al
 
 **Runaway agents.** Signals, in order of speed: a run at its step cap; the same tool with the same
 arguments three times in a row; tokens per run above 10x the route's median; runs per user or per
-CI pipeline above the p99 for that hour. The first two act inside the run (§6.7); the last two feed
-the burn-rate alert with a `run_id` label so the page names the culprit.
+CI pipeline above the p99 for that hour. The first two act inside the run (§6.7). The last two feed
+run diagnosis. The burn-rate alert names the virtual key. Use run logs for that key to find the affected runs.
 
 **Per-key spikes and price changes.** A key at 3x its spend in the same hour last week opens a
 ticket. So do two config diffs on deploy: a price table version change, and a model alias that
@@ -986,8 +986,7 @@ reasoning 55% of it ($102,200), the easy band 60% of that ($61,300), cut by 70%:
 The prompt-assembly change behind the cache step:
 
 ```python
-# BROKEN: the first bytes change on every run (timestamp) and the tool list comes from a set,
-# so its order varies. No two runs share a cacheable prefix, and the hit rate sits at 22%.
+# BROKEN: a per-run timestamp and unstable tool order reduce prefix reuse.
 def build_request(task, tools: set):
     system = f"Run started {datetime.now().isoformat()}.\n" + AGENT_RULES
     return {"system": system, "tools": list(tools), "messages": [task.as_message()]}

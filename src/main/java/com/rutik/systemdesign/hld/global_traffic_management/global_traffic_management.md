@@ -77,7 +77,7 @@ interval, the failure threshold, the TTL and the keep-alive limit are all config
 | Decision made per | Resolver, for one TTL | Packet, by network path | Connection or request |
 | Sees | Resolver address, sometimes a client prefix | Nothing about the application | Full connection, often the HTTP request |
 | Region control | Good | Poor | Good |
-| Moves a client after | Detection plus TTL | Route withdrawal and convergence | Detection only, for new connections |
+| Moves a client after | Detection plus TTL | Route withdrawal and convergence | Detection plus rule publication, for new connections |
 | Protocols | Any | Any, most used for UDP and short TCP | TCP, UDP or HTTP, by product |
 | Main risk | Clients that keep old answers | One bad route change reaches every site | The proxy provider is a shared dependency |
 
@@ -816,8 +816,7 @@ last 11 units. The TTL is a separate problem, and a fix for it alone brings the 
 | Errors for users outside Europe | Yes | No |
 
 The last pinned connection misses the 300-second target by 35 seconds, so the team lowers the connection age to 4 minutes. The two regions
-can take 76.5 units at the 90% fill level, and the load is 76. That leaves no room for growth, so the capacity plan gets a new line:
-review these numbers each quarter.
+can take 76.5 units at the 90% fill level, and the load is 76. That leaves 0.5 thousand requests per second of headroom. The team reviews the capacity plan each quarter.
 
 **Discussion points.** Would a 60-second TTL have met the target without the proxy? For new connections, yes: 155 seconds at worst.
 It would not have solved the overload. What if `eu-west` held data that had to stay in Europe? Then neither drill is allowed, and the design

@@ -282,13 +282,11 @@ prompts: {summarize: summarize@9, reply: reply@14, tone: tone@6, actions: action
 decoding: {temperature: 0.3, top_p: 0.9, max_new_tokens: 160}
 safety_classifier: sha256:44e0...7b  # on-device output filter, same digest in the cloud path
 eval_set: quill-device-eval/11
-requires: {ram_gb_min: 8, avail_mem_mb: 2600, free_disk_mb: 4400, app_min: "9.0.0"}
+requires: {ram_gb_min: 8, avail_mem_mb: 2600, free_disk_mb: 2700, app_min: "9.0.0"}
 cloud_twin: quill-cloud/r42          # cloud bundle with the same base, adapters and prompts
 ```
 
-`cloud_twin` is how the two paths stay comparable: the cloud pool runs the same adapter digests
-on the BF16 base, so a quality gap between local and cloud is quantization and kernels, not a
-different model.
+`cloud_twin` is how the two paths stay comparable: the cloud pool runs the BF16 base and adapters used to produce the device exports. Compare output quality across both runtimes.
 
 ---
 
@@ -361,6 +359,8 @@ HOLDOUT_FROM = 9_000            # buckets 9000-9999 stay on the previous release
 
 def arm(install_id: str, release: str, percent: float) -> str:
     b = bucket(install_id, release)
+    if percent == 100:
+        return "treated"
     if b >= HOLDOUT_FROM:
         return "holdout"
     return "treated" if b < percent * 100 else "waiting"
@@ -386,12 +386,9 @@ fixed: 1% cohort 2016 still treated at 5%: 2016 holdout 19963
 ```
 
 The broken version moves 96% of the 1% cohort back to the old release at the 5% stage. On a
-server that is a routing change. On phones it is a swap back to the previous slot for 96% of
-the early cohort and a fresh download for the rest, the two days of data from the first stage
-describe devices that are no longer treated, and a crash that needs two days of exposure never
-accumulates on anyone. The fixed version nests every stage inside the next one and keeps a
+server that is a routing change. On phones, 96% of the early cohort swaps back to the previous slot. Newly treated phones need a download. The 90 early phones that stay in treatment can keep accumulating exposure, but the cohort change reduces the sample for delayed failures. The fixed version nests every stage inside the next one and keeps a
 fixed 10% holdout that the gates compare against. The holdout is released last, after the 90%
-stage has held for seven days.
+stage has held for seven days. The controller then sets the stage to 100%.
 
 The salt changes per release, not per stage. Reusing one salt across releases would put the
 same unlucky 1% of users first in line for every release, which concentrates risk on them and
@@ -554,9 +551,7 @@ model_signing verify out/q3b-q4-xnnpack --signature out/q3b-q4-xnnpack.sig \
 ```
 
 The signature file is a Sigstore bundle wrapping an in-toto statement whose subjects are file
-paths and digests. The release controller verifies it, takes the per-file SHA-256 values from
-the verified statement, writes them into the device manifest as chunk and file digests, and
-signs the manifest with an Ed25519 key that never leaves the HSM. The phone verifies:
+paths and digests. The release controller verifies the statement and copies its whole-file digests into the manifest. It hashes each chunk of the verified files and adds those digests. It then signs the manifest with its HSM-held Ed25519 key. The phone verifies:
 
 1. The manifest signature against one of two public keys compiled into the app.
 2. `issued_at` is newer than the last accepted manifest, so a replayed old manifest cannot roll
@@ -591,8 +586,7 @@ The router runs per request on the phone. Its order:
 Every request records exactly one reason code. "Not ready" is a normal state during a base wave,
 not an error.
 
-The cloud twin runs the same base and adapter digests on vLLM v0.34.0 with multi-LoRA, at
-BF16. Using a larger cloud model would raise quality on old phones and hide local regressions in
+The cloud twin serves the corresponding BF16 base and adapters on vLLM v0.34.0 with multi-LoRA. Device exports have their own file digests. Using a larger cloud model would raise quality on old phones and hide local regressions in
 the blended metric. Quality is reported per path, per device class, never blended.
 
 ### 4.7 Rollout gates on private telemetry
@@ -757,7 +751,7 @@ base change, even when the platform ships the base.
 | model-transparency | File signing in the release pipeline | v1.1.1; Sigstore bundle with an in-toto statement of file digests |
 | Ed25519 in an HSM | Manifest signing | Two public keys pinned in the app |
 | CDN plus object storage origin | Immutable chunks named by SHA-256 | Regional egress budget, HTTP range |
-| vLLM | Cloud twin with multi-LoRA | v0.34.0; same base and adapter digests at BF16 |
+| vLLM | Cloud twin with multi-LoRA | v0.34.0, BF16 source base and adapters |
 | Play for On-device AI | Secondary channel for the 1B base on Android | Beta; 1.5 GB per AI pack |
 | Apple Background Assets | Secondary channel on iOS | Managed asset packs |
 | Device farm (own lab plus cloud farms) | Per-class eval and sustained thermal runs | 60 classes, 180 phones |
@@ -838,7 +832,7 @@ A new base invalidates every adapter. The campaign runs as one release with a du
 
 1. Retrain all adapters against the new base; each adapter's `base` field names the new digest.
 2. Farm-run every class with the new base and its adapters; publish the new release at dogfood.
-3. Phones download the new base into the staging slot (needs 2 x 1.7 GB + 1 GB free) while the
+3. Phones download the new base into the staging slot (needs 2.7 GB free for the base and headroom) while the
    old base and adapters keep serving.
 4. Swap base and all adapters together at next idle; the old base stays 7 days as rollback.
 5. Release the holdout; evict old bases fleet-wide after the 7-day window.
@@ -852,8 +846,7 @@ Quarterly drill: kill one feature for the 0.1% canary cohort and measure time to
 
 **Re-salted cohorts between stages.** A team used a stage name in the salt. At the 1% to 5% step,
 96% of the first cohort left treatment and 4.9 times as many new phones joined. The two days of
-1% data described phones that were no longer treated, a slow memory leak that needed three days
-of exposure never showed in any cohort, and the leak reached the 25% stage. Crash rate in the
+1% data largely described phones that left treatment. The smaller continuous cohort missed a memory leak that took three days to appear, and the leak reached the 25% stage. Crash rate in the
 affected class rose 0.3 pp across 4.5M phones before the fix. Fix: one salt per release, nested
 stages, fixed holdout (section 4.2).
 
@@ -972,7 +965,7 @@ Log:      every manifest served is logged as (install bucket, manifest digest, t
 | Budget | 3B variant | 1B variant |
 |---|---|---|
 | Disk at steady state (base + 4 or 3 adapters + previous adapters) | 1.70 + 0.20 + 0.20 = 2.1 GB | 0.60 + 0.07 + 0.07 = 0.74 GB |
-| Free disk required for a base upgrade | 2 x 1.70 + 1 GB headroom = 4.4 GB | 2 x 0.60 + 1 GB = 2.2 GB |
+| Base upgrade disk budget, including installed base | 4.4 GB total, 2.7 GB free before staging | 2.2 GB total, 1.6 GB free before staging |
 | Runtime memory (weights mmap, KV for 2,048 + 160 tokens at 112 KB per token, runtime) | 1.70 + 0.25 + 0.20 = 2.15 GB; manifest asks 2.6 GB available | about 1.1 GB |
 | Download per base wave on 10 Mbit/s | 23 minutes | 8 minutes |
 
@@ -995,7 +988,7 @@ a slot for 7 days makes the rollback a swap, not a download. The TTL is a produc
 shorter bounds exposure tighter and turns the feature off for travellers sooner.
 
 **Q: Why must cohort assignment use one salt per release with nested stages?**
-**Short:** A per-stage salt re-draws the cohort, so early phones leave treatment, data from the last stage describes phones no longer treated, and slow failures never accumulate exposure.
+**Short:** A per-stage salt removes most early phones from treatment and reduces the sample for delayed failures.
 
 With a new salt at each stage, about 96% of the 1% cohort leaves treatment at the 5% stage
 (section 4.2). On phones that also means slot swaps and fresh downloads. One salt per release
@@ -1042,7 +1035,7 @@ deferred keep their slot order and back off with jitter. Adapter downloads skip 
 are small enough.
 
 **Q: The phone checks every chunk's SHA-256. Why does it also need a manifest signature?**
-**Short:** A hash proves the bytes match the manifest; only a signature with a pinned key proves the manifest came from your release controller and is not a replayed old one.
+**Short:** The signature authenticates the manifest, and the issued_at check blocks replay of an older signed manifest.
 
 Anyone who can alter the manifest can alter the hashes in it. The phone verifies an Ed25519
 signature against keys compiled into the app, and refuses a manifest older than the last one it
@@ -1074,8 +1067,7 @@ release.
 **Short:** Usually not: 4-bit weights and NPU kernels change logits and decoding amplifies it, so gate on task metrics within a tolerance against a cloud twin running the same adapters.
 
 Exact text match fails by design across quantization levels and accumulation orders. The cloud
-twin runs the same base and adapter digests at BF16, so the remaining gap is numeric, not a
-different model. Gate each class on task metrics (faithfulness, extraction F1) within 1.5 points
+twin runs the BF16 source base and adapters. The exported device files use different digests. Gate each class on task metrics (faithfulness, extraction F1) within 1.5 points
 of the twin and on a divergence rate tracked over releases. A sudden jump in divergence on one
 delegate is the signal worth chasing.
 
@@ -1090,10 +1082,10 @@ kill are worth it. Many teams start with store packs and move when the first bad
 two-week app release to roll back.
 
 **Q: How do you run a base upgrade across 36M phones without breaking adapters?**
-**Short:** Ship the new base and all retrained adapters as one release into a staging slot, swap them together, keep the old base for 7 days, and require free disk for both.
+**Short:** Stage the base and adapters together, check free space for staging, and keep the old slot for seven days.
 
 Retrain every adapter on the new base, farm-test each class, and roll out with the normal stages
 and ticket pacing. The phone downloads into the staging slot while the old base serves, so it
-needs about 4.4 GB free for the 3B. Swap base and adapters in one step so an adapter never runs
+needs about 2.7 GB free for the 3B base and headroom, plus space for staged adapters. Swap base and adapters in one step so an adapter never runs
 on the wrong base; the phone also refuses any adapter whose base digest does not match. Evict
 the old base after the healthy window, and expect the campaign to take about four weeks.

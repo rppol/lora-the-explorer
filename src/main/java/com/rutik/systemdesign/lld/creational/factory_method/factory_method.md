@@ -224,10 +224,9 @@ is the dispatching entry point, not the polymorphic hook. At no point does the c
 `MySQLConnection`, `PgConnection`, or any concrete class.
 
 HikariCP — the most widely used JDBC connection pool (default in Spring Boot) — uses this pattern
-to create new physical connections when the pool is exhausted. The workload sized below (10,000
+to create physical connections as it fills or replenishes the pool. The workload sized below (10,000
 transactions per second against a pool of 10, with new-connection latency budgeted under 50ms) is
-**illustrative**, not published benchmark data; the durable point is that the factory is called only
-on pool growth, so its cost is amortized to near zero on the steady-state request path.
+**illustrative**, not published benchmark data; the durable point is that most requests borrow an existing connection without creating one.
 
 ```mermaid
 flowchart LR
@@ -241,10 +240,11 @@ flowchart LR
 
     App(["Application<br/>(10,000 TPS)"])
     Pool("HikariCP Pool<br/>(size: 10)")
-    Exhausted{"pool exhausted?"}
+    Exhausted{"idle connection available?"}
+    Wait(["wait up to connectionTimeout"])
     Reuse(["reuse pooled connection<br/>(no factory call)"])
-    DM("DriverManager.getConnection<br/>(jdbcUrl, props) — registry/dispatch")
-    Pick{"first driver where<br/>acceptsURL(url) is true"}
+    DS("DriverDataSource<br/>.getConnection()")
+    Pick{"driver selected<br/>during setup"}
     MysqlDriver("com.mysql.cj.jdbc.Driver<br/>.connect(url, props) — factory method")
     PgDriver("org.postgresql.Driver<br/>.connect(url, props) — factory method")
     MysqlConn("MySQLConnection<br/>(concrete)")
@@ -252,20 +252,21 @@ flowchart LR
     Iface(["returned as<br/>java.sql.Connection (interface)"])
 
     App --> Pool --> Exhausted
-    Exhausted -->|no| Reuse
-    Exhausted -->|yes| DM --> Pick
+    Exhausted -->|yes| Reuse
+    Exhausted -->|no| Wait
+    Pool -->|"fill below maximumPoolSize"| DS --> Pick
     Pick -->|mysql| MysqlDriver --> MysqlConn --> Iface
     Pick -->|postgres| PgDriver --> PgConn --> Iface
 
     class App,Iface io
     class Pool req
-    class DM base
+    class DS base
     class Reuse,MysqlConn,PgConn train
     class MysqlDriver,PgDriver frozen
     class Exhausted,Pick mathOp
 ```
 
-*DriverManager.getConnection() hides driver selection behind one call, and the overridden `Driver.connect()` it lands on is the actual factory method; as the illustrative throughput numbers above show, HikariCP only invokes it when the pool of 10 connections is exhausted, so most requests take the green "reuse" path with no factory call at all.*
+*With a JDBC URL, HikariCP selects a driver when it builds the data source. When the pool needs a physical connection, `DriverDataSource.getConnection()` calls that driver’s `connect()` directly. At the size cap, borrowers wait for a connection to return or time out.*
 
 ### Famous Codebase Usages
 
@@ -279,13 +280,9 @@ flowchart LR
 | `java.nio.charset.Charset` | `newDecoder()` / `newEncoder()` — each Charset subclass returns its own coder | Factory Method for codec creation | Java 1.4+ |
 | Android SDK | `Fragment.onCreateView()` — framework calls; subclass returns the Fragment's view | Framework-level Factory Method | Android API 11+ |
 
-### Production-Grade Code: JDBC Factory Method with HikariCP (Java 25 LTS, Spring Boot 4.x)
+### JDBC Factory Method Example (Java 25 LTS, Spring Boot 4.x)
 
 ```java
-// Java 25 LTS — demonstrating how the JDBC driver's connect() acts as a factory method.
-// This is the actual pattern HikariCP uses internally when growing the pool.
-// See: com.zaxxer.hikari.pool.PoolBase#newConnection in HikariCP 7.x source.
-
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -489,9 +486,8 @@ Phase 3 (introduce Creator hierarchy): If multiple strategies are genuinely need
 At this point, dependency injection (a Spring Boot `@Bean` method = factory method) is usually
 the cleaner path.
 
-Phase 4 (move to DI framework): Once the team has Spring Boot 4.x, `@Bean` methods on
-`@Configuration` classes ARE factory methods: they are overridable in test slices via
-`@TestConfiguration`, satisfying Open/Closed without any hand-rolled Creator hierarchy.
+Phase 4 (move to DI framework): Spring Boot 4.x can call `@Bean` methods on configuration classes to create beans.
+A test can supply a bean through its own configuration without subclassing a Creator.
 
 ---
 
@@ -598,7 +594,7 @@ A: Return the abstraction the caller programs against, because the whole point i
 **HLD View — Where Factory Method Appears in Distributed Systems**
 
 - **Cloud SDK clients** — AWS SDK uses factories to create service clients (`S3Client.create()`, `DynamoDbClient.builder().build()`). The factory hides region resolution, credential chain loading, and HTTP client configuration from callers.
-- **Database connection factories** — Connection pools use a factory to create new physical connections when the pool is exhausted. The factory encapsulates driver class loading, URL parsing, and SSL certificate setup.
+- **Database connection factories** — Connection pools use a factory to create physical connections as it fills or replenishes the pool. The factory encapsulates driver class loading, URL parsing, and SSL certificate setup.
 - **Service mesh upstream handlers** — Envoy's filter chain uses factory methods to instantiate per-request filter instances, allowing per-request state while sharing filter configuration.
 - **Load balancer endpoint objects** — When backends register with a load balancer, a factory creates backend endpoint objects with the correct health check type, circuit breaker config, and connection pool settings.
 

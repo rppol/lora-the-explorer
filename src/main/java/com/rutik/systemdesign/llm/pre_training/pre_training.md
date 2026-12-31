@@ -81,9 +81,7 @@ Notice the model was *most* confident at `t=3`: after "The quick brown" the idio
 "fox", so it contributes almost no loss. The `t=2` step, where many colours were plausible, carries
 most of the penalty. Training is nothing but pushing the `P(true next)` column toward `1.00`.
 
-**Why the `1/T` averaging matters.** Log-probabilities are negative and accumulate, so without
-dividing by `T` a 4,096-token sequence would always report a "worse" loss than a 512-token one
-purely from length. Sequences in a batch have different real lengths after padding and packing;
+**Why the `1/T` averaging matters.** Total negative log-likelihood depends on sequence length and per-token loss. Comparing means removes the direct length factor. Sequences in a batch have different real lengths after padding and packing;
 averaging is what makes the number comparable across batches, across runs, and across model sizes.
 
 **Loss and perplexity — the same number in two costumes.** Perplexity is the loss exponentiated:
@@ -305,7 +303,7 @@ The curve above is two formulas glued at the warmup boundary (this is exactly wh
 | `cos` | Wave that runs `+1 -> 0 -> -1` over 0 .. pi |
 | `0.5 x (1 + cos(...))` | Rescales that `+1 .. -1` swing onto a clean `1.0 .. 0.0` multiplier |
 
-**Walk one example.** Case study 1's schedule: peak 1e-5, min_lr_ratio 0.1 (so min 1e-6),
+**Walk one example.** An illustrative schedule uses peak 1e-5 and min_lr_ratio 0.1, with
 warmup 2,000, total 250,000 steps:
 
 ```
@@ -315,15 +313,13 @@ warmup 2,000, total 250,000 steps:
   1,000        --             --               --        0.5e-5     (halfway up ramp)
   2,000       0.000        +1.000            1.000       1.00e-5    (peak, ramp done)
   64,000      0.250        +0.707            0.854       0.87e-5
-  126,000     0.500         0.000            0.500       0.55e-5    (halfway: half of peak)
+  126,000     0.500         0.000            0.500       0.55e-5    (halfway: 55% of peak)
   188,000     0.750        -0.707            0.146       0.23e-5
   250,000     1.000        -1.000            0.000       0.10e-5    (the min_lr floor)
 ```
 
 **Why the cosine shape rather than a straight line.** A linear decay spends its whole life falling;
-the cosine is deliberately *flat at both ends*. The flat top holds the LR near peak through
-mid-training, where the model is still exploring and large steps pay off — note that at 25% of the
-way through it is still at 85% of peak, whereas linear would be at 75%. The flat bottom means the
+the cosine is deliberately *flat at both ends*. At 25% of decay, cosine is at 86.8% of peak and linear is at 77.5%, with the same 10% floor. The flat bottom means the
 last few percent of steps barely move the weights, letting the model settle into a minimum instead
 of bouncing around it. Remove the warmup half and the classic failure appears: Adam's variance
 estimate is built from a handful of gradients, its preconditioner is garbage, and a full-size step
@@ -482,14 +478,13 @@ The Pile (EleutherAI):
   grad_accum_steps        = 2,000,000 / 262,144    =          7 (integer division)
   effective_tokens        = 262,144 x 7            =  1,835,008 tokens per step
 
-  total_steps             = 500e9 / 2e6            =    250,000 optimizer steps
+  full steps              = 500e9 // 1,835,008     =    272,478
+  remaining tokens        = 500e9 % 1,835,008      =    690,176
 ```
 
 The trap this arithmetic exposes: `grad_accum_steps` is an integer, so the *realized* batch is
 1.84M tokens, not the 2M the config asks for — an 8% shortfall that quietly changes the step count
-and the LR schedule's endpoint. Also note that doubling `grad_accum_steps` makes each optimizer step
-twice as expensive in wall-clock but does **not** change how many steps you take per token, so the
-schedule must be recomputed whenever it moves. And the LR is tuned against `effective_tokens`, never
+and the LR schedule's endpoint. Doubling accumulation at fixed micro-batch size doubles tokens per step and roughly halves the number of optimizer steps for a fixed token count. And the LR is tuned against `effective_tokens`, never
 against `micro_batch_sequences` — someone who halves the micro-batch to fix an OOM, doubles
 accumulation to compensate, and leaves the LR alone has changed nothing and should see no drift; the
 person who halves the micro-batch and forgets the accumulation bump has silently halved the batch
@@ -552,9 +547,7 @@ exploding: Adam automatically distrusts weights whose gradients just got noisy. 
 `beta2` is lowered from 0.999 to 0.95 for LLMs — a shorter variance memory lets the optimizer react
 to a loss spike within tens of steps instead of thousands.
 
-**Why `eps` and bias correction exist.** Drop `eps` and any weight whose gradients have been exactly
-zero for a while divides by zero on its first nonzero gradient — instant NaN, and a NaN in one
-weight propagates to the whole model in one forward pass. Drop bias correction and `m_1 = 0.1 x g_1`
+**Why `eps` and bias correction exist.** Epsilon prevents division by zero when both running moments are zero. The first nonzero gradient gives the second moment a positive contribution in exact arithmetic. Drop bias correction and `m_1 = 0.1 x g_1`
 while `v_1 = 0.05 x g_1^2`, so the very first steps are scaled by roughly `0.1 / sqrt(0.05) = 0.45`
 of what they should be, wrongly and inconsistently across the two moments — the training run starts
 with hundreds of miscalibrated steps, which is precisely the hole that LR warmup was invented to
@@ -566,7 +559,7 @@ paper over.
 
 Monitoring the loss curve and related signals is critical for catching problems early and avoiding wasted compute.
 
-**Healthy loss curve**: Smooth exponential decay with small noise. The curve follows a power law: L(t) ~ t^(-alpha), where alpha depends on model size and data quality. Noise amplitude should be consistent — increasing noise suggests data pipeline issues.
+**Healthy loss curve**: A smooth decline with small noise can follow a power law: L(t) ~ t^(-alpha), where alpha depends on model size and data quality. Noise amplitude should be consistent — increasing noise suggests data pipeline issues.
 
 **What it means.** "Every time you multiply the training tokens (or parameters, or compute) by some fixed factor, the loss shrinks by a fixed factor — never by a fixed amount. Progress is bought in multiples, not in increments."
 
@@ -633,7 +626,7 @@ saturated what this model size can extract and the fix is a bigger `N`, not more
 When using MTP as an auxiliary loss, the total training loss combines the standard next-token loss with the multi-token heads:
 
 ```
-L_total = L_CLM + lambda × (1/N) × Σ_{k=2}^{N} L_k
+L_total = L_CLM + lambda × (1/(N - 1)) × Σ_{k=2}^{N} L_k
 
 Where:
   L_CLM   = standard next-token prediction loss
@@ -650,7 +643,7 @@ Where:
 | `L_total` | What gradient descent actually minimizes |
 | `L_CLM` | The §4.1 next-token loss. The real objective, weight fixed at 1 |
 | `lambda` | Auxiliary weight, 0.1-0.3. How loud the side objective is allowed to be |
-| `(1/N) x Σ` | Mean, not sum, so changing `N` does not change the auxiliary's loudness |
+| `(1/(N - 1)) x Σ` | Mean over the auxiliary heads |
 | `Σ_{k=2}^{N}` | Starts at **2** — head 1 is already counted as `L_CLM` |
 
 **Walk one example.** `lambda = 0.2`, `N = 4`, using the per-head numbers from §4.4:
@@ -659,20 +652,14 @@ Where:
   L_CLM (= head 1)                       = 1.90
   heads 2..4:  2.40, 2.80, 3.30
 
-  mean of aux heads  = (2.40 + 2.80 + 3.30) / 4   = 2.125
-  aux contribution   = 0.2 x 2.125                = 0.425
-  L_total            = 1.90 + 0.425               = 2.325
+  mean of aux heads  = (2.40 + 2.80 + 3.30) / 3   ≈ 2.833
+  aux contribution   = 0.2 x 2.833               ≈ 0.567
+  L_total            = 1.90 + 0.567               ≈ 2.467
 
-  aux share of total = 0.425 / 2.325              = 18%
+  aux share of total ≈ 0.567 / 2.467              ≈ 23%
 ```
 
-**Why `lambda` and the `1/N` both exist.** Without `lambda`, the three auxiliary heads collectively
-carry more loss mass than the head you will actually serve at inference, and the trunk optimizes for
-predicting four steps ahead at the expense of predicting one — measurable as worse next-token
-perplexity on the exact metric you ship. Without the `1/N`, raising `N` from 4 to 8 would silently
-double the auxiliary's influence, so any head-count experiment would be confounded with a lambda
-change. Note also the `k=2` lower bound: including head 1 twice would double-weight the primary
-objective and make `lambda` mean something different than intended.
+**Auxiliary loss weight.** Averaging keeps the auxiliary term on the scale of one head. Lambda sets its weight. Head 1 is included only in the primary loss.
 
 In Meta's parallel formulation each auxiliary head is its own transformer layer over the shared trunk's hidden state, and the heads do not attend to each other — they independently predict their assigned future position. Running the heads' forward/backward passes sequentially keeps peak memory (and, per Gloeckle et al., training time) close to the next-token baseline. In DeepSeek-V3's sequential formulation the depth-k module instead consumes the depth-(k-1) hidden state, preserving the causal chain, and shares the embedding and output head with the main model. During inference, only the next-token head is required for standard autoregressive generation, but the extra heads can drive self-speculative decoding — up to 3x in Gloeckle et al., 1.8x TPS in DeepSeek-V3.
 
@@ -754,9 +741,7 @@ compute-optimal for 7B (20 tokens per parameter); here is that budget end to end
 
 Now re-run the same arithmetic for case study 2's actual choice of 400B tokens and the shape of the
 tradeoff appears immediately: `C = 6 x 7e9 x 4e11 = 1.68e22` FLOPs, 2.86x the Chinchilla budget,
-33,000 GPU-hours at 45% MFU. That is the exact number §14 quotes — and the 3x spend buys a model
-that is cheaper to *serve* forever, because serving cost scales with `2N` and is completely
-indifferent to how many tokens it was trained on.
+33,000 GPU-hours at 45% MFU. The two runs use the same 7B architecture, so the weight-only serving cost per token is the same under the 2N estimate.
 
 **Where the `(C/120)^0.5` comes from.** You never memorize it — you derive it in ten seconds from
 `C = 6ND` by substituting Chinchilla's `D = 20N`, which leaves one unknown. Writing `(C/6)^0.5`
@@ -1079,7 +1064,7 @@ A: Treat emergence as a real planning constraint but not as a magic threshold, b
   │  Infrastructure: 32 × A100 80GB (4 nodes × 8 GPUs)          │
   │  Framework: Megatron-LM + DeepSpeed ZeRO Stage 2            │
   │  Parallelism: DP=32 (7B fits on 1 GPU in BF16)              │
-  │  Batch: 2M tokens (smaller than base pre-training ~4M)      │
+  │  Batch: 2M target tokens (smaller than base ~4M)            │
   │    rationale: domain data is less noisy → smaller batch ok  │
   │  LR: 1e-5 (30× lower than base pre-training's 3e-4)         │
   │    rationale: continued pre-training — don't overshoot      │
@@ -1143,14 +1128,18 @@ class ContinuedPretrainingConfig:
     beta2: float = 0.95
 
     # Batch
-    global_batch_tokens: int = 2_000_000  # 2M tokens per step (vs 4M for base)
+    global_batch_tokens: int = 2_000_000  # target, realized 1,835,008 (base ~4M)
     micro_batch_sequences: int = 2         # sequences per GPU step
     sequence_length: int = 4096
     num_gpus: int = 32
 
     @property
     def total_steps(self) -> int:
-        return self.total_tokens // self.global_batch_tokens
+        tokens_per_step = (
+            self.num_gpus * self.micro_batch_sequences * self.sequence_length
+            * self.grad_accum_steps
+        )
+        return self.total_tokens // tokens_per_step
 
     @property
     def grad_accum_steps(self) -> int:
@@ -1331,7 +1320,7 @@ def broken_lr_for_continued_pretraining() -> float:
     return 3e-4   # same as base pre-training — too high
 
 
-# FIX: Use 10-30× lower LR for continued pre-training.
+# Continued pre-training example: use 1e-5.
 # 1e-5 provides meaningful domain learning (BioASQ +18.2 pp) while limiting
 # general capability loss (MMLU -1.7 pp — within the 5% acceptable threshold).
 def fixed_lr_continued() -> float:
@@ -1418,8 +1407,7 @@ def fixed_load_optimizer_checkpoint(
 ```python
 # BROKEN: Simple concatenation of 5 data sources without mixing strategy.
 # Source sizes vary: PubMed (180B) >> Internal reports (15B).
-# With sequential concatenation, model sees PubMed first for 18 epochs equivalent
-# (if batch draws from beginning), then internal reports — heavily overrepresents PubMed style.
+# A sequential pass sees all PubMed tokens before it reaches the smaller sources.
 
 # FIX: Proportional sampling from each source throughout training.
 # WeightedRandomSampler needs ONE weight PER DATASET SAMPLE — it indexes into the
@@ -1462,7 +1450,7 @@ def build_weighted_sampler(
 Catastrophic forgetting (McCloskey & Cohen, 1989) occurs when a neural network trained on a new data distribution loses performance on the original distribution. In continued pre-training, training exclusively on biomedical text causes the model to shift its weight distribution toward biomedical patterns, overwriting general language representations. Prevention: (1) Lower learning rate (1e-5 vs 3e-4) — smaller updates limit deviation from the base; (2) Replay buffer — mix 5% general text throughout training; (3) Early stopping — monitor general benchmarks during training, stop if degradation exceeds 5%; (4) EWC (Elastic Weight Consolidation) — penalize updates to weights important for general tasks (computationally expensive, rarely used in practice).
 
 **Q: Why is the learning rate so much lower for continued pre-training than for full pre-training?**
-Full pre-training starts from random initialization — the model needs large gradient steps to move from a random loss landscape to a meaningful one. Learning rates of 1e-4 to 3e-4 are appropriate. Continued pre-training starts from a model already at a local minimum of the general pre-training loss. Large learning rates would: (1) push the model away from this well-optimized point, (2) cause large weight updates that overwrite general capabilities, (3) trigger instability in already-converged layers. Learning rates 10-30× lower (1e-5 to 5e-5) provide meaningful domain learning while limiting deviation from the base checkpoint.
+Full pre-training starts from random initialization — the model needs large gradient steps to move from a random loss landscape to a meaningful one. Learning rates of 1e-4 to 3e-4 are appropriate. Continued pre-training starts from a model already at a local minimum of the general pre-training loss. Large learning rates would: (1) push the model away from this well-optimized point, (2) cause large weight updates that overwrite general capabilities, (3) trigger instability in already-converged layers. The example range of 1e-5 to 5e-5 is 6 to 30 times lower than 3e-4.
 
 **Q: How do you choose the data mixture ratio between domain-specific and general text?**
 The ratio is an empirical trade-off calibrated on validation benchmarks: (1) Train several small-scale runs (5B tokens each) with different ratios (100/0, 95/5, 90/10, 80/20) and measure both domain performance (BioASQ) and general performance (MMLU). (2) Find the ratio where domain gain is maximized while general loss stays within tolerance (typically 5%). For most domain adaptation tasks, 90-97% domain / 3-10% general achieves the best trade-off. Pure domain data (100%) consistently causes >10% general capability loss. Very high general fractions (>25%) dilute domain signal and reduce domain gains by 30-50%.
@@ -1570,7 +1558,7 @@ Pre-Training Cluster
 
 4. **Context packing to 8,192 tokens**: Multiple code files packed into one context window with `<|file_sep|>` delimiter tokens. Without packing, most training steps are dominated by files far shorter than the window — a 512-token file leaves 94% of an 8,192-token slot as padding, and real tokens per step fall to roughly 1.8M of the 4.2M-token batch. Packing recovers essentially the full 4.2M.
 
-5. **BPE vocabulary with code-specific tokens**: Standard LLaMA vocabulary treats Python indentation as individual space tokens (4-space indent = 4 tokens). Training the 32,000-entry BPE vocabulary on the code corpus itself — with roughly 2,048 entries spent on code-specific tokens (common identifiers, operators, indentation runs) — reduces tokenized length for code by 23%, which directly translates to 23% more effective code content per training context.
+5. **BPE vocabulary with code-specific tokens**: Standard LLaMA vocabulary treats Python indentation as individual space tokens (4-space indent = 4 tokens). Training the 32,000-entry BPE vocabulary on the code corpus itself — with roughly 2,048 entries spent on code-specific tokens (common identifiers, operators, indentation runs) — reduces tokenized length for code by 23%, so the same context fits about 30% more code.
 
 6. **Warmup 2,000 steps + cosine decay**: Learning rate 3e-4 peak, cosine decay to 3e-5 over 400B tokens. Linear warmup prevents early gradient explosion. Cosine decay is preferable to linear because it maintains higher LR during mid-training (better exploration) and slowly anneals at the end (better convergence).
 
@@ -1680,11 +1668,12 @@ if loss.item() > 3 * running_avg_loss:
     # Skip this batch — do not apply gradients
     optimizer.zero_grad()
     spike_count += 1
-    if spike_count > 3:
-        logger.error("3 consecutive spikes — rolling back to last checkpoint")
+    if spike_count >= 3:
+        logger.error("3 consecutive spikes. Roll back to the last checkpoint.")
         load_checkpoint(model, optimizer, last_safe_checkpoint_path)
         spike_count = 0
 else:
+    spike_count = 0
     optimizer.step()
     scheduler.step()
     running_avg_loss = 0.95 * running_avg_loss + 0.05 * loss.item()
@@ -1700,16 +1689,18 @@ packed_tokens = pack_documents(docs, seq_len=8192)
 # Result: +2.1 perplexity on single-file eval despite lower training loss
 ```
 
-**FIX: Document-level attention masking (block-diagonal mask)**
+**FIX: Causal attention within each document**
 
 ```python
 def build_document_mask(doc_lengths: list[int], seq_len: int) -> torch.Tensor:
-    """Block-diagonal attention mask — each document attends only to itself."""
+    """Allow current and earlier positions within the same document."""
     mask = torch.zeros(seq_len, seq_len, dtype=torch.bool)
     offset = 0
     for length in doc_lengths:
         end = min(offset + length, seq_len)
-        mask[offset:end, offset:end] = True
+        mask[offset:end, offset:end] = torch.ones(
+            end - offset, end - offset, dtype=torch.bool
+        ).tril()
         offset = end
         if offset >= seq_len:
             break
@@ -1752,7 +1743,7 @@ def build_document_mask(doc_lengths: list[int], seq_len: int) -> torch.Tensor:
 **Interview Discussion Points**
 
 **Q: How do you calculate the compute budget required to pre-train a 7B model on 400B tokens?**
-The 6ND compute identity (Kaplan et al. 2020, not Chinchilla) gives C ≈ 6 × N × D, where N = model parameters and D = training tokens. Chinchilla supplies the separate question of how to split a budget between N and D. For N=7B, D=400B: C ≈ 6 × 7×10^9 × 4×10^11 = 1.68×10^22 FLOPs. To convert to GPU-hours: A100 80GB at BF16 peak = 312 TFLOPS = 3.12×10^14 FLOPS/second. GPU-hours needed = 1.68×10^22 / (3.12×10^14 × 3600) ≈ 15,000 GPU-hours, but accounting for ~45% MFU (Model FLOPS Utilization): 15,000 / 0.45 = 33,000 GPU-hours. At 512 GPUs: 33,000 / 512 = 65 hours ≈ 2.7 days wall time. Actual training was 3.5 days (84 hours) — the extra 19 hours is data loading overhead, checkpoint saves, evaluation runs, and hardware failures, i.e. 77% end-to-end availability. Be suspicious of any plan whose wall clock is many times the 6ND estimate: a 14-day run for this budget would imply about 7% MFU, not 45%.
+The 6ND compute identity (Kaplan et al. 2020, not Chinchilla) gives C ≈ 6 × N × D, where N = model parameters and D = training tokens. Chinchilla supplies the separate question of how to split a budget between N and D. For N=7B, D=400B: C ≈ 6 × 7×10^9 × 4×10^11 = 1.68×10^22 FLOPs. To convert to GPU-hours: A100 80GB at BF16 peak = 312 TFLOPS = 3.12×10^14 FLOPS/second. GPU-hours needed = 1.68×10^22 / (3.12×10^14 × 3600) ≈ 15,000 GPU-hours, but accounting for ~45% MFU (Model FLOPS Utilization): 15,000 / 0.45 = 33,000 GPU-hours. At 512 GPUs: 33,000 / 512 = 65 hours ≈ 2.7 days wall time. Actual training was 3.5 days (84 hours) — the extra 19 hours is data loading overhead, checkpoint saves, evaluation runs, and hardware failures, i.e. 77% end-to-end availability. Be suspicious of any plan whose wall clock is many times the 6ND estimate: a 14-day run for this budget would imply about 8.7% end-to-end MFU.
 
 **Q: Why is 400B tokens chosen rather than 1T tokens for a 7B model?**
 Chinchilla shows the optimal token count for a 7B model is approximately 140B tokens (20× model parameters). 400B is already ~2.9× Chinchilla-optimal — returns are diminishing. Going to 1T tokens is 2.5× the compute, so about $270K against this run's $107.5K, and would yield a HumanEval improvement of perhaps 3–4 pp — not worth the extra $160K. The exception: if this model will be used as a foundation for many fine-tuning variants, over-training the base gives fine-tuning a better starting point.

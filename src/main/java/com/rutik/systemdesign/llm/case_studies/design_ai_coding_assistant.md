@@ -438,15 +438,16 @@ def extract_semantic_chunks(
     language: str,  # "python", "typescript", "rust", etc.
     max_chunk_tokens: int = 512,
 ) -> list[dict]:
-    """Split code into semantically complete chunks using AST boundaries."""
+    """Split code at syntax tree boundaries."""
     parser = get_parser(language)
-    tree = parser.parse(source_code.encode("utf-8"))
+    source = source_code.encode("utf-8")
+    tree = parser.parse(source)
 
     chunks = []
     root_node = tree.root_node
 
     for node in root_node.children:
-        node_text = source_code[node.start_byte:node.end_byte]
+        node_text = source[node.start_byte:node.end_byte].decode("utf-8")
         token_count = count_tokens(node_text)
 
         if node.type in ("function_definition", "class_definition",
@@ -461,11 +462,30 @@ def extract_semantic_chunks(
                 })
             else:
                 # Large function: split by inner logical blocks (docstring + signature + body)
-                chunks.extend(split_large_function(node, source_code, max_chunk_tokens))
+                chunks.extend(split_large_function(node, source, max_chunk_tokens))
 
     return chunks
 
-# Result: chunks are always syntactically complete (no cut-off class bodies or function signatures).
+
+def split_large_function(node, source: bytes, max_chunk_tokens: int) -> list[dict]:
+    """Group body statements under the limit. One larger statement stays whole."""
+    body = node.child_by_field_name("body")
+    spans = []
+    start, end = node.start_byte, None  # the first block keeps the signature
+    for stmt in body.named_children if body else []:
+        if end and count_tokens(source[start:stmt.end_byte].decode("utf-8")) > max_chunk_tokens:
+            spans.append((start, end))
+            start = stmt.start_byte
+        end = stmt.end_byte
+    spans.append((start, end or node.end_byte))
+    return [{
+        "content": source[a:b].decode("utf-8"),
+        "type": "block",
+        "start_line": source.count(b"\n", 0, a) + 1,
+        "end_line": source.count(b"\n", 0, b) + 1,
+        "tokens": count_tokens(source[a:b].decode("utf-8")),
+    } for a, b in spans]
+
 # The retrieval gain over character-based chunking is real but workload-specific; measure it on your
 # own repo rather than quoting a fixed percentage, since published numbers vary widely by language,
 # chunk size, and embedding model.
@@ -487,7 +507,7 @@ flowchart TD
 
     SRC(["Source files\nmonitored via git hooks"])
     TS["Tree-sitter parse\nAST-aware chunking"]
-    CH["Semantic chunks\nfunction / class level"]
+    CH["Syntax-based chunks\nfunctions, classes, or inner blocks"]
     EMB["Code embedding model\nCodestral Embed · text-embedding-3-large"]
     IDX[("Vector index HNSW + metadata index\nfile path · function name · git commit hash")]
     Q(["User query\nnatural language or code snippet"])
@@ -507,7 +527,7 @@ flowchart TD
     class IDX frozen
 ```
 
-The indexing path (git hooks → tree-sitter → embeddings) keeps chunks syntactically complete; at query time hybrid retrieval merges BM25 identifier matches with dense semantic matches, then dependency expansion pulls in the definitions of called functions so the LLM never sees a call site without its callee.
+The indexing path (git hooks → tree-sitter → embeddings) splits code at syntax tree boundaries. At query time, hybrid retrieval combines BM25 identifier matches with dense matches, and dependency expansion adds the definitions of called functions.
 
 **Incremental re-indexing via git hooks.** The first version looked right and broke on the first
 deleted file:
@@ -529,8 +549,6 @@ def incremental_reindex(workspace_root: str, vector_db, last_indexed_commit: str
 ```
 
 ```python
-# FIX: read change status, handle deletes and renames, derive deterministic chunk IDs, and pin
-# the target commit first so a crash simply re-runs the same range.
 import hashlib
 import subprocess
 from pathlib import Path
@@ -539,38 +557,44 @@ CODE_SUFFIXES = (".py", ".ts", ".java", ".go")
 
 def changed_files(repo: str, old: str, new: str) -> list[tuple[str, str, str | None]]:
     """Return (status, path, old_path) for code files changed between two commits."""
-    out = subprocess.run(["git", "-C", repo, "diff", "--name-status", "-M", old, new],
-                         capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(
+        ["git", "-C", repo, "diff", "--name-status", "-z", "-M", old, new],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    fields = iter(out.rstrip("\0").split("\0")) if out else iter(())
     rows: list[tuple[str, str, str | None]] = []
-    for line in out.splitlines():
-        parts = line.split("\t")
-        status = parts[0][0]                      # A, M, D or R (R100 -> R)
-        path = parts[-1]
-        old_path = parts[1] if status == "R" else None
+    for status in fields:
+        kind = status[0]
+        path = next(fields)
+        old_path = None
+        if kind == "R":
+            old_path, path = path, next(fields)
         if path.endswith(CODE_SUFFIXES) or (old_path or "").endswith(CODE_SUFFIXES):
-            rows.append((status, path, old_path))
+            rows.append((kind, path, old_path))
     return rows
 
 def chunk_id(path: str, chunk: dict) -> str:
     digest = hashlib.sha1(chunk["content"].encode()).hexdigest()[:12]
     return f"{path}:{chunk['start_line']}:{digest}"
 
-def incremental_reindex(repo: str, vector_db, last_indexed_commit: str) -> str:
-    head = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"],
-                          capture_output=True, text=True, check=True).stdout.strip()
-    for status, path, old_path in changed_files(repo, last_indexed_commit, head):
-        vector_db.delete(filter={"file_path": old_path or path})
-        if status == "D":
+def incremental_reindex(repo: str, vector_db, last_indexed_commit: str, target: str) -> str:
+    for status, path, old_path in changed_files(repo, last_indexed_commit, target):
+        if old_path:
+            vector_db.delete(filter={"file_path": old_path})
+        vector_db.delete(filter={"file_path": path})
+        if status == "D" or not path.endswith(CODE_SUFFIXES):
             continue
-        source = Path(repo, path).read_text(errors="replace")
+        source = subprocess.run(
+            ["git", "-C", repo, "show", f"{target}:{path}"],
+            capture_output=True, check=True,
+        ).stdout.decode("utf-8", errors="replace")
         for chunk in extract_semantic_chunks(source, detect_language(path)):
             vector_db.upsert(chunk_id(path, chunk), embed_code(chunk["content"]),
-                             metadata={**chunk, "file_path": path, "commit": head})
-    return head  # the caller persists this only after the loop completes
+                             metadata={**chunk, "file_path": path, "commit": target})
+    return target
 ```
 
-Deleting by `file_path` before re-inserting makes each file's update idempotent, so re-running the
-same commit range after a crash converges to the same index.
+Save the source and target commit IDs before the first index write. After a crash, run the same range again before indexing newer commits. Advance the saved index position only after all writes succeed.
 
 ### 4.9 Security Scanning Integration
 
@@ -590,9 +614,12 @@ def scan_generated_code(
 ) -> dict:
     """Run static analysis on generated code before presenting to user."""
     import tempfile, os
+    suffix = {"python": ".py", "typescript": ".ts", "java": ".java", "go": ".go"}.get(language)
+    if suffix is None:
+        raise ValueError(f"No scanner for language: {language}")
     with tempfile.NamedTemporaryFile(
         mode="w",
-        suffix={"python": ".py", "typescript": ".ts", "java": ".java"}.get(language, ".txt"),
+        suffix=suffix,
         delete=False,
     ) as f:
         f.write(code)
@@ -603,9 +630,12 @@ def scan_generated_code(
         if "semgrep" in tools:
             result = subprocess.run(
                 ["semgrep", "--config=auto", "--json", tmp_path],
-                capture_output=True, text=True, timeout=10,
+                capture_output=True, text=True, timeout=10, check=True,
             )
             semgrep_output = json.loads(result.stdout)
+            # A clean report means no rule fired, not that the code is safe
+            if semgrep_output.get("errors") or not semgrep_output["paths"]["scanned"]:
+                raise RuntimeError("Semgrep could not scan the full suggestion")
             findings.extend([
                 {
                     "tool": "semgrep",
@@ -629,10 +659,11 @@ def scan_generated_code(
 def generate_code_with_security_check(prompt: str, client) -> dict:
     generated = generate_code(prompt, client)
     scan_result = scan_generated_code(generated["code"], generated["language"])
-    if scan_result["critical_count"] > 0:
-        # Re-prompt with security findings
-        fixed = generate_code_with_security_context(prompt, generated["code"], scan_result, client)
-        return {**fixed, "security_scan": scan_generated_code(fixed["code"], fixed["language"])}
+    if scan_result["has_findings"]:
+        generated = generate_code_with_security_context(prompt, generated["code"], scan_result, client)
+        scan_result = scan_generated_code(generated["code"], generated["language"])
+    if scan_result["has_findings"]:
+        return {"blocked": True, "security_scan": scan_result}
     return {**generated, "security_scan": scan_result}
 ```
 
@@ -856,11 +887,11 @@ Completion serving (self-hosted FIM model)
   tokens:
     3B FIM model, prefill: 2 × 3e9 × 1,500 = 9 TFLOP
     decode 40 tokens:      2 × 3e9 × 40    = 0.24 TFLOP
-    with ~70% prefix-cache hit on the stable file-outline prefix,
-    effective ≈ 3 TFLOP per completion
+    With 70% cache hits on the 200-token outline, the mean savings are 140 prefill tokens.
+    Mean compute: 2 x 3e9 x (1,500 - 140 + 40) = 8.4 TFLOP per completion.
   H100 BF16 dense peak is 989 TFLOPS; at a realistic 40% MFU ≈ 400 TFLOPS.
-    Required: 1,333 × 3 / 400 = ~10 H100s (2× headroom: 20 H100s)
-    Cost: 20 × $2.50/hr × 24 × 365 = $438,000/year
+    Required: 1,333 x 8.4 / 400 = about 28 H100s (56 with 2x headroom)
+    Cost: 56 x $2.50/hr x 24 x 365 = $1,226,400/year
 
   Sanity check for interviews: a claim like "350 FIM completions/sec on one
   mid-range GPU" for a 7B model is off by two orders of magnitude. 7B over
@@ -878,20 +909,17 @@ Agent serving (Claude Sonnet 5.5 at $2/M in, $10/M out; 15k tokens/task
   Output: 8,000 ×  3,000 = 24M tok/day × $10/M = $240/day
   Agent total: $432/day = $158K/year
 
-Total AI infrastructure cost: $438K + $759K + $158K = ~$1.36M/year
-Cost per engineer: $339/year ($28/month) vs a $19/month Copilot Business seat
-  — a 1.5× premium
-Justification: self-hosting the completion tier means no code leaves the VPC.
-  The premium sits mostly in the hosted chat tier (56% of the bill). If the
-  goal is a defensible cost story, the lever is routing simple chat turns to
-  gpt-6-luna ($0.10/$0.50), not squeezing the self-hosted GPUs.
+Total AI infrastructure cost: $1,226K + $759K + $158K = about $2.14M/year
+Cost per engineer: about $536/year ($45/month) vs a $19/month Copilot Business seat.
+Self-hosted completions keep the completion prompt inside the VPC and account
+for about 57% of the modeled cost.
 
 Semantic cache for completions (identical context within 60-second window):
   Hit rate: 12% (coders repeat similar patterns within a session)
   Because the completion model is self-hosted, a cache hit saves GPU time
-  rather than API spend: 38.4M × 0.12 × 3 TFLOP = 13.8 PFLOP/day avoided,
-  ~1.2 H100-equivalent, roughly $75/day. The cache is worth more for cutting
-  p99 latency variance than for the dollar saving.
+  rather than API spend: 38.4M x 0.12 x 8.4 TFLOP = 38.7 EFLOP/day avoided.
+  That is about 27 H100-hours, equivalent to $67/day at the modeled rate.
+  The bill falls only if the fleet runs fewer paid GPU-hours.
 ```
 
 ---
@@ -929,9 +957,9 @@ Unlike Devin, which tries to complete engineering tasks fully autonomously, a co
 Use a sliding window with overlap: divide the file into chunks with 20% overlap between adjacent chunks (so that code at chunk boundaries appears in both chunks). The agent processes each chunk independently but maintains a persistent "state object" across chunks: a running summary of (1) functions and classes seen; (2) variables modified; (3) pending tasks. At each chunk, the state object is prepended to the context window as a compact summary (~200 tokens). This lets the agent stay coherent across a 100,000-token file using a 4,000-token window, at the cost of multiple LLM passes.
 
 **Q: How does tree-sitter AST chunking improve code retrieval over character chunking?**
-**Short:** Every chunk is a complete function, class or method, so embeddings represent coherent units instead of fragments cut mid-signature.
+**Short:** Tree-sitter chunks follow syntax boundaries, with oversized declarations split into inner blocks.
 
-Character-based chunking cuts at arbitrary positions: in the middle of a function, between a method signature and its body, or between a class definition and its methods. When these malformed chunks are embedded and retrieved, the embedding model cannot produce a meaningful representation of an incomplete fragment, which measurably reduces retrieval accuracy on code search; the size of the gap depends heavily on language, chunk size, and embedding model, so treat any single headline percentage with suspicion. Tree-sitter ensures every chunk is a syntactically complete unit (a function, a class, a method), which produces coherent embeddings and prevents meaningless fragments from being retrieved.
+Character-based chunking cuts at arbitrary positions: in the middle of a function, between a method signature and its body, or between a class definition and its methods. When these malformed chunks are embedded and retrieved, the embedding model cannot produce a meaningful representation of an incomplete fragment, which measurably reduces retrieval accuracy on code search; the size of the gap depends heavily on language, chunk size, and embedding model, so treat any single headline percentage with suspicion. Tree-sitter lets the chunker keep small declarations whole and use inner syntax boundaries for oversized declarations. The splitter takes the same UTF-8 bytes as the parser.
 
 **Q: How should you quote benchmark numbers when comparing autonomous and assisted coding agents?**
 **Short:** Quote the benchmark you ran, with its date; SWE-bench Verified is contaminated and OpenAI stopped reporting it in February 2026 in favour of SWE-bench Pro.

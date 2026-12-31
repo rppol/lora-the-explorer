@@ -113,7 +113,7 @@ Every component's `doAction()` calls `mediator.notify(this, "event")` and knows 
 
 1. **Both handle events, but the topology differs**: Observer is a star from the subject outward. Mediator is a hub where all spokes connect to the center, and nothing connects directly to another spoke.
 2. **Mediator can use Observer internally**: A common implementation has components fire events that the mediator subscribes to.
-3. **Observer can lead to update storms**: Observers can themselves be subjects, causing cascading updates. Mediator avoids this by centralizing all logic.
+3. **Observer can lead to update storms**: Observers can themselves be subjects, causing cascading updates. A mediator gives you one place to guard the callbacks, but it can still route an update back to its source.
 4. **Mediator can become a God Object**: If the mediator knows too much about components' internals, it becomes a maintenance burden. Keep components responsible for their own state.
 5. **Event bus vs Mediator**: A global event bus is Observer with a broker in the middle. It looks like Mediator because of the hub, but it holds no coordination logic: it fans each event out to the subscribers registered for its type, and publishers and subscribers know only the bus.
 
@@ -384,7 +384,6 @@ class LoginDialog implements DialogMediator {
             );
         }
         if (componentId.equals("rememberMe")) {
-            // Adjust session timeout based on checkbox state
             System.out.println("Remember me: " + rememberMe.isChecked());
         }
     }
@@ -465,10 +464,10 @@ class Button {
 
 Components under a Mediator often still use an Observer-style callback to notify the Mediator that something happened — `BaseComponent`'s `doAction()` firing an event that `ConcreteMediator` listens for. The key is that this Observer relationship exists only between each component and the CENTRAL Mediator, never directly between two components — so the overall topology is still Mediator's hub-and-spoke shape, just implemented with Observer-style callbacks as the plumbing between each spoke and the hub.
 
-**Q: What specifically causes an "update storm" in Observer-based systems, and why does Mediator avoid it structurally?**
-**Short:** Observers that are themselves subjects can cascade notifications; Mediator avoids this by centralizing all routing logic in one place.
+**Q: What specifically causes an "update storm" in Observer-based systems, and where can a Mediator stop it?**
+**Short:** Observers that publish updates can trigger cascades, and a mediator can apply a guard at the routing point.
 
-If `ConcreteObserver1` reacts to an update by mutating its own state and is itself observed by other objects, that mutation triggers another wave of notifications, which can cascade unpredictably through a chain of subject/observer relationships with no central point controlling the fan-out. Mediator sidesteps this by design — because every interaction routes through `ConcreteMediator.notify()`, the mediator can see and control the entire chain of consequences from one place, rather than the cascade being an emergent property of many independently-wired subject/observer pairs.
+If `ConcreteObserver1` reacts to an update by mutating its own state and is itself observed by other objects, that mutation triggers another wave of notifications, which can cascade unpredictably through a chain of subject/observer relationships with no central point controlling the fan-out. `ConcreteMediator.notify()` can stop reentrant updates because their routing goes through one method. Without that guard, a component can still trigger a callback that updates it again.
 
 **Q: Why does a poorly designed Mediator risk becoming a "God Object," and what's the corrective principle?**
 **Short:** A Mediator that absorbs too much component-internal knowledge and business logic violates SRP and becomes a maintenance bottleneck.
@@ -501,9 +500,9 @@ If checking a checkbox should enable a text field, and typing in that text field
 If tracing what happens after one event has become difficult because dozens of objects both publish and subscribe to each other with no central visibility, introducing a Mediator that all those objects report to — rather than reporting to each other — recovers a single place where the full routing logic can be read and reasoned about. This trades Observer's minimal coupling for Mediator's centralized (but explicit) coordination, which is the right tradeoff once the "who reacts to what" question can no longer be answered by reading any single class.
 
 **Q: Why does adding participants grow an Observer setup linearly but push a Mediator toward a god object?**
-**Short:** Adding observers scales linearly with no shared bottleneck; adding components to a Mediator concentrates all new routing logic in one class.
+**Short:** An observer can register without a routing change, but a slow callback delays the callbacks after it.
 
-Adding a new `ConcreteObserver` to a `Subject` costs exactly one new class implementing `update()`, with no change required to the Subject or any existing observer — genuinely linear growth. Adding a new component to a Mediator-coordinated system, by contrast, usually means the `ConcreteMediator.notify()` method itself grows a new branch or case to handle routing involving the new component, so the mediator's own complexity compounds with every addition — which is exactly how a Mediator can slide into becoming a God Object if left unchecked.
+A `Subject` can register another instance of an existing observer class. Each registration adds one callback to the loop. In the synchronous loop, adding a slow observer can also lengthen dispatch and delay later observers. Adding a new component to a Mediator-coordinated system, by contrast, usually means the `ConcreteMediator.notify()` method itself grows a new branch or case to handle routing involving the new component, so the mediator's own complexity compounds with every addition — which is exactly how a Mediator can slide into becoming a God Object if left unchecked.
 
 **Q: In what sense is Observer primarily one-way while Mediator is bidirectional?**
 **Short:** A Subject pushes updates outward to Observers, who rarely push state back to change the Subject; Mediator routes freely in both directions.

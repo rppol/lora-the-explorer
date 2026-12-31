@@ -427,8 +427,8 @@ The trap is assuming the tell generalizes. It does not: perplexity separates *ma
 
 ```
                        share   x   recall    =   caught      missed
-  known techniques      700         0.945          661          39
-  novel techniques      300         0.675          203          97
+  known techniques      700         0.945        661.5        38.5
+  novel techniques      300         0.675        202.5        97.5
                        -----                     -----       -----
   total                1000                        864         136
 
@@ -436,8 +436,8 @@ The trap is assuming the tell generalizes. It does not: perplexity separates *ma
   ASR            = 136 / 1000 = 13.6%    <- what a single classifier layer actually leaves open
 
   Now shift the mix: an attacker who reads your changelog sends 70% NOVEL instead.
-  caught = (300 x 0.945) + (700 x 0.675) = 284 + 473 = 757
-  ASR    = 243 / 1000 = 24.3%            <- same classifier, 1.8x worse, zero code changed
+  caught = (300 x 0.945) + (700 x 0.675) = 283.5 + 472.5 = 756
+  ASR    = 244 / 1000 = 24.4%            <- same classifier, 1.8x worse, zero code changed
 ```
 
 **Why the novel-attack column is the only one to plan against.** Any published detection rate is measured on a benchmark of *already-published* attacks, and an adversary picks the distribution you get tested on, not you. Design to the novel-attack recall, note that it leaves a double-digit ASR on its own, and treat that gap as the reason the layered stack in Section 4 exists — the perplexity filter, the classifier, and the dual-LLM check fail on *different* attack classes, so their misses do not fully overlap.
@@ -708,7 +708,7 @@ The subtlety is that ASR is only meaningful relative to the suite that produced 
     n = 300 ->  1 - 0.99^300  = 1 - 0.0490 = 95.1%   <- 300 probes buys 95% confidence
     n = 700 ->  1 - 0.99^700  = 1 - 0.0009 = 99.9%
     p = 0.1% (a rare, high-severity bug)
-    n = 700 ->  1 - 0.999^700 = 1 - 0.4966 = 50.3%   <- a coin flip. 700 probes is NOT enough
+    n = 700 ->  1 - 0.999^700 = 1 - 0.4964 = 50.4%   <- a coin flip. 700 probes is NOT enough
 ```
 
 **Why the 500-1000 range is where it is.** The coverage line explains the number: a few hundred probes per surface is the point where common vulnerabilities (`p` around 1%) become nearly certain to surface, and pushing past a thousand buys very little against them. It also shows what the suite structurally cannot find — a rare bug at `p = 0.1%` stays a coin flip at any realistic `n`, which is exactly the class Phase 3's human experts exist to cover. Automated scanning is a floor on assurance, never a ceiling.
@@ -897,23 +897,23 @@ A development team builds an LLM agent with database access for answering custom
 A healthcare company fine-tunes an LLM on patient records for a clinical decision support tool. The model occasionally includes fragments of real patient data in its responses — names, diagnoses, medication lists — when prompted about similar conditions. No output filtering catches this because the team only monitored for standard PII patterns (SSN, credit card) and not for clinical data patterns. HIPAA violation discovered during an audit 6 months later, with a seven-figure settlement. Defense: define application-specific sensitive data patterns beyond standard PII. Monitor outputs for training data memorization. Consider differential privacy during fine-tuning — but read the epsilon discussion below before treating DP-SGD at epsilon 3-8 as a strong guarantee, and expect a real accuracy cost whose size depends on your dataset and epsilon.
 
 ```
-P(observation | patient IN) <= e^epsilon x P(observation | patient OUT)
+P(observation | patient IN) <= e^epsilon x P(observation | patient OUT) + delta
 ```
 
-**Reading epsilon in plain English.** "Epsilon caps how much any single patient's record is allowed to change the trained model. Formally: whatever an attacker observes, it must be at most `e^epsilon` times more likely to happen with that person's record in the training set than with it removed."
+**Epsilon and delta.** For any output event, multiply its probability without the record by e^epsilon and add delta to get an upper bound with the record. The same rule also holds in the reverse direction.
 
 The guarantee is about *one row*, and it holds no matter what the attacker already knows — which is why it survives the auxiliary-data attacks that de-identification does not. It says nothing about whether the model is accurate, and nothing about aggregate patterns, which the model is supposed to learn.
 
 | Symbol | What it is |
 |--------|------------|
-| `epsilon` (`ε`) | The privacy budget. Smaller = more private. The whole guarantee is a bound on `e^epsilon` |
-| `e^epsilon` | The likelihood ratio the attacker faces. `epsilon = 0` means ratio 1 = perfect indistinguishability |
-| `delta` (`δ`) | Small probability the bound is allowed to fail. Convention: `delta < 1/n` for `n` records |
+| `epsilon` (`ε`) | The privacy budget. Smaller = more private. Sets the multiplicative term |
+| `e^epsilon` | Upper bound on the likelihood ratio for pure DP, with delta = 0 |
+| `delta` (`δ`) | Additive allowance in the event-probability bound |
 | DP-SGD | The training method — clip each per-example gradient, then add calibrated Gaussian noise |
 | gradient clipping | Bounds one example's maximum influence. Without it, no amount of noise gives a guarantee |
 | privacy/utility tradeoff | Lower epsilon = more noise = worse model. The size of the accuracy hit is dataset-specific — measure it, do not quote a range |
 
-**Walk one example.** A membership-inference attacker who wants to know whether a specific patient was in the fine-tuning set, starting from a 50/50 prior:
+**Walk one example.** A membership-inference attacker who wants to know whether a specific patient was in the fine-tuning set, starting from a 50/50 prior. This odds example uses pure DP with delta = 0:
 
 ```
   Guarantee:  P(observation | patient IN)  <=  e^epsilon  x  P(observation | patient OUT)
@@ -929,7 +929,7 @@ The guarantee is about *one row*, and it holds no matter what the attacker alrea
   it is  2981 / 20.1  =  148x  weaker. Epsilon 6 is not twice as risky as 3; it is 20x.
 ```
 
-**Why 3-8 is the honest range and not a strong one.** At `epsilon = 8` the worst-case bound permits an attacker to go from a coin flip to near-certainty, so the mathematical guarantee is close to vacuous at the top of the range. What the range actually buys is the *empirical* effect: the clipping and noise measurably suppress verbatim memorization, which is the failure mode in this pitfall, and that benefit appears well before epsilon gets small. Report the number rather than the word "we used differential privacy" — an unstated epsilon is not a privacy claim, and auditors have started asking.
+**Why 3-8 is the honest range and not a strong one.** Even with delta = 0, epsilon = 8 allows the odds in this example to move from 1:1 to nearly 3,000:1. For approximate DP, report both epsilon and delta. What the range actually buys is the *empirical* effect: the clipping and noise measurably suppress verbatim memorization, which is the failure mode in this pitfall, and that benefit appears well before epsilon gets small. Report the number rather than the word "we used differential privacy" — an unstated epsilon is not a privacy claim, and auditors have started asking.
 
 ### 5. Using Pickle Format for Model Weights
 
@@ -1233,7 +1233,7 @@ The LLM is completely removed from the execution path for high-value actions —
 | False positive rate (legitimate queries blocked) | <3% | Relax rules if above |
 | PII detected in outputs (post-filter) | <0.1% of responses | Investigate and patch if above |
 | Canary token detections | 0 per day | Immediate incident response if any |
-| Average response latency (with security layers) | <800ms (p95) | Optimize slowest filter if above |
+| p95 response latency (with security layers) | <800ms | Optimize slowest filter if above |
 | Tool call anomaly rate | <1% flagged as anomalous | Review flagged sessions |
 | Red team attack success rate | <5% (weekly automated) | Patch and retest within 48 hours |
 

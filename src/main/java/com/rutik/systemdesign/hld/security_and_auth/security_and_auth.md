@@ -64,7 +64,7 @@ The server creates a session record (user ID, roles, expiry) on login, stores it
 The server issues a **signed token** (JSON Web Token) containing claims (user ID, roles, expiry) directly. The client sends the token (typically `Authorization: Bearer <token>` header); any service with the signing key (or public key, for asymmetric signing) can **verify the signature locally** without calling back to the issuer.
 
 - **Stateless** — no shared session store needed; any service can validate independently.
-- Revocation is hard (§6.2) — a valid-signature token is accepted until it expires, even if the user's account was just disabled.
+- A stateless verifier can accept an otherwise valid token until it expires if the signing key remains trusted, even after account disablement (§6.2).
 - Ideal for microservices and cross-domain APIs where a shared session store would be a bottleneck/single point of failure.
 
 ### 4.3 OAuth2 — Delegated Authorization
@@ -95,7 +95,7 @@ OAuth2 is fundamentally an *authorization* framework — it says nothing about *
 
 ### 4.7 Passkeys — WebAuthn / FIDO2
 
-A **passkey** is a public-key credential bound to one origin, created and held by an authenticator (the phone's secure enclave, a laptop's TPM, or a hardware key), and unlocked by a local gesture — a fingerprint, a face, or the device PIN. The private key never leaves the authenticator and is never transmitted; the server stores only a public key and a credential ID. This is the primary consumer authentication story now, not a niche: the FIDO Alliance reported an estimated **5 billion passkeys in use** on World Passkey Day 2026, with 75% of surveyed people having enabled at least one and 68% of surveyed organizations deploying or piloting workforce passkeys.
+A **passkey** is a public-key credential scoped to a relying party ID. An authenticator creates it and can require a fingerprint, face scan, or device PIN before use. A device-bound passkey keeps its private key on one authenticator. A synced passkey can copy the key across the user’s devices. The relying party stores the public key, credential ID, and related metadata. This is the primary consumer authentication story now, not a niche: the FIDO Alliance reported an estimated **5 billion passkeys in use** on World Passkey Day 2026, with 75% of surveyed people having enabled at least one and 68% of surveyed organizations deploying or piloting workforce passkeys.
 
 The standards stack has three layers, and interviews confuse them constantly:
 
@@ -107,9 +107,9 @@ The standards stack has three layers, and interviews confuse them constantly:
 
 **Registration ceremony.** The RP sends a random `challenge`, its `rp.id` (a registrable domain such as `example.com`), and the user handle. The authenticator generates a fresh key pair scoped to that `rp.id`, and returns the credential ID, the public key, and a signed attestation object. The RP stores `(user_id, credential_id, public_key, sign_count, transports)`.
 
-**Authentication ceremony.** The RP sends a new random `challenge`. The authenticator signs `clientDataJSON` (which contains the challenge and the caller's true origin) plus `authenticatorData` with the private key. The RP verifies the signature against the stored public key, and — critically — that the origin in `clientDataJSON` matches its own.
+**Authentication ceremony.** The RP sends a new random `challenge`. The authenticator signs `authenticatorData` followed by the SHA-256 hash of `clientDataJSON`. The client data includes the challenge and the caller's origin. The RP verifies the signature with the stored public key. It checks the RP ID hash and verifies that the origin in `clientDataJSON` is one of its allowed origins.
 
-**Why this kills phishing, and why "MFA" does not.** A TOTP code or an SMS one-time password is a bearer secret: the user can be induced to read it aloud into a fake site, which replays it in real time. A passkey signature is bound to the origin the browser actually connected to. An attacker on `examp1e.com` cannot obtain a signature valid for `example.com`, because the authenticator will not produce one — there is no key registered for that origin, and the origin is inside the signed payload. Phishing resistance is a property of the protocol, not of user vigilance. Passkeys also remove the entire class of server-side credential-breach risk: a stolen public key is worthless.
+**Why this kills phishing, and why "MFA" does not.** A TOTP code or an SMS one-time password is a bearer secret: the user can be induced to read it aloud into a fake site, which replays it in real time. A passkey signature is bound to the origin the browser actually connected to. In this example, there is no key registered for that origin's RP ID, `examp1e.com`. WebAuthn binds the signature to the browser's origin and the relying party checks it. Phishing resistance is a property of the protocol, not of user vigilance. Passkeys also remove the entire class of server-side credential-breach risk: a stolen public key is worthless.
 
 <!-- clip fake-site-gets-no-signature -->
 
@@ -315,7 +315,7 @@ All five checks are a single AND gate, not five independent options — skipping
 
 ### 6.2 The Stateless Revocation Problem and Refresh Token Rotation
 
-A signed JWT with `exp: t+15m` is valid for 15 minutes *no matter what happens server-side* — if a user's account is disabled at t+1m, their existing access token still works for 14 more minutes, because validation (§6.1) never queries a database.
+With stateless validation and unchanged signing-key trust, disabling the account at t+1m leaves an otherwise valid JWT with `exp: t+15m` usable for 14 more minutes. Removing the signing key from the verifier’s trusted set can invalidate it sooner.
 
 ```mermaid
 stateDiagram-v2
@@ -329,7 +329,7 @@ stateDiagram-v2
     Expired --> [*]
 ```
 
-The "zombie window" made visible: disabling an account at t+1m does not move the token out of the accepted state — only reaching the original `exp` at t+15m does, leaving up to 14 minutes where a disabled user's token is still honored, because validation (§6.1) never re-checks account status.
+The diagram assumes the verifier keeps trusting the signing key. The token can then remain usable until expiry, up to 14 more minutes in this example.
 
 ```
 Tradeoff table:
@@ -704,9 +704,9 @@ A database connection string, including a plaintext password, was committed to a
 A: Authentication verifies *identity* ("who are you") — typically once, at login. Authorization verifies *permission* for a specific action ("can this identity do this") — on every request. Conflating them looks like checking "is this token valid?" and treating that as sufficient — but a *valid* token from a *legitimate* low-privilege user calling an admin endpoint should still be rejected. War Story 3 (§10) is exactly this bug: signature validation (AuthN) passed, but authorization (does this role permit this action on this service) was insufficiently checked.
 
 **Q: Why is a JWT "stateless," and what problem does that create?**
-**Short:** A JWT validates without a database lookup, but that means it can't be revoked before it expires.
+**Short:** A stateless JWT verifier can accept an unexpired token after logout while it still trusts the signing key.
 
-A: A JWT is stateless because its signature can be verified using only the issuer's public key — no database lookup is needed, so any service can validate it independently without calling back to the auth server. The problem is revocation: since validation never checks a database, a JWT remains valid until its `exp` time *no matter what happens server-side* (account disabled, user logged out, permissions changed). The standard fix is short access-token TTLs (5-15 min) combined with server-tracked, revocable refresh tokens (§6.2).
+A: A JWT is stateless because its signature can be verified using only the issuer's public key — no database lookup is needed, so any service can validate it independently without calling back to the auth server. Account changes and logout do not affect a verifier that checks only the token. The verifier can reject it sooner if the signing key leaves its trusted set. The standard fix is short access-token TTLs (5-15 min) combined with server-tracked, revocable refresh tokens (§6.2).
 
 **Q: How does the OAuth2 Authorization Code flow with PKCE work, and what does PKCE protect against?**
 **Short:** PKCE binds the authorization code to a secret only the original client holds, blocking a stolen-code exchange attack.
@@ -741,7 +741,7 @@ A: mTLS (mutual TLS) means both sides of a connection present and verify certifi
 **Q: A user reports they're still logged in on a device 2 hours after you disabled their account. How is this possible, and how do you fix it?**
 **Short:** A long-TTL access token stays valid until expiry since nothing re-checks account status, so shorten TTLs and check refresh tokens.
 
-A: This is the stateless-JWT revocation problem (§6.2): a long-TTL access token stays valid until it expires, because nothing re-checks account status. If the TTL is 24 hours and validation never touches a database, the signature alone keeps the session alive. Fix: reduce access token TTL to ~15 minutes, and ensure refresh tokens ARE checked against a server-side store on every refresh — disabling the account deletes/invalidates the refresh token record, so the next refresh attempt (within 15 minutes) fails, and the user is fully logged out within one access-token lifetime.
+A: This is the stateless-JWT revocation problem (§6.2): An otherwise valid access token can remain usable until expiry if the verifier keeps trusting the signing key and does not check account status. With a 24-hour lifetime, that window can last up to 24 hours. Fix: reduce access token TTL to ~15 minutes, and ensure refresh tokens ARE checked against a server-side store on every refresh — disabling the account deletes/invalidates the refresh token record, so the next refresh attempt (within 15 minutes) fails, and the user is fully logged out within one access-token lifetime.
 
 **Q: Why is `alg: none` or accepting multiple signature algorithms in JWT validation dangerous?**
 **Short:** Letting the attacker-controlled alg header pick the verification method lets an attacker forge a token signed with the public key.
@@ -784,9 +784,9 @@ A: Refresh token rotation issues a brand-new refresh token every time the old on
 A: Because a passkey signature is bound to the origin, while a one-time code is just a bearer secret the user can be talked into handing over. With TOTP or SMS, an attacker running `examp1e.com` proxies the login in real time: the user reads the six digits into the fake page, the attacker replays them at the real site within the 30-second window, and the second factor has bought nothing. A passkey cannot be relayed this way. The authenticator only holds a key registered for `example.com`, and the origin the browser actually connected to is included in the `clientDataJSON` that gets signed — so the relying party detects a mismatch even if a signature is somehow produced. The practical consequence for a design: phishing resistance stops being a user-education problem and becomes a protocol property, which is why regulators and large platforms treat passkeys as a different assurance class from "MFA" generally. Note it does not remove the attack surface, it moves it — account recovery is now the softest path, so the recovery flow needs the same scrutiny the login flow used to get.
 
 **Q: What exactly does a server store for a passkey, and what does that change about a credential-database breach?**
-**Short:** The server stores only a public key and credential ID, so a stolen passkey database contains nothing an attacker can authenticate with.
+**Short:** The relying party stores the public key and credential metadata, so a copy of that data cannot sign an authentication challenge.
 
-A: Only a public key, a credential ID, the user handle, a signature counter, and the transports — no secret of any kind. The private key is generated inside the authenticator (secure enclave, TPM, or hardware key) and never leaves it, so there is nothing on the server that can be replayed, cracked offline, or credential-stuffed at another site. That is a categorical change from password hashes: an Argon2id hash still rewards an attacker with GPU time and a weak-password dictionary, and the recovered plaintext works everywhere the user reused it. A passkey breach yields public keys, which are useless. Design accordingly — you still need to protect the table for privacy and integrity reasons (an attacker who can *write* to it can enroll their own key, which is the real attack), but you no longer need the breach-response playbook of forced global password resets.
+A: Only a public key, a credential ID, the user handle, a signature counter, and the transports — no secret of any kind. The relying party does not store the private key. For synced passkeys, the credential provider can back up the key and sync it across devices. That is a categorical change from password hashes: an Argon2id hash still rewards an attacker with GPU time and a weak-password dictionary, and the recovered plaintext works everywhere the user reused it. A passkey breach yields public keys, which are useless. Design accordingly — you still need to protect the table for privacy and integrity reasons (an attacker who can *write* to it can enroll their own key, which is the real attack), but you no longer need the breach-response playbook of forced global password resets.
 
 **Q: Should you use synced or device-bound passkeys, and how does the server tell them apart?**
 **Short:** Synced passkeys win on usability and device-bound on assurance; the backup-eligible and backup-state flags in authenticatorData tell them apart.
@@ -868,7 +868,7 @@ RLS enforcement happens at the database layer, not just in application code (Des
 
 1. **Federated SSO via OIDC, not a single shared IdP for all tenants.** Each enterprise tenant configures their own Okta or Microsoft Entra ID tenant as an OIDC identity provider; ProjectFlow's edge acts as an OIDC *relying party* for each. The internal JWT minted after SSO carries `tenant_id` derived from *which* IdP issued the original token — this is determined at the edge, before any internal service is reached, so no internal service needs to know about external IdP configuration.
 
-2. **`tenant_id` is enforced at the database layer via Postgres Row-Level Security (RLS), not just application code.** Even if a service's authorization code has a bug that forgets a `WHERE tenant_id = ?` clause, RLS policies on every table reject cross-tenant reads/writes at the database level — defense in depth (§3) against the single highest-impact bug class for multi-tenant systems (cross-tenant data leak).
+2. **`tenant_id` is enforced at the database layer via Postgres Row-Level Security (RLS), not just application code.** Even if a service's authorization code has a bug that forgets a `WHERE tenant_id = ?` clause, RLS policies on tenant tables filter reads and restrict writes to permitted rows — defense in depth (§3) against the single highest-impact bug class for multi-tenant systems (cross-tenant data leak).
 
 3. **Internal JWT is minted fresh at the edge, separate from the external SSO/API-key token.** The external token format varies by tenant's IdP (different claim shapes from different Okta and Entra ID tenants); internal services should not need to understand 800 different external token formats. The edge normalizes this into one internal JWT format (`sub`, `tenant_id`, `roles`, short `exp`) that all 12 services validate identically.
 
@@ -912,13 +912,13 @@ That last line is why the decision is affordable at all: a CMK rotation costs th
 
 ### Operational Results
 
-- **Cross-tenant data leak via application bug**: caught in staging by RLS rejecting a query missing `tenant_id` — the bug shipped with a failing integration test rather than reaching production, directly attributable to the DB-layer enforcement (decision #2).
+- **Cross-tenant data leak via application bug**: an integration test in staging found a query without a `tenant_id` predicate. The row policy filtered out other tenants’ rows.
 - **SSO onboarding time per new enterprise tenant**: ~2 days (configure OIDC federation with the tenant's IdP) vs. the previously-considered alternative of provisioning ProjectFlow-managed credentials for every employee at every tenant (estimated weeks per tenant, plus ongoing password-reset support burden).
 - **Internal mTLS rollout**: phased over one quarter, service-by-service, with a "permissive mode" (mTLS available but not yet required) before "strict mode" (mTLS required, plaintext rejected) — avoiding a hard cutover that could break in-flight requests during deployment.
 
 ### Lessons Learned
 
-1. **RLS as a backstop, not a substitute, for application-level checks**: RLS catches *missing* `tenant_id` filters, but a query with an *incorrect* `tenant_id` (e.g., a cross-tenant admin tool that intentionally needs to query across tenants) requires explicit, audited bypass paths — RLS alone doesn't model "legitimate cross-tenant access for support staff," which needed a separate elevated-role path with additional audit logging.
+1. **RLS as a backstop, not a substitute, for application-level checks**: RLS filters rows even when a query omits `tenant_id`, but a query with an *incorrect* `tenant_id` (e.g., a cross-tenant admin tool that intentionally needs to query across tenants) requires explicit, audited bypass paths — RLS alone doesn't model "legitimate cross-tenant access for support staff," which needed a separate elevated-role path with additional audit logging.
 
 2. **The internal JWT's `aud: "*"` (any internal service) was initially convenient but a War-Story-3-shaped risk** — it was later tightened so the edge mints internal JWTs with `aud` scoped to the specific services a given request path needs, after a security review flagged that a token minted for "view project" calls could, in principle, be replayed against `billing-service` if `billing-service` only checked signature and not audience.
 

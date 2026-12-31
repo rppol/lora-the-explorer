@@ -16,7 +16,7 @@ encoder and stays at its zero value after a decode, with no error and no warning
 **decoding is lenient by default** — a JSON key with no matching struct field is discarded
 silently, which is exactly what you want for forward compatibility and exactly what you do
 not want for a config file with a typo in it. Third, **JSON has one number type**, so
-decoding into `any` produces `float64` for every number, and an ID above 2^53 comes back
+decoding into `any` produces `float64` for every number, and an ID above 2^53 can come back
 wrong rather than failing.
 
 Go 1.27 shipped **`encoding/json/v2`** and **`encoding/json/jsontext`** as real standard
@@ -60,11 +60,12 @@ A service serialising 50,000 responses a second spends real time in
 either a code-generated JSON codec, or leaving JSON for a binary format on that specific
 hop.
 
-**Key insight**: JSON's data model is smaller than Go's. It has one number type, no
-distinction between a missing key and a null one, no integers wider than what a `float64`
-represents exactly, and no notion of a nil slice as distinct from an empty one. Every
-serious `encoding/json` bug is a place where a Go concept fell through one of those gaps
-and nobody wrote the code to catch it.
+**Key insight**: JSON's data model does not line up with Go's. JSON has one number type, and
+decoding into `any` turns it into a `float64` that cannot hold every `int64`. A missing key
+and a `null` differ on the wire but leave the same zero value in a fresh Go struct. A nil
+slice and an empty one act alike in most Go code but encode as `null` and `[]`. Every serious
+`encoding/json` bug is a place where a value fell through one of those gaps and nobody wrote
+the code to catch it.
 
 ---
 
@@ -78,8 +79,8 @@ and nobody wrote the code to catch it.
   `Decoder.DisallowUnknownFields`.
 - **A missing key leaves the field untouched.** `Unmarshal` does not zero a struct first,
   so decoding into a reused value merges rather than replaces.
-- **Every JSON number decoded into `any` is a `float64`.** Integers above 2^53 =
-  9,007,199,254,740,992 lose exactness.
+- **Every JSON number decoded into `any` is a `float64`.** Above 2^53 =
+  9,007,199,254,740,992 only some integers have an exact `float64`; the rest are rounded.
 - **`nil` slices and maps marshal to `null`; empty non-nil ones marshal to `[]` and `{}`.**
   Your clients can tell the difference even when your handler cannot.
 - **`json.Marshaler` beats `encoding.TextMarshaler` beats reflection.** The first interface
@@ -561,8 +562,8 @@ func (m Money) MarshalJSON() ([]byte, error) {
 ```
 
 ```go
-// FIX: marshal a DIFFERENT type. A local alias has the same memory layout and
-// field set but no methods, so reflection handles it normally.
+// FIX: marshal a DIFFERENT type. A new local type, here named alias, has the same
+// memory layout and field set but no methods, so reflection handles it normally.
 func (m Money) MarshalJSON() ([]byte, error) {
     type alias Money            // methods are NOT inherited by a defined type
     return json.Marshal(struct {
@@ -730,7 +731,7 @@ The record: `user_id=1234567`, `name="Ada Lovelace"`, `active=true`, `score=98.5
 | Protobuf | 40 | No | Yes | No |
 
 Protobuf's 40 bytes come from replacing every key name with a one-byte field tag and every
-number with a varint. That is a 2.25x reduction here and grows with the ratio of key-name
+integer with a varint; the `98.5` score is a double and takes a fixed 8 bytes. That is a 2.25x reduction here and grows with the ratio of key-name
 length to value length — a record of many short numeric fields compresses far more than
 one long text blob.
 
@@ -949,7 +950,7 @@ a `grep -r 'time.Time.*omitempty'` across a codebase is worth running today.
 | `go doc` (v2) | The authoritative option list for the toolchain you actually have installed |
 | `musttag` (in `golangci-lint`) | Fails a build when a struct reaching a marshal call has untagged fields |
 | `tagliatelle` (in `golangci-lint`) | Enforces one tag naming convention (`snake_case`, `camelCase`) across a codebase |
-| `go vet structtag` | Catches a malformed tag literal and duplicate JSON names; runs by default under `go test` |
+| `go vet -structtag ./...` | Reports malformed tags and repeated JSON tag names. The default `go test` checks exclude `structtag`. |
 | `github.com/tidwall/gjson` | Reads one path out of a JSON document without unmarshalling it; the right tool for routing on a single field |
 | `github.com/mailru/easyjson` | Generates reflection-free `MarshalJSON`/`UnmarshalJSON` per type when a profile says JSON is the bottleneck |
 | `google.golang.org/protobuf` | Schema-first binary encoding; the destination when JSON stops paying off |
@@ -1188,7 +1189,7 @@ parsing anything at all and is cheaper still.
 
 Byte-count the same record and the tradeoff is visible: a five-field record is 90 bytes as
 JSON, 70 as CBOR or MessagePack, and 40 as protobuf, because protobuf replaces every key
-name with a one-byte tag and every number with a varint. Protobuf also buys compile-time
+name with a one-byte tag and every integer with a varint. Protobuf also buys compile-time
 schema enforcement across teams and generated codecs with no reflection, at the cost of a
 build step, a schema registry discipline, and payloads you cannot read with `curl`. CBOR
 and MessagePack are the middle ground: JSON's self-describing data model with native byte
@@ -1373,7 +1374,7 @@ func (s *Server) batch(w http.ResponseWriter, r *http.Request) {
     dec := json.NewDecoder(r.Body)
     dec.UseNumber() // any number we DO read stays exact
 
-    if _, err := dec.Token(); err != nil { // opening '['
+    if t, err := dec.Token(); err != nil || t != json.Delim('[') {
         s.writeAck(w, http.StatusBadRequest,
             Ack{Errors: []string{"expected a JSON array"}})
         return
@@ -1393,6 +1394,11 @@ func (s *Server) batch(w http.ResponseWriter, r *http.Request) {
             return
         }
         n++
+    }
+    if _, err := dec.Token(); err != nil { // closing ']', missing when the upload was cut off
+        s.writeAck(w, http.StatusBadRequest,
+            Ack{Accepted: n, Errors: []string{"array is not closed"}})
+        return
     }
     s.writeAck(w, http.StatusOK, Ack{Accepted: n, Errors: []string{}})
 }
@@ -1420,10 +1426,11 @@ type Order struct {
 | Bytes allocated per webhook | 4.2x the payload size | 1.1x the payload size |
 | `{"errors":null}` responses | Every idle-period ack | 0 |
 
-**The transferable lesson.** Every one of the three incidents came from the same root
+**The transferable lesson.** The OOM kill and the corrupted IDs came from the same root
 cause: the service decoded data it had no reason to read. `map[string]any` is the most
 expensive way to touch a JSON document and the only one that can corrupt it, and it was
 chosen for a handler whose entire job was to add two fields and forward the rest.
 `json.RawMessage` for the pass-through, `json.Valid` for the syntax check, a typed struct
 at the one place values are actually used, and `http.MaxBytesReader` in front of all of it
-is the shape that scales — and it is less code than the version it replaced.
+is the shape that scales. The `null` ack was a separate mistake, fixed by one wire type that
+never leaves a slice nil.

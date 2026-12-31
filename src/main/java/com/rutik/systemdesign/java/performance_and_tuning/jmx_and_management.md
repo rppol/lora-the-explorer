@@ -366,9 +366,9 @@ java -Dcom.sun.management.jmxremote \
      -Dcom.sun.management.jmxremote.authenticate=false \
      -Dcom.sun.management.jmxremote.ssl=false \
      -jar app.jar
-# Any attacker who can reach port 9010 can register an MLet MBean, point it at a
-# remote MBean, and load arbitrary code into the JVM -> full RCE. This is a
-# well-known, repeatedly-exploited misconfiguration.
+# JDK 22 and earlier: any attacker who can reach port 9010 can register an MLet MBean,
+# point it at a remote MBean, and load arbitrary code into the JVM -> full RCE.
+# JDK 23 and later still expose sensitive operations, such as Java heap dumps.
 ```
 
 ```bash
@@ -496,8 +496,8 @@ through the same MBeanServer.
 ## 10. Common Pitfalls
 
 ### Pitfall 1: Unauthenticated remote JMX
-`authenticate=false ssl=false` on a routable interface is a direct RCE vector via
-MLet MBean loading. Bind localhost, require auth + TLS, or tunnel over SSH.
+`authenticate=false ssl=false` on a routable interface is a direct RCE vector: MLet
+MBean loading up to JDK 22. Later releases still expose sensitive operations. Bind localhost, require auth and TLS, or tunnel over SSH.
 
 ### Pitfall 2: The ephemeral RMI port
 JConsole connects then hangs because the data channel exports on a random port a
@@ -553,7 +553,7 @@ All three use the **attach API** over a local socket, so they need no
 **Q: What makes exposing remote JMX without authentication dangerous?**
 **Short:** Unauthenticated remote JMX is a remote-code-execution vector, letting an attacker load arbitrary code.
 
-Unauthenticated remote JMX is a remote-code-execution vector, not just an information leak. An attacker who reaches the port can register an MLet MBean, point it at a remote MBean, and load arbitrary code into the JVM. That is why `authenticate=false ssl=false` on a routable interface is one of the most-exploited Java misconfigurations. The fix is to bind localhost, require password auth plus TLS, or reach it only through an SSH tunnel.
+Unauthenticated remote JMX is a remote-code-execution vector, not just an information leak. On JDK 22 and earlier, an attacker who reaches the port can register an MLet MBean, point it at a remote MBean, and load arbitrary code into the JVM. On JDK 23 and later, unauthenticated JMX still exposes sensitive operations, including supported diagnostic commands and Java heap dumps. That is why `authenticate=false ssl=false` on a routable interface is one of the most-exploited Java misconfigurations. The fix is to bind localhost, require password auth plus TLS, or reach it only through an SSH tunnel.
 
 **Q: Why does remote JMX often fail through a firewall even when the configured port is open?**
 **Short:** RMI's JMX connector uses a second, ephemeral data-channel port that firewalls usually block.
@@ -679,7 +679,7 @@ thread queued behind the locks.
 | Deadlock check in the liveness probe | `ThreadMXBean.findDeadlockedThreads()` every 10 s with `failureThreshold: 1`, as in §6.2 | A future cycle fails the probe and the pod restarts within one probe period |
 | Log the cycle before failing | `getThreadInfo(ids, true, true)` with the full `getStackTrace()` | `ThreadInfo.toString()` prints only 8 frames, too few to see both lock sites |
 | `registerMbeans=true` on HikariCP | `jmx_exporter` agent serves `/metrics` on port 9404 | `ThreadsAwaitingConnection` and Tomcat `currentThreadsBusy` become Prometheus alerts |
-| Remote JMX stays off | Operators use `jcmd` through `kubectl exec` | No RMI port, no MLet exposure |
+| Remote JMX stays off | Operators use `jcmd` through `kubectl exec` | No RMI port, no MBean operations open to the network |
 
 **Result.** The ordering fix removed the deadlock. In the following quarter, a different
 lock-ordering bug introduced by a later change was caught by the probe: the pod restarted

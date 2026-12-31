@@ -78,7 +78,7 @@ A kernel-level eBPF profiler samples every process on a host with zero code chan
 
 ### 4.5 Flame Graphs and Differential Flame Graphs
 
-A **flame graph**, invented by Brendan Gregg in 2011 while debugging a MySQL CPU regression at Joyent, merges many individual stack samples into one call tree and renders it as stacked, nested boxes: each box is one function, its **width** is the proportion of total samples in which that function appeared anywhere on the stack, and its **vertical position** is stack depth (the root frame at the bottom, the function actually running at the top of each stack in the sample). Width is the only dimension carrying information — the x-axis position of a box is not chronological order and reading it as a timeline is the most common misinterpretation (§6.4).
+A **flame graph**, invented by Brendan Gregg in 2011 while debugging a MySQL CPU regression at Joyent, merges many individual stack samples into one call tree and renders it as stacked, nested boxes: each box represents a frame at one call path. Its **width** shows the fraction of samples that include the frame at that path. Its **vertical position** is stack depth (the root frame at the bottom, the function actually running at the top of each stack in the sample). Read width as sample share and height as stack depth. Horizontal position does not show time (§6.4).
 
 A **differential (diff) flame graph** renders the *change* between two profiles — typically before and after a deploy — coloring each function red if it consumed a larger share of samples in the "after" profile and blue if smaller, with color intensity proportional to the magnitude of the change. This is the mechanism that turns "which function regressed" from a manual side-by-side comparison into a single glance (§6.5).
 
@@ -118,7 +118,7 @@ The mechanism that makes "which code caused this slow request" answerable: a pro
   y-axis = call-stack depth, root at the BOTTOM, leaf frames at the TOP
 ```
 
-*Every box's width is the fraction of the 1,000 samples in which that function was somewhere on the stack — `regex Validation` at 13% of total samples, nested three levels under the root, is competitive with `writeOrder`'s entire 15% despite living deep inside a different subtree. Reading left-to-right as "first this ran, then this" is the most common misread; the x-axis carries no time ordering at all.*
+*Each box's width is the fraction of the 1,000 samples containing the frame at that call path — `regex Validation` at 13% of total samples, nested three levels under the root, is competitive with `writeOrder`'s entire 15% despite living deep inside a different subtree. Reading left-to-right as "first this ran, then this" is the most common misread; the x-axis carries no time ordering at all.*
 
 ### 5.2 Sampling Pipeline — From Stack Capture to Stored Profile
 
@@ -183,7 +183,7 @@ flowchart LR
   └───────────────────────────┘
 ```
 
-*Jackson deserialization is flat between the two profiles — it is not the regression. The regex validator inside it grew from 13% to 35% of samples, a +22-point jump that accounts for almost the entire +23-point growth in its parent — the diff isolates the one function that actually changed, out of dozens that share the same call path.*
+*Jackson deserialization rises from 25% to 26% of samples. The sibling regex validator grew from 13% to 35% of samples, a +22-point jump that accounts for almost the entire +23-point growth in its parent — the diff isolates the one function that actually changed, out of dozens that share the same call path.*
 
 ---
 
@@ -202,10 +202,10 @@ Model: overhead = (samples per second) x (cost per stack capture)
     actual cost scales with stack depth and varies by JVM/tool)
 
   On an 8-core host running one profiled process:
-    samples/sec (fleet-wide across cores actively sampled) = 100 Hz x 8 = 800/sec
+    samples/sec (across the host) = 100 Hz x 8 = 800/sec
     overhead time/sec = 800 x 5 microseconds = 4,000 microseconds = 4ms/sec
 
-  overhead fraction = 4ms / 1,000ms (one full core-second) = 0.4%
+  host overhead fraction = 4ms / 8,000ms = 0.05%
 
   -> consistent with Oracle's own published figure for JFR's default
      profile: under 1% overhead in production, and with Grafana's
@@ -230,8 +230,8 @@ The arithmetic is why "just sample less" is the first lever to reach for if over
 **Walk one example.** Halving the rate, and what it costs in resolution:
 
 ```
-  at 100Hz: 0.4% overhead (above), ~800 samples/sec fleet-wide
-  at 50Hz:  0.2% overhead, ~400 samples/sec fleet-wide
+  at 100Hz: 0.05% of host CPU capacity, ~800 samples/sec
+  at 50Hz:  0.025% of host CPU capacity, ~400 samples/sec
 
   resolution cost: a function using 1% of total CPU time would appear
   in roughly 8 of 800 samples/sec at 100Hz, or roughly 4 of 400 at
@@ -348,8 +348,7 @@ deploy, or two time windows):
 Worked from Diagram 5.3's numbers:
   regex Validation:  13% (before) -> 35% (after) = +22 points -> RED,
                       high intensity
-  Jackson#readValue: 25% (before) -> 26% (after) = +1 point  -> nearly
-                      flat, low intensity either color
+  Jackson#readValue: 25% (before) -> 26% (after) = +1 point  -> faint RED
   chargePayment:     30% (before) -> 22% (after) = -8 points -> BLUE,
                       but this is a RELATIVE shift caused by compute's
                       growth, not evidence chargePayment itself changed
@@ -450,15 +449,15 @@ This is the mechanism [Observability §12 Q18](observability.md#12-interview-que
 
 ## 10. Common Pitfalls
 
-**War Story — A Serialization Library Upgrade Tripled Fleet-Wide CPU Cost With Zero Visible Latency Impact**
+**War Story: Regex Validation CPU Cost After a Serialization Upgrade**
 
 A platform team upgraded a JSON serialization library across ~600 service instances as part of a routine dependency bump — the new major version added stricter runtime schema validation by default, implemented as a regex-based check run against every deserialized field. Per-request latency impact was small enough (an added ~4ms on requests already averaging 180ms) that it never crossed any p95/p99 alert threshold defined in the service's SLOs, and RED-method dashboards ([Observability §4.1](observability.md#41-red-method-for-services)) showed no visible change in the error rate or the latency distribution's shape. The change shipped cleanly and no incident was ever opened.
 
-Three weeks later, a routine cost-review differential flame graph — comparing this week's aggregated CPU profile against the same week the prior month, fleet-wide — showed the new regex validator at 22% of total sampled CPU time across the fleet, a function that had not existed at all in the "before" profile (rendering entirely red, per §6.5's "present only in after" case). No metric or trace had ever flagged this: every individual request's latency increase was small enough to hide inside normal variance, and the RED dashboards that would have caught a latency regression were never built to catch a *CPU cost* regression that doesn't move the latency needle. Extrapolated across the full fleet's compute spend, the added validation was responsible for a low-double-digit percentage increase in the service's total infrastructure cost — invisible to every signal except the profile.
+Three weeks later, a routine cost-review differential flame graph — comparing this week's aggregated CPU profile against the same week the prior month, fleet-wide — showed the new regex validator at 22% of total sampled CPU time across the fleet, a function that had not existed at all in the "before" profile (rendering entirely red, per §6.5's "present only in after" case). No metric or trace had ever flagged this: every individual request's latency increase was small enough to hide inside normal variance, and the RED dashboards that would have caught a latency regression were never built to catch a *CPU cost* regression that doesn't move the latency needle. Measure total CPU or spend at comparable traffic to quantify the cost change.
 
 *Fix*: the validation was reconfigured to run against a compiled, cached schema validator instead of a fresh regex compiled per call (the actual defect — the library's default configuration recompiled its validation regex on every single invocation rather than once at startup), cutting the added overhead by roughly 90% while keeping the stricter validation the upgrade was meant to add. The team additionally added a standing "top CPU-cost movers, week over week" differential-flame-graph review to the regular deploy-review process — not gated on any alert firing, specifically because this class of regression, by design, never fires one.
 
-**What it means.** "A change too small to move any latency percentile can still be large in aggregate, because latency alerts fire on the tail of a distribution and cost is a sum across the whole distribution — a profile is the only signal built to see the sum."
+The profile identifies where the fleet spends sampled CPU time. CPU totals or spend at comparable traffic are needed to measure the cost change.
 
 | Symbol | What it is |
 |--------|------------|
@@ -474,12 +473,8 @@ Three weeks later, a routine cost-review differential flame graph — comparing 
   per-request: 4ms added / 180ms baseline = 2.2% latency increase
     -> well inside normal p95/p99 variance, no alert threshold crossed
 
-  fleet-wide, same regression summed rather than percentiled:
-    600 instances x (whatever their steady request rate contributes)
-    all carrying the SAME 22% CPU share for the same new function
-    -> a real, fleet-wide compute cost increase, entirely legible in
-       a profile's aggregated percentage and entirely illegible in
-       any single request's latency number
+  fleet-wide after profile: 22% of samples include the validator
+  cost change: compare total CPU or spend at comparable traffic
 ```
 
 The lesson generalizes past this one library: any regression whose per-request cost is small and uniform across a large fleet is close to invisible to percentile-based alerting by construction, no matter how well-tuned the alert thresholds are — percentiles are built to catch outliers, and a uniform small shift is not an outlier, it is a shift in the whole distribution's mean. A profile's aggregate CPU-share number is not looking for an outlier at all, which is exactly why it caught this.
@@ -517,9 +512,9 @@ A: An instrumenting profiler inserts tracking code at every method entry and exi
 A: CPU-time sampling captures a stack only when the thread is actively scheduled on a CPU core, so a thread blocked on I/O, a lock, or a database connection pool contributes zero samples during that block — it's the right tool for "which function is driving compute cost." Wall-clock sampling captures on a fixed real-time interval regardless of thread state, attributing blocked/waiting time to whatever call the thread was parked inside — it's the right tool for "why did this request actually take this long," especially when the answer is waiting rather than computing. Using CPU-time sampling to investigate a latency problem dominated by lock or I/O contention will show an almost-empty, misleadingly reassuring profile, because the actual bottleneck was never consuming CPU in the first place.
 
 **Q: How does a flame graph encode information, and what's the most common way people misread one?**
-**Short:** Width encodes the proportion of samples in that function; the horizontal position carries no time ordering at all.
+**Short:** A box's width gives the frame's sample share at that call path, while horizontal position gives no time order.
 
-A: Each box's width is the fraction of total stack samples in which that function appeared, and vertical position is call-stack depth — the root at the bottom, the actively-running frame at the top of each individual sample. The most common misread is treating left-to-right position as chronological order, as if the graph were a timeline of execution — it isn't; sibling ordering is typically alphabetical or an artifact of construction order, carrying no temporal meaning whatsoever. A wide box means "this consumed a large share of sampled time," full stop; it does not distinguish between running once for a long stretch and running many times briefly, which only a trace (not a profile) can tell apart.
+A: Each box's width is the fraction of samples containing the frame at that call path. Vertical position is call-stack depth — the root at the bottom, the actively-running frame at the top of each individual sample. The most common misread is treating left-to-right position as chronological order, as if the graph were a timeline of execution — it isn't; sibling ordering is typically alphabetical or an artifact of construction order, carrying no temporal meaning whatsoever. A wide box means "this consumed a large share of sampled time," full stop; it does not distinguish between running once for a long stretch and running many times briefly, which only a trace (not a profile) can tell apart.
 
 **Q: What does a differential flame graph show, and what's the trap in reading a "shrinking" (blue) node?**
 **Short:** A diff colors functions red if their sample share grew and blue if it shrank between two profiles, but shares are always relative to the same total.
@@ -552,9 +547,9 @@ A: `pprof` is a protobuf-based format — a tree of locations, functions, and ma
 A: OTel's Profiles signal entered public alpha in March 2026 — it requires a recent OTel Collector version to support, and the project's explicit guidance states it "should not be used for critical production workloads" at this stage; SDK-level in-process profiling APIs and full backend support are both still being built out rather than fully shipped. The practical decision this drives: a production continuous-profiling deployment today should run on the mature, `pprof`-native tooling directly (async-profiler feeding Pyroscope, Parca, or a vendor backend) rather than waiting on or depending on the OTel Profiles signal to reach maturity, while still designing for eventual OTLP export once the signal graduates — the same "evaluate now, adopt at beta/GA" posture [Observability §11](observability.md#11-technologies--tools) already recommends for this signal generally.
 
 **Q: A service's aggregate latency metrics look completely healthy, but continuous profiling flags a large CPU-cost regression. How is that possible, and what does it tell you about the limits of metrics-based alerting?**
-**Short:** A per-request cost increase small enough to hide inside normal latency variance can still be large in aggregate across a whole fleet — percentile alerting cannot see it.
+**Short:** A differential profile can show a CPU share change while latency metrics stay within their thresholds.
 
-A: Percentile-based alerting (p95/p99) is built to catch outliers — requests meaningfully worse than the norm — not a small, uniform shift applied to every request across the fleet, which moves the whole distribution slightly without producing anything that looks like an outlier at any single percentile. A regression adding, say, 2% to every request's latency can be completely invisible to p95/p99 thresholds tuned with normal headroom, while still representing a real, summed cost increase once multiplied across every instance and every request over a billing period. A differential flame graph catches this because it's not looking for an outlier at all — it directly measures aggregate CPU share, which is a sum, not a percentile, and a uniform small shift shows up in a sum exactly as clearly as a large one-off spike would. This is the practical argument for running scheduled profile-diff reviews independent of any alert firing (§10) — this class of regression is invisible to alerting by construction, not by tuning failure.
+A: A small per-request delay can stay within p95 and p99 thresholds. A differential CPU profile can still show which call paths account for more of the samples. Compare total CPU or spend at comparable traffic to quantify the change.
 
 **Q: How would you decide whether to run CPU-time sampling, wall-clock sampling, or both for a given service?**
 **Short:** Run CPU-time sampling if the goal is cost, wall-clock if the goal is latency, and both if the service does meaningful amounts of each.

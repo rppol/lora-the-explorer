@@ -220,9 +220,9 @@ A magic number is specifically a literal standing in for a decision — a thresh
 The short-term payoff (no naming decision, no extra line) is real and immediate. The cost is deferred until someone needs to change the value's meaning — at that point they typically find and fix only the copy they are looking at, and every other duplicate of the same literal keeps the old value with no compiler error, no test failure, and no visible signal that the codebase now disagrees with itself about what the rule is.
 
 **Q: Why is "the number appears twice" a more reliable detection signal than "the number is not zero or one"?**
-**Short:** Duplication proves the value is a repeated concept, while small-number status alone says nothing about whether it encodes a decision.
+**Short:** A repeated literal is a reason to check whether both uses encode the same rule.
 
-A literal appearing in exactly one place might be a genuine one-off with no risk of drifting from a duplicate, regardless of its size — `Duration.ofDays(7)` inside `weeklyReportSchedule()` is fine at any magnitude. A literal appearing twice, even a small one, has already demonstrated the exact failure mode magic numbers cause: two places now encode the same rule with no mechanism keeping them equal. Size is a weak signal; duplication is a direct, structural one.
+A literal appearing in exactly one place might be a genuine one-off with no risk of drifting from a duplicate, regardless of its size — `Duration.ofDays(7)` inside `weeklyReportSchedule()` is fine at any magnitude. When two literals encode the same rule, they can drift apart. Check what each literal means before replacing them with one constant.
 
 **Q: Why does a value's "unit" matter as a detection heuristic, separately from whether it repeats or gates a condition?**
 **Short:** An unlabeled numeric unit (seconds vs milliseconds, bytes vs kilobytes) can be silently misread even in a single, non-duplicated occurrence.

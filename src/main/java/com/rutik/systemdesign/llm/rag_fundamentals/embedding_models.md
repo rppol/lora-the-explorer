@@ -253,7 +253,7 @@ This is why "normalize embeddings" matters: without it, a longer vector could sc
 raw dot product regardless of direction. Normalize first, and similarity collapses to one
 interpretable number — the angle.
 
-**What it means.** `cos(a, b) = (a · b) / (||a|| ||b||)` says: "measure how much two vectors point the same way, after dividing out how long each one is." Normalizing at index time performs that division once and for all, which is why `dot product = cosine` on stored vectors.
+**What it means.** `cos(a, b) = (a · b) / (||a|| ||b||)` says: "measure how much two vectors point the same way, after dividing out how long each one is." Normalize the document vectors at index time and the query vector at search time. Their dot product then equals cosine similarity.
 
 The reason this matters is that the denominator is the *only* thing protecting you from length bias. Drop it and you are no longer ranking by meaning — you are ranking partly by how long the text was.
 
@@ -307,7 +307,7 @@ which is a different scale — do not compare the two columns:
 ```
 Model                       Dim (MRL)          Context  MTEB v2 En  Use Case
 -------------------------------------------------------------------------------------------------
-Qwen3-Embedding-8B          32-4096              32768  75.22       Open weights; board leader
+Qwen3-Embedding-8B          32-4096              32768  75.22       Open-weight English leader
 Qwen3-Embedding-4B          32-2560              32768  74.60       Open weights; mid-size
 Qwen3-Embedding-0.6B        32-1024              32768  70.70       Open weights; cheap to serve
 gemini-embedding-2          128-3072              8192  -           Managed; multimodal, video, PDF
@@ -325,13 +325,10 @@ newer open-weights models are instruction-conditioned: Qwen3-Embedding wants
 `"Instruct: {task}\nQuery:{query}"` on queries and nothing on documents, EmbeddingGemma
 wants `"task: search result | query: {q}"` / `"title: none | text: {doc}"`, and
 nomic-embed-text-v2-moe wants `search_query:` / `search_document:`. Getting the prefix
-wrong costs measurable recall, exactly as it does with BGE.
+wrong can cost recall, so measure it.
 
-**Dated snapshot (2026-08) — re-check the live leaderboard before quoting any of this.**
-`gemini-embedding-001` currently tops the **MTEB Multilingual** leaderboard at 68.32 overall /
-67.71 retrieval, ahead of Qwen3-Embedding-8B's 70.58 on that same multilingual board — a
-different board from the MTEB v2 **English** 75.22 quoted for Qwen3-Embedding-8B above, so the
-two numbers are not the same measurement and neither ranks the other. On a general/English
+**MTEB scores (August 2026).**
+The multilingual snapshot lists `gemini-embedding-001` at 68.32 overall and 67.71 for retrieval. Compare scores in the same task column and benchmark split. The 75.22 reported above for Qwen3-Embedding-8B is an English score. On a general/English
 board, Cohere `embed-v4.0` scores 65.2, ahead of OpenAI `text-embedding-3-large` at 64.6 and
 BGE-M3 at 63.0. Qwen3-Embedding remains the leader among **open-weight** models on MTEB v2
 English, the 8B variant averaging roughly 75%. Voyage AI shipped the `voyage-4` family on
@@ -451,11 +448,11 @@ def embed_batch(texts: list[str], model: str = "text-embedding-3-small",
 ```
   one-at-a-time : 10000 calls x (100 ms + 1 x 0.5 ms) = 1,005,000 ms = 16.75 min
   batch of 100  :   100 calls x (100 ms + 100 x 0.5)  =    15,000 ms = 15.0 s
-  batch of 256  :    40 calls x (100 ms + 256 x 0.5)  =     9,120 ms = 9.12 s
+  batch of 256  :    40 calls x 100 ms + 10000 x 0.5 ms =    9,000 ms = 9.0 s
 
-  speedup vs unbatched:  15.0 s -> 67x        9.12 s -> 110x
+  speedup vs unbatched:  15.0 s -> 67x        9.0 s -> about 112x
   token cost in all three cases: IDENTICAL. You are billed per token, not
-  per call, so batching is a pure win -- the ~100x in Pitfall 6 is real.
+  per call, so batching reduces round trips at the same token cost.
 ```
 
 **Why the round trip is the whole story.** At 10,000 unbatched calls, 10,000 x 100 ms = 1000 s of the 1005 s total is network latency; only 5 s is actual embedding. Batching amortizes that fixed cost across 100 or 256 inputs, which is why the curve flattens hard after batch sizes of roughly 100 — beyond that, `batch_size x per_item` starts to dominate and further batching buys little.
@@ -665,7 +662,7 @@ A model ranked #1 on MTEB may underperform a #5 model on your specific domain. M
 Fix: Build a domain-specific evaluation set: 50-200 (query, expected_chunk_ids) pairs. Measure recall@10 for each model candidate on your domain before selecting.
 
 **6. Not batching embedding calls**
-Embedding 10,000 chunks one at a time via the OpenAI API (10,000 separate API calls) is 100× slower and more expensive than batching 100 per call.
+Embedding 10,000 chunks one at a time via the OpenAI API (10,000 separate API calls) takes 67 times as long as batching 100 per call in the latency example in Section 6.3. Both use the same billable token count.
 Fix: Batch up to 2048 inputs per OpenAI API call (or 256 per sentence-transformers batch for GPU memory management). Always batch for indexing.
 
 **7. Embedding queries and documents through the same code path on an asymmetric model**
@@ -681,7 +678,7 @@ def embed(text: str):
 query_vec = embed("What is a myocardial infarction?")
 doc_vec = embed("A myocardial infarction, commonly called a heart attack, occurs when...")
 ```
-BGE (and Qwen3-Embedding, EmbeddingGemma, nomic-embed-text-v2-moe) were trained with a query-only instruction prefix — for BGE, "Represent this sentence for searching relevant passages: ". A bare `.encode()` call on the query text skips that prefix, so the query vector is missing the signal that steers it toward document space. Nothing errors and nothing crashes; the query still returns *some* ranked list, so the regression is invisible without a labeled recall@10 eval — BAAI's own model card shows omitting the prefix measurably degrading retrieval on exactly this model.
+BGE uses a retrieval instruction on queries, such as "Represent this sentence for searching relevant passages: ". EmbeddingGemma and nomic-embed-text-v2-moe use different prefixes for queries and documents, as shown in Section 6.2. A bare `.encode()` call on the query text skips that instruction. Nothing errors. The BGE v1.5 model card says retrieval without it degrades only slightly, and still recommends it for short queries that search long passages, so compare recall@10 with and without it.
 ```python
 # FIXED: use the model's asymmetric prompt methods so the prefix can't drift
 query_vec = model.encode_query("What is a myocardial infarction?", normalize_embeddings=True)
@@ -704,7 +701,7 @@ Fix: Never call the bare `.encode()` on both queries and documents for an asymme
 | **Cohere Embed API** | Managed embedding | `embed-v4.0`; multimodal, 128k context, MRL dims |
 | **Gemini Embedding API** | Managed embedding | `gemini-embedding-2`: text, image, video, audio and PDF in one space, 8,192-token input, no `task_type`, renormalizes truncated dimensions itself. `gemini-embedding-001` is text-only (2,048 tokens) and tops MTEB Multilingual. The two spaces are incompatible, so switching models means re-embedding the corpus |
 | **Voyage AI** | Managed embedding | `voyage-4-large` plus code/finance/law domain models |
-| **Qwen3-Embedding** | Open source models | 0.6B/4B/8B, 32k context, MRL; current MTEB leader |
+| **Qwen3-Embedding** | Open source models | 0.6B/4B/8B, 32k context, MRL; open-weight leader on MTEB v2 English |
 | **HuggingFace Inference API** | Managed + open source | Host any HuggingFace model via API |
 | **MTEB Leaderboard** | Model comparison | huggingface.co/spaces/mteb/leaderboard; filter by Retrieval |
 | **EmbeddingGemma** | On-device open weights | `google/embeddinggemma-300m` (text, 2,048 tokens) and `google/embeddinggemma-2` (2026-10-06, Apache 2.0): 740M total, a 270M text backbone plus 170M vision and 300M audio encoders, 8,192-token input, 768 dims truncatable to 512/256/128, 100+ languages. Same `task: search result \| query:` prefixes. Moving from 300m to 2 means re-embedding the corpus |
@@ -755,7 +752,7 @@ A: Cost comparison for 10M documents × 400 tokens average = 4B tokens indexing:
 
 **Q: What is the asymmetric nature of query-document embedding and how does BGE handle it?**
 **Short:** BGE prepends a query-only instruction prefix, "Represent this sentence for searching relevant passages:", so the model encodes queries into retrieval mode distinct from documents.
-A: In retrieval, queries are short (5-20 words) and documents are longer (100-500 tokens). Bi-encoders trained symmetrically (where query and document encoders are identical) underperform on this asymmetry because the model wasn't explicitly trained to bridge the length gap. BGE addresses this by requiring a query-specific prefix: "Represent this sentence for searching relevant passages: [query]" for queries, and no prefix for documents. The prefix trains the model to encode queries in "retrieval mode" — producing vectors aligned with document vectors rather than symmetric sentence vectors. Critically: you must use this prefix consistently at query time — BAAI's own model card instructs adding it for short query-to-passage retrieval, and omitting it measurably degrades retrieval on those models.
+A: In retrieval, queries are short (5-20 words) and documents are longer (100-500 tokens). Bi-encoders trained symmetrically (where query and document encoders are identical) underperform on this asymmetry because the model wasn't explicitly trained to bridge the length gap. BGE addresses this by requiring a query-specific prefix: "Represent this sentence for searching relevant passages: [query]" for queries, and no prefix for documents. The prefix trains the model to encode queries in "retrieval mode" — producing vectors aligned with document vectors rather than symmetric sentence vectors. BAAI's v1.5 model card recommends the instruction for short query-to-passage retrieval and reports only a slight degradation without it, so test both on your task.
 
 **Q: When should you choose dense vs sparse retrieval from an embedding model perspective?**
 **Short:** Dense embeddings win on paraphrased conceptual queries while sparse BM25 wins on exact keywords like SKUs and regulation IDs, so production systems combine both via hybrid fusion.
@@ -785,7 +782,7 @@ A: Higher dimensions capture more semantic nuance but increase storage and ANN s
 2. **Match context window to chunk size** — ensure chunk size (in tokens) is below the embedding model's limit; check with the model's tokenizer, not a character estimate.
 3. **Use the BGE query prefix** — when using BAAI/bge models, prepend "Represent this sentence for searching relevant passages: " to query embeddings (not document embeddings).
 4. **Always L2-normalize before storing** — normalize embeddings at index time; dot product on normalized vectors equals cosine similarity, enabling efficient ANN search.
-5. **Batch embedding calls** — embed 100-256 chunks per batch; single-call embedding is 100× slower for large corpora.
+5. **Batch embedding calls** — embed 100-256 chunks per batch; one request per chunk adds a round trip for each chunk.
 6. **Store model name as index metadata** — prevents dimension mismatch bugs when models are upgraded; enforce model consistency between indexing and query time.
 7. **Consider fine-tuning only after measuring** — baseline recall@10 under 70% on domain-specific eval set is the signal to invest in fine-tuning; most general-purpose deployments don't need it.
 
@@ -863,7 +860,7 @@ User Query (any language)
 
 3. Query prefix requirement: multilingual-e5 requires a "query: " prefix for queries and "passage: " prefix for documents during embedding. Missing this prefix degraded cross-lingual recall@10 by 7%. Both prefixes are injected automatically in the embedding service — encoding context (query vs. document) is a runtime parameter, not caller responsibility.
 
-4. Fine-tuning on product-specific pairs: the base multilingual-e5-large had 41% cross-lingual recall@10 on the product eval set. Fine-tuning on 15,000 (query_language_X, relevant_product_description_language_Y) pairs for 3 epochs raised it to 67% — a 26-point improvement. Training data was generated by taking existing successful cross-language search sessions from user logs (user searched in French, clicked a German-listed product = positive pair).
+4. Fine-tuning on product-specific pairs: the base multilingual-e5-large reached 61% cross-lingual recall@10 on the product eval set. Fine-tuning on 15,000 (query_language_X, relevant_product_description_language_Y) pairs for 3 epochs raised it to 67%. That is 6 percentage points above the E5 baseline and 26 points above text-embedding-3-small. Training data was generated by taking existing successful cross-language search sessions from user logs (user searched in French, clicked a German-listed product = positive pair).
 
 **Implementation — Fine-Tuning**
 

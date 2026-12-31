@@ -58,7 +58,7 @@ Decode phase: Generate one token at a time
   Token 3: EOS      → stop
 
 Latency decomposition:
-  TTFT (Time To First Token) = prefill time (proportional to input length)
+  TTFT (Time To First Token) = queue wait + prefill + delivery (prefill grows with input length)
   TPOT (Time Per Output Token) = decode time per token
   Total latency = TTFT + TPOT × (output_length − 1)   (prefill already gives token 1)
 ```
@@ -69,7 +69,7 @@ Keeping the two terms separate is the point. They scale off different inputs (in
 
 | Symbol | What it actually is |
 |--------|---------------------|
-| `TTFT` | Prefill wall-clock. Scales with *input* length. What the user experiences as "is it broken?" |
+| `TTFT` | Request to first token, mostly prefill when queues are short. Scales with *input* length. What the user experiences as "is it broken?" |
 | `TPOT` | Decode cost of one token. Set by model size, batch, and bandwidth. The prompt counts too, because each step reads its KV cache: little at chat lengths, a lot at long context |
 | `output_length` | Tokens generated. Usually the term nobody budgets for, and the one that dominates |
 | `1 / TPOT` | Reading speed in tokens/sec. 30 ms/token → 33 tok/s, comfortably above human reading |
@@ -1411,8 +1411,8 @@ A: During decode, each token generation requires loading all model weights from 
 A: The KV cache stores the key and value tensors computed for each token during the prefill phase. During decoding, each step computes the query, key and value of the new token only, appends its key and value to the cache, then attends to all cached K, V tensors. Without KV cache, you'd recompute K and V for all past tokens at every decoding step: O(n²) K and V computations for a length-n response. With KV cache, it's O(n), because each token's K and V are computed once. Attention still reads all cached pairs, so it costs O(n) per token and O(n²) over the whole response. The trade-off: KV cache consumes significant GPU memory (320KB per token for LLaMA 3 70B in BF16; at 8K context and 100 concurrent users, that is 256GB just for KV — more than the model weights).
 
 **Q: What is the difference between TTFT and TPOT, and how do you optimize each independently?**
-**Short:** TTFT is prefill time dominated by input length, while TPOT is per-token decode time dominated by batch size and memory bandwidth, each needing separate optimization.
-A: TTFT (Time To First Token) is the prefill time — dominated by input length and the GPU's prefill throughput. TPOT (Time Per Output Token) is the decode time per token — dominated by model size, batch size, and memory bandwidth. Optimize TTFT: reduce input length (summarize long contexts before passing), use chunked prefill (share GPU time between prefill and ongoing decode), or route long-context requests to dedicated prefill hardware. Optimize TPOT: increase batch size (amortize memory bandwidth cost across more requests), use quantization (load fewer bytes per token), and use speculative decoding (generate multiple tokens per large model pass). In chat applications, TTFT under 1s is critical for perceived responsiveness; TPOT of 20-50ms/token is generally acceptable.
+**Short:** TTFT includes prefill, while TPOT measures decode time per token and depends on batch size, memory bandwidth, and context length.
+A: TTFT (Time To First Token) is the time from request to first token: queue wait, prefill, and delivery. With short queues, input length and the GPU's prefill throughput dominate it. TPOT (Time Per Output Token) is the decode time per token — affected by model size, batch size, and memory bandwidth. A longer prompt adds KV reads during decode. Optimize TTFT: reduce input length (summarize long contexts before passing), use chunked prefill (share GPU time between prefill and ongoing decode), or route long-context requests to dedicated prefill hardware. Optimize TPOT: increase batch size (amortize memory bandwidth cost across more requests), use quantization (load fewer bytes per token), and use speculative decoding (generate multiple tokens per large model pass). In chat applications, TTFT under 1s is critical for perceived responsiveness; TPOT of 20-50ms/token is generally acceptable.
 
 **Q: What is chunked prefill and when is it critical?**
 **Short:** Chunked prefill splits a long prefill into small chunks interleaved with other requests' decode steps, keeping TPOT stable instead of letting one request monopolize the GPU.
@@ -1420,7 +1420,7 @@ A: Chunked prefill splits a long prefill (e.g., 32K tokens from a RAG document) 
 
 **Q: What is the difference between prefill and decode phases?**
 **Short:** Prefill processes all input tokens in parallel and is compute-bound, while decode generates one token at a time and is memory-bandwidth-bound.
-A: Prefill processes all input tokens in parallel in one forward pass — it is compute-bound (similar to training) because all tokens are processed simultaneously. Decode generates one output token at a time, attending to all previous tokens via the KV cache — it is memory-bandwidth-bound because loading model weights dominates. Prefill latency is proportional to input length; decode latency is proportional to output length × TPOT. For large inputs, prefill dominates total latency (TTFT); for long outputs, decoding dominates total wall-clock time.
+A: Prefill processes all input tokens in parallel in one forward pass — it is compute-bound (similar to training) because all tokens are processed simultaneously. Decode generates one output token at a time, attending to all previous tokens via the KV cache — it is memory-bandwidth-bound because each step reads the weights and the KV cache from memory. Weights dominate at small batch and short context; KV reads can dominate with long context or a large batch. Prefill latency is proportional to input length; After the first token, decode latency is about TPOT × (output length - 1). For large inputs, prefill dominates total latency (TTFT); for long outputs, decoding dominates total wall-clock time.
 
 **Q: How does temperature affect output quality and when should it be set to zero?**
 **Short:** Temperature scales logits before softmax, so T=0 gives deterministic greedy output for tasks with one right answer, and 0.7-1.0 adds useful diversity for creative tasks.

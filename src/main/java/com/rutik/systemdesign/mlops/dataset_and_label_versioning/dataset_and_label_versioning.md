@@ -202,7 +202,7 @@ xychart-beta
     line [0.001, 0.010, 0.061, 0.237, 0.613, 0.815, 0.947, 0.994, 1.0]
 ```
 
-With 128 hash functions split into 16 bands of 8, a pair is a candidate if any band matches exactly: `1 - (1 - s^8)^16`. The curve crosses 0.5 near the threshold `(1/16)^(1/8) = 0.707`, catches 94.7% of pairs at Jaccard 0.8, and lets through 6.1% of pairs at 0.5. Candidates are then verified with the full-signature Jaccard estimate or exact Jaccard on the shingle sets.
+With 128 hash functions split into 16 bands of 8, a pair is a candidate if any band matches exactly: `1 - (1 - s^8)^16`. The curve crosses 0.5 at `(1 - 0.5^(1/16))^(1/8)`, about 0.674. It catches 94.7% of pairs at Jaccard 0.8 and 6.1% at 0.5. Candidates are then verified with the full-signature Jaccard estimate or exact Jaccard on the shingle sets.
 
 ### Erasure propagation
 
@@ -416,7 +416,7 @@ A hook that returns a non-2xx status fails the merge. The contract file's git sh
 Three layers, cheapest first:
 
 1. **Exact dedup.** Hash a normalized form (lowercase, collapse whitespace, strip boilerplate) with SHA-256. Drop duplicates within the training set and remove any training row whose hash appears in an eval set.
-2. **Near-duplicate dedup with MinHash LSH.** Shingle each document into word 5-grams, compute a 128-value MinHash signature, band it 16 x 8, and compare candidates. The §5 curve shows the band choice sets the threshold near Jaccard 0.71.
+2. **Near-duplicate dedup with MinHash LSH.** Shingle each document into word 5-grams, compute a 128-value MinHash signature, band it 16 x 8, and compare candidates. The §5 curve reaches a 50% candidate probability at Jaccard 0.674.
 3. **N-gram overlap against eval sets.** For LLM work, flag any eval item that shares a long n-gram with training text. The GPT-3 paper used 13-gram overlap for its contamination study.
 
 ```python
@@ -460,7 +460,7 @@ Each row carries five provenance fields: `source_id`, `license`, `consent_basis`
 | Internal analytics model | first_party, cc-by-4.0, cc-by-sa-4.0, vendor_acme_2026 | cc-by-nc-4.0 for a revenue-generating feature, depending on legal review |
 | Customer-facing generative model | first_party, cc-by-4.0, vendor contracts with a model-training clause | any source whose contract is silent on training |
 
-The training job filters on these fields and records the counts per license in the manifest. When a source is withdrawn (a vendor contract ends, a takedown notice arrives), the lineage query is "every manifest whose license counts include this source", not a grep through notebooks.
+The training job filters on these fields and records the counts per license in the manifest. When a source is withdrawn, find rows by `source_id` in the pinned snapshots and follow lineage to the models that used those snapshots.
 
 Erasure timing: GDPR Article 12(3) gives one month to act on a request, extendable by two further months for complex cases. A monthly retrain cadence fits inside that only if the erasure lands in the data before the next training run reads its snapshot. Erasure in lakeFS is a commit that deletes rows on a branch, merged to `main`; the pre-erasure commits still hold the bytes until their retention ends and GC runs, so the erasure is complete only when those snapshots expire or are rewritten. Teams under a legal hold for audit reasons record the conflict and the legal basis rather than silently keeping the bytes.
 
@@ -659,12 +659,12 @@ Threads, user sessions, and pages of one document are near-duplicates by constru
 Kappa is `(p_o - p_e) / (1 - p_e)`, which removes the chance matches that make raw percent agreement look good on skewed classes: with annotators marking 30% and 25% positive, chance agreement is already 0.60, so 90% observed agreement is kappa 0.75. Pooled over 40 classes, one class falling from 0.75 to 0.57 after a guideline edit barely moves the average. Compute kappa one-vs-rest per class on a fixed overlap slice of 5 to 10% of items, filter to one schema version so v3 and v4 labels are never scored against each other, and alert when a class drops below its floor. The drop appears before model metrics move and points at the guideline, not the model.
 
 **Q: How do you detect train/eval contamination for an LLM fine-tune whose eval set is free-form text?**
-**Short:** Layer exact hashes, MinHash LSH near-duplicate checks, and long n-gram overlap against the eval set, and fail the build above a leak-rate threshold before training starts.
+**Short:** Check exact hashes, MinHash LSH, and long n-gram overlap before training, and fail the build at or above the leak-rate limit.
 
 Normalize and SHA-256 every document for exact matches. Use MinHash on word 5-gram shingles with LSH banding to find lexical near-duplicates. Index the eval set's long n-grams (13-grams follow the GPT-3 contamination study) and scan training text for hits. Paraphrased leakage needs an embedding-similarity pass with manual review of hits. The GPT-3 paper shows the cost of running this after training: a filtering bug left overlaps, and the model could not be retrained. Record the leak rate in the manifest and make it a gate, for example under 0.1% of eval items.
 
 **Q: You use 128 MinHash permutations. How do you choose bands and rows, and what does 16 x 8 give you?**
-**Short:** b bands of r rows give candidate probability 1-(1-s^r)^b with a threshold near (1/b)^(1/r); 16 x 8 puts it near Jaccard 0.71.
+**Short:** For b bands of r rows, candidate probability is `1-(1-s^r)^b`, reaching 50% near Jaccard similarity 0.674 at 16 x 8.
 
 At 16 bands of 8 rows, a pair at Jaccard 0.8 becomes a candidate with probability 0.947 and a pair at 0.5 with probability 0.061. More rows per band sharpen the curve and raise the threshold; more bands lower it and raise recall at the cost of more candidates to verify. Pick the threshold from the duplicate definition you want (0.7 to 0.8 is common for web text), then verify every candidate with the full signature estimate so false candidates cost compute, not correctness.
 
@@ -714,9 +714,9 @@ The flag lets eval sets exclude synthetic rows and lets the manifest report the 
 Double-label 2,000 items under the new schema to measure how often old labels change, say 7%. A full relabel with two annotators at $0.12 per label costs 120,000 x 2 x 0.12 = $28,800. A targeted pass on the 25,000 items where a model trained on v4 disagrees with the v3 label costs $6,000 and, if it captures 80% of flips, leaves about 1,700 errors. Run the round on a lakeFS branch, track kappa on an overlap slice, and merge only when the gold view passes the contract and agreement floors.
 
 **Q: Two sources in your corpus have different licenses. How do you make sure a customer-facing model never trains on the restricted one?**
-**Short:** Store license per row, encode allowed licenses per model use as a consumer contract, and record license counts in the manifest so a takedown is a query.
+**Short:** Store the source ID and license per row, and use snapshot lineage to find models affected by a source withdrawal.
 
-A row-level `license` field survives joins and shuffles; a folder convention does not. The training job's contract lists allowed licenses for that model's use and fails on any other value. The manifest's per-license counts let you answer "did model X train on source Y" for a takedown or audit, as with the Books3 removal from The Pile. Contract and license-list changes go through review like code, because they change which data a model may see.
+A row-level `license` field survives joins and shuffles; a folder convention does not. The training job's contract lists allowed licenses for that model's use and fails on any other value. For a takedown or audit, query the source ID in the pinned training snapshot. Per-license counts summarize the mix. Contract and license-list changes go through review like code, because they change which data a model may see.
 
 **Q: Why pin a Hugging Face dataset by commit sha and pin the `datasets` library version too?**
 **Short:** A Hub branch moves with every push, and library releases change loading behavior; `datasets` 4.0.0 removed loading scripts, which broke pipelines that relied on them.
@@ -789,7 +789,7 @@ flowchart LR
 
 1. **Data.** Nightly exports land on an `ingest-YYYYMMDD` branch in the lakeFS repo `support-ml`. A pre-merge hook runs a GX suite (row counts within 20% of the 28-day median, no null `ticket_id`, `amount_usd` between 0 and 50,000), checks that every row has `license` and `consent_basis`, and runs a PII scanner on free text. Passing branches merge to `main`. Each training run keeps a `train-<run_id>` branch whose HEAD is its training commit, so GC never collects those objects; a cleanup job deletes the branch after 400 days. The repository default GC retention is 14 days.
 2. **Labels.** The schema lives in git at `label_schemas/support_intent.yaml`. Label Studio projects are created per round from that file by a script, so the tool's XML config is generated, never edited by hand. Closed rounds export to the append-only label table. LLM pre-labels carry `source = 'llm_prelabel:<model>@<prompt_version>'`; accepted pre-labels keep that source with an `accepted_by` annotator id. 10% of items are double-labeled.
-3. **Split and gate.** Split by `thread_id` with a salt rotated only on a schema major bump. The gate removes exact duplicates (about 18,000 per run, mostly macro replies), runs MinHash LSH at 16 x 8 against the eval set, and fails the run if more than 0.1% of eval items have a training near-duplicate or any class's kappa on the overlap slice is below 0.6.
+3. **Split and gate.** Split by `thread_id` with a salt rotated only on a schema major bump. The gate removes exact duplicates (about 18,000 per run, mostly macro replies), runs MinHash LSH at 16 x 8 against the eval set, and fails the run if at least 0.1% of eval items have a training near-duplicate or any class's kappa on the overlap slice is below 0.6.
 
    The old random 10% split was keyed by `ticket_id`, one row per ticket:
 

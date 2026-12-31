@@ -355,9 +355,9 @@ Even in these cases, the Service Locator should be used at the **boundary** of t
 
 ## Interview Questions with Answers
 
-**Q: Why is Service Locator harder to test than constructor injection when both hide the dependency inside the class?**
+**Q: Why is Service Locator harder to test than constructor injection?**
 **Short:** Service Locator's dependency is hidden AND must be globally registered before the test runs, unlike DI which just needs a passed argument.
-With constructor injection, a dependency is visible in the constructor signature even though it is "hidden" from callers who only see the interface — a test simply passes a mock argument and is done. With Service Locator, the dependency is invisible in the constructor (`OrderService`'s constructor takes zero arguments) and the test must additionally pre-populate a global `ServiceLocator` registry before instantiating the class, and if a new dependency is added to the class later, existing tests don't fail to compile — they fail at runtime with `IllegalStateException` when the forgotten service isn't registered. That shift from a compile-time signature mismatch to a runtime lookup failure is what makes Service Locator strictly worse for testability.
+With constructor injection, a dependency is visible in the constructor signature — a test simply passes a mock argument and is done. With Service Locator, the dependency is invisible in the constructor (`OrderService`'s constructor takes zero arguments) and the test must additionally pre-populate a global `ServiceLocator` registry before instantiating the class, and if a new dependency is added to the class later, existing tests don't fail to compile — they fail at runtime with `IllegalStateException` when the forgotten service isn't registered. That shift from a compile-time signature mismatch to a runtime lookup failure is what makes Service Locator strictly worse for testability.
 
 **Q: Who actually called Service Locator an anti-pattern, and who is commonly misattributed?**
 **Short:** Mark Seemann (2010) argued it's an anti-pattern; Martin Fowler (2004) presented it as a legitimate alternative to DI.
@@ -413,7 +413,7 @@ If a test's `@BeforeEach` needs to call `ServiceLocator.register()` for several 
 
 **Q: How does field/setter injection compare to Service Locator on the hidden-dependency problem?**
 **Short:** Field injection hides dependencies from the constructor too, but they're still declared as typed fields the compiler and IDE can see.
-Field injection (`@Autowired private OrderRepository repo;`) shares Service Locator's weakness of not exposing dependencies in the constructor signature, so a reader still can't tell what a class needs just by looking at how it's instantiated. But it's meaningfully better than Service Locator because the dependency is still a typed, named field the IDE can navigate to, the DI container still fails at startup if it can't be resolved, and there's no runtime `get()` call scattered mid-method — the container populates it once, deterministically, before the object is used. Constructor injection remains preferred because it also makes the class impossible to construct in an invalid, partially-wired state.
+Field injection (`@Autowired private OrderRepository repo;`) shares Service Locator's weakness of not exposing dependencies in the constructor signature, so a reader still can't tell what a class needs just by looking at how it's instantiated. But it's meaningfully better than Service Locator because the dependency is still a typed, named field the IDE can navigate to, the DI container still fails at startup if it can't be resolved, and there's no runtime `get()` call scattered mid-method — the container populates it once, deterministically, before the object is used. Constructor injection requires an argument for each collaborator. Add a null check if the constructor must reject a missing collaborator.
 
 ## Interview Relevance
 

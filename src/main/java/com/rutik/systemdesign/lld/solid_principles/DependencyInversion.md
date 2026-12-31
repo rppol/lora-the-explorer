@@ -78,7 +78,7 @@ public class UserService {
 **What goes wrong:**
 - To switch from MySQL to PostgreSQL, you must change `UserService` — the business logic class
 - To switch from SMTP to SendGrid, you must change `UserService` again
-- Unit testing `UserService.registerUser()` requires a running MySQL instance and SMTP server
+- The stubs only print, but a real MySQL or SMTP implementation would add I/O with no dependency seam for a test
 - `UserService` has multiple reasons to change: business rules, DB technology, email technology
 
 ```mermaid
@@ -366,7 +366,6 @@ Arrows point inward. Infrastructure implements domain interfaces — the domain 
 ## Unit Testing Becomes Trivial
 
 ```java
-// Without DIP: unit test requires real MySQL and SMTP
 // With DIP: inject mocks freely
 
 public class UserServiceTest {
@@ -596,7 +595,7 @@ A: Because `UserService` depends only on the `UserRepository` interface, a test 
 **Q: Why is field injection (`@Autowired private MySQLUserRepository userRepository`) worse than constructor injection of an interface?**
 **Short:** Field injection hides the dependency, permits a half-built object, and blocks a final field.
 
-A: Field injection hides the dependency from the type's public contract — you can't tell what a class needs just by reading its constructor. It also permits the object to exist in a half-constructed state before Spring populates the field, and it prevents the field from being declared `final`. Constructor injection of the `UserRepository` interface makes the dependency visible in the signature, lets Spring wire a single constructor with no annotation at all, and allows the field to be `final` and therefore guaranteed non-null after construction.
+A: Field injection hides the dependency from the type's public contract — you can't tell what a class needs just by reading its constructor. It also permits the object to exist in a half-constructed state before Spring populates the field, and it prevents the field from being declared `final`. Constructor injection of the `UserRepository` interface makes the dependency visible in the signature, lets Spring wire a single constructor with no annotation at all, and allows the field to be `final`. The constructor still needs a null check if it must reject null.
 
 ---
 

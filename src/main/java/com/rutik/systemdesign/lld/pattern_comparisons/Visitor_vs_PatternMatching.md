@@ -12,19 +12,19 @@
 | Pattern Matching for `switch` | [JEP 441](https://openjdk.org/jeps/441) | Java 21 |
 | Primitive types in patterns, `instanceof`, and `switch` | [JEP 532](https://openjdk.org/jeps/532) | Not final: preview since JDK 23 (JEP 455), fifth preview in JDK 27 |
 
-The first three are final in Java 21. The Java 21 floor covers reference types only: a `switch` on a `long`, `float`, `double`, or `boolean` selector, or a primitive type pattern that tests a narrowing conversion such as `case int i` on a `double`, still needs `--enable-preview` in JDK 27.
+The first three are final in Java 21. Java 21 also allows ordinary `switch` selectors of type `byte`, `short`, `char`, and `int`. A `switch` on a `long`, `float`, `double`, or `boolean` selector, or a primitive type pattern that tests a narrowing conversion such as `case int i` on a `double`, still needs `--enable-preview` in JDK 27.
 
 ---
 
 ## Intuition
 
-> **One-line analogy**: Visitor is a delivery service that visits every house on a street and lets each resident decide how to react — the street can add a new house tomorrow without asking the delivery service's permission. A sealed `switch` is a roll call in a locked room — the compiler already knows every name on the list, and it refuses to let you leave without addressing every one of them, but nobody new gets into the room without unlocking the door first.
+> **One-line analogy**: Visitor is a delivery service that visits every house on a street and lets each resident decide how to react — the service can make a different delivery along the same route. A sealed `switch` is a roll call in a locked room — the compiler already knows every name on the list, and it refuses to let you leave without addressing every one of them, but nobody new gets into the room without unlocking the door first.
 
-**Mental model**: Both solve the same core problem — "run type-specific logic across a family of types without an `instanceof` chain" — but they make opposite bets about who is allowed to grow the family. Visitor's `accept()`/`visit()` double dispatch means any class, anywhere, including one you never wrote, can implement the element interface and plug into the existing visitor infrastructure. A sealed hierarchy's `permits` clause is a fixed, closed list the compiler checks at compile time — the exhaustive `switch` over it is only exhaustive because no thirteenth subtype can appear without editing the sealed declaration itself.
+**Mental model**: Both solve the same core problem — "run type-specific logic across a family of types without an `instanceof` chain" — but they make opposite bets about who is allowed to grow the family. Classic Visitor lets you add operations across the existing element types. A new element type needs a matching visit method or an explicit extension mechanism. A sealed type lists its permitted direct subtypes. A permitted `non-sealed` subtype can have new descendants. A switch case for that branch also covers its descendants.
 
-**Why it matters**: This is where "just use the modern feature" answers go wrong in an interview. Sealed types and pattern matching are not a strictly better replacement for Visitor — they are the right tool for a hierarchy you own and intend to keep closed, and the wrong tool the moment a plugin author needs to add a fourteenth node type you never anticipated.
+**Why it matters**: This is where "just use the modern feature" answers go wrong in an interview. Sealed types and pattern matching are not a strictly better replacement for Visitor — they are the right tool for a hierarchy you own and intend to keep closed, and can prevent plugins from adding a new element type.
 
-**Key insight**: Ask "can a class outside this codebase ever need to join this hierarchy?" If yes, Visitor (or an equivalent open-dispatch mechanism) is structurally required — sealing the hierarchy would make that impossible by design. If no, sealed types plus exhaustive `switch` deletes the `accept`/`visit` boilerplate entirely and turns "forgot to handle the new case" from a runtime bug into a compile error.
+**Key insight**: Ask whether outside code needs to add a distinct variant or extend an existing branch. A sealed root can permit a non-sealed branch for extensions that share one switch case. If no, sealed types plus exhaustive `switch` deletes the `accept`/`visit` boilerplate entirely and turns "forgot to handle the new case" from a runtime bug into a compile error.
 
 ---
 
@@ -135,11 +135,11 @@ So the honest framing is not "sealed types solve the expression problem better."
 |-----------|---------|-------------------------------|
 | **Hierarchy** | Open — any class can implement the element interface | Closed — `permits` enumerates every subtype at compile time |
 | **Adding an operation** | New `ConcreteVisitor` class, zero edits to existing code | New function, zero edits to existing code |
-| **Adding a type** | New element class + one method per existing visitor (or an inherited default) | Edit the sealed declaration's `permits` list — a breaking change for consumers |
+| **Adding a type** | New element class + one method per existing visitor (or an inherited default) | Update the sealed declaration for a new direct variant. Descendants can extend a non-sealed branch. |
 | **Exhaustiveness check** | Compile-time only while every `visitX` stays abstract on the visitor interface; lost once a base visitor supplies no-op defaults | Automatic — the compiler rejects a non-exhaustive `switch` with no `default` |
 | **Boilerplate** | `accept()` on every element, a visitor interface, one method per type per visitor | None — a `switch` expression and record deconstruction patterns |
 | **Operation as first-class object** | Yes — a `ConcreteVisitor` instance can be passed, stored, composed | No — a `switch`-based function is not itself an object unless wrapped in one |
-| **Accumulating state across a traversal** | Natural — the visitor instance holds fields across the whole walk | Awkward — an exhaustive `switch` is naturally one-shot per call; state needs an explicit accumulator parameter |
+| **Accumulating state across a traversal** | Natural — the visitor instance holds fields across the whole walk | Recursive calls can return partial results or share an accumulator |
 | **Third-party extensibility** | Yes, by design | No, by design |
 | **Java version** | Any (pattern predates generics) | Java 21+ for full pattern matching (`switch` patterns final via JEP 441; record deconstruction final via JEP 440) |
 
@@ -147,7 +147,7 @@ So the honest framing is not "sealed types solve the expression problem better."
 
 ## Common Confusion Points
 
-1. **"Java 21 pattern matching replaces Visitor" is only true for closed hierarchies.** For a plugin architecture, a public API's element types, or any hierarchy other code depends on being able to extend, sealing it is not an option — the whole point of a plugin system is that the author does not know every subtype in advance.
+1. **Plugin dispatch.** A sealed root can permit a non-sealed plugin branch, and the switch can delegate that branch to the plugin. The switch cannot list plugin classes that it does not know.
 2. **Both look similarly compact once written.** The line-count win for `switch` comes from deleting `accept`/`visit`/the visitor interface, not from the operation logic itself being shorter — the `visitAdd`/`case Add` branches are nearly identical.
 3. **Sealed does not mean small.** A sealed interface can `permits` dozens of record types; the ceiling is "do you control the full list," not "is the list short."
 4. **Exhaustiveness is a compile-time property of the closed set, not a runtime check.** A sealed `switch` with no `default` fails to *compile* if a case is missing — it never reaches production with a silently unhandled type the way a Visitor's inherited no-op default can.
@@ -177,8 +177,8 @@ flowchart LR
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
     classDef lossN   fill:#e06c75,stroke:#c0392b,color:#fff,font-weight:bold
 
-    Start(["New type-dispatch<br/>logic needed"]) --> Q1{"Can a class outside<br/>this codebase ever join<br/>the hierarchy?"}
-    Q1 -- yes --> Visitor(["Use Visitor —<br/>hierarchy must stay open"])
+    Start(["New type-dispatch<br/>logic needed"]) --> Q1{"Does a variant need<br/>open-ended dispatch?"}
+    Q1 -- yes --> Visitor(["Use an open dispatch mechanism<br/>for that branch"])
     Q1 -- no --> Q2{"Does the operation<br/>need to be passed around<br/>as an object, or hold<br/>traversal state?"}
     Q2 -- yes --> Visitor2(["Use Visitor —<br/>operation-as-object wins"])
     Q2 -- no --> Modern(["Sealed interface +<br/>exhaustive switch, Java 21+"])
@@ -201,7 +201,7 @@ flowchart LR
 | File-system walking | `java.nio.file.FileVisitor` — third-party tools implement it over a directory tree the JDK does not control the contents of | N/A — the set of files on disk is not a closed Java type hierarchy |
 | A closed expression/AST you fully own | Only if operations need to be pluggable objects | An interpreter's own `Expr` sealed hierarchy — see the eval example above; new operations are one function each |
 | A REST API's response variants (success, validation error, not found) | Rare — usually a fixed, self-owned set | `sealed interface ApiResult permits Success, ValidationError, NotFound` with an exhaustive `switch` mapping each to an HTTP status — the common modern shape |
-| A plugin-extensible design-tool node hierarchy | Visitor, so third-party plugin nodes can implement `accept()` | N/A — sealing would block the plugin model entirely |
+| A plugin-extensible design-tool node hierarchy | Visitor, so third-party plugin nodes can implement `accept()` | A non-sealed plugin branch can share one switch case |
 
 ---
 
@@ -210,12 +210,12 @@ flowchart LR
 **Q: Is pattern matching for switch a strictly better replacement for Visitor?**
 **Short:** No — it is strictly better only when you own and can seal the entire type hierarchy.
 
-Sealed types plus exhaustive `switch` deletes Visitor's `accept`/`visit` boilerplate and gives compile-time exhaustiveness, which is a real win for a hierarchy you fully control. But sealing a hierarchy is an explicit closure: no class outside the `permits` list can ever join it. Any design where a plugin, a library consumer, or unknown future code needs to add a new type to the hierarchy cannot use this approach at all, and Visitor remains the structurally correct choice there.
+Sealed types plus exhaustive `switch` deletes Visitor's `accept`/`visit` boilerplate and gives compile-time exhaustiveness, which is a real win for a hierarchy you fully control. Sealing restricts direct variants. A permitted non-sealed branch can accept outside extensions. Add a dispatch mechanism there if those extensions need distinct behavior.
 
 **Q: What JEP finalized sealed classes, and in which Java version?**
 **Short:** JEP 409 finalized sealed classes in Java 17.
 
-Sealed classes and interfaces, which let a type declare a fixed, compiler-checked list of permitted subtypes via `permits`, became a final (non-preview) language feature in Java 17 under JEP 409. This is the mechanism that makes an exhaustive `switch` provably complete — the compiler can enumerate every possible subtype because the `permits` list is closed and known at compile time.
+Sealed classes and interfaces, which let a type declare a fixed, compiler-checked list of permitted direct subtypes via `permits`, became a final (non-preview) language feature in Java 17 under JEP 409. This is the mechanism that makes an exhaustive `switch` provably complete — the compiler can check coverage of the permitted direct subtypes.
 
 **Q: What JEPs finalized record patterns and pattern matching for switch, and in which Java version?**
 **Short:** JEP 440 (record patterns) and JEP 441 (pattern matching for switch) both finalized in Java 21.
@@ -230,7 +230,7 @@ JEP 441 limits `switch` selectors to `byte`, `short`, `char`, `int`, their boxes
 **Q: What specifically does "exhaustiveness checking" mean for a switch over a sealed type, and what error does the compiler give if it fails?**
 **Short:** The compiler proves every permitted subtype has a case, and refuses to compile a switch expression missing one.
 
-Because a sealed type's full set of subtypes is known at compile time via its `permits` clause, the compiler can statically verify that a `switch` expression's cases cover every one of them; if a subtype is missing and there is no `default`, compilation fails with an error that the switch expression does not cover all possible input values. This converts what would be a Visitor's silently-inherited no-op default, or an `instanceof` chain's forgotten branch, into a build failure instead of a runtime surprise.
+The compiler can check whether the switch covers the permitted branches. If any possible input lacks a matching case, it rejects the switch expression. This converts what would be a Visitor's silently-inherited no-op default, or an `instanceof` chain's forgotten branch, into a build failure instead of a runtime surprise.
 
 **Q: Why does adding a `default` branch to an exhaustive switch defeat the purpose of using sealed types at all?**
 **Short:** A default swallows any future unhandled subtype silently, which is exactly what exhaustiveness checking exists to prevent.
@@ -240,12 +240,12 @@ The entire benefit of pairing sealed types with pattern matching is that the com
 **Q: What does the expression problem ask for, and does either Visitor or sealed-switch actually solve it?**
 **Short:** It asks for easy new types AND new operations without modifying existing code; neither construct achieves both simultaneously.
 
-The expression problem wants a data model where you can add new types and new operations freely, without editing existing code, while keeping static type safety. Visitor makes adding operations cheap (a new visitor class) but adding types expensive (every existing visitor needs a new method). Sealed-plus-switch makes adding operations cheap the same way, but makes adding types not just expensive but structurally forbidden without editing the sealed declaration itself. Neither solves the problem in the classic sense; they each trade away one of its two goals.
+The expression problem wants a data model where you can add new types and new operations freely, without editing existing code, while keeping static type safety. Visitor makes adding operations cheap (a new visitor class) but adding types expensive (every existing visitor needs a new method). Sealed-plus-switch makes adding operations cheap the same way, but requires editing the sealed declaration to add another direct variant. Neither solves the problem in the classic sense; they each trade away one of its two goals.
 
 **Q: In what specific situation does Visitor genuinely outperform sealed types plus switch, even in Java 21+?**
 **Short:** When the hierarchy is open to extension by code outside your control, such as a plugin or library consumer.
 
-If a third party — a plugin author, a downstream library consumer, a separate team — needs to introduce a new element type without your codebase's cooperation, sealing the hierarchy is not an option, since `permits` must name every subtype at the point the sealed type is declared. Visitor's `accept()`/`visit()` mechanism keeps the hierarchy genuinely open: any class implementing the element interface participates, at the acknowledged cost that every existing visitor must add a case for it.
+A permitted non-sealed branch lets plugins add descendants without changing the root. A type case can match the whole branch and delegate to the plugin. A classic visitor still needs a matching method or an explicit extension mechanism for a distinct plugin type.
 
 **Q: Why is "the operation needs to be a first-class object" a reason to prefer Visitor over a switch-based function?**
 **Short:** A ConcreteVisitor instance can be passed, stored, and composed; a switch expression embedded in a function cannot.
@@ -253,9 +253,9 @@ If a third party — a plugin author, a downstream library consumer, a separate 
 A `ConcreteVisitor` is an ordinary object — it can be constructed with configuration, passed into other methods, stored in a collection of pending operations, or composed with another visitor via delegation. A `switch`-based `eval(Expr)` function is just a function; making it passable as a value requires wrapping it in a functional interface or a class, at which point you have re-derived something visitor-shaped anyway. When an operation genuinely needs to be treated as data (a pluggable strategy, a queued job), Visitor's object-based structure is the more natural fit.
 
 **Q: Why is accumulating state across a tree traversal more natural with Visitor than with an exhaustive switch?**
-**Short:** A visitor instance holds fields across the whole walk; a switch-based recursive function needs an explicit accumulator parameter threaded through every call.
+**Short:** A visitor can store traversal state in fields, and a recursive switch can combine results returned by its children.
 
-A stateful `ConcreteVisitor` (say, one counting nodes by type as it walks) simply increments its own instance fields inside each `visit()` method, and the accumulated result is read off the visitor object once the traversal finishes. A `switch`-based recursive `eval`-style function has no implicit place to accumulate state — the recursive calls would each need an accumulator parameter threaded through and returned back up, which works but is more plumbing than a visitor's mutable fields for this specific shape of problem.
+A stateful `ConcreteVisitor` (say, one counting nodes by type as it walks) simply increments its own instance fields inside each `visit()` method, and the accumulated result is read off the visitor object once the traversal finishes. A recursive `switch` can count nodes by returning `1 + count(left) + count(right)` at a binary node. It can also take an accumulator parameter when the traversal needs shared state.
 
 **Q: What does "sealing a hierarchy is a breaking change for library consumers" mean concretely?**
 **Short:** Adding a new permitted subtype to a published sealed type forces every existing exhaustive switch in consumer code to be edited or it fails to compile.
@@ -263,9 +263,9 @@ A stateful `ConcreteVisitor` (say, one counting nodes by type as it walks) simpl
 If a library publishes `sealed interface Shape permits Circle, Square` and a consumer writes an exhaustive `switch (shape) { case Circle c -> ...; case Square s -> ...; }` against it, adding `Triangle` to the `permits` list in a later library version makes every one of those consumer switches fail to compile until a `Triangle` case is added. This is the same "every visitor must be touched" cost Visitor has when a new element type appears — sealed types do not eliminate that cost, they just move where it is paid: from a silently-passing visitor with an inherited default to a compile error in every downstream consumer.
 
 **Q: How would you migrate an existing Visitor-based AST evaluator to sealed types plus switch, and when would you decide NOT to?**
-**Short:** Convert element classes to sealed records, replace each ConcreteVisitor with one function, and stop if any element type is externally extensible.
+**Short:** Convert closed element variants to records and replace each visitor with a switch while preserving any public extension points.
 
-The mechanical migration is: turn each element class into a `record` implementing a `sealed interface`, replace each `ConcreteVisitor` class's logic with a `switch` expression over the sealed type doing the same per-case work, and delete the `accept`/`visit` machinery entirely. The reason to stop partway through is if any single element type in the hierarchy is known to be extended by code you do not control — at that point the hierarchy cannot be sealed at all, and the migration should not proceed for that type, even if every other type in the same codebase is a good candidate.
+The mechanical migration is: turn each element class into a `record` implementing a `sealed interface`, replace each `ConcreteVisitor` class's logic with a `switch` expression over the sealed type doing the same per-case work, and delete the `accept`/`visit` machinery entirely. If outside code extends an element type, preserve that branch as non-sealed, or keep its existing dispatch. The migration should not proceed for that type, even if every other type in the same codebase is a good candidate.
 
 **Q: Why does `java.nio.file.FileVisitor` remain Visitor-shaped rather than being redesigned around pattern matching in modern Java?**
 **Short:** The set of files on a real filesystem is not a closed, compile-time-known type hierarchy, so sealing is not applicable.
@@ -285,7 +285,7 @@ Deleted entirely: the `accept()` method on every element class, the `Visitor` in
 **Q: When asked in an interview to design a new closed AST for a small interpreter, which should you propose by default in 2026, and what one follow-up question should you ask?**
 **Short:** Propose sealed types plus exhaustive switch by default, and ask whether any node type must be extensible by code outside your control.
 
-For new Java code over a hierarchy you own, sealed types plus pattern-matching `switch` is the correct default — less boilerplate, compiler-enforced completeness, no `accept`/`visit` machinery. The one question that should come before committing to that default is whether any part of the hierarchy needs to accept contributions from outside code (a plugin system, a public extension point); if the answer is yes for even one node type, that portion needs Visitor's open-dispatch shape instead, and the two can coexist in the same codebase for different parts of the hierarchy.
+For new Java code over a hierarchy you own, sealed types plus pattern-matching `switch` is the correct default — less boilerplate, compiler-enforced completeness, no `accept`/`visit` machinery. The one question that should come before committing to that default is whether any part of the hierarchy needs to accept contributions from outside code (a plugin system, a public extension point); a permitted non-sealed branch can preserve that extension point.
 
 **Q: Can Visitor and sealed-plus-switch coexist in the same codebase, and what does that split look like in practice?**
 **Short:** Yes — seal the node types you own, keep Visitor only for the one node type a plugin is allowed to extend.
@@ -293,6 +293,6 @@ For new Java code over a hierarchy you own, sealed types plus pattern-matching `
 A design tool's core node types (`Rectangle`, `Circle`, `Group`) can be a sealed hierarchy handled with exhaustive `switch` for every built-in operation, while a separate `PluginNode` extension point stays outside the sealed set and is dispatched through a small Visitor interface just for that one open boundary. The split is deliberate: most of the hierarchy gets compile-time completeness, and only the genuinely extensible edge pays Visitor's boilerplate cost, rather than forcing the whole hierarchy into one mechanism because it is simpler to reason about.
 
 **Q: Why doesn't wrapping an exhaustive switch inside a lambda or functional interface make it equivalent to Visitor?**
-**Short:** Wrapping a switch gives a passable object, but not open extensibility or the double-dispatch mechanism sealed types deliberately forbid.
+**Short:** Wrapping a switch makes it passable as a value and keeps the switch's existing dispatch rules.
 
-`Function<Expr, Integer> evaluator = e -> switch (e) { case Literal(int v) -> v; case Add(var l, var r) -> ...; };` does make the operation passable as a value, addressing the "first-class object" gap on its own — but the underlying `switch` is still exhaustive-checked against a *sealed* type, so the hierarchy itself remains closed to outside extension. The two properties are independent: passability is about how the operation is packaged, and openness is about who can add new element types. Wrapping a switch fixes the first without touching the second, so it is not a substitute for Visitor whenever the actual requirement is an open hierarchy.
+`Function<Expr, Integer> evaluator = e -> switch (e) { case Literal(int v) -> v; case Add(var l, var r) -> ...; };` does make the operation passable as a value, addressing the "first-class object" gap on its own — but the underlying `switch` is still exhaustive-checked against a *sealed* type, so the switch still covers the same permitted branches. The two properties are independent: passability is about how the operation is packaged, and openness is about who can add new element types. Wrapping a switch fixes the first without touching the second, so it is not a substitute for Visitor whenever the actual requirement is an open hierarchy.

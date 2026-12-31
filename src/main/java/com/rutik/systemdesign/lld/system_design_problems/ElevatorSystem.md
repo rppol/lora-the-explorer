@@ -30,7 +30,7 @@ Design an elevator system for an N-floor building with M elevators that can:
 ### Functional
 1. Multiple elevators operating independently in the same building
 2. Two types of requests: hall call (floor + direction) and cabin call (destination floor)
-3. Pluggable scheduling: FCFS and SCAN (elevator algorithm) implementations
+3. Pluggable scheduling: shortest-queue and distance-plus-reversal dispatch
 4. State machine per elevator: STOPPED ↔ MOVING, either can → MAINTENANCE
 5. Observer notifications to passengers when elevator arrives at their floor
 6. Reject requests to elevators in MAINTENANCE state
@@ -265,7 +265,7 @@ Scenario: 3 elevators at floors 1, 5, 8. Request at floor 6 (UP).
 
 FCFS: picks elevator with fewest pending stops → might pick E1 (floor 1)
       even though E2 (floor 5, moving UP) is already en route.
-      Cost: 5 floors of unnecessary travel.
+      Cost: 5 floors of travel, 4 more than E2.
 
 SCAN: detects E2 is moving UP and hasn't passed floor 6.
       Assigns to E2. Cost: 1 floor of travel.
@@ -398,7 +398,7 @@ If the scheduler's contract is exactly `selectElevator(List<ElevatorCar>, Reques
 **Q: What data structure backs each elevator's pending-stops queue, and why does it matter for the scheduling algorithms?**
 **Short:** A `TreeSet<Integer>` of floors: its size is the pending-stop count, and `ceiling` or `floor` finds the next stop in the travel direction.
 
-`ElevatorCar.destinations` needs to support both a simple size check (what `FCFSScheduler` reads as "pending stops") and, for a more sophisticated scheduler, a directional query (has this car already passed floor X). `ElevatorSystem.java` backs it with a `TreeSet<Integer>`: `size()` is the pending-stop count, and `ceiling(currentFloor + 1)` or `floor(currentFloor - 1)` finds the next stop in the travel direction in O(log n). Stops are therefore visited in floor order rather than arrival order, avoiding needless direction reversals, and a second press of the same floor adds nothing. The Follow-Up Extensions note a `BlockingQueue<Request>` per elevator for real-time concurrent simulation — a structural change from a plain list to a thread-safe queue, without altering the scheduler contract itself.
+`ElevatorCar.destinations` needs to support both a simple size check (what `FCFSScheduler` reads as "pending stops") and, for a more sophisticated scheduler, a directional query (has this car already passed floor X). `ElevatorSystem.java` backs it with a `TreeSet<Integer>`: `size()` is the pending-stop count, and `ceiling(currentFloor + 1)` or `floor(currentFloor - 1)` finds the next stop in the travel direction in O(log n). Stops are therefore visited in floor order rather than arrival order, avoiding needless direction reversals, and a second press of the same floor adds nothing. A `BlockingQueue<Request>` can accept concurrent requests while the controller updates the car's sorted stop set.
 
 **Q: How would you add destination dispatch — grouping passengers going to the same floor into one elevator?**
 **Short:** Passengers enter their destination up front; the dispatcher groups by destination floor before assigning a car.
@@ -416,9 +416,9 @@ The Follow-Up Extensions suggest modeling this as a decorator around `requestFlo
 The Follow-Up Extensions call for a `BlockingQueue<Request>` per elevator plus a dedicated thread per `ElevatorController`, so hall calls and cabin calls arriving concurrently from multiple sources are safely enqueued without a shared mutable list being mutated from multiple threads at once. Each controller's thread then drains its own car's queue independently, meaning cars don't contend with each other for a shared lock — only the queue feeding a single car needs synchronization. This mirrors the concurrency fix pattern used throughout the section (RateLimiter's per-client `ConcurrentHashMap` of window counters): scope the synchronized resource to the smallest unit that actually needs it.
 
 **Q: How does per-elevator state map to worker-node state in distributed systems?**
-**Short:** STOPPED/MOVING/MAINTENANCE mirrors IDLE/PROCESSING/DRAINING/OFFLINE for a worker during rolling deployment.
+**Short:** Elevator maintenance and worker draining both refuse new work, but only the worker continues existing work.
 
-An elevator's `MAINTENANCE` state, which rejects all new requests while letting nothing in-flight complete unexpectedly, is structurally identical to a worker node's `DRAINING` state during a rolling deployment — new work is refused, but the node isn't abruptly killed. The same transition-rejection logic ("reject requests in MAINTENANCE") that keeps `ElevatorStateHandler` consistent maps directly onto how a Kubernetes node cordoned for maintenance refuses new pod scheduling while existing pods finish. The pattern that generalizes is: any resource pool with discrete operational phases needs the same explicit state gating, whether the resource is a physical car or a compute node.
+`MAINTENANCE` stops the elevator and leaves its pending stops queued. A draining worker stops taking new work and lets work already in progress finish.
 
 **Q: How does the `ElevatorScheduler` interface map to a pluggable scheduler in a system like Kubernetes?**
 **Short:** Both let a caller swap the assignment algorithm behind one interface without changing what consumes the assignment.

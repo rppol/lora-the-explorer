@@ -15,7 +15,7 @@ A CI/CD platform provides: a way to **define pipelines** (YAML/Groovy/DSL), **ru
 The major families:
 - **SCM-integrated SaaS** — GitHub Actions, GitLab CI. Pipeline lives next to code; tight VCS integration; managed runners (plus self-hosted option).
 - **Standalone server** — Jenkins. Self-hosted, infinitely extensible via plugins, language-agnostic; you operate it.
-- **Kubernetes-native** — Tekton, Argo Workflows. Pipelines are Kubernetes CRDs; each step is a Pod; ideal when your platform *is* Kubernetes.
+- **Kubernetes-native** — Tekton, Argo Workflows. Pipelines are Kubernetes resources. A Tekton TaskRun runs its steps as containers in one Pod.
 - **Other SaaS** — CircleCI, Buildkite, Harness, etc.
 
 The choice hinges on: where your code lives, whether you want to operate the system, how much extensibility/customization you need, and whether you want pipelines running as first-class Kubernetes workloads.
@@ -306,12 +306,12 @@ Little's law says the mean number of jobs in a system equals the arrival rate ti
     total                                         = 603 runner-hours
 
   Cost per day
-    autoscaled pool   603 / 3 = 201 node-hours x $0.40 = $80.40
+    autoscaled pool   18 × 10 h + 2 × 14 h = 208 node-hours × $0.40 = $83.20
     fixed pool        18 nodes x 24 h = 432 node-hours x $0.40 = $172.80
     warm floor        minRunners: 2 -> 1 extra node x 24 h x $0.40 = $9.60
 ```
 
-The autoscaled pool costs about 47% of a pool fixed at peak size, and the `minRunners` floor adds about 12% on top of the autoscaled cost. That floor buys a ready runner for the first two jobs of a burst, which matters most when the cluster autoscaler would otherwise boot a node first.
+The autoscaled pool costs about 48% of a pool fixed at peak size, and the `minRunners` floor adds about 12% on top of the autoscaled cost. That floor buys a ready runner for the first two jobs of a burst, which matters most when the cluster autoscaler would otherwise boot a node first.
 
 The arithmetic has limits that are worth stating in a design review. Little's law gives the mean, not the peak inside the busy hour, so check the real concurrency from your job history before you trust 1.3x. Bin packing is never perfect: DaemonSets and node overhead reduce the 3 Pods per node. And `W` includes the Pod start, so a large runner image raises both the cost and the queue time. A smaller image or a pre-pulled image on the node pool reduces both.
 
@@ -340,7 +340,7 @@ spec:
       image: ghcr.io/actions/actions-runner@sha256:...
 ```
 
-The decision rule: if a job can run code from a fork, a third-party dependency's install script, or another team's repo, a shared kernel is not a security boundary, so use a VM per job or a sandboxed runtime. Docker-in-Docker with `--privileged` defeats every row of this table; build images with rootless BuildKit or Buildah instead (see [containers_and_docker](../containers_and_docker/containers_and_docker.md)). Runtime mechanics are in [container_runtimes_and_oci](../container_runtimes_and_oci/container_runtimes_and_oci.md).
+The decision rule: if a job can run code from a fork, a third-party dependency's install script, or another team's repo, a shared kernel is not a security boundary, so use a VM per job or a sandboxed runtime. Privileged Docker-in-Docker weakens container isolation. In a per-job VM, the VM still separates the job from the host. Use rootless BuildKit or Buildah for image builds (see [containers_and_docker](../containers_and_docker/containers_and_docker.md)). Runtime mechanics are in [container_runtimes_and_oci](../container_runtimes_and_oci/container_runtimes_and_oci.md).
 
 ### Concurrency controls per platform
 
@@ -544,8 +544,8 @@ Autoscale ephemeral runners on a Kubernetes cluster. In GitHub's Actions Runner 
 Each runner scale set has one listener Pod that keeps a long-poll HTTPS connection to the Actions service. When jobs for that scale set arrive, the listener acquires them within its capacity and patches the `EphemeralRunnerSet` replica count through the Kubernetes API. The target is `minRunners` plus the number of assigned jobs, never above `maxRunners`, so `minRunners` is idle headroom on top of demand. The EphemeralRunner controller then gets a just-in-time registration token per runner and creates the Pods. Each runner takes one job and is deleted afterwards.
 
 **Q: How would you size `maxRunners` and estimate the cost of a self-hosted runner pool?**
-**Short:** Use Little's law: busy runners equal job arrival rate times runner-minutes per job; size maxRunners above the peak mean for bursts, and price runner-hours divided by Pods per node.
-Little's law gives mean concurrency as `L = lambda x W`. At 6 jobs per minute and 9 minutes per job (8 to run, 1 to start the Pod), the peak needs about 54 busy runners, and with 30% burst headroom `maxRunners` is 70. Daily runner-hours are jobs times minutes per job: 4,020 jobs at 9 minutes is 603 runner-hours, which at 3 runners per node and an assumed $0.40 per node-hour is about $80 a day, against about $173 for 18 nodes held at peak size all day. Check the real busy-hour concurrency from job history, because Little's law gives a mean and CI arrivals are bursty.
+**Short:** Use Little's law: busy runners equal job arrival rate times runner-minutes per job; size maxRunners above the peak mean for bursts, and price the whole nodes needed in each load period.
+Little's law gives mean concurrency as `L = lambda x W`. At 6 jobs per minute and 9 minutes per job (8 to run, 1 to start the Pod), the peak needs about 54 busy runners, and with 30% burst headroom `maxRunners` is 70. At three runners per node, use 18 nodes for 10 peak hours and two for 14 off-peak hours. At $0.40 per node-hour, this costs $83.20 per day, versus $172.80 for 18 nodes all day. Check the real busy-hour concurrency from job history, because Little's law gives a mean and CI arrivals are bursty.
 
 **Q: Why might jobs on an autoscaled ARC pool wait minutes before they start even though the jobs themselves are fast?**
 **Short:** With minRunners at 0 and nodes scaled from zero, each burst waits for a node to boot and the runner image to pull before the first job runs.

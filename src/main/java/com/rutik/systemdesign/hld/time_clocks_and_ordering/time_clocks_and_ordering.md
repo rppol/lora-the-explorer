@@ -1054,8 +1054,7 @@ absorbed rather than starting a pick.
 PICKING in the home Region: `UPDATE orders SET status = 'PICKING', status_rank = 50, version =
 version + 1 WHERE order_id = :id AND version = :seen_version AND status_rank < 50`. Zero rows mean
 that the order has changed, so nobody picks it until the gate has read it again. The check and
-the write are one statement, so no cancel can commit between them. A later cancel triggers the
-pick-stop. This is the same lesson as fencing: the last check happens at the resource that would
+the write are one statement, so no cancel can commit between them. A cancel can still commit after the write, even before the physical pick starts. That cancel triggers the pick-stop. This is the same lesson as fencing: the last check happens at the resource that would
 otherwise be corrupted.
 
 ### Design Decisions and Tradeoffs
@@ -1065,7 +1064,7 @@ otherwise be corrupted.
 | Home-Region writes instead of multi-master LWW | Removes cross-Region conflicts for order state | Cross-Region cancels pay one extra round trip |
 | Status rank instead of timestamps | Order of arrival stops mattering for status | Every new status needs a rank, reviewed as a schema change |
 | Partition by `order_id` for all events | Per-order order from the log | None in practice; one order is never a hot key |
-| Pick gate writes PICKING under a version check | Closes the race between cancel and pick start | One extra write in the home Region per pick |
+| Pick gate writes PICKING under a version check | Orders the cancel and the transition to PICKING | One extra write in the home Region per pick |
 | Keep `updated_at` | Humans, audit and reporting need wall time | None; it simply no longer decides anything |
 
 ### Metrics and Results (Illustrative)

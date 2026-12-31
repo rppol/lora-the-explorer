@@ -2,7 +2,7 @@
 
 > Phase 2 — Containers & Kubernetes · Difficulty: Advanced
 
-> **Version anchor (2026-11-25).** **Kubernetes IPv4/IPv6 dual-stack is stable since v1.23** (on by default since 1.21): one IPv4 and one IPv6 address per Pod, Services choosing their families with `spec.ipFamilyPolicy` (`SingleStack`, `PreferDualStack`, `RequireDualStack`) and `spec.ipFamilies`, and per-node Pod CIDRs defaulting to **/24 for IPv4 and /64 for IPv6**. **AWS VPC**: one IPv4 CIDR is mandatory; an Amazon-provided IPv6 block is a **/56**, and subnet IPv6 CIDRs range from **/44 to /64** in /4 steps, with 5 addresses reserved per subnet; private IPv6 ranges are available through VPC IPAM. **NAT64** is built into every NAT gateway and pairs with **DNS64** on the Route 53 Resolver using the `64:ff9b::/96` prefix. Every public IPv4 address costs **$0.005 per hour** (since 2024-02-01). **Amazon EKS** supports either an IPv4 or an IPv6 cluster, chosen at creation and fixed for life, and **does not support dual-stack Pods or Services**; IPv6 clusters need Nitro instances, VPC CNI 1.10.1 or later in prefix mode (a **/80 per node**), and AWS Load Balancer Controller 2.3.1 or later in IP mode.
+> **Version anchor (2026-11-25).** **Kubernetes IPv4/IPv6 dual-stack is stable since v1.23** (on by default since 1.21): one IPv4 and one IPv6 address per Pod, Services choosing their families with `spec.ipFamilyPolicy` (`SingleStack`, `PreferDualStack`, `RequireDualStack`) and `spec.ipFamilies`, and per-node Pod CIDRs defaulting to **/24 for IPv4 and /64 for IPv6**. **AWS VPC**: one IPv4 CIDR is mandatory; an Amazon-provided IPv6 block is a **/56**, and subnet IPv6 CIDRs range from **/44 to /64** in /4 steps, with 5 addresses reserved per subnet; private IPv6 ranges are available through VPC IPAM. **NAT64** is built into every NAT gateway and pairs with **DNS64** on the Route 53 Resolver using the `64:ff9b::/96` prefix. Every public IPv4 address costs **$0.005 per hour** (since 2024-02-01). **Amazon EKS** supports either an IPv4 or an IPv6 cluster, chosen at creation and fixed for life, and **does not support dual-stack Pods or Services**; IPv6 clusters need Nitro instances, VPC CNI 1.10.1 or later in prefix mode (an IPv6 **/80 on the primary ENI** of each node), and AWS Load Balancer Controller 2.3.1 or later in IP mode.
 
 This page sits under [kubernetes_networking](kubernetes_networking.md). The parent covers the Kubernetes network model, Services, kube-proxy and Gateway API; [networking_for_devops](../networking_for_devops/networking_for_devops.md) covers IPv4 CIDR and subnetting. This page is the IPv6 half of both: how IPv6 addresses are planned in a VPC, how a dual-stack Kubernetes cluster allocates and exposes addresses, and how IPv6-only workloads still reach the IPv4 internet.
 
@@ -28,7 +28,7 @@ The usual drivers for IPv6 are Pod IP exhaustion in large IPv4 VPCs, the per-hou
 
 **Mental model.** In IPv4 the address plan is a scarcity problem: how to fit Pods, nodes and load balancers into a /16. In IPv6 the address plan is a structure problem: which bits mean Region, which mean subnet, which mean node, so routes stay short and summarised. Security moves from "it has a private address so nobody can reach it" to "the route and the security group say who can reach it".
 
-**Why it matters.** A cluster on the AWS VPC CNI uses one VPC IP per Pod; at a few thousand Pods a /16 is gone, and the fixes (secondary CIDRs, custom networking, prefix delegation) all fight for the same small space. An IPv6 cluster gives each node a /80 and never runs out. Separately, every public IPv4 address now has a price, and a fleet with hundreds of them pays thousands of dollars a year just to hold them.
+**Why it matters.** A cluster on the AWS VPC CNI uses one VPC IP per Pod; and a few thousand Pods can exhaust a small Pod subnet. On IPv6 EKS, the VPC CNI assigns a /80 prefix to the node's primary ENI. These prefixes use subnet space, and node Pod limits still apply. Separately, every public IPv4 address now has a price, and a fleet with hundreds of them pays thousands of dollars a year just to hold them.
 
 **Key insight.** Dual-stack is a migration tool, not a destination. It lets IPv4 and IPv6 clients reach the same Service while things move, but it doubles what must be correct: two address plans, two sets of firewall rules, two sets of DNS records.
 
@@ -92,7 +92,7 @@ flowchart LR
     vpc(["VPC<br/>2001:db8:1234:1a00::/56<br/>256 x /64"]) --> az1(["AZ a<br/>public /64<br/>...1a00::/64"])
     vpc --> az2(["AZ a<br/>private /64<br/>...1a01::/64"])
     vpc --> az3(["AZ b<br/>private /64<br/>...1a02::/64"])
-    az2 --> node(["Node prefix<br/>/80 per node<br/>2^48 addresses"])
+    az2 --> node(["Node primary ENI<br/>/80 prefix<br/>2^48 addresses"])
     node --> pod(["Pod<br/>one /128 each"])
 
     class vpc io
@@ -101,7 +101,7 @@ flowchart LR
     class pod train
 ```
 
-*A /56 gives 2^(64-56) = 256 subnets of /64; on EKS each node then takes a /80 from its subnet, which holds 2^48 (about 2.8 x 10^14) Pod addresses. Address exhaustion stops being a design constraint.*
+*A /56 gives 2^(64-56) = 256 subnets of /64; the VPC CNI assigns a /80 from the subnet to each EKS node's primary ENI. A /80 contains 2^48 addresses, but subnet space and node Pod limits still apply.*
 
 **How an IPv6-only Pod reaches an IPv4-only API.**
 
@@ -135,7 +135,7 @@ sequenceDiagram
   /56      2^72                256          <- one Amazon-provided VPC block
   /60      2^68                16
   /64      2^64 = 1.8 x 10^19  1            <- one subnet
-  /80      2^48 = 2.8 x 10^14  -            <- one EKS node's Pod prefix
+  /80      2^48 = 2.8 x 10^14  -            <- prefix on the EKS node's primary ENI
 
   IPv4 for comparison: a /16 VPC holds 65,536 addresses in total.
 ```
@@ -193,7 +193,7 @@ The egress-only internet gateway is the IPv6 equivalent of "private subnet behin
 --node-ip=192.0.2.10,2001:db8::10
 ```
 
-Pod-CIDR arithmetic: a /56 cluster range with /64 per node gives 2^(64-56) = 256 nodes, and the IPv4 /16 with /24 per node also gives 256, so the two families run out of node blocks together. Size the IPv6 range for the node count you expect (a /48 gives 65,536 node blocks). The `fd00::/8` ranges above are unique local addresses (RFC 4193); generate a random 40-bit global ID rather than reusing `fd00:10::`, so two clusters never collide.
+Pod-CIDR arithmetic: a /56 cluster range with /64 per node gives 2^(64-56) = 256 nodes, and the IPv4 /16 with /24 per node also gives 256, so the two families run out of node blocks together. Size the IPv6 range for the node count you expect (a /48 gives 65,536 node blocks). The `fd00::/8` ranges above are unique local addresses (RFC 4193); generate a random 40-bit global ID rather than reusing `fd00:10::`, to lower the chance of a collision. Check the assigned prefixes before you connect clusters.
 
 ```yaml
 apiVersion: v1
@@ -220,7 +220,7 @@ spec:
 
 ### EKS IPv6 clusters
 
-An EKS cluster created with `ipFamily: ipv6` gives Pods and Services IPv6 addresses only; Services get unique local addresses from a range EKS assigns and you cannot choose. The VPC CNI runs in prefix mode and assigns each node an IPv6 /80, so Pod density is limited by the instance's CPU and memory and `maxPods`, never by addresses. Each Pod also gets a host-local IPv4 address that Kubernetes never sees; outbound IPv4 traffic is SNATed to the node's primary IPv4, and outbound IPv6 leaves with the Pod's own address through an internet gateway or egress-only internet gateway. Load balancers reach Pods in IP target mode only. The choice is permanent: an existing IPv4 EKS cluster cannot be converted, so the migration path is a new cluster.
+An EKS cluster created with `ipFamily: ipv6` gives Pods and Services IPv6 addresses only; Services get unique local addresses from a range EKS assigns and you cannot choose. The VPC CNI runs in prefix mode and assigns an IPv6 /80 to each node's primary ENI. The node still has a `maxPods` limit, and each prefix uses subnet space. Each Pod also gets a host-local IPv4 address that Kubernetes never sees; outbound IPv4 traffic is SNATed to the node's primary IPv4, and outbound IPv6 leaves with the Pod's own address through an internet gateway or egress-only internet gateway. Load balancers reach Pods in IP target mode only. The choice is permanent: an existing IPv4 EKS cluster cannot be converted, so the migration path is a new cluster.
 
 ### The IPv4 bill as a migration driver
 
@@ -248,7 +248,7 @@ IPv6 addresses carry no such charge. Moving internet-facing endpoints to dual-st
 
 | Decision | Option A | Option B | Key factor |
 |---|---|---|---|
-| Cluster IP family | IPv4 single-stack (familiar) | IPv6 single-stack (no exhaustion) | Pod count versus how much IPv4-only tooling you run |
+| Cluster IP family | IPv4 single-stack (familiar) | IPv6 single-stack (larger address space) | Pod count versus how much IPv4-only tooling you run |
 | Migration | Dual-stack cluster | New IPv6 cluster plus traffic shift | Provider support (EKS has no dual-stack Pods) |
 | Reaching IPv4 | NAT64/DNS64 | Node-level SNAT (EKS) or dual-stack | What the platform offers |
 | Pod ULA vs global | Unique local addresses | Global unicast | Whether Pods must be reachable from outside the cluster without a proxy |
@@ -303,7 +303,7 @@ Test both families explicitly (`curl -4` and `curl -6`) before publishing AAAA r
 | Amazon VPC IPAM | Allocate IPv6 (and private IPv6) pools per Region and VPC |
 | Egress-only internet gateway | Outbound-only IPv6 for private subnets |
 | NAT gateway (NAT64) + Route 53 Resolver (DNS64) | IPv6-only workloads reaching IPv4 services |
-| Amazon VPC CNI (prefix mode) | EKS IPv6 clusters, /80 per node |
+| Amazon VPC CNI (prefix mode) | EKS IPv6 clusters, /80 on the primary ENI |
 | AWS Load Balancer Controller (IP mode) | ALB/NLB to IPv6 Pods |
 | Cilium / Calico | Dual-stack and IPv6 Pod networking on self-managed clusters |
 | `kubectl get svc -o wide`, `dig AAAA`, `curl -6` | Verify families end to end |
@@ -333,8 +333,8 @@ When the name has no AAAA record, the Route 53 Resolver with DNS64 enabled on th
 IPv6 removes NAT, so the address no longer hides the host, but exposure was never really a property of the address. A subnet whose IPv6 default route points to an egress-only internet gateway can open outbound connections and accepts no inbound ones; security groups stay default-deny for inbound traffic in both families. The real risk is the reverse habit: assuming a host is private because it has a 10.x address, and then adding IPv6 without reviewing security groups for `::/0`. Treat routing and security groups as the boundary for both families.
 
 **Q: Why would a team move an EKS cluster to IPv6?**
-**Short:** To end Pod IP exhaustion, since the VPC CNI gives each node a /80 instead of drawing every Pod IP from a small IPv4 subnet, and to avoid CIDR overlap between networks.
-On the IPv4 VPC CNI every Pod takes a VPC address, so a few thousand Pods exhaust a /16 and the workarounds (secondary CIDRs, custom networking, prefix delegation) all compete for scarce space. In an IPv6 cluster the CNI runs in prefix mode and assigns each node a /80, about 2.8 x 10^14 addresses, so Pod density depends only on CPU, memory and `maxPods`. IPv6 also sidesteps overlapping private IPv4 ranges when networks must be connected. The costs: Nitro instances only, no Windows Pods, load balancers in IP mode only, every add-on tested on IPv6, and a new cluster because the family cannot be changed.
+**Short:** EKS uses IPv6 prefixes to reduce Pod IP pressure and the risk of address overlap between networks.
+On the IPv4 VPC CNI every Pod takes a VPC address, so a few thousand Pods can exhaust a small Pod subnet. In an IPv6 cluster the CNI runs in prefix mode and assigns a /80 to each node's primary ENI. The prefixes use subnet space, and Pod density is still subject to `maxPods`, CPU, and memory. IPv6 also sidesteps overlapping private IPv4 ranges when networks must be connected. The costs: Nitro instances only, no Windows Pods, load balancers in IP mode only, every add-on tested on IPv6, and a new cluster because the family cannot be changed.
 
 **Q: What does every public IPv4 address cost on AWS, and how does that change a network design?**
 **Short:** $0.005 per hour, about $3.65 a month per address since February 2024, so a fleet holding 400 addresses pays roughly $17,520 a year just to keep them.
@@ -418,7 +418,7 @@ FIX plan
 
 ```
   Pod addresses per node      IPv4 VPC CNI: limited by ENIs, IPs per ENI and the subnet
-                              IPv6: a /80 per node = 2.8 x 10^14
+                              IPv6: a /80 on the primary ENI has 2.8 x 10^14 addresses
   public IPv4 before          400 x $3.65/month = $1,460/month ($17,520/year)
   public IPv4 after           150 x $3.65/month = $  548/month ($ 6,570/year)
   saving                      $10,950/year

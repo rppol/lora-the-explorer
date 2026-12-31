@@ -1033,9 +1033,8 @@ arguable. A stakeholder cannot evaluate "we want to build a data flywheel," but 
 The linearity is what makes this tractable: there is no threshold to cross and no minimum viable
 improvement. The +4 points the first A/B cycle actually delivered is already worth $233,600/year,
 which pays for the annotation program and the engineering time long before the 90% target arrives.
-It also sets an honest ceiling — at 2,000 conversations/day the *entire* remaining opportunity above
-70% is $1.17M/year, so an approach costing more than that is not worth designing regardless of how
-elegant it is. Note the same arithmetic run at 100 conversations/day yields `100 x 1% x $8 = $8/day`
+Moving from 70% to the 90% target saves about $1.17M per year in this model. Resolving every
+conversation would save about $1.75M per year. Note the same arithmetic run at 100 conversations/day yields `100 x 1% x $8 = $8/day`
 per point, which is why the module puts the flywheel's viability floor at 100+ conversations daily:
 below that, the prize is smaller than the salary of the person building it.
 
@@ -1076,7 +1075,7 @@ flowchart TD
 Resolution rate (ticket closed without escalation within 30 minutes) is the primary training signal, not thumbs up/down. This requires a Zendesk webhook integration that labels each conversation as resolved or escalated. Cost: 2 engineering days. Value: 2,000 labeled outcome examples per day with zero annotation cost.
 
 **Decision 2: Bi-weekly update cycle, not weekly.**
-With 2,000 conversations/day and a 10% canary for A/B testing, generating 3,500 per-arm samples takes 17 days at 50% split. A monthly cycle is too slow to hit the 6-month target; weekly is too fast to complete statistically valid A/B tests. Bi-weekly allows 2.5 test cycles per month while maintaining statistical rigor.
+At 2,000 conversations per day, the smaller arm reaches 3,500 samples in 17.5 days at a 10% split. At a 50/50 split, each arm reaches 3,500 in 3.5 days. A monthly cycle is too slow to hit the 6-month target; weekly is too fast to complete statistically valid A/B tests. A 14-day cadence gives about 2.1 cycles per 30-day month. It fits a 50/50 test. A 10% canary takes 17.5 days, longer than the cycle.
 
 **Decision 3: Human annotation focused on escalated conversations with corrections.**
 The 600 daily escalations are the highest-value annotation target. The support team already writes resolution messages for escalated tickets — capture those as preferred responses. This is annotation-free ground truth for 600 examples per day. Argilla is used to surface these for quality review; support team leads approve or edit before the examples enter the training set. Net annotation cost: 30 minutes of lead review per day, not dedicated annotator time.
@@ -1126,7 +1125,7 @@ Eight product slices are defined: order status, returns and exchanges, payment a
 ### Interview Discussion Points
 
 - The most valuable single engineering decision was the Zendesk webhook integration — it provided 2,000 labeled examples per day at near-zero marginal cost, making the flywheel data-rich from the start.
-- The 6-month target was nearly achieved (89% vs 90%) through the flywheel alone in the LLM components; the final gap was closed by the RAG policy layer, illustrating that fine-tuning and retrieval are complementary rather than competing approaches.
+- After adding policy retrieval to the fine-tuned model, the six-month resolution rate was 89%, one point below the target.
 - The bi-weekly cycle was constrained by A/B test sample size, not by fine-tuning or evaluation time. For an application with 10x the traffic, weekly cycles would be statistically feasible.
 - The per-slice regression gate caught two would-be regressions (month 3 and month 5) that were invisible in aggregate metrics — exactly the pitfall described in Common Pitfalls section 5.
 

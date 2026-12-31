@@ -360,7 +360,7 @@ FP8 (TensorRT-LLM on Hopper/Ada/Blackwell):
 ### GPU Memory Planning
 
 ```
-Example: Serving LLaMA 3 70B, max 4096 context, 50 concurrent users on 2× H100 80GB
+Example: Serving LLaMA 3 70B, 50 concurrent users on 2× H100 80GB, each using 2048 tokens
 
 Model weights (BF16):  70B × 2 bytes = 140GB (70GB per GPU with TP=2)
 Activations:           ~2GB per GPU (small)
@@ -428,11 +428,7 @@ always "solve for the number of concurrent users", never "solve for the model".
                      overdraw               =  9.8 GB       <- does not fit
 ```
 
-Note the reconciliation: the `670MB` figure in the block above is the **2,048-token** number, not
-the 4,096-token one. At the stated 4,096 context the same 50 users need 67 GB of KV cache — 33.5 GB
-per GPU — so the per-GPU total becomes 106.5 GB and the overdraw is not 9.8 GB but 26.5 GB. Only the
-KV term doubles while the 7 GB of headroom stays fixed, so the deficit grows ~2.7x, not 2x: the plan
-fails considerably harder than the first pass suggests.
+At a 4,096-token limit, 50 full requests need 33.55 GB of KV per GPU. With 70 GB of weights and 3 GB of overhead, the total is 106.55 GB per GPU. The 7 GB of KV space fits ten full requests.
 
 **Why the leading `× 2` exists.** Drop it and every estimate is exactly half the truth, which is the
 single most common way teams OOM in week one: they size for K, forget V, ship, and discover the
@@ -464,7 +460,7 @@ flight, and each of those sequences waits behind the others in every decode step
 |--------|------------|
 | `N` | Sequences resident in the engine at once. The `--max-num-seqs` knob |
 | `X` | Throughput — requests finished per second (or tokens/sec if you count tokens) |
-| `R` | Residence time — arrival to last token. TTFT + (output_tokens × TPOT) |
+| `R` | Residence time — arrival to last token. TTFT + (output_tokens - 1) × TPOT |
 | `TTFT` | Time to first token. Queue wait + one prefill pass |
 | `TPOT` | Time per output token. One decode step, memory-bandwidth-bound |
 
@@ -478,12 +474,12 @@ flight, and each of those sequences waits behind the others in every decode step
                                                          (inside the "50-200" range above)
 
   average request = 200 in + 256 out
-    R = TTFT + 256 x TPOT
-      = 0.30 s + 256 x 0.020 s   = 0.30 + 5.12         = 5.42 s
+    R = TTFT + 255 x TPOT
+      = 0.30 s + 255 x 0.020 s = 5.40 s
 
-  request throughput X            = N / R = 70 / 5.42  = 12.9 req/sec
-  daily capacity                  = 12.9 x 86,400 x 256 tokens
-                                                        = 285M output tokens/day
+  request throughput X            = 70 / 5.40 ≈ 12.96 req/sec
+  daily capacity                  = (70 / 5.40) x 86,400 x 256
+                                   ≈ 286.7M output tokens/day
 ```
 
 Now push `--max-num-seqs` from 70 to 140. Aggregate throughput does *not* double — it is already
@@ -576,21 +572,20 @@ model fit; they are wildly unequal at how much interconnect they demand to do it
     TP=2      70e9 x 2 B / 2   = 70 GB      TP=8   70e9 x 2 B / 8  = 17.5 GB
     PP=2      70e9 x 2 B / 2   = 70 GB      (identical -- memory is a tie)
 
-  wire volume per generated token, TP=2
+  wire volume per rank per generated token, TP=2
     syncs      = 80 layers x 2                       = 160 syncs
-    per sync   = 8192 x 2 B x 2(2-1)/2               = 16,384 B  = 16 KB
-    per token  = 160 x 16 KB                         = 2.56 MB
+    per sync   = 8192 x 2 B x 2(2-1)/2               = 16,384 B  = 16 KiB
+    per token  = 160 x 16,384 B                      = 2.62144 MB
 
-  wire volume per generated token, PP=2
+  wire volume per sending rank per generated token, PP=2
     syncs      = PP - 1                              = 1 sync
-    per sync   = 8192 x 2 B                          = 16 KB
-    per token  = 1 x 16 KB                           = 0.016 MB
+    per sync   = 8192 x 2 B                          = 16,384 B
+    per token  = 1 x 16,384 B                        = 0.016384 MB
 
-  ratio       2.56 MB / 0.016 MB                     = 160x more traffic for TP
+  ratio       2.62144 MB / 0.016384 MB                     = 160x more traffic per rank for TP
 ```
 
-Now put it on wire. At 2,000 tokens/sec aggregate, TP=2 pushes `2.56 MB × 2000` = 5.1 GB/s — trivial
-for NVLink's 900 GB/s and even survivable on PCIe's 32 GB/s *by bandwidth alone*. The killer is
+Now put it on wire. At 2,000 tokens/sec aggregate, each TP=2 rank sends `2.62144 MB × 2,000`, about 5.24 GB/s, so both ranks together send twice that. That is below the listed NVLink and PCIe bandwidths. The killer is
 latency, not volume: those 160 syncs per token are 160 blocking barriers. At ~10 microseconds each
 over PCIe that is 1.6 ms of pure waiting added to a decode step that should take 20 ms — an 8%
 tax — and at TP=4 across a PCIe switch boundary the per-sync cost climbs until the 5-10× collapse
@@ -653,16 +648,15 @@ component decides which replica each request lands on — and the naive choice s
 prefix caching that made you pick vLLM or SGLang in the first place.
 
 The prefix cache lives in one replica's GPU memory. It is not shared. So a stateless round-robin
-balancer sprays consecutive turns of the same conversation across replicas, and each one has to
-prefill the whole shared prefix from scratch:
+balancer sends turns of the same conversation to different replicas. A cold replica has to prefill the shared prefix:
 
 ```
   8 replicas, round-robin, 2,000-token shared system prompt
     turn 1 -> replica 3   (miss: prefills 2,000 tokens)
     turn 2 -> replica 5   (miss: prefills 2,000 tokens again)
     turn 3 -> replica 1   (miss: ...)
-  expected hit rate for a k-replica fleet with uniform routing ~= 1/k
-    k=8  -> ~12.5% of what a single replica would have achieved
+  without eviction, the first eight turns warm all eight replicas
+  the next cycle can hit on every replica
 
   same traffic, prefix-aware routing
     all turns of one conversation -> the replica that already holds the prefix
@@ -787,7 +781,7 @@ replicas.
 ## 10. Common Pitfalls
 
 1. **Underestimating KV cache memory**: Calculating model weights but forgetting KV cache leads to OOM in production.
-2. **Not setting max_model_len**: vLLM defaults to model's max sequence length; if that's 128K tokens, KV cache preallocated for 128K → OOM.
+2. **Not setting max_model_len**: PagedAttention assigns KV blocks as requests grow. A high limit admits longer requests, so check that the cache can hold those requests at the intended concurrency.
 3. **Wrong quantization for hardware**: GGUF Q4 on NVIDIA GPU is slower than AWQ; use appropriate quantization for your hardware.
 4. **Ignoring tensor parallel vs pipeline parallel**: TP requires NVLink (within node); PP for across nodes. Wrong choice → slow.
 5. **Not benchmarking**: "vLLM is fast" doesn't mean it's fast for YOUR model and workload. Always benchmark with production-representative traffic.
@@ -824,8 +818,8 @@ A: vLLM is an open-source LLM inference engine known for two key innovations: (1
 A: Continuous batching (iteration-level scheduling) admits new requests and retires finished ones at every decode step, whereas static batching runs a fixed batch until the longest sequence completes. The mechanism matters because output lengths are wildly variable: in a static batch of 32, one 2,000-token generation holds hostage 31 slots whose outputs finished at 100 tokens, collapsing effective GPU utilization; continuous batching returns each finished sequence immediately and slots a queued request into the freed KV pages at the next iteration. This scheduling change — not faster kernels — accounts for most of the 10-24× gap versus naive `model.generate()`. Gotcha to state in interviews: continuous batching raises aggregate throughput but does not speed up a single isolated request — batch size 1 sees no benefit.
 
 **Q: Why can a vLLM server OOM or refuse to start before serving a single request?**
-**Short:** vLLM preallocates GPU memory and KV pages sized to max_model_len at startup, so leaving it at a model's full training context can abort the server before any request.
-A: Because vLLM preallocates GPU memory at startup by design: it claims `gpu_memory_utilization` (default 0.92 from v0.20.0 through v0.32.0; 0.9 in v0.19 and earlier) of the card, loads weights, then runs a profiling pass and reserves everything left over as KV-cache pages sized to `max_model_len`. If `max_model_len` defaults to the model's full training context (128K for many modern models), the profiler may find there is not enough memory for even one maximum-length sequence and abort, or leave so few KV pages that requests queue endlessly. Fix: set `--max-model-len` to your actual max input + output (e.g., 8192) and start at `--gpu-memory-utilization 0.85` to leave headroom for CUDA graphs and NCCL buffers. Corollary gotcha: near-100% GPU memory on an idle vLLM server is normal preallocation, not a leak.
+**Short:** vLLM preallocates a KV block pool at startup, so a max_model_len too long to fit in that pool can abort the server before any request.
+A: Because vLLM preallocates GPU memory at startup by design: it claims `gpu_memory_utilization` (default 0.92 from v0.20.0 through v0.32.0; 0.9 in v0.19 and earlier) of the card, loads weights, then runs a profiling pass and reserves everything left over as a pool of KV-cache blocks, and one `max_model_len` sequence must fit in that pool. If `max_model_len` defaults to the model's full training context (128K for many modern models), the profiler may find there is not enough memory for even one maximum-length sequence and abort, or leave so few KV pages that requests queue endlessly. Fix: set `--max-model-len` to your actual max input + output (e.g., 8192) and start at `--gpu-memory-utilization 0.85` to leave headroom for CUDA graphs and NCCL buffers. Corollary gotcha: near-100% GPU memory on an idle vLLM server is normal preallocation, not a leak.
 
 **Q: After upgrading vLLM, how do you confirm which model runner a deployment actually uses?**
 **Short:** Grep the startup log for "Model Runner V2 does not yet support ...; using the V1 model runner instead"; vLLM falls back silently per config, and `VLLM_USE_V2_MODEL_RUNNER` overrides it.
@@ -876,8 +870,8 @@ A: Chunked prefill splits a long prompt's prefill into fixed-size chunks (typica
 A: Both reuse the KV cache of shared prompt prefixes, but at different granularity. vLLM's automatic prefix caching hashes fixed-size KV blocks (64 tokens by default) and reuses exact block-aligned matches; SGLang's RadixAttention maintains a token-level radix tree that matches arbitrary-length shared prefixes across requests and across branches of structured generation. For a single common system prompt, both deliver similar wins. For tree-shaped workloads — few-shot prompt variants, multi-branch JSON filling, multi-turn chats where each turn extends a shared prefix — the radix tree matches more aggressively, which is where SGLang's 2-5× advantage comes from. If your traffic is flat single-turn requests with unique prompts, expect near-parity; benchmark your actual prefix-share rate before switching engines.
 
 **Q: You scaled vLLM from 1 replica to 8 behind a round-robin load balancer and TTFT got worse. Why?**
-**Short:** Round-robin load balancing across replicas turns most requests into prefix-cache misses since the cache lives per-replica, requiring a prefix- or session-aware router.
-A: Because the prefix cache lives in one replica's GPU memory and is not shared, so round-robin turns nearly every request into a cache miss. With uniform routing across k replicas, a returning conversation lands on the replica that already holds its prefix only about 1/k of the time — at k=8 that is ~12.5% of the hit rate a single replica was giving you, so the shared system prompt gets re-prefilled on almost every turn and TTFT regresses even though aggregate capacity went up. The fix is a prefix- or session-aware router rather than a generic HTTP balancer: vLLM's production-stack router takes `--routing-logic prefixaware` (or `session` with `--session-key` naming the header), and SGLang's router takes `--policy cache_aware`, which keeps an approximate radix tree of what each worker has cached. Do not swing to pure affinity either — that pins a hot tenant onto one replica while the rest idle, which is why cache-aware routers fall back to shortest-queue once an imbalance threshold is crossed. Watch prefix-cache hit rate and per-replica queue depth together; one alone will mislead you.
+**Short:** Round-robin routing adds cold prefix misses until each replica caches a shared prefix, and eviction can keep the misses recurring.
+A: Each replica has its own prefix cache. If only one of eight replicas holds a prefix and requests land uniformly, the hit probability is 1/8. With no eviction, a shared prefix can warm all eight replicas in one round-robin cycle. Prefix-aware routing helps when session prefixes or eviction keep some replicas cold. The fix is a prefix- or session-aware router rather than a generic HTTP balancer: vLLM's production-stack router takes `--routing-logic prefixaware` (or `session` with `--session-key` naming the header), and SGLang's router takes `--policy cache_aware`, which keeps an approximate radix tree of what each worker has cached. Do not swing to pure affinity either — that pins a hot tenant onto one replica while the rest idle, which is why cache-aware routers fall back to shortest-queue once an imbalance threshold is crossed. Watch prefix-cache hit rate and per-replica queue depth together; one alone will mislead you.
 
 **Q: How do inference engines handle model loading and what are the optimization strategies?**
 **Short:** Cold-start model loading is sped up with parallel shard loading across GPUs, memory-mapped safetensors files, and pre-warming instances before they accept traffic.
@@ -944,7 +938,7 @@ Utilization check:
   → the fleet is provisioned at roughly 2% of capacity; 3 GPUs buy nothing
 
 Self-hosted vLLM, plan B — size to the actual load:
-  1× A100 saturated = $3.50/hr × 24 = $84/day = $2,520/month
+  1× active A100 at about 8.3% of throughput capacity = $3.50/hr × 24 = $84/day = $2,520/month
   Add 1 standby for availability = $168/day = $5,040/month total
 
 The option nobody costed: just re-tier the API.
@@ -966,7 +960,7 @@ by load, the fleet still beats the API bill, which is exactly why nobody audits 
 the hardware changed between plan A and plan B, only the GPU count, and that alone moved the saving
 from 21% to 60%. The second trap is the baseline — the API bill being beaten was the *frontier*
 tier, and the same A/B that justified Mistral 7B also justified a cheap hosted tier that costs
-about the same as the saturated GPU and needs no on-call rotation.
+about the same as the active GPU and needs no on-call rotation.
 
 | Symbol | What it is |
 |--------|------------|
@@ -984,7 +978,7 @@ about the same as the saturated GPU and needs no on-call rotation.
   Self-hosted, 4x on-demand A100, ~2% utilized
     4 x $3.50/hr x 24 = $336/day / 25M   = $13.44 per M tokens   <- only 1.3x cheaper
 
-  Self-hosted, 1x on-demand A100, saturated
+  Self-hosted, 1x on-demand A100, about 8.3% of throughput capacity
     $3.50/hr x 24 = $84/day / 25M        = $ 3.36 per M tokens   <- 5.1x cheaper
 
   add one standby GPU for availability
@@ -992,7 +986,7 @@ about the same as the saturated GPU and needs no on-call rotation.
     monthly                              = $5,040   vs   $12,750   = 60% saving
 
   Hosted API, cheap tier ($1/$5 per MTok) — same measured quality bar
-    $85/day / 25M                        = $ 3.40 per M tokens   <- ties the saturated GPU
+    $85/day / 25M                        = $ 3.40 per M tokens   <- close to the active GPU cost
 ```
 
 **Why the utilization term is load-bearing.** Drop it and you bank a third of the win you were
@@ -1002,7 +996,7 @@ roughly 2% of capacity. The lesson generalizes past this case study — before c
 to a GPU bill, divide your daily token volume by 86,400 and check it against one GPU's ceiling first.
 
 **And check the baseline before you check the GPUs.** The last row is the uncomfortable one: at
-$3.40 versus $3.36 per M tokens, the cheap hosted tier and a fully saturated self-hosted A100 are a
+$3.40 versus $3.36 per M tokens, the cheap hosted tier and one self-hosted A100 at this load are a
 dead heat, and the API side of that tie carries no capacity planning, no standby GPU, and no
 3 a.m. page. Self-hosting still wins on the things a spreadsheet does not price — data residency,
 no vendor dependency, guaranteed capacity, custom fine-tunes — but at this volume it does not win
@@ -1096,7 +1090,7 @@ def route_request(prompt: str) -> str:
 
 **How do you benchmark and choose between vLLM, TGI, and llama.cpp for a specific workload?** Run the same workload (1000 requests, matching your production QPS and input/output length distribution) against each engine. Measure: throughput (tokens/sec), p50/p99 latency, GPU utilization, and peak memory. That measurement is the whole answer — do not carry a remembered percentage gap between vLLM and TGI into the decision, because it is a version-specific artifact that flips with releases. TGI wins on ease of deployment and broad model support, but weigh that against its archival: the repository went read-only on 2026-03-21, so its model coverage is frozen at `3.3.7` and a benchmark win today buys you no support for the architecture you adopt next quarter. llama.cpp wins on CPU/edge serving and quantized models (GGUF format). For A100 GPU serving at 50+ RPS: vLLM is the default choice; for < 10 RPS or CPU-only: llama.cpp with Q4_K_M quantization.
 
-**What is speculative decoding and which engine implements it most effectively?** Speculative decoding uses a small draft model (e.g., Llama-68M) to propose K tokens speculatively, then verifies all K with the large model in a single forward pass — accepting correct tokens and regenerating from the first mismatch. Throughput gain: 2-3× for short-output, repetitive tasks (code completion, structured extraction). vLLM supports speculative decoding natively, configured through a single JSON blob — `--speculative-config '{"method": "draft_model", "model": "<draft>", "num_speculative_tokens": 5}'` — or via the shorthand flags `--spec-method` / `--spec-model` / `--spec-tokens`, which are mutually exclusive with the corresponding keys inside `--speculative-config`. There is no published acceptance-rate threshold to memorize — the operating point is a function of your measured draft cost, not a constant. Log `speculative_tokens_accepted / speculative_tokens_proposed`, then derive your own break-even from `E[accepted] = (1 - a^(K+1)) / (1 - a)` against a draft tax of `1 + K x c`: at K=4 with a *measured* wall-clock draft cost of c ≈ 0.2 target passes per draft token, speculation only starts paying above a ≈ 0.45, and the net speedup peaks at K=4 before falling off. Tune against measured end-to-end TPOT, never against a remembered percentage.
+**What is speculative decoding and which engine implements it most effectively?** Speculative decoding uses a small draft model (e.g., Llama-68M) to propose K tokens speculatively, then verifies all K with the large model in a single forward pass — accepting correct tokens and regenerating from the first mismatch. Throughput gain: 2-3× for short-output, repetitive tasks (code completion, structured extraction). vLLM supports speculative decoding natively, configured through a single JSON blob — `--speculative-config '{"method": "draft_model", "model": "<draft>", "num_speculative_tokens": 5}'` — or via the shorthand flags `--spec-method` / `--spec-model` / `--spec-tokens`, which are mutually exclusive with the corresponding keys inside `--speculative-config`. There is no published acceptance-rate threshold to memorize — the operating point is a function of your measured draft cost, not a constant. Log `speculative_tokens_accepted / speculative_tokens_proposed`, then derive your own break-even from `E[emitted] = (1 - a^(K+1)) / (1 - a)` against a draft tax of `1 + K x c`: at K=4 with a *measured* wall-clock draft cost of c ≈ 0.2 target passes per draft token, speculation only starts paying above a ≈ 0.45. The best K depends on acceptance and cost. At a = 0.50 and c = 0.20, the model gives 1.25× at K = 1 or 2 and 1.08× at K = 4. Tune against measured end-to-end TPOT, never against a remembered percentage.
 
 ---
 

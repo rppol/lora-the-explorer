@@ -61,13 +61,13 @@ WebTransport runs each stream as its own QUIC stream, so a lost packet stalls on
 | * | Payload | Application data |
 
 ```
-header_bits  = FIN + RSV1-3 + Opcode + MASK + Payload_length
-header_bytes = header_bits / 8
+base_header_bits  = FIN + RSV1-3 + Opcode + MASK + Payload_length
+base_header_bytes = base_header_bits / 8
 ```
 
 **Stated plainly.** "The base header is two bytes, and the payload-length field is only seven bits — so two of its values are reserved as escapes that say 'the real length is in the next 2 or 8 bytes instead.'"
 
-That escape trick is the reason a protocol carrying gigabyte messages still costs two bytes to frame a chat message. The header is variable-length, sized to the message rather than to the worst case.
+A server frame with up to 125 payload bytes uses a two-byte header. Longer frames add a length field, and every client frame adds a four-byte masking key.
 
 | Symbol | What it is |
 |--------|------------|

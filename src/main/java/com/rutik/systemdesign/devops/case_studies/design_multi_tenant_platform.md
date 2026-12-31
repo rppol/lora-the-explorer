@@ -408,7 +408,7 @@ spec:
             matchLabels: { team: payments }
 ```
 
-The ordering matters as a *template* discipline: the tenancy controller renders `default-deny-all` and `allow-dns` in the same reconciliation as the namespace itself (§4.4's Kyverno `generate` rule can auto-inject both), so there is never a window where a namespace exists without both policies — an unfenced namespace, even for 60 seconds, is exactly the noisy-neighbor and lateral-movement risk this whole section exists to close.
+The controller creates the namespace, `default-deny-all`, and `allow-dns` in separate API writes. Hold workload admission until both policies exist. A Kyverno generate rule can create the policies, but it does not make those writes atomic.
 
 A NetworkPolicy stops at the cluster edge. Tenants whose services span two fleet clusters (an active-active pair, or a tenant split across regions) need the same allow-list expressed in the cross-cluster layer as well — Cilium ClusterMesh identities or a mesh's authorization policy — and the patterns for that live in [cross_cutting/multi_cluster_networking.md](cross_cutting/multi_cluster_networking.md). The rule does not change: a tenant reaches only its own services and the shared ingress, in every cluster it runs in.
 
@@ -621,7 +621,7 @@ cluster:                      closest thing to a "real" migration in the traditi
                               golden-path smoke test every new fleet cluster passes.
 ```
 
-The practical rule: **escalating a rung is a re-apply, not an in-place upgrade**, except for the namespace-to-node-pool case, which is genuinely in-place because it adds scheduling constraints without touching the API objects themselves. Any migration touching stateful data (a `PersistentVolumeClaim`) needs an explicit copy step regardless of which two rungs are involved, because a new API server — real or virtual — always means a new object identity for anything the syncer or cluster boundary re-creates rather than merely re-schedules.
+The practical rule: **escalating a rung is a re-apply, not an in-place upgrade**, except for the namespace-to-node-pool case, which is genuinely in-place because it adds scheduling constraints without touching the API objects themselves. Copy persistent data when the destination uses a separate API server and a new PVC. Keep the existing PVC when a workload moves to a dedicated node pool in the same cluster.
 
 ### 4.9 Cluster-per-tenant — the rung of last resort
 
@@ -638,12 +638,12 @@ Reuses the fleet cluster-provisioning path from [design_kubernetes_platform.md](
 - **Rationale:** The isolation-gap table in §2 shows each rung closes a specific gap at a specific cost; defaulting to the cheapest rung and escalating on evidence keeps the platform's aggregate cost close to the 80/12/7/1 distribution instead of inflating toward vCluster-for-everyone.
 - **Consequences:** Requires the platform to actually enforce the reason-code check at PR time (§3's onboarding flow), or "just in case" escalation requests creep the distribution upward over time — the single most common way a mature tenancy ladder degrades.
 
-### Decision 2 — vCluster distro: real `k8s`, not `k3s`, for CRD parity
+### Decision 2: vCluster `k8s` distro
 
-- **Decision:** Run the vCluster control plane on the `k8s` distro (real upstream `kube-apiserver`), not the lighter `k3s` distro vCluster also supports.
-- **Alternatives:** `k3s` — smaller footprint, faster to start, but historically diverges from upstream API behavior on some CRD and admission-webhook edge cases, which defeats the exact reason a tenant escalated to this rung (CRD parity with a real cluster).
+- **Decision:** Use the vCluster v0.38 `k8s` distro for upstream Kubernetes APIs.
+- **Chart support:** The v0.38 chart offers only `controlPlane.distro.k8s`.
 - **Rationale:** Tenants choosing vCluster over a namespace are choosing it specifically because they need cluster-admin/CRD semantics that behave like production; a distro that diverges from upstream reintroduces the gap this rung exists to close.
-- **Consequences:** Slightly higher per-tenant control-plane footprint than `k3s` would give; still an order of magnitude below a dedicated cluster (§2). Since the vCluster v0.38 chart the choice is made for you: `k8s` is the only `controlPlane.distro` left, so this decision matters only for fleets still on an older vCluster release.
+- **Consequences:** Allow for vCluster control-plane Pods in the host node budget (§2).
 
 ### Decision 3 — Sandboxed runtime is a per-pod `RuntimeClass`, not a separate tenancy rung
 
@@ -903,7 +903,7 @@ Dedicated control planes
 ($73/mo each)            $219/mo                  $292/mo                 $876/mo <- +200% vs held case
 ```
 
-The tenant-count growth alone (300 to 400, +33%) would be a routine, budgeted capacity increment. The drifted-distribution column is the same 400 tenants producing 2-3x the platform-overhead growth of the held column — which is exactly why §10's trigger signals track rung *share*, not absolute tenant count, and why the §5 Decision 5 reason-code gate is graded as a capacity control in this section, not merely a governance one.
+The tenant-count growth alone (300 to 400, +33%) would be a routine, budgeted capacity increment. From Year 0, drift adds 183 vCluster Pods versus 27 with fixed shares, or about 6.8 times the growth. Monthly control-plane fees grow by $657 versus $73, or 9 times as much — which is exactly why §10's trigger signals track rung *share*, not absolute tenant count, and why the §5 Decision 5 reason-code gate is graded as a capacity control in this section, not merely a governance one.
 
 ---
 
@@ -926,8 +926,8 @@ Without a `LimitRange`, one oversized container can legally consume the entire n
 When `policyTypes` is omitted, Kubernetes always applies `Ingress` and applies `Egress` only if the policy has at least one egress rule. `egress: []` has none, so the policy does the opposite of what its author meant: outgoing traffic stays open. Set `policyTypes: [Ingress, Egress]`. Even then, an empty `egress: []` also blocks DNS to CoreDNS on UDP/53, which must be explicitly allowed or every pod in the namespace loses name resolution (§4.3).
 
 **Q: Is PodSecurityPolicy still usable if a cluster is running an older Kubernetes version?**
-**Short:** No — it was removed in v1.25, not deprecated; there is no fallback to fall back to.
-`PodSecurityPolicy` was deprecated in v1.21 as a warning that migration was coming, then genuinely removed as an API in v1.25 — manifests referencing it fail with an unrecognized-kind error, not a warning (§9's war story). Pod Security Admission, stable since the same v1.25, is the only supported built-in replacement.
+**Short:** Kubernetes v1.24 can still serve PodSecurityPolicy, and v1.25 and later do not.
+Kubernetes through v1.24 can use `PodSecurityPolicy` when the admission plugin is enabled. For clusters on v1.25 or later, use Pod Security Admission and convert the policy to namespace labels and any additional policy rules you need.
 
 **Q: When do you reach for a dedicated node pool instead of just bumping a tenant's ResourceQuota?**
 **Short:** When the noisy-neighbor problem is about the shared pool's physical capacity, not any one tenant's declared ceiling.
@@ -950,8 +950,8 @@ Namespace-proportional allocation (via OpenCost) treats the vCluster's host name
 That distribution (§2) is what a platform converges to when rung placement is driven by the two-question decision framework (§5) rather than tenant preference; a materially higher vCluster or dedicated-cluster share without a matching rise in genuine CRD-need or regulatory tenants means the escalation gate has stopped being enforced (§9, §10).
 
 **Q: Does closing the kernel-isolation gap (node-pool or sandboxed runtime) also close the control-plane gap, or vice versa?**
-**Short:** No — they are orthogonal; closing one buys nothing toward the other.
-A dedicated node pool stops a tenant's pods from sharing a kernel with another tenant, but does nothing about shared CRDs, cluster-scoped RBAC, or API-server availability; a vCluster gives an isolated control plane while its pods still run on the same shared kernel as everyone else unless separately paired with rung 2 or §4.7. Only a dedicated cluster closes both simultaneously, which is exactly why it is the most expensive rung.
+**Short:** A dedicated node pool isolates the workload kernel, and a vCluster provides separate Kubernetes APIs.
+A dedicated node pool stops a tenant's pods from sharing a kernel with another tenant, but does nothing about shared CRDs, cluster-scoped RBAC, or API-server availability; a vCluster gives an isolated control plane while its pods still run on the same shared kernel as everyone else unless separately paired with rung 2 or §4.7. A vCluster on a dedicated node pool addresses both tenant isolation gaps. It still depends on the host control plane.
 
 **Q: What is the single most common way a "we have default-deny NetworkPolicy" claim turns out to be false in an audit?**
 **Short:** Missing or wrong `policyTypes`, or an egress-deny that also silently blocks DNS.

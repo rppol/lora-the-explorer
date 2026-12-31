@@ -44,7 +44,7 @@ These are not strawmen. Every one of them is what a competent engineer does unde
 | Anti-method | What it looks like | Why it feels right | How it fails |
 |---|---|---|---|
 | **Streetlight** | Open the tool you know best. Java person opens a profiler, DBA opens `pg_stat_statements`, SRE opens the Grafana board they built. | You get data fast, and the data is real. | The tool defines the search space. A CPU profiler cannot see a 900ms IO wait, so an IO-bound service profiles as "60% in Jackson" and you spend a sprint on serialization. |
-| **Blame someone else** | "It is the database." "It is the network." "It is the client retrying." Ticket moves to another team. | It is often *true* — 30-40% of the time it really is the datastore. | Latency is transitive: an upstream thread-pool stall inflates every downstream timing. The receiving team measures, finds nothing, bounces it back. Mean time to resolution goes up by the round-trip time of the org chart, typically 2-5 days per hop. |
+| **Blame someone else** | "It is the database." "It is the network." "It is the client retrying." Ticket moves to another team. | It is often *true* — 30-40% of the time it really is the datastore. | An upstream thread-pool stall adds time before the downstream call begins. The receiving team measures, finds nothing, bounces it back. Mean time to resolution goes up by the round-trip time of the org chart, typically 2-5 days per hop. |
 | **Ad-hoc checklist** | A runbook of 30 things somebody once found. "Check heap. Check pool. Check disk. Check DNS." | It is written down, so it feels rigorous. | It has no theory of coverage, so it cannot tell you what it *did not* check. It also decays — the list is a fossil record of last year's outages, and its ordering is by memorability, not by discriminating power. |
 | **Drill-down without a hypothesis** | Start at the top metric, expand the widest bar, repeat. Nine levels later you are reading `Unsafe.park`. | Feels like progress; each click reveals something new. | The widest bar is not the causal one — it is usually just where the work legitimately happens. Without a hypothesis there is no stopping rule, so you descend until you run out of time and report "it is in the JDBC driver", which is true and useless. |
 | **Tool-first tuning** | Change GC flags, bump the pool, raise `worker_connections`, redeploy, look at the graph. | Sometimes it works, and it is fast. | It is A/B testing against noise. With no model, a coincidental traffic dip reads as a win, and you have permanently added a flag nobody can justify. Every legacy service's flag soup was built this way. |
@@ -82,7 +82,7 @@ The single most common analytical error is treating a correlated metric as a cau
 | Disk `%util` | **Trap** | On NVMe, `%util` from `iostat` is meaningless — it saturates at 100% while the device is nowhere near capacity. Use latency and queue depth (`aqu-sz`, `await`) instead |
 | Network bandwidth | **Rarely either** | Almost never the constraint inside a datacentre; packet loss and RTT are |
 
-**The test for a cause metric**: can you state a mechanism *and* a quantitative prediction? "The pool has 20 connections, each request holds one for 280ms, we serve 112 rps per node, so Little's Law says we need 31.5 — we are 11.5 short, and queueing at that shortfall explains ~2.4s of the 3.2s." That is a cause. "DB CPU is high" is not, because it predicts nothing.
+**The test for a cause metric**: can you state a mechanism *and* a quantitative prediction? "The pool has 20 connections, each request holds one for 280ms, we offer 112.5 requests per second per node, so Little's Law says we need 31.5 connections for that rate. The pool has 20. Measured acquire p99 is 2.38s." That is a cause. "DB CPU is high" is not, because it predicts nothing.
 
 ### 4.4 The Depth Ladder — and Where to Stop
 
@@ -101,7 +101,7 @@ STOP at the first layer where the fix is cheaper than the next measurement.
 Roughly 85% of production performance work terminates at layer 2 or 3.
 ```
 
-Each rung costs roughly 3-10x the one above it, and the population of problems shrinks faster than that. That asymmetry *is* the stopping rule: descend only when the layer above has produced a specific, falsified-elsewhere hypothesis that points down.
+Use the cheaper checks to locate the delay before you run a more expensive check.
 
 **The hardware rule.** Going to layer 6 — cache line behaviour, false sharing, NUMA locality — is correct only when **all three** hold:
 
@@ -457,7 +457,7 @@ public List<Order> findByUser(long userId) {
 
 **Averaged away the incident.** A payments team's dashboard graphed `avg(response_time)` at 1-minute resolution. A 4-second stall every 30 seconds — affecting roughly 1.5% of requests — showed as a 60ms bump on a 45ms average. Users saw a 4-second checkout hang; the graph said everything was fine. It went unnoticed for **eleven weeks** and was found only when a customer sent a screen recording. Percentiles from histogram buckets, at 10-second resolution, made it obvious in one panel. An average is a summary of the requests you do not care about.
 
-**Blamed the database, bought the database (real, ~$14k/month).** Checkout p99 3.2s, DB CPU 70%, so the team resized RDS from `db.r6g.2xlarge` to `db.r6g.8xlarge`. DB CPU fell to 22%. **p99 did not move.** The DB was serving every query in under 4ms the whole time; the 3.2s was queueing in the application's connection pool, upstream of the database (this is §14). The upgrade ran for four months before anyone reverted it. **Causality has a direction, and a busy downstream is the *expected* consequence of an upstream stall, not evidence of its cause.**
+**Blamed the database, bought the database (real, ~$14k/month).** Checkout p99 3.2s, DB CPU 70%, so the team resized RDS from `db.r6g.2xlarge` to `db.r6g.8xlarge`. DB CPU fell to 22%. **p99 did not move.** The database p99 remained at 4 ms. The 3.2 s came from queueing in the application’s connection pool (§14). The upgrade ran for four months before anyone reverted it. **Causality has a direction, and a busy downstream is the *expected* consequence of an upstream stall, not evidence of its cause.**
 
 **Profiled the wrong process.** An engineer profiled the JVM at 90% CPU on a node where the *actual* latency came from the sidecar proxy's TLS handshakes. The JVM was busy because it was healthy and doing work. Rule: confirm the guilty process from the trace before profiling anything, and remember that in a mesh, `container` is not `pod`.
 
@@ -495,12 +495,12 @@ Not open a profiler. First, confirm the symptom against a baseline — the same 
 **Q: Why is "it's the database" a bad first answer even though it is often right?**
 **Short:** The datastore absorbs every upstream stall, so a busy database is the expected consequence of a slowdown as often as it is the cause.
 
-The datastore genuinely is the proximate cause maybe a third to 40% of the time, since it is the shared, stateful, hardest-to-scale tier. That base rate is the problem: a guess right 40% of the time is wrong 60% of the time, and acting on it costs an instance resize and weeks. Latency is transitive — if a thread pool upstream stalls, every downstream timing inflates, so the database looks guilty for a problem entirely above it. The discriminating test is cheap: look at the database's own served-query latency, not its CPU. If queries return in 4ms throughout the incident, the database is innocent no matter how busy it is. Prove the causal direction with a number before you spend money.
+The datastore genuinely is the proximate cause maybe a third to 40% of the time, since it is the shared, stateful, hardest-to-scale tier. That base rate is the problem: a guess right 40% of the time is wrong 60% of the time, and acting on it costs an instance resize and weeks. An upstream thread-pool stall can raise end-to-end latency while database query latency stays flat. The discriminating test is cheap: look at the database's own served-query latency, not its CPU. Compare database timings in slow traces with the database’s usual query latency. Prove the causal direction with a number before you spend money.
 
 **Q: What is the difference between a symptom metric and a cause metric?**
 **Short:** A cause metric comes with a mechanism and a quantitative prediction of how the symptom responds, while a symptom metric only correlates.
 
-Request p99 latency and error rate are symptoms by construction — they are sums of everything. CPU utilization is ambiguous: 95% on a batch job is the goal, 95% with a run queue of 40 is a cause. Connection pool wait time, GC pause duration and lock acquire time on a named monitor are causes because each names a specific mechanism. The test is whether you can state a prediction that could fail: "the pool holds 20, each request holds a connection 280ms, we serve 112 rps per node, Little's Law needs 31.5, so we are 11.5 short" is a cause, because measuring an acquire wait of zero would kill it. "DB CPU is high" predicts nothing and therefore cannot be wrong, which is why it is useless.
+Request p99 latency and error rate are symptoms by construction — they are sums of everything. CPU utilization is ambiguous: 95% on a batch job is the goal, 95% with a run queue of 40 is a cause. Connection pool wait time, GC pause duration and lock acquire time on a named monitor are causes because each names a specific mechanism. The test is whether you can state a prediction that could fail: "the pool holds 20, each request holds a connection 280ms, we offer 112.5 requests per second per node, Little's Law needs 31.5, so we are 11.5 short" is a cause, because measuring an acquire wait of zero would kill it. "DB CPU is high" predicts nothing and therefore cannot be wrong, which is why it is useless.
 
 **Q: When do you reach for USE and when for RED?**
 **Short:** RED tells you which service is unhealthy, USE tells you which resource inside it is the constraint, so you run RED first and USE second.
@@ -555,7 +555,7 @@ A CPU profiler samples on-CPU time only, so a service spending 900ms per request
 **Q: How does Little's Law help you decide between adding threads and fixing latency?**
 **Short:** Little's Law gives required concurrency as throughput times latency, showing that halving hold time halves the resource need without pushing load downstream.
 
-`L = lambda x W`. At 112 rps per node holding a connection for 280ms, you need 31.5 connections busy on average — so a pool of 20 is the constraint and a Tomcat pool of 200 is not. That single calculation identifies which of your many pools is actually binding. The two levers are not equivalent: raising the pool multiplies concurrent load on whatever is downstream, usually the database, which has its own connection ceiling and will simply move the queue. Shrinking `W` reduces `L` for free. Always attack `W` first — get the remote call out of the transaction, add the index, drop the payload — and treat raising the pool as the fallback you take only when the hold time is irreducible.
+`L = lambda x W`. At 112.5 requests per second per node, holding a connection for 280ms, you need 31.5 connections busy on average — so a pool of 20 is the constraint and a Tomcat pool of 200 is not. That single calculation identifies which of your many pools is actually binding. The two levers are not equivalent: raising the pool multiplies concurrent load on whatever is downstream, usually the database, which has its own connection ceiling and will simply move the queue. Shrinking `W` reduces `L` for free. Always attack `W` first — get the remote call out of the transaction, add the index, drop the payload — and treat raising the pool as the fallback you take only when the hold time is irreducible.
 
 **Q: What are the Four Golden Signals and how do they differ from RED?**
 **Short:** The Four Golden Signals are RED plus saturation, and their real contribution is the rule to page on symptoms rather than on causes.
@@ -580,7 +580,7 @@ Done properly, you start at a high-level symptom, form a hypothesis about which 
 **Q: What is the blame-someone-else anti-method and what does it cost?**
 **Short:** It is routing the ticket to another team on a plausible correlation, which adds days per hop because latency is transitive across service boundaries.
 
-"It is the database", "it is the network", "it is the client retrying" are all frequently true, which is what keeps the anti-method alive. The structural problem is that an upstream stall inflates every downstream timing, so the evidence pointing at the next team downstream is produced by the incident itself regardless of cause. The receiving team measures their own service, correctly finds it healthy, and bounces it back — typically two to five days per round trip, and organizational trust degrades each time. The discipline is to hand over only with a discriminating measurement attached: not "your service looks slow" but "your service's own served latency rose from 4ms to 900ms starting at 14:02, here are ten trace IDs". If you cannot produce that, you have not finished your half.
+"It is the database", "it is the network", "it is the client retrying" are all frequently true, which is what keeps the anti-method alive. The structural problem is that an upstream stall can raise total request latency while downstream timings stay flat. The receiving team measures their own service, correctly finds it healthy, and bounces it back — typically two to five days per round trip, and organizational trust degrades each time. The discipline is to hand over only with a discriminating measurement attached: not "your service looks slow" but "your service's own served latency rose from 4ms to 900ms starting at 14:02, here are ten trace IDs". If you cannot produce that, you have not finished your half.
 
 **Q: How do you pick a method when you do not own the resource, as with a managed cloud service?**
 **Short:** Run USE on the client side instead, treating your connection pool, request queue, timeouts and retries as the resources you can observe.
@@ -661,9 +661,7 @@ shortfall            = 11.5  ->  a permanent queue, growing under any burst
 
 ```java
 // BROKEN: a database connection is pinned for the whole remote call.
-// Hold time = DB work (12ms) + fraud HTTP p99 (1800ms). The pool is a
-// 20-slot semaphore, so this caps checkout throughput at 20/1.812 = 11 rps
-// per node against an offered load of 112.
+// At a 280 ms mean hold time, 20 slots support about 71 checkouts/s.
 @Transactional
 public Order placeOrder(Cart cart) {
     Order order = orderRepo.save(Order.from(cart));   // connection acquired here
@@ -691,8 +689,8 @@ public Order placeOrder(Cart cart) {
 
 **Predicted before deploying** (this is the part that matters): hold time falls from 280ms to ~12ms, so `L = 112.5 x 0.012 = 1.35` connections — the pool of 20 stops being the constraint with a margin of 15x, `pending` goes to 0, and p99 becomes roughly the fraud call's own p99 plus DB time, around 1.85s. Since 1.85s is still over the 400ms SLO, a second change was queued in the same plan: make the fraud check asynchronous with a 150ms inline budget and a fallback to post-hoc review.
 
-**Result.** After the transaction fix: `pending` 38 → 0, acquire p99 2,380ms → 1.4ms, checkout p99 3.2s → 1.79s. After the async fraud change: p99 → **180ms**, inside SLO. The RDS instance was reverted to `r6g.2xlarge`, recovering $14k/month, with DB CPU settling at 47% — five points above the original baseline, all of it legitimate growth.
+**Result.** After the transaction fix: `pending` 38 → 0, acquire p99 2,380ms → 1.4ms, checkout p99 3.2s → 1.79s. After the async fraud change: p99 → **180ms**, inside SLO. The RDS instance was reverted to `r6g.2xlarge`, recovering $14k/month, with DB CPU settling at 47%, two percentage points above the original baseline.
 
-**What the method bought.** The database was never the cause and never even looked at a query it could not serve in 4ms. Every metric that pointed at it was real and correlated; none of them was causal. The step that broke the case was the cheapest one in the whole investigation — reading twenty slow traces and noticing a gap *before* the first span, which cost about four minutes and eliminated the entire downstream tier. The step that made the fix defensible was Little's Law, because it produced a prediction (`1.35` connections needed) that the deploy could have falsified and did not.
+**What the method bought.** Database spans in the slow traces lasted 3 to 5 ms, and database p99 stayed at 4 ms. Every metric that pointed at it was real and correlated; none of them was causal. The step that broke the case was the cheapest one in the whole investigation — reading twenty slow traces and noticing a gap *before* the first span, which cost about four minutes and eliminated the entire downstream tier. The step that made the fix defensible was Little's Law, because it produced a prediction (`1.35` connections needed) that the deploy could have falsified and did not.
 
 **Eliminations recorded in the postmortem**: GC (190ms pause/min, flat through the window), CPU (34%), heap (41% after full GC), Tomcat thread pool (61/200), database served latency (p99 4ms, unchanged before, during and after the RDS resize). Three months later a similar spike hit a sibling service; the on-call engineer read that list, skipped straight to `hikaricp_connections_pending`, and closed it in nine minutes.

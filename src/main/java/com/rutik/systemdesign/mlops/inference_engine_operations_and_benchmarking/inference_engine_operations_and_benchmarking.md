@@ -72,8 +72,7 @@ checks that the new release did not move the knee left and did not change the an
 
 **Why it matters.** Replica count is load divided by goodput per replica. A goodput number that is
 20% too low buys 25% too many GPUs, and one that is 20% too high leaves the fleet 17% short at peak.
-On a fleet of 64 H100s running all year (560,640 GPU-hours), 20% is about 112,000 GPU-hours, or 112,000 x R at a rate of R per
-GPU-hour.
+For a 64-H100 baseline running all year, a 20% goodput underestimate adds about 140,000 GPU-hours at 25% extra capacity, before rounding.
 
 **Key insight.** Peak throughput, measured by firing every request at once, is the one number that
 does not answer the provisioning question. The provisioning number comes from an open-loop sweep
@@ -350,8 +349,7 @@ vllm bench serve --model llama-70b \
   --num-prompts 1000
 ```
 
-Four defects. `--request-rate` defaults to `inf`, so all 1,000 requests arrive at once and every
-latency printed is queueing (the default itself is covered in
+Four defects. `--request-rate` defaults to `inf`, so the client issues requests without pacing. Timings still include prefill and decode as applicable (see the default in
 [vLLM Deep Dive](../../llm/vllm_deep_dive/vllm_deep_dive.md)). Fixed lengths remove the variance
 continuous batching feeds on. The 1,024/128 shape drops the long tail of the §6.2 spec (input p90
 6,100, output p90 610), which is what fills the KV cache. No goodput SLO is set, so the run reports
@@ -373,8 +371,7 @@ vllm bench serve \
 ```
 
 `--burstiness 0.6` draws gaps from a gamma distribution with shape 0.6, burstier than Poisson
-(shape 1.0). 4,800 prompts at 8 req/s is a 10-minute step. The same step in the engine-neutral
-tools:
+(shape 1.0). 4,800 prompts at 8 req/s is a 10-minute step. Two related runs use engine-neutral tools. GuideLLM sweeps rates, and this AIPerf run uses an ITL threshold. Match the arrival process and latency metric before comparing goodput.
 
 ```bash
 guidellm run \
@@ -1015,8 +1012,7 @@ one vLLM replica on the same node type, same day, three repeats per step:
 | 8 | 5.9 | 7.4 | 720 | 230 |
 | 10 | 4.4 | 6.1 | 1,900 | 410 |
 
-TGI's knee was near 6 req/s (6 x 9 = 54, which is why the fleet had 9 replicas). vLLM's was near
-8 req/s. The difference came mostly from prefix caching: vLLM's hit rate during the replay reached
+Nine TGI replicas at the 6 req/s offered step receive 54 req/s and deliver 50.4 good req/s. The best sampled TGI goodput is 5.9 req/s per replica at 8 offered req/s. vLLM reaches 7.4 good req/s there. The difference came mostly from prefix caching: vLLM's hit rate during the replay reached
 0.60, close to the computed 0.62. Run-to-run spread was 2.8%.
 
 **Step 4: accuracy and numerics.** The release eval set has 2,400 items in 9 slices. Eight slices

@@ -7,8 +7,8 @@
 A goroutine is not a thread. It is a `runtime.g` struct — roughly 400 bytes of bookkeeping — plus a
 **2 KB stack allocated on the heap**, and the Go runtime multiplexes an unbounded number of them onto
 a small, fixed set of operating-system threads. `go f()` costs about the same as a small heap
-allocation. `pthread_create` costs a syscall, a page-table update, and a **~1 MB stack reservation**
-that the kernel will honour whether the thread uses it or not. That single ratio — 2 KB against 1 MB,
+allocation. A pthread with a 1 MiB stack reserves that address space even if it uses
+fewer pages. That single ratio, 2 KiB against 1 MiB,
 roughly 500x — is why a Go program can hold a million concurrent connections in one process and a
 thread-per-connection C or pre-Loom Java program cannot.
 
@@ -20,8 +20,8 @@ every OS thread a lock-free local run queue, lets an idle thread steal work from
 the runtime detach a thread that has wandered into a blocking syscall without stalling the CPU it was
 occupying.
 
-Around that core sit four mechanisms that only ever surface at 3am. **`sysmon`**, a threadless monitor
-loop, retakes a P from a thread stuck in a syscall for more than 20 microseconds and preempts a
+Around that core sit four mechanisms that only ever surface at 3am. **`sysmon`**, a monitor
+loop on its own thread that needs no P, can retake a P during a syscall and preempt a
 goroutine that has been running for more than 10 milliseconds. **Asynchronous preemption** `[1.14]`
 delivers a `SIGURG` signal to make that preemption possible even inside a tight loop that never calls a
 function — the fix for a class of hang that used to freeze whole programs. The **netpoller** parks a
@@ -43,7 +43,7 @@ This module is about all four. Target version is **Go 1.27** (released 2026-08-1
 **Mental model:** a P is a *licence to burn CPU on Go code*. There are exactly `GOMAXPROCS` licences.
 An M without a licence cannot run Go, so it either sleeps or blocks in the kernel. Because the licence
 count is fixed and small, the runtime can afford to give each licence its own **lock-free 256-entry run
-queue** — the fast path of `go f()` is a bounds check and a store, with no atomic and no lock at all.
+queue** — the fast path of `go f()` is a few atomic operations on that P's own data, with no lock at all.
 
 **Why it matters:** every practical goroutine question reduces to "did that block cost me a P or a
 thread?" Blocking on a channel, a mutex, a `time.Sleep`, or a network read costs neither — the goroutine
@@ -98,7 +98,7 @@ why `GOMAXPROCS=8` and 60 live OS threads are perfectly consistent with each oth
 
 **4. Blocking on a runtime primitive parks the goroutine; blocking in the kernel parks the thread.**
 `gopark` moves a G to `_Gwaiting`, hands the M straight back to `schedule()`, and costs roughly the
-same as a function call. `entersyscall` keeps the G glued to the M and puts the P into `_Psyscall`,
+same as a function call. `entersyscall` keeps the G glued to the M, moves the G to `_Gsyscall` and leaves the P attached,
 where `sysmon` may take it away.
 
 **5. Preemption is asynchronous and signal-based.** `[1.14]`
@@ -134,8 +134,8 @@ process exits.
 
 | Location | Capacity | Cost to take from | Fairness role |
 |---|---|---|---|
-| `P.runnext` | 1 | Single atomic load | Cache locality: the goroutine you just woke runs next |
-| `P.runq` (local) | 256 | Lock-free ring buffer, no atomic in the common case | The hot path |
+| `P.runnext` | 1 | One compare-and-swap | Cache locality: the goroutine you just woke runs next |
+| `P.runq` (local) | 256 | Lock-free ring buffer, one compare-and-swap that rarely has a rival | The hot path |
 | `sched.runq` (global) | Unbounded linked list | Needs `sched.lock` | Overflow target and starvation escape hatch |
 | Netpoller ready list | Unbounded | `netpoll()` — one `epoll_wait` | Where I/O completions arrive |
 | Another P's `runq` | — | Work stealing takes half | Load balancing across cores |
@@ -146,7 +146,7 @@ process exits.
 |---|---|---|---|---|---|
 | **Runtime park** | channel send/recv, `sync.Mutex`, `time.Sleep`, `WaitGroup.Wait` | `gopark` → `_Gwaiting` | Kept, immediately runs the next G | Keeps running Go | Zero |
 | **Network I/O** | `conn.Read`, `conn.Write` | Parked on the netpoller → `_Gwaiting` | Kept | Keeps running Go | Zero |
-| **Blocking syscall** | `os.File.Read` on Linux, `getrandom`, most of `syscall` | `_Gsyscall`, glued to the M | Released to another M if the call exceeds ~20 µs | Blocked in the kernel | One thread, for the duration |
+| **Blocking syscall** | `os.File.Read` on Linux, `getrandom`, most of `syscall` | `_Gsyscall`, glued to the M | Stays attached at regular syscall entry. Sysmon can retake it later | Blocked in the kernel | One thread, for the duration |
 | **cgo call** | `C.compute()`, glibc DNS resolution | `_Gsyscall`, glued to the M | Same handoff rule as a syscall | Blocked in C | One thread, for the duration |
 
 That table is the module in one page. The first two rows are why Go scales; the last two are why your
@@ -280,16 +280,15 @@ other into `runnext` and total starvation of everything in the global queue.
 
 ```mermaid
 xychart-beta
-    title "Kilobytes reserved per unit of concurrency"
-    x-axis ["Goroutine (2 KB stack)", "JVM virtual thread (~4 KB)", "Linux pthread (1 MB)"]
-    y-axis "Kilobytes" 0 --> 1100
+    title "Stack space per unit of concurrency"
+    x-axis ["Goroutine (2 KiB stack)", "JVM virtual thread (~4 KiB)", "pthread (1 MiB example)"]
+    y-axis "KiB" 0 --> 1100
     bar [2, 4, 1024]
 ```
 
-A pthread reserves 512x what a goroutine allocates. The comparison is not entirely fair — the pthread's
-megabyte is *virtual* address space and only the touched pages become resident — but the reservation is
-what exhausts a 32-bit address space and what the kernel accounts for, and it is why thread pools exist
-at all.
+A 1 MiB pthread stack reserves 512 times the initial goroutine stack size. Including the
+`g` struct cuts the ratio to about 428. The pthread reserves virtual address space.
+Only the pages it touches become resident.
 
 ### Diagram 5: syscall handoff
 
@@ -302,10 +301,10 @@ sequenceDiagram
     participant M3 as Thread M3
 
     G->>M2: calls os.File.Read
-    M2->>P0: entersyscall, mark P0 as Psyscall
-    M2->>M2: blocked in the kernel, no P held
+    M2->>P0: entersyscall, G9 to Gsyscall, P0 stays attached
+    M2->>M2: blocks in the kernel, P0 still attached
     Note over SM: retake loop wakes every 20us to 10ms
-    SM->>P0: still in Psyscall past 20us
+    SM->>P0: sysmon can retake P0 on a later pass
     SM->>M3: handoffp, wake an idle M or create one
     M3->>P0: acquires P0 and resumes other goroutines
     M2-->>G: kernel returns the bytes
@@ -313,8 +312,8 @@ sequenceDiagram
     M2->>G: park G9 as runnable, M2 goes to the idle list
 ```
 
-The point of the handoff is that P0 spent about 20 microseconds idle rather than the full duration of a
-disk read. The cost is that the process now owns one more OS thread, permanently, on the idle M list.
+After the handoff, P0 can run other goroutines while M2 waits for the disk read. The runtime
+can wake an idle thread or start one to run P0.
 
 ---
 
@@ -392,7 +391,7 @@ if gp == nil && pp.schedtick%61 == 0 && sched.runqsize > 0 {
 
 Without this, a pair of goroutines that keep waking each other into `runnext` would hold a P forever and
 anything sitting in the global queue — including goroutines pushed there by `runqputslow` — would never
-run. 61 is prime specifically so that it does not resonate with any periodic pattern in the workload.
+run. 61 is prime, so the check stays in step only with a pattern whose period is a multiple of 61.
 It is a starvation bound, not a fairness guarantee: on a busy P the global queue is still drained one
 goroutine per 61 scheduling decisions.
 
@@ -423,7 +422,7 @@ the program is idle. Each pass it:
 1. Runs `netpoll()` if nobody has polled in the last 10 ms, and injects ready goroutines into the global
    queue.
 2. Calls `retake()`, which walks every P:
-   - a P in `_Psyscall` for more than **20 µs** (one `sysmon` tick) has its P handed off via `handoffp`;
+   - Sysmon can retake a P whose goroutine remains in `_Gsyscall` and pass it to `handoffp`.
    - a P in `_Prunning` whose current goroutine has held it for more than **10 ms** is marked for
      preemption via `preemptone`.
 3. Forces a GC if none has run for **2 minutes**.
@@ -511,10 +510,9 @@ halved, so a goroutine that once needed 1 MB does not hold it forever.
 
 ### 6.9 `GOMAXPROCS`, containers, and the CFS throttle `[1.25]`
 
-Before Go 1.25 the default was `runtime.NumCPU()`, which on Linux reports the *host's* CPU count from
-the scheduler affinity mask — it has never known anything about cgroup CPU **bandwidth** limits. Put
-that binary in a Kubernetes pod with `limits.cpu: 500m` on a 64-core node and you got 64 Ps competing
-for half a core:
+Before Go 1.25 the default was `runtime.NumCPU()`. On Linux, that counts the logical
+CPUs in the process's affinity mask without applying the cgroup bandwidth limit. A pod with 64 available logical CPUs and a `500m` limit therefore
+ran 64 Ps on a half-core quota:
 
 ```
   cgroup quota:  cpu.max = "50000 100000"   -> 50 ms of CPU per 100 ms period = 0.5 CPU
@@ -526,19 +524,20 @@ for half a core:
     => p99 latency picks up a ~99 ms cliff, every period, forever
     => GC assist and mark workers are scaled to 64 Ps and thrash the same quota
 
-  Go 1.25 default:  GOMAXPROCS = ceil(0.5) = 1     (never below 1)
-    1 goroutine runs at a time, quota is consumed evenly across the period
-    throttling drops to near zero
+  Go 1.25 default with at least two available logical CPUs: GOMAXPROCS = 2
+    at most 2 goroutines run at a time, so the quota lasts 50/2 = 25 ms at full demand
+    a short burst fits in the quota; only sustained full demand is still throttled
 ```
 
 Go 1.25 changed the default on Linux to consider the cgroup CPU bandwidth limit and use it when it is
-lower than the logical CPU count, and — on **all** operating systems — to periodically re-check and
-update `GOMAXPROCS` when the available CPUs or the cgroup limit change. Both behaviours switch off
+lower than the available logical CPU count, with a quota-derived minimum of 2. The CPU
+affinity mask can still bring the default below 2. The runtime also checks for changes
+in available CPUs and the cgroup limit. Both behaviours switch off
 automatically if you set the `GOMAXPROCS` environment variable or call `runtime.GOMAXPROCS`, and can be
 disabled explicitly with `GODEBUG=containermaxprocs=0` and `GODEBUG=updatemaxprocs=0`.
 
 Two operational details. The runtime uses the CPU **limit**, never the CPU **request** — a pod with a
-request and no limit still sees the whole node. And `runtime.SetDefaultGOMAXPROCS()` `[1.25]` restores
+request and no bandwidth limit uses the available CPU count. And `runtime.SetDefaultGOMAXPROCS()` `[1.25]` restores
 the automatic default, which is how you undo an inherited `GOMAXPROCS` env var from a base image
 without knowing what value to write.
 
@@ -665,7 +664,7 @@ buffer.
 
 | Dimension | Goroutine | Linux pthread | JVM virtual thread | Python `asyncio` task |
 |---|---|---|---|---|
-| Initial stack | 2 KB heap, grows by copying | ~1 MB reserved, fixed | ~few KB heap continuation, grows | No stack; a coroutine frame |
+| Initial stack | 2 KB heap, grows by copying | Fixed reservation, 1 MiB in this example | ~few KB heap continuation, grows | Coroutine frame |
 | Creation cost | ~150–250 ns | ~10–20 µs | ~1 µs | ~1 µs |
 | Scheduler | Runtime GMP, work-stealing | Kernel CFS/EEVDF | JVM `ForkJoinPool` | Single-threaded event loop |
 | Parallelism | `GOMAXPROCS` cores | All cores | All cores | **One** core (until free-threading) |
@@ -776,7 +775,7 @@ func main() {
     // default. This one line restores it.
     runtime.SetDefaultGOMAXPROCS() // [1.25]
     log.Printf("GOMAXPROCS=%d NumCPU=%d", runtime.GOMAXPROCS(0), runtime.NumCPU())
-    // GOMAXPROCS=1 NumCPU=64
+    // GOMAXPROCS=2 NumCPU=64 with a half-core quota and 64 available CPUs.
     srv := newServer()
     log.Fatal(srv.ListenAndServe())
 }
@@ -935,11 +934,11 @@ for the kernel-side model this whole design is built to avoid, and
 ## 12. Interview Questions with Answers
 
 **Q: What does a goroutine actually cost compared with an OS thread?**
-**Short:** About 2.4 KB up front — a roughly 400-byte struct plus a 2 KB heap stack — against roughly 1 MB of reserved stack for a pthread.
+**Short:** A goroutine starts with about 2,448 bytes for its stack and struct, compared with a pthread's stack reservation of 1 MiB in this example.
 
 The runtime allocates a `g` struct (usually recycled from a per-P free list) and a 2 KB stack that grows
 by copying. Creation is on the order of 150–250 ns with no syscall, against roughly 10–20 µs for
-`pthread_create`, which needs a syscall and a 1 MB stack reservation. The practical consequence is
+creating a pthread. This example uses a 1 MiB pthread stack reservation. The practical consequence is
 arithmetic: a million goroutines is about 2.45 GB and runs on ordinary hardware, while a million threads
 would need about 1 TB of stack reservation and cannot exist. Quote the ratio, not the absolute numbers,
 and measure creation cost on your own box before putting it in a design doc.
@@ -950,7 +949,7 @@ and measure creation cost on your own box before putting it in a design doc.
 Go's pre-1.1 scheduler did map goroutines straight onto threads with one global run queue guarded by one
 mutex, and it did not scale past a handful of cores. Introducing P gives every thread that is running Go
 code its own 256-entry ring buffer, its own memory allocator cache, its own timer heap and its own defer
-pool, which turns `go f()` into a bounds check and a store. P also gives the runtime something to *hand
+pool, which turns `go f()` into a few atomic operations on local data. P also gives the runtime something to *hand
 off*: when a thread blocks in the kernel it releases its P, so the CPU slot moves to a different thread
 without the blocked goroutine having to move. And because Ps are a fixed small array, work stealing has
 a bounded, enumerable set of victims to choose from.
@@ -968,12 +967,12 @@ your code must retry them, and short regions inside the runtime and in hand-writ
 non-preemptible by design.
 
 **Q: What happens to the P when a goroutine makes a blocking syscall?**
-**Short:** The P is marked Psyscall and, if the call runs longer than about 20 microseconds, sysmon hands it to another thread.
+**Short:** A regular `entersyscall` keeps the P attached initially, and sysmon can retake it on a later pass.
 
-`entersyscall` records that the M is leaving Go code and puts its P into `_Psyscall` without releasing it
+`entersyscall` records that the M is leaving Go code and moves the goroutine to `_Gsyscall` without releasing the P
 — that optimism is deliberate, because a fast syscall returning in under a microsecond can reclaim the
-same P with no coordination at all. If `sysmon`'s retake loop sees the P still in `_Psyscall` on a later
-tick, it calls `handoffp`, which wakes an idle M or creates a fresh one to take the P over. When the
+same P with no coordination at all. If `sysmon`'s retake loop sees the goroutine still in `_Gsyscall` on a later
+tick, it can retake the P and call `handoffp` so another M can use it. When the
 original syscall finally returns, `exitsyscall` finds its P gone, so the goroutine goes back on a run
 queue and the now-Pless thread parks on the idle M list. The visible cost is a permanently larger thread
 count, which is why a service doing heavy file I/O can show hundreds of threads at `GOMAXPROCS=8`.
@@ -997,7 +996,7 @@ Two goroutines that keep waking each other land in the `runnext` slot each time,
 forever without ever touching its local queue, let alone the global one. Meanwhile the global queue
 holds anything that overflowed a full local queue, everything injected by `sysmon` from the netpoller,
 and every goroutine that called `Gosched`. The check is literally `pp.schedtick%61 == 0 &&
-sched.runqsize > 0` in `schedule()`; 61 is prime so it cannot resonate with a periodic workload. Treat
+sched.runqsize > 0` in `schedule()`; 61 is prime, so only a pattern whose period is a multiple of 61 stays in step with it. Treat
 it as a starvation bound rather than a fairness mechanism — one goroutine per 61 decisions is a trickle,
 not a fair share.
 
@@ -1028,14 +1027,14 @@ sits next to. Before stealing at all, `findRunnable` checks the global queue and
 
 Running without a P is exactly the point — a monitor that needed a scheduling slot could be starved by
 the very condition it exists to detect. Each pass it polls the network if nobody else has in 10 ms and
-injects the ready goroutines into the global queue, then calls `retake()`, which hands off any P stuck
-in `_Psyscall` past one tick and marks for preemption any goroutine that has held its P for more than
+injects the ready goroutines into the global queue, then calls `retake()`, which can take a P from a goroutine
+in `_Gsyscall` on a later pass and marks for preemption any goroutine that has held its P for more than
 10 ms. It also forces a garbage collection if none has run for two minutes and returns unused heap pages
 to the OS. The observable trace of all this is the small constant background CPU an entirely idle Go
 process consumes.
 
 **Q: A Go service moved into a CPU-limited Kubernetes pod and p99 latency got 30x worse. Why?**
-**Short:** Before Go 1.25 the runtime read the host's core count, so a binary in a half-CPU pod created dozens of processors and was throttled by the kernel's CFS quota.
+**Short:** Before Go 1.25 the default counted CPUs available to the process without applying its cgroup bandwidth limit.
 
 `runtime.NumCPU()` reflects the scheduler affinity mask and has never known about cgroup CPU *bandwidth*
 limits, so a 64-core node produced `GOMAXPROCS=64` regardless of `limits.cpu: 500m`. Sixty-four runnable
@@ -1119,10 +1118,10 @@ produces a per-G, per-M, per-P dump that is far too large for production but inv
 reproduction.
 
 **Q: What does a cgo call do to the scheduler?**
-**Short:** It behaves like a blocking syscall — the goroutine is glued to its thread, and a call lasting past 20 microseconds loses its processor to another thread.
+**Short:** A cgo call holds the OS thread while in C, and sysmon can retake its P on a later pass.
 
-Crossing into C means switching from the goroutine's growable segmented stack to the M's fixed `g0`
-system stack, marking the M as being in a syscall, and giving `sysmon` licence to retake the P. Baseline
+The runtime enters a syscall and then switches from the goroutine's movable stack to
+the M's fixed `g0` stack. Sysmon can retake the P while the thread runs C code. Baseline
 overhead came down roughly 30% in Go 1.26 and is on the order of tens of nanoseconds per call on modern
 hardware, but you should measure it on your own machine rather than quoting a figure. The scheduling
 consequences dominate the raw overhead anyway: a long C call is an OS thread held for its whole
@@ -1239,15 +1238,16 @@ blocking syscalls. And `idleprocs=29` — 29 of 32 processors had nothing to do.
 **Step 2 — find the blocking syscall.** `/debug/pprof/goroutine?debug=1` grouped the goroutines:
 
 ```
-goroutine profile: total 81243
+goroutine profile: total 88923
 39102 @ 0x... net.(*conn).Read           <- healthy: parked on the netpoller, zero threads
 39101 @ 0x... gateway.(*client).writeLoop
-  978 @ 0x... os.(*File).Write           <- 978 goroutines inside a blocking write syscall
-  972 @ 0x... net.cgoLookupIP            <- 972 goroutines inside the cgo DNS resolver
+ 4890 @ 0x... os.(*File).Write           <- 4,890 goroutines inside a blocking write syscall
+ 4740 @ 0x... net.cgoLookupIP            <- 4,740 goroutines on the cgo DNS path
 ```
 
-The 78,000 connection goroutines were fine — parked on the netpoller, costing no threads. The 1,950
-goroutines in the bottom two groups were the entire problem, and each one held an OS thread.
+The profile showed 4,890 file writes and 4,740 DNS lookup goroutines. In the Go 1.24
+runtime, at most 500 concurrent cgo DNS calls can hold threads. The profile does not
+account for the full thread count.
 
 The `os.(*File).Write` goroutines were an audit logger doing one unbuffered `f.Write` per event. The
 `net.cgoLookupIP` goroutines came from a webhook forwarder resolving a hostname per delivery through the
@@ -1259,7 +1259,7 @@ entry the pure-Go resolver would not handle.
 ```go
 // BROKEN: one blocking write syscall per event, unbounded concurrency.
 // Regular files are NOT on the netpoller, so each concurrent Write parks an
-// entire OS thread. 978 concurrent writes == 978 threads.
+// entire OS thread. 4,890 concurrent writes == 4,890 threads.
 func (a *auditor) Log(ev Event) {
     go func() {
         line, _ := json.Marshal(ev)
@@ -1282,7 +1282,7 @@ func (w *webhooker) send(ctx context.Context, url string, body []byte) error {
 
 ```go
 // FIX 1: one writer goroutine behind a buffered channel, with a bufio.Writer.
-// 978 threads become exactly 1, and 40,000 syscalls per second become ~120.
+// 4,890 threads become exactly 1, and 40,000 syscalls per second become ~120.
 type auditor struct {
     ch chan Event
     bw *bufio.Writer
@@ -1353,9 +1353,9 @@ func (w *webhooker) send(ctx context.Context, url string, body []byte) error {
 
 **Step 4 — the `GOMAXPROCS` half.** Separately, `gomaxprocs=32` in a 4-CPU pod meant the garbage
 collector scaled its mark workers to 32 Ps and burned the CFS quota in bursts. The binary was on Go
-1.24. Upgrading to Go 1.27 fixed it with no code: the runtime read `cpu.max` and set `GOMAXPROCS=4`.
-Because the deployment's Helm chart set a stale `GOMAXPROCS` environment variable inherited from the
-VM era, one line was still needed at startup:
+1.24. Go 1.27 reads `cpu.max` by itself, but the upgrade alone changed nothing, because the
+deployment's Helm chart set a stale `GOMAXPROCS=32` environment variable inherited from the
+VM era. One line at startup restored the default, and the runtime set `GOMAXPROCS=4`:
 
 ```go
 func init() {
@@ -1380,8 +1380,8 @@ func init() {
 
 **What the team took away.**
 
-1. **80,000 goroutines were never the problem.** Goroutines parked on the netpoller are nearly free; the
-   1,950 goroutines inside blocking syscalls were what killed the process. Count threads, not goroutines.
+1. **Thread counts and goroutine profiles.** File writes in the kernel can hold threads.
+   Goroutines waiting for DNS slots and goroutines parked on the netpoller do not each hold a thread.
 2. **`schedtrace` answered in one line what two days of heap profiling could not.** `threads` versus
    `runqueue` versus `idleprocs` localises almost every scheduler pathology immediately.
 3. **The cgo DNS resolver is a thread multiplier.** `net.Resolver{PreferGo: true}`, or building with

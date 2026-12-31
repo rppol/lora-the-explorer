@@ -641,7 +641,7 @@ class ResolutionRouter:
 
     FLUX.1-dev peak VRAM at inference (FP8 weights, single forward pass, no gradient;
     the bf16 checkpoint is ~24 GB of weights alone and does NOT fit an A10G):
-      512x512:    7.2 GB   → A10G eligible
+      512x512:   14.8 GB (planning ceiling, same as 1024x1024)
       1024x1024: 14.8 GB   → A10G eligible (fits in 24GB with margin)
       1024x1024 with LoRA: 15.2 GB → A10G eligible
       2048x2048: 28.6 GB   → H100 required (exceeds A10G 24GB)
@@ -656,9 +656,9 @@ class ResolutionRouter:
     A10G_VRAM_GB = 24.0
     A10G_SAFE_HEADROOM_GB = 2.0   # leave 2 GB free for driver overhead
 
-    # Empirically measured VRAM peaks (GB) indexed by (model, width, height)
+    # Peak VRAM estimates in GB include model weights.
     VRAM_TABLE: dict[tuple[str, int, int], float] = {
-        ("flux-dev", 512, 512): 7.2,
+        ("flux-dev", 512, 512): 14.8,
         ("flux-dev", 1024, 1024): 14.8,
         ("flux-dev", 2048, 2048): 28.6,
         ("sdxl", 512, 512): 5.8,
@@ -924,9 +924,9 @@ Andersen v. Stability AI, a class action filed in January 2023, alleged that Sta
 
 *(Illustrative composite describing a known attack class, not a reported public incident.)* A malicious user submitted a LoRA adapter that appeared to generate innocent portrait photography when tested with standard prompts, but produced CSAM when a specific trigger word was included in the prompt. The pre-generation prompt classifier did not detect CSAM intent from the trigger word alone. The PhotoDNA post-generation check detected the CSAM in 3 generated images before delivery. The adapter was quarantined within 4 minutes. Analysis revealed the adapter had been trained on CSAM material (evading upload-time scans because individual training frames were not hash-matched). Root cause: LoRA adapters encode knowledge that is not visible from the adapter weights alone; the trigger word mapping is learned implicitly. Fix deployed: (1) CSAM-scan all training images via PhotoDNA at upload time before training starts. (2) During LoRA training, generate 20 probe images at each 250-step checkpoint and run PhotoDNA. (3) After training, generate 100 images with common trigger word combinations and scan all outputs. (4) Hash-scan adapter weights against known-bad adapter signatures. Reference: [Red Team Eval Harness](./cross_cutting/red_team_eval_harness.md) for LoRA safety scanning protocol. Impact: 3 images generated and immediately quarantined; 0 delivered to user.
 
-**Storage cost explosion at 1M paying users**
+**Storage cost at 500,000 paying users**
 
-At 500K paying users generating an average of 15 images/day × 5MB = 75MB/user/day: 37.5TB/day. With the initial 2-year retention policy for paid users: 37.5TB × 730 days = 27.4PB. S3 Standard pricing ($0.023/GB): $630,000/month just for storage. This was discovered 8 months post-launch when the storage bill exceeded the GPU bill. Emergency fix: tier-based retention (free: 30 days, basic: 90 days, pro: 1 year), automatic WebP conversion at 85% quality (reduced avg file size from 5MB to 2.8MB — 44% reduction), and S3 Intelligent-Tiering (moved 60-day-old images to IA automatically). Combined impact: storage cost reduced from $630K/month to $138K/month (78% reduction) with no user-facing change except pre-deletion export notification.
+At 500K paying users generating an average of 15 images/day × 5MB = 75MB/user/day: 37.5TB/day. With the initial 2-year retention policy for paid users: 37.5TB × 730 days = 27.4PB. At the modeled $0.023 per GB-month, two years of retained images would cost about $630,000 per month. At month eight (about 240 days), the same model gives $207,000 per month. Emergency fix: tier-based retention (free: 30 days, basic: 90 days, pro: 1 year), automatic WebP conversion at 85% quality (reduced avg file size from 5MB to 2.8MB — 44% reduction), and S3 Intelligent-Tiering (moved 60-day-old images to IA automatically). The combined changes bring storage to $138,000 per month in this example. Users receive an export notice before deletion.
 
 **A10G batch OOM under concurrent LoRA adapter loads**
 

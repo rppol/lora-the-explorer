@@ -353,9 +353,10 @@ The queue drains in *waves* of `maximumPoolSize`. That gives an exact test for w
       -> wave 1 has not even finished when the clock runs out
       every one of the 40 queued threads           -> SQLTransientConnectionException
 
-    how many waiters this pool COULD serve at 200 ms
+    how many threads get a connection before 5,000 ms
       waves within timeout = 5000 / 200            = 25
-      threads servable     = 25 x 10               = 250
+      threads servable     = 25 x 10               = 250 (10 immediate, 240 wait)
+      the next 10 reach the deadline at 5,000 ms
 
 The last line is the point: at 200ms the same 10-connection pool absorbs 250 concurrent threads inside the timeout, so 50 threads was never a sizing problem. Only `W` changed. Enlarging the pool to 50 during the degraded run would put 50 ten-second queries on the database at once instead of 10, which is how a slow-query incident becomes a database outage.
 

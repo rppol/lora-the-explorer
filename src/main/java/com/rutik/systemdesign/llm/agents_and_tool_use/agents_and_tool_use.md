@@ -119,7 +119,7 @@ ReAct was proposed as a prompting pattern (2022) and is now the default architec
 ```
 p^n = p x p x p x ... (n factors)   <- probability every one of the n steps succeeds
 
-  p^(1/n) = the n-th root of p^n    <- inverts the relation: per-step reliability for a target rate
+  p = t^(1/n)    <- per-step reliability for a target end-to-end rate t
 ```
 
 **The idea behind it.** "An agent is a chain, and a chain succeeds only if every link does — so per-step reliability gets multiplied by itself once per step, and a 95%-reliable agent is worse than a coin flip by step 14."
@@ -130,8 +130,8 @@ This is the single most counterintuitive number in agent design. Engineers reaso
 |--------|------------|
 | `p` | Probability one step succeeds: right tool, right arguments, usable result |
 | `n` | Number of steps in the trajectory. The `max_steps` of the loop |
-| `p^n` | End-to-end success. Every step must succeed; one failure kills the trajectory |
-| `p^(1/n)` | Inverted: the per-step reliability needed to hit a target end-to-end rate |
+| `p^n` | End-to-end success. Every step must succeed; one failure kills the trajectory. Assumes independent steps with the same success rate |
+| `t^(1/n)` | Per-step reliability needed for target end-to-end rate `t` |
 
 **Walk one example.** The 2-tool trace above, then the same agent stretched longer:
 
@@ -534,11 +534,11 @@ The `except ToolError` branch above injects the error and moves on, but producti
   delay_i = random(0, min(cap, base x 2^i))       i = 0, 1, 2, ...
 ```
 
-**In plain terms.** "Wait twice as long after each failure, never longer than the cap, and pick a random point inside that window so you do not retry in lockstep with everyone else."
+**In plain terms.** "Double the retry window up to the cap. Sample the wait from that window so callers spread out their retries."
 
 | Symbol | What it is |
 |--------|------------|
-| `base` | First retry delay. 1 second here |
+| `base` | Upper bound on the first retry wait, 1 second here |
 | `i` | Retry attempt index, starting at 0 |
 | `2^i` | Doubling factor. Backs off fast enough to let a struggling service recover |
 | `cap` | Ceiling on any single delay. Stops the doubling running away |
@@ -547,24 +547,23 @@ The `except ToolError` branch above injects the error and moves on, but producti
 **Walk one example.** `base = 1s`, `cap = 8s`, 5 attempts:
 
 ```
-    attempt    base x 2^i    after cap    expected delay (half the window)
+    retry      base x 2^i    after cap    expected delay (half the window)
        1           1s            1s              0.5s
        2           2s            2s              1.0s
        3           4s            4s              2.0s
        4           8s            8s              4.0s
-       5          16s            8s              4.0s
                                               --------
-    worst-case wall clock    1 + 2 + 4 + 8 + 8  =  23s
-    expected wall clock                            11.5s
+    worst-case total wait    1 + 2 + 4 + 8  =  15s
+    expected total wait                            7.5s
 
-  Uncapped, the same 5 attempts: 1 + 2 + 4 + 8 + 16 = 31s
-  and an 8th attempt would wait 2^7 = 128s on its own.
+  Uncapped, the same 5 attempts also wait at most 15s.
+  Before an 8th attempt the uncapped wait can reach 2^6 = 64s.
 
   Against the agent budget: max_steps = 10, each step retrying to the worst case
-    10 x 23s = 230s of pure waiting, before any model or tool time
+    10 x 15s = 150s of pure waiting, before any model or tool time
 ```
 
-**Why the jitter term exists.** Drop `random()` and every client backs off on the identical schedule. Two hundred agents that all hit the same 429 retry together at exactly t=1s, then together at t=3s, then t=7s — synchronized waves that re-trigger the rate limit and guarantee none of them recovers. Full jitter spreads those 200 retries uniformly across each window, so the service sees a smooth trickle instead of a thundering herd. The cap and the global deadline are separate safeguards: cap bounds one delay, and a per-task deadline is what stops the 230s above from consuming the whole request budget.
+**Why the jitter term exists.** Drop `random()` and every client backs off on the identical schedule. Two hundred agents that all hit the same 429 retry together at exactly t=1s, then together at t=3s, then t=7s — synchronized waves that re-trigger the rate limit and guarantee none of them recovers. Full jitter spreads those 200 retries uniformly across each window, so the service sees a smooth trickle instead of a thundering herd. The cap and the global deadline are separate safeguards: cap bounds one delay, and a per-task deadline is what stops the 150s above from consuming the whole request budget.
 
 ### Prompt Construction for Agents
 
@@ -935,17 +934,9 @@ async def run_incident_agent(
                 "required": ["query"],
             },
         },
-        {
-            "name": "kubectl_restart_deployment",
-            "description": "DESTRUCTIVE: Restart all pods. REQUIRES HUMAN APPROVAL.",
-            "input_schema": {
-                "type": "object",
-                "properties": {"service": {"type": "string"}},
-                "required": ["service"],
-            },
-        },
     ]
 
+    diagnostic_tools = {tool["name"] for tool in tool_defs}
     initial_message = (
         f"INCIDENT: {incident.incident_id}\n"
         f"Service: {incident.service} | Severity: {incident.severity}\n"
@@ -981,7 +972,9 @@ async def run_incident_agent(
         for tu in tool_uses:
             # Loop detection
             loop_warning = loop_detector.check_and_record(tu.name, tu.input)
-            if loop_warning:
+            if tu.name not in diagnostic_tools:
+                observation = "Dispatch remediation through the separate approval gate."
+            elif loop_warning:
                 observation = loop_warning
             else:
                 tool_fn = tools.get(tu.name)
@@ -1122,16 +1115,16 @@ async def broken_react_shortcut(logs: str, service: str) -> str:
     return "no action"
 
 
-# FIX: Enforce minimum diagnosis depth via system prompt + code check.
-# Agent MUST call: datadog_query, kubectl_get_pod_logs, github_get_recent_deploys
-# before proposing any remediation. Verified in code before executing tools.
 MIN_TOOLS_REQUIRED = {"datadog_query", "kubectl_get_pod_logs", "github_get_recent_deploys"}
 
 def validate_diagnosis(steps: list) -> tuple[bool, str]:
+    """Check recorded diagnosis steps before proposing remediation."""
     used = {s.action for s in steps}
     missing = MIN_TOOLS_REQUIRED - used
     if missing:
-        return False, f"Incomplete diagnosis: haven't checked {missing}"
+        return False, f"Incomplete diagnosis: missing {missing}"
+    if len(steps) < 4:
+        return False, "Incomplete diagnosis: fewer than four steps"
     return True, "ok"
 
 

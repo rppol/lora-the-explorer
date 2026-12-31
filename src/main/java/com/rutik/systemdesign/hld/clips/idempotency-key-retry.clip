@@ -39,7 +39,7 @@ set t[1] "STARTED"
 paint t[0..1] gold
 
 > While the API charges the card, a retry with this key only gets a 409: wait.
-quote STARTED --> STARTED: retry within 60s returns 409
+quote STARTED --> STARTED: retry finds no saved result and lock is live: 409
 send p b "charge" wait
 then send c p "ik_4242"
 then send p c "409" orange

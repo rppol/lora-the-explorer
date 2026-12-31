@@ -70,14 +70,13 @@ a runtime panic in production instead of a compile error on your laptop. And `un
 appears in code chasing a benchmark, where the measured win is 4% and the eventual cost is
 a corrupted heap that reproduces once a week on one machine.
 
-**Key insight**: **reflection is fast enough if you do the expensive part once.** Almost all
+**Key insight**: **reflection is fast enough if you cache the expensive work.** Almost all
 of reflection's cost is *inspection* — walking a type's fields, resolving names, allocating
 the boxed `interface{}` values. Almost none of it is the actual read or write. So the
-standard mitigation is always the same: at first use, walk the type once and build a plan —
-a slice of field offsets and encoder functions — cache it by `reflect.Type`, and on every
-subsequent call execute the plan instead of re-deriving it. That is exactly what
-`encoding/json` does, and it is why a reflection-based encoder is 5x slower than generated
-code rather than 100x.
+standard mitigation is to walk the type on first use and build a plan of field index paths
+and encoder functions. Cache the plan by `reflect.Type` and reuse it on later calls. That is
+exactly what `encoding/json` does, and it is why a reflection-based encoder is 5x slower
+than generated code rather than 100x.
 
 ---
 
@@ -93,13 +92,14 @@ code rather than 100x.
 - **Switch on `Kind`, not on `Type`.** `Kind` is the small closed set the runtime uses;
   `Type` is open and includes every named type anyone will ever declare.
 - **Reflection is roughly an order of magnitude slower** than direct access and allocates on
-  every boxing. Build the plan once per type, cache it, execute it many times.
+  every boxing. Build a plan on first use, cache it by type, and reuse it.
 - **Reflection defeats inlining and escape analysis.** A value passed through `interface{}`
   into `reflect` heap-allocates, and the compiler can no longer see what the code does.
 - **If a type parameter or an interface would do, use that.** Reflection is for when the set
   of types is genuinely open at compile time.
-- **`unsafe.Pointer` is tracked by the garbage collector; `uintptr` is not.** Every unsafe
-  bug is a `uintptr` that outlived the thing it pointed at.
+- **`unsafe.Pointer` is tracked by the garbage collector; `uintptr` is not.** The two classic
+  `unsafe` bugs are a `uintptr` that outlived the thing it pointed at and an `unsafe.String`
+  whose bytes somebody rewrote.
 - **The six documented conversion patterns are the whole contract.** Anything outside them
   is undefined behaviour that happens to work today.
 - **`unsafe.Sizeof`, `Alignof` and `Offsetof` are compile-time constants** — no runtime cost,
@@ -284,9 +284,10 @@ runtime rewrites every real pointer it finds in the old stack. It cannot rewrite
 an integer, because it cannot know an integer is an address.
 ```
 
-The rule collapses to a single sentence you can carry: **a `uintptr` may exist only inside
-the expression that consumes it**. Everything valid is one expression; everything invalid
-has a semicolon in the middle.
+The rule collapses to a single sentence you can carry: **a `uintptr` that becomes a pointer
+again, or goes to a syscall, may exist only inside the expression that consumes it**. A valid
+round trip is one expression; an invalid one has a semicolon in the middle. A `uintptr` you
+only print or compare, as in (2), can live in a variable.
 
 ### What reflection actually costs
 
@@ -386,8 +387,8 @@ func walk(v reflect.Value, depth int) {
 
 Two traps in that shape. `v.IsNil()` panics on kinds that cannot be nil, so it must sit
 inside a case that guarantees the kind. And `v.IsValid()` is a distinct question — the zero
-`reflect.Value` is what `reflect.ValueOf(nil)` and a missing `FieldByName` return, and every
-method on it panics. Library code checks `IsValid` first, then `Kind`, then `IsNil`.
+`reflect.Value` is what `reflect.ValueOf(nil)` and a missing `FieldByName` return, and nearly
+every method on it except `IsValid`, `Kind` and `String` panics. Library code checks `IsValid` first, then `Kind`, then `IsNil`.
 
 ### 6.3 The three laws, stated exactly
 
@@ -633,7 +634,7 @@ Two further costs do not appear as a row because they are compiler effects:
 - **Inlining stops.** `reflect.Value` methods are far over the inlining budget, so a hot
   loop that was one fused instruction sequence becomes a chain of real calls.
 
-### 6.9 The mitigation: build the plan once, cache it by type
+### 6.9 The mitigation: cache the plan by type
 
 This is the pattern behind every fast reflection-based library.
 
@@ -668,7 +669,7 @@ func planFor(t reflect.Type) []fieldPlan {
             index: sf.Index,
             name:  name,
             omit:  strings.Contains(opts, "omitempty"),
-            enc:   encoderFor(sf.Type),   // resolved ONCE, per type
+            enc:   encoderFor(sf.Type),
         })
     }
     actual, _ := planCache.LoadOrStore(t, plan)
@@ -690,9 +691,10 @@ func Marshal(v any) []byte {
 }
 ```
 
-Everything expensive happens once per type, for the life of the process: the field walk, the
-tag parse, the name resolution, and the per-kind dispatch that becomes a stored function
-pointer. The steady-state path is an indexed field access and a direct call. `sync.Map` is
+Everything expensive happens on the first use of a type: the field walk, the tag parse, the
+name resolution, and the per-kind dispatch that becomes a stored function pointer. Two
+goroutines that meet a new type together may both build the plan; `LoadOrStore` keeps one and
+both use it. The steady-state path is an indexed field access and a direct call. `sync.Map` is
 the right cache here for once — this is exactly its documented case, a key set that stabilises
 after warm-up and is then read-only.
 
@@ -951,10 +953,9 @@ failing test with a stack trace.
 ## 7. Real-World Examples
 
 **`encoding/json`** is the reference implementation of the cached-plan pattern. Its
-`typeFields` walk resolves names, tag options and embedding once per type into a sorted
-`structFields` value stored in a `sync.Map`, and every subsequent marshal executes it. Read
-it before writing any reflection-heavy code — it is the version of this technique that has
-been reviewed the most times.
+`typeFields` walk resolves names, tag options, and embedding into a sorted `structFields`
+value. A `sync.Map` keeps one value per type for reuse. Read the implementation before you
+write a reflection-based codec.
 
 **`database/sql` and `sqlx`** use reflection for the one thing that is genuinely unknowable
 at compile time: mapping result-set column names onto struct fields. `pgx`'s
@@ -1016,7 +1017,7 @@ descriptor rather than over Go types, and it is the same reasoning one level up.
 | Cost | Magnitude | Mitigation |
 |------|----------|-----------|
 | Boxing into `any` | 1 alloc, ~16–32 B | Cache the `reflect.Value` if the target is stable |
-| `FieldByName` | ~88 ns, grows with field count | Resolve to a `[]int` index path once, cache by type |
+| `FieldByName` | ~88 ns, grows with field count | Cache a `[]int` index path by type |
 | Kind switch per field per call | ~5–15 ns each | Resolve to a function pointer once, store in the plan |
 | Lost inlining | whole-loop effect, unmeasurable in isolation | Keep reflection out of the innermost loop entirely |
 | Lost escape analysis | one heap allocation per escaped value | Confirm with `-gcflags=-m`, restructure the boundary |
@@ -1053,9 +1054,8 @@ a fixed-layout binary format read directly from an mmap, and a syscall wrapper.
 library other people depend on unless the boundary is airtight — you are spending their
 compatibility promise, not yours.
 
-**Do not keep a `uintptr` in a variable.** If your code has one that is not being passed
-straight into a syscall in the same expression, it is a bug regardless of whether it has
-fired yet.
+**Do not keep a `uintptr` in a variable if you will turn it back into a pointer.** That is a
+bug regardless of whether it has fired yet. Only a number you print or compare may live there.
 
 ---
 
@@ -1182,11 +1182,11 @@ job that ran for 40 minutes** — roughly 3 seconds of total wall time.
 
 ### Pitfall 5 — the struct tag typo nothing caught
 
-An API response omitted a field for eight weeks.
+An API response sent an empty field for eight weeks instead of leaving it out.
 
 ```go
-// BROKEN: a space after the comma makes " omitempty" an unrecognised option,
-// and the field name silently becomes the Go name.
+// BROKEN: a space after the comma makes " omitempty" an unrecognised option.
+// The name is still request_id, but an empty value is no longer left out.
 type Response struct {
     RequestID string `json:"request_id, omitempty"`
 }
@@ -1198,9 +1198,9 @@ type Response struct {
 ```
 
 **Impact.** Tags are strings and the compiler does not read them, so the typo was invisible.
-The field marshalled under a name with a leading space, which every JSON client treated as an
-unknown key and dropped. Client-side request tracing was silently unavailable for **eight
-weeks**, and the support team resolved 60 tickets without the correlation ID that would have
+Responses without an ID carried `"request_id":""`, and the client library, which makes its own
+ID only when the key is absent, logged the empty string. Client-side request tracing was
+silently unavailable for **eight weeks**, and the support team resolved 60 tickets without the correlation ID that would have
 made each of them a two-minute lookup. `go vet`'s `structtag` check reports this and had been
 disabled in the repo's lint config to silence an unrelated warning.
 
@@ -1299,15 +1299,14 @@ budget so the enclosing loop stops being optimised. Re-measure on your own hardw
 ratios are the durable fact.
 
 **Q: How do you make a reflection-based serializer fast?**
-**Short:** Walk each type once, cache a plan of field indexes and encoder functions keyed by reflect.Type, and execute the plan on every later call.
+**Short:** Build a plan of field indexes and encoder functions on first use, cache it by `reflect.Type`, and reuse it on later calls.
 
-Almost all of reflection's cost is inspection rather than access, so the fix is to pay it
-once per type for the life of the process. The plan holds a `[]int` index path per field —
-which handles embedding and is far cheaper than `FieldByName` — the name already resolved
-from the tag, the `omitempty` decision already made, and a function pointer chosen once per
-field type instead of a kind switch per call. Store it in a `sync.Map` keyed by
-`reflect.Type`, which is one of the two cases `sync.Map` is actually designed for: a key set
-that stabilises after warm-up and is then read-mostly. This is exactly what `encoding/json`
+Build the plan on first use of a type. Concurrent callers can build the same plan, and the
+cache keeps one for the life of the process. Each field's `[]int` index path handles
+embedding and costs less than `FieldByName`. The plan stores each field's name,
+`omitempty` option, and encoder function so later calls skip the kind switch. Store the plan
+in a `sync.Map` keyed by `reflect.Type`. The cache writes each entry once and can read it
+many times, a documented use for `sync.Map`. This is exactly what `encoding/json`
 does and it is why it is 5x slower than generated code rather than 100x.
 
 **Q: What do the 1.26 reflect iterator methods replace, and what do they fix?**
@@ -1458,15 +1457,15 @@ method the compiler checks, and use `google/go-cmp` in tests where you want opti
 readable diff.
 
 **Q: What is the zero reflect.Value and why does it matter?**
-**Short:** It represents no value at all, every method on it panics, and it is what a failed field or method lookup returns.
+**Short:** It represents no value at all, nearly every method on it panics, and it is what a failed field or method lookup returns.
 
 `reflect.ValueOf(nil)`, `v.FieldByName` on a name that does not exist, and
 `v.MethodByName` on a missing method all return the zero `Value`, whose `Kind` is
-`reflect.Invalid`. Calling anything else on it panics, so `IsValid()` is the first check in
+`reflect.Invalid`. Nearly every other call on it panics, so `IsValid()` is the first check in
 any lookup path. It is distinct from the two other nil-shaped questions: `IsNil()` asks
 whether a pointer, map, slice, channel, func or interface is nil and itself panics on other
-kinds, and `IsZero()` asks whether a value equals its type's zero value and works on
-everything. Confusing the three is how a walker crashes on the first `nil` field it meets.
+kinds, and `IsZero()` asks whether a value equals its type's zero value and works on every
+valid `Value`. Confusing the three is how a walker crashes on the first `nil` field it meets.
 
 **Q: What does using unsafe cost you beyond the risk of a bug?**
 **Short:** The Go 1 compatibility promise, because the package's own documentation says such programs may break when the implementation changes.
@@ -1490,11 +1489,11 @@ faster, only harder to upgrade.
 - **Start from a pointer.** `reflect.ValueOf(&x).Elem()` is the only route to a settable
   `Value`; anything else holds a copy.
 - **Check `IsValid`, then `Kind`, then `CanSet` or `IsNil`** — in that order. Each guards a
-  different panic, and the zero `Value` panics on everything.
+  different panic, and the zero `Value` panics on nearly everything.
 - **Switch on `Kind`, compare on `Type`.** A `Type` switch where a `Kind` switch belongs
   silently ignores every named type.
-- **Build the plan once per type, cache it by `reflect.Type` in a `sync.Map`.** Resolve names
-  to `[]int` index paths, and per-kind dispatch to stored function pointers.
+- **Cache the plan by `reflect.Type` in a `sync.Map`.** Build it on first use. Store field
+  index paths and encoder functions in the plan.
 - **Never call `FieldByName` in a loop.** Resolve it once; it is the single most expensive
   operation in the package.
 - **Use the `[1.26]` iterators** — `Value.Fields()` pairs the `StructField` with its `Value`
@@ -1506,8 +1505,8 @@ faster, only harder to upgrade.
 - **Prefer `go-cmp` to `reflect.DeepEqual`, and keep both out of production paths.**
 - **Treat `unsafe` as needing a benchmark, a boundary and a comment.** No measured win, no
   `unsafe`.
-- **Never let a `uintptr` live in a variable.** If it is not being consumed inside the
-  expression that produced it, it is a bug that has not fired yet.
+- **Never let a `uintptr` that becomes a pointer again live in a variable.** If the way back
+  is not in the same expression, it is a bug that has not fired yet.
 - **Use `unsafe.Add` rather than spelling out the `uintptr` arithmetic** — it makes the
   one-expression rule structural instead of a thing you have to remember.
 - **Copy anything you retain.** `unsafe.String` and `unsafe.Slice` alias; a retained map key,
@@ -1550,7 +1549,7 @@ func Flatten(v any) (map[string]any, error) {
         // 2. Interface() boxes every field: one allocation each.
         val := fv.Interface()
 
-        // 3. tag parsed on every call rather than once per type.
+        // 3. Tag parsing runs on every call.
         name := strings.Split(sf.Tag.Get("json"), ",")[0]
         if name == "" {
             name = sf.Name
@@ -1607,7 +1606,7 @@ type fieldPlan struct {
     index []int                       // FieldByIndex path: handles embedding
     name  string                      // tag-resolved once
     omit  bool
-    get   func(reflect.Value) any     // per-type extractor, chosen once
+    get   func(reflect.Value) any
 }
 
 var planCache sync.Map // map[reflect.Type][]fieldPlan
@@ -1633,15 +1632,14 @@ func planFor(t reflect.Type) []fieldPlan {
             index: sf.Index,
             name:  name,
             omit:  strings.Contains(opts, "omitempty"),
-            get:   getterFor(sf.Type),              // resolved ONCE per type
+            get:   getterFor(sf.Type),
         })
     }
     actual, _ := planCache.LoadOrStore(t, plan)
     return actual.([]fieldPlan)
 }
 
-// getterFor returns a typed extractor, so the steady-state path has no kind switch
-// and no boxing for the common scalar cases.
+// getterFor returns a typed extractor, so the steady-state path has no kind switch.
 func getterFor(t reflect.Type) func(reflect.Value) any {
     switch t.Kind() {
     case reflect.String:
@@ -1717,8 +1715,8 @@ original was removed, because it was saving roughly 14 ns per record on a path t
 spent 4,900, and it was the cause of the most expensive incident of the four.
 
 What changed is *when* the reflection happens. The expensive part — walking the type, parsing
-tags, resolving names, choosing a per-kind extractor — now runs once per struct type for the
-life of the process, and the steady-state path is an indexed field access and a direct call
+tags, resolving names, choosing a per-kind extractor — now runs on the first use of each
+struct type, and the steady-state path is an indexed field access and a direct call
 through a stored function pointer. That is a 12x improvement from moving work, not from
 removing it, and it is the same transformation `encoding/json` applies internally.
 

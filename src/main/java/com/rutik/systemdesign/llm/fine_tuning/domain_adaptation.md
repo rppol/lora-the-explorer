@@ -35,7 +35,7 @@ See also: [Continual Learning and Test-Time Memory](../data_flywheels_and_contin
 
 "Domain adaptation" names an outcome, not a method. There are six ways to reach it, and picking between them is the first and most expensive decision in the project — the gap between the cheapest and the dearest is several orders of magnitude in cost.
 
-**The five approaches.**
+**Domain adaptation approaches.**
 
 | Approach | Domain knowledge | General capability | Cost | Applies when |
 |----------|-----------------|--------------------|------|--------------|
@@ -55,7 +55,7 @@ CPT and instruction tuning are complementary, not alternatives: CPT adds knowled
 | Strategy | Forgetting risk | Domain depth | Applies when |
 |----------|-----------------|--------------|--------------|
 | Full-weight CPT | High — needs active monitoring | Deepest representational change | Large vocabulary/structure shift; budget for eval infrastructure |
-| LoRA CPT at r=64-128 | Near zero — base is frozen | Shallower; measurably behind full CPT | Forgetting is the dominant concern, or GPU memory is the binding constraint |
+| LoRA CPT at r=64-128 | Lower: base is frozen, but the active adapter can still regress | Shallower; measurably behind full CPT | Forgetting is the dominant concern, or GPU memory is the binding constraint |
 
 *Mix ratio — how much general data rides along with the domain corpus.* This is a Pareto dial, not a right answer: more general data buys less forgetting and less domain gain, monotonically. Conservative is 80% domain / 20% general; aggressive is 95% / 5%. Below ~5% the general gradient signal is overwhelmed entirely.
 
@@ -77,7 +77,7 @@ Re-warm and re-decay are both load-bearing: skip the warm-up and steps are too s
 | Data mixing (15-20% general) | Highest | ~10 lines of code | The default |
 | Eval during training (MMLU/GSM8K per checkpoint) | Detection, not prevention | Eval harness + GPU time | Mandatory alongside mixing |
 | Low learning rate (5e-5 vs 1e-4) | Moderate | Slower adaptation | Pair with the schedule choice above |
-| PEFT / LoRA for CPT | Total (forgetting is impossible) | Less domain depth | When depth can be traded away |
+| PEFT / LoRA for CPT | Base weights stay fixed. Check the active adapter for regressions. | Less domain depth | When depth can be traded away |
 | Replay buffer (5-10% original pre-training data) | Good | Original data often unavailable | Substitute C4 / The Pile |
 | EWC (Fisher-weighted anchoring) | Comparable to mixing | ~48GB extra resident memory on an 8B model | Theoretically sound, practically skipped |
 
@@ -103,7 +103,7 @@ flowchart TD
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     Base(["General-Purpose Base Model\n(LLaMA-3-8B, Mistral-7B)"]) --> CPT
-    CPT["Phase 1: Continued Pre-Training\nDataset: 10B–100B domain tokens + 15% general\nObjective: next-token prediction (all tokens)\nLR: 5e-5 to 1e-4 | Duration: 1–5 days (8×A100, 13B)"] --> DomainBase
+    CPT["Phase 1: Continued Pre-Training\nDataset: 1B-100B total tokens, including 15% general\nObjective: next-token prediction (all tokens)\nLR: 5e-5 to 1e-4 | 13 hours to 56 days (8 A100s, 8B)"] --> DomainBase
     DomainBase["Domain Knowledgeable Base Model\n– Rich domain vocabulary representations\n– Domain entity co-occurrence patterns\n– Domain knowledge in weights"] --> SFT
     SFT["Phase 2: Domain Instruction Tuning\nDataset: 10K–500K domain (instruction, response) pairs\nObjective: SFT with label masking\nLR: 1e-4 to 3e-4 (LoRA) or 1e-5 (full FT) | Duration: hours"] --> Assistant
     Assistant(["Domain Assistant Model\n– Expresses domain knowledge helpfully\n– Follows domain task conventions\n– Maintains epistemic humility"])
@@ -310,7 +310,7 @@ Below 10%, forgetting is unacceptable.
 
 **In plain terms.** "Keep feeding the model a steady trickle of the old world while you teach it the new one — otherwise it overwrites what it already knew."
 
-`probabilities=[0.85, 0.15]` is a sampling rule, not a split: at every step the loader draws from the general corpus 15% of the time. The general gradient arrives *continuously*, mixed into every batch, which is why it works and why a separate general-data phase afterward does not.
+`probabilities=[0.85, 0.15]` is a sampling rule, not a split: at every step the loader draws from the general corpus 15% of the time. General examples make up about 15% of the mixed stream. Individual batches can contain none.
 
 | Symbol | What it is |
 |--------|------------|
@@ -365,10 +365,10 @@ The most effective domain adaptation approach:
 ```
 Phase 1: Continued Pre-Training
   Input: base model (LLaMA-3-8B)
-  Data: 1B-100B tokens of domain text (+ 15% general mix)
+  Data: 1B-100B total tokens, including 15% general data
   Objective: CLM (next-token prediction on all tokens)
   LR: 5e-5 to 1e-4
-  Duration: 1-3 days on 8× A100
+  Duration: about 13 hours to 56 days on eight A100s at 40% MFU
   Output: domain-knowledgeable base model
 
   Examples of phase 1 data:
@@ -455,7 +455,7 @@ Forgetting symptoms:
 Mitigation strategies (use in combination):
 
 1. PEFT (LoRA for CPT):
-   Freeze base weights → forgetting impossible
+   Freeze base weights and check general scores with the adapter active.
    But: CPT requires more full-weight update signal for deep domain shift
    Compromise: LoRA at r=64 or r=128 for CPT if forgetting is a concern
 
@@ -697,7 +697,7 @@ Fix: Apply MinHash/LSH deduplication at the document level before CPT. Remove do
 
 **4. Skipping evaluation of forgetting**
 Teams apply CPT and instruction tuning but never measure general capability regression.
-Fix: Evaluate on MMLU, GSM8K, and a coding benchmark (HumanEval or similar) after each CPT checkpoint. Track the degradation and stop if >10% regression on general benchmarks.
+Fix: Evaluate on MMLU, GSM8K, and a coding benchmark (HumanEval or similar) after each CPT checkpoint. Track the degradation and stop or reduce the learning rate if a general benchmark drops more than 5% relative to the base model.
 
 **5. Instruction tuning dataset too narrow**
 Domain instruction tuning with only Q&A pairs → model handles Q&A well but struggles with summarization, extraction, and other domain tasks.
@@ -751,7 +751,7 @@ raise if it drops.
 
 **Q: What is catastrophic forgetting and how do you prevent it?**
 **Short:** Catastrophic forgetting during domain adaptation is prevented mainly by mixing in 15-20% general text, using LoRA, and a lower learning rate than initial pre-training.
-A: Catastrophic forgetting occurs when fine-tuning on new data causes the model to lose previously learned capabilities — a model fine-tuned heavily on medical text may forget how to reason about code or answer general factual questions. Prevention: (1) Data mixing — include 15-20% general text during CPT; this is the most effective, simplest approach; (2) LoRA/PEFT — frozen base weights literally cannot be forgotten since they're never updated, though PEFT's protection is weaker for CPT than for SFT; (3) Low learning rate — 5e-5 to 1e-4 for CPT vs. 3e-4 for initial pre-training; smaller updates preserve existing representations; (4) EWC (Elastic Weight Consolidation) — penalizes changes to high-importance weights, though rarely used in practice due to compute cost; (5) Continuous evaluation — monitor general benchmarks throughout training and stop at first sign of >5-10% regression.
+A: Catastrophic forgetting occurs when fine-tuning on new data causes the model to lose previously learned capabilities — a model fine-tuned heavily on medical text may forget how to reason about code or answer general factual questions. Prevention: (1) Data mixing — include 15-20% general text during CPT; this is the most effective, simplest approach; (2) LoRA/PEFT — the frozen base weights are never updated, but the model with the active adapter can still score lower on general tasks, and PEFT's protection is weaker for CPT than for SFT; (3) Low learning rate — 5e-5 to 1e-4 for CPT vs. 3e-4 for initial pre-training; smaller updates preserve existing representations; (4) EWC (Elastic Weight Consolidation) — penalizes changes to high-importance weights, though rarely used in practice due to compute cost; (5) Continuous evaluation — monitor general benchmarks throughout training and stop at first sign of >5-10% regression.
 
 **Q: When should you choose continued pre-training over just instruction tuning for domain adaptation?**
 **Short:** Continued pre-training is warranted when domain vocabulary and reasoning are poorly represented in the base model, not when the gap is purely behavioral or RAG-solvable.
@@ -767,7 +767,7 @@ A: Five steps. First, sourcing: identify authoritative domain sources — peer-r
 
 **Q: What are the signs that your domain adaptation has caused catastrophic forgetting?**
 **Short:** Forgetting shows up as over 10% MMLU or GSM8K regression, broken instruction-template following, and degraded code or reasoning ability versus the base model.
-A: Four primary signals. (1) General benchmark regression: MMLU or GSM8K score drops >10% from the base model baseline — direct measurement of general capability loss. (2) Instruction format failures: model no longer follows the instruction template correctly; reverts to completion-style text generation; ignores system prompts. (3) Code/reasoning degradation: model struggles with tasks it handled well before adaptation (code generation, multi-step math reasoning). (4) Language quality degradation: sentences become stilted or ungrammatical; response quality on general topics degrades noticeably in human evaluation. Prevention is far easier than recovery — always monitor these metrics during training, not after.
+A: Four primary signals. (1) General benchmark regression: MMLU or GSM8K score drops more than 5% relative to the base model — direct measurement of general capability loss. (2) Instruction format failures: model no longer follows the instruction template correctly; reverts to completion-style text generation; ignores system prompts. (3) Code/reasoning degradation: model struggles with tasks it handled well before adaptation (code generation, multi-step math reasoning). (4) Language quality degradation: sentences become stilted or ungrammatical; response quality on general topics degrades noticeably in human evaluation. Prevention is far easier than recovery — always monitor these metrics during training, not after.
 
 **Q: How do you decide on the right amount of domain data for CPT?**
 **Short:** Most 7B-13B models hit the elbow of diminishing CPT returns around 1B-5B domain tokens, with minimal gain and rising forgetting risk past 10B.
@@ -795,7 +795,7 @@ A: A mix of 80-90% domain data and 10-20% general data is the practical sweet sp
 
 **Q: How do you detect and measure catastrophic forgetting during domain adaptation?**
 **Short:** Forgetting is tracked by evaluating MMLU, HumanEval, and MT-Bench every 500-1,000 steps and halting training on a pre-set regression threshold.
-A: Track MMLU (general knowledge), HumanEval (code generation), and MT-Bench (instruction following quality) scores at every CPT checkpoint alongside domain-specific metrics. Run these evaluations every 500-1,000 gradient steps rather than only at the end of training — forgetting can be rapid and catching it at checkpoint N-1 rather than at the end saves days of wasted training. Set concrete thresholds before training: define that >5% regression on MMLU or >10% regression on HumanEval triggers a training halt and LR reduction. If forgetting is detected: reduce the learning rate by 2-5×, increase the general data mixing fraction, or switch to LoRA if training full weights. Evaluate on the same benchmark splits across all checkpoints — switching benchmarks mid-run makes trend detection unreliable.
+A: Track MMLU (general knowledge), HumanEval (code generation), and MT-Bench (instruction following quality) scores at every CPT checkpoint alongside domain-specific metrics. Run these evaluations every 500-1,000 gradient steps rather than only at the end of training — forgetting can be rapid and catching it at checkpoint N-1 rather than at the end saves days of wasted training. Set concrete thresholds before training: In this example, a relative drop greater than 5% on a general benchmark triggers a pause or learning-rate reduction. If forgetting is detected: reduce the learning rate by 2-5×, increase the general data mixing fraction, or switch to LoRA if training full weights. Evaluate on the same benchmark splits across all checkpoints — switching benchmarks mid-run makes trend detection unreliable.
 
 **Q: What data mixing strategies exist for continued pre-training, and which is most robust?**
 **Short:** Temperature-based sampling upsamples smaller datasets relative to raw size and is the most robust CPT mixing strategy across varied domain corpus sizes.
@@ -806,8 +806,8 @@ A: Three primary strategies are used in practice. Proportional mixing: sample do
 A: Always maintain two parallel evaluation suites and set explicit acceptance criteria for both before training begins. The domain suite measures what the fine-tuning is trying to improve: domain-specific Q&A accuracy, task F1, expert ratings. The general suite measures what must not regress: MMLU for general knowledge, HumanEval for coding, MT-Bench for instruction following. Define success as: domain metrics improve by a target threshold AND general metrics stay within 5% of the base model baseline. If general metrics degrade beyond 5%, the run fails regardless of domain improvement — this hard constraint prevents shipping a model that is excellent at one domain task but broken for production use. Teams that skip general evaluation discover forgetting only after user complaints. Concretely: run both suites at every checkpoint and plot both on the same dashboard to make the tradeoff visible throughout training.
 
 **Q: What is a replay buffer in the context of continual learning for domain adaptation, and how is it implemented?**
-**Short:** A replay buffer mixes a fixed set of general examples into 5-15% of each CPT training batch, continuously preserving general capability without a full general corpus.
-A: A replay buffer is a fixed-size collection of general-domain examples that are mixed into domain training batches throughout CPT, directly analogous to experience replay in reinforcement learning. The mechanism: maintain a buffer of N general examples (typically 10,000-100,000 examples from The Pile or C4); at each training step, sample a fraction (5-15%) of the batch from the replay buffer and the remainder from the domain corpus. This continuously provides gradient signal to preserve general capabilities without requiring a full general corpus to be present at every step. The buffer is populated once before training and remains fixed — it is not updated during training. Implementation: `interleave_datasets([domain_dataset, replay_buffer], probabilities=[0.90, 0.10], seed=42)`. The replay buffer approach is particularly useful when the domain corpus is streamed and a fixed general data mix ratio is difficult to maintain; the buffer provides deterministic general coverage regardless of domain data sampling variability.
+**Short:** A replay buffer supplies a target share of general examples across training, with no fixed share per batch under independent sampling.
+A: A replay buffer is a fixed-size collection of general-domain examples that are mixed into domain training batches throughout CPT, directly analogous to experience replay in reinforcement learning. The mechanism: maintain a buffer of N general examples (typically 10,000-100,000 examples from The Pile or C4); at each training step, sample a fraction (5-15%) of the batch from the replay buffer and the remainder from the domain corpus. This continuously provides gradient signal to preserve general capabilities without requiring a full general corpus to be present at every step. The buffer is populated once before training and remains fixed — it is not updated during training. Implementation: `interleave_datasets([domain_dataset, replay_buffer], probabilities=[0.90, 0.10], seed=42)`. The replay buffer approach is particularly useful when the domain corpus is streamed and a fixed general data mix ratio is difficult to maintain; the buffer supplies a general-data source even when the domain data streams.
 
 **Q: What learning rate schedule should continued pre-training use, and why is a constant low LR the wrong default?**
 **Short:** Holding the learning rate constant during CPT forgets the least but barely adapts; re-warming and cosine re-decaying it adapts better for the same forgetting budget.
@@ -910,7 +910,7 @@ Phase 2: Instruction Tuning (clause extraction + analysis tasks)
 
 Training on this structured format (8,000 examples) produced 94% JSON schema compliance at inference vs. 41% with prompting alone on the base model. The schema also made downstream pipeline integration deterministic — the risk flagging system consumed the JSON directly rather than parsing free-text.
 
-**20% general data mixing ratio for CPT.** The team ran ablations at 5%, 10%, 15%, and 20% general mixing ratios:
+**20% general data mixing ratio for CPT.** The team ran ablations at 5%, 10%, 15%, 20%, and 30% general mixing ratios.
 
 ```
 General mix %   MMLU regression   LegalBench F1   Decision

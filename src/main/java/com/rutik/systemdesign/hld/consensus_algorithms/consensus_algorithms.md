@@ -114,7 +114,7 @@ Designed for understandability (Diego Ongaro, 2014). Raft makes explicit everyth
 
 - **Three roles:** Leader (handles all client reads/writes), Follower (passive — replicates and votes), Candidate (transient state during an election).
 - **Leader Election:** On election timeout (randomized 150–300ms) a Follower becomes a Candidate, increments its term, votes for itself, and sends `RequestVote(term, candidateId, lastLogIndex, lastLogTerm)`. The first Candidate to reach a quorum wins. Randomized timeouts make simultaneous elections rare.
-- **Log Replication:** The Leader appends an entry to its log and sends `AppendEntries(term, leaderId, prevLogIndex, prevLogTerm, entries, leaderCommit)` to all Followers in parallel. The entry is *committed* once a quorum (including the leader) has it. Committed entries are applied to the state machine in order.
+- **Log Replication:** The Leader appends an entry to its log and sends `AppendEntries(term, leaderId, prevLogIndex, prevLogTerm, entries, leaderCommit)` to all Followers in parallel. The leader commits a current-term entry once a quorum, including itself, stores it. That also commits prior entries in the leader's log. Committed entries are applied to the state machine in order.
 - **Safety guarantee:** a Candidate can only win if its log is *at least as up-to-date* as a quorum's logs (compared by last log term, then index). This prevents any node with stale state from ever becoming Leader.
 - **Heartbeat:** the Leader sends empty `AppendEntries` at an interval well inside the election timeout (etcd: every 100ms against a 1,000ms timeout). Each Follower resets its election timer on receipt, so a healthy leader is never challenged.
 - **Log consistency:** if two log entries on different nodes share the same index and term, they are identical and so is every preceding entry. If a Follower diverges, the Leader decrements `nextIndex[followerId]` until the logs match, then overwrites the divergent suffix.
@@ -127,8 +127,8 @@ Designed for understandability (Diego Ongaro, 2014). Raft makes explicit everyth
 Castro & Liskov, 1999. Tolerates *Byzantine* faults — nodes that lie, equivocate, or behave arbitrarily, not just crash.
 
 - Requires **3f + 1** nodes to tolerate `f` Byzantine failures (vs `2f + 1` for crash-fault tolerance).
-- **Three phases:** Pre-prepare (leader assigns a sequence number and broadcasts the ordered request), Prepare (replicas broadcast agreement on the ordering so 2f+1 agree on "this request goes in this slot"), Commit (replicas broadcast that they will execute). A replica executes only after collecting 2f+1 matching Commit messages. Message complexity is **O(n²)** because every phase is an all-to-all broadcast.
-- **Why 3f+1 and not 2f+1?** With Byzantine nodes you must tolerate `f` liars *and* tolerate `f` honest nodes being slow/unreachable simultaneously, while still having a majority of honest responses you can trust. The math works out to needing `2f+1` honest nodes out of `3f+1` total, so any quorum of `2f+1` contains at least `f+1` honest nodes — an honest majority within every quorum.
+- **Three phases:** The primary sends Pre-prepare with the order. Backups send Prepare to the other replicas. Prepared replicas send Commit to the other replicas. A replica executes once it is prepared, has `2f+1` matching commits including its own if applicable, and has executed the earlier requests. Prepare and Commit make the message cost `O(n^2)`.
+- **Why 3f+1 and not 2f+1?** With up to `f` faulty replicas, `2f+1` correct replicas remain. Any two quorums of size `2f+1` overlap in at least `f+1` replicas, so they share at least one correct replica.
 
 ```
 N = 3f + 1
@@ -136,17 +136,15 @@ N = 3f + 1
   Q = 2f + 1        <- quorum size needed before acting
 ```
 
-**What this actually says.** "Budget one group of `f` nodes that lie, a second group of `f` nodes that are simply unreachable, and still leave an honest majority in whatever is left."
-
-Crash tolerance only budgets for the second group, which is exactly why `2f+1` is enough there and not here.
+Progress needs enough responsive replicas. With four replicas, one silent faulty replica and one unreachable correct replica leave two responses, below the quorum of three.
 
 | Symbol | What it is |
 |--------|------------|
 | `f` | Number of Byzantine (lying, equivocating) nodes tolerated |
-| `3f + 1` | Total cluster size — `f` liars + `f` unreachable + `f+1` honest and reachable |
+| `3f + 1` | Total cluster size with up to `f` faulty replicas |
 | `2f + 1` | Byzantine quorum size — the replies you must collect before acting |
 | `f + 1` | Guaranteed honest nodes inside any `2f+1` quorum — the honest majority |
-| `O(n^2)` | Messages per phase, since every phase is an all-to-all broadcast |
+| `O(n^2)` | Message cost of Prepare and Commit |
 
 **Walk one example.** Tolerating a single Byzantine node, `f = 1`:
 
@@ -160,11 +158,13 @@ Crash tolerance only budgets for the second group, which is exactly why `2f+1` i
     2 > 1 -> honest replies outvote the liar, every time
 
   compare crash-only tolerance of f = 1:  N = 2f + 1 = 3 nodes.
-  Byzantine tolerance costs one extra machine (4 vs 3) plus
-  4 x 4 = 16 messages per phase instead of a leader fan-out of 3.
+  messages between replicas, excluding client traffic:
+    Pre-prepare = 1 x 3 = 3
+    Prepare     = 3 x 3 = 9
+    Commit      = 4 x 3 = 12
 ```
 
-Drop the `+f` for liars and you get `2f+1 = 3` nodes with a quorum of 2 — where a single liar plus a single slow node can make two honest nodes see different histories. That is the failure the extra `f` buys off.
+With three replicas and a quorum of two, two quorums can overlap in only the one faulty replica.
 - **View changes:** if the primary is suspected faulty (Byzantine or crashed), replicas run a view-change protocol to elect a new primary — analogous to a Raft election but Byzantine-hardened with cryptographic signatures.
 - **Use case:** permissioned ledgers and consortium blockchains where participants do not trust each other (e.g., Hyperledger Fabric ordering, CometBFT — the engine behind the Cosmos chains, and AptosBFT). Classic PBFT is impractical beyond ~20–30 nodes due to quadratic messaging, which is what the modern variants attack: **HotStuff** made the common case linear by adding a leader-collected threshold signature and rotating the leader every block, and **Jolteon** — what Aptos runs as AptosBFTv4 — pairs HotStuff's linear happy path with a PBFT-style quadratic view change only when a leader actually fails, halving latency versus plain HotStuff. That lineage is worth naming in an interview: PBFT → HotStuff → Jolteon is the same progression as Paxos → Raft, trading theoretical generality for an implementable protocol.
 
@@ -637,17 +637,17 @@ The ratio, not either number on its own, is what stops a GC pause or a network h
 ```
   ratio = 1000ms / 100ms = 10 heartbeats
 
-  a follower starts an election only after 10 consecutive misses,
-  so it tolerates 9 lost or late heartbeats before acting.
+  a follower starts an election if it goes 1,000 ms without a heartbeat.
+  The timeout measures elapsed time.
 
   now set election-timeout = 200ms with the same 100ms heartbeat:
   ratio = 200 / 100 = 2 heartbeats
-  a single 250ms GC pause on the leader already exceeds it ->
-  every follower times out -> all become Candidates -> split vote ->
-  no winner -> repeat. The cluster thrashes while perfectly healthy.
+  a 250ms GC pause can leave followers without a heartbeat long enough to time out.
+  If several followers time out before a candidate gets a majority,
+  their votes may split.
 ```
 
-Randomizing the timeout is the second half of the fix: identical timeouts make every follower fire in the same millisecond, so even a correct 10:1 ratio would produce split votes without the jitter.
+Random election delays spread later attempts and reduce the chance of another split.
 
 2. **Quorum misconfiguration (even-sized clusters).** A 4-node Raft cluster (quorum=3) tolerates only 1 failure — the same as a 3-node cluster — but costs an extra node. Worse, a 2+2 network split leaves *neither* side with a quorum, so the whole cluster halts. Always use odd-numbered clusters (3, 5, 7).
 
@@ -659,7 +659,7 @@ Randomizing the timeout is the second half of the fix: identical timeouts make e
 
 6. **Distributed lock without fencing tokens.** Using etcd/ZooKeeper purely as a lock without passing the fencing token to the storage layer reinvents split-brain at the application level: a paused lock holder resumes after its lease expires and writes anyway. The lock service cannot stop it — only the storage layer, by rejecting stale tokens, can. Always thread the fencing token (etcd `mod_revision`, ZooKeeper version) through to the resource being protected.
 
-7. **Cross-region quorum latency.** Placing the 3 voting members in 3 different regions (us-east, eu-west, ap-south) means every commit waits for a quorum that includes a node ~100–150ms away — commit latency jumps from 1–2ms to 100ms+. Fix: keep all voters in one region across AZs; use non-voting learners or async replicas in remote regions for DR. Consensus latency is bounded by the *median* quorum member's RTT, not the slowest, but cross-region medians are still large.
+7. **Cross-region quorum latency.** Placing the 3 voting members in 3 different regions (us-east, eu-west, ap-south) means every commit waits for a quorum that includes a node ~100–150ms away — commit latency jumps from 1–2ms to 100ms+. Fix: keep all voters in one region across AZs; use non-voting learners or async replicas in remote regions for DR. Commit waits for the last acknowledgement needed to form a quorum. That can include a cross-region round trip.
 
 8. **`min.insync.replicas` equal to replication factor.** Setting `min.insync.replicas=3` with replication factor 3 means a *single* broker failure makes the partition unavailable for writes (the ISR can no longer satisfy the minimum). Fix: keep `min.insync.replicas` one below the replication factor (e.g. 2 with RF=3) so you can lose one broker and still accept writes durably.
 

@@ -40,7 +40,7 @@ whether observations feed back into the reasoning that produced it.
 | Architecture | Plan structure | Observations feed back? | What it optimizes | Cost signature |
 |--------------|----------------|-------------------------|-------------------|----------------|
 | ReAct (the contrast case) | None — the next action is chosen one step at a time | Yes, every step | Adaptivity | `N` calls, all on one model |
-| Base Plan-and-Execute | A flat numbered list, produced once up front | Yes, via the replanner | Strategic anchoring on long tasks | `1 + 2N + 2R` — one plan, an executor and a validator per step, two more per replan |
+| Base Plan-and-Execute | A flat numbered list, produced once up front | Yes, via the replanner | Strategic anchoring on long tasks | One plan, one call per executed step, model-based checks, up to two calls per replan, and any synthesis calls |
 | HTN decomposition | A tree: goals to sub-goals to primitive tasks | Yes, per sub-goal boundary | Making a large goal tractable | Only leaves execute: `b^d` executor calls |
 | ReWOO | A flat blueprint with variable substitution (`#E1`) for results not yet seen | No — that is the point | Token cost; the reasoning context is paid for once | Reported 5x token efficiency and a 64% average token reduction over ReAct |
 | LLMCompiler | A DAG with explicit dependency edges | Yes | Wall-clock latency | Latency tracks the DAG's *depth*, not its node count |
@@ -72,8 +72,8 @@ cost and latency; step validation is what actually protects the compounding
 | Replan budget exhausted | `replan_count >= max_replan` (2-3) | Return the best partial answer or escalate to a human |
 
 `max_replan` is a cost control before it is a correctness control: each replan
-re-runs the *expensive* planner, so three replans can nearly triple the bill on a
-split-model deployment.
+re-runs the *expensive* planner, so three replans can multiply the bill several
+times on a split-model deployment.
 
 ### Plan Granularity
 
@@ -139,7 +139,8 @@ def planner_node(state: PlanExecuteState) -> PlanExecuteState:
 
 def executor_node(state: PlanExecuteState) -> PlanExecuteState:
     step = state["plan"][state["current_step_index"]]
-    result = execute_step(step, state["completed_steps"], tools)
+    context = {"summary": summarize_completed_steps(state["completed_steps"])}
+    result = execute_step(step, context, tools)
     return {
         "completed_steps": state["completed_steps"] + [result],
         "current_step_index": state["current_step_index"] + 1
@@ -152,14 +153,18 @@ def replanner_node(state: PlanExecuteState) -> PlanExecuteState:
             "replan_count": state["replan_count"] + 1}
 
 def route_after_step(state: PlanExecuteState) -> str:
-    if state["current_step_index"] >= len(state["plan"]):
-        return "synthesize"
-    if state["replan_count"] > 3:
-        return "synthesize"  # too many replans; stop
     last_result = state["completed_steps"][-1]
     if last_result["status"] == "failed":
-        return "replan"
+        return "replan" if state["replan_count"] < 3 else "synthesize"
+    if state["current_step_index"] >= len(state["plan"]):
+        return "synthesize"
     return "execute"
+
+def route_after_replan(state: PlanExecuteState) -> str:
+    if state["current_step_index"] >= len(state["plan"]):
+        return "synthesize"
+    return "execute"
+
 
 graph = StateGraph(PlanExecuteState)
 graph.add_node("plan", planner_node)
@@ -171,7 +176,8 @@ graph.set_entry_point("plan")
 graph.add_edge("plan", "execute")
 graph.add_conditional_edges("execute", route_after_step,
     {"execute": "execute", "replan": "replan", "synthesize": "synthesize"})
-graph.add_edge("replan", "execute")
+graph.add_conditional_edges("replan", route_after_replan,
+    {"execute": "execute", "synthesize": "synthesize"})
 graph.add_edge("synthesize", END)
 
 app = graph.compile()
@@ -267,7 +273,7 @@ def should_replan(plan: list[str], step_index: int,
     If NO, explain the specific assumption that was violated.
     """
     verdict = planner_llm.invoke(check_prompt)
-    return "NO" in verdict.upper()
+    return "NO" in verdict.content.upper()
 
 def replan(original_task: str, completed_steps: list[dict],
            remaining_steps: list[str], failure_reason: str) -> list[str]:
@@ -283,7 +289,7 @@ Why original plan is invalid: {failure_reason}
 Generate a new plan for the remaining work, accounting for what has been
 discovered. You do not need to redo completed steps."""
 
-    return parse_plan(planner_llm.invoke(prompt))
+    return parse_plan(planner_llm.invoke(prompt).content)
 ```
 
 ### Full Plan-and-Execute Loop
@@ -324,31 +330,16 @@ def plan_and_execute(task: str, tools: list, max_replan: int = 3) -> str:
     return synthesize_final_answer(task, completed_steps)
 ```
 
-**Read it like this.** "One planning call up front, then two calls per step forever after — one to do the work and one to ask whether the plan still holds — plus two more every time you replan."
-
-The loop's LLM-call count is worth reading off the code, because it is what you actually pay for. Every iteration calls `execute_step()` once and `should_replan()` once; a replan adds `diagnose_failure()` and `replan()`.
+The loop pays for one plan and one executor call per step. On a failed step, `should_replan()` returns before it calls the planner. A replan can call the model once to diagnose the failure and once to replace the plan.
 
 | Symbol | What it is |
 |--------|------------|
-| `N` | `len(plan)` — number of steps executed |
-| `R` | How many times `should_replan()` fired. Bounded by `max_replan = 3` |
-| `1` | The single `plan_task()` call. Large model, paid once |
-| `2N` | Executor + validator, one pair per step. This is the term that scales |
-| `2R` | `diagnose_failure()` + `replan()` per replan event |
+| `N` | Steps executed, including steps added by replans |
+| `F` | Failed steps that skip the validation call |
+| `R` | Replans the loop makes, up to `max_replan` |
+| `S` | Calls made by final or partial synthesis |
 
-**Walk one example.** Total calls `= 1 + 2N + 2R`:
-
-```
-  plan length N   replans R   calls = 1 + 2N + 2R
-  -------------   ---------   -------------------
-        5             0        1 + 10 + 0  =  11
-       15             0        1 + 30 + 0  =  31
-       15             3        1 + 30 + 6  =  37    <- max_replan ceiling
-
-  Replanning three times costs 6 extra calls on a 31-call baseline: +19%.
-```
-
-The lesson hidden in the arithmetic: the validator, not the planner, is the expensive half. Doubling per-step cost to `2N` is why the pattern insists on a *lightweight* `should_replan()` check — a cheap model or a schema assertion — rather than a second full-size reasoning call. Drop validation entirely and you save `N` calls but lose the only mechanism that keeps the compounding curve above from taking over.
+If diagnosis and replanning each use one call, the total is `1 + 2N - F + 2R + S`. For 15 steps, three failures that each trigger a replan, and one synthesis call, that is `1 + 30 - 3 + 6 + 1 = 35` calls.
 
 ### Hierarchical Task Network (HTN) Decomposition
 
@@ -401,7 +392,7 @@ An HTN with branching factor `b` and depth `d` has `b^d` leaves, and only leaves
   Going from d=2 to d=3 at b=3 does not add 3 tasks -- it adds 18 (9 -> 27).
 ```
 
-**Why depth is the dangerous knob, not breadth.** Pair this with the compounding table further down: 6 leaves at `p = 0.85` finish clean `0.85^6 = 0.377` of the time; 27 leaves gives `0.85^27`, which rounds to `0.013`. This is the precise mechanism behind the "plan too granular" pitfall — a 50-step over-decomposed plan sits at `0.85^50 = 0.0003`. Depth is what turns a plan into a lottery ticket, which is why HTN implementations validate and synthesize at each sub-goal boundary rather than letting all `b^d` leaves ride on a single unbroken chain.
+**Why depth is the dangerous knob, not breadth.** Pair this with the compounding table further down: 6 leaves at `p = 0.85` finish clean `0.85^6 = 0.377` of the time; 27 leaves gives `0.85^27`, which rounds to `0.012`. This is the precise mechanism behind the "plan too granular" pitfall — a 50-step over-decomposed plan sits at `0.85^50 = 0.0003`. Depth is what turns a plan into a lottery ticket, which is why HTN implementations validate and synthesize at each sub-goal boundary rather than letting all `b^d` leaves ride on a single unbroken chain.
 
 ### Comparison: Plan-and-Execute vs ReAct
 
@@ -463,7 +454,7 @@ The comparison above claims ReAct "struggles with long-horizon tasks (goal drift
     -> only 9 runs in 100 finish a 15-step plan without a single bad step.
 ```
 
-That is the entire argument for the pattern. At `p = 0.85` a 5-step task is a coin flip you mostly win; a 20-step task succeeds 4% of the time. Plan-and-Execute does not raise `p` by magic — it raises the *effective* `p` by validating each step's output and replanning when one fails, so a bad step is caught and repaired instead of silently multiplying into the next fifteen. It also explains why the file's own "Rule of thumb: if the average task requires more than 8 steps, the planning overhead pays for itself" lands where it does: `0.85^8 = 0.273` is roughly where unassisted execution stops being usable.
+That is the entire argument for the pattern. At `p = 0.85` a five-step task succeeds about 44% of the time; a 20-step task succeeds 4% of the time. Plan-and-Execute does not raise `p` by magic — it raises the *effective* `p` by validating each step's output and replanning when one fails, so a bad step is caught and repaired instead of silently multiplying into the next fifteen. It also explains why the file's own "Rule of thumb: if the average task requires more than 8 steps, the planning overhead pays for itself" lands where it does: `0.85^8 = 0.273` is roughly where unassisted execution stops being usable.
 
 ### Two Named Variants: ReWOO and LLMCompiler
 
@@ -571,7 +562,7 @@ The table's last row says Plan-and-Execute costs more, which is true only agains
   ratio = 0.750 / 0.080 = 9.38x cheaper
 ```
 
-The break-even is immediate: the split arrangement wins for any `N >= 2`, and its advantage grows linearly with plan length because the fixed `C_plan` term is amortized while the `N x C_exec` term stays cheap. This is the whole reason the LangGraph template pairs a strong planner model with a cheap executor model. The failure mode to watch is the one the loop-count decoder exposed: replans re-run the *expensive* model, so three replans on this task add `3 x 0.05 = $0.15`, nearly tripling the `$0.080` baseline. Capping `max_replan` is a cost control before it is a correctness control.
+The split costs less for `N >= 2`. Each extra step adds $0.048 in savings. The ratio of the uniform cost to the split cost approaches 25 as the plan grows. This is the whole reason the LangGraph template pairs a strong planner model with a cheap executor model. The failure mode to watch is the one the loop-count decoder exposed: replans re-run the *expensive* model, so three replans on this task, each with a diagnosis call and a replan call, add `3 x 2 x 0.05 = $0.30`, which takes the `$0.080` baseline to `$0.38`. Capping `max_replan` is a cost control before it is a correctness control.
 
 ---
 
@@ -768,6 +759,7 @@ Task: "Migrate module payments/core.py from Python 2 to Python 3"
 ┌─────────────────────────────────────────────────────────────────┐
 │  PHASE 1: PLANNER (Claude Opus 5.5)                             │
 │                                                                 │
+│  Step 0: Save a Git checkpoint                               │
 │  Step 1: Read payments/core.py — Expected: file contents        │
 │  Step 2: Identify Python 2 patterns — Expected: pattern list    │
 │  Step 3: [PARALLEL] Look up migration for each pattern          │
@@ -781,6 +773,7 @@ Task: "Migrate module payments/core.py from Python 2 to Python 3"
 ┌─────────────────────────────────────────────────────────────────┐
 │  PHASE 2: EXECUTOR LOOP (GPT-5.6 Luna per step)                 │
 │                                                                 │
+│  Step 0: git_commit("pre-migration snapshot")                  │
 │  Step 1: read_file("payments/core.py")                          │
 │  Step 2: analyze_patterns(content) → [print_stmt, dict_items,   │
 │                                        unicode_str, xrange]     │
@@ -803,7 +796,7 @@ Migration committed to git with report attached
 
 **Key Design Decisions**:
 
-1. Git checkpoint before any write: the first executor action is always `git_commit("pre-migration snapshot")`. If the migration produces an unrecoverable state, the rollback tool reverts to this checkpoint. This makes all write steps safe.
+1. Git checkpoint before any write: the planner prompt requires `git_commit("pre-migration snapshot")` as the first step. If migration fails, the rollback tool restores tracked files from this checkpoint.
 
 2. Replanning on test failure: if `run_tests` returns any failures, the executor does not proceed — it triggers a replan. The replanner receives the failure details and adds targeted fix steps before re-running tests. Test failure is not treated as a final outcome; it is treated as new information requiring plan revision.
 
@@ -811,7 +804,7 @@ Migration committed to git with report attached
 
 4. Executor model routing: steps 1-2 (read + identify patterns) use a cheap model such as GPT-5.6 Luna (low complexity). Step 4 (apply transforms with correctness requirements) uses a mid-tier model such as GPT-5.6 Terra (higher quality for code modification). Step 5 (test diagnosis) uses a frontier model such as Claude Opus 5.5 (best reasoning for understanding why tests fail in financial code).
 
-5. Planner tool list constraint: the planner prompt includes the exact tool list: `read_file, write_file, run_tests, git_commit, git_rollback, apply_2to3, lookup_migration, generate_report`. The planner cannot hallucinate a `deploy_to_production` step because that tool does not exist.
+5. Planner tool list constraint: the planner prompt includes the exact tool list: `read_file, write_file, run_tests, git_commit, git_rollback, apply_2to3, lookup_migration, generate_report`. Before execution, `validate_plan()` rejects a step that names an unavailable tool, such as `deploy_to_production`.
 
 **Implementation**:
 
@@ -852,7 +845,7 @@ Generate a revised plan that:
 
 Do not redo already completed steps. Maximum 5 additional steps.
 """
-    return planner_llm.invoke(prompt)
+    return parse_plan(planner_llm.invoke(prompt).content)
 
 async def migrate_module(filepath: str) -> MigrationResult:
     # Phase 1: Plan with validation
@@ -861,19 +854,31 @@ async def migrate_module(filepath: str) -> MigrationResult:
 
     completed = []
     replan_count = 0
+    tests_passed = False
 
-    for step in plan:
+    step_index = 0
+    while step_index < len(plan):
+        step = plan[step_index]
         result = await executor.run(step, context=summarize(completed))
         completed.append(result)
+
+        if step.tool == "run_tests":
+            tests_passed = not result.failures
 
         # Replanning trigger: test failures
         if step.tool == "run_tests" and result.failures:
             if replan_count >= 2:
                 await git_rollback()
                 return MigrationResult(status="failed", reason="max replans reached")
-            new_steps = migration_replan(completed, result.failures, plan[plan.index(step)+1:])
-            plan = plan[:plan.index(step)+1] + new_steps
+            new_steps = migration_replan(completed, result.failures, plan[step_index + 1:])
+            validate_plan(new_steps, available_tools=TOOLS)
+            plan[step_index + 1:] = new_steps
             replan_count += 1
+        step_index += 1
+
+    if not tests_passed:
+        await git_rollback()
+        return MigrationResult(status="failed", reason="no passing test run")
 
     return MigrationResult(status="success", steps_taken=len(completed))
 ```

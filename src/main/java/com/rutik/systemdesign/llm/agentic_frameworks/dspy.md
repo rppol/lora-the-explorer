@@ -292,18 +292,15 @@ loaded_rag.load("optimized_rag.json")
     actually evaluated        =  10 random + 3 fixed  =  13
 
   compile cost
-    bootstrapping demos     11 candidates x up to 4 passes  =   44 calls, plus the failed runs
-    scoring candidates      13 x 60                         =  780 calls
-                                                              ---------
-                                                        about 824 LLM calls
+    bootstrapping demos     11 candidates, one call per successful or failed attempt
+    scoring candidates      13 x 60 = 780 calls
+    total                   780 calls + bootstrap attempts
+    a cache hit is one of these calls but adds no billed usage
 ```
 
 Two things follow. First, DSPy is not exhaustively searching anything: it tries 13 sets and
 keeps the best. Another set of rows or another model can yield a different program, so the
-compiled JSON is versioned rather than regenerated on demand. Second, compile cost is
-dominated by candidates x `V`, so doubling either almost doubles your bill. This is the
-arithmetic behind Pitfall 5's warning about calling `optimizer.compile()` at application
-startup: about 824 calls is tolerable once, offline, and ruinous on every restart.
+compiled JSON is versioned rather than regenerated on demand. Second, candidate scoring takes 780 calls before bootstrapping costs. Run `optimizer.compile()` offline so that a restart does not pay again for cache misses.
 
 **Why `max_labeled_demos` is larger than `max_bootstrapped_demos`.** The passed runs carry the
 full trace, such as the reasoning field. The raw rows hold only the fields of your training
@@ -422,7 +419,7 @@ class FactualQA(dspy.Module):
 | Aspect | DSPy | LangChain |
 |--------|------|-----------|
 | Primary focus | Prompt optimization | Chain orchestration |
-| State management | No (stateless programs) | RunnableWithMessageHistory |
+| State management | Mutable LM and module history | RunnableWithMessageHistory |
 | Built-in tools | Retrieval + assertions | 300+ integrations |
 | Learning curve | High (new paradigm) | Medium |
 | When to use | Accuracy-critical tasks | General LLM apps |
@@ -469,7 +466,7 @@ def llm_judge_metric(example, pred, trace=None):
 ```
 
 **Pitfall 2: Too few training examples**
-`BootstrapFewShot` with 5 examples will produce poor few-shot demonstrations. Minimum: 20-50 examples for `BootstrapFewShot`, 100-500 for `MIPRO`. Teams ran optimization with 10 examples, got a compiled program, deployed it, and saw worse performance than their original prompts. The optimizer found degenerate few-shot examples that happened to score well on the tiny training set but didn't generalize.
+`BootstrapFewShot` with 5 examples can produce poor few-shot demonstrations. Start with 10 to 50 examples for `BootstrapFewShot` or 100 to 500 for `MIPRO`. Check the result on held-out examples. Teams ran optimization with 10 examples, got a compiled program, deployed it, and saw worse performance than their original prompts. The optimizer found degenerate few-shot examples that happened to score well on the tiny training set but didn't generalize.
 
 **Pitfall 3: Data leakage between train and dev sets**
 If your trainset and devset contain similar examples, the optimizer will overfit to the dataset and show inflated devset scores. In production, performance is worse. Fix: create train/dev splits from diverse sources; ensure devset examples are truly held out.
@@ -492,7 +489,7 @@ program.load("production_program.json")  # loads compiled state
 Optimization is expensive (many LLM calls). Teams accidentally added `optimizer.compile()` to their application startup, causing 5-minute startup times and huge API costs. Optimization runs once offline; the compiled JSON is versioned in git and loaded at runtime.
 
 **Pitfall 6: Module state mutation**
-DSPy modules have `self.predict`, `self.generate`, etc. These accumulate history by default. In concurrent production serving, multiple threads sharing the same module instance leads to corrupted history. Fix: instantiate a new module per request, or configure DSPy with `dspy.settings.backtrack_to = False` to disable history accumulation.
+DSPy records LM calls in global, client, and calling-module histories by default. Concurrent requests can mix entries in shared histories. Set `dspy.settings.configure(disable_history=True)` to disable call history.
 
 ---
 
@@ -535,7 +532,7 @@ A `Signature` is a declarative specification of a task: input fields and output 
 
 **Q: What are DSPy optimizers and which ones should you use when?**
 **Short:** `BootstrapFewShot` cheaply selects few-shot examples, its random-search variant improves on that, and `MIPRO` also optimizes the instructions.
-Optimizers (called Teleprompters) search for the best prompts for your program. `BootstrapFewShot`: generates few-shot examples from training data by running the program on training examples and selecting the correct ones; fast and cheap, good starting point, needs 20-50 examples. `BootstrapFewShotWithRandomSearch`: adds random search over which examples to include; better quality, needs 50-200 examples. `MIPRO`/`MIPROv2`: Bayesian optimization over both instructions and few-shot examples; highest quality, needs 100-500 examples, most expensive. Recommendation: start with `BootstrapFewShot`, upgrade to `MIPRO` for production-critical tasks.
+Optimizers (called Teleprompters) search for the best prompts for your program. `BootstrapFewShot`: generates few-shot examples from training data by running the program on training examples and selecting the correct ones; fast and cheap, with 10 to 50 examples as a starting range. `BootstrapFewShotWithRandomSearch`: adds random search over which examples to include; better quality, needs 50-200 examples. `MIPRO`/`MIPROv2`: Bayesian optimization over both instructions and few-shot examples; highest quality, needs 100-500 examples, most expensive. Recommendation: start with `BootstrapFewShot`, upgrade to `MIPRO` for production-critical tasks.
 
 **Q: What makes a good DSPy metric?**
 **Short:** A good metric is a deterministic Python function scoring what actually matters for the task, cheap enough to run hundreds of times.
@@ -675,10 +672,9 @@ class FinancialExtractor(dspy.Module):
 from dspy.teleprompt import MIPROv2
 
 def extraction_accuracy(example, pred, trace=None):
-    # Normalize: remove $, B, M, spaces for comparison
     def normalize(v):
         return v.lower().replace("$", "").replace(",", "").strip()
-    return normalize(example.correct_value) in normalize(pred.value)
+    return normalize(example.correct_value) == normalize(pred.value)
 
 optimizer = MIPROv2(
     metric=extraction_accuracy,
@@ -708,7 +704,7 @@ compiled = optimizer.compile(
 |--------|------------|
 | `a` | Accuracy of a configuration, e.g. 0.74 for manual prompts |
 | `1 - a` | Error rate — the work still left to do |
-| `(e_before - e_after) / e_before` | Error reduction: the share of mistakes eliminated |
+| `(e_before - e_after) / e_before` | Net reduction in the error rate |
 | `a_after - a_before` | Accuracy points gained — the number that looks smaller |
 
 **Walk one example.** The same four rows, re-read as error rather than accuracy:
@@ -721,11 +717,7 @@ compiled = optimizer.compile(
   MIPRO vs manual                 91%        9%     +17            65.4%
 ```
 
-Look at rows 2 and 3. In accuracy points the second optimizer step (+8) looks slightly
-*worse* than the first (+9). In error terms it is clearly better: Bootstrap removed 34.6% of
-the mistakes, MIPRO removed 47.1% of what Bootstrap left behind. Since each step gets harder
-as headroom shrinks, error reduction is the framing that keeps late-stage gains legible —
-and the one to use when justifying MIPRO's higher compile cost.
+Bootstrap reduces the error rate by 34.6% against manual prompts. MIPRO reduces it by 47.1% against Bootstrap. Compare predictions on individual cases to see which errors each optimizer fixes.
 
 **The Llama row is the interesting one.** At 86% it trails GPT-4o's 91%, which reads as a
 loss until you price it: error is `14% / 9% = 1.56x` higher, but latency is `1.5s / 0.8s =

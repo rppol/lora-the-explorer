@@ -1,6 +1,6 @@
 # Capacity Estimation and Back-of-the-Envelope Math
 
-How to turn "design a URL shortener" into "12K writes/sec, 4TB/year, 30 app servers" before you draw a single box.
+How to turn "design a URL shortener" into "about 100 peak writes/sec and 1.8 TB/year with replication" before you draw a single box.
 
 ---
 
@@ -144,7 +144,7 @@ Disk seek (spinning disk)                  4,000,000 ns  4,000,000
 Send packet CA -> Netherlands -> CA        150,000,000 ns 150,000,000
 ```
 
-*Canonical reference values, "Latency Numbers Every Programmer Should Know" (source in §11). The point isn't the exact nanosecond — hardware moves — it's the RATIO: memory is ~25x an L2 hit, an SSD read is ~100x memory, and a cross-region round trip is ~300x a same-datacenter one. Those ratios are what should drive "can this be a cache hit" and "should this call be same-region."*
+*Canonical reference values, "Latency Numbers Every Programmer Should Know" (source in §11). The point isn't the exact nanosecond — hardware moves — it's the RATIO: memory is ~25x an L2 hit, an SSD read is ~160x memory, and a cross-region round trip is ~300x a same-datacenter one. Those ratios are what should drive "can this be a cache hit" and "should this call be same-region."*
 
 ### 5.3 Cloud Cost Comparison (verified pricing, §11 sources)
 
@@ -190,7 +190,7 @@ RAM per active conn    ~100 KB-1 MB (buffers + in-flight)     active conns x RAM
 CPU per active conn    workload-dependent, NOT fixed          active conns only
 ```
 
-*Idle connections (a chat client waiting for a push) are cheap and bounded mainly by RAM and file descriptors; active connections (mid-request) are the ones that also cost CPU. §6.4's Little's Law step computes the ACTIVE count — that's the number that determines server count, not the much larger idle count sitting in the file-descriptor budget above it.*
+*Idle connections (a chat client waiting for a push) are cheap and bounded mainly by RAM and file descriptors; active connections (mid-request) are the ones that also cost CPU. §6.4's Little's Law step computes the ACTIVE count for the processing estimate. Size the fleet for the larger of the processing and open-connection counts.*
 
 ### 5.6 Archetype Positioning: Request Intensity vs. Data-Volume Intensity
 
@@ -371,11 +371,11 @@ Total egress (bytes/sec)     = 10,000,000 Mbps / 8 = 1,250,000 MB/s = ~1.25 TB/s
 Total egress over 1-hour stream = 1.25 TB/s x 3,600 s = ~4.5 PB for that single hour
 ```
 
-**10 Tbps sustained for one event is squarely in CDN/edge-network territory** — no single origin datacenter's uplink is provisioned for that (compare against Cloudflare's ~500+ Tbps *global* provisioned capacity in §7 — one event at 10 Tbps would be ~2% of Cloudflare's entire network footprint). This is exactly why live video at this scale is served from a purpose-built CDN with regional edge caches and adaptive bitrate (lower-bitrate renditions automatically served to viewers on constrained links, which also *reduces* the average per-viewer number used above) rather than from application servers — see [CDN](../cdn/cdn.md). Note the bits-to-bytes conversion (§3, Principle 2; §10 pitfall 4) done explicitly at every step — skipping it here would understate the byte-egress figure, and therefore the bill, by 8x.
+**10 Tbps sustained for one event is squarely in CDN/edge-network territory** — no single origin datacenter's uplink is provisioned for that (compare against Cloudflare's ~500+ Tbps *global* provisioned capacity in §7 — one event at 10 Tbps would be ~2% of Cloudflare's entire network footprint). This is exactly why live video at this scale is served from a purpose-built CDN with regional edge caches and adaptive bitrate (lower-bitrate renditions automatically served to viewers on constrained links, which also *reduces* the average per-viewer number used above) rather than from application servers — see [CDN](../cdn/cdn.md). Note the bits-to-bytes conversion (§3, Principle 2; §10 pitfall 4) done explicitly at every step — treating 10 Tbps as 10 TB/s would overstate the byte-egress figure by 8x.
 
 ### 6.8 The Whole Pipeline, Smallest Case: A URL Shortener
 
-The opening line of this module promises turning "design a URL shortener" into concrete numbers — here's the full derivation, chosen deliberately because it's small enough to run in under two minutes end to end and touches all four axes.
+The opening line of this module promises turning "design a URL shortener" into concrete numbers — the example estimates QPS, storage, and bandwidth.
 
 **Assumptions:** 100 million new short URLs created per month; a 100:1 read (redirect):write (create) ratio, typical for link-shortening products where a link is created once and clicked many times; each stored record (short code, long URL, metadata) averages 500 bytes; retention is indefinite (a shortener that expires links breaks every link ever shared).
 
@@ -443,7 +443,7 @@ bandwidth-heavy, unlike a simple request handler):
   Servers needed = 2,000,000 / 500 = 4,000 media-relay servers at peak
 ```
 
-**What's notable here**: the 2 million connection count alone (§5.5's file-descriptor ceiling) would suggest a fairly ordinary connection-handling problem, solvable with a few hundred lightweight servers the way §6.4's chat example was. It's the *combination* with 6 Tbps of real-time, latency-sensitive media traffic and CPU-heavy per-stream processing that pushes the server count into the thousands — a reminder that the four axes (§3, Principle 3) aren't always independent, and a workload that's extreme on two axes simultaneously can need an order of magnitude more capacity than either axis alone would predict. This is also why real video-conferencing platforms use geographically-distributed media relay clusters and selective forwarding (only relaying the streams a participant is actually rendering) rather than a single central cluster — both are direct responses to this combined bandwidth-and-connection pressure.
+**What's notable here**: the 2 million connection count alone (§5.5's file-descriptor ceiling) would suggest a fairly ordinary connection-handling problem, solvable with 31 servers at the illustrative limit of 65,536 sockets per server. It's the *combination* with 6 Tbps of real-time, latency-sensitive media traffic and CPU-heavy per-stream processing that pushes the server count into the thousands — a reminder that the four axes (§3, Principle 3) aren't always independent, and a workload that's extreme on two axes simultaneously can need an order of magnitude more capacity than either axis alone would predict. This is also why real video-conferencing platforms use geographically-distributed media relay clusters and selective forwarding (only relaying the streams a participant is actually rendering) rather than a single central cluster — both are direct responses to this combined bandwidth-and-connection pressure.
 
 ### 6.11 Cross-Checking an Estimate a Second Way
 
@@ -854,7 +854,7 @@ Not every input in the assumptions table carries equal weight. Perturbing each o
 
 | Assumption perturbed 2x | Effect on peak read QPS | Effect on PB/year storage | Worth double-checking? |
 |---|---|---|---|
-| Uploads/user/day (0.5 -> 1.0) | No effect (reads are independent of upload rate in this model) | 2x direct | Yes — this single number is the entire storage estimate's leverage |
+| Uploads/user/day (0.5 -> 1.0) | No effect (reads are independent of upload rate in this model) | 2x direct | Yes, it doubles storage when photo size stays fixed |
 | Photo size (2.3 MB -> 4.6 MB) | No effect | 2x direct | Yes — easy to get wrong if compression/thumbnail strategy isn't nailed down early |
 | Reads/user/day (20 -> 40) | 2x direct | No effect | Yes — this is the number the whole caching/CDN argument (§9) rests on |
 | Peak factor (3x -> 6x) | 2x direct on peak only, not average | No effect | Situational — worth checking against real traffic-curve data (§5.8) rather than assumed |
@@ -867,7 +867,7 @@ Not every input in the assumptions table carries equal weight. Perturbing each o
 - **"Why didn't you shard from day one?"** Because pass 1's numbers don't justify the operational complexity sharding adds (see [Database Sharding](../database_sharding/database_sharding.md) for what that complexity actually costs) — a single well-tuned primary with read replicas comfortably covers a few thousand peak QPS, and provisioning for a problem that doesn't exist yet is the opposite of what the estimate is supposed to protect against (§9's "premature" framing).
 - **"What's the first metric you'd watch to know pass 2 is approaching?"** Metadata-database read replica lag and primary CPU/connection saturation under peak load — both degrade measurably *before* an outright outage, giving a real-world lead time that a one-time estimate can't provide on its own (see [Observability](../observability/observability.md) for the SLO-based version of this same question).
 - **"Would you have sharded by user ID or by photo ID?"** User ID — almost every hot query in a photo app ("show this user's photos," "show this user's feed") is scoped to a user, so co-locating a user's rows on one shard avoids cross-shard fan-out on the common path; photo ID would only make sense if the dominant query pattern were "look up one photo by its ID" in isolation, which it isn't for a social product.
-- **"What's the first thing you'd measure in production to check this estimate against reality?"** Actual DAU, actual uploads/user/day, and actual CDN cache-hit ratio — the three assumptions the sensitivity analysis above flags as load-bearing are exactly the three worth instrumenting first, since they're the ones where being wrong by 2x actually changes the architecture (see [Observability](../observability/observability.md) for how that instrumentation gets built).
+- **"What's the first thing you'd measure in production to check this estimate against reality?"** Measure uploads per user, photo size, and reads per user. These inputs drive the storage and read estimates in the sensitivity table. Measure the CDN hit ratio to check the origin load.
 
 **What this case study is actually testing.** Not whether the candidate can multiply — every number in both passes is a two- or three-step multiplication chain a calculator could do instantly. It's testing whether the candidate can (a) state assumptions crisply enough that a stranger in the room can follow and challenge them, (b) recognize which of the four axes is the bottleneck at a given scale, and (c) notice when re-running the *same* estimate at a different input reveals that the architecture itself, not just its size, needs to change. That third skill — treating scale as a variable to interrogate rather than a fixed backdrop — is the difference between a candidate who can recite "shard when it gets big" and one who can say *at what number*, and *what breaks first*, and *why*.
 

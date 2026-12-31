@@ -10,7 +10,7 @@
 
 **eBPF** (extended Berkeley Packet Filter) is a virtual machine inside the Linux kernel. You compile a small, restricted C program to eBPF bytecode, the kernel's **verifier** proves it terminates and touches only memory it is allowed to touch, a JIT compiles it to native instructions, and it is attached to a hook — a socket, a network device, a tracepoint, a kernel function. It then runs at native speed on every event at that hook, with no context switch to userspace and no kernel module to maintain across kernel upgrades.
 
-**Cilium** is a CNI plugin that uses this to implement the entire Kubernetes network dataplane in the kernel: Pod connectivity, Service load balancing (replacing kube-proxy outright), NetworkPolicy enforcement at L3/L4 and L7, encryption, multi-cluster routing, and — through **Hubble** — flow-level observability that comes free because the enforcement point already sees every packet.
+**Cilium** is a CNI plugin that uses eBPF for Pod routing, Service load balancing, and L3/L4 network policy. It redirects traffic to Envoy in userspace for L7 policy and uses Hubble for flow records.
 
 The single structural claim worth internalising: **iptables encodes Service state as rules and eBPF encodes it as data.** A rule chain must be traversed; a hash map is looked up. That is not a tuning difference, it is a different complexity class, and it is why the conversation about kube-proxy modes is really a conversation about how many Services you expect to have in three years.
 
@@ -207,7 +207,7 @@ kubectl -n kube-system exec ds/cilium -- cilium-dbg identity list | head
 #          k8s:tier=backend
 ```
 
-Every Pod matching that exact label set shares identity 12457. Scale the Deployment from 3 to 300 replicas and no identity is created and no policy entry changes — only the ipcache map gains 297 IP-to-identity rows. Add one label to the Pod template and the new Pods get a *new* identity. A policy selector ignores labels it does not name, so a policy on `app: checkout` still selects them, and the agents add the new number to the policy maps. What drops traffic is a change to a label that a selector does name: rename `tier: backend` to `tier: api`, and each new Pod of the rollout falls out of a rule that asks for `tier: backend`.
+Every Pod matching that exact label set shares identity 12457. Scale the Deployment from 3 to 300 replicas and no identity is created and no policy entry changes — only the ipcache map gains 297 IP-to-identity rows. Add a security-relevant label to the Pod template and the new Pods get a new identity. A policy selector ignores labels it does not name, so a policy on `app: checkout` still selects them, and the agents add the new number to the policy maps. What drops traffic is a change to a label that a selector does name: rename `tier: backend` to `tier: api`, and each new Pod of the rollout falls out of a rule that asks for `tier: backend`.
 
 <!-- clip rollout-changes-every-address-rule-holds -->
 
@@ -286,7 +286,7 @@ The conntrack, NAT, policy and neighbour tables are all eBPF maps with fixed cap
 
 ```bash
 cilium hubble port-forward &
-hubble observe --namespace shop --verdict DROPPED --last 20
+hubble observe --namespace shop --last 20
 # Jul 14 09:12:03.221: shop/gateway-7d4b:41522 -> shop/checkout-5f9c:8080
 #   http-request FORWARDED (HTTP/1.1 GET http://checkout:8080/api/v1/cart/9)
 # Jul 14 09:12:04.118: shop/report-6b21:52140 -> shop/checkout-5f9c:8080

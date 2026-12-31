@@ -647,7 +647,7 @@ from typing import Callable
 class TokenBudget:
     """
     Track cumulative token usage across a pipeline run.
-    Raises BudgetExceededError when the limit is hit.
+    Raises BudgetExceededError when usage exceeds the limit.
     Simple CRUD app: 50K-200K tokens typical.
     Complex features with QA loops: 500K+ tokens possible.
     """
@@ -1139,8 +1139,7 @@ Total QA phase cost across all 8 files: ~28,000 tokens (including repair iterati
 | QA + repair | QA + Engineer | 28,000 | Patched source files |
 | **Total** | | **~83,000 tokens** | Working FastAPI app |
 
-**Read it like this.** "Five phases, but only two of them cost anything — planning the app is
-15% of the bill and building plus checking it is the other 85%."
+The three planning phases use 15.4% of the example budget. Implementation and QA use the rest.
 
 That split is the number to carry into a budget conversation, because it tells you which knob
 moves the total. Halving the PRD's verbosity saves ~1,750 tokens; cutting one file from the

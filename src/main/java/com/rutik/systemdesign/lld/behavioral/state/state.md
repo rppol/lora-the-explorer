@@ -187,7 +187,7 @@ The Client only ever talks to `VendingMachine`; `IdleState` is the object that d
 ## 10. Pros
 
 - **Eliminates large conditional blocks** — each state's behavior is encapsulated in its own class.
-- **Open/Closed Principle** — new states can be added without modifying the Context or existing State classes (only a new ConcreteState class is needed).
+- **Open/Closed Principle** — a new state can leave the Context unchanged, but existing states may need new transitions to it.
 - **Single Responsibility** — each ConcreteState class handles exactly one state's behavior.
 - **State-specific code is co-located** — all behavior for "HasMoney" state is in `HasMoneyState`, making it easy to find and modify.
 - **Explicit state transitions** — transitions are visible and traceable in code.
@@ -254,7 +254,7 @@ Section 16 for why "zero changes" is only true for states that cannot reach the 
 
 **Scale numbers:**
 - 500,000 orders/day = ~5.8 orders/sec average, ~40 orders/sec at peak
-- State object per order: ~64 bytes (singleton flyweight states, not per-order instances)
+- Shared state constants: ~64 bytes each, or ~512 bytes for eight states, plus one reference per order
 - Illegal transition detection: < 0.1 ms (guard throws `IllegalStateTransitionException`)
 - Adding new state (PARTIAL_REFUND): 1 new state, 1 test file — plus an edit to whichever existing state can transition INTO it (with an enum, that also means adding the constant to the enum declaration)
 - Before State pattern: 1,200-line OrderService; After: 8 state classes x ~80 lines each
@@ -295,9 +295,6 @@ public interface OrderState {
     OrderState deliver(Order order);
     OrderState cancel(Order order);
     OrderState refund(Order order);
-    // NOTE: do NOT declare String name() here. java.lang.Enum.name() is final, so an
-    // enum-based implementation cannot override it -- the file would not compile.
-    // Enum constants already supply name() for free.
 }
 
 // Singleton flyweight state — one instance shared across all orders in this state
@@ -396,8 +393,8 @@ public class Order {
 
 ```java
 // BROKEN — transition to an invalid state is a silent no-op.
-// Order stays in SHIPPED state; caller believes delivery was recorded.
-// Database is now inconsistent: order shows SHIPPED but fulfillment system shows DELIVERED.
+// Order stays in CREATED state; caller believes delivery was recorded.
+// Database is now inconsistent: order shows CREATED but fulfillment system shows DELIVERED.
 
 public class OrderService {
     public void deliver(Order order) {
@@ -495,7 +492,7 @@ public class PaidState {
 
 ```java
 // FIX — State is stateless (flyweight singleton); Context is passed as a parameter to each method.
-// No circular reference; State objects are safe to use as Spring beans or enum constants.
+// A shared state must not hold a reference to the current order.
 
 public enum OrderStates implements OrderState {
     PAID {
@@ -507,7 +504,6 @@ public enum OrderStates implements OrderState {
         // ...
     }
 }
-// Order (JPA @Entity) serializes cleanly — no reference to any State object.
 // State enum constants are static singletons; 1 instance shared across 500k orders.
 ```
 
@@ -604,7 +600,7 @@ A: State explosion happens when the number of (state x event) combinations grows
 A: An enum with abstract methods (`enum State { OPEN { void handle(Context c) {...} }, CLOSED {...} }`) is compact, gives you `valueOf`/`ordinal`/`switch` support for free, and works well when each state is stateless and the set of states is fixed at compile time. Class-based State (one class per `ConcreteState` implementing a `State` interface) is more verbose but allows each state to hold its own fields, be subclassed, be constructed with dependencies (DI-friendly), and supports adding new states without touching an existing enum declaration. Use enum-based State for small, closed, stateless FSMs (e.g., `OrderStatus`); use class-based State when states carry data, need polymorphism, or the set of states must be extensible.
 
 **Q: How do you add a new state without violating the Open/Closed Principle?**
-**Short:** Add a new ConcreteState class implementing the existing State interface without modifying the Context or other states.
+**Short:** Add a state that implements the existing interface, then update the states that gain transitions to it.
 A: Create a new `ConcreteState` class implementing the existing `State` interface and wire up the transitions that lead into and out of it — the Context, the `State` interface, and existing ConcreteState classes that don't transition to the new state should not need modification. The OCP risk is in *transition* logic: if transitions are centralized in a switch statement in the Context, adding a state means editing that switch (a modification), whereas if each ConcreteState decides its own next state, only the states that can transition to/from the new state need edits. This is the practical tradeoff behind the "who triggers the transition" design choice.
 
 **Q: How do you unit-test a specific state transition in isolation?**

@@ -68,7 +68,7 @@ The non-obvious hard parts are (1) **the load generator is usually the bottlenec
 | Model | k6 executor | Locust | Latency validity |
 |-------|-------------|--------|------------------|
 | Closed (VU-based) | `ramping-vus`, `constant-vus` | default (`wait_time` between tasks) | Hides tail under saturation (coordinated omission) |
-| Open (arrival-rate) | `constant-arrival-rate`, `ramping-arrival-rate` | `constant_throughput` wait time, or a custom `LoadTestShape` | Correct — measures true tail latency |
+| Open (arrival-rate) | `constant-arrival-rate`, `ramping-arrival-rate` | Needs a scheduler that starts arrivals independently of responses | Correct — measures true tail latency |
 
 **Tool comparison:**
 
@@ -174,7 +174,7 @@ Both branches above are the same single equation read in two directions — **Li
   concurrency  =  arrival rate  x  latency
 ```
 
-**What this actually says.** "The number of requests inside the system right now equals how fast they arrive multiplied by how long each one stays." Pin any two of the three and the third is no longer yours to choose — which is exactly why a closed test cannot hold both concurrency and throughput fixed while latency moves.
+**What this actually says.** "In steady state, the average number of requests in service or in queue equals the average arrival rate times the average time in the system." Pin any two of the three and the third is no longer yours to choose — which is exactly why a closed test cannot hold both concurrency and throughput fixed while latency moves.
 
 | Symbol | What it is |
 |--------|------------|
@@ -208,6 +208,7 @@ The second block also sizes your load generator. `maxVUs` must exceed `lambda x 
 // load-test.js — constant arrival rate so latency is measured honestly
 import http from 'k6/http';
 import { check } from 'k6';
+import exec from 'k6/execution';
 
 export const options = {
   scenarios: {
@@ -218,7 +219,7 @@ export const options = {
       preAllocatedVUs: 500,                 // pool of VUs to send the arrivals
       maxVUs: 2000,
       stages: [
-        { target: 100,  duration: '2m' },   // warm-up (discard from analysis)
+        { target: 100,  duration: '2m' },   // warm-up
         { target: 3000, duration: '5m' },   // ramp to peak
         { target: 3000, duration: '15m' },  // hold at peak — this is the measurement window
         { target: 0,    duration: '2m' },   // ramp down
@@ -226,13 +227,16 @@ export const options = {
     },
   },
   thresholds: {                             // <-- these turn the test into a CI GATE
-    http_req_duration: ['p(95)<300', 'p(99)<800'],  // p95<300ms, p99<800ms
-    http_req_failed:   ['rate<0.001'],               // <0.1% errors
+    'http_req_duration{phase:hold}': ['p(95)<300', 'p(99)<800'],
+    'http_req_failed{phase:hold}': ['rate<0.001'],
+    dropped_iterations: ['count==0'],
   },
 };
 
 export default function () {
-  const res = http.get('https://sut.staging.internal/api/orders');
+  const elapsed = Date.now() - exec.scenario.startTime;
+  const phase = elapsed >= 7 * 60_000 && elapsed < 22 * 60_000 ? 'hold' : 'other';
+  const res = http.get('https://sut.staging.internal/api/orders', { tags: { phase } });
   check(res, { 'status 200': (r) => r.status === 200 });
 }
 // Exit code is non-zero if ANY threshold fails -> CI build fails.
@@ -264,14 +268,14 @@ spec:
 # Total arrival rate is divided across the 8 pods; results are aggregated.
 ```
 
-### 6.3 Locust master/worker for the same job
+### 6.3 Locust master/worker with paced users
 
 ```python
 # locustfile.py
 from locust import HttpUser, task, constant_throughput
 
 class OrdersUser(HttpUser):
-    wait_time = constant_throughput(1)   # 1 req/s per user (approx open model)
+    wait_time = constant_throughput(1)   # Pace each user at up to one task per second.
     @task
     def get_orders(self):
         with self.client.get("/api/orders", catch_response=True) as r:
@@ -295,7 +299,7 @@ xychart-beta
     y-axis "p99 latency (ms)" 0 --> 2000
     bar [85, 140, 310, 1900]
 ```
-This test uses a tighter SLO than §6.1: p99 < 300 ms. Step 3 (600 RPS) is just past it at 310 ms, and at step 4 p99 rockets to 1.9 s and errors jump to 4%. So the safe ceiling is ~550 RPS/replica — serving an 11k RPS peak needs ≈20 replicas with headroom, and the HPA target should trigger at ~70% of 550 ≈ 385 RPS/replica.
+This test uses a tighter SLO than §6.1: p99 < 300 ms. Step 3 (600 RPS) is just past it at 310 ms, and at step 4 p99 rockets to 1.9 s and errors jump to 4%. So the safe ceiling is ~550 RPS/replica — serving an 11k RPS peak needs 29 replicas at the headroom target, and the HPA target should trigger at ~70% of 550 ≈ 385 RPS/replica.
 
 **Read it like this.** "Divide the traffic you must serve by the traffic one replica can serve without breaking the SLO, then divide again by how full you are willing to run each replica." The capacity test's only job is to produce that denominator as a measured number rather than a guess.
 
@@ -444,9 +448,9 @@ The broken version once reported a p99 of 180ms while production users saw 6-sec
 
 That ~470 req/s per pod is the number teams mistake for the service's limit. Note that keep-alive does not merely soften this — it removes the term entirely, since a reused connection consumes no new port, which is why an honest generator config is the first thing to check before adding runner pods.
 
-**Pitfall 3: Reporting averages.** "Average latency 60ms" with a p99 of 3s ships a service that's broken for 1% of users (millions of requests/day). Always report and gate on percentiles.
+**Pitfall 3: Reporting averages.** An average of 60ms can hide a p99 of 3s. With distinct latency values, about 1% of requests exceed that threshold. Always report and gate on percentiles.
 
-**The idea behind it.** "One percent sounds like a rounding error until you multiply it by your request volume." At the 11k RPS peak from §6.4, the 1% living above the p99 is 110 requests every second — `11000 x 86400 x 0.01 = 9,504,000` bad experiences per day, which is where "millions of requests/day" comes from.
+**The idea behind it.** "One percent sounds like a rounding error until you multiply it by your request volume." At the 11k RPS peak from §6.4, 1% is 110 requests per second. At that rate for an hour, about 396,000 requests land above p99. Use the actual daily request count for the daily estimate.
 
 The subtler version of this mistake is averaging the percentiles themselves. Percentiles are **not** additive: you cannot take a p99 from each replica and mean them, because the mean is dominated by the healthy majority while the true p99 is drawn entirely from the sick minority.
 
@@ -639,7 +643,7 @@ export const options = {
     preAllocatedVUs: 1000, maxVUs: 5000,
     // Run this list twice: with 1 replica (stop after the 600 stage), then with 30 replicas.
     stages: [
-      { target: 200,  duration: '2m' },   // warm-up (discarded)
+      { target: 200,  duration: '2m' },   // Warm-up. These capacity thresholds cover the whole run.
       { target: 600,  duration: '5m' },   // first run, 1 replica: knee at ~550 RPS
       { target: 12000,duration: '5m' },   // second run, 30 replicas: flash-sale peak
       { target: 12000,duration: '15m' },  // hold

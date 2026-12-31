@@ -153,7 +153,7 @@ flowchart LR
     class SB5 base
 ```
 
-For 1000 concurrent requests, ~1-2 MB platform-thread stacks cost ~1-2 GB of RAM versus a few MB for ~few-KB virtual-thread stacks; the unmount/remount trick — a JVM-level switch commonly estimated at ~100 ns against a kernel context switch of ~1-10 μs, so roughly two orders of magnitude cheaper — is what lets Spring Boot 4.1 serve 10,000 concurrent requests. Note that with `spring.threads.virtual.enabled=true` Tomcat swaps its bounded 200-thread pool for a virtual-thread executor — the 200 threads are not what carries the 10,000 requests; the carrier pool is the JVM's virtual-thread scheduler, whose default parallelism is `availableProcessors()`.
+For 1000 concurrent requests, ~1-2 MB platform-thread stacks cost ~1-2 GB of RAM versus a few MB for ~few-KB virtual-thread stacks; the unmount/remount trick — a JVM-level switch commonly estimated at ~100 ns against a kernel context switch of ~1-10 μs, so roughly 10 to 100 times cheaper — is what lets Spring Boot 4.1 serve 10,000 concurrent requests. Note that with `spring.threads.virtual.enabled=true` Tomcat swaps its bounded 200-thread pool for a virtual-thread executor — the 200 threads are not what carries the 10,000 requests; the carrier pool is the JVM's virtual-thread scheduler, whose default parallelism is `availableProcessors()`.
 
 **Stated plainly.** "Platform threads make you pay a megabyte to sit and wait; virtual threads make waiting nearly free, so the limit stops being memory and starts being the downstream service."
 
@@ -163,7 +163,7 @@ Two separate ceilings are in play. The memory ceiling is how many threads fit in
 |--------|------------|
 | platform thread stack | `~1 MB` reserved per thread, whether it works or waits |
 | virtual thread stack | `~few KB`, heap-allocated, grows only as deep as the call stack |
-| switch cost | A JVM unmount is roughly two orders of magnitude cheaper than a kernel context switch. The figures usually quoted are `~100 ns` against `~1-10 us`, but both are estimates that move with CPU, kernel and working-set size, not measured constants |
+| switch cost | A JVM unmount is roughly 10 to 100 times cheaper than a kernel context switch. The figures usually quoted are `~100 ns` against `~1-10 us`, but both are estimates that move with CPU, kernel and working-set size, not measured constants |
 | `L = λ x W` | Concurrency = throughput x latency — the throughput ceiling |
 
 **Walk one example.** Serving 10,000 concurrent requests, each waiting 50ms on a database:
@@ -177,8 +177,8 @@ Two separate ceilings are in play. The memory ceiling is how many threads fit in
 
   virtual threads, one per request
     memory  = 10,000 x ~4 KB                    = ~39 MB    <- trivially fits
-    the carrier pool (default parallelism = 8 on this box) never blocks;
-    every virtual thread unmounts at every wait
+    the carrier pool has parallelism 8 on this box
+    this estimate assumes waits that release the carrier
 ```
 
 Watch what actually changed: virtual threads did not make any single request faster -- the database still takes 50ms. They removed the *memory* ceiling so the thread count could follow the concurrency instead of capping it. The corollary bites in production: with 10,000 virtual threads all reaching for a 10-connection HikariCP pool, the bottleneck simply relocates to the connection pool. Virtual threads move the queue; they do not delete it. The connections need room too: Tomcat's `server.tomcat.max-connections` defaults to 8,192, so past that count new connections wait in the OS accept queue (`accept-count`, default 100) or are refused, under either thread model, until you raise it.
@@ -424,7 +424,7 @@ ThreadPoolExecutor ioPool = new ThreadPoolExecutor(
     ioThreads,           // corePoolSize
     ioThreads,           // maximumPoolSize (same — fixed size)
     0L, TimeUnit.MILLISECONDS,
-    new LinkedBlockingQueue<>(1000),  // bounded queue — fail fast if overwhelmed
+    new LinkedBlockingQueue<>(1000),
     Thread.ofPlatform().name("io-pool-", 0).daemon(true).factory(),
     new ThreadPoolExecutor.CallerRunsPolicy()  // or AbortPolicy to throw exception
 );
@@ -443,7 +443,7 @@ ThreadPoolExecutor cpuPool = new ThreadPoolExecutor(
 
 **What this actually says.** "Add one extra thread for every unit of time a thread spends waiting rather than computing — because a waiting thread costs a slot but no CPU."
 
-The ratio `waitTime / cpuTime` is the whole formula. It is a *blocking coefficient*: it asks what fraction of a task's life the thread is idle-but-occupied. CPU-bound work has a coefficient near zero and needs roughly one thread per core; I/O-bound work has a large coefficient and needs many.
+The ratio `waitTime / cpuTime` is the whole formula. It is a *wait-to-CPU ratio*: it asks how long the thread waits for each unit of CPU time. CPU-bound work has a coefficient near zero and needs roughly one thread per core; I/O-bound work has a large coefficient and needs many.
 
 | Symbol | What it is |
 |--------|------------|
@@ -456,7 +456,7 @@ The ratio `waitTime / cpuTime` is the whole formula. It is a *blocking coefficie
 **Walk one example.** The DB-heavy service in the comment, on an 8-core box:
 
 ```
-  blocking coefficient = wait / cpu   =  50 / 5    = 10
+  wait-to-CPU ratio    = wait / cpu   =  50 / 5    = 10
   threads per core     = 1 + 10                    = 11
   ioThreads            = 8 cores x 11              = 88
 
@@ -758,7 +758,7 @@ Executor recsPool = Executors.newFixedThreadPool(5);
 **Phase 3: Enable virtual threads (Java 25)**:
 - Replaced all platform thread pools with a virtual thread executor.
 - Each downstream call creates a virtual thread (near-zero cost for a blocking wait).
-- Memory: 4 VTs * few KB vs 4 platform threads * ~1 MB.
+- Memory in this example: four platform threads reserve about 1 MB each. Each of the four virtual stacks uses a few KB.
 - Caveat: this removes only the thread ceiling. The four downstream clients and any
   connection pool behind them still cap real concurrency, and bulkhead limits must be
   re-expressed as semaphores since there is no longer a pool size to bound them.
@@ -768,5 +768,4 @@ Executor recsPool = Executors.newFixedThreadPool(5);
 - Parallel CF: 80ms p50 — 320/80 = 4x, the ceiling set by the slowest branch
 - Recommendations degraded: 200ms p50, bounded by `orTimeout` instead of hanging
 - With bulkhead: recommendations slowness no longer affects product/inventory
-- With virtual threads: per-request memory drops from ~1 MB to a few KB, so concurrency
-  becomes limited by the downstream services rather than by RAM
+- With virtual threads, the four waiting calls use a few KB of stack each. The platform threads reserve about 1 MB each.

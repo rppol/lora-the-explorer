@@ -32,7 +32,7 @@ Design a parking lot system that can:
 
 ### Non-Functional
 - Thread-safe singleton for the lot instance
-- Spot lookup scoped to one type per floor: grouping by `ParkingSpotType` cuts the scan from every spot in the lot to O(n/k) — the correctly-sized spots on one floor. It is not O(1); `findAvailableSpot` still scans that sub-list for the first free spot
+- Spot lookup scans matching spots on each floor until it finds a free spot. It can examine all n spots when every spot has the required type and holds a vehicle.
 - Easy to add new vehicle types or pricing models without modifying existing classes
 
 ---
@@ -177,7 +177,7 @@ The `max(1, ...)` floor is not decoration: it is why a vehicle that leaves after
 
 | Decision | Alternative | Reason chosen |
 |----------|-------------|---------------|
-| Spots grouped by type in a `Map<ParkingSpotType, List<ParkingSpot>>` | Single flat list | O(n/k) vs O(n) lookup; avoids scanning wrong-sized spots |
+| Spots grouped by type in a `Map<ParkingSpotType, List<ParkingSpot>>` | Single flat list | Skips spots of other types. The worst-case scan checks all n spots. |
 | Floor-level observer notifications | Lot-level notifications | Observers receive the specific floor and type — actionable info |
 | Ticket stores a direct reference to `ParkingSpot` | Store only spotId | Simpler; spot reference valid for the lifetime of the ticket |
 | `requiredSpotType()` on Vehicle | Mapping table in the lot | Encapsulation — vehicle knows its own requirements |
@@ -290,7 +290,7 @@ Caught: Ticket TKT-1001 is not active.
 
 4. **Dynamic pricing** — introduce a `DemandBasedPricingDecorator` that wraps any `PricingStrategy` and applies a multiplier based on current occupancy percentage.
 
-5. **Multi-level concurrency** — use `ReentrantLock` per floor or `ConcurrentHashMap` for ticket storage to support high-throughput concurrent arrivals.
+5. **Multi-level concurrency.** Use a `ReentrantLock` per floor around spot lookup and assignment. Use a concurrent map for shared ticket storage.
 
 6. **Accessibility spots** — add `AccessibleSpot` subtype; enforce that only registered accessible vehicles can use them.
 
@@ -299,9 +299,9 @@ Caught: Ticket TKT-1001 is not active.
 ## Interview Questions with Answers
 
 **Q: Is spot lookup actually O(1)? What does grouping by `ParkingSpotType` really buy you?**
-**Short:** it's O(n/k), not O(1) — the scan is cut to one floor's correctly-sized spots, not eliminated entirely.
+**Short:** Grouping by type skips other spot types, but the search can still scan all matching spots across all floors.
 
-Grouping spots into `Map<ParkingSpotType, List<ParkingSpot>>` narrows the search from every spot in the entire lot to just the correctly-sized spots on one floor, which is a real and meaningful reduction, but `findAvailableSpot` still scans that narrowed sub-list linearly for the first free one. Calling this O(1) overstates it; the honest complexity is O(n/k) where k is the number of type/floor partitions, which is exactly what the Non-Functional Requirements section states outright. In an interview, naming the actual complexity rather than the appealing-sounding one is the stronger answer — and it opens the door to the follow-up about what would make it genuinely O(1) (e.g., maintaining a free-list per type instead of scanning a full list each time).
+On each floor, `findAvailableSpot` scans only the list for the required type. `parkVehicle` can visit every floor. If all n spots have that type and hold vehicles, the search checks all n spots. A lot-wide free list for each type can provide constant-time lookup.
 
 **Q: What's the sharp edge in calling `ParkingLotSystem.getInstance(name, strategy)` a second time?**
 **Short:** the second call silently ignores both arguments and returns the already-initialized instance — first call wins.
@@ -349,9 +349,9 @@ Double-checked locking (checking the instance is null, then locking, then checki
 The park sequence loops across `ParkingFloor`s calling `findAvailableSpot(type)` until one succeeds; if every floor's sub-list for that vehicle's required type is empty, the loop exhausts with no spot found. The design needs `parkVehicle` to then fail explicitly — throwing a `NoAvailableSpotException` or returning an empty `Optional` — rather than silently doing nothing, since a caller (a customer at the gate) needs a definitive "lot full, do not enter" signal rather than an ambiguous null ticket. This is the same class of "explicit failure over silent boolean" concern `LibraryManagement.md`'s Key insight raises about `borrowBook`/`returnBook`.
 
 **Q: How would thread safety break under high-throughput concurrent arrivals, and what's the fix beyond the top-level Singleton lock?**
-**Short:** two threads racing `findAvailableSpot` then `parkVehicle` on the same spot can double-assign it; scope locks per floor.
+**Short:** Hold the floor lock across spot lookup and assignment so two threads cannot claim the same spot.
 
-Even with a thread-safe `getInstance()`, the actual park operation is a check-then-act sequence — find an available spot, then mark it occupied — and if that sequence itself isn't atomic, two concurrent `parkVehicle` calls can both find the same spot available and both assign a vehicle to it. The Follow-Up Extensions name the fix directly: `ReentrantLock` per floor (or a `ConcurrentHashMap` for ticket storage) scopes the synchronization to the smallest unit that actually needs it, rather than a single lock around the entire lot that would serialize every arrival across every floor regardless of which floor they're targeting. This mirrors `LibraryManagement`'s and `OnlineBookingSystem`'s identical check-then-act races on their own scarce resources.
+Even with a thread-safe `getInstance()`, the actual park operation is a check-then-act sequence — find an available spot, then mark it occupied — and if that sequence itself isn't atomic, two concurrent `parkVehicle` calls can both find the same spot available and both assign a vehicle to it. A `ReentrantLock` per floor must cover both lookup and assignment. A `ConcurrentHashMap` protects shared ticket storage, but separate tickets can still refer to one spot. This mirrors `LibraryManagement`'s and `OnlineBookingSystem`'s identical check-then-act races on their own scarce resources.
 
 **Q: How would you add EV charging stations without touching the existing spot classes?**
 **Short:** `ChargingSpot extends LargeSpot`, adding a `chargerType` field and its own session tracking — existing spots untouched.
@@ -364,9 +364,9 @@ The Follow-Up Extensions describe `ChargingSpot extends LargeSpot` with a `charg
 Rather than writing a fourth `PricingStrategy` implementation that duplicates `HourlyPricing`'s or `DailyPricing`'s base calculation and then adds demand logic, the Follow-Up Extensions propose a `DemandBasedPricingDecorator` that wraps any existing `PricingStrategy`, calls through to it for the base fee, and then applies a multiplier based on current occupancy percentage before returning the result. This composes cleanly with all three existing strategies without modifying any of them — the same Decorator-around-an-interface approach `RateLimiter.java`'s `InstrumentedRateLimiter` uses to add metrics without touching any of the four rate-limiting algorithms it wraps.
 
 **Q: Why is `DailyPricing`'s `max(1, ceil(hours/24))` structurally the same rule as `HourlyPricing`'s, just at a different granularity?**
-**Short:** both floor partial usage up to one full billing unit — an hour for hourly, a day for daily.
+**Short:** Both strategies round up billing units after truncating the elapsed time to whole minutes or hours.
 
-Both formulas answer the identical question — "how many whole billing units did this stay span, rounding any partial unit up, with a minimum of one" — just measured in different units (60-minute hours vs. 24-hour days). Recognizing that these are the same rule applied at two granularities, rather than two unrelated formulas that happen to look similar, is what lets you generalize the pattern instantly to a hypothetical `WeeklyPricing` or `MonthlyPricing` without re-deriving the logic from scratch: `max(1, ceil(duration/unit))` is the whole shape, parameterized only by what "unit" means.
+Both formulas round up the converted duration and charge a minimum of one unit. `HourlyPricing` truncates to whole minutes first. It bills 60 minutes and 1 second as one hour. `DailyPricing` truncates to whole hours first. It bills 24 hours and 1 minute as one day.
 
 **Q: How does an in-process lock on spot assignment map to distributed locking at HLD scale?**
 **Short:** a shared Redis lock set atomically with NX and a TTL, or a compare-and-set on the spot row, replaces the in-process lock once several service instances exist.

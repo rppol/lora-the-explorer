@@ -180,11 +180,11 @@ The store and the graph are the source of truth. Inboxes and cached snapshots ar
 | Decision | Alternative | Why this choice |
 |---|---|---|
 | Hybrid fan-out: push below a follower threshold, pull above it | Push for everyone; pull for everyone | Push makes reads cheap but a 20,000-follower post costs 20,000 writes. Pull makes writes free but every read merges every followed author. Hybrid keeps both bounded |
-| Inbox stores post ids, bounded to 500, newest first | Store full posts; unbounded inbox | Ids are small and a post edit does not need re-fan-out. The bound caps memory per user; nobody scrolls past 500 posts in a session |
+| Inbox stores post ids, bounded to 500, newest first | Store full posts; unbounded inbox | Ids are small and a post edit does not need re-fan-out. The cap limits stored inbox IDs per user. Older posts can come from author timelines |
 | Keyset cursor `createdAt:postId` for chronological feeds | Offset (`page x size`) | Offsets shift when posts arrive; the demo repeats 2 posts on page 2. A keyset says "strictly older than this one", which new posts never affect |
 | Ranked feed: rank once per session, cache the id list, cursor = `session@position` | Score as a cursor; re-rank every page | Scores decay with time, so a score cursor drifts and skips or repeats. Re-ranking every page is costly and reorders what the user already passed |
 | Snapshot cache: LRU by session, TTL 600 s | Cache forever; no cache | Bounded memory and a bounded staleness. An expired cursor returns a clear "refresh" error rather than a wrong page |
-| Read path re-checks follow graph and post store | Remove ids from inboxes on unfollow or delete | Removal from every inbox is another fan-out. Re-checking on read is O(page) and always correct |
+| Read path re-checks follow graph and post store | Remove ids from inboxes on unfollow or delete | Removal from every inbox is another fan-out. Re-checking on read scans the candidates before paging and skips posts that no longer qualify |
 | Tie-break every sort by post id | Sort by score only | Equal scores in an unstable order make pagination nondeterministic; a total order makes the snapshot and the keyset well defined |
 
 ### Fan-out on write vs read vs hybrid, with numbers
@@ -503,7 +503,7 @@ Deleting the author's ids from the inbox means scanning the inbox or tracking wh
 **Q: Why does the inbox store post ids and not full posts?**
 **Short:** Ids are small, and edits, deletes and like counts then need no re-fan-out.
 
-A post body copied into 300 inboxes must be updated in 300 places when it is edited and filtered in 300 places when it is deleted. An id is 8 bytes and always resolves to the current post. The cost is a hydration step on read (a multi-get from the post store or its cache), which is cheap compared with the writes it saves. Like counts change constantly, so they must come from the store at read time anyway.
+A post body copied into 300 inboxes must be updated in 300 places when it is edited and filtered in 300 places when it is deleted. A stored long ID takes 8 bytes before overhead. It resolves to the current post if the post still exists. The cost is a hydration step on read (a multi-get from the post store or its cache), which is cheap compared with the writes it saves. Like counts change constantly, so they must come from the store at read time anyway.
 
 **Q: Why bound the inbox, and what happens to posts that fall off?**
 **Short:** The bound caps memory per user; users almost never scroll past a few hundred posts, and old posts stay in authors' timelines.
@@ -523,7 +523,7 @@ The cache is an access-ordered `LinkedHashMap` with `removeEldestEntry` evicting
 **Q: Why apply filters after ranking, and why in a fixed order?**
 **Short:** Filters need the ranked order to decide what to defer, and each filter's input must be the previous filter's output.
 
-A diversity rule ("at most 2 posts in a row from one author") is about positions, so it needs the final order. Muting must come first: if diversity ran first, it might defer a post to make room for a muted author's post that is then removed, leaving a gap in the order it built. Running filters as an ordered list makes this dependency visible. The diversity filter defers instead of dropping, so a muted-free feed never loses posts, it only reorders them.
+A diversity rule ("at most 2 posts in a row from one author") is about positions, so it needs the final order. Muting must come first: if diversity ran first, it might defer a post to make room for a muted author's post that is then removed, leaving a gap in the order it built. Running filters as an ordered list makes this dependency visible. The diversity filter defers posts and appends the remainder if it has no other author to interleave. That tail can exceed the run limit.
 
 **Q: How do you keep the feed correct when posts are published while users are reading?**
 **Short:** Take snapshots under per-inbox locks, and page by keyset or by session snapshot so new posts never shift positions.

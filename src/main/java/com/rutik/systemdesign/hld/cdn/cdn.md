@@ -342,9 +342,9 @@ Splitting the two is what makes long freshness windows safe. Without `stale-whil
 | `s-maxage` | Same, but for shared caches (the CDN) — overrides `max-age` at the edge |
 | `stale-while-revalidate` | Extra seconds a *stale* copy may be served during a background refetch |
 | `immutable` | Promise the bytes will never change; suppresses revalidation entirely |
-| origin fetches/day | `86400 / max-age` per cached object — the direct cost of a short TTL |
+| origin fetches/day | `86400 / TTL` per cached copy under continuous demand and with one refresh per expiry |
 
-**Walk one example.** Each header line above, priced as origin fetches per object per day:
+**Walk one example.** Each header line above, with its refresh rate per cached copy under continuous demand:
 
 ```
   header                                    max-age    86400/max-age
@@ -360,7 +360,7 @@ Splitting the two is what makes long freshness windows safe. Without `stale-whil
     total no-wait window= 87000 s  -> ~24.2 h before any user can block on origin
 ```
 
-The 10-minute TTL costs 144 origin fetches a day per object, but with a 24-hour stale window not one of those 144 users waits for it. Cut the stale window to zero and 144 users a day eat the full miss latency instead.
+For a busy cached copy, a 10-minute TTL can trigger about 144 refreshes per day. A request within the stale window can trigger a background refresh without waiting. An idle copy triggers no refresh.
 
 ### Serving Stale When the Origin Is Down
 
@@ -651,7 +651,7 @@ flowchart LR
     class O frozen
 ```
 
-*TLS terminates twice: once at the nearby edge (low latency for the user), and — separately — between edge and origin, which can even be plain HTTP over a private network.*
+*Client TLS ends at the edge. If the edge uses HTTPS to reach origin, that connection has its own TLS endpoint at origin.*
 
 Benefits:
 - TLS handshake with nearby edge (low latency)
@@ -915,7 +915,7 @@ A: Use micro-caching — cache the dynamic response at the edge for just 1-5 sec
 **Q: What went wrong when an engineer ran a blanket "purge everything" to clear one stale CSS file, and how do you prevent it?**
 **Short:** A blanket cache purge evicts every cached object, not just the intended file, spiking origin traffic.
 
-A: A cache-wide purge clears every cached object, not just the one file you intended to invalidate, so a routine CSS fix can accidentally evict your entire image cache along with it. In the media-platform case study's second lessons-learned pitfall, a `purge_everything` call to the Cloudflare purge API to clear stale CSS also wiped 200TB of cached images; the next hour saw 500k requests/sec hit origin — exceeding the 500k/sec budget the whole architecture was sized around — and end-user p99 latency rose to 4 seconds. The fix was tag-based purging (`POST /zones/{zone_id}/purge_cache` with `{"tags": ["css-v423"]}`), which clears only the ~200MB of objects carrying that surrogate key and leaves unrelated content untouched. Always scope a purge to a cache tag or URL pattern in production, and reserve "purge everything" for a true full-cache emergency, since its blast radius is every cached byte you have.
+A: A cache-wide purge clears every cached object, not just the one file you intended to invalidate, so a routine CSS fix can accidentally evict your entire image cache along with it. In the media-platform case study's second lessons-learned pitfall, a `purge_everything` call to the Cloudflare purge API to clear stale CSS also wiped 200TB of cached images; the next hour reached the 500,000 requests/sec origin budget, and end-user p99 latency rose to 4 seconds. The fix was tag-based purging (`POST /zones/{zone_id}/purge_cache` with `{"tags": ["css-v423"]}`), which clears only the ~200MB of objects carrying that surrogate key and leaves unrelated content untouched. Always scope a purge to a cache tag or URL pattern in production, and reserve "purge everything" for a true full-cache emergency, since its blast radius is every cached byte you have.
 
 **Q: Why would a company run multiple CDN providers simultaneously instead of picking one?**
 **Short:** Multi-CDN protects against a single provider's outage and lets each region route to its best-performing CDN.
@@ -1216,7 +1216,7 @@ location ~ ^/user/ {
 
 | Strategy                      | Pre-generate all  | On-demand at edge (chosen) | Origin transform |
 |-------------------------------|-------------------|----------------------------|------------------|
-| Storage cost                  | 15PB ($330k/mo)   | 300TB ($6.6k/mo)           | 300TB            |
+| Storage cost                  | 15 PB ($345,000/mo)   | 300 TB ($6,900/mo)           | 300TB            |
 | First-byte latency (cold)     | 30ms              | 80ms (transform)           | 200ms (transit)  |
 | First-byte latency (warm)     | 25ms              | 25ms                       | 200ms            |
 | Adding a new variant          | Re-process 8B img | Free (next request)        | Free             |
@@ -1245,8 +1245,8 @@ The transform-at-edge alternative inverts the tradeoff: you pay compute per requ
     15 PB / 400B objects = 15e15 / 4e11       = 37.5 KB each   (thumbnail-sized)
 
   monthly storage bill at $0.023/GB-month
-    pre-generate :  15 PB  = 15,000,000 GB x 0.023 = $345,000/mo  (table: $330k)
-    on-demand    : 300 TB  =     300,000 GB x 0.023 = $  6,900/mo  (table: $6.6k)
+    pre-generate :  15 PB  = 15,000,000 GB x 0.023 = $345,000/mo
+    on-demand    : 300 TB  =     300,000 GB x 0.023 = $  6,900/mo
 
   ratio  345,000 / 6,900 = 50x     <- exactly the variant count. Not a coincidence.
 ```
@@ -1256,7 +1256,7 @@ The 50x storage ratio is the variant multiplier showing through unchanged, becau
 ### Metrics & Results
 
 - **Cache hit rate:** 96.2% (edge), 99.1% (combined edge+tier-2)
-- **Origin RPS:** 380k/sec sustained (within 500k budget)
+- **Origin RPS:** 90,000/sec at peak (within the 500,000/sec budget)
 - **p50 / p99 latency:** 22ms / 85ms globally (TLS + connect + serve)
 - **Transformation latency at edge:** p50 38ms, p99 110ms
 - **Bandwidth cost:** $0.021/GB blended (CDN egress + origin egress * miss rate)
@@ -1281,7 +1281,7 @@ That is why the tiered cache earns its keep twice. It cuts origin requests, and 
   request volumes at 10,000,000 req/sec peak
     Tier-1 miss   10,000,000 x (1 - 0.962) = 380,000 req/s  -> forwarded to Tier-2
     reaches S3    10,000,000 x (1 - 0.991) =  90,000 req/s
-    budget                                   500,000 req/s   -> 380k fits, 90k trivially
+    budget                                   500,000 req/s   -> 90,000 reaches origin
 
   blended egress cost per GB
     Tier-1 only   0.02 + 0.09 x 0.038 = 0.02342  $/GB
@@ -1300,7 +1300,7 @@ The `$0.021` blended figure reconciles only against the 99.1% combined hit rate,
    - *Broken:* `cacheKey = path` (Host ignored in key)
    - *Fix:* `cacheKey = host + path + normalizedQuery` — include Host in key and validate Host against allowlist before processing.
 
-2. **Purge storm wiped 200TB after a routine deploy.** Engineer sent `{"purge_everything": true}` to the zone's `purge_cache` endpoint to clear stale CSS; this also evicted all 200TB of image cache. The next hour saw 500k RPS hitting origin, exceeding the 500k budget and triggering origin throttling. End-user p99 latency rose to 4s.
+2. **Purge storm wiped 200TB after a routine deploy.** Engineer sent `{"purge_everything": true}` to the zone's `purge_cache` endpoint to clear stale CSS; this also evicted all 200TB of image cache. The next hour reached the 500,000 requests/sec origin budget. End-user p99 latency rose to 4s.
    - *Broken:* `{"purge_everything": true}` for any cache change.
    - *Fix:* `{"tags": ["css-v423"]}` — tag-based purge clears only CSS assets (200MB), leaving images intact. Combined with surrogate-key strategy enforced at deploy time.
 

@@ -18,7 +18,7 @@ The central theme that ties every pattern in this module together: **a fast, con
 
 **Mental model — bulkheads**: A ship's hull is divided into watertight compartments. If one compartment floods (a hull breach), the bulkhead doors seal it off — that compartment fills with water and is "lost," but the ship doesn't sink, because the flooding can't spread to the other compartments. Applied to software: if your `recommendations-service` call is made from the same shared thread pool as your `checkout` and `search` calls, and `recommendations-service` starts taking 30 seconds per call instead of 50ms, every thread in that shared pool eventually gets stuck waiting on `recommendations-service` — and now `checkout` and `search`, which have nothing to do with recommendations, are also down. A bulkhead gives `recommendations-service` calls their *own* pool of threads/connections, sized so that even if all of them are stuck, `checkout` and `search` still have their own pools free to keep working.
 
-**Why it matters**: Without these patterns, the *default* behavior of most network clients is the worst possible one — wait indefinitely for a response (no timeout), and if you decide to retry, retry immediately and as many times as you like (no backoff, no limit). Both defaults turn a transient, localized problem into a systemic one. A 2-second slowdown in one downstream service, with no timeout, becomes a 2-second-per-request pile-up in every caller's thread pool — which, if the pool has 50 threads and requests arrive faster than every 40ms, exhausts the pool in under a second.
+**Why it matters**: Without these patterns, the *default* behavior of most network clients is the worst possible one — wait indefinitely for a response (no timeout), and if you decide to retry, retry immediately and as many times as you like (no backoff, no limit). Both defaults turn a transient, localized problem into a systemic one. If each call holds a thread for 2 seconds and requests arrive every 30 ms, an empty 50-thread pool fills in 1.47 seconds.
 
 **Key insight — "fail fast and isolate" is the strategy, not a fallback to it**: It's tempting to think of these patterns as a last resort — "normally we just call the service, and *if* something goes wrong, *then* we fall back to the circuit breaker." That's backwards. The decision to time out aggressively, to isolate this dependency's resources from everything else's, and to stop calling a dependency the moment it looks unhealthy *is itself the resilience strategy*. The goal isn't "never let a dependency fail" (impossible) — it's "make every dependency failure small, fast, and contained, every single time, by design."
 
@@ -102,7 +102,7 @@ Isolates concurrent capacity per dependency so one slow dependency can't starve 
 Instead of retrying immediately, each retry waits progressively longer (`base * 2^attempt`), capped at some maximum, with randomization ("jitter") applied so concurrent clients don't retry in lockstep:
 
 - **Full jitter**: `delay = random(0, min(cap, base * 2^attempt))` — delay can be anywhere from 0 to the full backoff value. Maximizes desynchronization, at the cost of some retries happening "too soon."
-- **Equal jitter**: `delay = (base * 2^attempt / 2) + random(0, base * 2^attempt / 2)` — half the backoff is fixed, half is randomized. Guarantees a minimum delay (useful if the dependency needs *at least* some recovery time) while still desynchronizing.
+- **Equal jitter**: Set `limit = min(cap, base * 2^attempt)` and use `delay = limit / 2 + random(0, limit / 2)`. The delay lies between half the capped backoff and the full capped backoff.
 
 Worked numbers in §6.2.
 
@@ -442,13 +442,9 @@ attempt | base * 2^attempt | capped at 20s? | delay range (full jitter)
    8    | 25,600ms          | YES -> 20,000ms| 0 - 20,000ms
    9+   | (would exceed cap)| YES -> 20,000ms| 0 - 20,000ms (no further growth)
 
-Most retry policies also cap the TOTAL number of attempts (e.g., 3-5)
-rather than retrying indefinitely -- by attempt 5, the operation has
-already taken up to ~0.2+0.4+0.8+1.6+3.2 = ~6.2 seconds of cumulative
-possible delay even before this attempt's own timeout, which is often
-already longer than an end-to-end request deadline (§6.3) allows.
-(With a 1-second base instead of 100ms, the same five attempts sum to
-~1+2+4+8+16 = ~31 seconds -- the base is what sets the scale.)
+Five retries after the first call give five waits. Their maximum sum
+is 0.2 + 0.4 + 0.8 + 1.6 + 3.2 = 6.2 seconds with a 100 ms base.
+With a 1-second base and a 20-second cap, it is 2 + 4 + 8 + 16 + 20 = 50 seconds.
 ```
 
 **Stated plainly.** `delay = random(0, min(cap, base * 2^attempt))` says: "double the waiting room each attempt, never let it exceed the cap, then pick a random point inside it so no two clients wait the same amount."
@@ -645,7 +641,7 @@ flowchart LR
     class pool base
 ```
 
-*During a spike to 1000 req/s (2.5x the pool's 400 req/s capacity), this ladder sheds low-priority traffic the instant queue depth passes 50, capping the effective arrival rate so checkout's queueing delay stays in the low tens of ms instead of growing unbounded until the process crashes.*
+*At 50 queued requests and a service rate of 400 requests/sec, queue wait is about 125 ms. The queue can keep growing if admitted traffic exceeds 400 requests/sec.*
 
 **Put simply.** "Service rate is `workers / average latency`; once arrivals exceed it, the queue does not slow down — it grows forever, so the only remaining choice is which requests to drop."
 
@@ -677,9 +673,9 @@ Load shedding is the one pattern where the arithmetic is not about tuning but ab
   Queueing delay at depth 200, by Little's Law rearranged (W = L / lambda):
       200 / 400 = 0.5 s of pure waiting, on top of the 50 ms of work
 
-  With shedding, the accepted rate is clamped at 400 req/s:
-      queue depth stays bounded, delay stays near 50 / 400 = 0.125 s
-      the other 600 req/s get an immediate 503 + Retry-After
+  At a queue depth of 50, estimated wait is 50 / 400 = 0.125 s.
+  At 1,000 arrivals/sec, reject at least 600/sec to keep the queue from growing.
+  The ladder's rejection rate depends on the priority mix.
 ```
 
 The 0.08-second figure is why the threshold ladder must be evaluated per request rather than on a timer: at 2.5x overload the queue crosses the first shedding threshold in under a tenth of a second, long before any periodic health check or auto-scaler could react. Shedding is the only control loop fast enough to run at overload speed.
@@ -688,11 +684,9 @@ The 0.08-second figure is why the threshold ladder must be evaluated per request
 
 Backoff and jitter (§6.2) shape *when* retries land. A circuit breaker (§6.1) stops them once a
 dependency is clearly failing. Neither bounds the thing that actually hurts during a *partial*
-degradation: what fraction of the traffic hitting the dependency is retry traffic. At a 30%
-error rate with 3 attempts per call, every individual client is behaving perfectly correctly —
-correct backoff, correct jitter, breaker legitimately still closed at 30% against a 50%
-threshold — and the dependency is nonetheless receiving ~60% more load than the users generated.
-That is the retry amplification from the §12 Q&A on it, arriving through the front door.
+degradation: what fraction of the traffic hitting the dependency is retry traffic. With up to three attempts and independent failures at 30% per attempt,
+100 initial calls produce about 30 first retries and nine second retries.
+That is 39% extra load even when the breaker stays closed.
 
 A **retry budget** closes it with a third control: a client-side token bucket shared across all
 calls, not per call. Retries spend tokens; successes replenish them; when the bucket empties the
@@ -789,7 +783,7 @@ rate ever reaches its threshold but the retry load is real. Ship both.
 A `notification-service` called an internal `template-rendering-service` to render email bodies, using an HTTP client configured with **no read timeout** (the library's default was "wait forever"). `template-rendering-service` had its own incident — a slow database query caused its response times to climb from 30ms to over 10 minutes for a subset of requests. `notification-service`'s thread pool (size 100, used for ALL of its work — sending push notifications, SMS, and emails) had every thread gradually consumed by these multi-minute waits. Within 12 minutes, all 100 threads were blocked on `template-rendering-service` calls, and `notification-service` stopped sending push notifications and SMS too — neither of which has anything to do with email templates.
 *Fix*: added a 2-second read timeout (template rendering normally completes in under 50ms, so 2s is generous margin) to the `template-rendering-service` client, AND split the shared thread pool into per-channel bulkheads (email, push, SMS each get their own pool of 30-40 threads). The next time `template-rendering-service` degraded, email sending degraded (with calls failing fast after 2s and falling back to a "plain text, no template" email), while push and SMS continued normally.
 
-**War Story 2 — Synchronized Retries with No Jitter Caused a Recurring Load Spike Every 30 Seconds**
+**War Story 2: Pricing Service Retries at Fixed Two-Second Intervals**
 
 *(This is a complementary, design-focused angle on the retry-storm failure class also discussed from a microservices-decomposition perspective in [Microservices §10, War Story 1](../microservices/microservices.md).)* A fleet of ~3,000 mobile app instances all called a `pricing-service` on a periodic 30-second refresh timer. `pricing-service` had a brief 8-second blip (a deploy-triggered cache warm-up). Every client's in-flight request failed simultaneously and — per the client SDK's retry policy — retried after a **fixed 2-second delay, with no jitter**. All ~3,000 clients retried at almost exactly the same instant, 2 seconds later, producing a load spike of **30 normal seconds of traffic in one moment** (3,000 clients / 30 s = 100 requests per second). `pricing-service` (which had recovered from the original blip by then) buckled under this synchronized spike and returned errors again — to the SAME 3,000 clients, which retried again 2 seconds later, in another synchronized burst. This repeated every ~2 seconds (overlapping with the next scheduled 30-second refresh cycle for an increasing fraction of clients) for almost 4 minutes before the pattern desynchronized enough to fade out on its own.
 *Fix*: changed the retry delay to `random(1000, 3000)` ms (a 1-second floor plus jitter) instead of a fixed 2000ms. Additionally, the 30-second periodic refresh timer itself was changed from a fixed interval to `30s + random(0, 5s)` per client at startup, so that even the *originally scheduled* (non-retry) requests from 3,000 clients are spread across a 5-second window rather than all firing at the same wall-clock second. **The general lesson: jitter belongs not just on retries, but on any periodic/scheduled client behavior shared across a large fleet** — synchronized "normal" traffic is just as capable of producing a thundering herd as synchronized retries.
@@ -906,7 +900,7 @@ A: Because a breaker's threshold must clear the dependency's normal baseline fai
 **Q: Backoff, jitter and a circuit breaker are all correctly configured, and a partially degraded dependency is still drowning in retries — what's missing?**
 **Short:** A client-wide retry budget caps what fraction of outbound traffic can be retries, something no per-call backoff or breaker bounds.
 
-A: A retry budget — a client-wide cap on how much of your outbound traffic is allowed to be retries, rather than a per-call rule. At a 30% error rate with 3 attempts, every client is behaving correctly (correct backoff, correct jitter, breaker legitimately closed at 30% against a 50% threshold) and the dependency still sees roughly 60% more load than users generated; nothing in §6.1 or §6.2 bounds that ratio. The budget is a token bucket shared across all calls: retries spend tokens, successes replenish them, and when it empties the client stops retrying and returns the first error while first attempts continue untouched. gRPC ships this as `retryThrottling` (failed RPC costs 1 token, success adds `tokenRatio`, retries pause while `token_count <= maxTokens/2`) and the AWS SDK's `standard` mode as a 500-token retry quota that charges 14 for a transient retry and 5 for a throttling retry — asymmetric because a 5xx usually signals a service-wide problem that retrying will not fix. Ship it alongside the breaker rather than instead of it: a breaker is per-dependency and binary, a budget is client-wide and proportional, and only the budget catches a dependency that is failing for some tenants or shards while its aggregate failure rate never crosses any breaker's threshold.
+A: A retry budget — a client-wide cap on how much of your outbound traffic is allowed to be retries, rather than a per-call rule. With independent failures at 30% per attempt and up to three attempts, expect 39 retries per 100 initial calls. The total depends on how often retries fail. The budget is a token bucket shared across all calls: retries spend tokens, successes replenish them, and when it empties the client stops retrying and returns the first error while first attempts continue untouched. gRPC ships this as `retryThrottling` (failed RPC costs 1 token, success adds `tokenRatio`, retries pause while `token_count <= maxTokens/2`) and the AWS SDK's `standard` mode as a 500-token retry quota that charges 14 for a transient retry and 5 for a throttling retry — asymmetric because a 5xx usually signals a service-wide problem that retrying will not fix. Ship it alongside the breaker rather than instead of it: a breaker is per-dependency and binary, a budget is client-wide and proportional, and only the budget catches a dependency that is failing for some tenants or shards while its aggregate failure rate never crosses any breaker's threshold.
 
 **Q: What is cell-based architecture, and how is it different from just sharding?**
 **Short:** A cell is a complete independent copy of the whole stack serving a subset of users, so a failure is capped at 1/n rather than being global.
@@ -1094,7 +1088,7 @@ flowchart LR
 
 1. **Per-airline bulkheads, sized via Little's Law against each airline's OWN latency profile, not a one-size-fits-all pool.** Each of the 10 aggregator instances sees ~13.3 calls/sec per airline at peak (`8000/min / 60 / 10`). Each search holds one slot per airline at the same time, so each pool is sized to the slow end of that airline's latency distribution: the fast and moderate airlines (AA, DL, BA, LH, p99 300-800ms) need `L = 13.3 * 0.8 = ~11` slots at worst and get a pool of 15. The two unreliable airlines (X, Y — p99 2-4s, frequently degraded) get smaller pools (6) — when they're healthy, their ~0.4s mean latency needs `13.3 * 0.4 = ~5` slots, so 6 covers normal traffic; when they're degraded, the small pool fills FAST and the circuit breaker (next point) takes over quickly.
 
-2. **Per-airline timeouts derived from each airline's OWN p99, not a shared default.** Fast/moderate airlines get a 600ms timeout (comfortably above their 300-800ms p99s, with margin). The two unreliable airlines get a 1200ms timeout — generous enough that they're not constantly timing out during normal (if slow) operation, but bounded enough that even in the worst case, they consume at most 1200ms of the aggregator's ~2.2s budget, leaving room for the other 4-5 airlines (called in parallel, so this isn't additive) plus merge/sort/serialize.
+2. **Timeouts by airline group.** Fast and moderate airlines get a 600 ms timeout. It exceeds the fast group’s 300 ms p99 and cuts off some calls in the moderate group, whose p99 is 800 ms. The two unreliable airlines get a 1200ms timeout — generous enough that they're not constantly timing out during normal (if slow) operation, but bounded enough that even in the worst case, they consume at most 1200ms of the aggregator's ~2.2s budget, leaving room for the other 4-5 airlines (called in parallel, so this isn't additive) plus merge/sort/serialize.
 
 3. **Circuit breakers tuned tighter for the historically unreliable airlines (40% threshold over 20 calls) than for reliable ones (50% over 20 calls)** — the unreliable airlines' "normal" failure rate is higher (~5% even on a good day) than the reliable airlines' (<0.1%), so a 50% threshold for them would be too lenient (by the time it trips, the bulkhead is likely already strained); a 40% threshold trips faster, sooner reducing load on an airline that's already struggling and freeing the aggregator from waiting on calls that are very likely to fail anyway.
 

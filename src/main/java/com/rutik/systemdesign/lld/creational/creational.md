@@ -8,7 +8,7 @@ Creational patterns abstract the instantiation process, decoupling client code f
 
 | Pattern | Link | Purpose |
 |---------|------|---------|
-| Singleton | [singleton/](singleton/singleton.md) | Ensure a class has only one instance globally |
+| Singleton | [singleton/](singleton/singleton.md) | Provide one instance per defining class loader for a Java static Singleton |
 | Factory Method | [factory_method/](factory_method/factory_method.md) | Let subclasses decide which class to instantiate |
 | Abstract Factory | [abstract_factory/](abstract_factory/abstract_factory.md) | Create families of related objects without specifying concrete classes |
 | Builder | [builder/](builder/builder.md) | Construct complex objects step by step with a fluent API |
@@ -203,14 +203,13 @@ public final class ApiRequest {
 ```java
 public final class QueryTemplate {
     private final String sql;
-    private final List<Object> params;   // mutable — must deep copy
+    private final List<Object> params;
 
     public QueryTemplate(String sql, List<Object> params) {
         this.sql    = sql;
         this.params = new ArrayList<>(params);   // defensive copy
     }
 
-    // Copy constructor — explicit deep copy
     public QueryTemplate(QueryTemplate other) {
         this.sql    = other.sql;
         this.params = new ArrayList<>(other.params);
@@ -219,19 +218,21 @@ public final class QueryTemplate {
 // Usage: QueryTemplate copy = new QueryTemplate(template);
 ```
 
+The copy has its own list. Both lists hold the same parameter objects.
+
 ---
 
 ## 7. Real-World Examples
 
 The §4 table names a JDK example for each pattern. Spring uses four of the five inside the container:
-
+The §4 table names a JDK example for each pattern. The table below relates Spring's container and client APIs to these patterns.
 ### Spring's use of creational patterns
 
 | Spring Concept | Creational Pattern | Notes |
 |---------------|-------------------|-------|
-| `BeanFactory` / `ApplicationContext` | Factory Method + Registry | `getBean()` is a factory call; context is the registry |
+| `BeanFactory` / `ApplicationContext` | Factory + Registry | `getBean()` is a factory call; context is the registry |
 | `@Scope("prototype")` | Prototype (name only) | Each `getBean()` call re-runs construction from the bean definition — nothing is cloned from an existing instance |
-| `@Bean` methods | Factory Method | The method is the factory; Spring calls it to create the bean |
+| `@Bean` methods | Factory method | Spring calls it to create the bean |
 | `FactoryBean<T>` | Factory Method | `getObject()` is the overridable factory method; it returns an object of a different type than the bean itself |
 | Singleton scope (default) | Singleton | Spring manages one instance per container |
 | `RestClient.builder()`, `WebClient.builder()` | Builder | Fluent API for complex HTTP client configuration |

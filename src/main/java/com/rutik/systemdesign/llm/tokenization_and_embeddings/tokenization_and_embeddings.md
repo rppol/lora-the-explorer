@@ -175,11 +175,11 @@ Each stage is deterministic and stateless; the learned parameters live only in t
 ### Vocabulary Structure
 ```
 Token ID 0-255:    Byte fallback tokens (encode any byte)
-Token ID 256-N:    Subword tokens learned by BPE/WordPiece
+Token ID 260-N:    Subword tokens learned by BPE/WordPiece
                    Common: "the", "ing", " of", " the"
                    Medium: "token", "ization"
                    Rare: "antidisestablishmentarianism" (split into ~6 tokens)
-Special tokens:    [BOS]=1, [EOS]=2, [PAD]=3, [UNK]=0
+Special tokens:    [BOS]=256, [EOS]=257, [PAD]=258, [UNK]=259
 ```
 
 ### Token Embedding Layer
@@ -276,9 +276,9 @@ ships this pattern (verbatim from `tiktoken`'s `openai_public.py`):
 | Alternative | What it captures | Consequence |
 |-------------|------------------|-------------|
 | `'(?i:[sdmt]\|ll\|ve\|re)` | English contraction tails: `'s`, `'t`, `'ll`, `'ve`, `'re` | Contractions get their own tokens, in English only |
-| `[^\r\n\p{L}\p{N}]?+\p{L}++` | One optional non-letter, non-digit character, then a run of letters | This is the leading space. `" hello"` is one chunk, so it merges into one token |
+| `[^\r\n\p{L}\p{N}]?+\p{L}++` | One optional character that is not a letter, number, CR or LF, then a run of letters | This is the leading space. `" hello"` is one chunk, so it merges into one token |
 | `\p{N}{1,3}+` | At most three digits | A hard cap: no token can ever span more than 3 digits |
-| ` ?[^\s\p{L}\p{N}]++[\r\n]*+` | Runs of punctuation/symbols | Punctuation never merges into an adjacent word |
+| ` ?[^\s\p{L}\p{N}]++[\r\n]*+` | Runs of punctuation/symbols | Matches punctuation runs when the letter branch has not already grouped a leading mark with letters |
 | `\s++$`, `\s*[\r\n]`, `\s+(?!\S)`, `\s` | Whitespace and newline runs | Indentation becomes its own token — why code tokenizes the way it does |
 
 **Walk one example.** `"I'm paying $8675309 today"` under `cl100k_base`:
@@ -348,7 +348,7 @@ This is the cost gotcha that surprises teams at launch: the *same sentence*, tra
 | `L = W x fertility` | The whole conversion. Everything downstream is denominated in `L`, never `W` |
 | compression ratio | `bytes / tokens`. The tokenizer-research view of the same number, inverted |
 
-**Walk one example.** One 500-word support ticket, same content, four languages, at $3.00 per 1M input tokens:
+**Walk one example.** A cost example at $3.00 per million input tokens. Use 500 words for English, French, and Arabic, and 500 characters for Chinese.
 
 ```
              fertility     L = 500 x f     cost @ $3/M      vs English
@@ -357,7 +357,7 @@ This is the cost gotcha that surprises teams at launch: the *same sentence*, tra
   Chinese      1.75           875           $0.00263          1.35x
   Arabic       2.5          1,250           $0.00375          1.92x
 
-  Same 500 words. Arabic costs 1.92x English and burns 1.92x the context.
+  At 500 words each, Arabic uses 1.92x as many tokens as English.
 
   Now scale it: 1,000,000 tickets/month
     English   650,000,000 tokens   ->  $1,950
@@ -389,7 +389,7 @@ Every model uses special tokens to delimit structure:
 
 | Vocab Size | Pros | Cons |
 |-----------|------|------|
-| Small (8K-16K) | Shorter sequences, smaller embedding matrix | Poor coverage; many multi-token words |
+| Small (8K-16K) | Smaller embedding matrix | Longer sequences when more words split into pieces |
 | Medium (32K-50K) | Good English coverage, standard | May struggle with multilingual |
 | Large (100K-200K) | Better multilingual, better coding | Larger embedding matrix, rare token quality |
 
@@ -430,7 +430,7 @@ Stating both halves is the point. The embedding cost is a one-time storage hit t
                             =  48.0 M       = 160.3 M       +3.34x
 ```
 
-**Why the softmax term decides the ceiling.** The attention saving is real but bounded — you cut `L` by 17% and get 31% off a term that is already a minority of FLOPs at short context. The logit matrix went up 3.34x, and unlike the embedding table it is recomputed at *every decode step*, in fp32, for every sequence in the batch. That is why nobody ships a 1M-token vocabulary even though fertility would keep improving: past roughly 200K the output projection starts to dominate decode latency and memory, and the shorter sequences no longer pay for it. The 32K-to-128K move is a genuine win; the next doubling is where the arithmetic turns.
+**Why the softmax term decides the ceiling.** The attention saving is real but bounded — you cut `L` by 17% and get 31% off a term that is already a minority of FLOPs at short context. Scoring all positions in the example takes 3.34 times as many logits. One decode step computes `V` logits per sequence, so that per-step count grows from 32,000 to 128,256. The net cost depends on how many positions the tokenizer saves and how the runtime computes the output projection.
 
 ---
 
@@ -618,7 +618,7 @@ A: Weight tying (Press & Wolf, 2017) shares one matrix between the input embeddi
 **Q: What does the pre-tokenization regex do, and why does it matter more than the merge table?**
 **Short:** The pre-tokenization regex splits text into chunks before BPE runs and merges never cross a chunk boundary, so it — not the merge table — decides leading-space absorption and the 3-digit number cap.
 
-A: The regex splits raw text into chunks before BPE runs, and merges are never allowed to cross a chunk boundary — so it decides what BPE is even permitted to learn. In `cl100k_base` the alternative `[^\r\n\p{L}\p{N}]?+\p{L}++` lets one non-letter character precede a run of letters, which is exactly why a leading space is absorbed into the following word token and why `"hello"` and `" hello"` are different IDs. The alternative `\p{N}{1,3}` caps any digit run at three characters, so "8675309" is cut into "867", "530", "9" by the regex before a single merge is consulted — no amount of training could produce a four-digit token. Separate alternatives isolate punctuation runs and whitespace runs, which is why indentation becomes its own token in code. The practical consequence: when you train a custom tokenizer, changing the pre-tokenizer pattern changes the model's arithmetic and code behaviour far more than changing `vocab_size` does, and a mismatched pre-tokenizer between training and inference corrupts every downstream ID even if the merge table is identical.
+A: The regex splits raw text into chunks before BPE runs, and merges are never allowed to cross a chunk boundary — so it decides what BPE is even permitted to learn. In `cl100k_base` the alternative `[^\r\n\p{L}\p{N}]?+\p{L}++` lets one character that is not a letter, number, or line break precede a run of letters, which is exactly why a leading space is absorbed into the following word token and why `"hello"` and `" hello"` are different IDs. The alternative `\p{N}{1,3}` caps any digit run at three characters, so "8675309" is cut into "867", "530", "9" by the regex before a single merge is consulted — no amount of training could produce a four-digit token. Separate alternatives isolate punctuation runs and whitespace runs, which is why indentation becomes its own token in code. The practical consequence: when you train a custom tokenizer, changing the pre-tokenizer pattern changes the model's arithmetic and code behaviour far more than changing `vocab_size` does, and a mismatched pre-tokenizer between training and inference corrupts every downstream ID even if the merge table is identical.
 
 **Q: What are glitch tokens and how would you detect them before shipping a model?**
 **Short:** Glitch tokens are vocabulary entries barely seen during model training that keep near-random embeddings; detect them by flagging unembedding rows near initialization or unreachable by the tokenizer's rules.
@@ -650,7 +650,7 @@ A: Glitch tokens are entries that exist in the vocabulary but were almost never 
          |
          v
   ┌───────────────────────────────────────────────────────────┐
-  │  Tokenizer: SentencePiece (multilingual BPE, 100k vocab)  │
+  │  Tokenizer: E5 XLM-RoBERTa SentencePiece (~250k vocab)  │
   │  - Automatic language detection via fastText              │
   │  - Token fertility monitoring (tokens/word per language)  │
   │  - OOV rate alert: < 0.1% unknown pieces target           │
@@ -669,8 +669,8 @@ A: Glitch tokens are entries that exist in the vocabulary but were almost never 
   ┌───────────────────────────────────────────────────────────┐
   │  HNSW Vector Index (Qdrant)                               │
   │  - 50M product embeddings (1024-dim, float32)             │
-  │  - Index size: 50M × 1024 × 4 bytes = 200 GB              │
-  │  - Distributed: 5 shards × 40 GB per node                 │
+  │  - Raw vectors: 50M × 1024 × 4 bytes = 204.8 GB              │
+  │  - Distributed: 5 shards × 40.96 GB of raw vectors                 │
   │  - HNSW params: M=32, ef_construction=200                 │
   │  - Query ef: 128 (recall@10 = 97.3%)                      │
   │  - p50 query: 8ms; p99: 24ms                              │
@@ -1038,13 +1038,13 @@ def fixed_embed_structured(
     return embedder.embed_documents([structured])[0]
 ```
 
-**Pitfall 3 — Not normalizing embeddings before cosine similarity:**
+**Pitfall 3: Using raw dot products for cosine ranking**
 
 ```python
 # BROKEN: Return raw (unnormalized) embeddings from model.
-# Cosine similarity requires normalized vectors — raw vectors give L2 distance instead.
-# Results: low-quality products with verbose descriptions score higher
-# because their embedding vectors have larger magnitude.
+# An unnormalized dot product gives more weight to larger vector norms.
+# Results: low-quality products can score higher only because
+# their embedding vectors have larger magnitude.
 def broken_embed(text: str, model: Any) -> Any:
     output = model(text)
     return output.last_hidden_state.mean(dim=1)  # unnormalized
@@ -1067,7 +1067,7 @@ def fixed_embed_normalized(text: str, model: Any) -> torch.Tensor:
 | NDCG@10 (same language) | 0.42 | 0.61 | 0.73 |
 | p50 query latency | 8ms | 28ms | 43ms |
 | p99 query latency | 22ms | 68ms | 89ms |
-| Embedding index size | — | 200 GB | — |
+| Raw embedding storage | - | 204.8 GB | - |
 | Monthly embedding API cost | — | $180 (self-hosted) | — |
 | OOV rate (all languages) | N/A | 0.06% avg | — |
 | Thai fertility | N/A | 3.8 tok/word | — |
@@ -1076,7 +1076,7 @@ def fixed_embed_normalized(text: str, model: Any) -> torch.Tensor:
 **Interview Q&As:**
 
 **Q: Why does BPE vocabulary size matter for multilingual tokenization quality?**
-BPE vocabulary size determines how many subword merge rules exist. A 32k vocabulary (like early GPT-2) works well for English — common words are single tokens, fertility is ~1.3 tokens/word. For 40 languages sharing the same vocabulary, each language gets far fewer tokens — common words in Thai or Arabic require many subword pieces, increasing fertility to 4-6 tokens/word. This doubles or triples the token cost for those languages and fragments semantic units the embedding model was trained to handle. Multilingual models use 100k-250k vocabulary (XLM-RoBERTa: 250k, multilingual-BERT: 120k) to provide adequate coverage per language.
+BPE vocabulary size determines how many subword merge rules exist. GPT-2 uses a 50,257-token vocabulary trained primarily for English. Common English words often fit in one token. For 40 languages sharing the same vocabulary, each language gets far fewer tokens — common words in Thai or Arabic require many subword pieces, increasing fertility to 4-6 tokens/word. This doubles or triples the token cost for those languages and fragments semantic units the embedding model was trained to handle. Multilingual models use 100k-250k vocabulary (XLM-RoBERTa: 250k, multilingual-BERT: 120k) to provide adequate coverage per language.
 
 **Q: What is token fertility and why do you monitor it in production?**
 Token fertility is the ratio of tokens to words for a given language and tokenizer — "niño" tokenized as 1 piece has fertility 1.0; tokenized as 4 pieces has fertility 4.0. High fertility (> 4.0) indicates the tokenizer poorly covers that language: subwords are too small, increasing cost proportionally, and potentially fragmenting morphemes that the embedding model was trained to handle as units. In production, monitor fertility per language per product category — new product launches in a new geography may introduce vocabulary the tokenizer has never seen, spiking OOV rates and fertility, degrading search quality before you notice the recall drop.
@@ -1091,4 +1091,4 @@ Four common causes: (1) Language imbalance in training data — the embedding mo
 The decision is recall vs latency/cost. Larger models (560M) typically achieve 5-15% higher NDCG@10 on multilingual benchmarks. Smaller distilled models (120M) run 3-4× faster and cost 3-4× less to serve. For a 50M product index with 200M monthly queries, embedding queries at 200M × 120M model = $180/month vs 560M model = $720/month. If the recall difference translates to measurable revenue (A/B test needed), use the larger model. In practice, the reranking stage recovers much of the top-K recall gap — a smaller bi-encoder + cross-encoder reranker often beats a larger bi-encoder alone at similar cost.
 
 **Q: Why use HNSW instead of exact nearest neighbor search for 50M product embeddings?**
-Exact nearest neighbor search means every query scans all 50M vectors: 50M × 1024 dims × 2 FLOPs ≈ 1.0e11 FLOPs and 200 GB of memory traffic per query. At 200M queries/month (~77 queries/s average) that is ~8 TFLOP/s of sustained compute and, far worse, ~15 TB/s of sustained memory bandwidth — the scan is bandwidth-bound, and no economically sane fleet supplies that. HNSW (Hierarchical Navigable Small Worlds) achieves approximate nearest neighbor search in O(log N) per query by building a navigable graph of shortcut edges at multiple granularity levels. The `ef=128` operating point in Section 14 gives recall@10 of 97.3% at a p99 under 25ms on that scenario's 50M-vector index — read those two numbers as **scenario-specific**, not as properties of HNSW: recall and latency at a given `ef` depend entirely on the dataset, dimensionality, `M`, `ef_construction` and hardware, and no benchmark is cited for them. What *is* structural is the shape of the win, and it is worth deriving rather than quoting a round number: exact search computes 50M distances per query, while a graph walk at `ef=128` touches on the order of a few thousand nodes, so HNSW does three to four orders of magnitude fewer distance computations. Realised wall-clock speedup is lower than that ratio — graph traversal is pointer-chasing with poor locality where the exact scan is a perfectly streamed, bandwidth-bound sweep — so measure it on your own index instead of carrying over a headline multiple. The ~3% recall gap is recovered by reranking the top-100 approximate results with an exact cross-encoder.
+Exact nearest neighbor search means every query scans all 50M vectors: 50M × 1024 dims × 2 FLOPs ≈ 1.0e11 FLOPs and 204.8 GB of raw vector reads per query. At 200M queries/month (~77 queries/s average) that is ~8 TFLOP/s of sustained compute and, far worse, about 15.8 TB/s of sustained memory bandwidth — the scan is bandwidth-bound, and no economically sane fleet supplies that. HNSW (Hierarchical Navigable Small Worlds) achieves approximate nearest neighbor search in O(log N) per query by building a navigable graph of shortcut edges at multiple granularity levels. The `ef=128` operating point in Section 14 gives recall@10 of 97.3% at a p99 under 25ms on that scenario's 50M-vector index — read those two numbers as **scenario-specific**, not as properties of HNSW: recall and latency at a given `ef` depend entirely on the dataset, dimensionality, `M`, `ef_construction` and hardware, and no benchmark is cited for them. What *is* structural is the shape of the win, and it is worth deriving rather than quoting a round number: exact search computes 50M distances per query, while a graph walk at `ef=128` touches on the order of a few thousand nodes, so HNSW does three to four orders of magnitude fewer distance computations. Realised wall-clock speedup is lower than that ratio — graph traversal is pointer-chasing with poor locality where the exact scan is a perfectly streamed, bandwidth-bound sweep — so measure it on your own index instead of carrying over a headline multiple. Reranking the top 100 can move relevant candidates into the top 10. A missed neighbor outside that candidate set requires a wider search.

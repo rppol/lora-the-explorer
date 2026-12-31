@@ -21,7 +21,7 @@ A **trace** represents one request's end-to-end journey. It's a tree of **spans*
 
 **OpenTelemetry** unifies what used to be fragmented (OpenTracing + OpenCensus). It provides: language **SDKs** that produce spans, an **API** to instrument code, the **OTLP** wire protocol (gRPC/HTTP), automatic instrumentation for common libraries, and the **Collector** — a standalone process that receives telemetry, transforms/samples it, and exports to one or many backends. The Collector decouples your apps from any specific backend: apps speak OTLP; the Collector fans out to Jaeger, Tempo, vendor SaaS, etc.
 
-The defining cost problem in tracing is **volume**: capturing every span on every request at high traffic is expensive to transmit and store. **Sampling** decides which traces to keep. **Head sampling** decides at the start of the trace (cheap, simple, but blind to outcome); **tail sampling** buffers complete traces and decides after seeing the whole thing (keep all errors and slow traces, sample the boring fast ones) — far smarter, done in the Collector.
+The defining cost problem in tracing is **volume**: capturing every span on every request at high traffic is expensive to transmit and store. **Sampling** decides which traces to keep. **Head sampling** decides at the start of the trace (cheap, simple, but blind to outcome); **tail sampling** buffers incoming spans and decides whether the evidence at decision time matches a keep policy — far smarter, done in the Collector.
 
 ---
 
@@ -33,7 +33,7 @@ The defining cost problem in tracing is **volume**: capturing every span on ever
 
 **Why it matters**: In a microservices system a single user click can touch 20+ services. When p99 latency degrades, metrics say "the checkout flow is slow" but not *which* hop. Tracing localizes the latency or error to a specific span in a specific service for a specific class of request, turning a multi-team guessing game into a precise diagnosis. It's the only pillar that preserves cross-service causality.
 
-**Key insight**: Tracing's value and its cost both scale with volume, and the resolution is **smart sampling in the Collector, not the app**. Tail sampling (decide after seeing the whole trace) keeps every error and every slow trace while discarding the redundant fast successes — you keep ~100% of the *interesting* traces at a fraction of the volume. And the entire architecture only works if **context propagates unbroken**; one service that drops the `traceparent` header severs the trace into disconnected fragments.
+**Key insight**: Tracing's value and its cost both scale with volume, and the resolution is **smart sampling in the Collector, not the app**. Tail sampling can keep traces with known errors or high latency at decision time and sample the rest. And the entire architecture only works if **context propagates unbroken**; one service that drops the `traceparent` header severs the trace into disconnected fragments.
 
 ---
 
@@ -65,7 +65,7 @@ The defining cost problem in tracing is **volume**: capturing every span on ever
 |----------|---------------|------|------|
 | Head (probabilistic) | Trace start (root) | Cheap, simple, consistent | Blind to outcome; may drop the error trace |
 | Rate-limiting head | Trace start | Caps spans/sec | Can drop important traces under load |
-| Tail | After full trace buffered (Collector) | Keep all errors/slow; sample fast successes | Needs memory to buffer; routing complexity |
+| Tail | After a wait (Collector) | Keep errors and slow traces identified before the decision | Needs memory to buffer; routing complexity |
 | Parent-based | Inherit root's decision | Keeps a trace whole | Only as good as the root decision |
 
 ### Backends
@@ -199,7 +199,7 @@ processors:
       - { key: http.request.header.authorization, action: delete }
       - { key: user.email, action: delete }
   tail_sampling:
-    decision_wait: 10s            # buffer the full trace up to 10s before deciding
+    decision_wait: 10s            # Wait 10 s before deciding.
     num_traces: 100000
     policies:
       - name: errors              # keep ALL traces containing an error
@@ -230,7 +230,7 @@ service:
       exporters: [otlp/tempo]
 ```
 
-`tail_sampling` must run on the **gateway** (not per-agent), because a complete trace's spans may arrive from many agents — only a central collector that receives all of a trace's spans can decide based on the whole trace. This requires routing all spans of a trace to the same gateway instance (load-balancing exporter by `trace_id`).
+`tail_sampling` must run on the **gateway** (not per-agent), because a complete trace's spans may arrive from many agents — each decision should have the spans from all services in that trace. This requires routing all spans of a trace to the same gateway instance (load-balancing exporter by `trace_id`).
 
 <!-- clip half-a-trace-on-each-gateway -->
 
@@ -269,14 +269,15 @@ The whole argument for tail sampling lives in that split. It is not that tail sa
     errors LOST =    30,000 -  300 = 29,700   (99% of your evidence)
 
   tail sampling: keep all errors, 5% of the rest
+    assuming all spans arrive before the decision and no successes are slow:
     stored      = 30,000 + 970,000 x 0.05 = 30,000 + 48,500 = 78,500
     errors kept = 30,000                                      (100%)
     retained    = 78,500 / 1,000,000 = 7.85% of all traces
 ```
 
-Tail sampling stores `78,500 / 10,000 = 7.85x` more traces than head sampling at 1% — and buys, for that 7.85x, every single one of the 29,700 error traces head sampling threw away. That is the trade the incident in Section 14 lost: the team searched Jaeger for failed checkouts and found almost none, because 1% blind sampling had statistically kept about 300 of 30,000.
+Under those assumptions, tail sampling stores 7.85 times as many traces as 1% head sampling and keeps all 30,000 errors. That is the trade the incident in Section 14 lost: the team searched Jaeger for failed checkouts and found almost none, because 1% blind sampling had statistically kept about 300 of 30,000.
 
-**Why `decision_wait` has to exist.** Tail sampling cannot evaluate "did any span error" or "total latency > 1s" until the trace is complete, so the gateway must hold spans in memory until it believes no more are coming — hence `decision_wait: 10s` and the `num_traces: 100000` buffer bound. Drop the wait and you are deciding on a partial trace, which is head sampling wearing a tail-sampling config.
+**Why `decision_wait` has to exist.** The sampler can use only spans that have arrived. `decision_wait: 10s` gives more spans time to arrive, and `num_traces: 100000` bounds the number of traces in the buffer. Late spans inherit a decision that the sampler still holds. If the old decision leaves the buffer and no cache entry holds it, the sampler can make a separate decision on the late spans.
 
 ### Head vs tail sampling — why the choice matters
 
@@ -294,7 +295,7 @@ flowchart LR
     Choice -->|"head - decide now,<br/>1% sampled"| HeadDrop("drop ~99%<br/>blind to outcome")
     HeadDrop -.-> Lost("the one error trace<br/>is gone")
 
-    Choice -->|"tail - buffer<br/>the full trace"| Buffer(["decision_wait 10s<br/>buffer all spans"])
+    Choice -->|"tail - buffer<br/>received spans"| Buffer(["decision_wait 10s<br/>buffer received spans"])
     Buffer --> TailRule{"error, or<br/>latency over 1s?"}
     TailRule -->|yes| KeepAll(["keep 100%"])
     TailRule -->|no| Sample5(["sample 5%<br/>of the rest"])
@@ -306,7 +307,7 @@ flowchart LR
     class KeepAll,Sample5 train
 ```
 
-*Head sampling gambles at the root — at 1% it discards ~99% of traces, including the rare one that errored. Tail sampling waits for the full trace (`decision_wait: 10s`) before deciding, so it can keep 100% of errors and slow traces while sampling only 5% of the boring successes.*
+*Head sampling gambles at the root — at 1% it discards ~99% of traces, including the rare one that errored. With `decision_wait: 10s`, tail sampling checks the spans it received before the decision. It keeps traces known to be slow or failed and samples the rest.*
 
 <!-- clip choose-the-trace-at-the-end -->
 
@@ -317,7 +318,7 @@ processors:
   probabilistic_sampler:
     sampling_percentage: 1        # decided at trace start, blind to outcome
 
-# FIX: tail sampling keeps 100% of error/slow traces and samples only the fast successes.
+# Keep traces with errors or long latency at decision time.
 #   -> the error trace is ALWAYS kept; volume stays low; debugging is possible.
 #   (see tail_sampling policies above)
 ```
@@ -383,6 +384,7 @@ TraceQL metrics, and any dashboard built on stored spans, count only what the sa
 ```
   Same day as the tail-sampling example above
     true traffic   : 1,000,000 traces, 30,000 errors          true error rate = 3.0%
+    with no slow successes:
     stored         : 30,000 errors + 48,500 ok = 78,500 traces
 
   error rate computed from stored traces
@@ -497,7 +499,7 @@ Track the second query per service and alert when it rises after a deploy. A ser
 - **Uber Jaeger**: built to trace requests across thousands of microservices; the canonical open-source tracing backend, donated to CNCF.
 - **Grafana Tempo**: stores traces in object storage indexed only by `trace_id` (plus TraceQL search), making trace retention cheap at massive scale — adopters keep far more traces for far less money than index-heavy backends.
 - **OpenTelemetry adoption**: a graduated CNCF project and the second most active after Kubernetes; major vendors (Datadog, Honeycomb, AWS, Splunk) accept OTLP, so teams instrument once and switch backends without re-instrumenting.
-- **Tail sampling at high-traffic shops**: companies serving millions of req/s run gateway Collectors with `trace_id`-aware load balancing so all spans of a trace reach the same collector, then tail-sample to keep all errors and ~1–5% of successes.
+- **Tail sampling at high-traffic shops**: companies serving millions of req/s run gateway Collectors with `trace_id`-aware load balancing so all spans of a trace reach the same collector, then use tail rules that favor errors and slow traces.
 
 ---
 
@@ -505,7 +507,7 @@ Track the second query per service and alert when it rises after a deploy. A ser
 
 | Decision | Option A | Option B | Key factor |
 |----------|----------|----------|-----------|
-| Sampling | Head (at root) | Tail (after full trace) | Cost/simplicity vs keeping all errors/slow |
+| Sampling | Head (at root) | Tail (after a wait) | Cost and simplicity vs outcome-based retention |
 | Collector topology | Agent only | Agent + Gateway | Simplicity vs central policy/tail sampling |
 | Backend | Jaeger (indexed) | Tempo (object store) | Rich search vs cheap retention |
 | Instrumentation | Auto | Manual spans | Coverage/speed vs control/detail |
@@ -543,7 +545,7 @@ resp = http_client.post(downstream_url, json=payload, headers=headers)
 #  -> downstream extracts context, continues the SAME trace.
 ```
 
-**Pitfall 2 — Head-sampling away the errors.** Probabilistic head sampling at 1% decides at the root, blind to outcome, so the rare trace that actually errored is almost certainly discarded — you have nothing to debug during the incident. FIX: use tail sampling in the gateway Collector to keep 100% of error and slow traces and sample only the boring successes.
+**Pitfall 2 — Head-sampling away the errors.** Probabilistic head sampling at 1% decides at the root, blind to outcome, so the rare trace that actually errored is almost certainly discarded — you have nothing to debug during the incident. FIX: use tail sampling in the gateway Collector. Set the wait to cover expected span arrival delays. Late spans can miss the decision.
 
 **Pitfall 3 — Tail sampling on per-node agents.** Configuring `tail_sampling` on DaemonSet agents fails because a trace's spans are spread across many nodes; no single agent sees the whole trace, so latency/error decisions are wrong. FIX: tail-sample only on a gateway tier, and route all spans of a given `trace_id` to the same gateway instance via a load-balancing exporter keyed on `trace_id`.
 
@@ -553,7 +555,7 @@ resp = http_client.post(downstream_url, json=payload, headers=headers)
 
 **Pitfall 6: Trusting `traceparent` from the internet.** A public API continues any inbound trace. A scraper sends `-01` (sampled) on every request, a parent-based sampler obeys, and trace ingest grows by the scraper's request rate. Another client reuses one `trace_id`, and one trace grows to millions of spans that no UI can open. FIX: start a new root span at the edge and keep the inbound context as a span link.
 
-**Pitfall 7: Dashboards built on tail-sampled spans.** An SLO panel computes error rate with TraceQL metrics over stored traces and shows 38% during a normal day, because errors are kept at 100% and successes at 5%. The on-call engineer pages a team for a fault that does not exist. FIX: compute rates and percentiles from `span_metrics` placed before `tail_sampling`, or from application metrics; use stored traces only as examples.
+**Pitfall 7: Dashboards built on tail-sampled spans.** An SLO panel computes error rate with TraceQL metrics over stored traces and shows 38% during a normal day, because the sampler retains errors more often than successes. The 38% example assumes no slow successes. The on-call engineer pages a team for a fault that does not exist. FIX: compute rates and percentiles from `span_metrics` placed before `tail_sampling`, or from application metrics; use stored traces only as examples.
 
 ---
 
@@ -595,9 +597,9 @@ Tracing preserves cross-service causality for a single request: metrics tell you
 OpenTelemetry is the CNCF vendor-neutral standard for generating and collecting telemetry — SDKs/API for instrumentation, the OTLP wire protocol, semantic conventions, and the Collector. It won by merging the previously competing OpenTracing and OpenCensus efforts and by being backend-agnostic: you instrument once and export to Jaeger, Tempo, or any vendor that accepts OTLP, so you're never locked in. That decoupling (instrument once, export anywhere) is its central value proposition.
 
 **Q: Explain head sampling vs tail sampling and the tradeoff.**
-**Short:** Head sampling decides at the trace's start and is cheap but blind to outcome; tail sampling decides after seeing the whole trace, keeping all errors and slow ones.
+**Short:** Head sampling decides at trace start, while tail sampling waits for spans to arrive and can favor errors or slow traces.
 
-Head sampling decides whether to keep a trace at its start (the root), so it's cheap and simple but blind to outcome — it can discard the one trace that errored. Tail sampling buffers the complete trace and decides after seeing everything, so you can keep 100% of error and slow traces while sampling only the boring fast successes. The tradeoff is that tail sampling needs memory to buffer traces and a gateway tier that receives all of a trace's spans, but it's far smarter for debugging incidents.
+Head sampling decides whether to keep a trace at its start (the root), so it's cheap and simple but blind to outcome — it can discard the one trace that errored. Tail sampling uses the spans that arrive before the decision, so it can keep known errors and slow traces at a higher rate. The tradeoff is that tail sampling needs memory to buffer traces and a gateway tier that receives all of a trace's spans, but it's far smarter for debugging incidents.
 
 **Q: Why must tail sampling run on a gateway, not on per-node agents?**
 **Short:** A single agent only sees a fragment of a trace's spans, so tail sampling must run on a central gateway that receives every span via `trace_id`-keyed routing.
@@ -635,9 +637,9 @@ Semantic conventions are OpenTelemetry's standardized attribute names and struct
 The Collector's `span_metrics` connector — the type was renamed from `spanmetrics`, which survives only as a deprecated alias — derives RED metrics (Rate, Errors, Duration histograms) from the spans flowing through it, dimensioned by service and operation. You then scrape those as Prometheus metrics, getting per-service p50/p99 latency and error rates "for free" from your traces with one fewer instrumentation path to maintain. The tradeoff is the metrics are only as complete as your sampled spans, so combine with head/tail sampling awareness or use a pre-sampling tap.
 
 **Q: Why is an error rate computed from tail-sampled traces wrong?**
-**Short:** Tail sampling keeps errors at 100% and successes at a few percent, so stored traces over-represent errors; a 3% true error rate can read as 38% in stored data.
+**Short:** A tail sampler that keeps more errors than successes can turn a true 3% error rate into 38% among retained traces.
 
-Tail sampling keeps different classes of trace at different rates, so any ratio over stored traces is biased. With 1,000,000 traces, 3% errors, and a policy that keeps all errors plus 5% of the rest, the store holds 30,000 errors and 48,500 successes, so the stored error rate is 30,000 / 78,500 = 38.2% against a true 3%. Latency percentiles are skewed upward the same way, because every slow trace was kept. Head sampling at one probability keeps every class at the same rate, so its ratios stay unbiased. The fix is to compute rates and percentiles from data the sampler never touched, such as a `span_metrics` connector placed before `tail_sampling`, and to use stored traces only as examples to open.
+Tail sampling keeps different classes of trace at different rates, so any ratio over stored traces is biased. With 1,000,000 traces, 3% errors, and a policy that keeps all errors and slow traces plus 5% of the rest, and no slow successes, the store holds 30,000 errors and 48,500 successes, so the stored error rate is 30,000 / 78,500 = 38.2% against a true 3%. Latency percentiles are skewed upward the same way, because every slow trace was kept. Head sampling at one probability keeps every class at the same rate, so its ratios stay unbiased. The fix is to compute rates and percentiles from data the sampler never touched, such as a `span_metrics` connector placed before `tail_sampling`, and to use stored traces only as examples to open.
 
 **Q: What's the difference between Jaeger and Tempo?**
 **Short:** Jaeger indexes traces in Cassandra or Elasticsearch for rich attribute search; Tempo stores traces cheaply in object storage indexed mainly by `trace_id`.
@@ -657,12 +659,12 @@ A broken propagation path raises no error, so measure its effect: traces that st
 **Q: What overhead does tracing add and how do you keep it low?**
 **Short:** Tracing overhead comes from per-span CPU, export network cost, and backend storage; keep it low with sampling, batched exports, and an offloading agent tier.
 
-Instrumentation adds per-span CPU/memory and the network cost of exporting spans, plus storage on the backend — all scaling with request volume. Keep it low by sampling (tail sampling keeps errors/slow but discards most successes), batching exports in the Collector, running an agent tier to offload export work from the app, and avoiding excessive manual spans on hot loops. Done right, overhead is a small single-digit percentage while you still keep 100% of the diagnostically valuable traces.
+Instrumentation adds per-span CPU/memory and the network cost of exporting spans, plus storage on the backend — all scaling with request volume. Keep it low by sampling (tail sampling keeps errors/slow but discards most successes), batching exports in the Collector, running an agent tier to offload export work from the app, and avoiding excessive manual spans on hot loops. Measure the overhead and check that the wait captures the spans needed for decisions.
 
 **Q: Tail sampling cut your trace storage by 90%. Why did your network bill not move?**
 **Short:** Tail sampling decides at the gateway, so agents still send 100% of spans there, and trace-ID routing sends about two thirds of them across availability zones.
 
-Tail sampling decides after the gateway has received the whole trace, so every span still travels from the agents to the gateway tier. The `loadbalancing` exporter must route all spans of one trace to one replica, so it cannot keep traffic inside the agent's availability zone; with replicas over three zones, about two thirds of spans cross a zone. At 50,000 spans/s and 500 bytes per span that is 1.44 TB/day across zones, about $864 per 30 days at AWS's $0.01/GB charged on each side, or about $173 with a 5x gzip ratio. Keep the exporters' default gzip compression on, and add head sampling at the SDK if this traffic is the problem, because head sampling is the only control that reduces spans before they leave the node.
+Tail sampling decides at the gateway, so every span the agents export still travels to it. The `loadbalancing` exporter must route all spans of one trace to one replica, so it cannot keep traffic inside the agent's availability zone; with replicas over three zones, about two thirds of spans cross a zone. At 50,000 spans/s and 500 bytes per span that is 1.44 TB/day across zones, about $864 per 30 days at AWS's $0.01/GB charged on each side, or about $173 with a 5x gzip ratio. Keep the exporters' default gzip compression on, and add head sampling at the SDK if this traffic is the problem, because head sampling is the only control that reduces spans before they leave the node.
 
 **Q: What are the Collector's three deployment patterns, and which is the standard production layout?**
 **Short:** The standard layout is agent-to-gateway two-tier: per-node agents batch and tag locally, then forward to a central gateway that owns tail sampling.
@@ -689,7 +691,7 @@ AWS X-Ray is a managed, OTLP-compatible tracing backend, so apps can export stan
 ## 13. Best Practices
 
 - **Adopt OpenTelemetry + OTLP** so instrumentation is portable; route through a Collector, not direct to a backend.
-- **Tail-sample in a gateway tier** to keep 100% of error/slow traces while sampling successes; route by `trace_id`.
+- **Tail-sample in a gateway tier** to retain traces known to have errors or high latency at decision time; route by `trace_id`.
 - **Verify context propagates end-to-end;** use instrumented clients and test that one trace spans all hops.
 - **Follow semantic conventions** (`http.*`, `db.*`, `service.name`) for portable, queryable telemetry.
 - **Inject `trace_id` into logs and attach exemplars to metrics** for one-click three-pillar pivots.
@@ -704,7 +706,7 @@ AWS X-Ray is a managed, OTLP-compatible tracing backend, so apps can export stan
 
 ## 14. Case Study
 
-### Scenario: Checkout p99 doubles, and 1% head sampling means the error traces are gone
+### Scenario: Checkout p99 triples, and 1% head sampling keeps few error traces
 
 An e-commerce platform with 18 microservices sees checkout p99 jump from 400ms to 1.2s, and the 5xx rate on `/checkout` climbs to 3%. The team has OTel SDKs but exports directly to Jaeger with 1% probabilistic head sampling. When they search Jaeger for failed checkouts, almost none exist — the 1% root-level sampling discarded ~99% of the error traces. Worse, one service (`order-svc`) calls `payment-svc` with a hand-rolled HTTP client that drops `traceparent`, so traces split there and the `payment-svc` spans never link to the checkout trace.
 
@@ -733,7 +735,7 @@ resp = http_client.post(f"{payment_url}/charge", json=charge, headers=hdrs)   # 
 ```
 
 ```yaml
-# FIX 2: route through a gateway Collector with tail sampling (keep all errors/slow).
+# Tail-sample in the gateway Collector.
 service:
   pipelines:
     traces:
@@ -749,9 +751,9 @@ processors:
       - { name: rest,   type: probabilistic, probabilistic: { sampling_percentage: 5 } }
 ```
 
-With propagation fixed, the checkout traces became whole again and immediately showed the waterfall: `payment-svc` span took 900ms, inside which a `db.SELECT` ran three times serially (an N+1). Tail sampling now kept 100% of the 5xx and >1s traces, so the team could open a representative failing trace, copy its `trace_id`, and pull the exact SQL from `payment-svc` logs (`{app="payment-svc"} | json | trace_id="4bf92f..."`). The root cause was a missing batch fetch in the payment path; fixing the N+1 dropped p99 back to ~420ms.
+With propagation fixed, the checkout traces became whole again and immediately showed the waterfall: `payment-svc` span took 900ms, inside which a `db.SELECT` ran three times serially (an N+1). Tail sampling kept traces that showed a 5xx error or latency above 1 s before the decision, so the team could open a representative failing trace, copy its `trace_id`, and pull the exact SQL from `payment-svc` logs (`{app="payment-svc"} | json | trace_id="4bf92f..."`). The root cause was a missing batch fetch in the payment path; fixing the N+1 dropped p99 back to ~420ms.
 
-**Outcome:** propagation fixes reconnected the traces, tail sampling guaranteed the error traces were always retained (all errors plus 5% of the rest is about 8% of the volume, and the slow traces come on top), and the `trace_id`-to-logs pivot localized the bug to one query in one service within minutes instead of a multi-team day-long hunt. The team standardized on instrumented clients and a gateway Collector across all 18 services.
+**Outcome:** propagation fixes reconnected the traces, tail sampling kept errors that arrived by decision time (about 8% total retention in the model without slow successes), and the `trace_id`-to-logs pivot localized the bug to one query in one service within minutes instead of a multi-team day-long hunt. The team standardized on instrumented clients and a gateway Collector across all 18 services.
 
 **Discussion questions:**
 1. Why did 1% head sampling make the incident undebuggable, and how does tail sampling fix it without exploding volume?

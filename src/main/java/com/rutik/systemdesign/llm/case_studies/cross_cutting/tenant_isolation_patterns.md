@@ -718,7 +718,7 @@ Weaviate's multi-tenancy (introduced in 1.20) creates an isolated HNSW graph per
 
 1. **Always enforce tenant_id at the retrieval layer, never rely solely on the application layer.** A single code path that omits the filter exposes all tenants' data. The retriever class must own filter construction — the filter must not be passed in from the caller.
 
-2. **Add `sanitize_retrieved_chunks` as a redundant gate before context assembly.** This is defense in depth: if the retrieval filter fails (bug, misconfiguration, wrong collection routing), this gate catches cross-tenant chunks before they enter the LLM context. Log every detection as a SECURITY_ALERT and page on-call.
+2. **Add `sanitize_retrieved_chunks` as a redundant gate before context assembly.** Check the stored tenant ID and the authorized collection before a chunk enters the LLM context. The collection check also catches a staging and production mix-up when they share a tenant ID. Log every detection as a SECURITY_ALERT and page on-call.
 
 3. **Use per-tenant collections for any enterprise customer, regulated data, or GDPR right-to-erasure requirement.** Metadata filters cannot provide these guarantees architecturally. The cost is about 100x that of metadata filters for tenants that are also about 100 times bigger, and it is justified by the compliance and enterprise revenue it enables.
 

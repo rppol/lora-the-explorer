@@ -422,6 +422,6 @@ A checkout module in a mid-sized e-commerce service had four classes that each u
 | `CachingPaymentDecorator` | Decorator | Reviewers assumed it changed results; it only skipped repeat calls | Proxy | Renamed `CachingPaymentProxy`; behavior unchanged |
 | `PaymentEventBus` with every service subscribed to every other | Observer | One `PaymentCaptured` event triggered 9 handlers in no fixed order | Mediator | `CheckoutOrchestrator` that calls inventory, ledger and email in a fixed order |
 
-**What the team checked for each class:** who controls the switch, how many references the wrapper holds, which axis of change grows, and whether the platform already provides the pattern. None of the four changes added a pattern. Two removed one (the Singleton and the event mesh), one replaced one (Strategy to State), and one only renamed a class.
+**What the team checked for each class:** who controls the switch, how many references the wrapper holds, which axis of change grows, and whether the platform already provides the pattern. The team removed the hand-written Singleton, replaced Strategy with State and Observer with Mediator, and renamed the caching proxy.
 
 **Takeaway:** most pattern bugs in production are confusions between two patterns, not missing patterns. The comparison files in this directory are organized around exactly those confusions.

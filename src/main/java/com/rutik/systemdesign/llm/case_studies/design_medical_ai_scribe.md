@@ -413,8 +413,7 @@ class ICD10Validator:
 
 class SOAPNoteGenerator:
     """GPT-6.2 Sol deployed in Azure OpenAI under Microsoft's HIPAA BAA (confirm model
-    availability in your Azure region). ~22 s for a 20-minute encounter; ICD-10 accuracy
-    94% vs physician-coded gold standard."""
+    availability in your Azure region). Generation takes about 22 seconds for a 20-minute encounter."""
 
     SYSTEM = (
         "You are an expert medical scribe for a {specialty} physician. Patient: age {age}, "
@@ -459,7 +458,7 @@ class SOAPNoteGenerator:
         )
 ```
 
-Concrete: SOAP note generation averages 22 seconds for a 20-minute encounter. ICD-10 code accuracy 94% against physician-corrected gold standard versus 85% for physician self-coding from memory. Reduces documentation time from 15 minutes to 35 seconds of review.
+Concrete: SOAP note generation averages 22 seconds for a 20-minute encounter. In the case example, 94% of suggested codes matched entries in the code set. Clinical accuracy requires a separate check against clinician-corrected cases. Reduces documentation time from 15 minutes to 35 seconds of review.
 
 ### 4.4 EHR Write-Back via FHIR
 
@@ -590,7 +589,7 @@ class FHIRWriteBack:
         raise NotImplementedError  # Write to S3 Object Lock audit log
 ```
 
-Concrete: Epic FHIR write latency 800ms average; Cerner 1,200ms average. Write-back completes within 2 seconds of sign-off event. Async retry queue handles Epic/Cerner downtime; signed notes are never lost — queued with TTL 48 hours and retried with exponential backoff (2s, 4s, 8s, max 5 retries).
+Concrete: Epic FHIR write latency 800ms average; Cerner 1,200ms average. The first-attempt write-back target is two seconds from sign-off. The retry queue uses a 48-hour TTL and exponential backoff. The durable store keeps signed notes for replay or manual delivery after retries expire.
 
 ### 4.5 PHI Audit and Deletion
 
@@ -943,7 +942,7 @@ A major health network received a legal discovery request requiring complete aud
 
 **ICD-10 code valid but clinically wrong in endocrinology**
 
-A physician signed an AI-generated note for a 14-year-old patient with Type 1 Diabetes Mellitus. The AI suggested ICD-10 code E11.9 (Type 2 DM without complications) — a valid, existing code that passed all database validation checks. The physician, in a 34-second review, did not notice the T1/T2 distinction. The claim was denied by the payer (E11.9 does not cover the prescribed insulin type for T1DM in pediatric coverage). The physician had to file an amendment, resubmit the claim, and call the payer. The platform's ICD-10 accuracy metric (94%) counted this as a "correct" code because it exists in the database. Fix: specialty-context validation added: any E10/E11 code in pediatric endocrinology specialty now generates a mandatory confirmation flag requiring physician to explicitly confirm T1 vs T2 before the code is included in the note.
+A physician signed an AI-generated note for a 14-year-old patient with Type 1 Diabetes Mellitus. The AI suggested ICD-10 code E11.9 (Type 2 DM without complications) — a valid, existing code that passed all database validation checks. The physician, in a 34-second review, did not notice the T1/T2 distinction. The claim was denied by the payer (E11.9 does not cover the prescribed insulin type for T1DM in pediatric coverage). The physician had to file an amendment, resubmit the claim, and call the payer. The code-set check counted it in the 94% because the code exists in the database. Fix: specialty-context validation added: any E10/E11 code in pediatric endocrinology specialty now generates a mandatory confirmation flag requiring physician to explicitly confirm T1 vs T2 before the code is included in the note.
 
 **Speaker diarization failure in group medical visit**
 
@@ -1028,7 +1027,7 @@ Medical-record authentication is required by the CMS Conditions of Participation
 **Q: How do you handle ICD-10 code hallucinations where the AI suggests a valid code that is clinically wrong?**
 **Short:** Drop codes missing from the current ICD-10-CM release, and force physician confirmation for valid-but-risky codes such as Type 2 diabetes in pediatric endocrinology.
 
-Two-layer validation: first, every suggested code is checked against the current ICD-10-CM release — truly hallucinated codes (nonexistent) are silently dropped before reaching the physician. Second, specialty-context validation catches valid-but-wrong codes: for example, any E11.x (Type 2 DM) code suggested in a pediatric endocrinology encounter triggers a mandatory physician confirmation dialog ("This code indicates Type 2 DM — please confirm vs Type 1 DM"). The 94% accuracy figure measures whether the AI's suggested codes appear in the physician's final signed note; it does not measure whether the correct T1/T2 distinction was made — a separate metric tracks code amendment rate by specialty.
+Two-layer validation: first, every suggested code is checked against the current ICD-10-CM release — truly hallucinated codes (nonexistent) are silently dropped before reaching the physician. Second, specialty-context validation catches valid-but-wrong codes: for example, any E11.x (Type 2 DM) code suggested in a pediatric endocrinology encounter triggers a mandatory physician confirmation dialog ("This code indicates Type 2 DM — please confirm vs Type 1 DM"). The 94% figure measures code-set membership. Track code amendments by specialty and use clinical review to measure whether the suggested diagnosis code fits the encounter.
 
 **Q: What is the difference between FDA SaMD Class I, II, and III and which class does an AI medical scribe fall under?**
 **Short:** Classes rise with risk from exempt to 510(k) to PMA; a scribe that drafts notes for physician sign-off generally sits outside the device pathway until it suggests diagnoses.
@@ -1051,9 +1050,9 @@ The HIPAA minimum necessary standard (45 CFR 164.502(b)) requires that covered e
 Four approaches: (1) De-identified synthetic data — generate clinical conversations using LLMs with drug names, symptoms, and physician-style language; human clinical experts review for realism. (2) IRB-approved de-identification — partner with academic medical centers to de-identify real encounters (name, DOB, MRN, location removed by trained annotators + NLP) under IRB protocol; use for WER benchmarking. (3) Production confidence score proxy — Whisper emits per-word confidence scores; words with confidence below 0.6 correlate with transcription errors; track this proxy metric in production on real audio without storing audio. (4) Physician correction rate — track which words physicians correct in the note review step; corrections in the Subjective section (patient statements) correlate with transcription errors. All four approaches avoid using raw patient audio in the eval pipeline.
 
 **Q: What happens when EHR write-back fails after the physician has already signed?**
-**Short:** The signed note is committed to the platform's durable store first, then retried with backoff and escalated to manual delivery, so a signed note is never lost.
+**Short:** Store the signed note before writing to the EHR, and use the durable copy for retry or manual delivery.
 
-The signed note and the physician signature event are committed to the platform's own durable store (SQS + DynamoDB) before the FHIR write attempt begins. If the FHIR write fails, the physician sees "Note queued for EHR delivery" in the app — not a failure message. The retry queue attempts re-delivery with exponential backoff (2s, 4s, 8s, 16s, 32s — max 5 retries). If all retries fail (EHR extended outage), the on-call team is paged and the note is placed in a manual delivery queue. The physician can also export the note as a PDF from the platform app and upload it to the EHR manually as a last resort. The critical invariant: a signed note is never lost. The signature and note content are retained in the platform's PHI Vault for 7 years regardless of EHR delivery status.
+The signed note and the physician signature event are committed to the platform's own durable store (SQS + DynamoDB) before the FHIR write attempt begins. If the FHIR write fails, the physician sees "Note queued for EHR delivery" in the app — not a failure message. The retry queue attempts re-delivery with exponential backoff (2s, 4s, 8s, 16s, 32s — max 5 retries). If all retries fail (EHR extended outage), the on-call team is paged and the note is placed in a manual delivery queue. The physician can also export the note as a PDF from the platform app and upload it to the EHR manually as a last resort. The signature and note content are retained in the platform's PHI Vault for 7 years regardless of EHR delivery status.
 
 **Q: Why is per-encounter billing better than per-seat (physician) billing for hospital systems?**
 **Short:** It aligns price with usage, since 40-60% of hospital physicians are low-volume, and it tracks the vendor's cost of under $0.10 per note; minimum commits smooth revenue.

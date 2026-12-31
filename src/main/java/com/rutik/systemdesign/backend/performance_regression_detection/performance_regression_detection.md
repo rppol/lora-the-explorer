@@ -1,7 +1,6 @@
 # Performance Regression Detection
 
-> **A perf gate that fires on clean commits will be disabled within a month, and the
-> disabling is rational.**
+> **Repeated false failures can lead teams to bypass a performance gate.**
 > The failure mode is not "we missed a regression". It is "we built an alarm that cried
 > wolf twice a day, everyone learned to click through it, and then we missed a regression
 > *and* had a red build". A gate nobody believes is strictly worse than no gate, because it
@@ -103,7 +102,7 @@ turning off turbo is cheaper than any algorithm.
 
 **5. Detection latency and detection sensitivity trade against each other.** A change point
 becomes confident as points accumulate after it. Alerting on the first post-change point is
-fast and noisy. Waiting for ten is slow and certain. Pick per benchmark.
+fast and noisy. More points can improve detection power. The sample count depends on the effect size, noise, and significance threshold.
 
 **6. A confirmed regression has exactly three valid outcomes.** Fixed, reverted, or
 **accepted with the baseline explicitly ratcheted** by a named person. "Ignored" is not on
@@ -277,8 +276,7 @@ be upgraded to any of this.*
   The segmentation has all forty.
 ```
 
-*Why the same measurement supports a 3% detection in one framing and not in the other: the
-evidence is the number of points, and one framing throws 38 of them away.*
+*The segment means differ by about 5.9%. The change-point test uses all forty observations.*
 
 ### 5.4 Bisecting a statistical signal
 
@@ -348,24 +346,21 @@ the ratio of your threshold to your noise. It is not a policy choice — it is a
     per-run false failure   = 4.8%
     false failures per day  = 40 x 0.048 = 1.9
     false failures per week = 13
-    time to team disables it: about three weeks, empirically
 
   "Fix" that teams reach for -- widen the gate to +10%
     z = 10 / 3 = 3.33
     per-run false failure   = 0.043%
     false failures per week = 0.12   (one every two months -- quiet!)
-    BUT: minimum detectable regression is now 10%.
-         The 3% creep this gate was built for is invisible.
-         You bought quiet by making the gate useless.
+    crossing probability after a true 3% rise  = 0.98%
+    crossing probability after a true 10% rise = 50%
 
   FIXED -- change-point detection over the series, same sigma
     no per-run threshold at all
     false-alarm rate set by the permutation test's alpha, e.g. 0.05
       per SEGMENTATION, not per run. A new segmentation runs after each
       merge, so false alarms add up: use a smaller alpha (Otava: 0.001)
-    minimum detectable step ~ 3% with 20 points after the change at 0.05,
-      and with about 35 points at 0.001
-    alerts per week: single digits, and each one names a commit
+    estimate detection power by simulating the noise, effect size,
+      sample counts, and segmentation procedure used by the gate
 ```
 
 That table is the entire argument. There is no threshold value that is both quiet and
@@ -395,7 +390,7 @@ def _energy(left, right):
 def best_split(series, min_seg=5):
     """Index maximising the energy statistic, and its value."""
     best_k, best_q = None, 0.0
-    for k in range(min_seg, len(series) - min_seg):
+    for k in range(min_seg, len(series) - min_seg + 1):
         q = _energy(series[:k], series[k:])
         if q > best_q:
             best_k, best_q = k, q
@@ -969,10 +964,10 @@ everything. Detection latency is almost always the cheaper thing to spend.
 
 ## 12. Interview Questions with Answers
 
-**Q: Why does a fixed p99 threshold gate in CI get disabled within a month?**
+**Q: Why do teams bypass a noisy p99 threshold gate in CI?**
 **Short:** Its false-alarm rate is fixed by the ratio of threshold to noise, so a gate sensitive enough to be useful fires on several clean commits a week.
 
-With a 3% per-run standard deviation and a gate 5% above baseline, the gate sits 1.67 standard deviations out, so about 4.8% of clean runs exceed it. At 40 merges a day that is roughly two false failures daily and thirteen a week. Engineers correctly learn that a red perf gate usually means nothing, add a skip label, and eventually delete the job. Widening the gate to 10% quiets it to one false alarm every two months but raises the minimum detectable regression to 10%, which is far above the 2–6% creep the gate existed to catch. There is no threshold value that is both quiet and sensitive, because a threshold only ever examines one sample.
+With a 3% per-run standard deviation and a gate 5% above baseline, the gate sits 1.67 standard deviations out, so about 4.8% of clean runs exceed it. At 40 merges a day that is roughly two false failures daily and thirteen a week. Engineers correctly learn that a red perf gate usually means nothing, add a skip label, and eventually delete the job. Widening the gate to 10% quiets it to one false alarm every two months but a true 3% increase crosses it on only about 0.98% of runs. A true 10% increase crosses it on half. There is no threshold value that is both quiet and sensitive, because a threshold only ever examines one sample.
 
 **Q: What is change-point detection and why does it beat comparing two adjacent runs?**
 **Short:** It segments the entire history of results to find where the level stepped, so evidence accumulates across every point instead of just two noisy ones.

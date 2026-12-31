@@ -354,7 +354,7 @@ Three details matter in production:
 
 ### 6.2 Shadow reads and the evidence they give
 
-A shadow read sends the same query to both stores, returns the old answer and records whether they agree.
+A shadow read runs the same query on both stores and records whether they agree. In production, serve the old result and run the comparison off the request path.
 
 ```python
 import random
@@ -377,7 +377,7 @@ class ShadowReader:
         served = self.old(key)
         if self.rng() < self.sample:             # production runs this part off the request path
             self.seen[self.verdict(key, served)] += 1
-        return served                            # the caller always gets the old store's answer
+        return served
 
     def verdict(self, key, served):
         try:
@@ -414,7 +414,7 @@ if __name__ == "__main__":
 
 Four rules are in that code:
 
-- **The user always gets the old answer.** An error or a slow response in the new store changes a counter and nothing else.
+- **The sample compares inline.** The sample returns the original old result if its inline comparison completes. A failed second read of the old store can raise before return. Run the comparison off the request path in production.
 - **A race is not a mismatch.** The comparator reads the old store again. If the old value changed in between, the sample is excluded.
 - **Expected differences are listed by name.** Remove each ignored field before cutover, or accept in writing that it differs.
 - **No data is not a pass.** The gate needs enough comparisons for the claim it makes.
@@ -460,11 +460,11 @@ A fenced cutover pauses writes while the last changes drain:
   pause = queued changes / apply rate + checks and flip
 
   lag 5 s at 2,000 writes/s    = 10,000 queued   / 10,000 per second = 1 s   + 2 s = 3 s
-  lag 10 min at 2,000 writes/s = 1,200,000 queued / 10,000 per second = 120 s + 2 s = 2 min
+  lag 10 min at 2,000 writes/s = 1,200,000 queued / 10,000 per second = 120 s + 2 s = 122 s
 ```
 
 The lag at the start sets the pause, so make low lag an entry condition. A pause of three seconds can hide behind client retries
-with idempotency keys. A pause of two minutes is a visible outage.
+with idempotency keys. A pause of 122 seconds is a visible outage.
 
 The fence must be in the store or in a component that every writer uses. A flag in the application is not enough, because one
 server with a stale flag keeps writing to the old store. Revoke the write permission of the application's database role, or have the
@@ -581,7 +581,7 @@ other seven servers, which made those run Power Peg too. Source: [SEC order 34-7
 *Fix:* delete retired paths, never reuse a flag, check that every server runs the same version, and rehearse the rollback.
 
 **4. A backfill that starts before change capture (illustrative).** A team copied 300 million rows in nine hours and then turned on
-dual writes. Every row updated in those nine hours was stale. At 400 updates per second, that is up to 13 million rows. *Fix:* start
+dual writes. An update can leave a stale copy if it happens after the backfill reads the row and before dual writes start. At 400 updates per second, those nine hours contain up to about 13 million updates. *Fix:* start
 capture first, prove that it works, then copy.
 
 **5. The comparison that passed because it was empty (illustrative).** A comparator timed out on the new store and skipped the sample.
@@ -640,7 +640,7 @@ The backfill holds rows in memory between its read and its write, and live traff
 Reversibility depends on the data in the old store, not on a flag. If the new system accepts writes and nothing copies them back, each minute adds records that a rollback would lose. Start a reverse sync at the cutover and monitor its lag as a production metric. To go back, fence the new store, drain the reverse queue and flip. Block features whose data the old schema cannot hold.
 
 **Q: How do shadow reads work, and what do they not prove?**
-**Short:** They run live queries on both stores, return the old answer and count differences; they say nothing about rows that nobody reads.
+**Short:** Shadow reads compare results from both stores for the requests they sample.
 
 A shadow read sends a sampled query to the new store as well and compares the answers off the request path. It finds wrong values, missing hot rows and slow queries under real traffic. It does not cover cold rows, so add range counts or checksums. It does not test writes either. Treat timeouts as failures, exclude samples where the old value changed between the reads, and require a minimum count.
 
@@ -665,9 +665,9 @@ It is right for small systems with a real maintenance window. Dual writes, compa
 Move reads first in most migrations. The old store still accepts all writes, so a problem in the new store is fixed by routing reads back. The cost is that reads from the new store lag behind writes, so a user may not see their own change. Send those users to the old store for a short time, or wait for the position of their write. Move writes only after reads run at 100% with normal latency.
 
 **Q: How long is the write pause in a fenced cutover?**
-**Short:** It equals the queued changes divided by the apply rate, plus the final checks, so start only when the lag is a few seconds.
+**Short:** The pause includes the time to apply queued changes, run the final checks, and flip traffic.
 
-The pause is the drain time plus the flip. With a 5-second lag at 2,000 writes per second and an apply rate of 10,000 per second, it is about 1 second plus checks. With a 10-minute lag it is about 2 minutes. Make low lag an entry condition and cancel if it rises. Clients should retry with an idempotency key, so the pause appears as slow requests and not as errors.
+The pause includes the drain, checks, and flip. With a 5-second lag at 2,000 writes per second and an apply rate of 10,000 per second, the drain takes 1 second. At 10 minutes of lag, draining takes 120 seconds and the checks and flip add two seconds. Make low lag an entry condition and cancel if it rises. Clients should retry with an idempotency key, so the pause appears as slow requests and not as errors.
 
 **Q: Why is a feature flag not enough to fence the old store?**
 **Short:** One server with a stale flag can still write to the old store, so the store itself must refuse writes from the old epoch.

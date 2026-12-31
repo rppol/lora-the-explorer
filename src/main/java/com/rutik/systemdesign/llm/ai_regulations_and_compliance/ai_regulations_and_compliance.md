@@ -78,7 +78,7 @@ For the operational controls that turn these regulations into release and audit 
 
 ## 3. Core Principles
 
-**Risk-based regulation**: Different obligations scale with risk tier. A spam filter faces no specific obligations. An AI system used for hiring faces conformity assessment, human oversight mandates, and mandatory registration.
+**Risk-based regulation**: Different obligations scale with risk tier. A spam filter faces no tier-specific obligations, only the Article 4 AI literacy duty that all providers and deployers have. An AI system used for hiring faces conformity assessment, human oversight mandates, and mandatory registration.
 
 **Transparency**: Users must know when they are interacting with an AI system. Chatbots must disclose they are AI. Deepfakes must be labeled. High-risk decisions must be explainable.
 
@@ -105,7 +105,7 @@ For the operational controls that turn these regulations into release and audit 
 | Unacceptable (Banned) | Government social scoring systems; real-time biometric surveillance in public spaces (narrow law enforcement exceptions); subliminal manipulation; exploitation of vulnerabilities; emotion recognition in workplace/education (with narrow exceptions); generation of CSAM or non-consensual intimate imagery (added by the Digital Omnibus, applies from Dec 2026 — including placing a system on the market without reasonable safety measures against it) | Prohibited. Cannot deploy under any circumstances. |
 | High Risk | Employment screening; credit scoring; biometric identification; educational assessment; critical infrastructure AI; law enforcement tools; border control AI; justice administration AI | Conformity assessment; tamper-resistant logging; human oversight mechanism; accuracy/robustness/cybersecurity requirements; CE marking; EU database registration; post-market monitoring |
 | Limited Risk | Chatbots (must disclose AI nature); deepfake generators (must label outputs); emotion recognition systems outside banned contexts | Transparency obligations only — disclose AI nature to user |
-| Minimal Risk | Spam filters; AI in video games; recommendation systems not meeting high-risk criteria | No specific EU AI Act obligations |
+| Minimal Risk | Spam filters; AI in video games; recommendation systems not meeting high-risk criteria | Article 4 AI literacy applies to providers and deployers |
 | General Purpose AI (GPAI) | GPT-4, Claude, Gemini, Llama, Mistral | Training data transparency report; copyright policy documentation. Systemic risk GPAI (>10^25 FLOPs training compute) additionally requires: adversarial testing, incident reporting to EU AI Office, cybersecurity measures |
 
 **High-risk annex categories (Annex III)** — the 8 categories that trigger full high-risk obligations:
@@ -174,12 +174,12 @@ Required before processing when: systematic and extensive profiling with signifi
 |---|---|---|
 | Who | Frontier developers (>10^26 FLOPs); heavier duties above $500M revenue | Large frontier developers |
 | Publish | Frontier AI framework + per-model transparency report | Safety and security protocols |
-| Incident clock | 15 days; 24 hours if imminent risk of death or injury | 72 hours |
+| Incident clock | 15 days to Cal OES, or 24 hours to the appropriate authority for imminent risk of death or serious physical injury | 72 hours |
 | Regulator | Office of Emergency Services; AG enforces | DFS oversight office; AG enforces |
 | Penalty | Up to $1M per violation | Up to $1M first, $3M subsequent |
 | In force | 2026-01-01 | 2027-01-01 |
 
-Both laws sit under EO 14365's instruction to the DOJ AI Litigation Task Force to challenge state AI laws, so a developer should run the compliance programme while tracking litigation, not wait for it to resolve. The practical design is one incident pipeline that meets the shortest clock (72 hours) and one published framework that satisfies both texts and the EU GPAI Code of Practice's safety and security chapter.
+Both laws sit under EO 14365's instruction to the DOJ AI Litigation Task Force to challenge state AI laws, so a developer should run the compliance programme while tracking litigation, not wait for it to resolve. The practical design is one incident pipeline that can meet the 24-hour California deadline and one published framework that satisfies both texts and the EU GPAI Code of Practice's safety and security chapter.
 
 ### 4.4 NIST AI Risk Management Framework (AI RMF 1.0)
 
@@ -271,7 +271,7 @@ flowchart TD
     HIGH["High Risk (Annex III)\nconformity assessment · QMS docs\ndata governance · 6-month logging\nhuman oversight · CE marking\nregister in EU AI Act database by Dec 2027"]
     GPAI["GPAI Model\n(any general-purpose model)\ntransparency report · copyright policy\nSystemic risk, above 10^25 FLOPs:\nadversarial testing · EU AI Office reporting\ncybersecurity for weights"]
     LTD["Limited Risk\n(chatbot, deepfake, emotion recognition)\ndisclose AI nature at first interaction\nlabel AI-generated content"]
-    MIN["Minimal Risk\nno specific obligations, deploy"]
+    MIN["Minimal Risk\nAI literacy duty (Art. 4), deploy"]
 
     EU -->|"NO"| OTHER
     EU -->|"YES"| RISK
@@ -409,7 +409,7 @@ Minimum contents:
 From 2 December 2027, high-risk AI systems in Annex III must be registered before deployment in the EU market — the Digital Omnibus (Regulation (EU) 2026/1744, in force since 27 July 2026) deferred this deadline, and the parallel Annex I deadline (to 2 August 2028), from the original 2 August 2026 date. Registration is public (deployers) or partially restricted (law enforcement). Registration fields include: system name, intended purpose, risk management measures, conformity assessment summary.
 
 **Step 6: CE Marking**
-For AI systems that are products placed on the EU market: CE marking required. For pure software services: registration suffices.
+High-risk AI systems require CE marking. For digital systems, use a digital mark if users can easily access it through the interface or by other electronic means. Registration is a separate step.
 
 **Step 7: Post-Market Monitoring**
 Provider obligations:
@@ -514,8 +514,8 @@ BROKEN: HiringScore v1.0 deployed to EU candidates with:
   - GDPR Art. 13/14 violation: no transparency notice about AI use in hiring
     Fine ceiling: €20,000,000 or 4% of global annual turnover
 
-  Total maximum exposure: up to 6% of global annual turnover
-  (regulators can stack violations; GDPR and EU AI Act are separate regimes)
+  If one 3% AI Act fine and one 4% GDPR fine apply together and the
+  percentage ceilings govern, their ceilings sum to 7% of annual turnover.
 ```
 
 ```
@@ -663,15 +663,13 @@ def quarterly_bias_reaudit(model, test_data: dict) -> bool:
         test_data["y_pred"],
         sensitive_features=test_data["demographics"]["age_group"]
     )
-    if abs(dpd) > 0.10 or abs(age_parity) > 0.10:
+    if abs(dpd) >= 0.10 or abs(age_parity) >= 0.10:
         notify_compliance_team(dpd, age_parity)
         return False  # Pause deployment pending remediation
     return True
 ```
 
-**What this actually says.** "Compute the selection rate for each protected group, then report how
-far apart the best-treated and worst-treated groups are — and refuse to ship if that gap is wider
-than 10 percentage points."
+Compute the selection gap between the highest and lowest group rates. The release and audit checks flag a gap of ten percentage points or more.
 
 The subtlety that catches teams out is that this module uses **two different fairness measures with
 two different scales**, and they do not agree. `demographic_parity_difference` is a *subtraction*
@@ -703,10 +701,9 @@ into the difference the `dpd` gate would see:
    0.88      0.2640      0.036     FAIL           PASS         Age >50   REVIEW
    0.80      0.2400      0.060     FAIL           PASS         US floor
 
-  WHEN DO THE TWO GATES AGREE?
-    dpd = base x (1 - 0.90) = 0.10  =>  base = 1.00
-    Only if EVERY candidate in the best-treated group is selected.
-    At any realistic base rate the RATIO gate is strictly stricter.
+  The cutoff values coincide when base x (1 - 0.90) = 0.10, or base = 1.
+  Below that base rate, the ratio gate is stricter. Both can still pass,
+  as they do for 0.94 and 0.91 above.
 ```
 
 This is the crux. The age-group result of 0.88 is flagged REVIEW REQUIRED by the model card's ratio
@@ -809,7 +806,7 @@ Clearview AI scraped more than 30 billion facial images from social media and pu
 
 **Key legal finding**: Facial recognition biometric data is special category data under GDPR Art. 9. Publicly accessible data is still personal data. GDPR applies to Clearview because it processes data of EU residents and monitors behavior in the EU (Art. 3(2)(b)).
 
-**Outcome**: Clearview ceased offering services to private companies in EU/UK. Law enforcement contracts in EU under ongoing review. Total fines: >€60 million across EU jurisdictions.
+**Outcome**: Clearview ceased offering services to private companies in EU/UK. Law enforcement contracts in EU under ongoing review. The three EU fines listed here total €60 million.
 
 **Engineering lesson**: Building on scraped web data does not mean GDPR-free. If the data relates to EU residents, GDPR applies regardless of where your servers are.
 
@@ -878,7 +875,7 @@ Insurance companies using AI for underwriting decisions (premium calculation, ri
 |---------|------------------------------|----------------------------|
 | Time to deploy | Fast — ship when feature-complete | Slower — conformity assessment adds weeks to months |
 | Upfront cost | Low — no process overhead | High — tooling, audits, documentation, legal review |
-| Risk exposure | High — fines up to 6% global revenue; injunctions; reputational damage | Minimal — regulatory risk transferred to documented process |
+| Risk exposure | Possible fines under both regimes, injunctions, and reputational damage | Minimal — regulatory risk transferred to documented process |
 | Auditability | Low — ad-hoc logging; reconstructing decisions is manual | High — tamper-resistant logs; structured documentation; auditable |
 | Innovation speed | High — no process friction | Moderate — classification decisions required before building |
 | Trust signal to customers | Low | High — compliance certifications signal trustworthiness |
@@ -900,7 +897,7 @@ Insurance companies using AI for underwriting decisions (premium calculation, ri
 |-----------|-----------------------------|--------------------|--------------------------|---------------|
 | Mandatory vs voluntary | Mandatory for large frontier developers | Mandatory | Mandatory | Voluntary; often contractually required |
 | Target | Model developers, not deployers | High-impact and generative AI providers | All generative-content providers and platforms | Any organisation building or using AI |
-| Core duty | Publish safety framework; report incidents (15 days / 72 hours) | Notice, labelling, risk management | Visible and metadata labels | Certified AI management system |
+| Core duty | Publish safety framework; report incidents (15 days, 24 hours if imminent harm / 72 hours) | Notice, labelling, risk management | Visible and metadata labels | Certified AI management system |
 | Fines | Up to $1M (CA); $1M / $3M (NY) | Up to KRW 30M | Administrative penalties under existing CAC rules | None; certificate withdrawal |
 
 ### SME vs Large Company Compliance Burden
@@ -948,7 +945,7 @@ However, high-risk AI system requirements themselves do not scale down based on 
 
 ### When NOT to Over-Invest in Compliance Infrastructure
 
-**Minimal-risk AI systems**: Spam filters, AI in video games, recommendation systems without significant effects on individuals — no EU AI Act obligations. Build and ship without conformity assessment overhead.
+**Minimal-risk AI systems**: Spam filters, AI in video games, recommendation systems without significant effects on individuals — Article 4 AI literacy applies to providers and deployers. The minimal-risk tier does not trigger high-risk conformity assessment.
 
 **Internal tools without employment/financial/health effects**: An AI tool that helps engineers search internal documentation is not high-risk. Apply proportionality — compliance overhead should match actual risk.
 
@@ -1113,7 +1110,7 @@ Significant changes that trigger re-assessment include:
 The EU AI Act is the world's first comprehensive AI law, passed in 2024, using a risk-based tiered approach to regulate AI systems. It applies to any provider or deployer of AI systems in the EU market or whose AI systems produce effects within the EU — regardless of where the company is headquartered. A US company with no EU offices that sells a hiring AI tool to a German enterprise must comply. The extra-territorial reach mirrors GDPR.
 
 **Q: A model developer with $600M revenue trains a model above 10^26 FLOPs and has a safety incident. Which US state clocks apply?**
-**Short:** California SB 53 requires a report to the Office of Emergency Services within 15 days (24 hours if imminent risk of death or injury), and New York RAISE requires 72 hours from 2027-01-01.
+**Short:** California SB 53 sets a 24-hour deadline for imminent risk of death or serious physical injury, and New York RAISE sets a 72-hour deadline for covered incidents.
 SB 53 (in force 2026-01-01) covers frontier models above 10^26 operations and puts the heaviest duties on developers with more than $500M revenue: a published frontier AI framework, a transparency report per new model, and critical safety incident reports to Cal OES within 15 days, or to an appropriate authority within 24 hours when there is imminent risk of death or serious injury, with civil penalties up to $1M per violation. The RAISE Act, as amended at signing on 2025-12-19, requires the same class of developer to publish safety protocols and report incidents within 72 hours of determining one occurred, with a DFS oversight office and penalties of $1M then $3M. Build one incident pipeline that meets the shortest clock that applies and file to each regulator from it.
 
 **Q: Does ISO/IEC 42001 certification make a system EU AI Act compliant?**
@@ -1129,7 +1126,7 @@ The CAC-led *Measures for Labeling AI-Generated and Synthetic Content* and the m
 Employment AI is Annex III, Category 4 under the EU AI Act — high-risk. The consequences are: EU AI Act violation for failing to conduct conformity assessment, maintain logs, implement human oversight, and register in the EU database (fines up to €15M or 3% global annual turnover). Simultaneously, GDPR Art. 22 violation for automated decisions affecting employment without valid legal basis (fines up to €20M or 4% global annual turnover). Regulators can pursue both simultaneously. Beyond fines: injunctions forcing immediate cessation, customer breach of contract claims, and reputational damage.
 
 **Q: What does GDPR Article 22 require for automated decision-making, and what are the three permitted exceptions?**
-**Short:** GDPR Art. 22 bars solely automated decisions with legal effects unless the subject consents, it is contract-necessary, or law authorizes it.
+**Short:** GDPR Art. 22 bars solely automated decisions with legal or similarly significant effects, except by consent, contract need, or law.
 Art. 22 gives individuals the right not to be subject to solely automated decisions that produce legal effects or similarly significant effects on them. The three permitted exceptions are: (1) explicit informed consent — the person agrees, can withdraw, and receives an explanation on request; (2) necessary for a contract — the person must be informed, and a human review option must exist; (3) authorized by EU or Member State law — with suitable safeguards. Outside these exceptions, solely automated consequential decisions are prohibited. "Meaningful human review" before a decision removes it from Art. 22 scope — but the review must be substantive, not rubber-stamp.
 
 **Q: Does the EU AI Act apply to a US company with no EU offices?**
@@ -1253,7 +1250,7 @@ This is not a gray area. Any AI used in:
 
 ...is high-risk by definition. Full conformity assessment obligations apply. Deployment without conformity assessment is illegal.
 
-Additionally: GDPR Art. 22 applies because hiring decisions are decisions with "significant effects" on individuals. Art. 22 does not require that the decision be adverse — being shortlisted based solely on automated processing also falls within scope.
+GDPR Article 22 applies when a hiring decision with legal or similarly significant effects is solely automated. Substantive human review can take the decision outside Article 22.
 
 ---
 

@@ -83,7 +83,7 @@ Standard self-attention computes O(n^2) interactions — every token attends to 
 
 | Variant | Attention Span | Complexity | Key Idea |
 |---------|---------------|------------|----------|
-| **Full causal attention** | All previous tokens | O(n^2) | Standard decoder-only attention |
+| **Full causal attention** | Current and earlier tokens | O(n^2) | Standard decoder-only attention |
 | **Sliding window attention** | Last W tokens, itself included | O(n * W) | Each token attends to a fixed local window |
 | **Longformer** | Local window + global on special tokens | O(n * W + n * g) | Combines local sliding window with global attention on [CLS] or task-specific tokens |
 | **BigBird** | Local + global + random | O(n * (W + g + r)) | Adds random attention connections for theoretical guarantees |
@@ -734,8 +734,8 @@ Layer 2: Token at position i sees positions [i-2r, i]  (because the token at i-r
 Layer L: Token at position i sees positions [i-L*r, i], about L*W tokens for a large W
 
 Mistral 7B v0.1: W=4096, L=32 layers
-  -> Effective span = 32 * 4096 = 131,072 tokens (the round figure of the paper;
-     by the reach formula above it is 32 * 4095 = 131,040 tokens back)
+  -> Effective span = 32 * 4096 = 131,072 tokens (approximation).
+     Exact reach = 32 * 4095 = 131,040 positions back, or 131,041 including the current token.
   -> Far exceeds the 8K context window (8,192 tokens)
 ```
 
@@ -1046,7 +1046,7 @@ So in practice, models often train on far more tokens than the Chinchilla optimu
 - GPT-4 (2023): ~1.8T MoE (rumored), multimodal, RLHF-aligned — SOTA across benchmarks
 
 ### Meta LLaMA Series
-- LLaMA 1 (2023): Open weights 7B-65B, Chinchilla-optimal training, sparked open-source LLM movement
+- LLaMA 1 (2023): Open weights at sizes from 7B to 65B, with extra training tokens for smaller models
 - LLaMA 2 (2023): GQA, RLHF, 70B chat model
 - LLaMA 3.1 (2024): 8B/70B/405B, 128K context, multilingual, strong reasoning
 
@@ -1201,9 +1201,9 @@ Decoder-only models dominate because they are the most versatile architecture fo
 Attention sink refers to the observation that transformer models assign disproportionately high attention weight to the first few tokens in the sequence, regardless of their semantic relevance. StreamingLLM (Xiao et al., 2023) showed that the first 4 tokens act as "attention sinks" — removing them causes catastrophic quality degradation even when remaining tokens are relevant. This matters for long-context inference because: (1) KV cache eviction strategies must never evict the first few tokens; (2) sliding window attention must retain initial tokens; (3) it explains why naive context truncation from the beginning breaks model quality. Practical implication: always keep a small "sink" window at the start of the context when doing any KV cache optimization.
 
 **Q: How does sliding window attention achieve long-range information flow despite each layer only seeing a local window?**
-**Short:** Stacking L layers of window W lets information propagate L*W tokens total, so Mistral 7B v0.1's W=4096 over 32 layers reaches a 131,072-token effective span.
+**Short:** Stacking L layers with a window of W tokens gives a reach of L × (W - 1) earlier positions when the window includes the current token.
 
-Sliding window attention restricts each token to attend only to the last W tokens, itself included, within a single layer, reducing per-layer complexity from O(n^2) to O(n * W). Long-range information flows through layer stacking: at layer 1, token i sees about W positions back; at layer 2, about 2W, because the token at the far edge of its window already took in its own window in the previous layer. With L layers and window W, the effective attention span is about L * W tokens. Mistral 7B v0.1 uses W=4096 and 32 layers, giving an effective span of 131,072 tokens, far more than its 8K context window. The practical benefit extends to memory: a rolling KV cache stores only W entries per layer in a circular buffer instead of the full sequence length, saving ~87% KV cache memory at a sequence length of 32K. This fixed-size cache means memory does not grow with sequence length, which is critical for streaming and long-document inference.
+Sliding window attention restricts each token to attend only to the last W tokens, itself included, within a single layer, reducing per-layer complexity from O(n^2) to O(n * W). Long-range information flows through layer stacking: After one layer, information can travel W - 1 positions. After L layers, it can travel L × (W - 1) positions. With W = 4096 and 32 layers, the theoretical span is 131,041 positions including the current token. The practical benefit extends to memory: a rolling KV cache stores only W entries per layer in a circular buffer instead of the full sequence length, saving ~87% KV cache memory at a sequence length of 32K. This fixed-size cache means memory does not grow with sequence length, which is critical for streaming and long-document inference.
 
 **Q: What is the difference between Pre-LN and Post-LN, and why do nearly all modern LLMs use Pre-LN?**
 **Short:** Pre-LN keeps the residual path free of normalization so gradients reach early layers undistorted, making it far more stable to train at scale than Post-LN.
@@ -1492,7 +1492,7 @@ class KVCacheConfig:
 
     @property
     def total_blocks(self) -> int:
-        available_bytes = self.available_kv_gb * 1024**3
+        available_bytes = self.available_kv_gb * 10**9
         return int(available_bytes / self.kv_bytes_per_block)
 
     @property
@@ -1500,11 +1500,12 @@ class KVCacheConfig:
         return self.total_blocks * self.block_size_tokens
 
     def max_concurrent_sequences(self, avg_seq_len: int = 1000) -> int:
-        return self.max_concurrent_tokens // avg_seq_len
+        blocks_per_seq = (avg_seq_len + self.block_size_tokens - 1) // self.block_size_tokens
+        return self.total_blocks // blocks_per_seq
 
     def report(self) -> dict[str, object]:
         return {
-            "kv_bytes_per_block_MB": self.kv_bytes_per_block / 1024**2,
+            "kv_bytes_per_block_MiB": self.kv_bytes_per_block / 1024**2,
             "available_kv_GB": self.available_kv_gb,
             "total_blocks": self.total_blocks,
             "max_concurrent_tokens": self.max_concurrent_tokens,
@@ -1513,11 +1514,11 @@ class KVCacheConfig:
 
 
 # Example output for 70B on 4×H100 with FP8 KV:
-# kv_bytes_per_block_MB: 10.0 MB     (80×2×8×128×64×1 = 10,485,760 B)
-# available_kv_GB: 230 GB            ((4×80 - 70) × 0.92, counted in units of 1024³ bytes)
-# total_blocks: 23,552 blocks
-# max_concurrent_tokens: 1,507,328 tokens
-# max_concurrent_seqs_at_1k_avg: 1,507 sequences per pod
+# kv_bytes_per_block_MiB: 10.0 MiB     (80×2×8×128×64×1 = 10,485,760 B)
+# available_kv_GB: 230 GB            ((4×80 - 70) × 0.92)
+# total_blocks: 21,934 blocks
+# max_concurrent_tokens: 1,403,776 tokens
+# max_concurrent_seqs_at_1k_avg: 1,370 sequences per pod
 ```
 
 Block 3 — BROKEN -> FIX: naive attention in decode and prefill batching collision:
@@ -1624,12 +1625,12 @@ def route_by_prompt_length(prompt_tokens: int) -> str:
 ```python
 # BROKEN: KV cache stored in BF16 (2 bytes per element).
 # 70B model, 4×H100: KV bytes/block = 80×2×8×128×64×2 = 20 MiB/block.
-# Available blocks: 230 GiB / 20 MiB = 11,776 blocks → 753,664 max tokens.
-# Max concurrent 1k-token sequences: 753.
+# A 230 GB pool fits 10,967 blocks, or 701,888 token slots.
+# At 16 blocks per 1,000-token sequence, 685 sequences fit.
 
 # FIX: Use FP8 KV cache (1 byte per element).
-# KV bytes/block: 10 MiB; blocks: 23,552; max tokens: 1.5M; sequences: 1,507.
-# 2× the concurrent capacity at same GPU count, same model quality.
+# Each 10 MiB block holds 64 tokens. The pool fits 21,934 blocks,
+# or 1,403,776 token slots and 1,370 sequences at 1,000 tokens each.
 # vLLM: --kv_cache_dtype fp8; requires H100 (FP8 tensor core support).
 ```
 

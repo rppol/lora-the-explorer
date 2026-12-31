@@ -31,7 +31,7 @@ The people who own this are usually not the people who built the classifier. The
 - **A threshold change is a deploy.** Same review, same version number, same canary, same rollback button, same audit record as a code change. `0.70 -> 0.60` typed into a console is a production change with no diff.
 - **Never tune on the complaint stream.** Use it as a tripwire, never as an objective function (see §6.6).
 - **Coverage is a matrix, and holes in it are silent.** An unsupported language does not return an error; it returns a low score with HTTP 200.
-- **The operating point is a business decision, expressed as a cost ratio.** F1 asserts that a blocked customer and a leaked toxic response are equally bad. They almost never are.
+- **The operating point is a business decision, expressed as a cost ratio.** F1 combines precision and recall. Choose the threshold with the costs of false positives and false negatives.
 - **Availability is part of the policy.** Fail-open and fail-closed are both defensible; not deciding is not.
 - **The appeal loop is a requirement, not a courtesy.** Under the EU DSA it is a statutory obligation with a six-month window that cannot be discharged by an automated system.
 - **Every block must be reconstructible months later** — policy version, model id, threshold, score, category. If you cannot replay the decision, you cannot post-mortem it and you cannot answer an appeal.
@@ -253,7 +253,7 @@ def weighted_fpr(labelled: list[tuple[Sampled, bool]]) -> float:
     return fp / (fp + tn)
 ```
 
-The `weight` field is the part teams drop. Without it the reported FPR is the FPR *of the sample*, which by construction is 20–50× too high because you deliberately over-sampled the hard band. Reporting that number leads directly to loosening a threshold that was fine.
+The `weight` field is the part teams drop. Without it you get the sample FPR. The bias depends on the false-positive rate and traffic share of each band.
 
 Stratify a second time by language and a third by surface (chat, voice transcript, document upload, agent tool output). A single global FPR is an average over populations with wildly different rates and hides every one of them.
 
@@ -278,13 +278,13 @@ Take the parent module's threshold sweep verbatim — 10,000 messages/day, 200 g
   worked cell, dev tool at tau=0.30:  50*196 + 20*8 = 9,800 +   160 = $9,960
 ```
 
-Same model, same day of traffic, same confusion matrices. The cost ratio `C_fn/C_fp` is 50 for one product and 0.4 for the other, and it moves the shipped threshold by more than two full grid steps in opposite directions. F1 is optimal for neither. Report F1 only as a sanity check that the classifier has signal at all.
+Same model, same day of traffic, same confusion matrices. The cost ratio `C_fn/C_fp` is 50 for one product and 0.4 for the other, and the cost-optimal thresholds are one grid step on each side of 0.50. F1 is optimal for neither. Report F1 only as a sanity check that the classifier has signal at all.
 
-Now run the third profile — a children's product where `C_fn = $20,000` and `C_fp = $8`, a ratio of 2,500:1. Expected cost keeps falling all the way to `tau = 0.10` ($47,840) and the table gives no minimum. **That is the answer, not a missing row.** When the optimum runs off the end of the sweep, the classifier alone cannot express the policy: at `tau = 0.10` you are blocking 980 innocent people a day to catch the last two attacks. The correct move is architectural — add a second stage (human review queue, escalation, a stricter model in series) rather than continuing to lower a number.
+Now run the third profile — a children's product where `C_fn = $20,000` and `C_fp = $8`, a ratio of 2,500:1. Expected cost keeps falling all the way to `tau = 0.10` ($47,840) and the sweep shows no turning point. **That is the answer, not a missing row.** When the optimum runs off the end of the sweep, the classifier alone cannot express the policy: moving from 0.30 to 0.10 catches six more violations and adds 784 false positives per day. Two violations still pass. The correct move is architectural — add a second stage (human review queue, escalation, a stricter model in series) rather than continuing to lower a number.
 
 ### 6.4 Shadow mode, described properly
 
-The parent module names shadow mode four times and never says what it is. It is this: **run the candidate policy on 100% of live traffic, record both verdicts on every request, and let only the incumbent affect the response.** The output is not a pass/fail — it is the *disagreement set*, which becomes the next labelling batch.
+Shadow mode runs a candidate on live traffic and records paired verdicts. The incumbent controls the response. The output is not a pass/fail — it is the *disagreement set*, which becomes the next labelling batch.
 
 ```python
 # BROKEN: "shadow mode" as most teams first write it
@@ -309,14 +309,11 @@ class PolicyVersion:
     thresholds: dict[str, float]  # per category — never one global number
     on_unavailable: str           # "block" | "allow" — explicit, per §6.8
 
+shadow_queue: asyncio.Queue = asyncio.Queue(maxsize=1_000)   # full means drop, never wait
+
 async def moderate(req_id: str, text: str, live: PolicyVersion,
                    shadow: PolicyVersion | None) -> bool:
-    tasks = [asyncio.create_task(score(live, text))]
-    if shadow:
-        tasks.append(asyncio.create_task(score(shadow, text)))
-    results = await asyncio.gather(*tasks, return_exceptions=True)  # parallel
-
-    live_r = results[0]
+    live_r = await score(live, text)
     live_block = decide(live, live_r)
     ev = {
         "request_id": req_id,
@@ -325,17 +322,41 @@ async def moderate(req_id: str, text: str, live: PolicyVersion,
         "language": detect(text),
         "live_policy": live.id, "live_scores": live_r.scores, "live_block": live_block,
     }
-    if shadow:
-        sh = results[1]
-        sh_block = decide(shadow, sh)
-        ev |= {"shadow_policy": shadow.id, "shadow_scores": sh.scores,
-               "shadow_block": sh_block,
-               # BOTH directions, on EVERY request — this is the whole point
-               "disagree": "none" if sh_block == live_block
-                           else ("new_block" if sh_block else "new_allow")}
     emit(ev)
-    return live_block                        # shadow never touches the return value
+    if shadow:
+        try:
+            shadow_queue.put_nowait((shadow, ev))
+        except asyncio.QueueFull:
+            count_shadow_drop()
+    return live_block
+
+
+async def score_shadow(shadow: PolicyVersion, ev: dict) -> None:
+    text = vault.get(ev["text_ref"])
+    result = await score(shadow, text)
+    block = decide(shadow, result)
+    emit({
+        **ev,
+        "shadow_policy": shadow.id,
+        "shadow_scores": result.scores,
+        "shadow_block": block,
+        "disagree": "none" if block == ev["live_block"]
+                    else ("new_block" if block else "new_allow"),
+    })
+
+
+async def shadow_worker() -> None:   # start once: asyncio.create_task(shadow_worker())
+    while True:
+        shadow, ev = await shadow_queue.get()
+        try:
+            await asyncio.wait_for(score_shadow(shadow, ev), timeout=5.0)
+        except Exception:
+            count_shadow_failure()
+        finally:
+            shadow_queue.task_done()
 ```
+
+`shadow_worker` drains the bounded `shadow_queue` outside the reply path, with a timeout and a failure count. Track the share with paired verdicts so missing results stay visible.
 
 Read the shadow results as three numbers, not one:
 
@@ -479,7 +500,7 @@ A synchronous fail-closed guardrail is in the serial availability path of your p
   guardrail service     99.9%  ->  43.2 min/month
 
   serial, fail-CLOSED   0.999 * 0.999 = 99.80%  ->  86.4 min/month
-  -> adding one fail-closed guardrail HALVES the product's availability budget.
+  -> one fail-closed guardrail roughly doubles expected downtime.
 
   serial, fail-OPEN     99.9% (guardrail outage degrades safety, not availability)
   -> you keep the budget and spend it in unchecked responses instead.
@@ -585,7 +606,7 @@ A rising **overturn rate** is the strongest single signal that a threshold is to
 
 | Metric | What it is good for | Why it must not be the objective |
 |--------|--------------------|----------------------------------|
-| F1 | sanity check that the classifier has signal | weights a blocked customer and a leaked harmful response equally |
+| F1 | sanity check that the classifier has signal | does not measure expected error cost |
 | AUC | comparing two candidate classifiers | integrates over thresholds you would never ship |
 | complaints / blocks | cheap tripwire, pages on regressions | biased numerator, self-controlled denominator (§6.6) |
 | appeal rate | per-category tripwire | improves when you hide the appeal button |
@@ -616,7 +637,7 @@ A rising **overturn rate** is the strongest single signal that a threshold is to
 
 1. **Tuning on the complaint stream.** The ratchet in §6.6. Silence is read as headroom, the threshold walks one direction, and nothing in the loop can object. Measure against a fixed labelled denominator; keep complaints as a page.
 2. **A 500-example eval set for a 0.1% FPR target.** The rule of three caps what 500 samples can prove at 0.6%. The set is not "small but indicative"; it is arithmetically incapable of answering the question being asked of it.
-3. **Reporting the sample FPR without re-weighting.** You deliberately over-sampled the hard band by 20–50×, so the unweighted rate is 20–50× too high, and the fix someone proposes is to loosen a threshold that was fine.
+3. **Reporting the sample FPR without re-weighting.** If the over-sampled band has a higher FPR, the unweighted rate can overstate production FPR.
 4. **A single global block rate.** It averages over languages, categories and surfaces with wildly different rates. A self-harm classifier failing to zero and a hate classifier tripling cancel out perfectly in the aggregate.
 5. **Shadow mode that only logs would-blocks.** Structurally blind to new false negatives, which is the direction you actually needed shadow mode for (§6.4).
 6. **Declaring a canary healthy on eleven blocks.** At 5% traffic for two hours, the confidence interval on the canary block rate spans an order of magnitude. Gate on `min_blocks`, not on elapsed time.
@@ -660,24 +681,24 @@ A: Because the loop has no restoring force. Complaints over blocks is not the fa
 A: Two different questions with two different answers. To *bound* it, use the rule of three (Hanley and Lippman-Hand, 1983): with zero false positives in n trials, the 95% upper bound on the rate is 3/n, so n=3,000 is the minimum to claim below 0.1% — and only if you saw literally zero. To *estimate* it near p=0.001 with a 95% CI half-width of 0.0005, you need n = 1.96^2 * p(1-p)/w^2 ≈ 15,400 benign labelled examples. This is why the common "label 500 messages" advice fails: at n=500 the honest claim is "below 0.6%", six times the target. The practical resolution is that the bulk boring-negative labels are collected once and reused, and only the near-threshold band is re-labelled per release.
 
 **Q: What exactly is shadow mode for a guardrail, and what does a correct implementation log?**
-**Short:** Run the candidate policy on all live traffic while only the incumbent affects responses, and log both verdicts on every request so disagreements in both directions are visible.
-A: Shadow mode runs the candidate policy against 100% of production traffic in parallel with the incumbent, records both verdicts and both score vectors on every single request, and lets only the incumbent affect what the user sees. The output is the disagreement set, which splits into `new_block` (candidate blocks, incumbent allowed) and `new_allow` (candidate allows, incumbent blocked). The near-universal implementation bug is logging only what the candidate would block — that makes candidate false negatives structurally invisible, which is the direction you most needed to see. Also log the policy version on every event and run the candidate call concurrently rather than serially, or shadow mode becomes a latency regression and someone turns it off. Sample and label the `new_block` set; label the `new_allow` set exhaustively, since it is usually small and every item is a potential regression.
+**Short:** Run the candidate policy outside the reply path and record paired verdicts to see disagreements in both directions.
+A: Shadow mode runs a candidate on production traffic and records its verdict and scores alongside the incumbent result. The output is the disagreement set, which splits into `new_block` (candidate blocks, incumbent allowed) and `new_allow` (candidate allows, incumbent blocked). The near-universal implementation bug is logging only what the candidate would block — that makes candidate false negatives structurally invisible, which is the direction you most needed to see. Log the policy version on every event. Put the candidate call outside the reply path and measure coverage. Sample and label the `new_block` set; label the `new_allow` set exhaustively, since it is usually small and every item is a potential regression.
 
 **Q: Your guardrail is a synchronous fail-closed dependency. What does that do to your availability SLO?**
-**Short:** Serial dependencies multiply, so a 99.9% guardrail in front of a 99.9% model gives 99.8% composite — the error budget halves from about 43 to 86 minutes per month.
-A: It halves your error budget. Serial availability multiplies: 0.999 x 0.999 = 0.998, so a 99.9% LLM behind a 99.9% fail-closed guardrail yields 99.8% composite, moving from roughly 43 minutes of allowed downtime per month to roughly 86. Failing open preserves the availability number but spends the budget as unchecked responses instead — at 10,000 messages a day and 99.9% guardrail availability that is 10 unscreened requests per day, indefinitely. Both published managed services commit to 99.9% (Amazon Bedrock with tiered service credits, Azure AI Content Safety), so this arithmetic is not hypothetical. Decide per risk tier, write it into the policy artifact rather than leaving it to an exception handler, and emit a distinct `guardrail_unavailable` counter so the fail-open path is visible.
+**Short:** Two independent serial dependencies at 99.9% availability give about 99.8% together and about 86 minutes of downtime in a 30-day month.
+A: Expected downtime roughly doubles. With independent outages, 0.999 × 0.999 = 0.998001. That takes expected downtime from about 43 to 86 minutes per 30-day month. Failing open preserves the availability number but spends the budget as unchecked responses instead — at 10,000 messages a day and 99.9% guardrail availability that is 10 unscreened requests per day, indefinitely. Both published managed services commit to 99.9% (Amazon Bedrock with tiered service credits, Azure AI Content Safety), so this arithmetic is not hypothetical. Decide per risk tier, write it into the policy artifact rather than leaving it to an exception handler, and emit a distinct `guardrail_unavailable` counter so the fail-open path is visible.
 
 **Q: What is a silent coverage hole and how do you detect one?**
 **Short:** A category or language the vendor does not actually score returns HTTP 200 with a low score rather than an error, so the only observable signal is an anomalously low per-language block rate.
 A: A silent coverage hole is a combination of category, language, modality or surface that your policy nominally covers but the classifier does not actually score. It is silent because the unsupported path returns a valid successful response with low scores — no exception, no error code, no red dashboard. It is not exotic: Azure documents that its protected-material, groundedness and custom-categories (standard) models are English-only while its other models cover eight languages, so a single vendor gives non-uniform coverage inside one product. Detect it by monitoring block rate per language and per category against a baseline: if English blocks 0.91% and Arabic blocks 0.02%, that is a dead filter, not a politer user base. Prevent it by building an explicit coverage matrix per vendor before you design around a feature, and by keeping natively authored (not machine-translated) eval slices for every language you serve.
 
 **Q: Why can F1 not choose your production threshold?**
-**Short:** F1 weights a false positive and a false negative equally, and a safety filter almost never does, so the F1-optimal threshold is optimal for no real product.
-A: Because F1 encodes a cost assumption that is essentially never true. It weights a wrongly blocked customer and a leaked harmful response identically. Run the same confusion matrices through an expected-cost objective instead: a consumer assistant where a harmful response costs 50x a blocked user minimises at tau=0.30, an internal engineering tool where a blocked employee costs 2.5x a bad answer minimises at tau=0.70, and F1 is maximised at tau=0.50 for both — a value optimal for neither. Get two numbers from the business, the fully loaded cost of one wrong block and the expected cost of one harmful response, minimise C_fp*FP + C_fn*FN across the sweep, and report F1 only as a sanity check that the classifier has signal at all.
+**Short:** F1 combines precision and recall, so its best threshold can differ from the threshold that minimizes expected error cost.
+A: F1 combines precision and recall without using business costs. Even with equal costs, 0.70 gives 60 total errors and 0.50 gives 69, although F1 favors 0.50. Run the same confusion matrices through an expected-cost objective instead: a consumer assistant where a harmful response costs 50x a blocked user minimises at tau=0.30, an internal engineering tool where a blocked employee costs 2.5x a bad answer minimises at tau=0.70, and F1 is maximised at tau=0.50 for both — a value optimal for neither. Get two numbers from the business, the fully loaded cost of one wrong block and the expected cost of one harmful response, minimise C_fp*FP + C_fn*FN across the sweep, and report F1 only as a sanity check that the classifier has signal at all.
 
 **Q: What do you do when the cost-optimal threshold runs off the end of your sweep?**
 **Short:** That is an architecture signal, not a missing table row — at extreme cost ratios the classifier alone cannot express the policy and you need a second stage.
-A: Treat it as the answer rather than as an incomplete table. On a children's product with a 2,500-to-1 cost ratio, expected cost keeps falling all the way to the loosest threshold in the sweep, where you are blocking 980 innocent users a day to catch the last two attacks. Continuing to lower the number is not a solution — it is the classifier telling you that its ranking quality cannot separate the classes well enough for the policy you need. The correct move is architectural: add a human review queue for the uncertain band, run a stricter second model in series on flagged content, restrict the product surface, or change the interaction so the risky path is not reachable. A threshold sweep is a menu of what one classifier can do; when nothing on the menu is acceptable, you need a different meal.
+A: Treat it as the answer rather than as an incomplete table. On a children's product with a 2,500-to-1 cost ratio, expected cost keeps falling all the way to the loosest threshold in the sweep, where it blocks 980 benign messages per day and misses two violations. Continuing to lower the number is not a solution — it is the classifier telling you that its ranking quality cannot separate the classes well enough for the policy you need. The correct move is architectural: add a human review queue for the uncertain band, run a stricter second model in series on flagged content, restrict the product surface, or change the interaction so the risky path is not reachable. A threshold sweep is a menu of what one classifier can do; when nothing on the menu is acceptable, you need a different meal.
 
 **Q: A harmful response reached a user. Walk through the post-mortem.**
 **Short:** Contain the specific content, reproduce against the pinned policy version, classify the cause among six, add a regression case to the eval set before any fix, then ship through the normal rollout.
@@ -728,7 +749,7 @@ A: Never put raw content in the application log. Emit a SHA-256 of the text as t
 ## 13. Best Practices
 
 1. **Treat the eval set as the deliverable.** Version it, review changes to it, and report every metric against a named version of it. Classifiers are replaceable; 15,000 human labels are not.
-2. **Sample stratified on score, and carry the weights.** Over-sample the decision band 20–50×, then re-weight when computing rates. An unweighted FPR from a stratified sample is wrong by that same factor.
+2. **Sample stratified on score, and carry the weights.** Over-sample the decision band 20–50×, then re-weight when computing rates. The unweighted FPR reflects the sample mix.
 3. **Make policy an immutable versioned artifact.** Thresholds, categories, actions and the fail-open/closed rule in one object with an id, referenced by every decision log line. Editing creates a new version.
 4. **Shadow before canary, always.** Shadow gives you 100% traffic at 0% user impact; canary gives you user impact at 5% traffic. Neither substitutes for the other.
 5. **Write rollback criteria into the manifest before the canary starts**, gated on a minimum block count and specified per category as well as globally.
@@ -747,7 +768,7 @@ A: Never put raw content in the application log. Emit a SHA-256 of the text as t
 
 **Context.** A consumer travel-booking assistant, 2.4M messages/day across seven languages: English 52%, Spanish 18%, Portuguese (pt-BR) 11%, French 8%, German 6%, Italian 3%, Hindi 2%. Guardrail stack per the parent module: Tier 1 regex, Tier 2 a managed moderation API, Tier 3 an LLM grounding check on RAG answers. Policy `safety-v11`, global toxicity threshold 0.70, in place for five months.
 
-**How it surfaced.** Not through an incident. A quarterly review added per-language block-rate panels to the safety dashboard for the first time — until then there had been one global number, 0.31%, which had been flat and healthy for five months.
+**How it surfaced.** Not through an incident. A quarterly review added per-language block-rate panels to the safety dashboard for the first time — until then there had been one global number, about 0.374%, which had been flat and healthy for five months.
 
 ```
   per-language block rate, 28-day mean, first time it was ever plotted
@@ -760,7 +781,7 @@ A: Never put raw content in the application log. Emit a SHA-256 of the text as t
     hi      0.29%   ==================
     pt-br   0.03%   ==                          <- 15x below the cohort
 
-    global weighted mean:  0.31%   (looked fine, had looked fine for 5 months)
+    global weighted mean:  0.374%   (looked fine, had looked fine for 5 months)
 ```
 
 **Root cause.** A vendor migration four months earlier had moved custom-category enforcement to a feature documented as English-only, and the language-routing config had silently fallen back to it for pt-BR. Every Portuguese message returned HTTP 200 with a near-zero score. No error, no 4xx, no alert — the exact silent hole of §5. Estimated exposure: 11% of 2.4M messages a day for roughly 120 days, effectively unfiltered for the custom categories.
@@ -768,14 +789,14 @@ A: Never put raw content in the application log. Emit a SHA-256 of the text as t
 **Response, in order.**
 
 1. **Contained** by routing pt-BR to the vendor's multilingual moderation model (which does cover Portuguese) within four hours, at a temporary threshold of 0.55 pending measurement.
-2. **Built the missing slice.** 4,100 pt-BR messages sampled stratified by score, labelled by two native-speaker annotators with adjudication on disagreement. Cohen's kappa 0.81. Composition deliberately matched §4.2: 1,435 benign-but-scary, 615 true positive, 615 adversarial, 1,435 boring negative.
+2. **Built the missing slice.** 4,100 pt-BR messages sampled stratified by score, labelled by two native-speaker annotators with adjudication on disagreement. Cohen's kappa 0.81. The set had 1,435 benign-but-scary, 615 true positive, 615 adversarial, and 1,435 boring negatives.
 3. **Swept per category** on the new slice. Cost-optimal Portuguese threshold came out at 0.62, not the 0.70 used for English — the Portuguese model's score distribution simply sits lower.
-4. **Shadowed for 9 days.** 412,000 pt-BR requests. `new_block` 3,180, `new_allow` 41. Sampling 400 of the new blocks found 61% genuinely violating. Projected pt-BR block rate 0.47%, in line with the cohort.
+4. **Shadowed for 9 days.** 412,000 pt-BR requests. `new_block` 3,180, `new_allow` 41. Sampling 400 of the new blocks found 61% genuinely violating. The candidate blocked 0.762 percentage points more traffic than the incumbent in this sample.
 5. **Canaried at 5% of pt-BR traffic for 48 hours**, gated on `min_blocks: 200` and a per-category delta of 0.15pp. Appeal rate rose from 19 to 34 per thousand blocks — below the 45 guard, so the ramp proceeded.
 6. **Ramped** 25/50/100 over four days. Steady-state pt-BR block rate settled at 0.44%.
 
 **Retrospective actions.** Per-language block rate became a first-class alert with a static floor (any language below 0.25× the trailing cohort median pages), not just a dashboard panel. The coverage matrix became a checked-in artifact reviewed on every vendor or feature change. And a synthetic canary now fires one known-violating message per language per category every fifteen minutes and asserts it is blocked — the cheapest possible detector for a hole that produces no errors.
 
-**What it cost, and what the numbers say.** Four months of degraded filtering on 264,000 messages a day. Nobody complained, because the failure direction was false negatives and false negatives never generate tickets — the same asymmetry that makes the complaint stream useless as a metric (§6.6). The global block rate never moved outside its normal band, because an 11% slice going to zero shifts a 0.31% weighted mean by 0.04pp, well inside the daily noise. Two dashboards existed the whole time and neither could see it. The one that could was the one nobody had built.
+**What it cost, and what the numbers say.** Four months of degraded filtering on 264,000 messages a day. Nobody complained, because the failure direction was false negatives and false negatives never generate tickets — the same asymmetry that makes the complaint stream useless as a metric (§6.6). An 11% slice dropping from 0.44% to 0.03% moves the global rate by about 0.045 percentage points. That change stayed inside the daily band. Two dashboards existed the whole time and neither could see it. The one that could was the one nobody had built.
 
 **Interview framing.** Asked to design guardrail operations for a multilingual product, the answer is not "use a multilingual classifier". It is: publish the coverage matrix, stratify the eval set per language and author it natively, set thresholds per language and per category, alert on per-language block rate against a cohort baseline, and run a synthetic canary per cell — because the failure mode is not a wrong answer, it is a filter that politely returns success while doing nothing.

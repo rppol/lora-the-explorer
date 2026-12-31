@@ -20,7 +20,7 @@ The second insight follows from the first: **choreography is what makes this sca
 - Route an unprocessable message (bad payload, a bug in one specific handler) to a dead-letter topic instead of blocking every other order behind it on the same partition.
 - Guarantee no lost and no fabricated events between "the order was created" and "the event landed in Kafka" — a transactional outbox gives at-least-once publication; consumer idempotency turns that into an effectively-once *effect*.
 - Support event-carried state transfer: a consumer acting on `OrderCreatedEvent` should not need to call back to the Order Service for the line items, because the event already carries them.
-- Support full-history replay: rebuild the CQRS read model, or backfill a brand-new consumer (e.g., a new fraud-scoring service), by replaying `order-events` from offset zero.
+- Support full-history replay: rebuild the CQRS read model, or backfill a brand-new consumer (e.g., a new fraud-scoring service), by loading older events from the archive and replaying retained events from `earliest` on `order-events`.
 
 ### Non-Functional Requirements
 
@@ -29,7 +29,7 @@ The second insight follows from the first: **choreography is what makes this sca
 | Sustained order-creation throughput | 800 orders/sec at seasonal peak | 8x the 100 orders/sec daily average — the same Black-Friday-hour shape as any retail system |
 | Write-path latency | p99 < 300 ms for `POST /orders` | The write commits the order row + outbox row in one local transaction; it never waits on Kafka or on any consumer |
 | Read-model staleness | p99 < 500 ms from event publish to read-model visibility | Bounded by outbox poll interval (100 ms) + Kafka produce/consume round trip + one UPSERT |
-| Per-order ordering | 100% — `OrderShipped` never observed before `OrderCreated` for the same order | Enforced by the `orderId` partition key and by one active outbox relay (§4.2) |
+| Per-order log ordering | `OrderCreated` precedes `OrderShipped` for the same order | The `orderId` partition key and one active relay preserve log order (§4.2). A consumer can skip a failed record after sending it to the DLT (§4.8). |
 | Consumer processing correctness | 0 double-reservations, 0 duplicate shipments measured | Every duplicate effect is a customer-visible defect (double-shipped order, oversold SKU) |
 | DLQ isolation | A single bad message never blocks its partition for more than the retry ladder (7 s) before quarantine | Beyond that, every order behind it on the partition is stuck |
 | Event retention | 7 days on `order-events`, `log.retention.hours=168` | Long enough to recover a consumer group from any single-day incident by resetting to `earliest` |
@@ -167,7 +167,7 @@ order_read_model row (denormalized: order + items JSONB + status + tracking):
  same row. The table stops growing when old orders move to the archive)
 
 12 months hot (support/dashboard queries), then archived to S3 Parquet:
-  12 x 8,640,000 x 30 x 1.4 KB / (1024^3)                        ≈ 3.9 TB hot
+  12 x 8,640,000 x 30 x 1.4 KB                                   ≈ 4.35 TB hot
 ```
 
 ---
@@ -575,7 +575,7 @@ timeline
     Producers deployed next : start writing the currency field
 ```
 
-Under BACKWARD compatibility — Schema Registry's default compatibility type, and the one this design uses for every subject without an enum (subjects with an enum use FULL, see war story #1) — Confluent's own guidance is to upgrade all consumers before producers start writing new events. Deploying producers first would not have broken anything *here* only because the new field carries a default; adding a required field with no default is rejected outright by the registry at registration time, which is the whole point of registering schemas centrally rather than trusting each team's deploy order.
+Under BACKWARD compatibility — Schema Registry's default compatibility type, and the one this design uses for every subject without an enum (subjects with an enum use FULL, see war story #1) — Confluent's own guidance is to upgrade all consumers before producers start writing new events. Old readers ignore the added field. New readers use the default when they read an old record. The registry rejects adding a required field without a default under BACKWARD compatibility.
 
 <!-- clip readers-first-or-writers-first -->
 
@@ -632,7 +632,7 @@ public class KafkaConfig {
 }
 ```
 
-The mechanism that makes DLQ isolation work is the same partitioning that gives ordering: a message stuck retrying occupies the consumer thread reading **that one partition**, so only the orders sharing that partition are delayed, not the whole topic. Once the retry ladder (1s + 2s + 4s = 7 s) is exhausted, the message is quarantined to `order-events.DLT` and the partition's consumer moves on to the next offset — the poison pill stops blocking anything further.
+Blocking retries can delay every partition assigned to the same consumer thread. Once the retry ladder (1s + 2s + 4s = 7 s) is exhausted, the message is quarantined to `order-events.DLT` and the partition's consumer moves on to the next offset — the poison pill stops blocking anything further.
 
 **Replaying a DLQ with a share group.** Kafka's **share groups** (KIP-932, "Queues for Kafka," GA in Kafka 4.2) give queue-style, per-message acknowledgment across a group of consumers that is not bound to the partition-per-consumer limit of a classic consumer group. A DLQ-replay tool is a good fit for one: replay order does not need to preserve the original partition-level ordering (each replayed message is independently retried), and a share group lets 20 replay workers cooperate on draining a DLQ topic that has far fewer than 20 partitions — something a classic consumer group cannot do, since a classic group cannot usefully run more active consumers than partitions.
 
@@ -703,7 +703,7 @@ public class OrderQueryController {
 }
 ```
 
-Rebuilding the read model from scratch — after a bug in the projection, or to onboard a new field — is `@ResetHandler` truncating `order_read_model` plus resetting the `order-query-svc` consumer group's offsets to `earliest` and replaying the full 7-day-retained (or archived, for older history) event log. This is the direct payoff of §4.6's effectively-once design: replay is safe precisely because every projection handler is itself idempotent by construction (an `UPSERT`-shaped write keyed on `orderId`).
+To rebuild the read model, replay into a shadow table with a separate consumer group. Load older archived events if needed, then replay retained records from `earliest`. Swap the tables after the shadow catches up. This is the direct payoff of §4.6's effectively-once design: replay is safe precisely because every projection handler is itself idempotent by construction (an `UPSERT`-shaped write keyed on `orderId`).
 
 ---
 
@@ -732,7 +732,7 @@ Rebuilding the read model from scratch — after a bug in the projection, or to 
 | Coupling | Consumers coupled only to the event schema | Every participant coupled to the orchestrator's command contract |
 | Failure of a central component | No single component to fail — no orchestrator exists | Orchestrator down means no saga progresses |
 
-**Kafka vs RabbitMQ for this pipeline**, updated for the current landscape: Kafka is KRaft-only as of 4.0 (ZooKeeper mode was removed, not merely deprecated), share groups reached general availability in 4.2, and 4.4 is the reference version for this design. RabbitMQ's classic mirrored queues — the queue type most older Kafka-vs-RabbitMQ benchmarks used — were removed in RabbitMQ 4.0; its current replay-capable options are quorum queues (Raft-replicated) and streams. This design still picks Kafka for the same reason the payment processor case study does: `order-events` must support full-history replay to rebuild the read model and to backfill new consumers, and that is Kafka's log-retention model, not a message broker's queue-consumption model. See [`../../messaging_patterns/messaging_patterns.md`](../../messaging_patterns/messaging_patterns.md) for the fuller RabbitMQ-vs-Kafka tradeoff table, which this case study does not re-derive.
+**Kafka vs RabbitMQ for this pipeline**, updated for the current landscape: Kafka is KRaft-only as of 4.0 (ZooKeeper mode was removed, not merely deprecated), share groups reached general availability in 4.2, and 4.4 is the reference version for this design. RabbitMQ's classic mirrored queues — the queue type most older Kafka-vs-RabbitMQ benchmarks used — were removed in RabbitMQ 4.0; its current replay-capable options are quorum queues (Raft-replicated) and streams. This design still picks Kafka for the same reason the payment processor case study does: Kafka retains the last seven days for read-model rebuilds and consumer backfills. The archive supplies older events. See [`../../messaging_patterns/messaging_patterns.md`](../../messaging_patterns/messaging_patterns.md) for the fuller RabbitMQ-vs-Kafka tradeoff table, which this case study does not re-derive.
 
 ---
 
@@ -825,7 +825,7 @@ Symptoms: `outbox_lag_seconds > 30`, orders visibly not propagating past `Create
 
 ## 9. Common Pitfalls & War Stories
 
-**1. A poison pill stalls a partition for 38 minutes — composite scenario, not a specific reported incident.** *The following is an illustrative composite built from the mechanics of §4.8, not a report of any named company's outage.* A producer starts emitting a new enum symbol that an older consumer's generated Avro class does not have. Schema Registry accepts the change, because adding an enum symbol passes the BACKWARD check: a new reader can read old data. It is the old reader that fails, which only FORWARD or FULL compatibility, or a `default` symbol on the enum, would have caught. The producer then ships before `inventory-svc` under a deploy-freeze exception, and every message carrying the new symbol throws on deserialization in `inventory-svc`. This consumer did not yet mark `SerializationException` as not retryable (§4.8), so the retry ladder (1s, 2s, 4s) burns 7 seconds per message before quarantining to the DLQ — but the messages *behind* the poison pill on partition 7 are not individually poisoned; they simply queue behind a consumer thread that keeps re-attempting the same offset until the retry budget for *that* offset is exhausted. Over **38 minutes**, roughly one bad message every few seconds compounds with normal traffic to back up about **290,000 events** on that single partition (127 msg/sec, the seasonal peak of 3,056 msg/sec spread over 24 partitions, for 2,280 seconds) before an on-call engineer notices the lag alert and manually skips the offset. The fix that would have prevented it: FULL compatibility on every subject that carries an enum, a `default` symbol on every Avro enum, consumers deployed before producers with no override path under deploy-freeze pressure, and alerting on DLQ rate rather than only on aggregate consumer lag (aggregate lag across 24 partitions diluted the one-partition spike enough to delay the page).
+**1. A poison pill stalls a partition for 38 minutes — composite scenario, not a specific reported incident.** *The following is an illustrative composite built from the mechanics of §4.8, not a report of any named company's outage.* A producer starts emitting a new enum symbol that an older consumer's generated Avro class does not have. Schema Registry accepts the change, because adding an enum symbol passes the BACKWARD check: a new reader can read old data. It is the old reader that fails, which only FORWARD or FULL compatibility, or a `default` symbol on the enum, would have caught. The producer then ships before `inventory-svc` under a deploy-freeze exception, and every message carrying the new symbol throws on deserialization in `inventory-svc`. This consumer did not yet mark `SerializationException` as not retryable (§4.8), so the retry ladder (1s, 2s, 4s) burns 7 seconds per message before quarantining to the DLQ — but the messages *behind* the poison pill on partition 7 are not individually poisoned; they simply queue behind a consumer thread that keeps re-attempting the same offset until the retry budget for *that* offset is exhausted. Over **38 minutes**, roughly one bad message every few seconds compounds with normal traffic to back up about **290,000 events** on that single partition (127 msg/sec, the seasonal peak of 3,056 msg/sec spread over 24 partitions, for 2,280 seconds) before an on-call engineer manually skips the offset. If the partition stops advancing, its backlog crosses 10,000 in about 79 seconds. The five-minute hold puts the total-lag page at about 6 minutes 19 seconds. Oldest-unacked age has a separate 30-second threshold. The fix that would have prevented it: FULL compatibility on every subject that carries an enum, a `default` symbol on every Avro enum, consumers deployed before producers with no override path under deploy-freeze pressure, and alerting on DLT rate in addition to lag.
 
 **2. The rebalance storm — a well-documented industry-wide problem, not one company's incident.** Before Kafka's **Incremental Cooperative Rebalancing** (KIP-429), a consumer group rebalance was "stop the world": every consumer in the group revoked *all* of its partitions and waited for a full reassignment, even when only one pod restarted. At high consumer counts this produced multi-second-to-minutes-long full-group pauses on every routine deploy — the exact motivation Confluent and the wider Kafka community documented publicly in proposing and shipping KIP-429. In an order pipeline sized like this one, a stop-the-world rebalance during a rolling deploy of `inventory-svc`'s 16 pods would pause all 24 partitions simultaneously rather than the one or two partitions actually affected by the pod restarting — turning a routine deploy into a lag spike across the entire topic. The fix is configuration, not code: on Kafka 4.0+ brokers and clients, set `group.protocol=consumer` (the KIP-848 consumer protocol, GA in 4.0), which moves assignment to the broker and reassigns only the partitions that change hands. On the classic protocol, use the `CooperativeStickyAssignor`, which does the same incrementally.
 
@@ -855,7 +855,7 @@ order-events:      24 partitions, RF 3, 3,056 msg/sec seasonal peak
 inventory-events:    8 partitions, RF 3,   800 msg/sec seasonal peak
 
 Broker-side write throughput needed (both topics, seasonal peak):
-  (3,056 + 800) x 750 bytes average x 3 (replication)   ≈ 8.68 MB/s sustained
+  (3,056 x 750 + 800 x 350) bytes/s x 3 replicas       ≈ 7.72 MB/s sustained
 
 Storage (7-day retention, computed in §2):
   order-events      519 GB
@@ -924,10 +924,10 @@ Same lesson as the payment processor's cost summary: the correctness machinery �
 
 ## 11. Interview Discussion Points
 
-**Q: How do you guarantee `OrderShipped` is never processed before `OrderCreated` for the same order?**
-**Short:** Use orderId as the partition key, so all events for one order land on one partition, which one consumer per group reads in order.
+**Q: How does the consumer preserve per-order log order, and what can leave a gap?**
+**Short:** The consumer reads each order in partition order, and a dead-letter skip can leave a gap in the projection.
 
-Partition key = `orderId` on every topic that carries order-lifecycle events. Kafka's default partitioner hashes the key so every event for one order lands on the same partition, and a partition has exactly one active reader per consumer group at a time — so the order in the topic is the order of processing. The outbox relay must also send in order, which is why only one relay is active (§4.2). The gotcha is that this only holds per key: there is no ordering guarantee between two different orders' events, which is fine here because nothing in this design needs cross-order ordering. The trap to watch for is repartitioning a live topic, which can change which partition a given `orderId` hashes to and split an in-flight order's events across two partitions during the transition.
+Partition key = `orderId` on every topic that carries order-lifecycle events. Kafka's default partitioner hashes the key so every event for one order lands on the same partition. A consumer reads these records in partition order. A DLT skip can leave a gap in the projection. The outbox relay must also send in order, which is why only one relay is active (§4.2). The gotcha is that this only holds per key: there is no ordering guarantee between two different orders' events, which is fine here because nothing in this design needs cross-order ordering. The trap to watch for is repartitioning a live topic, which can change which partition a given `orderId` hashes to and split an in-flight order's events across two partitions during the transition.
 
 **Q: What does the outbox pattern actually guarantee, and what does it not guarantee?**
 **Short:** It guarantees no committed event is lost or invented, but delivery is at-least-once, so consumers must still deduplicate.
@@ -942,7 +942,7 @@ Because the two sub-flows have different shapes. The order lifecycle fans out to
 **Q: Kafka gives you exactly-once semantics. Why do you still need a consumer-side inbox table?**
 **Short:** Kafka EOS covers only records moving between Kafka topics; a Postgres write or external call cannot be atomic with the offset commit.
 
-Because Kafka's EOS — the idempotent and transactional producer, `read_committed` consumption — only makes guarantees about records moving between Kafka topics and partitions; it cannot make an external side effect like a Postgres `INSERT` or an inventory-reservation call atomic with a Kafka offset commit, because those are two different storage systems with no shared transaction coordinator. A consumer can commit its offset and then crash before finishing its business logic, or vice versa, and Kafka's redelivery on restart will present the same message again regardless of how strong the producer-side guarantee was. The inbox table's `(event_id, consumer_group)` primary key is what makes that redelivery a safe no-op. Treating EOS as sufficient on its own is one of the most common event-driven-architecture interview traps.
+Because Kafka's EOS — the idempotent and transactional producer, `read_committed` consumption — only makes guarantees about records moving between Kafka topics and partitions; it cannot make an external side effect like a Postgres `INSERT` or an inventory-reservation call atomic with a Kafka offset commit, because those are two different storage systems with no shared transaction coordinator. If the consumer commits the next offset before the business write, a crash can lose the write. If the write commits first, a crash before the offset commit can replay the record. The inbox table's `(event_id, consumer_group)` primary key is what makes that redelivery a safe no-op. Treating EOS as sufficient on its own is one of the most common event-driven-architecture interview traps.
 
 **Q: A schema change breaks a consumer in production. Walk through how it happened and how you prevent a recurrence.**
 **Short:** An incompatible change bypassed or overrode Schema Registry; enforce compatibility with no bypass and fail the build on a rejected schema.
@@ -955,14 +955,14 @@ Almost always the sequence is: a required field was added, or an existing field'
 Reset a new consumer group's offsets to `earliest` on `order-events` and let it replay the full retained history. At 7-day retention this only covers the last week; anything older needs to come from an archive (Parquet in S3, or a compacted topic if the use case only needs current state per key rather than full history) rather than from Kafka itself, since Kafka's log is not meant as infinite storage. This is the direct payoff of event-carried state transfer and idempotent projection handlers: the new consumer needs no coordination with any existing service, and replaying does not risk corrupting any other consumer's state, because each consumer group tracks its own offsets independently.
 
 **Q: How do you prevent a poison pill from stalling an entire topic?**
-**Short:** Per-partition isolation plus a bounded 1s/2s/4s retry ladder that sends the bad message to a dead-letter topic so the consumer moves on.
+**Short:** After three retries fail, the consumer sends the record to a dead-letter topic and can continue.
 
-Partition-level isolation plus a bounded retry ladder. Because ordering and consumption are per-partition, a message stuck retrying only blocks the one consumer thread reading that partition — the other 23 partitions on `order-events` keep flowing normally. The retry ladder (1s, 2s, 4s, three attempts) bounds how long any single bad message can occupy that thread before `DeadLetterPublishingRecoverer` quarantines it to the `.DLT` topic and the consumer advances past the offset. The failure mode to actually worry about is aggregate lag alerting diluting a single hot-partition spike across 23 healthy partitions — which is why DLQ message rate needs its own alert, separate from total consumer-group lag, exactly as war story #1 in §9 shows.
+The retry ladder bounds the number of attempts. A blocking retry stalls the consumer thread and can delay other partitions assigned to it. The 1s, 2s, and 4s waits add 7 seconds across four total attempts, plus processing and DLT publishing time. After successful DLT publication, the consumer can advance. Track DLT rate separately because a consumer can continue advancing while it sends bad records to the DLT.
 
 **Q: The read model shows an order as `PENDING` but the order was actually shipped hours ago. How do you debug it?**
-**Short:** Rule out lag first; if the consumer group is caught up, the events were consumed but a projection bug failed to apply them.
+**Short:** Check consumer lag, handler logs, and dead-letter records to find where the update stopped.
 
-First rule out staleness — check whether the read model's `updated_at` is within the p99 500 ms budget; if it is stale by hours, this is not a lag problem, it is a genuinely stuck or dropped projection. Check the `order-query-svc` consumer group's lag on the relevant partition; if lag is near zero, the events were consumed but the handler did not apply them correctly, which points to a projection bug (an exception swallowed somewhere, or a state-transition guard that silently no-ops on an unexpected prior state). Never patch the row directly — find and fix the handler bug, then run `@ResetHandler` to truncate and replay from `earliest`, which is safe precisely because the projection is idempotent by construction. Patching the row directly treats a symptom while leaving the event log and the read model to diverge again on the next event for that order.
+Compare the read model's `updated_at` with the expected update time. Check the `order-query-svc` consumer group's lag on that partition. Check handler logs and DLT records for events whose offsets advanced without a projection update. Fix the cause, then replay into a shadow table with a separate consumer group. Swap the tables once the shadow catches up. Patching the row directly treats a symptom while leaving the event log and the read model to diverge again on the next event for that order.
 
 **Q: Why is the event payload "fat" (carrying the full order and items) instead of "thin" (just the order id)?**
 **Short:** A thin event makes every consumer call back to the Order Service, which brings back the synchronous coupling the design exists to remove.

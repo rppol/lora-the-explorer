@@ -367,7 +367,7 @@ sequenceDiagram
 
 <!-- clip the-first-barrier-takes-the-queued-records -->
 
-The number that matters operationally is checkpoint **duration**, not payload size: with alignment it is set by the single slowest channel — precisely the channel most likely to be backpressured under the exact conditions a checkpoint most needs to survive — while without alignment it is decoupled from that slowest channel almost entirely, at the cost of a larger but still bounded snapshot.
+For an aligned checkpoint, the slowest input sets the alignment wait. State capture and persistence add time after that wait. Unaligned checkpoints start sooner and can write more data.
 
 ### 6.3 The Two-Phase-Commit Sink — and Why "Exactly-Once" Really Means "Effectively-Once End to End"
 

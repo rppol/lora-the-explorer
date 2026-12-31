@@ -11,7 +11,7 @@ Standard RAG loses all information in non-text content. Multimodal RAG preserves
 
 > **One-line analogy**: Multimodal RAG teaches the library catalog to index the pictures, diagrams, and tables in books, not just the text.
 
-**Mental model**: Picture a financial analyst's report — illustratively, say 40% charts, 20% tables, and 40% text (the exact mix varies by document; the point is that non-text is a large share). Standard RAG indexes only the text portion; the charts showing revenue trends, the tables comparing quarterly metrics — all lost. Multimodal RAG extracts each chart and table, generates a rich text description using a vision LLM ("Bar chart showing Q1-Q4 2024 revenue: Q1 $2.1B, Q2 $2.4B, Q3 $2.8B, Q4 $3.2B, 53% YoY growth"), and includes those descriptions in the searchable index.
+**Mental model**: Picture a financial analyst's report — illustratively, say 40% charts, 20% tables, and 40% text (the exact mix varies by document; the point is that non-text is a large share). Standard RAG indexes only the text portion; the charts showing revenue trends, the tables comparing quarterly metrics — all lost. Multimodal RAG extracts each chart and table, generates a rich text description using a vision LLM ("Bar chart showing Q1-Q4 2024 revenue: Q1 $2.1B, Q2 $2.4B, Q3 $2.8B, Q4 $3.2B, about 52% growth from Q1 to Q4"), and includes those descriptions in the searchable index.
 
 **Why it matters**: Critical information is often in non-text elements. A document saying "See Figure 3 for the performance comparison" is useless if Figure 3 isn't indexed. Multimodal RAG recovers this information and makes it retrievable.
 
@@ -25,7 +25,7 @@ Standard RAG loses all information in non-text content. Multimodal RAG preserves
 - **Cross-modal alignment**: A text query must be able to retrieve a relevant image — achieved either by embedding both in a shared space (CLIP) or by describing images as text.
 - **Extraction quality is the bottleneck**: A vision LLM that generates inaccurate chart descriptions produces a misleading index.
 - **Retrieval and generation are both multimodal**: Retrieved images must be passed to a vision-capable generation model.
-- **Resolution matters**: Low-resolution images produce poor CLIP embeddings and unreliable vision LLM descriptions; maintain minimum 300 DPI for document images.
+- **Resolution matters**: Low-resolution images produce poor CLIP embeddings and unreliable vision LLM descriptions; use at least 150 DPI and prefer 300 DPI for dense tables or small text.
 
 ---
 
@@ -40,7 +40,7 @@ stage of the pipeline is fragile and how large the index becomes.
 |----------|-----------------|-----------------|---------------|--------------------|-------------|
 | 1. Vision-LLM description (text-then-embed) | A rich text description generated from each cropped element | Ordinary text space, alongside the prose | Layout detection plus OCR, then description accuracy | ~2 KB, one pooled text vector | Documents are text-dominant, and the extracted text is needed for citation snippets, keyword filters or compliance export |
 | 2. Direct image embedding (CLIP/SigLIP) | The image itself, into a joint image-text space | A separate image index queried cross-modally | Domain shift — web-trained encoders under-represent specialist diagrams | One image vector per element | Photographs and generic imagery, where a text query must match visual content no caption would have mentioned |
-| 3. Page-image late interaction (ColPali) | Patch embeddings of the whole rendered page, scored by MaxSim | Late-interaction space over page patches | None on the index side; the image is the ground truth | ~257 KB, 1,024 patch vectors of 128 dims in float16 | The corpus is visually dense and layout carries meaning (slide decks, filings, scanned forms) and the parsing pipeline is what keeps breaking |
+| 3. Page-image late interaction (ColPali) | Patch embeddings of the whole rendered page, scored by MaxSim | Late-interaction space over page patches | None on the index side; the image is the ground truth | 256 KiB for 1,024 patch vectors of 128 dims in float16 | The corpus is visually dense and layout carries meaning (slide decks, filings, scanned forms) and the parsing pipeline is what keeps breaking |
 
 Strategies 1 and 2 share the parsing stage and are usually run **together**, with the two
 result lists merged under fixed weights — the text path is trusted more, and the weight caps
@@ -388,7 +388,7 @@ per tile**:
   instead of the pixels costs ~500 tokens for all three combined.
 ```
 
-**The idea behind cross-modal fusion.** Strategy 2's alignment gap is why the case study does not rank the two modalities in one list. It scores them separately and blends: `fused = w_text x text_score + w_img x image_score`, with `w_text = 0.6`, `w_img = 0.4`.
+**The idea behind cross-modal fusion.** Strategy 2 can score each modality separately and combine normalized scores. For example: `fused = w_text x text_score + w_img x image_score`, with `w_text = 0.6`, `w_img = 0.4`.
 
 | Symbol | What it is |
 |--------|------------|
@@ -414,7 +414,7 @@ per tile**:
   1.5x higher bar to move the ranking, which is what the asymmetry is for.
 ```
 
-That weighting is the practical answer to the alignment gap: rather than trying to make CLIP scores comparable to text scores, the system assumes they are not and caps how much influence the less-trusted modality can have. Combined with figure-reference linking, it is what lifts image recall from 52% (CLIP alone) to 87% in Section 14.
+In this example, the weights limit how much either modality can change the ranking. The case study in Section 14 uses separate rankings and links figures from text hits.
 
 ### 6.4 Generation with Vision LLMs
 
@@ -470,7 +470,7 @@ Strategies 1 and 2 both keep Section 6.1's parsing stage: something has to find 
 
 The paper's own measurements on ViDoRe, its page-level retrieval benchmark, are what make this a real option rather than a curiosity: 81.3 average nDCG@5 against 65.5 for an Unstructured + BM25 pipeline and 67.0 for the best caption-based variant, with per-page indexing at 0.39 s versus 7.22 s for the parsing pipeline — roughly 18x faster to index because the expensive layout-and-OCR stage is gone. Online query latency is about 30 ms.
 
-The bill is storage, exactly as with ColBERT. A page is 1,024 patch vectors of 128 dimensions, 257.5 KB in float16 — against roughly 2 KB for one pooled 1024-dim text embedding of the same page. Token pooling at factor 3 cuts the vector count by two-thirds while retaining 97.8% of the score, which is the first lever to reach for. Choose this strategy when the corpus is visually dense and layout carries meaning (slide decks, financial filings, scanned forms, infographics) and when your parsing pipeline is the thing that keeps breaking; stay with Strategy 1 when documents are text-dominant, when you need the extracted text for anything other than retrieval (citation snippets, keyword filters, compliance export), or when a 100x index-size increase is not affordable.
+The bill is storage, exactly as with ColBERT. The 1,024 image patches use 256 KiB at 128 dimensions in float16. A pooled 1,024-dimension text vector uses 2 KiB. The ColPali paper reports 257.5 KB per page for the full embedding. Token pooling at factor 3 cuts the vector count by two-thirds while retaining 97.8% of the score, which is the first lever to reach for. Choose this strategy when the corpus is visually dense and layout carries meaning (slide decks, financial filings, scanned forms, infographics) and when your parsing pipeline is the thing that keeps breaking; stay with Strategy 1 when documents are text-dominant, when you need the extracted text for anything other than retrieval (citation snippets, keyword filters, compliance export), or when a 100x index-size increase is not affordable.
 
 ---
 
@@ -514,12 +514,7 @@ input-token price. List prices move often — re-check the vendor pricing page b
 | Gemini 3.8 Flash | Good/Excellent | $0.75 (through 2026-12-31, then $1.50) | provider-dependent; measure per model |
 | Open-weight VLM (self-hosted) | Good | GPU cost only | usually lowest, if the GPU is warm |
 
-**One caveat before you reuse the arithmetic below.** Every image-token calculation in this file
-uses GPT-4o's **tile** schedule (85 base + 170 per 512px tile). That schedule is specific to the
-GPT-4o and o-series family — OpenAI's GPT-5.x models tokenize images by **patches** with a
-per-model multiplier instead, and GPT-4o-mini uses the same tile shape but with a 2,833/5,667
-schedule. Re-derive the numbers against whichever model you actually deploy; do not carry the
-85/170 constants across families.
+**Image token rates depend on the model.** The GPT-4o examples use 85 base tokens plus 170 per 512px tile at high detail. The GPT-4o-mini example uses 2,833 base tokens plus 5,667 per tile.
 
 ---
 
@@ -685,7 +680,7 @@ A: Standard token-based chunking destroys the semantic coherence of mixed-conten
 
 **Q: How would you build document RAG without a parsing pipeline at all?**
 **Short:** ColPali indexes page-image patch embeddings directly and scores with ColBERT-style MaxSim, skipping OCR and layout parsing while beating text-pipeline retrieval on ViDoRe.
-A: Render each page as an image and index its patch embeddings directly with a visual retriever such as ColPali, skipping layout detection, OCR and captioning entirely. ColPali (Faysse et al., ICLR 2025, arXiv:2407.01449) pushes the page image through a vision-language model and stores 1,024 patch vectors of 128 dimensions per page, then scores queries with ColBERT-style MaxSim so a query token matches the specific region that answers it. This removes the stage that breaks most often in production — layout models and OCR on scanned, multi-column or infographic-heavy pages — and the paper measures both sides of the trade: 81.3 average nDCG@5 on the ViDoRe page-retrieval benchmark versus 65.5 for Unstructured + BM25 and 67.0 for the best caption-based pipeline, at 0.39 s per page to index against 7.22 s for the parsing pipeline, with roughly 30 ms query latency. The cost is index size: 257.5 KB per page in float16 against about 2 KB for a single pooled text vector, which token pooling at factor 3 cuts by two-thirds while retaining 97.8% of the score. Stay with parse-then-embed when documents are text-dominant or when you need the extracted text for anything besides retrieval — citation snippets, keyword filters, compliance export — because a visual index gives you a page, not a string.
+A: Render each page as an image and index its patch embeddings directly with a visual retriever such as ColPali, skipping layout detection, OCR and captioning entirely. ColPali (Faysse et al., ICLR 2025, arXiv:2407.01449) pushes the page image through a vision-language model and stores 1,024 patch vectors of 128 dimensions per page, then scores queries with ColBERT-style MaxSim so a query token matches the specific region that answers it. This removes the stage that breaks most often in production — layout models and OCR on scanned, multi-column or infographic-heavy pages — and the paper measures both sides of the trade: 81.3 average nDCG@5 on the ViDoRe page-retrieval benchmark versus 65.5 for Unstructured + BM25 and 67.0 for the best caption-based pipeline, at 0.39 s per page to index against 7.22 s for the parsing pipeline, with roughly 30 ms query latency. The paper reports 257.5 KB per page for the full float16 embedding. The patch vectors alone use 256 KiB, compared with 2 KiB for a pooled float16 text vector. Token pooling at factor 3 cuts the vector count by two-thirds while retaining 97.8% of the score. Stay with parse-then-embed when documents are text-dominant or when you need the extracted text for anything besides retrieval — citation snippets, keyword filters, compliance export — because a visual index gives you a page, not a string.
 
 **Q: When does audio RAG need a native audio embedding instead of ASR transcription?**
 **Short:** Use a CLAP-style audio embedding when the signal that matters isn't the words — non-speech sound, prosody, or overlapping speakers a transcript loses.
@@ -762,9 +757,9 @@ flowchart TD
     subgraph qt["Query Time"]
         EMD["Equipment Model Detection\nextract model number from query\nfor metadata filtering"]
         DR["Dual Retrieval\ntext query → text embed → Pinecone (top-10)\ntext query → CLIP text embed → Weaviate (top-5)"]
-        MR["Merge + Rerank\ncross-encoder reranks text · CLIP scores rank images\nweighted merge: text 0.6, image 0.4"]
-        FRL["Figure-Reference Linking\nif text chunk references 'See Figure 12',\nauto-include Figure 12 from S3"]
-        CTX["Context Assembly\ntop-5 text chunks + top-2 images\n(originals fetched from S3)"]
+        MR["Separate Rankings\nCross-encoder ranks text\nCLIP scores rank images"]
+        FRL["Figure-Reference Linking\nFetch figures linked from text hits\nPlace linked figures first"]
+        CTX["Context Assembly\nTop 5 text chunks and up to 3 images\n(originals fetched from S3)"]
         GEN["VLM Generation: GPT-4o\nsees text + original diagrams/photos"]
         ANS(["Answer with visual citations\n'See attached Figure 12 for seal orientation.\nTorque to 45 Nm per specification table.'"])
 
@@ -782,12 +777,12 @@ flowchart TD
     class PC,WV frozen
 ```
 
-The element classifier routes schematics to GPT-4o detail="high" and simple photos to GPT-4o detail="low", cutting vision indexing cost 65%; at query time the weighted dual-retrieval merge (text 0.6, image 0.4) plus figure-reference linking lifts image recall to 87% vs 52% for CLIP alone.
+The element classifier routes schematics to GPT-4o detail="high" and simple photos to GPT-4o detail="low", cutting vision indexing cost 65%; the combined text and image paths with figure linking reach 87% image recall in the case study, compared with 52% for CLIP alone.
 
 **Key Design Decisions**:
 1. Element classification before vision LLM processing — not all images need the same treatment. Exploded-view diagrams and wiring schematics require GPT-4o with detail="high" (85 tokens plus 170 per 512px tile — up to ~1,105 tokens for a full page image, roughly $0.003 each at GPT-4o's $2.50 per 1M input tokens) for accurate part number and torque specification extraction. Simple equipment photographs stay on GPT-4o but drop to detail="low" (a flat 85 tokens, ~$0.0002 each). Note the counterintuitive part: routing those photos to GPT-4o-mini instead would have *raised* the per-image cost, because mini bills images at 2,833 base tokens rather than 85 — the `detail` parameter is the lever here, not the model tier. CLIP zero-shot classification routes images to the appropriate path. This classification reduced vision LLM indexing cost by 65% compared to uniform GPT-4o high-detail processing.
 2. 300 DPI extraction for all diagrams — initial prototype at 150 DPI produced vision LLM descriptions that missed 30% of part numbers and torque specifications in dense engineering drawings. Upgrading to 300 DPI increased storage 4x but improved specification extraction accuracy from 68% to 94%.
-3. Dual retrieval paths with figure-reference linking — CLIP retrieval alone achieved only 52% recall on domain-specific engineering diagrams (hydraulic schematics are poorly represented in CLIP's web-trained embedding space). Vision LLM text descriptions embedded in the text index achieved 78% recall. Combining both with weighted merge achieved 87%. Additionally, when a retrieved text chunk references "See Figure 12," the linked figure is automatically included in context assembly, ensuring the technician always sees referenced diagrams.
+3. Dual retrieval paths with figure-reference linking — CLIP retrieval alone achieved only 52% recall on domain-specific engineering diagrams (hydraulic schematics are poorly represented in CLIP's web-trained embedding space). Vision LLM text descriptions embedded in the text index achieved 78% recall. Combining both paths with figure links reaches 87% recall. The listing puts figures linked from the top text hits first, subject to the three-image cap.
 4. Section-aware chunking preserving document structure — text chunks respect manual section boundaries (e.g., "3.2 Hydraulic Pump Disassembly" stays as one chunk even if slightly over 800 tokens) rather than splitting mid-procedure. Each chunk carries metadata linking to figures within that section.
 
 **Implementation**:
@@ -874,18 +869,14 @@ def retrieve_with_images(query: str, equipment_model: str = None):
         vector=clip_embed_text(query), top_k=5, filter=metadata_filter
     )
 
-    # Collect linked figures from retrieved text chunks
-    linked_figure_ids = set()
-    for chunk in text_results:
-        if chunk.metadata.get("linked_figures"):
-            linked_figure_ids.update(chunk.metadata["linked_figures"])
-
-    # Fetch linked figures from S3 (ensures "See Figure 12" references resolve)
-    linked_images = [fetch_image_from_s3(fig_id) for fig_id in linked_figure_ids]
-
-    # Merge and rerank
     top_text = rerank_cross_encoder(query, text_results, top_k=5)
-    all_images = deduplicate_images(image_results + linked_images)[:3]
+    linked_figure_ids = dict.fromkeys(
+        fig_id
+        for chunk in top_text
+        for fig_id in (chunk.metadata.get("linked_figures") or [])
+    )
+    linked_images = [fetch_image_from_s3(fig_id) for fig_id in list(linked_figure_ids)[:3]]
+    all_images = deduplicate_images(linked_images + image_results)[:3]
 
     return top_text, all_images
 ```
@@ -894,7 +885,7 @@ def retrieve_with_images(query: str, equipment_model: str = None):
 
 | Metric | Text-Only RAG | Multimodal RAG |
 |--------|--------------|----------------|
-| Query resolution without escalation | 54% | 86% (-60% escalations) |
+| Query resolution without escalation | 54% | 86% (about 70% fewer escalations) |
 | Mean time to repair (MTTR) | 4.2 hours | 2.7 hours (-35%) |
 | Technician satisfaction (1-5 survey) | 2.8 | 4.4 |
 | Correct part identification from query | 61% | 89% |

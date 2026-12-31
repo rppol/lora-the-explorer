@@ -15,11 +15,11 @@ SRE rests on a small set of interlocking ideas:
 - **SLI (Service Level Indicator)** — a quantitative measure of a service aspect, expressed as a *ratio of good events to total events*: e.g. `proportion of HTTP requests served in < 300ms`, or `proportion of requests that return non-5xx`. SLIs are measured from real telemetry (usually PromQL — see [observability_metrics_prometheus](../observability_metrics_prometheus/observability_metrics_prometheus.md)).
 - **SLO (Service Level Objective)** — a target value for an SLI over a window: e.g. `99.9% of requests succeed over 30 days`. It's an *internal* goal, deliberately set below 100%.
 - **SLA (Service Level Agreement)** — a *contractual* promise to customers with financial consequences (refunds/credits) if breached. The SLA is always *looser* than the SLO (e.g. SLA 99.5%, SLO 99.9%) so you have an internal safety margin before contractual penalties.
-- **Error budget** — the allowed unreliability: `error budget = 1 - SLO`. A 99.9% SLO over 30 days permits `0.1% × 30d = 43.2 minutes` of downtime/errors. This budget is *spent* by incidents, risky deploys, and experiments — and when it's exhausted, you stop shipping risk and focus on reliability.
+- **Error budget** — the allowed unreliability: `error budget = 1 - SLO`. A 99.9% request SLO allows 0.1% of requests to fail. A 99.9% time-based SLO allows 43.2 minutes of downtime over 30 days. This budget is *spent* by incidents, risky deploys, and experiments — and when it's exhausted, you stop shipping risk and focus on reliability.
 - **Burn rate** — how fast you're consuming the budget relative to "evenly over the window." Burn rate `1x` exactly exhausts the budget at window end; `14.4x` exhausts it in ~1/14.4 of the window. Burn rate drives alerting (see [visualization_and_alerting](../visualization_and_alerting/visualization_and_alerting.md)).
 - **Toil** — manual, repetitive, automatable, reactive operational work that scales linearly with the service and produces no lasting value. SRE caps toil (Google's guidance: ≤ 50% of an SRE's time) so engineers have time to build automation.
 
-The error budget is the keystone: it turns "how reliable should we be?" from an argument between dev (ship fast) and ops (stay stable) into a **shared number**. If budget remains, ship features and take risks. If it's exhausted, the policy freezes risky launches until reliability recovers. Reliability becomes a measurable, negotiable resource, not a vibe.
+The error budget is the keystone: it turns "how reliable should we be?" from an argument between dev (ship fast) and ops (stay stable) into a **shared number**. The policy allows risky launches while the remaining budget is above its freeze threshold. Reliability becomes a measurable, negotiable resource, not a vibe.
 
 Other SRE pillars: **eliminating toil through automation**, **blameless postmortems** (see [incident_management_and_oncall](../incident_management_and_oncall/incident_management_and_oncall.md)), **capacity planning** based on demand forecasts and headroom, **release engineering** (canaries, progressive rollout), and **monitoring on the four golden signals** (latency, traffic, errors, saturation).
 
@@ -188,7 +188,7 @@ flowchart LR
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     sli2(["Define SLI<br/>good/total ratio"]) --> slo2("Set SLO<br/>e.g. 99.9% / 30d")
-    slo2 --> budget("Error budget = 1 - SLO<br/>0.1% = 43.2 min/30d")
+    slo2 --> budget("Error budget = 1 - SLO<br/>Time-based example: 43.2 min/30d")
     budget --> measure("Measure SLI continuously<br/>PromQL")
     measure --> compute{"Budget<br/>remaining?"}
     compute -->|"YES"| ship(["Ship features,<br/>take risk"])
@@ -207,7 +207,7 @@ flowchart LR
     class burn mathOp
 ```
 
-SLIs are measured continuously against the SLO-derived budget: while budget remains, teams ship freely; once it's exhausted, launches freeze until reliability recovers, and burn-rate alerts (14.4x fast, 6x slower) page when the spend rate itself gets dangerous — closing the loop back into measurement.
+SLIs are measured continuously against the SLO-derived budget: the policy freezes launches at its budget threshold, and burn-rate alerts (14.4x fast, 6x slower) page when the spend rate itself gets dangerous — closing the loop back into measurement.
 
 **Nines vs. cost — why 100% is the wrong target**
 
@@ -287,7 +287,7 @@ sum(rate(http_request_duration_seconds_count{job="api"}[30d]))
 SLO          = 99.9%  (0.999)
 error budget = 1 - SLO = 0.001 (0.1%)
 window       = 30 days = 43,200 minutes
-budget time  = 0.001 * 43,200 = 43.2 minutes of allowed downtime/errors
+budget time  = 0.001 * 43,200 = 43.2 minutes of allowed downtime for a time-based SLI
 
 budget consumed = (1 - actual_SLI) / (1 - SLO)
   e.g. actual SLI = 99.94% -> (1 - 0.9994)/(1 - 0.999) = 0.0006/0.001 = 0.6 = 60% consumed
@@ -304,7 +304,7 @@ budget remaining = 40%   ->  ship with care; you're more than half through.
 | `budget consumed` | `(1 - actual_SLI) / (1 - SLO)`. Above `1.0` means the SLO is already breached |
 | `budget remaining` | `1 - consumed`, the headroom you may still spend on risk |
 
-**Walk one example.** Four services on the same 99.9% SLO (budget `0.001` = 43.2 min per 30 days):
+**Walk one example.** Four services with the same time-based 99.9% SLO (43.2 minutes per 30 days):
 
 ```
   service   actual SLI   1 - SLI    / 0.001   consumed   remaining   minutes left
@@ -314,9 +314,9 @@ budget remaining = 40%   ->  ship with care; you're more than half through.
   D         0.99700      0.0030       3.0       300%      -200%       breached 3x over
 ```
 
-Service A and service B differ by only `0.0005` in raw SLI — a number that looks like rounding noise on a dashboard. Expressed as budget, A has 90% left and B has 40% left. That amplification is the entire reason SRE teams put *budget consumed* on the dashboard instead of the raw availability percentage: the budget view makes a half-basis-point move legible as "you just spent half your month."
+Service A and service B differ by only `0.0005` in raw SLI — a number that looks like rounding noise on a dashboard. Expressed as budget, A has 90% left and B has 40% left. That amplification is the entire reason SRE teams put *budget consumed* on the dashboard instead of the raw availability percentage: the budget view makes a five-basis-point move legible as "you just spent half your month."
 
-Service D shows why the metric is allowed to go negative. Clamping it at 100% would erase the difference between "just missed" and "missed by 3x", which is exactly the signal that tells you whether to freeze launches or to renegotiate the SLO outright.
+Service D has 300% consumed and -200% remaining. Clamping consumption at 100% would erase the difference between "just missed" and "missed by 3x", which is exactly the signal that tells you whether to freeze launches or to renegotiate the SLO outright.
 
 ```promql
 # Error budget consumed as a fraction, in PromQL (for a budget dashboard panel).
@@ -363,7 +363,7 @@ We want to PAGE if a 30-day budget would be gone in ~2 days:
 
 **Where 14.4 comes from, forwards instead of backwards.** The text above derives it from "gone in 2 days" (`30 / 2 = 15`). The cleaner derivation runs the other way: decide you will tolerate spending **2% of the month's budget in a single hour** before paging, then solve for the multiplier. One hour is `1/720` of the window, so `burn x (1/720) = 0.02` gives `burn = 0.02 x 720 = 14.4` exactly. The 14.4 is not a rounded 15 — it is the exact answer to "2% in 1h", and 15 is the rough sanity check.
 
-A 0.2x hour is worth noticing too: burning *below* 1x is how the budget refills on a rolling window. This is the mechanism by which an `Exhausted` service returns to `Healthy` without anyone resetting a counter.
+At constant traffic, the rolling budget recovers when more errors leave the window than enter it. A 0.2x hour spends more budget if it replaces an hour with no errors.
 
 ```yaml
 # Multi-window, multi-burn-rate alert (canonical SRE pattern). SLO 99.9% -> budget 0.001.
@@ -386,12 +386,12 @@ groups:
 
 The short window confirms the burn is *current* (and lets the alert resolve quickly); the long window confirms it's *real* (not a transient blip). Routing of these alerts is owned by [visualization_and_alerting](../visualization_and_alerting/visualization_and_alerting.md).
 
-**Put simply.** "`14.4 * 0.001` is not a magic constant — it is the burn-rate multiplier times the budget, which turns an abstract burn rate back into a plain error ratio Prometheus can compare against." Every threshold in this file is that same two-factor product, so changing the SLO means editing exactly one number.
+**Put simply.** "`14.4 * 0.001` is not a magic constant — it is the burn-rate multiplier times the budget, which turns an abstract burn rate back into a plain error ratio Prometheus can compare against." To change the SLO, update the budget fraction in each comparison.
 
 | Symbol | What it is |
 |--------|------------|
 | `slo:errors:ratio_rate1h` | Recording rule: observed *error* ratio averaged over the last 1h (not success ratio) |
-| `0.001` | The budget fraction `1 - SLO` for a 99.9% SLO. The one number to change per service |
+| `0.001` | The budget fraction `1 - SLO` for a 99.9% SLO. Use this value in each comparison for the same SLO |
 | `14.4 * 0.001` | The burn threshold re-expressed as an error ratio: `0.0144` = 1.44% errors |
 | `and` | Long AND short must both breach. This is the noise filter, not a formality |
 | `for: 2m` | Both conditions must hold continuously for 2 minutes before firing |
@@ -408,7 +408,7 @@ The short window confirms the burn is *current* (and lets the alert resolve quic
   BudgetBurnSlow       6.0       x 0.0001    = 0.00060           0.060%
 ```
 
-Tightening the SLO by one nine makes the page threshold ten times more sensitive automatically, because the multipliers stayed put and only the budget moved. That is the payoff of writing `14.4 * 0.001` rather than the pre-multiplied `0.0144`: the rule stays readable as "14.4x burn" and stays correct after an SLO change.
+Tightening the SLO by one nine makes the page threshold ten times more sensitive automatically, because the multipliers stayed put and only the budget moved. That is the payoff of writing `14.4 * 0.001` rather than the pre-multiplied `0.0144`: the rule stays readable as "14.4x burn" and shows which factor to update after an SLO change.
 
 **What breaks without the `and`.** Keep only the 1h condition and a 3-minute outage stays averaged into the window for a full hour, so the page will not clear long after recovery. Keep only the 5m condition and every deploy blip pages someone at 3am. The conjunction is what buys low noise and a quick reset at the same time.
 
@@ -417,15 +417,15 @@ Tightening the SLO by one nine makes the page threshold ten times more sensitive
 ```mermaid
 stateDiagram-v2
     [*] --> Healthy
-    Healthy --> Healthy: budget remaining above 0<br/>ship features, canary risky changes
+    Healthy --> Healthy: budget remaining at least 10%<br/>ship features, canary risky changes
     Healthy --> Exhausted: budget exhausted<br/>or under 10%
     Exhausted --> Exhausted: freeze non-critical launches<br/>reliability bugs become P1<br/>postmortems outrank roadmap
-    Exhausted --> Healthy: budget recovers<br/>rolling 30d window
+    Exhausted --> Healthy: budget recovers to at least 10%<br/>rolling 30d window
     Exhausted --> Revisit: repeated exhaustion
     Revisit --> Healthy: loosen the SLO or<br/>invest in reliability
 ```
 
-The policy (signed by eng + product leadership) is a two-mode state machine: budget remaining keeps the team in `Healthy` (ship freely, canary risk), exhaustion (or under 10%) flips it to `Exhausted` (freeze, P1 reliability work), and repeated exhaustion escalates to revisiting the SLO itself rather than living in a permanent freeze.
+The policy (signed by eng + product leadership) is a two-mode state machine: at least 10% remaining keeps the team in `Healthy` (ship freely, canary risk), exhaustion (or under 10%) flips it to `Exhausted` (freeze, P1 reliability work), and repeated exhaustion escalates to revisiting the SLO itself rather than living in a permanent freeze.
 
 ### Capacity planning math
 
@@ -435,8 +435,8 @@ Plan capacity from forecast demand + headroom + failover, not last week's peak.
   required_capacity = peak_demand_forecast / target_utilization  + N+1 failover
   example: forecast peak = 80,000 rps; target utilization = 60% (headroom for spikes/GC)
            per-instance capacity = 2,000 rps
-           instances = 80,000 / (2,000 * 0.60) = ~67 instances
-           + N+1 (lose one AZ of 3) -> provision 3/2 -> ~100 instances across 3 AZs
+           instances = ceil(80,000 / (2,000 * 0.60)) = 67 instances
+           + AZ failover -> provision 101 instances (34, 34, 33)
   reassess against organic growth (e.g. +30%/yr) and seasonal peaks (Black Friday x3).
 ```
 
@@ -459,14 +459,14 @@ Plan capacity from forecast demand + headroom + failover, not last week's peak.
 
   safe rate per instance    2,000 x 0.60         =   1,200 rps
   instances needed          80,000 / 1,200       =    66.7   -> 67 instances
-  N+1 across 3 AZs          67 x (3 / 2)         =   100.5   -> ~100 instances
+  fleet across 3 AZs        34 + 34 + 33        =     101 instances
 
   Verify the failover math -- lose one AZ of three:
-    surviving instances     100 x (2 / 3)        =    66.7   -> ~67 instances
+    surviving instances     101 - 34             =      67
     surviving safe capacity 67 x 1,200           =  80,400 rps   >= 80,000 rps  ok
 ```
 
-The `3/2` multiplier is doing precise work: you provision so that the *two* surviving AZs alone equal the 67 instances you needed in the first place. Provision the naive 67 across 3 AZs instead and an AZ loss leaves you 45 instances serving `45 x 1,200 = 54,000` rps against an 80,000 rps peak — a 32.5% shortfall, which is an SLO breach the moment a zone hiccups.
+Check the integer split against loss of the largest AZ. A 100-instance split of 34/33/33 leaves 66 instances or 79,200 rps. A 67-instance split of 23/22/22 leaves 44 instances or 52,800 rps, 34% short of peak.
 
 **Why the 60% is not wasted money.** At 100% target utilization the arithmetic gives `80,000 / 2,000 = 40` instances, which looks 40% cheaper. But an instance at 100% CPU has no room to absorb a traffic spike, a GC pause, or a retry storm, so queueing delay climbs sharply and latency SLIs break long before throughput does. The headroom is buying latency-SLI compliance, and the failover multiplier is buying availability-SLI compliance; both are budget items, not padding.
 
@@ -526,7 +526,7 @@ Track toil as a % of team time (timesheets/ticket tags). Google guidance: keep <
 
 ```
 # FIX: set the SLO to the lowest reliability users can't distinguish from perfect.
-#   SLO = 99.9% (43.2 min/30d budget) -> a real budget to spend on velocity.
+# A 99.9% request SLO allows 0.1% of requests to fail.
 #   Add nines only where data shows users actually feel the gap.
 ```
 
@@ -565,7 +565,7 @@ An SLI is a measured indicator of service quality expressed as a good/total rati
 **Q: What is an error budget and why is it powerful?**
 **Short:** An error budget, computed as 1 minus the SLO, converts the reliability-vs-velocity tradeoff into a shared number that governs when to ship risk versus freeze it.
 
-An error budget is the allowed unreliability, computed as `1 − SLO` (a 99.9% SLO gives a 0.1% budget = 43.2 min/30 days). It's powerful because it converts the perennial reliability-vs-velocity argument into a shared number: if budget remains, dev ships features and takes risks; if it's exhausted, the policy freezes risky launches and everyone focuses on reliability. Reliability becomes a measurable, spendable resource that both dev and ops are jointly accountable for, removing the political tug-of-war.
+An error budget is the allowed unreliability, computed as `1 − SLO` (a 99.9% SLO allows 0.1% failures in the chosen SLI units). It's powerful because it converts the perennial reliability-vs-velocity argument into a shared number: teams follow the policy’s freeze threshold, which can take effect before they spend the whole budget. Reliability becomes a measurable, spendable resource that both dev and ops are jointly accountable for, removing the political tug-of-war.
 
 **Q: Why is 100% reliability the wrong target?**
 **Short:** 100% reliability is effectively impossible, infinitely expensive to approach, and imperceptible to users, and it leaves zero error budget to ever ship a risky change.
@@ -605,7 +605,7 @@ Latency (how long requests take, split by success/failure since failed-fast diff
 **Q: How do you do capacity planning the SRE way?**
 **Short:** SRE capacity planning divides forecast peak demand by a target utilization that leaves headroom, then adds N+1 redundancy so losing a zone doesn't breach the SLO.
 
-You plan from forecast demand plus headroom plus failover capacity, not from last week's peak: estimate future peak demand (organic growth, seasonal spikes), divide by a target utilization that leaves headroom for bursts/GC (e.g. 60%), and add N+1 redundancy so losing a zone/instance doesn't breach the SLO. For example, an 80k-rps forecast at 60% utilization on 2k-rps instances needs ~67 instances, provisioned to ~100 across three AZs for failover. You reassess regularly against growth and validate with load tests (see [../../backend/load_and_performance_testing](../../backend/load_and_performance_testing/load_and_performance_testing.md)).
+You plan from forecast demand plus headroom plus failover capacity, not from last week's peak: estimate future peak demand (organic growth, seasonal spikes), divide by a target utilization that leaves headroom for bursts/GC (e.g. 60%), and add N+1 redundancy so losing a zone/instance doesn't breach the SLO. For example, an 80k-rps forecast at 60% utilization on 2k-rps instances needs 67 surviving instances. Provision 101 across three AZs as 34/34/33. You reassess regularly against growth and validate with load tests (see [../../backend/load_and_performance_testing](../../backend/load_and_performance_testing/load_and_performance_testing.md)).
 
 **Q: What's a blameless postmortem and why does it matter for reliability?**
 **Short:** A blameless postmortem analyzes the systemic and process causes of an incident rather than blaming an individual, because blame drives people to hide information.
@@ -677,7 +677,7 @@ A payments team set an informal goal of "zero downtime." In practice this meant:
 ```
 
 ```promql
-# FIX 1: define a real, user-facing SLI and a 99.9% SLO (budget = 43.2 min / 30d).
+# Define a request SLI with a 99.9% SLO.
 sum(rate(http_requests_total{job="payments", status!~"5.."}[30d]))
   / sum(rate(http_requests_total{job="payments"}[30d]))    # measured on real requests, not LB checks
 ```

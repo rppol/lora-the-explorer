@@ -118,7 +118,7 @@ User user = new UserBuilder()
     .build();
 ```
 
-Each call returns `this` (the builder). You are not traversing through different objects.
+The setters return the builder. The final `build()` call returns the `User`.
 
 #### Stream / Functional Pipelines
 

@@ -389,10 +389,10 @@ The first gate compared models on the frauds the processor actually took: "of la
 approved frauds, how many would the challenger have declined?" The champion's answer is zero by
 construction, because it approved every one of them. Any challenger that declines anything looks
 better. The fix is the exploration slice: a random 0.5% of would-be declines under $150 are
-approved anyway, with the propensity written to the decision event. Those rows carry real labels
-from inside the decline region, and inverse-propensity weighting rebuilds the whole population.
+approved anyway. The same rate applies at exactly $150. Record the propensity in the decision event.
 
-The script below simulates both. The challenger is constructed to be worse (noisier score). It
+In the simulation, inverse-propensity weighting rebuilds the whole population in expectation
+because each row has a nonzero chance of a label. The challenger is constructed to be worse (noisier score). It
 uses a 5% exploration rate so that 10 million rows produce enough explored frauds to read. An NA
 shadow week in production holds about the same count, 240 explored frauds, each weighted 200
 against about 123,000 frauds, so its estimate is about as noisy as this one; §4.5 sizes the paired
@@ -527,7 +527,7 @@ pass 0.51 [+0.22, +0.80] []
 fail ['recall lower bound -1.40 below -1.0']
 ```
 
-- **Non-inferiority.** Pass if the lower bound of the recall change is above -1.0 point; fresh
+- **Non-inferiority.** Pass if the lower bound of the recall change is at least -1.0 point. Fresh
   data has value at equal recall. The anchor budget (1.0 point against a frozen quarterly model,
   refresh policy page §6.3) stops a series of small losses.
 - **Equal decline rate.** Each model's decline set is its own top 0.9% on shadow scores, so a
@@ -799,7 +799,7 @@ models. Pipeline mechanics (caching, retries, artifact passing) are on
 |---|---|---|
 | Ignore (approved rows only) | Nothing up front | A gate that favors every challenger; success erasure in training |
 | Reject inference (impute labels for declines from a model) | Modeling effort | Labels that inherit the champion's own beliefs |
-| Exploration slice, 0.5% of declines under $150 | ~$210,000/month | Unbiased labels in the eligible decline region, with known variance |
+| Exploration slice, 0.5% of declines at or under $150 | ~$210,000/month | Unbiased labels in the eligible decline region, with known variance |
 | Exploration at 2% | ~$840,000/month | Tighter intervals the gate does not need at this volume |
 
 The amount cap is a design decision, not a detail. It bounds the cost per explored row, and it
@@ -887,7 +887,7 @@ and label and snapshot versioning in
 | Label completeness curve, this month against the 12-month baseline | label store | within 3 pp at day 30 |
 | Exploration volume, cost and explored frauds | decision log plus labels | 1,100 to 1,400 rows/day, $6,000 to $8,500/day |
 | Shadow coverage: shadow rows over feature-log rows | shadow store | above 99.9% |
-| Anchor gap per region | gate reports | above -1.0 point |
+| Anchor gap per region | gate reports | at least -1.0 point |
 | Active rule overrides, oldest age | policy store | at most 60 per region, none older than 30 days |
 | 60-day recheck outcomes, last 8 promotions | promotions table | 0 reversed |
 
@@ -1011,7 +1011,7 @@ one column = 2 days; T = trained, s = 7 shadow days, . = labels maturing,
 G = gate on day 37 after training
 ```
 
-Three slots per region are full at steady state. A signal-triggered run while all three are
+A region uses two or three slots on this cadence. C1 leaves on day 37 and C4 arrives on day 42. A signal-triggered run while all three are
 full is dropped (§4.1) rather than evicting the calendar challenger whose labels mature first.
 
 ---
@@ -1029,7 +1029,7 @@ inverse-propensity weights in the gate. Price the slice explicitly; here it is 0
 **Q: How do you choose the exploration rate and the amount cap?**
 **Short:** Set the rate from the gate interval you need in the smallest region, and the cap to bound loss per explored row, then price both in dollars per month.
 
-At 0.5% under $150 the system gets about 2,550 explored frauds a month, about 34 a day in NA,
+At 0.5% on declines at or under $150 the system gets about 2,550 explored frauds a month, about 34 a day in NA,
 each weighted 200. Pooled over 52 days of matured rows, that gives NA a recall interval of about
 plus or minus 0.6 points, and APAC about 1.0, the full gate margin, so APAC needs a higher rate.
 The interval scales with one over the square root of explored frauds, so halving the rate widens

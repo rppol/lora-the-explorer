@@ -654,7 +654,7 @@ class OrderStatusChecker {
     public void startPolling() {
         ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
         scheduler.scheduleAtFixedRate(() -> {
-            List<Order> orders = orderRepo.findPendingOrders();
+            List<Order> orders = orderRepo.findOrdersAwaitingPaymentFollowUp();
             for (Order order : orders) {
                 if (order.isPaid()) {
                     emailService.sendConfirmation(order);
@@ -668,7 +668,7 @@ class OrderStatusChecker {
 ```
 
 **Smell signals**:
-- Artificial 5-second delay before action
+- Up to roughly five seconds of polling delay under normal scheduling, plus time to process the order
 - Unnecessary DB load even when nothing changed
 - Adding "notify accounting" requires modifying this method (Shotgun Surgery in miniature)
 
@@ -764,10 +764,10 @@ class LoggingUserService implements UserServiceInterface {
     private final UserServiceInterface delegate;
     @Override
     public User getUser(String userId) {
-        log.info("getUser({})", userId);
         long start = System.currentTimeMillis();
+        log.info("getUser called for userId=" + userId);
         User result = delegate.getUser(userId);
-        log.info("getUser completed in {}ms", System.currentTimeMillis()-start);
+        log.info("getUser completed in " + (System.currentTimeMillis()-start) + "ms");
         return result;
     }
 }
@@ -1151,7 +1151,7 @@ Stopping at bundling — a record with fields and no methods — fixes the Data 
 
 A 600-line `OrderProcessor` class accumulated discount calculation (if-else chain), order lifecycle (five boolean flags), and side effects (email, warehouse, analytics called inline wherever payment was confirmed) over three years of "just add it here" changes. It has 40% test coverage, all of it on the happy path. The team needs to add a sixth discount tier and a "notify accounting" side effect, and the last two features each took a full sprint due to regressions in unrelated flags.
 
-**Step 1 — characterization tests.** Before any structural change, the team wrote tests pinning down the *current* behavior of `calculateDiscount()` for all five existing customer types, including the undocumented edge case where a `null` customerType silently returns `0.0` rather than throwing — a decision nobody remembers making, but production code depends on it.
+**Step 1 — characterization tests.** Before any structural change, the team wrote tests pinning down the *current* behavior of `calculateDiscount()` for all five existing customer types, including the `NullPointerException` that Example 1 throws when `customerType` is null.
 
 **Step 2 — Extract Method on the discount branches, then Replace Conditional with Polymorphism.** Following §6.3, each `else if` branch became a `DiscountStrategy` implementation (Example 1, §7). Tests from Step 1 stayed green throughout; each extraction was its own commit.
 

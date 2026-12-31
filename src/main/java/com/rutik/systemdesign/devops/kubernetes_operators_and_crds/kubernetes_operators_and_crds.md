@@ -211,7 +211,7 @@ spec:
         caBundle: <base64 CA>                   # or let cert-manager's CA injector fill it
 ```
 
-The API server sends a `ConversionReview` with a `uid`, a `desiredAPIVersion` and a list of `objects`. The webhook returns the same `uid`, the `convertedObjects` in the same order, and `result: {"status": "Success"}`. It may change only `metadata.labels` and `metadata.annotations`: a change to `name`, `uid` or `namespace` fails the request, and other metadata changes are ignored.
+The API server sends a `ConversionReview` with a `uid`, a `desiredAPIVersion` and a list of `objects`. The webhook returns the same `uid`, the `convertedObjects` in the same order, and `result: {"status": "Success"}`. Within metadata, it may change only `metadata.labels` and `metadata.annotations`: a change to `name`, `uid` or `namespace` fails the request, and other metadata changes are ignored.
 
 Writing a converter for every pair of versions grows as N x (N - 1). controller-runtime uses hub and spoke instead. One version, usually the storage version, is the hub and implements `Hub()`. Every other version implements `ConvertTo(hub)` and `ConvertFrom(hub)`. To go from `v1` to `v3`, the webhook converts `v1` to the hub, then the hub to `v3`, so N versions need N - 1 converter pairs.
 
@@ -850,7 +850,7 @@ flowchart TD
     class stale,drift,silent,dup lossN
     class incident lossN
 ```
-*Two independent design flaws — edge-triggered reconciliation and missing leader election — trace back to the same root cause and converge on the same outcome: weeks of silent backup drift discovered only during a real restore.*
+*The create-only watch leaves drift unrepaired. Non-idempotent creation and missing leader election allow replicas to create duplicate CronJobs. Missing backup status hides the gap until a restore.*
 
 ```go
 // BROKEN: edge-triggered, non-idempotent, no status, no leader election.
@@ -882,7 +882,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 After the fix, the operator re-reconciles every `Database` on startup (the informer's first list queues each one) and every 10 minutes, recreating any missing/drifted backup CronJob and publishing `status.lastBackup`. The team added an alert on `status.lastBackup` age, so a missing backup pages within an hour instead of being discovered during a restore.
 
-**Outcome:** backup coverage returned to 100% and became self-healing; the `status.lastBackup` field plus an alert turned a silent multi-week gap into a sub-hour detection. The root cause was the two cardinal operator sins — edge-triggered logic and non-idempotent reconciliation — which the level-triggered, idempotent rewrite eliminated.
+**Outcome:** backup coverage returned to 100% and became self-healing; the `status.lastBackup` field plus an alert turned a silent multi-week gap into a sub-hour detection. The level-triggered loop repairs drift. Idempotent updates and leader election address duplicate creation.
 
 **Discussion questions:**
 1. Why did the edge-triggered design fail specifically after a pod restart, and how does periodic resync fix it?

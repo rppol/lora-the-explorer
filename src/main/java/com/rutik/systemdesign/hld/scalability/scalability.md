@@ -489,10 +489,8 @@ Sending an email, updating analytics, and refreshing a cache all synchronously a
 ### 9. Sizing on Average QPS Instead of Peak
 
 *Broken:* "50M requests a day divided by 86,400 is 580 QPS, so four servers at 500 QPS each
-with one spare." The fleet is correctly sized for 3 a.m. and 40% short at 8 p.m., and the
-first thing that happens under real peak is that queues build, latency climbs, health checks
-start timing out, and the load balancer removes healthy nodes — turning a 40% shortfall into
-an outage.
+with one spare." With one server held spare, the fleet serves 1,500 QPS. It falls about 12% short at the 1,700 QPS peak.
+Queues grow, health checks may time out, and the load balancer can remove healthy nodes.
 
 *Fix:* size for peak, and derive peak explicitly rather than assuming it. `peak = average x
 peak_factor`, with a peak factor of 3x for a normal consumer diurnal cycle and 5-10x when the
@@ -640,7 +638,7 @@ You entered the retrograde region of the Universal Scalability Law, where the co
 **Q: You are given "10 million daily active users" and nothing else — how do you get to a peak QPS number?**
 **Short:** Multiply DAU by actions per user per day, divide by 86,400 for average QPS, then multiply by a peak factor of about 3.
 
-Multiply DAU by an assumed actions-per-user-per-day, divide by 86,400 seconds, then apply a peak factor. For 10M DAU at 5 reads per user per day: 50M reads/day, divided by 86,400 gives roughly 580 QPS average, and a 3x peak factor gives about 1,700 QPS — the number you actually size for. Three things make or break this. State the actions-per-user assumption aloud, because it is the one number the interviewer may want to change and everything downstream moves with it. Use peak, never average: traffic follows a daily cycle, and a fleet sized for the mean is roughly 40% short at the evening peak, which is precisely when queueing turns a shortfall into an outage. And pick the peak factor from the product's shape — 3x for a normal consumer diurnal curve, 5-10x when there are scheduled events like a match kickoff, a flash sale, or a daily quest reset. Round aggressively while you do it (86,400 is 100k); a 15% arithmetic error changes nothing, and a 10x error changes the architecture.
+Multiply DAU by an assumed actions-per-user-per-day, divide by 86,400 seconds, then apply a peak factor. For 10M DAU at 5 reads per user per day: 50M reads/day, divided by 86,400 gives roughly 580 QPS average, and a 3x peak factor gives about 1,700 QPS — the number you actually size for. Three things make or break this. State the actions-per-user assumption aloud, because it is the one number the interviewer may want to change and everything downstream moves with it. Use peak, never average: traffic follows a daily cycle, and the 1,500 QPS fleet with one spare falls about 12% short of the 1,700 QPS peak, which is precisely when queueing turns a shortfall into an outage. And pick the peak factor from the product's shape — 3x for a normal consumer diurnal curve, 5-10x when there are scheduled events like a match kickoff, a flash sale, or a daily quest reset. Round aggressively while you do it (86,400 is 100k); a 15% arithmetic error changes nothing, and a 10x error changes the architecture.
 
 **Q: How much storage does a 10M-DAU photo service need for a year, and what do people forget?**
 **Short:** About 1.1 PB, because raw bytes must be multiplied by replication and retention and then padded for index overhead.
@@ -834,41 +832,39 @@ Cloudflare (purple) is the external edge dependency; the gateway routes each con
 
 ### Key Design Decisions
 
-1. **Erlang/Elixir actor model per guild.** Each guild is a lightweight BEAM process (2KB stack). 19M guilds run as 19M concurrent actors across a fleet of 200 nodes. *Alternative rejected:* thread-per-guild in JVM — 1MB stack x 19M = 19TB RAM, infeasible.
+1. **Erlang/Elixir actor model per guild.** Each guild is a lightweight BEAM process, modeled at 2 KiB of initial allocation. 19M guilds run as 19M concurrent actors across a fleet of 200 nodes. *Alternative rejected:* thread-per-guild in JVM — 1 MiB stack x 19M = about 19.9 TB of RAM, infeasible.
 
-**Stated plainly.** "Total memory is `per-unit cost x unit count` — and when the count is 19 million, a 512x difference in per-unit cost is the difference between a rack and a datacenter."
-
-Per-concurrency-unit memory is the number that decides which concurrency model is even available to you. At small counts nobody notices; at 19M the multiplication makes the choice for you.
+Multiply the assumed allocation per unit by the number of units to estimate the initial allocation. Add the memory needed for application state separately.
 
 | Symbol | What it is |
 |--------|------------|
 | unit count | Concurrent things needed: `19,000,000` guilds, one actor each |
-| BEAM process | Erlang's unit of concurrency, `~2 KB` initial stack |
-| OS/JVM thread | The alternative unit, `~1 MB` stack — `512x` heavier |
-| total footprint | `unit count x per-unit stack` |
-| per-node share | `total / nodes` — what one of the `200` machines must actually hold |
+| BEAM process | Erlang's unit of concurrency, with an assumed `2 KiB` initial allocation |
+| OS/JVM thread | The alternative unit, `~1 MiB` stack — `512x` heavier |
+| total footprint | `unit count x modeled per-unit allocation` |
+| per-node share | `total / nodes` — the modeled allocation on one of `200` machines |
 
 **Walk one example.** Both concurrency models at the same 19M count:
 
 ```
-  per-unit ratio = 1 MB / 2 KB = 1,048,576 / 2,048 = 512x
+  per-unit ratio = 1 MiB / 2 KiB = 1,048,576 / 2,048 = 512x
 
   BEAM actors:
-      19,000,000 x 2 KB = 38,000,000 KB = 38.0 GB total
-      spread over 200 nodes: 38.0 / 200 = 0.19 GB = 190 MB per node
+      19,000,000 x 2,048 bytes = 38.912 GB total
+      spread over 200 nodes: 38.912 GB / 200 = 194.56 MB per node
 
   JVM threads:
-      19,000,000 x 1 MB = 19,000,000 MB = 19.0 TB total   (the stated 19TB)
-      spread over 200 nodes: 19,000 / 200 = 95 GB per node, stacks alone
+      19,000,000 x 1,048,576 bytes = 19.923 TB total
+      spread over 200 nodes: 19,923 GB / 200 = about 99.61 GB per node, stacks alone
 
   Actors per node = 19,000,000 / 200 = 95,000 actors on each machine
 
   Nodes required to hold the JVM version at 256 GB/node:
-      19,000 GB / 256 GB = 75 nodes just for thread stacks -- before any
+      ceil(19,923 GB / 256 GB) = 78 nodes just for thread stacks -- before any
       heap, message buffers, or the OS scheduler collapsing under 19M threads
 ```
 
-The 190 MB-per-node figure is the one that makes the design work: guild state fits comfortably in RAM alongside everything else the node does, so there is no paging, no external state store on the hot path, and per-guild isolation comes free. The JVM column is not "expensive" so much as structurally impossible — 19M preemptively scheduled OS threads would spend all their time context-switching regardless of how much RAM you bought.
+At an assumed 2 KiB per actor, the modeled allocation is 194.56 MB per node. Measure heap growth and guild state separately. The JVM estimate covers thread stacks alone.
 
 2. **Guild sharding by `guild_id % N`.** Each guild lives on exactly one shard; all members of that guild connect to that shard. Eliminates cross-shard fan-out for in-guild messages. *Alternative rejected:* random sharding — every message would require N-way fan-out lookup.
 
@@ -946,12 +942,12 @@ async function connectWithBackoff(maxAttempts = 10): Promise<WebSocket> {
 }
 ```
 
-The `min(jitter * 2^attempt, 60s)` formula is easiest to see as a curve — delay doubles each attempt until the 60s cap flattens it, which is exactly what spreads a 1M-client reconnect storm over a full minute instead of one instant:
+The `min(jitter * 2^attempt, 60s)` formula is easiest to see as a curve — delay doubles each attempt until the 60s cap flattens it, which limits delays to 60 seconds and groups all draws above that limit at 60 seconds:
 
 ```mermaid
 xychart-beta
     title "Reconnect Backoff Delay by Attempt (jitter midpoint = 1.0x)"
-    x-axis "Reconnect attempt" [0, 1, 2, 3, 4, 5, 6, 7]
+    x-axis "Failed attempt" [0, 1, 2, 3, 4, 5, 6, 7]
     y-axis "Delay (seconds)" 0 --> 70
     bar [1, 2, 4, 8, 16, 32, 60, 60]
 ```
@@ -982,19 +978,20 @@ Each of the three pieces defends against a different failure. The doubling drain
       attempt 6 : 1.5 x 64 = 96 s   -> CAPPED to 60 s
       attempt 7 : 1.5 x 128 = 192 s -> CAPPED to 60 s
 
-  The 1M-client reconnect storm, attempt 0 vs no jitter:
+  The 1M-client reconnect storm, assuming simultaneous initial failures:
       no jitter      : 1,000,000 clients land in one instant  -> 1M RPS spike
       rand(0.5,1.5)  : base 1 s, band [0.5 s, 1.5 s] = 1.0 s wide
                        1,000,000 / 1.0 s = 1,000,000 RPS -- still too fast
 
-      which is why the storm is only tamed by later attempts:
-      by attempt 4 the band is 16 s wide -> 1,000,000 / 16 = 62,500 RPS
-      by attempt 6 every client is spread across the 60 s cap window
+      If a batch of failures is simultaneous, delay spreads the next retry:
+      after attempt 4 the band is 16 s wide -> 1,000,000 / 16 = 62,500 RPS
+      after attempt 6, 56.25% draw a delay of exactly 60 s
+      the rest draw from 32 s up to 60 s
 
   Stated result: 95% reconnected within 45 s, versus 8 minutes of downtime.
 ```
 
-The attempt-0 line is worth sitting with: jitter at the first attempt spreads 1M clients over just one second, which is still a 1M-RPS spike. The storm is survivable only because the *failed* first attempts push clients onto attempts 4 through 6, where the bands are 16 to 60 seconds wide. That is why the server-side fix (pre-warming the Redis presence cache) is listed alongside the client-side backoff — backoff alone does not make the first wave safe.
+The first connection attempt runs immediately. After it fails, the code spreads the first retry over 0.5 to 1.5 seconds. Later retries spread over longer intervals until the cap starts to group delays at 60 seconds. That is why the server-side fix (pre-warming the Redis presence cache) is listed alongside the client-side backoff — backoff alone does not make the first wave safe.
 
 ### Tradeoffs
 
@@ -1059,7 +1056,7 @@ Connection capacity is the clearest case where horizontal scaling is bounded by 
   Nodes required if per-node capacity were the old 50,000:
       11,000,000 / 50,000 = 220 nodes
 
-  Nodes lost before the fleet cannot hold 11M at 12,941 each:
+  Nodes the fleet can lose and still hold 11M at 100,000 per surviving node:
       850 - (11,000,000 / 100,000) = 850 - 110 = 740 nodes of slack
 ```
 
@@ -1115,7 +1112,7 @@ Note that this is one of the few optimizations with no tradeoff to name: an offl
 ### Interview Discussion Points
 
 **Q: Why Elixir/Erlang instead of Go or Java?**
-BEAM (Erlang VM) supports millions of lightweight processes with preemptive scheduling and per-process garbage collection — a slow GC in one guild doesn't block others. Go goroutines share one heap and one collector, so GC work in one hot path adds latency to all of them. Discord saw this in its Go Read States service, where forced GC runs every two minutes caused latency spikes, and rewrote that service in Rust in 2020. JVM threads are too heavy (1MB stacks).
+BEAM (Erlang VM) supports millions of lightweight processes with preemptive scheduling and per-process garbage collection — a slow GC in one guild doesn't block others. Go goroutines share one heap and one collector, so GC work in one hot path adds latency to all of them. Discord saw this in its Go Read States service, where forced GC runs every two minutes caused latency spikes, and rewrote that service in Rust in 2020. JVM threads are too heavy (1 MiB stacks in the example).
 
 **Q: How do you handle a guild with 1M members?**
 The guild actor itself stays on one node. Member-list reads are paginated and cached client-side. Voice/video for that guild use a separate Mediasoup SFU cluster (one SFU per voice channel, not per guild). The actor only fans out to currently-connected sessions, which is typically 5-10% of members.

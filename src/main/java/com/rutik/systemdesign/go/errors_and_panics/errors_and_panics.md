@@ -304,14 +304,12 @@ func (e *RateLimitError) Error() string {
 ```
 
 Use a **pointer receiver** for a struct error unless the type is a tiny comparable value.
-Two reasons: a value receiver puts the struct's method in the method set of both `T` and
-`*T`, so `errors.As(&target)` with either form matches and readers get confused about which
-is canonical; and returning a value type means two structurally identical errors compare
-equal, which is almost never intended. The mechanics of receivers and interface
-satisfaction are in
+A value receiver lets both `T` and `*T` satisfy `error`. Without a custom `As` method, a
+concrete `T` target matches `T`, and a concrete `*T` target matches `*T`. An interface target
+can match either form if that form implements the interface. Two comparable errors returned
+by value can also compare equal when their fields match. See
 [Interfaces, Methods and Embedding](../interfaces_methods_and_embedding/interfaces_methods_and_embedding.md)
-— and so is the typed-nil trap, which is the single biggest hazard of a concrete error
-type.
+for method sets and typed nils.
 
 ### 6.2 Wrapping with `%w`
 
@@ -481,8 +479,8 @@ panic into an error. And `recover()` must be written inline in the deferred clos
 runtime marks exactly one frame as "currently running as part of the panic", so moving the
 call into a helper the closure invokes makes it return nil and the panic continues.
 
-Capture the stack while you still have it — after `recover` returns, the panicking stack is
-gone:
+Capture the stack while you still have it — inside the deferred function that calls `recover`.
+After that function returns, the panicking stack is gone:
 
 ```go
 defer func() {
@@ -742,11 +740,15 @@ plus a lint rule banning bare `go func()` in the service packages.
 
 ### Pitfall 2 — `%v` instead of `%w` broke every `errors.Is` above it
 
-A repository wrapped `sql.ErrNoRows` with `fmt.Errorf("get user %s: %v", id, err)`. The
-HTTP layer's `errors.Is(err, store.ErrNotFound)` returned false, so a missing user produced
+A repository translated `sql.ErrNoRows` into its own `store.ErrNotFound` and then wrapped that with
+`fmt.Errorf("get user %s: %v", id, err)`. The HTTP layer's `errors.Is(err, store.ErrNotFound)` returned false, so a missing user produced
 a 500.
 
 ```go
+if errors.Is(err, sql.ErrNoRows) {
+    err = ErrNotFound // the driver's sentinel becomes the store's own
+}
+
 // BROKEN
 return fmt.Errorf("get user %s: %v", id, err) // the value is destroyed, only text remains
 
@@ -840,7 +842,7 @@ error. `errcheck` flags the bare form.
 
 ### Pitfall 5 — a blanket recover turned crashes into silent corruption
 
-A team added `defer recover()` to their worker loop after a noisy incident. It compiled, it
+A team added `defer func() { recover() }()` to their worker loop after a noisy incident. It compiled, it
 stopped the crashes, and it stopped the diagnostics: each panicking message was silently
 dropped mid-transaction with rows already written.
 
@@ -848,8 +850,8 @@ dropped mid-transaction with rows already written.
 reconciliation job finding 12,800 orders with line items but no totals. Two rules came out
 of it: a recover always logs the value **and** `debug.Stack()`, and it always increments a
 metric so a rising panic rate is visible on a dashboard even when nothing crashes. A bare
-`defer recover()` with no body is also a no-op the compiler accepts — `recover` is only
-special when its result is used.
+`defer recover()` compiles too, but it stops nothing — `recover` works only when the deferred
+function itself makes the call.
 
 ### Pitfall 6 — a library panicked on user input
 
@@ -875,7 +877,7 @@ be wrong, because none of your observability exists yet.
 | `go vet` | The `printf` analyzer catches a `%w` used outside `fmt.Errorf`; runs by default under `go test` |
 | `nilerr` / `nilnil` | Catches `return nil` after a non-nil error check, and `(nil, nil)` returns |
 | `log/slog` `[1.21]` | Structured error logging; `slog.LogValuer` renders an error as fields, `NewMultiHandler` `[1.26]` fans out |
-| `debug.Stack()` | The only way to keep the panic stack — the runtime discards it once `recover` returns |
+| `debug.Stack()` | Captures the current goroutine's stack. Save the panic stack in the deferred function before it returns |
 | `runtime/debug.SetPanicOnFault` | Turns an unexpected fault on a mapped address into a recoverable panic; for `mmap` code only |
 | `goroutineleak` profile `[1.27]` | GA; finds goroutines permanently blocked on a primitive — the leak that a swallowed panic often leaves behind |
 | Sentry / Rollbar | Wrap a recover to ship the panic value plus stack; use their `RecoverWithContext` at a request boundary |
@@ -906,8 +908,8 @@ does not: the deferred function is the closure, `handlePanic` is one frame deepe
 apart in a diff and behave completely differently, which is how the bug survives review.
 The safe shape is to invert it: write a helper that takes the work as a `func()`, defers
 its own inline recover closure, and then calls the work. `recover` outside any deferred
-context returns nil unconditionally, and a bare `defer recover()` whose result is unused is
-a compiler-accepted no-op.
+context returns nil unconditionally, and a bare `defer recover()` is a compiler-accepted no-op,
+because no deferred function makes the call.
 
 **Q: What does `%w` do that `%v` does not?**
 **Short:** It keeps a pointer to the original value so the result is inspectable, where `%v` only copies its text.
@@ -1181,7 +1183,7 @@ func (c *Consumer) run(ctx context.Context) {
             ev, err := parse(msg.Body)
             if err != nil {
                 log.Printf("parse failed: %v", err)
-                return                            // 2. message is dropped, never retried
+                return                            // 2. no ack or dead-letter record
             }
             if err := c.store.Save(ctx, ev); err != nil {
                 log.Printf("save failed: %v", err) // 3. every failure treated as retryable
@@ -1200,11 +1202,11 @@ Three incidents, in the order they hit production:
    panicked. There was no recover on the worker goroutine, so all 12 pods died within
    90 seconds as the poison message was redelivered. Downtime: 22 minutes.
 2. **A duplicate-key violation** from at-least-once delivery was nacked as a failure. The
-   same message was redelivered indefinitely, and by the time anyone looked, one message
-   had been retried 41,000 times, consuming 30% of the pool's Postgres connections.
-3. **A parse failure silently acked** — the `return` without a nack meant the message was
-   dropped after visibility timeout with no dead-letter record. 1,900 real payment events
-   were lost over 3 weeks with no trace.
+   same message returned after each visibility timeout. One message reached 41,000 retries, consuming 30% of the pool's Postgres connections.
+3. **A parse failure had no exit.** The branch returned without an ack or a dead-letter
+   record. The queue had no redrive policy. The message became visible again after each
+   visibility timeout. If no consumer deleted it, SQS deleted it when its retention period
+   ended. The team lost 1,900 payment events over 3 weeks. Only a log line showed the failure.
 
 **The redesign — classify first, then decide.**
 
@@ -1242,7 +1244,7 @@ func classify(err error) (retryable bool) {
     case errors.Is(err, ErrPermanent):
         return false
     case errors.Is(err, context.Canceled):
-        return false // we are shutting down, not failing
+        return true // we are shutting down: give the message back
     case errors.Is(err, context.DeadlineExceeded):
         return true
     case isUniqueViolation(err): // pgconn.PgError code 23505
@@ -1287,7 +1289,8 @@ func (c *Consumer) handle(ctx context.Context, msg Message) (err error) {
 **The dispatcher — the only place that decides ack, nack or dead-letter.**
 
 ```go
-func (c *Consumer) dispatch(ctx context.Context, msg Message) {
+// dispatch returns an error only for a broken dependency, never for a bad message.
+func (c *Consumer) dispatch(ctx context.Context, msg Message) error {
     err := c.handle(ctx, msg)
     switch {
     case err == nil:
@@ -1308,10 +1311,13 @@ func (c *Consumer) dispatch(ctx context.Context, msg Message) {
                 slog.String("reason", ve.Reason))
         }
         c.log.ErrorContext(ctx, "permanent failure, dead-lettering", attrs...)
-        c.dlq.Send(ctx, msg, err.Error())
+        if dlqErr := c.dlq.Send(ctx, msg, err.Error()); dlqErr != nil {
+            return fmt.Errorf("dead-letter %s: %w", msg.ID, dlqErr) // no ack: SQS keeps it
+        }
         msg.Ack() // acked so it stops being redelivered — the DLQ owns it now
         deadLettered.Inc()
     }
+    return nil
 }
 ```
 
@@ -1320,16 +1326,24 @@ func (c *Consumer) dispatch(ctx context.Context, msg Message) {
 ```go
 func (c *Consumer) Run(ctx context.Context) error {
     g, ctx := errgroup.WithContext(ctx)
-    g.SetLimit(32)
-
-    for msg := range c.in {
+    for range 32 {
         g.Go(func() error {
-            c.dispatch(ctx, msg) // dispatch never returns an error: it decides locally
+            for ctx.Err() == nil {
+                select {
+                case <-ctx.Done():
+                    return nil
+                case msg, ok := <-c.in:
+                    if !ok {
+                        return nil
+                    }
+                    if err := c.dispatch(ctx, msg); err != nil {
+                        return err
+                    }
+                }
+            }
             return nil
         })
     }
-    // Only infrastructure failures — a closed SQS client, a dead Kafka producer —
-    // reach Wait and stop the consumer.
     if err := g.Wait(); err != nil {
         return fmt.Errorf("consumer stopped: %w", err)
     }
@@ -1337,8 +1351,9 @@ func (c *Consumer) Run(ctx context.Context) error {
 }
 ```
 
-Note the deliberate split: per-message failures never reach `errgroup`, because a single bad
-webhook must not cancel the group's context and stop the other 31 workers. `errgroup`'s
+Each of the 32 workers can stop waiting for input on cancellation or channel close.
+Per-message failures stay inside `dispatch`, because a single bad
+webhook must not cancel the group's context and stop the other workers. `errgroup`'s
 first-error-cancels semantics are right for a fan-out where any failure invalidates the
 whole batch, and wrong for an independent-work loop. And because `errgroup` does not recover
 panics, the recover inside `handle` is what keeps a panicking message from ending the
@@ -1351,7 +1366,7 @@ process.
 | Pod restarts from a poison message | 12 pods, 22-minute outage | 0 — message dead-lettered in 40 ms |
 | Retries of a duplicate-key event | 41,000 | 0 — classified permanent, acked |
 | Postgres connections held by retries | 30% of the pool | under 2% |
-| Silently dropped events | 1,900 over 3 weeks | 0 — every permanent failure lands in the DLQ |
+| Silently dropped events | 1,900 over 3 weeks | Ack follows a successful dead-letter write |
 | Mean time to diagnose a failure | ~40 minutes of log grepping | one `field` / `reason` query in the log backend |
 | Places that decide ack vs nack | 4 (scattered `return`s) | 1 (`dispatch`) |
 

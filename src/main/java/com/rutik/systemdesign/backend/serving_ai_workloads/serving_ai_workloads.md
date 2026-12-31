@@ -52,7 +52,7 @@ For choosing where a model runs (managed API, serverless GPU, Kubernetes, or edg
 | WebSocket | Bidirectional | Framed messages | None — caller implements it | Only when the client must also push mid-stream (steering a generation, sending barge-in audio) — see [WebSockets & SSE](../websockets_and_sse/websockets_and_sse.md) for the general tradeoff |
 | gRPC server-streaming | Server → client (or bidi) | Protobuf messages over HTTP/2 | Client library retry policies | Internal service-to-service calls where the caller is already gRPC and wants typed messages and deadlines instead of text parsing |
 
-SSE wins the default slot for one practical reason: it rides on plain HTTP, so every intermediary that already understands HTTP/1.1 keep-alive or HTTP/2 multiplexing works with it, and the browser's reconnect-with-`Last-Event-ID` semantics give resumability for free. WebSocket and raw NDJSON both require the caller to hand-roll reconnection and resume logic.
+SSE runs over HTTP/1.1 or HTTP/2. The browser reconnects with `Last-Event-ID` after it receives an event ID. To resume, the server must store and replay the missed events. WebSocket and raw NDJSON both require the caller to hand-roll reconnection and resume logic.
 
 ### 4.2 Batching, from the caller's point of view
 
@@ -230,10 +230,12 @@ def admission_bound(completion_rate_rps: float, max_wait_s: float) -> int:
 
 
 assert admission_bound(completion_rate_rps=8, max_wait_s=4) == 32
-assert admission_bound(completion_rate_rps=12, max_wait_s=4) == 48  # the case study's bound, §14
+assert admission_bound(completion_rate_rps=12, max_wait_s=4) == 48
 ```
 
 ### 6.2 Bounded admission queue with `429` and `Retry-After`
+
+This semaphore caps admitted requests, including active streams. The number of waiting requests is at most the cap minus the number of requests already streaming.
 
 ```java
 @RestController
@@ -241,7 +243,7 @@ public class GenerationController {
 
     // ponytail: a single Semaphore models the admission bound; swap for a
     // per-tenant weighted scheduler (§4.3) only once a second tenant exists.
-    private final Semaphore admissionSlots = new Semaphore(32); // matches Little's Law bound above
+    private final Semaphore admissionSlots = new Semaphore(32);
 
     @PostMapping(value = "/v1/generate", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<?> generate(@RequestBody GenerationRequest req) {
@@ -250,7 +252,7 @@ public class GenerationController {
                 .header(HttpHeaders.RETRY_AFTER, "2")
                 .body(Map.of(
                     "error", "queue_full",
-                    "message", "Admission queue is at capacity, retry shortly"));
+                    "message", "Admission limit reached, retry shortly"));
         }
         // Slot held for the life of the stream; released in the emitter's
         // completion/error/timeout callbacks below (§6.3 shows the emitter).
@@ -276,7 +278,7 @@ public class SseGenerationController {
             HttpServletResponse response) {
 
         response.setHeader("X-Accel-Buffering", "no"); // nginx: forward chunks immediately
-        SseEmitter emitter = new SseEmitter(300_000L);  // 300s: matches worst-case generation time (§6.6)
+        SseEmitter emitter = new SseEmitter(330_000L);
 
         // Resume: replay anything the client missed since Last-Event-ID
         long resumeFrom = lastEventId != null ? Long.parseLong(lastEventId) : 0L;
@@ -394,7 +396,7 @@ Metering on estimated-then-reconciled tokens, rather than a flat per-request cou
 | Quantity | Typical value | Why it matters |
 |---|---|---|
 | Load balancer idle timeout (AWS ALB default) | 60 seconds | A generation running past 60s with no bytes sent gets killed by the LB unless heartbeats (§6.3) or genuine token flow keep the connection active |
-| Worst-case single generation | 60–300 seconds | Sets the emitter/stream timeout — must exceed this, not the LB's default |
+| Worst-case single generation | 60-300 seconds | Set the emitter timeout above the longest generation. The example uses 330 seconds |
 | Target p50 TTFT | 200–800 ms | The number that actually correlates with perceived responsiveness; distinct from total completion time |
 | TPOT (time per output token) budget | 20–50 ms/token | The steady-state streaming cadence after the first token; a separate SLO from TTFT (§10 covers conflating the two) |
 | SSE heartbeat interval | 15–25 seconds | Must be well under the tightest idle timeout in the path (proxy, LB, corporate firewall) |
@@ -423,7 +425,7 @@ Metering on estimated-then-reconciled tokens, rather than a flat per-request cou
 
 | Transport | Strength | Cost |
 |---|---|---|
-| SSE | Plain HTTP, browser auto-reconnect, resumable via `Last-Event-ID` | Server-to-client only; text payloads |
+| SSE | Plain HTTP, browser auto-reconnect, resume with `Last-Event-ID` and server replay | Server-to-client only; text payloads |
 | WebSocket | True bidirectional, lowest per-message overhead once open | Manual reconnect/resume logic; needs sticky sessions or pub/sub fan-out at scale |
 | Long polling | Works through any proxy or firewall | One HTTP round-trip per chunk; the worst fit for token-by-token output |
 | gRPC server-streaming | Typed messages, built-in deadlines, HTTP/2 multiplexing | Needs a gRPC-aware client; awkward directly from a browser |
@@ -565,8 +567,8 @@ Every Responses API stream event carries a `sequence_number`, and the client sho
 llm-d, a CNCF Sandbox project, runs vLLM or SGLang as separate prefill and decode pools on Kubernetes and supplies an inference scheduler that acts as the Inference Extension's Endpoint Picker, choosing a decode pod and whether a remote prefill is needed. NVIDIA Dynamo, Apache 2.0 with a Rust core, fronts vLLM, SGLang, or TensorRT-LLM workers with a KV-aware router, independently scaled prefill and decode pools, and a KV Block Manager that offloads cache to CPU, SSD, or remote storage. Both move KV blocks between GPUs over NIXL. They optimize placement and KV reuse, not fairness: neither replaces a bounded admission queue with `429` and `Retry-After`, per-tenant token budgets, or cancellation that reaches both the prefill and decode hop when the client disconnects, so those stay in the gateway or service in front.
 
 **Q: Why is max_num_seqs in a model server like vLLM not the same knob as this module's HTTP-layer admission queue bound?**
-**Short:** One bounds concurrent sequences inside the engine; the other bounds requests waiting before they even reach it.
-`max_num_seqs` caps how many sequences vLLM's continuous batching scheduler will hold concurrently, and it is itself a ceiling rather than a guaranteed concurrency level, since available KV-cache memory can leave true concurrency lower. The HTTP-layer admission queue in this module sits in front of that entirely — it decides which requests are even forwarded to the model server at all. Sizing only one of the two bounds and leaving the other unbounded just moves the unbounded-queue problem from §10 to whichever layer was left unguarded.
+**Short:** The engine caps concurrent sequences, and the HTTP semaphore caps all admitted requests, including active streams.
+`max_num_seqs` caps how many sequences vLLM's continuous batching scheduler will hold concurrently, and it is itself a ceiling rather than a guaranteed concurrency level, since available KV-cache memory can leave true concurrency lower. The HTTP semaphore decides which requests enter the system. Each admitted request holds a permit until its stream ends. Sizing only one of the two bounds and leaving the other unbounded just moves the unbounded-queue problem from §10 to whichever layer was left unguarded.
 
 **Q: Why is a semantic/prompt cache a bigger lever on TTFT for AI-workload serving than a normal HTTP response cache would be for a typical API?**
 **Short:** Generation is expensive per request, so even a partial cache hit meaningfully cuts prefill cost and TTFT.
@@ -664,9 +666,7 @@ public void handle(GenerationRequest req) {
 **The fix:**
 
 ```java
-// FIXED: bounded via Semaphore sized from Little's Law (§6.1),
-// rejects fast once the pool's real capacity is exceeded
-private final Semaphore admissionSlots = new Semaphore(48); // 12 req/s * 4s target max wait
+private final Semaphore admissionSlots = new Semaphore(48);
 
 public ResponseEntity<?> handle(GenerationRequest req) {
     if (!admissionSlots.tryAcquire()) {
@@ -682,12 +682,14 @@ public ResponseEntity<?> handle(GenerationRequest req) {
 
 | Metric | Before (unbounded) | After (bounded at 48) |
 |---|---|---|
-| Queue depth at peak | ~36,000 | Capped at 48 |
-| p50 TTFT for admitted requests | Undefined — many never got a first token | About 4s, the target wait the bound was sized for (48 / 12 req/s), plus prefill |
+| Queue depth at peak | ~36,000 | At most 48 minus the number of active requests (36 if 12 are active) |
+| p50 TTFT for admitted requests | No measurement in this example | No measurement in this example |
 | Requests rejected outright | 0 (all accepted, then failed via timeout/crash) | ~56% during the 40-minute peak (15 of every 27 arrivals), each with an immediate `429` and `Retry-After` |
 | Gateway availability during peak | Total outage (~6 minutes of full unresponsiveness) | No outage — rejected requests failed fast and cleanly |
 | Client-visible failure mode | Silent hang, then dropped connection, no error detail | Explicit `429` with a retry hint |
 
-The fix did not add capacity — the pool was still only 12 requests/second — it changed the failure mode from "everyone eventually times out or the whole gateway dies" to "15 of every 27 requests get an honest, immediate, actionable rejection while the other 12 get a bounded wait." An honest `429` is a strictly better outcome than a silent hang for every party involved: the caller can retry intelligently, and the gateway never enters the death spiral that an unbounded queue's memory growth caused.
+The pool still completes 12 requests per second. At 27 arrivals per second, the other 15 get an immediate `429` with a retry hint. The admission cap limits memory use for waiting requests.
+
+At a steady 12 completions per second, a request at the back of a 36-request queue waits about 3 seconds before prefill. Measure TTFT across admitted requests to get its p50.
 
 **Follow-up.** The bound of 48 was a static number chosen from the pool's steady-state rate at the time; it was later replaced with a bound recalculated on a rolling window of the pool's actual completion rate, so a KEDA-driven scale-up of the replica pool (§7) automatically raises the admission bound rather than leaving it capped at a number sized for the old, smaller pool.

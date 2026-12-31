@@ -156,7 +156,7 @@ Research shows multi-turn critique dramatically improves reasoning quality (Soci
 ```
   P(k of N correct)  =  sum over j >= k  of  C(N,j) x p^j x (1-p)^(N-j)
 
-    k = ceil(N/2)   majority        k = N   unanimity
+    k = floor(N/2) + 1   majority        k = N   unanimity
 ```
 
 **Stated plainly.** "Raising the agreement bar makes the verdicts you *do* get more trustworthy, and makes you get far fewer of them."
@@ -172,7 +172,7 @@ That trade is the whole point. A threshold is not a quality dial — it is a dia
 | `rho` | Correlation between agents' errors. 0 = independent, 1 = identical |
 | `N_eff` | `N / (1 + (N-1) x rho)` — how many *genuinely independent* votes you have |
 
-**Walk one example.** Five agents, each 70% accurate, independent:
+**Walk one example.** Five independent agents each have 70% accuracy and choose between two answers:
 
 ```
    j    C(5,j)     p^j        (1-p)^(5-j)      term
@@ -180,13 +180,13 @@ That trade is the whole point. A threshold is not a quality dial — it is a dia
    4       5      0.2401        0.3000        0.3602
    5       1      0.16807       1.0000        0.1681
 
-   threshold          reached when      P(threshold met AND correct)   escalation rate
-   majority  k = 3      j >= 3                    0.837                     16.3%
-   supermaj. k = 4      j >= 4                    0.528                     47.2%
-   unanimity k = 5      j  = 5                    0.168                     83.2%
+   threshold          correct verdict    wrong verdict    fallback
+   majority  k = 3         83.692%          16.308%          0%
+   supermaj. k = 4         52.822%           3.078%         44.100%
+   unanimity k = 5         16.807%           0.243%         82.950%
 ```
 
-The majority row is the 5-agent majority vote: `0.700 -> 0.837`, a 13.7-point gain — and note that this gain is *derived*, not measured, so it is the number to expect only when the independence assumption below actually holds. But read the unanimity row before reaching for a stricter threshold — demanding all five agree yields a verdict on only 16.8% of inputs and dumps the other 83% onto whatever your fallback is. If that fallback is "default to most recent proposal," you have built an expensive five-agent system that behaves like a single agent five times out of six.
+The majority row is the 5-agent majority vote: `0.700 -> 0.837`, a 13.7-point gain — and note that this gain is *derived*, not measured, so it is the number to expect only when the independence assumption below actually holds. Unanimity returns a verdict on 17.05% of inputs in this binary example. The fallback rate may differ when incorrect votes can split among several answers. If the fallback chooses the most recent proposal, measure that proposal’s accuracy on the split-vote cases.
 
 **Why correlation destroys this table — and is the real story behind sycophantic collapse.** Every number above assumes the five agents fail *independently*. Five instances of the same base model with the same prompt do not:
 
@@ -198,7 +198,7 @@ The majority row is the 5-agent majority vote: `0.700 -> 0.837`, a 13.7-point ga
    0.8     5 / (1 + 4 x 0.8)  =  1.19        one agent, billed five times
 ```
 
-At `rho = 0.8` you are paying 5x for 1.19 independent votes, and the majority vote confidently ratifies the shared error — the vote *looks* like strong evidence precisely because the agents agreed. This is why the mitigations are all attacks on `rho` rather than on `N`: temperature diversity, different base models, blind debate (hiding confidence scores so agents cannot anchor on each other), and enforced devil's-advocate roles. Adding a sixth clone raises `N` and does nothing to `N_eff`. Also note the sharp limit at `p < 0.5`: voting drives the outcome toward the model's most common answer, so when that answer is wrong, more agents make the system *more* confidently wrong.
+At `rho = 0.8` you are paying 5x for 1.19 independent votes, and a majority vote can ratify a shared error. The vote *looks* like strong evidence because the agents agreed. This is why the mitigations are all attacks on `rho` rather than on `N`: temperature diversity, different base models, blind debate (hiding confidence scores so agents cannot anchor on each other), and enforced devil's-advocate roles. At this correlation, a sixth agent raises N_eff from about 1.19 to 1.20. Also note the sharp limit at `p < 0.5`: voting drives the outcome toward the model's most common answer, so when that answer is wrong, more agents make the system *more* confidently wrong.
 
 ### 4.3 Hierarchical Multi-Agent
 
@@ -681,7 +681,7 @@ Agents:
      Output: final polished documentation
 
 Orchestration: LangGraph with typed state
-Parallelism: Agents 1 and 2 run in parallel; agent 3 waits for both
+Dependencies: Agent 2 uses Agent 1’s analysis. Agent 3 uses both outputs.
 Human gate: If Reviewer scores < 7/10, escalate to human editor
 ```
 
@@ -693,12 +693,12 @@ Human gate: If Reviewer scores < 7/10, escalate to human editor
 
 ---
 
-**Additional war story — Orchestrator-worker deadlock in automated code review pipeline:**
+**Code review worker follow-up**
 
-A ChatDev-style multi-agent code review system had three workers (security agent, style agent, logic agent) reporting results to an orchestrator agent that synthesized a final review. When the security agent returned a finding that required the logic agent to re-analyze a function, the orchestrator sent a task back to the logic agent. However, the logic agent was designed as a stateless worker that could only receive tasks from a queue — it had no mechanism to receive a mid-workflow re-task from the orchestrator. The orchestrator waited indefinitely; the pipeline deadlocked. Detection: 15-minute timeout alert firing 3x per day.
+The orchestrator calls a follow-up method when the security review asks for deeper analysis. The worker has no such method, so this example raises AttributeError. The fix calls the analysis method with added context.
 
 ```python
-# BROKEN: worker has no re-entry point — orchestrator blocks waiting for re-analysis
+# BROKEN: the follow-up method is missing
 class LogicAgent:
     def analyze(self, code: str) -> dict:
         # One-shot: no mechanism to receive follow-up task from orchestrator
@@ -709,7 +709,6 @@ class Orchestrator:
         security_result = self.security_agent.analyze(code)
         logic_result = self.logic_agent.analyze(code)
         if security_result["requires_logic_review"]:
-            # BUG: logic_agent.re_analyze() does not exist — deadlock
             deeper_result = self.logic_agent.re_analyze(
                 code, context=security_result["flagged_lines"]
             )

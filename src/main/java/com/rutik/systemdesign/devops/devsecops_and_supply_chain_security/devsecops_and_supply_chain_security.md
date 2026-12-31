@@ -26,7 +26,7 @@ For cargo-deny, cargo-vet and cargo-auditable in a Rust build, see [Rust Build, 
 
 **Mental model**: Think of an artifact as a sealed package with a notarized chain-of-custody slip. Each handoff (commit, build, scan, sign) adds a tamper-evident stamp, and the consumer at the end verifies the entire chain before opening the box. If any stamp is missing or forged, the box is rejected at the door, not after it's already on the shelf.
 
-**Why it matters**: An attacker who can inject one malicious line into a widely used dependency reaches thousands of downstream consumers at once. Catching that injection at deploy time is too late — by then it has been built, signed by your own pipeline, and trusted. The only defense is verifiable provenance at every step plus enforcement that fails closed.
+**Why it matters**: An attacker who can inject one malicious line into a widely used dependency reaches thousands of downstream consumers at once. Catching that injection at deploy time is too late — by then it has been built, signed by your own pipeline, and trusted. Verify provenance at each step and block artifacts that fail the policy. An independent rebuild can check whether another builder produces the same artifact.
 
 **Key insight**: **You cannot trust an artifact you cannot trace.** A green CI run proves your tests passed; it proves nothing about whether the binary in production is the one that emerged from that pipeline. Provenance and signatures convert "I think this is safe" into "I can cryptographically prove this is the artifact my hardened builder produced from this exact commit."
 
@@ -282,7 +282,7 @@ permissions:
   packages: write    # push to this repo's registry path only
 ```
 
-**Dependency pinning** closes the typosquat and dependency-confusion gap. Lockfiles must pin to a digest or exact version with an integrity hash, never a floating range. A `package.json` entry of `"left-pad": "^1.0.0"` lets a hijacked 1.9.9 land silently; the `package-lock.json` integrity hash (`sha512-...`) is what actually protects you, so the lockfile must be committed and CI must run `npm ci` (lockfile-strict), not `npm install`.
+**Dependency pinning** prevents later substitution of a locked package. Check the package name and registry before you pin it. Lockfiles must pin to a digest or exact version with an integrity hash, never a floating range. A `package.json` entry of `"left-pad": "^1.0.0"` lets a hijacked 1.9.9 land silently; the `package-lock.json` integrity hash (`sha512-...`) is what actually protects you, so the lockfile must be committed and CI must run `npm ci` (lockfile-strict), not `npm install`.
 
 **Trusted publishing** removes the long-lived registry token from the publishing side. The package registry (npm, PyPI) trusts one named CI workflow through OIDC: the CI run presents its identity token, and the registry returns a short-lived publish credential bound to that repo and workflow, so no npm or PyPI token exists on a maintainer laptop or in CI secrets to steal. npm needs CLI 11.5.1+ and Node 22.14.0+, accepts GitHub Actions, GitLab CI/CD, and CircleCI cloud runners, and attaches Sigstore provenance automatically when publishing a public package from a public repo on GitHub Actions or GitLab. After enabling it, set the package's publishing access to "Require two-factor authentication and disallow tokens" so a stolen token cannot publish at all.
 

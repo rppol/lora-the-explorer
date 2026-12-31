@@ -55,10 +55,7 @@ it in units of *tool definitions*, and the two counts diverge fast.
       32 x 8 = 256 tool definitions  ->  5x past the threshold
 ```
 
-That is the trap. At 32 connected servers, a catalogue stays under 50 tools only if the average
-server exposes fewer than two — and a Snowflake or JIRA wrapper exposes a dozen on its own. The
-platform in §14 was structurally past the threshold from the day it connected its tenth server,
-regardless of how carefully any individual team scoped its own tools.
+A 32-server catalogue stays at or below 50 tools if servers average at most 1.56 tools. At eight tools per server, the catalogue exceeds 50 on server seven.
 
 **Why the prefixing rule is load-bearing here and not merely tidy.** With `catalogue_size` in the
 hundreds, the probability that two servers independently expose a `search`, `query`, `list`, or
@@ -127,7 +124,7 @@ sequenceDiagram
     C->>S: close transport (stdio: close stdin · HTTP: close conn / DELETE session)
 ```
 
-Initialize exactly once per connection; everything after the handshake is request/response plus server-pushed notifications — `list_changed` is the only signal that invalidates the cached tool list. Note the ending: MCP defines no `shutdown` request or `exit` notification, so the client tears the session down at the transport layer.
+For 2025-11-25, initialize once when the protocol session starts; a Streamable HTTP session can span several HTTP connections. Refresh the tool list on a `list_changed` notification where supported. Close the session through the transport. The 2026-07-28 revision carries version and client capabilities on each request.
 
 ### Multi-Server Architecture
 
@@ -616,8 +613,7 @@ Daily impact, which is what makes it worth fixing rather than tolerating:
 Nine thousand calls a day, every one of them dramatically slow, and the headline latency metric
 reports green. **The rule this generalizes to: a single bad backend among `N` is undetectable in
 `P(x)` whenever `1/N < (100-x)/100`** — so the more servers you aggregate, the deeper into the
-tail you must look to see any one of them. At 32 servers you need P99; at 200 servers even P99
-hides an individual offender and only per-server breakdowns work.
+tail you must look to see any one of them. At 32 equally used servers, P97 can include a slow server. At 200, P99.9 can include one. Use a per-server breakdown to identify it.
 
 That is precisely why the architecture logs `(server name, tool, latency)` per call rather than
 a single global histogram. The aggregate percentile answers "is the platform healthy"; only the

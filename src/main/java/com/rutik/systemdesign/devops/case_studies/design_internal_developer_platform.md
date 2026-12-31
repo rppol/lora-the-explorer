@@ -12,13 +12,13 @@
 
 **Mental model.** Three planes stacked on each other:
 
-1. **Discovery plane** — the software catalog: a graph of every service, API, resource, team, and dependency (4000 entities). Answers "what exists and who owns it."
+1. **Discovery plane** — the software catalog: a graph of every service, API, resource, team, and dependency (about 6,000 entities). Answers "what exists and who owns it."
 2. **Creation plane** — the scaffolder: golden-path templates that emit a Git repo, CI pipeline, infra XR, and catalog registration in one transaction. Answers "make me a new thing the right way."
 3. **Provisioning plane** — the infra control plane (Crossplane): declarative composite resources (XRs) reconciled into live cloud resources. Answers "give me a database / queue / bucket without a ticket."
 
 The portal (Backstage) is the windshield over all three. If you only build the windshield, you have a wiki. The engineering is in the reconciliation underneath.
 
-**Why this system exists.** At 2000 engineers and 4000 services, the bottleneck is no longer compute — it is *coordination*. Without an IDP, every new service is a 6–9 day scavenger hunt across Confluence pages, Slack pings to the platform team, hand-copied Terraform, and a CODEOWNERS file nobody updates. Cognitive load is the tax. An IDP amortizes that tax: the platform team encodes the "right way" once into a template and a composition, and 2000 engineers consume it self-service in under 25 minutes. The shift is from *ticket-ops* (humans translating intent to infra) to *platform-as-product* (intent declared, machines reconcile). See [`../platform_engineering_and_idp/platform_engineering_and_idp.md`](../platform_engineering_and_idp/platform_engineering_and_idp.md) for the discipline framing.
+**Why this system exists.** At 2,000 engineers and about 2,600 Components, the bottleneck is no longer compute — it is *coordination*. Without an IDP, every new service is a 6–9 day scavenger hunt across Confluence pages, Slack pings to the platform team, hand-copied Terraform, and a CODEOWNERS file nobody updates. Cognitive load is the tax. An IDP amortizes that tax: the platform team encodes the "right way" once into a template and a composition, and 2000 engineers consume it self-service in under 25 minutes. The shift is from *ticket-ops* (humans translating intent to infra) to *platform-as-product* (intent declared, machines reconcile). See [`../platform_engineering_and_idp/platform_engineering_and_idp.md`](../platform_engineering_and_idp/platform_engineering_and_idp.md) for the discipline framing.
 
 ---
 
@@ -26,7 +26,7 @@ The portal (Backstage) is the windshield over all three. If you only build the w
 
 ### Functional Requirements
 
-- **Software catalog**: ingest and index 4000 entities (Components, APIs, Resources, Systems, Domains, Groups, Users). Surface ownership, dependencies, lifecycle, docs, and runtime links per entity.
+- **Software catalog**: ingest and index about 6,000 entities (Components, APIs, Resources, Systems, Domains, Groups, Users). Surface ownership, dependencies, lifecycle, docs, and runtime links per entity.
 - **Golden-path scaffolding**: self-service templates that generate a new service (repo + CI + Helm chart + infra XR + catalog registration) end-to-end. Target: a new service is live in CI in **under 25 minutes** vs the pre-IDP baseline of **6–9 business days**.
 - **Self-service infrastructure**: developers request infra (Postgres, S3 bucket, SQS queue, Redis, K8s namespace) through the portal; resources provisioned in **under 10 minutes** without a platform-team ticket.
 - **TechDocs**: docs-as-code rendered per entity from Markdown in the service repo, searchable, always co-located with the code.
@@ -58,7 +58,7 @@ The portal (Backstage) is the windshield over all three. If you only build the w
 
 ## 2. Scale Estimation
 
-**Population.** 2000 engineers, ~200 teams (avg 10 engineers/team), 4000 catalog entities.
+**Population.** 2000 engineers, ~200 teams (avg 10 engineers/team), about 6,000 catalog entities.
 
 **Entity breakdown** (typical ratios at this scale):
 
@@ -70,20 +70,21 @@ Systems                              ~130   (3.25%)
 Domains                               ~20   (0.5%)
 Groups (teams)                       ~200   (5%)
 --------------------------------------------------
-Catalog total (modeled entities)     ~4000  (100%)
-Users                                ~2000  (separate identity entities, excluded above)
+Subtotal without Users              ~4,000 (100%)
+Users                               ~2,000
+Catalog total                       ~6,000
 ```
 
-**Catalog refresh load.** Backstage refreshes each entity on a schedule (`catalog.processingInterval`; the default is randomized between 100 s and 150 s, and we set 600 s for stability at scale — the catalog jitters whatever you configure to spread load). With 4000 entities and a 10-minute target freshness:
+**Catalog refresh load.** Backstage refreshes each entity on a schedule (`catalog.processingInterval`; the default is randomized between 100 s and 150 s, and we set 600 s for stability at scale — the catalog jitters whatever you configure to spread load). With 6,000 entities and a 10-minute target freshness:
 
 ```
-Refresh rate = 4000 entities / 600 s = ~6.7 entity-processings/sec
+Refresh rate = 6,000 entities / 600 s = 10 entity-processings/sec
 Each processing = 1 source fetch (Git/HTTP) + parse + DB upsert + relation rebuild
-At p95 ~300 ms/processing -> ~2 concurrent processors sustain it.
+At p95 ~300 ms/processing -> 3 concurrent processors sustain it in this model.
 We provision 7 processing threads for headroom + burst (mass re-ingest).
 ```
 
-A full re-ingest (e.g., after a processor bug fix) must drain 4000 entities. At 7 threads × ~3.3 entities/sec/thread = 23/sec → **~2.9 min** to fully reconcile the catalog. Acceptable.
+A full re-ingest (e.g., after a processor bug fix) must process 6,000 entities. At 7 threads × ~3.3 entities/sec/thread = 23/sec → **~4.3 min** to fully reconcile the catalog. Acceptable.
 
 **Scaffolder runs.** Empirically about one new service per engineer every two years across the whole population — active builders do several a year, most engineers none — plus library/infra scaffolds:
 
@@ -107,14 +108,14 @@ AWS provider poll 10 min (default) -> 1800 MRs / 600s = 3 reconciles/sec steady-
 **Backstage backend DB size.** PostgreSQL stores entities + relations + refresh state + search index + scaffolder task history:
 
 ```
-Entity rows           ~4000 x ~8 KB (spec+metadata+status JSON)  = ~32 MB
-Relations             ~4000 x avg 6 edges x ~200 B               = ~5 MB
-final_entities (proc) ~2x entity raw                             = ~64 MB
+Entity rows           ~6,000 x ~8 KB (spec+metadata+status JSON) = ~48 MB
+Relations             ~6,000 x avg 6 edges x ~200 B              = ~7 MB
+final_entities (proc) ~2x entity raw                             = ~96 MB
 search index rows     ~50k tokens                                = ~30 MB
 scaffolder_tasks      ~5000/yr x 3 yr x ~20 KB (logs)            = ~300 MB
 refresh_state + locks                                            = ~20 MB
 ------------------------------------------------------------------------
-Total active dataset                                             ~= 450 MB - 1.5 GB
+Total active dataset                                             ~= 500 MB - 1.5 GB
 ```
 
 Tiny. A `db.r6g.large` (2 vCPU / 16 GB) is overprovisioned — the constraint is *write contention* on the refresh loop, not data volume.
@@ -596,9 +597,11 @@ spec:
               - type: FromCompositeFieldPath
                 fromFieldPath: metadata.name           # Secret name = XR name, same namespace
                 toFieldPath: spec.writeConnectionSecretToRef.name
+    - step: configure-rds
+      functionRef: { name: function-configure-rds }
 ```
 
-A second pipeline step — a custom Composition Function in Go — carries the logic the patch DSL cannot express, e.g. deriving `instanceClass` from `size` and pinning safety defaults:
+Build and publish a Crossplane Function package for the Go function below. Install it with a `Function` object named `function-configure-rds` and set `spec.package` to the published package reference. The second pipeline step uses it to set the instance class for the requested size and keep the instance private.
 
 ```go
 // fn.go -- a Crossplane composition function, runs as a step in the composition pipeline
@@ -749,7 +752,7 @@ Coupling RBAC to the catalog's `spec.owner` field is why §4.2's ownership gate 
 
 - **Decision**: Single logical catalog backend (one Postgres) with org-scan discovery, not per-team federated catalogs.
 - **Alternatives**: Federated/sharded catalogs per domain stitched at query time.
-- **Rationale**: 4000 entities is small (≤1.5 GB). The graph value comes from *cross-team* relations (dependencies span teams); federation breaks the graph. One catalog = one consistent dependency graph.
+- **Rationale**: About 6,000 entities fit in the modeled dataset. The graph value comes from *cross-team* relations (dependencies span teams); federation breaks the graph. One catalog = one consistent dependency graph.
 - **Consequences**: The refresh loop is a shared bottleneck; a misbehaving processor (e.g., a slow custom provider) can stall ingestion for everyone (see §8 runbook). Mitigate with processing concurrency and per-source error isolation.
 
 ### Decision 5 — Push vs pull catalog ingestion
@@ -866,20 +869,20 @@ Portal (RED):
   http_request_duration_seconds{route,method}     # p95 < 500ms SLI
   http_requests_total{route,status}
 Catalog:
-  catalog_entities_count{kind}                     # ~4000 total
+  catalog_entities_count{kind}                     # ~6,000 total
   catalog_processing_duration_seconds              # refresh loop health
   catalog_stitching_queue_length                   # backlog -> stalled ingestion
   catalog_processed_errors_total{source}           # per-source isolation
 Scaffolder:
   scaffolder_task_count{template,status}
-  scaffolder_task_duration_seconds{template}       # < 25 min onboarding SLI
+  scaffolder_task_duration_seconds{template}       # scaffolder task duration
 Provisioning (Crossplane):
   crossplane_managed_resource_ready{kind}          # 0 = stuck XR
   crossplane_reconcile_duration_seconds
   upbound_provider_aws_api_errors_total            # throttle/quota signal
 ```
 
-PromQL for the onboarding SLI (fraction of scaffolds completing < 25 min):
+This query measures the fraction of completed scaffold tasks at or below 25 minutes. For the onboarding SLI, join each service request to its first successful CI run and measure from request to CI completion.
 
 ```promql
 sum(rate(scaffolder_task_duration_seconds_bucket{le="1500",status="completed"}[1d]))
@@ -911,13 +914,13 @@ sum(rate(scaffolder_task_duration_seconds_count{status="completed"}[1d]))
 - *Symptom*: `http_request_duration_seconds` p95 over SLO; engineers report slow catalog pages.
 - *Diagnosis*: Trace shows time in catalog DB queries (missing index after a schema migration, or a huge fan-out relation query) or a frontend bundle bloat from a newly added plugin. Check Postgres slow-query log and the bundle size diff.
 - *Mitigation*: Add the missing index; enable read replica for catalog queries; lazy-load the heavy plugin chunk; cache entity pages at the CDN.
-- *Resolution*: Add a bundle-size budget check to the portal CI; load-test catalog queries against a 4000-entity fixture in CI.
+- *Resolution*: Add a bundle-size budget check to the portal CI; load-test catalog queries against a 6,000-entity fixture in CI.
 
 ---
 
 ## 9. Common Pitfalls & War Stories
 
-**1. The orphaned-service epidemic ($430k/yr in misrouted incidents).** A team shipped the BROKEN template from §4.2 — free-text owner, optional. Within 8 months, **310 of ~2600 services (12%)** had unresolvable owners. When `ledger-api` went down at 02:40, the dependency page showed three downstream services with no owner; the incident bounced across three teams for 90 minutes before someone with tribal knowledge intervened. Aggregated across the year: an estimated **2 extra hours of recovery time on ~40 incidents involving orphaned services × ~3 responders × $90/hr blended ≈ $22k direct**, plus an internal post-incident review pegged customer-facing downtime cost at roughly **$430k/yr**. Fix: the §4.2 `OwnerPicker` + CI ownership gate; a one-time backfill campaign (catalog query for `spec.owner == null`) re-homed all 310.
+**1. The orphaned-service epidemic ($430k/yr in misrouted incidents).** A team shipped the BROKEN template from §4.2 — free-text owner, optional. Within 8 months, **310 of ~2600 services (12%)** had unresolvable owners. When `ledger-api` went down at 02:40, the dependency page showed three downstream services with no owner; the incident bounced across three teams for 90 minutes before someone with tribal knowledge intervened. Aggregated across the year: an estimated **2 extra hours of recovery time on ~40 incidents involving orphaned services × ~3 responders × $90/hr blended ≈ $22k direct**, plus an internal post-incident review pegged customer-facing downtime cost at roughly **$430k/yr**. Fix: the §4.2 `OwnerPicker` + CI ownership gate; a catalog scan found entries with missing owners or owner references that did not resolve to a Group. The backfill assigned all 310 entries to teams.
 
 **2. The catalog refresh meltdown (4-hour platform-wide stall).** A team added a custom entity provider that called an internal HR API synchronously to enrich `Group` entities. The HR API got slow (800 ms → 12 s). With the default processing concurrency, the slow provider consumed all processing threads; the *entire* catalog stopped refreshing for everyone. For **~4 hours**, every team's catalog was stale — scaffolder `OwnerPicker`s went empty, blocking ~12 in-flight onboards. Lost: **~12 engineers × ~3 hrs blocked ≈ 36 engineer-hours (~$3.2k)** plus a credibility hit. Fix: timeout + circuit-breaker around custom providers; per-source isolation (Runbook 1). Supply-chain hardening for plugin code is covered in [`cross_cutting/supply_chain_security_pipeline.md`](cross_cutting/supply_chain_security_pipeline.md).
 
@@ -939,14 +942,14 @@ The backend is gated by the **catalog refresh loop**, not page QPS. Sizing formu
 
 ```
 required_processing_throughput = entity_count / freshness_target_seconds
-                               = 4000 / 600 = 6.7 entities/sec
+                               = 6,000 / 600 = 10 entities/sec
 
 threads_needed = required_throughput / per_thread_throughput
 per_thread_throughput ~= 1 / p95_processing_latency = 1 / 0.3s = 3.3 entities/sec/thread
-threads_needed = 6.7 / 3.3 ~= 2  (provision 7 for burst + re-ingest)
+threads_needed = 10 × 0.3 ~= 3  (provision 7 for burst + re-ingest)
 
 full_reingest_time = entity_count / (threads x per_thread_throughput)
-                   = 4000 / (7 x 3.3) ~= 173s ~= 2.9 min
+                   = 6,000 / (7 x 3.3) ~= 260s ~= 4.3 min
 ```
 
 CPU: catalog processing is I/O-bound (Git fetch + DB upsert). 2 vCPU per backend replica handles steady state; run **2 replicas** for HA (stateless; only the DB is shared).
@@ -999,7 +1002,7 @@ The infra is a **rounding error (~$1.1k/mo) against the team cost (~$50k/mo)** �
 Because the durable engineering value is the reconciliation loop, not the UI. A portal that only displays links is a wiki that rots; a control plane takes a declarative intent (an XR, a `catalog-info.yaml`) and *continuously converges* real-world state to match it — self-healing drift, re-deriving the catalog from Git, re-provisioning lost resources. The UI is the cheap, replaceable layer; if you remove the reconciliation underneath, you have a directory, not a platform.
 
 **Q: How do you onboard a new service in under 25 minutes when it used to take 6–9 days?**
-You collapse a multi-team handoff chain into one declarative transaction. The scaffolder template emits, in one run, the repo + CI pipeline + Helm chart + infra XR + catalog registration — all the artifacts a human used to chase across teams. The old 6–9 days was *coordination latency* (tickets, Slack, waiting on the platform team), not work time; encoding the "right way" once into a template removes the humans from the critical path. The remaining ~25 min is just CI building and Crossplane provisioning.
+One scaffolder run publishes the repo, opens the optional infra PR, and registers the service. If a later step fails, the repo can remain. Provisioning starts after a separate merge of the infra PR. The old 6–9 days was *coordination latency* (tickets, Slack, waiting on the platform team), not work time; encoding the "right way" once into a template removes the humans from the critical path. The onboarding timer ends when the first CI run passes.
 
 **Q: Why Crossplane over wrapping Terraform behind the portal?**
 Continuous reconciliation and a typed, narrow API. Terraform-in-CI applies only when triggered, so drift (someone changing a resource in the console) persists until the next apply, and concurrent applies across 200 teams turn state-file locking into a coordination bottleneck. Crossplane compares every resource with the cloud on a timer (10 minutes by default in the AWS provider), self-heals drift, and exposes infra as a validated K8s API (XRD plus a namespaced XR) with RBAC, GitOps, and audit for free. Terraform still wins for foundational one-off infra (VPCs, accounts) where reconciliation churn isn't wanted — so use both.
@@ -1008,13 +1011,13 @@ Continuous reconciliation and a typed, narrow API. Terraform-in-CI applies only 
 The materialized relation graph. The catalog stores typed edges (`ownedBy`, `dependsOn`, `providesApi`, `consumesApi`) built at ingest time, so blast-radius questions ("who breaks if `ledger-api` fails?") are millisecond graph traversals, not manual archaeology. A spreadsheet has no edges and goes stale instantly; the catalog pulls truth from `catalog-info.yaml` next to the code, so it stays fresh and is the authorization substrate for RBAC.
 
 **Q: How do you guarantee every service has a real owner?**
-Two checks and one lock. The scaffolder uses an `OwnerPicker` bound to actual `Group` entities (you literally cannot type a fake team), required so it can't be skipped. A CI ownership gate fails closed on every later pull request if `spec.owner` is missing or doesn't resolve to a registered group. Branch protection makes that gate a required check, so nobody can merge around it. Ownership is the auth boundary (RBAC keys off `spec.owner`), so garbage owners mean garbage authorization — which is why both creation and change are checked. Plus a periodic catalog query for `spec.owner == null` catches any leakage.
+Two checks and one lock. The scaffolder uses an `OwnerPicker` bound to actual `Group` entities (you literally cannot type a fake team), required so it can't be skipped. A CI ownership gate fails closed on every later pull request if `spec.owner` is missing or doesn't resolve to a registered group. Branch protection makes that gate a required check, so nobody can merge around it. Ownership is the auth boundary (RBAC keys off `spec.owner`), so garbage owners mean garbage authorization — which is why both creation and change are checked. Plus a periodic scan checks for missing owners and owner references that do not resolve to a Group.
 
 **Q: Golden paths constrain choices — how do you avoid the platform becoming a blocker?**
 Provide an explicit, slower escape hatch. The paved road covers ~80% of cases at maximum speed; for the genuine 20% (an Aurora cluster, an exotic framework), offer an off-road XR path that still goes through the catalog and platform review — slower and explicitly owned, but supported. Without an escape hatch, frustrated power-user teams fork the platform (war story #5), fragmenting tooling and creating services the catalog can't see. The path of least resistance should be the golden path, but it must not be the *only* path.
 
 **Q: Mono-catalog or federated — and what's the failure mode?**
-Mono-catalog at this scale (4000 entities, ≤1.5 GB) because the value is cross-team relations and federation breaks the dependency graph. The failure mode is a shared refresh loop: one slow/broken entity provider can starve processing for everyone (war story #2 — a 4-hour stall). You mitigate with processing concurrency, per-source error isolation, and timeouts/circuit-breakers around custom providers, not by federating the catalog and losing the graph.
+Mono-catalog at this scale (about 6,000 entities, ≤1.5 GB) because the value is cross-team relations and federation breaks the dependency graph. The failure mode is a shared refresh loop: one slow/broken entity provider can starve processing for everyone (war story #2 — a 4-hour stall). You mitigate with processing concurrency, per-source error isolation, and timeouts/circuit-breakers around custom providers, not by federating the catalog and losing the graph.
 
 **Q: The catalog is "always stale" with pull ingestion — is that acceptable?**
 Yes, with one tweak. Pull (refresh loop) is self-healing and re-derives truth from Git, but has up-to-600s latency. For the one case where staleness hurts UX — a freshly scaffolded service not appearing — the scaffolder runs an immediate `catalog:register` so new entities show instantly. Everything else tolerates ≤10-min freshness, which is well within the requirement. Pure push would be lower-latency but loses the self-healing property: a missed webhook permanently desyncs Git and catalog.

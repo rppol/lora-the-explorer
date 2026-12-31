@@ -201,7 +201,7 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc   # v7.4.0
         with:
           push: true
-          tags: registry/app:${{ github.sha }}   # tag by commit SHA -> traceable, immutable
+          tags: registry/app:${{ github.sha }}   # traceable tag; pin the image digest for deployment
           cache-from: type=gha                    # reuse layer cache across runs
           cache-to: type=gha,mode=max
   deploy-staging:
@@ -258,7 +258,7 @@ That is why caching is the single biggest lever here and not merely one optimiza
   over 100 runs = 342 x 100 = 34,200s = 9.5 engineer-hours per day
 ```
 
-The 8x is a ratio, so it is unaffected by which step dominates; the 342s is what a developer actually feels per push. Multiply it by daily pipeline volume and the cache stops looking like a nicety — at 100 runs a day it is 9.5 hours of returned waiting, which is exactly the difference between the sub-10-minute PR feedback the Best Practices call for and the 40-minute pipeline Pitfall 3 warns gets bypassed.
+The 8x is a ratio, so it is unaffected by which step dominates; the 342s is what a developer actually feels per push. Multiply it by daily pipeline volume and the cache stops looking like a nicety — at 100 runs a day it is 9.5 hours of returned waiting, If the cached step lies on the critical path, the same 342-second saving cuts a 40-minute pipeline to 34 minutes and 18 seconds.
 
 ### Cache-key design
 
@@ -340,10 +340,10 @@ jobs:
     concurrency:
       group: deploy-prod            # one production deploy at a time, repo-wide
       cancel-in-progress: false     # never kill a deploy halfway through
-      queue: max                    # keep up to 100 waiting deploys instead of dropping all but one
+      queue: max                    # up to 100 pending jobs in the deploy group
 ```
 
-Within a group at most one run executes. By default only one run may wait: a newer queued run cancels the older *pending* one. `cancel-in-progress: true` also kills the *running* one, which is right for PR checks (only the newest commit matters) and wrong for deploys, where a half-applied migration is worse than a slow queue. The `queue: max` option keeps up to 100 pending runs in order and cannot be combined with `cancel-in-progress: true`.
+Within a group at most one run executes. By default only one run may wait: a newer queued run cancels the older *pending* one. `cancel-in-progress: true` also kills the *running* one, which is right for PR checks (only the newest commit matters) and wrong for deploys, where a half-applied migration is worse than a slow queue. The `queue: max` option keeps up to 100 pending runs in order and cannot be combined with `cancel-in-progress: true`. In this example, the workflow group still holds only one pending run. It can replace a run before its deploy job reaches the longer queue.
 
 **Matrix strategy: one job definition, many combinations.**
 
@@ -375,7 +375,7 @@ That is 2 x 8 = 16 jobs; GitHub caps one matrix at 256 jobs per workflow run. Se
                                   runner-minutes = 8 x 6.5 = 52 (+25% vs 41.5)
 ```
 
-Sharding buys latency with runner-minutes: 6.4x faster feedback for 25% more compute. The split method matters as much as the shard count. Splitting by file count lets one shard collect the slow integration files and become the critical path; splitting by recorded test durations (JUnit timing reports fed back into the next run, which most runners and test tools support) keeps the shards even. Past the point where the fixed 1.5 minutes dominates, more shards add cost without adding speed.
+Sharding buys latency with runner-minutes: 6.4x faster feedback for 25% more compute. The split method matters as much as the shard count. Splitting by file count lets one shard collect the slow integration files and become the critical path; splitting by recorded test durations (JUnit timing reports fed back into the next run, which most runners and test tools support) keeps the shards even. Extra shards still reduce wall time in this model, with smaller gains as the 1.5-minute setup time starts to dominate.
 
 **Path filters: skip what a commit did not touch.** `on.push.paths` / `on.pull_request.paths` skip a whole workflow when no matching file changed; in a monorepo, affected-target tools (Bazel, Nx, Turborepo) go further and compute the dependency graph. A workflow skipped by `paths` never reports a status, so a required status check on it blocks the merge forever; gate on a small always-running job that inspects changes instead.
 
@@ -529,7 +529,7 @@ CI automatically builds and tests every commit and integrates changes frequently
 
 **Q: Why "build once, promote the same artifact"?**
 **Short:** Rebuilding per environment risks prod running different bytes than what staging tested, so the same immutable, versioned artifact should be promoted through every environment unchanged.
-Because rebuilding per environment means prod runs a different binary than the one tested in staging, reintroducing the "works in staging, breaks in prod" class of bugs. You build the artifact once, version it (by commit SHA/digest), and deploy that exact immutable artifact through environments, injecting differences as *configuration at deploy time*. What you tested is precisely what ships.
+Because rebuilding per environment means prod runs a different binary than the one tested in staging, reintroducing the "works in staging, breaks in prod" class of bugs. You build the artifact once, record its commit SHA and pin its digest, and deploy that exact immutable artifact through environments, injecting differences as *configuration at deploy time*. What you tested is precisely what ships.
 
 **Q: What makes a pipeline fast, and why does speed matter?**
 **Short:** Caching, parallelism, running only affected tests, and ordering cheap checks first keep pipelines fast, because slow pipelines erode trust and push developers to skip checks.
@@ -562,8 +562,8 @@ Both fully automate up to production-readiness; the difference is the final gate
 Use affected-target detection (Bazel, Nx, Turborepo) to build and test only the projects a commit actually touches, rather than the whole repo. Combine with remote build caching (reuse outputs across runs/developers) and parallelism. Without this, monorepo CI time grows with the repo, not the change — the classic monorepo scaling failure.
 
 **Q: What artifact should move through the pipeline, and how is it identified?**
-**Short:** An immutable, versioned artifact identified by digest or commit SHA, not a mutable tag like `latest`, giving traceability, reproducibility, and a stable target to sign and scan.
-An immutable, versioned artifact — typically a container image — built once and identified by content (the image digest) or commit SHA, not a mutable tag like `latest`. This gives full traceability (which commit is in prod), reproducibility (the digest is exact bits), and supply-chain integrity (you can sign/scan that specific artifact and gate on it — see [devsecops_and_supply_chain_security](../devsecops_and_supply_chain_security/devsecops_and_supply_chain_security.md)).
+**Short:** Deploy the image by digest to keep the exact bytes, and record the commit SHA to trace the build.
+An immutable, versioned artifact — typically a container image — built once and identified by its content digest. A commit SHA tag traces the build but can be repointed. This gives full traceability (which commit is in prod), reproducibility (the digest is exact bits), and supply-chain integrity (you can sign/scan that specific artifact and gate on it — see [devsecops_and_supply_chain_security](../devsecops_and_supply_chain_security/devsecops_and_supply_chain_security.md)).
 
 **Q: What are the DORA metrics and how do they relate to CI/CD?**
 **Short:** DORA's five metrics are change lead time, deployment frequency, failed deployment recovery time, change fail rate, and deployment rework rate, all improved by a fast automated pipeline.
@@ -602,12 +602,12 @@ Each repository gets 10 GB by default, entries unused for 7 days are deleted, an
 Choose self-hosted runners for special hardware (GPUs, ARM) or tighter cost/environment control; managed runners trade that control for zero infrastructure upkeep billed per minute. The runner-models table frames ephemeral container/VM-per-job as the reproducible standard regardless of who hosts it, static self-hosted runners as existing mainly for special hardware needs, and managed cloud runners (GitHub/GitLab) as removing infrastructure ownership entirely. Self-hosted runners should still be ephemeral — spin up a fresh container per job on your own hardware rather than reusing one long-lived box. At high build volume, self-hosted can undercut per-minute managed pricing, but you take on patching, scaling, and runner security yourself. Default to managed runners unless a concrete hardware or cost driver forces you to operate your own fleet.
 
 **Q: How do you stop CI from wasting runners on superseded pushes without ever cancelling a deploy?**
-**Short:** Put PR runs in a concurrency group with `cancel-in-progress: true`, and give deploy jobs their own group with `cancel-in-progress: false` so they queue instead of being killed.
-A concurrency group allows one running job or workflow per group key, so keying the group on the branch (`${{ github.workflow }}-${{ github.ref }}`) and setting `cancel-in-progress: true` kills the older run when a developer pushes again to the same PR, which is pure savings because only the newest commit matters. Deploys are the opposite case: killing one halfway can leave a half-applied migration or a split rollout. Give the deploy job its own group, such as `deploy-prod`, with `cancel-in-progress: false`; by default only one deploy can wait in the group and a newer one replaces it, and `queue: max` keeps up to 100 waiting in order. `cancel-in-progress` accepts an expression, so one workflow-level block can cancel PR runs and leave pushes to `main` alone.
+**Short:** Put PR runs in a concurrency group with `cancel-in-progress: true`, and give deploy jobs their own group with `cancel-in-progress: false` so an active deployment can finish.
+A concurrency group allows one running job or workflow per group key, so keying the group on the branch (`${{ github.workflow }}-${{ github.ref }}`) and setting `cancel-in-progress: true` kills the older run when a developer pushes again to the same PR, which is pure savings because only the newest commit matters. Deploys are the opposite case: killing one halfway can leave a half-applied migration or a split rollout. Give the deploy job its own group, such as `deploy-prod`, with `cancel-in-progress: false`; by default only one deploy can wait in the group and a newer one replaces it, and `queue: max` keeps up to 100 waiting in order. A workflow-level group can still replace pending runs before they reach the deploy group. Account for both queues when every merge must deploy.
 
 **Q: An 8-way sharded test job finishes in 12 minutes when the serial suite takes 40. Why not 5, and how do you fix it?**
-**Short:** Wall clock is the slowest shard plus fixed per-job setup, so an uneven split by file count dominates; split by recorded test timings and stop adding shards once setup dominates.
-Sharding divides the suite across parallel jobs, and the job finishes when its slowest shard finishes. Splitting by file count puts slow integration files together, so one shard takes 11 minutes while the others average about 4 (29 minutes over 7 shards), and every shard also pays the fixed setup cost (checkout, cached install, report upload, about 1.5 minutes here). Splitting by recorded durations evens the shards to about 40 / 8 = 5 minutes, giving roughly 6.5 minutes of wall clock for 8 x 6.5 = 52 runner-minutes, 25% more compute than one 41.5-minute runner. Feed JUnit timing reports from the last run into the splitter, set `fail-fast: false` so one failing shard does not hide the others' results, and stop adding shards when the fixed setup becomes the larger part of each job.
+**Short:** Wall clock is the slowest shard plus fixed per-job setup, so an uneven split by file count dominates; split by recorded test timings and weigh small time savings against extra runner minutes.
+Sharding divides the suite across parallel jobs, and the job finishes when its slowest shard finishes. Splitting by file count puts slow integration files together, so one shard takes 11 minutes while the others average about 4 (29 minutes over 7 shards), and every shard also pays the fixed setup cost (checkout, cached install, report upload, about 1.5 minutes here). Splitting by recorded durations evens the shards to about 40 / 8 = 5 minutes, giving roughly 6.5 minutes of wall clock for 8 x 6.5 = 52 runner-minutes, 25% more compute than one 41.5-minute runner. Feed JUnit timing reports from the last run into the splitter, set `fail-fast: false` so one failing shard does not hide the others' results, and account for more runner minutes and diminishing latency gains as setup starts to dominate.
 
 **Q: In a multi-service repo, would you run one big pipeline or a separate pipeline per service?**
 **Short:** Tightly coupled services in a monorepo often share one pipeline, while independently deployable services are better served by per-service pipelines that isolate blast radius.

@@ -3,7 +3,7 @@
 
 > **Design intuition**: [`LRUCache.md`](LRUCache.md) is the first half of this interview: build an exact LRU with a `HashMap` plus a doubly-linked list, then an LFU as a separate class. The second half is what interviewers at large companies actually grade: "Now make the eviction policy pluggable. Add per-entry TTL. Make it safe for 64 threads. Let one service own many named caches with different settings." This page starts exactly where `LRUCache.md` stops and does not repeat its pointer surgery.
 
-**Key insight**: `LRUCache.md` argues, correctly, that a Strategy interface over LRU and LFU either leaks the node type or forces a slower shared structure. The way out is to **split storage from ordering**. Storage is a plain `HashMap<K, Entry<V>>`. Ordering is an `EvictionPolicy<K>` that owns its **own** key-indexed structure: a `LinkedHashSet<K>` for LRU and FIFO, frequency buckets for LFU. No node crosses the interface, and every policy stays O(1) or O(log F). The price is honest and measurable: every operation does two hash lookups instead of one, and every key is referenced twice. That is the same trade production libraries make in a different shape: Caffeine keeps one hash table plus separate access-order and write-order queues, a timer wheel for variable expiry, and buffers the reorder work instead of locking on every read ([Caffeine wiki: Design](https://github.com/ben-manes/caffeine/wiki/Design)).
+**Key insight**: `LRUCache.md` argues, correctly, that a Strategy interface over LRU and LFU either leaks the node type or forces a slower shared structure. The way out is to **split storage from ordering**. Storage is a plain `HashMap<K, Entry<V>>`. Ordering is an `EvictionPolicy<K>` that owns its **own** key-indexed structure: a `LinkedHashSet<K>` for LRU and FIFO, frequency buckets for LFU. No node crosses the interface, and every policy stays O(1) or O(log F). The policy keeps another reference to each key and uses its own lookups when it updates ordering. A FIFO hit needs only the entry lookup. That is the same trade production libraries make in a different shape: Caffeine keeps one hash table plus separate access-order and write-order queues, a timer wheel for variable expiry, and buffers the reorder work instead of locking on every read ([Caffeine wiki: Design](https://github.com/ben-manes/caffeine/wiki/Design)).
 
 **Full runnable implementation:** [`CacheManager.java`](CacheManager.java) — 773 lines, one file, all types nested, `main()` at the bottom. It demonstrates one access sequence run through LRU, LFU and FIFO with the same cache code (three different victims), TTL with lazy expiry on read and an active sweep that skips stale deadlines of replaced values, a stampede of 16 callers where a naive get-then-put loads more than once while `getOrLoad` loads once, and an 8-thread, 160,000-operation stress run on an 8-segment LFU cache that ends with every segment's policy matching its map.
 
@@ -20,7 +20,7 @@ Design an in-process cache library with a manager:
 - Expired entries must never be returned, and must not occupy memory forever if nobody reads them
 - Listeners are told about every removal and why (size, expiry, replacement, explicit)
 - The cache is safe under many concurrent readers and writers
-- Concurrent misses for the same key trigger one load, not one per caller
+- `getOrLoad` shares one load among callers that find the same in-flight entry for a key
 - Hit, miss, eviction and expiration counts are available for tuning
 
 ---
@@ -36,7 +36,7 @@ Design an in-process cache library with a manager:
 6. Removal listeners receive `(cache, key, value, cause)` with cause in `{EXPLICIT, REPLACED, SIZE, EXPIRED}`
 
 ### Non-Functional
-1. `get` and `put` are O(1) for LRU and FIFO, O(log F) for LFU where F is the number of distinct access counts
+1. Entry and policy work takes expected O(1) for LRU and FIFO, or O(log F) for LFU with F distinct access counts. Scheduling a TTL adds O(log H) with H queued deadlines.
 2. Number of entries bounded by the configured size, per segment. The heap of deadlines is not: each `put` with a TTL adds one, and a stale one stays until it is due
 3. A slow loader or a slow listener must not block unrelated keys
 4. Time is injected (a `Ticker`) so TTL is testable without sleeping
@@ -178,7 +178,7 @@ This is the resolution of the argument in `LRUCache.md`'s "Why not Strategy" sec
 
 | Decision | Alternative | Reason chosen |
 |----------|-------------|---------------|
-| Policy owns a parallel key structure | Policy manipulates the cache's nodes (`LRUCache.md` style) | No node type leaks across the interface; policies are independently testable. Cost: two lookups and two key references per entry |
+| Policy owns a parallel key structure | Policy manipulates the cache's nodes (`LRUCache.md` style) | No node type leaks across the interface; policies are independently testable. Cost: a separate key reference and policy work when ordering changes |
 | LFU buckets in a `TreeMap<Integer, LinkedHashSet<K>>` | LeetCode-460 `minFreq` integer, O(1) | `minFreq` is only correct when keys leave by eviction. TTL expiry and `remove()` can empty the minimum bucket at any time; `firstEntry()` finds the next one in O(log F) |
 | Evict before insert | Insert, then evict while over capacity | Under LFU the new key has count 1 and is the global minimum, so insert-then-evict evicts the key you just wrote (see the BROKEN/FIX in Extension Drills) |
 | Lazy expiry on read plus an active sweep over a min-heap of deadlines | Lazy only | Lazy-only leaves expired entries that nobody reads in memory forever. The heap gives the sweeper O(log n) access to the next deadline instead of a full scan |
@@ -372,7 +372,7 @@ Section 1 is chosen so the three policies disagree. Of the 9 operations, b was l
 | Drill | What the interviewer adds | What breaks in a naive design | Change in this design |
 |-------|---------------------------|-------------------------------|------------------------|
 | Concurrency | "64 threads call `get` on the same cache" | One lock serializes everything, because an LRU `get` mutates the order | Segments with independent locks; or Caffeine-style buffered reads |
-| Concurrency | "100 requests miss the same key at once" | 100 database loads (demo section 3 shows more than one) | `getOrLoad` with an `inFlight` future per key; loader runs outside every lock |
+| Concurrency | "100 requests miss the same key at once" | Up to 100 database loads (demo section 3 shows more than one) | `getOrLoad` with an `inFlight` future per key; loader runs outside every lock |
 | Concurrency | "The removal listener calls `cache.put`" | Listener under the lock re-enters, or blocks the segment | Collect removals under lock, notify after unlock |
 | Multi-instance | "The service runs on 20 pods, each with this cache" | A write on pod 3 leaves 19 stale copies until TTL | Keep a short TTL as the staleness bound; add invalidation messages over pub/sub; or move shared data to Redis and keep only a small near-cache here |
 | Multi-instance | "A deploy restarts all pods at once" | Every pod starts cold and the database takes 20x the miss load | Stagger restarts, warm the cache from a snapshot, or put a shared cache tier behind the local one |
@@ -407,9 +407,9 @@ The first draft of this file had the broken order, and the demo caught it: the L
 ## Interview Questions with Answers
 
 **Q: `LRUCache.md` argues against a Strategy for eviction. How does this design make policies pluggable without the problem it describes?**
-**Short:** The policy owns its own key-indexed ordering instead of the cache's nodes, so nothing leaks; the cost is a second hash lookup per operation.
+**Short:** The policy keeps its own key-indexed ordering and updates it when the selected policy requires.
 
-The objection in `LRUCache.md` is that LRU's O(1) depends on the linked list being the primary structure and LFU's on frequency buckets being primary, so one interface over a shared node leaks or slows down. Here the map stores entries and each `EvictionPolicy<K>` keeps a separate structure keyed by `K`: a `LinkedHashSet` for LRU and FIFO, count buckets for LFU. Every cache operation calls the map and the policy, so each costs two hash lookups and each key is referenced twice. That is a fair price for a library; for one hot, fixed-policy cache, the hand-fused `LRUCache.md` structure is still faster.
+The objection in `LRUCache.md` is that LRU's O(1) depends on the linked list being the primary structure and LFU's on frequency buckets being primary, so one interface over a shared node leaks or slows down. Here the map stores entries and each `EvictionPolicy<K>` keeps a separate structure keyed by `K`: a `LinkedHashSet` for LRU and FIFO, count buckets for LFU. Each key has a map entry and a policy entry. FIFO skips the policy lookup on a hit, while LRU and LFU update the order. That is a fair price for a library; for one hot, fixed-policy cache, the hand-fused `LRUCache.md` structure is still faster.
 
 **Q: Why does `put` evict before inserting rather than after?**
 **Short:** Under LFU the new key has count 1, the minimum, so insert-then-evict evicts the key you just wrote.
@@ -449,7 +449,7 @@ The listener is user code with unknown cost. A write-behind listener might do a 
 With one lock, every `get` serializes because LRU must reorder on reads. Eight segments, chosen by a spread hash, give eight independent locks. Each segment holds `maximumSize / 8` entries, so if keys skew toward one segment it evicts while others have free space, and "least recently used" means least recent within that segment. Pick a power of two near the core count, and do not over-split a small cache: 1,024 entries in 64 segments is 16 per segment, where skew dominates.
 
 **Q: How does `getOrLoad` prevent a cache stampede?**
-**Short:** The first missing thread registers a future for the key; every other thread waits on that future, so the loader runs once.
+**Short:** Callers that find an in-flight future for the same cache key wait on that future instead of starting another load.
 
 `inFlight.putIfAbsent(key, future)` is atomic: one thread gets `null` and loads, the rest get the winner's future and `join()` it. The winner re-checks the cache after claiming, because another thread may have stored the value and removed its future in between. The loader runs outside every segment lock, so a 50 ms load does not block unrelated keys. Demo section 3 shows 1 load for 16 callers, while a naive get-then-put loads more than once.
 

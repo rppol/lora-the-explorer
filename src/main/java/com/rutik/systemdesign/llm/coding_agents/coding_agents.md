@@ -384,7 +384,7 @@ comparison as being about autonomy, ACI quality, and operational fit.
 # BROKEN: Dumps entire 80KB file into context, eats 60K tokens
 content = read_file("src/main.py")  # 80KB
 messages.append({"role": "user", "content": f"Here's the file:\n{content}"})
-# After 5 such reads: 400K tokens, context limit exceeded
+# Five reads use 300,000 tokens before the rest of the prompt.
 ```
 
 ```python
@@ -1033,7 +1033,7 @@ def cost_aware_config() -> dict[str, object]:
 | First-attempt success rate | 100% (human) | 53% auto-closed |
 | With 1 retry | — | 67% auto-closed |
 | Regression rate (agent PRs) | 0.3% baseline | 0.4% (acceptable) |
-| Avg cost per issue (LLM) | — | $1.12 |
+| Avg cost per attempt (LLM) | — | $1.12 |
 | Avg iterations to solution | — | 18 |
 | Engineer time freed/week | — | ~28 person-hours |
 
@@ -1047,7 +1047,7 @@ number that no one can actually budget against.
 
 | Symbol | What it is |
 |--------|------------|
-| avg cost per issue | $1.12 — total LLM spend divided by attempts, successes and failures alike |
+| avg cost per attempt | $1.12 — total LLM spend divided by attempts, successes and failures alike |
 | first-attempt success | 53% of tagged issues auto-close on the first run |
 | success with 1 retry | 67%, after re-running the 47% that failed |
 | `$2.00` spend cap | Per-run hard stop. Bounds the worst case, not the average |
@@ -1065,7 +1065,7 @@ number that no one can actually budget against.
                    = $1.12 + $0.53
                    = $1.65 per issue attempted
     success rate after retry            = 67%
-    cost per fix   = $1.65 / 0.67       = $2.46   <- just under the $2.50 p99 target
+    mean cost per fix = ($1.12 x 1.47) / 0.67 = about $2.46
 
   WHAT THE RETRY BUYS
     success       53% -> 67%   = +14 percentage points
@@ -1076,16 +1076,12 @@ number that no one can actually budget against.
     constraint; the $2.00 spend cap is what actually stops a runaway run first
 
   WEEKLY ECONOMICS
-    180 issues x $1.12 = $201.60/week in LLM spend
-    against ~28 person-hours of engineer time freed
+    Weekly LLM spend = paid attempts x $1.12.
+    The 180 resolved issues include engineer fixes, so weekly attempt volume is unspecified.
 ```
 
-The retry decision is the interesting one, and the numbers say take it: +14 points of success for
-+$0.35 per fix is an obvious trade when the alternative is 3.5 days of engineer time. But notice it
-consumes essentially all the remaining budget — $2.46 against a $2.50 target leaves 4 cents. A second
-retry would push past it while adding far fewer than 14 points, since the issues that fail twice are
-systematically the hard ones. That is the general shape: retries have sharply diminishing returns on
-success and linear returns on cost, so there is almost always exactly one worth taking.
+One retry raises the modeled close rate by 14 percentage points and mean cost per fix by $0.35.
+Measure each issue’s total cost across all attempts to check the $2.50 p99 target.
 
 Set the whole thing against the labor comparison and the case is not close: 14 minutes of agent time
 plus 45 minutes of review is 59 minutes, against a 3.5-day (5,040-minute) manual baseline — about

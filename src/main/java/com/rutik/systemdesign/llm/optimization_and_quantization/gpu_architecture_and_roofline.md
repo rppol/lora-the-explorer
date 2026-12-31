@@ -61,7 +61,7 @@ Reading the table like an engineer:
 - **H100 → H200**: identical compute, +43% bandwidth, +76% capacity. Inference (decode-heavy, KV-hungry) is exactly what improves; training improves far less. This pair is the cleanest proof that LLM inference buys bandwidth and capacity, not FLOPS.
 - **Memory capacity sets the fleet size before speed matters.** Llama-3.1-70B at FP16 needs ~140 GB of weights alone → 2×H100 minimum, or 1×H200, before a single token is served. MoE models (DeepSeek-V3: 671B total, 37B active) are the extreme: bandwidth cost of the *active* 37B, capacity cost of all 671B resident.
 - **SRAM-first outliers**: Groq's LPU (230 MB of on-chip SRAM at ~80 TB/s per chip) and Cerebras's wafer-scale parts keep weights/activations in SRAM, achieving extreme single-stream decode speed at the cost of needing many chips to fit a model — the roofline tradeoff taken to the opposite corner.
-- **The second-source rows read the same way, and that is the point.** An MI300X's 192 GB at 5.3 TB/s means a 70B at FP16 (140 GB) fits on **one** GPU with no tensor parallelism at all — no per-layer all-reduce, no NVLink domain to respect — where the same model needs TP=2 on an 80 GB H100. MI355X and TPU7x land on essentially the same ridge as B200 (~313), so none of the three is the "memory-bound" or "compute-bound" chip; they differ in capacity per package and in fabric. What the table cannot show is the part that actually decides these bake-offs: kernel and framework maturity for your exact model and precision. Datasheet bandwidth is delivered by the vendor; MBU is delivered by the software stack, so the honest comparison is a measured tokens/s on your model, not a ratio of TB/s. CDNA4 adds MXFP6/MXFP4 (MI355X: ~10.1 PF dense FP4), so the precision ladder is no longer NVIDIA-only either.
+- **The second-source rows read the same way, and that is the point.** An MI300X's 192 GB at 5.3 TB/s means a 70B at FP16 (140 GB) fits on **one** GPU with no tensor parallelism at all — no per-layer all-reduce, no NVLink domain to respect — where the same model needs TP=2 on an 80 GB H100. The BF16 ridge is about 281 FLOPs/byte on B200 and about 313 on MI355X and TPU7x. A workload is memory-bound or compute-bound according to its intensity on each chip. What the table cannot show is the part that actually decides these bake-offs: kernel and framework maturity for your exact model and precision. Datasheet bandwidth is delivered by the vendor; MBU is delivered by the software stack, so the honest comparison is a measured tokens/s on your model, not a ratio of TB/s. CDNA4 adds MXFP6/MXFP4 (MI355X: ~10.1 PF dense FP4), so the precision ladder is no longer NVIDIA-only either.
 
 ---
 
@@ -99,7 +99,7 @@ The roofline, annotated with LLM workloads (H100 BF16):
        └──┬────┬─────┬────────┬─────────┬──────> arithmetic
           1    10    100     295       1000     intensity (FLOPs/byte)
                             ridge
-   batched decode slides right with batch size: I ≈ 2B
+   batched decode: weight-only BF16 intensity I ≈ B
 ```
 
 Node and cluster topology — why TP stays inside the box:
@@ -157,7 +157,7 @@ def batch_to_go_compute_bound(c: Chip, bytes_per_param: float = 2.0) -> float:
 def kv_bytes_per_token(layers: int, kv_heads: int, head_dim: int,
                        bytes_per_elem: float = 2.0) -> float:
     return 2 * layers * kv_heads * head_dim * bytes_per_elem   # K and V
-    # Llama-3-70B (GQA): 2*80*8*128*2  = 327,680 B ≈ 320 KB/token
+    # Llama-3-70B (GQA): 2*80*8*128*2  = 327,680 B = 320 KiB/token
     # without GQA (64 KV heads):        ≈ 2.6 MB/token  -> GQA = 8x KV bandwidth/capacity
 ```
 
@@ -202,7 +202,7 @@ why FP8 is a prefill/training win first and a decode win only through the bytes 
 
 ### 6.2 Prefill vs decode through the roofline
 
-Prefill processes S prompt tokens in one pass: each weight loaded once serves S tokens → GEMM intensity ≈ 2S FLOPs per weight byte. At S=2,048, intensity ~4,096 ≫ 295: firmly compute-bound; time scales with FLOPs, and FP8 (doubling FLOPS) genuinely halves it. Decode emits one token per pass: intensity ≈ 2/bytes_per_param ≈ 1 — bandwidth-bound by ~300×; time scales with *bytes*, so quantization and bandwidth (H200) help, while more FLOPS does nothing. This asymmetry is why modern serving disaggregates: prefill on compute-optimized pools, decode on bandwidth/capacity-optimized pools, KV cache shipped between them (DistServe, Mooncake; see [vLLM Deep Dive](../vllm_deep_dive/vllm_deep_dive.md) and [gpu_pool_economics.md](../case_studies/cross_cutting/gpu_pool_economics.md) for the prefill/decode disaggregation economics).
+Prefill processes S prompt tokens in one pass: each loaded BF16 weight serves S tokens. Ignoring activation traffic gives S FLOPs per byte. With S=2,048, this estimate is about seven times the H100 ridge: firmly compute-bound; time scales with FLOPs, and FP8 (doubling FLOPS) genuinely halves it. Decode emits one token per pass: intensity ≈ 2/bytes_per_param ≈ 1 — bandwidth-bound by ~300×; time scales with *bytes*, so quantization and bandwidth (H200) help, while more FLOPS does nothing. This asymmetry is why modern serving disaggregates: prefill on compute-optimized pools, decode on bandwidth/capacity-optimized pools, KV cache shipped between them (DistServe, Mooncake; see [vLLM Deep Dive](../vllm_deep_dive/vllm_deep_dive.md) and [gpu_pool_economics.md](../case_studies/cross_cutting/gpu_pool_economics.md) for the prefill/decode disaggregation economics).
 
 That whole paragraph turns on one ratio, so it is worth computing rather than asserting:
 
@@ -252,11 +252,7 @@ Batch-1 decode can reach `0.339%` of an H100's advertised BF16 peak. That is not
 optimize away: 294 of every 295 FLOPs the chip is capable of simply have nothing to feed them.
 Section 6.6's "decode MFU often below 5%" is this number, plus whatever batching recovers.
 
-One honest footnote on the prefill figure. The `intensity ~= 2S` shorthand used above (`4096` at
-`S=2048`) counts only weight reuse; adding the activation traffic in and out gives the exact
-`1365.333`. Both clear the ridge comfortably — `1365.333 / 295.22 = 4.6x` and
-`4096 / 295.22 = 13.9x` — so the verdict never changes; use `2S` live in an interview, and know
-why it is an upper bound.
+The BF16 weight-only estimate is 2,048 FLOPs/byte for S = 2,048. Including input and output activations brings the example to 1,365.33 FLOPs/byte, about 4.6 times the ridge.
 
 Batch size is the one knob that moves decode's intensity, and it moves it linearly:
 
@@ -337,7 +333,7 @@ So the "batching is nearly free" sweep above is the best case, and it decays as 
 term is real:
 
 ```
-  70B, FP16 weights (140 GB), 320 KB/token KV, S = 4,096 -> 1.342 GB of KV per sequence
+  70B, FP16 weights (140 GB), 320 KiB/token KV, S = 4,096 -> 1.342 GB of KV per sequence
 
      B    weight GB    KV GB    total GB    GB per token    vs B=1    (weights-only ideal)
      1       140         1.3      141.3       141.3           1.0x            1x
@@ -355,8 +351,7 @@ term is real:
 
 That is Principle 7 with numbers on it: at 4K context batching can buy up to 105x, at 128K no
 more than 4.3x, because past that point you are simply streaming KV and the weights have stopped
-mattering. It also prices KV precision correctly — FP8 KV halves `kv_bytes_per_token` and
-therefore *doubles* the ceiling, which makes it a throughput decision and not only a capacity one.
+mattering. If FP8 halves KV bytes, the new ceiling is twice the old ceiling minus one.
 
 ### 6.3 FlashAttention as an IO argument
 
@@ -378,16 +373,15 @@ h100_tokens_per_s = 989e12 / flops_per_token   # ≈ 7,064 tok/s "per GPU"
 
 ```python
 # FIX: bound each phase by its own roofline term, then take the binding one
-weights = 70e9 * 1.0                    # INT8 ≈ 70 GB (fits 1xH100? no - 80GB w/ KV: tight -> TP2)
+weights = 70e9
 bw = 3.35e12
 
 single_stream = bw / weights            # ≈ 48 tok/s decode ceiling per replica
 batch = 64                              # continuous batching
 agg_decode = single_stream * batch      # ≈ 3,060 tok/s IF (a) KV fits: 64 seqs
-kv_per_seq = 320e3 * 4096               # 320KB/token * 4K ctx ≈ 1.3 GB -> 64 seqs ≈ 84 GB KV(!)
-# -> KV doesn't fit next to weights: shrink batch, quantize KV to FP8 (~42 GB),
-#    or add TP. THEN check prefill pool sizing separately (compute-bound, ~989e12
-#    / 140e9 ≈ 7K tok/s of prompt ingestion per GPU at high utilization).
+kv_per_seq = 327_680 * 4096
+# An 80 GB card has 10 GB left after weights. At batch 64, even FP8 KV needs
+# about 42.95 GB. Reduce the batch or shard it across GPUs.
 # Real plans iterate: capacity (fits?) -> bandwidth (decode tok/s) -> compute (prefill).
 ```
 
@@ -509,7 +503,7 @@ def per_block_scales(block_amaxes: list[float], fmt: Fp8Format, margin: float = 
 
 The cost is bookkeeping: 8× more scale factors for 32-element blocks vs. one per 256-element tensor, consumed by the GEMM kernel per block. Blackwell's tensor cores natively support block-scaled FP8/FP4 operands, making the bookkeeping a hardware feature rather than a software tax.
 
-**Mixed-precision recipe.** FP8 training reuses the "master weights" idea from BF16 mixed-precision training, one level deeper: the optimizer's weights and momentum/variance state stay in FP32 or BF16 — FP8 casts of the weights are produced fresh each step for the GEMM, used, and discarded. FP8's per-element rounding error therefore never accumulates in the optimizer state across steps; only the GEMM's *inputs* are low-precision, while the GEMM's *accumulation* (the sum over the reduction dimension) happens in FP32 regardless of input precision — tensor cores accumulate in FP32 even for FP8×FP8 inputs.
+**Mixed-precision recipe.** FP8 training reuses the "master weights" idea from BF16 mixed-precision training, one level deeper: the optimizer's weights and momentum/variance state stay in FP32 or BF16 — FP8 casts of the weights are produced fresh each step for the GEMM, used, and discarded. Transient casts preserve the higher-precision weight storage across steps. Rounded GEMM inputs still affect gradients, and those gradients feed the optimizer updates.
 
 **Transformer Engine** (NVIDIA) is the library most teams use rather than hand-rolling the above: `te.Linear`, `te.LayerNormLinear`, etc. are drop-in replacements for their PyTorch equivalents that manage the scaling state internally. Its `DelayedScaling` recipe — the default on Hopper and earlier — is `Format.HYBRID` (E4M3 forward / E5M2 backward) with `amax_history_len=1024` and `margin=0`; on Blackwell the default recipe is now `MXFP8BlockScaling` (block scaling in hardware, no amax history). The mechanics above describe what runs inside those modules.
 
@@ -574,7 +568,7 @@ that use separate formats.
 
 1. **Planning decode from FLOPS** (the §6.5 broken example) — overestimates capacity by ~two orders of magnitude; the most common error in candidate answers and in real capacity docs alike.
 2. **Quoting sparse/marketing FLOPS.** Datasheets headline 2:4-sparsity numbers (2× dense) and, for Blackwell, FP4; comparing one chip's sparse figure to another's dense figure corrupts every downstream estimate. State precision and density with every number.
-3. **Forgetting the KV cache in memory budgets.** Weights fit, ship it — then batch×context KV (320 KB/token × 64 seqs × 4K ctx ≈ 84 GB on a 70B) evicts the plan. KV is the line item that grows with *traffic*, not model choice.
+3. **Forgetting the KV cache in memory budgets.** Weights fit, ship it — then batch×context KV (320 KiB/token × 64 sequences × 4,096 positions ≈ 85.9 GB for the example 70B) evicts the plan. KV is the line item that grows with *traffic*, not model choice.
 4. **Benchmarking batch=1 and extrapolating.** Single-stream decode showcases bandwidth; production throughput lives at batch 32–256 where the regime shifts. Vendors exploit this both directions (Groq demos vs GPU fleet economics).
 5. **TP across nodes.** Tensor parallel's per-layer all-reduces over InfiniBand (50 GB/s) instead of NVLink (900 GB/s) crater throughput; war stories of 5–10× regressions from one wrong deployment flag are common. TP inside the NVLink domain; PP/DP/EP across.
 6. **Low decode MFU treated as a bug.** Teams burn weeks "optimizing" 3% MFU decode that is already at 75% MBU — i.e., near-optimal. Wrong metric, wasted sprint. Conversely, 30% MBU decode *is* a real bug (fragmentation, bad kernels, host gaps).
@@ -604,11 +598,11 @@ that use separate formats.
 
 **Q1: Why is LLM decode memory-bound while prefill is compute-bound?**
 **Short:** Decode has arithmetic intensity near 1-2 FLOPs/byte, far below an H100's ~295 ridge point, while prefill processes many tokens per weight load and sits against the compute roof.
-Arithmetic intensity. Decode emits one token per forward pass: every active parameter is read once for ~2 FLOPs, so intensity ≈ 1–2 FLOPs/byte — versus an H100 ridge point of ~295. The GPU streams 70+ GB of weights per token while tensor cores idle. Prefill pushes the whole prompt through at once: each loaded weight serves S tokens, intensity ≈ 2S, and at S in the thousands the workload sits firmly against the compute roof. One mechanism, two regimes — and every serving optimization (batching, quantization, disaggregation) is an attempt to move decode rightward on the roofline or fatten its bandwidth roof.
+Arithmetic intensity. Decode emits one token per forward pass: every active parameter is read once for ~2 FLOPs, so intensity ≈ 1–2 FLOPs/byte — versus an H100 ridge point of ~295. The GPU streams 70+ GB of weights per token while tensor cores idle. Prefill pushes the whole prompt through at once: each loaded BF16 weight serves S tokens, giving weight-only intensity near S, and at S in the thousands the workload sits firmly against the compute roof. One mechanism, two regimes — and every serving optimization (batching, quantization, disaggregation) is an attempt to move decode rightward on the roofline or fatten its bandwidth roof.
 
 **Q2: Compute the decode throughput ceiling for a 70B model on one H100.**
 **Short:** A 70B model's single-stream decode ceiling is roughly bandwidth over model bytes, giving about 48 tok/s on two H100s at FP16 or 96 tok/s at INT4 on one.
-Single-stream decode ≈ bandwidth ÷ model bytes. H100: 3.35 TB/s. 70B at FP16 is 140 GB — doesn't fit in 80 GB, so TP=2 across two H100s: aggregate 6.7 TB/s ÷ 140 GB ≈ 48 tok/s. Quantize to INT4 (35 GB, fits one GPU): 3.35 TB/s ÷ 35 GB ≈ 96 tok/s single-stream. Real systems hit 60–80% of these ceilings (MBU); batch B multiplies aggregate throughput until intensity 2B approaches the ridge or KV capacity runs out. Showing this 30-second calculation, with the fits-in-memory check first, is precisely what the question screens for.
+Single-stream decode ≈ bandwidth ÷ model bytes. H100: 3.35 TB/s. 70B at FP16 is 140 GB — doesn't fit in 80 GB, so TP=2 across two H100s: aggregate 6.7 TB/s ÷ 140 GB ≈ 48 tok/s. Quantize to INT4 (35 GB, fits one GPU): 3.35 TB/s ÷ 35 GB ≈ 96 tok/s single-stream. Real systems hit 60–80% of these ceilings (MBU); batch B multiplies aggregate throughput until the intensity approaches the ridge or KV capacity runs out. Showing this 30-second calculation, with the fits-in-memory check first, is precisely what the question screens for.
 
 **Q3: What is the ridge point, and what are the numbers for H100?**
 **Short:** The ridge point is peak FLOPS divided by peak bandwidth, about 295 FLOPs/byte at BF16 on H100, below which a kernel is memory-bound and above which compute-bound.
@@ -619,8 +613,8 @@ The intensity at which a kernel transitions from memory-bound to compute-bound: 
 MFU = achieved/peak FLOPS: meaningful for compute-bound phases — training (healthy: ~40–60%) and prefill. MBU = achieved/peak memory bandwidth: the honest metric for decode, where 60–80% is good and MFU of 2–5% is *expected physics*, not inefficiency. The interview trap is being shown "our inference MFU is 4%, help us fix it": the senior answer asks for the phase split and MBU first — if decode MBU is already 75%, the fix is batching/quantization/economics, not kernels. Using one number for both phases is how teams chase phantom optimizations.
 
 **Q5: Size the KV cache for Llama-3-70B and explain why GQA exists.**
-**Short:** Llama-3-70B's KV cache costs about 320KB per token, and GQA cuts that 8x by sharing one KV head across eight query heads instead of giving each its own.
-Per token: 2 (K and V) × layers × KV heads × head dim × bytes = 2×80×8×128×2 ≈ 320 KB at FP16. A 4K-context sequence: ~1.3 GB; batch 64: ~84 GB — more than the weights' share of an 80 GB card. Without GQA (64 query heads each with their own KV), it would be 8× that: ~2.6 MB/token. GQA shares one KV head across 8 query heads, an 8× cut in both KV capacity *and* the bandwidth to stream it during attention — it is a roofline optimization wearing an architecture costume. MLA (DeepSeek) compresses further (~93% vs full MHA) by caching a low-rank latent instead of full K/V. Whoever controls KV bytes controls long-context economics.
+**Short:** Llama-3-70B's KV cache costs about 320 KiB per token, and GQA cuts that 8x by sharing one KV head across eight query heads instead of giving each its own.
+Per token: 2 (K and V) × layers × KV heads × head dim × bytes = 2×80×8×128×2 = 320 KiB at FP16. A 4,096-token sequence uses about 1.342 GB. A batch of 64 uses about 85.9 GB — more than the weights' share of an 80 GB card. Without GQA (64 query heads each with their own KV), it would be 8× that: ~2.6 MB/token. GQA shares one KV head across 8 query heads, an 8× cut in both KV capacity *and* the bandwidth to stream it during attention — it is a roofline optimization wearing an architecture costume. MLA (DeepSeek) compresses further (~93% vs full MHA) by caching a low-rank latent instead of full K/V. Whoever controls KV bytes controls long-context economics.
 
 **Q6: Why does batching increase throughput so dramatically, and what stops it?**
 **Short:** Batching raises decode's arithmetic intensity roughly linearly with batch size until it hits the ridge point, runs out of KV cache capacity, or breaches a latency SLO.
@@ -660,7 +654,7 @@ They relocate weights to the top of the memory pyramid: SRAM at tens of TB/s ins
 
 **Q15: Walk me through sizing a deployment: 50M tokens/hour generated, p50 inter-token latency <30ms, Llama-3.1-70B.**
 **Short:** Sizing a deployment works through capacity, then bandwidth, then compute ceilings per replica before dividing total demand by per-replica throughput to get replica count.
-Gate 1 — capacity: 70B FP8 ≈ 70 GB weights; choose H200 (141 GB) → ~60 GB headroom for KV; at 320 KB/token (FP16 KV) and ~3K average context ≈ 0.96 GB/seq → ~55 concurrent sequences per replica, more with FP8 KV (~110). Gate 2 — bandwidth: single-stream ceiling 4.8 TB/s ÷ 70 GB ≈ 68 tok/s → 15ms/token at MBU≈1; at realistic 70% MBU ≈ 21ms — meets the 30ms SLO with margin even before speculation. Aggregate per replica at batch ~48: ~48 × (4.8e12/70e9) × 0.7 ≈ 2,300 tok/s ≈ 8.3M tok/hr. Gate 3 — demand: 50M/hr ÷ 8.3M ≈ 6 replicas → ~7–8 H200s with N+1 and prefill pool (sized separately against *prompt* token volume, compute-bound math). Then state what napkin math omits: traffic peaks vs averages, TTFT SLO driving the prefill pool, KV precision choice, and that the whole plan gets validated with a load test before anyone signs a PO. The structure — capacity, bandwidth, compute, then demand division — matters more than the exact constants.
+Gate 1 — capacity: 70B FP8 ≈ 70 GB weights; choose H200 (141 GB) → ~60 GB headroom for KV; at 320 KiB/token (FP16 KV) and ~3K average context ≈ 0.98 GB/seq → ~55 concurrent sequences per replica, more with FP8 KV (~110). Gate 2 — bandwidth: single-stream ceiling 4.8 TB/s ÷ 70 GB ≈ 68 tok/s → 15ms/token at MBU≈1; at realistic 70% MBU ≈ 21ms — meets the 30ms SLO with margin even before speculation. Aggregate per replica at batch ~48: ~48 × (4.8e12/70e9) × 0.7 ≈ 2,300 tok/s ≈ 8.3M tok/hr. Gate 3 — demand: 50M/hr ÷ 8.3M ≈ 6 replicas → ~7–8 H200s with N+1 and prefill pool (sized separately against *prompt* token volume, compute-bound math). Then state what napkin math omits: traffic peaks vs averages, TTFT SLO driving the prefill pool, KV precision choice, and that the whole plan gets validated with a load test before anyone signs a PO. The structure — capacity, bandwidth, compute, then demand division — matters more than the exact constants.
 
 **Q16: FP8 *training* uses two different formats — E4M3 for activations/weights, E5M2 for gradients. Why not just pick one and use it everywhere?**
 **Short:** E4M3 gives finer precision over a narrower range for stable activations and weights, while E5M2 trades precision for the wider range gradients need across training.
@@ -706,8 +700,8 @@ Run the same three numbers you would for any chip — capacity, bandwidth, and d
 4. Memory audit: FP16 weights (140 GB) + FP16 KV at batch 40 × 3K context ≈ 38 GB per group — original motivation for TP=8 had been capacity, not speed.
 
 **Fixes, in deployed order**:
-1. Re-layout: TP=4 *within* each node (70 GB of FP8 weights sharded 4 ways = 17.5 GB/GPU after quantizing weights — eval gate passed, MT-Bench delta −0.1), two independent replicas. Decode MBU 31% → 68%; inter-token p50 85ms → 24ms.
-2. FP8 KV cache: per-token KV 320 KB → 160 KB; max concurrent sequences per replica 40 → 88; daily tokens 14M → 41M on the same 16 GPUs.
+1. Re-layout: TP=4 *within* each node (70 GB of FP8 weights sharded 4 ways = 17.5 GB/GPU after quantizing weights — eval gate passed, MT-Bench delta −0.1), two independent replicas on each node and four in all. Decode MBU 31% → 68%; inter-token p50 85ms → 24ms.
+2. FP8 KV cache: per-token KV from 320 KiB to 160 KiB; max concurrent sequences per replica 40 → 88; daily tokens 14M → 41M on the same 16 GPUs.
 3. Capacity plan rewritten with the three-gate template and pinned to the dashboard: per-replica ceilings (single-stream = aggregate bandwidth over total model bytes, 3.35e12×4/70e9 ≈ 190 tok/s ideal; measured 71% of that), prefill pool sized separately.
 4. Procurement decision informed by the same math: next expansion went to 8×H200 (decode bandwidth per dollar) rather than 16 more H100s — modeled, then confirmed in canary, at ~1.35× decode throughput per GPU.
 

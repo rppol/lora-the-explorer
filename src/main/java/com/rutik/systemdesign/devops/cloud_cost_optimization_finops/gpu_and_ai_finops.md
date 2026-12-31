@@ -18,7 +18,7 @@ Ordinary cloud FinOps assumes the resource is divisible, the waste is visible, a
 
 **The utilization number everyone reports is the wrong one.** `DCGM_FI_DEV_GPU_UTIL_RATIO` measures whether *any* kernel was resident, so a GPU running one small stalled kernel in a loop reads near 1.0 (the metric goes from 0 to 1). Fleets get defended in budget meetings with a number that does not measure work. The honest metrics are `DCGM_FI_PROF_SM_UTIL_RATIO` and, for tensor workloads, `DCGM_FI_PROF_TENSOR_UTIL_RATIO`.
 
-**The commitment ladder has a rung the parent does not cover.** EC2 Capacity Blocks for ML are neither a discount nor On-Demand: they are a **reservation product priced per accelerator-hour**, bought for a future window. They price close to On-Demand (the us-east-1 P6-B200 Block is 0.2% under list) and buy guaranteed contiguous placement, which makes the parent's break-even identity insufficient on its own: a Block has no break-even because there is no prepayment to amortise, only an unused-capacity risk.
+**The commitment ladder has a rung the parent does not cover.** EC2 Capacity Blocks for ML are neither a discount nor On-Demand: they are a **reservation product priced per accelerator-hour**, bought for a future window. They price close to On-Demand (the us-east-1 P6-B200 Block is 0.2% under list) and buy guaranteed contiguous placement, which makes the parent's break-even identity insufficient on its own: compare the effective rate per used accelerator-hour with the On-Demand rate. At the §2 rates, the P6-B200 block breaks even at about 99.76% utilization.
 
 **A large share of AI spend is not compute.** Managed inference — Bedrock and its peers — is billed per token, with its own optimisation levers (batch, prompt caching, provisioned throughput) that have nothing to do with instances. A FinOps practice built entirely around EC2 will not see it, and the FinOps Foundation's 2026 framework recognises this by making **AI its own Technology Category**, driven by an observed ~15x GPU-to-CPU cost differential.
 
@@ -186,15 +186,13 @@ avg by (namespace) (DCGM_FI_DEV_GPU_UTIL_RATIO)
 ```
 
 ```promql
-# The alert that finds idle money. A card allocated, with almost no
-# framebuffer in use, for an hour, is a notebook someone forgot.
-- alert: GpuAllocatedButIdle
+- alert: GpuLowActivity
   expr: |
     (DCGM_FI_DEV_FB_USED_BYTES < 536870912) and (DCGM_FI_PROF_SM_UTIL_RATIO < 0.02)
   for: 60m
   labels: {severity: ticket}
   annotations:
-    summary: "GPU on {{ $labels.kubernetes_node }} allocated and idle 60m -- $14.24/hr"
+    summary: "GPU on {{ $labels.kubernetes_node }} has low framebuffer and SM activity for 60m"
 ```
 
 ### Cost per million tokens, from measured throughput
@@ -246,7 +244,7 @@ sum(rate(vllm:generation_tokens_total[30m]))
   going 20% -> 60% is a 3x cost reduction.
   the deepest commitment discount available (72%) is a 3.6x reduction.
 
-  so: doubling-and-a-half your efficiency is worth roughly as much as the
+  so: tripling your efficiency is worth roughly as much as the
   best commitment discount AWS sells -- and unlike the commitment, it
   costs nothing, locks in nothing, and compounds with the discount.
 ```
@@ -494,7 +492,7 @@ Three separate problems, none visible in the single number:
 
   effective cost per USEFUL GPU-hour:
     $113.9328 / 8 = $14.2416 list
-    $14.2416 / 0.23 = $61.92 per useful GPU-hour
+    128 × $14.2416 / (99 × 0.23) = $80.06 per useful GPU-hour
 ```
 
 They were paying for 128 cards to get about 23 cards of work.
@@ -568,8 +566,8 @@ The ordering is the entire lesson. A Savings Plan on 128 cards would have been a
 **Result.**
 
 ```
-  before:  128 B200 On-Demand, 23% SM-active
-           $14.2416 / 0.23  =  $61.92 per useful GPU-hour
+  before:  128 B200 On-Demand, 99 active cards at 23% SM-active
+           128 × $14.2416 / (99 × 0.23) = $80.06 per useful GPU-hour
            $1,330,000 / month compute
 
   after:    72 B200, 54% SM-active, 1-yr Compute Savings Plan on the
@@ -577,7 +575,7 @@ The ordering is the entire lesson. A Savings Plan on 128 cards would have been a
            $14.2416 / 0.54  =  $26.37 per useful GPU-hour
            roughly $749,000 / month compute before the commitment discount
 
-  cost per useful GPU-hour fell 57%.
+  cost per useful GPU-hour fell about 67%.
   the fleet shrank 44%.
   no team lost capacity -- the queue got SHORTER, because
   fragmentation and idle holders had been the constraint all along.

@@ -52,7 +52,7 @@ The `N(N-1)/2` piece is the quadratic term, and it carries `g` — the per-step 
   ratio                                                  =     14.5x
 ```
 
-Ten calls, but you paid for 14.5 calls' worth of a flat context. Step 10 alone costs 28× what step 1 did, and nothing about step 10's *work* is 28× bigger — you are paying rent on step 1 through step 9's leftovers.
+The run costs 14.5 times as much as ten calls at the starting context size. The same input budget would buy 145 calls at that size. Step 10 alone costs 28 times as much as step 1 because it includes the added history.
 
 <!-- clip every-step-pays-for-earlier-steps -->
 
@@ -94,15 +94,15 @@ Batch API discount (Anthropic, OpenAI, Google): 50% off input + output. 24h SLA.
 
 ### 4.2 Per-Task Token Budget
 
-Pre-allocate a budget; track usage after every call; terminate with partial result on exceedance.
+Track usage from every billed call. Stop dispatching work at the spend threshold. For a hard cap, reserve the maximum cost of each call before starting it.
 
 ### 4.3 Model Cascade
 
-Start cheap, escalate on confidence threshold or explicit hard-step detection. Typical savings: 60-80%. Routing architectures and confidence-threshold tuning are covered in [LLM Routing & Model Selection](../llm_routing_and_model_selection/llm_routing_and_model_selection.md).
+Start cheap, escalate on confidence threshold or explicit hard-step detection. The wrapper in §6 instead uses a fixed switch after two main-loop calls. Routing architectures and confidence-threshold tuning are covered in [LLM Routing & Model Selection](../llm_routing_and_model_selection/llm_routing_and_model_selection.md).
 
 ### 4.4 Context Compaction
 
-When input_tokens approaches 70% of the agent's working token budget, summarize all-but-last-N tool results. Compaction itself is one extra LLM call but pays back across remaining iterations.
+When the next prompt reaches 70% of the agent's working context budget, summarize older tool results. Compaction itself is one extra LLM call but pays back across remaining iterations.
 
 ### 4.5 Targeted Tool Output Extraction
 
@@ -279,10 +279,10 @@ client = anthropic.AsyncAnthropic()
 
 @dataclass
 class AgentBudget:
-    max_input_tokens: int = 200_000
+    working_context_tokens: int = 200_000
     max_output_tokens: int = 50_000
     max_total_cost_usd: float = 0.50
-    compaction_trigger: float = 0.70  # % of context window
+    compaction_trigger: float = 0.70
     
     input_tokens: int = 0
     output_tokens: int = 0
@@ -329,9 +329,8 @@ def update_budget(budget: AgentBudget, usage: Any, model: str) -> None:
     )
 
 
-async def compact_history(messages: list[dict]) -> list[dict]:
-    """Summarize all but the last 4 tool result pairs using a cheap model."""
-    if len(messages) < 8:
+async def compact_history(messages: list[dict], budget: AgentBudget) -> list[dict]:
+    if len(messages) <= 4:
         return messages
     
     early = messages[:-4]
@@ -345,11 +344,12 @@ async def compact_history(messages: list[dict]) -> list[dict]:
             "content": (
                 "Summarize this agent conversation history into 5-10 bullet "
                 "points of key facts and decisions:\n\n"
-                + json.dumps(early[:20], default=str)[:80_000]
+                + json.dumps(early, default=str)
             ),
         }],
     )
-    summary = summary_resp.content[-1].text  # thinking block comes first
+    update_budget(budget, summary_resp.usage, "claude-haiku-5-5")
+    summary = "".join(b.text for b in summary_resp.content if b.type == "text")
     
     return [
         {"role": "user", "content": f"[COMPACTED CONTEXT]\n{summary}"},
@@ -359,7 +359,7 @@ async def compact_history(messages: list[dict]) -> list[dict]:
 
 
 async def cost_aware_agent(user_request: str, budget: AgentBudget) -> str:
-    """Agent loop with budget enforcement, caching, and compaction."""
+
     
     system = [{
         "type": "text",
@@ -368,32 +368,37 @@ async def cost_aware_agent(user_request: str, budget: AgentBudget) -> str:
     }]
     
     messages = [{"role": "user", "content": user_request}]
-    
+    tools = ...
+
     for iteration in range(20):
-        # Hard cost cap check
         if budget.cost_usd >= budget.max_total_cost_usd:
             return f"[BUDGET EXCEEDED at ${budget.cost_usd:.4f}]"
         
-        # Compaction check
-        if budget.input_tokens > budget.max_input_tokens * budget.compaction_trigger:
-            messages = await compact_history(messages)
-        
-        # Model cascade: try Haiku first, escalate on low confidence
+        # Switch models after the first two main-loop calls.
         model = "claude-haiku-5-5" if iteration < 2 else "claude-sonnet-5-5"
+        count = await client.messages.count_tokens(
+            model=model, system=system, tools=tools, messages=messages,
+        )
+        if count.input_tokens >= budget.working_context_tokens * budget.compaction_trigger:
+            messages = await compact_history(messages, budget)
+            if budget.cost_usd >= budget.max_total_cost_usd:
+                return f"[BUDGET EXCEEDED at ${budget.cost_usd:.4f}]"
         
         resp = await client.messages.create(
             model=model,
             max_tokens=2048,
             system=system,
-            tools=...,  # Your tools
+            tools=tools,
             messages=messages,
         )
         update_budget(budget, resp.usage, model)
-        
+
         messages.append({"role": "assistant", "content": resp.content})
         
         if resp.stop_reason == "end_turn":
             return "".join(b.text for b in resp.content if b.type == "text")
+        if budget.cost_usd >= budget.max_total_cost_usd:
+            return f"[BUDGET EXCEEDED at ${budget.cost_usd:.4f}]"
         
         # Execute tools and TRUNCATE outputs
         tool_uses = [b for b in resp.content if b.type == "tool_use"]
@@ -538,7 +543,7 @@ summarization call; context editing at least removes the second cost.
 
 | Strategy | Cost Savings | Quality Impact | Latency Impact | Complexity |
 |---|---|---|---|---|
-| Per-task budget | Caps worst case | Truncated tasks | None | Low |
+| Per-task budget | Stops work at the spend threshold | Truncated tasks | None | Low |
 | Model cascade | 60-80% | Slight (with routing) | Faster (cheaper models faster) | Medium |
 | Context compaction | 40-60% on long agents | Slight info loss | +500ms compaction call | Medium |
 | Tool output truncation | 50-90% on file-heavy tasks | Slight context loss | None | Low |
@@ -647,16 +652,16 @@ Agent loops send the ENTIRE conversation history on every API call. After N tool
 Cache writes cost 1.25× base input price. Cache reads cost 0.1× base input price on most models, 0.05× on Opus 5.5 and Sonnet 5.5, and 0.025× on Fable 5.1. The cache TTL is 5 minutes (ephemeral) or 1 hour (with `cache_control: {"type": "ephemeral", "ttl": "1h"}`). With the 5-minute TTL, the first read already pays the write back (1.25 + 0.1 = 1.35 vs 2.0 uncached), so any prefix used twice in the cache window is a net win; the 1-hour TTL costs 2× to write and needs three uses (2.0 + 0.2 = 2.2 vs 3.0).
 
 **Q: How do you implement a hard cost cap on an agent?**
-**Short:** Sum usage-reported token costs after every call and abort with a partial result once cumulative spend crosses the budget.
-Track cumulative input_tokens, output_tokens, cache_read_tokens, cache_write_tokens after every API call (from `response.usage`). Multiply by the model's pricing. Before every iteration, check if cumulative cost exceeds the budget; if so, return a partial result with a "budget exceeded" marker. Always set max_iterations as a backup cap.
+**Short:** Reserve the maximum cost before each billed call and use actual usage after the call to update the remaining budget.
+Track fresh input, output, cache reads, and cache writes for every billed call. The example returns a budget status after spend reaches the threshold, so the last call can overshoot. A hard cap requires a pre-call upper bound that includes output limits, pricing tiers, and any tool or compaction charges.
 
 **Q: When should you use the Batch API vs the synchronous API?**
 **Short:** Use the Batch API for offline tasks tolerant of a 24-hour SLA at half price, and synchronous for anything user-facing.
 Use Batch API when: (a) task is async/offline (overnight processing, daily reports), (b) latency tolerance is >1 hour, (c) cost matters and you can wait. Batch is 50% cheaper but has 24h SLA. Use synchronous for: any user-facing latency, real-time agents, interactive applications.
 
 **Q: What is the right context compaction trigger and strategy?**
-**Short:** Trigger compaction at 70 percent of a self-imposed token ceiling and summarize all but the last few tool results with Haiku.
-Trigger at 70% of your working token budget, not of the model's raw context window. Every current Claude model, Haiku 5.5 included, exposes a 1M-token window, but agents rarely want to pay for a full million, so set a self-imposed ceiling (say 200K) and compact at 70% of that, 140K. Strategy: summarize all-but-the-last-4 tool result pairs into 5-10 bullet points using a cheaper model (Haiku). Replace the early conversation with the summary. Keep the most recent results verbatim since they're usually the most relevant for the next decision.
+**Short:** Trigger compaction at 70% of the working context budget and summarize older messages while keeping the latest tool rounds.
+Trigger at 70% of your working token budget, not of the model's raw context window. Every current Claude model, Haiku 5.5 included, exposes a 1M-token window, but agents rarely want to pay for a full million, so set a self-imposed ceiling (say 200K) and compact at 70% of that, 140K. The example summarizes the older messages with Haiku and keeps the four most recent messages. Those messages usually contain two tool rounds in this loop.
 
 **Q: How do you decide which model to use in a cascade?**
 **Short:** Route routine steps to a cheap model and reserve the most capable model for complex multi-step reasoning steps.
@@ -711,7 +716,7 @@ Context editing, because it drops old tool results inside the API without the ex
 3. Always truncate tool outputs at 50KB before adding to context; large outputs are the #1 cost sink.
 4. Track usage fields on every API call: input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens.
 5. Use Haiku for routing/classification; Sonnet for tool use; Opus only for the hardest reasoning steps.
-6. Trigger context compaction at 70% of window; summarize with a cheaper model.
+6. Trigger compaction when the next prompt reaches 70% of the working context budget.
 7. For non-real-time workloads, use Batch APIs for 50% cost reduction.
 8. Add observability: cost per task dashboards, alerts on cost spikes >3σ.
 9. Run cost forecasting before launching: 20-50 representative tasks, p95 + 50% margin.

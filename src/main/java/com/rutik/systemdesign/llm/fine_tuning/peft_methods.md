@@ -3,7 +3,7 @@
 
 Parameter-Efficient Fine-Tuning (PEFT) is a family of techniques that fine-tune large pre-trained models by training only a small fraction of parameters (0.001-1%) while keeping most of the model frozen. This contrasts with full fine-tuning, which updates all parameters. PEFT methods enable adapting large models on limited hardware while preserving the majority of pre-trained knowledge.
 
-The core problem PEFT solves: a 70B model has 70B × 2 bytes × 3 (weights + gradients + optimizer states) ≈ 420GB of training memory requirements — and that is the floor, since fp32 Adam moments alone cost 8 bytes per parameter, which brings the total to 840GB. Full fine-tuning of a 70B model therefore needs at least 6-8× A100 80GB GPUs, and more once the optimizer runs in fp32. PEFT makes this same model trainable on 1-2 GPUs: it trains only 0.1-1% of the parameters, and QLoRA also stores the frozen base in 4 bits (140GB → 35GB).
+The core problem PEFT solves: A 70B model uses 840 GB for BF16 weights and gradients plus two FP32 Adam moments. A separate FP32 master copy brings that to 1,120 GB. Those budgets take at least 11 or 14 GPUs with 80 GB each before activation memory. PEFT reduces gradient and optimizer state by training a small subset of parameters. QLoRA also stores the frozen 70B base in 4 bits, about 35 GB before scales. GPU count depends on the remaining training allocations.
 
 ```
 training_memory = params x bytes_per_param x multiplier
@@ -753,8 +753,8 @@ model = get_peft_model(base_model, config)
 ## 12. Interview Questions with Answers
 
 **Q: What is PEFT and why is it used instead of full fine-tuning?**
-**Short:** PEFT trains under 1% of parameters, cutting a 70B model's fine-tuning memory from over 420GB to under 40GB at a 1-3% quality cost.
-A: Parameter-Efficient Fine-Tuning (PEFT) trains only a small fraction of model parameters (0.001-1%) while freezing the rest. Full fine-tuning of a 70B model requires at least ~420GB of GPU memory (weights + gradients + optimizer states at 2 bytes each; fp32 Adam moments bring it to 840GB, and an fp32 master copy of the weights past 1TB) — six to eight A100 80GB GPUs at minimum. PEFT on a 4-bit frozen base reduces this to under 40GB, because only adapter matrices or low-rank updates are trained. The quality loss is typically 1-3% compared to full fine-tuning, which is acceptable for most applications. Additional benefits: frozen base weights prevent catastrophic forgetting; small adapter files (50-200MB) can be versioned and deployed separately from the 140GB base model; multiple task-specific adapters can be maintained without duplicating the base model.
+**Short:** PEFT trains a small parameter subset, and 4-bit quantization can cut the frozen weights of a 70B model from 140 GB to 35 GB.
+A: Parameter-Efficient Fine-Tuning (PEFT) trains only a small fraction of model parameters (0.001-1%) while freezing the rest. A 70B full fine-tune with BF16 weights and gradients and FP32 Adam moments needs 840 GB for those tensors. Add 280 GB if the optimizer keeps a separate FP32 master copy. QLoRA reduces weight storage and trains only low-rank updates. Add activations, quantization scales, and adapter training state to estimate peak memory. The quality loss is typically 1-3% compared to full fine-tuning, which is acceptable for most applications. Additional benefits: frozen base weights prevent catastrophic forgetting; small adapter files (50-200MB) can be versioned and deployed separately from the 140GB base model; multiple task-specific adapters can be maintained without duplicating the base model.
 
 **Q: Compare adapter layers, prefix tuning, prompt tuning, and LoRA — when would you choose each?**
 **Short:** LoRA is the default for zero-overhead merging, adapters suit modular task stacking, and prompt tuning only works well above 10B parameters.
@@ -871,7 +871,7 @@ vLLM Multi-Adapter Serving:
 ```
 
 **Key Design Decisions**:
-1. Separate adapters per domain rather than a single mixed-domain adapter: per-domain accuracy improved from 81% (single mixed adapter) to 87.1-91.2% per domain — a 6-10 percentage point improvement that justified the added routing complexity.
+1. Separate adapters per domain rather than a single mixed-domain adapter: per-domain accuracy improved from 81% (single mixed adapter) to 87.1-91.2% per domain — a gain of 6.1 to 10.2 percentage points.
 2. Different configurations per task: billing (r=16, attention-only) because billing dispute handling is primarily format and tone; technical (r=16, attention+FFN) because product-specific troubleshooting requires factual associations in FFN layers; returns (r=8, q+v only) because returns queries follow highly templated patterns that simple attention adaptation handles adequately.
 3. Intent classifier choice: DistilBERT fine-tuned on 2,000 labeled routing examples achieves 97.3% routing accuracy in under 10ms; incorrect routing adds latency but does not produce catastrophically wrong outputs — the base model handles off-domain queries gracefully.
 4. All adapters trained on identical base model checkpoint: any version mismatch between adapters and the serving base model causes incorrect behavior. Pinned the base model to a specific commit hash.

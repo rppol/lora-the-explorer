@@ -110,7 +110,7 @@ problem (KV caches and sessions do not move), and a policy problem (which tenant
 
 | Topology | How traffic flows | Capacity cost | Recovery | Fits |
 |---|---|---|---|---|
-| Active-active | Every region serves its own users; on loss, survivors absorb the share | Headroom of 1/N of the fleet in every region (N regions) | Seconds, capacity already running | Large interactive products with users in several geographies |
+| Active-active | Every region serves its own users; on loss, survivors absorb the share | Reserve 1/N of each region’s safe capacity for one region failure (N equal regions) | Seconds, capacity already running | Large interactive products with users in several geographies |
 | Active-passive (warm) | One region serves; the passive region holds weights and a small warm footprint | Passive footprint plus reserved or contracted burst capacity | Minutes, while the passive region scales | Mid-size products, regulated tenants with a secondary region in the same jurisdiction |
 | Active-passive (cold) | Passive region has weights only | Storage only | Hours, or never if GPUs are unavailable | Disaster recovery for batch and internal tools only |
 | Follow-the-capacity | Batch and latency-tolerant traffic goes wherever GPUs are free | None beyond the work itself | Not a failover design | Batch scoring, evals, embeddings, async jobs without residency limits |

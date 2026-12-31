@@ -80,7 +80,7 @@ The serial form is the sobering half. A realistic three-tier request path compos
   A_total = 0.99990 x 0.999975 x 0.99950  =  0.999375  ->  5.5 h/year
 ```
 
-The chain is worse than every single link in it — you cannot be more available than your least available dependency, only less. This is also why the two formulas must be applied in the right places: the parallel form applies *within* a tier, and the serial form applies *across* tiers. And both assume independent failures, which an AZ outage violates by definition. That is exactly why the redundancy has to cross AZs: two instances in one AZ are parallel on paper and serial in reality.
+The chain is worse than every single link in it — you cannot be more available than your least available dependency, only less. This is also why the two formulas must be applied in the right places: the parallel form applies *within* a tier, and the serial form applies *across* tiers. And both assume independent failures, which an AZ outage violates by definition. Two instances in one AZ are parallel but share the AZ as a failure domain. Spread them across AZs to tolerate loss of one AZ.
 
 For reference, the "nines" those decimals correspond to:
 

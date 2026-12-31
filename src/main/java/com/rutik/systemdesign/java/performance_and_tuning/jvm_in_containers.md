@@ -50,14 +50,14 @@ The unifying theme is that **the JVM makes irreversible decisions at startup, fr
 | Pool | Default size | Flag / property to override | Consequence when `N` is wrong |
 |------|--------------|------------------------------|-------------------------------|
 | G1 parallel GC threads | `N` up to 8, then `8 + (N-8)*5/8` | `-XX:ParallelGCThreads` | Oversized: STW pauses spent on scheduler contention, not collection |
-| G1 concurrent GC threads | `ParallelGCThreads / 4` (min 1) | `-XX:ConcGCThreads` | Oversized: concurrent marking steals the mutator's quota |
+| G1 concurrent GC threads | `(ParallelGCThreads + 2) / 4` (min 1) | `-XX:ConcGCThreads` | Oversized: concurrent marking steals the mutator's quota |
 | JIT compiler threads | tiered: scales with `N`, minimum 2 | `-XX:CICompilerCount` | Undersized: compile queue backs up, code stays interpreted for minutes |
 | `ForkJoinPool.commonPool()` | `N - 1` | `-Djava.util.concurrent.ForkJoinPool.common.parallelism` | Drives every parallel stream and every `CompletableFuture` with no explicit executor |
 | Virtual-thread scheduler | `N` carrier threads | `-Djdk.virtualThreadScheduler.parallelism` and `.maxPoolSize` | Undersized: virtual threads queue behind carriers even when CPU is free |
 | Netty `NioEventLoopGroup` | `N * 2` | `-Dio.netty.eventLoopThreads` | The single largest thread-count multiplier in a typical service |
 | Your own `newFixedThreadPool(N)` | `N` | your code | The one you will forget about |
 
-A pod with no CPU limit on a 64-core node gets `N = 64` and, with a Netty-based stack, materialises roughly 128 event-loop threads, 40 GC threads, 63 common-pool threads, and a compiler thread count to match — several hundred threads, each with a native stack counted against the memory limit, all competing for a share of the node it never had.
+A pod with no CPU limit on a 64-core node gets `N = 64` and, with a Netty-based stack, materialises roughly 128 event-loop threads, 43 parallel GC threads, 63 common-pool threads, and a compiler thread count to match — several hundred threads, each with a native stack counted against the memory limit, all competing for a share of the node it never had.
 
 ### 4.2 cgroup v1 vs v2 — where the numbers actually live
 
@@ -150,11 +150,11 @@ period boundary                                        period boundary
  ^                          ^                          ^
  work happens               throttle begins            work resumes
 
-Observed CPU utilisation: 25%.   Actual state: 75% of the wall clock throttled.
+CPU used: 100% of the 1-CPU limit.   Actual state: 75% of the wall clock throttled.
 A request that arrives here --------^  waits 75 ms before its first instruction.
 ```
 
-This is the throttling paradox: the more threads you run against a fixed quota, the *earlier* in each period you exhaust it, and the longer the frozen tail becomes — while the utilisation metric, averaged over the period, goes *down*. Low CPU utilisation plus high `container_cpu_cfs_throttled_seconds_total` is the signature, and it is the exact opposite of what "we are not CPU-bound" intuition suggests.
+This is the throttling paradox: the more threads you run against a fixed quota, the *earlier* in each period you exhaust it, and the longer the frozen tail becomes. A dashboard hides it, because load comes in bursts and the metric averages many periods: a service that burns its whole quota in one period of four and idles in the other three reads 25%. Low average CPU utilisation plus high `container_cpu_cfs_throttled_seconds_total` is the signature, and it is the exact opposite of what "we are not CPU-bound" intuition suggests.
 
 <!-- clip quota-used-up-then-wait -->
 
@@ -270,13 +270,14 @@ public final class GracefulShutdown {
 
     public static void install(HttpServer server, ExecutorService work) {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            // 1. Stop accepting: readiness has already failed, this closes the door.
-            server.stop(0);
+            // 1. Stop accepting, and let open exchanges finish within the deadline.
+            //    stop(0) would cut them at once.
+            server.stop((int) DRAIN.toSeconds());
 
-            // 2. Let in-flight work finish, bounded by our own deadline.
+            // 2. Give background tasks a short, bounded rest.
             work.shutdown();
             try {
-                if (!work.awaitTermination(DRAIN.toSeconds(), TimeUnit.SECONDS)) {
+                if (!work.awaitTermination(5, TimeUnit.SECONDS)) {
                     work.shutdownNow();     // cancel the stragglers, do not hang
                 }
             } catch (InterruptedException e) {
@@ -284,9 +285,7 @@ public final class GracefulShutdown {
                 Thread.currentThread().interrupt();
             }
 
-            // 3. Flush anything buffered. An async log appender that is not flushed
-            //    here loses precisely the lines describing the shutdown.
-            LoggerFactory.flushAll();
+            ((LoggerContext) LoggerFactory.getILoggerFactory()).stop();
         }, "graceful-shutdown"));
     }
 }
@@ -296,6 +295,7 @@ Three rules this encodes:
 
 - **The hook's own deadline must be strictly shorter than `terminationGracePeriodSeconds`.** If the hook takes 40 s and the grace period is 30 s, the `SIGKILL` lands mid-drain and you get the worst of both: a slow shutdown *and* dropped work.
 - **Shutdown hooks run concurrently with one another**, on separate threads, in unspecified order. Anything with an ordering dependency must live in one hook, not several.
+- Set Logback's async appender `maxFlushTime` to fit the grace period left after the drain and worker wait. A value of zero waits without a timeout.
 - **`awaitTermination` must be bounded.** An unbounded wait converts a graceful shutdown into a guaranteed `SIGKILL`.
 
 The matching pod spec:
@@ -407,7 +407,7 @@ A payments API ran G1 with a 4 GiB heap and a liveness probe configured `timeout
 
 A checkout service used `ENTRYPOINT java -jar app.jar` (shell form). Every pod terminated with exit 137, which the on-call runbook had recorded as "OOMKill — increase memory", so the memory limit had been raised three times over two years with no effect. The actual cause was `sh` at PID 1 discarding `SIGTERM`; the JVM was `SIGKILL`ed 30 s later with in-flight requests still open. Roughly 0.3% of requests during each rollout window returned a connection reset. The fix was one line — exec-form `ENTRYPOINT` — and the exit code changed to 143 immediately. The diagnostic that would have caught it on day one: **137 is SIGKILL, and an OOMKill also sets `OOMKilled: true` in the pod status. Exit 137 without that flag is a grace-period timeout, not an OOM.**
 
-### War Story 3: The 500m limit that made startup 6× slower
+### War Story 3: The 500m limit that made startup 7× slower
 
 A batch service was sized from its steady-state profile — it used about a third of a core — so `limits.cpu: 500m` looked generous. Cold start went from 4 s in staging (no limits) to 28 s in production, and the liveness probe, with no `startupProbe` in front of it, killed the pod at 30 s. The result was an infinite `CrashLoopBackOff` on a service that worked perfectly. JIT compilation and class loading at startup want every core they can get for a few seconds; the steady-state profile says nothing about that burst. Fix: a `startupProbe` with `failureThreshold: 30`, then raising the limit to `2` after confirming the burst was genuinely brief.
 
@@ -415,13 +415,13 @@ A batch service was sized from its steady-state profile — it used about a thir
 
 An ML feature service was throttled, so the team doubled `limits.cpu` from 2 to 4 with an in-place pod resize and saw no improvement. A fresh `availableProcessors()` call returned 4, but `ParallelGCThreads`, the common pool, and Netty's event loops had been sized from the startup reading of 2 and were still sized for a 2-core world. The extra quota was there and nothing in the JVM knew to use it. Fix: restart the pods. **Any change to a pod's CPU allocation requires a JVM restart to take effect.**
 
-### War Story 5: Two hundred threads nobody had allocated memory for
+### War Story 5: A hundred threads nobody had allocated memory for
 
-A service moved from 4-core to 32-core nodes with request-only pods, and started getting OOMKilled at a memory limit that had been stable for a year. The heap was untouched — but `availableProcessors()` went from 4 to 32, and Netty's `N * 2` event loops went from 8 to 64, the common pool from 3 to 31, and G1's parallel GC threads from 4 to 23. Roughly 200 additional platform threads at ~1 MiB of native stack each is ~200 MiB of RSS that appears in no heap graph. Fix: `-XX:ActiveProcessorCount=4` to match the request. See the RSS-budget arithmetic in [JVM Tuning & GC for Services](../case_studies/cross_cutting/jvm_tuning_and_gc_for_services.md) for where those megabytes land.
+A service moved from 4-core to 32-core nodes with request-only pods, and started getting OOMKilled at a memory limit that had been stable for a year. The heap was untouched — but `availableProcessors()` went from 4 to 32, and Netty's `N * 2` event loops went from 8 to 64, the common pool from 3 to 31, G1's parallel GC threads from 4 to 23, its concurrent ones from 1 to 6, and the JIT compiler threads from 3 to 15. The configured pool sizes rise by 120 threads. If all start, stacks of 1 MiB each can reserve about 120 MiB of address space. Only resident stack pages add to RSS. Fix: `-XX:ActiveProcessorCount=4` to match the request. See the RSS-budget arithmetic in [JVM Tuning & GC for Services](../case_studies/cross_cutting/jvm_tuning_and_gc_for_services.md) for where those megabytes land.
 
 ### War Story 6: The log lines that described the shutdown and were never written
 
-A service used an async Logback appender with a large ring buffer and a shutdown hook that closed the HTTP server and returned. Every incident investigation that involved a restart hit the same wall: the last several seconds of logs before termination simply did not exist, because the buffered events were still in the appender's queue when the process exited. Fix: register Logback's own shutdown hook (or flush explicitly, as in §6) and order it *after* the drain, so it captures the drain's own output.
+A service used an async Logback appender with a large ring buffer and a shutdown hook that closed the HTTP server and returned. Every incident investigation that involved a restart hit the same wall: the last several seconds of logs before termination simply did not exist, because the buffered events were still in the appender's queue when the process exited. Fix: stop the Logback context in the same hook, after the request drain. Set each async appender's `maxFlushTime` so the shutdown fits the remaining grace period.
 
 ---
 
@@ -449,7 +449,7 @@ A service used an async Logback appender with a large ring buffer and a shutdown
 **Q: A pod has `limits.cpu: 1` and the JVM reports 25% CPU utilisation, yet p99 latency is 300 ms with no slow method in the profiler. What is happening?**
 **Short:** CFS throttling — the cgroup exhausts its 100 ms quota early, then every thread is frozen for the rest of the period.
 
-CFS throttling. A CPU limit is a bandwidth quota — 100 ms of CPU per 100 ms period — not a restriction on how many threads run simultaneously. With several runnable threads the JVM burns the whole quota in the first ~25 ms of each period, and the kernel then deschedules every thread in the cgroup until the period rolls over. Averaged across the period, utilisation reads 25%; in reality the process was frozen for 75% of the wall clock. The time is not inside any method, so a sampling profiler attributes it nowhere. Confirm with `container_cpu_cfs_throttled_periods_total / container_cpu_cfs_periods_total` — anything above a few percent is real latency. The fix is either more quota, fewer threads competing for it, or removing the limit and pinning `-XX:ActiveProcessorCount` to the request.
+CFS throttling. A CPU limit is a bandwidth quota — 100 ms of CPU per 100 ms period — not a restriction on how many threads run simultaneously. In a burst, four runnable threads burn the whole quota in the first ~25 ms of a period, and the kernel then deschedules every thread in the cgroup until the period rolls over, 75 ms later. The metric averages many periods: when a burst fills one period in four and the others are idle, utilisation reads 25%, although every burst was frozen for 75% of its period. The time is not inside any method, so a sampling profiler attributes it nowhere. Confirm with `container_cpu_cfs_throttled_periods_total / container_cpu_cfs_periods_total` — anything above a few percent is real latency. The fix is either more quota, fewer threads competing for it, or removing the limit and pinning `-XX:ActiveProcessorCount` to the request.
 
 **Q: Why does raising a running pod's CPU limit not improve a throttled JVM until you restart it?**
 **Short:** Every thread pool is sized from `availableProcessors()` at startup and never resized, though the method itself returns the new count.
@@ -512,9 +512,9 @@ With the default `none` policy, a CPU limit is a CFS bandwidth quota and the JVM
 It reads `cpu.max` (cgroup v2) or `cpu.cfs_quota_us` / `cpu.cfs_period_us` (v1), divides quota by period, and rounds **up**. `limits.cpu: 1500m` is a quota of 150000 µs against a 100000 µs period — 1.5, reported as 2. A sub-core limit always reports at least 1, so `limits.cpu: 100m` yields `availableProcessors() == 1` while granting only 10 ms of CPU per 100 ms period, a tenth of a single thread's worth. That combination — the JVM believing it has a whole core while receiving a tenth of one — is a leading cause of a JVM that appears to hang during startup, and it is why sub-core limits are a poor fit for anything that has to boot quickly.
 
 **Q: You are moving a service from 4-core to 32-core nodes with the same pod spec and the same memory limit. What breaks?**
-**Short:** Nothing in the heap — but every processor-derived thread pool triples or more, and their native stacks blow the memory limit.
+**Short:** Larger CPU-sized thread pools can raise native memory use and put the pod over its memory limit.
 
-If the pods are request-only, `availableProcessors()` jumps from the old reading to 32, and every derived pool scales with it: Netty's event loops go from 8 to 64, the common pool from 3 to 31, G1's parallel GC threads from 4 to 23. That is roughly 200 additional platform threads at about 1 MiB of native stack each — around 200 MiB of RSS that lives entirely outside `-Xmx` and therefore appears in no heap graph, while counting fully against the cgroup limit. The pod starts getting OOMKilled at a memory limit that was stable for a year, with a heap that looks perfectly healthy. Fix: set `-XX:ActiveProcessorCount` to match the CPU request, or set a CPU limit so the JVM has a quota to read.
+If the pods are request-only, `availableProcessors()` jumps from the old reading to 32, and every derived pool scales with it: Netty's event loops go from 8 to 64, the common pool from 3 to 31, G1's parallel GC threads from 4 to 23, its concurrent ones from 1 to 6, the JIT compiler threads from 3 to 15. The configured pool sizes rise by 120 threads. If all start, 1 MiB stacks can reserve about 120 MiB of address space. Check native memory use and RSS to see how much those threads add to the memory charge. Fix: set `-XX:ActiveProcessorCount` to match the CPU request, or set a CPU limit so the JVM has a quota to read.
 
 **Q: What is the correct relationship between `terminationGracePeriodSeconds` and your drain timeout?**
 **Short:** The drain deadline must be strictly shorter, with room for the preStop hook — otherwise SIGKILL lands mid-drain.
@@ -588,7 +588,7 @@ $ kubectl exec order-api-xxx -- java -Xlog:os+container=trace -version 2>&1 | gr
 [os,container] OSContainer::active_processor_count: 1
 ```
 
-`availableProcessors() == 1`. Correct — and the source of the first problem: `CICompilerCount` sat at its floor of 2, `ParallelGCThreads` at 1, and the common pool at 1, while the application's own executors were explicitly sized at 32.
+`availableProcessors() == 1`. Correct — and the source of the first problem: the JVM had picked the Serial collector (fewer than 2 CPUs), `CICompilerCount` sat at its floor of 2, and the common pool at 1, while the application's own executors were explicitly sized at 32.
 
 **Step 2 — confirm throttling rather than assume it.**
 
@@ -597,7 +597,7 @@ rate(container_cpu_cfs_throttled_periods_total{pod=~"order-api.*"}[5m])
   / rate(container_cpu_cfs_periods_total{pod=~"order-api.*"}[5m])
 ```
 
-The ratio sat at **0.61** — 61% of every 100 ms period ended with the cgroup frozen — against a reported CPU utilisation of 34%. The p99 was not in any method; it was in the frozen tail of each period. Nothing in a CPU flame graph could ever have shown this.
+In this example, 21% of measured periods end throttled while average CPU use is 34% of quota. Both figures are illustrative. Check throttling and CPU use over the same interval to see if bursts can explain the tail latency.
 
 **Step 3 — find the deploy losses.**
 
@@ -644,7 +644,7 @@ plus the bounded-drain shutdown hook from §6, and `MaxRAMPercentage` lowered fr
 
 | Metric | Before | After |
 |--------|--------|-------|
-| Throttled-period ratio | 0.61 | 0.00 (no CPU limit) |
+| Throttled-period ratio (illustrative) | 0.21 | 0.00 (no CPU limit) |
 | p99 latency | 340 ms | 47 ms |
 | p50 latency | 12 ms | 11 ms |
 | Cold start to ready | 26 s | 9 s |
@@ -652,7 +652,7 @@ plus the bounded-drain shutdown hook from §6, and `MaxRAMPercentage` lowered fr
 | `502`s per deploy | ~1,900 | 0 |
 | Replicas needed at peak | 24 | 16 |
 
-**What the numbers say.** The p50 barely moved, which is the tell: the service was never slow, it was periodically *stopped*. Removing the CPU limit cost nothing in isolation because the pods were already requesting more than they consumed on average — the limit was only ever binding during the bursts that produced the tail. And the replica count fell by a third because 24 replicas had been sized to absorb the p99, not the load.
+**What the numbers say.** The p50 barely moved, which is the tell: the service was never slow, it was periodically *stopped*. Removing the CPU limit took nothing from the average load, because the pods already requested more than they consumed — the limit was only ever binding during the bursts that produced the tail. The higher request is the price: 24 pods at 500m reserved 12 cores, 16 pods at 2 reserve 32. And the replica count fell by a third because 24 replicas had been sized to absorb the p99, not the load.
 
 **What was nearly missed.** The first proposal was to raise the CPU limit from 1 to 2 rather than remove it, which would have cut throttling without eliminating it and left the deploy losses entirely untouched — they were a completely unrelated bug that happened to share a symptom ("bad during deploys"). Two problems, two causes, one dashboard. Checking the exit code took thirty seconds and had never been done.
 

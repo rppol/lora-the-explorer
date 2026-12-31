@@ -13,7 +13,7 @@ The pattern pages: [Composite](../structural/composite/composite.md) and [Decora
 
 > **One-line analogy**: Composite is a company org chart (managers and employees treated the same way through one interface); Decorator is a gift wrap station (each layer adds something, but you're still wrapping the same gift).
 
-**Mental model**: Composite builds a *tree* — nodes and leaves both implement the same interface, so `calculateCost()` on a folder recursively sums its files. Decorator builds a *chain* — each wrapper adds behavior and delegates to the next, with exactly one leaf at the center. The structural difference: Composite nodes have *multiple* children; Decorator wrappers have exactly *one* wrapped component.
+**Mental model**: Composite builds a *tree* — nodes and leaves both implement the same interface, so `calculateCost()` on a folder recursively sums its files. Decorator builds a *chain* — each wrapper adds behavior and delegates to the next, with exactly one leaf at the center. The structural difference: Composite nodes can have zero or more children; Decorator wrappers have exactly *one* wrapped component.
 
 **Why it matters**: Both use the same interface-wrapping trick. The confusion arises because Decorator could be misread as a two-node tree. The key: if you need arbitrary tree depth with multiple children, use Composite. If you need layered augmentation of a single object, use Decorator.
 

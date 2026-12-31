@@ -16,7 +16,7 @@ Understanding when to use each, how to model data effectively, and how to scale 
 
 > **One-line analogy**: Choosing between SQL and NoSQL is like choosing between a filing cabinet with labeled folders (SQL — organized, queryable) and a storage unit where you can put anything anywhere (NoSQL — flexible, scalable).
 
-**Mental model**: SQL databases organize data into tables with rigid schemas and give you ACID guarantees — you always get consistent, correct data. NoSQL databases trade these guarantees for flexibility (any schema), scalability (horizontal sharding), and speed (optimized for specific access patterns). Neither is universally better; the choice depends on your access patterns, scale requirements, and consistency needs.
+**Mental model**: SQL databases organize data into tables with rigid schemas and offer ACID transactions. Which concurrent changes a read can see depends on its isolation level. NoSQL databases trade these guarantees for flexibility (any schema), scalability (horizontal sharding), and speed (optimized for specific access patterns). Neither is universally better; the choice depends on your access patterns, scale requirements, and consistency needs.
 
 **Why it matters**: Database design decisions are the hardest to change later. A poorly chosen database type or data model creates performance problems that can't be fixed without expensive migrations. Getting this right at the design stage is critical.
 
@@ -192,7 +192,7 @@ taken?" check and both insert.
 | `NOT NULL` | The column always has a value | Cheapest possible check |
 | `UNIQUE` | No two rows share the value | Backed by an index, so it costs a write like any index |
 | `PRIMARY KEY` | `UNIQUE` + `NOT NULL`, one per table | In InnoDB it also decides physical row order (clustered) |
-| `FOREIGN KEY` | The referenced row exists | Needs an index on the referencing column or every check is a scan |
+| `FOREIGN KEY` | The referenced row exists | An index on the referencing column can avoid a child-table scan on parent deletes or key updates |
 | `CHECK` | A boolean expression holds per row | Good for domain rules: `price >= 0`, valid status values |
 | `EXCLUDE` | No two rows *conflict* under chosen operators | PostgreSQL-specific — the clean way to forbid overlapping bookings |
 
@@ -339,7 +339,7 @@ The reason the base of the logarithm matters so much here is that it is set by h
                         so the real cost is ~1 disk read
 ```
 
-Two consequences fall straight out of this. First, going from 100M to 1B rows adds exactly one level — index lookups barely degrade with scale, which is why "add an index" is such a reliable fix. Second, the index is not free storage: every one of those 512-entry nodes is a page that must be updated on write, which is the concrete cost behind "each index slows writes" in the pitfalls below.
+Two consequences fall straight out of this. First, going from 100M to 1B rows adds exactly one level — index lookups barely degrade with scale, which is why "add an index" is such a reliable fix. Second, the index is not free storage: an insert updates its target leaf, and a split can also update other index pages.
 
 ### Hash Index
 - O(1) exact lookups. No range queries.
@@ -524,7 +524,7 @@ total = Q x rt
   Q_join  = 1
 ```
 
-**Stated plainly.** "The N+1 problem is not that any single query is slow — it is that you pay the network round trip `N` extra times, so a page that renders 100 rows spends 100 round trips doing what one round trip could have done."
+**Stated plainly.** A page that renders 100 rows makes one list query and 100 extra round trips. A join can fetch the page in one trip.
 
 The name is the diagnosis: `1` query to get the list, then `N` more to hydrate each item. Nothing in the query plan looks wrong, which is why it survives code review and only shows up when the list grows.
 
@@ -545,7 +545,7 @@ The name is the diagnosis: `1` query to get the list, then `N` more to hydrate e
   join    : Q = 1 query                ->    1 x 2ms  =    2 ms
 
   speedup, naive -> join   : 202 / 2   =  101x
-  speedup, naive -> batched: 202 / 4   =   50x
+  speedup, naive -> batched: 202 / 4   =   50.5x
 ```
 
 Note that the cost is linear in `N` while the fix is constant, so this defect gets worse exactly as the product gets more successful — a list that was 10 items in testing and 100 in production turns a 22ms page into a 202ms one with no code change. Batching to 2 queries captures nearly all of the win and is usually easier than restructuring into a JOIN.
@@ -874,7 +874,7 @@ pt-online-schema-change \
 - p99 write latency: 38 ms (was 90 ms during peaks)
 - Sustained QPS capacity: 8x of monolith (16 shards × ~50% headroom each)
 - Migration duration: 6 weeks of VReplication + 30-second cutover per keyspace
-- Zero data loss, zero downtime during cutover (verified by row-count diffs)
+- Source and target row counts matched during cutover
 - Infrastructure cost: +35% vs monolith (16 shard hosts vs 1 large + replicas), justified by 8x capacity
 - Storage per shard: 110–145 GB (std dev 8%)
 

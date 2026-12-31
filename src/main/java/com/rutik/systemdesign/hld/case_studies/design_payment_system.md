@@ -93,8 +93,8 @@ flowchart LR
     end
 
     subgraph Orchestration["Payment Orchestrator"]
-        Validate("Idempotency-Key check<br/>+ validate request")
-        LocalTxn["Local DB Txn (ACID)<br/>payments + outbox + idem_keys"]
+        Validate("Claim Idempotency-Key<br/>+ validate request")
+        LocalTxn["Local DB transaction<br/>payments and outbox"]
     end
 
     subgraph RiskAndPSP["Risk + PSP Call"]
@@ -141,7 +141,7 @@ flowchart LR
     class OrderSvc,NotifSvc,ReconSvc req
 ```
 
-The single most important box in this diagram is the **LOCAL DB TRANSACTION** in the Payment Orchestrator: the payment row, the outbox row, and the idempotency-key claim are written **atomically in one transaction**. This is the Outbox pattern from [`../distributed_transactions/distributed_transactions.md`](../distributed_transactions/distributed_transactions.md) (§4.5/§6.3) applied to its canonical use case — without it, "save the payment" and "publish the event that downstream services depend on" would be a dual write, and a crash between them would leave an order that thinks it's unpaid forever, or a payment that nothing downstream ever hears about.
+The single most important box in this diagram is the **LOCAL DB TRANSACTION** in the Payment Orchestrator: it writes the payment and outbox rows **in one transaction**. The controller claims the idempotency key first (§4.1). This is the Outbox pattern from [`../distributed_transactions/distributed_transactions.md`](../distributed_transactions/distributed_transactions.md) (§4.5/§6.3) applied to its canonical use case — without it, "save the payment" and "publish the event that downstream services depend on" would be a dual write, and a crash between them would leave an order that thinks it's unpaid forever, or a payment that nothing downstream ever hears about.
 
 ---
 
@@ -407,14 +407,14 @@ public class LedgerService {
 
 A note on lock ordering: because a transfer involves *two* row-level updates (debit + credit), the locks must be acquired in a **consistent global order** — which is why `transfer()` above takes both `FOR UPDATE` locks by ascending `account_id` *before* it touches either balance, rather than letting the debit and credit statements grab locks in caller-supplied order. Without that, `transfer(A -> B)` locks A then B while a concurrent `transfer(B -> A)` locks B then A, and the two deadlock; Postgres resolves it by killing one transaction, so the symptom is a burst of `deadlock detected` errors and retry storms rather than corruption. At 580 TPS peak with a small number of hot accounts (e.g., the platform's own fee-collection account is touched by *every* transaction), this is not a theoretical concern — it is the most common source of deadlock-retry storms in a ledger service.
 
-**Cross-currency transfers and the FX bridge** (the §1 multi-currency requirement): `transfer()` deliberately refuses to move money between two different currencies — every statement carries `AND currency = ?`, and there is no exchange rate anywhere in it. That is not an omission, it is the rule: **a single ledger entry pair never spans two currencies**, because a USD debit and a EUR credit cannot sum to zero and would break the global invariant (§8) by construction. A cross-currency payout (customer paid in USD, merchant settles in EUR) is therefore modelled as **two same-currency transfers bridged by a pair of FX position accounts**, one per currency, plus one entry that books the rounding residual:
+**Cross-currency transfers and the FX bridge** (the §1 multi-currency requirement): `transfer()` deliberately refuses to move money between two different currencies — every statement carries `AND currency = ?`, and there is no exchange rate anywhere in it. That is not an omission, it is the rule: **a single ledger entry pair never spans two currencies**, because a USD debit and a EUR credit cannot sum to zero and would break the global invariant (§8) by construction. The payout uses two same-currency transfers through FX position accounts. Both EUR entries use the same rounded amount.
 
 1. `transfer(txnA, MERCHANT_PAYABLE_USD -> FX_POSITION_USD, 10_000, "USD")` — the merchant's USD balance leaves the USD book. Balanced in USD.
 2. Capture the rate **once**, at execution, as an integer-safe scaled value (e.g., `rate_ppm = 921_450` for 0.92145 EUR per USD) and store it on the payout row. Never re-derive it later; a payout re-read a day after execution must reproduce the same numbers.
 3. Convert with integer arithmetic and an explicit rounding rule: `eurMinor = Math.floorDiv(usdMinor * rate_ppm, 1_000_000)` — floor, not round-half-up, so the platform can never credit a cent it does not hold. Here `10_000 * 921_450 / 1_000_000 = 9,214` EUR cents (the exact product is 9,214.50, and the half-cent is dropped).
 4. `transfer(txnB, FX_POSITION_EUR -> MERCHANT_PAYABLE_EUR, 9_214, "EUR")` — balanced in EUR.
 
-The two legs share a `payout_id` so the pair is auditable as one business event, but they are two independent, individually-balanced transactions. **The FX position accounts are where the platform's currency exposure becomes visible**: after the pair, `FX_POSITION_USD` is long $100 and `FX_POSITION_EUR` is short EUR 92.14, and treasury closes that position with a real market trade booked as its own ledger transaction (the "customer-facing transaction vs. treasury operation" separation §6 describes for Uber). The dropped half-cent is not silently lost either — it accumulates in `FX_POSITION_EUR` as a rounding residual and is swept periodically into an `FX_ROUNDING_GAIN` account, which is exactly why the ledger still sums to zero even though `10_000` USD-cents did not convert to a whole number of EUR-cents. Each currency's books balance independently; the reconciliation job (§4.5) therefore runs its sum-to-zero check **per currency**, never across the combined ledger.
+The two legs share a `payout_id` for audit. Each transaction balances on its own. After both legs, `FX_POSITION_USD` is long $100 and `FX_POSITION_EUR` is short EUR 92.14. Treasury closes that position with a separate market trade. The half-cent stays outside the ledger because both EUR entries use the same rounded amount of 9,214 cents. The reconciliation job (§4.5) checks the sum per currency.
 
 ### 4.3 Saga for the Multi-Step Charge Flow
 
@@ -598,6 +598,7 @@ public class PspWebhookController {
     private static final String WEBHOOK_SECRET = vault.get("psp.webhook.secret");
 
     @PostMapping
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public ResponseEntity<Void> handleWebhook(
             @RequestHeader("PSP-Signature") String signatureHeader,
             @RequestBody String rawBody) {
@@ -612,9 +613,7 @@ public class PspWebhookController {
 
         WebhookEvent event = parseJson(rawBody, WebhookEvent.class);
 
-        // 2. Dedupe on the PSP's event_id -- handles the replay case.
-        //    UNIQUE constraint on processed_events.event_id is the same
-        //    "claim before processing" pattern as §4.1.
+        // The claim and handler writes must share one transaction.
         int claimed = jdbc.update("""
             INSERT INTO processed_webhook_events (event_id, event_type, received_at)
             VALUES (?, ?, now())
@@ -622,9 +621,6 @@ public class PspWebhookController {
             """, event.id(), event.type());
 
         if (claimed == 0) {
-            // Already processed this exact event_id -- PSP retried because
-            // our previous 200 response was lost in transit. Acknowledge
-            // again WITHOUT reprocessing (no double ledger entry).
             return ResponseEntity.ok().build();
         }
 
@@ -860,7 +856,7 @@ WHERE account_id = 42 AND balance_minor >= 8000;
 
 **Impact**: The merchant's account was credited twice for one $250 transaction. The error wasn't caught until the nightly reconciliation job (§4.5) flagged a `DISCREPANCY` — the PSP's settlement report showed one $250 settlement, but the internal ledger showed $500 credited to the merchant for that `transaction_id`.
 
-**Fix**: Dedup on the PSP's `event_id` (§4.6) — a `processed_webhook_events` table with a UNIQUE constraint on `event_id`, claimed via `INSERT ... ON CONFLICT DO NOTHING` *before* any ledger writes happen. A retried webhook with the same `event_id` returns `200 OK` immediately without calling `transfer()` a second time. Additionally, the handler was changed to **acknowledge the webhook (200 OK) immediately after claiming the event_id**, then process the ledger write asynchronously — removing the 6-second processing time from the PSP's response-timeout budget entirely, which independently reduces the *rate* of retries (and thus the surface area for this class of bug) even with the dedup fix in place.
+**Fix**: Claim the PSP's `event_id` and apply the event in one transaction (§4.6). All handler writes must join that transaction. To acknowledge before processing, first commit the full event to a durable inbox keyed by `event_id`. The worker commits the ledger write and inbox completion together.
 
 ### War Story 4: Currency Rounding Drift from `double`
 
@@ -908,8 +904,8 @@ A: A `balance` column is a mutable cache of "the sum of everything that's happen
 A: 2PC requires every participant to "prepare" (acquire and hold locks) and then wait for a coordinator's commit/abort decision — but the PSP is a third-party system that cannot be asked to hold an authorization in a "prepared but not committed" limbo state indefinitely, so you literally cannot 2PC an external payment processor. Even ignoring the PSP, 2PC's blocking behavior under coordinator failure (participants hold locks until the coordinator recovers) is a known cause of cascading outages (see [`../distributed_transactions/distributed_transactions.md`](../distributed_transactions/distributed_transactions.md) §10's 45-minute lock-hold incident). The replacement is Saga + Outbox (§4.3/§4.4): each step is a local transaction that commits independently, the PSP call is an isolated, retryable, idempotent step outside any database transaction, and compensations (refunds) are new transactions rather than rollbacks.
 
 **Q: A PSP webhook arrives twice for the same event — how do you avoid processing it twice?**
-**Short:** Claim the webhook's event_id with INSERT ... ON CONFLICT DO NOTHING before any ledger write, and if no row was inserted, return 200 OK and skip the work.
-A: Every PSP webhook event carries a unique `event_id`. The handler atomically claims this ID in a `processed_webhook_events` table via `INSERT ... ON CONFLICT (event_id) DO NOTHING` *before* doing any ledger writes — if the insert affects 0 rows, the event has already been processed, and the handler returns `200 OK` immediately without re-running any business logic. This is the same "claim before processing" pattern as the idempotency-key check (§4.1), applied to inbound events instead of inbound requests. War Story 3 (§9) shows the concrete double-ledger-posting bug this prevents.
+**Short:** Commit the webhook claim and its effects together so a failed attempt leaves the event available for retry.
+A: The handler inserts the unique `event_id` into `processed_webhook_events` and applies the event in the same transaction. A failed transaction rolls back both writes. If the insert affects zero rows, the prior transaction already committed, so the handler returns `200 OK`.
 
 **Q: How do you guarantee currency amounts are correct down to the cent across millions of transactions?**
 **Short:** Store every amount as an integer count of minor units, such as cents in a BIGINT, and never as a float or double, whose rounding errors add up across millions of entries.

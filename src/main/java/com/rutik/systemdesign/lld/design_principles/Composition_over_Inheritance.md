@@ -16,7 +16,7 @@ The GoF identified this principle after observing that inheritance — despite b
 
 **Inheritance** ("IS-A" relationship): a class gains behavior by extending a parent class. Behavior is fixed at compile time. Structure is hierarchical.
 
-**Composition** ("HAS-A" relationship): a class gains behavior by holding references to objects that provide that behavior. Behavior can be assembled at runtime. Structure is flat.
+**Composition** ("HAS-A" relationship): a class gains behavior by holding references to objects that provide that behavior. Behavior can be assembled at runtime. The referenced objects can form layers, as in the Java I/O example.
 
 **The principle:** when choosing between the two for code reuse, prefer composition. Reserve inheritance for genuine IS-A relationships.
 

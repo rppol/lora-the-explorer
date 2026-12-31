@@ -377,9 +377,10 @@ import httpx
 
 class CitationStatus(Enum):
     VERIFIED = "verified"         # NLI entailment >= 0.85 AND external API confirms source exists
-    UNVERIFIED = "unverified"     # entailment < 0.85 OR external API returned 404
-    FLAGGED_FOR_REVIEW = "flagged" # entailment 0.70-0.84: possible but uncertain
+    UNVERIFIED = "unverified"     # entailment < 0.70 when the source exists
+    FLAGGED_FOR_REVIEW = "flagged" # source exists and 0.70 <= entailment < 0.85
     HALLUCINATED = "hallucinated"  # statute/case reference does not exist in LexisNexis/Westlaw
+    CITATION_UNVERIFIED = "citation_unverified"  # neither external database answered
 
 
 @dataclass
@@ -419,6 +420,9 @@ class CitationVerifier:
         # Stage 2: External validation (200 ms) — does the citation exist at all?
         exists = self._validate_external_citation(citation_reference)
 
+        if exists is None:
+            return CitationResult(claim, citation_reference, score, False,
+                CitationStatus.CITATION_UNVERIFIED, "External database temporarily unavailable")
         if not exists:
             return CitationResult(claim, citation_reference, score, False,
                 CitationStatus.HALLUCINATED, "Not found in LexisNexis/Westlaw")
@@ -437,20 +441,27 @@ class CitationVerifier:
         resp.raise_for_status()
         return resp.json()["entailment_score"]
 
-    def _validate_external_citation(self, citation_reference: str) -> bool:
-        """LexisNexis primary; Westlaw fallback on timeout/429. ~200 ms.
+    def _validate_external_citation(self, citation_reference: str) -> bool | None:
+        """LexisNexis primary; Westlaw fallback on timeout/429. ~200 ms. None if neither answers.
         Endpoint paths below are illustrative — both vendors gate their citation
         APIs behind contracted, per-customer endpoints, not a public URL."""
         try:
             r = httpx.get("https://api.lexisnexis.com/v1/validate",
                 params={"citation": citation_reference},
                 headers={"Authorization": f"Bearer {self._lexisnexis_key}"}, timeout=1.0)
+            if r.status_code != 404:
+                r.raise_for_status()
             return r.status_code == 200 and r.json().get("valid", False)
-        except (httpx.TimeoutException, httpx.HTTPStatusError):
-            r = httpx.get("https://api.westlaw.com/v1/check",
-                params={"cite": citation_reference},
-                headers={"Authorization": f"Bearer {self._westlaw_key}"}, timeout=1.0)
-            return r.status_code == 200
+        except httpx.HTTPError:
+            try:
+                r = httpx.get("https://api.westlaw.com/v1/check",
+                    params={"cite": citation_reference},
+                    headers={"Authorization": f"Bearer {self._westlaw_key}"}, timeout=1.0)
+                if r.status_code != 404:
+                    r.raise_for_status()
+                return r.status_code == 200
+            except httpx.HTTPError:
+                return None
 ```
 
 Concrete performance budget: an average legal research response contains 5 citations. NLI check: 5 × 80 ms = 400 ms (parallelizable to 80 ms with concurrent NLI calls). External validation: 5 × 200 ms = 1,000 ms (parallelizable to 200 ms). Total citation verification overhead: ~280 ms when both stages run in parallel across claims. The 10-second Q&A latency budget comfortably accommodates this.
@@ -530,11 +541,10 @@ Legal-section-aware chunking is critical. A standard fixed-token chunker splits 
 Legal document chunking strategy:
   1. Detect section headers: "RECITALS", "DEFINITIONS", "OBLIGATIONS",
      "WARRANTIES", "INDEMNIFICATION", "LIMITATION OF LIABILITY", etc.
-  2. Each section = one or more chunks; never split a clause across chunks
-  3. Minimum chunk size: 100 tokens; maximum: 800 tokens
-  4. If a section exceeds 800 tokens, split at paragraph boundaries (blank line)
-  5. Overlap: 50 tokens from adjacent section for context continuity
-  Result: avg 200 clauses per 30-page contract, each clause is a coherent retrieval unit
+  2. Group clauses into chunks of up to 800 tokens, including overlap.
+  3. Split an oversized clause at a paragraph boundary, or split by tokens if needed.
+  4. Keep a shared clause ID so retrieval can join its parts.
+  5. Include up to 50 overlap tokens from the adjacent chunk.
 ```
 
 ### 4.4 Conflict-of-Interest Checker
@@ -1030,7 +1040,7 @@ The metadata filter approach has a single point of failure: if the filter is abs
 
 **Q: How does citation verification prevent the Air Canada chatbot pattern in a legal context?**
 
-The system runs two checks before a citation reaches the lawyer. First, NLI entailment: a cross-encoder model scores whether the cited source text actually supports the specific claim made. A score below 0.85 routes the claim to FLAGGED_FOR_REVIEW rather than VERIFIED — the lawyer sees the flag, not a confident assertion. Second, external validation: LexisNexis or Westlaw confirms the cited case or statute reference actually exists. If the source does not exist, the status is HALLUCINATED and the response includes a visible warning. Together these catch two distinct failure modes: sources that are fabricated (external validation) and sources that exist but do not support the claim (NLI entailment). The 280 ms overhead is mandatory; presenting an unverified citation to a lawyer who will use it in a court filing without further review is an acceptable failure mode for a chatbot but not for legal AI.
+The system runs two checks before a citation reaches the lawyer. First, NLI entailment: a cross-encoder model scores whether the cited source text actually supports the specific claim made. When the source exists, scores from 0.70 up to 0.85 receive `FLAGGED_FOR_REVIEW`, excluding 0.85 itself. Lower scores receive `UNVERIFIED`. Second, external validation: LexisNexis or Westlaw confirms the cited case or statute reference actually exists. If the source does not exist, the status is HALLUCINATED and the response includes a visible warning. If neither database answers, the status is CITATION_UNVERIFIED. Together these catch two distinct failure modes: sources that are fabricated (external validation) and sources that exist but do not support the claim (NLI entailment). The 280 ms overhead is mandatory; presenting an unverified citation to a lawyer who will use it in a court filing without further review is an acceptable failure mode for a chatbot but not for legal AI.
 
 **Q: How do you handle the privilege classification edge case where a document is both work-product and contains factual information needed for e-discovery production?**
 

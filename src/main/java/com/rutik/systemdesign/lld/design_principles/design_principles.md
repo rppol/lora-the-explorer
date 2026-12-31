@@ -103,7 +103,7 @@ Gold nodes are the six principles from this page; purple nodes are the outside c
 
 **Tensions:**
 
-DRY vs YAGNI — DRY pushes you to extract shared logic immediately; YAGNI says wait for the third occurrence. Extracting prematurely (DRY) creates a shared abstraction that couples two pieces of code that may evolve independently. YAGNI wins at the first duplication; DRY wins at the third.
+DRY and YAGNI can pull in different directions. Extract a shared rule when a change to it must reach all copies. A third occurrence gives you a reason to check for that link.
 
 KISS vs Program-to-Interface — Abstractions add cognitive overhead (every interface a new developer must understand is a cost). PtI makes code testable and extensible. Resolution: PtI is justified when there is a realistic second implementation or when test doubles are needed; otherwise KISS wins.
 
@@ -256,7 +256,7 @@ Every principle here is a heuristic with a failure mode on the far side of it, a
 | Law of Demeter | Callers survive changes to a collaborator's internals | Wrapper methods added purely to avoid a dot | The intermediate object grows a method for every field its caller wanted |
 | Separation of Concerns | Each concern testable alone | Layers that add a hop without adding a decision | A DTO copied unchanged through four layers |
 
-The direct conflicts are worth naming: **DRY versus decoupling** (deduplicating two similar rules from different domains couples them permanently — prefer duplication until the third occurrence proves the rule is genuinely shared), **YAGNI versus Program to an Interface** (an interface with one implementation is speculative flexibility unless a second is imminent or the seam exists for testing), and **Law of Demeter versus KISS** (a wrapper method per traversal step can be more code than the traversal it removed). When two principles conflict, the tiebreaker is which change you actually expect to make.
+The direct conflicts are worth naming: **DRY versus decoupling** (deduplicating two similar rules from different domains couples them permanently — use a third occurrence to check whether the copies share one rule), **YAGNI versus Program to an Interface** (an interface with one implementation is speculative flexibility unless a second is imminent or the seam exists for testing), and **Law of Demeter versus KISS** (a wrapper method per traversal step can be more code than the traversal it removed). When two principles conflict, the tiebreaker is which change you actually expect to make.
 
 ---
 
@@ -333,7 +333,7 @@ Q&As ordered by interview frequency: gotchas and traps first, internals second, 
 **Q: DRY says "don't repeat yourself" — when is duplication actually acceptable?**
 **Short:** Duplication is acceptable when two similar-looking things represent different concepts that would evolve independently.
 
-When two pieces of code happen to look the same but represent different concepts that will evolve independently — forcing them into one abstraction creates unwanted coupling. The Rule of Three: wait for the third occurrence before abstracting. Example: two HTTP error handlers may look identical today but handle different business contexts; abstracting too early means every future change must accommodate both. DRY is about knowledge, not text — the test is "if the rule changes, how many places must I update?"
+When two pieces of code happen to look the same but represent different concepts that will evolve independently — forcing them into one abstraction creates unwanted coupling. The Rule of Three uses the third occurrence as a prompt to check for a shared rule. Example: two HTTP error handlers may look identical today but handle different business contexts; abstracting too early means every future change must accommodate both. DRY is about knowledge, not text — the test is "if the rule changes, how many places must I update?"
 
 ---
 
@@ -417,7 +417,7 @@ Encapsulation means information hiding — concealing the design decisions likel
 **Q: DRY, YAGNI, and KISS pull in different directions — what tiebreaker decides which one wins?**
 **Short:** Reversibility is the tiebreaker — choose whichever option is cheapest to undo later when principles conflict.
 
-Reversibility is the tiebreaker: when principles conflict, choose the option that is cheapest to change later. Concretely, duplication (tolerated by YAGNI/KISS) is reversible — you can extract an abstraction when the third occurrence arrives — while a premature shared abstraction (pushed by eager DRY) is hard to dismantle once it becomes load-bearing. That is why the Rule of Three lets YAGNI win at the first duplication and DRY win at the third. The exception is genuinely irreversible decisions — public API contracts and database schemas — where forward-thinking design is justified because changing later is extremely expensive. In a design debate, argue from the cost of undoing each option, not from principle names.
+Reversibility is the tiebreaker: when principles conflict, choose the option that is cheapest to change later. Concretely, duplication (tolerated by YAGNI/KISS) is reversible — you can extract an abstraction when the third occurrence arrives — while a premature shared abstraction (pushed by eager DRY) is hard to dismantle once it becomes load-bearing. A third occurrence gives you a reason to check whether the copies represent one rule. The exception is genuinely irreversible decisions — public API contracts and database schemas — where forward-thinking design is justified because changing later is extremely expensive. In a design debate, argue from the cost of undoing each option, not from principle names.
 
 ---
 
@@ -447,7 +447,7 @@ Records cannot extend any class, which makes composition the only reuse mechanis
 - Ask the question each principle owns (§3) in code review, and name the principle in the comment.
 - When two principles conflict, choose the option that is cheaper to reverse.
 - Treat public APIs, wire formats and database schemas as the exception to YAGNI: design them with care up front.
-- Wait for the third occurrence before you extract shared code, unless you already know the copies are one rule.
+- Check for a shared rule before you extract code.
 - Use interfaces at module boundaries and for I/O; use concrete classes inside a module until a second implementation or a test needs an interface.
 - Keep decisions with the data (Tell, Don't Ask), and keep chains for builders, streams and data structures.
 

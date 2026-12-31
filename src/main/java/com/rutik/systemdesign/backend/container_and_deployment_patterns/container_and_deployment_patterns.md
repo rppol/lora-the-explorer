@@ -173,7 +173,7 @@ The number 75 is the interesting part, but the word "container's" is the load-be
 | The other 25% | Metaspace, code cache, JIT buffers, thread stacks, direct/Netty off-heap buffers, GC structures |
 | Default without the flag | `MaxRAMPercentage=25.0`, i.e. 25% — applied to whatever the JVM believes "available" means |
 
-**Walk one example.** The same JVM, the same 25% default, two different bases:
+**Walk one example.** The example uses 25% of host RAM with container support off and 75% of the container limit with it on.
 
 ```
   Container limit 512 Mi, host has 8 GB RAM
@@ -303,7 +303,7 @@ Probes are usually tuned by adjusting whichever field looks wrong. The right way
 | `periodSeconds` | How often kubelet re-runs the check |
 | `failureThreshold` | Consecutive failures tolerated before the probe is declared failed |
 | `failureThreshold × periodSeconds` | The actual budget — the only derived value worth reasoning about |
-| startupProbe | Suppresses liveness and readiness entirely until it first passes. Runs once per container lifetime |
+| startupProbe | Suppresses liveness and readiness entirely until it first passes. Repeats until the first success or the startup failure threshold |
 | livenessProbe | Failure ⇒ kubelet restarts the container |
 | readinessProbe | Failure ⇒ pod is removed from the Service endpoint list, but keeps running |
 
@@ -767,7 +767,7 @@ The two settings solve the same problem in incompatible ways, and only the start
 1. Added `preStop: sleep 10` — latency spikes during deploys dropped to zero
 2. Removed CPU limits, set only CPU requests — p99 latency improved from 850ms to 80ms under full load
 3. Added `topologySpreadConstraints` with `maxSkew=1` across AZs — pods automatically distributed across 3 AZs
-4. Added `PodDisruptionBudget` with `minAvailable=3` out of 5 replicas — cluster upgrades no longer cause concurrent pod terminations
+4. Added `PodDisruptionBudget` with `minAvailable=3`. With five healthy replicas, the budget can allow two concurrent voluntary disruptions.
 5. Switched from `maxUnavailable=1` to `maxUnavailable=0, maxSurge=1` — zero pods down during rolling updates
 
 **Result**: Availability improved to 99.98% over the next quarter. Black Friday handled 3x normal load with p99 latency < 100ms throughout.

@@ -149,7 +149,7 @@ flowchart LR
     WAPI(["Listing write API"])
     PG(["Postgres"])
     CDC(["Debezium<br/>reads the outbox"])
-    K(["Kafka<br/>listing-changes<br/>key = listing id"])
+    K(["Kafka<br/>listing.urgent, listing.normal, listing.bulk<br/>key = listing id"])
     IDX(["Indexer<br/>lanes by priority"])
     ES(["Search cluster<br/>alias catalog"])
     SAPI(["Search API<br/>query, cursor, facets"])
@@ -159,6 +159,8 @@ flowchart LR
     REC(["Drift checker"])
 
     SELL --> WAPI --> PG --> CDC --> K --> IDX --> ES
+    ADMIN(["Takedown admin endpoint"])
+    ADMIN --> IDX
     SHOP --> SAPI --> ES
     SAPI --> CLK --> LTR -.->|"model deploy"| ES
     IDX -.->|"indexed version"| PG
@@ -172,7 +174,7 @@ flowchart LR
     class REC warn
 ```
 
-The one-way arrow from Postgres to the search cluster is the architecture. The search cluster has exactly one writer (the indexer), and the indexer has exactly one input (the ordered change topic). The search API never writes, the write API never touches the index, and the drift checker is the only component that reads both.
+Three topics feed the indexer: `listing.urgent`, `listing.normal`, and `listing.bulk`. The indexer writes listing changes from all three topics and from synchronous takedowns. The drift checker compares Postgres with the search index.
 
 **Shared primitives.** Backend's `case_studies/` has no `cross_cutting/` directory; shared primitives live as modules in the section. This design leans on:
 
@@ -351,11 +353,10 @@ public void updatePrice(String listingId, long priceMinor) {
 
 ```
 t=0     API instance A: seller sets price 700; ES write sent; Postgres commit pending
-t=1ms   API instance B: seller sets price 650 (a second tab); Postgres commits first
-t=2ms   B's ES write lands: price 650
-t=3ms   A's ES write lands late: price 700        <- index now disagrees with Postgres
-t=4ms   A's Postgres commit fails on a serialization error and rolls back
-        -> the index shows 700, a price that was never committed
+t=1ms   API instance B: seller sets price 650; the row lock makes B wait
+t=2ms   A's ES write lands: price 700
+t=3ms   A's Postgres transaction rolls back; the index still shows 700
+t=4ms   B takes the row lock and updates the price
 ```
 
 Every interleaving of two writers produces a variant of this. Add an Elasticsearch `429` during a merge storm, which the method above swallows or turns into a failed seller edit, and the system has both lost updates and phantom updates.
@@ -429,7 +430,7 @@ public class ListingIndexer {
 The fixes, one per defect:
 
 - **The version is `listings.version`**, incremented inside the same transaction as the change. It is monotonic per listing by construction, independent of any clock.
-- **Delist and ban are index writes of a document with `status: delisted|banned`**, which every query filters out (§4.1). The document keeps its version forever, so no late event can ever win against it. A weekly compaction job hard-deletes tombstones older than 30 days, which is far longer than any replay window, and only after checking that Postgres agrees.
+- **Delist and ban are index writes of a document with `status: delisted|banned`**, which every query filters out (§4.1). The indexed tombstone keeps its version until hard deletion and rejects older writes while it exists. A weekly compaction job hard-deletes tombstones older than 30 days, which is far longer than any replay window, and only after checking that Postgres agrees.
 - **A `409` means "already newer", which is success.** Counting it as an error would page someone every time a burst collapsed.
 - **If the replica is behind the event's version, the batch retries.** Building a document from a replica older than the event would index stale data with a fresh-looking version.
 
@@ -702,7 +703,7 @@ Two cautions. First, the single `UPDATE` above is fine for a seller with 5,000 l
 1. Check lag per partition. One partition far behind: a stuck consumer (restart it) or one listing receiving thousands of updates (expected; the version check collapses them).
 2. All partitions behind: check the search cluster's write rejections (`429`). If the cluster is rejecting, slow the bulk lane first; never slow the urgent lane.
 3. Check the Postgres replica lag the indexer reads from. A replica behind the event version makes every batch retry (§4.3).
-4. If a takedown is pending during the lag, use the urgent lane's synchronous admin endpoint, which writes the tombstone document directly with the current version.
+4. If a takedown is pending during the lag, use the synchronous admin endpoint. The indexer writes the tombstone with the committed Postgres version.
 
 ### Runbook 2: A Delisted Listing Is Visible
 
@@ -845,7 +846,7 @@ Per search: $36,450 / (525,000,000 x 30) = $0.0000023
 **Q: Why not write to Postgres and Elasticsearch from the same request handler?**
 **Short:** Two independent writes have no atomicity and no ordering, so the index silently diverges from the database.
 
-A crash or a `429` between the two writes loses an update; two API instances writing the same listing can land in the index in the opposite order from their database commits; a rolled-back transaction can leave a phantom value in the index. The outbox makes the change and the event atomic in one Postgres transaction, and a single indexer becomes the only writer to the index. The cost is a few seconds of lag, which is visible and measurable instead of silent.
+A crash or a `429` between the two writes loses an update; two API instances writing the same listing can land in the index in the opposite order from their database commits; a rolled-back transaction can leave a phantom value in the index. The outbox makes the change and the event atomic in one Postgres transaction, and the indexer applies listing changes, including synchronous takedowns. The cost is a few seconds of lag, which is visible and measurable instead of silent.
 
 **Q: Kafka keeps per-key order. Why do you still need external versions?**
 **Short:** Replays, redeliveries and repairs deliver old events after new ones, and only a version makes the index keep the newest.

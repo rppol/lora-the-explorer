@@ -572,7 +572,7 @@ A submit takes 4-20 s (§2). Clients learn the result one of three ways:
 
 | Option | Cost at 350 jobs/s peak | Verdict delay | Verdict |
 |---|---|---|---|
-| Short polling every 1 s | ~4 polls per job, so 1,400 req/s of mostly empty answers | up to 1 s | Simple, wasteful |
+| Short polling every 1 s | About 4 to 20 polls per job, or 1,400 to 7,000 req/s at the stated duration bounds | up to 1 s | Simple, wasteful |
 | Long polling | 1 held request per waiting client | near zero | Fine, awkward behind some proxies |
 | Server-Sent Events | 1 stream per waiting client, a few events per job | near zero | Chosen |
 
@@ -584,7 +584,7 @@ SSE wins because the stream is one-directional (server to client), carries 3-4 e
 
 **Ranking structure.** The live ranking is a sorted set keyed by a composite score (`solved * 10^7 - penaltyMinutes`), updated on every `JUDGED` event. The data structure, its sharding, and the read-path caching are those of [`./design_leaderboard.md`](./design_leaderboard.md), not re-derived here. The scoreboard freeze (hide changes in the last hour) is a read-path filter: the contest service keeps updating the real ranking and serves a snapshot taken at freeze time.
 
-**Rejudge.** A rejudge enqueues every submission of a problem into a fourth lane, `REJUDGE`, with a weight below `RUN`, so a rejudge of 200,000 old submissions never delays live traffic. A rejudge writes a new verdict row linked to the old one rather than overwriting, so a user can see "Accepted, changed to Wrong Answer by rejudge on <date>" and the audit trail survives.
+**Rejudge.** A rejudge enqueues every submission of a problem into a fourth lane, `REJUDGE`, with a weight below `RUN`. Rejudge jobs can still occupy worker slots when live jobs arrive. A rejudge writes a new verdict row linked to the old one rather than overwriting, so a user can see "Accepted, changed to Wrong Answer by rejudge on <date>" and the audit trail survives.
 
 **Plagiarism hook.** After a contest, accepted sources per problem go through a similarity job (token fingerprints). It runs offline from the submission store and never sits on the verdict path.
 
@@ -902,7 +902,7 @@ At the closing rush, 100 contest submits per second at 3.5 core-s each and 300 r
 
 **Q: A problem's test data had a bug. How do you rejudge without hurting live traffic?**
 **Short:** Publish a new test-pack hash, verify it on reference solutions, and rejudge in a low-weight lane that writes new verdict rows.
-The fixed pack gets a new content hash, so no worker can mix old and new files. The reference solutions run against it first. Then every affected submission goes into a `REJUDGE` lane with the lowest weight, so live submits never wait behind it. New verdict rows keep the old verdict for audit, and if more than about 1% of verdicts change, a second person reviews before users see it (§4.h, §8).
+The fixed pack gets a new content hash, so no worker can mix old and new files. The reference solutions run against it first. Then every affected submission enters the low-weight `REJUDGE` lane. The lower weight limits dispatch. A live submit can still wait for a slot held by a rejudge job. New verdict rows keep the old verdict for audit, and if more than about 1% of verdicts change, a second person reviews before users see it (§4.h, §8).
 
 **Q: How would this design change if the judge had to run AI-generated code for an agent?**
 **Short:** The isolation layers stay, but the box becomes long-lived and stateful, so timing determinism matters less and session lifetime more.

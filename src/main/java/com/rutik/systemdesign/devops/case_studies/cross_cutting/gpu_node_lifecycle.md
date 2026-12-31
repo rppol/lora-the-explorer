@@ -2,7 +2,7 @@
 
 > A shared infrastructure primitive referenced by the ML platform / GPU case studies. The complete lifecycle of a GPU node on Kubernetes: from "Karpenter launches an empty EC2 instance" through driver bring-up, device-plugin readiness, health monitoring, Spot-interruption handling, graceful drain, and decommission. This is the operational glue beneath every GPU workload — get it wrong and you waste $3/hour cards, lose training runs, or schedule Pods onto half-broken nodes.
 
-> **Version anchor (2026-11-25).** **NVIDIA GPU Operator v26.7.3** (2026-11-17) is the current release of the operator whose driver, toolkit, device-plugin and DCGM DaemonSets this lifecycle walks through; **Karpenter v1.15.3** (2026-11-20) provides the `startupTaints` used to hold a node until its GPUs are advertised. GPU scheduler and quota policy is out of scope here and lives in [mlops/gpu_cluster_scheduling_and_quotas](../../../mlops/gpu_cluster_scheduling_and_quotas/gpu_cluster_scheduling_and_quotas.md).
+> **Version anchor (2026-11-25).** **NVIDIA GPU Operator v26.7.3** (2026-11-17) is the current release of the operator whose driver, toolkit, device-plugin and DCGM DaemonSets this lifecycle walks through; **Karpenter v1.15.3** (2026-11-20) provides the `startupTaints` used to hold workloads until GPU setup passes its readiness checks. GPU scheduler and quota policy is out of scope here and lives in [mlops/gpu_cluster_scheduling_and_quotas](../../../mlops/gpu_cluster_scheduling_and_quotas/gpu_cluster_scheduling_and_quotas.md).
 
 Read this alongside [`../../ml_platform_and_gpu_infrastructure/`](../../ml_platform_and_gpu_infrastructure/ml_platform_and_gpu_infrastructure.md) (the module) and [`../design_ml_platform_infrastructure.md`](../design_ml_platform_infrastructure.md) (the case study). For Kubernetes node basics and scheduling cross-reference [`../../kubernetes_scheduling_and_autoscaling/`](../../kubernetes_scheduling_and_autoscaling/kubernetes_scheduling_and_autoscaling.md) and [`../../kubernetes_architecture/`](../../kubernetes_architecture/kubernetes_architecture.md).
 
@@ -10,7 +10,7 @@ Read this alongside [`../../ml_platform_and_gpu_infrastructure/`](../../ml_platf
 
 ## 1. Concept Overview
 
-A GPU node is not a normal Kubernetes node. A normal node boots, the kubelet registers, and Pods schedule within seconds. A GPU node boots as an **expensive, half-ready machine**: the GPUs are physically present but invisible to Kubernetes until a multi-step bring-up completes — kernel driver loaded and matched to the CUDA runtime, the NVIDIA container toolkit installed so containerd can inject `/dev/nvidia*`, the device plugin enumerating GPUs and advertising `nvidia.com/gpu`, DCGM collecting health, and (optionally) MIG partitioning applied. Until all that finishes, the node reports `nvidia.com/gpu: 0` and is useless despite costing money from the moment EC2 bills it.
+A GPU node boots before its GPUs are ready for workloads. The device plugin reports GPU capacity after it can enumerate the GPUs. The startup taint holds workloads until the required GPU checks pass. DCGM monitors health, and nodes configured for MIG also need their partition layout.
 
 The **GPU node lifecycle** is the set of controls that manage this from cradle to grave:
 
@@ -56,7 +56,7 @@ See also: [Design a GPU Fleet Driver and Engine Upgrade Campaign](../../../mlops
 |-------|---------|------------------|--------------|
 | **Pending provision** | A GPU Pod is unschedulable | Karpenter selects instance type, calls EC2 | No node yet |
 | **Booting / NotReady** | EC2 instance launching | OS boot, kubelet starting | No |
-| **Bring-up (tainted)** | kubelet registered | GPU Operator installs driver→toolkit→plugin→DCGM | No (tainted, `nvidia.com/gpu: 0`) |
+| **Bring-up (tainted)** | kubelet registered | GPU Operator installs driver, toolkit, and plugin | No (tainted) |
 | **Ready** | Device plugin advertises GPUs | Startup taint removed; `nvidia.com/gpu: N` | Yes |
 | **Serving** | Pods bound | DCGM monitoring; workloads run | Yes |
 | **Cordoned** | Spot warning / health fail / drain | `unschedulable=true`, no new Pods | No (existing keep running briefly) |
@@ -83,7 +83,7 @@ stateDiagram-v2
 
 ## 5. Architecture Diagrams
 
-Bring-up sequence (why a fresh node shows `nvidia.com/gpu: 0` for its first ~70 seconds, and is billed for ~110s before it can take work):
+Bring-up sequence (about 65s from kubelet registration to GPU readiness and 110s from launch):
 
 ```mermaid
 sequenceDiagram
@@ -96,14 +96,14 @@ sequenceDiagram
     K->>E: RunInstances p4d.24xlarge, Spot
     Note over K,E: t=0s
     E-->>N: instance boots
-    Note over N: t=40s — kubelet registers<br/>NotReady, startup taint applied
+    Note over N: t=45s, kubelet registers<br/>Startup taint applied
     N->>G: DaemonSets scheduled
-    Note over G: t=45s — driver-daemonset installs the pinned driver branch, ~30-60s<br/>container-toolkit configures containerd<br/>device-plugin waits for driver, enumerates 8 GPUs<br/>dcgm-exporter starts scraping health<br/>mig-manager partitions if labeled
+    Note over G: t=45s, driver-daemonset installs the pinned driver branch, ~30-60s<br/>container-toolkit configures containerd<br/>device-plugin waits for driver, enumerates 8 GPUs<br/>dcgm-exporter starts scraping health<br/>mig-manager partitions if labeled
     G-->>N: device-plugin advertises nvidia.com/gpu: 8
     Note over N: t=110s
     N-->>N: startup taint removed
     N->>P: pending GPU Pod binds
-    Note over N,P: t=111s — Ready & schedulable
+    Note over N,P: t=111s, startup taint cleared<br/>GPU workloads can schedule
 ```
 *Lesson: ~110s of billed-but-idle time per cold node — keep a warm pool for latency-sensitive serving; tolerate it for batch training.*
 
@@ -155,7 +155,7 @@ spec:
           effect: NoSchedule
 ```
 
-Karpenter applies startup taints and expects a component that tolerates them to remove them — it does not clear them on a timer. The GPU Operator's `gpu-feature-discovery` and validator pods are what establish the "ready" signal, labelling the node only after the driver validation pod exits 0 and the device plugin advertises capacity; wire the taint removal to that signal (a small controller, for example the Node Readiness Controller, which accepts only taint keys that start with `readiness.k8s.io/`) rather than assuming it happens by itself. Verify:
+Karpenter applies startup taints and expects a component that tolerates them to remove them after the readiness checks. The GPU Operator's `gpu-feature-discovery` and validator pods are what establish the "ready" signal, and the device plugin reports capacity. The controller must check driver validation, toolkit setup, and GPU capacity before it clears the taint. Then wire the taint removal to that signal (a small controller can check all three conditions). The Node Readiness Controller accepts only taint keys that start with `readiness.k8s.io/`. Verify:
 
 ```bash
 kubectl get node ip-10-0-1-42 -o jsonpath='{.status.allocatable.nvidia\.com/gpu}'
@@ -402,10 +402,10 @@ The broken version wastes the bring-up window in crash loops and can mark a job 
 ## 12. Interview Questions with Answers
 
 **Q: Why does a freshly provisioned GPU node report `nvidia.com/gpu: 0` for a minute or two?**
-Because GPUs are invisible to Kubernetes until a multi-step bring-up finishes: the kernel driver must load and validate, the container toolkit must configure containerd, and only then does the device plugin enumerate the GPUs and advertise `nvidia.com/gpu` capacity. The kubelet registers the node as Ready around t=45s, but the driver validation and device-plugin advertisement complete closer to t=110s. During that gap the node has zero allocatable GPUs. The practical consequences: you need a startup taint so Pods don't bind during this window, and you pay ~110s of idle-but-billed time per cold node — which is why latency-sensitive serving keeps a warm pool.
+The device plugin must enumerate the GPUs before the kubelet can advertise `nvidia.com/gpu` capacity. Workload readiness also depends on driver validation and container toolkit setup. The kubelet registers the node as Ready around t=45s, but the driver validation and device-plugin advertisement complete closer to t=110s. During that gap the node has zero allocatable GPUs. The practical consequences: you need a startup taint so Pods don't bind during this window, and you pay ~110s of idle-but-billed time per cold node — which is why latency-sensitive serving keeps a warm pool.
 
 **Q: What is a startup taint and why is it essential for GPU nodes?**
-A startup taint (`nvidia.com/gpu-not-ready:NoSchedule`, applied by Karpenter) blocks workload Pods from scheduling onto a node until a controller removes it, which must happen only after the driver validates and the device plugin advertises GPUs. It's essential because the kubelet marks the node Ready ~65 seconds *before* the GPUs are actually usable; without the startup taint, the scheduler can bind a Pod that uses the driver but does not request `nvidia.com/gpu` into that gap, the container starts before the driver is loaded, and it goes into CrashLoopBackOff with "CUDA driver version is insufficient". A Pod that requests `nvidia.com/gpu` stays Pending while the node advertises 0, but it can still land in the last moment before the container toolkit is ready. The startup taint flips the default — the node is "not ready for GPU work until proven ready" — which is the correct posture for this class of node.
+A startup taint (`nvidia.com/gpu-not-ready:NoSchedule`, applied by Karpenter) blocks workload Pods from scheduling onto a node until a controller removes it, which must happen only after the driver passes validation, the container toolkit is ready, and the device plugin advertises GPUs. It's essential because the kubelet marks the node Ready ~65 seconds *before* the GPUs are actually usable; without the startup taint, the scheduler can bind a Pod that uses the driver but does not request `nvidia.com/gpu` into that gap, the container starts before the driver is loaded, and it goes into CrashLoopBackOff with "CUDA driver version is insufficient". A Pod that requests `nvidia.com/gpu` stays Pending while the node advertises 0, but it can still land in the last moment before the container toolkit is ready. The startup taint holds workloads until the checks pass.
 
 **Q: How do you handle a Spot interruption on a training node without losing the run?**
 AWS gives a ~2-minute interruption notice (via IMDS/EventBridge). The handler — Karpenter's interruption queue or the Node Termination Handler — cordons the node and sends SIGTERM to its Pods. The training Pod must use that window: a SIGTERM handler in the training loop writes a checkpoint (model + optimizer + step) to storage that outlives the node, such as FSx for Lustre or S3, within a `terminationGracePeriodSeconds` set below 120s. After the node dies, Karpenter sees the pending Pod and relaunches (Spot or On-Demand fallback), and training resumes from the last checkpoint. For large jobs, PyTorch Elastic lets the job rescale around the lost worker instead of restarting. The combination of frequent checkpointing + graceful drain is what makes Spot's ~70% discount safe for training.
@@ -414,7 +414,7 @@ AWS gives a ~2-minute interruption notice (via IMDS/EventBridge). The handler �
 Because kubelet readiness reflects the kubelet and basic node conditions, not GPU hardware health. A GPU can develop uncorrectable (double-bit) ECC memory errors, fall off the PCIe bus (XID 79), thermally throttle, or produce silently wrong results while the node remains kubelet-Ready. Scheduling training onto such a card yields corrupted models or crashed jobs. So GPU health must come from **DCGM** signals (`DCGM_FI_DEV_ECC_DBE_VOL_TOTAL`, XID errors, throttle reasons, temperature), and a controller (or runbook) fences — cordons and drains — nodes that trip those, letting Karpenter replace them. The lesson is that GPU health is a separate, hardware-specific signal layered on top of normal node readiness.
 
 **Q: Walk through what the GPU Operator does during node bring-up and how it sequences the steps.**
-It runs a set of DaemonSets gated by node labels: (1) the **driver** daemonset installs/loads the matching NVIDIA kernel driver and runs a validation pod; (2) the **container toolkit** configures containerd to inject `/dev/nvidia*` and CUDA libraries; (3) the **device plugin** waits for driver validation, enumerates GPUs, and advertises `nvidia.com/gpu`; (4) **dcgm-exporter** starts health metrics; (5) the **MIG manager** applies partitioning if the node is labeled for it. Sequencing is enforced via labels like `nvidia.com/gpu.deploy.driver` and init-container/validation gates, so each step waits for the previous — the device plugin literally can't enumerate GPUs before the driver loads. Once the device plugin advertises capacity, the startup taint is removed and the node becomes schedulable. The operator does not remove the taint itself, a separate controller does (see 6.1).
+It runs a set of DaemonSets gated by node labels: (1) the **driver** daemonset installs/loads the matching NVIDIA kernel driver and runs a validation pod; (2) the **container toolkit** configures containerd to inject `/dev/nvidia*` and CUDA libraries; (3) the **device plugin** waits for driver validation, enumerates GPUs, and advertises `nvidia.com/gpu`; (4) **dcgm-exporter** starts health metrics; (5) the **MIG manager** applies partitioning if the node is labeled for it. Sequencing is enforced via labels like `nvidia.com/gpu.deploy.driver` and init-container/validation gates, so the device plugin can enumerate GPUs only after the driver loads. After driver validation, toolkit setup, and GPU capacity reporting, the startup taint is removed and the node becomes schedulable for GPU workloads. The operator does not remove the taint itself, a separate controller does (see 6.1).
 
 **Q: How do you drain a GPU serving node without causing an availability incident?**
 Set a PodDisruptionBudget on the serving workload (e.g., `minAvailable: 80%`) so eviction can't drop below the replica count that handles traffic, then `kubectl drain --grace-period=120 --timeout=300s`, which honors the PDB (it blocks/paces eviction rather than violating it) and gives each Pod its termination grace period to finish in-flight requests and deregister from the load balancer. The mistake is draining several serving nodes at once with no PDB during a fleet upgrade, which drops capacity below demand. With PDBs, the drain proceeds only as fast as replacement capacity comes up. For training nodes the concern is different — you want gang-aware draining so you don't strand the survivors of a multi-worker job.

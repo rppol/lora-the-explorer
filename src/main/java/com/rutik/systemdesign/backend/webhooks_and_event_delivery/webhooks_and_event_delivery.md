@@ -33,8 +33,8 @@ For how a payment platform checks a PSP webhook against the PSP's own record bef
 ## 3. Core Principles
 
 - **At-least-once delivery, consumer-side idempotency.** You will redeliver the same event more than once — after a timeout where the receiver actually processed the request but the ACK was lost, after a redrive, after a retry racing a slow-but-eventually-successful attempt. Every event carries a stable id so the receiver can dedupe; delivery is not exactly-once and pretending otherwise produces double-charges (see §10).
-- **Every payload is signed.** The receiver must be able to prove a request came from you and was not forged or replayed — HMAC over the exact bytes sent, plus a timestamp the receiver checks against a tolerance window (§6.1).
-- **Bounded retry with a terminal state.** Every retry ladder ends. An endpoint that fails forever moves to a `disabled` or `dead` state that a human or an automated health check must clear — an infinite retry loop against a permanently-broken endpoint is a resource leak with no discovery mechanism.
+- **Every payload is signed.** The receiver checks the signature over the signed content and rejects timestamps outside its tolerance window (§6.1). It uses the signed event ID to handle duplicates within the window (§6.6).
+- **Bounded retries and endpoint health.** An event goes to the dead-letter queue when its retries run out. A separate health rule disables an endpoint after sustained failures.
 - **Per-endpoint isolation.** One customer's dead server must never slow delivery to any other customer. This is the single most common production failure in this module (§10) and the reason "shared connection pool, per-endpoint queue" beats "one global worker pool" at any real scale.
 - **Delivery is observable and replayable.** A customer must be able to see what was sent, what came back, and to request a specific event be resent — this is the feature that turns "our webhook didn't fire" support tickets into a five-second self-service lookup.
 
@@ -158,13 +158,17 @@ sequenceDiagram
     P->>P: compute signed content, id + dot + timestamp + dot + body
     P->>P: HMAC-SHA256 with the endpoint's signing secret
     P->>R: POST, webhook-id, webhook-timestamp, webhook-signature, body
-    R->>R: reject if timestamp older than 5 minutes or in the future
+    R->>R: reject if timestamp differs from server time by more than 5 minutes
     R->>R: recompute HMAC over id + dot + timestamp + dot + body
     R->>R: constant-time compare against webhook-signature
-    alt signature valid and event id not seen before
-        R->>R: enqueue event id for async processing
-        R-->>P: 200 OK, empty body, under 1s
-    else signature invalid or timestamp stale
+    alt verification passes
+        R->>R: insert into durable inbox unless ID exists
+        alt write commits
+            R-->>P: 200 OK
+        else write fails
+            R-->>P: 503 Service Unavailable
+        end
+    else verification fails
         R-->>P: 400 Bad Request
     end
 ```
@@ -175,7 +179,7 @@ The receiver's 200 means only "I have durably queued this," not "I have finished
 
 ```mermaid
 timeline
-    title Retry ladder, offsets from first failed attempt
+    title Retry ladder, nominal offsets from first failed attempt
     Attempt 1 (original) : t plus 0
     Attempt 2 : t plus 5s
     Attempt 3 : t plus 5m
@@ -185,10 +189,10 @@ timeline
     Attempt 7 : t plus 10h
     Attempt 8 : t plus 24h
     Attempt 9 : t plus 48h
-    Attempt 10, terminal : t plus 72h, then dead-lettered
+    Attempt 10, final : t plus 72 h (64.8 to 79.2 h with jitter)
 ```
 
-The gap between rungs grows from seconds to a full day, so early failures (a transient 503, a deploy in progress) recover within minutes while a genuinely broken endpoint stops consuming dispatcher capacity after ten attempts spread across three days rather than retrying forever. The schedule matches the `SCHEDULE` array in §6.3.
+The schedule in §6.3 gives nominal offsets. With 10% jitter, the final retry is due 64.8 to 79.2 hours after the first failure. If it fails, the dispatcher dead-letters the delivery.
 
 ### 5.5 Per-endpoint circuit state
 
@@ -202,7 +206,7 @@ stateDiagram-v2
     Disabled --> [*]: endpoint deleted
 ```
 
-`Disabled` is the terminal state the retry ladder in §5.4 hands off to: once an endpoint has been failing long enough, stop paying for retries against it and instead notify the customer, exactly as Stripe auto-disables an endpoint after roughly three days of continuous failure.
+Exhausting the retry ladder dead-letters the event. The endpoint stays enabled until a failure meets the separate health rule in §6.4.
 
 ### 5.6 Delivery mechanism decision
 
@@ -267,7 +271,7 @@ public boolean verify(String eventId, String timestampHeader, byte[] rawBody,
     long timestamp = Long.parseLong(timestampHeader);
     long now = Instant.now().getEpochSecond();
     if (Math.abs(now - timestamp) > 300) {          // 5-minute tolerance window
-        return false;                                 // reject stale or future-dated requests
+        return false;
     }
 
     String expected = sign(eventId, timestamp, rawBody, secretBytes);
@@ -382,43 +386,60 @@ CREATE TABLE delivery_attempt (
 CREATE INDEX ON delivery_attempt (event_id, endpoint_id, attempt_number);
 ```
 
-This table is the customer-visible delivery log — every "why didn't my webhook fire" ticket resolves by looking up `event_id` here instead of grepping application logs. The redrive endpoint replays a specific attempt without re-running the business logic that produced the event:
+This table is the customer-visible delivery log — every "why didn't my webhook fire" ticket resolves by looking up `event_id` here instead of grepping application logs. Use a durable `delivery_job` row keyed by `(event_id, endpoint_id)` for dispatch state. The dispatcher claims queued rows and records each attempt in `delivery_attempt`. Only dead-lettered jobs can be redriven.
 
 ```java
 @PostMapping("/v1/endpoints/{endpointId}/events/{eventId}/redeliver")
 public ResponseEntity<Void> redeliver(@PathVariable String endpointId, @PathVariable String eventId) {
-    Event event = eventStore.mustFind(eventId);       // immutable, already-signed payload
-    if (deliveryAttemptRepo.existsDelivered(eventId, endpointId)) {
-        // idempotent no-op: do not double-fire a customer action on a re-click
+    int queued = jdbc.update("""
+        UPDATE delivery_job
+        SET state = 'queued'
+        WHERE event_id = ? AND endpoint_id = ? AND state = 'dead_lettered'
+        """, eventId, endpointId);
+    if (queued == 0) {
         return ResponseEntity.status(HttpStatus.CONFLICT).build();
     }
-    dispatcher.enqueue(event, endpointId, /* attemptNumber */ 0);
     return ResponseEntity.accepted().build();
 }
 ```
 
-Checking `existsDelivered` before re-enqueueing is the fix for the double-charge war story in §10 — a redrive that skips this check re-fires an already-successful delivery every time a support agent clicks the button twice.
+The update makes one state change durable before returning 202. At Read Committed, a second click waits for the first update and then checks the state again. The dispatcher starts a fresh retry ladder when it claims the queued redrive. The receiver still needs idempotent side effects.
 
 ### 6.6 Receiver side: verify, dedupe, ack fast
+
+Use one durable inbox row for both deduplication and queued work. A worker reads pending rows and marks them done after processing. Keep completed rows for at least the sender's retry window.
+
+```sql
+CREATE TABLE webhook_inbox (
+    event_id TEXT PRIMARY KEY,
+    body BYTEA NOT NULL,
+    done BOOLEAN NOT NULL DEFAULT FALSE
+);
+```
 
 ```java
 @PostMapping("/webhooks/orders")
 public ResponseEntity<Void> receive(@RequestHeader("webhook-id") String eventId,
                                      @RequestHeader("webhook-timestamp") String timestamp,
                                      @RequestHeader("webhook-signature") String signature,
-                                     @RequestBody byte[] rawBody) {
+                                     @RequestBody byte[] rawBody) throws Exception {
     if (!signer.verify(eventId, timestamp, rawBody, signature, endpointSecret)) {
         return ResponseEntity.badRequest().build();
     }
-    boolean firstTimeSeen = seenEventIds.putIfAbsent(eventId) == null;   // dedupe store, TTL >= retry window
-    if (firstTimeSeen) {
-        processingQueue.enqueue(eventId, rawBody);      // hand off, do not process inline
+    try {
+        jdbc.update("""
+            INSERT INTO webhook_inbox (event_id, body)
+            VALUES (?, ?)
+            ON CONFLICT (event_id) DO NOTHING
+            """, eventId, rawBody);
+    } catch (DataAccessException e) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
     }
-    return ResponseEntity.ok().build();                  // 2xx within ~1s regardless of processing outcome
+    return ResponseEntity.ok().build();
 }
 ```
 
-Three rules in one handler: verify before trusting anything in the body, dedupe on `webhook-id` because at-least-once means this handler *will* see the same id twice, and return 2xx the moment the event is durably queued rather than after business logic finishes — a receiver that processes synchronously inside the request handler turns its own slow database write into the sender's next timeout-and-retry.
+The handler uses a single autocommit statement. It returns 200 after the insert commits or confirms that the inbox already holds the event ID. A failed write returns 503, so the sender can retry. The worker must also make its side effects safe to retry.
 
 ---
 
@@ -501,9 +522,9 @@ Three rules in one handler: verify before trusting anything in the body, dedupe 
 
 **SSRF via a user-supplied endpoint URL.** A webhook endpoint URL is, by definition, attacker-controllable input — a malicious customer can register `http://169.254.169.254/latest/meta-data/` (a cloud metadata endpoint) or `http://10.0.0.5:6379` (an internal Redis instance) as their "webhook URL" and use your dispatcher as a network proxy into your own private infrastructure. See [Backend Security & OWASP](../backend_security_owasp/backend_security_owasp.md) for SSRF generally. Defenses specific to webhook dispatch: resolve the DNS name and pin the dispatcher to the resolved IP for the request (rather than trusting a hostname that could resolve differently between validation and the actual connect), deny link-local (`169.254.0.0/16`) and RFC 1918 private ranges outright, disable automatic redirect-following (a validated public URL can 302 to an internal one), and route all outbound webhook traffic through an egress proxy that enforces the same allowlist server-side rather than trusting application code alone.
 
-**Replaying a redrive with no dedup double-charged customers.** A support tool's redrive button re-enqueued an event without checking whether it had already been successfully delivered, so a support agent double-clicking "resend" (or a script looping over a stuck-event report) fired the same `payment.succeeded` webhook twice against a customer whose own handler was not idempotent, and their system charged the card twice. Fix: the redrive endpoint must check `delivery_attempt` for an existing `delivered` outcome before enqueueing (§6.5) — redriving is for events that were *not* successfully delivered, and this check is what keeps a well-meaning retry button from becoming a duplicate-payment generator.
+**Replaying a redrive with no dedup double-charged customers.** A support tool's redrive button re-enqueued an event without checking whether it had already been successfully delivered, so a support agent double-clicking "resend" (or a script looping over a stuck-event report) fired the same `payment.succeeded` webhook twice against a customer whose own handler was not idempotent, and their system charged the card twice. Allow redrive only through an atomic change from dead-lettered to queued (§6.5). The receiver must also make charging safe to retry.
 
-**Retrying on a 4xx forever.** Treating every non-2xx identically means a permanently misconfigured endpoint (wrong URL path, expired auth on the receiver's side, a 410 Gone) gets retried on the same schedule as a transient 503, consuming ladder capacity for three days on something no retry will ever fix. Most 4xx codes indicate a client-side problem that will not resolve itself: a receiver returning `400`/`404`/`410` is telling you this request is wrong, not merely delayed. `429 Too Many Requests` is the one 4xx that should still retry (respecting `Retry-After` if present) since it is explicitly a rate-limit signal, not a rejection.
+**Retrying on a 4xx forever.** Treating every non-2xx identically means a permanently misconfigured endpoint (wrong URL path, expired auth on the receiver's side, a 410 Gone) gets retried on the same schedule as a transient 503, consuming ladder capacity for about three days on something no retry will ever fix. Most 4xx codes indicate a client-side problem that will not resolve itself: a receiver returning `400`/`404`/`410` is telling you this request is wrong, not merely delayed. `429 Too Many Requests` is the one 4xx that should still retry (respecting `Retry-After` if present) since it is explicitly a rate-limit signal, not a rejection.
 
 ---
 
@@ -552,17 +573,17 @@ The webhook URL is attacker-controllable input by design, since customers supply
 **Q: Why does retrying forever on a 4xx response waste resources, and which 4xx is the exception?**
 **Short:** Most 4xx means the request itself is wrong and no retry fixes it; 429 is the exception since it's a rate-limit signal, not a rejection.
 
-A `400`, `404`, or `410` tells you the receiver considers this specific request malformed or the resource gone — retrying the identical request will produce the identical failure every time, so spending three days of ladder capacity on it accomplishes nothing except delaying the terminal/dead-lettered state a human needs to see. `429 Too Many Requests` is different: it explicitly means "try again later," ideally honoring a `Retry-After` header, and treating it like a permanent failure would abandon a delivery that a short wait would have completed successfully.
+A `400`, `404`, or `410` tells you the receiver considers this specific request malformed or the resource gone — retrying the identical request will produce the identical failure every time, so spending about three days of ladder capacity on it accomplishes nothing except delaying the terminal/dead-lettered state a human needs to see. `429 Too Many Requests` is different: it explicitly means "try again later," ideally honoring a `Retry-After` header, and treating it like a permanent failure would abandon a delivery that a short wait would have completed successfully.
 
 **Q: A support tool's "resend" button double-charged a customer. What was missing?**
-**Short:** The redrive endpoint enqueued the event without checking it hadn't already been successfully delivered.
+**Short:** The redrive endpoint needed one atomic state change from dead-lettered to queued.
 
-Redriving is meant for events that were never successfully delivered — a redrive that skips checking the delivery-attempt log for an existing `delivered` outcome will happily re-fire an event that already succeeded, and a receiver whose handler for `payment.succeeded` is not itself idempotent will act on it twice. The fix is for the redrive endpoint to look up existing delivery outcomes for that event/endpoint pair first and reject or no-op the redrive if a successful delivery already exists.
+Keep one delivery job per event and endpoint. Let redrive change the job from dead-lettered to queued in one database update. A second click while the job is queued or running cannot queue it again. The receiver still needs to handle duplicate deliveries.
 
 **Q: How does the Standard Webhooks specification construct its signed content, and why include the timestamp?**
-**Short:** It signs `{id}.{timestamp}.{body}` joined by dots; the timestamp lets the receiver reject stale requests as replay defense.
+**Short:** Standard Webhooks signs `{id}.{timestamp}.{body}` so the receiver can check the ID, timestamp, and body together.
 
-The three pieces — the message id, the unix timestamp, and the raw body — are concatenated with `.` delimiters and HMAC-SHA256'd with the endpoint's shared secret, producing a `v1,<base64>` signature carried in the `webhook-signature` header alongside the plain `webhook-id` and `webhook-timestamp` headers. Including the timestamp in the signed content (not just as an unsigned header) means an attacker cannot swap in a fresher timestamp to bypass the receiver's replay-window check without invalidating the signature; the receiver independently verifies the timestamp is within its tolerance (commonly 5 minutes) before trusting the payload at all.
+The three pieces — the message id, the unix timestamp, and the raw body — are concatenated with `.` delimiters and HMAC-SHA256'd with the endpoint's shared secret, producing a `v1,<base64>` signature carried in the `webhook-signature` header alongside the plain `webhook-id` and `webhook-timestamp` headers. Including the timestamp in the signed content (not just as an unsigned header) means an attacker cannot swap in a fresher timestamp to bypass the receiver's replay-window check without invalidating the signature; the receiver independently verifies the timestamp is within its tolerance (commonly 5 minutes) before trusting the payload. The receiver checks the event ID separately to handle duplicates within that window.
 
 **Q: What does RFC 9421 add beyond a simple HMAC-over-body scheme, and what's the cost?**
 **Short:** It covers request metadata (method, URI, headers) and supports asymmetric keys, at the cost of a more complex signature base to construct correctly.
@@ -575,7 +596,7 @@ RFC 9421 (HTTP Message Signatures, a Proposed Standard as of February 2024) lets
 The sender computes its HMAC over the exact byte sequence it transmitted. If a framework's body-parsing middleware runs before the verification code and hands verification a JSON object that gets re-serialized (different key ordering, different whitespace, different number formatting), the bytes being hashed are no longer the bytes the sender signed, and every legitimate request fails verification. The practical fix is to capture and hash the raw request body before any parsing middleware touches it, which is exactly the class of bug Shopify's own docs warn integrators about.
 
 **Q: What is the difference between an event's "delivered" state and a receiver returning 200?**
-**Short:** 200 means the receiver durably queued the event for processing, not that business logic finished running against it.
+**Short:** The receiver returns 200 once the inbox stores the event or confirms a prior receipt.
 
 A receiver that processes an event synchronously inside the HTTP handler and only returns 200 after finishing — writing to a database, calling a downstream service, sending an email — turns any slowness in that processing into the sender's timeout, which triggers an unnecessary retry of an event that was actually going to succeed. The correct contract is to verify the signature, durably enqueue the event (or write a dedupe-keyed record) for async processing, and return 2xx within roughly a second regardless of how long the actual business logic will take.
 
@@ -629,9 +650,9 @@ The cap should be large enough that a healthy, fast-responding endpoint isn't ar
 ## 13. Best Practices
 
 - Sign everything, and verify against the raw, unparsed body — never a re-serialized copy.
-- Cap total retry attempts and give every endpoint a terminal `disabled`/`dead_lettered` state; no retry ladder should be infinite.
+- Cap retries per event. Use a separate health rule to disable failing endpoints.
 - Isolate delivery per endpoint (dedicated queue, or a shared queue with a per-destination concurrency cap) so one dead subscriber cannot degrade any other.
-- Expose a customer-visible delivery log with per-attempt status and a self-service redrive action, checked against prior successful delivery before re-enqueueing.
+- Expose a customer-visible delivery log with per-attempt status and a self-service redrive action that atomically requeues only dead-lettered jobs.
 - Version event payloads explicitly (a `type` field like `order.paid.v2`, or a schema version attribute) so consumers can migrate deliberately instead of breaking on an unannounced shape change.
 - Never put secrets, internal ids, or PII beyond what the subscriber is entitled to see inside the payload — the payload crosses an organisational boundary the moment it leaves your network.
 - Overlap signing secrets during rotation; never retire the old secret before the retry ladder's full span has drained.

@@ -1127,12 +1127,12 @@ This is why the bug is structurally invisible before production. Nothing is slow
 
   The connection-pool bill, illustrating with 1,000 concurrent page loads
   (the file says "thousands"):
-    sequential : 1,000 x 50 = 50,000 calls in flight against Product
-    batched    : 1,000 x  1 =  1,000 calls in flight
-    reduction  : 50x fewer connections competing for the pool
+    sequential : 1,000 x 50 = 50,000 total calls to Product
+    batched    : 1,000 x  1 =  1,000 total calls
+    concurrency: at most 1,000 calls in flight in either case
 ```
 
-Notice that the latency number and the saturation number come from the same multiplier. Fixing one fixes the other, which is why a batch endpoint is worth building even when the p50 regression alone looks tolerable.
+Batching cuts calls per page from 50 to one and reduces the time each page spends waiting on Product.
 
 ---
 
@@ -1230,9 +1230,9 @@ The N+1 network pattern's cost scales with data volume and concurrency, both of 
 ZooKeeper prioritizes consistency over availability, so losing its quorum makes it unavailable — and a discovery outage cascades to every service that needs to find its dependencies. Netflix's case study spells out the reasoning: DNS was too slow (30s+ TTLs to propagate dead hosts), and a CP coordinator like ZooKeeper turns a discovery-layer partition into a whole-platform outage. Eureka instead chooses availability: clients cache the registry locally and can keep calling known-good instances even when Eureka itself is partitioned, matching Netflix's "stay up at all costs" philosophy — a mildly stale instance list is strictly better than no instance list. When choosing discovery infrastructure, ask what happens to running services when the registry is down; for discovery, stale-but-available almost always beats consistent-but-unavailable.
 
 **Q: A single API request chains 8 sequential service calls, each 50ms at p99 — what's the latency cost and how do you cut it?**
-**Short:** Sequential service calls sum their latencies, so parallelizing independent calls and caching slow data cuts the total.
+**Short:** Per-hop p99s cannot determine the chain p99, and parallelizing independent calls can shorten the request path.
 
-Sequential chaining sums every hop's latency, so the chain's p99 approaches 8 x 50ms = 400ms or worse — Netflix measured 1200ms for exactly this shape. Its fourth migration pitfall traced the chain User → Auth → Profile → Recs → Catalog → Pricing → DRM → Logging. The fix decomposed the chain along dependency lines: calls that don't depend on each other run in parallel (`CompletableFuture.allOf`), non-critical work like logging moves off the request path entirely via Kafka, frequently-needed context like auth and profile is pre-fetched once into the request, and slowly-changing data like pricing is cached. This is the "chatty synchronous chains" pitfall from the module's pitfall table, and it's also why the When-NOT-to-Use section lists tight latency budgets as a reason to avoid microservices — every extracted service adds a network hop that an in-process call didn't have. Draw the dependency graph of a request's downstream calls before writing the handler; only genuinely sequential dependencies should ever be awaited in sequence.
+Per-hop p99s cannot determine the chain p99. The illustrative chain in §14 uses 1,200 ms for User → Auth → Profile → Recs → Catalog → Pricing → DRM → Logging. The fix decomposed the chain along dependency lines: calls that don't depend on each other run in parallel (`CompletableFuture.allOf`), non-critical work like logging moves off the request path entirely via Kafka, frequently-needed context like auth and profile is pre-fetched once into the request, and slowly-changing data like pricing is cached. This is the "chatty synchronous chains" pitfall from the module's pitfall table, and it's also why the When-NOT-to-Use section lists tight latency budgets as a reason to avoid microservices — every extracted service adds a network hop that an in-process call didn't have. Draw the dependency graph of a request's downstream calls before writing the handler; only genuinely sequential dependencies should ever be awaited in sequence.
 
 **Q: During a rolling deploy, old and new versions of a service run at the same time — how do you stop that from breaking consumers?**
 **Short:** Expand-migrate-contract schema changes and contract testing prevent old and new service versions from breaking each other.
@@ -1306,7 +1306,7 @@ In August 2008, Netflix suffered a 3-day outage when database corruption took do
 - 30M+ subscribers at the start of the migration (325M+ paid memberships as of Netflix's most recent disclosure, for Q4 2025)
 - 500M+ API requests/day
 - 30% of North American internet traffic at peak
-- 99.99% availability target (≤52 min downtime/year)
+- 99.99% availability target (about 52.6 min downtime/year)
 - p99 API latency budget: 250 ms end-to-end for the playback start path
 - Multi-region failover capability (US-East ↔ US-West)
 
@@ -1332,7 +1332,6 @@ Availability compounding is the single most important arithmetic in a microservi
   What 99.99% actually allows
     minutes in a year = 365.25 x 24 x 60 = 525,960 min
     allowed downtime  = 525,960 x 0.0001 =      52.6 min/year
-                                              (the "<=52 min" above)
 
   Average request rate implied by 500M/day
     500,000,000 / 86,400 s = 5,787 requests/sec
@@ -1341,7 +1340,7 @@ Availability compounding is the single most important arithmetic in a microservi
   Now compound it across a playback path touching 8 services,
   each independently 99.99% available:
     0.9999 ^ 8    = 0.99920           -> 99.92% end to end
-    downtime      = 525,960 x (1 - 0.99920) = 420.6 min/year
+    downtime      = 525,960 x (1 - 0.9999^8) = 420.6 min/year
                   = 7.0 hours/year
 
   The product asked for 52.6 min and the arithmetic delivers 420.6 min:
@@ -1388,7 +1387,7 @@ flowchart TD
     class hystrix frozen
 ```
 
-Eureka sits between the gateway and every backend service so instances can be added, removed, or fail without the gateway ever holding a stale hostname.
+Eureka supplies backend instance addresses to the gateway. The gateway can still hold a stale address until it receives a registry update.
 
 ### Key Design Decisions
 
@@ -1499,42 +1498,37 @@ public class PlaybackServiceApplication {
 
 3. **Eureka registry staleness during rolling deploy** — Broken: instances took 30 seconds to deregister after termination. Clients kept sending requests to dead instances; connection failures spiked. Fix: tuned heartbeat to 10s, registry refresh to 5s, and added client-side AvailabilityFilteringRule that excludes hosts after 3 consecutive failures. Also added pre-deregistration drain (deregister, wait 30s, then SIGTERM).
 
-4. **Synchronous chain of 8 service calls = 8 × p99 latency** — Broken: a single API request fan-out: User → Auth → Profile → Recs → Catalog → Pricing → DRM → Logging. Each at 50 ms p99; chained p99 was 1200 ms. Fix: parallelized non-dependent calls with `CompletableFuture`, moved logging async via Kafka, pre-fetched auth and profile into the request context, cached pricing.
+4. **Synchronous service chain tail latency** — Broken: a single API request fan-out: User → Auth → Profile → Recs → Catalog → Pricing → DRM → Logging. Each hop has an illustrative p99 of 50 ms, and the example chain has a p99 of 1,200 ms. Fix: parallelized non-dependent calls with `CompletableFuture`, moved logging async via Kafka, pre-fetched auth and profile into the request context, cached pricing.
 
 ```
 naive_sum = hops x per_hop_p99
 
-  P(all hops <= p99) = success_rate ^ hops
+  P(all hops <= p99) = 0.99 ^ hops  (independent 1% exceedances)
 ```
 
-**Put simply.** "Adding up the per-hop p99s gives you 400 ms, and this chain still takes three times as long, because its hops have long tails beyond their p99."
-
-The gap between the naive `400 ms` and the observed `1200 ms` is tail-latency amplification, and it is the reason a latency budget cannot be divided evenly among hops.
+Adding the individual p99s gives 400 ms. The illustrative chain p99 is 1,200 ms. The joint distribution of the hop latencies determines the chain p99.
 
 | Symbol | What it is |
 |--------|------------|
 | hops | Services awaited one after another on the critical path — `8` here |
-| `50 ms` | Each hop's own p99. A promise about that hop alone, not about the chain |
-| `8 x 50 ms` | The naive sum, `400 ms`. No bound: with smooth tails the chain's p99 lies below it, with long stalls beyond p99, as here, far above it |
-| `0.99 ^ 8` | Probability that every hop stays inside its own p99 |
+| `50 ms` | The illustrative p99 for one hop |
+| `8 x 50 ms` | The naive sum, `400 ms`. No bound: the chain p99 depends on the joint latency distribution |
+| `0.99 ^ 8` | Probability that each hop is at or below its p99, assuming independent 1% exceedances |
 | `sum()` vs `max()` | Sequential calls add their latencies; parallel calls cost only the slowest one |
 | `250 ms` | The end-to-end playback budget this chain has to fit inside |
 
-**Walk one example.** Compare the naive budget with what the chain really does:
+**Walk one example.** Compare the naive sum with the illustrative chain p99:
 
 ```
   Naive budget     : 8 hops x 50 ms = 400 ms
-  Netflix measured :                 1200 ms   = 3x the naive number
+  Example chain p99:               1,200 ms   = 3x the naive sum
 
-  Why the sum understates it here
-    p99 is a per-hop promise, and the hops fail independently, so the
-    chance ALL eight stay under their own p99 is:
-        0.99 ^ 8 = 0.9227
-    which means 1 - 0.9227 = 7.7% of requests hit at least one hop's
-    tail. And a tail is not 50 ms -- it is that hop's p99.9 or worse.
-    So the chain's p99 is driven by the hops' p99.9, not their p99.
+  If each hop exceeds its p99 independently 1% of the time:
+    P(all eight at or below their p99) = 0.99 ^ 8 = 0.9227
+    P(at least one exceedance) = 1 - 0.9227 = about 7.7%
+    These probabilities do not give the amount of delay.
 
-  What parallelising buys
+  One request with a 50 ms latency at each hop
     sequential : 50 + 50 + 50 + 50 + 50 + 50 + 50 + 50 = 400 ms
     parallel   : max(50, 50, 50, 50, 50, 50, 50, 50)   =  50 ms
     only genuinely dependent hops have to stay in the sum.

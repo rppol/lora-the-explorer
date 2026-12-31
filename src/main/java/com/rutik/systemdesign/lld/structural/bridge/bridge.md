@@ -28,7 +28,7 @@ Decouple an abstraction from its implementation so that the two can vary indepen
 ## 3. Problem Statement
 
 ### The Core Problem
-You have a class that needs to vary along two independent dimensions. Using inheritance to handle both leads to an exponential growth in the number of subclasses. Each new variant in either dimension requires new subclasses for every variant in the other dimension.
+You have a class that needs to vary along two independent dimensions. Using inheritance to handle both leads to one subclass for each pair of variants. Each new variant in either dimension requires new subclasses for every variant in the other dimension.
 
 ### Scenario: Cross-Platform UI Rendering
 You are building a UI framework that needs to support:
@@ -245,7 +245,7 @@ The abstraction and implementation can now change independently. The only coupli
 
 *Worked scenario, not a report on a named company. Every figure below (volumes, latency budgets, the ~200ns indirection cost, per-object byte counts) is an illustrative number for this one hypothetical setup — not a published benchmark.*
 
-A B2C product sends 2M notifications/day across Email, SMS, and Push (FCM/APNs). Each channel can carry the message in Markdown, Plain text, or HTML — and the product team adds a new channel (WhatsApp) and a new format (AMP-Email) every quarter. Naive class explosion would yield 3 channels × 3 formats = 9 classes today, scaling to 4×4 = 16 next quarter, then 5×5 = 25. Bridge separates `NotificationSender` (channel — the abstraction) from `MessageFormatter` (format — the implementor). Adding WhatsApp adds 1 class. Adding AMP-Email adds 1 class. The two axes vary independently. Latency budget per notification: 50ms p99 (composition is in-process; channel I/O dominates). Throughput: 25 notifications/sec sustained, 500/sec burst during product launches.
+A B2C product sends 2M notifications/day across Email, SMS, and Push (FCM/APNs). The design supports Markdown, plain text, and HTML formatters. Each channel adapts their output to its transport. SMS strips HTML tags. The team adds channels and formats independently. Naive class explosion would yield 3 channels × 3 formats = 9 classes today, scaling to 4×4 = 16 next quarter, then 5×5 = 25. Bridge separates `NotificationSender` (channel — the abstraction) from `MessageFormatter` (format — the implementor). Adding WhatsApp adds 1 class. Adding AMP-Email adds 1 class. The two axes vary independently. Latency budget per notification: 50ms p99 (composition is in-process; channel I/O dominates). Throughput: 25 notifications/sec sustained, 500/sec burst during product launches.
 
 ```mermaid
 classDiagram
@@ -293,7 +293,7 @@ sequenceDiagram
     Ch-->>Sender: SendResult
 ```
 
-*One `send()` call crosses the bridge exactly once, at `formatter.format()`, before reaching the channel-specific transport (SES for Email, SNS for SMS, FCM for Push) — matching the ~200ns indirection cost cited below.*
+*Email calls `formatter.format()` and `formatter.contentType()` to construct the SES message. SMS and push use the formatted text in their own transport calls.*
 
 ```java
 // Implementor — the "format" axis
@@ -438,7 +438,7 @@ public final class HtmlFormatter implements MessageFormatter {
 
 ### Performance and Correctness Numbers
 
-- In-process composition cost: ~200ns per `send()` call for the indirection (one extra virtual dispatch on the formatter). Channel I/O (SES, SNS, FCM) is 20-200ms — bridge overhead is invisible.
+- In-process composition cost: ~200ns per `send()` call for the indirection (illustrative for the formatter calls). Channel I/O (SES, SNS, FCM) is 20-200ms — bridge overhead is invisible.
 - Memory: each `(channel, formatter)` combination is one object pair (~64 bytes). Pre-Bridge, 9 subclasses meant 9 class metadata entries (~3KB each in metaspace); post-Bridge, 3 + 3 = 6 classes.
 - Adding WhatsApp + AMP-Email post-Bridge: 2 new classes, ~150 LoC each, 4 hours from PR to production. Pre-Bridge equivalent: 3x3=9 combination classes become 4x4=16, so 7 new ones, ~500 LoC each, with cross-cutting test churn.
 

@@ -17,7 +17,7 @@ The distinction:
 
 **Why it matters**: Singleton abuse is the primary reason Java enterprise code is untestable. Every `getInstance()` call in production code is a testing obstacle. The fix — Dependency Injection — is only slightly more verbose but dramatically more testable and maintainable.
 
-**Key insight**: Legitimate Singleton use cases are narrow: a handle that is unique by nature (`Runtime.getRuntime()`) or a stateless value with nothing to substitute. A connection pool or a file logger needs one instance per application, but that is singleton *scope*: a DI container builds one and injects it, so a test can pass a fake and an application can hold two pools for two databases. Everything else should be injected via constructor or DI framework.
+**Key insight**: Legitimate Singleton use cases are narrow: a handle that is unique by nature (`Runtime.getRuntime()`) or a stateless value with nothing to substitute. A container can share one instance per configured pool or logger. That is singleton *scope*: a DI container builds one and injects it, so a test can pass a fake and an application can hold two pools for two databases. Everything else should be injected via constructor or DI framework.
 
 ---
 
@@ -139,7 +139,6 @@ classDiagram
 **Testing problem:**
 
 ```java
-// This test always hits the real production database
 // There is no way to inject a mock connection
 class UserRepositoryTest {
 
@@ -317,7 +316,7 @@ public enum CaseInsensitiveOrder implements Comparator<String> {
 // and Runtime.getRuntime(), the one handle to the running JVM process.
 ```
 
-A logger that writes to one file and a connection pool also need one instance per application, but they hold state and I/O that tests replace. Give them singleton scope in the container, not a `getInstance()`. [Singleton vs DI Container](../pattern_comparisons/Singleton_vs_DI_Container.md) shows both end states side by side.
+An application can share each configured pool or logger. Tests can replace these stateful objects with fakes. Give them singleton scope in the container, not a `getInstance()`. [Singleton vs DI Container](../pattern_comparisons/Singleton_vs_DI_Container.md) shows both end states side by side.
 
 ---
 
@@ -355,7 +354,7 @@ A logger that writes to one file and a connection pool also need one instance pe
 
 **Q: What is the difference between a legitimate Singleton and Singleton Abuse?**
 **Short:** Legitimate Singleton models a genuinely unique resource; abuse uses it only to avoid passing dependencies explicitly.
-A legitimate Singleton represents a resource where a second instance would be actively wrong and no test needs a substitute: the JVM process handle `Runtime.getRuntime()`, or a stateless value such as a `Comparator` constant. A connection pool or a file logger needs one instance per application, which is singleton scope from a DI container, not the Singleton pattern. Singleton Abuse is applying the same mechanism to classes that have no inherent uniqueness requirement, purely for the convenience of global access instead of constructor injection. `DatabaseConnection` and `AppConfig` in the example are abuse: nothing about them requires exactly one instance, they were just made Singleton to avoid wiring dependencies through constructors.
+A legitimate Singleton represents a resource where a second instance would be actively wrong and no test needs a substitute: the JVM process handle `Runtime.getRuntime()`, or a stateless value such as a `Comparator` constant. A DI container can give each configured connection pool or file logger its own singleton scope. Singleton Abuse is applying the same mechanism to classes that have no inherent uniqueness requirement, purely for the convenience of global access instead of constructor injection. `DatabaseConnection` and `AppConfig` in the example are abuse: nothing about them requires exactly one instance, they were just made Singleton to avoid wiring dependencies through constructors.
 
 **Q: Why does the basic double-checked-locking Singleton implementation break without `volatile`?**
 **Short:** Without volatile, a thread can see a non-null but only partially constructed instance due to reordering.
@@ -386,8 +385,8 @@ Before JSR-133, `volatile` only guaranteed visibility ordering for the volatile 
 `Runtime.getRuntime()` is the one handle to the running JVM process, so a second copy would be a lie, and a stateless `Comparator` enum such as `CaseInsensitiveOrder.INSTANCE` has no state for a test to fake. A file logger and a connection pool look similar but are not: an application can need two pools for two databases, and a test needs a fake logger or an in-memory `DataSource`. Those get singleton scope from a DI container, and everywhere else dependency injection should be used instead. The distinguishing question is "does uniqueness matter for correctness, or only for convenience?"
 
 **Q: How does Singleton relate to the Dependency Inversion Principle?**
-**Short:** Singleton violates DIP because consumers depend directly on a concrete global class instead of an abstraction.
-DIP states that high-level modules should depend on abstractions, not concrete implementations. A class that calls `DatabaseConnection.getInstance()` is tightly coupled to that one concrete class by name — it cannot be pointed at a different implementation, mock, or abstraction without changing the call site. Dependency Injection upholds DIP because the consumer declares a dependency (often on an interface) through its constructor, and the composition root decides which concrete implementation to supply, leaving the consumer decoupled from the concrete class.
+**Short:** The repository uses constructor injection but still depends on the concrete connection and configuration classes.
+DIP states that high-level modules should depend on abstractions, not concrete implementations. A class that calls `DatabaseConnection.getInstance()` is tightly coupled to that one concrete class by name — it cannot be pointed at a different implementation, mock, or abstraction without changing the call site. Constructor injection makes those dependencies explicit. The refactored repository still names `DatabaseConnection` and `AppConfig`. Depending on abstract types would let the composition root choose other implementations.
 
 **Q: Why does "no DI framework in the project" often lead teams toward Singleton Abuse?**
 **Short:** Without a container to manage object lifecycles, Singleton becomes the easiest substitute for "construct once, use everywhere."
@@ -397,9 +396,9 @@ In projects predating widespread Spring/Guice/Dagger adoption, or in codebases w
 **Short:** Multiple Singletons calling other Singletons multiplies hidden dependencies and initialization-order fragility.
 When `GameManager`, `AudioManager`, and `InputManager` are all Singletons that call each other's `getInstance()` internally, the hidden-dependency problem compounds: tracing what any one of them actually needs requires following a chain of static lookups through several classes. Initialization order becomes especially fragile here, since Singleton A's constructor might trigger Singleton B's lazy construction, which might in turn call back into A before A has finished constructing — a scenario that DI's explicit composition root avoids entirely by constructing dependencies in a known, deterministic order.
 
-**Q: Why does a test of a `UserRepository` that calls `DatabaseConnection.getInstance()` internally always hit the real database?**
-**Short:** The test always hits the real production database because there's no way to inject a mock connection.
-`new UserRepository()` internally calls `DatabaseConnection.getInstance()` and `AppConfig.getInstance()`, so the test has no constructor parameter through which to supply a mock — every test run either fails without a real database available or silently exercises production infrastructure. After refactoring to constructor injection, the same test can call `new UserRepository(mockDb, mockConfig)` and verify behavior without touching any real infrastructure. This single example captures why Singleton Abuse is described as "the primary reason Java enterprise code is untestable."
+**Q: Why does a test of `UserRepository` try to open a real connection?**
+**Short:** The repository uses a singleton that attempts to connect to a hard-coded local database.
+The repository calls `DatabaseConnection.getInstance()` and `AppConfig.getInstance()` during the lookup. The connection singleton tries to reach MySQL on `localhost` and can fail if it is unavailable. After refactoring to constructor injection, the same test can call `new UserRepository(mockDb, mockConfig)` and verify behavior without touching any real infrastructure. This single example captures why Singleton Abuse is described as "the primary reason Java enterprise code is untestable."
 
 **Q: What operational fix replaces "static config in a singleton field" at the distributed-systems level?**
 **Short:** A dynamic config service that replicas poll or subscribe to, instead of hard-coded static fields.

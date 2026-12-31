@@ -77,7 +77,7 @@ works; RDS does.
 
 **Mental model:** a platform is a stack of six adapters (declare, run, fetch, route, scale, replace)
 wrapped around an engine binary that you do not control. Two platforms with the same engine can give
-very different latency, cost and upgrade speed, because they differ in the five adapters that are
+very different latency, cost and upgrade speed, because they differ in the six adapters that are
 not the engine.
 
 ```
@@ -382,7 +382,7 @@ image-override paths let you answer "the one I qualified".
  +--------------------------+   +--------------------------+   +--------------------------+
  11 models -> 11 GPUs           11 models -> 4 replicas        11 models -> 1 GPU
  isolation: full                isolation: per replica         isolation: none (shared)
- cold load: never               cold load: on LRU miss         cold load: on explicit load
+ cold load: at pod start        cold load: on LRU miss         cold load: on explicit load
 ```
 
 Density buys GPUs back at the cost of a shared failure domain: one model's out-of-memory error in

@@ -48,7 +48,7 @@ Ingress is one shared whiteboard: every team writes routing rules on it in whate
 - **Kong Gateway** — an NGINX/Lua (OpenResty) API gateway, with the deepest third-party plugin ecosystem of the group.
 - **Istio** — implements Gateway API both for ingress (a `Gateway`/`HTTPRoute` pair) and, via GAMMA, for east-west mesh traffic; covered from the mesh side in the [ambient mesh sub-file](../service_mesh_and_service_discovery/ambient_mesh_and_workload_identity.md).
 
-**Extension mechanisms across the field**: Lua (Kong, APISIX), Wasm (Envoy-based gateways), out-of-process `ext_proc`/`ext_authz` callouts (Envoy-based gateways). The tradeoffs between these — latency, portability, blast radius on failure — are covered in depth in [`technologies/envoy_proxy`](../../technologies/envoy_proxy/envoy_proxy.md) §6.11 and are not repeated here; §6.9 below only covers the one thing that page does not: how an extension point becomes reachable from a `Gateway`/`HTTPRoute` at all.
+**Extension mechanisms across the field**: Lua (Kong, APISIX), Wasm (Envoy-based gateways), out-of-process `ext_proc`/`ext_authz` callouts (Envoy-based gateways). The tradeoffs between these — latency, portability, blast radius on failure — are covered in depth in [`technologies/envoy_proxy`](../../technologies/envoy_proxy/envoy_proxy.md) §6.11 and are not repeated here; §6.5 below only covers the one thing that page does not: how an extension point becomes reachable from a `Gateway`/`HTTPRoute` at all.
 
 ---
 
@@ -379,7 +379,7 @@ This is the piece [`technologies/envoy_proxy`](../../technologies/envoy_proxy/en
 
 **Do NOT** read "the community Ingress NGINX Controller is retired" as "the `Ingress` API is removed" — see the "Ingress is frozen, not gone" principle in §3 and the pitfall in §10; conflating the two produces migration urgency that is not actually there for teams on other controllers.
 
-**Use `InferencePool`/EPP-based routing when**: multiple replicas of one model sit behind one gateway and per-request cost or KV-cache locality makes plain round-robin measurably worse than state-aware routing — not for every backend a gateway serves, only ones with the request-cost variance described in §12.
+**Use `InferencePool`/EPP-based routing when**: multiple replicas of one model sit behind one gateway and per-request cost or KV-cache locality makes plain round-robin measurably worse than state-aware routing — not for every backend a gateway serves, only ones with the request-cost variance described in §7.
 
 ---
 

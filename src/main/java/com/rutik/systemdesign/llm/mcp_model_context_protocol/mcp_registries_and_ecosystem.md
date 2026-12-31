@@ -461,15 +461,10 @@ Yes, and first-party vendor servers are now the norm rather than the exception. 
 **Lessons**:
 1. Curating to ~20 servers covered 90% of developer needs; the long tail of community servers was mostly unnecessary.
 
-**Put simply.** "Two thirds of one percent of the ecosystem covered ninety percent of what 1,500
-engineers actually needed — the registry is enormous, and almost none of it is load-bearing."
-
-This is the single most useful number in the module, because it decides the whole allowlist
-argument. If curation cost 40% of coverage it would be a genuine tradeoff; at this ratio it is
-close to free.
+The allowlist covered 90% of developer needs with 12 internal servers and eight public servers.
 
 ```
-  coverage_efficiency = coverage_achieved / (servers_curated / servers_available)
+  public_catalogue_share = community_approvals / servers_available
 
   approval_rate = approved / reviewed
 ```
@@ -477,27 +472,22 @@ close to free.
 | Symbol | What it is |
 |--------|------------|
 | `servers_available` | ~3,000 — the illustrative catalogue size this scenario assumes (see note) |
-| `servers_curated` | ~20 the company approved (12 internal + 8 community) |
+| `community_approvals` | Eight community servers the company approved |
 | `coverage_achieved` | 90% of developer needs met by those 20 |
 | `reviewed` | Every submission that went through security review: 20 approved + 24 rejected |
 
 **On `servers_available`.** No registry publishes a cross-registry, de-duplicated server count,
-so the 3,000 here is a scenario constant, not a measurement — it is what makes the 0.67% below a
-worked example rather than a statistic. Current per-registry counts *are* machine-readable and
+so the 3,000 here is the assumed public catalogue size for this example. Current per-registry counts *are* machine-readable and
 worth checking before you reuse the number: Smithery's registry API
 (`registry.smithery.ai/servers` -> `pagination.totalCount`) returned **7,494** and PulseMCP's
 (`api.pulsemcp.com/v0beta/servers` -> `total_count`) returned **22,141**, both on 30 July 2026.
-The argument is scale-free either way — re-run it against 22,141 and 20 curated servers is 0.09%
-of the catalogue, which only sharpens the conclusion.
+Individual registry counts use their own listing rules.
 
 **Walk one example.** Curation ratio and coverage, side by side:
 
 ```
-  servers curated / available : 20 / 3,000 = 0.67% of the ecosystem
-  developer needs covered     :              90%
-
-  -> 0.67% of the catalogue does 90% of the work
-     the remaining 99.3% competes for the last 10%
+  public approvals / public catalogue   = 8 / 3,000 ≈ 0.27%
+  combined internal and public coverage = 90% of developer needs
 ```
 
 Now the review funnel, which is where the security cost actually lands:
@@ -510,12 +500,7 @@ Now the review funnel, which is where the security cost actually lands:
      8 approved of 32 considered = 25%   -> 3 in 4 community servers rejected
 ```
 
-The 25% community pass rate is the number that justifies the whole program. If community servers
-cleared review 90% of the time, the registry would be pure bureaucracy — a gate that never
-catches anything. At 25%, three of every four ad-hoc installs a developer would have made
-unsupervised carried a real concern (dynamic code execution, overly broad scopes, low quality).
-The pre-registry "wild west" was not hypothetically risky; it was admitting servers at four times
-the rate review would allow.
+Review approved eight of 32 community submissions. The case does not measure which servers developers would have installed without review.
 
 Set that against the same case study's `0` MCP security incidents in six months versus 2 close
 calls before, and lesson 4's split — internal builds were "80% of the work but 100% of the

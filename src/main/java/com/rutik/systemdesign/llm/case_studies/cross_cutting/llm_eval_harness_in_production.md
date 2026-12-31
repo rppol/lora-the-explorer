@@ -36,7 +36,7 @@ Related modules: [`../../evaluation_and_benchmarks/evaluation_and_benchmarks.md`
 
 **Metric layering**: Apply metrics in ascending cost order. Run lexical metrics ($0.00) on every example. Run semantic similarity ($0.001/call for embedding) on examples that fail lexical. Run LLM-as-judge ($0.05–0.30/call) on a stratified sample. Reserve human review for model releases, safety incidents, and judge calibration.
 
-**Statistical validity over heuristic thresholds**: A score of 0.81 vs 0.79 is noise. A regression is only real when a statistical test (Wilson score confidence interval for proportions, Welch's t-test for continuous scores) rules out sampling variability at p < 0.05.
+**Regression checks.** The score test uses Welch's test with a minimum effect size. The pass-rate check compares Wilson lower bounds as an operational threshold.
 
 ---
 
@@ -166,7 +166,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -195,28 +195,42 @@ class EvalDataset:
     @property
     def content_hash(self) -> str:
         payload = json.dumps(
-            [{"id": r.id, "question": r.question, "reference": r.reference_answer}
-             for r in self.records],
+            [asdict(record) for record in self.records],
             sort_keys=True
         )
         return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
     def stratified_sample(self, n: int) -> list[GoldenRecord]:
-        """Return n records preserving tag distribution (for online eval)."""
+        """Sample without replacement in proportion to tag-set sizes."""
         import random
-        tags = list({tag for r in self.records for tag in r.tags})
-        sampled: list[GoldenRecord] = []
-        per_tag = max(1, n // len(tags))
-        for tag in tags:
-            pool = [r for r in self.records if tag in r.tags]
-            sampled.extend(random.sample(pool, min(per_tag, len(pool))))
-        return sampled[:n]
+
+        count = min(n, len(self.records))
+        if count <= 0:
+            return []
+
+        groups: dict[tuple[str, ...], list[GoldenRecord]] = {}
+        for record in self.records:
+            key = tuple(sorted(set(record.tags)))
+            groups.setdefault(key, []).append(record)
+
+        quotas = {
+            key: divmod(count * len(group), len(self.records))
+            for key, group in groups.items()
+        }
+        remaining = count - sum(size for size, _ in quotas.values())
+        extra = set(sorted(groups, key=lambda key: (-quotas[key][1], key))[:remaining])
+        return [
+            record
+            for key, group in groups.items()
+            for record in random.sample(group, quotas[key][0] + (key in extra))
+        ]
 ```
 
 ### LLM Judge
 
 ```python
 import re
+from statistics import median
 from anthropic import Anthropic
 
 JUDGE_PROMPT_TEMPLATE = """You are an expert evaluator. Score the model response on a 1-5 scale.
@@ -275,10 +289,10 @@ class LLMJudge:
         question: str,
         reference_answer: str,
         model_output: str,
-    ) -> dict[str, float | bool]:
+    ) -> dict[str, float | bool | list[int]]:
         """
-        Returns median score across n_samples, agreement flag, and raw scores.
-        agreement_threshold=0.85 means >=85% of samples within 1 point of median.
+        Return the median of parsed scores and the raw parsed scores.
+        Agreement counts all attempts, including unparseable responses.
         """
         prompt = JUDGE_PROMPT_TEMPLATE.format(
             question=question,
@@ -301,12 +315,12 @@ class LLMJudge:
         if not scores:
             return {"score": 0.0, "agreement": False, "raw_scores": []}
 
-        median = sorted(scores)[len(scores) // 2]
-        within_one = sum(1 for s in scores if abs(s - median) <= 1)
-        agreement = (within_one / len(scores)) >= self.agreement_threshold
+        score = median(scores)
+        within_one = sum(1 for s in scores if abs(s - score) <= 1)
+        agreement = (within_one / self.n_samples) >= self.agreement_threshold
 
         return {
-            "score": float(median),
+            "score": float(score),
             "agreement": agreement,
             "raw_scores": scores,
         }
@@ -342,7 +356,7 @@ class RegressionDetector:
     """
     Compares a candidate run to a baseline run.
     Uses Welch's t-test for continuous scores and Wilson score interval
-    for pass/fail proportions. Regression is flagged only when p < 0.05.
+    for pass/fail proportions. The score gate checks the p-value and effect size. The pass-rate rule compares Wilson lower bounds.
     """
 
     def __init__(self, significance_level: float = 0.05, min_effect_size: float = 0.1) -> None:
@@ -415,8 +429,8 @@ ApplicationFn = Callable[[str, Optional[str]], str]  # (question, context) -> an
 class EvalPipeline:
     """
     Orchestrates: dataset load -> model invoke -> judge score -> regression check.
-    Minimum golden set: 200 examples (detects d ~ 0.28 at 80% power, p=0.05);
-    400-700 if you need to detect a 0.15-0.20 effect.
+    For independent samples, plan about 205 observations per arm to detect d = 0.28
+    with 80% power and a 0.05 significance level.
     """
 
     def __init__(
@@ -551,7 +565,7 @@ jobs:
           path: eval_results.json
 ```
 
-**Key numbers**: golden set minimum 200 examples — enough to detect a d ≈ 0.28 shift at 80% power and p=0.05 (n ≈ 16/d² per arm), so budget 400–700 if you need to catch a 0.15–0.20 effect; judge agreement threshold 0.85; pass rate CI gate at 85%; online sample rate 2–5%; judge runs at temperature 0.2 (not 0.0 — zero temperature makes all samples identical, defeating the agreement check); regression significance p < 0.05; minimum effect size 0.1 absolute score points to ignore noise.
+For independent samples at 80% power and a 0.05 significance level, the approximation `16/d²` gives about 205 observations per arm for `d = 0.28`, or about 410 in total. Effects of 0.15 to 0.20 need about 400 to 712 per arm. For paired evals on the same examples, use the variance of the paired differences.
 
 ---
 
@@ -583,7 +597,7 @@ jobs:
 
 ### The Metric Cost Cascade — Run Cheap First, Escalate on Uncertainty
 
-The four tiers span five orders of magnitude in cost per example, so you never run all
+The paid tiers range 15,000-fold in cost per example ($0.001 to $15), so you never run all
 of them on every example — you cascade, resolving as many as possible at the cheap top:
 
 ```
@@ -604,9 +618,8 @@ of them on every example — you cascade, resolving as many as possible at the c
                        v
                     [Human]      final arbiter         ($2-15, only the last few %)
 
- Each tier is ~10-300x pricier than the one above it. Resolving most examples at
- the top keeps the BLENDED cost per example near the cheap tiers while reserving
- expensive human review for the handful of cases that truly need it.
+ The lowest human review estimate is $2, about 6.7 times the $0.30 judge example.
+ The lexical tier has zero per-call charge in this estimate.
 ```
 
 ### Offline vs Online Eval Comparison
@@ -703,13 +716,13 @@ Fix: Pin the judge prompt with a version identifier the same way you pin the mod
 Unit tests check deterministic string equality — they pass or fail based on exact output matching, which breaks immediately with non-deterministic LLMs that produce valid paraphrases. A production eval harness layers lexical, semantic, and LLM-judge metrics to capture correctness at different abstraction levels, runs statistical regression detection to distinguish real quality drops from sampling noise, and operates continuously in CI and on live traffic rather than only at test time. The harness does not replace tests for deterministic behavior (structured output schema validation, tool call format checks) but adds the probabilistic quality measurement layer that unit tests cannot provide.
 
 **Q: What makes a good golden dataset for LLM eval?**
-A good golden dataset is diverse, fresh, human-curated, and large enough for the effect you need to detect. Those four properties in detail: diversity (covers all major query types including at least 20% adversarial or edge case examples), freshness (no examples predating the model training cutoff to prevent contamination), human-curated references (not model-generated, not scraped without curation), and sufficient size. On size, use the standard two-sample approximation n ≈ 16/d² per arm for 80% power at p=0.05: 200 examples per arm detects only a fairly large shift of d ≈ 0.28 standard deviations, and detecting the 0.15–0.20 effects that matter in practice takes 400–700 per arm. Treat 200 as the floor below which the gate is decorative, not as the number that buys you power. In practice, the hardest property to maintain is freshness — as the application evolves, examples that were edge cases in month 1 become routine in month 6, requiring periodic rebalancing.
+A good golden dataset is diverse, fresh, human-curated, and large enough for the effect you need to detect. Those four properties in detail: diversity (covers all major query types including at least 20% adversarial or edge case examples), freshness (no examples predating the model training cutoff to prevent contamination), human-curated references (not model-generated, not scraped without curation), and sufficient size. On size, use the standard two-sample approximation n ≈ 16/d² per arm for 80% power at p=0.05: 200 examples per arm detects only a fairly large shift of d ≈ 0.28 standard deviations, and detecting the 0.15–0.20 effects that matter in practice takes about 400 to 712 per arm. Treat 200 as the floor below which the gate is decorative, not as the number that buys you power. In practice, the hardest property to maintain is freshness — as the application evolves, examples that were edge cases in month 1 become routine in month 6, requiring periodic rebalancing.
 
 **Q: How does LLM-as-judge work and what are its main failure modes?**
 LLM-as-judge presents the judge model with a question, reference answer, and model output, asking it to score on a rubric (typically 1–5) and provide a one-sentence rationale. The main failure modes are: self-serving bias (15% score inflation when judge and application share the same model family), verbosity bias (longer answers score higher independent of correctness — mitigated by rubric-grounded prompts that penalize unnecessary length), positional bias (in pairwise comparison, option A scores higher than option B when identical — mitigated by randomizing order and averaging both orderings), and prompt drift (changing the judge prompt changes scores without any application change — mitigated by pinning judge prompt version). Agreement across 3 samples at temperature 0.2 with threshold 0.85 is the standard calibration check.
 
 **Q: How do you detect a statistically significant regression in LLM eval scores?**
-Use Welch's t-test for continuous scores (does not assume equal variances — appropriate because baseline and candidate may differ in score distribution shape). Regression is flagged when p < 0.05 AND the score delta exceeds the minimum effect size threshold (typically 0.1 absolute points on a 1–5 scale). For binary pass/fail outcomes, compute Wilson score confidence intervals for each proportion and flag regression when the candidate lower bound falls below the baseline lower bound by more than the minimum effect size. The dual threshold (p-value + effect size) is critical — with 500 examples, a 0.01-point difference is statistically significant but practically irrelevant.
+Use Welch's t-test for continuous scores (does not assume equal variances — appropriate because baseline and candidate may differ in score distribution shape). Regression is flagged when p < 0.05 AND the score delta exceeds the minimum effect size threshold (typically 0.1 absolute points on a 1–5 scale). For binary pass/fail outcomes, compute Wilson score confidence intervals for each proportion and flag regression when the candidate lower bound falls below the baseline lower bound by more than the minimum effect size. The lower-bound comparison is an operational threshold. It does not give a p-value for the difference.
 
 **Q: What is the difference between offline batch eval and online shadow eval?**
 Offline batch eval runs against a fixed golden dataset before deployment — it catches regressions on known failure modes but cannot detect distribution shift (queries evolving over time). Online shadow eval samples 2–5% of live traffic, runs the LLM judge asynchronously, and reports quality metrics with a 5–15 minute lag — it catches distribution shift and novel failure modes but provides lower coverage and requires reference-free judging (no ground truth for live queries). Production systems need both: offline as the CI gate, online as the continuous quality monitor. Online eval also feeds the golden set flywheel — low-scoring production examples become new golden records after human review.
@@ -730,7 +743,7 @@ The correlation is real but indirect and requires explicit measurement. The work
 Calibration is a three-step process run on a 100-example calibration set with human ratings. Step 1: collect 3 human ratings per example using a specific rubric and compute inter-rater agreement (target: Krippendorff's alpha > 0.70). Step 2: run the candidate judge prompt on the same 100 examples and compute agreement with the majority human rating. Step 3: if judge–human agreement is below 75%, modify the rubric (add examples, clarify scoring criteria) and repeat. After calibration, the judge is accepted if it achieves 80%+ agreement with human majority on the calibration set. Re-run calibration quarterly and after any judge model upgrade.
 
 **Q: What is the cost of running a production eval harness and how do you contain it?**
-Work it from the token count. A 300-example golden set judged at 3 samples per example is 900 judge calls; at a 400-input / 100-output split that is 360K input and 90K output tokens per eval run. Judged by Claude Sonnet 5 at its July 2026 list price of $3/M input and $15/M output: 0.36 × $3 + 0.09 × $15 = **$2.43 per run**, so 20 CI runs/day for an active team is about $49/day. Swap the judge for Claude Haiku 4.5 at $1/M input and $5/M output and the same run costs 0.36 × $1 + 0.09 × $5 = **$0.81**, or about $16/day — a 3x saving from one config change. Online eval at a 3% sample rate on 10K requests/day adds 300 shadow evals, well under $1/day either way. Cost reduction levers, in order of leverage: use the cheap judge for routine regression checks and reserve the expensive one for edge cases and calibration; drop judge samples from 3 to 1 once the judge is well calibrated; and scope eval to the parts of the application a PR actually touches.
+Work it from the token count. A 300-example golden set judged at 3 samples per example is 900 judge calls; at a 400-input / 100-output split that is 360K input and 90K output tokens per eval run. Judged by Claude Sonnet 5 at its list price of $2/M input and $10/M output: 0.36 × $2 + 0.09 × $10 = **$1.62 per run**, so 20 CI runs/day for an active team is about $32/day. Swap the judge for Claude Haiku 4.5 at $1/M input and $5/M output and the same run costs 0.36 × $1 + 0.09 × $5 = **$0.81**, or about $16/day — a 2x saving from one config change. Online eval at a 3% sample rate on 10K requests/day adds 300 shadow evals, well under $1/day either way. Cost reduction levers, in order of leverage: use the cheap judge for routine regression checks and reserve the expensive one for edge cases and calibration; drop judge samples from 3 to 1 once the judge is well calibrated; and scope eval to the parts of the application a PR actually touches.
 
 **Q: How should you version and manage eval datasets over time?**
 Use semantic versioning: MAJOR.MINOR.PATCH. MAJOR: complete rebuild of the dataset (new composition policy, different task definition). MINOR: addition of 20+ new examples or removal of contaminated examples. PATCH: metadata fixes, tag corrections. Store each version as an immutable file in object storage (S3, GCS) with a content hash. Never modify a published version in place — create a new version. The regression detector requires the same dataset hash for baseline and candidate; comparing across dataset versions is a separate migration analysis. Quarterly, audit the dataset against the current production query distribution and bump MINOR if coverage has dropped below 80% of active query clusters.
@@ -759,7 +772,7 @@ Verbosity bias causes the judge to prefer longer, more detailed responses regard
 
 4. **Run eval as code in version control, not as a manual checklist** — the eval dataset version, judge prompt version, metric thresholds, and significance levels must all be checked into the same repository as the application code and reviewed in PRs.
 
-5. **Set both a p-value threshold AND a minimum effect size for regression** — a 0.01-point score change is statistically significant with 500 examples but practically irrelevant. Require p < 0.05 AND absolute delta > 0.1 points to trigger a regression alarm.
+5. **Regression thresholds.** Set a minimum effect size and a significance threshold for the continuous score test. Describe the pass-rate lower-bound rule separately.
 
 6. **Update the golden set after every production incident** — when a user finds a failure mode, add 3–5 examples derived from that failure to the golden set before closing the incident ticket. This prevents the same failure from shipping twice.
 

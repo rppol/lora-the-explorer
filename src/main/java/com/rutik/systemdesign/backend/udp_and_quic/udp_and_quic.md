@@ -14,7 +14,7 @@ Understanding UDP is essential for designing low-latency systems (gaming, VoIP, 
 
 **Mental model**: UDP delivers datagrams independently. Each datagram is self-contained — it either arrives intact (checksum verified) or is dropped. No state is maintained between datagrams. QUIC adds a connection layer on top: it tracks streams, sequence numbers, and acknowledgments, but does this in user-space, enabling faster iteration and deployment than kernel-level TCP changes.
 
-**Why it matters**: DNS uses UDP (fast, stateless, single-response queries). Video streaming uses UDP-based RTP because a dropped frame is better than a 200ms pause waiting for retransmission. QUIC eliminates the "head-of-line blocking" problem that plagues HTTP/2 over TCP: a single lost TCP segment stalls all HTTP/2 streams, but a single lost QUIC packet only stalls the stream it belongs to.
+**Why it matters**: DNS uses UDP (fast, stateless, single-response queries). Video streaming uses UDP-based RTP because a dropped frame is better than a 200ms pause waiting for retransmission. A lost TCP segment can stall every HTTP/2 stream on the connection. A lost QUIC packet can stall the streams whose data it carries.
 
 **Key insight**: QUIC's key innovation is moving reliability into user-space. This enables 0-RTT handshakes (resume known connections with no roundtrip), per-stream flow control independent of per-connection flow control, and protocol evolution without kernel changes.
 
@@ -62,7 +62,7 @@ Entire UDP header is 8 bytes vs TCP's 20+ bytes. Minimal overhead for small mess
 | Feature | TCP | QUIC |
 |---------|-----|------|
 | Connection establishment | 1 RTT, plus 2 RTT for TLS 1.2 or 1 RTT for TLS 1.3 | 0–1 RTT (TLS 1.3 built in) |
-| Head-of-line blocking | Yes (all streams stall on segment loss) | No (only affected stream stalls) |
+| Head-of-line blocking | Yes (all streams stall on segment loss) | Only streams with data in the lost packet wait for that data |
 | Multiplexing | No (HTTP/2 adds at app layer, loses to TCP HoL) | Yes (native streams) |
 | Connection migration | No (tied to IP:port 4-tuple) | Yes (Connection ID survives IP change) |
 | TLS | Optional (separate) | Mandatory (integrated) |
@@ -310,18 +310,15 @@ The number that matters is not how much traffic hits the victim; it is how much 
   100 Mbps of attacker capacity  ->  10 Gbps at the victim
 ```
 
-Now apply QUIC's rule to the same shot:
+QUIC limits the server's response before address validation.
 
 ```
   QUIC pre-validation cap = 3 x bytes received
-  attacker sends 50 B  ->  server may return at most 150 B
-
-  amplification factor = 150 / 50 = 3x
-  same 100 Mbps uplink now delivers 300 Mbps, not 10 Gbps
-  ratio of harm removed = 10000 / 300 = 33x weaker
+  client sends one 1,200 B Initial datagram
+  server can send up to 3 x 1,200 B = 3,600 B before validation
 ```
 
-**Why the cap is `3` and not `1`.** A `1x` cap would forbid the server from ever sending more than it received, which breaks the legitimate handshake: the server's certificate chain alone is several KB. RFC 9000 also makes the client pad every datagram that carries an Initial packet to at least 1,200 bytes, and servers drop smaller ones, so the 50-byte shot above is not possible against QUIC. The real budget before validation is 3 x 1,200 = 3,600 bytes per client datagram. A certificate chain larger than that costs an extra round trip, which is why QUIC servers keep chains short or use certificate compression (RFC 8879). Without the cap, QUIC servers would be exactly as attractive a reflector as open DNS resolvers.
+**Why the cap is `3` and not `1`.** A `1x` cap would forbid the server from ever sending more than it received, which breaks the legitimate handshake: the server's certificate chain alone is several KB. RFC 9000 requires at least 1,200 bytes of UDP payload in a client datagram carrying an Initial packet. The server discards the Initial packet in a smaller datagram. The cap grows with the total bytes received before address validation. A certificate chain larger than that costs an extra round trip, which is why QUIC servers keep chains short or use certificate compression (RFC 8879). Without the cap, QUIC servers would be exactly as attractive a reflector as open DNS resolvers.
 
 ### 6.5 QUIC CPU Cost and Kernel Offloads (UDP GSO, GRO, Pacing)
 
@@ -502,9 +499,9 @@ UDP adds port numbers (multiplexing — distinguishing applications on the same 
 DNS queries and responses typically fit in a single datagram. A DNS query takes 1 RTT over UDP — just the network round-trip time. TCP would add at least 1 RTT for the handshake before any data flows. For millions of DNS lookups per second, the latency and state overhead of TCP is unacceptable. Large DNSSEC responses use TCP as a fallback.
 
 **Q: Does QUIC remove all head-of-line blocking?**
-**Short:** It removes blocking across streams, but a lost packet still stalls its own stream, a QPACK reference can wait for a header insert, and a single-stream transfer gains nothing.
+**Short:** QUIC packet loss can delay each stream with data in the lost packet, and QPACK can also block a stream.
 
-QUIC removes the transport-level case that HTTP/2 over TCP has, where one lost segment stalls every stream on the connection ([HTTP Protocols](../http_protocols/http_protocols.md) covers that problem). Three kinds of blocking remain. First, data inside one stream is still delivered in order, so a lost packet stalls the stream it carried until the retransmission arrives. Second, QPACK header compression can block a stream: a header block that refers to a dynamic-table entry must wait until the encoder stream delivers that insert. The decoder limits this with `SETTINGS_QPACK_BLOCKED_STREAMS`, and an encoder that wants no blocking can use only acknowledged entries. Third, a workload with one stream, such as a single large download, has no other streams to keep moving, so QUIC gives it no HoL benefit at all. Connection-level flow control can also stall every stream when one slow stream holds the shared window.
+QUIC removes the transport-level case that HTTP/2 over TCP has, where one lost segment stalls every stream on the connection ([HTTP Protocols](../http_protocols/http_protocols.md) covers that problem). Three kinds of blocking remain. First, data inside one stream is still delivered in order, so a lost packet can stall each stream whose data it carried until that data arrives. Second, QPACK header compression can block a stream: a header block that refers to a dynamic-table entry must wait until the encoder stream delivers that insert. The decoder limits this with `SETTINGS_QPACK_BLOCKED_STREAMS`, and an encoder that wants no blocking can use only acknowledged entries. Third, a workload with one stream, such as a single large download, has no other streams to keep moving, so QUIC gives it no HoL benefit at all. Connection-level flow control can also stall every stream when one slow stream holds the shared window.
 
 **Q: How does QUIC achieve 0-RTT connection establishment?**
 **Short:** QUIC reuses a cached session ticket from an earlier handshake to send application data in the very first packet.

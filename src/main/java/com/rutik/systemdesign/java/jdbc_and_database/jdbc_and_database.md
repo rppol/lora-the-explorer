@@ -437,7 +437,7 @@ int active  = poolBean.getActiveConnections();
 int idle    = poolBean.getIdleConnections();
 int waiting = poolBean.getThreadsAwaitingConnection();
 int total   = poolBean.getTotalConnections();
-// Alert if: waiting > 0 (threads blocked on pool), active == maxPoolSize
+// On platform threads, alert if waiting stays > 0 while active == maxPoolSize
 ```
 
 **Put simply.** "A connection is only useful while the database is actively executing its query, and the database can only execute as many queries at once as it has cores and disks — so the right pool size is the DB's parallelism, not your thread count."
@@ -473,7 +473,7 @@ the whole fleet that you then divide, not a per-instance number you multiply.
 
   which one binds
     3 is the performance answer; 9 is the "never exceed" answer; you take the smaller.
-    The service shipped 10 -- at the hard ceiling and well above the useful one, which
+    The service shipped 10 -- just over the hard ceiling and well above the useful one, which
     is why raising it further bought nothing and lowering it cost nothing.
 
   what a blocked borrower costs
@@ -640,7 +640,7 @@ A service using `try { Connection conn = ds.getConnection(); ... }` without clos
 An analytics endpoint queried a 20M row table without `setFetchSize`. The JDBC driver (MySQL default) loaded ALL rows into the client-side result set in memory. The JVM heap was exhausted at 4GB and the service OOM'd. The query itself was only used by 1 admin user per day. **Fix**: MySQL streaming: `TYPE_FORWARD_ONLY + CONCUR_READ_ONLY + setFetchSize(Integer.MIN_VALUE)`.
 
 ### War Story 3: Read-then-write race (write skew) under READ_COMMITTED
-An inventory reservation system used `READ_COMMITTED`. Two concurrent requests both read "1 unit available", both decided the reservation was legal, and both wrote — inventory went negative. Note what this is *not*: no transaction read uncommitted data (not a dirty read), neither re-read the row (not a non-repeatable read), and no new rows appeared in a range (not a phantom). It is **write skew** — two transactions each read a consistent snapshot, then each write based on a premise the other invalidates. Snapshot isolation alone does not prevent it, which is why raising PostgreSQL to `REPEATABLE READ` does not fix it either. **Fix**: `SERIALIZABLE` (PostgreSQL's SSI detects the dependency cycle and aborts one transaction, so the caller must be prepared to retry on SQLSTATE 40001), or take the decision out of the read entirely with optimistic locking on a version column (`UPDATE inventory SET qty = qty - 1, version = version + 1 WHERE item = ? AND version = ? AND qty >= 1` and check `rowsUpdated == 1`).
+An inventory reservation system used `READ_COMMITTED`. Two concurrent transactions each computed availability as stock minus existing reservations. Each saw one unit available and inserted a separate reservation, which invalidated the other transaction's check. The service promised the same unit twice. Note what this is *not*: no transaction read uncommitted data (not a dirty read), neither re-read the row (not a non-repeatable read), and neither ran a range query twice and saw new rows (not a phantom). It is **write skew** — two transactions each read a consistent snapshot, then each write based on a premise the other invalidates. Snapshot isolation alone does not prevent it, which is why raising PostgreSQL to `REPEATABLE READ` does not fix it either. **Fix**: `SERIALIZABLE` (PostgreSQL's SSI detects the dependency cycle and aborts one transaction, so the caller must be prepared to retry on SQLSTATE 40001), or take the decision out of the read entirely with optimistic locking on a version column (`UPDATE inventory SET qty = qty - 1, version = version + 1 WHERE item = ? AND version = ? AND qty >= 1` and check `rowsUpdated == 1`).
 
 ### War Story 4: HikariCP pool set too large
 A team set `maximumPoolSize=100`, reasoning from their *application* server's core count and thinking more connections = more throughput. Performance degraded compared to `maximumPoolSize=10`. Root cause: the database server (PostgreSQL) has 8 cores and handled 100 active connections by time-slicing across them — each connection got less CPU time, and context-switch overhead per query rose. The connection overhead outweighed the parallelism benefit. **Fix**: Use HikariCP's recommended formula against the *database* host: `(core_count * 2) + spindles`. For that 8-core DB on SSD: 8×2 + 1 = 17 connections, shared across every application instance that talks to it — so with 2 instances the per-instance `maximumPoolSize` is 8, not 17 and certainly not 100.
@@ -677,7 +677,7 @@ No — a `PreparedStatement` is a client-side API object, and whether it ever be
 **Q3: What is connection pool exhaustion and how do you detect it?**
 **Short:** Pool exhaustion happens when every connection is checked out, so new borrowers block until timeout.
 
-Pool exhaustion is the state where every pooled connection is checked out, so new borrowers block at `getConnection()` and eventually fail rather than run. They block until `connectionTimeout` is exceeded, then get a `java.sql.SQLTransientConnectionException` ("Connection is not available, request timed out after Nms"). Detection: (1) HikariCP `leakDetectionThreshold` logs a warning if a connection is held longer than the threshold. (2) Monitor `HikariPoolMXBean.getThreadsAwaitingConnection()` — should always be 0. (3) Application latency spikes to exactly `connectionTimeout` duration. Root causes: unclosed connections (`try-with-resources` prevents this), long-running transactions holding connections, pool sized too small for load.
+Pool exhaustion is the state where every pooled connection is checked out, so new borrowers block at `getConnection()` and eventually fail rather than run. They block until `connectionTimeout` is exceeded, then get a `java.sql.SQLTransientConnectionException` ("Connection is not available, request timed out after Nms"). Detection: (1) HikariCP `leakDetectionThreshold` logs a warning if a connection is held longer than the threshold. (2) Monitor `HikariPoolMXBean.getThreadsAwaitingConnection()` — on platform threads it should stay near 0, on virtual threads a deep queue is normal (Q7). (3) Application latency spikes to exactly `connectionTimeout` duration. Root causes: unclosed connections (`try-with-resources` prevents this), long-running transactions holding connections, pool sized too small for load.
 
 **Q4: Describe the 4 transaction isolation levels and their anomalies.**
 **Short:** Each isolation level from READ_UNCOMMITTED to SERIALIZABLE prevents one more read anomaly than the last.
@@ -697,7 +697,7 @@ No, and this is the most common virtual-thread mistake in a data-access layer. T
 **Q7: On virtual threads, `getThreadsAwaitingConnection()` jumps from 2 to 8,000. Is that an incident?**
 **Short:** No — thousands of parked virtual threads are the expected shape; alert on connectionTimeout exceptions instead of queue depth.
 
-Not by itself — the queue moved, and so did the signal you should be alerting on. With 20,000 virtual threads against a 10-connection pool, 19,990 of them are parked in HikariCP's handoff queue by design; parking a virtual thread is nearly free, so a deep queue no longer means threads are being burned. A queue-depth alert that was meaningful on platform threads (where a waiter held a ~1 MB stack and a scarce pool slot) now fires constantly and tells you nothing. The metric that still means something is `connectionTimeout`: a borrower that waits past the configured timeout throws `SQLTransientConnectionException`, and its request's latency floor is exactly that timeout, which is why p99 pins to the timeout value under exhaustion. Alert on the exception rate and on p99 approaching `connectionTimeout`, and treat queue depth as a capacity-planning input rather than a page. Also confirm your driver is pure Java before migrating: JEP 491 (Java 24) stopped `synchronized` from pinning carrier threads, so HikariCP's own handoff lock is no longer a hazard, but a JNI-backed driver still pins on a native frame — check for `jdk.VirtualThreadPinned` events in a JFR recording under load rather than trusting the driver's reputation.
+Not by itself — the queue moved, and so did the signal you should be alerting on. With 20,000 virtual threads against a 10-connection pool, 19,990 of them are parked in HikariCP's handoff queue by design; parking a virtual thread is nearly free, so a deep queue no longer means threads are being burned. A queue-depth alert that was meaningful on platform threads (where a waiter held a ~1 MB stack and a scarce pool slot) now fires constantly and tells you nothing. The metric that still means something is `connectionTimeout`: a borrower that waits past the configured timeout throws `SQLTransientConnectionException`, and its request's latency floor is exactly that timeout, which is why p99 pins to the timeout value under exhaustion. Alert on the exception rate and on p99 approaching `connectionTimeout`, and treat queue depth as a capacity-planning input rather than a page. Also confirm your driver is pure Java before migrating: JEP 491 (Java 24) stopped `synchronized` from pinning carrier threads, so HikariCP's own handoff lock is no longer a hazard, but a JNI-backed driver still pins on a native frame — under load, check `VirtualThreadSchedulerMXBean` for a growing queue and a JFR recording for `jdk.VirtualThreadPinned` events (a call that blocks in C gives no event) rather than trusting the driver's reputation.
 
 **Q8: How do you stream large result sets without OOM?**
 **Short:** Streaming large result sets requires disabling auto-commit and setting a bounded server-side fetch size.
@@ -741,24 +741,24 @@ Each level prevents one more anomaly than the one below it, and pays for that wi
 | `REPEATABLE_READ` (MySQL/InnoDB default) | Prevented | Prevented | Possible* | Medium |
 | `SERIALIZABLE` | Prevented | Prevented | Prevented | High |
 
-*InnoDB's MVCC prevents most phantom reads in `REPEATABLE_READ` via gap locks. Practical rule: start with `READ_COMMITTED` for OLTP; escalate to `REPEATABLE_READ` if your service reads a value and writes a decision based on it in the same transaction (non-repeatable-read anomaly). Only use `SERIALIZABLE` for financial audit or reporting queries where phantom rows would produce incorrect totals.
+*InnoDB's MVCC prevents most phantom reads in `REPEATABLE_READ` via gap locks. Practical rule: start with `READ_COMMITTED` for OLTP; escalate to `REPEATABLE_READ` if a transaction reads the same rows more than once and must see the same values each time. When a write rests on what the transaction read, use `SERIALIZABLE` with a retry, a row lock (`SELECT ... FOR UPDATE`), or a version column, because PostgreSQL's `REPEATABLE READ` lets write skew through.
 
 **Q15: What is a JDBC "dirty connection" from the pool and how does HikariCP prevent it?**
 **Short:** HikariCP prevents dirty connections by rolling back and resetting autoCommit before reuse.
 
-A dirty connection is one returned to the pool with uncommitted transaction state — `autoCommit=false` and an open transaction. The next borrower inherits that transaction context and may see or commit data it did not intend to. HikariCP prevents this in two ways: (1) on connection return it calls `rollback()` if `autoCommit=false`, discarding any uncommitted work; (2) it resets `autoCommit` to the configured pool default before making the connection available. The broken pattern:
+A dirty connection is one returned to the pool with uncommitted transaction state — `autoCommit=false` and an open transaction. The next borrower inherits that transaction context and may see or commit data it did not intend to. HikariCP prevents this in two ways: (1) on connection return it calls `rollback()` if auto-commit is off and its commit state is dirty; (2) it resets `autoCommit` to the configured pool default before making the connection available. The broken pattern relies on that rollback, and in a pool without it the next borrower gets the open transaction:
 
 ```java
-// BROKEN: exception path skips rollback — connection returned dirty
+// BROKEN: exception path skips rollback, only the pool can clean up
 Connection conn = dataSource.getConnection();
 conn.setAutoCommit(false);
 try {
     // ... some work ...
     conn.commit();
 } catch (SQLException e) {
-    // forgot conn.rollback() — conn goes back mid-transaction
+    // forgot conn.rollback(), and the error is swallowed
 } finally {
-    conn.close(); // returns to pool without rollback
+    conn.close(); // HikariCP rolls back here, other pools may not
 }
 
 // FIXED: always rollback in catch before closing
@@ -1003,7 +1003,7 @@ conn.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
 
 ### Interview Discussion Points
 
-**How do you size a connection pool across many instances?** Bound the total by the database's `max_connections` minus headroom for admin/replication, then divide by the number of instances; with 20 instances and a 200-connection limit, 10 per instance is the ceiling — oversizing each pool simply moves the queue from your app to the database and gets connections refused.
+**How do you size a connection pool across many instances?** Bound the total by the database's `max_connections` minus headroom for admin/replication, then divide by the number of instances; with 20 instances and a limit of 200 less 3 reserved connections, 9 per instance is the ceiling (197 / 20) — oversizing each pool simply moves the queue from your app to the database and gets connections refused.
 
 **Why does N+1 specifically threaten the connection pool, not just latency?** Each of the N follow-up queries acquires and releases a pooled connection; under concurrent requests the sheer query count empties the pool, so callers block at `getConnection()` until the acquire timeout, turning a latency problem into an availability outage.
 

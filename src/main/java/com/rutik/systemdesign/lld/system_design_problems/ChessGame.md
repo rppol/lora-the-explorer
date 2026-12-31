@@ -4,13 +4,13 @@
 
 > **One-line analogy**: Chess design is a Command pattern showcase — every move is an object that can be executed and undone, giving you a full undo stack for free.
 
-**Mental model**: The board is a Singleton (one board per JVM, which is enough for one local game). Each move (MoveCommand) encapsulates the source, destination, and captured piece — enough to both execute and undo the move. The move history is a stack of commands. Observers (game logger, clock, UI) react to events without being coupled to game logic. Piece subclasses (King, Queen, Rook, Bishop, Knight, Pawn) each implement their own `getValidMoves()` — the cleanest expression of polymorphism in the problem.
+**Mental model**: The board uses a static reference per defining class loader. Each game keeps the board it receives at construction. Each move (MoveCommand) encapsulates the source, destination, and captured piece — enough to both execute and undo the move. The move history is a stack of commands. Observers such as the game logger or a UI react to game events. `ChessGame` calls its clock directly. Piece subclasses (King, Queen, Rook, Bishop, Knight, Pawn) each implement their own `getValidMoves()` — the cleanest expression of polymorphism in the problem.
 
 **Why it matters**: Chess exercises Command (undo/redo), Singleton (board), Observer (event notifications), and polymorphism (piece hierarchy) in a problem everyone understands. It's the go-to interview question for testing whether a candidate can model domain logic cleanly.
 
 **Key insight**: The trickiest rules are special moves (castling, en passant, promotion) and check detection. In an interview, call them out explicitly and propose how you'd extend the design to support them — this signals design foresight without over-engineering upfront.
 
-**Full runnable implementation:** [`ChessGame.java`](ChessGame.java) — 741 lines, one file, `main()` at the bottom. It demonstrates six `Piece` subclasses each validating their own movement, `ChessMoveCommand` plus `MoveHistory` giving undo, and `GameLogger` and `GameClock` attached as `GameObserver`s — Command, Observer and polymorphic dispatch instead of a piece-type `switch`.
+**Full runnable implementation:** [`ChessGame.java`](ChessGame.java) — 741 lines, one file, `main()` at the bottom. It demonstrates six `Piece` subclasses each validating their own movement, `ChessMoveCommand` plus `MoveHistory` giving undo, and `GameLogger` attached as a `GameObserver` and `GameClock` called directly by `ChessGame` — Command, Observer and polymorphic dispatch instead of a piece-type `switch`.
 
 ---
 
@@ -21,7 +21,7 @@ Design a Chess game system that:
 - Supports all piece types with valid move generation
 - Records move history with full undo capability
 - Detects check, checkmate, and stalemate
-- Notifies observers (loggers, UI, clock) of game events
+- Notifies observers such as loggers and UI listeners of game events
 - Supports time controls
 
 ---
@@ -132,7 +132,7 @@ Board is the Singleton container for every `Piece` on the grid; `MoveCommand`/`C
 |---------|-------|-----|
 | **Command** | `MoveCommand`, `ChessMoveCommand`, `MoveHistory` | Encapsulates each move as an object; enables undo |
 | **Observer** | `GameObserver`, `GameLogger` | Notifies UI and logger of events without coupling |
-| **Singleton** | `Board` | Only one board per game; prevents duplicate state |
+| **Singleton** | `Board` | Games created through the same loader share its board between resets |
 
 ---
 
@@ -270,9 +270,9 @@ private boolean isSquareAttackedBy(Position square, Color attackerColor) {
 ## Interview Questions with Answers
 
 **Q: Why Singleton for Board?**
-**Short:** Singleton guarantees one board instance, which fits one local game, but it means one board per JVM, so two concurrent games would share it.
+**Short:** Games created through the same loader share its board between resets.
 
-A chess game has exactly one board. Using Singleton prevents multiple board instances and the consistency bugs that would cause. In tests, the Singleton is reset between games. The catch is scope: Singleton enforces one board per JVM, not one board per game. A server that hosts two games at once would put both on the same grid, and the demo's `Board.reset()` would wipe any other game in progress. Name this limit in the interview and give the fix: `ChessGame` creates or receives its own `Board`, which gives one board per game and makes each test independent without a reset call.
+The constructor gets the loader's current board and sets it to the initial position. Games created between resets share that grid, so starting another game can reset the first game's position. `Board.reset()` assigns a new board for later games. Existing games retain the board they received. To isolate games, create or inject a separate board per game.
 
 **Q: Why Command for moves instead of just calling methods directly?**
 **Short:** Command lets each move reverse itself, giving undo/redo without a parallel board copy.
@@ -280,9 +280,9 @@ A chess game has exactly one board. Using Singleton prevents multiple board inst
 Command enables undo/redo without keeping a parallel copy of the board state. Each Command knows how to reverse itself. Also enables: move serialization (save/load), move replay, algebraic notation export.
 
 **Q: Why Observer for game events?**
-**Short:** Observer decouples logging, UI, and clock concerns from the core game logic.
+**Short:** Game observers can log moves or update a UI while ChessGame controls the clock directly.
 
-The game logic should not know about logging, UI updates, or clock management. Observer decouples these cross-cutting concerns. New features (move sound effects, network broadcast) add a new Observer class without touching `ChessGame`.
+`ChessGame` publishes events that a logger or UI can use. It starts and switches the clock through direct calls. New features (move sound effects, network broadcast) add a new Observer class without touching `ChessGame`.
 
 **Q: Why does the demo game never end in a draw, even though `isStalemate(Color)` is implemented?**
 **Short:** `makeMove` calls `isCheckmate` after every half-move but never calls `isStalemate`.
@@ -305,14 +305,14 @@ Today `Move` carries exactly one piece, one captured piece, one from/to pair —
 Because every move is already wrapped in a reversible `ChessMoveCommand`, testing legality doesn't require cloning the board first — you can just apply the candidate move for real, ask `isInCheck(movingColor)`, and unwind with `undo()` if the answer is yes. This reuses the exact same Command machinery that powers the undo stack, so there's no second code path to keep in sync with the first. The cost is that every candidate move briefly mutates real board state, which matters if `isInCheck` or the observers fire mid-test — in this design they don't, since notification happens only after a move is confirmed legal.
 
 **Q: Why is `GameClock` held directly by `ChessGame` instead of being registered as a `GameObserver` like `GameLogger`?**
-**Short:** The clock must be actively switched on each move, not just passively notified of one.
+**Short:** ChessGame calls the clock directly to start timing and switch turns.
 
-`GameObserver` methods are one-way notifications — `onMoveMade` tells a logger something happened, and the logger reacts. A clock needs more than that: it must be told *whose* turn just started so it can start counting down for that player, which is closer to an imperative call than a passive event. `ChessGame` therefore calls `clock.switchTurn(color)` directly rather than routing it through the generic `onMoveMade(Move, moveNumber)` signature. The class diagram flags this explicitly as a design choice, and folding `GameClock` into `GameObserver` is named as a follow-up extension precisely because it's a real, debatable tradeoff, not a settled one.
+`onMoveMade` tells the logger about the move. The clock tracks which player's time is running and switches to the other player on request. `ChessGame` calls `clock.start(Color.WHITE)` in its constructor and `clock.switchClock()` after a legal move. The class diagram flags this explicitly as a design choice, and folding `GameClock` into `GameObserver` is named as a follow-up extension precisely because it's a real, debatable tradeoff, not a settled one.
 
 **Q: What's the time complexity of checkmate detection, and why is it more expensive than check detection?**
-**Short:** O(L×P×M) — every legal move of every piece must be tried before concluding none escapes check.
+**Short:** Checkmate detection tests the current position and can simulate every candidate move to rule out escapes.
 
-Check detection alone is O(P×M): scan all P opponent pieces, and for each, check whether its M possible moves include the king's square. Checkmate detection has to go further — for every one of the current player's own legal moves (L of them), it must simulate that move and re-test whether the king is still in check afterward, which is another O(P×M) check nested inside the L loop. That gives O(L×P×M) total, versus O(1) for undo, which is just a stack pop plus pointer restoration. In an interview, naming this complexity gap up front shows you understand why checkmate detection is the expensive operation in a chess engine, not move validation itself.
+Check detection alone is O(P×M): scan all P opponent pieces, and for each, check whether its M possible moves include the king's square. Checkmate detection first checks the current position. It then tries up to C candidate moves and checks the king again after each. That gives O((C + 1) × P × M) with the fixed board scan and the same piece and move bounds for each side. In an interview, naming this complexity gap up front shows you understand why checkmate detection is the expensive operation in a chess engine, not move validation itself.
 
 **Q: Why is `MoveHistory` a stack with `pop()` returning `Optional<MoveCommand>` instead of a plain `List<Move>`?**
 **Short:** A stack gives natural LIFO undo order, and `Optional` forces callers to handle an empty history.
@@ -335,14 +335,14 @@ An AI player only needs to decide *which* legal move to make — it still calls 
 A `switch (pieceType)` inside one shared method would put Rook's ray-tracing, Knight's L-shapes, and Pawn's asymmetric forward/diagonal rules all in one function, making it long, hard to test in isolation, and risky to edit — a bug fix for Bishop risks breaking the Queen case sitting right next to it in the same switch arm. Six `Piece` subclasses each overriding `getValidMoves(Position, Board)` means each piece's movement rule is self-contained, unit-testable on its own, and adding a new piece type (a custom variant piece) is Open/Closed — one new subclass, zero edits to existing ones. The Intuition section calls this out directly as "the cleanest expression of polymorphism in the problem."
 
 **Q: How does the Command-based move history map to CQRS and event sourcing at HLD scale?**
-**Short:** Each move is an immutable event; replaying the event log from any point rebuilds board state.
+**Short:** Replay rebuilds the board from its initial position or from a snapshot followed by the later moves.
 
 The `MoveHistory` stack of reversible `ChessMoveCommand`s is a local, in-memory analogue of an event log — every move is a self-contained record of what changed and how to reverse it. At distributed scale, that becomes event sourcing: moves are appended as immutable events to a durable log (e.g., a Kafka topic), and the "current board" is a read-model projection rebuilt (or cached) by replaying events rather than being the single source of truth itself. CQRS then separates the write path (submit a move, validated and appended as an event) from the read path (query the current board or move history), which is exactly the Command/Query split the local `ChessGame.makeMove()` vs. board-display methods already hint at, just formalized across service boundaries.
 
-**Q: Why is undo O(1) while checkmate detection is O(L×P×M) — what makes undo so much cheaper?**
+**Q: Why is undo cheaper than checkmate detection — what makes undo so much cheaper?**
 **Short:** Undo just pops a stack and restores four saved fields; it never has to search for anything.
 
-`MoveHistory.pop()` retrieves the last-pushed `ChessMoveCommand` in constant time, and `undo()` then performs a fixed, small number of pointer and field restorations — move the piece back, restore any captured piece, reset the `hasMoved` flag — none of which requires searching, scanning, or evaluating any other piece's moves. Checkmate detection, by contrast, has to try every legal move of every piece and re-check whether the king remains in check after each one, which is inherently a search over the space of possible moves rather than a fixed-size restoration. The complexity table makes this contrast explicit precisely because it's easy to assume "undo" and "detect the game is over" are similarly expensive operations when they're actually opposite ends of the cost spectrum.
+`MoveHistory.pop()` retrieves the last-pushed `ChessMoveCommand` in constant time, and `undo()` then performs a fixed, small number of pointer and field restorations — move the piece back, restore any captured piece, reset the `hasMoved` flag — none of which requires searching, scanning, or evaluating any other piece's moves. Checkmate detection, by contrast, has to try every candidate move and re-check whether the king remains in check after each one, which is inherently a search over the space of possible moves rather than a fixed-size restoration. The complexity table makes this contrast explicit precisely because it's easy to assume "undo" and "detect the game is over" are similarly expensive operations when they're actually opposite ends of the cost spectrum.
 
 ---
 
@@ -350,9 +350,9 @@ The `MoveHistory` stack of reversible `ChessMoveCommand`s is a local, in-memory 
 
 **HLD View — Where Chess Design Scales to Distributed Systems**
 
-- **Command + undo → CQRS + event sourcing** — The chess move history (a Command stack) maps to event sourcing at HLD scale. Every move is an immutable event; replaying the event log from any point reconstructs the board state. CQRS separates the command (make move) from the query (display current board).
+- **Command + undo → CQRS + event sourcing** — The chess move history (a Command stack) maps to event sourcing at HLD scale. Rebuild the board by replaying all moves from the initial position, or replay later moves from a matching snapshot. CQRS separates the command (make move) from the query (display current board).
 - **Board Singleton → shared mutable state problem** — The Singleton board is fine for a local game. A distributed multiplayer game cannot use a local Singleton — the board state must be stored in a shared, consistent store (Redis, DynamoDB) with optimistic locking to prevent conflicting moves from concurrent players.
-- **Observer → real-time game sync** — Move notifications to the logger, UI, and clock via Observer map to WebSocket push for real-time game state synchronization to both players' browsers and to spectators at HLD scale.
+- **Observer → real-time game sync** — Move notifications to the logger or UI map to WebSocket push for real-time game state synchronization to both players' browsers and to spectators at HLD scale.
 - **Move history → audit log** — The Command history is an audit log. At HLD scale, every game action is appended to an immutable audit log (Kafka topic, DynamoDB stream), enabling game replay, anti-cheat analysis, and undo-up-to-N-moves features.
 
 ---
@@ -365,7 +365,7 @@ The `MoveHistory` stack of reversible `ChessMoveCommand`s is a local, in-memory 
 4. **Opening book**: Pre-defined move sequences loaded from database
 5. **PGN export**: Convert `MoveHistory` to Portable Game Notation
 6. **Draw offers**: State machine for draw negotiation
-7. **Time pressure**: `GameClock` Observer handles flag fall (time loss)
+7. **Time pressure**: `ChessGame` uses `GameClock` to handle flag fall (time loss)
 
 ---
 
@@ -375,7 +375,7 @@ The `MoveHistory` stack of reversible `ChessMoveCommand`s is a local, in-memory 
 |-----------|----------------|
 | Move validation | O(P × M) where P=pieces, M=max moves per piece |
 | Check detection | O(P × M) — check all opponent moves |
-| Checkmate detection | O(L × P × M) where L=legal moves for all pieces |
+| Checkmate detection | O((C + 1) × P × M), with C candidate moves before the king-safety check |
 | Undo | O(1) — pop from stack, restore state |
 
 ---

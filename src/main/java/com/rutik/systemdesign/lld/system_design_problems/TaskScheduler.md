@@ -7,7 +7,7 @@ A priority-ordered, delay-aware, cancellable scheduler backed by a bounded worke
 
 **Key insight**: the entire correctness story lives in one place — the condition variable that the scheduler thread sleeps on. `wait(exact delay until next task)` sounds trivial until a *nearer* task is submitted while the scheduler is asleep waiting on an older, farther-away head. If the insert path doesn't wake the scheduler in that specific case, you have written a **lost wakeup**: a real bug, not a theoretical one, and the one this page spends the most time on.
 
-**Full runnable implementation:** [`TaskScheduler.java`](TaskScheduler.java) — 387 lines, one file, `main()` at the bottom. It demonstrates `ScheduledTask` as both Command and sort key (deadline, then priority, then FIFO sequence — never `0`), the single scheduler thread parking on `awaitNanos()` for the exact delay to the head, the fixed half of the lost-wakeup pair (`insert()` signals whenever the new task becomes the head), `WorkerPool` handling retry and fixed-rate/fixed-delay reschedule, and cooperative cancellation of both a queued and a running task. Its `main()` runs `schedule()` and `scheduleAtInstant()` side by side to show why nanosecond deadlines essentially never tie. The same listing is reproduced in the [Implementation](#implementation) section below — every class from the diagram, plus the documented broken/fixed pair whose BROKEN half is teaching material and is not carried into the `.java`. Read [`../concurrency_patterns/ThreadPool.md`](../concurrency_patterns/ThreadPool.md) and [`../concurrency_patterns/ProducerConsumer.md`](../concurrency_patterns/ProducerConsumer.md) first if `ReentrantLock`/`Condition`/`awaitNanos` aren't already comfortable — this page uses those primitives without re-explaining them.
+**Full runnable implementation:** [`TaskScheduler.java`](TaskScheduler.java) — 387 lines, one file, `main()` at the bottom. It demonstrates `ScheduledTask` as both Command and sort key (deadline, then priority, then task ID), the single scheduler thread parking on `awaitNanos()` for the exact delay to the head, the fixed half of the lost-wakeup pair (`insert()` signals whenever the new task becomes the head), `WorkerPool` handling retry and fixed-rate/fixed-delay reschedule, and cooperative cancellation of both a queued and a running task. Its `main()` runs `schedule()` and `scheduleAtInstant()` side by side to show why nanosecond deadlines essentially never tie. The same listing is reproduced in the [Implementation](#implementation) section below — every class from the diagram, plus the documented broken/fixed pair whose BROKEN half is teaching material and is not carried into the `.java`. Read [`../concurrency_patterns/ThreadPool.md`](../concurrency_patterns/ThreadPool.md) and [`../concurrency_patterns/ProducerConsumer.md`](../concurrency_patterns/ProducerConsumer.md) first if `ReentrantLock`/`Condition`/`awaitNanos` aren't already comfortable — this page uses those primitives without re-explaining them.
 
 ---
 
@@ -41,7 +41,7 @@ Single JVM. No database, no framework, no distributed coordination — that jump
 1. **Thread-safe** under concurrent `schedule()` and `cancel()` calls from many caller threads, with a scheduler thread and a worker pool touching the same state
 2. **O(log n)** submit and poll on the shared structure, where `n` is the number of pending (not-yet-due) tasks
 3. The scheduler thread must **never busy-wait** — it parks until either the next task is due or a nearer task arrives
-4. A long-running task must **never delay unrelated due tasks** — the scheduler hands off to a worker pool and immediately goes back to waiting, it never runs a command itself
+4. Long-running tasks must leave the scheduler free to dispatch other due tasks. A due task waits in the worker queue if all workers are busy.
 5. **Bounded** worker pool and (optionally) bounded pending-task count, so a submission storm degrades predictably instead of exhausting memory
 
 ---
@@ -172,7 +172,7 @@ Handing off wins. If N worker threads all directly `poll()` a shared priority qu
 
 ### Breaking ties among tasks due at the same instant
 
-Two things break a tie, in order: priority weight, then insertion order (a monotonic `id`, assigned on construction). **Skip the second one and you get starvation**: if two `LOW`-priority tasks tie exactly on `(nextRunNanos, priority)`, a `PriorityQueue` gives no ordering guarantee between them — one of them could theoretically keep losing comparisons forever under adversarial insert patterns. `PriorityQueue`'s Javadoc says ties are broken arbitrarily, so tie-breaking on a strictly increasing `id` is what gives a deterministic total order: a comparator that never returns 0 turns into an actual FIFO guarantee among equals.
+Priority weight breaks deadline ties. If priority also ties, the lower task ID comes first. The constructor assigns the ID before the caller acquires the queue lock. Without the ID comparison, `PriorityQueue` can poll equal entries in any order.
 
 ### What cancellation actually means for a task that's already running
 
@@ -217,8 +217,9 @@ Default to a heap-backed queue unless a measured bottleneck at real scale rules 
 stateDiagram-v2
     [*] --> SCHEDULED: schedule() called
     SCHEDULED --> QUEUED: inserted into the priority queue
-    QUEUED --> RUNNING: due, popped and dispatched to a worker
-    QUEUED --> CANCELLED: cancel() before it became due
+    QUEUED --> QUEUED: scheduler dispatches the due task
+    QUEUED --> RUNNING: worker starts the task
+    QUEUED --> CANCELLED: cancel() before the worker starts
     RUNNING --> COMPLETED: command.run() returns normally
     RUNNING --> FAILED: command.run() throws
     RUNNING --> CANCELLED: interrupt() honored cooperatively by the task
@@ -358,7 +359,7 @@ public final class ScheduledTask implements Comparable<ScheduledTask> {
         if (byPriority != 0) {
             return byPriority;
         }
-        return Long.compare(id, other.id); // FIFO among true ties — never return 0
+        return Long.compare(id, other.id);
     }
 }
 
@@ -509,10 +510,8 @@ public final class TaskScheduler {
     }
 
     /**
-     * Same as schedule(), but rounds the deadline DOWN to a whole millisecond so that
-     * tasks asked for at the same millisecond compare equal on time -- which is the only
-     * way compareTo()'s priority tie-break is ever reached. Without this, three calls with
-     * the same delay produce three deadlines nanoseconds apart and run FIFO.
+     * Rounds the deadline down to a whole millisecond. Priority breaks ties
+     * when deadlines fall in the same millisecond bucket.
      */
     public TaskHandle scheduleAtInstant(Runnable command, long delayMs, Priority priority) {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMs);
@@ -615,11 +614,7 @@ public final class TaskSchedulerDemo {
     public static void main(String[] args) throws InterruptedException {
         TaskScheduler scheduler = new TaskScheduler(3);
 
-        // Three tasks with the SAME delay argument still get three different deadlines:
-        // each schedule() call computes System.nanoTime() + delay at call time, and the
-        // calls are nanoseconds apart. compareTo() breaks ties on priority ONLY when
-        // nextRunNanos is exactly equal, so this runs in submission order, not priority
-        // order. That is the lesson: a nanosecond deadline essentially never ties.
+        // Each call computes its own deadline. Priority breaks equal deadlines.
         System.out.println("--- Same delay, three deadlines: FIFO, not priority ---");
         scheduler.schedule(() -> log("LOW      task ran"), 200, Priority.LOW);
         scheduler.schedule(() -> log("CRITICAL task ran"), 200, Priority.CRITICAL);
@@ -717,15 +712,15 @@ public final class TaskSchedulerDemo {
 
 That is a real run of [`TaskScheduler.java`](TaskScheduler.java), and three things in it are worth reading carefully because none of them is what the section headings promise.
 
-**The timestamp is a free-running counter, not an elapsed time.** `log()` prints `System.nanoTime() / 1_000_000 % 100000`, so the absolute value is meaningless and differs on every run — only the *deltas* between consecutive lines carry information. Reading `[+89249ms]` as "89 seconds in" is wrong; the demo finishes in under two seconds.
+**The timestamp is a free-running counter, not an elapsed time.** `log()` prints `System.nanoTime() / 1_000_000 % 100000`, so the absolute value is meaningless and differs on every run — only the *deltas* between consecutive lines carry information. The shown log spans 1,888 ms. The first logged task has a 200 ms delay, so the final line comes at least about 2,088 ms after the first submission.
 
-**"Priority now decides" decides the DEQUEUE order, not the print order.** `scheduleAtInstant()` does exactly what it claims — quantizing to the millisecond makes the three deadlines tie, so `compareTo()` falls through to the priority branch and the scheduler thread polls `CRITICAL`, then `NORMAL`, then `LOW`. But `WorkerPool` has three threads, so all three tasks are handed off within microseconds of each other and then race to `System.out`. The printed order is a coin flip: across three runs it came out `CRITICAL/LOW/NORMAL`, `LOW/CRITICAL/NORMAL`, and `LOW/CRITICAL/NORMAL`. **Priority ordering in a scheduler is a statement about when work is dispatched, never about when it completes** — with more workers than tied tasks, a priority queue's output ordering is invisible downstream. Construct the scheduler with `new TaskScheduler(1)` to see the dequeue order directly, or have the tasks record a timestamp instead of printing.
+**Priority breaks ties at dispatch.** `scheduleAtInstant()` ties deadlines only when they fall in the same millisecond bucket. In that case the scheduler polls `CRITICAL`, then `NORMAL`, then `LOW`. The sample's equal print timestamps do not establish equal deadlines. `WorkerPool` has three threads, so the tasks can race to `System.out` after dispatch. Across three runs, the print order was `CRITICAL/LOW/NORMAL` once and `LOW/CRITICAL/NORMAL` twice. With one worker, the commands run in dispatch order.
 
 **The fixed-rate task is never cancelled, so it bleeds through every later section.** Its `fixedRate run starting` lines interleave with the cancellation and shutdown blocks — that is the periodic task still running, not stray output. Within its own block the point still lands: each run takes 150ms against a 100ms period, so runs start back-to-back at ~155ms intervals (89860, 90015, 90171, 90326) with no idle gap, rather than catching up to a 100ms cadence — exactly the "late but never concurrent, never skipped" behavior `ScheduledThreadPoolExecutor`'s own Javadoc documents.
 
 <!-- clip slow-run-fixed-rate-against-fixed-delay -->
 
-Exact millisecond values vary run to run since they depend on real wall-clock scheduling — the patterns (FIFO among untied nanosecond deadlines, back-to-back fixed-rate catch-up, cooperative interrupt landing between sleep steps) are what to expect, not the byte-exact numbers.
+Timing varies from run to run. The sample shows fixed-rate catch-up and a worker responding to an interrupt. The scheduler dispatches by deadline when deadlines differ.
 
 ---
 
@@ -771,7 +766,7 @@ A binary heap supports O(log n) removal of its *head* because the head is always
 **Q: The comparator ties on `(nextRunNanos, priority)` for two tasks — what breaks if there's no third tie-break?**
 **Short:** `PriorityQueue` gives no ordering guarantee between equal elements, which can starve one of them indefinitely under adversarial inserts.
 
-`Comparable.compareTo()` returning 0 tells `PriorityQueue` the two elements are interchangeable for ordering purposes, but "interchangeable" doesn't mean "FIFO" — the heap is free to keep either one at a shallower or deeper position across repeated sift operations as more elements are inserted and removed around them, with no guarantee the older of the two ever surfaces first. Adding a monotonically increasing `id` as the final tie-break turns "no guarantee" into a strict total order, guaranteeing FIFO among true ties without changing anything about how time or priority are compared first.
+`Comparable.compareTo()` returning 0 tells `PriorityQueue` the two elements are interchangeable for ordering purposes, but "interchangeable" doesn't mean "FIFO" — the heap is free to keep either one at a shallower or deeper position across repeated sift operations as more elements are inserted and removed around them, with no guarantee the older of the two ever surfaces first. Among queued tasks with the same deadline and priority, the lower ID comes first. Concurrent callers can acquire the queue lock in a different order from ID assignment.
 
 **Q: `System.nanoTime()` or `System.currentTimeMillis()` for computing when a task is due — and why does it matter?**
 **Short:** `nanoTime()`, because it's monotonic and immune to wall-clock adjustment; `currentTimeMillis()` can jump.
@@ -799,9 +794,9 @@ A fixed poll interval (waking every, say, 50ms to re-check the head) means a sch
 `PriorityQueue` and `DelayQueue` share the same O(log n) submit/poll asymptotics — `DelayQueue` genuinely is a locked `PriorityQueue` internally, plus a "leader-follower" optimization that avoids waking every parked thread when only one can usefully proceed. A hashed timer wheel trades that O(log n) for O(1) submit and amortized O(1) expiry by bucketing deadlines into fixed time slots swept on a tick, at the cost of needing a bounded delay horizon (or a hierarchical wheel for unbounded ones) and more implementation complexity for cancellation bookkeeping. The crossover is scale, not elegance: Netty's `HashedWheelTimer` and Kafka's request purgatories reach for it because they track hundreds of thousands to millions of concurrent timers where the heap's logarithmic factor is a measured cost — an LLD interview's implicit scale (tens to low thousands of tasks) never gets there, so defaulting to a heap and naming the timer wheel as the answer to "what if this needed to scale 1000x" is the stronger interview move than building it unprompted.
 
 **Q: Why hand off to a worker pool instead of just running the command on the scheduler thread directly?**
-**Short:** a slow task would block the scheduler thread from ever checking what else is due, delaying every unrelated task behind it.
+**Short:** A worker pool keeps the scheduler free to dispatch due tasks even when all workers are busy.
 
-If `loop()` ran `head.command.run()` inline instead of dispatching to `WorkerPool`, a single task that takes 30 seconds would leave the scheduler thread unavailable to check the queue for those entire 30 seconds — every other task due during that window, regardless of priority, would fire late by however long the blocking task took, violating the non-functional requirement that a long task must never delay unrelated ones. Dispatching to a separate pool means the scheduler thread's only job is ever "what's due, wait exactly that long" — it hands off and immediately goes back to waiting, so its own loop latency is bounded by queue operations alone, never by task execution time.
+If `loop()` ran `head.command.run()` inline, a 30-second task would block the scheduler from checking its queue for 30 seconds. The separate pool lets the scheduler keep dispatching. If all workers are busy, a dispatched task still waits in the worker queue.
 
 **Q: Do virtual threads (Project Loom) change how the worker pool here should be built?**
 **Short:** they help I/O-bound tasks scale past a fixed pool size, but the scheduler's own lock-and-condition logic is unaffected either way.

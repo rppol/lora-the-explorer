@@ -10,7 +10,7 @@ This page sits under [kubernetes_architecture](kubernetes_architecture.md). The 
 
 ## 1. Concept Overview
 
-A Kubernetes cluster is never "installed and done". Upstream ships a new minor version roughly every four months, three a year, and supports each one with patch releases for about a year. A managed provider adds a buffer (EKS gives 14 months of standard support), but the arithmetic does not change: **a cluster that is not upgraded at least three times a year falls out of support**, and on EKS falling out of standard support costs money every hour.
+A Kubernetes cluster is never "installed and done". Upstream ships a new minor version roughly every four months, three a year, and supports each one with patch releases for about a year. A managed provider adds a buffer (EKS gives 14 months of standard support), so check the support end date for the minor you run. On EKS, extended support costs more per cluster hour.
 
 An upgrade is not one operation. It is an ordered sequence across components that tolerate different amounts of version skew:
 
@@ -181,7 +181,7 @@ helm template ./charts/api | pluto detect - --target-versions k8s=v1.37.0
 aws eks list-insights --cluster-name prod-eu-1 --filter categories=UPGRADE_READINESS
 ```
 
-The metric catches CI jobs and operators that create objects at runtime; the Git scan catches charts that have not been applied since the last upgrade; the provider check catches control-plane-side problems such as add-on versions. Fix by moving manifests to the served version, then confirm the metric stays at 0 for a full day of normal traffic, since the gauge reflects requests since the API server last started.
+The metric catches CI jobs and operators that create objects at runtime; the Git scan catches charts that have not been applied since the last upgrade; the provider check catches control-plane-side problems such as add-on versions. Move manifests to the served version. To confirm the old requests stopped, check audit logs or request counter changes for that API during normal traffic. The gauge stays set for the life of the API server process.
 
 ### Step 2: add-on compatibility
 
@@ -317,7 +317,7 @@ aws eks update-cluster-version --name prod-eu-1 --kubernetes-version 1.25
 ```
 
 ```bash
-# FIX: block the upgrade on three clean checks (target version as a variable)
+# Check live requests, manifests, and provider insights before upgrade.
 TARGET=1.25
 kubectl get --raw /metrics \
   | grep "apiserver_requested_deprecated_apis{.*removed_release=\"${TARGET}\"" \
@@ -332,7 +332,7 @@ aws eks list-insights --cluster-name prod-eu-1 --filter categories=UPGRADE_READI
 
 **Pitfall 4 — Surge capacity that does not exist.** A 16-node `p5.48xlarge` pool on a capacity reservation sized exactly to 16 is upgraded with the default surge strategy. The surge node never launches, and the update fails on node creation. FIX: the minimal strategy (or `maxSurge=0`), scheduled with the training team, after a checkpoint.
 
-**Pitfall 5 — Falling two years behind.** A team skips upgrades for eight minors. Catching up is now eight control-plane steps, eight sets of removals, and on EKS months of extended-support charges. FIX: build a new cluster at the current minor, deploy from Git, and shift traffic, then commit to upgrading every minor.
+**Pitfall 5 — Falling two years behind.** A team falls about six minors behind. Catching up takes six control-plane steps and six sets of changes, and on EKS months of extended-support charges. FIX: build a new cluster at the current minor, deploy from Git, and shift traffic, then commit to upgrading every minor.
 
 ---
 
@@ -369,7 +369,7 @@ EKS drains each old node through the Eviction API, which refuses any eviction th
 
 **Q: How do you find out, before upgrading, that something still uses an API the target version removes?**
 **Short:** Read the API server's `apiserver_requested_deprecated_apis` metric, scan rendered manifests in Git with a tool like Pluto, and check the provider's upgrade insights.
-Each source sees a different slice. The `apiserver_requested_deprecated_apis` gauge (since 1.19) is set to 1 for every deprecated group, version and resource the API server has been asked for, with a `removed_release` label, so it catches operators and CI jobs creating objects at runtime. Scanning rendered Helm charts and Kustomize builds in Git with Pluto or kubent catches manifests that have not been applied since the last upgrade. Provider checks such as EKS upgrade insights refresh every 24 hours and also flag add-on and node readiness. Gate the upgrade on all three being clean, and watch the metric for at least a day of normal traffic, because it reflects only requests since the API server last restarted.
+Each source sees a different slice. The `apiserver_requested_deprecated_apis` gauge (since 1.19) is set to 1 for every deprecated group, version and resource the API server has been asked for, with a `removed_release` label, so it catches operators and CI jobs creating objects at runtime. Scanning rendered Helm charts and Kustomize builds in Git with Pluto or kubent catches manifests that have not been applied since the last upgrade. Provider checks such as EKS upgrade insights refresh every 24 hours and also flag add-on and node readiness. Gate the upgrade on all three being clean, and check for new calls to the old API over a day of normal traffic. The gauge records earlier calls until the API server restarts.
 
 **Q: What does falling behind on Kubernetes versions cost on EKS?**
 **Short:** Extended support raises the price from $0.10 to $0.60 per cluster-hour, about $365 extra per cluster per month, and ends in a forced upgrade 12 months later.
@@ -456,13 +456,15 @@ Two separate problems, both discoverable in advance: a PodDisruptionBudget with 
 **The fix: gates first, then a fleet process.**
 
 ```bash
-# FIX, per cluster, in CI, before any version change is merged
+# Run per cluster before merging a version change.
 kubectl get pdb -A -o json \
   | jq -e '[.items[] | select(.status.disruptionsAllowed == 0)] | length == 0'
 pluto detect-files -d ./manifests --target-versions k8s=v1.37.0
 kubectl get --raw /metrics | grep 'apiserver_requested_deprecated_apis' || true
 aws eks list-insights --cluster-name "$CLUSTER" --filter categories=UPGRADE_READINESS
 ```
+
+Review the metric output and EKS insights before approving the upgrade. The script prints them for review.
 
 The admin tool got a second replica and `maxUnavailable: 1`; the queue manifests moved to `kueue.x-k8s.io/v1beta2` and the stored objects were migrated with Kueue's migration script before the Kueue bump. Then the team ran the skew-aware plan from §5: three control-plane steps (1.34 to 1.35, 1.36, 1.37) with node groups left at 1.34 throughout (skew 1, 2, then 3, all inside the policy), followed by one node-group replacement straight to 1.37.
 

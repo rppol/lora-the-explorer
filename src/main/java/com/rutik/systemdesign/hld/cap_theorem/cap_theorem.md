@@ -4,7 +4,7 @@
 
 The CAP Theorem, conjectured by Eric Brewer in his 2000 PODC keynote and formally proven by Gilbert and Lynch in 2002, states that a distributed data store can only guarantee two of the following three properties simultaneously:
 
-- **Consistency (C)** — Every read receives the most recent write or an error. All nodes see the same data at the same time.
+- **Consistency (C)** — Every read receives the most recent write or an error. A successful read reflects writes that finished before it began.
 - **Availability (A)** — Every request receives a response (not an error), though it may not contain the most recent write.
 - **Partition Tolerance (P)** — The system continues to operate despite an arbitrary number of messages being dropped or delayed by the network between nodes.
 
@@ -438,7 +438,7 @@ Do not use a pure CP system for:
 ## 10. Common Pitfalls
 
 **Confusing CAP Consistency with ACID Consistency**
-ACID's "C" means transactions leave the database in a valid state (referential integrity, constraints). CAP's "C" means all nodes see the same data at the same time (linearizability). Different concepts, same letter.
+ACID's "C" means transactions leave the database in a valid state (referential integrity, constraints). CAP's "C" means reads and writes appear to take effect atomically in real-time order (linearizability). Different concepts, same letter.
 
 **Thinking CA is a distributed option**
 CA systems only exist as single-node systems. As soon as you have replication over a network, you must handle partitions.
@@ -530,7 +530,7 @@ Linearizability is a consistency model for individual operations — once an ope
 **Q: Why is it wrong to describe a CP database as providing "ACID consistency"?**
 **Short:** CAP consistency means linearizability, while ACID consistency means preserving database invariants, a different concept.
 
-CAP's "C" and ACID's "C" are different concepts that happen to share the same letter. CAP consistency means linearizability — every node sees the same data at the same time — while ACID consistency means a transaction leaves the database satisfying its defined constraints (foreign keys, checks, uniqueness). Section 10 flags this as the most common CAP misconception. A system can be CAP-consistent (globally agreeing on the latest write) while still violating an ACID invariant if the application logic is buggy, and a single-node database can guarantee ACID consistency without ever facing the CAP tradeoff at all, since it has no partition to survive. Name which "C" you mean explicitly in a design discussion — say "linearizable" or "invariant-preserving" instead of the overloaded word "consistent."
+CAP's "C" and ACID's "C" are different concepts that happen to share the same letter. CAP consistency means operations appear to take effect atomically in real-time order. ACID consistency means a transaction leaves the database within its defined constraints (foreign keys, checks, uniqueness). Section 10 flags this as the most common CAP misconception. A system can be CAP-consistent (serving linearizable reads) while still violating an ACID invariant if the application logic is buggy, and a single-node database can guarantee ACID consistency without ever facing the CAP tradeoff at all, since it has no partition to survive. Name which "C" you mean explicitly in a design discussion — say "linearizable" or "invariant-preserving" instead of the overloaded word "consistent."
 
 **Q: With N=3 replicas, how do you configure read/write quorums to guarantee strong consistency?**
 **Short:** Set R + W > N, such as W=2 and R=2, so each read meets the last complete write; linearizability also needs consensus, or a repair before each answer plus a quorum read before each write.

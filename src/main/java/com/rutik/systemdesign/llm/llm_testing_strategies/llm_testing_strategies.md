@@ -241,26 +241,25 @@ accuracy threshold.
 | `rho` | Spearman rank correlation, from -1 to +1 |
 | `d_i` | Rank gap on item i: judge's rank minus human's rank |
 | `sum d_i^2` | Squaring makes big disagreements dominate small ones |
-| `n(n^2 - 1)` | Normalizer — the worst possible total, so rho lands in [-1, 1] |
+| `n(n^2 - 1)` | Three times the maximum squared rank-gap sum, reached when ranks reverse |
 
 **Walk one example.** The 50-example calibration set this module recommends, judged pass/fail. The
-judge and the human agreed on 41 of 50. The judge said "pass" 76% of the time, the human 80%:
+judge and the human agreed on 41 of 50. The judge passed 38 responses and the human passed 39:
 
 ```
   p_o = 41 / 50                                            = 0.820
 
-  chance agreement on "pass" = 0.76 x 0.80                 = 0.608
-  chance agreement on "fail" = 0.24 x 0.20                 = 0.048
-  p_e                                                      = 0.656
+  chance agreement on "pass" = 0.76 x 0.78                 = 0.5928
+  chance agreement on "fail" = 0.24 x 0.22                 = 0.0528
+  p_e                                                      = 0.6456
 
-  kappa = (0.820 - 0.656) / (1 - 0.656)
-        = 0.164 / 0.344                                    = 0.477
+  kappa = (0.8200 - 0.6456) / (1 - 0.6456)                 ≈ 0.492
 
-  headline "82% agreement"  ->  kappa 0.48, only MODERATE
+  82% raw agreement gives kappa 0.49.
 ```
 
 Scale: `0.21-0.40` fair, `0.41-0.60` moderate, `0.61-0.80` substantial, `> 0.80` almost perfect. A
-judge at kappa 0.48 is not ready to block merges, even though 82% sounds convincing.
+judge at kappa 0.49 is not ready to block merges, even though 82% sounds convincing.
 
 **Why you subtract chance agreement.** Eval sets are lopsided — most responses are fine. Push both
 the judge's and the human's pass rate to 90% and chance agreement alone is
@@ -384,8 +383,7 @@ comparable across releases."
 
 The denominator is `dimensions x max_per_dimension`, not a magic 15 — change the rubric from three
 dimensions to four and the divisor must become 20, or every historical baseline silently becomes
-incomparable. This is the single most common way an eval suite starts lying: someone adds a
-dimension, forgets the divisor, and every score drops by a quarter overnight.
+incomparable. With four scores of 5, the old divisor gives 20 / 15 ≈ 1.33.
 
 | Symbol | What it is |
 |--------|------------|
@@ -401,15 +399,15 @@ dimension, forgets the divisor, and every score drops by a quarter overnight.
 ```
   example q001   relevance 5, faithfulness 4, completeness 4
                  primary = (5 + 4 + 4) / 15 = 13 / 15         = 0.867
-                 baseline                                      = 0.900
-                 delta = 0.867 - 0.900                         = -0.033
-                 -0.033 >= -0.05   ->  PASS (within noise)
+                 baseline = 13 / 15                            = 0.867
+                 delta = 0.867 - 0.867                         =  0.000
+                  0.000 >= -0.05   ->  PASS
 
   example q002   relevance 4, faithfulness 2, completeness 3
                  primary = (4 + 2 + 3) / 15 =  9 / 15          = 0.600
-                 baseline                                      = 0.900
-                 delta = 0.600 - 0.900                         = -0.300
-                 -0.300 >= -0.05   ->  FAIL, blocks the PR
+                 baseline = 13 / 15                            = 0.867
+                 delta = 0.600 - 0.867                         = -0.267
+                 -0.267 < -0.05    ->  FAIL, blocks the PR
 
   note: one dimension dropping 5 -> 2 costs 3/15 = 0.20 on its own.
         The rubric is coarse; a single dimension flip clears the gate 4x over.
@@ -424,7 +422,7 @@ number of golden examples you need:
     = (1.96 + 0.84)^2 x sigma_d^2 / delta^2        alpha = 0.05 two-sided, power = 80%
     = 7.84 x sigma_d^2 / delta^2
 
-  sigma_d = run-to-run stdev of the per-example score (use 0.15, the flakiness threshold)
+  sigma_d = stdev of paired per-example score differences (assume 0.15 here)
 
     detect delta = 0.10   n = 7.84 x 0.0225 / 0.0100  =  18 examples
     detect delta = 0.05   n = 7.84 x 0.0225 / 0.0025  =  71 examples
@@ -596,11 +594,7 @@ the *unchanged* commit N times, take the mean and put a confidence interval arou
                = 0.8460 +/- 0.0081     -> [0.8379, 0.8541]
 ```
 
-The suite cannot distinguish anything smaller than roughly +/-0.8 percentage points from its own
-noise. A 5% regression threshold sits six times outside that band — safe. A 1% threshold sits
-inside it, and would fire on unchanged code often enough that the team would learn to ignore it.
-Measure this once per suite, then set the gate above it; `sqrt(N)` in the denominator means
-shrinking the band by 2x costs 4x the eval runs.
+The interval estimates the mean of unchanged runs. A one-percentage-point drop lies outside its half-width. To estimate false alarms for the gate, compare repeated unchanged candidate and baseline runs.
 
 ### Prompt Mutation Testing
 
@@ -686,12 +680,7 @@ different order cost 13 points, which means the prompt depends on positional acc
 on stated constraints. That prompt will break on the next model upgrade, when attention patterns
 over the system prompt shift.
 
-**Why you compare against the noise floor here too.** The `remove_last_sentence` result at 5.7%
-looks like a real signal but sits close enough to a suite whose run-to-run band is +/-0.8 points
-that it deserves a re-run before anyone rewrites a prompt over it. Mutation testing is expensive
-enough that teams run each mutation once; a single run cannot separate a 5% fragility from three
-unlucky flaky examples. Re-run any mutation landing between the 5% and 15% bands before acting on
-it, and exclude the volatile set exactly as the regression gate does.
+Removing the last sentence drops the score by 4.8 percentage points, or 5.7% relative to baseline. The absolute drop is nearly six times the 0.8-point confidence half-width for the baseline mean. Repeat the paired mutation test to measure uncertainty in the change.
 
 ### GitHub Actions CI/CD Integration
 
@@ -1044,7 +1033,7 @@ named deployment; only the cost lines are derived from published list pricing.
 - Average time to detect regression without CI eval: ~3 days (user complaints)
 - Judge cost per PR: ~$0.08 (200 examples × ~$0.0004/example of grading)
 - All-in cost per PR: ~$2 (judge calls plus running the RAG chain itself for all 200 examples)
-- Monthly evaluation cost: ~$130 (60 PRs/month × ~$2 = $120, plus 4 weekly full evals × ~$2 = $8; both are the same 200 examples at the ~$0.01/example all-in rate derived in Section 11)
+- Monthly evaluation cost: ~$160 (60 PR runs at about $2 plus four 1,000-example weekly runs at about $10 each)
 
 ### Production Monitoring
 
@@ -1111,7 +1100,7 @@ def create_eval_split(problems: list[dict], held_out_fraction: float = 0.20) -> 
 
 **How do you detect flaky LLM evaluations where the same input produces different scores on repeated runs?** Measure score variance over 5-10 repeated evaluations of the same prompt-response pair with the same judge LLM. For binary (pass/fail) judgments, flakiness rate = fraction of pairs where the judgment differs across runs. Target flakiness rate < 5% for reliable CI gates. Mitigation: request greedy decoding on judge calls where the model still exposes it (Claude Opus 4.7 and later reject `temperature` outright — omit it and steer with the prompt instead); include explicit scoring rubrics with worked examples in the judge prompt, which is the single largest lever on inter-run variance; use ensemble judging (3 independent LLM calls, majority vote) for high-stakes evals. Track flakiness rate as a first-class metric alongside accuracy.
 
-**How do you integrate LLM evaluation into CI/CD without making every PR deployment take 30 minutes?** Use a tiered evaluation strategy: (1) fast tier (<2 minutes): run 50-100 representative golden examples on every PR; keep the gate at the >5% drop this module uses, since the power table above shows ~71 examples is the minimum that can resolve a 5-point drop and a tighter gate at this sample size would fire on noise; (2) medium tier (<10 minutes): run full 1,000-example golden set on every merge to main; alert but don't block; (3) slow tier (<60 minutes): run full production eval including LLM-as-judge on 5% sample before every production deployment. Cache embedding computations for retrieval-dependent evals so repeated tier-1 runs skip re-embedding the golden inputs. Use parallel evaluation workers (10 concurrent eval requests to judge LLM) to reduce wall clock time.
+**How do you integrate LLM evaluation into CI/CD without making every PR deployment take 30 minutes?** Use a tiered evaluation strategy: (1) fast tier (<2 minutes): run at least 71 representative golden examples per PR for a five-point drop under the power assumptions above. Recompute the sample size with measured paired variation; (2) medium tier (<10 minutes): run full 1,000-example golden set on every merge to main; alert but don't block; (3) slow tier (<60 minutes): run full production eval including LLM-as-judge on 5% sample before every production deployment. Cache embedding computations for retrieval-dependent evals so repeated tier-1 runs skip re-embedding the golden inputs. Use parallel evaluation workers (10 concurrent eval requests to judge LLM) to reduce wall clock time.
 
 **Quick-reference table:**
 
@@ -1152,4 +1141,4 @@ def refresh_golden_dataset(prod_logs: list[ConversationLog],
 
 **How do you implement LLM-as-judge for automated evaluation at scale?** Match judge capability to rubric difficulty: a cheap small model is adequate for narrow, mechanical criteria, while open-ended quality judgements need a model at least as capable as the one under test: `judge_prompt = f"Criterion: {criterion}\nResponse: {response}\nScore 1-5 with reasoning"`. Key practices: (1) multi-criteria scoring (accuracy, helpfulness, safety, conciseness) with separate rubrics; (2) position bias mitigation: randomize the order of A/B responses when doing pairwise comparison, or score both orders and average; (3) calibrate against human labels on a fixed calibration set before trusting any score, using the MT-Bench result (a strong judge reaching over 80% human agreement, the same as human-human agreement) as the realistic ceiling rather than a 95%+ target; (4) run the judge on a different model family from the one being evaluated; never self-evaluate. Cost: roughly $0.0003 per judgement with a cheap current model such as Claude Haiku 5.5 at $0.10/$0.50 per MTok on a ~2,000-token rubric.
 
-**What is flakiness in LLM tests and how do you detect and fix it?** A flaky test passes sometimes and fails sometimes on the same model and prompt — caused by stochastic sampling. Detection: run each test case 5× and flag tests where pass rate is 2/5 to 4/5 (not deterministically passing or failing). Note that no current frontier model is fully deterministic even at temperature 0, and the newest ones do not expose the parameter at all (Claude Opus 4.7 and later return HTTP 400 for any non-default `temperature`, `top_p` or `top_k`), so "just set temperature=0" is no longer a general fix. Fix: (1) where the knob still exists, request greedy decoding for factual tasks; (2) for creative tasks that require non-zero temperature, switch from exact-match assertions to LLM-as-judge assertions that are robust to paraphrasing; (3) use `n=3` completions and require 2/3 to pass (majority vote) before marking the test as failed — reduces false failures from lucky/unlucky samples.
+**What is flakiness in LLM tests and how do you detect and fix it?** A flaky test passes sometimes and fails sometimes on the same model and prompt — caused by stochastic sampling. Detection: run each test case 5× and flag tests that pass one to four times out of five. Note that no current frontier model is fully deterministic even at temperature 0, and the newest ones do not expose the parameter at all (Claude Opus 4.7 and later return HTTP 400 for any non-default `temperature`, `top_p` or `top_k`), so "just set temperature=0" is no longer a general fix. Fix: (1) where the knob still exists, request greedy decoding for factual tasks; (2) for creative tasks that require non-zero temperature, switch from exact-match assertions to LLM-as-judge assertions that are robust to paraphrasing; (3) use `n=3` completions and require 2/3 to pass (majority vote) before marking the test as failed — reduces false failures from lucky/unlucky samples.

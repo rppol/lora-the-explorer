@@ -10,13 +10,13 @@ Messaging patterns solve the fundamental challenges of reliable asynchronous com
 
 ## 2. Intuition
 
-Imagine a bank that mails a withdrawal receipt only after the money is debited. If the teller sends the mail before debiting, the mail may go out but the debit may fail. If the teller debits first and then the mail system is down, the customer gets no receipt. The outbox pattern solves this: the teller writes the withdrawal AND a note to "send receipt" in the same ledger entry. A separate mail clerk reads the ledger and sends the mail. The mail and the debit are now atomic.
+Imagine a bank that mails a withdrawal receipt only after the money is debited. If the teller sends the mail before debiting, the mail may go out but the debit may fail. If the teller debits first and then the mail system is down, the customer gets no receipt. The outbox pattern solves this: the teller writes the withdrawal AND a note to "send receipt" in the same ledger entry. A separate mail clerk reads the ledger and sends the mail. The debit and the receipt note commit together. The clerk sends the mail later.
 
 ---
 
 ## 3. Core Principles
 
-- **Atomicity between state change and event publication**: never publish an event outside the transaction that changes business state
+- **Transactional outbox.** Store the business change and outbox row in one transaction. Publish from the committed outbox.
 - **At-least-once delivery is the default**: design consumers to be idempotent — processing the same message twice must produce the same result as processing it once
 - **Poison pills are inevitable**: some messages will always fail; the system must handle them without blocking healthy messages
 - **Schema evolution is continuous**: consumers and producers deploy independently; schemas must evolve backward-compatibly
@@ -143,7 +143,7 @@ This is the calculation nobody runs until the outbox table is millions of rows d
 | `LIMIT 100` | Rows the relay claims per poll — the batch size |
 | 500 ms | Poll interval — how often the relay wakes up |
 | relay ceiling | `batch ÷ interval`. Upper limit of events/sec, when sending takes no time |
-| publish latency | Worst-case wait before an event reaches Kafka, roughly one interval |
+| publish latency | Wait to publish, up to about one poll interval with no backlog and negligible send time |
 
 **Walk one example.** The configuration drawn above, and what it can and cannot absorb:
 
@@ -169,7 +169,7 @@ This is the calculation nobody runs until the outbox table is millions of rows d
 
 The relay in section 6 waits for each send, and `fixedDelay` starts after the run ends. With 5 ms for a send, 100 rows take 0.5 s more, so its real ceiling is `100 / (0.5 + 0.5) = 100 events/sec`, and 150 orders a second are too many for it.
 
-The two levers are not equivalent even though they multiply the same way. **Larger batches cost you nothing per event but raise worst-case publish latency to a full interval; shorter intervals cut latency but multiply the query load on the database** — at 100 ms the relay is issuing 10 `SELECT` queries per second per relay instance, forever, whether or not there is anything to publish. That polling floor is exactly the cost Debezium removes by tailing the WAL instead: it has no interval and therefore no ceiling of this shape, which is why the CDC variant reaches sub-100ms publish latency with zero idle database load.
+The two levers are not equivalent even though they multiply the same way. Larger batches drain more rows per poll. With a 100 ms fixed delay, an idle relay approaches ten polls per second. Query and batch time lower that rate. That polling floor is exactly the cost Debezium removes by tailing the WAL instead: it has no interval and therefore no ceiling of this shape, which is why the CDC variant reaches sub-100ms publish latency with zero idle database load.
 
 **Outbox Pattern (CDC with Debezium)**
 
@@ -300,6 +300,8 @@ public class OutboxRelayJob {
     @Scheduled(fixedDelay = 500)  // 500ms after the last run ended
     @Transactional
     public void relayOutboxEvents() {
+        // The relay sends while its database transaction is open.
+        // Broker acknowledgment and the database commit are separate.
         List<OutboxEvent> pending = outboxEventRepository
             .findTop100ByPublishedAtIsNullOrderByOccurredOnAsc();
 
@@ -490,12 +492,11 @@ private static final long TAIL_INTERVAL_SECONDS = 43_200;   // every 12h after t
 private static final Duration DEADLINE = Duration.ofHours(72);
 
 Duration nextDelay(int attempt, Instant firstAttemptAt) {
-    if (Duration.between(firstAttemptAt, Instant.now()).compareTo(DEADLINE) >= 0) {
-        return null;                                        // null = give up, disable, notify
-    }
     long base = attempt < LADDER_SECONDS.length ? LADDER_SECONDS[attempt] : TAIL_INTERVAL_SECONDS;
     long jitter = ThreadLocalRandom.current().nextLong(-base / 5 - 1, base / 5 + 1);  // +/-20%
-    return Duration.ofSeconds(Math.max(0, base + jitter));
+    Duration delay = Duration.ofSeconds(Math.max(0, base + jitter));
+    Instant deadline = firstAttemptAt.plus(DEADLINE);
+    return Instant.now().plus(delay).isBefore(deadline) ? delay : null;
 }
 
 boolean isRetryable(int status) {
@@ -641,7 +642,7 @@ BACKWARD compatibility means the upgraded v2 consumer can read both the old v1 p
 
 ## 9. When to Use / When NOT to Use
 
-Use the outbox pattern whenever a service must publish an event as a side effect of a database transaction. Any direct `kafkaTemplate.send()` outside a transaction creates a dual-write problem — either the DB write or the Kafka write may succeed while the other fails.
+Use the outbox pattern whenever a service must publish an event as a side effect of a database transaction. Sending directly to Kafka creates a dual write even inside a database transaction. Either write can succeed while the other fails.
 
 Use the transactional inbox whenever downstream message processing must be exactly-once (payment processing, inventory decrement, financial ledger updates). For idempotent operations like updating a cache or sending a notification, simpler deduplication (check-then-act) may be sufficient.
 
@@ -651,11 +652,9 @@ Use Kafka when: you need replay capability, throughput beyond what a single brok
 
 ## 10. Common Pitfalls
 
-**Publishing events outside the transaction (dual-write)**:
+**Direct publish and database commit (dual write)**
 ```java
-// BROKEN: kafkaTemplate.send() is OUTSIDE the @Transactional boundary
-// The DB commit and Kafka publish are two separate operations
-// If Kafka is down at send time, the event is lost permanently
+// The Kafka send and the database commit can fail independently.
 @Transactional
 public Order createOrder(CreateOrderRequest request) {
     Order order = orderRepository.save(buildOrder(request));
@@ -674,7 +673,7 @@ public Order createOrder(CreateOrderRequest request) {
 
 **Missing DLQ monitoring**: A team added a DLQ but never monitored it. Over 3 months, 12,000 unprocessable messages accumulated (a bug in the JSON schema had been deployed to production). When the bug was discovered, replaying 12,000 messages caused a spike that overwhelmed downstream services. Fix: alert when DLQ depth > 0; review DLQ messages daily; replay in controlled batches.
 
-**Outbox table growing unbounded**: The outbox relay ran but forgot to delete or mark processed events. After 6 months, the `outbox_events` table had 50 million rows. The `SELECT ... WHERE published_at IS NULL` query did a sequential scan despite the partial index: every publish `UPDATE` left a dead tuple in a 50M-row heap, autovacuum fell behind, the planner's statistics went stale and it stopped trusting the index. Fix: DELETE processed rows after 7 days (or partition the table by day and drop old partitions), and check with EXPLAIN that the partial index on `WHERE published_at IS NULL` is still used.
+**Outbox table growing unbounded**: The outbox relay marked rows as processed but kept them indefinitely. After 6 months, the `outbox_events` table had 50 million rows. The `SELECT ... WHERE published_at IS NULL` query did a sequential scan despite the partial index: every publish `UPDATE` left a dead tuple in a 50M-row heap, autovacuum fell behind, the planner's statistics went stale and it stopped trusting the index. Fix: DELETE processed rows after 7 days (or partition the table by day and drop old partitions), and check with EXPLAIN that the partial index on `WHERE published_at IS NULL` is still used.
 
 **Moving an ordered consumer to a share group**: A team switched an `account-events` consumer from a consumer group to a share group to scale past 12 partitions. Share groups hand records of one partition to many consumers and redeliver released or timed-out records out of order, so a `debit` was applied before the `account-opened` it depended on. Fix: keep a consumer group for any per-entity sequence; use share groups only for independent tasks, and make the handler idempotent because a record whose lock expires (`share.record.lock.duration.ms`, 30 s by default) is handed to a second consumer while the first may still be running.
 
@@ -825,4 +824,4 @@ SSRF through the subscription URL. In broker messaging every endpoint is one you
 3. Added monitoring: a counter of duplicate skips (the `ON CONFLICT DO NOTHING` path returned no row), with an alert on spikes, because a duplicate adds no row to the table and so cannot show up in its size
 4. Added integration test: process same message twice, assert inventory decremented exactly once
 
-**Root cause analysis also found**: The OrderService was using `kafkaTemplate.send()` outside the `@Transactional` boundary. If the DB commit succeeded but Kafka publish failed, the event was lost. Fixed with the outbox pattern — now events are published at-least-once, consumer handles deduplication for exactly-once semantics.
+**Root cause analysis also found**: OrderService sent directly to Kafka. If the DB commit succeeded but Kafka publish failed, the event was lost. Fixed with the outbox pattern — now events are published at-least-once, consumer handles deduplication for exactly-once semantics.

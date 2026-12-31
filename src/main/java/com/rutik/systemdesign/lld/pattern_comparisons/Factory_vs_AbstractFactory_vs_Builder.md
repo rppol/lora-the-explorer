@@ -406,7 +406,7 @@ Factory Method's guidance is "you don't know upfront what class needs to be crea
 **Q: Why might mixing Builder with Abstract Factory make sense for a document generation system?**
 **Short:** Abstract Factory picks which family of document components to use; Builder assembles one document from those components step by step.
 
-A `DocumentFactory.createBuilder(DocumentType.PDF)` (shown in the related `PatternCombinations.md` file) uses a factory to select which concrete `DocumentBuilder` implementation to hand back — PDF, Word, or HTML — and then the returned builder is used fluently (`.setTitle().addSection().build()`) to assemble one specific document. This combination lets the family-selection concern (which document format) and the incremental-assembly concern (which sections, in what order) stay cleanly separated, each handled by the pattern actually suited to it.
+An Abstract Factory could supply a matching renderer, image encoder, and font loader. The related `DocumentFactory.createBuilder(DocumentType.PDF)` example selects one PDF builder. That builder assembles the document through `setTitle()`, `addSection()`, and `build()`.
 
 ---
 

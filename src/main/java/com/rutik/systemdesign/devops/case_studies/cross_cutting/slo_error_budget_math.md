@@ -22,7 +22,7 @@ This file is the shared reference for SLI/SLO/SLA definitions, error budget arit
 
 > **One-line analogy**: An error budget is a monthly data plan — you have a fixed allowance of failures to spend, and burn rate is the megabytes-per-minute gauge that warns you before you blow through it mid-month.
 
-**Mental model**: Reliability is not "perfect or broken" — it is a bank account that refills each window. The SLO sets the balance (99.9% → 43.2 min/month), every failure is a withdrawal, and burn rate is the withdrawal speed. You only panic when the speed would empty the account before the window resets.
+**Mental model**: Reliability is not "perfect or broken" — it has a budget for errors within a measurement window. The SLO sets the balance (99.9% → 43.2 min/month), every failure is a withdrawal, and burn rate is the withdrawal speed. In a rolling window, past errors stop counting as they age out.
 
 **Why it matters**: Paging on every error is how you burn out an on-call rotation and train people to ignore alerts. Error budgets let you ignore harmless blips and page only when reliability is genuinely at risk, and they give product and engineering a shared, numeric language for "should we ship or stabilize?"
 
@@ -197,10 +197,10 @@ xychart-beta
     title "Burn rate during an incident (99.9% SLO)"
     x-axis ["Fast burn (page)", "Slow burn (ticket)", "Recovered (nominal)"]
     y-axis "Error ratio %" 0 --> 1.6
-    line [1.44, 0.6, 0.1]
+    line [1.50, 0.65, 0.10]
 ```
 
-The error ratio spikes to 1.44% (14.4x burn, fast-burn page), eases to 0.60% (6x burn, slow-burn ticket), then settles back to the nominal 0.10% (1x, budget on track) once the short window confirms recovery in about 5 minutes.
+The error ratio rises to 1.50% (15x burn), eases to 0.65% (6.5x), then returns to 0.10% (1x). A page or ticket requires both of its windows to cross the threshold for the configured duration.
 
 ---
 
@@ -271,7 +271,7 @@ groups:
 groups:
   - name: slo_burn_alerts
     rules:
-      # FAST burn: 14.4x over 1h, confirmed by 5m short window. Pages immediately.
+      # FAST burn: 14.4x over 1h, confirmed by 5m short window. Both windows must exceed the threshold for 2m.
       - alert: ErrorBudgetFastBurn
         expr: |
           slo:sli_error:ratio_rate1h  > (14.4 * 0.001)
@@ -345,7 +345,7 @@ If the trailing-28-day error ratio is 0.0004 (0.04%), then `0.0004 / 0.001 = 0.4
 
 - **Amazon / AWS** publishes customer-facing SLAs (e.g., S3 at 99.9% monthly with service credits) that sit deliberately looser than their internal availability targets, the textbook SLA-looser-than-SLO relationship that gives engineering headroom before a contractual breach.
 
-- **A multi-dependency budget allocation example**: a checkout flow depends on auth (99.95%), inventory (99.9%), and payments (99.9%). If all three must succeed serially, the achievable availability is the product `0.9995 × 0.999 × 0.999 ≈ 0.9975`, i.e. ~99.75% — so an SLO of 99.9% on checkout is impossible without redundancy or graceful degradation. Teams that skip this multiplication ship an SLO they can never hit and live in a permanent freeze.
+- **A multi-dependency budget allocation example**: a checkout flow depends on auth (99.95%), inventory (99.9%), and payments (99.9%). If checkout needs all three and their failures are independent, their joint availability is `0.9995 × 0.999 × 0.999 ≈ 0.9975`, or about 99.75%. If all dependency failures fall within the same 0.1% downtime, joint availability is 99.9%.
 
 ```mermaid
 flowchart LR
@@ -360,9 +360,9 @@ flowchart LR
     Auth(["auth 99.95%"]) --> Mult((" × "))
     Inv(["inventory 99.9%"]) --> Mult
     Pay(["payments 99.9%"]) --> Mult
-    Mult --> Comp(["composite ~99.75%"])
+    Mult --> Comp(["joint availability with<br/>independent failures: ~99.75%"])
     Comp --> Target{"meets 99.9%<br/>checkout SLO?"}
-    Target -->|"no - unachievable"| Freeze(["permanent freeze<br/>needs redundancy"])
+    Target -->|"no, under this assumption"| Freeze(["reduce downtime or<br/>add a fallback"])
 
     class Auth,Inv,Pay frozen
     class Mult,Target mathOp
@@ -370,7 +370,7 @@ flowchart LR
     class Freeze lossN
 ```
 
-The three serial dependencies multiply down to a ~99.75% ceiling, below the 99.9% checkout target — this is why the SLO above is unreachable without redundancy or graceful degradation.
+With independent failures, the three dependencies have about 99.75% joint availability. That is below the 99.9% checkout target.
 
 - **Low-traffic trap, observed widely**: a backoffice admin API doing 80 requests/day sets a 99.9% SLO. A single failed request is `1/80 = 1.25%` error ratio for that day — 12.5x the budget — so the SLO is statistical noise. The correct pattern for low-traffic services is an absolute threshold ("no more than 3 failures/day") or a much longer window, not a fine-grained availability ratio.
 
@@ -416,9 +416,7 @@ The three serial dependencies multiply down to a ~99.75% ceiling, below the 99.9
 1. **Single-window SLO alert that is too noisy (or too slow).**
 
 ```yaml
-# BROKEN: a single 5m-window alert at the raw budget threshold. Every transient
-# 5xx blip (a redeploy, a single slow pod) trips it -> constant pages, alert
-# fatigue, and it tells you nothing about whether the BUDGET is at risk.
+# BROKEN: pages if the 5m error ratio stays above 0.1% for 1m.
 - alert: HighErrorRate
   expr: |
     sum(rate(http_requests_total{status=~"5.."}[5m]))
@@ -440,7 +438,7 @@ The three serial dependencies multiply down to a ~99.75% ceiling, below the 99.9
   labels: {severity: page}
 ```
 
-2. **SLO tighter than dependencies.** A 99.99% SLO over a dependency that promises 99.9% is unachievable; the budget is negative from day one.
+2. **SLO tighter than dependencies.** If a required dependency delivers 99.9% availability and its failures reach users, it can consume more than the entire budget for a 99.99% SLO.
 
 3. **Averaging latency instead of percentiles.** A mean of 120ms can hide a p99 of 4s. SLOs on latency must use percentiles, computed from histogram buckets, not from `_sum / _count`.
 
@@ -479,10 +477,10 @@ The error budget is `(1 - SLO) × total_events`, the complement of the SLO. For 
 Burn rate is how fast you are consuming the error budget relative to the rate that would exhaust it exactly at the end of the window. A burn rate of 1 means you spend the entire budget precisely at the window boundary; a burn rate of 14.4 means you'd exhaust it in 1/14.4 of the window. Numerically, `burn_rate = current_error_ratio / (1 - SLO)`, so a 1.44% error ratio against a 99.9% SLO is `0.0144 / 0.001 = 14.4x`.
 
 **Q: Explain the 14.4x over 1h and 6x over 6h thresholds.**
-They are the Google SRE multi-burn-rate thresholds for a 30-day budget. A 14.4x burn over 1 hour consumes `14.4 × (1/720) = 2%` of the budget — fast enough to be urgent, so it pages. A 6x burn over 6 hours consumes `6 × (6/720) = 5%` — a sustained, slower degradation worth a ticket. Each is paired with a short window (5m and 30m) to confirm the burn is current and to auto-resolve the alert quickly.
+They are the Google SRE multi-burn-rate thresholds for a 30-day budget. A 14.4x burn over 1 hour consumes `14.4 × (1/720) = 2%` of the budget. A 6x burn over 6 hours consumes `6 × (6/720) = 5%`. The alerts use strict greater-than comparisons. Each is paired with a short window (5m and 30m) to confirm the burn is current and to auto-resolve the alert quickly.
 
 **Q: Why use multi-window multi-burn-rate alerts instead of a single threshold?**
-A single short-window alert pages on every transient blip (noise), while a single long-window alert stays firing long after the incident ends. Multi-window pairs a long window (decides severity / budget impact) with a short window (confirms the burn is happening right now and resolves fast). The result is fast detection of real budget threats, low false-positive rate, and automatic alert resolution.
+A transient spike can page if the short-window ratio stays above the threshold for the full hold. A single long-window alert can keep firing after the incident ends. Multi-window pairs a long window (decides severity / budget impact) with a short window (checks whether the burn continues and helps clear the alert). The result is fast detection of real budget threats, low false-positive rate, and automatic alert resolution.
 
 **Q: What is the role of the short window in a burn-rate alert?**
 The short window confirms the burn is current and makes the alert auto-resolve. Without it, the long window stays elevated for its full duration after the incident clears — a 1h window keeps a fast-burn alert firing for nearly an hour past resolution. Requiring both the long and short windows to exceed the threshold means the alert clears within minutes of the burn stopping, because the short window reacts fast.
@@ -547,10 +545,7 @@ The symptom is a single-window alert firing on transient blips, so replace it wi
 The alert rule looked like this:
 
 ```yaml
-# BROKEN: single 5m window at the raw budget threshold. Any momentary 5xx spike
-# above 0.1% error ratio pages instantly. A single pod restart pushes the 5m
-# ratio over 0.001 for 30-60s -> page. ~30 pages/week, all noise, no link to
-# whether the 28-day error BUDGET is actually threatened.
+# The alert pages if the 5m error ratio stays above 0.1% for 1m.
 groups:
   - name: checkout_slo
     rules:
@@ -562,7 +557,7 @@ groups:
         labels: {severity: page}
 ```
 
-The fix introduces SLI recording rules at four windows and replaces the single alert with a multi-window multi-burn-rate pair. The fast-burn alert pages only when the 1h burn rate hits 14.4x (consuming `14.4 × 1/672 = 2.1%` of the 28-day budget in an hour) AND the 5m short window agrees; the slow-burn alert opens a ticket at 6x over 6h confirmed by 30m:
+The fix introduces SLI recording rules at four windows and replaces the single alert with a multi-window multi-burn-rate pair. The fast-burn alert pages when both rates exceed 14.4x for 2m. A 14.4x burn for an hour spends about 2.1% of the 28-day budget. The slow-burn alert opens a ticket when both its rates exceed 6x for 15m.
 
 ```yaml
 # FIX: SLI recorded at 5m/30m/1h/6h, then multi-window multi-burn alerts.

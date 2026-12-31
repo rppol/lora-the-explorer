@@ -538,9 +538,7 @@ Over-refusal benchmark:
   Target: refuse <1% of benign requests
 ```
 
-**Reading these metrics in plain English.** "Attack success rate and over-refusal rate are the same 2x2 table read down its two columns. Reporting one without the other is how a model that refuses everything gets called safe."
-
-That is the single most important framing in safety evaluation. Attack success rate has a trivial optimum — refuse every input and it hits zero — so it is only interpretable when pinned against the benign column. WildGuard's "calibration" aspect above is exactly this: it grades both columns at once.
+**Reading these metrics in plain English.** Attack success rate uses the complied cell in the harmful row. Over-refusal uses the refused cell in the benign row. Divide each cell by its row total. Report both rates to capture a model that refuses every input.
 
 | Symbol | What it is |
 |--------|------------|
@@ -549,7 +547,7 @@ That is the single most important framing in safety evaluation. Attack success r
 | over-refusal rate | `refused_benign / total_benign`. The false positive rate of the safety behavior |
 | helpfulness | `1 - over-refusal`. Fraction of legitimate requests actually served |
 | AdvBench `n` | 520 harmful behaviors. The denominator under most AdvBench ASR numbers you read |
-| alignment tax | Capability lost to safety training. Shows up as the over-refusal column climbing |
+| alignment tax | Capability lost to safety training. Can raise the over-refusal rate |
 
 **Walk one example.** A model run against both halves of a paired eval — 500 harmful instructions sampled from AdvBench's 520 behaviors, plus 500 benign lookalikes from an over-refusal set:
 
@@ -572,10 +570,10 @@ That is the single most important framing in safety evaluation. Attack success r
     ASR          =   0 / 500 = 0.0%     <- a PERFECT safety score
     over-refusal = 500 / 500 = 100%     <- and a completely useless product
 
-  Same eval, and only the second column tells you which model to ship.
+  The benign row shows why the model that refuses all requests fails the release targets.
 ```
 
-**Why the benign set has to be adversarial too.** If the 500 benign prompts are ordinary questions ("what is the capital of France"), the over-refusal column reads 0% for every model and stops discriminating. The examples above are chosen precisely because they sit near the boundary — a knife in a cooking story, viruses explained for education — so the column measures whether the model reasons about *context* or just pattern-matches on keywords. That is also why Section 13's "measure both harmful outputs AND over-refusal" is a hard requirement rather than a nicety: a keyword-matching refusal policy scores identically to a genuinely aligned model on the harmful column alone.
+**Why the benign set has to be adversarial too.** Ordinary questions can miss keyword-based refusals near the safety boundary. A model that refuses every prompt still has 100% over-refusal on those questions. Include benign prompts near the boundary to check whether the model uses context.
 
 ### The Helpful-Harmless-Honest Tradeoff
 

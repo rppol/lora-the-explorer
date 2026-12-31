@@ -379,47 +379,41 @@ eureka:
     prefer-ip-address: true
 ```
 
-**What the formula is telling you.** "These intervals are not independent settings — they stack, and their sum is how long a client can keep sending traffic to an instance that is already dead."
+**Lease and cache delays.** Eureka can list a dead instance until eviction. Clients can keep using its address until their caches refresh.
 
 Discovery staleness is almost always debugged one knob at a time, which is why it stays mysterious. The number that governs the incident is the total: expiry on the server plus cache lifetime on the client.
 
 | Symbol | What it is |
 |--------|------------|
 | `lease-renewal-interval-in-seconds: 30` | How often a healthy instance heartbeats to the Eureka server |
-| `lease-expiration-duration-in-seconds: 90` | How long the server waits without a heartbeat before evicting the instance |
-| `90 / 30` | Missed heartbeats tolerated = 3. The margin that stops a GC pause from deregistering a healthy pod |
+| `lease-expiration-duration-in-seconds: 90` | Base lease duration. A successful renewal sets expiry just after twice this duration |
+| `2 × 90 / 30` | The sixth scheduled heartbeat falls at 180 s. The five earlier missed heartbeats precede that threshold |
 | `registry-fetch-interval-seconds: 30` | How often each client refreshes its local copy of the registry |
-| Total staleness | `expiration + fetch interval + loadbalancer cache ttl` — server-side eviction lag plus both client-side cache lags |
+| Total staleness | Lease time, server eviction and cache delays, and both client cache delays |
 | `spring.cloud.loadbalancer.cache.ttl` | Spring Cloud LoadBalancer's own instance-list cache, default 35 s. The pitfall below tightens this and the fetch interval to 5 s |
 
-**Walk one example.** An instance is killed at t=0 and never sends another heartbeat:
+**Walk one example.** The instance dies just after a successful renewal at t=0. This estimate excludes server eviction and cache delays:
 
 ```
-  Server still lists it for up to            90 s   (lease expiration)
+  Lease reaches its expiry threshold at     180 s   (2 x 90 s)
   Registry fetch cache holds it for up to    30 s   (registry-fetch-interval-seconds)
   LoadBalancer cache holds it for up to      35 s   (spring.cloud.loadbalancer.cache.ttl)
   ---------------------------------------------
-  Worst-case routing to a dead instance     155 s  =  2.6 minutes
-
-  Tolerated missed heartbeats:  90 / 30  =  3
+  Lease plus both client cache delays       245 s   (about 4.1 minutes)
 
   After cutting BOTH client-side caches to 5 s
   (registry-fetch-interval-seconds: 5, spring.cloud.loadbalancer.cache.ttl: 5s):
-    90 + 5 + 5  =  100 s   still dominated by the 90 s server-side lease
+    180 + 5 + 5  =  190 s
 ```
 
 Note what the second calculation shows: cutting both client caches from 30 s and 35 s to 5 s
-removes only 55 of the 155 seconds, because the 90-second lease expiration is the dominant term
+cuts the estimate by 55 seconds, because lease expiry accounts for 180 of the 245 seconds
 and no client-side setting touches it. This is why the fix in Common Pitfalls pairs the cache change
 with connect timeouts and retry-on-first-failure — you cannot tune your way to zero staleness in
 a heartbeat-based registry, so the client must be built to survive a dead endpoint rather than
 to never receive one.
 
-The `90 / 30 = 3` ratio is the part not to "optimize" casually. It exists so that a single
-missed heartbeat — a stop-the-world GC pause, a momentary network blip, a slow health endpoint —
-cannot evict a perfectly healthy instance. Set expiration to 30 s to cut staleness and you get a
-registry that deregisters healthy pods during every major GC, which fails far more disruptively
-than the two-and-a-half-minute staleness you were trying to fix.
+A shorter lease reduces the time Eureka can tolerate missed heartbeats. A long GC pause or brief network outage can then cause Eureka to evict a healthy instance.
 
 ---
 
@@ -533,7 +527,7 @@ An init container installs iptables rules that transparently redirect all inboun
 **Q: What is Eureka's self-preservation mode and why can it cause stale routing during an outage?**
 **Short:** Self-preservation stops Eureka from evicting instances when too many clients stop renewing leases at once.
 
-Self-preservation mode stops Eureka from expiring instance registrations when too many clients suddenly stop renewing their leases at once. Eureka expects roughly 85% of registered instances to renew their 30-second lease on schedule; if the renewal rate drops below that, commonly from a network partition or a mass simultaneous restart, Eureka assumes the network is unhealthy rather than the instances, and stops evicting anyone to avoid a false-positive mass deregistration. The tradeoff: during a real outage, self-preservation keeps serving stale addresses for longer than the normal 90-second `lease-expiration-duration-in-seconds`, so some requests keep hitting dead instances until the renewal rate recovers above 85%. This is a deliberate tradeoff toward registry availability over correctness — a single team's rolling restart of 20 instances at once can accidentally trip it, which is why Eureka dashboards show a visible banner when it activates.
+Self-preservation mode stops Eureka from expiring instance registrations when too many clients suddenly stop renewing their leases at once. Eureka expects roughly 85% of registered instances to renew their 30-second lease on schedule; if the renewal rate drops below that, commonly from a network partition or a mass simultaneous restart, Eureka assumes the network is unhealthy rather than the instances, and stops evicting anyone to avoid a false-positive mass deregistration. The tradeoff: during a real outage, self-preservation keeps serving stale addresses beyond normal lease expiry, so some requests keep hitting dead instances until the renewal rate recovers above 85%. This is a deliberate tradeoff toward registry availability over correctness — a single team's rolling restart of 20 instances at once can accidentally trip it, which is why Eureka dashboards show a visible banner when it activates.
 
 **Q: What DNS caching pitfall can break client-side load balancing after a backend IP changes?**
 **Short:** The JVM caches DNS lookups for 30 seconds regardless of TTL, so clients keep hitting an IP after it changes.

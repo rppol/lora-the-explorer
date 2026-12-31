@@ -165,7 +165,7 @@ Two approaches:
 1. **Idempotent producers + transactional consumers**: Kafka supports this within one cluster (the idempotent producer is on by default since Kafka 3.0; transactions cover read-process-write between Kafka topics).
 2. **Application-level deduplication**: consumers store processed message IDs in a database and skip duplicates.
 
-True exactly-once across heterogeneous systems (queue + database) requires distributed transactions or the outbox pattern.
+An outbox can publish a message twice. For one database effect per message, commit its event ID and the effect in the same transaction.
 
 ---
 
@@ -551,7 +551,7 @@ That asymmetry is the whole reason for the `expected_consumers * 2` rule. Adding
     each carries 2/4 = 50% -- balanced
 
   scale order-processor to C = 6:
-    min(6,4) = 4 active, 2 idle. Throughput does not improve at all.
+    min(6,4) = 4 active, 2 idle. A fourth reader can help if the old 2-partition reader was the bottleneck.
 
   apply the rule instead: P = C * 2 = 8 partitions for 4 expected consumers
     room to double the group to 8 without ever retouching the topic
@@ -1056,7 +1056,7 @@ Uber must propagate every ride state transition (REQUESTED → DRIVER_ASSIGNED �
 - Consumers (independent processing): pricing/surge, push notifications, analytics, fraud detection, payments/revenue
 - Retention: 7 days for replay; long-term archival to S3
 
-Each consumer team owns their service and consumes at their own pace. A producer outage in one consumer must not block ride events from flowing.
+Each consumer team owns their service and consumes at their own pace. An outage in one consumer group must leave the other groups free to read ride events.
 
 **Put simply.** "Every business object emits a fixed number of events, so event volume is entity volume times events-per-entity — and the number you must actually size for is the peak, which here is roughly five times the daily average."
 
@@ -1108,14 +1108,17 @@ flowchart LR
     cluster --> fraud["fraud group<br/>8 consumers"]
     cluster --> payments["payments group<br/>4 consumers"]
 
-    payments -->|"failed msgs"| dlq(["DLQ topic"])
+    pricing --> pd(["pricing.dlq"])
+    notify --> nd(["notify.dlq"])
+    fraud --> fd(["fraud.dlq"])
+    payments --> payd(["payments.dlq"])
 
     class svc io
     class cluster base
     class pricing,notify,fraud,payments req
-    class dlq lossN
+    class pd,nd,fd,payd lossN
 ```
-*One partitioned topic (96 partitions, ride_id-keyed) feeds four independent consumer groups; only the payments group's failures spill into a dead-letter topic.*
+*One partitioned topic (96 partitions, ride_id-keyed) feeds four independent consumer groups. Each group sends failures to its own dead-letter topic.*
 
 ### Key Design Decisions
 
@@ -1254,7 +1257,7 @@ kafka-topics.sh --create \
 
 **What it means.** "Retention is not a time setting, it is a disk purchase — the bytes you must own are your byte rate multiplied by how long you keep it, and then multiplied again by the replication factor."
 
-The `x RF` at the end is the term people forget, and it is the one that triples the bill. Retention and replication are independent knobs that multiply: cutting retention from 7 days to 3 saves the same proportion as dropping RF from 3 to 1, but only one of those is safe.
+The `x RF` at the end is the term people forget, and it is the one that triples the bill. Retention and replication both multiply storage. Cutting retention from 7 days to 3 saves about 57%. Dropping RF from 3 to 1 saves about 67% and removes the replica copies.
 
 | Symbol | What it is |
 |--------|------------|
@@ -1344,7 +1347,7 @@ Lag grows. Kafka exposes `consumer-lag` metric per partition. Alert when lag exc
 Enough headroom for 4x growth in consumer count (currently 16 max in the largest group). Throughput is not the binding constraint: even at 4x peak each partition carries ~208 events/sec, about 83 KB/s at 400 bytes an event, against a ~10 MB/s per-partition guideline. More partitions = more file handles, more metadata in the KRaft controller quorum, longer rebalance times — so don't over-provision (avoid 10,000 partitions unless needed).
 
 **Q5: How does Kafka guarantee at-least-once delivery?**
-The producer retries on errors (with idempotence to avoid duplicates). The consumer commits the offset only after successful processing. If the consumer crashes between processing and committing, on restart it re-reads from the last committed offset — replaying the unprocessed message. This is at-least-once. Exactly-once requires transactions or idempotent processing on the consumer side.
+The producer retries on errors (with idempotence to avoid duplicates). The consumer commits the offset only after successful processing. If the consumer crashes between processing and committing, on restart it re-reads from the last committed offset — replaying the message it processed before the crash. This is at-least-once. Exactly-once requires transactions or idempotent processing on the consumer side.
 
 **Q6: What's the consequence of `min.insync.replicas=2` with RF=3?**
 At least 2 of 3 replicas must acknowledge writes. If 2 brokers are unavailable, the partition becomes unavailable for writes (preserves consistency). With `min.insync=1` + 2 broker failures, writes might succeed and then be lost when the leader recovers. The tradeoff is availability vs durability — Uber chooses durability for payment events.

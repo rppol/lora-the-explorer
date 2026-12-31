@@ -14,7 +14,7 @@ The fundamental design choice — DOM extraction vs vision vs hybrid — drives 
 
 **One-line analogy**: A browser agent is like a Selenium test suite where the test cases are written by the LLM at runtime — flexible enough to handle never-seen sites, but as fragile as any DOM-based automation.
 
-**Mental model**: Three extraction strategies in a spectrum. **DOM-based** (accessibility tree, semantic selectors): fast (~50-200ms per page), 95%+ accuracy on well-built sites, fails on Canvas/PDF/dynamic visuals. **Vision-based** (screenshot + multimodal LLM): slow (~1-3s), handles any visual UI, expensive, error-prone on small text. **Hybrid** (DOM first, screenshot for ambiguity): best of both, current state of the art.
+**Mental model**: Three extraction strategies in a spectrum. **DOM-based** (accessibility tree, semantic selectors): fast (~50-200ms per page), 95%+ accuracy on well-built sites, fails on Canvas/PDF/dynamic visuals. **Vision-based** (screenshot + multimodal LLM): slow (~1-3s), handles any visual UI, costs image tokens, error-prone on small text. **Hybrid** (DOM first, screenshot for ambiguity): best of both, current state of the art.
 
 **Why it matters**: Many tasks have no API: research a competitor's pricing page, fill an expense report in a legacy system, monitor a job listing site, complete a vendor portal workflow. Browser agents unlock automation for the 95% of web that lacks programmatic access.
 
@@ -182,7 +182,7 @@ That framing matters because the 10-100x figure quoted in Section 2 is a *token*
     a11y + shot  41,700 tok  ->  $0.1251
 ```
 
-**The surprise is that vision is not the expensive part.** A screenshot costs about the same per step as the accessibility tree it supplements — `$0.0045` vs `$0.0038`. What vision actually costs is *latency* (1-3s vs 50-200ms, from Section 8) and *accuracy* (70-80% vs 95%+). The real budget disaster is raw HTML: at `$1.73` per task it is 30x the hybrid approach and will exhaust a context window long before the agent finishes. This is why the shift to accessibility-tree extraction, not the choice between DOM and vision, is what made browser agents practical.
+**The surprise is that vision is not the expensive part.** A screenshot costs about the same per step as the accessibility tree it supplements — `$0.0045` vs `$0.0038`. What vision actually costs is *latency* (1-3s vs 50-200ms, from Section 8) and *accuracy* (70-80% vs 95%+). The real budget disaster is raw HTML: at `$1.73` per task it costs about 13.8 times the hybrid approach and will exhaust a context window long before the agent finishes. This is why the shift to accessibility-tree extraction, not the choice between DOM and vision, is what made browser agents practical.
 
 ---
 
@@ -298,8 +298,8 @@ context = await browser.new_context(storage_state="auth.json")
 
 | Approach | Speed | Accuracy | Cost | Site Compatibility |
 |---|---|---|---|---|
-| DOM-only | Fastest (50-200ms/page) | 95%+ on standard sites | Cheapest | Poor on Canvas/PDF/custom widgets |
-| Vision-only (screenshot) | Slowest (1-3s) | ~70-80% on standard sites | Most expensive (image tokens) | Universal (any visual UI) |
+| DOM-only | Fastest (50-200ms/page) | 95%+ on standard sites | Grows with tree size (about 1,280 tokens at 5 KB) | Poor on Canvas/PDF/custom widgets |
+| Vision-only (screenshot) | Slowest (1-3s) | ~70-80% on standard sites | 500 to 2,000 image tokens per screenshot | Universal (any visual UI) |
 | Hybrid DOM+Vision | Medium (~500ms) | 95% standard + ~80% on hard sites | Mid | Best overall |
 | Computer Use (generic) | Slow (multi-second per action) | ~60-70% on web | High | Universal |
 | Stagehand semantic actions | Fast (DOM-first) | 90%+ | Mid | Excellent for natural language |
@@ -332,7 +332,7 @@ This single exponent explains the whole benchmark table. Nobody's research agent
 | Symbol | What it is |
 |--------|------------|
 | `p` | Per-step reliability. One click, one type, one extraction landing correctly |
-| `n` | Actions in the task. The Section 14 agent averages 15 and caps at `max_steps=25` |
+| `n` | Browser actions in the task. The model may request several per turn |
 | `p ^ n` | End-to-end task success. What a benchmark like BrowseComp or OSWorld actually reports |
 | `p = S^(1/n)` | The inverse. Given an observed task success `S`, the per-step reliability it implies |
 | `S` | Observed end-to-end success rate — the ~51.5% / ~1.9% BrowseComp figures above |
@@ -354,12 +354,12 @@ This single exponent explains the whole benchmark table. Nobody's research agent
 
   Now invert the BrowseComp scores, assuming n = 15 actions per task:
     Persistent search agent 51.5%  ->  p = 0.515 ^ (1/15) = 0.9567
-    Browsing access alone     1.9%  ->  p = 0.019 ^ (1/15) = 0.7679
+    Browsing access alone     1.9%  ->  p = 0.019 ^ (1/15) = 0.7678
 
   18.9 points of per-step reliability  ->  49.6 points of task success.
 ```
 
-**Why this reframes the "just add browsing" argument.** The gap between a persistent search agent and browsing access alone looks like a chasm — 51.5% vs 1.9%. Run it back through the exponent and the two approaches differ by 18.9 percentage points per action, not the ~50-point gulf the headline numbers suggest. Compounding is an amplifier: it makes real per-step edges look like architectural revolutions, which is exactly why marginal-seeming techniques (query reformulation on a dead end, verifying a claim before committing to it, backtracking out of a bad lead) pay off so disproportionately over a 15-plus-step research task. It also sets the engineering target — chasing `p` upward is worth far more than any single prompt-level trick, and shortening `n` is the other lever, which is what `max_actions_per_step` chaining buys you.
+**Why this reframes the "just add browsing" argument.** The gap between a persistent search agent and browsing access alone looks like a chasm — 51.5% vs 1.9%. Run it back through the exponent and the two approaches differ by 18.9 percentage points per action, not the ~50-point gulf the headline numbers suggest. Compounding is an amplifier: it makes real per-step edges look like architectural revolutions, which is exactly why marginal-seeming techniques (query reformulation on a dead end, verifying a claim before committing to it, backtracking out of a bad lead) pay off so disproportionately over a 15-plus-step research task. It also sets the engineering target — chasing `p` upward is worth far more than any single prompt-level trick, and reducing the actions a task needs also helps. `max_actions_per_step` can group actions into fewer model calls.
 
 ---
 
@@ -594,7 +594,7 @@ Portal recipe, one JSON config per supplier:
   "search_flow": "type SKU in search bar, click first result",
   "quantity_selector": "input[role='spinbutton', name='Quantity']",
   "submit_hint": "button named 'Place Order' or 'Confirm'",
-  "success_signal": "text containing 'Order #' OR 'Confirmation'",
+  "success_signals": ["Order #", "Confirmation"],
   "known_quirks": ["wait 3s after login for SSO redirect",
                    "quantity field resets on blur — tab away last"]
 }
@@ -626,7 +626,7 @@ class PortalRecipe:
     search_flow: str
     quantity_selector: str
     submit_hint: str
-    success_signal: str
+    success_signals: list[str]
     known_quirks: list[str] = field(default_factory=list)
 
     @classmethod
@@ -663,7 +663,7 @@ Steps:
 3. Search for SKU "{order.sku}" using: {recipe.search_flow}
 4. Enter quantity {order.quantity} in: {recipe.quantity_selector}
 5. Submit order using: {recipe.submit_hint}
-6. Verify success — look for: {recipe.success_signal}
+6. Look for any of these labels: {recipe.success_signals}
 7. Extract and report the order/confirmation number.
 
 Known quirks to handle:
@@ -694,20 +694,12 @@ If you cannot find the SKU after 2 searches, report "SKU_NOT_FOUND".
     if "SKU_NOT_FOUND" in final:
         return {"status": "sku_not_found", "order_id": order.order_id}
 
-    # Extract confirmation number via structured extraction
-    conf_num = _extract_confirmation(final)
     return {
-        "status": "success",
+        "status": "needs_verification",
         "order_id": order.order_id,
-        "confirmation_number": conf_num,
+        "agent_summary": final,
         "llm_cost_usd": _estimate_cost(result),
     }
-
-
-def _extract_confirmation(text: str) -> str:
-    import re
-    match = re.search(r"(?:Order|Confirmation|Ref)[\s#:]+([A-Z0-9\-]{6,20})", text, re.I)
-    return match.group(1) if match else "UNKNOWN"
 
 
 def _estimate_cost(result: Any) -> float:
@@ -718,7 +710,7 @@ def _estimate_cost(result: Any) -> float:
     return round((800 * avg_steps * 2 + 200 * avg_steps * 10) / 1e6, 4)
 ```
 
-**Read it like this.** "Each step of the agent buys one LLM turn — a page of accessibility tree in, a short action out — and the per-order bill is just that turn's price multiplied by how many steps the task takes."
+**Read it like this.** "Each step of the agent is one model turn — a page of accessibility tree in, a short action out — and the per-order bill is just that turn's price multiplied by how many steps the task takes."
 
 The whole cost model of a browser agent collapses into `steps × price_per_step`. That is why every cost control in Section 13 targets one of those two factors: DOM truncation and low-res screenshots shrink the price per step, while max-pages and max-steps caps bound the count.
 
@@ -726,44 +718,22 @@ The whole cost model of a browser agent collapses into `steps × price_per_step`
 |--------|------------|
 | `800` | Input tokens per step — the truncated accessibility tree plus recipe hints |
 | `200` | Output tokens per step — a short action sequence like "type SKU in search box" |
-| `3` / `15` | Sonnet pricing, dollars per 1M input / output tokens. Output is 5x the input rate |
-| `avg_steps = 15` | Actions per order, from login through confirmation. The `max_steps=25` cap is the ceiling, not the average |
-| `/ 1e9` | The scaling divisor in the code. Note the units below — dollars-per-1M-tokens requires `1e6` |
+| `2` / `10` | Assumed dollars per million input and output tokens |
+| `avg_steps = 15` | Assumed model turns per order for this cost estimate |
+| `/ 1e6` | Converts token counts to millions for these rates |
 
-**Walk one example.** One step, then one order, then one month:
-
-```
-  One step:
-    input    800 tok  x  $3  / 1M  =  $0.00240
-    output   200 tok  x  $15 / 1M  =  $0.00300   <- costs more from 4x fewer tokens
-    step total                     =  $0.00540
-
-  One order (15 steps):
-    input   12,000 tok  ->  $0.0360
-    output   3,000 tok  ->  $0.0450
-    order total         ->  $0.0810
-
-  One month, at 200 orders/day x 30 days = 6,000 orders:
-    LLM spend         6,000 x $0.0810  =  $486
-    remainder of the $640 reported     =  $154   (Browserbase sessions)
-    against the $800 budget ceiling    =  $160 headroom
-```
-
-**Output tokens dominate despite being 4x scarcer.** `$0.0450` of output against `$0.0360` of input, because the 5x price multiplier beats the 4x volume difference. This is the practical argument for terse action formats: a verbose reasoning trace on every step is billed at the expensive rate, and trimming 100 output tokens per step saves more than trimming 400 input tokens.
-
-**What turning on vision does to the budget.** The worker above sets `use_vision=False` deliberately. Adding a screenshot to every step costs 1,500 extra input tokens:
+**Walk one example.** At the sample rates, 800 input tokens cost $0.0016 and 200 output tokens cost $0.0020 per turn. Fifteen turns cost $0.054 per order.
 
 ```
-  DOM only          $0.00540/step  ->  $0.0810/order  ->  $486/month
-  vision @ 20%      $0.00630/step  ->  $0.0945/order  ->  $567/month
-  vision every step $0.00990/step  ->  $0.1485/order  ->  $891/month   <- over budget
+  200 orders/day x 30 days = 6,000 orders
+  baseline model cost      = $324
+  remainder of $640 total  = $316
+  headroom against $800    = $160
 ```
 
-The hybrid discipline from Section 8 — vision on only 10-20% of steps — is what keeps the design inside the `$800` ceiling. Vision on every step blows it by `$91` before a single Browserbase session is billed.
+With 1,500 extra input tokens per screenshot, one image costs $0.003. At 15 turns per order, adding images to 20% of turns raises the estimate to $0.063 per order and $378 per month. Images on every turn raise it to $0.099 per order and $594 per month. If the other $316 in costs stays fixed, those cases total $694 and $910.
 
-**A units note on the code.** The divisor has to be `1e6`, not `1e9`: prices are quoted per 1M tokens, so `(800 * 15 * 3 + 200 * 15 * 15) / 1e6 = 81000 / 1e6 = $0.081`, matching the figure derived above. Using `1e9` returns `$0.000081`, which `round(..., 4)` flattens to `$0.0001` — a 1000x under-report. This is the classic per-1M-vs-per-token units slip, and it is worth checking before wiring any cost estimator to a budget alarm, since a per-task kill switch fed by the wrong number would never fire.
-
-Block 2 — Session refresh and orchestrator (production concern):
+Block 2 shows session refresh and order dispatch. The global semaphore caps order agents. The refresh check runs before the semaphore.
 
 ```python
 from __future__ import annotations
@@ -779,7 +749,7 @@ from playwright.async_api import async_playwright
 class SessionManager:
     """
     Manages per-portal browser sessions. Sessions expire after 8 hours
-    (portal SSO timeout). Refresh automatically before expiry.
+    (portal SSO timeout). The orchestrator checks freshness when an order arrives.
     Credentials pulled from AWS Secrets Manager — never from LLM context.
     """
 
@@ -860,7 +830,7 @@ Block 3 — BROKEN -> FIX: flaky DOM selection and verification gap:
 
 ```python
 from __future__ import annotations
-from playwright.async_api import Page
+from playwright.async_api import Page, TimeoutError as PlaywrightTimeoutError
 
 
 # BROKEN: Hard-coded CSS selector for quantity field.
@@ -913,34 +883,38 @@ async def broken_submit(page: Page) -> str:
     return "assumed_success"
 
 
-# FIX: After submit, wait for and verify the success signal explicitly.
-# Screenshot the confirmation page and send to Claude for OCR verification.
 async def fixed_submit_and_verify(
     page: Page,
-    success_signal: str,
+    success_signals: list[str],
     timeout_ms: int = 30_000,
 ) -> dict[str, str]:
-    await page.click("button:has-text('Place Order')")
+    import re
 
+    labels = "|".join(re.escape(s.rstrip(" #:")) for s in success_signals)
+    pattern = re.compile(rf"(?:{labels})[\s#:]+([A-Z0-9-]{{6,20}})", re.I)
+    # Numbers already on the page belong to earlier orders
+    before = pattern.findall(await page.locator("body").inner_text())
+
+    await page.click("button:has-text('Place Order')")
     try:
-        # Wait for success indicator
-        await page.wait_for_selector(
-            f"text={success_signal.split(' OR ')[0]}",
+        await page.wait_for_function(
+            "([src, before]) => [...(document.body?.innerText ?? '')"
+            ".matchAll(new RegExp(src, 'gi'))].some(m => !before.includes(m[1]))",
+            arg=[pattern.pattern, before],
             timeout=timeout_ms,
         )
-    except Exception:
-        # Take screenshot for debugging even on failure
+    except PlaywrightTimeoutError:
         screenshot = await page.screenshot(full_page=True)
-        return {"status": "timeout", "screenshot_bytes": screenshot.hex()}
+        return {"status": "manual_review", "reason": "timeout", "screenshot_bytes": screenshot.hex()}
 
-    confirmation_text = await page.text_content("body") or ""
-    import re
-    match = re.search(r"(?:Order|Confirmation)[\s#:]+([A-Z0-9\-]{6,20})", confirmation_text, re.I)
-    return {
-        "status": "success",
-        "confirmation_number": match.group(1) if match else "PARSE_ERROR",
-    }
+    confirmation_text = await page.locator("body").inner_text()
+    new = [n for n in pattern.findall(confirmation_text) if n not in before]
+    if not new:
+        return {"status": "manual_review", "reason": "PARSE_ERROR"}
+    return {"status": "success", "confirmation_number": new[0]}
 ```
+
+Block 1 returns a summary for verification. Block 3 shows a separate submit-and-verify flow that reads the portal page.
 
 **Pitfall 1 — Session expiry mid-task causing silent re-login loop:**
 
@@ -986,7 +960,7 @@ def fixed_extract(dom_text: str) -> str:
 async def broken_parallel_all(orders: list[Any]) -> list[Any]:
     return await asyncio.gather(*[run_portal_agent(o, ...) for o in orders])
 
-# FIX: per-portal semaphore + inter-request delay.
+# Limit concurrent orders per portal.
 import asyncio
 async def fixed_rate_limited(orders: list[Any], per_portal_limit: int = 3) -> list[Any]:
     portal_sems: dict[str, asyncio.Semaphore] = {}
@@ -998,7 +972,7 @@ async def fixed_rate_limited(orders: list[Any], per_portal_limit: int = 3) -> li
         async with portal_sems[pid]:
             r = await run_portal_agent(order, ...)
             results.append(r)
-            await asyncio.sleep(2)  # 2s between requests per portal
+            await asyncio.sleep(2)
     await asyncio.gather(*[run(o) for o in orders])
     return results
 ```
@@ -1007,7 +981,7 @@ async def fixed_rate_limited(orders: list[Any], per_portal_limit: int = 3) -> li
 
 | Metric | Before (manual) | After (browser agent) |
 |--------|-----------------|----------------------|
-| Orders processed/day | 200 (4 FTE × 50 orders) | 200 fully automated |
+| Orders processed/day | 200 (4 FTE × 50 orders) | 200 processed, about 197 without human review |
 | Avg time per order | 4 min manual | 38 sec (p50) / 82 sec (p99) |
 | First-try success rate | 99% (human catches errors) | 93.1% |
 | Retry success rate | — | 5.2% (1 retry) |
@@ -1047,11 +1021,11 @@ Reading the rows as a partition rather than as independent statistics is what tu
   Implied per-step reliability at 15 actions per order:
     p = 0.931 ^ (1/15) = 0.99524
 
-  What that same 99.524% per-step delivers at other task lengths:
+  What the unrounded per-action value delivers at other task lengths:
     n =  5  ->  0.9764
-    n = 10  ->  0.9534
-    n = 15  ->  0.9304     <- matches the observed 93.1%
-    n = 25  ->  0.8876     <- the max_steps cap, well under target
+    n = 10  ->  0.9535
+    n = 15  ->  0.9310
+    n = 25  ->  0.8877
 
   Per-step reliability required to hold 90% end-to-end:
     n = 10  ->  p >= 0.98952
@@ -1059,12 +1033,12 @@ Reading the rows as a partition rather than as independent statistics is what tu
     n = 25  ->  p >= 0.99579
 ```
 
-**This is why the retry is worth more than tuning the agent.** Going from 93.1% to 98.3% end-to-end via one retry would otherwise demand pushing per-step reliability from 0.99524 to about 0.99885 — chasing the last thousandth of a percent on every click. Re-running a cheap 15-step task is `$0.081`; engineering that reliability gain is not. The escalation path matters for the same reason: the residual 1.7% is dominated by CAPTCHAs, which no amount of per-step accuracy fixes.
+**This is why the retry is worth more than tuning the agent.** Going from 93.1% to 98.3% end-to-end via one retry would otherwise demand pushing per-step reliability from about 0.99524 to 0.99886, an increase of 0.36 percentage points. At the modeled rates, an extra 15-turn run costs `$0.054`; engineering that reliability gain is not. The escalation path matters for the same reason: the residual 1.7% is dominated by CAPTCHAs, which no amount of per-step accuracy fixes.
 
 **The throughput budget.** The concurrency numbers are also multiplicative, and they disagree with each other:
 
 ```
-  Per-order wall time  =  38 s (p50)  +  2 s inter-request delay  =  40 s
+  Per-order wall time  =  38 s (p50)  +  2 s slot hold  =  40 s
 
   Per-portal view -- 12 portals x 3 concurrent = 36 slots:
     200 orders / 36 slots  =  5.6 rounds  ->  5.6 x 40 s  =   222 s  =  3.7 min
@@ -1073,7 +1047,7 @@ Reading the rows as a partition rather than as independent statistics is what tu
     200 orders /  6 slots  = 33.3 rounds  -> 33.3 x 40 s  = 1,333 s  = 22.2 min
 ```
 
-The per-portal semaphores are not the binding constraint — the orchestrator's global `max_concurrent=6` is, and it is nearly 6x slower than the per-portal capacity suggests. Note also that the p99 of 82 s sits only 8 s under the 90 s SLA, so the `2 s` politeness delay is already consuming a tenth of the error budget. Raising the global cap toward 36 is the cheap win here, bounded by how many concurrent Browserbase sessions the plan allows.
+The global cap of six slots limits this estimate. The 40 s figure assumes `orchestrate_orders` is combined with `fixed_rate_limited`, because the orchestrator alone has no hold. The two-second hold applies to one worker slot after its order. Other portal workers can still start requests during that hold. If two seconds count toward end-to-end latency, they use one quarter of the eight seconds between the 82s p99 and the 90s target.
 
 **Interview Q&As:**
 
@@ -1084,13 +1058,13 @@ Accessibility trees are 10-100x smaller than raw HTML, containing only semantic 
 Three-tier strategy: (1) Prevention — use Browserbase's stealth-mode browsers and residential proxy rotation to reduce CAPTCHA triggering by 70-80%; (2) Automated solving — integrate 2captcha or CapSolver APIs when CAPTCHAs do appear; the agent pauses, sends the CAPTCHA image, gets the solution token, injects it; (3) Human escalation — if automated solving fails or the CAPTCHA type is unsupported, surface to a human operator via a notification queue; the human solves it in a live session, the agent resumes. Costs: 2captcha charges ~$2/1000 CAPTCHAs; human escalation costs ~$1-2 per incident.
 
 **Q: What is the trade-off between DOM extraction and vision-based navigation?**
-DOM extraction is faster (50-200ms per page vs 1-3s for vision), uses fewer tokens (5KB text vs 500-2000 tokens for screenshot analysis), and achieves higher accuracy on standard HTML/React sites (90-95% vs 70-80%). Vision handles opaque UIs — Canvas-based apps, PDF viewers, custom-rendered widgets — where DOM extraction returns empty or meaningless content. Hybrid agents use DOM first and fall back to vision only when DOM content is insufficient, achieving the best of both while minimizing vision usage to 10-20% of steps.
+In this example, DOM extraction takes 50 to 200ms per page versus 1 to 3s for vision. The tree uses about 1,280 tokens for 5 KiB of text. Screenshots range from 500 to 2,000 tokens. Vision handles opaque UIs — Canvas-based apps, PDF viewers, custom-rendered widgets — where DOM extraction returns empty or meaningless content. Hybrid agents use DOM first and fall back to vision only when DOM content is insufficient, achieving the best of both while minimizing vision usage to 10-20% of steps.
 
 **Q: How do you make browser agents resilient to portal UI changes between deploys?**
 Three techniques: (1) Semantic selectors — use `get_by_role("button", name="Place Order")` instead of `#btn-1234`; accessible names are far more stable than CSS IDs. (2) Recipe hints — store site-specific wait conditions and selector hints in JSON recipes, update when the portal changes. (3) Verification after every action — if the page state after an action does not match expectations, the agent retries with a different approach rather than silently proceeding. Monitoring the agent run logs and reviewing screenshots for failing sessions catches UI drift within hours.
 
 **Q: Why cap concurrent browser sessions per portal rather than maximizing parallelism?**
-Supplier portals implement rate limiting (typically 5-20 requests per minute per IP or session). Exceeding these limits triggers 429 responses, IP blocks, or CAPTCHA walls that affect all concurrent sessions for that portal simultaneously. Per-portal semaphores (2-4 concurrent sessions) with inter-request delays (1-3 seconds) stay within portal rate limits while still achieving meaningful throughput — 200 orders across 12 portals at 3 concurrent each processes all orders in under 20 minutes.
+Supplier portals implement rate limiting (typically 5-20 requests per minute per IP or session). Exceeding these limits triggers 429 responses, IP blocks, or CAPTCHA walls that affect all concurrent sessions for that portal simultaneously. Per-portal semaphores cap concurrent sessions. Enforce request rates separately if the supplier limits requests per minute.
 
 **Q: How do you verify that an order was actually placed versus the agent mistakenly thinking it succeeded?**
 Two verification layers: (1) DOM verification — regex-search the actual page DOM text for the confirmation pattern (order number, PO number) rather than trusting the LLM's text summary; if no match found, status is PARSE_ERROR requiring human review. (2) Screenshot verification — take a full-page screenshot of the confirmation page and store in S3 with the order record; a daily reconciliation job cross-references confirmed orders in the portal's email confirmations against the screenshot archive, catching any cases where the agent misread the page.

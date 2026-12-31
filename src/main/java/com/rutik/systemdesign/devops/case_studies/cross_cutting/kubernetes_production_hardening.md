@@ -29,7 +29,7 @@ This file is the shared reference that the DevOps case studies — `design_kuber
 
 **Why it matters**: An unbounded pod can consume a node's entire memory and trigger an OOM cascade that evicts Guaranteed neighbors. A missing readiness probe sends traffic to a pod that's still loading caches, producing 503s during every deploy. A missing PDB lets a routine `kubectl drain` take all 3 replicas of a service offline at once. These are not edge cases — they are the most common Kubernetes incidents in production.
 
-**Key insight**: **QoS class is not something you set — it is derived from how you set requests and limits, and it silently determines who dies first under pressure.** A pod where every container has `requests == limits` for both CPU and memory becomes Guaranteed and is the last to be OOM-evicted; a pod with no requests at all becomes BestEffort and is the first to go. Most teams discover their critical service was BestEffort only after the kernel kills it.
+**Key insight**: Kubernetes derives QoS from requests and limits. A pod is Guaranteed when every container has equal CPU requests and limits and equal memory requests and limits. A pod is BestEffort when no container sets any CPU or memory request or limit. For node memory pressure, the kubelet ranks pods by whether they exceed their requests, then by priority, then by usage relative to requests.
 
 ---
 
@@ -55,11 +55,11 @@ This file is the shared reference that the DevOps case studies — `design_kuber
 
 **QoS classes** (derived, not declared):
 
-| QoS Class | Condition | Eviction order under node memory pressure |
+| QoS Class | Condition | Effect of memory requests under node pressure |
 |-----------|-----------|-------------------------------------------|
-| Guaranteed | Every container: `requests == limits` for both CPU and memory | Evicted last |
-| Burstable | At least one container has a request or limit, but not Guaranteed | Evicted second |
-| BestEffort | No container sets any request or limit | Evicted first |
+| Guaranteed | Every container: `requests == limits` for both CPU and memory | Within its request while within its limit |
+| Burstable | At least one container has a request or limit, but not Guaranteed | Earlier group if usage exceeds its request |
+| BestEffort | No container sets any request or limit | Any memory use exceeds its request of zero |
 
 **Probe types**:
 
@@ -97,11 +97,10 @@ flowchart LR
 
     subgraph HostNode["Node: 16 GiB allocatable"]
         direction TB
-        P1("BestEffort pod<br/>no requests/limits<br/>1st killed")
-        P2("Burstable pod<br/>req 512Mi / lim 2Gi<br/>2nd, if over request")
+        P1("BestEffort pod<br/>no requests/limits<br/>over request if using memory")
+        P2("Burstable pod<br/>req 512Mi / lim 2Gi<br/>earlier group if over request")
         P3("Burstable pod<br/>req 1Gi, no limit")
-        P4("Guaranteed pod<br/>req == lim 4Gi<br/>last killed")
-        P1 --> P2 --> P3 --> P4
+        P4("Guaranteed pod<br/>req == lim 4Gi<br/>within request if below limit")
     end
 
     HostNode --> Pressure{"pressure<br/>source?"}
@@ -117,7 +116,7 @@ flowchart LR
     class EvictPod,OOMKill lossN
 ```
 
-*A per-container OOMKill and a node-level kubelet eviction are two independent kill paths: the kernel's cgroup OOM killer fires the instant one container exceeds its own limit, while the kubelet evicts whole pods in QoS order — BestEffort first, Burstable-over-request second, Guaranteed last — only once the node's 16 GiB allocatable itself runs low.*
+*A container can hit its own memory limit. Under node memory pressure, the kubelet first considers pods above their requests, including both BestEffort and Burstable pods.*
 
 ```mermaid
 stateDiagram-v2
@@ -206,7 +205,7 @@ xychart-beta
 
 ## 6. How It Works — Detailed Mechanics
 
-**OOMKill mechanics.** Each container's memory limit becomes a cgroup `memory.max` (cgroup v2) / `memory.limit_in_bytes` (v1). When the container's resident memory exceeds the limit, the kernel's OOM killer fires *inside that cgroup* and kills the largest process — usually PID 1 — producing exit code 137 (128 + SIGKILL 9). This is per-container and unrelated to node pressure. Separately, when the *node* runs low on allocatable memory, the kubelet evicts whole pods in QoS+priority order (BestEffort → Burstable over request → Guaranteed). A Guaranteed pod can still be OOMKilled if its own process exceeds its own limit.
+**OOMKill mechanics.** Each container's memory limit becomes a cgroup `memory.max` (cgroup v2) / `memory.limit_in_bytes` (v1). When the container's resident memory exceeds the limit, the kernel's OOM killer fires *inside that cgroup* and kills the largest process — usually PID 1 — producing exit code 137 (128 + SIGKILL 9). This is per-container and unrelated to node pressure. Separately, when the *node* runs low on allocatable memory, the kubelet evicts whole pods by whether they exceed their requests, then by priority, then by usage relative to requests. A Guaranteed pod can still be OOMKilled if its own process exceeds its own limit.
 
 ```yaml
 apiVersion: apps/v1
@@ -249,7 +248,7 @@ spec:
 
 Because CPU is set on requests only and memory request equals limit, this pod is **Burstable** (CPU has request but no limit). To make it Guaranteed you would also set `cpu` under `limits` equal to its request — accepting potential CFS throttling.
 
-**Probe timing math.** Time-to-restart on liveness failure = `failureThreshold × periodSeconds`. `initialDelaySeconds` counts once, from the container start, so it adds nothing to a later hang. With the values above (failureThreshold 3, periodSeconds 10), a wedged container is restarted ~30 seconds after it stops responding. Readiness removal from endpoints uses the same formula; with periodSeconds 10 / failureThreshold 3 a pod stops receiving new traffic ~30s after it goes unready.
+**Probe timing math.** The initial delay applies at container startup. With `periodSeconds: 10` and `failureThreshold: 3`, three immediate failures at 0s, 10s, and 20s trigger a restart after the third failure. Time from the actual hang also depends on when the next probe starts, how long it takes, and the container shutdown grace period. Readiness marks the pod unready after its configured failure threshold.
 
 **Graceful shutdown in Go** — the app must trap SIGTERM:
 
@@ -301,7 +300,7 @@ topologySpreadConstraints:
 
 With 3 replicas across 3 zones and `maxSkew: 1`, the scheduler refuses to place 2 replicas in one zone while another zone has 0 — so a single-AZ outage loses at most 1 of 3.
 
-**The 110 pods/node default.** The kubelet `--max-pods` defaults to **110**. On AWS VPC-CNI the practical ceiling is also bounded by ENI IP capacity (e.g., an `m5.large` supports ~29 IPs without prefix delegation). Scheduling more pods than IPs available leaves pods `ContainerCreating` with `failed to assign an IP address`.
+**The 110 pods/node default.** The kubelet `--max-pods` defaults to **110**. On AWS VPC-CNI the practical ceiling is also bounded by ENI IP capacity (e.g., an `m5.large` has 27 pod IP slots and two slots for host-network pods without prefix delegation). Scheduling more pods than IPs available leaves pods `ContainerCreating` with `failed to assign an IP address`.
 
 ---
 
@@ -365,12 +364,11 @@ With 3 replicas across 3 zones and `maxSkew: 1`, the scheduler refuses to place 
 
 5. **Forgetting the endpoint-removal race.** SIGTERM arrives before the endpoints controller finishes removing the pod, so in-flight requests hit a closing server. The `preStop sleep 5` absorbs this.
 
-**BROKEN → FIX**: a "Guaranteed critical service" that is actually BestEffort and OOM-evicted first.
+**BROKEN → FIX**: a "Guaranteed critical service" that is actually BestEffort and a candidate for node-pressure eviction.
 
 ```yaml
 # BROKEN: ops believes this is protected, but it sets NO requests/limits.
-# QoS = BestEffort -> kubelet evicts it FIRST under node memory pressure,
-# and it has no readiness probe -> serves 503s during rollout.
+# BestEffort pods exceed their memory request if they use any memory.
 apiVersion: apps/v1
 kind: Deployment
 metadata: { name: payments-api }
@@ -389,9 +387,7 @@ spec:
 ```
 
 ```yaml
-# FIX: explicit memory req==lim (Guaranteed-capable), CPU request only,
-# readiness gates traffic, liveness is a cheap self-check (no DB),
-# startup probe covers warmup so liveness never fires during boot.
+# Equal CPU and memory requests and limits give this pod Guaranteed QoS.
 apiVersion: apps/v1
 kind: Deployment
 metadata: { name: payments-api }
@@ -441,10 +437,10 @@ spec:
 ## 12. Interview Questions with Answers
 
 **Q: How is a pod's QoS class determined, and why does it matter?**
-QoS is derived, not declared: Guaranteed requires every container to set `requests == limits` for both CPU and memory; BestEffort sets none; everything else is Burstable. It matters because the kubelet evicts pods in BestEffort → Burstable (over request) → Guaranteed order under node memory pressure, so QoS silently decides who dies first. Make your critical services Guaranteed (or at least Burstable with a generous memory request) so they survive node pressure.
+Guaranteed requires equal CPU and memory requests and limits for every container. BestEffort requires all those fields to be absent. Other pods are Burstable. For node memory pressure, the kubelet ranks by usage above requests, then by priority, then by usage relative to requests.
 
 **Q: What is the difference between an OOMKill and a kubelet eviction?**
-An OOMKill is per-container: the kernel's cgroup OOM killer fires when that container's memory exceeds its own limit, producing exit code 137, independent of node state. A kubelet eviction is node-level: when allocatable memory runs low, the kubelet evicts whole pods in QoS order to reclaim memory. A Guaranteed pod is immune to eviction-due-to-others but can still OOMKill itself if its process exceeds its own limit, so right-sizing the limit still matters.
+An OOMKill is per-container: the kernel's cgroup OOM killer fires when that container's memory exceeds its own limit, producing exit code 137, independent of node state. A kubelet eviction is node-level: when allocatable memory runs low, the kubelet evicts whole pods to reclaim memory. It checks whether pods exceed requests before it considers priority and usage relative to requests. A Guaranteed pod can still face eviction or hit its own memory limit.
 
 **Q: Why might you deliberately omit CPU limits?**
 Because CPU is compressible and a CPU limit triggers CFS (Completely Fair Scheduler) throttling that can add tail latency even when the node has idle cores, due to how the kernel accounts quota in 100ms periods. Netflix and others found p99 spikes from this on cgroup v1. Set CPU requests for scheduling fairness and omit limits for latency-sensitive services unless a hard multi-tenant SLA requires capping.
@@ -548,7 +544,7 @@ spec:
           image: ledger-api:4.2
           resources:
             requests: { cpu: "1", memory: "2Gi" }
-            limits:   { cpu: "1", memory: "2Gi" }   # Guaranteed -> evicted last
+            limits:   { cpu: "1", memory: "2Gi" }
           readinessProbe:
             httpGet: { path: /healthz/ready, port: 8080 }
             periodSeconds: 10
@@ -585,6 +581,6 @@ spec:
       max:            { memory: "2Gi" }
 ```
 
-**Outcome**: ledger-api became Guaranteed (survives node pressure), the PDB blocked the drain from taking the second replica until a replacement scheduled in another zone, and the analytics namespace was walled in twice: the LimitRange's 2Gi per-container maximum meant the leak OOMKilled itself at 2Gi instead of reaching 12, and the 8Gi namespace quota bounded the aggregate regardless of how many pods it spawned. The next quarter saw zero eviction-driven outages of regulated services.
+**Outcome**: ledger-api became Guaranteed with a 2Gi memory request, the PDB blocked the drain from taking the second replica until a replacement scheduled in another zone, and the analytics namespace was walled in twice: the LimitRange injected a 512Mi limit, so the leaking container hit that limit, and the 8Gi namespace quota bounded the aggregate regardless of how many pods it spawned. The next quarter saw zero eviction-driven outages of regulated services.
 
 For the admission-control and RBAC layers that prevented future un-hardened deployments, see [`../../kubernetes_security/kubernetes_security.md`](../../kubernetes_security/kubernetes_security.md); for how the cluster autoscaler interacts with PDBs during scale-down, see [`../../kubernetes_scheduling_and_autoscaling/kubernetes_scheduling_and_autoscaling.md`](../../kubernetes_scheduling_and_autoscaling/kubernetes_scheduling_and_autoscaling.md).

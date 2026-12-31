@@ -327,10 +327,10 @@ for (String word : words) {
 }
 // Each put() boxes the int, each get()+operation unboxes and reboxes
 
-// FAST: use compute() to avoid double lookup
+// FAST: use merge() to avoid double lookup
 Map<String, Integer> map = new HashMap<>();
 for (String word : words) {
-    map.merge(word, 1, Integer::sum);  // atomic merge; still boxes but single call
+    map.merge(word, 1, Integer::sum);  // one lookup; still boxes the count
 }
 
 // FASTEST: primitive map (Eclipse Collections or Trove) for int values
@@ -356,7 +356,8 @@ WHY ArrayList beats LinkedList for sequential iteration (same O(n)):
     accessing list[0]: load 64-byte cache line containing elements 0-15 (4B refs × 16)
     accessing list[1]: ALREADY IN L1 CACHE (same cache line)
     ...list[15]: 15 accesses at ~4 cycles, 1 cache miss at first access
-    Effective cost: ~4 cycles per element
+    Effective cost: ~4 cycles per reference
+    The Integer objects lie elsewhere; both lists pay that extra access (int[] does not)
 
   LinkedList<Integer> (scattered):
     each Node = {value, prev, next} = ~24 bytes header + pointers
@@ -364,7 +365,7 @@ WHY ArrayList beats LinkedList for sequential iteration (same O(n)):
     accessing node.next: L1 miss -> L2 miss -> L3 miss -> RAM
     Effective cost per element: ~200 cycles (RAM access)
 
-  Result: for 1M integers, ArrayList sequential iteration is 50-100x faster than LinkedList.
+  Result: for 1M elements, ArrayList reads its references 12-50x faster than LinkedList.
   This applies even though both are O(n) — O notation ignores constants.
 
 Practical implications:
@@ -413,7 +414,7 @@ is which level of the hierarchy each step lands in.
 
 The two ratios are the honest bracket. 50x is what you get once the hardware prefetcher
 recognizes the linear scan and has the next line resident before you ask for it, which is
-the case the module's "~4 cycles per element" figure assumes; 12x is the pessimistic
+the case the module's "~4 cycles per reference" figure assumes; 12x is the pessimistic
 no-prefetch bound where every 16th element eats a full DRAM trip. The prefetcher works for
 `ArrayList` and cannot work for `LinkedList` — it has no way to guess the next node's
 address until the current node is loaded, which is the whole reason the gap is measured in
@@ -551,7 +552,7 @@ GraalVM native image compiles ALL code AOT (ahead-of-time): zero warmup and the 
 | Pre-sizing collections | Fewer resizes | Wasted memory if over-estimated |
 | Object pooling | Reduced GC | Complex lifecycle, thread safety |
 | Primitive arrays over boxing | Cache-friendly, no GC | Less flexible |
-| String.intern() | String pool reuse | Global lock contention; permgen/metaspace pressure |
+| String.intern() | String pool reuse | A VM call per lookup; a shared table that GC must clean |
 | LongAdder over AtomicLong | 10-20x faster under contention | sum() is not atomic with respect to increments |
 
 ---
@@ -577,13 +578,13 @@ GraalVM native image compiles ALL code AOT (ahead-of-time): zero warmup and the 
 ## 10. Common Pitfalls
 
 ### War Story 1: Thread pool sized too small — CPU underutilization
-An I/O-bound service used `Executors.newFixedThreadPool(8)` on a 32-core machine. With each request spending 90% time waiting for DB, only 8 concurrent requests could run. Fix: `pool_size = 32 × (1 + 9) = 320` threads (or virtual threads). Throughput increased 4×.
+An I/O-bound service used `Executors.newFixedThreadPool(8)` on a 32-core machine. With each request spending 90% time waiting for DB, only 8 concurrent requests could run. Fix: `pool_size = 32 × (1 + 9) = 320` threads (or virtual threads). Throughput increased 4×, not the 40× of the thread counts, because the database connection pool (32 connections) became the next limit.
 
 ### War Story 2: Dead code elimination invalidates benchmark
 A developer wrote a benchmark that computed a hash but didn't return or use the result. The JIT eliminated the entire computation. The benchmark showed 0 ns/op — unrealistically fast. **Fix**: return the result from the `@Benchmark` method, or use `Blackhole.consume()`.
 
-### War Story 3: `String.intern()` causing global lock contention
-A service used `intern()` extensively to deduplicate strings in a cache. Under load, all threads contended on the String pool's global lock. **Fix**: Use a `ConcurrentHashMap<String, String>` for manual deduplication — much lower contention.
+### War Story 3: `String.intern()` on a hot path
+A service used `intern()` extensively to deduplicate strings in a cache. Under load, the profile showed the threads in the JVM's string table, because every `intern()` is a native call into the VM. **Fix**: A bounded application cache can keep the lookup in Java. A plain `ConcurrentHashMap` retains its keys and values until the application removes them.
 
 ### War Story 4: Object pooling hurting performance
 A team added an object pool for their DTO objects, believing they'd reduce GC pressure. The pool used synchronized access (lock contention) and the TLAB-allocated short-lived objects it replaced cost nearly nothing to GC anyway. Pool overhead exceeded benefit. **Fix**: Remove the pool; let the GC do its job; profile first. This is the exact trap [Effective Java Item 6: "Avoid creating unnecessary objects"] warns against in the other direction — Bloch calls out object pooling as a bad idea for anything but genuinely expensive objects, precisely because a modern generational GC already handles small, short-lived objects cheaply.
@@ -672,9 +673,9 @@ With `-Xlog:gc*`, look for: (1) "Pause Young" (minor GC): normal, should be <50m
 Shallow heap: memory consumed by the object itself — its fields' total size (excluding referenced objects). `ArrayList` shallow heap = ~40 bytes (header + length + elementData reference), not counting the array. Retained heap: the total memory that would be freed if this object were GC'd — the object plus all objects exclusively reachable through it. `ArrayList` with 1000 String elements: retained heap = 40B (ArrayList) + array size + 1000 × String sizes. In Eclipse MAT, retained heap is the key metric for identifying leak culprits: high retained heap = deleting this object frees a lot.
 
 **Q11: How does CPU cache architecture explain why `ArrayList` is faster than `LinkedList` for sequential iteration?**
-**Short:** ArrayList's contiguous array loads cache-friendly lines, while LinkedList's scattered nodes miss cache constantly.
+**Short:** ArrayList reads adjacent references from one cache line, while LinkedList follows pointers between nodes.
 
-`ArrayList` stores elements in a contiguous `Object[]` array. Reading sequentially loads 64-byte cache lines, each containing ~16 object references (4B each with compressed oops). Subsequent reads hit L1 cache (~4 cycles). `LinkedList` stores each element in a `Node` object (object header + value + prev/next pointers = ~24 bytes + header). Each `node.next` pointer points to a heap-allocated `Node` at an arbitrary address — a different cache line in a different memory location. Accessing it requires: L1 miss → L2 miss → L3 miss → RAM (~200 cycles). For 1M elements: `ArrayList` traversal ≈ 4M cycles; `LinkedList` traversal ≈ 200M cycles (50x slower). This is why O(n) complexity is the same but real-world performance differs by orders of magnitude.
+`ArrayList` stores elements in a contiguous `Object[]` array. Reading sequentially loads 64-byte cache lines, each containing ~16 object references (4B each with compressed oops). In this model, reading `ArrayList` references takes 4 to 16.25 cycles per reference, depending on prefetching. Following a scattered `LinkedList` node takes about 200 cycles if the load goes to RAM. Both lists still need to load the boxed values.
 
 **Q12: What is the JIT inline threshold and how does a megamorphic call site prevent optimization?**
 **Short:** The JIT can't inline a megamorphic call site because it would need every possible receiver implementation.
@@ -724,7 +725,7 @@ A JVM safepoint is a global stop where every thread pauses at a poll point, whic
 5. **Use JMH for any benchmark** — never measure with `System.currentTimeMillis()`.
 6. **Use `StringBuilder`** for string concatenation in loops; single-line `+` is fine.
 7. **Pre-size collections** when you know the expected size — `new HashMap<>(expectedSize * 2)`.
-8. **Avoid `String.intern()`** in high-throughput paths — use `ConcurrentHashMap` deduplication instead.
+8. **Use a bounded cache** for string deduplication when `String.intern()` is a measured bottleneck.
 9. **Use `@Contended`** for shared counters in performance-critical concurrent code.
 10. **Profile before optimizing** — the hotspot is almost always somewhere surprising.
 
@@ -734,7 +735,7 @@ A JVM safepoint is a global stop where every thread pauses at a poll point, whic
 
 ### Tuning a Financial Risk Engine: 45s -> 4s per Batch (Java 25 LTS)
 
-**Scenario.** A nightly Value-at-Risk (VaR) service revalues a portfolio of **10M positions** per batch. The original implementation took **45 seconds** per batch; with 600 batches across desks the nightly window blew past its SLA. Target hardware: 16-core x86-64, each core with a **32 KB L1 data cache** and **64-byte cache lines**, 32 GB heap on Java 25 with G1GC (`-XX:MaxGCPauseMillis=200`). After profiling-driven changes — JMH validation, struct-of-arrays layout, eliminating `BigDecimal` in the hot loop, and devirtualizing a megamorphic callsite — the batch dropped to **4 seconds**, a 10x improvement, with full-GC pauses gone.
+**Scenario.** A nightly Value-at-Risk (VaR) service revalues a portfolio of **10M positions** per batch. The original implementation took **45 seconds** per batch; with 600 batches across desks the nightly window blew past its SLA. Target hardware: 16-core x86-64, each core with a **32 KB L1 data cache** and **64-byte cache lines**, 32 GB heap on Java 25 with G1GC (`-XX:MaxGCPauseMillis=200`). After profiling-driven changes — JMH validation, struct-of-arrays layout, eliminating `BigDecimal` in the hot loop, and devirtualizing a megamorphic callsite — the batch dropped to 4 seconds, about 11 times as fast, with full-GC pauses gone.
 
 ```mermaid
 xychart-beta
@@ -744,7 +745,7 @@ xychart-beta
     bar [45, 4]
 ```
 
-Breakdown of the ~11x gain: `BigDecimal` -> `long` cents ~3.0x (allocation + arithmetic); AoS -> SoA cache layout ~2.0x (L1/L2 hit rate); devirtualize `instanceof` callsite ~1.4x (JIT inlining restored); G1 IHOP + region sizing removes 2.5s of full-GC stalls.
+Breakdown of the ~11x gain: `BigDecimal` -> `long` cents ~3.0x (allocation + arithmetic); AoS -> SoA cache layout ~2.0x (L1/L2 hit rate); devirtualize the megamorphic callsite ~1.4x (JIT inlining restored); G1 IHOP + region sizing removes a 1.4s full-GC stall from each batch.
 
 ### Step 1 — Measure With JMH, Not a Stopwatch
 
@@ -805,27 +806,23 @@ for (int i = 0; i < notionalCents.length; i++)
 // Measured: L1d miss rate 38% -> 4% (perf stat); loop wall time ~2x faster.
 ```
 
-### Step 3 — A Megamorphic instanceof Defeating JIT Inlining
+### Step 3 — A Megamorphic Call Site Defeating JIT Inlining
 
-A pricing dispatch used `instanceof` chains. With 5+ concrete types hitting one callsite, the call became **megamorphic**, the JIT stopped inlining, and the method exceeded the **325-bytecode inlining threshold** so it never inlined upward either.
+The batch loop called `x.price()` on a mixed list. With 5+ concrete types hitting one callsite, the call became **megamorphic**, and the JIT stopped inlining the pricing code into the loop.
 
 ```java
-// BROKEN: megamorphic callsite. JIT cannot speculate a single target; deoptimizes.
-double price(Instrument x) {
-    if (x instanceof Bond b)        return priceBond(b);
-    else if (x instanceof Swap s)   return priceSwap(s);
-    else if (x instanceof Option o) return priceOption(o);   // 5+ branches...
-    // C2 sees >2 types -> bimorphic/megamorphic -> no inline -> virtual call cost
-}
+// BROKEN: one call site sees 5+ types, so C2 cannot speculate a target.
+for (Instrument x : positions)      // Bond, Swap, Option, ... mixed
+    total += x.price();             // a real virtual call for each position
 ```
 
 ```java
-// FIX: monomorphic per-type via a polymorphic method on the type itself, OR
-// split the batch by type so each loop sees ONE concrete class (monomorphic).
-Map<Class<?>, List<Instrument>> byType = positions stream grouped by getClass();
-for (var entry : byType.entrySet())
-    for (Instrument x : entry.getValue()) total += x.price();  // monomorphic per loop
-// Restored inlining; the per-loop callsite sees a single type -> direct, inlined call.
+// FIX: split the batch by type and give each type its own loop. The JIT keeps one
+// type profile per call site, so one shared loop over the groups stays megamorphic.
+for (Bond b   : bonds)   total += b.price();     // sees only Bond
+for (Swap s   : swaps)   total += s.price();     // sees only Swap
+for (Option o : options) total += o.price();     // ... one loop per type
+// Restored inlining: each call site has a single type -> direct, inlined call.
 ```
 
 ### Concrete Numbers
@@ -835,13 +832,13 @@ for (var entry : byType.entrySet())
 | BigDecimal -> long cents | allocations/batch | ~30M `BigDecimal` | ~0 |
 | AoS -> SoA | L1d miss rate | 38% | 4% |
 | Devirtualize | hot-loop CPI | 1.9 | 0.8 |
-| G1 IHOP=35 + region 16m | full-GC pauses | 2.5s every ~10min | none |
+| G1 IHOP=35 + region 16m | full-GC pauses | 1.4s per batch | none |
 | Overall | batch time | 45s | 4s |
 
 **Put simply.** "Four independent fixes each removed a different tax on the same loop, and because they stack multiplicatively rather than adding up, four modest speedups compounded into an order of magnitude."
 
 Multiplicative is the key word. Engineers routinely reject a "only 1.4x" change; four of
-them chained is 8x, which is the difference between missing and meeting the nightly window.
+them chained is 3.8x, which is often the difference between missing and meeting the nightly window.
 
 | Symbol | What it is |
 |--------|------------|
@@ -878,9 +875,7 @@ them chained is 8x, which is the difference between missing and meeting the nigh
 
 The supporting counters move by the same order: L1d misses fall `38% -> 4%` (9.5x fewer
 memory trips) and CPI falls `1.9 -> 0.8` (2.4x fewer stall cycles per instruction), which is
-the hardware's version of the same story the wall clock tells. Note the prose above the
-chart calls this a "10x improvement" while `45s -> 4s` is 11.25x; the 10x is the rounded-down
-headline, not a different measurement.
+consistent with the drop from 45 seconds to 4 seconds.
 
 ### Common Pitfalls
 

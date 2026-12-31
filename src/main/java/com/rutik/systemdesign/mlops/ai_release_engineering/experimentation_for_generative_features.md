@@ -312,10 +312,7 @@ batch-invariant kernels all 1,000 completions matched.
 | Hosted models that reject sampling params | `temperature: 0` returns a 400 on Claude 4.7 and later, and any `temperature` does on API version `2026-10-21` | Remove the field from the bundle; size for the variance |
 | Judge randomness | Attenuates the measured effect | Pin the judge; score each output once with a fixed seed where the engine supports it; calibrate flip rate |
 
-Measuring the judge's flip rate is a one-hour job: re-score 500 outputs from last week with the
-pinned judge and count disagreements with the first score. Both passes can flip, so the share of
-disagreements is `D = 2e(1 - e)`, and the flip rate of one pass is `e = (1 - sqrt(1 - 2D)) / 2`.
-A count of 18% means `e = 0.10`. A flip rate `e` shrinks a true
+Estimate the error rate on a sample with trusted human labels. Repeat scores measure disagreement between runs. If both passes make independent, symmetric errors at rate `e < 0.5`, then `D = 2e(1 - e)` and `e = (1 - sqrt(1 - 2D)) / 2`. Under those assumptions, 18% disagreement gives `e = 0.10`. A flip rate `e` shrinks a true
 difference `d` to `(1 - 2e) d`. At `e = 0.10`, a real 2.0-point gain shows as 1.6 points.
 
 ### 6.4 Ratio metrics: cost per success
@@ -664,15 +661,14 @@ the experiment, and analyze at the user level.
 **Short:** About 8,100 per arm at 80% power and alpha 0.05, before corrections for judge noise, clustering and CUPED.
 
 `n = (1.96 + 0.84)^2 x 2 x 0.71 x 0.29 / 0.02^2`, about 8,080. A judge that flips 10% of labels
-raises it to about 13,600. A pre-period covariate with correlation 0.5 lowers that by 25%. Multiply
+raises it to about 13,600 in this example. A pre-period covariate with correlation 0.5 lowers that by 25%. Multiply
 by the design effect if rows are below the randomization unit. Then check the calendar: units per
 day times the share in the test, and at least two full weeks for novelty.
 
 **Q: How does judge noise affect an online experiment?**
-**Short:** Symmetric judge errors shrink the measured difference by a factor of 1 - 2e, so a 10% flip rate cuts a real effect by a fifth and needs about 68% more units.
+**Short:** Symmetric judge flips at rate e multiply the measured effect by `1 - 2e`.
 
-The judge's flip rate is measurable: re-score a sample with the pinned judge and count
-disagreements. Two passes disagree in `2e(1 - e)` of the cases, so 18% disagreement is a flip rate
+Compare the pinned judge with trusted human labels to estimate its error rate. Two passes with independent, symmetric errors disagree in `2e(1 - e)` of cases, so 18% disagreement implies an error rate
 of 10%. Attenuation does not create false wins, it hides real ones. Pin the judge model,
 prompt and rubric for the whole experiment, include the judge digest in the experiment config,
 and calibrate it against human labels before the test.

@@ -228,18 +228,18 @@ Generate multiple reasoning chains and vote:
 
 ```
 Problem: "Train A leaves at 9am at 60mph. Train B leaves at 10am at 80mph.
-         When do they meet (same starting point, toward each other, 200 miles apart)?"
+         They start 200 miles apart and travel toward each other. When do they meet?"
 
 Generate N=10 chains with temperature=0.8:
-  Chain 1: 10:30am ✓
+  Chain 1: 11:00am ✓
   Chain 2: 10:15am ✗
-  Chain 3: 10:30am ✓
-  Chain 4: 10:30am ✓
+  Chain 3: 11:00am ✓
+  Chain 4: 11:00am ✓
   Chain 5: 10:45am ✗
   ...
-  Majority: 10:30am (7/10)
+  Majority: 11:00am (7/10)
 
-Final answer: 10:30am
+Final answer: 11:00am
 
 Improves accuracy by 5-15% on reasoning tasks
 Useful when you can't afford a full reasoning model but need better reliability
@@ -283,7 +283,7 @@ So `0.600 -> 0.633` — a 3.3-point gain, not a miracle. Now sweep `p` and `N` a
   0.80    40        0.99998    +20.0   saturated; N=10 already captured the gain
 ```
 
-**Where it saturates, and why.** Each extra chain shrinks the error, but it shrinks a quantity that is already small — going `N = 10 -> 40` at `p = 0.80` moves accuracy from 96.7% to 99.998%, buying 3.3 points for 4x the cost, while the same jump at `p = 0.60` buys 23.7 points. The cost is linear in `N`; the benefit decays exponentially. That is the whole reason the rule of thumb is "worth it between 40% and 80% single-chain accuracy" — above it there is nothing left to win, and below 50% the majority is voting for the *wrong* answer.
+**Where it saturates, and why.** A strict majority can become harder to win when adding one chain creates a tie. At `p = 0.60`, one chain succeeds 60% of the time, and two need both correct, which occurs 36% of the time. From `N = 10` to 40 at `p = 0.80`, accuracy rises from 96.7% to 99.998% for four times the samples. At `p = 0.60`, the same change adds 23.7 percentage points. At 40% single-chain accuracy, ten independent samples reach a correct strict majority just 16.6% of the time. Check the voting rule and gains on the task before paying for more samples.
 
 **Why the `p < 0.5` row is worse than useless.** With `p = 0.40` a single sample is right 40% of the time, but the majority of ten samples is right only 16.6% of the time. Voting is a *sharpening* operator: it drives the outcome toward whatever the model believes most often, so when the model's favourite answer is wrong, voting removes the lucky correct samples that would otherwise have shown up. In production this is the trap — self-consistency reports look great on easy benchmarks and silently degrade the hardest slice of traffic, the exact slice you deployed it for.
 
@@ -653,7 +653,7 @@ Both jumps buy the same 8.4 points. The second one costs twenty times more. Ever
   100        ~0                          100.000%                          85.0%
 ```
 
-The middle column explodes toward 100% almost immediately — so if compute alone drove accuracy, the curve would be a steep exponential, not a gentle line. The right column is what actually happens: your selector is a majority vote or a PRM, not an oracle, so accuracy converges to *the selector's own reliability* (85% here) and then stops dead. Generating a 21st candidate cannot help, because the bottleneck stopped being "is a correct answer in the pool" at around `N = 5` and became "can we tell which one it is."
+The middle column explodes toward 100% almost immediately — so if compute alone drove accuracy, the curve would be a steep exponential, not a gentle line. The right column assumes the verifier selects a correct answer 85% of the time when one is present. Accuracy approaches 85% under that assumption. A 21st candidate adds about 0.000041 percentage points.
 
 **Why that reframes the whole scaling story.** The task-specific ceiling in the caption above is usually not a reasoning ceiling — it is a *verification* ceiling. This is why competition math scales furthest (answers are checkable), why code with held-out tests scales next (tests are a near-oracle verifier), and why open-ended QA plateaus early (no verifier exists). It is also the sharpest argument for PRMs: improving the verifier raises the asymptote, while spending more thinking tokens only walks you along a line toward an asymptote you have already nearly reached.
 
@@ -928,8 +928,8 @@ A hybrid thinking model serves both modes from the same weights, and the switch 
 A: Route by difficulty. Use a small, fast classifier to categorize queries as easy/medium/hard. Route easy queries (conversational, simple factual) to a non-reasoning chat model — low cost, low latency. Route medium queries (single-step math, moderate debugging) to a mid-tier reasoning model at low effort. Route hard queries (multi-step proof, complex algorithmic design) to the top reasoning tier with an explicit thinking budget. Cache reasoning traces for repeated similar problems. Set hard token budget limits to prevent runaway costs, and price them at the OUTPUT rate — reasoning tokens are never returned to you but are billed as output, so a 50,000-token thinking chain on a $30/1M-output model costs $1.50 per query, not the input-rate figure people usually reach for. Result: 80-90% of queries served cheaply, 10-20% get full reasoning power.
 
 **Q: What is self-consistency and when does it fail?**
-**Short:** Self-consistency's majority vote fails below roughly 50% single-chain accuracy, since voting then sharpens toward the model's most common wrong answer instead.
-A: Self-consistency generates N reasoning chains (N=10-40) with temperature > 0 and takes majority vote. It improves accuracy 5-15% on reasoning tasks with definitive correct answers. It fails when: (1) the model consistently makes the same error across all chains — systematic failure is not correctable by voting (N chains all wrong, majority is still wrong); (2) the task is creative or open-ended with no single correct answer — majority vote has no meaning; (3) the model accuracy on a problem is below 50% — below that point voting actively makes things worse, not merely useless, because it sharpens toward the model's favourite answer, which is the wrong one (p=0.40, N=10 votes correctly only 16.6% of the time). Above 50% voting does raise accuracy above single-chain accuracy (p=0.60, N=10 gives 63.3%), but it is bounded by the pool: it can only pick an answer some chain already produced. For problems where even the best reasoning models are near random, MCTS or higher-quality models are needed.
+**Short:** Self-consistency hurts when the model's most common answer is wrong; with two possible answers, that means below 50% single-chain accuracy.
+A: Self-consistency generates N reasoning chains (N=10-40) with temperature > 0 and takes majority vote. It improves accuracy 5-15% on reasoning tasks with definitive correct answers. It fails when: (1) the model consistently makes the same error across all chains — systematic failure is not correctable by voting (N chains all wrong, majority is still wrong); (2) the task is creative or open-ended with no single correct answer — majority vote has no meaning; (3) the model's most common answer is wrong (with two possible answers, accuracy below 50%) — voting then makes things worse, not merely useless, because it sharpens toward that wrong answer. With many possible answers, scattered errors can still leave the correct one as the plurality (p=0.40, N=10 votes correctly only 16.6% of the time). Above 50%, a large enough independent sample can raise strict-majority accuracy (p=0.60, N=10 gives 63.3%), but it is bounded by the pool: it can only pick an answer some chain already produced. For problems where even the best reasoning models are near random, MCTS or higher-quality models are needed.
 
 **Q: Explain the test-time compute scaling curve. Does it scale indefinitely?**
 **Short:** Test-time compute accuracy scales roughly log-linearly with thinking tokens up to a task-specific ceiling, beyond which more tokens can't add facts the model lacks.
@@ -957,7 +957,7 @@ A: During pure RL training with no supervised reasoning data, DeepSeek-R1 sponta
 
 **Q: What is self-consistency and when is it worth the cost?**
 **Short:** Self-consistency's majority vote gives its biggest gains when single-chain accuracy sits between roughly 50-80%, with almost nothing left to win above 85%.
-A: Self-consistency generates N reasoning chains (N=10-40) and takes the majority vote. It improves accuracy by 5-15% on reasoning tasks. Worth the cost when: (1) the task has a single correct answer (math, factual); (2) accuracy is more important than latency; (3) you cannot afford a full reasoning model but need better reliability. Not worth it for: creative tasks, very hard problems where models consistently fail (all chains wrong, so majority is wrong), or latency-sensitive applications. Rule of thumb: if single-chain accuracy on your task is between 50-80%, self-consistency gives meaningful gains; above ~85% there is almost nothing left to win, and below 50% voting is worse than a single sample rather than merely marginal.
+A: Self-consistency generates N reasoning chains (N=10-40) and takes the majority vote. It improves accuracy by 5-15% on reasoning tasks. Worth the cost when: (1) the task has a single correct answer (math, factual); (2) accuracy is more important than latency; (3) you cannot afford a full reasoning model but need better reliability. Not worth it for: creative tasks, very hard problems where models consistently fail (all chains wrong, so majority is wrong), or latency-sensitive applications. Rule of thumb: if single-chain accuracy on your task is between 50-80%, self-consistency gives meaningful gains; above ~85% there is almost nothing left to win, and for two-outcome answers below 50% voting is worse than a single sample rather than merely marginal.
 
 **Q: How does parallel thinking, as in Gemini Deep Think, differ from self-consistency?**
 **Short:** Parallel thinking runs several reasoning chains at once and has the model read and merge their partial work into one answer, while self-consistency only votes on finished answers.

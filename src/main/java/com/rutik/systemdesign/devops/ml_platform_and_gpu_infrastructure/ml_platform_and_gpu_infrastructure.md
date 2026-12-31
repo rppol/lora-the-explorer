@@ -267,7 +267,7 @@ The word doing the work is *fixed*. Unlike time-slicing, a MIG slice is a hardwa
     1g.10gb       ceil(12 / 7) =  2 GPUs    12 of 14 slices filled -> 6x fewer cards
 ```
 
-The `3.75%` figure is the indictment. A 3 GB model on an 80 GB card wastes 96% of the memory it reserved, and because Kubernetes cannot overcommit extended resources, no other Pod can touch the remainder. MIG does not make the model faster — it makes the *unused* 77 GB schedulable again.
+The `3.75%` figure is the indictment. A 3 GB model on an 80 GB card wastes 96% of the memory it reserved, and because Kubernetes cannot overcommit extended resources, no other Pod can touch the remainder. MIG exposes six other 10 GB slices for scheduling when the 3 GB model uses one slice.
 
 Note what the table does not offer: a `1g.10gb` slice is roughly 1/7 of the SMs, so a model needing 3 GB but 40% of the compute will run slower on a slice than on a card. Size the slice by whichever of memory or SM demand is larger, never by memory alone.
 
@@ -289,7 +289,7 @@ data:
         replicas: 4    # 1 physical GPU -> advertised as nvidia.com/gpu: 4
 ```
 
-After applying, an 8-GPU node advertises `nvidia.com/gpu: 32`. Four Pods land per card; if one allocates 70 GB the others will OOM.
+After applying, an 8-GPU node advertises `nvidia.com/gpu: 32`. Four Pods can share the card. If one allocates 70 GB, the other three compete for the remaining 10 GB.
 
 #### What `replicas: 4` does and does not divide
 
@@ -774,10 +774,10 @@ The division by two is what makes the case for frequent checkpoints. Interruptio
 
 ```
   checkpoint every    max lost    expected lost    8-GPU rate      cost of the observed event
-      2 h              120 min       60 min       $27.45/hr    1.9667h x $27.45 = $53.98
-      6 min              6 min        3 min       $27.45/hr    0.1000h x $27.45 =  $2.75
+      2 h              120 min       60 min       $27.45/hr    118/60h x $27.44705 = $53.98
+      6 min              6 min        3 min       $27.45/hr      4/60h x $27.44705 =  $1.83
 
-  Repeated nightly for a month:   $53.98 x 30 = $1,619   vs   $2.75 x 30 = $82
+  Repeated nightly for a month:   about $1,619   vs   $1.83 x 30 = $55
   Interval cut 120 -> 6 min = 20x less work at risk per interruption.
 ```
 

@@ -181,7 +181,7 @@ flowchart LR
 
 ### 4.1 Idempotency / Dedup Check
 
-The core invariant: **the same logical event must never produce two sends on the same channel for the same user**, even under at-least-once delivery (Kafka redelivery after a consumer-group rebalance, a producer retry after a timeout that actually succeeded, etc.).
+The target is one send per logical event, channel, and user. The Redis claim prevents parallel attempts while it exists. A durable send record and provider outcome handling are needed to recover from crashes (§9).
 
 **Key construction**: `notification_id = hash(event_id + user_id + channel)`. The `event_id` comes from the producer (e.g., Order Service's `order_id + "shipped"`), so retries of the *same business event* always hash to the same key. Combining with `user_id` and `channel` ensures a single event that fans out to push+email+SMS gets three independent dedup keys (we *want* all three channels to fire — we just don't want the *push* channel to fire twice).
 
@@ -203,9 +203,8 @@ public class NotificationDedupService {
     }
 
     /**
-     * Returns true if this is the FIRST time we've seen this
-     * (event_id, user_id, channel) combination -> caller should proceed.
-     * Returns false if it's a duplicate -> caller should skip the send.
+     * Returns true if this call acquires the Redis claim.
+     * Check durable send state before calling the provider.
      */
     public boolean tryClaim(String eventId, String userId, String channel) {
         String notificationId = computeNotificationId(eventId, userId, channel);
@@ -538,22 +537,22 @@ The rate limiter and the breaker answer different questions: the limiter asks "*
 
 2. **Throttled producer math**: The fan-out producer doesn't dump 100M messages into Kafka instantaneously — it paces itself to match what the *downstream* (FCM + workers) can sustain without tripping FCM's throttling.
 
-   - Target throughput: **145,000 msgs/sec** (the system's overall peak design point — this campaign should not exceed the capacity already provisioned for peak load, since transactional traffic shares the same downstream FCM connection pool, just on different partitions).
-   - 100,000,000 users / 145,000 msgs/sec = **~690 seconds ≈ 11.5 minutes**.
+   - Example capacity: 145,000 messages/sec shared. Reserve 25,000/sec for transactional sends, leaving at most 120,000/sec for this campaign.
+   - At 120,000 messages/sec, 100 million sends take about 833 seconds (13.9 minutes) before retries or throttling.
 
-3. **Worker-side fan-out, not network batching**: `sendEachForMulticast` takes up to 500 messages per call, so a worker issues **290 SDK calls/sec** at 145,000 msgs/sec — but since the `/batch` endpoint's retirement (§2) each of those calls expands into 500 separate HTTP requests, so FCM still sees the full **~145,000 requests/sec**, multiplexed as HTTP/2 streams over a pooled set of connections. Size the connection pool and the worker's outbound concurrency against that request rate; the 500-message call is an ergonomics and error-handling boundary (it is what returns the per-message result list War Story 2 depends on), not a network-traffic reduction.
+3. **Worker-side fan-out, not network batching**: `sendEachForMulticast` takes up to 500 messages per call, so the worker pool issues about **240 SDK calls/sec** at 120,000 messages/sec — but since the `/batch` endpoint's retirement (§2) each of those calls expands into 500 separate HTTP requests, so FCM still sees the full **~120,000 campaign requests/sec**, multiplexed as HTTP/2 streams over a pooled set of connections. Size the connection pool and the worker's outbound concurrency against that request rate; the 500-message call is an ergonomics and error-handling boundary (it is what returns the per-message result list War Story 2 depends on), not a network-traffic reduction.
 
 4. **Backpressure-aware pacing**: The fan-out producer monitors the `push.marketing` consumer group's lag. If lag grows beyond a threshold (e.g., 2 minutes of backlog), the producer slows its enqueue rate — there's no point producing faster than the workers (and FCM) can drain, since Kafka's disk is not infinite and a runaway producer just shifts the bottleneck from "FCM throttling us" to "Kafka disk filling up."
 
-5. **Result**: 100M-user broadcast completes in ~11.5 minutes, FCM never sees more than its sustainable request rate, and the `push.transactional` topic — on separate partitions with its own consumer group — continues serving OTPs and trip alerts at p99 < 5s throughout.
+5. **Result**: At the example rate, the campaign drains in about 13.9 minutes if the provider sustains the load. Separate consumer groups isolate queue backlogs. Provider-side pacing must reserve transactional capacity separately.
 
 ```
 Campaign: 100,000,000 users, push channel
-Target rate: 145,000 msgs/sec  (shared peak budget with transactional)
+Campaign rate: 120,000 msgs/sec (145,000 shared minus 25,000 transactional)
 SDK call size: 500 messages per sendEachForMulticast call
-=> 290 SDK calls/sec, but ~145,000 HTTP/2 requests/sec on the wire
+=> 240 SDK calls/sec and about 120,000 HTTP/2 requests/sec
    (the /batch endpoint that once collapsed these was retired in 2024)
-=> 100,000,000 / 145,000 = 689.7 sec ~= 11.5 minutes to fully drain
+=> 100,000,000 / 120,000 = 833 sec ~= 13.9 minutes to drain
 ```
 
 ```mermaid
@@ -567,7 +566,7 @@ flowchart LR
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     Segment([100M-user segment<br/>streamed, not materialized])
-    Producer(Fan-out Producer<br/>token bucket, 145K/sec cap)
+    Producer(Fan-out Producer<br/>token bucket, 120K/sec example cap)
     Topic@{ icon: "logos:kafka", form: "square", label: "Kafka<br/>push.marketing", pos: "b", h: 44 }
     Workers(Push Worker Pool)
     Fcm([FCM HTTP v1<br/>1 request per message])
@@ -576,7 +575,7 @@ flowchart LR
     Segment --> Producer
     Producer -->|paced enqueue| Topic
     Topic --> Workers
-    Workers -->|145K req/sec<br/>over pooled HTTP/2| Fcm
+    Workers -->|120K campaign req/sec<br/>over pooled HTTP/2| Fcm
     Topic -.->|lag reading| LagMonitor
     LagMonitor -.->|yes, slow down| Producer
 
@@ -587,7 +586,7 @@ flowchart LR
     class LagMonitor mathOp
 ```
 
-The fan-out producer's token bucket caps its enqueue rate at the shared 145,000 msgs/sec peak budget, and a feedback loop watching `push.marketing` consumer lag slows it further if a backlog builds — the exact mechanism War Story 2 (§9) shows the cost of skipping.
+The fan-out producer's token bucket caps enqueue at the campaign share of the provider budget, and a feedback loop watching `push.marketing` consumer lag slows it further if a backlog builds — the exact mechanism War Story 2 (§9) shows the cost of skipping.
 
 ---
 
@@ -670,7 +669,7 @@ the GSMA's Universal Profile has since brought end-to-end encryption into scope 
 cross-platform RCS. What it means for this design:
 
 - It is a **third state per recipient**, not a replacement rail. Capability varies by device, carrier, and region, so the channel worker (§4.4) must resolve capability first and fall back: RCS if reachable, otherwise SMS. That fallback is a per-recipient lookup with its own cache and its own failure mode.
-- **The delivery-tracking model in §4.6 changes shape.** SMS gives you "submitted to carrier"; RCS gives read receipts, which means the Status DB gains states SMS never had, and campaign metrics computed across a mixed RCS/SMS audience are comparing two different definitions of success unless you normalise them.
+- **The delivery-tracking model in §4.6 changes shape.** SMS can report delivery, while RCS can also report that the user read a message. Compare delivery across SMS and RCS. Report read receipts separately for channels that provide them.
 - Cost and rate limits differ per rail, so the per-provider rate limiter and circuit breaker in §4.4 need separate budgets for RCS and SMS rather than one "SMS provider" bucket.
 
 **Android 13+ runtime notification permission.** Before Android 13, an installed app could
@@ -865,26 +864,7 @@ public void processOrderShippedEvent(OrderShippedEvent event) {
 }
 ```
 
-**Fix**: Added the Redis `SETNX` dedup check from §4.1 as the very first step, keyed on `hash(event_id="order_48213_shipped" + user_id + channel="email")`:
-
-```java
-// FIXED: claim the dedup key BEFORE calling the provider.
-public void processOrderShippedEvent(OrderShippedEvent event) {
-    boolean isFirstAttempt = dedupService.tryClaim(
-        event.eventId(), event.userId(), "email");
-
-    if (!isFirstAttempt) {
-        // Already sent (or currently being sent by another instance).
-        // Safe to skip -- commit the offset and move on.
-        return;
-    }
-
-    String renderedBody = templateService.render("order_shipped", event.toTemplateParams());
-    sesClient.sendEmail(event.userEmail(), "Your order has shipped!", renderedBody);
-}
-```
-
-With the 24-hour-TTL `SETNX` claim taken *before* the SES call, the second and third redelivered copies of the same message find the key already claimed and skip the send entirely. The DB-level conditional-write backstop (§4.1) was added in the same change for defense-in-depth against a Redis-layer failure.
+**Fix**: Keep a durable send record keyed by notification ID. A worker claims pending work with a lease. It records provider acceptance before committing the Kafka offset. If a worker dies before calling the provider, a retry can reclaim the work after the lease expires. If the provider may have accepted the request, use its idempotency key or reconcile the outcome before retrying. A Redis claim by itself does not record acceptance.
 
 **Lesson**: "At-least-once + no idempotency = duplicates will happen, not might happen" — the only question is when (a rebalance, a retry, a timeout-that-actually-succeeded). Idempotency is not an optimization; it's a correctness requirement that must ship with the very first version of any at-least-once consumer.
 
@@ -916,7 +896,7 @@ public void sendBatch(List<PushMessage> batch) {
 
 **Fix**: Two changes, addressing producer-side and worker-side respectively:
 
-1. **Producer-side token-bucket throttling**: The fan-out producer for broadcasts now uses the same `TokenBucketRateLimiter` (§4.4) — capped at the system's overall peak design budget (145,000 msgs/sec, shared with transactional traffic via Kafka's partition-level isolation, §4.3) — and additionally watches `push.marketing` consumer-group lag, backing off further if lag exceeds 2 minutes (the backpressure-aware pacing from §4.5).
+1. **Producer-side token-bucket throttling**: The fan-out producer for broadcasts now uses the same `TokenBucketRateLimiter` (§4.4) — capped at the share left after reserving provider capacity for transactional traffic — and additionally watches `push.marketing` consumer-group lag, backing off further if lag exceeds 2 minutes (the backpressure-aware pacing from §4.5).
 
 2. **Worker-side per-message result handling**:
 ```java
@@ -967,11 +947,11 @@ Within about 90 seconds of the database issue starting, the `push.transactional`
 
 ---
 
-### War Story 4: DST Transition Caused 3am Notifications Across an Entire Region
+### War Story 4: DST Transition Ended Quiet Hours Too Early
 
 **What happened**: The `user_quiet_hours` table (§4.2) was originally designed with a `utc_offset_minutes` integer column (e.g., `-180` for UTC-3) instead of an IANA timezone name — a seemingly simpler representation that avoided pulling in a timezone database dependency. For users in Brazil (which historically observed DST, shifting between UTC-3 and UTC-2 depending on time of year — and at the time this bug occurred, Brazil's DST rules had also been changed/abolished and reinstated more than once by government decree, a notoriously unstable case for timezone handling), the stored `utc_offset_minutes` value was set once at account-creation time and never updated.
 
-When Brazil's DST rules shifted (the local UTC offset changed from what was stored), the quiet-hours calculation — `current_utc_time + stored_offset_minutes`, compared against `[quiet_start, quiet_end)` — was now off by one hour. For users whose quiet hours were configured as `22:00-08:00`, the off-by-one-hour calculation meant the system believed it was, say, 7am (just past `quiet_end`) when it was actually 6am local time — **marketing notifications that were supposed to be held until 8am started going out at 6-7am** for an entire region's worth of users, immediately following the DST transition, until each user happened to update their preferences (which recalculated and stored a fresh offset) or an engineer noticed the support-ticket spike ("why am I getting promotional notifications at 6am?!").
+When the actual UTC offset changed, the stored offset put calculated local time one hour ahead. At 7 a.m. local time, the check saw 8 a.m. and ended the configured 22:00-08:00 quiet window one hour early.
 
 **Broken approach** (what was stored and computed):
 ```sql
@@ -1053,8 +1033,8 @@ Per Little's Law, `L = λ * W` (number of in-flight items = arrival rate x avera
 ## 11. Interview Discussion Points
 
 **Q: How do you prevent duplicate notifications when your consumers use at-least-once delivery?**
-**Short:** Derive a deterministic notification ID from event, user and channel, claim it with Redis SETNX before the provider call, and back it with a conditional database write.
-A: Compute a deterministic `notification_id = hash(event_id + user_id + channel)` so that redeliveries of the "same" logical event always produce the same key, then use Redis `SETNX` with a 24-hour TTL as an atomic "claim" — only the caller that successfully sets the key proceeds to call the provider; everyone else (redelivered copies after a rebalance, retried producer calls) sees the key already exists and skips the send. Back this with a DB-level conditional write (`IF NOT EXISTS` / `ConditionExpression`) on the same `notification_id` as a second line of defense in case a Redis failover loses a very recent key. War Story 1 (§9) shows what happens without this: triplicate "order shipped" emails during a routine consumer-group rebalance.
+**Short:** Give each notification a stable ID, keep a durable send state, and retry a provider call only when its outcome can be resolved safely.
+A: Use one notification ID per event, user, and channel. Commit the input offset after persisting the send result or a durable retry. An existing claim requires checking state. A provider call with an unknown outcome needs provider idempotency or reconciliation.
 
 **Q: How do you implement quiet hours correctly across timezones, and what's the most common bug?**
 **Short:** Store an IANA timezone name and compute local time at send time; the common bug is a stored UTC offset that goes stale when DST rules change.
@@ -1069,12 +1049,12 @@ A: The circuit breaker for that provider (per §4.4, sharing the state machine d
 A: A poll-based model — workers periodically querying a "pending notifications" table — adds the polling interval directly to delivery latency for every single notification (even a 1-second poll interval means every transactional notification incurs up to 1s of pure waiting before processing even starts), and wastes resources continuously polling during quiet periods. A push model (Kafka delivering to consumer groups) has near-zero added latency from the queue itself — workers are notified the instant a message is available — which is essential for the <5s p99 transactional SLA (§1). The trade-off is that push requires more careful consumer-group capacity planning (§10), since an under-provisioned consumer group accumulates lag rather than "naturally" self-throttling the way a slow poller would.
 
 **Q: How do you prioritize transactional notifications over marketing/broadcast traffic?**
-**Short:** Put transactional and marketing traffic on separate Kafka topics with separate consumer groups, so a marketing backlog can never delay a transactional message.
-A: Physical separation at the Kafka topic level — `<channel>.transactional` and `<channel>.marketing` are different topics with different partition counts, different retention settings, and crucially **different consumer groups that scale independently** (§4.3). This isn't just a priority field on a shared queue (which would still let a transactional message get stuck behind millions of marketing messages on the same partition, since Kafka guarantees in-partition ordering) — it's complete infrastructure isolation, so a 100M-user marketing campaign growing `push.marketing` lag to hours has zero effect on `push.transactional`'s <5s p99.
+**Short:** Give transactional sends their own Kafka queue and reserve throughput for them at the provider limit.
+A: Separate topics and consumer groups keep transactional messages out of the marketing backlog. Reserve provider throughput for transactional sends so marketing cannot consume all available capacity.
 
 **Q: How would you scale a notification to 100M users without tripping FCM's or Twilio's rate limits?**
-**Short:** Throttle the fan-out producer with a token bucket at the system's sustainable rate and slow it further when consumer lag grows, so 100M sends take about 11.5 minutes.
-A: Throttle at the producer (fan-out) side using the same token-bucket rate limiter that guards individual provider calls (§4.4), capped at the system's overall sustainable peak rate (145,000 msgs/sec in this design) — and additionally make the fan-out producer backpressure-aware, watching the target consumer group's lag and slowing down if a backlog starts building (§4.5). For FCM specifically, note what batching does and does not buy you today: `sendEachForMulticast` accepts 500 messages per call, but since the `/batch` endpoint's 2024 retirement each message is still its own HTTP/2 request, so the win is per-message error handling and connection reuse, not a 500x cut in request rate — size the connection pool for the full message rate. The math: 100,000,000 users / 145,000 msgs/sec ≈ 11.5 minutes to fully drain — comfortably "well under an hour" per the NFR (§1), without exceeding any provider's sustainable rate. War Story 2 (§9) shows the failure mode when this throttling is absent: ~32% of a 50M-user campaign was silently dropped by FCM with no top-level error.
+**Short:** Throttle the broadcast to the provider budget left after reserving transactional capacity, then slow it further when consumer lag grows.
+A: Apply the campaign cap at the producer and shared provider limiter. With 120,000 sends/sec available to marketing, sending to 100 million users takes about 13.9 minutes before lag or retries. Size the worker connections for one request per notification (§4.5).
 
 **Q: What's the trade-off between at-least-once delivery with idempotent consumers vs. Kafka's exactly-once semantics (EOS)?**
 **Short:** Kafka EOS cannot make the external provider call idempotent, so you need application-level idempotency anyway, and at-least-once plus that check gives the same result for less cost.
@@ -1111,7 +1091,7 @@ A: (1) Order Service publishes an `OrderShippedEvent` with a stable `event_id` (
 - 500M DAU x 5 notifications/user/day = 2.5B/day ≈ 29K/sec average, **145K/sec peak** (5x).
 - Channel mix: ~70% push, ~20% in-app, ~8% email, ~2% SMS.
 - Twilio per-number MPS: 10DLC long code 1 -> 180 (Trust Score dependent), toll-free 3, short code 100 — ~6 short codes for 580 SMS/sec sustained.
-- FCM: `sendEachForMulticast` takes 500 messages/call but sends 1 HTTP request each (the `/batch` endpoint retired in 2024) -> 100M-user broadcast at 145K msgs/sec ≈ **11.5 minutes**.
+- FCM: `sendEachForMulticast` takes 500 messages/call but sends 1 HTTP request each (the `/batch` endpoint retired in 2024) -> 100M-user broadcast at 120K msgs/sec ≈ **13.9 minutes**.
 - Dedup cache: 2.5B keys x ~140 bytes x 24h TTL ≈ **~350 GB** -> sharded Redis Cluster (16 shards, ~22 GB each).
 - Notification log: 2.5B/day x 500 bytes x 30-day retention ≈ 37.5 TB (x3 replication ≈ 112.5 TB).
 - Kafka partitions: 145K/sec / ~10K msgs/sec/partition ≈ 15 minimum -> **24 provisioned** for headroom.

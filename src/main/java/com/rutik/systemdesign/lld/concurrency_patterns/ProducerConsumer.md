@@ -15,7 +15,7 @@
 
 ## Intent
 
-Decouple producers (which generate work items) from consumers (which process them) using a shared bounded buffer. Producers don't wait for consumers; consumers don't poll for work — both run at their natural rates.
+Decouple producers (which generate work items) from consumers (which process them) using a shared bounded buffer. A producer can wait for the queue lock even when the buffer has room. Once it holds the lock, it waits for space only if the buffer is full. A blocking consumer waits when the queue is empty.
 
 ## When to Use
 
@@ -35,8 +35,8 @@ The buffer's capacity is critical:
 
 **Put simply.** "Make the buffer exactly deep enough that a full queue still drains inside your
 latency budget." A queue slot is not free storage — it is a promise of delay, because the item at
-the back of a full queue must wait for everything ahead of it to be consumed. Sizing by this rule
-means the worst case you can ever observe is the worst case you already agreed to.
+the back of a full queue waits for the items ahead.
+The estimate depends on a steady drain rate. If the rate falls to 2,500 messages per second, 1,000 messages take 400 ms to drain.
 
 | Symbol | What it is |
 |--------|-----------|
@@ -53,16 +53,16 @@ given   max throughput = 5000 msg/s
         message size   = 2 KB = 2048 bytes
 
 size    queue = 5000 x 0.2                     = 1000 slots
-memory  worst-case heap = 1000 x 2048 bytes    = 2.05 MB   (bounded, by construction)
+memory  message data = 1000 x 2048 bytes       = 2.05 MB
 
 what the two bad sizes cost:
         queue = 100000 slots -> drain time = 100000 / 5000 = 20 s     latency blown 100x
-                                heap       = 100000 x 2048 = 204.8 MB OOM territory
+                                data       = 100000 x 2048 = 204.8 MB
         queue =     10 slots -> drain time =     10 / 5000 = 0.002 s  producers block constantly
 ```
 
-Result: 1,000 slots is the largest buffer that still honours the 200ms promise, and it caps
-worst-case memory at ~2MB. Note that the drain rate — not the producer rate — is the correct
+Result: At 5,000 messages per second, a full 1,000-slot buffer drains in 200 ms. It bounds
+message data at about 2.05 MB, plus queue storage and object overhead. Note that the drain rate — not the producer rate — is the correct
 `max throughput`: a queue sized off producers can never empty if consumers are slower, which is
 precisely the unbounded-growth failure the pattern exists to prevent.
 
@@ -100,7 +100,7 @@ Producers only stall at `Full`; consumers only stall at `Empty` — this is the 
 
 ```java
 // WRONG — vulnerable to spurious wakeups
-synchronized void consume() throws InterruptedException {
+synchronized Object consume() throws InterruptedException {
     if (buffer.isEmpty()) {  // ← if another thread consumed before you wake
         wait();
     }
@@ -109,7 +109,7 @@ synchronized void consume() throws InterruptedException {
 }
 
 // CORRECT — re-checks condition after wakeup
-synchronized void consume() throws InterruptedException {
+synchronized Object consume() throws InterruptedException {
     while (buffer.isEmpty()) {  // ← always re-check
         wait();
     }

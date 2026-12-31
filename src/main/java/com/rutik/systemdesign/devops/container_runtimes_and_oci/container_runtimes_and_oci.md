@@ -10,7 +10,7 @@ When Kubernetes "runs a container," Docker is not involved in production — a C
 
 ## 1. Concept Overview
 
-The runtime stack has three layers, standardized by the **OCI (Open Container Initiative)**:
+This runtime stack has three layers. OCI standardizes container images, low-level runtime behavior, and image distribution. Kubernetes defines CRI.
 
 1. **High-level runtime (CRI)** — `containerd`, `CRI-O`. Manages images, snapshots, the container lifecycle, and implements Kubernetes' **Container Runtime Interface (CRI)** gRPC API the kubelet calls.
 2. **Low-level/OCI runtime** — `runc` (default), `crun`, `gVisor (runsc)`, `Kata`. Given an OCI bundle (rootfs + `config.json`), it creates the namespaces/cgroups and starts the process.
@@ -53,7 +53,7 @@ See also: [Agent Runtime and Sandbox Fleet Operations](../../mlops/agent_runtime
 
 | Layer | Examples | Role |
 |-------|----------|------|
-| Orchestrator | kubelet | Schedules pods, calls CRI |
+| Node agent | kubelet | Calls CRI for Pods assigned to its node |
 | CRI runtime | containerd, CRI-O | Image mgmt, snapshots, lifecycle, CRI server |
 | Shim | `containerd-shim-runc-v2` | Keeps a pod's containers alive independent of daemon |
 | OCI runtime | runc, crun, runsc (gVisor), kata | Creates namespaces/cgroups, starts process |

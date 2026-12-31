@@ -144,7 +144,7 @@ Query type classification drives pipeline behavior:
 
 Factual query: "Who invented the telephone?"
   → Action: find authoritative sources (Wikipedia, encyclopedias)
-  → Cache TTL: 7 days (fact doesn't change)
+  → Cache TTL: 6 hours
   → Answer style: brief, direct
 
 News query: "latest news on AI regulation"
@@ -334,7 +334,7 @@ L3: Search query → URLs cache (Redis)
 
 Cost impact:
   Without caching: 50M queries × $0.005 (search API) = $250K/day
-  With L3 cache: 50M × 70% miss rate × $0.005 = $175K/day
+  With L1 and L3: 50M x 80% L1 miss x 70% L3 miss on remaining traffic x $0.005 = $140K/day
   L1 cache: 50M × 80% miss rate for LLM costs
     LLM cost per query at gpt-6.2-sol rates ($2/M in, $10/M out):
       2,000 in × $2/M + 400 out × $10/M = $0.004 + $0.004 = $0.008/query
@@ -935,23 +935,18 @@ The cross-encoder was deployed on CPU-only pods (cost optimization) with 4GB RAM
 **Fix applied:**
 ```python
 from datetime import timedelta
-from enum import Enum
+import re
 
-class TopicVolatility(Enum):
-    STATIC = timedelta(days=30)      # historical facts, scientific constants
-    SLOW = timedelta(days=7)         # company info, product specs
-    DYNAMIC = timedelta(hours=6)     # news, market data
-    REAL_TIME = timedelta(minutes=0) # sports scores, stock prices — never cache
 
-def compute_cache_ttl(query: str, intent: QueryIntent) -> timedelta:
-    if intent == QueryIntent.REAL_TIME_DATA:
-        return TopicVolatility.REAL_TIME.value
-    if any(kw in query.lower() for kw in ["today", "now", "latest", "breaking", "just announced"]):
-        return TopicVolatility.DYNAMIC.value
-    return TopicVolatility.SLOW.value
+def compute_cache_ttl(query: str, intent: QueryIntent, default_ttl: timedelta,
+                      entity_in_recent_news: bool = False) -> timedelta:
+    fresh = re.search(r"\b(today|now|latest|breaking|just announced)\b", query, re.IGNORECASE)
+    if intent == QueryIntent.REAL_TIME_DATA or entity_in_recent_news or fresh:
+        return timedelta(0)
+    return default_ttl
 ```
 
-**Prevention:** Temporal signal detection must influence cache TTL, not just query routing. Time-sensitive queries ("just announced," "today," names of entities with recent news) should bypass the cache entirely. Alert when cache hit rate spikes above 60% for a trending topic — this pattern indicates stale cache serving viral queries.
+**Prevention:** Check the freshness signal before reading or writing the answer cache. A zero TTL skips both operations. Pass the recent-news signal from the entity classifier. Alert when cache hit rate spikes above 60% for a trending topic — this pattern indicates stale cache serving viral queries.
 
 ---
 

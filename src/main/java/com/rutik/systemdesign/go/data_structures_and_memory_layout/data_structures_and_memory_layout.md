@@ -41,7 +41,7 @@ after I took the first 10 elements?" bugs is one question — who else holds a h
 how long will they hold it? A `[]byte` returned from a 64 MB read buffer keeps all 64 MB alive as long as
 anything references it, no matter how few bytes it spans.
 
-**Key insight:** Go copies handles, never storage. Every surprise in this module is that sentence read
+**Key insight:** For slices, strings and maps, Go copies the handle, never the storage. Every surprise in this module is that sentence read
 in the direction you did not expect: `append` looks like mutation but produces a new handle; sub-slicing
 looks like extraction but shares storage; a map value looks like a variable but has no stable address;
 and reordering three struct fields changes nothing about semantics and 33% about memory.
@@ -68,7 +68,7 @@ when *no* slice header points into it, so a 3-element sub-slice of a 64 MB array
 **4. A map is a pointer to a runtime structure that moves its contents.**
 Since **Go 1.24** the implementation is a Swiss table: slots are grouped 8 at a time under a 64-bit
 control word holding a 7-bit hash fragment per slot, probed with word-parallel bit operations. Growth
-reallocates and rehashes. Because entries move, **map elements have no stable address**, so `&m[k]` and
+reallocates a table and rehashes its entries. Because entries move, **map elements have no stable address**, so `&m[k]` and
 `m[k].field = v` do not compile.
 
 **5. A map never shrinks.**
@@ -121,8 +121,8 @@ it prevents *corruption*, not the memory *pin*, which only a copy breaks.
 ### Strategy 1: pre-size with `make` when the count is known
 
 `make([]T, 0, n)` allocates once. Appending `n` elements to a nil slice instead reallocates
-repeatedly — doubling while the slice is small, then growing by a factor that decays from about 1.5x
-toward 1.25x above 256 elements — so the copying adds up to several times `n`. For
+repeatedly — doubling up to 256 elements, then growing by a factor that decays from 2x
+toward 1.25x — so the copying adds up to several times `n`. For
 `n = 1,000,000` `[]int` that is the difference between one allocation and about **40**, and between
 zero copies and **over 4,000,000** elements copied.
 
@@ -206,9 +206,9 @@ f = flag (bool, align 1)   i = id (int64, align 8)   c = count (int32, align 4)
 ```
 
 `id` needs an 8-byte-aligned offset, so declaring `flag` first forces 7 bytes of padding, and the struct
-is then rounded up to a multiple of its own 8-byte alignment, adding 4 more. Reordering removes both:
+is then rounded up to a multiple of its own 8-byte alignment, adding 4 more. Reordering cuts that padding from 11 bytes to 3:
 33% smaller with an identical field set. At 1,000,000 live instances that is 24 MB versus 16 MB, and one
-fewer 64-byte cache line touched per 2.6 objects scanned.
+fewer 64-byte cache line touched per 8 objects scanned.
 
 ### Diagram 3: what `append` does at the capacity boundary
 
@@ -252,7 +252,7 @@ flowchart LR
 
     M(["map variable<br/>8-byte pointer"]) --> T(["runtime table<br/>groups of 8 slots<br/>plus a control word"])
     T --> S1(["slot for key A<br/>at address X"])
-    ADD(["insert enough keys<br/>to pass the load limit"]) --> GROW(["allocate a bigger table<br/>and rehash everything"])
+    ADD(["insert enough keys<br/>to pass the load limit"]) --> GROW(["allocate a bigger table<br/>and rehash its entries"])
     GROW --> S2(["key A now lives<br/>at address Y"])
     S1 -.->|"any saved pointer<br/>now points at freed<br/>or reused memory"| DANGER(["so the language<br/>forbids taking<br/>the address at all"])
 
@@ -297,8 +297,8 @@ all of them on assignment. A slice of any length occupies 24 bytes of header.
 
 Before Go 1.18 the rule was a hard switch: double the capacity below 1,024 elements, then grow by 1.25x
 above it. That produced a visible discontinuity in allocation behaviour at exactly 1,024. Since 1.18 the
-threshold moved to **256 elements** and the large-slice formula became a smooth ramp that starts near
-1.5x and decays toward 1.25x as the slice gets bigger:
+threshold moved to **256 elements** and the large-slice formula became a smooth ramp that starts at
+2x and decays toward 1.25x as the slice gets bigger:
 
 ```go
 // runtime/slice.go, nextslicecap — the shape of the rule, not the literal source
@@ -312,7 +312,7 @@ if oldCap < threshold {
     return doublecap // small slices still double
 }
 for {
-    // +0.25x plus a constant nudge: ~1.5x at 256, approaching 1.25x as newcap grows
+    // +0.25x plus a constant nudge: 2x at 256, 1.63x at 512, approaching 1.25x
     newcap += (newcap + 3*threshold) / 4
     if newcap >= newLen {
         return newcap
@@ -392,8 +392,8 @@ a = append(a, 1)                // works fine, append allocates
 for range a {}                  // ranging a nil slice is legal, zero iterations
 
 type Resp struct{ Items []int `json:"items"` }
-j1, _ := json.Marshal(Resp{Items: a[:0:0]}) // {"items":null}
-j2, _ := json.Marshal(Resp{Items: b})       // {"items":[]}
+j1, _ := json.Marshal(Resp{Items: nil}) // {"items":null}
+j2, _ := json.Marshal(Resp{Items: b})   // {"items":[]}
 ```
 
 Everything except `== nil` and JSON marshalling treats them identically. The JSON difference is what
@@ -453,8 +453,8 @@ p := map[string]*Counter{"a": {}}
 p["a"].N++ // legal: this dereferences a pointer, it does not address a map slot
 ```
 
-The reason is Principle 4: a growth rehashes and moves every entry, so an address into the table would
-dangle. Note that `m[k]++` on a `map[string]int` **is** legal — the compiler rewrites it as a read,
+The reason is Principle 4: a growth rehashes and moves the entries of the table that grows, so an address into
+that table would dangle. Note that `m[k]++` on a `map[string]int` **is** legal — the compiler rewrites it as a read,
 an add, and a write, which needs no address.
 
 ### 6.8 A map never returns memory
@@ -483,7 +483,7 @@ s := "héllo" // 'é' is 2 bytes in UTF-8
 fmt.Println(len(s))                    // 6 bytes, not 5 characters
 fmt.Println(utf8.RuneCountInString(s))  // 5
 fmt.Println(s[1])                       // 195 -- the first byte of 'é', a byte not a rune
-fmt.Println(string(s[1]))               // "Ã"  -- an invalid decode of half a rune
+fmt.Println(string(s[1]))               // "Ã"  -- byte 195 read as code point U+00C3
 
 for i, r := range s {
     fmt.Printf("%d:%c ", i, r) // 0:h 1:é 3:l 4:l 5:o  -- byte offsets, decoded runes
@@ -549,8 +549,8 @@ func fast(parts []string) string {
 
 With 10,000 parts of 10 bytes each, `slow` performs **10,000 allocations** and copies about
 **500 MB** in total, because step *i* copies the *i*-length prefix again. `fast` performs about **23**
-allocations without `Grow` — copying about 380 KB along the way — and exactly **1** with it, copying
-100 KB once. `b.String()` is zero-copy: it
+allocations without `Grow` — growth copies about 380 KB on top of the 100 KB it writes — and exactly **1**
+with it, copying 100 KB once. `b.String()` is zero-copy: it
 converts the builder's internal `[]byte` to a string without copying, which is legal only because
 `Builder` refuses to be copied after first use — enforced at run time by its own `copyCheck`, which
 panics with `strings: illegal use of non-zero Builder copied by value` the first time you write
@@ -626,7 +626,7 @@ few hundred distinct label values across tens of millions of samples. Interning 
 `unique` existed and increasingly with it, is a standard memory win in Go metrics pipelines.
 
 **Kubernetes API machinery:** `DeepCopy` methods are code-generated for every API type precisely because
-Go's assignment copies handles, not storage. A shallow copy of a `PodSpec` shares every slice and map
+Go's assignment of a slice, map or pointer copies the handle, not the storage. A shallow copy of a `PodSpec` shares every slice and map
 inside it, so the informer cache would hand out objects any consumer could corrupt.
 
 **etcd and BoltDB:** BoltDB returns values as `[]byte` views directly into an mmap'd page, explicitly
@@ -658,11 +658,11 @@ xychart-beta
     title "Bytes copied building a 100 KB string from 10000 pieces"
     x-axis ["plus-equals", "Builder no Grow", "Builder with Grow"]
     y-axis "Megabytes copied" 0 --> 520
-    bar [500, 0.3, 0.1]
+    bar [500, 0.48, 0.1]
 ```
 
 The `+=` loop copies half a gigabyte to produce 100 KB of output, because step *i* re-copies the entire
-`i`-length prefix. `Builder` copies each byte roughly twice without `Grow` and exactly once with it.
+`i`-length prefix. `Builder` copies about 4.8 bytes per output byte without `Grow` and exactly one with it.
 
 ---
 
@@ -935,11 +935,11 @@ odd one out — it has no header at all, so `[1000]int` is 8,000 bytes and copie
 assignment.
 
 **Q: How much does `append` grow a slice by?**
-**Short:** Small slices roughly double, and above 256 elements the factor ramps smoothly down from about 1.5x toward 1.25x.
+**Short:** Small slices roughly double, and above 256 elements the factor ramps smoothly down from 2x toward 1.25x.
 
 The old rule — double below 1,024 elements, then 1.25x — was replaced in Go 1.18. The threshold is
 now **256** elements, and above it the runtime applies `newcap += (newcap + 3*256) / 4` repeatedly, which
-starts near 1.5x and decays toward 1.25x as the slice grows, removing the sharp discontinuity the old
+starts at 2x and decays toward 1.25x as the slice grows, removing the sharp discontinuity the old
 rule had. The result is then rounded up to a memory size class, so the capacity you observe is often
 larger than the formula alone predicts. The decaying factor costs more copying than the old doubling
 did: growing to 1,000,000 `int` elements one at a time takes about 40 allocations and copies over
@@ -980,7 +980,7 @@ possibly empty list", or use `omitempty` so the field disappears entirely.
 **Short:** Map entries have no stable address because growth rehashes and relocates them, so the language forbids addressing a map element at all.
 
 Assigning to a field requires the address of the containing value, and a map slot's address is valid
-only until the next insertion triggers a growth, which allocates a new table and moves every entry. Go
+only until the next insertion triggers a growth, which allocates a new table and moves every entry of the one that grew. Go
 resolves this by making map elements non-addressable: both `&m[k]` and `m[k].Field = v` are compile
 errors. Two workarounds: read the whole value into a local, modify it, and write it back
 (`c := m[k]; c.N++; m[k] = c`), or store `map[K]*V`, where `m[k].N++` is legal because it dereferences a
@@ -1053,7 +1053,7 @@ copies, and the obligation not to mutate the bytes afterwards moves entirely ont
 
 Building 100 KB from 10,000 pieces of 10 bytes performs 10,000 allocations and copies roughly 500 MB,
 because step *i* copies the whole *i*-length prefix again. `strings.Builder` appends into one growing
-`[]byte` through the same amortized growth — about 23 allocations and 380 KB copied — and its `String()` method
+`[]byte` through the same amortized growth — about 23 allocations and 380 KB of growth copies — and its `String()` method
 converts without a copy, which it can do safely only because the type refuses to be copied after first
 use. Calling `b.Grow(n)` with an estimate reduces it to a single allocation. `bytes.Buffer` is the
 equivalent when you need to read back or write to an `io.Writer`.
@@ -1205,7 +1205,7 @@ type Record struct {
 
 func parseBatch(buf []byte) []Record {
     lines := bytes.Split(buf, []byte("\n"))
-    out := make([]Record, 0, len(lines)) // pre-sized: 1 allocation, not ~15
+    out := make([]Record, 0, len(lines)) // pre-sized: 1 allocation, not ~24
     for _, line := range lines {
         out = append(out, Record{
             Service: unique.Make(string(fieldAt(line, 0))),
@@ -1228,10 +1228,10 @@ down to about 30,000 afterwards. `len()` reported 30,000; the table still held 8
 **2.1 GB**. Replacing the reap loop with a rebuild guarded by "live is under a quarter of the table"
 brought steady-state to 190 MB and left peak behaviour unchanged.
 
-**Finding 3 — the `Record` struct was 33% padding.**
+**Finding 3 — 22% of the `Record` struct was avoidable padding.**
 
 `fieldalignment` reported `Record` at 144 bytes, reorderable to 112. At 30,000 records per batch and 64
-in-flight batches that is 1.92 million live records, so 32 bytes each is **61 MB**, plus roughly 30% fewer
+in-flight batches that is 1.92 million live records, so 32 bytes each is **61 MB**, plus roughly 22% fewer
 cache lines touched by the JSON encoder's field walk.
 
 **Finding 4 — an aliasing bug that had been shipping wrong data.**
@@ -1254,11 +1254,10 @@ func (b *Batcher) Flush() [][]byte {
 }
 ```
 
-The downstream consumer appended a trailing sentinel entry to the returned slice. Because `cap` extended
-across the whole 4,096-entry buffer, that write landed on `b.pending[b.n]` — the slot the next batch
-would fill — so approximately **1 in 4,096** records was replaced by a sentinel. The corruption rate was
-0.024%, below the alerting threshold and above the data team's tolerance, and it had been present for
-seven months.
+The downstream consumer appended a sentinel. The returned slice had spare capacity, so
+the append wrote to the next slot. If the producer already reused that slot, the append
+overwrites its record. Capping the returned slice forces the append to allocate. Copy the
+window if the producer can overwrite its entries.
 
 **Results after all four changes:**
 
@@ -1269,7 +1268,7 @@ seven months.
 | Allocations per second | 41,000,000 | 6,300,000 |
 | GC cycles per minute | 340 | 52 |
 | p99 batch parse latency | 41 ms | 12 ms |
-| Corrupted records | 1 in 4,096 | 0 |
+| Sentinel append | Can overwrite the next slot | Allocates a separate backing array |
 | Pods needed for the same throughput | 40 | 22 |
 
 Not one line of business logic changed. Every fix was a layout or ownership decision: clone at the

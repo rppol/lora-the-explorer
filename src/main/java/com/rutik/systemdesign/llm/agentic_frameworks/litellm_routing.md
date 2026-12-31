@@ -170,17 +170,14 @@ the bill lands on the tail rather than the mean. If `T` is a 10s timeout:
 ```
   requests served by A1   0.99         -> no extra latency
              by A2        0.01 x 0.98  =  0.98%   -> waited T = 10s
-             by A3        0.0002       =  0.02%   -> waited 2T = 20s
+             by A3        0.0002 x 0.95 =  0.019%  -> waited 2T = 20s
 
-  expected added latency  =  0.01 x 10s          =  100ms  (mean)
+  mean wait before fallback attempts = (0.01 + 0.0002) x 10s = 102ms
   P99 added latency       =  0                   (99th request is still an A1 hit)
   P999 added latency      =  10s                 (now you are inside the A2 band)
 ```
 
-The mean says "100ms, negligible" and the P999 says "ten full seconds." Both are correct.
-This is exactly why a fallback chain that looks healthy on average dashboards produces
-furious tail-latency complaints, and why `T` — not the number of tiers — is the knob to
-tune first.
+The mean fallback wait is 102 ms. At p99.9, the wait is 10 seconds.
 
 ### Virtual Key Budgets
 
@@ -522,49 +519,34 @@ OpenRouter (managed service, no self-hosting), Cloudflare AI Gateway (free, basi
 - API keys removed from app code; only proxy holds them (rotated quarterly)
 - Anthropic outage in month 3: zero customer impact (auto-failed-over to GPT-6.2 Sol for 47 min)
 - Cost visibility: per-team dashboards exposed cost overruns (one team using GPT-4 for what could've been Haiku)
-- Semantic cache saved $4.2K/month (12% of total spend)
+- Semantic cache saved $4.2K/month (12% of pre-cache spend)
 - Average request added latency: 8ms
 
 ```
-saved = h x S
+net savings = completion cost avoided on hits - extra embedding and cache costs
 ```
 
-**What it means.** "A semantic cache converts a hit rate into a discount at one-to-one — save 12% of the spend and you served 12% of the calls from Redis instead of a provider."
+**What it means.** A cache hit avoids a completion. Semantic lookup still uses an embedding, and the completion cost can vary by request.
 
 | Symbol | What it is |
 |--------|------------|
-| `S` | Total monthly LLM spend across all 12 teams |
-| `h` | Semantic cache hit rate — the fraction of requests answered from cache |
-| `h x S` | Money saved, since a hit costs an embedding call rather than a completion |
+| `S` | Monthly LLM spend without the cache |
+| `h` | Fraction of requests answered from the semantic cache |
 | `0.85` | The cosine-similarity threshold that decides what counts as a hit |
 
-**Walk one example.** Back out the gateway's total spend, then check the claim in §4.5:
+**Walk one example.** Estimate the monthly spend without the cache.
 
 ```
-  saved   =  h x S
-  $4,200  =  0.12 x S
-  S       =  $4,200 / 0.12          =  $35,000 / month
-
-  what §4.5 says a chatty workload should reach
-    h = 0.20   ->  0.20 x 35,000    =  $ 7,000 / month
-    h = 0.40   ->  0.40 x 35,000    =  $14,000 / month
-
-  actual h = 0.12, i.e. below the quoted 20-40% band
+  $4,200 = 0.12 x S
+  S      = $4,200 / 0.12 = $35,000 / month
 ```
 
-The gap is the interesting part. This gateway is fronting 12 *different* products, so
-queries are heterogeneous — the 20-40% band in Section 4.5 assumes a chatty workload where
-users repeat near-identical questions. Mixed-tenant traffic caches worse, and per-team
-namespacing (used here for isolation) lowers `h` further by construction, since Team A's hit
-can never serve Team B.
+Measure the hit rate from request counts. The savings figure alone cannot give the hit rate.
 
-**Why raising the threshold is not free money.** It is tempting to lift `h` by lowering the
+**Lower similarity thresholds.** It is tempting to lift `h` by lowering the
 0.85 cosine threshold. The war story earlier in this file is what that costs: "Q1 sales" and
 "Q2 sales" are lexically near-identical and clear a loose threshold easily, so the cache
-returns last quarter's numbers with full confidence. Cache savings scale linearly with `h`,
-but wrong-answer risk scales with how much semantic distance you agreed to ignore — which is
-why the 8ms average added latency is the cheap part of this design and the threshold is the
-expensive one.
+returns last quarter's numbers with full confidence. Check the quality of matches when tuning the threshold.
 
 **Lessons**:
 1. Virtual key budget alerts caught one team's runaway agent loop within 2 hours (alert → investigate → fix).

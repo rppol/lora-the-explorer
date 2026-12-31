@@ -30,7 +30,7 @@ o2 text 0.53,3.3 left ""
 o3 text 0.53,3.48 left ""
 
 > An app counts events. It sends two kinds of report: the total, and only the new.
-quote The value is a running total since process start
+quote successive points share the *same* start timestamp
 quote The value is what happened in that window
 fill E 100/210
 set E "100"

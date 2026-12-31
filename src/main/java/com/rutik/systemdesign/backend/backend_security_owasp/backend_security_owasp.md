@@ -309,7 +309,7 @@ public class UrlFetchService {
 
 <!-- clip name-moves-after-the-check -->
 
-Three things make this a real fix rather than a decorative one. **Validate the scheme first** — an allowlist that only inspects the host lets `file:///etc/passwd` through. **Resolve once and check every returned address**, because `getByName` hands back only the first record. **Connect to the validated IP, not the hostname**: DNS rebinding works by having a name resolve to a public IP during the address check and to an internal IP when the socket is actually opened, so any code path that re-resolves at connect time has already lost. Follow redirects manually and re-run all three gates on each hop, or turn redirects off. Where an egress proxy with an enforced allowlist is available, prefer it — it moves the control out of application code, where one missed call site cannot undo it.
+Three things make this a real fix rather than a decorative one. **Validate the scheme first** to restrict requests to HTTPS. **Resolve once and check every returned address**, because `getByName` hands back only the first record. **Connect to the validated IP, not the hostname**: DNS rebinding works by having a name resolve to a public IP during the address check and to an internal IP when the socket is actually opened, so any code path that re-resolves at connect time has already lost. Follow redirects manually and re-run all three gates on each hop, or turn redirects off. Where an egress proxy with an enforced allowlist is available, prefer it — it moves the control out of application code, where one missed call site cannot undo it.
 
 ### CSRF Protection with SameSite Cookies
 
@@ -378,9 +378,9 @@ boolean matches = encoder.matches(rawPassword, hashed); // login check
 // No need to store salt separately
 ```
 
-**Put simply.** "The cost factor is an exponent, not a dial. Adding 1 doubles the work an attacker must do — and doubles your login time too. You are buying attacker-seconds with user-milliseconds, and the exchange rate is brutally in your favour."
+**Put simply.** "Adding 1 to the cost factor doubles the bcrypt rounds. Measure how much it adds to login time."
 
-This is the rare security control where a one-character config change buys a 2x defensive improvement, forever, with no code change. It is also why "bump the cost factor" is the standard response to faster hardware.
+Review the cost factor as hardware gets faster.
 
 | Symbol | What it is |
 |--------|------------|
@@ -522,7 +522,7 @@ mvn dependency-check:check
 
 ## 7. Real-World Examples
 
-**Equifax (2017) — A03 + A09:** Apache Struts CVE-2017-5638 was disclosed and patched on 7 March 2017. Equifax did not apply the patch, and a scan on 15 March failed to find the vulnerable host. Attackers reached personal data from 13 May 2017 and, per the House Oversight Committee's report, remained undetected for **76 days** until 30 July. The FTC settlement puts the exposure at 147 million people. The failure was a combination of an unpatched component (A03 in the 2025 numbering) and inadequate monitoring and alerting (A09).
+**Equifax (2017) — A03 + A09:** Apache Struts CVE-2017-5638 was disclosed and patched on 7 March 2017. Equifax did not apply the patch, and a scan on 15 March failed to find the vulnerable host. Attackers began extracting personal data on May 13, 2017. Equifax detected the intrusion on July 29, 2017, and shut down the affected portal on July 30, 2017. The FTC settlement puts the exposure at 147 million people. The failure was a combination of an unpatched component (A03 in the 2025 numbering) and inadequate monitoring and alerting (A09).
 
 **Capital One (2019) — A01 (SSRF) + A02:** A misconfigured WAF allowed a former AWS employee to exploit an SSRF vulnerability in a self-hosted proxy. The proxy fetched the AWS EC2 metadata endpoint (169.254.169.254), returning the IAM role credentials attached to the instance. Those credentials had overly broad S3 permissions. Data on roughly 100 million individuals in the United States and about 6 million in Canada was taken — largely credit-card application records. The attacker was convicted of wire fraud and CFAA violations; Capital One paid an $80 million regulatory penalty and a $190 million class settlement.
 
@@ -573,7 +573,7 @@ Positions come directly from the Security Gain and Cost / Friction columns above
 **When to relax specific controls:**
 - Disable CSRF only for stateless REST APIs that use JWT in an `Authorization` header (no session cookie). If you use cookie-based sessions even for API clients, CSRF applies.
 - Allow SameSite=Lax instead of Strict when your app participates in OAuth2 flows or third-party SSO — but keep the CSRF token either way; SameSite is the second layer, not the first.
-- Skip bcrypt for API token hashing — use SHA-256-HMAC with a pepper instead. BCrypt is for password hashing where you cannot control the input space; a 256-bit random token has no input space to brute-force.
+- Skip bcrypt for API token hashing — use SHA-256-HMAC with a pepper instead. BCrypt helps protect user-chosen passwords. A uniformly random 256-bit token already has 2²⁵⁶ possible values.
 
 **When NOT to use MD5/SHA-1 for passwords:** never. MD5/SHA-1 are broken for password storage. Even with salting, a single RTX 5090 tests roughly 220 billion MD5 hashes per second in published hashcat benchmarks, so a salt only forces the attacker to crack accounts one at a time rather than all at once. BCrypt and Argon2id are designed to be slow.
 

@@ -93,7 +93,7 @@ flowchart TD
     class T1,T2,T3 llm
 ```
 
-Each task receives the previous task's output as `context`; agents cannot skip steps or reorder tasks in sequential mode.
+A synchronous task in a sequential crew receives earlier task outputs by default. An explicit `context` list selects which outputs to include.
 
 ### Hierarchical Process Flow
 
@@ -307,25 +307,25 @@ data_analyst = Agent(
 ### Async and Parallel Task Execution
 
 ```python
-from crewai import Task
-
-# Tasks with same agent run sequentially
-# Tasks with different agents and no context dependency can run in parallel
+from crewai import Crew, Process, Task
 
 task_a = Task(
     description="Research topic A",
+    expected_output="Findings on topic A with sources",
     agent=researcher_a,
-    # no context dependency on task_b
+    async_execution=True,
 )
 
 task_b = Task(
     description="Research topic B",
+    expected_output="Findings on topic B with sources",
     agent=researcher_b,
-    # no context dependency on task_a
+    async_execution=True,
 )
 
 synthesis_task = Task(
     description="Synthesize findings from both research streams",
+    expected_output="Combined summary with sources",
     agent=writer,
     context=[task_a, task_b],  # depends on both; runs after both complete
     async_execution=False
@@ -336,7 +336,6 @@ crew = Crew(
     tasks=[task_a, task_b, synthesis_task],
     process=Process.sequential,
 )
-# task_a and task_b can run concurrently when their agents differ
 ```
 
 ---
@@ -417,7 +416,7 @@ In hierarchical process, the manager can re-delegate indefinitely if it keeps fi
 Without `expected_output`, agents produce variable-format outputs that downstream tasks cannot reliably parse. Always specify the exact format of the output: "Return a JSON object with keys: summary (str), findings (list[str]), sources (list[str])."
 
 **Pitfall 4: Context explosion**
-Each task receives all previous task outputs as context. With 6 tasks and 1000 tokens each, task 6 receives 5000 tokens of context before its own prompt. At 10K tokens per task: context window exhaustion. Mitigation: be selective with `context=[specific_task]` rather than auto-passing all previous; summarize intermediate outputs.
+Each task receives all previous task outputs as context. With 6 tasks and 1000 tokens each, task 6 receives 5000 tokens of context before its own prompt. At 10K tokens per task, task 6 inherits 50K tokens before its own prompt. Mitigation: be selective with `context=[specific_task]` rather than auto-passing all previous; summarize intermediate outputs.
 
 **Stated plainly.** "Auto-passing context means task 1's output is paid for six times — once when it is produced and once again inside every task that follows it."
 
@@ -443,13 +442,10 @@ Each task receives all previous task outputs as context. With 6 tasks and 1000 t
   total        15,000 context tokens for 6,000 tokens of actual output
 
   redundancy   15,000 / 6,000                =  2.5x
-  at 10K per task   total = 150,000 tokens   -> past a 128K window (e.g. self-hosted Llama 3.3 70B)
+  at 10K per task   total = 150,000 tokens, max = 50,000 in task 6
 ```
 
-The crew produces 6,000 tokens of work and pays to move 15,000 — a 2.5× tax that nobody
-chose. The shape matters more than the numbers: context grows as a triangle, so it is fine
-at 6 tasks and fatal at 20, where the same arithmetic gives 190,000 context tokens against
-20,000 of output, a 9.5× tax.
+With 20 tasks at 1,000 tokens each, the largest inherited context is 19,000 tokens. The total across calls is 190,000 tokens for 20,000 output tokens. Compare each call's full token count with the context window.
 
 **Why selective `context=` beats a bigger model.** Reaching for a longer context window
 treats the symptom. Most tasks genuinely need one or two upstream outputs, not all of them —

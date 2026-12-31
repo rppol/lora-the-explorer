@@ -35,7 +35,7 @@ Key distinction: these patterns operate at the structural level — the relation
 These rules hold for all seven patterns. Each pattern applies them to a different joint between objects.
 
 - **Put one object between the caller and the thing it wanted.** Adapter, Decorator, Proxy and Facade all insert a wrapper. The wrapper is where translation, extra behaviour, access control or simplification lives, so the caller and the wrapped object stay unchanged.
-- **The caller depends on an interface, not on the wrapped class.** A wrapper can stand in only if the caller holds the interface type. Code that holds `StripeClient` or `ArrayList` cannot receive an adapter, a decorator or a proxy.
+- **Use a type the substitute implements.** An interface lets callers accept a wrapper that implements it. A subclass proxy can also stand in for the concrete class it extends.
 - **Prefer composition to inheritance.** Object adapter over class adapter, Bridge over an N x M subclass grid, Decorator over a subclass per feature combination. A field can change at construction time. A superclass cannot.
 - **Name the axis that varies.** Bridge exists for two independent axes, Composite for a recursive part-whole axis, Flyweight for many objects that share one immutable part. If you cannot name the axis, you do not need the pattern.
 - **Shared or wrapped state must be safe to share.** A flyweight is used by many contexts at once, and a wrapper is often shared between threads. Make shared state immutable, or state clearly that the object is per-thread.
@@ -151,19 +151,19 @@ Common pairings seen in production codebases:
 
 ## 6. How It Works — Detailed Mechanics
 
-All seven patterns are built from two moves. A wrapper holds one object behind an interface and forwards calls to it (Adapter, Decorator, Proxy, and Bridge's abstraction). A container holds many objects and forwards to each of them (Composite, and Facade over its subsystem). Flyweight adds a factory in front of construction, so equal intrinsic state maps to one shared object. The cost of each move is one extra call per layer, plus the memory of the wrapper, as the table below shows.
+All seven patterns are built from two moves. A wrapper holds one object behind an interface and forwards calls to it (Adapter, Decorator, Proxy, and Bridge's abstraction). A container holds many objects and forwards to each of them (Composite, and Facade over its subsystem). Flyweight adds a factory in front of construction, so equal intrinsic state maps to one shared object. A wrapper typically adds delegation and an object reference. Container costs depend on how many children or subsystem calls the operation needs.
 
 ### Memory footprint and performance characteristics
 
-Most structural patterns have negligible runtime overhead — the cost of one extra method dispatch per call. Flyweight is the exception: it trades CPU (factory lookup on every object creation) for memory (reusing shared instances). Proxy with CGLIB has a slightly higher overhead than JDK dynamic proxy due to bytecode generation at startup (one-time cost, not per-call).
+A wrapper usually adds a delegation step per layer. A composite visits its children, a facade calls its subsystems, and a flyweight factory looks up shared instances. CGLIB also generates proxy classes at startup.
 
 | Pattern | Startup Cost | Per-Call Cost | Memory Impact |
 |---------|-------------|--------------|--------------|
 | Adapter | None | One delegation | Tiny (one extra reference) |
 | Bridge | None | One delegation | One extra reference per abstraction |
-| Composite | None | Recursive traversal proportional to tree depth | Tree nodes + children lists |
+| Composite | None | O(nodes visited) time and O(depth) call stack | Tree nodes + children lists |
 | Decorator | None | One delegation per layer | One wrapper object per decorator |
-| Facade | None | None (just delegation) | Negligible |
+| Facade | None | One facade call, then its subsystem calls | References to subsystems |
 | Flyweight | Cache population | Factory map lookup (O(1) typical) | Large saving (shared intrinsic state) |
 | Proxy (JDK) | Interface proxy generation | One reflective `InvocationHandler` dispatch (single-digit to low-tens of nanoseconds once JIT-warm) | One proxy object per bean |
 | Proxy (CGLIB) | Bytecode generation | One generated-subclass dispatch via a `MethodInterceptor` | One subclass per proxied type |
@@ -312,7 +312,7 @@ When a Spring bean calls one of its own `@Transactional` methods directly (`this
 **Q: How does Java's `Integer.valueOf()` implement the Flyweight pattern?**
 **Short:** Integer.valueOf caches Integer instances for values -128 to 127 and reuses them as shared Flyweight objects.
 
-`Integer.valueOf(n)` caches `Integer` instances for values -128 to 127, with the upper bound raisable via the `-XX:AutoBoxCacheMax=<size>` JVM flag. The -128 lower bound and the 127 minimum upper bound are mandated by the JLS autoboxing identity rules, so only the top of the range is tunable. Calls with values in this range return the same cached instance; calls outside the range create a new instance each time. This is the Flyweight: the `Integer` objects in the cache are the shared flyweights (intrinsic state = the integer value). The extrinsic state is the calling context — the same `Integer(42)` instance is returned to every caller who asks for 42. Pitfall (at default cache settings): `Integer a = 200; Integer b = 200; a == b` is `false` (outside cache range); `Integer a = 100; Integer b = 100; a == b` is `true`. Always use `.equals()`, not `==`, for Integer comparison.
+`Integer.valueOf(n)` caches `Integer` instances for values -128 to 127, with the upper bound raisable via the `-XX:AutoBoxCacheMax=<size>` JVM flag. The `Integer.valueOf(int)` API requires caching from -128 through 127. HotSpot can extend the cache above 127. This is the Flyweight: the `Integer` objects in the cache are the shared flyweights (intrinsic state = the integer value). The extrinsic state is the calling context — the same `Integer(42)` instance is returned to every caller who asks for 42. Pitfall (at default cache settings): `Integer a = 200; Integer b = 200; a == b` is `false` (outside cache range); `Integer a = 100; Integer b = 100; a == b` is `true`. Always use `.equals()`, not `==`, for Integer comparison.
 
 ---
 
@@ -384,7 +384,7 @@ public class CheckoutService {
     private final MeterRegistry meters;
 
     public Receipt pay(Order order, String provider) {
-        for (int attempt = 0; attempt < 3; attempt++) {           // retry copied into every branch
+        for (int attempt = 0; attempt < 3; attempt++) {
             try {
                 if ("stripe".equals(provider)) {
                     PaymentIntent pi = stripe.v1().paymentIntents().create(stripeParams(order));
@@ -407,7 +407,7 @@ public class CheckoutService {
 Three defects come out of this shape:
 
 1. **No boundary.** `CheckoutService` imports both SDKs. A third provider edits this class, its tests and every `catch` clause.
-2. **Cross-cutting code repeated per branch.** Retry and metrics are written once per provider. A fix to the backoff has to be made in each branch.
+2. **Metrics repeated per branch.** Both provider branches record the payment metric. One loop and catch block already handle retries for both.
 3. **One method does orchestration and plumbing.** Fraud check, payment and ledger write are not visible as steps, so nobody can see where the transaction boundary belongs.
 
 **Move 1: Adapter per provider.** The checkout domain owns a port. Each adapter translates one SDK, including its exceptions.
@@ -470,16 +470,16 @@ public class CheckoutPayments {
 }
 ```
 
-The `@Transactional` annotation works because Spring wraps `CheckoutPayments` in a proxy. Two cautions follow from that. A call to `pay` from another method of the same class skips the proxy, so it runs without a transaction. And the provider call sits inside the database transaction, which holds a connection for up to the provider's p99. A real system moves the charge before the transaction, or records an intent row and confirms it after the call.
+The `@Transactional` annotation works because Spring wraps `CheckoutPayments` in a proxy. Two cautions follow from that. A call to `pay` from another method of the same class skips the proxy, so it runs without a transaction. The transaction holds a connection while the provider call runs. Some calls can take longer than the provider's p99. A real system moves the charge before the transaction, or records an intent row and confirms it after the call.
 
 | Concern | Before | After |
 |---------|--------|-------|
 | Files edited to add a third provider | `CheckoutService`, its tests, every `catch` | One new adapter class and one map entry |
-| Places the retry policy lives | One copy per provider branch | `RetryingGateway`, once |
+| Places the retry policy lives | One loop in `CheckoutService` | `RetryingGateway`, once |
 | Vendor types visible to the domain | Both SDKs | None. The port uses `Money`, `PaymentResult` and `PaymentDeclined` |
-| Declined card retried | Yes, three times | No. `PaymentDeclined` is not retryable |
+| Declined card retried | Yes, up to two retries after the initial call | No. `PaymentDeclined` is not retryable |
 
-The three moves map onto three structural patterns: Adapter draws the boundary, Decorator removes the repeated cross-cutting code, and Facade gives the workflow one entry point. Proxy is already present through Spring, and its limits decide where the transaction boundary can go.
+The three moves map onto three structural patterns: Adapter draws the boundary, Decorator moves retry and metrics out of checkout, and Facade gives the workflow one entry point. Proxy is already present through Spring, and its limits decide where the transaction boundary can go.
 
 ---
 

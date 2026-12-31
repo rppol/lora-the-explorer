@@ -4,7 +4,7 @@
 
 Every TLS session, VPN tunnel, and encrypted archive built on RSA or elliptic-curve key exchange today is protected by a hardness assumption, factoring or discrete log, that a large enough fault-tolerant quantum computer would break in polynomial time via Shor's algorithm. No such machine exists yet. That does not make this a problem for 2035. An adversary who **records encrypted traffic today and decrypts it once the machine arrives**: "harvest now, decrypt later", needs no quantum computer at capture time, only patience and disk space. Any payload whose confidentiality must outlive the hardware that protected it in transit is already exposed.
 
-That reframes the migration as a **data-lifetime** problem, not a **calendar** problem. A 2FA session token that expires in 10 minutes is safe to protect with plain ECDHE for another decade; nobody profits from decrypting it in 2040. A patient's genomic record, a state secret, a 30-year mortgage contract, or an encrypted backup an enterprise is required to retain for seven years is a different animal: if it is transiting a network today over classical key exchange, its confidentiality window has already started leaking. This module covers the JDK's answer, `javax.crypto.KEM`, ML-KEM, ML-DSA, the new `KDF` API, and the hybrid TLS 1.3 groups delivered in JDK 27 (JEP 527), and, just as importantly, how to write Java code today that can adopt them without a rewrite.
+That reframes the migration as a **data-lifetime** problem, not a **calendar** problem. A 2FA session token that expires in 10 minutes is safe to protect with plain ECDHE for another decade; nobody profits from decrypting it in 2040. A patient's genomic record, a state secret, a 30-year mortgage contract, or an encrypted backup an enterprise is required to retain for seven years is a different animal: if it is transiting a network today over classical key exchange, its confidentiality window has already started leaking. This module covers the JDK's answer, `javax.crypto.KEM`, ML-KEM, ML-DSA, the new `KDF` API, and the hybrid TLS 1.3 groups in JDK 27 and OpenJDK 25.0.5 (JEP 527), and, just as importantly, how to write Java code today that can adopt them without a rewrite.
 
 The engineering mistake this module is written to prevent is not "picking the wrong algorithm"; the JDK, NIST, and the industry have already converged on a reasonable answer for that. The mistake is treating this as a single migration event scheduled for the day the fleet reaches a JDK with JEP 527, rather than as groundwork that should already be underway. By the time the fleet's JDK carries the hybrid TLS groups, the services that spent the intervening time removing hardcoded algorithm strings and fixed-size buffers adopt it in an afternoon; the services that didn't spend that time face a rewrite under time pressure, often the same week a security questionnaire or a compliance deadline forces the question.
 
@@ -35,9 +35,9 @@ This is also a useful way to explain in one sentence *why* the public and privat
 ## 3. Core Principles
 
 - **Crypto-agility is the actual deliverable, not the algorithm.** Nobody in 2026 can be certain ML-KEM will be the last word on PQ key exchange — NIST is still running an on-ramp for alternate signature schemes, and history (MD5, SHA-1, RC4, 3DES) says every "final" primitive eventually gets a successor. What you are building is not "an ML-KEM integration," it's *the ability to swap the negotiated algorithm without touching call sites, storage schemas, or deploy pipelines*.
-- **Never hardcode an algorithm string in a place only a deploy can reach.** `Cipher.getInstance("ECDH")` buried three layers deep in business logic is a hardcode with a redeploy tax; the same string read from config or negotiated by TLS is agile. This module's broken→fix pair in §6 is built around exactly this distinction.
+- **Never hardcode an algorithm string in a place only a deploy can reach.** `KeyAgreement.getInstance("ECDH")` buried three layers deep in business logic is a hardcode with a redeploy tax; the same string read from config or negotiated by TLS is agile. This module's broken→fix pair in §6 is built around exactly this distinction.
 - **Negotiate, don't dictate.** TLS 1.3's named-group negotiation is the model: client offers a preference-ordered list, server picks the strongest mutual choice, and the application code above the handshake never sees an algorithm name at all. JEP 527 rides this mechanism for free — that is precisely why it needs zero application-code changes.
-- **Prefer hybrid over pure-PQ while PQ implementations are young.** A hybrid key exchange (e.g., X25519 + ML-KEM-768) is only broken if *both* the classical and the post-quantum component are broken. That protects you from an implementation bug in a four-year-old NIST standard the same way it protects you from a future quantum computer — belt and suspenders, at the modest cost of extra bytes.
+- **Prefer hybrid over pure-PQ while PQ implementations are young.** A hybrid key exchange (e.g., X25519 + ML-KEM-768) is only broken if *both* the classical and the post-quantum component are broken. That protects you from an implementation bug or a flaw in a young NIST standard (August 2024) the same way it protects you from a future quantum computer — belt and suspenders, at the modest cost of extra bytes.
 - **Size assumptions are a hidden hardcode.** A `byte[32]` shared-secret buffer, a `VARCHAR(256)` certificate column, or an assumption that a `ClientHello` fits one TCP segment are all just as brittle as a hardcoded algorithm string — they simply fail later and more confusingly, when a size-appropriate value doesn't fit.
 - **Signature migration and key-exchange migration are different projects with different clocks**, per §1's asymmetry. Don't let a KEM rollout schedule dictate a code-signing rollout schedule, or vice versa.
 - **Track what's shipped vs targeted with the same discipline you'd track a library's actual installed version** — JEP status is not settled by "I read about it," it's settled by which JDK is on the classpath. §4 is this discipline applied to the whole PQ surface.
@@ -59,11 +59,11 @@ This is also a useful way to explain in one sentence *why* the public and privat
 | **HPKE** (RFC 9180) as a `Cipher` | none (JDK-8325448) | **Final, JDK 26.** No JEP, no preview. | `Cipher.getInstance("HPKE")` plus an `HPKEParameterSpec` runs KEM, HKDF, and AEAD as one public-key encryption call. The JDK 26 and 27 `HPKEParameterSpec` constants name only classical DHKEM suites (P-256, P-384, P-521, X25519, X448), so an ML-KEM envelope is still wired by hand (§6.8). |
 | **Permanently Disable the Security Manager** | 486 | **Final, JDK 24.** | Not PQ-related, but a same-era JCA-adjacent security change with real migration traps — covered here because it lands in the same upgrade window. |
 | **PEM Encodings** | 470 / 524 / 538 | **Still preview.** 470 = 1st preview (JDK 25); 524 = 2nd preview (JDK 26); 538 = 3rd preview (JDK 27). JEP 542 (status Completed, release 28) finalizes the API without change. | Standard `PEMEncoder`/`PEMDecoder` API, no more hand-rolled Base64 framing for keys and certs. |
-| **PQ Hybrid Key Exchange for TLS 1.3** | 527 | **Final, JDK 27.** Not in JDK 25 LTS or JDK 26. | Adds `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024` as TLS 1.3 named groups. `X25519MLKEM768` is enabled and **first** in the default list, and clients send key shares for it and `x25519`; the other two hybrid groups are off by default. |
+| **PQ Hybrid Key Exchange for TLS 1.3** | 527 | **Final in JDK 27.** Backported to OpenJDK 25.0.5. Check the deployed build. | Adds `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024` as TLS 1.3 named groups. `X25519MLKEM768` is enabled and **first** in the default list, and clients send key shares for it and `x25519`; the other two hybrid groups are off by default. |
 | **SLH-DSA** (FIPS 205, hash-based signatures) | — | **No JDK JEP exists.** | A conservative, hash-based PQ signature alternative to ML-DSA; not on the JDK roadmap today — say so plainly rather than implying it's coming. |
 | **Composite / hybrid signatures** (e.g. Composite ML-DSA) | — | **Not natively supported in the JDK.** No JEP. | Combining a classical and PQ signature into one artifact; available in the IETF drafts and some non-JDK libraries, not here. |
 
-The pattern across this table is the whole point of §3: KEM (the mechanism) and ML-KEM/ML-DSA (concrete PQ algorithms) are done and stable since JDK 21/24 respectively; KDF just finished its preview cycle; PEM and TLS hybrid negotiation are both still moving targets. Code that reads algorithm names from configuration or lets TLS negotiate is unaffected by which row is "not yet"; code that hardcodes today's answer will need a redeploy for each row that lands.
+The pattern across this table is the whole point of §3: KEM (the mechanism) and ML-KEM/ML-DSA (concrete PQ algorithms) are done and stable since JDK 21/24 respectively; KDF just finished its preview cycle; PEM is still a moving target, and TLS hybrid negotiation depends on the deployed build (JDK 27, or 25.0.5 and later updates). Code that reads algorithm names from configuration or lets TLS negotiate is unaffected by which row is "not yet"; code that hardcodes today's answer will need a redeploy for each row that lands.
 
 ### 4.2 What each primitive is *for*
 
@@ -174,7 +174,7 @@ flowchart LR
     frozen1(["Hardcoded<br/>'ECDH' string"]):::frozen -.skipped by.-> pick
 ```
 
-The frozen purple node is the anti-pattern: a hardcoded algorithm string sitting outside the request path entirely, unreachable by configuration or negotiation. Every other node in the diagram takes its algorithm identity from the teal "Config / negotiation" box — swap what that box returns, and ML-KEM-768 becomes ML-KEM-1024, or ECDH becomes ML-KEM, with no other node changing shape.
+The frozen purple node is the anti-pattern: a hardcoded algorithm string sitting outside the request path entirely, unreachable by configuration or negotiation. Every other node in the diagram takes its algorithm identity from the teal "Config / negotiation" box — swap what that box returns, and ML-KEM-768 becomes ML-KEM-1024, or DHKEM becomes ML-KEM, with no other node changing shape.
 
 ### 5.4 Prioritizing what migrates first, by data lifetime and exposure
 
@@ -195,7 +195,7 @@ quadrantChart
     "Code-signing root key": [0.98, 0.15]
 ```
 
-This is §1's data-lifetime argument and §9's when-to-use guidance plotted directly: the long-retention customer records from §14's case study land in the top-right "migrate first" quadrant, while the ephemeral session traffic from §9's ECDHE guidance sits safely in the bottom-left. The code-signing root is placed far right (its signatures must remain unforgeable for decades) but low on current exposure (§1's signature-vs-key-exchange asymmetry — a signature isn't compromised by being recorded today), which is why it earns "plan, not urgent" rather than "migrate first" despite its long lifetime.
+This is §1's data-lifetime argument and §9's when-to-use guidance plotted directly: the long-retention customer records from §14's case study land in the top-right "migrate first" quadrant, while the ephemeral session traffic from §9's ECDHE guidance sits safely in the bottom-left. The code-signing root is placed far right (its signatures must remain unforgeable for decades) but low on current exposure (§1's signature-vs-key-exchange asymmetry — a signature isn't compromised by being recorded today), which is why it lands in "migrate soon" rather than "migrate first" despite its long lifetime.
 
 ---
 
@@ -287,11 +287,10 @@ SecretKey derivedAesKey = hkdf.deriveKey("AES",
 
 This is the step naive PQ code skips most often: treating `receiverSharedSecret` (or its raw bytes) as if it were already an AES key. Every classical KEX-based protocol — TLS included — runs the raw shared secret through a KDF before it touches a cipher; ML-KEM's output deserves exactly the same treatment, and `KDF`/`HKDFParameterSpec` is the JDK 25 way to do it without hand-rolling HMAC calls.
 
-### 6.4 Configuring hybrid TLS 1.3 named groups (JEP 527, JDK 27)
+### 6.4 Configuring hybrid TLS 1.3 named groups (JEP 527)
 
 ```java
-// On JDK 27+ (JEP 527), X25519MLKEM768 is placed FIRST by default, so no code is
-// required. To pin or reorder explicitly (e.g. during a staged rollout):
+// Set this property before SunJSSE initializes its named groups.
 System.setProperty("jdk.tls.namedGroups",
     "X25519MLKEM768,x25519,secp256r1,secp384r1,secp521r1,x448,ffdhe2048,ffdhe3072,ffdhe4096");
 
@@ -326,17 +325,17 @@ public class SessionKeyExchange {
 // FIXED: algorithm is negotiated/configured, KEM used through its uniform API, and
 // storage sized (and typed) for whatever the negotiated algorithm actually produces.
 public class SessionKeyExchange {
-    private final String kemAlgorithm; // e.g. injected from config: "ML-KEM-768" or "ECDH-hybrid-equivalent"
+    private final String kemAlgorithm; // e.g. injected from config: "ML-KEM-768" or "DHKEM" (classical)
 
     public SessionKeyExchange(String kemAlgorithm) {
         this.kemAlgorithm = kemAlgorithm;
     }
 
-    public byte[] encapsulateSharedSecret(PublicKey peerPublicKey) throws Exception {
+    // key() is the shared secret for the KDF (§6.3); encapsulation() goes to the peer and has
+    // no fixed length, so store it length-prefixed or as VARBINARY(MAX).
+    public KEM.Encapsulated encapsulateSharedSecret(PublicKey peerPublicKey) throws Exception {
         KEM kem = KEM.getInstance(kemAlgorithm);
-        KEM.Encapsulator enc = kem.newEncapsulator(peerPublicKey);
-        KEM.Encapsulated result = enc.encapsulate();
-        return result.encapsulation();  // variable-length; caller stores length-prefixed or VARBINARY(MAX)
+        return kem.newEncapsulator(peerPublicKey).encapsulate();
     }
 }
 // -- schema --
@@ -345,11 +344,11 @@ public class SessionKeyExchange {
 //                                      ciphertext, or a future algorithm's sizes, both just fit
 ```
 
-The fix is not "use ML-KEM" — it's removing every place a byte count or an algorithm name was assumed fixed. A team that ships the fixed version today and swaps `"ECDH"` for `"ML-KEM-768"` next year discovers the `BINARY(32)` and `VARBINARY(256)` columns on a Friday afternoon.
+A migration from ECDH to ML-KEM changes the exchange from `KeyAgreement` to `KEM`. Replace the `BINARY(32)` and `VARBINARY(256)` schema assumptions as part of the migration.
 
 ### 6.6 Feature-detecting a JEP that may not be on this JDK yet
 
-Because §4's table spans final and preview rows, and JDK 25 and JDK 27 differ on hybrid TLS, code that must run across a fleet of mixed JDK versions during a migration window should check for a capability rather than assume it from a version number comparison alone: a version check is brittle against backports and vendor-specific builds, while a direct capability probe is not:
+In a mixed fleet, check the capability on the deployed build. Backports and provider choices can change what is available.
 
 ```java
 public final class KemAvailability {
@@ -364,18 +363,18 @@ public final class KemAvailability {
         }
     }
 
-    /** Fall back to classical ECDH when the PQ algorithm isn't available on this runtime. */
+    /** Fall back to a classical KEM ("DHKEM") when the PQ algorithm isn't available on this runtime. */
     public static String selectKexAlgorithm(String preferred, String classicalFallback) {
         return supportsMlKem(preferred) ? preferred : classicalFallback;
     }
 }
 ```
 
-This is the same crypto-agility principle from §3 applied at the JDK-version boundary instead of the algorithm-choice boundary: a service that probes for `ML-KEM-768` and falls back to `ECDH` runs correctly on JDK 21 through JDK 25+ without a build-time branch, and picks up the stronger option automatically the day its runtime is upgraded — no redeploy of application logic required, only the base image.
+The probe checks if a local provider offers the preferred algorithm. Use the selected name only with a compatible peer key and protocol configuration. Check those again when a runtime upgrade makes another algorithm available.
 
 ### 6.7 Building a client `SSLContext` that prefers hybrid groups without hardcoding a JDK assumption
 
-Putting §6.4's named-group configuration together with §6.6's feature-detection habit produces the pattern an actual TLS client should ship with, so one build is correct on both JDK 25 and JDK 27:
+This example sets a per-socket preference list with hybrid and classical groups.
 
 ```java
 import javax.net.ssl.SSLContext;
@@ -386,13 +385,9 @@ import java.util.List;
 
 public final class PqAwareTlsClient {
 
-    /** Builds the named-group preference list, including PQ groups only where the JDK supports them. */
     private static String[] preferredNamedGroups() {
         List<String> groups = new ArrayList<>();
-        // These group names resolve only on JDK 27+ (JEP 527). Listing
-        // them on an older JDK is the §6.6 feature-detection habit applied here too,
-        // verify against this specific JDK/provider's documented handling of an
-        // unrecognized named-group name before relying on it in a hot path.
+        // SunJSSE can skip an unknown group name when a supported group remains.
         groups.add("X25519MLKEM768");
         groups.add("SecP256r1MLKEM768");
         groups.add("x25519");
@@ -413,7 +408,7 @@ public final class PqAwareTlsClient {
 }
 ```
 
-Nothing in this class checks a JDK version number. On JDK 25, the PQ group names have no meaning, so the negotiated result falls back to `x25519`; on JDK 27, the exact same code negotiates hybrid groups with zero further changes, which is the whole thesis of §3 made concrete in one class.
+SunJSSE in OpenJDK 25.0.5 and JDK 27 can negotiate a hybrid group with a peer that supports it. Builds without the hybrid groups can negotiate a classical group from the list if the peer supports it.
 
 ### 6.8 HPKE as a `Cipher` (JDK 26)
 
@@ -451,7 +446,7 @@ For classical envelope encryption this replaces the hand-wired `KeyAgreement` + 
 - **Chrome and other major browsers** have shipped `X25519Kyber768`/`X25519MLKEM768` support for TLS 1.3 key exchange with large CDNs and cloud providers, so a meaningful share of real HTTPS traffic today already negotiates a hybrid PQ key exchange without the end user noticing — the negotiation-based design in §3 means it degrades gracefully to classical when either side doesn't support it.
 - **Major CDN and cloud-edge providers** have enabled hybrid PQ key exchange by default on their TLS-terminating edges, years before JDK 27 added it, which shows that the mechanism (TLS 1.3 named-group negotiation) was general enough to add PQ support without a protocol version bump.
 - **Signal and other end-to-end-encrypted messengers** have deployed post-quantum-augmented ratchets for their long-lived session state, motivated by exactly the harvest-now-decrypt-later concern in §1 — message confidentiality that must hold for years cannot rely solely on classical ECDH, however strong today.
-- **The JDK's own support arrived in JDK 27** (JEP 527, GA 2026-09-15). JDK 27 is a non-LTS feature release, so a fleet that stays on JDK 25 LTS reaches hybrid PQ TLS through a third-party TLS provider or a TLS-terminating proxy, while doing the agility groundwork in §3 and §6 so its own JDK upgrade is a version bump, not a rewrite.
+- **JDK support for hybrid TLS** is available in JDK 27 and in [OpenJDK 25.0.5](https://www.oracle.com/java/technologies/javase/25-0-5-relnotes.html). Check the exact JDK build and peer support before rollout.
 - **VPN and enterprise remote-access vendors** have begun shipping hybrid PQ key exchange options in their IPsec/TLS-based products, driven by the same government and financial-sector procurement guidance referenced in §12's CNSA answer — this is often where "post-quantum" first becomes a line item in a security questionnaire a Java shop has to answer, well before it becomes a JDK feature they can point to directly.
 - **Security questionnaires and vendor-risk assessments** in regulated industries (finance, healthcare, government contracting) increasingly carry a line item asking whether a vendor supports or has a roadmap for post-quantum key exchange; a Java shop that has done §3's agility refactor can answer "yes, on a version bump" whether or not its deployed JDK has the TLS-layer feature.
 - **Internal PQ envelope encryption** (§14's Phase 4 pattern — wrapping data-at-rest DEKs with ML-KEM rather than RSA-OAEP) is where several organizations with long-retention data obligations have started, precisely because it needs only the already-final `KEM`/`ML-KEM`/`KDF` APIs and has no dependency on TLS-layer negotiation shipping first.
@@ -463,11 +458,11 @@ For classical envelope encryption this replaces the hand-wired `KeyAgreement` + 
 | Dimension | Classical (X25519 / ECDSA P-256) | Post-quantum (ML-KEM-768 / ML-DSA-65) | Practical effect |
 |---|---|---|---|
 | **Public key size** | 32 bytes | 1184 bytes (ML-KEM-768) | ~37x larger key share in a hybrid handshake |
-| **Signature size** | ~70 bytes (DER) | 3309 bytes (ML-DSA-65) | ~47x larger certificate chains and JWS tokens |
+| **Signature size** | ~70 bytes (ECDSA in DER) | 3309 bytes (ML-DSA-65) | About 47 times as many signature bytes. Total certificate and token sizes depend on the other fields. |
 | **CPU cost** | Fast | **Often faster than ECDH/ECDSA** for the core operation | PQ's cost is bytes, not cycles — a common misconception is that PQ is slow; it mostly isn't |
 | **Handshake bytes** | ClientHello fits comfortably in one TCP segment | Hybrid key share can push a `ClientHello` past a single segment | Extra round-trip risk on some paths; see MTU note below |
 | **Middlebox compatibility** | Universally accepted | Some older TLS-inspecting middleboxes drop or mishandle an oversized/fragmented `ClientHello` | Real-world rollouts have hit silent connection failures behind corporate proxies |
-| **Certificate chain size** | Small | Each ML-DSA-signed cert adds ~2-4 KB versus ECDSA | Affects handshake latency on high-latency/low-bandwidth links (mobile, satellite) |
+| **Certificate chain size** | Small | Each ML-DSA-65 cert adds ~5 KB versus ECDSA | Affects handshake latency on high-latency/low-bandwidth links (mobile, satellite) |
 | **Standardization maturity** | Decades of cryptanalysis | Standardized 2024 (FIPS 203/204/205); comparatively young | Motivates hybrid-not-pure-PQ per §3 until the newer math has more scrutiny |
 | **Quantum resistance** | None — broken by Shor's algorithm on a sufficiently large quantum computer | Believed resistant — no known quantum shortcut for general lattice problems | The entire reason this module exists |
 | **Migration cost, if crypto-agility was already in place** | — | Config change + JDK/library version bump | This is the payoff §3 is arguing for — the entire point of the agility refactor in §6.5 and §14 is to make this row true |
@@ -481,11 +476,11 @@ The rows worth re-reading twice are the CPU-cost and migration-cost ones, becaus
 
 ## 9. When to Use / When NOT to Use
 
-**Move to hybrid PQ key exchange now** for anything whose confidentiality must outlive a decade or more: health records, government and legal archives, long-term corporate secrets, biometric data, anything under a multi-year regulatory retention mandate, and any traffic pattern an adversary would plausibly bother recording today for future decryption. This is where §1's harvest-now-decrypt-later argument is not theoretical. On JDK 27, existing TLS 1.3 code already negotiates `X25519MLKEM768` by default. On JDK 25 LTS, which lacks JEP 527, "move now" means either a JDK 27 runtime for the services that carry such data, or the internal, TLS-independent path from §7 and §14: envelope-encrypting the data itself with ML-KEM.
+**Move to hybrid PQ key exchange now** for anything whose confidentiality must outlive a decade or more: health records, government and legal archives, long-term corporate secrets, biometric data, anything under a multi-year regulatory retention mandate, and any traffic pattern an adversary would plausibly bother recording today for future decryption. This is where §1's harvest-now-decrypt-later argument is not theoretical. JDK 27 and OpenJDK 25.0.5 offer `X25519MLKEM768` by default when using SunJSSE. The negotiated group depends on the peer and local configuration.
 
 **Plain ECDHE is still a reasonable choice today** for short-lived session confidentiality where the data's usefulness expires long before a cryptographically relevant quantum computer plausibly exists — a live video call, an ephemeral OAuth token, a 5-minute API session. Don't spend the size/latency budget on PQ for data that is worthless to an attacker who decrypts it in ten years.
 
-Between those two ends sits the largest population of real services: session-scoped but not truly ephemeral: a customer support chat transcript, an internal API call carrying a business-sensitive payload that's meaningful for a few years but not decades. §5.4's quadrant chart plots exactly this middle ground, and the honest answer for most of it is "plan the agility refactor now, adopt hybrid PQ when the fleet reaches JDK 27 or a later LTS" rather than either extreme.
+Between those two ends sits the largest population of real services: session-scoped but not truly ephemeral: a customer support chat transcript, an internal API call carrying a business-sensitive payload that's meaningful for a few years but not decades. §5.4's quadrant chart plots exactly this middle ground, and the honest answer for most of it is "plan the agility refactor now, adopt hybrid PQ when the deployed builds and peers support it" rather than either extreme.
 
 **Do not move to pure-PQ ahead of hybrid.** Skipping the classical component to save bytes trades a decades-scrutinized hardness assumption for exclusive reliance on cryptography that is a few years old — hybrid mode costs extra bytes in exchange for needing *both* assumptions broken, which is the safer trade while ML-KEM/ML-DSA implementations are still accumulating cryptanalysis and production mileage.
 
@@ -495,11 +490,11 @@ Between those two ends sits the largest population of real services: session-sco
 
 **Do the agility refactor even where no PQ deployment is planned yet.** The refactor in §6.5 — no hardcoded algorithm strings, no fixed-size storage — is worth doing on its own merits even for a service with no near-term PQ plan, because the same discipline also pays off for any future *classical* algorithm change (an EC curve deprecation, a hash function rotation) and costs nothing extra to do now versus later, other than the redeploy it's specifically designed to avoid needing twice.
 
-**Weigh certificate chain growth before defaulting every leaf and intermediate to ML-DSA.** §8's ~2-4 KB-per-certificate estimate compounds across a chain — a 3-certificate chain signed end-to-end with ML-DSA-65 can add well over 10 KB versus an all-ECDSA chain, which matters more on constrained or high-latency links (mobile, IoT, satellite) than on a typical data-center-to-data-center hop; a mixed chain (ML-DSA at the root, classical at the leaf, or vice versa) is a legitimate interim design while the cost is being evaluated, not a compromise to be embarrassed about.
+**Weigh certificate chain growth before defaulting every leaf and intermediate to ML-DSA.** §8's ~5 KB-per-certificate estimate compounds across a chain — a 3-certificate chain signed end-to-end with ML-DSA-65 adds about 15 KB versus an all-ECDSA chain, which matters more on constrained or high-latency links (mobile, IoT, satellite) than on a typical data-center-to-data-center hop; a mixed chain (ML-DSA at the root, classical at the leaf, or vice versa) is a legitimate interim design while the cost is being evaluated, not a compromise to be embarrassed about.
 
 **Distinguish "no JDK support exists" from "not urgent yet."** SLH-DSA's missing JEP (§4.1, §12) is a tooling gap, not a signal about priority — a team with a genuine SLH-DSA requirement (e.g. a specific compliance mandate for hash-based signatures) should reach for BouncyCastle today rather than waiting on a JDK feature that isn't on the roadmap, while a team with no such mandate has no reason to chase it at all.
 
-**Do not wait for a JDK 27 upgrade to start the internal PQ work.** Envelope encryption of data at rest (§14's Phase 4) needs only `KEM`, `ML-KEM`, and `KDF`, all final since JDK 24/25, and has nothing to do with TLS negotiation at all. A team that tells itself "we can't do anything PQ until we upgrade to the JDK with the TLS JEP" is confusing one narrow capability that needs JDK 27 (automatic hybrid TLS negotiation) with the much broader, already-available capability (PQ primitives usable anywhere in application code).
+**Do not wait for hybrid TLS to start the internal PQ work.** Envelope encryption of data at rest (§14's Phase 4) needs only `KEM`, `ML-KEM`, and `KDF`, all final since JDK 24/25, and has nothing to do with TLS negotiation at all. The application-level APIs work even on builds that lack hybrid TLS groups.
 
 ---
 
@@ -517,7 +512,7 @@ Between those two ends sits the largest population of real services: session-sco
 - **Treating "standardized by NIST" as synonymous with "supported in the JDK".** SLH-DSA (FIPS 205) is fully standardized and has no JDK JEP at all — conflating NIST standardization status with JDK API availability leads to designs that assume an API exists before checking whether it does.
 - **Prioritizing by "how interesting the algorithm is" instead of by data lifetime and current exposure.** It's tempting to start a PQ migration with whichever service is easiest to demo, rather than with the service actually holding the 7-year-retention customer records; §5.4's quadrant chart and §14's phased plan exist specifically to keep the prioritization question answerable in one picture instead of by gut feel.
 - **JDK 27 writes ML-KEM and ML-DSA private keys that a JDK 25.0.3 or older build cannot read.** JDK 27, 25.0.4, and 26.0.2 (JDK-8347938) switched the default PKCS#8 encoding to `seed`. In a mixed fleet where a JDK 27 service generates a key and stores it in a shared keystore, a secrets manager, or a PEM file, every consumer on JDK 24, JDK 25 before 25.0.4, or JDK 26 before 26.0.2 fails to load it, while the reverse direction keeps working, because the new builds still decode the old `expandedKey` form. The break appears only on the first key generated or rotated after the rollout, so it can surface weeks after the upgrade. Fix: set `jdk.mlkem.pkcs8.encoding=expandedKey` and `jdk.mldsa.pkcs8.encoding=expandedKey` on the JDK 27 nodes for the mixed window, and re-encode any key already written with `KeyFactory.translateKey`.
-- **Skipping the internal, TLS-independent PQ work because "we're waiting for the JDK 27 upgrade."** As §9 and §13 both note, envelope encryption of data at rest needs none of JEP 527's TLS negotiation, so treating the whole PQ effort as blocked on one JDK upgrade leaves months of available, lower-risk progress (§14 Phase 4) sitting undone for no technical reason.
+- **Skipping the internal, TLS-independent PQ work because "we're waiting for hybrid TLS."** As §9 and §13 both note, envelope encryption of data at rest needs none of JEP 527's TLS negotiation, so treating the whole PQ effort as blocked on one JDK upgrade leaves months of available, lower-risk progress (§14 Phase 4) sitting undone for no technical reason.
 
 ---
 
@@ -533,7 +528,7 @@ The two-provider split in the table below (`SunJCE` for KEM/ML-KEM, `SUN` for ML
 | `javax.crypto.KDF` (JEP 510) | Uniform key-derivation engine class, JDK 25+; `HKDFParameterSpec` |
 | `keytool -genkeypair -keyalg ML-DSA -groupname ML-DSA-65` | Generate a PQ signing keypair from the CLI, JDK 24+ |
 | `jarsigner` | JAR signing with ML-DSA, JDK 26+ (JDK-8349732, RFC 9882/PKCS#7) |
-| `jdk.tls.namedGroups` system property / `SSLParameters.setNamedGroups(...)` | Configure or reorder TLS 1.3 named-group negotiation, including the hybrid PQ groups (JDK 27+, JEP 527) |
+| `jdk.tls.namedGroups` system property / `SSLParameters.setNamedGroups(...)` | Configure or reorder TLS 1.3 named-group negotiation, including hybrid groups on supporting builds such as JDK 27 and OpenJDK 25.0.5 |
 | `-Djavax.net.debug=ssl,handshake` | Trace which named group and key-exchange algorithm a handshake actually negotiated |
 | BouncyCastle | Non-JDK PQ coverage (e.g. SLH-DSA, composite signatures) where the JDK has no JEP at all |
 | `Security.getProviders(String filter)` | Runtime check of which provider actually answers a given algorithm — the §6 pattern for never assuming |
@@ -563,12 +558,12 @@ A digital signature's security property is "nobody could forge this *at the mome
 ML-KEM finalized under JEP 496 and ML-DSA under JEP 497, both in JDK 24, both final on arrival; neither ever required an `--enable-preview` flag. What is still preview in this space is the PEM encoding API (JEP 470/524/538, in its third preview round in JDK 27). Don't confuse the two; the crypto primitives are settled, the encoding convenience API is not.
 
 **Q: Has hybrid PQ key exchange for TLS 1.3 shipped in the JDK yet?**
-**Short:** Yes, in JDK 27 (JEP 527, GA 2026-09-15). JDK 25 LTS and JDK 26 do not have it, so check the deployed runtime.
-JEP 527 is final in JDK 27, released 2026-09-15. It adds `X25519MLKEM768`, `SecP256r1MLKEM768`, and `SecP384r1MLKEM1024` to TLS 1.3. `X25519MLKEM768` is enabled and first in the default named-group list, and a JDK 27 client sends two key shares by default, one for `X25519MLKEM768` and one for `x25519`; the other two hybrid groups must be enabled explicitly. JDK 25, the LTS most fleets run, and JDK 26 do not include it, and JDK 27 is a non-LTS feature release. A service on JDK 25 that reports hybrid PQ TLS is using a third-party TLS provider or a TLS-terminating proxy. `-Djavax.net.debug=ssl,handshake` shows which group a handshake actually negotiated.
+**Short:** SunJSSE supports hybrid TLS groups in JDK 27 and OpenJDK 25.0.5.
+JEP 527 is final in JDK 27, released 2026-09-15. It adds `X25519MLKEM768`, `SecP256r1MLKEM768`, and `SecP384r1MLKEM1024` to TLS 1.3. `X25519MLKEM768` is enabled and first in the default named-group list, and a JDK 27 client sends two key shares by default, one for `X25519MLKEM768` and one for `x25519`; the other two hybrid groups must be enabled explicitly. OpenJDK 25.0.5 includes the hybrid groups through a backport. Check the build, provider, and peer support. `-Djavax.net.debug=ssl,handshake` shows which group a handshake actually negotiated.
 
 **Q: What does JEP 527's hybrid TLS support actually require of application code?**
-**Short:** Nothing — the new named groups are negotiated automatically and placed first in the default preference list.
-JEP 527 is designed to be transparent: `X25519MLKEM768` is placed first in the JDK's default `jdk.tls.namedGroups` list, so on JDK 27 existing TLS 1.3 code negotiates the hybrid group automatically with no source changes. This is only possible because TLS 1.3 already negotiates named groups from a preference-ordered list rather than hardcoding one; the crypto-agility was designed into the protocol years before PQ groups existed to plug into it.
+**Short:** With a supporting build and peer, existing TLS 1.3 code can negotiate a hybrid group without source changes.
+JEP 527 is designed to be transparent: `X25519MLKEM768` is placed first in the JDK's default `jdk.tls.namedGroups` list, so existing TLS 1.3 code on a supporting build can negotiate the hybrid group with a compatible peer. This is only possible because TLS 1.3 already negotiates named groups from a preference-ordered list rather than hardcoding one; the crypto-agility was designed into the protocol years before PQ groups existed to plug into it.
 
 **Q: Which provider supplies ML-KEM, and which supplies ML-DSA — are they the same?**
 **Short:** No — ML-KEM resolves through the SunJCE provider, while ML-DSA resolves through the SUN provider.
@@ -600,7 +595,7 @@ A common misconception is that "post-quantum" implies "computationally expensive
 
 **Q: Why is hybrid key exchange (classical + PQ) preferred over pure-PQ today?**
 **Short:** Hybrid mode is only broken if both the classical and the post-quantum component are broken.
-A hybrid handshake combines a classical secret (X25519) and a PQ secret (ML-KEM) into one input to the key schedule, so an attacker needs to break *both* to recover anything — a future quantum break of X25519 alone, or an as-yet-undiscovered flaw in the four-year-old ML-KEM standard alone, is insufficient on its own. Pure-PQ removes that safety net in exchange for saving a modest number of bytes, which is the wrong trade while PQ implementations are still accumulating real-world scrutiny. Hybrid is the practical default until the newer math has the decades of cryptanalysis classical algorithms have.
+A hybrid handshake combines a classical secret (X25519) and a PQ secret (ML-KEM) into one input to the key schedule, so an attacker needs to break *both* to recover anything — a future quantum break of X25519 alone, or an as-yet-undiscovered flaw in the young ML-KEM standard (August 2024) alone, is insufficient on its own. Pure-PQ removes that safety net in exchange for saving a modest number of bytes, which is the wrong trade while PQ implementations are still accumulating real-world scrutiny. Hybrid is the practical default until the newer math has the decades of cryptanalysis classical algorithms have.
 
 **Q: Does SLH-DSA (FIPS 205) have JDK support?**
 **Short:** No — there is no JDK JEP for SLH-DSA, and none is currently planned.
@@ -678,7 +673,7 @@ Like ML-KEM's 512/768/1024 sets, ML-DSA-44/65/87 trade artifact size against sec
 - **Feature-detect JEP availability at runtime rather than branching on a hardcoded JDK version check** — a `NoSuchAlgorithmException` catch (§6.6) survives backports, vendor JDK differences, and stripped-down runtime images that a bare version-number comparison does not.
 - **Keep the KEM decapsulation output and the derived AES key in separate variables in code review** — a diff that skips the `KDF` step and passes a raw shared secret straight to `SecretKeySpec` should be as obviously wrong on sight as skipping a password hash and comparing plaintext.
 - **Re-verify provider resolution (`SunJCE` vs `SUN`) after any provider-list change** — inserting a new provider at high priority (BouncyCastle, an HSM provider) can shadow the JDK's own ML-KEM/ML-DSA implementations if it also claims those algorithm names; `Security.getProviders(filter)` (§6) is the cheap way to confirm nothing shifted unexpectedly.
-- **Start the internal, TLS-independent PQ work (envelope encryption of long-retention data) now**: it needs only APIs final since JDK 24/25, and does not wait on a JDK 27 upgrade; see §7 and §14's Phase 4.
+- **Start the internal, TLS-independent PQ work (envelope encryption of long-retention data) now**: it needs only APIs final since JDK 24/25, and does not wait on hybrid TLS; see §7 and §14's Phase 4.
 - **Pin `jdk.mlkem.pkcs8.encoding` and `jdk.mldsa.pkcs8.encoding` to `expandedKey` while any JDK 24, pre-25.0.4, or pre-26.0.2 node reads PQ private keys** that JDK 27 nodes write. Remove the pin, and let the JDK 27 default `seed` form apply, only after the last older reader is gone.
 - **Test hybrid handshakes against the specific network paths and middleboxes production traffic actually crosses**, not just against a clean lab network — the failure mode in §10's `ClientHello`-fragmentation pitfall is invisible until it's tested against real corporate proxies or legacy load balancers.
 
@@ -688,7 +683,7 @@ Like ML-KEM's 512/768/1024 sets, ML-DSA-44/65/87 trade artifact size against sec
 
 ### Planning a post-quantum migration for an existing Java TLS fleet
 
-A mid-size financial services company runs ~40 Java 17 microservices behind an internal service mesh, all communicating over mTLS, plus a public-facing API gateway terminating customer TLS. Several services persist encrypted customer records with a 7-year regulatory retention requirement, squarely in §1's "already exposed" category. Leadership asks for a PQ migration plan. The fleet runs only LTS releases, and JEP 527 shipped in JDK 27, a non-LTS feature release, so no JDK on the fleet's roadmap has it yet. The plan below is deliberately paced against real JEP availability rather than against wishful thinking.
+A mid-size financial services company runs ~40 Java 17 microservices behind an internal service mesh, all communicating over mTLS, plus a public-facing API gateway terminating customer TLS. Several services persist encrypted customer records with a 7-year regulatory retention requirement, squarely in §1's "already exposed" category. Leadership asks for a PQ migration plan. The fleet runs LTS releases and can adopt hybrid TLS on an OpenJDK 25.0.5 build that includes the groups.
 
 | Phase | Duration | Services touched | Depends on JEP 527? |
 |---|---|---|---|
@@ -696,33 +691,33 @@ A mid-size financial services company runs ~40 Java 17 microservices behind an i
 | 2. Crypto-agility refactor | 6 weeks | 15 | No |
 | 3. JDK upgrade audit | 1 week | 40 | No (JDK 25 only) |
 | 4. Internal PQ pilot | 4 weeks | 2 | No |
-| 5. Hybrid TLS adoption | Version bump, no fixed date | 38 (the rest) | **Yes: waits on the first LTS with it** |
+| 5. Hybrid TLS adoption | After peer and network checks | 38 (the rest) | Yes, via a build with the hybrid groups |
 
-Laying the phases out this way for leadership makes the actual dependency on JEP 527 visible: four of five phases, covering the entire fleet, do not need it at all. Only the final phase, which costs a version bump once it becomes available, is gated on an LTS JDK the fleet has not adopted, which is the argument for starting Phases 1-4 now rather than waiting.
+Laying the phases out this way for leadership makes the actual dependency on JEP 527 visible: four of five phases, covering the entire fleet, do not need it at all. The final phase requires a build with hybrid TLS support and compatible peers.
 
-**Phase 1 — inventory (2 weeks).** Grep the entire codebase for hardcoded algorithm strings (`"ECDH"`, `"RSA"`, `"ECDSA"`, explicit cipher-suite lists) across all 40 services; the audit turns up 11 services with a hardcoded `KeyAgreement.getInstance("ECDH")` and 4 with a fixed 32-byte shared-secret buffer identical to the broken example in §6.5. Separately, catalog every data store holding customer records under the 7-year retention mandate — this identifies the systems where §1's confidentiality-lifetime argument applies most urgently, and where migration priority should land first regardless of overall rollout order. The same pass greps `pom.xml`/`build.gradle` files across all 40 services for a pinned JDK toolchain version, since Phase 3's upgrade needs to know which services are already close to JDK 25 and which are still several majors behind.
+**Phase 1 — inventory (2 weeks).** Grep the entire codebase for hardcoded algorithm strings (`"ECDH"`, `"RSA"`, `"ECDSA"`, explicit cipher-suite lists) across all 40 services; the audit turns up 11 services with a hardcoded `KeyAgreement.getInstance("ECDH")` and 4 with a fixed 32-byte shared-secret buffer identical to the broken example in §6.5. Separately, catalog every data store holding customer records under the 7-year retention mandate — this identifies the systems where §1's confidentiality-lifetime argument applies most urgently, and where migration priority should land first regardless of overall rollout order. The same pass greps `pom.xml`/`build.gradle` files across all 40 services for a pinned JDK toolchain version, since Phase 3's upgrade needs to know which Java target each service pins.
 
-A secondary finding from this inventory: 6 of the 40 services still target JDK 11 or JDK 17 explicitly in their build files, meaning the JDK-upgrade phase for those 6 is really two upgrades (to an LTS with the PQ JEPs, then eventually to the first LTS that carries JEP 527) rather than one; this gets folded into Phase 3's timeline rather than surfacing as a surprise mid-migration.
+Six of the 40 services run on JDK 17 and target Java 11. They can keep that target during a runtime upgrade. Raise the target if the code uses language features or platform APIs from a later release.
 
-**Phase 2 — crypto-agility refactor (6 weeks), no PQ yet.** Before touching any PQ code, the 11 hardcoded-algorithm services are refactored to read the KEX algorithm from configuration and the 4 fixed-buffer services move to length-prefixed or dynamically-sized storage, exactly per §6.5's fix. Each of the 11 gets the §6.6 feature-detection helper wired in as well, so the eventual PQ cutover in Phase 4/5 is a configuration flip rather than a code change. This phase alone, done with zero PQ dependency, is what makes every later phase a config change instead of a rewrite — and it is the single highest-leverage phase in the whole plan, since it's the one that turns every future NIST or JDK change into a non-event.
+**Phase 2 — crypto-agility refactor (6 weeks), no PQ yet.** Before touching any PQ code, the 11 hardcoded-algorithm services are refactored to read the KEX algorithm from configuration and the 4 fixed-buffer services move to length-prefixed or dynamically-sized storage, exactly per §6.5's fix. The 11 services use the provider capability check in §6.6. The pilot must also configure compatible keys and the exchange protocol. This phase lets those services configure an algorithm and store variable-length data before the pilot.
 
 Code review for this phase uses a narrow, mechanical checklist rather than a general security review: does every `getInstance(...)` call in the diff read its algorithm string from a constant, a config value, or a negotiated parameter (never a literal)? Does every new byte-array field for key material or shared secrets use a length-prefixed or dynamically-sized encoding? That narrowness is deliberate — it keeps a 6-week, 15-service refactor reviewable in normal-sized PRs instead of becoming one enormous change nobody can meaningfully review.
 
-**Phase 3, JDK upgrade audit (1 week).** All 40 services are already on JDK 17; upgrading to JDK 25 (current LTS) picks up final ML-KEM/ML-DSA/KEM/KDF (JEPs 452/496/497/510) for any service that wants to experiment with PQ primitives directly (e.g., an internal envelope-encryption layer wrapping DEKs with ML-KEM instead of RSA-OAEP), even though JEP 527's automatic TLS hybrid negotiation is not in JDK 25. The same upgrade sweep greps every startup script and Dockerfile for `-Djava.security.manager=`, per §10, this fleet finds one legacy service still setting it, caught in staging rather than as a production outage.
+**Phase 3, JDK upgrade audit (1 week).** All 40 services are already on JDK 17; upgrading to JDK 25 (current LTS) picks up final ML-KEM/ML-DSA/KEM/KDF (JEPs 452/496/497/510) for any service that wants to experiment with PQ primitives directly (e.g., an internal envelope-encryption layer wrapping DEKs with ML-KEM instead of RSA-OAEP). OpenJDK 25.0.5 also provides the hybrid TLS groups for Phase 5. The same upgrade sweep greps every startup script and Dockerfile for `-Djava.security.manager=`, per §10, this fleet finds one legacy service still setting it, caught in staging rather than as a production outage.
 
-**Phase 4, internal PQ pilot (4 weeks).** The two services handling the 7-year-retention customer records adopt ML-KEM-768 directly for envelope-encrypting long-lived data at rest, not for TLS (JEP 527 is not in JDK 25), but for the encryption layer wrapping DEKs before they're written to storage, following §6.1's KEM round trip and §6.3's KDF derivation. Storage columns are sized per §6.5's fix pattern. This pilot validates the crypto-agility refactor from Phase 2 under real PQ key sizes, the ~1184-byte ML-KEM-768 public key and ~1088-byte ciphertext confirm the `VARBINARY(MAX)` schema change handles real PQ artifacts without truncation, well before TLS-layer PQ is even an option.
+**Phase 4, internal PQ pilot (4 weeks).** The two services handling the 7-year-retention customer records adopt ML-KEM-768 for the encryption layer that wraps DEKs before writing them to storage, following §6.1's KEM round trip and §6.3's KDF derivation. Storage columns are sized per §6.5's fix pattern. This pilot validates the crypto-agility refactor from Phase 2 under real PQ key sizes, the ~1184-byte ML-KEM-768 public key and ~1088-byte ciphertext confirm the `VARBINARY(MAX)` schema change handles real PQ artifacts without truncation.
 
-**Phase 5, measure and wait for an LTS with JEP 527 (ongoing).** With Phases 1-4 complete, the fleet is positioned to adopt JEP 527's hybrid TLS groups the moment its LTS JDK carries them, at the cost of a version bump and zero code changes, exactly the outcome §3 and §6.4 describe. In the meantime, the team monitors published NIST/CNSA transition guidance (§12's CNSA 2.0 answer) as one input to re-prioritizing which of the remaining 38 services get PQ envelope encryption next, ranked by data confidentiality lifetime rather than by convenience of implementation.
+**Phase 5, hybrid TLS adoption.** Roll out a build with the hybrid groups, such as OpenJDK 25.0.5. Verify the negotiated group on each network path before expanding rollout. In parallel, the team monitors published NIST/CNSA transition guidance (§12's CNSA 2.0 answer) as one input to re-prioritizing which of the remaining 38 services get PQ envelope encryption next, ranked by data confidentiality lifetime rather than by convenience of implementation.
 
-**Outcome, in numbers:** 15 of 40 services (the 11 hardcoded-algorithm plus 4 fixed-buffer) needed the agility refactor; 2 of 40 (the long-retention data stores) got PQ envelope encryption in the pilot; 1 startup script would have hard-failed on the JDK 24+ upgrade had the grep not caught it; 6 of 40 needed a two-step JDK upgrade rather than one; and the remaining 38 services are TLS-hybrid-ready with a version bump alone once their JDK carries JEP 527. No service in the fleet requires a second migration project when it does, because the redeploy-costly work (Phase 2) was done exactly once, ahead of the primitive it was preparing for.
+**Outcome, in numbers:** 15 of 40 services (the 11 hardcoded-algorithm plus 4 fixed-buffer) needed the agility refactor; 2 of 40 (the long-retention data stores) got PQ envelope encryption in the pilot; 1 startup script would have hard-failed on the JDK 24+ upgrade had the grep not caught it; 6 of 40 can keep their Java 11 build target; and the remaining 38 services are candidates for the hybrid TLS rollout after build and peer checks.
 
-**Lessons carried into the next migration.** Three things this fleet's team flagged as worth repeating on any future cryptographic transition, PQ or otherwise: (1) the inventory phase's grep-based approach found real problems in under two weeks that a manual per-service audit would likely have taken months to surface, because "search for a hardcoded string" scales linearly while "read every service's crypto code" does not; (2) sequencing the agility refactor strictly before any PQ code, rather than doing them together, meant the refactor's own regressions were caught against known-good classical crypto instead of being tangled up with new-algorithm bugs; and (3) the two-week head start spent confirming exactly which JEPs were final versus targeted (§4's table, essentially built for this fleet) prevented at least one early planning draft that assumed JEP 527 was in JDK 25 and would have blocked the whole rollout on a JDK the fleet does not run.
+**Lessons carried into the next migration.** Three things this fleet's team flagged as worth repeating on any future cryptographic transition, PQ or otherwise: (1) the inventory phase's grep-based approach found real problems in under two weeks that a manual per-service audit would likely have taken months to surface, because "search for a hardcoded string" scales linearly while "read every service's crypto code" does not; (2) sequencing the agility refactor strictly before any PQ code, rather than doing them together, meant the refactor's own regressions were caught against known-good classical crypto instead of being tangled up with new-algorithm bugs; and (3) the two-week head start spent checking exact JDK builds showed which could negotiate hybrid TLS.
 
 The plan's real deliverable, in the end, was not "PQ crypto deployed" — only 2 of 40 services actually run PQ code by the end of Phase 4. It was 40 of 40 services no longer holding a hardcoded algorithm assumption or a fixed-size crypto buffer, which is the condition under which every future cryptographic transition this fleet faces — PQ or otherwise — becomes a bounded, low-risk change instead of an emergency rewrite. That is §3's thesis, verified against a real fleet rather than argued in the abstract.
 
 ---
 
-The version of this section that ages worst, deliberately, is §4's status table: every row in it is a snapshot as of JDK 27 GA, 2026-09-15, and the correct way to keep using this module a year from now is to re-verify each row against the JDK actually deployed rather than trust the table blindly. That instinct, more than any specific algorithm name, is the actual skill this module is trying to teach.
+Check the release notes and capabilities of the deployed JDK before relying on a feature.
 
 Everything else in this module — the lattice intuition in §2, the KEM/KDF API shapes in §6, the size arithmetic in §4.4 and §5.2, the prioritization logic in §5.4 and §9 — is built to survive that re-verification intact even when the status table's specific rows move. An algorithm can finalize, a JEP can ship, a parameter set can be superseded, and none of that touches why hybrid beats pure-PQ, why signatures wait longer than key exchange, or why a hardcoded algorithm string is the wrong thing to ship regardless of which algorithm it names.
 

@@ -28,7 +28,7 @@ Three further primitives run the other way — features **clients** offer to ser
 
 The wire format is JSON-RPC 2.0. The spec defines two standard transports: **stdio** (standard input/output, used for local subprocess servers) and **Streamable HTTP** (used for remote servers). The protocol is transport-agnostic by design; custom transports can be layered on top.
 
-MCP operates as a client-server architecture. The **host** is the LLM application (Claude Desktop, an IDE plugin, a custom agent). Each host contains one or more **MCP clients**, each maintaining a 1:1 stateful session with one **MCP server**. Servers expose capabilities; clients consume them.
+MCP operates as a client-server architecture. The **host** is the LLM application (Claude Desktop, an IDE plugin, a custom agent). Each host contains one or more **MCP clients** that connect to **MCP servers**. The 2025-11-25 revision uses protocol sessions, and 2026-07-28 uses self-contained requests.
 
 ---
 
@@ -50,7 +50,7 @@ MCP operates as a client-server architecture. The **host** is the LLM applicatio
 
 **Capability negotiation before use.** Both sides declare which optional protocol features they support (e.g., resource subscriptions, prompt lists, elicitation). Under the current `2026-07-28` revision the client sends its capabilities in every request's `_meta` and the server advertises its own through `server/discover`; under `2025-11-25` both were exchanged once in the `initialize` handshake. Neither side assumes the other supports a capability that was not declared. This enables backward-compatible evolution of the protocol.
 
-**Stateful sessions with lifecycle management.** An MCP session is not stateless REST. The connection persists, capabilities are negotiated once, and the server may maintain per-session state (e.g., an open database connection, a loaded file index). Session teardown is signalled by the transport, not by a protocol message — MCP defines no `shutdown` request.
+**Stateful sessions with lifecycle management (`2025-11-25`).** An MCP session in that revision is not stateless REST. The connection persists, capabilities are negotiated once, and the server may maintain per-session state (e.g., an open database connection, a loaded file index). Session teardown is signalled by the transport, not by a protocol message — MCP defines no `shutdown` request.
 
 **Security through capability-based access control and user consent.** Servers declare what they can do; they do not get to do anything not declared. Before a client executes a tool on behalf of the model, it must enforce user consent. The protocol does not prescribe the UI for consent, but it mandates that the client (not the server) is the trust boundary.
 
@@ -223,18 +223,18 @@ The envelope is fixed cost per message, not per byte of useful work. That ratio 
   {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_file",
    "arguments":{"path":"/home/user/project/main.py"}}}
 
-    JSON-RPC envelope   jsonrpc + id + method + params keys        55 bytes
-    MCP payload         name/arguments object incl. the path       71 bytes
+    JSON-RPC envelope   jsonrpc + id + method + params keys        56 bytes
+    MCP payload         name/arguments object incl. the path       70 bytes
                                                                  ---------
     total on the wire                                            126 bytes
 
-    envelope share = 55 / 126 = 44%
+    envelope share = 56 / 126 ≈ 44%
 
   Pretty-printed as displayed above (newlines + 2-space indent): 171 bytes, 1.4x
   larger. The indentation in this document is for human readers; minify in transit.
 
   One tool call = 2 messages. A 20-call session:
-    20 x (126 request + 126 response) = 5,040 bytes of JSON -- genuinely negligible.
+    20 x (126 request + 122 response) = 4,960 bytes of JSON.
 
   Now the case that is not negligible. resources/read on a 500 KB PDF:
     base64 inflation    500 KB x 4/3                    = 667 KB on the wire
@@ -281,7 +281,7 @@ for the full diff and a worked example.*
 
 **Phase 3 — Capability discovery.** The client calls `tools/list`, `resources/list`, and `prompts/list` to build its manifest of what the server offers. Responses are paginated via a `cursor` field for large manifests. The client may call these at any time during the session to refresh the manifest.
 
-**Phase 4 — Normal operation.** The client issues `tools/call`, `resources/read`, `prompts/get`, or `sampling/createMessage` as needed. Each request carries an `id`; the server must respond with the same `id`. Notifications (no `id`) are fire-and-forget in both directions.
+**Phase 4 — Normal operation.** The client calls `tools/call`, `resources/read`, or `prompts/get`. Under 2025-11-25, a server can request `sampling/createMessage` from a client that advertises sampling. The recipient echoes the request ID in its response.
 
 **Phase 5 — Shutdown.** MCP defines **no shutdown or exit messages** — this is a common misconception carried over from the Language Server Protocol. Termination is signalled by the transport itself. For stdio the client closes the server's stdin, waits for the process to exit, then escalates to `SIGTERM` and finally `SIGKILL`. For HTTP the client simply closes the connection; if the server issued an `MCP-Session-Id`, the client should also send an HTTP `DELETE` to the MCP endpoint carrying that header to release server-side session state.
 
@@ -330,7 +330,7 @@ schema_share = manifest_tokens / W
 
 **Stated plainly.** "Step 2 is the expensive one: every tool a server registers becomes context the model must be shown on every single request of the session — which is what actually limits how many MCP servers you can connect at once."
 
-`tools/list` runs once, so it looks free. It is not. The model is stateless per request, so the client re-injects the entire manifest into every prompt. The protocol cost is trivial; the context cost is the real constraint.
+`tools/list` runs once, so it looks free. It is not. The model is stateless per request, so a client that does not filter re-injects the entire manifest into every prompt. The protocol cost is trivial; the context cost is the real constraint.
 
 | Symbol | What it is |
 |--------|------------|
@@ -368,9 +368,9 @@ schema_share = manifest_tokens / W
     10,000 / 120   = 83 tools
 ```
 
-That last line is where the "servers with more than ~100 tools should paginate" guidance in Section 6.6 comes from. It is a context-budget limit, not a serialization limit — the JSON would transfer fine at 1,000 tools; the model simply has no window left for the conversation.
+At 1,000 tools and 120 tokens per schema, schemas use 120,000 tokens and leave 80,000 in a 200,000-token context. Pagination limits each response size. To save model context, send only the schemas the model needs.
 
-**Why the manifest is re-sent at all.** MCP sessions are stateful but model requests are not. The server remembers the session; the model remembers nothing between calls, so the client has no choice but to re-inject every tool description each time. Two mitigations follow directly: put the manifest at the very front of the prompt so provider prompt caching can treat it as a stable prefix (see [LLM Caching](../llm_caching/llm_caching.md)), and filter the manifest per turn so the model sees the 10 relevant tools rather than all 100 — the same tool-filtering problem covered in [Tool Selection at Scale](../agents_and_tool_use/tool_selection_at_scale.md).
+**Why the manifest is re-sent at all.** The model remembers nothing between calls, so each request must carry the descriptions of the tools the model may use. A client that does not filter re-injects every tool description each time. Two mitigations follow directly: put the manifest at the very front of the prompt so provider prompt caching can treat it as a stable prefix (see [LLM Caching](../llm_caching/llm_caching.md)), and filter the manifest per turn so the model sees the 10 relevant tools rather than all 100 — the same tool-filtering problem covered in [Tool Selection at Scale](../agents_and_tool_use/tool_selection_at_scale.md).
 
 ### 6.3 Resource Read Flow
 
@@ -417,7 +417,7 @@ The protocol mandates that:
 ### 6.6 Concrete Numbers
 
 - Default stdio buffer: platform stdin/stdout buffer, typically 64 KB per write. Large tool results should be streamed or paginated. Messages are newline-delimited and must not contain embedded newlines.
-- SSE keep-alive: a deployment convention, not an MCP requirement — the spec sets no interval, and the number you need comes from the intermediary rather than from MCP. The two defaults you will actually hit are both 60 seconds: nginx's `proxy_read_timeout` (documented default `60s`) and an Application Load Balancer's connection idle timeout ("By default, Elastic Load Balancing sets the idle timeout value for your load balancer to 60 seconds"). Emitting an SSE comment (`: ping`) every 15–30 seconds puts two to four heartbeats inside that window, so one lost heartbeat does not cost you the stream. Read your own proxy's timeout and halve it rather than copying the interval. The `2026-07-28` revision removed MCP's protocol-level `ping` request, so the SSE comment is now the only keep-alive on the wire.
+- SSE keep-alive: a deployment convention, not an MCP requirement — the spec sets no interval, and the number you need comes from the intermediary rather than from MCP. The two defaults you will actually hit are both 60 seconds: nginx's `proxy_read_timeout` (documented default `60s`) and an Application Load Balancer's connection idle timeout ("By default, Elastic Load Balancing sets the idle timeout value for your load balancer to 60 seconds"). For a 60 s idle timeout, a 20 s heartbeat leaves a nominal 40 s gap after one missed event. Use your proxy timeout and leave margin for delay. The `2026-07-28` revision removed MCP's protocol-level `ping` request, so the SSE comment is now the only keep-alive on the wire.
 - Tool list pagination: `tools/list` supports a `cursor` opaque token and returns `nextCursor`; servers with more than ~100 tools should paginate.
 - Protocol version negotiation: every request carries `io.modelcontextprotocol/protocolVersion` in `_meta`; a server that does not support it returns `UnsupportedProtocolVersionError` (`-32022`). A client that wants to pick a version up front calls `server/discover` first, which lists every version the server supports.
 
@@ -490,7 +490,7 @@ Multiple internal LLM applications (a support bot, a contract reviewer, an onboa
 | Standardization | Universal protocol across models and tools | Model-provider specific format | Framework-specific Python abstraction | None; every integration is bespoke |
 | Discovery | Runtime capability negotiation | Compile-time schema definition | Code-time class registration | None |
 | Transport | stdio + Streamable HTTP (pluggable) | HTTP only (provider API) | In-process Python calls | HTTP, gRPC, etc. |
-| State management | Stateful sessions with lifecycle | Stateless per-call | Stateless (state in Python variables) | Stateless (typically) |
+| State management | Stateless requests (`2026-07-28`); sessions in `2025-11-25` | Stateless per-call | Stateless (state in Python variables) | Stateless (typically) |
 | Cross-model portability | Yes; any MCP-compatible client | No; tied to provider's tool format | Partial (with adapters) | No |
 | Sampling (server-initiated LLM) | Yes | No | No | No |
 | Overhead | Protocol handshake + serialization | Minimal (already in API call) | Minimal (in-process) | Minimal (direct HTTP) |

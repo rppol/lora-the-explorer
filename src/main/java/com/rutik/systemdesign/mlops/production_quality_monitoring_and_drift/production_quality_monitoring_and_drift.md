@@ -104,7 +104,7 @@ digest and the slice, and the question "what broke" becomes a group-by.
   its sample size. A flat 1% is too much on the head slice and too little on the tail.
 - **Pin the judge like a model.** It has a version, a calibration set and an agreement number.
 - **Cheap checks on 100% of traffic, judges on a sample.** Length, refusal, schema, citation and
-  guardrail checks cost nothing per request.
+  guardrail checks can run locally at low cost. A refusal check that calls a decision model adds billed tokens.
 - **Every alert has a measured precision.** A rule below 50% is demoted to a ticket or a queue.
 - **Signals end in a queue, not a chart.** Failed samples go to owned, capped queues and come
   back as eval rows.
@@ -340,25 +340,26 @@ carry release-bundle fields, so add your own namespaced attributes for them.
 
 An online judge runs after the request span has ended. The event's conventions say to parent it
 to the evaluated span when possible, or to set `gen_ai.response.id` when the span id is not
-available. Starting the judge span as a child of the stored span context, and setting the id as
-well, covers both cases:
+available. Use stored context when both IDs exist. Otherwise, record the judge span with the response ID.
 
 ```python
 from opentelemetry import trace
+from opentelemetry.context import Context
 from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
 
 tracer = trace.get_tracer("quality-monitor")
 
 def record_eval(sample, name, value, label, explanation=None):
-    evaluated = SpanContext(int(sample["trace_id"], 16), int(sample["span_id"], 16),
-                            is_remote=True, trace_flags=TraceFlags(TraceFlags.SAMPLED))
-    parent = trace.set_span_in_context(NonRecordingSpan(evaluated))
+    parent = Context()
+    if sample.get("trace_id") and sample.get("span_id"):
+        evaluated = SpanContext(int(sample["trace_id"], 16), int(sample["span_id"], 16),
+                                is_remote=True, trace_flags=TraceFlags(TraceFlags.SAMPLED))
+        parent = trace.set_span_in_context(NonRecordingSpan(evaluated), parent)
     with tracer.start_as_current_span(f"evaluate {name}", context=parent) as span:
         attrs = {
             "gen_ai.evaluation.name": name,
             "gen_ai.evaluation.score.value": float(value),
             "gen_ai.evaluation.score.label": label,
-            "gen_ai.response.id": sample["response_id"],
             "app.bundle.digest": sample["bundle_digest"],
             "app.prompt.version": sample["prompt_version"],
             "app.index.snapshot": sample["index_snapshot"],
@@ -366,6 +367,8 @@ def record_eval(sample, name, value, label, explanation=None):
             "app.slice": sample["slice"],
             "app.sample.weight": sample["weight"],
         }
+        if sample.get("response_id"):
+            attrs["gen_ai.response.id"] = sample["response_id"]
         if explanation:
             attrs["gen_ai.evaluation.explanation"] = explanation[:2000]
         span.add_event("gen_ai.evaluation.result", attributes=attrs)
@@ -524,7 +527,7 @@ lowercase `yes` and `no` tokens for a `yes_no` question, so its `label_mass` rea
 
 ### 6.6 Reference-free checks on 100% of traffic
 
-These run in the request path or in a stream processor and cost close to nothing:
+Run local checks in the request path or in a stream processor. Count any decision-model calls in the judge budget.
 
 | Check | How | Catches |
 |---|---|---|
@@ -634,7 +637,7 @@ def quality_burn_alerts(windows, slo=0.92, min_n=400):
 A 6-hour burn rate of 3 means a 24% failure rate on judged samples; sustained for 6 hours it spends
 about 2.7% of a 28-day budget (3 x 6 / 672). A 3-day burn rate of 1.5 means 12% failures; sustained
 for 3 days it spends about 16%. The fast alert pages and freezes releases; the slow one opens a
-ticket. `insufficient_samples` means the sampler or judge stopped (the §6.5 Langfuse case). Generic
+ticket. `insufficient_samples` means the window has fewer than the minimum judgments. Compare task volume and sampler health to find the cause. Generic
 SLO math is in [SRE Principles and SLOs](../../devops/sre_principles_and_slos/sre_principles_and_slos.md).
 
 ### 6.12 Alert precision
@@ -744,7 +747,7 @@ with fast labels (label-based metrics per slice and a score histogram).
 - Page on drift statistics alone. Drift says the population moved, not that quality did.
 - Gate releases on explicit feedback. It is sparse, delayed and biased toward strong reactions.
 - Run a generative judge on 100% of traffic to avoid designing a sampler. At the §6.3 rates that
-  is $7,000 a day for 1M responses, and the extra samples add no resolution to the head slice.
+  is $7,000 a day for 1M responses. Extra independent judgments reduce sampling error, but the head slice can meet its detection target at a lower cost.
 
 ---
 
@@ -977,7 +980,7 @@ model's abstain band while its action rate stayed flat (§5 histogram).
 | Provider canary | 200 prompts hourly per model id; alert on any new `gen_ai.response.model` value |
 | Retrieval canary | 300 queries with known answer chunks, after every index build and hourly |
 | Decision model | Per-slice PSI, abstain share, action rate, `label_mass` 5th percentile; 1,000 labeled decisions a month |
-| SLOs | 92% faithfulness pass over 28 days per slice; 6-hour and 3-day burn alerts, minimum 400 samples |
+| SLOs | 92% faithfulness pass over 28 days per slice. The 6-hour and 3-day burn checks need 400 samples each. At 700 per day, even sampling gives about 175 per 6 hours, so the fast check usually has too few samples. |
 | Curation | Five owned queues, deduped by query cluster, 150 reviews a day in total |
 
 **What happened next.** The provider alias moved again; the refusal check and the

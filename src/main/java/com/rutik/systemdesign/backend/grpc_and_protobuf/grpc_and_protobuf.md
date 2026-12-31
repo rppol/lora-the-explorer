@@ -235,15 +235,15 @@ sequenceDiagram
     Note over B: 800ms remaining
     B->>DB: query, deadline propagated
     Note over DB: 600ms remaining
-    DB-->>B: query takes 700ms, exceeds remaining deadline
+    Note over DB: query needs 700ms, exceeds remaining budget
     B-->>A: DEADLINE_EXCEEDED
     Note over B: detects timeout, cancels own work
     A-->>Client: DEADLINE_EXCEEDED
     Note over A: cancels own work, propagates up
-    Note over Client,DB: all stop at the same moment, 1000ms after the start
+    Note over Client,DB: Deadline expires at 1000ms<br/>Server work stops when it honors cancellation
 ```
 
-The 700ms database query does not fit in the 600ms that are left, so at the 1000ms mark the client, Service A, Service B and the query all stop. Without propagation, only the client would time out while Service A, Service B, and the database keep working for nothing.
+The query needs 700 ms and has 600 ms left. When the deadline expires, cancel the server work and pass cancellation to the database driver or enforce a query timeout. Otherwise the query can continue after the RPC ends.
 
 ---
 
@@ -617,7 +617,7 @@ service MarketDataService {
 - Protobuf serialization: 200 KB JSON -> about 100 KB protobuf (about 50% less, because each double takes 9 bytes)
 - Parsing CPU: a large reduction, but no figure is offered here — the direction is safe (protobuf decodes fixed-width fields by tag with no text scanning, no string-to-number conversion and no key interning), while the magnitude swings wildly with message shape, language and library. Nobody publishes a number that transfers, so measure your own rather than inheriting one
 - Latency: each update delivered within 50ms vs 10s batch polling
-- Connection overhead: 500 persistent HTTP/2 streams vs 500 * 6 polling connections/minute
+- Traffic shape: 500 open HTTP/2 streams or 3,000 polling requests per minute. Connection count depends on reuse.
 - Total bandwidth: 10 MB/s -> about 5 MB/s (the same 50%, since the payload shrank and the fan-out did not change)
 
 **Lessons**: gRPC streaming is particularly valuable for high-frequency, structured data. Binary serialization pays off most when messages have many small integers and long field names. The migration required updating 500 subscriber services to use generated stubs — feasible because all were internal Java services with access to the proto repository.

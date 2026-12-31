@@ -18,7 +18,7 @@
 
 ### Functional Requirements
 
-- **Upload a post** of 1 to 10 photos (a carousel), with a caption, location tag and audience (public or followers-only). Upload must survive flaky mobile networks: a dropped connection resumes instead of restarting.
+- **Upload a post** of 1 to 10 photos (a carousel), with a caption, location tag and audience (public or followers-only). A photo retry resends the resized master. Video uploads resume from completed parts.
 - **View** posts in a feed, on a profile grid, and on a single-post page. Every view needs the right rendition for the device: a 150-pixel grid thumbnail, a 640-pixel feed image on a small phone, a 1080-pixel image on a large one.
 - **Fast first paint**: a placeholder (dominant colour or a tiny blurred preview) appears immediately; the full image follows.
 - **Edit** caption and tags; **delete** a post; **archive** a post (hidden from others, kept for the owner).
@@ -174,7 +174,7 @@ flowchart LR
 
 ### Request Flow
 
-1. **Create upload.** The client asks the Media API for an upload slot. The API creates a media row in state `UPLOADING` with a new 64-bit time-ordered `media_id` (see [`./design_distributed_unique_id.md`](./design_distributed_unique_id.md)), and returns a short-lived presigned URL that allows exactly one `PUT` of the master to a key derived from the id.
+1. **Create upload.** The client asks the Media API for an upload slot. The API creates a media row in state `UPLOADING` with a new 64-bit time-ordered `media_id` (see [`./design_distributed_unique_id.md`](./design_distributed_unique_id.md)), and returns a short-lived presigned URL that allows a `PUT` of the master to a key derived from the id.
 2. **Upload bytes.** The client sends the already-resized master straight to the blob store's ingest endpoint. Application servers never proxy image bytes, which keeps them small and stateless.
 3. **Upload-complete event.** The blob store emits an "object created" event. A consumer verifies size and checksum against what the API recorded and moves the media row to `PROCESSING`.
 4. **Process.** Workers decode the image, strip location metadata, generate the rendition ladder, compute a perceptual hash and placeholder, write every rendition under immutable keys, and run safety checks. When every rendition exists, the row moves to `READY` with a manifest of rendition keys.
@@ -183,7 +183,7 @@ flowchart LR
 
 ### Where the Seam Is
 
-Every arrow on the byte plane (2, 4, 6) carries immutable objects. Every arrow on the metadata plane (1, 3, 5) carries small state transitions. The publish check in step 5 is the only place the two planes must agree, and it is a single conditional read: "are all media items in this post `READY`?" Getting that one check wrong is War Story 1 in §9.
+An ingest key can receive another PUT before expiry. Published renditions use immutable keys. Every arrow on the metadata plane (1, 3, 5) carries small state transitions. The publish check in step 5 is the only place the two planes must agree, and it is a single conditional read: "are all media items in this post `READY`?" Getting that one check wrong is War Story 1 in §9.
 
 ---
 
@@ -219,8 +219,10 @@ sequenceDiagram
     W->>S: write renditions under immutable keys
     W->>M: CAS PROCESSING to READY with manifest
     C->>A: POST /posts (media_ids, caption)
+    A->>M: create post in PENDING
     A->>M: check every media item is READY
-    A-->>C: 201 post published
+    A->>M: CAS post PENDING to PUBLISHED
+    A-->>C: 201 post created
 ```
 
 ### 4.2 The Media State Machine and the Publish Check
@@ -242,8 +244,7 @@ stateDiagram-v2
     Processing --> Ready : all renditions written
     Processing --> Quarantined : safety hit
     Processing --> Failed : decode error
-    Ready --> Published : post created
-    Published --> Deleted : owner deletes
+    Ready --> Deleted : owner deletes
     Quarantined --> Deleted : review confirms
     Abandoned --> [*]
     Failed --> [*]
@@ -252,7 +253,6 @@ stateDiagram-v2
     class Uploading req
     class Processing mathOp
     class Ready train
-    class Published base
     class Quarantined lossN
     class Abandoned lossN
     class Failed lossN
@@ -419,15 +419,15 @@ The path plus `h` identifies exactly one byte sequence forever. If the photo is 
 | Response | `Cache-Control` from origin | Reason |
 |---|---|---|
 | Rendition, public account | `public, max-age=31536000, immutable` | Bytes behind a content-hashed URL never change |
-| Rendition, private account | `public, max-age=31536000, immutable` at the edge; the edge strips it to `private` towards the client | The edge caches by path and hash and checks the signature on every request |
+| Rendition, private account | `public, max-age=31536000, immutable` at the edge; the edge sends `Cache-Control: private, no-store` to the client | The edge caches by path and hash and checks the signature and viewer session on every request |
 | `404` for an image path | `max-age=5` | Short negative caching so a transient miss cannot stick (War Story 1) |
 | Hydration API response (JSON) | `no-store` | Visibility and signatures are per viewer and per moment |
 | Placeholder data | Inline in the hydration response | No separate request at all |
 
-**Signed URLs for private accounts.** For a followers-only account, a copied URL must stop working. Hydration signs each URL with a short expiry (this design: 6 hours) after checking that the viewer may see the post. The CDN verifies the signature at the edge, without calling back to the application. Two consequences:
+**Signed URLs for private accounts.** Hydration checks access and issues a URL tied to the viewer’s authenticated session, with a 2-minute expiry. The edge verifies the signature and viewer binding before each fetch.
 
-- The signature and expiry must be **excluded from the CDN cache key**, or every viewer gets a different cache key for the same bytes and the hit ratio collapses. The edge validates the signature, then looks up the cache by path and content hash only.
-- Revocation is bounded by the expiry: unfollowing someone stops new URLs at once, but URLs already handed out work until they expire. A 6-hour expiry is the product's accepted worst case; shorter expiries cost more signing work and fewer client-side cache hits.
+- The signature and expiry must be **excluded from the CDN cache key**, or every viewer gets a different cache key for the same bytes and the hit ratio collapses. After authorization, the edge looks up the cache by path and content hash only.
+- Unfollowing stops new URLs. The original viewer can use a URL for up to 2 minutes unless the edge sees a revocation sooner. A copied URL alone does not grant access.
 
 **Origin shield and the long tail.** CDN misses go first to a small number of regional shield caches, then to the image origin. Haystack's authors made a pointed observation about this tier: in their NFS-era design, a cache placed *behind* the CDN was ineffective, because a request that misses at the CDN is unlikely to hit in an internal cache either. They kept an internal cache only for requests that come directly from a user rather than the CDN *and* fetch a photo from a write-enabled machine (where recent uploads live), and planned to push recently uploaded photos into that cache proactively. The modern equivalent in this design:
 
@@ -440,7 +440,7 @@ The path plus `h` identifies exactly one byte sequence forever. If the photo is 
 The feed service ([`../../backend/case_studies/design_feed_service/design_feed_service.md`](../../backend/case_studies/design_feed_service/design_feed_service.md)) returns a page of post ids. Hydration turns each into what the client needs to draw it:
 
 1. **Batch-read post and media rows** from the metadata cache tier ([`./design_distributed_cache.md`](./design_distributed_cache.md)), one multi-get per page, with misses filled from the sharded metadata database.
-2. **Filter by visibility**: drop posts whose media is not `PUBLISHED`, and posts the viewer may not see (private account, blocked user). This check happens on every hydration, not only at fan-out time, because a block or a deletion after fan-out must take effect immediately.
+2. **Filter by visibility**: drop posts that are not `PUBLISHED`, posts with media that is not `READY`, and posts the viewer may not see (private account, blocked user). This check happens on every hydration, not only at fan-out time, because a block or a deletion after fan-out must take effect immediately.
 3. **Choose renditions** per item from the viewer's screen width, pixel density and format support: a 393-point-wide phone at 3x density shows a full-width feed image at about 1,179 physical pixels, so it gets the 1080-pixel rendition; the same phone's grid tile at about 130 points (about 390 pixels) gets the 320-pixel rendition.
 4. **Build URLs**, signing them for private accounts, and attach the inline placeholder.
 
@@ -453,16 +453,16 @@ Immutable bytes make deletion a multi-step process, and each step has a differen
 | Step | Mechanism | Deadline |
 |---|---|---|
 | Hide everywhere in the app | Media and post rows move to `Deleted`; hydration filters it (§4.7) | Seconds (cache delete plus CDC invalidation in the cache tier) |
-| Stop URLs for private content | Signed URLs expire | At most the signing expiry (6 hours) |
-| Stop URLs for public content | CDN purge by URL list for that media's renditions | Minutes |
+| Stop URLs for private content | Signed URLs expire | At most the signing expiry (2 minutes) |
+| Stop URLs for public content | Deny origin reads, then purge every rendition from the CDN | Minutes |
 | Remove bytes from hot tier | Async delete job after a short grace window (accidental-delete recovery) | Days |
 | Remove bytes from warm segments | Mark deleted in the segment index; reclaim on compaction | Weeks (compaction cycle) |
 
-Two rules keep this correct. First, **metadata first, bytes last**: the moment the row says `Deleted`, nothing can hand out a new URL, so every later step is cleanup of copies that are already unreachable through the app. Second, the purge list is **computed from the manifest**, not guessed, so every rendition and format variant is purged, not just the one a support engineer happened to test.
+Two rules keep this correct. First, **metadata first, bytes last**: the deleted state blocks new URLs and origin reads before the CDN purge. The origin can keep the bytes for the recovery window without serving them. Second, the purge list is **computed from the manifest**, not guessed, so every rendition and format variant is purged, not just the one a support engineer happened to test.
 
 **Stories.** A story is media plus a visibility window. At 24 hours the story row's state moves to `Expired` (hidden from viewers, still in the owner's archive). The bytes do not move: archiving is a metadata change, and the photo tiers to warm storage on the normal schedule.
 
-**Orphans.** Some uploads never get published: the user cancels, the app is killed, the network drops after the `PUT`. Two sweepers handle them. A lifecycle rule aborts incomplete multipart uploads after 1 day (video only, since photos are single `PUT`s). A daily orphan sweeper finds media rows still in `Uploading` or `Ready` with no post after 24 hours, deletes their blobs, and marks them `Abandoned`; it also lists blob keys with no media row (the rare case where the `PUT` succeeded after the row was cleaned up) and deletes them. At even a 3% abandonment rate, orphans are `130M x 0.03 x 980 KB` = **~3.8 TB/day** of storage that nobody can see.
+**Orphans.** Some uploads never get published: the user cancels, the app is killed, the network drops after the `PUT`. Two sweepers handle them. A lifecycle rule aborts incomplete multipart uploads after 1 day (video only, since photos are single `PUT`s). A daily orphan sweeper finds uploads older than 24 hours with no post. It also claims pending posts older than 24 hours with a conditional state update that excludes concurrent publication. It marks those posts and their media abandoned and deletes the associated blobs; it also lists blob keys with no media row (the rare case where the `PUT` succeeded after the row was cleaned up) and deletes them. At even a 3% abandonment rate, orphans are `130M x 0.03 x 980 KB` = **~3.8 TB/day** of storage that nobody can see.
 
 ### 4.9 Short Video: What Differs from Photos
 
@@ -479,7 +479,7 @@ A carousel post holds up to 10 media items, uploaded in parallel. The post must 
 - **Upload in parallel, publish as a unit.** Each item has its own upload session and state machine. The post row lists all `media_ids` in order, and `tryPublish` (§4.2) requires every item to be `READY`, so ordering and completeness come from the post row, not from upload timing.
 - **Partial failure.** If one item fails processing (`Failed` or `Quarantined`), the post stays `PENDING` and the client is told which item failed. The user can retry that item (a new upload session replacing the failed `media_id` in the post row) or remove it. The post never publishes with a gap.
 - **Ordering.** Item order lives only in the post row's `media_ids` array. Reordering before publication is a metadata edit; nothing about the bytes changes.
-- **Abandonment.** If the client never retries, the orphan sweeper (§4.8) collects the whole post's media after 24 hours, including the items that succeeded.
+- **Abandonment.** If the client never retries, the orphan sweeper (§4.8) can claim the abandoned pending post after 24 hours and collect its media, including the items that succeeded.
 
 ### 4.11 Multi-Region Uploads and Reads
 
@@ -577,7 +577,7 @@ At a 770:1 read-to-write ratio, paying more CPU once at upload to save bytes on 
 |---|---|---|
 | Who | Public accounts | Private accounts, archived and expired content shown to its owner |
 | CDN hit ratio | Highest | Same, if the signature is excluded from the cache key |
-| Revocation | Only by CDN purge | Automatic at expiry, purge for faster removal |
+| Revocation | Deny origin reads and purge | Session-bound access expires. Deny origin reads on deletion. |
 | Cost | None | A signature per URL at hydration time |
 
 ### Keep the Original Master Forever?
@@ -656,13 +656,13 @@ Buy the object store and the CDN: both are commodity at any size below the very 
 ### Runbook: Signing-Key Rotation
 
 1. Publish the new signing key to every CDN edge configuration and wait for confirmation from all regions before any service signs with it.
-2. Switch hydration to sign with the new key. Edges accept both keys during the overlap window, which must be at least as long as the longest URL expiry (6 hours here) plus client cache time.
+2. Switch hydration to sign with the new key. Edges accept both keys during the overlap window, which must be at least as long as the longest URL expiry (2 minutes here) plus clock-skew allowance.
 3. Retire the old key only after the overlap window, and watch the broken-image rate for private accounts during each step.
 
 ### Runbook: Mass Deletion (Account Takedown or Legal Request)
 
 1. Mark all affected media `Deleted` in one batch job; hydration hides them at once.
-2. Throttle CDN purges to the provider's documented rate limits; queue the rest. Private content is safe once signatures expire.
+2. Block reads of deleted media at the origin. Throttle CDN purges to the provider's documented rate limits; queue the rest. Private content is safe once signatures expire.
 3. Record the purge list and completion time per media id; legal requests need proof of completion.
 
 ---
@@ -696,7 +696,7 @@ The war stories are **composite, illustrative incidents** built from common fail
 
 **Broken**: a new "original quality" option for a subset of users served the uploaded master directly for the 1080-pixel view, skipping the re-encode to save CPU. The master still carried its EXIF block, including GPS coordinates.
 
-**Impact**: for 9 days, about 2.1 million photos were served with embedded coordinates. A researcher reported that a third-party tool could extract home locations from photos posted by accounts that had never tagged a location. The incident required a privacy regulator notification in two jurisdictions, a forced re-encode of the affected photos, a purge of about 12.6 million CDN objects (photos times formats and sizes), and a published postmortem.
+**Impact**: for 9 days, about 2.1 million photos were served with embedded coordinates. A researcher reported that a third-party tool could extract home locations from photos posted by accounts that had never tagged a location. The incident required a privacy regulator notification in two jurisdictions, a forced re-encode of the affected photos, a purge of about 16.8 million CDN objects at four sizes in two formats per photo, and a published postmortem.
 
 **Fixed**: no code path may serve uploaded bytes; every served rendition comes from the scrubbing re-encoder, enforced by the origin refusing keys outside the rendition namespace. A continuous canary uploads photos with known EXIF tags every minute and alerts if any served rendition contains an EXIF block.
 
@@ -742,7 +742,7 @@ The war stories are **composite, illustrative incidents** built from common fail
 ### Upload and Processing
 
 - Ingress at peak: **~2.3 GB/s** (4,500 photos/sec x 500 KB).
-- Processing at peak: `4,500 x 0.6 s` = **2,700 cores** busy. With 60% target utilization and a 2x margin for a failed region's traffic, provision about **9,000 cores** of processing capacity per region pair.
+- Processing at peak: `4,500 x 0.6 s` = **2,700 cores** busy. With 60% target utilization and a 2x margin for a failed region's traffic, provision about **3,000 cores per region pair** at 1,500 photos/sec per pair. Across three pairs, the total is about 9,000 cores.
 - Event queue: 4,500 upload-complete events/sec at peak plus the same number of media-ready events, partitioned by `media_id` across 256 partitions (about 35 events/sec per partition at peak).
 
 ### Delivery
@@ -764,7 +764,7 @@ The last row is the planning number to remember: a CDN configuration change that
 
 ### Failure Headroom
 
-- **Losing one region's processing fleet**: uploads in that region keep landing in the blob store (bytes are safe), and upload-complete events queue up. At 1,500 photos/sec per region pair at peak (a third of global peak), a 30-minute outage queues about **2.7 million** items; draining them in 15 minutes on the surviving pair needs about `2.7M x 0.6 s / 900 s` = **1,800 extra cores**, which the 2x margin above covers.
+- **Losing one region's processing fleet**: uploads in that region keep landing in the blob store (bytes are safe), and upload-complete events queue up. At 1,500 photos/sec per region pair at peak (a third of global peak), a 30-minute outage queues about **2.7 million** items; with both live streams, the surviving pair has `3,000 - 2 × 1,500 × 0.6` = **1,200 cores** for the backlog. At 0.6 core-seconds per photo, 2.7 million items take about **22.5 minutes** to drain.
 - **Losing a CDN provider**: with two CDN providers sharing traffic, the survivor must absorb about **1.7 Tbps** at peak, and its hit ratio starts cold for the moved traffic. Expect origin load to rise towards 2-3x its normal **280k requests/sec** for the first hour; the origin shield's request coalescing is what keeps that survivable.
 - **Losing the metadata cache tier in a region**: hydration falls back to the metadata database at up to **2M row reads/sec** instead of 40k. That is not survivable, so hydration sheds load (serves the cached feed page without refreshing it) rather than falling through; the cache tier's own failure handling is in [`./design_distributed_cache.md`](./design_distributed_cache.md).
 
@@ -775,7 +775,7 @@ Keeping masters (§5) only pays off if a library-wide re-encode is affordable. T
 - Photos: about **47 billion** (130M/day x 365).
 - CPU per photo for a new AVIF ladder only (no JPEG, no hashing): about **0.4 s** (assumption).
 - Total: `47B x 0.4 s` = about **18.8 billion CPU-seconds**, about **5.2 million core-hours**.
-- On 9,000 cores of off-peak processing capacity used 12 hours a day: `5.2M / (9,000 x 12)` = about **48 days**.
+- On 9,000 cores of combined off-peak processing capacity used 12 hours a day: `5.2M / (9,000 x 12)` = about **48 days**.
 
 So a re-encode is a scheduled, months-long backfill, prioritized by read rate: re-encode the photos that are actually viewed first (the hot tier and the most-read warm photos), and let the long tail keep its old renditions until they are read again or the backfill reaches them. Each re-encoded rendition gets a new content hash and URL, so the backfill needs no CDN purge: hydration simply starts returning the new URLs.
 
@@ -808,9 +808,9 @@ Processing is usually fast but has a long tail under backlog. Keep the post `PEN
 Re-encodes and format upgrades produce new bytes, new hashes and new URLs; old URLs keep returning old bytes. Deletion and privacy become metadata changes plus bounded cleanup (signature expiry or targeted purge). Mutable URLs would require purging hundreds of edges on every change and would still race with in-flight requests.
 
 **Q: How do you keep private photos private when URLs can be copied?**
-**Short:** Sign each URL after checking the viewer's access, give it a short expiry, and verify the signature at the edge without putting it in the cache key.
+**Short:** Issue a short-lived URL bound to the authorized viewer, then check the signature and session before serving shared cached bytes.
 
-Signing at hydration means only authorized viewers get working URLs. The edge validates the signature and then looks up the cache by path and content hash, so the hit ratio stays high. Revocation is bounded by the expiry, a product decision (6 hours here), with a CDN purge for faster removal.
+Hydration issues URLs only after authorizing the viewer. The edge checks the signature and session binding, then looks up the bytes by path and content hash. The URL expires after 2 minutes.
 
 **Q: Should you pre-generate renditions or resize on demand?**
 **Short:** Pre-generate a fixed ladder for the app's few known screen classes; resize on demand only for long-tail sizes, behind an allow-list.
@@ -838,9 +838,9 @@ f4 reported reducing the effective replication factor of warm BLOBs from 3.6 to 
 Haystack's authors found a post-CDN cache ineffective for the same reason. The useful pieces are an origin shield that merges concurrent misses for one object, and a small origin cache warmed with brand-new uploads, which every edge is about to request at once.
 
 **Q: How do you delete a photo whose bytes are cached in hundreds of CDN edges?**
-**Short:** Hide it in metadata first, let signed URLs expire or purge the manifest's URLs from the CDN, then delete bytes asynchronously.
+**Short:** Hide the post and deny origin reads, then expire private URLs or purge public renditions before deleting bytes.
 
-Once the row says `Deleted`, hydration stops returning it and no new URL can be issued. Public URLs are purged from the CDN using the rendition manifest (every size and format); private URLs stop working at signature expiry. Hot-tier bytes go after a short grace window; warm-tier space is reclaimed at compaction.
+Once the row says `Deleted`, hydration stops returning it and no new URL can be issued. The origin denies reads of deleted media. Purge public URLs from the CDN using every key in the rendition manifest. Cached private URLs stop working at expiry. Hot-tier bytes go after a short grace window; warm-tier space is reclaimed at compaction.
 
 **Q: Where does compute go in a media pipeline, and how would you cut it?**
 **Short:** Measure encode CPU per rendition against how much viewing each rendition serves, and stop spending on renditions people rarely see.

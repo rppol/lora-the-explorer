@@ -55,8 +55,8 @@ flowchart LR
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    A([Submit task]) --> B{Core thread<br/>available?}
-    B -->|yes| C(Assign to<br/>core thread)
+    A([Submit task]) --> B{Worker count below<br/>corePoolSize?}
+    B -->|yes| C(Start a worker<br/>with the task)
     B -->|no| D{Queue has<br/>space?}
     D -->|yes| E(Task waits<br/>in queue)
     D -->|no| F{Under max<br/>pool size?}
@@ -71,7 +71,7 @@ flowchart LR
     class I frozen
 ```
 
-Each submitted task walks this cascade in order — core thread, then queue, then a fresh thread up to `maximumPoolSize`, then rejection — which is exactly the four knobs (`corePoolSize`, `workQueue`, `maximumPoolSize`, `rejectionHandler`) from the constructor above.
+In a running pool, submission tries to start a worker below `corePoolSize`, offer the task to the queue, and then start a worker below `maximumPoolSize`. If all three steps fail, the rejection handler runs.
 
 <!-- clip queue-fills-before-the-pool-grows -->
 
@@ -143,19 +143,17 @@ L = λ × W
 - λ = average arrival rate (tasks/sec)
 - W = average time a task spends in queue
 
-For queue to handle peak: `queueSize ≥ peak_arrival_rate × acceptable_wait_time`
+At a steady drain rate, estimate full-queue wait as `queueSize / drainRate`.
 
-**Read it like this.** "However fast work arrives, multiplied by how long you are willing to let
-it sit, is exactly how many slots you need — and no more." Little's Law turns queue capacity from
-a guess into a latency budget: you pick the wait you can tolerate, and the arrival rate tells you
-the number.
+To estimate a capacity for your wait budget, multiply the drain rate by the budget.
+The estimate assumes the workers sustain that drain rate.
 
 | Symbol | What it is |
 |--------|-----------|
-| `L` | Average number of tasks resident in the queue — the `workQueue` capacity to configure |
+| `L` | Average number of tasks waiting in the queue |
 | `λ` (lambda) | Arrival rate of submitted tasks, in tasks per second |
 | `W` | Average time a task waits in the queue before a worker picks it up |
-| `peak_arrival_rate` | The burst value of λ, not the daily average — size for the spike |
+| `drainRate` | Tasks per second that workers take from the queue |
 | `acceptable_wait_time` | The queueing slice of your latency SLA |
 
 **Walk one example.** Reuse the 80-thread pool above, which drains 800 tasks/s, and assume a
@@ -175,7 +173,7 @@ sanity-check the two failure modes:
         queue =   20 slots -> full-queue wait =   20 / 800 = 0.025 s  (rejects on tiny bursts)
 ```
 
-Result: 200 is the only size that spends the whole 250ms budget without exceeding it. Note the
+At 800 tasks per second, a full 200-slot queue takes about 250 ms to drain. Note the
 danger of an unbounded queue — `Integer.MAX_VALUE` slots means `W` grows without limit, so tasks
 queue until memory dies rather than being rejected. Bounding the queue is what converts an OOM
 into a `RejectedExecutionException` you can actually handle.
@@ -236,7 +234,7 @@ flowchart LR
 
 Match the task shape to the factory method instead of defaulting to `newFixedThreadPool()` or `newCachedThreadPool()` — both are convenient but hide the unbounded queue that the warning above calls out.
 
----
+Match the task shape to the factory. The fixed pool leaves its queue unbounded, and the cached pool leaves its thread count unbounded.
 
 ## Common Pitfalls
 
@@ -377,9 +375,9 @@ It uses an unbounded `LinkedBlockingQueue`. If tasks are submitted faster than p
 ---
 
 **Q: Walk through the exact order ThreadPoolExecutor follows when a task is submitted.**
-**Short:** It tries a core thread first, then the queue, then a new thread up to maximumPoolSize, then rejects.
+**Short:** A running pool tries to start a core worker, then queue the task, then start another worker before rejecting.
 
-A: First, if a core thread is available (fewer than `corePoolSize` are running), the task is assigned straight to a core thread. If not, the task goes into the work queue if there is space. If the queue is full and the pool is still below `maximumPoolSize`, a new non-core thread is created to run the task. Only if the queue is full and the pool is already at `maximumPoolSize` does the task hit the rejection handler — this cascade is exactly why an unbounded queue means the pool never reaches step three.
+A: In a running pool, the executor first checks whether it can start a worker below `corePoolSize`. If not, the task goes into the work queue if there is space. Idle workers also count toward `corePoolSize`. If the queue is full and the pool is still below `maximumPoolSize`, a new non-core thread is created to run the task. Only if the queue is full and the pool is already at `maximumPoolSize` does the task hit the rejection handler — this cascade is exactly why an unbounded queue means the pool never reaches step three.
 
 ---
 

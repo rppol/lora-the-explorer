@@ -146,14 +146,12 @@ Warning signs:
   Full GC → G1 falling back to stop-the-world (very bad for latency)
 
 Key metrics:
-  GC throughput = time not in GC / total time. Target: > 95%
+  Pause-based GC throughput = 1 - pause time / elapsed time. Target: > 95%
   Allocation rate = MB/s of new object allocation
   Promotion rate = MB/s of objects surviving to old gen
 ```
 
-**What the formula is telling you.** "GC throughput answers *how much of your CPU did the
-collector take*, and it is deliberately blind to *how it took it* — which is why a single
-number can look healthy while every user is seeing pauses." Written out:
+This throughput measure uses elapsed time outside stop-the-world pauses. Concurrent GC work can consume CPU during that time.
 
 ```
 GC throughput = 1 - (pause_duration / interval_between_pauses)
@@ -174,8 +172,8 @@ GC throughput = 1 - (pause_duration / interval_between_pauses)
   latency-sensitive      50 ms      2 s      0.05 /  2  = 2.5%        97.50%
 
   Both clear the 95% target. Both have the SAME 50ms pause.
-  But a request landing in a pause is delayed 50ms either way, and the second
-  service opens that trap 15x more often -- 1,800 pauses/hour vs 120.
+  A request arriving during either pause waits for the remainder.
+  The second service has 1,800 pauses/hour versus 120.
 ```
 
 This is why the two numbers are not interchangeable. Throughput is the metric for a batch job,
@@ -342,8 +340,7 @@ Found 1 deadlock:
 # 1. Many threads BLOCKED on same lock address = single hot lock
 #    Fix: reduce synchronized scope, use striped locks, or lock-free structures
 
-# All threads WAITING in pool queue = thread pool exhausted:
-# Fix: increase pool size or reduce task duration
+# Workers waiting to take tasks from an empty queue are idle.
 
 # Many threads in TIMED_WAITING with sleep()/Condition.await() = normal idle
 
@@ -421,7 +418,7 @@ jstack's automatic deadlock detector flags exactly this pattern — each thread 
 
 **A 1-CPU pod silently runs SerialGC**: Through JDK 26, a JVM with no collector flag picks Serial when it sees one CPU or less than 1792 MB of memory, and container limits are what it sees. A Java 25 service in a pod with `cpu: 1` or a 1 Gi memory limit gets single-threaded stop-the-world collections and p99 spikes while the dashboard still says "G1 default". Check with `java -Xlog:gc -version` or `jcmd <pid> VM.flags` and set `-XX:+UseG1GC` explicitly. JDK 27 (JEP 523) picks G1 in every environment.
 
-**GC pause time vs GC throughput confusion**: A GC with 50ms pause every 30 seconds (throughput = 1 - 0.05/30 = 99.83%) is very different from 50ms pause every 2 seconds (throughput = 97.5%). High throughput (low % of time in GC) is important for batch jobs. Low pause times are important for latency-sensitive services. G1's `-XX:MaxGCPauseMillis=50` targets pause time; Parallel GC maximizes throughput.
+**GC pause time vs GC throughput confusion**: A GC with 50ms pause every 30 seconds (throughput = 1 - 0.05/30 = 99.83%) is very different from 50ms pause every 2 seconds (throughput = 97.5%). High pause-based throughput means a low stop-the-world fraction. Concurrent GC also uses CPU. Low pause times are important for latency-sensitive services. G1's `-XX:MaxGCPauseMillis=50` targets pause time; Parallel GC maximizes throughput.
 
 **Treating `jdk.ExecutionSample` as a CPU profile**: The classic JFR method sampler fires on elapsed-time intervals for a subset of threads running Java code, skips native frames, and can lose samples without reporting it, so a JNI-heavy or many-thread service looks different from its real CPU use. On JDK 25 on Linux, enable `jdk.CPUTimeSample` for CPU questions and check `jdk.CPUTimeSamplesLost` before trusting the flamegraph.
 
@@ -545,7 +542,7 @@ Detection: async-profiler `-e alloc` shows top allocation sites. JFR's jdk.Objec
 **Q: What production signals indicate a need for profiling?**
 **Short:** High CPU without high throughput, growing heap usage, low GC throughput, and a widening p99-to-p50 gap all signal profiling is needed.
 
-High CPU utilization without high throughput (CPU-intensive processing). Increasing heap usage over time (memory leak). GC throughput < 95% (too much time in GC). Latency p99 >> p50 (long-tail latency from GC pauses, lock contention, or occasional slow I/O). Thread pool rejection or queue depth growing (thread pool exhaustion or slow tasks). JVM OOM errors in logs. Service response time degrading after running for hours (heap pressure, leak, fragmentation).
+High CPU utilization without high throughput (CPU-intensive processing). Increasing heap usage over time (memory leak). Pause-based GC throughput below 95% (more than 5% of elapsed time in stop-the-world pauses). Latency p99 >> p50 (long-tail latency from GC pauses, lock contention, or occasional slow I/O). Thread pool rejection or queue depth growing (thread pool exhaustion or slow tasks). JVM OOM errors in logs. Service response time degrading after running for hours (heap pressure, leak, fragmentation).
 
 **Q: How do you diagnose off-heap memory leaks that don't show up in a heap dump?**
 **Short:** Off-heap leaks like direct ByteBuffers grow process RSS without appearing in a heap dump, since they sit outside the managed heap.
@@ -585,7 +582,7 @@ Choose G1 as the default for most services, and move to ZGC or Shenandoah when t
 3. JFR recording showed allocation rate of 800 MB/s — extremely high.
 4. async-profiler allocation profile: top allocator was `JsonNode.deepCopy()` — the service was deep-copying the entire product catalog JSON (2 MB) for every search request to avoid mutation.
 
-**Root Cause**: Each of the 50 concurrent search requests was allocating 2 MB of JSON nodes per request = 100 MB/request-batch = 800 MB/s allocation rate. G1 could not keep up, causing Mixed GC pauses that blocked all threads.
+**Root Cause**: Each of the 50 concurrent search requests was allocating 2 MB of JSON nodes per request for 100 MB across 50 requests. JFR measured 800 MB/s. At 2 MB per request, that rate corresponds to 400 requests/s. G1 could not keep up, causing Mixed GC pauses that blocked all threads.
 
 **Fix**:
 ```java

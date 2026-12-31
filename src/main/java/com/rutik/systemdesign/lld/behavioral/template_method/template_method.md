@@ -386,7 +386,7 @@ public class OrderExportBatchConfig extends JdbcDefaultBatchConfiguration {
 
 ```java
 // BROKEN — subclass overrides execute() (the template), bypassing the invariant sequence.
-// Connection acquisition and release are skipped; connections leak under exception paths.
+// The override acquires a connection but never releases it.
 // The entire purpose of JdbcTemplate (resource safety) is defeated.
 
 public class UnsafeOrderRepository extends JdbcTemplate {
@@ -467,12 +467,12 @@ public abstract class BaseRepository {
 
     // FINAL template — mandatory steps are locked, hooks are explicit extension points
     public final List<?> query(String sql) {
-        MetricsRegistry.startTimer(sql);      // mandatory — always runs
-        SecurityContext.checkReadPermission(); // mandatory — always runs
+        MetricsRegistry.startTimer(sql);
+        SecurityContext.checkReadPermission();
         try {
             return executeQuery(sql);         // hook — subclass provides the variable part
         } finally {
-            MetricsRegistry.stopTimer(sql);   // mandatory — always runs, even on exception
+            MetricsRegistry.stopTimer(sql);
         }
     }
 

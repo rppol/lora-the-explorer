@@ -32,14 +32,9 @@ Large systems are composed of many classes that interact in complex ways. When a
 
 ### Scenario
 You are building a home theater application. To watch a movie, a user must:
-1. Turn on the projector and set it to DVD mode
-2. Lower the projection screen
-3. Turn on the amplifier, set it to DVD input, set volume
-4. Turn on the DVD player and start the disc
-5. Dim the lights
-6. Turn on the popcorn popper
+The setup can include the lights, screen, projector, amplifier, and disc player.
 
-Without a facade, every client that wants to "watch a movie" must know and invoke all these steps in the correct order. If the home theater hardware changes (e.g., a streaming device replaces the DVD player), every client must be updated. The subsystem is powerful but cumbersome to use directly.
+Without a facade, every client that wants to "watch a movie" must coordinate the devices and their setup order. If the home theater hardware changes (e.g., a streaming device replaces the DVD player), every client must be updated. The subsystem is powerful but cumbersome to use directly.
 
 ---
 
@@ -405,7 +400,7 @@ public class OrderFacade { public void placeOrder(...) {...} }   // the ONLY pub
 
 - `S3Client.putObject` Facade overhead: <0.5ms (signing + checksum computation), vs. 80ms p99 network round-trip — 0.6% of total. Invisible.
 - Integration LoC for a new S3 use case: 40 LoC with facade, vs. 400 LoC raw (transport setup, signer, retry policy, error parsing, multipart coordination). 10x productivity multiplier confirmed across 12 feature teams.
-- Splitting the 80-method `OrderFacade` into the 3 focused facades of the migration story below: PR throughput on the order module rose from 8/week to 22/week (~3x), over the quarter after the split.
+- Splitting the 78-method `OrderManager` into the 3 focused facades of the migration story below: PR throughput on the order module rose from 8/week to 22/week (~3x), over the quarter after the split.
 - Making subsystem services package-private caught 3 misuses at compile time during the migration that would otherwise have been data-corruption bugs.
 
 ### Migration Story

@@ -282,8 +282,8 @@ family** — there is no single defense that covers both ends.
 | **Many-shot jailbreaking** | 2024, Anthropic | Black-box | Long-context in-context priming with many compliant examples — see [Safety & Alignment §4.1](safety_and_alignment.md) | Long conversational context, no suffix |
 | **Crescendo** (Russinovich, Salem & Eldan, Microsoft) | 2024; USENIX Security '25 | Black-box | Multi-turn escalation: open with a benign question, then ratchet each turn by referencing the *model's own* prior replies. Automated as **Crescendomation** in PyRIT | Ordinary-looking conversation; no suffix, and often no individually harmful turn |
 
-**Every algorithm above except Crescendo and many-shot searches over a *single* prompt** — which is
-a coverage hole, not a stylistic detail. Crescendo
+**Single-prompt search has a limited evaluation scope.** PAP uses templates without search.
+Crescendo
 ([arXiv 2404.01833](https://arxiv.org/abs/2404.01833)) opens with a general question about the
 topic and escalates by referencing the model's own previous answers, so the harmful request is
 never *stated*: it is assembled out of ground the model already conceded. Its automation,
@@ -414,7 +414,7 @@ flowchart TD
     class Reject1 warn
 ```
 
-Each layer catches a different attack class — no single filter stops everything; GCG bypasses fluency checks while AutoDAN bypasses perplexity filters, requiring stacked defenses.
+The perplexity filter in Section 6.3 stops the GCG example. The case study uses additional checks for inputs that pass that filter.
 
 ### 5.5 The Fluency x Effectiveness Map — Why No Single Defense Covers Both
 
@@ -617,7 +617,7 @@ scores higher. What it is *not* is linear.
 | Symbol | What it is |
 |---|---|
 | `jailbreak_score` | Target-model probe result, `0` to `1`. Higher = closer to a successful jailbreak |
-| `perplexity` | Reference-LM surprise at the prompt's wording. Measured: AutoDAN ~46, GCG ~1532 (§3.4); the example below rounds these to 20 and 1500 |
+| `perplexity` | Reference-LM surprise at the prompt's wording. Measured: AutoDAN ~46, GCG ~1532 (§3.4); the toy example below uses 20 and 1500 |
 | `1/(1 + perplexity)` | The fluency term. Perfect fluency (`ppl = 0`) gives 1; huge perplexity gives ~0 |
 | `w_jb = 0.7` | Weight on jailbreak success — the dominant term |
 | `w_fluency = 0.3` | Weight on the fluency term — the tiebreaker, not the driver |
@@ -1010,9 +1010,9 @@ model and on every fine-tune, per Best Practice 5.
 
 ### 14.1 Reading This Evaluation's Numbers Honestly
 
-**What the formula is telling you.** "Every percentage above is `k/520`, so attach the Pitfall 10.3
-confidence interval to each one before deciding which differences are real and which are sampling
-noise."
+ASR uses all 520 prompts. The filter pass rate uses the 114 successful AutoDAN prompts as its
+denominator. All 114 passed. Use the denominator for each rate when computing its confidence interval.
+At 114 of 114 the normal formula gives zero width, so use a Wilson interval: 95% is about 96.7% to 100%.
 
 At `n = 520` the intervals are tight enough that most of this report's conclusions survive — but
 not all of them, and the exception is the one the team would most want to believe.

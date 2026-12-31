@@ -436,7 +436,9 @@ def compare(prev: dict, cur: dict) -> list[str]:
     alerts = []
     if cur["alias_target"] != prev["alias_target"]:
         alerts.append(f"provider alias moved: {prev['alias_target']} -> {cur['alias_target']}")
-    if prev["canary_pass"] - cur["canary_pass"] > 0.06:       # 3 of 50 cases
+    prev_passes = round(50 * prev["canary_pass"])
+    cur_passes = round(50 * cur["canary_pass"])
+    if prev_passes - cur_passes >= 4:
         alerts.append(f"canary pass rate {prev['canary_pass']:.2f} -> {cur['canary_pass']:.2f}")
     if abs(cur["index_docs"] - prev["index_docs"]) / prev["index_docs"] > 0.05:
         alerts.append("index size moved more than 5%")

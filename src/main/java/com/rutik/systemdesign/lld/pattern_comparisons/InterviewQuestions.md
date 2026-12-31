@@ -18,7 +18,7 @@ Calibrated to the level expected at Google, Amazon, Meta, and similar companies.
 
 ## Table of Contents
 1. [Easy Questions (15)](#interview-questions-with-answers)
-2. [Medium Questions (20)](#medium-questions)
+2. [Medium Questions (18)](#medium-questions)
 3. [Hard Questions (15+)](#hard-questions)
 4. [Behavioral Questions (5)](#behavioral-questions)
 
@@ -55,7 +55,7 @@ Follow-up: What is the difference between Factory Method and Abstract Factory?
 
 Defines a one-to-many dependency: when one object (Subject/Publisher) changes state, all its dependents (Observers/Subscribers) are notified automatically. Key participants: Subject (maintains a list of observers, notifies them), Observer (defines an update interface), ConcreteObserver (reacts to updates). Real-world examples: event listeners in UI frameworks (button click handlers), stock price feeds, social media follow/notify systems, reactive streams (RxJava). Push vs pull model: Subject can push data to observers, or observers can pull data from the subject after being notified.
 
-Follow-up: What are the downsides? (Memory leaks from unregistered observers, notification storms, unpredictable ordering.)
+Follow-up: What are the downsides? (Memory leaks from observers that stay registered after use, notification storms, unpredictable ordering.)
 
 ---
 
@@ -479,7 +479,7 @@ Follow-up: How would you handle task retries with exponential backoff and partia
 **Q: How would you design a dependency injection container from scratch?**
 **Short:** A hand-built DI container is a type-to-factory registry where singleton scope memoizes the first resolved instance.
 
-Registry: `Map<Class<?>, Supplier<?>>` maps types to their factories. `bind(Interface.class, ConcreteClass::new)`. Factory Method: `resolve(Class<T> type)` is a factory method that looks up the registered factory and calls it. Singleton scope: wrap the factory with memoization — first call constructs, subsequent calls return cached instance. Prototype scope: factory is called fresh each time. Decorator: scope management, lifecycle hooks (post-construct, pre-destroy), and AOP proxying are Decorators applied to the resolved instance. Composite: container hierarchies (parent/child contexts, like Spring's `ApplicationContext`). Child delegates to parent for unresolved bindings. Builder: container configuration uses a fluent builder: `Container.builder().singleton(DataSource.class, ...).prototype(UserRepository.class, ...).build()`. Reflection / Proxy: for @Autowired injection, use reflection to inspect constructor parameters; for AOP, generate a Proxy around the resolved bean.
+Registry: `Map<Class<?>, Supplier<?>>` maps types to their factories. `bind(Interface.class, ConcreteClass::new)`. `resolve(Class<T> type)` looks up and calls the registered supplier. Singleton scope: wrap the factory with memoization — first call constructs, subsequent calls return cached instance. Prototype scope: factory is called fresh each time. Decorator: scope management, lifecycle hooks (post-construct, pre-destroy), and AOP proxying are Decorators applied to the resolved instance. Composite: container hierarchies (parent/child contexts, like Spring's `ApplicationContext`). Child delegates to parent for unresolved bindings. Builder: container configuration uses a fluent builder: `Container.builder().singleton(DataSource.class, ...).prototype(UserRepository.class, ...).build()`. Reflection / Proxy: for @Autowired injection, use reflection to inspect constructor parameters; for AOP, generate a Proxy around the resolved bean.
 
 Follow-up: How do you detect circular dependencies at container startup rather than at runtime?
 

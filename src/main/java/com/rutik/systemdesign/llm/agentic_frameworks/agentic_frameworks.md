@@ -539,8 +539,8 @@ A: Agentic frameworks are young and iterate fast, so minor-looking upgrades rout
 A: LangGraph becomes necessary when: (1) Cycles — an agent that loops back to re-check or retry; LangChain chains are DAGs, LangGraph handles cyclic graphs; (2) Complex conditional routing — if branch A succeeds, skip B; if branch C fails, retry D — LangChain conditional edges become unmaintainable; (3) Human-in-the-loop — `interrupt_before`/`interrupt_after` breakpoints where a human approves before continuing; (4) Persistent state — save workflow state to a database so it can resume after a crash; (5) Multi-agent coordination — connecting multiple specialized agents as nodes with explicit message routing. If your workflow is linear (retrieve → generate → output), plain LangChain or even direct API calls are simpler and more debuggable.
 
 **Q: What is LCEL, and how does it divide responsibility with `create_agent`?**
-**Short:** LCEL composes stateless Runnables with the pipe operator for linear pipelines; looping or branching logic belongs in `create_agent`.
-A: LCEL (LangChain Expression Language) composes Runnables with Python's pipe operator — `prompt | model | parser` — and is LangChain's surface for deterministic pipelines. Every Runnable gets the same protocol for free: `.invoke()`, `.stream()`/`.astream()` for token streaming, `.ainvoke()` for async, `.batch([input1, input2])` with configurable concurrency, and automatic LangSmith tracing; a chain is stateless by default, so nothing carries over between invocations. Anything that needs to loop, branch on a tool result, checkpoint, or pause for a human is not a pipeline and belongs in `create_agent`, which compiles to a LangGraph graph and gets persistent state and interrupts. Rule of thumb: if you can draw the flow as a straight line or a fan-out that always converges, write LCEL; the moment an arrow points backwards, use `create_agent`.
+**Short:** LCEL composes Runnables into pipelines and selects branches with `RunnableBranch`.
+A: LCEL (LangChain Expression Language) composes Runnables with Python's pipe operator — `prompt | model | parser` — and is LangChain's surface for deterministic pipelines. Every Runnable gets the same protocol for free: `.invoke()`, `.stream()`/`.astream()` for token streaming, `.ainvoke()` for async, `.batch([input1, input2])` with configurable concurrency, and automatic LangSmith tracing; a chain is stateless by default, so nothing carries over between invocations. `RunnableBranch` selects a pipeline from its input, including a tool result. Use a LangGraph workflow when the flow needs loops, checkpoints, or human approval. `create_agent` builds a tool-calling agent on that runtime.
 
 **Q: How do you instrument an agentic framework for observability?**
 **Short:** Instrument with three layers: distributed tracing per call, per-run metrics like tokens/cost/latency, and logging tied to a run ID.
@@ -586,7 +586,7 @@ A: Build custom when: (1) Your use case is simple enough that a framework adds m
 2. **Add observability on day 1** — connect LangSmith or Langfuse before writing any logic.
 3. **Pin framework versions** — breaking changes are frequent; `pip freeze` and test before upgrading.
 4. **Test framework behavior explicitly** — don't assume default chunk size, k-retrieval, or model params are optimal.
-5. **Split LangChain work correctly** — LCEL for straight-line pipelines, `create_agent` on the LangGraph runtime the moment the flow loops or branches on a tool result.
+5. **Split LangChain work correctly** — LCEL for linear or branching pipelines. Use LangGraph for loops or resumable state.
 6. **Prefer typed state in LangGraph** — use TypedDict for agent state; catches bugs at development time.
 
 ---
@@ -603,6 +603,11 @@ A: Build custom when: (1) Your use case is simple enough that a framework adds m
 
 **Refactored (LangGraph):**
 ```python
+from typing import List, Optional, TypedDict
+
+from langchain_core.messages import BaseMessage
+from langgraph.graph import END, START, StateGraph
+
 # Explicit state
 class SupportState(TypedDict):
     user_query: str
@@ -612,9 +617,10 @@ class SupportState(TypedDict):
     steps_taken: int
 
 # Explicit nodes
-def classify_node(state: SupportState) → SupportState: ...
-def retrieval_node(state: SupportState) → SupportState: ...
-def response_node(state: SupportState) → SupportState: ...
+def classify_node(state: SupportState) -> SupportState: ...
+def retrieval_node(state: SupportState) -> SupportState: ...
+def response_node(state: SupportState) -> SupportState: ...
+def escalate_node(state: SupportState) -> SupportState: ...
 
 # Explicit routing
 def route(state: SupportState):
@@ -627,7 +633,12 @@ graph = StateGraph(SupportState)
 graph.add_node("classify", classify_node)
 graph.add_node("retrieval", retrieval_node)
 graph.add_node("respond", response_node)
+graph.add_node("escalate", escalate_node)
+graph.add_edge(START, "classify")
+graph.add_edge("classify", "retrieval")
+graph.add_edge("retrieval", "respond")
 graph.add_conditional_edges("respond", route)
+graph.add_edge("escalate", END)
 ```
 
 **Results after refactoring:**
@@ -636,43 +647,28 @@ graph.add_conditional_edges("respond", route)
 - P99 latency: 8 seconds (down from 22 seconds)
 - Code maintainability: team rated 8/10 (up from 3/10)
 
-**In plain terms.** "Latency fell by more than steps did, because the steps that disappeared were the wasteful ones the old agent took when it was lost."
+**In plain terms.** Mean steps fell by 44.8%, and p99 end-to-end latency fell by 63.6%.
 
 | Symbol | What it is |
 |--------|------------|
 | `s` | Average steps per resolution, 5.8 before and 3.2 after |
 | `L99` | P99 end-to-end latency, 22s before and 8s after |
-| `L99 / s` | Implied worst-case seconds per step |
 | `steps_taken > 5` | The explicit guard in `route()` that caps the tail |
 
-**Walk one example.** Compare the two reductions, then look at what they imply per step:
+**Walk one example.** Compare the two reductions.
 
 ```
   steps    (5.8 - 3.2) / 5.8              =  44.8% fewer
-  latency  (22 - 8) / 22                  =  63.6% faster
-
-  implied P99 seconds per step
-    before   22 / 5.8                     =  3.79s
-    after     8 / 3.2                     =  2.50s
+  latency  (22 - 8) / 22                  =  63.6% lower
 ```
 
-If the only change were doing fewer steps, latency would have fallen ~45% alongside them.
-It fell 64%, so the per-step tail cost dropped too — from 3.79s to 2.50s. The extra
-improvement comes from the `steps_taken > 5` guard: previously the P99 request was one of
-the runs that wandered well past 5.8 steps before giving up, and bounding that tail shortens
-the 99th percentile by more than it changes the mean.
-
-**Why the average moved less than the tail.** Averages are dominated by the common case,
-which was already fine; percentiles are dominated by the pathological case, which was the
-whole problem. This is the general reason "3/week infinite-loop incidents" and "P99 22s"
-were the *same* bug reported twice — and why the fix shows up most dramatically in the
-metric nobody was originally tracking.
+Per-step traces and a comparison with the guard disabled would help explain how much of the latency drop the guard accounts for.
 
 ---
 
 **Additional war story — LangGraph state explosion causing OOM in insurance claims processing:**
 
-An insurance claims agent used LangGraph with a state dict that accumulated the full conversation history, all retrieved documents, all intermediate tool call results, and all node outputs in a single state object. For a complex claim with 12 agent steps, the state object grew to 480KB. With 200 concurrent claims, the Python process consumed 96MB for state alone — manageable. But a bug caused the retry loop to append (not replace) tool results on each retry, growing state unboundedly. After 3 hours, the process OOMed at 8GB.
+An insurance claims agent used LangGraph with a state dict that accumulated the full conversation history, all retrieved documents, all intermediate tool call results, and all node outputs in a single state object. For a complex claim with 12 agent steps, the state object grew to 480KB. With 200 concurrent claims, the serialized state totals 96 MB. But a bug caused the retry loop to append (not replace) tool results on each retry, growing state unboundedly. After 3 hours, the process OOMed at 8GB.
 
 **What this actually says.** "Per-request state is multiplied by concurrency before it ever touches your heap, so a state size that looks harmless per claim is the number you must multiply, not the number you must judge."
 
@@ -680,36 +676,32 @@ An insurance claims agent used LangGraph with a state dict that accumulated the 
 |--------|------------|
 | `S` | Serialized state per claim, 480KB at 12 steps |
 | `C` | Concurrent claims in flight, 200 |
-| `S x C` | Resident memory consumed by state alone |
+| `S x C` | Serialized state size across active claims |
 | `H` | Process heap ceiling, 8GB |
-| `H / C` | Per-claim state size at which the process dies |
+| `H / C` | Per-claim share of the heap ceiling |
 
 **Walk one example.** The healthy steady state, then the runaway:
 
 ```
   healthy
-    S x C  =  480 KB x 200                =  96,000 KB  =  96 MB   (fine)
+    S x C  =  480 KB x 200                =  96,000 KB  =  96 MB serialized
 
   the ceiling
-    H / C  =  8 GB / 200                  =  40.96 MB per claim
+    H / C  =  8 GB / 200                  =  40 MB per claim
     growth needed to reach it
-             40.96 MB / 0.469 MB          =  87x
-    observed over 3 hours                 =  ~13.5 MB per claim per hour
+             40 MB / 0.48 MB              =  83.3x
+    growth over 3 hours to the ceiling    =  ~13.2 MB per claim per hour
 
   headroom, expressed as a multiple
-    8 GB / 96 MB                          =  85x
+    8,000 MB / 96 MB                      =  83.3x
 ```
 
-Read that last line carefully: the system had 85× headroom and still died in three hours,
+Read that last line carefully: the system had 83.3× headroom and still died in three hours,
 because appending rather than replacing makes growth **unbounded**, and no finite headroom
-survives an unbounded process. A capacity plan that reasons in multiples ("we have 85× room")
+survives an unbounded process. A capacity plan that reasons in multiples ("we have 83.3× room")
 is answering the wrong question when the failure mode is a leak.
 
-**Why `C` is the term that turns a small leak into an outage.** A single claim leaking to
-41MB would never be noticed. The same leak across 200 concurrent claims is 8GB. Concurrency
-does not cause the bug, but it divides your time-to-detection by `C` — which is why these
-incidents look fine in a staging environment running one request at a time and fail within
-hours in production.
+**Why `C` is the term that turns a small leak into an outage.** A single claim that grows to 40 MB can fit. At the same size, 200 concurrent claims need 8 GB for their state alone.
 
 ```python
 # BROKEN: state accumulates tool results without replacement
@@ -787,7 +779,7 @@ with SqliteSaver.from_conn_string("claims.db") as memory:   # yields a context m
 # On failure: resume from last successful node, not from scratch
 ```
 
-**How does LangGraph's state graph model differ from LangChain's sequential chains for complex agentic workflows?** LangChain chains are linear — output of step N is input to step N+1. This breaks for workflows with loops (retry on failure, human approval gates, iterative refinement). LangGraph models the workflow as a directed graph with explicit state — nodes read and write to a shared state dict, edges can be conditional (go to node A if approved, node B if rejected), and the graph can loop back. For insurance claim processing: LangGraph allows the graph to loop "extract → validate → request-more-info → extract" until validation passes, tracking all intermediate state in the checkpointer.
+**How does LangGraph's state graph model differ from LangChain's sequential chains for complex agentic workflows?** LCEL supports linear pipelines and branches. Use a state graph when the workflow needs loops or must resume after a human approval. LangGraph models the workflow as a directed graph with explicit state — nodes read and write to a shared state dict, edges can be conditional (go to node A if approved, node B if rejected), and the graph can loop back. For insurance claim processing: LangGraph allows the graph to loop "extract → validate → request-more-info → extract" until validation passes, tracking all intermediate state in the checkpointer.
 
 **When should you choose LangGraph over a simple while-loop with direct LLM calls?** Use LangGraph when: (1) the workflow has branching logic based on LLM output (routing, conditional steps); (2) you need persistence across restarts (long-running workflows that span hours or days); (3) human-in-the-loop interrupts are required at specific nodes; (4) you want built-in streaming of intermediate node outputs to the UI. For simple linear pipelines or single LLM calls with tools, a direct `llm.invoke()` with a tool loop is simpler and has lower overhead. LangGraph's value is the state machine abstraction — if your workflow doesn't need a state machine, it's overkill.
 

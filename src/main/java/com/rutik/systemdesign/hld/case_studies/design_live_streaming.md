@@ -262,7 +262,7 @@ public final class LiveTranscodeWorker {
 }
 ```
 
-The fix costs a small, deliberate quality reduction (a shed rendition, or an occasionally dropped frame within a bounded staleness window) in exchange for a **hard ceiling on how far behind live the stream can ever get** — the same shape as [`./design_flash_sale_ticketing.md`](./design_flash_sale_ticketing.md) §4.b's atomic-decrement fix: trade a narrow, bounded cost for eliminating an unbounded failure mode entirely, rather than merely narrowing its window.
+Dropping stale frames and shedding renditions limits encoder input lag. Encoding, packaging, transfer, and playback can add more delay after the frame-age check.
 
 ### (c) LL-HLS and LL-DASH — Packaging Mechanics and the Latency Budget
 
@@ -288,7 +288,7 @@ Both low-latency protocols solve the same problem the same way: shrink the unit 
 | CMAF chunk transfer to origin | ~100-300ms | Network + the chunked-transfer publish, not a full-segment wait |
 | Origin -> CDN edge propagation | ~100-300ms | With request collapsing (§4.d) rather than a cache-fill round-trip per viewer |
 | Player buffer (jitter protection) | ~500ms-1s | LL-HLS commonly targets a player buffer of roughly 3 part durations |
-| **Total, illustrative** | **~1.5-3s** | Consistent with the 2-5s (Apple) and 2-4s (DASH-IF) ranges each spec claims independently |
+| **Total, illustrative** | **~1.2-2.6s** | Sum of the illustrative stage budgets |
 
 **Sliding playlist-window bookkeeping** — the packager's core job is maintaining a media playlist that always reflects the live edge, with just enough history behind it for the DVR window (§4.e):
 
@@ -511,7 +511,7 @@ quadrantChart
 ### LL-HLS/LL-DASH vs. WebRTC for the Playback Path
 - **Choice**: LL-HLS/LL-DASH for viewer-facing playback at platform scale; WebRTC reserved for ingest (WHIP) and for narrow interactive use cases, not general viewer delivery.
 - **Reason**: HTTP-chunked delivery is **cacheable by an ordinary CDN** the same way any HTTP object is (§4.d's collapsing works because it's still HTTP GETs); WebRTC's peer-connection-per-viewer model has no equivalent CDN cacheability story and does not scale to tens of millions of simultaneous viewers on commodity CDN infrastructure the way HLS/DASH does.
-- **Trade-off**: LL-HLS/LL-DASH's floor is roughly 1.5-3s (§4.c) versus WebRTC's sub-second floor — this design accepts a few hundred milliseconds to a couple of seconds of extra latency in exchange for CDN-scale fan-out, which is the correct trade for a broadcast audience and the wrong trade for a two-way call.
+- **Trade-off**: the illustrative LL-HLS/LL-DASH budget is 1.2-2.6s (§4.c) versus WebRTC's sub-second floor — this design accepts a few hundred milliseconds to a couple of seconds of extra latency in exchange for CDN-scale fan-out, which is the correct trade for a broadcast audience and the wrong trade for a two-way call.
 
 ### Per-Stream Transcode Isolation vs. a Shared Transcode Pool
 - **Choice**: isolate a mega-event's transcode farm from the platform's general-purpose pool (§3), while letting the long tail of small streams share a common pool.
@@ -666,7 +666,7 @@ Reading the table top to bottom, a pattern repeats that is worth naming explicit
 ### War Story 4: A DVR Window Extended Mid-Broadcast Without Sizing the Cache Footprint
 **Scenario, illustrative**: an operator extends a marquee match's DVR window (§4.e) from the platform's usual 30 minutes to 4 hours mid-broadcast, in response to a product request to let viewers rewind to the start of the match at any point — a reasonable-sounding, purely configuration-level change to `LivePlaylistWindow.DVR_SECONDS` (§4.c).
 
-**Behavior**: the change is safe from a *correctness* standpoint — the eviction logic (§4.c) handles an arbitrary window length without modification. What it silently changes is the **cache footprint the CDN edge and origin-shield tier (§4.d) now have to hold addressable** — a 4-hour window at mega-event bitrates is roughly 8x the segment history a 30-minute window would ever need to keep hot, all of it now competing for the same edge cache capacity that was sized against the smaller window. Edge nodes that were comfortably within capacity begin evicting *live-edge* segments to make room for older DVR-window segments a smaller fraction of viewers are actually requesting — the rewind feature works, but new-viewer joins at the live edge start seeing elevated cache-miss rates exactly because far-less-popular older segments are crowding out the ones almost everyone actually wants.
+**Behavior**: A longer window can retain more future segments. It cannot restore segments already removed from the playlist unless the packager can rebuild their entries from retained history. Once the longer window fills, four hours holds eight times as much segment history as 30 minutes at the same bitrate.
 
 **Fix**: DVR window length is treated as a capacity-planning input (§10), not a purely product-facing toggle — any change to it during a live, high-concurrency broadcast goes through the same pre-scaling discipline (§8) a viewer-count forecast does, sizing the edge cache tier for the *new* footprint before the window is widened, not after.
 
@@ -760,9 +760,9 @@ Netflix's entire delivery model (§6, Netflix design) depends on knowing what wi
 **Short:** VOD viewers start at scattered times; live viewers are locked to the same clock, so requests synchronize.
 A VOD audience for even a very popular title starts playback at times scattered across hours, so requests for any given segment trickle in rather than arriving together — that spread is exactly what makes ordinary CDN caching effective. A live audience's players are all locked to the same live edge, so every viewer requests the newest part within the same sub-second production window, repeating every part interval for the whole broadcast (§2, §4.d) — there is no temporal spread for a cache to exploit, which is why request collapsing (§4.d), not caching alone, is the mechanism that has to do the work.
 
-**Q: What does the bounded, deadline-aware transcode queue in §4.b actually buy you over an unbounded one, given both eventually encode every frame?**
-**Short:** It caps how far behind live the stream can ever drift; an unbounded queue has no ceiling.
-An unbounded queue does encode every frame correctly and in order — the failure isn't corruption, it's that under any transient overload, the queue's tail falls further behind the live clock with nothing in the system to ever catch it back up, so "live" latency can silently drift from seconds to minutes over the course of a broadcast. Bounding the queue and checking frame staleness converts that unbounded drift into a bounded, deliberate quality cost (a shed rendition or a dropped stale frame) — the same "eliminate the failure mode rather than narrow its window" shape as the flash-sale design's atomic-decrement fix.
+**Q: What does the bounded, deadline-aware transcode queue in §4.b actually buy you over an unbounded one?**
+**Short:** The queue drops stale frames before encoding, and later stages can add delay.
+An unbounded queue can build up during overload and send increasingly old frames to the encoder. The bounded queue sheds renditions and drops stale frames before encoding. Encoding, packaging, transfer, and playback can still add delay.
 
 **Q: Why does chat need its own fan-out bus instead of riding on the same CDN path as video?**
 **Short:** Chat's fan-out cost scales with senders times viewers; video's scales with edge-node count.
@@ -777,8 +777,8 @@ The mechanism (§4.e's eviction against `LivePlaylistWindow`) doesn't change wit
 RTMP is genuinely obsolete as a *delivery* protocol — no modern player speaks it, which is exactly why this design's playback path is LL-HLS/LL-DASH (§4.c), not RTMP. But on the *ingest* side, the overwhelming majority of existing encoder software already speaks RTMP, and Enhanced RTMP (backed by Adobe, YouTube, and Twitch through the Veovera organization) extends the wire format with modern codec support without breaking that installed base — supporting it costs one ingest code path in exchange for not forcing every broadcaster to re-tool their encoder.
 
 **Q: The design claims a sub-3-second glass-to-glass budget — where exactly does that number come from, and how confident should you be defending it in an interview?**
-**Short:** It's an illustrative sum of independently-published per-stage figures, not one vendor's disclosed number.
-No single company publishes a full stage-by-stage breakdown; the ~1.5-3s figure in §4.c is built by summing illustrative per-stage costs (encode/packaging, CMAF transfer, origin-to-edge propagation, player buffer) and checking that sum against three independent claims that converge on the same range: Apple's stated 2-5s for LL-HLS, DASH-IF's stated 2-4s for LL-DASH, and Cloudflare's stated "as low as three seconds" for its production LL-HLS pipeline. The honest framing in an interview is "this is a defensible illustrative budget consistent with every public spec's claimed range," not "this is Twitch's or YouTube's actual measured number," which none of them publish.
+**Short:** The illustrative stage budgets add up to 1.2 to 2.6 seconds.
+The 1.2 to 2.6 second range is the sum of the illustrative budgets for encoding and packaging, CMAF transfer, edge propagation, and player buffering (§4.c). The vendor examples give separate latency figures.
 
 **Q: What's the actual difference between LL-HLS's blocking playlist reload and a player that just polls the playlist on a fast fixed interval?**
 **Short:** Blocking reload responds the instant new content exists; polling wastes a round-trip either way.
@@ -793,8 +793,8 @@ By the time raw origin request volume itself looks abnormal, the collapsing mech
 Autoscaling reacts to load that has already arrived, adding capacity to a shared pool over seconds to minutes — useful for gradual traffic growth, and, per [`./design_flash_sale_ticketing.md`](./design_flash_sale_ticketing.md) §11, structurally too slow for a near-vertical arrival shape. Isolation is a different lever entirely: it's about ensuring a mega-event's transcode and ingest failure modes (§4.a, §4.b, §9) cannot cascade into every other concurrent stream on the platform, and it's provisioned *ahead* of the known kickoff time (§8), not elastically in response to it — the two techniques are complementary, not substitutes for each other.
 
 **Q: A stakeholder asks why chat can't just guarantee delivery of every message to every viewer, the way video guarantees every viewer sees every segment — why is chat allowed to sample under load but video isn't?**
-**Short:** Every viewer needs every video frame to play; no viewer reads every message in a firehose-scale chat.
-Video correctness has a hard requirement — a viewer missing a segment sees a stall or a corrupted frame, which is a product failure. Chat at extreme scale (thousands of concurrent senders on one stream) produces a message rate no individual human reads message-by-message regardless of whether every message is technically delivered, so sampling under that specific condition is a deliberate, disclosed product tradeoff (§4.f) rather than a hidden defect — the two features have genuinely different correctness bars, not just different current implementations.
+**Short:** Video needs continuous playable output for the selected rendition, while busy chats can sample messages.
+Missing a required segment can stall playback. The encoder can still drop stale input frames or switch from 60 fps to 30 fps before packaging. Chat can sample messages under load without interfering with video playback.
 
 **Q: Why does a broadcaster's brief network drop get a grace period (§4.g) instead of ending the stream immediately and letting the broadcaster reconnect fresh?**
 **Short:** Ending the stream on every blip would make live streaming unreasonably fragile over normal networks.

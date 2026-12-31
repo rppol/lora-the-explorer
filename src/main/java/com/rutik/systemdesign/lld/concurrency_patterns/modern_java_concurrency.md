@@ -108,7 +108,7 @@ flowchart TD
     class User,Pricing,Cdn1,Cdn2 frozen
 ```
 
-*The nested scope must fully resolve — one winner, one cancelled loser — before `priceOrder` can return, and the outer scope in turn cannot return before both top-level forks resolve. Cancellation and completion both flow bottom-up through this tree; nothing outlives its enclosing `try` block.*
+*The inner join returns a successful result or throws if both forks fail. On success, the inner scope cancels any unfinished fork. Both scopes wait for their own forks to finish before they close.*
 
 ---
 
@@ -145,7 +145,7 @@ If any of the three forks throws, `join()` cancels the other two and throws with
 
 ### 6.2 Racing instead of waiting for all
 
-`Joiner.anySuccessfulOrThrow()` returns the first success and cancels every other fork, the structured version of "hedge the request across two replicas". If every fork fails, `join()` throws `ExecutionException` with a failed fork's exception as the cause. On JDK 25 LTS (JEP 505) the same factory is spelled `anySuccessfulResultOrThrow()` and `join()` throws `StructuredTaskScope.FailedException`; see [Java 22-26 Features](../../java/java22_to_26_features/java22_to_26_features.md):
+`Joiner.anySuccessfulOrThrow()` returns the first success and cancels unfinished forks, the structured version of "hedge the request across two replicas". If every fork fails, `join()` throws `ExecutionException` with a failed fork's exception as the cause. On JDK 25 LTS (JEP 505) the same factory is spelled `anySuccessfulResultOrThrow()` and `join()` throws `StructuredTaskScope.FailedException`; see [Java 22-26 Features](../../java/java22_to_26_features/java22_to_26_features.md):
 
 ```java
 String fetchFastest(String path) throws InterruptedException {
@@ -423,8 +423,7 @@ OrderView handle(String userId) throws Exception {
         Future<User> userF   = pool.submit(() -> userService.find(userId));
         Future<List<Order>> ordersF = pool.submit(() -> orderService.findAll(userId));
         Future<Quote> quoteF = pool.submit(() -> pricingService.quote(userId));
-        // if quoteF throws, userF/ordersF are NOT cancelled — they keep running
-        // and TENANT_ID must be remove()-d here even on this exception path
+        // Read the other futures before observing a quote failure.
         return new OrderView(userF.get(), ordersF.get(), quoteF.get());
     } finally {
         TENANT_ID.remove();   // omit this once and the next task on this pooled
@@ -433,7 +432,7 @@ OrderView handle(String userId) throws Exception {
 }
 ```
 
-The pool's 64-thread ceiling caps concurrent requests regardless of how much idle capacity the downstream services actually have, `TENANT_ID.remove()` is a correctness-critical line that is easy to lose in a refactor, and a failed `quoteF` leaves the other two futures running to completion for no reason.
+The pool can run 64 subtasks and queue 200 more. The handler reads the user and order futures before the quote future, so it may observe a quote failure late. When the quote fails first and both lookups later succeed, a failed `quoteF` leaves the other two futures running to completion for no reason.
 
 ```java
 // AFTER: virtual threads, ScopedValue context, StructuredTaskScope fan-out
@@ -456,4 +455,4 @@ OrderView handle(String userId) throws Exception {
 
 <!-- clip one-call-fails-the-others-keep-running -->
 
-**What changed, concretely.** The request handler runs on the server's virtual-thread-per-request executor (Tomcat/Jetty, or `spring.threads.virtual.enabled=true`), so the old 16–64 thread ceiling is gone — concurrency is now bounded only by whatever the user/order/pricing services can actually sustain, which is where the limit belongs. `pricingService.quote()` failing now cancels the in-flight user and order lookups instead of leaving them to finish uselessly. `TENANT_ID` is bound once via `ScopedValue.where(...).call(...)`, is automatically visible inside all three forked subtasks with no propagation code, and is guaranteed unbound the moment the lambda returns — the exact class of bug the `finally { TENANT_ID.remove(); }` line existed to prevent no longer has a code path to occur on. The one thing that did **not** change: `pricingService`'s own connection or rate limit still caps how many `quote()` calls can run at once, and that cap now needs to be explicit (a `Semaphore` or the client library's own pool) rather than an accidental side effect of a 64-thread executor — principle 1 from §3, made concrete.
+**What changed, concretely.** The request handler runs on the server's virtual-thread-per-request executor (Tomcat/Jetty, or `spring.threads.virtual.enabled=true`), so the old 16–64 thread ceiling is gone — concurrency is now bounded only by whatever the user/order/pricing services can actually sustain, which is where the limit belongs. `pricingService.quote()` failing now cancels the in-flight user and order lookups as soon as the scope observes the failure. `TENANT_ID` is bound once via `ScopedValue.where(...).call(...)`, is automatically visible inside all three forked subtasks with no propagation code, and is guaranteed unbound the moment the lambda returns — the exact class of bug the `finally { TENANT_ID.remove(); }` line existed to prevent no longer has a code path to occur on. The one thing that did **not** change: `pricingService`'s own connection or rate limit still caps how many `quote()` calls can run at once, and that cap now needs to be explicit (a `Semaphore` or the client library's own pool) rather than an accidental side effect of a 64-thread executor — principle 1 from §3, made concrete.

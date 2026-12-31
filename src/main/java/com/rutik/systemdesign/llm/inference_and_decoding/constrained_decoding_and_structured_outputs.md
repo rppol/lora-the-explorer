@@ -5,38 +5,36 @@ Deep-dive sub-file of [Inference & Decoding](inference_and_decoding.md). Covers 
 
 ## 1. Concept Overview
 
-Constrained decoding (also: guided decoding, grammar-constrained generation) guarantees that an LLM's output conforms to a formal specification — a JSON schema, a regular expression, or a context-free grammar — by intervening in the sampling loop itself. At every decoding step, the engine computes the set of vocabulary tokens that keep the partial output valid, sets the logits of all other tokens to negative infinity, and only then samples. The result is *syntactic validity by construction*: a 100% parse rate, not a 95% parse rate with retries.
+Constrained decoding (also: guided decoding, grammar-constrained generation) limits an LLM to prefixes allowed by a JSON schema, a regular expression, or a context-free grammar. At every decoding step, the engine computes the set of vocabulary tokens that keep the partial output valid, sets the logits of all other tokens to negative infinity, and only then samples. A completed output conforms when generation reaches an accepting state. A token limit or interruption can leave an incomplete prefix.
 
 This sits in contrast to the two softer approaches: prompting ("respond only in JSON") which fails 1–10% of the time depending on model and schema complexity, and validate-and-retry loops (Instructor/Pydantic style) which fix failures after the fact at 2–3× cost in the tail. Provider features like OpenAI Structured Outputs and the JSON modes in vLLM/SGLang/TensorRT-LLM are all constrained decoding under the hood.
 
-That "2–3× cost in the tail" is not a vibe — it falls straight out of two lines of arithmetic. If a single unconstrained attempt produces schema-valid output with probability `p`, and you retry until it parses, then `expected attempts = 1/p` and `P(all k attempts fail) = (1-p)^k`.
+That "2–3× cost in the tail" is not a vibe — it falls straight out of two lines of arithmetic. If each independent attempt succeeds with probability `p`, the mean is `1/p` without a cap. With at most three attempts, the mean is `1 + (1-p) + (1-p)^2`, and the failure rate is `(1-p)^3`.
 
-**What this actually says.** "Retrying is a geometric process: the average cost is the reciprocal of your success rate, and your residual failure rate is that success rate's complement raised to the number of tries."
+**What this actually says.** "Each retry adds cost only if all earlier attempts fail. The manual queue gets requests that fail every allowed attempt."
 
-The framing matters because it separates the two things people confuse. `1/p` is what you pay *on average* (the budget line); `(1-p)^k` is what still leaks through *after* all your retries (the manual-queue line). Constrained decoding sets `p = 1.0`, which collapses both to `1` attempt and `0` leakage — no retry budget, no residual queue.
+The expected number of calls gives the retry cost. The probability that every attempt fails gives the manual queue rate.
 
 | Symbol | What it is |
 |--------|------------|
 | `p` | Probability one unconstrained attempt yields schema-valid output. Prompting gives ~0.90–0.99 |
 | `1 - p` | Failure probability of a single attempt. The `1–10%` the paragraph above cites |
 | `k` | Total attempts allowed (1 original + retries). Instructor defaults are typically 2–3 |
-| `1/p` | Expected attempts to first success. The cost multiplier vs a one-shot call |
+| `1/p` | Expected attempts to first success with unlimited retries |
 | `(1-p)^k` | Probability every attempt fails, assuming attempts are independent |
 
 **Walk one example.** Three prompting quality levels, each with `k = 3` attempts:
 
 ```
-   p       1 - p      1/p       cost vs one-shot     (1-p)^3  = leak after 3 tries
+   p       1 - p   mean calls   cost vs one-shot     (1-p)^3  = failure after 3 tries
   0.99      0.01     1.0101         +1.0%            0.000001    1 in 1,000,000
-  0.95      0.05     1.0526         +5.3%            0.000125    1 in 8,000
-  0.90      0.10     1.1111        +11.1%            0.001       1 in 1,000
-
-  constrained decoding:  p = 1.0  ->  1/p = 1.000  ->  +0%  ->  leak = 0 exactly
+  0.95      0.05     1.0525         +5.3%            0.000125    1 in 8,000
+  0.90      0.10     1.1100        +11.0%            0.001       1 in 1,000
 ```
 
-At `p = 0.90` you burn 11% extra GPU spend on average *and* still hand 1 document in 1,000 to a human. The mask removes both columns at once — which is why the tradeoff is rarely close once you control the serving stack.
+At `p = 0.90` you burn 11% extra GPU spend on average *and* still hand 1 document in 1,000 to a human. With a grammar mask, a generation that finishes in an accepting state needs no syntax retry.
 
-**Why `1/p` understates the pain.** The average hides the tail. The retried 10% of requests each cost roughly double, so your p95 latency roughly doubles even though the *mean* only moved 11%. Retry loops are cheap on average and expensive exactly where users notice.
+**Retry latency.** The average hides the tail. The retried 10% of requests each cost roughly double, so your p95 latency roughly doubles even though the *mean* only moved 11%. Retry loops are cheap on average and expensive exactly where users notice.
 
 The engineering substance is in *how* the valid-token set is computed fast enough: a naive grammar check across a 128K-token vocabulary per step would dwarf the model's own forward pass. The solutions — DFA compilation over the token vocabulary (Outlines), adaptive token-mask caches with pushdown automata (XGrammar), token-trie lexers (llguidance) — are what this file covers.
 
@@ -231,7 +229,7 @@ That is the precompute-versus-runtime split in one sentence, and it explains bot
 
   amortization: a 1,000-token response spends 1,000 x 50 us = 50 ms masking total,
                 against a one-time 2.3 s compile (the case study's 22-field schema).
-                Break-even ~ after the first response; everything after is free.
+                Break-even: 24 tokens at 99.95 ms saved per token.
 ```
 
 **Why the cache key is the schema hash and not the request.** The `S x V` build depends only on the schema, so one compile serves every request with that schema forever. Interpolate a dynamic enum into the schema and you mint a new hash, a new 7.81 MiB index, and another multi-second stall in the request path — which is exactly pitfall 4 and best practice 10, arriving from the arithmetic.
@@ -316,7 +314,7 @@ class Verdict(BaseModel):
 
 ### 6.7 Quality: does constraining hurt?
 
-The 2024 "Let Me Speak Freely?" paper reported reasoning degradation under format restriction; the rebuttal from the Outlines team ("Say What You Mean") showed that with schema-aware prompting (tell the model the schema in the prompt, don't rely on the mask alone) and reasoning-first field order, constrained generation matches or beats unconstrained-then-parse. The synthesis that holds up in practice: **the mask is not the problem; surprising the model is.** Degradation appears when (a) the prompt never mentions the format the mask enforces, (b) fields force premature commitment, or (c) forced/healed boundaries leave non-canonical tokenizations. Fix those three and constrained decoding is quality-neutral with a 100% parse rate.
+The 2024 "Let Me Speak Freely?" paper reported reasoning degradation under format restriction; the rebuttal from the Outlines team ("Say What You Mean") showed that with schema-aware prompting (tell the model the schema in the prompt, don't rely on the mask alone) and reasoning-first field order, constrained generation matches or beats unconstrained-then-parse. The synthesis that holds up in practice: **the mask is not the problem; surprising the model is.** Degradation appears when (a) the prompt never mentions the format the mask enforces, (b) fields force premature commitment, or (c) forced/healed boundaries leave non-canonical tokenizations. Fix those three and measure answer quality separately from the rate of complete, parseable outputs.
 
 ### 6.8 Decoding the renormalization — how masking promotes a token the model disliked
 
@@ -383,7 +381,7 @@ The token ` 3` went from the model's **4th** choice at 2.96% to the **argmax** a
 
 | Decision | Option A | Option B | Key factor |
 |----------|----------|----------|-----------|
-| Enforcement | Constrained decoding (100% valid, needs engine support) | Validate-and-retry (works on any API, 2–3× tail cost) | Control over serving stack |
+| Enforcement | Constrained decoding (valid on grammar completion, needs engine support) | Validate-and-retry (works on any API, 2–3× tail cost) | Control over serving stack |
 | Backend | XGrammar (fastest steady-state, compile cost) | llguidance (no warm-up, dynamic schemas) | Schema reuse rate per process |
 | Spec power | Regex/DFA (simple, bounded nesting) | CFG/PDA (full JSON, SQL, DSLs) | Does the format recurse? |
 | Field order | Reasoning-first (preserves CoT, more tokens) | Answer-first (cheap, kills CoT) | Task reasoning depth |
@@ -440,12 +438,12 @@ The token ` 3` went from the model's **4th** choice at 2.96% to the **argmax** a
 ## 12. Interview Questions with Answers
 
 **Q1: How does constrained decoding actually guarantee valid JSON?**
-**Short:** Constrained decoding masks every invalid next token to -inf before sampling using a precomputed grammar-state lookup, so JSON syntax is guaranteed with no retry.
-At each decoding step the engine maintains a grammar automaton state for the text generated so far, looks up the set of vocabulary tokens whose addition keeps the output a valid prefix, sets all other logits to −inf, and samples from the survivors. Validity is enforced *before* sampling, so no retry is ever needed and the guarantee is absolute for syntax. The model still chooses content among valid tokens — the grammar only vetoes. Key supporting detail: the valid-token set is a precomputed lookup (DFA index or token-mask cache), not a per-step scan of the 128K vocabulary, which is what makes it fast enough for production.
+**Short:** Constrained decoding masks invalid next tokens before sampling and produces valid JSON when generation reaches an accepting state.
+At each decoding step the engine maintains a grammar automaton state for the text generated so far, looks up the set of vocabulary tokens whose addition keeps the output a valid prefix, sets all other logits to −inf, and samples from the survivors. The mask enforces prefix validity before sampling. Check the finish reason and validate the final text if generation can stop before completion. The model still chooses content among valid tokens — the grammar only vetoes. Key supporting detail: the valid-token set is a precomputed lookup (DFA index or token-mask cache), not a per-step scan of the 128K vocabulary, which is what makes it fast enough for production.
 
 **Q2: What's the difference between JSON mode and structured outputs?**
-**Short:** JSON mode only guarantees syntactically valid JSON of any shape, while structured outputs compile your exact schema into a grammar that masks against it.
-JSON mode guarantees the output is *some* syntactically valid JSON — any keys, any shape; you still parse-and-pray on structure. Structured outputs (OpenAI `json_schema` with `strict: true`, vLLM `structured_outputs={"json": ...}`) compiles your specific schema to a grammar and masks against it, guaranteeing the exact shape: required keys, types, enums. Practical gotchas worth volunteering: structured outputs supports a JSON Schema *subset* (all fields required, `additionalProperties: false`, no `allOf`/`not`/`if`-`then`-`else`, and hard caps at 5,000 properties / 10 nesting levels / 1,000 enum values), and the first request per new schema pays compilation latency that is cached afterwards.
+**Short:** On completion, JSON mode enforces JSON syntax and structured outputs enforce the supported schema.
+On completion, JSON mode enforces JSON syntax and allows different structures. Structured outputs (OpenAI `json_schema` with `strict: true`, vLLM `structured_outputs={"json": ...}`) compiles your specific schema to a grammar and masks against it, guaranteeing the exact shape: required keys, types, enums. Practical gotchas worth volunteering: structured outputs supports a JSON Schema *subset* (all fields required, `additionalProperties: false`, no `allOf`/`not`/`if`-`then`-`else`, and hard caps at 5,000 properties / 10 nesting levels / 1,000 enum values), and the first request per new schema pays compilation latency that is cached afterwards.
 
 **Q3: Why can't you handle JSON schemas with just regular expressions?**
 **Short:** Regex can't count unbounded nesting depth since it has no stack, so true CFG engines like XGrammar use a pushdown automaton instead of a depth-capped regex.
@@ -468,8 +466,8 @@ It can, but the mechanism is misattributed. The "Let Me Speak Freely?" result (f
 Generation is strictly sequential: the model produces the first schema field before any later one exists. If `answer: bool` precedes `reasoning: str`, the model must commit with zero reasoning tokens generated — chain-of-thought is structurally disabled, and you'll see accuracy drop on anything multi-step. Reversing the order makes the reasoning field function as in-schema CoT that conditions the answer. This is a favorite interview trap because the schema looks semantically identical either way; the fix costs nothing.
 
 **Q8: Compare constrained decoding with Instructor-style retry loops. When is each right?**
-**Short:** Retry loops work against any black-box API with semantic validation but pay extra calls and cap below 100%, while constrained decoding gives 100% syntactic validity cheaply.
-Retry loops (parse → on ValidationError re-prompt with the error → repeat) work against any black-box API, need no engine support, and naturally incorporate *semantic* validators (Pydantic field checks) — but they pay 1–3 extra full-priced calls in the failure tail, add p95 latency, and still cap out below 100% success. Constrained decoding gives 100% syntactic validity at microseconds per token, but needs engine/provider support and covers syntax only. Production synthesis: use provider structured outputs or guided decoding for syntax, keep Pydantic semantic validation behind it, and reserve a single retry for semantic failures. If you self-host vLLM, there is no reason not to constrain.
+**Short:** Retry loops can check semantics with extra calls, while constrained decoding enforces syntax on completion.
+Retry loops (parse → on ValidationError re-prompt with the error → repeat) work against any black-box API, need no engine support, and naturally incorporate *semantic* validators (Pydantic field checks) — but they pay 1–3 extra full-priced calls in the failure tail, add p95 latency, and still cap out below 100% success. Constrained decoding can enforce valid syntax at microseconds per token if the output completes. It needs engine or provider support. Production synthesis: use provider structured outputs or guided decoding for syntax, keep Pydantic semantic validation behind it, and reserve a single retry for semantic failures. If you self-host vLLM, there is no reason not to constrain.
 
 **Q9: How does XGrammar make CFG masking fast enough for serving?**
 **Short:** XGrammar precomputes a context-independent token mask cache at compile time and overlaps the small runtime PDA check with the GPU forward pass, hiding the cost.
@@ -484,8 +482,8 @@ With strict mode, the provider compiles each tool's parameter JSON schema into a
 Optionality (engines often require all fields, modeling optional as `union[T, null]`), `oneOf` discriminated unions (unsupported by OpenAI strict mode; `anyOf` is supported but only with an object at the root, and `allOf`/`not`/`if`-`then`-`else` are rejected outright), `patternProperties` and open-ended `additionalProperties`, semantic `format` annotations (`date-time`, `email` — usually ignored by the grammar, so invalid dates pass), numeric `minimum`/`maximum` (hard to express as token grammars — often unenforced), and depth limits (OpenAI strict mode caps at 10 levels of nesting and 5,000 total properties today — the widely-quoted 5-level figure is the superseded launch constraint). The senior-level point: the *silent* degradations are dangerous — output validates against the engine's subset while violating your real schema, so run full-schema validation post-hoc in CI and at runtime.
 
 **Q12: How do constrained decoding and streaming interact?**
-**Short:** Constrained decoding streams naturally since masking is per-token, but partial fields are still semantically incomplete and jump-forward emits token bursts unevenly.
-They compose naturally — masking happens per token, so you can stream schema-guaranteed JSON incrementally, and clients can parse with an incremental JSON parser knowing it will never go syntactically invalid. Two operational wrinkles: partial documents are still semantically incomplete (a streamed `"amount": 12` may become `129.50`), so act-on-stream logic must wait for field completion (close-quote/comma); and jump-forward emits bursts of tokens at once, so token-timing-based UX (typing effect) gets lumpy. See [streaming_at_scale.md](../case_studies/cross_cutting/streaming_at_scale.md) for transport-level handling.
+**Short:** Constrained decoding streams naturally since masking is per-token, but a partial document is incomplete, not yet parseable JSON, and jump-forward emits token bursts unevenly.
+They compose naturally — masking happens per token, so you can stream JSON that stays a valid prefix of the schema, and clients can parse it with an incremental JSON parser. A prefix is not yet valid JSON: a normal parser rejects it, and a token limit can cut it off before it completes. Two operational wrinkles: partial documents are still semantically incomplete (a streamed `"amount": 12` may become `129.50`), so act-on-stream logic must wait for field completion (close-quote/comma); and jump-forward emits bursts of tokens at once, so token-timing-based UX (typing effect) gets lumpy. See [streaming_at_scale.md](../case_studies/cross_cutting/streaming_at_scale.md) for transport-level handling.
 
 **Q13: What's the failure mode of combining speculative decoding with grammar constraints?**
 **Short:** Unmasked speculative drafts waste their budget on grammar-invalid tokens and collapse acceptance rate, so both drafting and verification must share the same grammar mask.
@@ -500,8 +498,8 @@ That's compilation: schema → regex/DFA index (Outlines) or grammar → token m
 Use CFG-guided decoding with an EBNF grammar of the allowed SQL dialect subset — vLLM's `structured_outputs={"grammar": ...}` or llguidance with a Lark grammar — restricting to `SELECT` statements, your function whitelist, and optionally table/column names injected into the grammar as enums from the catalog. This guarantees parseability and blocks `DROP`/`DELETE` *syntactically*, which prompt instructions cannot. Then layer semantics: run `EXPLAIN` against a read replica to catch invalid references, and execution-sandbox with row limits. Caveats to mention: full SQL grammars are large (compile cost — cache it), and column-level enums explode grammar size, so many teams constrain structure but validate identifiers post-hoc.
 
 **Q16: How do you evaluate a structured-output pipeline beyond "it parses"?**
-**Short:** Structured-output pipelines must be evaluated on schema-semantic field accuracy and task accuracy, since those often run 20-40 points below the parse rate constraints already guarantee.
-Three layers. Parse rate (should be 100% with constraints — if you're measuring it, you're testing the engine, not the model). Schema-semantic accuracy: per-field exact match/F1 against gold labels, plus validator-level checks (dates real, enums meaningful, numbers in range) — this is where the real number lives, often 20–40 points below parse rate. Task accuracy: does the structured answer match ground truth (the `answer` field is right, not just well-typed). Plus regression dimensions specific to constraints: accuracy at field boundaries (token-healing bugs), accuracy vs field order, and a constrained-vs-unconstrained A/B on a golden set to catch distribution-distortion regressions when you change backend or schema. Wire these into eval-gated CI like any prompt change — see [llm_eval_harness_in_production.md](../case_studies/cross_cutting/llm_eval_harness_in_production.md).
+**Short:** Measure parse rate, field accuracy, and task accuracy separately for structured outputs.
+Three layers. Parse rate (count truncated or interrupted outputs as incomplete). Schema-semantic accuracy: per-field exact match/F1 against gold labels, plus validator-level checks (dates real, enums meaningful, numbers in range) — this is where the real number lives, often 20–40 points below parse rate. Task accuracy: does the structured answer match ground truth (the `answer` field is right, not just well-typed). Plus regression dimensions specific to constraints: accuracy at field boundaries (token-healing bugs), accuracy vs field order, and a constrained-vs-unconstrained A/B on a golden set to catch distribution-distortion regressions when you change backend or schema. Wire these into eval-gated CI like any prompt change — see [llm_eval_harness_in_production.md](../case_studies/cross_cutting/llm_eval_harness_in_production.md).
 
 ---
 

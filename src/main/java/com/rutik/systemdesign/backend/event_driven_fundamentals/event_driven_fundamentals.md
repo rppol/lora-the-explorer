@@ -8,7 +8,7 @@
 
 Event-driven architecture (EDA) is a software design paradigm in which system components communicate by producing and consuming events — records of things that have already happened. Rather than components calling each other directly (request/response), they emit facts into a shared channel and other components react to those facts independently.
 
-EDA decouples producers from consumers in time, space, and logic. A producer does not know who will consume its event, when, or how many consumers exist. Consumers do not know who produced the event or why.
+EDA decouples producers from consumers in time, space, and logic. A producer does not know who will consume its event, when, or how many consumers exist. Consumers can receive events without calling the producer. Thin events can still require a lookup at the producer.
 
 The paradigm encompasses three distinct message types — events, commands, and queries — each with different semantics, directional intent, and response expectations. Understanding the distinction is prerequisite to designing correct systems.
 
@@ -593,8 +593,8 @@ A team started with a choreographed flow of 3 services. Over 18 months it grew t
 **Pitfall 5 — No dead-letter handling.**
 A team deployed consumers with no DLQ configuration. When a downstream database went down, consumers threw exceptions and auto-committed offsets anyway (misconfigured). 4,000 events were silently dropped. Fix: never auto-commit until processing succeeds. Always configure DLQ for failed messages.
 
-**Pitfall 6 — Schema changes without backward compatibility.**
-A producer team renamed the field `customerId` to `userId` in an integration event. They versioned the Avro schema but forgot to check BACKWARD compatibility in Schema Registry. Old consumer versions broke immediately on deploy. Fix: enforce Schema Registry compatibility checks in CI/CD pipeline before any schema change is merged.
+**Pitfall 6 — Schema changes without forward compatibility.**
+A producer team renamed the field `customerId` to `userId` in an integration event. They versioned the Avro schema but missed the FORWARD check in Schema Registry. Old consumer versions broke immediately on deploy. Fix: enforce Schema Registry compatibility checks in CI/CD pipeline before any schema change is merged.
 
 ---
 

@@ -103,9 +103,7 @@ Under-provisioning costs more than linear: in the §5 signal table, moving one r
 10 req/s offered takes p95 TTFT from 720 ms to 1,900 ms, because a replica past its knee loses
 goodput as load rises.
 
-**Key insight.** The sizing signal must be proportional to load and unbounded. In-flight requests
-(running plus waiting) are both: by Little's law they equal arrival rate x time in system, and past
-saturation they keep rising as the queue grows. GPU utilization, CPU, KV usage and running count
+**Key insight.** In-flight requests count running and waiting work. In steady state, Little’s law gives mean in-flight requests as admitted throughput times mean time in the system. Past saturation, the queue grows until the admission cap. GPU utilization, CPU, KV usage and running count
 alone have a ceiling. The waiting count alone has a floor problem: it is zero at steady state, so
 it says nothing about how many replicas the current load needs.
 
@@ -237,7 +235,7 @@ requests the fleet cannot serve while that capacity arrives.
  running requests        19      38      57      74      96     128    capped at max-num-seqs
  KV-cache usage         0.11    0.22    0.33    0.43    0.55    0.74   bounded at 1.0
  waiting requests         0       0       0       2      21      88    zero until the knee
- in-flight (run + wait)  19      38      57      76     117     216    unbounded: sizes the fleet
+ in-flight (run + wait)  19      38      57      76     117     216    sizes the fleet up to the admission cap
  p95 TTFT (ms)          260     380     520     720    1900    5200   the SLO, read late
  --------------------------------------------------------------------
  SLO: p95 TTFT 800 ms   ok      ok      ok      ok     MISS    MISS
@@ -351,11 +349,10 @@ Then:
  lag headroom       = ramp x lag / goodput             = 0.47 x 8 / 7           = 0.54
  replicas           = ceil(base + lag headroom)                                 = 11
  zone-loss safe     = ceil(replicas x zones / (zones - 1)) with 3 zones         = 17
+ spread             = 6, 6, 5 replicas across 3 zones, 2 nodes per zone
 ```
 
-**Little's law** checks that the replica can hold that load in memory. L = lambda x W: concurrent
-requests = arrival rate x time in system. With p50 TTFT 0.4 s, mean output 260 tokens and TPOT
-35 ms, W = 0.4 + 260 x 0.035 = 9.5 s. At 7 req/s per replica, L = 66.5 sequences in flight. With
+**Little's law** checks that the replica can hold that load in memory. In steady state, admitted throughput times mean time in the system gives mean in-flight requests (`L = lambda x W`). With an assumed mean TTFT of 0.4 s and about 260 decode gaps at 35 ms each, W = 0.4 + 260 x 0.035 = 9.5 s. At 7 req/s per replica, L = 66.5 sequences in flight. With
 a mean of 2,360 tokens per sequence (2,100 in, 260 out), that is about 157,000 tokens of KV cache.
 Llama 3.x 70B with an FP8 KV cache uses 160 KiB per token (80 layers x 8 KV heads x 128 dims x 2
 x 1 byte). On a TP=2 replica on H100 80 GB with an explicit `--gpu-memory-utilization 0.9`, the
@@ -396,7 +393,9 @@ def plan(peak_rps, burst, ramp_per_min, lag_min, goodput, gpus, zones=3,
          kv_tokens=410_000):   # KV pool from the engine's startup log, not an estimate
     n = math.ceil((peak_rps * burst + ramp_per_min * lag_min) / goodput)
     n_zone = math.ceil(n * zones / (zones - 1))          # survive one zone loss
-    nodes = math.ceil(n_zone / (gpus_per_node // gpus))
+    slots_per_node = gpus_per_node // gpus
+    per_zone = math.ceil(n_zone / zones)
+    nodes = zones * math.ceil(per_zone / slots_per_node)
     conc = goodput * (ttft_s + out_tok * tpot_s)          # Little's law L per replica
     kv_fill = conc * (in_tok + out_tok) / kv_tokens
     return dict(replicas=n, zone_safe=n_zone, nodes=nodes,
@@ -407,12 +406,12 @@ print(plan(54, 1.25, 0.47, lag_min=2.5, goodput=7, gpus=2))
 ```
 
 ```text
-{'replicas': 11, 'zone_safe': 17, 'nodes': 5, 'concurrency': 66.5, 'kv_fill': 0.38}
-{'replicas': 10, 'zone_safe': 15, 'nodes': 4, 'concurrency': 66.5, 'kv_fill': 0.38}
+{'replicas': 11, 'zone_safe': 17, 'nodes': 6, 'concurrency': 66.5, 'kv_fill': 0.38}
+{'replicas': 10, 'zone_safe': 15, 'nodes': 6, 'concurrency': 66.5, 'kv_fill': 0.38}
 ```
 
 Cutting the lag from 8 to 2.5 minutes (a free replica slot on a running node) saves one replica
-at peak. Zone safety costs 6 replicas, 12 GPUs. Many teams do not buy that: they hold the
+at peak. Zone safety adds six replicas in the long-lag plan. Spread them evenly and reserve two nodes per zone. Many teams do not buy that: they hold the
 11-replica fleet in two zones and send overflow to a managed API during a zone loss (§6.9).
 
 ### 6.2 How the HPA turns a metric into replicas
@@ -438,7 +437,7 @@ multiplies the mean by the ready pod count for per-pod sources. The same cap hit
 on a ratio with `metricType: AverageValue`: the llm-d blueprint's KV trigger (`max` KV usage
 against 0.95) can ask for at most `ceil(1 / 0.95)` = 2 replicas by itself. For a ratio, use
 `metricType: Value` on the fleet mean, so the HPA multiplies the current count by `mean / target`,
-and let an unbounded metric (in-flight requests) size the fleet.
+and use in-flight requests to size the fleet. Track rejected requests separately at the admission cap.
 
 <!-- clip ratio-metric-can-only-ask-for-two -->
 
@@ -571,7 +570,7 @@ ScaledObject:
 | Prefill | `max(vllm:num_requests_waiting{role="prefill"})` > 20, `max(vllm:kv_cache_usage_perc{role="prefill"})` > 0.95 | +1 pod per 180 s, no stabilization | -1 pod per 300 s after a 300 s window |
 | Decode | Same queries with `role="decode"` | +1 pod per 180 s | -1 pod per 300 s |
 
-The 180 s scale-up period stops the HPA adding a second pod before the first has loaded. Both
+The policy allows one additional pod per 180 s. A second pod can start before the first is ready. Both
 triggers are `AverageValue` on `max` values, so they ask for `ceil(max_waiting / 20)` and at most 2
 replicas for KV; with empty queues they fall to `minReplicas`, and the slow scale-down policy is
 what keeps the pools from breathing. For pools larger than a few pods, add an in-flight trigger per
@@ -964,7 +963,7 @@ error, and the fleet scales down. Set `ignoreNullValues: "false"` so the fallbac
 fixed the same behavior in its own controller in v0.8.0 (PR #2592).
 
 **Q: How does Little's law help size `max_num_seqs` and the KV cache?**
-**Short:** Concurrent sequences per replica equal arrival rate times time in system, so goodput times mean request duration gives the batch the replica must hold.
+**Short:** In steady state, admitted throughput times mean time in the system gives the mean number of in-flight sequences per replica.
 
 At 7 req/s and 9.5 s per request (0.4 s TTFT plus 260 tokens at 35 ms), L = 66.5. `--max-num-seqs`
 must exceed that with burst room, and the KV cache must hold 66.5 x mean tokens per sequence. If

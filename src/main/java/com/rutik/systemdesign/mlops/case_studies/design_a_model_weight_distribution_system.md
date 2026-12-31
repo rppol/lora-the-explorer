@@ -24,8 +24,7 @@
 
 **Key insight for this design**: cold start for a large model is a bandwidth budget, and the
 budget has a fixed part (container start, collective init, compile, warmup: about 55 s here) and
-a variable part (weight fetch: 0 s to 22 minutes). Every design choice below exists to push the
-variable part to zero on the common path and below 60 s on the worst path. Once the fetch is
+a variable part (weight fetch: 0 s to 22 minutes). Pre-seeding removes the fetch on the common path. The P2P model fetches in under 60 s. Origin fallback can take several minutes. Once the fetch is
 gone, the remaining 70 s are the 55 s of fixed stages plus 15 s of NVMe-to-HBM load, and buying
 more network bandwidth stops helping.
 
@@ -52,8 +51,7 @@ must serve the model at full latency within 3 minutes. That is the "0 to 64 node
 
 ### Functional Requirements
 
-- Distribute a new `atlas-moe` version (about 1,030 GB in FP8) to every node that may serve it,
-  in both regions, before the version takes traffic.
+- Seed the `atlas-moe` version (about 1,030 GB in FP8) across both regions. Before normal promotion, cover at least 32 serving groups per region. Hotfixes can start on the cold path.
 - Bring 64 nodes (32 two-node replicas) from "no serving pod" to "Ready behind the router" in
   under 180 s, at p100 across the replicas the scale-out asked for.
 - Roll back to the previous version on the same 64 nodes in under 180 s.
@@ -345,7 +343,7 @@ preseeded         total    69.9 s  schedule_and_start=8.0  fetch=0.0  load_to_hb
 
 The first row is the system before this design: unsharded files pulled straight from the bucket,
 an image pulled per node, and no compile cache (25.8 minutes). The last two rows are the design's
-cold and common paths, with the same 55 s of fixed stages that keep pre-seeded above 70 s.
+cold and common paths, with the same 55 s of fixed stages. The pre-seeded path takes about 70 s.
 
 ### 4.2 Packaging: per-rank layers in one ModelPack artifact
 
@@ -829,7 +827,7 @@ The scheduling side (Kueue cohorts, preemption policy) is in
 2. Check the agent log on one missing node for `DigestMismatch`, `ENOSPC` or peer timeouts.
 3. If the partition is full of pinned entries, unpin the stale `seeding` pin of an abandoned
    candidate through the pre-seed controller.
-4. Hold the promotion unless the uncovered nodes are fewer than the hedge (4 per region).
+4. Hold promotion until at least 32 of the 34 two-node groups in each region have both shards. Check the cold-path capacity before an emergency promotion.
 
 ### Runbook: P2P scheduler down during a scale-out
 

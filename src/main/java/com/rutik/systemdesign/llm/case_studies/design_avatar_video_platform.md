@@ -4,7 +4,7 @@
 
 > **Design intuition**: An avatar video platform is a film studio where the actors never leave their trailer — the hard problems are not the AI models themselves but the pipeline that stitches speech synthesis, lip-sync rendering, and video compositing together without any single stage becoming the bottleneck.
 
-**Key insight**: Unlike text or image generation, avatar video has a strict sequential dependency chain — TTS must complete before lip-sync, lip-sync before compositing — which means the system cannot be parallelized naively. The principal engineering problem is hiding this pipeline latency behind async job management, progressive delivery (first-frame preview while render continues), and aggressive per-stage caching.
+**Key insight**: Each chunk needs audio before lip-sync and lip-sync before compositing. The stages can work on different chunks at the same time. The principal engineering problem is hiding this pipeline latency behind async job management, progressive delivery (first-frame preview while render continues), and aggressive per-stage caching.
 
 ---
 
@@ -946,11 +946,11 @@ Cross-reference: [./cross_cutting/streaming_at_scale.md](./cross_cutting/streami
 **Short:** Each stage needs the previous stage's output, so the fix is pipelining: lip-sync renders each 3-second audio chunk while TTS produces the next.
 Each stage consumes the output of the previous stage as a required input: the lip-sync renderer
 needs the audio waveform (from TTS) to know what mouth positions to generate, and the compositor
-needs the lip-synced frame sequence to overlay on the background. There is no way to run these
-three stages in true parallel because the data dependencies are strict. The correct mitigation is
-pipelining (overlapping stages via streaming), not parallelism: as TTS produces each 3-second audio
-chunk, the lip-sync stage immediately begins rendering that segment while TTS continues generating
-the next chunk.
+needs the lip-synced frame sequence to overlay on the background. For any one chunk, the three
+stages must run in order because the data dependencies are strict. The correct mitigation is
+pipelining (overlapping stages via streaming): as TTS produces each 3-second audio chunk, the
+lip-sync stage immediately begins rendering that segment while TTS generates the next chunk, so
+different stages run at the same time on different chunks.
 
 **Q: How does streaming TTS enable pipeline pipelining, and what is the latency benefit?**
 **Short:** Lip-sync starts after the first 3-second chunk instead of the full 10 s of TTS, saving about 7 s and cutting p50 from ~30 s to ~23 s for a 60-second video.

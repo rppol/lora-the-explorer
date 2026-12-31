@@ -11,7 +11,7 @@ a CPU profile, a heap profile, a dump of every goroutine's stack, and a lock-con
 profile, over HTTP, from a process that is currently serving traffic.
 
 This module is about **pprof** — the sampling profilers that answer *where is my program
-spending CPU and memory*. It covers the seven profile types the runtime exposes, the two
+spending CPU and memory*. It covers the eight profile types the runtime exposes, the two
 that are switched off until you switch them on, the `go tool pprof` workflow, and the one
 feature almost nobody uses that turns a flat unreadable profile into an answer: **pprof
 labels**.
@@ -86,7 +86,7 @@ safe, these two you must opt into and budget for.
 
 4. **`/debug/pprof` is an administrative interface, and administrative interfaces do not go
    on the public listener.** `/debug/pprof/cmdline` prints your argv. `goroutine?debug=2`
-   prints every stack in the process. `profile` burns 30 seconds of CPU on demand. Any one
+   prints every stack in the process. `profile` turns on CPU profiling for 30 seconds. Any one
    of those is a finding in a penetration test.
 
 5. **Attribution beats aggregation.** A profile grouped only by function tells you *what*
@@ -105,7 +105,7 @@ safe, these two you must opt into and budget for.
 
 ## 4. Types / Architectures / Strategies
 
-### 4.1 The seven profiles the runtime exposes
+### 4.1 The eight profiles the runtime exposes
 
 | Profile | Question it answers | Cost | On by default |
 |---------|--------------------|------|---------------|
@@ -151,8 +151,8 @@ runtime.SetBlockProfileRate(10_000_000)  // one guaranteed sample per 10 ms bloc
 runtime.SetMutexProfileFraction(100)
 ```
 
-`SetBlockProfileRate(1)` records **every** blocking event, including every channel send in a
-hot pipeline, and adds two `nanotime` calls plus a full stack walk to each one. It is a
+`SetBlockProfileRate(1)` records **every** blocking event, including every channel send that
+blocks in a hot pipeline, and adds two `nanotime` calls plus a full stack walk to each one. It is a
 debugging setting, not a production setting.
 
 ### 4.4 pprof labels — attribution instead of aggregation
@@ -592,7 +592,7 @@ pprof at the real tree with `-source_path=$PWD` and `-trim_path=/build`.
 
 The plain `goroutine` profile is a stack walk of every live goroutine. `?debug=2` prints them
 as readable text, which is the fastest possible leak diagnosis: take two dumps ten minutes
-apart, and the stack whose count grew is the leak.
+apart, and the stack whose count grew is the first suspect.
 
 ```bash
 curl -s 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=1' | head -20
@@ -601,7 +601,7 @@ curl -s 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=1' | head -20
 # #   0x7b3210  api/notify.(*Fanout).send+0x90   /src/notify/fanout.go:74
 ```
 
-40,883 goroutines parked at one line of `fanout.go` is a leak with an address.
+40,883 goroutines parked at one line of `fanout.go` is a suspect with an address.
 
 `[1.27]` adds the **`goroutineleak` profile**, promoted to general availability from the
 `GOEXPERIMENT=goroutineleakprofile` it was in `[1.26]`. It reports goroutines blocked on
@@ -727,7 +727,7 @@ made the case, not a CPU profile.
 
 ## 10. Common Pitfalls
 
-**1. pprof on the public listener — a live remote DoS and a credential leak.**
+**1. pprof on the public listener — a remote slowdown and a credential leak.**
 
 A payments gateway ran one `http.ListenAndServe(":8080", nil)` with a blank pprof import
 three layers down in a vendored metrics library. Nobody had written the import; a dependency
@@ -776,7 +776,7 @@ one of those allocations.
 **3. `SetBlockProfileRate(1)` shipped to production — 22% throughput loss.**
 
 Left in after a debugging session in a service doing 400k channel operations per second. Rate
-1 stack-walks every one of them. Throughput fell 22% and the cause was invisible in the CPU
+1 stack-walks every one of them that blocks. Throughput fell 22% and the cause was invisible in the CPU
 profile because the cost was spread across `runtime.blockevent` at every call site. Set the
 rate from configuration, default it to 0, and let an operator raise it during an
 investigation.
@@ -857,8 +857,8 @@ and that means `http.DefaultServeMux`. The routes are `/debug/pprof/`, `cmdline`
 `allocs`, `threadcreate` and `goroutineleak` by name. It becomes an exposure the moment any
 code path calls `http.ListenAndServe(addr, nil)`, because `nil` also means `DefaultServeMux`.
 The consequences are concrete: `cmdline` returns your argv including any credential passed as
-a flag, `goroutine?debug=2` dumps every stack in the process, and `profile` burns 30 seconds
-of CPU per request, which is a remote denial of service anyone can trigger. Register the
+a flag, `goroutine?debug=2` dumps every stack in the process, and `profile` keeps the CPU
+profiler on for 30 seconds per request, which lets anyone slow your service. Register the
 handlers explicitly on a mux bound to `127.0.0.1` and reach it through `kubectl port-forward`.
 
 **Q: Which heap profile view finds a memory leak, and which finds allocation pressure?**
@@ -881,8 +881,8 @@ high, `alloc_space`.
 CPU and heap profiling are sampled against a fixed clock and a fixed byte interval, so their
 overhead is bounded no matter what the program does. Block profiling hooks the runtime's park
 path and mutex profiling hooks the slow path of `sync.Mutex`, adding two `nanotime` calls and
-a full stack walk per recorded event — in a pipeline doing 400k channel operations a second
-that is 400k stack walks a second. You opt in with `runtime.SetBlockProfileRate(n)`, where
+a full stack walk per recorded event — at rate 1, a pipeline doing 400k channel operations a
+second can reach 400k stack walks a second if each one blocks. You opt in with `runtime.SetBlockProfileRate(n)`, where
 `n` is nanoseconds and an event blocking for `t` is recorded with probability `t/n`, and with
 `runtime.SetMutexProfileFraction(n)`, which reports one in every `n` contention events. Start
 at `SetBlockProfileRate(10_000_000)` and `SetMutexProfileFraction(100)`, which are safe
@@ -969,12 +969,12 @@ leave on is exhaustive collection — `MemProfileRate = 1` or `SetBlockProfileRa
 is a debugging setting whose cost is measured in multiples, not percent.
 
 **Q: You suspect a goroutine leak. What exactly do you collect and how do you read it?**
-**Short:** Take two goroutine dumps ten minutes apart and diff the per-stack counts — the stack whose count grew is the leak, with a file and line attached.
+**Short:** Take two goroutine dumps ten minutes apart and diff the per-stack counts — the stack whose count grew is the suspect, with a file and line attached.
 
 `curl '/debug/pprof/goroutine?debug=1'` gives counts aggregated by stack, which is the
 compact form you want for the diff, and `?debug=2` gives every goroutine's full stack as
 readable text, which is what you read once you know which stack to look at. A line reading
-`40883 @ ...` followed by `api/notify.(*Fanout).send+0x90 /src/notify/fanout.go:74` is a leak
+`40883 @ ...` followed by `api/notify.(*Fanout).send+0x90 /src/notify/fanout.go:74` is a suspect
 with an address, and the shape of the stack usually names the bug: a receive on a channel
 nobody sends to, a send on an unbuffered channel whose reader returned early, a goroutine
 holding a `context` that is never cancelled. `[1.27]` adds the `goroutineleak` profile, which
@@ -1078,7 +1078,7 @@ real stack, and a Go process with 12,000 of them is usually not the intended des
 runtime creates a thread when a goroutine enters a blocking syscall and its P is handed to
 another thread, so an explosion of threads means an explosion of *simultaneous blocking
 syscalls* — unbounded parallel file I/O, cgo calls that block, DNS resolution through the C
-resolver. `threadcreate` names the stacks responsible. It is the least reliable of the seven
+resolver. `threadcreate` names the stacks responsible. It is the least reliable of the eight
 profiles and the least often needed, but when thread count is the symptom it is the only
 profile that points anywhere useful; the durable fix is almost always a semaphore bounding
 concurrent syscalls rather than a runtime setting.
@@ -1190,8 +1190,9 @@ metric agreed. So a CPU profile was the right tool — this is the case where th
      2.88s  2.66% 13.03%      2.88s  2.66%  syscall.Syscall
 ```
 
-Nothing above 4%. Two engineers spent four days making JSON decoding 20% faster, which moved
-p99 from 910 ms to 880 ms. The profile was flat because the cost was flat — across tenants.
+Sorted by flat time, nothing is above 4%. Two engineers spent four days making JSON decoding 20% faster, which moved
+p99 from 910 ms to 880 ms. The profile looked flat because the real cost was spread over dozens
+of small parser and allocator functions, and nothing said that one tenant caused them.
 
 **Step 3 — labels.**
 
@@ -1225,27 +1226,31 @@ One tenant out of 340 was 71% of the fleet's CPU.
 
 **Step 4 — find the line.**
 
+The table shows selected rows and omits `sum%`.
+
 ```
-$ go tool pprof -tagfocus='tenant:t_9f31c8' cpu.pb.gz
-(pprof) top5
-      flat  flat%   sum%        cum   cum%
-    24.11s 31.27% 31.27%     24.11s 31.27%  regexp.(*machine).backtrack
-    11.62s 15.07% 46.34%     52.90s 68.61%  regexp.MustCompile
-     6.03s  7.82% 54.16%      6.03s  7.82%  regexp/syntax.parse
+$ go tool pprof -relative_percentages -tagfocus='tenant:t_9f31c8' cpu.pb.gz
+(pprof) top 0 -cum
+      flat  flat%        cum   cum%
+     140ms  0.18%     52.90s 68.61%  analytics/query.applyFilter
+         0     0%     52.76s 68.43%  regexp.MustCompile
+     0.92s  1.19%     29.40s 38.13%  regexp/syntax.Parse
+     0.61s  0.79%     14.85s 19.26%  regexp/syntax.Compile
+     2.31s  3.00%     11.32s 14.68%  runtime.mallocgc
 
 (pprof) list applyFilter
 ROUTINE ================ analytics/query.applyFilter
      140ms     52.90s (flat, cum) 68.61% of Total
          .          .    212:   for _, row := range rows {
-         .     52.90s    213:       re := regexp.MustCompile(f.Pattern)
+         .     52.76s    213:       re := regexp.MustCompile(f.Pattern)
       90ms          .    214:       if re.MatchString(row.Label) {
 ```
 
 ```go
 // BROKEN: compiles the pattern once per row. This tenant's saved reports
 // matched 400k-row datasets, so one request compiled the same regexp 400,000
-// times. Every other tenant ran under 500 rows, which is why 339 of them
-// never made it above 1% of the profile and the aggregate looked flat.
+// times. Every other tenant ran under 500 rows, which is why none of them
+// made it above 6% of the profile.
 func applyFilter(rows []Row, f Filter) []Row {
     var out []Row
     for _, row := range rows {
@@ -1293,18 +1298,20 @@ func applyFilter(rows []Row, f Filter) ([]Row, error) {
 
 **Step 5 — verify with a differential.**
 
+The table shows selected rows. Percentages use the tenant's 77.1 seconds in the base profile.
+
 ```
-$ go tool pprof -diff_base=before.pb.gz after.pb.gz
-(pprof) top5
-      flat  flat%
-   -24.02s 31.16%  regexp.(*machine).backtrack
-   -11.58s 15.03%  regexp.MustCompile
-    -5.98s  7.76%  regexp/syntax.parse
-     0.31s  0.40%  sync.(*Map).Load
+$ go tool pprof -trim=false -relative_percentages -tagfocus='tenant:t_9f31c8' -diff_base=before.pb.gz after.pb.gz
+(pprof) top 0 -cum
+      flat  flat%        cum   cum%
+         0     0%    -52.70s 68.35%  regexp.MustCompile
+    -0.91s  1.18%    -29.31s 38.02%  regexp/syntax.Parse
+    -0.60s  0.78%    -14.80s 19.20%  regexp/syntax.Compile
+    -2.25s  2.92%    -11.20s 14.53%  runtime.mallocgc
+     0.31s  0.40%      0.31s  0.40%  sync.(*Map).Load
 ```
 
-The negatives are the point: `-diff_base` showed the regexp work gone and the cache's own
-cost at 0.4%, which is the entire evidence needed for the change review.
+CPU time in the regexp functions fell. The cache lookup cost 0.4% of the tenant's base CPU time.
 
 **Outcome.**
 

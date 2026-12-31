@@ -369,20 +369,24 @@ Broken rollback: restore `kb_v6` from a snapshot taken 9 days ago and flip the a
 Fixed rollback:
 
 ```python
-def rollback(to_version, manifests, erasure_log, content_deletes, index_admin):
+def rollback(to_version, manifests, erasure_log, content_deletes, index_admin, delete_fence):
     target = manifests[to_version]
     coll = target.index.collection
     index_admin.restore_if_missing(target)
-    for batch in erasure_log.read_from(target.erasure.log_offset):
-        index_admin.delete(coll, batch.chunk_ids, log="erasure", offset=batch.offset)
-    for batch in content_deletes.read_from(target.corpus.cdc_offset):
-        index_admin.delete(coll, batch.chunk_ids, log="content", offset=batch.offset)
-    assert erasure_log.head() == index_admin.applied_offset(coll, "erasure")
-    assert content_deletes.head() == index_admin.applied_offset(coll, "content")
-    index_admin.flip_alias("kb-prod", coll)
+    logs = (
+        ("erasure", erasure_log, target.erasure.log_offset),
+        ("content", content_deletes, target.corpus.cdc_offset),
+    )
+    with delete_fence:
+        for name, log, offset in logs:
+            for batch in log.read_from(offset):
+                index_admin.delete(coll, batch.chunk_ids, log=name, offset=batch.offset)
+            if log.head() != index_admin.applied_offset(coll, name):
+                raise RuntimeError(f"{name} delete replay is behind")
+        index_admin.flip_alias("kb-prod", coll)
 ```
 
-The two assertions are the gate: the alias does not move until the target has applied every delete up to the log head.
+Both delete producers must share the cutover fence. Under that fence, the alias does not move until the target has applied every delete up to the log head in each stream. After the flip, delete workers must write to the new live index.
 
 ### 6.5 Dual-index cutover and re-embed arithmetic
 
@@ -466,7 +470,7 @@ Before the alias flip, mirror a share of production queries to the candidate ind
 | Empty or low-score result rate | Coverage holes, filter breakage, ACL breakage | No increase |
 | p99 retrieval latency | Bigger vectors, worse graph | Within SLO |
 
-Judging only the disagreement set saves money: if two indexes return the same top 10 for 70% of the queries, judging the other 30% of the queries gives the same verdict as judging everything, at 30% of the cost. When most lists differ in one or two places, judge only the chunks that one index returned and the other did not.
+Judging only the disagreement set saves money: if two indexes return identical ranked top-ten lists for 70% of queries, count those queries as ties. At fixed cost per pair, judging the other 30% costs 30% as much. Partial overlap still requires a full pair when the judge scores whole lists.
 
 ### 6.8 Freshness SLA
 
@@ -703,7 +707,7 @@ The query path kept encoding queries with the old model while the alias now poin
 **Q: Your index rollback restored a snapshot. Why is that a compliance incident?**
 **Short:** Every document deleted after the snapshot, including erasure requests, became searchable again until deletes were replayed.
 
-A snapshot is a point-in-time copy. Restoring it undoes every delete applied since, and some of those deletes were legally required erasures. The correct rollback is restore, then replay the erasure log and content-delete log from the offset recorded in the snapshot's manifest, then assert the applied offset equals the log head, and only then flip the alias. Keep warm-standby indexes receiving deletes so most rollbacks need no restore at all.
+A snapshot is a point-in-time copy. Restoring it undoes every delete applied since, and some of those deletes were legally required erasures. The correct rollback is restore, then replay the erasure log and content-delete log from the offset recorded in the snapshot's manifest, then check both applied offsets and flip the alias under the shared delete fence. Keep warm-standby indexes receiving deletes so most rollbacks need no restore at all.
 
 **Q: Recall@10 against exact kNN is 0.98 for the new embedding model, yet answer quality dropped. How is that possible?**
 **Short:** ANN recall measures index fidelity to exact search on the same vectors, not whether the nearest neighbors are relevant documents.

@@ -318,8 +318,7 @@ usefully, shows where it stops mattering.
 the same three questions issued together cost about one — the payload barely changes, the
 waiting collapses."
 
-Concurrency does not make the server faster or the JSON smaller. It removes *serialization of
-waiting*, which is why it only helps where the round-trip dominates and does nothing on stdio.
+Concurrency does not make the server faster or the JSON smaller. It overlaps waiting. For three calls, stdio can save about 2-4 ms with the stated round-trip times.
 
 ```
   serial_time     = fixed_overhead + n x RTT
@@ -408,8 +407,7 @@ these arrive over a stream the client must hold open; under MRTR the server retu
 `InputRequiredResult` and the call **ends**, so the pause is a return value, not a stream. **`subscriptions/listen`**
 replaces the GET-based `resources/subscribe`/`unsubscribe` pair with one opt-in POST-response
 stream. **SSE resumability** is separately removed — a dropped connection no longer resumes with
-`Last-Event-ID`; the client just re-issues the request. All three point the same direction: nothing
-has to stay connected, which is precisely why the session itself could be deleted.
+`Last-Event-ID`; the client just re-issues the request. Each request stands on its own. A subscription still keeps its response stream open to receive notifications.
 
 **Worked MRTR example.** A `tools/call` needs the caller's GitHub username. The example omits required HTTP headers and some required `_meta` fields.
 

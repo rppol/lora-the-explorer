@@ -56,7 +56,7 @@ search at is a first-class knob, not an implementation detail.
 |------|-----------|---------|-------------|
 | Global search (static level) | Map-reduce over every community report at a fixed level | Thematic, corpus-wide questions with no single-chunk answer | Number of reports at that level; most of them are irrelevant to any given question |
 | Global search (dynamic community selection) | Traverse the community hierarchy from the root, have a cheap model rate each report, prune irrelevant subtrees, map-reduce only the survivors | The same questions, from whatever granularity actually holds the answer | The rating pass, which runs on a mini tier and is nearly free relative to what it prunes |
-| Local search | Anchor on the entities named in the query, traverse `H` hops, and merge the subgraph with ordinary vector search | Specific entities, their attributes and immediate relationships | Traversal fan-out, which grows with average degree raised to the hop depth |
+| Local search | Anchor on the entities named in the query, traverse `H` hops, and merge the subgraph with ordinary vector search | Specific entities, their attributes and immediate relationships | Traversal fan-out. In the tree estimate, a branching factor of d gives d^h nodes at hop h |
 | DRIFT search | Local search that folds community information in and generates follow-up questions | Queries that are neither purely local nor purely global | Between the two; a config choice in the `graphrag` library |
 | Personalized PageRank (HippoRAG) | Link query entities to graph nodes, run PPR seeded at them, score each passage by the PPR mass of the nodes it contains | Multi-hop questions answered in one retrieval step | One sparse PPR run per query; no LLM call beyond query NER |
 | Dual-level keys (LightRAG) | LLM pulls low-level (entity) and high-level (theme) keywords from the query; low-level match entity keys, high-level match relation keys, neighbours added | Both specific and broad questions from one index | One keyword-extraction call plus vector lookups; under 100 retrieval tokens |
@@ -257,9 +257,9 @@ Step 4: LLM generation from specific context
   No community summaries needed; answer from subgraph context
 ```
 
-**The hop fan-out formula (`d^h`, exponential not linear) is canonical in [Advanced RAG §4.3](advanced_rag.md)** — the derivation, the symbol table, and its own worked example (a 12-degree legal citation graph at `hop_depth = 2`) live there rather than being re-derived per file. The short version: with an average node degree `d`, hop `h` reaches `d^h` new nodes and the whole neighborhood after `h` hops is `d + d^2 + ... + d^h`, so traversal depth is a knob that multiplies context size and must be chosen against the graph's density, not picked as a round number.
+The tree estimate assumes `d` new neighbors per node. It reaches `d^h` nodes at hop `h`, or `d + d^2 + ... + d^h` in total. In a graph, branches can share neighbors. See the worked example in [Advanced RAG](advanced_rag.md).
 
-**Walk one example, specific to this file's 41,000-entity graph.** Three graph densities at `depth = 3`:
+**Walk one example for a graph of 41,000 entities.** Estimate the reach at depth 3 for three branching factors:
 
 ```
   d     hop 1   hop 2    hop 3     total     context @50 tok/node   share of graph
@@ -268,12 +268,11 @@ Step 4: LLM generation from specific context
   15      15     225     3,375      3,615         180,750 tokens          8.8%
   30      30     900    27,000     27,930       1,396,500 tokens         68.1%
 
-  At d = 8 the third hop is affordable. At d = 30 the SAME depth = 3 pulls in
-  more than two-thirds of the entire graph and 1.4M tokens of description --
-  the traversal has stopped being retrieval and become a full-corpus scan.
+  At d = 30, the tree estimate for depth 3 reaches about 68% of the graph.
+  If the paths share neighbors, the actual count can be lower.
 ```
 
-**Why depth is capped at 2-3 in practice.** The exponent is unforgiving: at `d = 15`, going from `h = 2` to `h = 3` adds 3,375 nodes to a neighborhood of 240 — a 15x jump from one extra hop. Beyond three hops nearly any real-world graph becomes fully connected through hub entities (a node like "Microsoft" or "digital transformation" links to thousands of others), so hop 4 returns "everything" and carries no signal. The practical control is not `h` alone but the pair `(h, edge-weight cutoff)`: pruning low-weight edges lowers the effective `d`, which is the only way to buy depth without paying `d^h`.
+**Why depth matters.** At `d = 15`, the tree estimate adds 3,375 nodes at hop 3 to 240 from the first two hops. That raises the total to about 15 times the two-hop estimate. Pruning low-weight edges reduces the branching factor.
 
 ### 6.3 Indexing Cost Estimation
 
@@ -335,13 +334,13 @@ Notice where the money is: output tokens are 65% of the bill (`5.00 + 0.50 = 5.5
   compression = 1,000,000 / 50,000 = 20x
 
   a global query that map-reduces over 50 communities reads
-    50 x 500 = 25,000 tokens -> 25,000/1e6 x $2.50 = $0.0625 per query
+    50 x 500 = 25,000 tokens -> 25,000/1e6 x $2.50 = $0.0625 for map input
 
   the same question answered by reading the corpus would need 1,000,000
   tokens of input -- 40x more, and past most context windows anyway.
 ```
 
-That 20x is the trade Graph RAG actually makes: `$8.50` paid once, so that thematic questions cost `$0.0625` instead of being impossible. It only pays back if global queries are frequent — at 1-2 LLM calls, a standard RAG query costs a fraction of a cent, so a corpus asked only pinpoint questions never recovers the indexing spend.
+The example spends `$8.50` on indexing. A thematic query costs `$0.0625` for map input, plus map output and the reduce call. It only pays back if global queries are frequent — at 1-2 LLM calls, a standard RAG query costs a fraction of a cent, so a corpus asked only pinpoint questions never recovers the indexing spend.
 
 ### 6.4 Moving the Bill: Dynamic Community Selection and LazyGraphRAG
 
@@ -741,8 +740,8 @@ flowchart TD
         ING --> CHK["Chunking: 800 tokens, 200 overlap\n~120K total text chunks"]
         SAP --> CHK
         SX --> CHK
-        CHK --> ERX2["Entity/Relation Extraction\nGPT-4o-mini for cost efficiency\nEntity types: Organization, Person, Industry, Framework,\nMethodology, Technology, Regulation, Outcome\nRelation types: APPLIED_TO, RESULTED_IN, REGULATED_BY,\nPARTNERED_WITH, COMPETED_WITH, ADOPTED\n~62K unique entities, 285K relationships"]
-        ERX2 --> DEDUP["Entity Deduplication Pipeline\nPhase 1: string normalization\nPhase 2: embedding similarity (threshold 0.92)\nPhase 3: LLM-assisted resolution for ambiguous pairs (batch of 500)\nDedup reduced 62K → 41K unique entities"]
+        CHK --> ERX2["Entity/Relation Extraction\nGPT-4o-mini for cost efficiency\nEntity types: Organization, Person, Industry, Framework,\nMethodology, Technology, Regulation, Outcome\nRelation types: APPLIED_TO, RESULTED_IN, REGULATED_BY,\nPARTNERED_WITH, COMPETED_WITH, ADOPTED\n~62K extracted entity records, 285K relationships"]
+        ERX2 --> DEDUP["Entity Deduplication Pipeline\nPhase 1: string normalization\nPhase 2: embedding similarity (threshold 0.92)\nPhase 3: LLM-assisted resolution for ambiguous pairs\nDedup reduced 62K → 41K unique entities"]
         DEDUP --> GCON["Graph Construction: Neo4j\nNodes: 41K entities with merged descriptions\nEdges: 285K relationships with source refs\nEdge weighting: co-occurrence frequency + recency bias (newer docs 1.5x)"]
         GCON --> LEI["Community Detection: Leiden\nResolution = 1.2 (tuned on 30-sample eval)\nLevel 0: 210 specific · Level 1: 55 thematic\nLevel 2: 14 industry/practice domains"]
         LEI --> CSUM2["Community Summarization: GPT-4o\n210 + 55 + 14 = 279 LLM summarization calls\nEach summary: ~500 tokens output"]
@@ -774,7 +773,7 @@ summaries) feeds a single storage layer that serves all three query paths; the r
 global/local/multi-hop split is what lifted multi-hop accuracy from 31% to 71%.
 
 **Key Design Decisions**:
-1. Three-phase entity deduplication — raw extraction produced 62K entities with massive duplication ("Deloitte," "Deloitte Consulting," "Deloitte LLP" as separate nodes). String normalization caught 30% of duplicates; embedding similarity at 0.92 threshold caught another 25%; LLM-assisted resolution handled the remaining ambiguous 500 pairs. Without this pipeline, community detection produced incoherent clusters mixing duplicate entities across communities.
+1. Three-phase entity deduplication — raw extraction produced 62K entities with massive duplication ("Deloitte," "Deloitte Consulting," "Deloitte LLP" as separate nodes). The pipeline uses string normalization, embedding similarity at a threshold of 0.92, and an LLM check for ambiguous pairs. Without this pipeline, community detection produced incoherent clusters mixing duplicate entities across communities.
 2. Recency-weighted edge scoring — client engagements from the last 3 years weighted 1.5x higher than older documents, ensuring community summaries reflect current methodologies and active client relationships rather than stale historical patterns.
 3. Hybrid retrieval routing with multi-hop path — beyond simple global/local classification, a third "multi-hop" path handles entity-chain queries ("Which clients adopted frameworks recommended by our financial services practice?") by performing 2-3 hop graph traversals before assembling context.
 4. GPT-4o-mini for entity extraction, GPT-4o for community summarization — extraction is high-volume (120K chunks) and tolerates moderate quality (91% accuracy at 10x cost savings); community summarization is low-volume (279 calls) and demands high quality for executive-facing answers.
@@ -828,7 +827,6 @@ def multi_hop_retrieve(query: str, entities: list[str], neo4j, depth: int = 3):
 
     paths = neo4j.run(cypher, entities=entities)
 
-    # Assemble context from graph paths + source chunks
     context_parts = []
     for p in paths:
         nodes, rels = p["node_descriptions"], p["rel_descriptions"]
@@ -850,10 +848,10 @@ def multi_hop_retrieve(query: str, entities: list[str], neo4j, depth: int = 3):
 | Cross-document reasoning score | 2.1/5 | 4.3/5 (2.0x better) |
 | Single-entity lookup accuracy | 82% | 85% |
 | Thematic synthesis quality (LLM-judge) | 28% | 76% |
-| Initial indexing cost (model + embedding API only) | ~$15 | ~$70 |
+| Initial indexing cost (model + embedding API only) | ~$15 | ~$61 |
 | Indexing time (parallelized) | 3 hours | 38 hours |
 | Global query latency (p50) | 1.1s | 14s |
 | Local query latency (p50) | 0.7s | 1.8s |
 | Consultant satisfaction (1-5) | 2.4 | 4.2 |
 
-**Tradeoffs**: The 38-hour initial indexing required a weekend batch job parallelized across 16 workers; incremental updates for new deliverables process nightly and re-summarize only affected communities (typically 10-20 per batch). Entity deduplication was the highest-leverage quality investment — without it, community detection produced fragmented clusters where the same client appeared in 3-4 separate communities, and community summaries contradicted each other. The firm considered a manually curated ontology but rejected it because consulting terminology evolves rapidly and a static ontology would require constant human maintenance. Graph RAG's global query latency of 14 seconds was acceptable for research workflows but required a caching layer for frequently asked executive briefing questions. The API bill is small and is not the reason to hesitate: 120K chunks x 800 tokens = 96M input tokens of extraction on a mini tier ($0.15/1M in, $0.60/1M out, with JSON output running about half the input volume) is roughly $43; the 279 flagship summarization calls add about $3; embedding the chunks, entity descriptions and summaries adds roughly $15 — call it $70 one-time, under a cent per consultant across 8,000 users. The real costs are the 38 hours of wall-clock indexing across 16 workers, the graph and vector infrastructure, and the engineering time to build and maintain the deduplication pipeline — budget for those, not for the tokens.
+**Tradeoffs**: The 38-hour initial indexing required a weekend batch job parallelized across 16 workers; incremental updates for new deliverables process nightly and re-summarize only affected communities (typically 10-20 per batch). Entity deduplication was the highest-leverage quality investment — without it, community detection produced fragmented clusters where the same client appeared in 3-4 separate communities, and community summaries contradicted each other. The firm considered a manually curated ontology but rejected it because consulting terminology evolves rapidly and a static ontology would require constant human maintenance. Graph RAG's global query latency of 14 seconds was acceptable for research workflows but required a caching layer for frequently asked executive briefing questions. The API bill is small and is not the reason to hesitate: 120K chunks x 800 tokens = 96M input tokens of extraction on a mini tier ($0.15/1M in, $0.60/1M out, with JSON output running about half the input volume) is roughly $43; the 279 flagship summarization calls add about $3; embedding the chunks, entity descriptions and summaries adds roughly $15. The one-time total is about $61, under a cent per consultant across 8,000 users. The real costs are the 38 hours of wall-clock indexing across 16 workers, the graph and vector infrastructure, and the engineering time to build and maintain the deduplication pipeline — budget for those, not for the tokens.

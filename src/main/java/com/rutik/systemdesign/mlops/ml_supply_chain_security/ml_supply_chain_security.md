@@ -363,7 +363,7 @@ for f in sorted(out.rglob("*")):
 
 The 40-character `REV` closes namespace reuse and silent `main` updates. `allow_patterns` never
 downloads pickle or `.py` files. The LFS digest check catches a mirror that serves different
-bytes than the hub's index, and the header check rejects a malformed safetensors file. `local_dir`
+bytes than the hub's index, and the header check rejects an oversized or invalid JSON header. Use the safetensors loader to check tensor offsets and sizes. `local_dir`
 writes real files; the default cache uses symlinks, which `model_signing` refuses unless
 `--allow_symlinks` is passed. The files are then copied to the internal store, signed by the
 ingest workflow's identity and registered. Production never resolves `acme-labs/fin-7b` again.
@@ -467,8 +467,7 @@ spec:
 ```
 
 A `ValidatingAdmissionPolicyBinding` with `validationActions: ["Deny"]` scopes it to the
-inference namespaces. Second, the serving engine image and every MCP server image must be
-signed by the platform's release workflow. Kyverno's `ImageValidatingPolicy` does this for
+inference namespaces. Second, verify the platform release signature for images under `registry.internal/serving/*` or `registry.internal/mcp/*`. Enforce an image allowlist if all serving and MCP images must pass this check. Kyverno's `ImageValidatingPolicy` does this for
 containers (Kyverno 1.20 removed the legacy `kyverno.io` policy engine, so a `ClusterPolicy` with `verifyImages` no longer enforces):
 
 ```yaml
@@ -728,7 +727,7 @@ whose name or existence is confidential, run a private Sigstore or use certifica
 |---|---|---|---|
 | Registry on promote | Once per version | Wrong signer, tampering before promote | Tampering in storage after promote |
 | Node cache fill | Once per node per version | Storage or transit tampering | A process on the node that edits the cache |
-| Pod init container, full re-hash | Every cold start, 10 to 90 s at 140 GB | Everything above | Nothing extra beyond node cache plus small-file check, at much higher cost |
+| Pod init container, full re-hash | Every cold start, 10 to 90 s at 140 GB | Everything above | Also detects weight files that change after cache fill |
 | Engine load, small files only | Under 1 s | Config, tokenizer or template swaps | Large-file tampering, if not verified upstream |
 
 ---

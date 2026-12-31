@@ -480,12 +480,10 @@ worker count and then miss their latency target by the orchestration term they f
 ```
 
 The counter-intuitive line is the cost one: the orchestrator-worker run makes *more* LLM calls
-(1 + 8 = 9 vs 1) and is still cheaper here. Two things produce that, and only one of them is the
+(1 + 8 + 1 = 10 vs 1) and is still cheaper here. Two things produce that, and only one of them is the
 architecture. First, and larger, tier: Claude Haiku 5.5 is 40x cheaper per token than Claude Opus 5.5
-($0.10/$0.50 against $4/$20), so the 8 workers cost less than either Opus call. Second, total input shrank: 8 workers x 12K = 96K tokens read
-against the single agent's 187K, because each worker reads only its own slice. Flip the tiers
-(Opus workers under a Haiku orchestrator) and the same architecture becomes several times *more*
-expensive than the single agent.
+($0.10/$0.50 against $4/$20), so the 8 workers cost less than either Opus call. Second, total input shrank: 8 workers x 12K = 96K tokens, or 106K
+with the two orchestration calls, against the single agent's 187K, because each worker reads only its own slice. With Opus workers and a Haiku orchestrator, the worker calls cost $0.864 and orchestration costs $0.0035. The total is about $0.868, compared with $1.228 for the single agent.
 
 **The saving is conditional, and in production it usually does not appear.** This example holds
 total work roughly constant and redistributes it. Real research fan-out does the opposite: each
@@ -585,7 +583,7 @@ Production war story: A document generation orchestrator dispatched 12 workers i
 ```python
 # BROKEN: assume all workers return valid JSON
 results = await asyncio.gather(*[run_worker(t) for t in tasks])
-merged = {k: v["summary"] for r in results for k, v in r.items()}  # KeyError on "summary"
+merged = {k: v["summary"] for r in results for k, v in r.items()}  # AttributeError: 'str' object has no attribute 'items'
 ```
 
 ```python
@@ -623,11 +621,7 @@ control separately — how many workers you fan out to, and how much each is all
     scale to 50 workers       = 37,500 tokens    <- still comfortably servable
 ```
 
-Capping the reply is what makes fan-out width a free variable. Uncapped, `num_workers` is
-bounded by the context window, so "analyse more patents" and "analyse them well" trade against
-each other. Capped, the integration prompt grows linearly at a rate you set, and the full raw
-output still exists in S3 for any worker the integrator wants to inspect in detail — you have
-traded an unbounded push for a bounded push plus an optional pull.
+Capping replies slows the growth of the merge prompt. At 750 tokens per reply, 267 workers exceed a 200K window even before instructions and the output reserve. The integrator can read selected raw outputs from S3.
 
 The 30,000-token failure mode is worth naming precisely: nothing errored. The call succeeded,
 stayed under the limit, and silently dropped workers 5-10 from the output because they sat in
@@ -822,4 +816,4 @@ widens, and why the orchestrator's token budget is worth defending: it is the on
 not shrink when you move work to a cheaper model, and it is dominated by *output* — the report
 the summary writer generates — so trimming its prompt buys almost nothing.
 - Attorney acceptance rate on first draft: 84% (minor revisions needed on 16%)
-- System ran 340 cases in first six months with 99.2% successful completion rate (0.8% required human intervention for corrupted patent PDFs)
+- The system ran 340 cases in six months. Corrupted patent PDFs required human intervention in some cases.

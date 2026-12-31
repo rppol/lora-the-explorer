@@ -7,7 +7,7 @@
 A native extended-thinking model and a hand-rolled agent scaffold both spend extra
 compute to get a better answer, and it is tempting to treat them as competing
 implementations of the same idea. They are not. A reasoning model performs its
-search **inside one forward pass** — trained by RL to branch, backtrack and verify
+search **inside one model call** — trained by RL to branch, backtrack and verify
 before it commits to output, invisible to you and uneditable by you. A scaffold
 performs its search **outside the model, in your code** — explicit state you can
 log, inspect, checkpoint, retry, and resume. The question this file exists to
@@ -47,14 +47,14 @@ model pay twice for the same reasoning and sometimes get a worse answer than
 either half alone (see Section 10, Pitfall 1). Teams that delete the *entire*
 scaffold on the theory that "the model thinks now" lose their tool loop, their
 audit trail, and their ability to survive a process restart — the model cannot
-call your database from inside its own forward pass, no matter how long it
+call your database while it generates thinking tokens, no matter how long it
 thinks about calling it.
 
 **Key insight**: internal search and external search are not two strengths of the
 same muscle. Internal search buys *reasoning quality on a self-contained problem*.
 External search buys *the ability to act on and be accountable to the world*. A
 system needs the first when the problem is hard to think through; it needs the
-second the instant it needs to touch anything outside the forward pass. Most
+second the instant it needs to touch anything outside the model. Most
 production agents need both, which is why the answer that actually shipped in
 2026 is a *thin* scaffold, not no scaffold — see Section 4.
 
@@ -62,19 +62,13 @@ production agents need both, which is why the answer that actually shipped in
 
 ## 3. Core Principles
 
-- **Search happens inside the forward pass or outside it — never as the same
-  mechanism twice.** A reasoning model's thinking block is a single, opaque,
+- **The model and the scaffold can both search.** A reasoning model's thinking block is a single, opaque,
   RL-optimized search process. A scaffold's loop is a sequence of separately
   observable API calls. Prompting a thinking model to *also* narrate a
   Thought/Action loop asks it to run a second, prompt-level search process
   layered on top of the one it was trained to run natively — and the two are
   not guaranteed to agree (Section 10, Pitfall 1).
-- **A forward pass has no side effects.** Nothing a model does *inside* its
-  thinking can write to a database, call an API, or move a robot arm. Any task
-  whose definition of success includes an effect on the outside world requires
-  a mechanism outside the forward pass to produce that effect — this is not an
-  engineering limitation to be optimized away, it is what "inside a forward
-  pass" means.
+- **Tool execution belongs to the host.** A model can request a tool during generation. Host code must run it and send back the result.
 - **Durability and auditability are properties of code state, not model
   state.** Anthropic's thinking blocks are summarized or encrypted rather than
   plain text you can grep, and on some models are dropped entirely once the
@@ -172,7 +166,7 @@ flowchart LR
 
     TASK(["Task"])
 
-    subgraph INT["Internal search — one forward pass"]
+    subgraph INT["Internal search within one model call"]
         direction LR
         THINK["Adaptive thinking<br/>branch, backtrack, verify"]
         DRAFT["Draft answer"]
@@ -330,7 +324,7 @@ def react_refund_agent(order_id: str, model: str = "claude-sonnet-5-5") -> str:
 
 @dataclass
 class RefundAuditLog:
-    """The durable, inspectable record — never the model's thinking text,
+    """An inspectable in-memory record, never the model's thinking text,
     which is summarized/encrypted and is not a record you can replay."""
     entries: list[dict] = field(default_factory=list)
 
@@ -364,9 +358,6 @@ def thin_refund_agent(
     cost = 0.0
 
     for step in range(max_steps):
-        # Budget ceiling: the model paces ITS OWN thinking against problem
-        # difficulty, never against your dollar target (Section 8). Only the
-        # scaffold can enforce a hard stop.
         if cost >= max_cost_usd:
             audit.record(event="budget_exceeded", cost_usd=cost)
             return f"escalate: budget exceeded (${cost:.4f})"
@@ -403,16 +394,7 @@ def thin_refund_agent(
     return "escalate: step limit reached"
 ```
 
-**Reading the diff.** `react_refund_agent()` spends system-prompt real estate
-teaching the model a `Thought:`/`Action:`/`Observation:` grammar it no longer
-needs to be taught — Section 3's "what a thinking model subsumes." Both
-functions still carry a step limit, a tool executor, message-history
-management, and a scaffold-owned decision point about when to stop — Section
-3's "what no amount of thinking subsumes." `thin_refund_agent()` adds two
-things `react_refund_agent()` lacks entirely: a real cost ceiling and a
-durable audit log distinct from the model's own account of its reasoning.
-Neither addition is optional once the task can spend real money or needs to
-answer "why was this refund denied" six months later.
+`thin_refund_agent()` checks reported spend before each model call and keeps an in-memory audit log. A call can take total spend above the threshold. A production audit trail needs storage that survives a restart.
 
 ---
 
@@ -463,7 +445,7 @@ through in detail.
 |---|---|---|---|---|
 | Reasoning quality on self-contained problems | Bounded by prompted CoT | High — RL-trained search | High — same as bare | Highest, at N x the calls |
 | Can call tools / touch the world | Yes | No | Yes | Yes |
-| Cost shape | Linear in scaffold steps | Unbounded per call (Section 9) | Both — capped by scaffold on top of per-call thinking | Multiplies scaffold steps by branching factor |
+| Cost shape | Linear in scaffold steps | Limited by the per-call output cap | Per-call output limit plus a scaffold spend check | Multiplies scaffold steps by branching factor |
 | Latency | N round-trips, each fast | One call, but thinking length is model-chosen | N round-trips, each variable-length | N x B round-trips |
 | Controllability (hard step/cost ceiling) | Full — scaffold enforces | None — model self-paces | Full — scaffold enforces on top of `effort`/`task_budget` | Full, plus prune/beam controls |
 | Observability / audit trail | Full — every Thought is plain text | None — thinking is opaque, may be discarded | Full — scaffold logs decisions and tool calls, not thinking text | Full, plus per-branch scores |
@@ -578,7 +560,7 @@ whether the model already has native thinking first. On a thinking model that
 instruction is not neutral — it is asking for a second, prompt-level search
 process layered on top of the trained one.
 
-### Pitfall 2: an unbounded thinking budget, so one hard task costs 50x the median
+### Pitfall 2: Thinking cost at maximum effort
 
 **Broken.** Every step gets the same "figure it out" instruction regardless of
 difficulty. The model paces its own thinking against the problem, not against
@@ -587,18 +569,15 @@ run at `effort: max`, so the hard case's thinking tokens (billed at the output
 rate) can run the call all the way to `max_tokens` on their own.
 
 ```python
-# BROKEN: no ceiling on how much a single step may think, and no routing
-# by step difficulty.
 resp = client.messages.create(
     model="claude-opus-5-5", max_tokens=32000,
     thinking={"type": "adaptive"},
     output_config={"effort": "max"},      # every step, regardless of difficulty
     tools=tools, messages=messages,
 )
-# Median task: ~$0.02. One ambiguous edge case: thinking runs long enough to
-# approach max_tokens on its own -- north of $1.00, 50x+ the median, with no
-# ceiling that would have caught it earlier.
 ```
+
+At the stated rates, 32,000 output tokens cost $0.64. A call with that output reaches $1 if it also reads 90,000 input tokens.
 
 **Fixed.** Route `effort` by step type — most steps are routine and do not
 need `max` — and cap total spend with a task budget so a single run cannot
@@ -661,12 +640,12 @@ of record.
 The scaffold asks the model to narrate a second, prompt-level reasoning process on top of the RL-trained internal one it already runs. Two symptoms follow: the visible `Thought:` text either restates the hidden thinking block's conclusion after the fact — wasted output tokens with no new information — or is written before the internal deliberation has settled and contradicts the eventual tool call, reproducing the classic Thought-Action mismatch failure mode for a new reason. The fix is to delete the elicitation and control depth with `output_config.effort` instead of prose (Section 10, Pitfall 1).
 
 **Q: Why can't you delete your tool-dispatch loop just because the model now has native thinking?**
-**Short:** A forward pass has no side effects, so nothing inside thinking can call a tool or write to a database.
-A `tool_use` block coming out of a thinking model is still only a request; something outside the model has to execute it and return a `tool_result`. No amount of internal reasoning changes this, because "inside a forward pass" and "has a side effect on the world" are mutually exclusive by construction. This is why every architecture in Section 4 past row 1 still owns a tool-dispatch loop regardless of how good the model's internal reasoning is.
+**Short:** The model can ask for a tool call, and host code executes the call and returns the result.
+A `tool_use` block coming out of a thinking model is still only a request; something outside the model has to execute it and return a `tool_result`. This is why every architecture in Section 4 past row 1 still owns a tool-dispatch loop regardless of how good the model's internal reasoning is.
 
 **Q: What happens if you leave a reasoning model's thinking budget unbounded in production?**
-**Short:** The model paces itself against the problem, not your budget, so one hard task can cost 50x the median.
-A model self-paces its thinking against how hard it judges the problem to be, not against your cost target. A routine step and a genuinely ambiguous edge case running at the same `effort: max` setting produce wildly different thinking-token counts, and since thinking bills at the output rate, one hard task's cost can run tens of times the median with no ceiling catching it early. The fix is routing `effort` by step difficulty and capping total spend with a scaffold-owned task budget (Section 10, Pitfall 2).
+**Short:** Thinking tokens count toward the output limit and can raise the cost of a hard task.
+A model self-paces its thinking against how hard it judges the problem to be, not against your cost target. A routine step and a genuinely ambiguous edge case running at the same `effort: max` setting produce wildly different thinking-token counts, and since thinking bills at the output rate, one hard task can use much more of the output budget than a routine task. The fix is routing `effort` by step difficulty and capping total spend with a scaffold-owned task budget (Section 10, Pitfall 2).
 
 **Q: Why is a thinking model's internal reasoning the wrong artifact for a compliance audit trail?**
 **Short:** Thinking blocks are summarized or encrypted and can be dropped between turns, unlike scaffold-owned logs.
@@ -677,7 +656,7 @@ Anthropic's thinking blocks are returned summarized or encrypted rather than as 
 Interleaved thinking moves the "reason again after seeing a tool result" step from a prompted, visible `Thought:` field into the model's own trained behavior — that specific elicitation job is genuinely gone. It does not move anything that requires touching the world: the scaffold still decides whether and how to execute the tool call the model requested, persists state across calls, retries on failure, enforces a step or cost ceiling, and writes the audit log. Deleting the Thought field is correct; deleting the loop around it is not.
 
 **Q: What is the core distinction between internal search and external search in an agent?**
-**Short:** Internal search runs inside one forward pass, RL-trained and opaque; external search runs in your code, inspectable.
+**Short:** Internal search spans decoding steps within one model call, and the host runs and records external search.
 Internal search is what a reasoning model does before committing to output within a single API call — branching, backtracking, and verifying, trained by RL, invisible to the caller and uneditable. External search is anything the scaffold does across multiple calls or actions — retries, tool dispatch, beam search over candidate plans — expressed as explicit, loggable state you can checkpoint and resume. They are not competing implementations of the same capability; one buys reasoning quality on a self-contained problem, the other buys the ability to act on and be accountable to the world.
 
 **Q: Why was a reasoning model's chain of thought specifically trained to make prompted CoT redundant?**
@@ -690,7 +669,7 @@ Three things: prompted chain-of-thought elicitation, since the RL training alrea
 
 **Q: What can no amount of internal thinking ever replace in an agent scaffold?**
 **Short:** Tool execution, durable cross-restart state, human approval gates, audit trails, retries, and cost ceilings.
-Six categories, all sharing the same root cause — a forward pass has no side effects and ends when the call ends: tool invocation and its result, state that must survive a process restart, human-in-the-loop approval gates, a durable audit trail distinct from the model's own reasoning account, deterministic retries against a flaky external API, and hard cost or step ceilings the model cannot enforce on itself. Every one of these requires code outside the model, regardless of how capable the model's reasoning becomes.
+Six categories, all sharing the same root cause — the host must handle work that acts on or persists outside the model: tool invocation and its result, state that must survive a process restart, human-in-the-loop approval gates, a durable audit trail distinct from the model's own reasoning account, deterministic retries against a flaky external API, and hard cost or step ceilings the model cannot enforce on itself. Every one of these requires code outside the model, regardless of how capable the model's reasoning becomes.
 
 **Q: How does interleaved thinking change the ReAct loop's division of labor?**
 **Short:** It moves "reason after seeing a tool result" into the model, but tool execution stays a scaffold job.
@@ -710,7 +689,7 @@ When the task has a large space of candidate solutions and a deterministic, chea
 
 **Q: Should you keep a repetition-detector in the scaffold once the model has native self-correction via thinking?**
 **Short:** Yes for tool-call loops, because self-correction inside one call doesn't see repeats across separate calls.
-A thinking model's "aha moment" self-correction happens within a single forward pass reasoning about a self-contained problem; it has no visibility into the fact that the *scaffold* called the same tool with the same arguments three calls ago, because each API call is a fresh context assembled by the scaffold. Repetition across tool-call boundaries is a property of the scaffold's own history, so detecting and breaking it — as [ReAct & Reasoning Patterns §10](react_and_reasoning_patterns.md#common-pitfalls) already prescribes — remains the scaffold's job even on a fully thinking-enabled agent.
+A thinking model's "aha moment" self-correction happens within one model call reasoning about a self-contained problem; it has no visibility into the fact that the *scaffold* called the same tool with the same arguments three calls ago, because each API call is a fresh context assembled by the scaffold. Repetition across tool-call boundaries is a property of the scaffold's own history, so detecting and breaking it — as [ReAct & Reasoning Patterns §10](react_and_reasoning_patterns.md#common-pitfalls) already prescribes — remains the scaffold's job even on a fully thinking-enabled agent.
 
 **Q: How do you decide whether a given agent task should even keep a Thought-labeled prompt?**
 **Short:** Check whether the model has native adaptive thinking first; if it does, delete the elicitation, not the loop.
@@ -786,10 +765,7 @@ agent. Touches the world? No — it reasons over log text already in context.
 Needs an audit trail? Yes, but the trail actually reviewed post-incident is
 "which log lines were cited and what was recommended," which a scaffold-owned
 summary captures regardless of how the candidate was chosen internally. Spans
-a restart? No. Two of three answers pointed at "this step could run bare," so
-the team deleted the beam-search generator/evaluator layer for root-cause
-selection and replaced it with one high-`effort` adaptive-thinking call over
-the same log bundle. **What did not move:** ingesting the alert, pulling logs
+a restart? No. The audit requirement kept a thin scaffold. One high-`effort` adaptive-thinking call over the same log bundle replaced beam search for root-cause selection. **What did not move:** ingesting the alert, pulling logs
 (a tool call), posting the recommendation (a tool call), and logging the
 decision — every one of those independently fails the "touches the world"
 test, so the thin scaffold around them stayed unchanged.
@@ -823,4 +799,4 @@ thinking-capable generator at each node.
   posting to a channel were never candidates for internal thinking to absorb.
 - The step that kept its external search kept it for a reason that has
   nothing to do with reasoning depth: a real test run is ground truth a
-  forward pass cannot manufacture, no matter how long it thinks.
+  model cannot obtain on its own, no matter how long it thinks.

@@ -244,7 +244,7 @@ Each thread holds a read lock the other needs before it can upgrade — a circul
 
 **HLD View — Where Read-Write Lock Appears in Distributed Systems**
 
-- **Database read replicas** — Read replicas implement Read-Write Lock at the infrastructure level: many replicas serve concurrent reads while a single primary processes writes. The write is propagated to replicas asynchronously — eventually consistent Read-Write Lock with eventual reader synchronization.
+- **Database read replicas** serve reads while the primary accepts writes. With asynchronous replication, a replica can return older data until it applies the write.
 - **CQRS** — Command Query Responsibility Segregation is Read-Write Lock as an architectural pattern: the write model (command side) handles mutations with exclusive access semantics; the read model (query side) serves concurrent reads from denormalized projections.
 - **Leader-follower replication** — The leader holds the "write lock" at the cluster level; followers are read-only replicas. Raft and Paxos elect exactly one leader — distributed exclusivity for writes with concurrent reads from followers.
 - **Distributed caches** — Redis Cluster and Memcached serve many concurrent reads; cache invalidation (write) requires coordination to maintain consistency. The read-write asymmetry justifies a read-optimized topology (many cache nodes) with centralized write coordination.
@@ -326,10 +326,10 @@ A: A database call or an HTTP request can take milliseconds to seconds, while a 
 
 ---
 
-**Q: How do database read replicas apply the Read-Write Lock pattern at the HLD level?**
-**Short:** Many replicas serve concurrent reads while one primary handles writes, propagated asynchronously to replicas.
+**Q: How do database read replicas differ from a Read-Write Lock?**
+**Short:** Replica reads can overlap primary writes, while an exclusive write lock blocks readers.
 
-A: Read replicas implement Read-Write Lock at infrastructure scale: many replicas serve concurrent read queries exactly as multiple threads hold a shared read lock, while a single primary processes all writes exactly as one thread holds the exclusive write lock. The write is propagated to replicas asynchronously, making this an eventually-consistent variant of the pattern rather than the strict mutual exclusion a single-process `ReentrantReadWriteLock` provides. The read-write asymmetry is the same justification in both cases: reads vastly outnumber writes, so the system is built to optimize for reads.
+A: Both designs support concurrent reads. A read-write lock gives the writer exclusive access. Asynchronous replication lets the primary commit a write while replicas still serve older data.
 
 ---
 

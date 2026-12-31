@@ -12,7 +12,7 @@
 ### Functional Requirements
 - **Generate globally unique IDs** across a fleet of application-server instances (potentially thousands of nodes, across multiple datacenters), with no two nodes ever producing the same ID
 - **IDs should be roughly time-sortable** ("K-ordered") — an ID generated later should, in the overwhelming majority of cases, sort numerically greater than one generated earlier, so they double as a creation-time index
-- **IDs must be usable as primary keys** directly — fit in a single 64-bit signed integer (a Java `long` / SQL `BIGINT`), positive, with no string formatting required on the hot path
+- **IDs must be usable as primary keys** directly — fit in a single 64-bit signed integer (a Java `long` / SQL `BIGINT`), nonnegative, with no string formatting required on the hot path
 - **Provide a decode/parse utility** — given an ID, recover the approximate generation timestamp and the node that issued it, for debugging and auditing
 - **Support very high aggregate throughput** — the fleet as a whole must sustain hundreds of thousands of ID-generation calls per second without any centralized bottleneck
 
@@ -186,7 +186,7 @@ sequenceDiagram
     A->>Z: maintain session (heartbeats)
     Z-->>A: session active
 
-    Note over A,Z: on session expiry: stop serving requests,<br/>re-run this handshake from scratch (War Story 2, §9)
+    Note over A,Z: on disconnect: stop serving IDs,<br/>after expiry: open a new session and reclaim
 ```
 
 *The coordination service is contacted once at startup (and again only on reconnect); every other `nextId()` call in between is a pure in-process computation.*
@@ -204,12 +204,12 @@ sequenceDiagram
 | Component | Model | Role | Touches the Network? |
 |---|---|---|---|
 | `SnowflakeIdGenerator` (§4.1) | (a) and (b) | In-process bit-packing core; the only component on the per-ID hot path | No |
-| `WorkerIdAllocator` (§4.2) | (a) and (b) | Claims a unique `workerId` at startup via ZK/etcd; self-fences on session expiry | Yes — startup and reconnect only |
+| `WorkerIdAllocator` (§4.2) | (a) and (b) | Claims a unique `workerId` at startup via ZK/etcd; the production path self-fences on disconnection | Yes — startup and reconnect only |
 | `IdInfo` decoder (§4.1, companion file) | (a) and (b) | Parses a raw ID back into `(timestamp, nodeId, sequence)` for debugging/audit | No |
 | ZooKeeper / etcd ensemble (§4.2, §7) | (a) and (b) | Source of truth for worker-ID uniqueness; also typically hosts leader election and service discovery for the same fleet | N/A (it *is* the network dependency) |
 | NTP daemon (`chronyd`/`ntpd`, §4.3) | (a) and (b) | Keeps each node's wall clock close to true time; slew vs. step behavior is the crux of §9 War Story 1 | Yes — talks to NTP time servers, independent of the ID-generation path |
 | ID-generation microservice (§4.6) | (b) only | Wraps §4.1 + §4.2 (or database-segment allocation) behind an HTTP/gRPC API | Yes — every `nextId()` call from a caller's perspective |
-| `id_allocations` table (§4.6) | (b), segment variant only | Backing store for `[max_id, max_id + step]` range reservations | Yes — once per `step` IDs, not per ID |
+| `id_allocations` table (§4.6) | (b), segment variant only | Backing store for `[old_max_id + 1, new_max_id]` range reservations | Yes — once per `step` IDs, not per ID |
 
 ---
 
@@ -225,7 +225,7 @@ The canonical 64-bit layout (Twitter's original split, also used by this repo's 
   | 41-bit ts | 5-bit DC | 5-bit W |  12-bit seq   |
   |-----------|---------|---------|----------------|
    bit 63 (sign) sits above this layout and is always 0
-   -> ID is always a positive signed long
+   -> ID is always a nonnegative signed long
 
  ts  = currentTimeMillis() - CUSTOM_EPOCH_MS
  DC  = datacenter ID   (0-31)
@@ -414,8 +414,7 @@ public final class WorkerIdAllocator implements Watcher {
         this.fenced = false;
 
         // Startup health check: verify no OTHER live znode folds to the same
-        // slot -- guards against the race in War Story 2 and against the
-        // modulo colliding with a longer-lived node's workerId.
+        // slot -- detects collisions among live znodes.
         verifySoleOwnership(live);
 
         return workerId;
@@ -480,7 +479,7 @@ public final class WorkerIdAllocator implements Watcher {
 }
 ```
 
-**What happens on session expiry/reconnect** (the mechanism behind War Story 2, §9): ZooKeeper ties ephemeral znodes to a **session**, not a TCP connection — a client can briefly lose its TCP connection and reconnect within the session timeout without losing its ephemeral znode, because the server-side session is still alive. (ZooKeeper negotiates the timeout within server-set bounds: the current implementation "requires that the timeout be a minimum of 2 times the tickTime and a maximum of 20 times the tickTime" — so with the default 2s tick, 4-40 seconds.) Only when the **session itself** expires (no successful heartbeat for the full session timeout) does the server delete the ephemeral znode. The danger window is the gap between "our session expired and our znode was deleted" and "we notice and stop serving IDs" — if a newly-started node's claim ticket folds onto the now-vacant slot (or, worse, if *our* znode is deleted but we haven't yet noticed and keep using the old `workerId`), two live nodes can end up believing they own the same `workerId`. The `fenced` flag and `verifySoleOwnership()` check above are the two halves of the fix.
+**What happens on session expiry/reconnect** (the mechanism behind War Story 2, §9): ZooKeeper ties ephemeral znodes to a **session**, not a TCP connection — a client can briefly lose its TCP connection and reconnect within the session timeout without losing its ephemeral znode, because the server-side session is still alive. (ZooKeeper negotiates the timeout within server-set bounds: the current implementation "requires that the timeout be a minimum of 2 times the tickTime and a maximum of 20 times the tickTime" — so with the default 2s tick, 4-40 seconds.) Only when the **session itself** expires (no successful heartbeat for the full session timeout) does the server delete the ephemeral znode. The danger window is the gap between "our session expired and our znode was deleted" and "we notice and stop serving IDs" — if a newly-started node's claim ticket folds onto the now-vacant slot (or, worse, if *our* znode is deleted but we haven't yet noticed and keep using the old `workerId`), two live nodes can end up believing they own the same `workerId`. The startup check only detects conflicts with live znodes. The sample fences on the expiry callback, which can arrive after the server removes the claim. To handle a partition, suspend ID generation on disconnection and resume only after verifying ownership. A paused generator must check ownership before serving again.
 
 ```mermaid
 stateDiagram-v2
@@ -490,12 +489,12 @@ stateDiagram-v2
     Claiming --> Active: workerId assigned
     Claiming --> Rejected: sequence exceeds<br/>MAX_WORKER_ID
     Active --> Active: heartbeat OK
-    Active --> Fenced: session expired
+    Active --> Fenced: connection lost or session expired
     Fenced --> Claiming: re-claim workerId
     Rejected --> [*]: capacity alarm
 ```
 
-*The node-identity lifecycle behind §4.2 and War Story 2: a node holds `Active` only while its ZooKeeper session is alive; the moment that session is reported `Expired`, `fenced` flips to true and the node must stop serving IDs before it re-claims a (possibly new) `workerId` — skipping straight from `Active` to a fresh claim without passing through `Fenced` is exactly the bug that let two nodes share `workerId = 412`.*
+*Suspend generation when the connection drops. On reconnect, verify the claim or acquire a new claim before returning to active service.*
 
 ### 4.3 Clock Skew Handling and NTP
 
@@ -518,7 +517,7 @@ A second layer of defense is **monitoring NTP offset and drift per node as a fir
 Snowflake is one point in a design space; understanding the alternatives is what an interviewer is really testing.
 
 **UUIDv4 (random)**
-A 128-bit value, 122 bits of which are random. Generation is a pure local operation requiring no coordination and no clock — collision probability is astronomically low (the famous "you'd need to generate 1 billion UUIDs per second for 100 years to have a 50% chance of one collision"). The cost: **no ordering whatsoever**. As a database primary key, random UUIDs scatter inserts uniformly across the entire B-tree keyspace — every insert is a likely page miss, and B-tree pages fill and split far more often (roughly 1 split per ~80 inserts on an 8KB-page table vs. ~1 per 4000 for a sequential key, per the companion file's §10).
+A 128-bit value, 122 bits of which are random. Generation is a pure local operation requiring no coordination and no clock — collision probability is astronomically low (at 1 billion UUIDs per second, the chance of at least one collision reaches about 50% after 86 years). The cost: **no ordering whatsoever**. As a database primary key, random UUIDs scatter inserts uniformly across the entire B-tree keyspace — every insert is a likely page miss, and B-tree pages fill and split far more often (roughly 1 split per ~80 inserts on an 8KB-page table vs. ~1 per 4000 for a sequential key, per the companion file's §10).
 
 **UUIDv7 / ULID (time-ordered random)**
 Both schemes prepend a millisecond (or finer) timestamp to the high-order bits and fill the remainder with randomness — UUIDv7 is the IETF-standardized variant, defined in **RFC 9562 (May 2024), which obsoletes the older RFC 4122**; anything still citing a `draft-peabody-dispatch-new-uuid-format` draft is out of date. ULID is an earlier, widely-adopted convention with a similar structure (48-bit timestamp + 80 bits of randomness, base32-encoded as a 26-character string). Both recover most of Snowflake's B-tree-locality benefit (new IDs sort after old ones, at millisecond granularity) **without any coordination step** — there's no worker-ID allocation problem at all, because uniqueness comes from the random tail, not from a machine identity. The cost: at very high throughput, many IDs generated within the same millisecond differ only in their random bits, which is fine for uniqueness but means the decode step (§4.1's `IdInfo.parse`) can't recover *which node* generated a given ID — a property Snowflake's worker-ID field provides "for free" and that is genuinely useful for sharding (§5) and debugging.
@@ -645,7 +644,7 @@ public final class IdDecoderTool {
 }
 ```
 
-**Cross-region comparison example**: suppose two IDs, one minted in datacenter A and one in datacenter B, are compared as part of a cross-region reconciliation job. With the single-global-epoch policy from §5, `idA < idB` reliably means "the row behind `idA` was written first" (modulo the small clock-skew tolerances of §4.3) — the reconciliation job can sort a mixed-region dataset purely by ID and get a globally meaningful chronological order, **without** needing to know which datacenter produced which ID, or to apply any per-datacenter epoch correction. This is the property that §5's "shared global epoch" tradeoff exists to preserve, and it is the kind of property that's invisible when it works and expensive to retrofit when it doesn't — a strong argument for getting it right at the start of a multi-region rollout rather than after IDs from multiple epochs already coexist in production data.
+**Cross-region comparison example**: A shared epoch makes the encoded timestamps comparable across regions. If two IDs have the same millisecond, the worker field can determine their order. Clock skew can reorder even distinct milliseconds, and an ID can be generated before the database writes its row.
 
 ---
 
@@ -755,8 +754,8 @@ A subtler decision, easy to miss until a multi-region deployment is already in f
  +------------------------------------------------------------------+
  |  Fleet: id-generator (1,000 nodes)            Last updated: now  |
  +------------------------------------------------------------------+
- |  Worker-ID pool utilization     [###########.......]  812/1024   |
- |                                   (79.3% -- below 80% warn line) |
+ |  Worker-ID pool utilization     [#################.] 1000/1024   |
+ |                                   (97.7% -- above 80% warn line) |
  |                                                                  |
  |  NTP offset, p99 across fleet    3.2 ms        (warn > 10ms)     |
  |  NTP drift, p99 across fleet     18 ppm        (warn > 100ppm)   |
@@ -786,8 +785,8 @@ A dashboard like this is the first thing an on-call engineer should check when *
 ### Runbook: Worker-ID Pool Exhaustion / ZooKeeper Session Expiry
 
 1. **Pool exhaustion (utilization alert from the table above)**: this is a **capacity-planning event**, not an active incident — see §10 for the full decision tree (datacenter/worker re-split vs. moving to a larger bit budget). The immediate action is to confirm the alert isn't caused by a **leak of stale ephemeral znodes** rather than genuine fleet growth: cross-check the `/snowflake/workers/*` child count against the actual count of running instances (the "ephemeral znode count vs. live-instance count" metric above). A mismatch where znodes > instances suggests a bug in `WorkerIdAllocator` failing to clean up, or — more likely — that ZooKeeper's session-expiry detection is itself lagging (sessions take up to the session-timeout duration to be reaped after a client disappears uncleanly).
-2. **Session-expiry alert for a specific node**: confirm the node observed `KeeperState.Expired` (§4.2's `process()` callback) and set `fenced = true`. Check the node's logs for the self-fencing message and confirm it **stopped serving `/next-id` (or equivalent) requests** between the expiry and successful re-registration.
-3. **Verify re-registration succeeded**: the node should have called `claimWorkerId()` again and received a **new** sequence number (which may differ from its previous one — this is expected and fine, since the old ephemeral znode is gone). Confirm `verifySoleOwnership()` passed (no exception in the logs).
+2. **Session-expiry alert for a specific node**. Confirm the node stopped issuing IDs on disconnection.
+3. **Recovery after expiry**. Confirm the node opened a new ZooKeeper session and claimed a worker ID before it served requests again. Check that `verifySoleOwnership()` passed.
 4. **If re-registration is failing repeatedly**: check ZooKeeper/etcd cluster health directly — a node that can't re-register is effectively down for ID generation, and depending on Model (a) vs (b), this either takes that one application instance out of rotation (Model (a) — acceptable, the rest of the fleet is unaffected) or, if this is an ID-service node in Model (b), reduces the ID service's capacity.
 5. **Investigate the root network/GC condition** that caused the session to expire in the first place — a single isolated expiry is normal fleet churn (a rolling deploy, an autoscaling event); a *cluster* of expiries around the same time across many nodes points to a ZooKeeper/etcd-side issue (leader election storm, disk I/O latency on the coordination cluster) worth its own incident review (cross-ref [`../consensus_algorithms/consensus_algorithms.md`](../consensus_algorithms/consensus_algorithms.md) for ZAB/Raft session and heartbeat internals).
 
@@ -812,12 +811,12 @@ A dashboard like this is the first thing an on-call engineer should check when *
 
 **Broken**: The initial `WorkerIdAllocator` implementation (§4.2) created its ephemeral sequential znode at startup, folded the assigned ticket into the 10-bit space (`rawSeq % 1024` — necessary, since ZooKeeper's cumulative counter climbs past 1023 within the first rolling restart), and constructed its `SnowflakeIdGenerator` — and then **never checked its ZooKeeper connection state again**. There was no `process(WatchedEvent)` handling for session expiry, no `fenced` flag, and no `verifySoleOwnership()` check that the folded slot was actually free.
 
-**Impact**: During a brief network partition between one application-server rack and the ZooKeeper ensemble — lasting about 45 seconds, longer than the configured 30-second session timeout — that rack's instance's ZooKeeper session **expired server-side**, and ZooKeeper deleted its ephemeral znode (`seq-0000000412`). The instance itself, however, had no idea: it had no watch registered for session-state changes, so it continued running, continued serving traffic, and continued calling `generator.nextId()` with `workerId = 412` exactly as before — completely unaware that, from ZooKeeper's perspective, "node 412" no longer existed. Meanwhile, the partition healed, and a routine autoscaling event spun up a brand-new instance. That new instance ran the startup handshake (§4.2) and drew ticket `seq-0000001436` — the counter never rewinds to fill the hole left by a deleted znode, it only climbs — which the allocator folded to `1436 % 1024` = **412**: the slot ZooKeeper considered vacant but that the zombie instance was in fact still using. With no `verifySoleOwnership()` check to catch it, the new instance started happily. Now **two live instances** — the original, zombie-session instance, and the newly-started one — were both calling `nextId()` with `workerId = 412`. Whenever their clocks were within the same millisecond and their sequence counters happened to align (which, at moderate load, occurs regularly), they produced **identical 64-bit IDs**. The database began rejecting roughly 1-in-several-thousand inserts with duplicate-key violations, intermittently, from two different application-server instances — a pattern that took considerable on-call time to correlate, because neither instance's own logs showed anything obviously wrong (each believed it owned `workerId = 412` and had no way to know the other did too).
+**Impact**: During a brief network partition between one application-server rack and the ZooKeeper ensemble — lasting about 45 seconds, longer than the configured 30-second session timeout — that rack's instance's ZooKeeper session **expired server-side**, and ZooKeeper deleted its ephemeral znode (`seq-0000000412`). The instance itself, however, had no idea: it had no watch registered for session-state changes, so it continued running, continued serving traffic, and continued calling `generator.nextId()` with `workerId = 412` exactly as before — completely unaware that, from ZooKeeper's perspective, "node 412" no longer existed. Meanwhile, the partition healed, and a routine autoscaling event spun up a brand-new instance. That new instance ran the startup handshake (§4.2) and drew ticket `seq-0000001436` — the counter never rewinds to fill the hole left by a deleted znode, it only climbs — which the allocator folded to `1436 % 1024` = **412**: the slot ZooKeeper considered vacant but that the zombie instance was in fact still using. The new instance started because the old claim no longer appeared among the live znodes. Now **two live instances** — the original, zombie-session instance, and the newly-started one — were both calling `nextId()` with `workerId = 412`. Whenever their clocks were within the same millisecond and their sequence counters happened to align (which, at moderate load, occurs regularly), they produced **identical 64-bit IDs**. The database began rejecting roughly 1-in-several-thousand inserts with duplicate-key violations, intermittently, from two different application-server instances — a pattern that took considerable on-call time to correlate, because neither instance's own logs showed anything obviously wrong (each believed it owned `workerId = 412` and had no way to know the other did too).
 
 **Fixed**: Three changes:
-1. **Self-fencing on session expiry**: `WorkerIdAllocator.process()` now watches for `KeeperState.Expired` and immediately sets `fenced = true` (§4.2). `currentWorkerId()` throws if `fenced`, and the application's `/next-id` (or in-process) call path checks this flag — a fenced instance **stops generating IDs entirely** rather than continuing to operate on a `workerId` ZooKeeper no longer considers reserved. The instance then re-runs `claimWorkerId()` from scratch, receiving a fresh sequence number.
-2. **Shorter session timeouts**: the ZooKeeper session timeout was reduced from 30 seconds to **10 seconds** (still comfortably above typical GC-pause durations on these JVMs, which were profiled at under 200ms p99) — shrinking the window during which a partitioned-but-still-running instance could be operating on a workerId that ZooKeeper has already reclaimed.
-3. **Startup health check verifying sole ownership**: `verifySoleOwnership()` (§4.2) is now a mandatory, **blocking** step before an instance marks itself ready to serve traffic — it lists `/snowflake/workers/*`, confirms its own znode is present and that no *other* live child folds to the same 10-bit slot, and refuses to start otherwise. This converts the kind of "two instances both think they own 412" scenario from a silent data-corruption issue into a **startup failure** that's caught immediately, with the offending instance never accepting traffic in the first place.
+1. **Self-fencing on lost connection**: Stop generation when the allocator loses its connection. Verify the existing claim on reconnect, or acquire a fresh one after expiry.
+2. **Session timeout**: A shorter timeout lets the server reclaim a slot earlier. If the old owner waits to hear about expiry, it can keep using the slot for longer. In this 45-second split, the gap grows from 15 seconds to 35 seconds with a 10-second timeout.
+3. **Startup health check verifying sole ownership**: Verify that the claim exists and that no other live znode maps to the same slot. The check cannot detect an old worker after its znode disappears.
 
 ### War Story 3: A Database-Segment ID Service Stalls Every `step` Requests Under Load — Broken, Then Fixed
 
@@ -825,7 +824,7 @@ A dashboard like this is the first thing an on-call engineer should check when *
 
 **Impact**: Under steady load, this produced a **periodic latency spike pattern**: P50 latency for `/next-id` was a healthy 0.3ms (in-memory counter increment), but **every 1000th request** took 8-15ms (a full round trip to the segment-allocation database, including its own lock acquisition for the `UPDATE`). At the ID service's throughput of roughly 5,000 requests/sec per instance, this meant a ~10ms spike occurring **5 times per second, on every instance** — individually too brief and too infrequent to trip a naive "P99 > Xms sustained" alert, but collectively enough to produce a **visible "sawtooth" pattern in the downstream callers' own latency histograms**, since whichever caller happened to land on the refill request experienced it directly. Worse, under a traffic *spike* (a flash-sale event doubling request volume), ranges were exhausted twice as fast, so refill round trips happened twice as often — and because all ID-service instances were provisioned with the same `step` and similar traffic shares, their refill events tended to **cluster in time** (all instances exhaust their ranges at roughly the same wall-clock moment under uniform load), producing synchronized bursts of database load on the `id_allocations` table precisely during the highest-traffic moments — a load-amplification feedback loop at the worst possible time.
 **Fixed**: Three changes:
-1. **Asynchronous, threshold-based pre-fetch**: instead of refilling exactly when the range is exhausted, each instance refills when its remaining range drops below a **threshold** (e.g., 10% of `step` remaining, so at `max_id - 100` for `step = 1000`) — and does so on a **background thread**, not on the request path. By the time the range is genuinely exhausted, the next range is already in hand; the database round trip happens entirely off the critical path.
+1. **Asynchronous, threshold-based pre-fetch**: Each instance starts a background refill before it exhausts its range. At 10,000 IDs/sec and a 15 ms refill, start with more than 150 IDs remaining.
 2. **Per-instance `step` jitter**: each instance's effective `step` was randomized within +/-20% of the nominal 1000 (e.g., 800-1200) at startup. This deliberately desynchronizes refill timing across instances — the "all instances refill at once" clustering became "instances refill at staggered times," smoothing the load on `id_allocations` into a roughly constant background rate instead of periodic bursts.
 3. **`step` increased for high-throughput biz types**: for `biz_type`s with sustained throughput above a threshold, `step` was increased to 10,000 — reducing refill frequency by 10x at the cost of "wasting" up to 10,000 IDs if an instance crashes mid-range (judged acceptable, since IDs need not be contiguous, only unique and roughly ordered, §4.6).
 
@@ -871,16 +870,16 @@ Three options, in increasing order of disruptiveness:
 
 1. **Re-split the datacenter/worker bits**: the 10-bit field is conventionally split 5+5 (32 datacenters x 32 workers), but nothing requires that split. If the fleet operates in, say, only 4 datacenters, re-splitting to **2-bit datacenter + 8-bit worker** (4 datacenters x 256 workers/datacenter = 1024 total — same total, but redistributed) doesn't increase the total but *does* let a single datacenter scale past 32 workers if datacenter count is genuinely small. This requires a **coordinated rollout** — every generator instance must agree on the same split, so it's a fleet-wide deploy, not a per-node change.
 2. **Borrow bits from the sequence field**: shrinking the sequence from 12 to 11 bits frees one bit for the node-ID field, doubling the address space to 2048 nodes at the cost of halving per-node-per-ms throughput to 2048 IDs/ms (2,048,000/sec theoretical) — given that §2 established throughput has enormous headroom, this is often the cheapest option in practice. Like option 1, this requires a fleet-wide coordinated change (every node's bit layout must match, or decoding becomes ambiguous).
-3. **Move to a larger ID format entirely**: if neither rebalancing nor borrowing sequence bits provides enough headroom (e.g., fleet growth toward tens of thousands of nodes, as in IoT scenarios), adopt a layout in the style of **Sonyflake** (§6) — 10ms timestamp resolution instead of 1ms (trading per-node throughput further down to 25.6K IDs/sec/node, still vastly above typical per-node demand) in exchange for a **16-bit node-ID field supporting 65,536 nodes**. This is the most disruptive option (every consumer of the ID format, including any code that parses timestamps out of IDs, must be updated) but provides headroom for an order-of-magnitude larger fleet.
+3. **Use a layout with more node bits**: if neither rebalancing nor borrowing sequence bits provides enough headroom (e.g., fleet growth toward tens of thousands of nodes, as in IoT scenarios), adopt a layout in the style of **Sonyflake** (§6) — 10ms timestamp resolution instead of 1ms (trading per-node throughput further down to 25.6K IDs/sec/node, still vastly above typical per-node demand) in exchange for a **16-bit node-ID field supporting 65,536 nodes**. This is the most disruptive option (every consumer of the ID format, including any code that parses timestamps out of IDs, must be updated) but provides headroom for an order-of-magnitude larger fleet.
 
-The decision tree, summarized: **check current utilization against the 1024-node ceiling regularly (§8's "worker-ID pool utilization" metric)**; at 80% utilization, begin planning; prefer option 1 or 2 (both stay within the existing 64-bit format, requiring only a coordinated bit-layout change) unless the fleet's growth trajectory clearly points toward needing option 3's larger address space within a planning horizon.
+The decision tree, summarized: **check current utilization against the 1024-node ceiling regularly (§8's "worker-ID pool utilization" metric)**; at 80% utilization, begin planning; use option 1 for a limit within one datacenter, option 2 to raise the fleet limit to 2,048, or option 3 for more node slots.
 
 ### Capacity Summary Table
 
 | Resource | Capacity | §2 Demand | Headroom | Binding? |
 |---|---|---|---|---|
 | Per-node throughput (realistic) | ~1-2M IDs/sec | ~500 IDs/sec/node avg | >99.95% | No |
-| Per-node throughput (theoretical) | 4,096,000 IDs/sec | ~500 IDs/sec/node avg | >99.99% | No |
+| Per-node throughput (theoretical) | 4,096,000 IDs/sec | ~500 IDs/sec/node avg | 99.9878% | No |
 | Worker-ID address space | 1024 identities | ~1,000 nodes | 2.3% | **Yes — primary constraint** |
 | Timestamp field lifetime | ~69.7 years from epoch | N/A (operational horizon) | Decades | Not yet — monitor (§8) |
 | ZK/etcd coordination ops | Cheap (startup/reconnect only) | Tens-hundreds/hour for 1,000-node fleet | Effectively unlimited | No |
@@ -959,8 +958,8 @@ A: Not for uniqueness — a clock that's "fast" relative to true time still move
 A: A persistently slow clock is less dangerous than a persistently fast one, because the correction goes the other way. NTP corrects a slow clock forward, and both a slew and a forward step are harmless here (§4.3's table). A fast clock needs a **backward** correction, and if NTP applies it as a step, `now < lastTimestamp` and the generator must wait or throw. The cost of a slow clock is ordering: this node's IDs sort slightly before IDs that other nodes made at the same moment. The operational response is the same either way: monitor NTP offset/drift per node (§8) and treat sustained non-zero drift, in either direction, as a leading indicator worth investigating before it manifests as a step correction.
 
 **Q: The fleet needs to scale from 1,000 to 1,500 nodes — walk through what breaks and how you'd fix it.**
-**Short:** The 1,025th live node finds every slot taken and must fail to start, so re-split the datacenter and worker bits, borrow a sequence bit for 2048 IDs, or move to a Sonyflake-style 16-bit node field.
-A: Nothing breaks gradually — it's a hard wall at 1024 worker-ID identities (§10). At 1,000 nodes you have 24 spare identities (2.3% headroom); at 1,500 nodes, the 1,025th *concurrently live* node finds every slot in `[0, 1023]` already held, so `claimWorkerId()` (§4.2) sees a live-znode count above capacity — or its folded slot already occupied — and must **fail that node's startup outright** rather than silently sharing a `workerId` with a running node. The fix is one of §10's three options: re-split the datacenter/worker bit allocation if the fleet's actual datacenter count is small (option 1), borrow a bit from the sequence field to go from 1024 to 2048 identities at the cost of halving per-node throughput — which §2 established has enormous headroom to spare (option 2), or move to a Sonyflake-style 16-bit node-ID layout for headroom into the tens of thousands (option 3, most disruptive). The §8 "worker-ID pool utilization" metric crossing 80% should trigger this planning *before* the 1500th node's deploy fails.
+**Short:** A 10-bit field holds only 1,024 workers, so add a node bit from the sequence field or use a layout with more node bits.
+A: Nothing breaks gradually — it's a hard wall at 1024 worker-ID identities (§10). At 1,000 nodes you have 24 spare identities (2.3% headroom); at 1,500 nodes, the 1,025th *concurrently live* node finds every slot in `[0, 1023]` already held, so `claimWorkerId()` (§4.2) sees a live-znode count above capacity — or its folded slot already occupied — and must **fail that node's startup outright** rather than silently sharing a `workerId` with a running node. Borrow a sequence bit for 2,048 identities at half the sequence throughput, or use a Sonyflake-style layout with a 16-bit node field. A different datacenter split still has at most 1,024 slots. The §8 "worker-ID pool utilization" metric crossing 80% should trigger this planning *before* the 1500th node's deploy fails.
 
 **Q: How is this design different for the embedded-library model versus the dedicated-service model, operationally?**
 **Short:** The embedded model needs a worker ID for every app instance, while a dedicated service needs IDs only for its few nodes but adds a network hop and a shared dependency to every call.
@@ -975,8 +974,8 @@ A: Make the clock source an injectable seam — the companion file's `protected 
 A: Not necessarily, and this question is really testing whether the candidate over-generalizes "Snowflake is the answer." Event logs benefit enormously from time-ordered IDs (§5) — range scans by time are the dominant access pattern, and B-tree locality matters at the volumes event logs typically reach. User account IDs are looked up by exact value, essentially never by range, and are typically far lower volume — UUIDv4 (§4.4) is perfectly adequate, and its lack of any encoded information (no node identity, no creation time) is arguably a *feature* for account IDs, which are sometimes exposed externally and ideally shouldn't leak operational metadata (which datacenter/node created this account, and roughly when) the way a Snowflake ID would. The right framing: pick the ID scheme per use case based on the read pattern and what (if anything) the ID is allowed to reveal, not as a single fleet-wide standard applied uniformly.
 
 **Q: A batch job running on 8 parallel worker nodes generates 10 million IDs, then bulk-inserts all of them into a table with a Snowflake-ID primary key. The insert is much slower than expected, and index fragmentation metrics spike. What went wrong?**
-**Short:** The batch job interleaved IDs from eight nodes, so inserts jumped across the key range and split pages like random keys, and sorting the IDs before the bulk insert fixes it.
-A: The IDs themselves are correctly time-ordered *within* each of the 8 nodes, but the **bulk-insert order interleaved IDs from all 8 nodes** — e.g., row 1 might carry node-3's ID for timestamp T, row 2 node-7's ID for timestamp T, row 3 node-3's ID for T+1, and so on, in whatever order the batch job happened to collect results. From the B-tree's perspective, this insert sequence is only "locally" sorted in short runs, not globally — every few rows the next ID jumps to a different node's numeric range, causing page splits at close to the random-UUID rate (§5's "~1 split per ~80 inserts") rather than the time-ordered rate (~1 per ~4000). The fix is **not** to change the ID scheme — it's to sort the 10 million IDs numerically before the bulk insert (or use a bulk-load path like `COPY` followed by a single reindex), restoring the monotonic insert order that gives time-ordered IDs their B-tree benefit in the first place. K-ordering is a property of the *IDs*; realizing its benefit requires the *insertion order* to respect it too.
+**Short:** If the loader interleaves worker batches out of ID order, sorting by ID can restore insert locality.
+A: Check the loader's insert order. For example, a worker block can end at time T+1 before a second block starts at T. That sends inserts back to earlier keys. Rows at time T followed by rows at T+1 already sort by timestamp. If the input is out of order, sort by ID before loading.
 
 **Q: How does this design's "no central bottleneck" claim hold up if every one of 1,000 nodes restarts simultaneously — say, during a fleet-wide rolling restart triggered by a critical security patch?**
 **Short:** Each restart claims a worker ID on its own, so the limit is ZooKeeper or etcd write throughput, which absorbs 1,000 claims in seconds as a one-time spike and not a steady bottleneck.

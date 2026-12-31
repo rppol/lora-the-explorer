@@ -159,17 +159,13 @@ by `1/t` (heavier weight when fewer tokens are masked, since each masked token t
 "surprise"). This is provably an upper bound (ELBO) on the negative log-likelihood of the data —
 not an exact likelihood, unlike AR models where the chain rule gives an exact factorization.
 
-**Read it like this.** "Hide a random fraction `t` of the tokens, score the model only on the ones
-you hid, then multiply the penalty by `1/t` so a gentle 15%-masked example counts exactly as much
-as a brutal 90%-masked one."
-
-The `1/t` looks like a tuning hack and is not. It is the term that makes every noise level
-contribute equal gradient signal, which is what lets a single model serve every step of the
-sampling loop.
+At mask probability `t`, score only masked positions and multiply by `1/t`. The expected
+mask count is `tL`. If mean loss per masked token stays fixed, the weighting cancels this count
+factor in expectation.
 
 | Symbol | What it is |
 |--------|------------|
-| `E_{t ~ U(0,1)}` | Average over a masking ratio drawn uniformly. Every training batch picks its own `t` |
+| `E_{t ~ U(0,1)}` | Average over a masking ratio drawn uniformly. LLaDA draws one `t` per sequence |
 | `x_0 ~ data` | A clean sequence from the corpus |
 | `x_t ~ q(x_t \| x_0, t)` | One random corruption of it at level `t` — the coin flips of §3.1 |
 | `sum_{i : x_t^i = [MASK]}` | Sum over masked positions only. Unmasked positions contribute nothing |
@@ -180,29 +176,25 @@ sampling loop.
 pretraining length is `L = 4096`:
 
 ```
-  t = 0.15 :  masked positions  = 0.15 x 4096  =  614
+  t = 0.15 :  example mask count = 614 (expectation: 614.4)
               raw sum           = ce x 614
-              weight            = 1 / 0.15     = 6.67
-              weighted loss     = ce x 614  x 6.67  =  ce x 4093
+              weight            = 1 / 0.15
+              weighted loss     = ce x 614 / 0.15 = ce x 4,093.33
 
-  t = 0.90 :  masked positions  = 0.90 x 4096  = 3686
+  t = 0.90 :  example mask count = 3,686 (expectation: 3,686.4)
               raw sum           = ce x 3686
-              weight            = 1 / 0.90     = 1.11
-              weighted loss     = ce x 3686 x 1.11  =  ce x 4096
+              weight            = 1 / 0.90
+              weighted loss     = ce x 3,686 / 0.90 = ce x 4,095.56
 
-  Both land on ce x ~4096 = ce x L.
-  The 1/t cancels the t x L masked count, so the loss magnitude is the
-  same whichever t the batch happened to draw.
+  The weights give ce x 4,096 in expectation if ce stays fixed.
 ```
 
 **What breaks without the `1/t`.** Drop the weight and the raw sums are `ce x 614` versus
-`ce x 3686` — heavily-masked batches would contribute `3686 / 614 = 6.0x` the gradient of
-lightly-masked ones, purely because more positions were summed. Training would then optimize almost
+`ce x 3686` — with the same mean loss per masked token, the larger mask gives about six times the raw loss sum. Training would then optimize almost
 exclusively for the high-`t` regime (guessing text from near-total masking) and neglect the low-`t`
 regime, which is where the *final* denoising steps operate. The sampler would inherit a model that
 is good at the start of the loop and weak at the finish — visible as tokens committed late being
-worse than tokens committed early. The `1/t` is what keeps the model uniformly competent across the
-whole trajectory it will later be asked to walk.
+worse than tokens committed early. The weighting reduces the effect of mask count on the training loss.
 
 ### 3.4 The "Any-Order Autoregressive" Equivalence
 
@@ -219,7 +211,7 @@ generative model with a tractable ELBO and a well-defined sampling procedure.)
 `T` is a **free inference-time hyperparameter**, independent of `L` (unlike AR, where the number of
 forward passes is *always* `L`). Typical production configurations use `T` in the range of `8` to
 `64` for sequences of `128`-`1024` tokens — i.e., `T << L`. Each step's compute cost is one full
-forward pass over the *entire* sequence (`O(L)` attention), so total compute is roughly
+forward pass over the *entire* sequence (`O(L^2)` attention), so total compute is roughly
 `O(T x L^2)` for the diffusion model vs. `O(L)` sequential passes each costing `O(L)` amortized via
 KV-cache for AR — the diffusion model trades sequential *latency* for parallel *throughput*.
 
@@ -524,7 +516,7 @@ DIFFUSION DECODING (naive KV-cache INVALID):
 ### 6.1 Forward Corruption Process
 
 ```python
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import torch
 from torch import Tensor
 
@@ -540,8 +532,6 @@ class NoiseSchedule:
         if self.kind == "linear":
             return t
         if self.kind == "cosine":
-            # Spends more "time" near t=0 and t=1; improves sample quality
-            # for a fixed step budget T (borrowed from image diffusion).
             return 1.0 - torch.cos(t * torch.pi / 2.0)
         raise ValueError(f"unknown schedule: {self.kind}")
 
@@ -642,10 +632,10 @@ def masked_diffusion_loss(
     return weighted_loss.mean()
 ```
 
-**Concrete numbers**: for a batch with `t=0.15` (15% masked) on a 4096-token sequence, roughly 614
+**Concrete numbers**: for a sequence with `t=0.15` (15% masked) on a 4096-token sequence, roughly 614
 positions contribute to the loss per sequence, each up-weighted by `1/0.15 ≈ 6.67`; for `t=0.9`
 (90% masked, ~3686 positions), each is weighted by `1/0.9 ≈ 1.11`. The importance weighting keeps
-the *expected* gradient magnitude roughly constant across the full range of `t`.
+the number of masked positions from dominating the loss across the range of `t`.
 
 ### 6.3 Reverse Sampling with Confidence-Based Remasking
 
@@ -654,7 +644,7 @@ the *expected* gradient magnitude roughly constant across the full range of `t`.
 class DiffusionSampler:
     model: "torch.nn.Module"
     num_steps: int = 32          # T -- inference-time knob, T << L typically
-    schedule: NoiseSchedule = NoiseSchedule(kind="cosine")
+    schedule: NoiseSchedule = field(default_factory=NoiseSchedule)
 
     @torch.no_grad()
     def sample(self, length: int, batch_size: int = 1, device: str = "cuda") -> Tensor:
@@ -662,22 +652,17 @@ class DiffusionSampler:
         is_masked = torch.ones_like(x, dtype=torch.bool)
 
         for step in range(self.num_steps):
-            t = 1.0 - step / self.num_steps           # decreases T -> 0
-            t_tensor = torch.full((batch_size,), t, device=device)
-
             logits = self.model(x)                     # (B, L, V) full fwd pass
             probs = F.softmax(logits, dim=-1)
             top_prob, top_token = probs.max(dim=-1)     # (B, L) each
 
-            # Fraction of CURRENTLY-MASKED positions to unmask this step.
-            # A cosine schedule front-loads fewer commits early, more later.
-            unmask_frac = self._unmask_fraction(step)
+            target = self._mask_target(length, step, self.num_steps)
 
             for b in range(batch_size):
                 masked_idx = is_masked[b].nonzero(as_tuple=True)[0]
-                if masked_idx.numel() == 0:
+                k = masked_idx.numel() - target
+                if k <= 0:
                     continue
-                k = max(1, int(unmask_frac * masked_idx.numel()))
 
                 # Confidence-based selection: commit the k most-confident
                 # masked predictions; leave the rest masked for next step.
@@ -690,26 +675,20 @@ class DiffusionSampler:
 
         return x
 
-    def _unmask_fraction(self, step: int) -> float:
-        # Cosine-derived schedule: ~1/T early, ramping up toward the end so
-        # that "easy" tokens resolve first and "hard" tokens benefit from
-        # maximal resolved context.
-        t = 1.0 - step / self.num_steps
-        t_next = 1.0 - (step + 1) / self.num_steps
-        return max(0.0, self.schedule.mask_prob(torch.tensor(t)).item()
-                        - self.schedule.mask_prob(torch.tensor(t_next)).item())
+    def _mask_target(self, length: int, step: int, steps: int) -> int:
+        t_next = 1.0 - (step + 1) / steps
+        return round(length * self.schedule.mask_prob(torch.tensor(t_next)).item())
 ```
 
-**Concrete numbers**: for `L=256`, `T=32`, the schedule above commits roughly 8 tokens per step on
-average — but with confidence-based selection, early steps (high `t`) might commit only 2-4
-high-confidence tokens (e.g., punctuation, common function-call boilerplate), while later steps
-commit more as context fills in. LLaDA reports that **`T = L` (one token per step, fully greedy)
+**Concrete numbers**: for `L=256`, `T=32`, a linear schedule commits 8 tokens per step. The
+default cosine schedule commits about 13 at the first step and almost none at the last.
+Confidence only picks which positions get committed, for example punctuation and boilerplate
+first. LLaDA reports that **`T = L` (one token per step, fully greedy)
 recovers AR-equivalent quality**, while `T = L/8` loses only 1-3 percentage points on most
 benchmarks — this `8x` reduction in forward passes is the source of the throughput gains.
 
-**The idea behind it.** "How many positions to commit this step is just the drop in the schedule's
-masking probability between this step's `t` and the next one — and those drops necessarily add up
-to `1.0`, so exactly `L` positions get committed no matter which schedule shape you pick."
+Compute the target mask count from the next mask probability times the original length.
+Commit the difference between the actual and target counts. The last target is zero.
 
 That invariant is the useful part. The schedule cannot change *how many* tokens get produced in
 total; it only redistributes them across the `T` steps. Choosing a schedule is choosing pacing, not
@@ -721,8 +700,8 @@ budget.
 | `step` | Loop counter, `0` to `T-1` |
 | `t = 1.0 - step/T` | Current noise level, walking down from `1.0` (all masked) toward `0.0` (clean) |
 | `t_next` | The noise level after this step, one notch lower |
-| `unmask_frac` | `mask_prob(t) - mask_prob(t_next)` — the slice of the sequence this step is responsible for resolving |
-| `k` | `unmask_frac x` (positions still masked). The actual count committed, chosen by confidence |
+| `target` | Rounded product of the next mask probability and the original length |
+| `k` | Current mask count minus the target |
 
 **Walk one example.** The linear schedule, where `mask_prob(t) = t`, makes the arithmetic exact —
 `L = 256`, `T = 32`:
@@ -883,7 +862,7 @@ positions get committed first (§6.3) — over-guided runs commit aggressively a
 | Schedule | Behavior | Effect on Sample Quality at Fixed `T` |
 |---|---|---|
 | Linear | `mask_prob(t) = t` | Baseline; simple, used by early D3PM/LLaDA experiments |
-| Cosine | Spends more steps near `t≈0` and `t≈1` | Improves sample quality for a fixed `T` (borrowed from image diffusion DDPM/DDIM literature); LLaDA's production sampler uses this |
+| Cosine | Mask probability changes more slowly near `t=0` and faster near `t=1` | The example uses `1 - cos(pi*t/2)`; Section 6.1 gives LLaDA’s linear training schedule |
 | Absorbing (mask) transition | Corrupted positions are always `[MASK]` — trivially identifiable | Easier learning signal; dominant choice for text |
 | Uniform (random-token) transition | Corrupted positions look like valid tokens | Harder — model must detect *and* fix corruption; rarely used alone for LLM-scale text |
 
@@ -969,15 +948,15 @@ class BrokenDiffusionServer:
 ```python
 # FIX (general case): recompute the full forward pass every step. This is
 # correct but means per-step cost is O(L^2), not O(L) like AR's amortized cost.
-# Accept this -- the throughput win comes from T << L steps total, not from
-# cheap individual steps.
+# Accept this -- any throughput gain comes from T << L steps total, not from
+# cheap individual steps. Measure wall-clock time.
 
 class CorrectDiffusionServer:
     def __init__(self, model):
         self.model = model
 
     def step(self, x_t):
-        # Full forward pass, no cache. Correct, and still net-faster than AR
+        # Full forward pass without a KV cache.
         # for L >> T because total work is O(T * L^2) vs AR's O(L^2) amortized
         # to O(L) per step but L steps total -> O(L^2) total too, with the
         # crucial difference that diffusion's T steps can target T << L.
@@ -1105,9 +1084,9 @@ An ELBO (Evidence Lower BOund) is a quantity that's provably ≤ the true log-li
 Given the current sequence `x_t` (a mix of resolved tokens and `[MASK]` placeholders) and the current noise level `t`: (1) run one full bidirectional transformer forward pass over `x_t`, producing a probability distribution over the vocabulary for *every* position (including already-resolved ones, though those are typically ignored); (2) for each currently-masked position, take the model's max-probability token and its confidence (that max probability); (3) rank masked positions by confidence and select the top fraction (determined by the noise schedule, §8.2) to "commit" — replace `[MASK]` with the predicted token; (4) leave the remaining masked positions as `[MASK]`; (5) decrement `t` and repeat. After `T` steps, either all positions are resolved or any stragglers are force-committed on the final step.
 
 **Q6: How does Mercury achieve >1,000 tokens/sec — what's the architectural reason, not just "it's diffusion"?**
-**Short:** Mercury's speed comes from needing only 16-32 full-sequence passes versus AR's 256 sequential decodes, since the step-count reduction outweighs each pass's higher O(L^2) cost.
+**Short:** Mercury's speed comes from needing only 16-32 full-sequence passes versus AR's 256 sequential decodes, which can outweigh each pass's higher O(L^2) cost.
 
-The throughput gain comes from the ratio `L / T`: for a 256-token completion generated in `T=16-32` steps, Mercury performs 16-32 full-sequence forward passes total, versus an AR model's 256 sequential decode passes. Even though each diffusion forward pass is more expensive per-pass (`O(L^2)` bidirectional attention vs. AR's `O(L)` amortized incremental decode), the *step count* reduction of roughly `8-16x` dominates for the sequence lengths typical of IDE autocomplete (tens to a few hundred tokens), where AR's per-step KV-cache overhead and kernel-launch latency are a significant fraction of total time. Mercury specifically targets this regime (short, structured completions) rather than long-form generation, where the `O(L^2)` per-step cost would eventually dominate.
+The throughput gain comes from the ratio `L / T`: for a 256-token completion generated in `T=16-32` steps, Mercury performs 16-32 full-sequence forward passes total, versus an AR model's 256 sequential decode passes. Even though each diffusion forward pass is more expensive per-pass (`O(L^2)` bidirectional attention vs. AR's `O(L)` amortized incremental decode), 8 to 16 times fewer sequential passes can lower latency for short IDE completions. Measure the wall-clock effect with the target model and hardware. Mercury specifically targets this regime (short, structured completions) rather than long-form generation, where the `O(L^2)` per-step cost would eventually dominate.
 
 **Q7: What's the relationship between D3PM, SEDD, and LLaDA — is LLaDA "just SEDD at scale"?**
 **Short:** D3PM defined the discrete-diffusion ELBO, SEDD's score-entropy objective closed much of the perplexity gap, and LLaDA proved that objective scales to 8B parameters.
@@ -1302,12 +1281,13 @@ class AdaptiveDiffusionSampler(DiffusionSampler):
             probs = F.softmax(logits, dim=-1)
             top_prob, top_token = probs.max(dim=-1)
 
-            unmask_frac = self._unmask_fraction(step)
+            target = self._mask_target(length, step, self.max_steps)
             masked_idx = is_masked[0].nonzero(as_tuple=True)[0]
             if masked_idx.numel() == 0:
                 break
-
-            k = max(1, int(unmask_frac * masked_idx.numel()))
+            k = masked_idx.numel() - target
+            if k <= 0:
+                continue
             confidences = top_prob[0, masked_idx]
             top_k_conf, top_k_local = confidences.topk(k)
             commit_idx = masked_idx[top_k_local]

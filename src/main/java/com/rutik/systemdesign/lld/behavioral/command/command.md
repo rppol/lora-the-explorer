@@ -272,7 +272,7 @@ sequenceDiagram
 
 1. **Not capturing pre-execution state** — `undo()` is useless if the command didn't save the original state before `execute()` mutated it.
 
-2. **Confusing Command with Strategy** — Strategy replaces an algorithm. Command encapsulates an operation. A command has `execute()` + `undo()`; a strategy just has one method.
+2. **Confusing Command with Strategy** — Strategy replaces an algorithm. Command encapsulates an operation. A command provides an execution method and may also support undo.
 
 3. **Receiver doing too much** — commands should be thin wrappers; the receiver holds business logic. If commands are fat with logic, they become untestable.
 
@@ -524,15 +524,15 @@ public final class DeleteTextCommand implements DocumentCommand {
 ### Anti-Pattern 2: Fat Command with Business Logic (500-line execute())
 
 ```java
-// BROKEN — Command implements 500 lines of business logic inline.
+// BROKEN EXCERPT: The command puts business logic inside execute().
 // Unit-testing requires constructing the entire command with all its dependencies.
 // The Command layer now owns domain rules that belong in a domain service.
 
-public class ProcessOrderCommand implements DocumentCommand {
-    private final Order order;
-    private final InventoryService inventory;
-    private final BillingService billing;
-    private final NotificationService notifications;
+public abstract class ProcessOrderCommand implements DocumentCommand {
+    private Order order;
+    private InventoryService inventory;
+    private BillingService billing;
+    private NotificationService notifications;
     // ...
 
     @Override
@@ -598,7 +598,7 @@ public class DocumentCommandInvoker {
 ```
 
 ```java
-// FIX — ring buffer capped at MAX_HISTORY; compact to a snapshot when full.
+// FIX — ring buffer capped at MAX_HISTORY; save a snapshot of the current state before applying the incoming edit.
 // Users rarely need more than 50 undo steps; 1000 is a generous upper bound.
 
 public class DocumentCommandInvoker {
@@ -609,7 +609,6 @@ public class DocumentCommandInvoker {
     public void execute(DocumentCommand cmd) {
         if (undoStack.size() == MAX_HISTORY) {
             undoStack.pollLast();   // evict oldest command (tail; push() adds at the head)
-            // Optionally: trigger async snapshot so oldest state is still recoverable from DB
             snapshotService.persistSnapshotAsync(documentId, currentState());
         }
         cmd.execute(editor);
@@ -651,7 +650,7 @@ Side-by-side comparison: [Chain of Responsibility vs Command](../../pattern_comp
 
 | Pattern | Key Difference |
 |---------|---------------|
-| **Strategy** | Strategy replaces an interchangeable algorithm (how to do something). Command encapsulates a complete request (what to do, to whom, and how to undo). |
+| **Strategy** | Strategy replaces an interchangeable algorithm (how to do something). Command encapsulates a request. Some commands also support undo. |
 | **Chain of Responsibility** | CoR routes a request to the right handler. Command encapsulates the request itself. They are complementary: CoR can route Command objects. |
 | **[Memento](../memento/memento.md)** | Memento captures state for undo. Command captures the operation for undo. They work together — Command triggers an action, Memento saves state to reverse it. |
 | **Observer** | Observer notifies multiple listeners reactively. Command is a proactive, parameterizable action request. |

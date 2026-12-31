@@ -49,7 +49,7 @@ The mental model has three nested loops:
 
 1. **Outer loop (humans):** engineers open PRs that change YAML in Git. Merge = intent.
 2. **Middle loop (ArgoCD/Flux):** the controller diffs Git vs. live cluster state every reconcile interval, and `Synced`/`OutOfSync` is a first-class status.
-3. **Inner loop (Argo Rollouts/Flagger):** for one Deployment being updated, a rollout controller shifts 5% → 25% → 50% → 100% of traffic, pausing at each step to run *metric analysis*. A bad p99 or error-rate spike triggers automatic rollback in seconds.
+3. **Inner loop (Argo Rollouts/Flagger):** for one Deployment being updated, a rollout controller shifts 5% → 25% → 50% → 100% of traffic, using timed pauses while a background analysis checks p99 latency and error rate. The analysis can stop or abort the rollout.
 
 ```mermaid
 flowchart TD
@@ -93,7 +93,7 @@ See also: [Design a Kubernetes Fleet Upgrade Program](design_kubernetes_fleet_up
 - **FR1 — Declarative delivery:** Every workload across all clusters is described by manifests in Git. Applying a change = merging a PR. No out-of-band `kubectl edit`.
 - **FR2 — Multi-cluster fan-out:** A single platform team manages **50 clusters** (dev/staging/prod × regions) hosting **500 applications**. New clusters onboard by adding one config entry, not by hand-registering 500 apps.
 - **FR3 — App-of-apps / templated generation:** Apps are generated, not hand-written per cluster. Adding a region must not require copying 500 `Application` manifests.
-- **FR4 — Sync ordering:** Within an app, resources apply in waves (CRDs → namespaces → DB migrations → Deployments → ingress). DB migration Jobs must complete before the new pods roll.
+- **FR4 — Sync ordering:** Within an app, PreSync migration Jobs complete before Sync resources apply. Sync waves put CRDs before their custom resources and workloads before ingress.
 - **FR5 — Progressive delivery:** Production deploys are canary or blue-green with **metric-driven promotion** (error rate, p99 latency, custom SLIs). No "deploy to 100% and pray."
 - **FR6 — Automated rollback:** On SLO breach during a canary, the system aborts and restores the previous version **without human action**.
 - **FR7 — Drift detection & self-heal:** Manual changes to live objects are detected within one reconcile cycle and (optionally) auto-reverted.
@@ -111,7 +111,7 @@ See also: [Design a Kubernetes Fleet Upgrade Program](design_kubernetes_fleet_up
 | Drift detection latency | < 1 reconcile interval (≤ 180s) |
 | Controller availability | 99.95% (HA, sharded) |
 | Audit | 100% of state changes traceable to a Git commit + author |
-| Blast radius | A bad release reaches ≤ 5% of prod traffic (the first canary step) before the metric gate can abort |
+| Blast radius | Start at 5% of production traffic and check metrics during the first pause |
 
 ### Out of Scope
 
@@ -184,10 +184,11 @@ Metric stability sanity check: at 5% traffic, a service doing 2,000 req/s sends 
 poll-only:  2,000 apps × (1 git ls-remote / 180s) = 11 ls-remote/sec against Git host
             → Git host sees ~960k requests/day just for change detection
 webhook:    Git push → ArgoCD webhook → reconcile only the affected app
-            → change-detection requests ≈ number of pushes (~300/day) — a 3000× reduction
+            → ~300 webhook deliveries/day, plus fallback polls
+fallback:   2,000 apps × (86,400s / 300s) = 576,000 poll checks/day in this model
 ```
 
-Conclusion: **webhook is mandatory at this scale**; polling is the safety-net fallback (lengthen to 300s).
+Webhooks reduce detection latency. Polling every 300 seconds covers missed deliveries.
 
 ---
 
@@ -261,7 +262,7 @@ flowchart TD
     class ClusterEU,ClusterMore frozen
 ```
 
-*CI pushes only an image tag into Git; ArgoCD's control plane renders and diffs against all 50 clusters via webhook (under 60s) or a 300s poll fallback, and inside each cluster the Argo Rollouts controller shifts canary traffic in steps gated by a Prometheus query — pass promotes, fail rolls back to the untouched stable ReplicaSet.*
+*CI pushes only an image tag into Git; ArgoCD's control plane renders and diffs against all 50 clusters via webhook (under 60s) or a 300s poll fallback, and inside each cluster the Argo Rollouts controller shifts canary traffic in steps gated by a Prometheus query . Pause timers advance the weight unless analysis stops the rollout.*
 
 ### Component inventory
 
@@ -285,7 +286,7 @@ flowchart TD
 3. repo-server renders the manifests (Kustomize overlay for that env) and returns them to the controller shard that owns the target cluster.
 4. The controller diffs rendered manifests against live cluster state. If `OutOfSync`, it applies in **sync-wave order**, running pre-sync hooks (DB migration Job) first.
 5. The applied `Rollout` spec change triggers the Argo Rollouts controller in the target cluster, which spins a canary ReplicaSet and shifts 5% of traffic.
-6. At each pause, an `AnalysisRun` queries Prometheus for error-rate and p99. **Pass → next step. Fail → abort, scale canary to 0, route 100% back to stable.**
+6. A background `AnalysisRun` queries Prometheus for error rate and p99 latency. The timer advances each pause if analysis has not stopped the rollout.
 7. On full promotion the canary becomes stable; ArgoCD now reports `Synced/Healthy`.
 
 Multi-region topology and cross-cluster routing detail lives in [`cross_cutting/multi_cluster_networking.md`](cross_cutting/multi_cluster_networking.md).
@@ -444,8 +445,7 @@ spec:
           query: |
             sum(rate(http_requests_total{job="payments",code!~"5.."}[2m]))
             / sum(rate(http_requests_total{job="payments"}[2m]))
-      # PROBLEM 2: no successCondition AND no failureCondition
-      # → the AnalysisRun can NEVER fail. It always reports Successful.
+      # PROBLEM 2: no condition checks the metric value.
 ```
 
 Two defects:
@@ -519,7 +519,7 @@ spec:
               by (le))
 ```
 
-Now the rollout is metric-gated: the background `AnalysisRun` measures every 30s for the life of the rollout, and the **third** measurement below 95% success **or** above 500ms p99 fails the metric (`failureLimit: 2` tolerates two), aborting the rollout, scaling the canary to 0, and routing 100% back to stable — all without human action. Worst case that is three 30s intervals ≈ 90s from first breach to abort, inside NFR6's 2-minute rollback. The query reads only `payments-canary`, the Service that Rollouts points at the canary pods, and the Prometheus Operator uses the Service name as the `job` label. A query over all payments pods hides the fault: at 5% weight a canary that fails every request still gives 95% success, which is not below 0.95 and not 0.99 either, so the rollout only pauses and does not abort. A value between the two limits, such as 97%, matches neither condition. That measurement is `Inconclusive`, and because `inconclusiveLimit` defaults to 0 the rollout pauses until a person decides. Note `failureLimit` counts failures *cumulatively* across the run, not consecutively, so a flapping metric still trips it; `consecutiveErrorLimit` is the separate knob for provider errors (Prometheus unreachable).
+The background `AnalysisRun` starts at step index 1, the first pause at 5%, and measures every 30s. In that run, the **third** measurement below 95% success **or** above 500ms p99 fails the metric (`failureLimit: 2` tolerates two). On abort, Rollouts scales the canary to 0, routing 100% back to stable. Once analysis starts, a sustained breach can take up to three 30s intervals ≈ 90s from first breach to abort, plus query and controller time. Here the first breach is when the query result crosses the failure threshold. The 2m query window can delay that crossing after the incident starts. The query reads only `payments-canary`, the Service that Rollouts points at the canary pods, and the Prometheus Operator uses the Service name as the `job` label. A query over all payments pods hides the fault: at 5% weight a canary that fails every request still gives 95% success, which is not below 0.95 and not 0.99 either, so the rollout only pauses and does not abort. A value between the two limits, such as 97%, matches neither condition. That measurement is `Inconclusive`, and because `inconclusiveLimit` defaults to 0 the rollout pauses until a person decides. Note `failureLimit` counts failures *cumulatively* across the run, not consecutively, so a flapping metric still trips it; `consecutiveErrorLimit` is the separate knob for provider errors (Prometheus unreachable).
 
 <!-- clip third-bad-reading-aborts-the-canary -->
 
@@ -533,31 +533,33 @@ stateDiagram-v2
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    [*] --> Weight5
-    state "5% canary + analyze" as Weight5
+    [*] --> SetWeight5
+    state "Set 5% canary weight" as SetWeight5
+    state "5% canary pause + analyze" as Weight5
+    SetWeight5 --> Weight5: start analysis at step index 1
     state "25% canary + analyze" as Weight25
     state "50% canary + analyze" as Weight50
     state "100% canary" as Weight100
     state "Aborted<br/>scale to 0, restore stable" as Aborted
     state "Healthy<br/>Synced" as Healthy
 
-    Weight5 --> Weight25: pass, 5m window
+    Weight5 --> Weight25: 5m pause ends
     Weight5 --> Aborted: 3rd failed measurement
-    Weight25 --> Weight50: pass, 5m window
+    Weight25 --> Weight50: 5m pause ends
     Weight25 --> Aborted: 3rd failed measurement
-    Weight50 --> Weight100: pass, 5m window
+    Weight50 --> Weight100: 5m pause ends
     Weight50 --> Aborted: 3rd failed measurement
     Weight100 --> Healthy: promote
 
     Healthy --> [*]
     Aborted --> [*]
 
-    class Weight5,Weight25,Weight50,Weight100 mathOp
+    class SetWeight5,Weight5,Weight25,Weight50,Weight100 mathOp
     class Healthy train
     class Aborted lossN
 ```
 
-*The FIX turns each canary step into a gated state transition: the third `failureCondition` breach at any weight aborts to the untouched stable ReplicaSet in under 2 minutes (NFR6), while the BROKEN version had no such gate and could only ever reach Healthy. A measurement between the two limits pauses the rollout for a person, which the diagram leaves out.*
+*Background analysis starts at the first pause, at 5% canary weight. Once it starts, the third failed reading of either metric aborts the rollout. A measurement between the two limits pauses the rollout for a person.*
 
 ### 4.4 Drift detection & self-heal — BROKEN → FIX (the PVC-deleting prune)
 
@@ -651,7 +653,7 @@ func (c *Controller) reconcile(app *Application) {
 
 - **Choice:** Canary with metric analysis for stateless web apps; blue-green for apps that need all users on one version at once (schema changes still use expand-contract).
 - **Alternatives:** Pure blue-green everywhere, or recreate.
-- **Rationale:** Canary limits blast radius to the first step, ≤ 5% (NFR), and gives gradual metric signal; blue-green doubles capacity cost but gives instant rollback.
+- **Rationale:** Canary starts at 5% and collects metrics as traffic grows. Blue-green keeps both environments ready for a traffic switch.
 - **Consequences:** Canary needs a traffic router (Istio/Gateway API) and good SLIs; blue-green needs 2× capacity during the cutover window.
 
 ### Decision 5 — Self-heal ON vs. OFF
@@ -806,7 +808,7 @@ Export Argo Rollouts' own `/metrics`: `rollout_info` (carries the `phase` label)
 
 ## 9. Common Pitfalls & War Stories
 
-1. **The non-failing canary (anonymized fintech, ~$180k).** A team shipped the §4.3 BROKEN config — analysis template with no `failureCondition`. A release that returned 100% HTTP 500 on the payments path walked its two 60s time-based pauses to 100% traffic in 2 minutes and sat there for another 6 while on-call diagnosed it. **Impact:** ~8 min of total payment-API outage, ~$180k in failed transactions and ~6,000 affected checkouts. Root cause: AnalysisRun always `Successful` with no condition. Fix: mandatory `failureCondition` lint in CI; added `failureLimit: 2`.
+1. **The canary without analysis (anonymized fintech, ~$180k).** A team shipped the §4.3 BROKEN config, which never starts an analysis. A release that returned 100% HTTP 500 on the payments path walked its two 60s time-based pauses to 100% traffic in 2 minutes and sat there for another 6 while on-call diagnosed it. **Impact:** ~8 min of total payment-API outage, ~$180k in failed transactions and ~6,000 affected checkouts. Root cause: the Rollout never references the AnalysisTemplate. Fix: CI checks for the template reference and its metric conditions.
 
 2. **Prune ate the database (anonymized SaaS, 90 min downtime).** `prune: true` plus a PVC hand-applied during an incident from a copy of the app's own manifest. This ArgoCD tracked by label, so the copy carried the tracking label and counted as extraneous; the next reconcile pruned it with `reclaimPolicy: Delete`, destroying a 40 GB Postgres volume. **Impact:** 90 min restore from snapshot, ~12,000 users degraded. Fix: `Prune=false` annotation on all PVCs + `reclaimPolicy: Retain` (see §4.4).
 
@@ -882,10 +884,10 @@ Pull keeps cluster credentials out of CI, enables continuous drift detection, an
 ApplicationSet with generators. A matrix generator crosses a `clusters` generator (every cluster matching a label selector) with a `list` or `git` generator (the overlay paths), templating one `Application` per combination. Onboarding a new cluster is then a one-line label on the cluster secret, and ApplicationSet materializes all relevant apps automatically — satisfying the "new region without 500 PRs" requirement.
 
 **Q3. What makes a canary actually safe, beyond just shifting traffic gradually?**
-The metric gate. Shifting 5% → 100% with time-based pauses alone promotes broken releases on schedule (the §4.3 BROKEN case). Safety comes from an AnalysisTemplate with explicit `successCondition` *and* `failureCondition`, a `failureLimit` to ignore single noisy scrapes, enough requests per window for statistical significance, and traffic routing wired so abort actually resets weights. Without the failure condition the AnalysisRun can never fail.
+The metric gate. Shifting 5% → 100% with time-based pauses alone promotes broken releases on schedule (the §4.3 BROKEN case). Safety comes from an AnalysisTemplate with explicit `successCondition` *and* `failureCondition`, a `failureLimit` to ignore single noisy scrapes, enough requests per window for statistical significance, and traffic routing wired so abort actually resets weights. Without a template reference, the Rollout does not create an AnalysisRun.
 
 **Q4. How fast can you roll back, and what triggers it?**
-Sub-2-minute automated rollback. During canary, an AnalysisRun queries Prometheus every 30s; with `failureLimit: 2` the third measurement past `failureCondition` (e.g. <95% success or >500ms p99) fails the metric and aborts the rollout — scale canary to 0 and route 100% to the untouched stable ReplicaSet. That is ≈90s of measurements in the worst case. Because stable was never removed, rollback is just a traffic-weight reset, not a redeploy, so it completes in seconds.
+During canary, an AnalysisRun queries Prometheus every 30s; with `failureLimit: 2` the third measurement past `failureCondition` (e.g. <95% success or >500ms p99) fails the metric and aborts the rollout. Rollouts scales the canary to 0 and routes all traffic to the stable ReplicaSet. While analysis runs, a query result that stays past its failure threshold can produce three failed readings within 90 seconds. Intermittent failures can take longer. Because stable was never removed, rollback is just a traffic-weight reset, not a redeploy, so it completes in seconds.
 
 **Q5. Self-heal: when do you turn it off?**
 On for stateless prod apps (it enforces Git as truth and kills config drift). Off — or alert-only — for stateful resources, HPA-managed replica counts, and break-glass namespaces. Two classic failures: self-heal fighting the HPA over `spec.replicas` (fix: leave the field out of Git), and prune deleting the data of a renamed or copied PVC. Always pair prune with `Prune=false` annotations on stateful objects and `reclaimPolicy: Retain`.
@@ -900,7 +902,7 @@ The application-controller is shardable: `shards = ceil(apps / ~200)`, each shar
 Three viable patterns. External Secrets Operator syncs from a cloud secrets manager so zero ciphertext lives in Git and rotation is central (my default). Sealed Secrets stores encrypted blobs in Git — simple but rotation means resealing. SOPS encrypts values with KMS/age and is decrypted at apply time — great for small teams. The ESO tradeoff is a runtime dependency on the cloud secrets API; if it's down, new secret materialization stalls.
 
 **Q9. Webhook vs. polling for change detection — why does it matter at scale?**
-At 2,000 apps, polling means ~11 `git ls-remote`/sec (~960k requests/day) just to detect change, hammering the Git host and adding up to 180s latency. A webhook reconciles only the affected app on push (~300 requests/day) and cuts commit-to-sync latency below 60s. Polling stays as a safety-net fallback at ≤300s — but if you lengthen the fallback to hours "to save Git load," a missing webhook silently strands prod (a real incident in §9).
+At 2,000 apps, polling means ~11 `git ls-remote`/sec (~960k requests/day) just to detect change, hammering the Git host and adding up to 180s latency. The model adds about 300 webhook deliveries per day for prompt refreshes and 576,000 fallback poll checks per day at a 300-second interval — but if you lengthen the fallback to hours "to save Git load," a missing webhook silently strands prod (a real incident in §9).
 
 **Q10. How do you choose the canary failure threshold?**
 Tie it to the error budget and burn rate. If the SLO is 99.9% (0.1% budget), a canary burning budget far faster than sustainable (e.g. >14× over a short window) should abort. Then sanity-check sample size: at 5% weight a 2,000-rps service sends 30,000 requests over a 5-min window, resolving error rate to ±0.08% — plenty. A 50-rps service only gets 750 samples, too noisy, so raise the first weight, lengthen the window, or drive synthetic load. The burn-rate derivation is in [`cross_cutting/slo_error_budget_math.md`](cross_cutting/slo_error_budget_math.md).

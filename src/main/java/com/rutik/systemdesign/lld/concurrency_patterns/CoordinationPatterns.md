@@ -351,7 +351,7 @@ Akka moved from Apache 2.0 to the Business Source License 1.1 with version 2.7 i
 | Monitor Object | Simple; correctness from one lock | Contention; callers block; deadlock risk across monitors |
 | Guarded Suspension | Waits without spinning | Lost-wakeup and spurious-wakeup bugs if the loop or signal is wrong |
 | Balking | No waiting, no duplicate work | Caller must handle "nothing happened"; silent balks can hide bugs |
-| Two-Phase Termination | No lost work, resources released | Needs every blocking call to be interruptible or closable; bounded by a timeout |
+| Two-Phase Termination | Lets running work finish during the drain and releases resources on exit | Needs every blocking call to be interruptible or closable; bounded by a timeout |
 | Active Object | Lock-free state; async API | Queue hop per call; unbounded queue is a memory risk; ordering only per object |
 | Reactor | Thousands of connections on a few threads | Any blocking call stalls the loop; callback or reactive code style |
 | Proactor | No readiness round trip; OS does the copy | Platform-specific; buffer ownership rules; harder debugging |

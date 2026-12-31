@@ -3,7 +3,7 @@
 
 > **Design intuition**: Google Maps is two systems wearing one UI: a **read-heavy spatial content-delivery system** (rendering and serving billions of map tiles, which behaves almost exactly like a CDN-backed static-asset service) bolted onto a **write-heavy, latency-sensitive graph-routing system** (turn-by-turn navigation over a 600-million-node road graph that must answer "shortest path" queries in milliseconds while traffic conditions change every minute). The unifying thread between both halves is **spatial indexing** — every subsystem, from "which tile covers this pixel" to "which POIs are near this point" to "which road segment did this GPS ping pass through," is fundamentally a question of "what is near what," answered by a 2D-to-1D space-filling-curve trick (geohash, S2, or H3) that turns a geometry problem into a string-prefix or integer-range problem a database already knows how to index.
 
-**Key insight**: The hardest tradeoff in this system is **precomputation vs. freshness** for routing. A road network with 600M nodes can't run Dijkstra's algorithm from scratch on every "get directions" request — that's O((V+E) log V) over hundreds of millions of edges, far too slow for an interactive product. So the system precomputes shortcuts (Contraction Hierarchies) that make queries blazing fast — but precomputation assumes edge weights are stable, and **traffic makes edge weights change every minute**. The entire routing architecture (§4.5-§4.7, and War Story 4 in §9) exists to reconcile "precompute for speed" with "traffic changes constantly" via a live overlay layer checked at query time, with full re-preprocessing relegated to an offline nightly job.
+**Key insight**: The hardest tradeoff in this system is **precomputation vs. freshness** for routing. A road network with 600M nodes can't run Dijkstra's algorithm from scratch on every "get directions" request — that's O((V+E) log V) over hundreds of millions of edges, far too slow for an interactive product. So the system precomputes shortcuts (Contraction Hierarchies) that make queries blazing fast — but precomputation assumes edge weights are stable, and **traffic makes edge weights change every minute**. The entire routing architecture (§4.5-§4.7, and War Story 4 in §9) exists to reconcile "precompute for speed" with "traffic changes constantly" by using the live base graph when updates make the hierarchy stale and refreshing the hierarchy offline.
 
 ---
 
@@ -309,7 +309,7 @@ H3 (cross-ref [`./design_uber.md`](./design_uber.md)) tiles the sphere with **he
 The visible map is served as a **tile pyramid**: at zoom level `z`, the world is divided into a `2^z x 2^z` grid of square tiles, each addressed by `(z, x, y)` and rendered as a fixed-size image (typically 256x256 px) or a vector-tile payload. Zoom level 0 is a single tile covering the entire world; zoom level 10 has `2^10 x 2^10` = ~1 million tiles; zoom level 18 (building-level detail) has `2^18 x 2^18` ~= 68.7 billion tiles globally.
 
 **Pre-rendering vs. on-demand** is a tradeoff between storage cost and latency, and the system uses both:
-- **Zoom levels 0-14** (country/region/city views): pre-rendered for the entire world and pushed into the ~10 TB tile store from §2. These are the highest-traffic tiles (most users start zoomed-out), so pre-rendering guarantees the >99% CDN hit rate even on a cold cache.
+- **Zoom levels 0-14** (country/region/city views): pre-rendered for the entire world and pushed into the ~10 TB tile store from §2. Pre-rendering lets an edge miss fetch a tile without rendering it on demand. The edge must first cache that tile before a request can hit it.
 - **Zoom levels 15-20** (street/building-level): rendering every tile at this resolution globally is combinatorially infeasible (the tile count grows as `4^z`). These are rendered **on-demand** on first request and cached at the CDN edge with a long TTL — in practice, only a small fraction of the world is ever viewed at this zoom (dense urban cores), so the effective storage footprint stays manageable.
 
 **Versioned tile URLs** (`/tiles/v{version}/{z}/{x}/{y}.png`) are the cache-invalidation strategy: when underlying map data changes (a new road opens, a building is added), the affected tiles get a new version number baked into their URL. The CDN never needs an explicit purge — old-version URLs simply stop being requested and age out via normal TTL, while new-version URLs are naturally-distinct cache misses that populate fresh. War Story 3 (§9) covers what happens without this scheme.
@@ -324,14 +324,14 @@ The visible map is served as a **tile pyramid**: at zoom level `z`, the world is
 
 A nearby-search request — `(lat, lng, radius, category)`, e.g., "coffee shops within 1km" — is answered in two stages:
 
-1. **Candidate retrieval**: compute the S2 cell covering `(lat, lng)` at a level whose cell size is comparable to `radius`, then query the POI index for that cell **and its ring of neighboring cells** (the same neighbor-expansion technique used to fix War Story 1's geohash boundary bug, §9) to avoid missing POIs just across a cell boundary. The POI index (§2: ~200M POIs, ~40GB, replicated per-region in memory) returns all POIs in the candidate cells matching the requested category.
+1. **Candidate retrieval**: cover the search disk with S2 cells, then query the POI index for each covering cell (the same neighbor-expansion technique used to fix War Story 1's geohash boundary bug, §9) to avoid missing POIs just across a cell boundary. The POI index (§2: ~200M POIs, ~40GB, replicated per-region in memory) returns all POIs in the candidate cells matching the requested category.
 2. **Ranking**: candidates are scored by a combination of **haversine distance** from `(lat, lng)` and a relevance signal (rating, popularity, how well the name/category matches the query), then the top-K are returned.
 
 This is structurally the same "find entities near a point, ranked by distance plus a secondary score" problem as Uber's nearby-driver matching (cross-ref [`./design_uber.md`](./design_uber.md)), but the access pattern differs in one important way: Uber's index churns constantly (driver locations update every few seconds), favoring H3's uniform-neighbor hexagons for cheap incremental updates, while Google Maps' POI index is comparatively static (a restaurant doesn't move), favoring S2's hierarchical cells which double as the tile and geocoding index — one spatial index serving three subsystems instead of three separate ones.
 
 ### 4.5 Routing Service — Contraction Hierarchies
 
-Plain Dijkstra (or A*) over a graph with 700M edges touches potentially millions of nodes per query — at 20,000 routing requests/sec peak (§2), that's computationally infeasible for an interactive product. **Contraction Hierarchies (CH)** solve this with an offline preprocessing step that makes online queries touch only a few hundred to a few thousand nodes, a 1,000x-or-more reduction.
+Plain Dijkstra (or A*) over a graph with 700M edges touches potentially millions of nodes per query — at the modeled scale, with 20,000 peak requests/sec across all four APIs (§2), that's computationally infeasible for an interactive product. **Contraction Hierarchies (CH)** solve this with an offline preprocessing step that makes online queries touch only a few hundred to a few thousand nodes, a 1,000x-or-more reduction.
 
 #### Preprocessing: Node Ordering and Contraction
 
@@ -482,7 +482,7 @@ public class ContractionHierarchyRouter {
 Two details matter for correctness in practice:
 
 - **Shortcut unpacking**: the path returned by the search above is expressed in terms of the CH-augmented graph, which includes synthetic shortcut edges that each represent *two or more* original edges. `RouteResult.unpack()` recursively expands each shortcut edge back into its constituent original edges (each shortcut stores its `viaNode`, the contracted node it replaced) — this is what produces the actual turn-by-turn segment list returned to the client.
-- **Live traffic overlay** (§4.6): the weights used in `e.weight()` above are not static. At query time, the router checks whether any edge on the candidate path has a live traffic-overlay weight (§4.6) that differs from its precomputed free-flow weight, and if so uses the overlay weight. The CH structure (which nodes are "upward" of which) doesn't change — only edge *weights* do — so the search algorithm above is unaffected; only the numbers it reads change. War Story 4 (§9) covers the case where traffic changes are large enough that this overlay alone isn't sufficient.
+- **Live traffic overlay** (§4.6): apply updated weights to the base graph. For a closure, route on that graph until the hierarchy reflects the change. A precomputed shortcut can still include the closed edge.
 
 **OSRM** (Open Source Routing Machine, §6) is the reference open-source implementation of this exact CH preprocessing-plus-bidirectional-query approach, and is a useful concrete artifact to point to in an interview when discussing implementation feasibility.
 
@@ -531,9 +531,9 @@ While the user is actively navigating, the client periodically reports its curre
 |---|---|---|
 | Query latency at planet scale | Seconds — millions of nodes potentially touched | Milliseconds — hundreds to low-thousands of nodes touched |
 | Preprocessing cost | None | Hours, offline, per region; repeated when graph *topology* changes |
-| Handling live traffic | Trivial — update edge weights, re-run search | Requires a live overlay layer checked at query time (§4.5, §4.6); large changes need re-preprocessing (War Story 4) |
+| Handling live traffic | Trivial — update edge weights, re-run search | Use the updated base graph when the hierarchy is stale (§4.5, §4.6, War Story 4) |
 | Memory overhead | None beyond the base graph | Shortcut edges roughly double the edge count in practice |
-| Best fit | Small graphs, infrequent queries, or constantly-restructuring graphs | High query volume (20K/sec peak) over a graph whose *structure* is stable but whose *weights* fluctuate |
+| Best fit | Small graphs, infrequent queries, or constantly-restructuring graphs | High routing volume over a graph with stable structure and changing weights |
 
 ### Tile Serving: Pre-Rendering vs. On-Demand
 
@@ -599,7 +599,7 @@ While the user is actively navigating, the client periodically reports its curre
 | **Tile cache hit rate** | Fraction of tile requests served from CDN edge vs. origin | Page if < 99% sustained over 5 minutes — directly threatens the NFR from §1 |
 | **Tile Rendering Service origin QPS** | Load reaching the origin | Page if sustained > ~3,000/sec (50% above the ~2,000/sec planned peak from §2) |
 | **Routing P50 / P99 latency** | End-to-end `shortestPath` response time | Page if P99 > 1 second |
-| **Traffic overlay freshness** | Age of the most recent congestion-factor update per region | Page if > 5 minutes stale (well past the 1-2 minute SLA from §1) — this is the leading indicator for War Story 2 |
+| **Traffic overlay freshness** | Age of the oldest required segment update per region | Page when age exceeds 2 minutes, the upper end of the freshness target |
 | **Kafka consumer lag (Traffic Service)** | Backlog of unprocessed GPS pings | Page if lag implies > 5 minutes of processing delay |
 | **ETA accuracy (predicted vs. actual)** | Mean absolute error between predicted ETA and observed arrival time | Investigate if mean error exceeds ~10% of trip duration, region-by-region |
 
@@ -630,9 +630,9 @@ they are not accounts of specific, publicly-reported outages at named companies.
 
 **Broken**: An early prototype of the Places/POI index (§4.4) used geohash prefixes (§4.1) directly as the lookup key — "find POIs near `(lat, lng)`" was implemented as "find POIs whose geohash shares the same N-character prefix as `(lat, lng)`'s geohash."
 
-**Impact**: A user standing within meters of the equator — say at `lat = -0.0001, lng = 36.8`, just south of the line — computed a geohash beginning with one prefix, while a coffee shop at `lat = 0.0001, lng = 36.8`, **about 22 meters away** (0.0002 degrees of latitude at ~111.3 km/degree) but just north of the equator, had a geohash beginning with a *completely different* prefix. This is the geohash boundary discontinuity from §4.1 in its sharpest form: bisecting latitude at `0.0` flips the highest-order latitude bit, which cascades into the leading characters of the base32 encoding being entirely different even though the underlying bisection-by-bisection difference is a single bit. The prefix-match query for the user's location returned **zero results** for a coffee shop that was, in effect, across the street. Support tickets described this as "Maps says there's nothing nearby" in locations that were demonstrably full of businesses — and the pattern correlated suspiciously with the equator, the prime meridian, and other axis-aligned boundaries, which was the clue that eventually identified the root cause.
+**Impact**: A user standing within meters of the equator — say at `lat = -0.0001, lng = 36.8`, just south of the line — computed a geohash beginning with one prefix, while a coffee shop at `lat = 0.0001, lng = 36.8`, **about 22 meters away** (0.0002 degrees of latitude at ~111.3 km/degree) but just north of the equator, had a geohash beginning with a *completely different* prefix. This is the geohash boundary discontinuity from §4.1 in its sharpest form: the first three latitude bits are `011` just south of the equator and `100` just north. Several bits can change across a cell boundary. The prefix-match query for the user's location returned **zero results** for a coffee shop that was, in effect, across the street. Support tickets described this as "Maps says there's nothing nearby" in locations that were demonstrably full of businesses — and the pattern correlated suspiciously with the equator, the prime meridian, and other axis-aligned boundaries, which was the clue that eventually identified the root cause.
 
-**Fixed**: Replaced single-prefix lookup with **9-cell neighbor expansion** (the technique referenced in §4.4): compute the geohash cell containing `(lat, lng)`, compute its 8 geographically adjacent cells at the same precision (N, S, E, W, and the 4 diagonals), query the POI index for all 9 cells, merge and deduplicate the results, compute the true haversine distance from `(lat, lng)` to each candidate, and sort by that distance. The fix costs a constant 9x more index lookups per query — negligible given the in-memory, per-region POI index (§2: ~40GB total) — and eliminates the boundary blind spot entirely, because any point within `radius` of `(lat, lng)` is guaranteed to fall within the center cell or one of its 8 neighbors. In production, S2 (§4.1) generalizes this same "center cell plus ring of neighbors" pattern, but the underlying fix — *never trust a single cell's contents to be complete near a boundary* — is identical regardless of which spatial index is used.
+**Fixed**: Replaced single-prefix lookup with **9-cell neighbor expansion** (the technique referenced in §4.4): compute the geohash cell containing `(lat, lng)`, compute its 8 geographically adjacent cells at the same precision (N, S, E, W, and the 4 diagonals), query the POI index for all 9 cells, merge and deduplicate the results, compute the true haversine distance from `(lat, lng)` to each candidate, and sort by that distance. The fix costs a constant 9x more index lookups per query — negligible given the in-memory, per-region POI index (§2: ~40GB total) — when those cells cover the search disk. If the radius extends past the first ring, query additional cells until the disk is covered. In production, S2 (§4.1) generalizes this same "center cell plus ring of neighbors" pattern, but the underlying fix — *never trust a single cell's contents to be complete near a boundary* — is identical regardless of which spatial index is used.
 
 ### War Story 2: Kafka Consumer Lag Makes ETAs 3x Too Optimistic During a Regional Spike — Broken, Then Fixed
 
@@ -641,7 +641,7 @@ they are not accounts of specific, publicly-reported outages at named companies.
 **Impact**: During a major regional event, two things happened simultaneously: actual road congestion spiked to multiples of normal, *and* the volume of GPS pings from attendees' phones spiked well beyond the Traffic Service's provisioned Kafka consumer capacity for that region, pushing consumer lag to over 20 minutes. As overlay entries for the region's segments aged past their TTL faster than the lagging pipeline could refresh them, the ETA Service's "no data" fallback kicked in for a large fraction of the region's road segments — at the **exact moment** those segments were experiencing their worst congestion of the year. Tens of thousands of users navigating through the area received ETAs predicting 15 minutes for trips that took 45, with no indication anything was wrong. The issue self-resolved roughly 40 minutes later as consumer lag drained, but by then the day's commute was already a wash and the discrepancy had been widely noticed.
 
 **Fixed**: Three changes:
-1. **Freshness as a first-class metric**: the Traffic Service now tracks, per region, the maximum age of any segment's congestion-factor overlay entry, with the alert threshold from §8's runbook (>5 minutes stale) firing well before the 1-2 minute SLA from §1 is meaningfully violated at scale.
+1. **Freshness as a first-class metric**: Track the oldest required update per region. Page when it exceeds 2 minutes, at the limit of the freshness target. Watch consumer lag for earlier warning.
 2. **Better fallback than free-flow**: when overlay freshness degrades past the threshold, the ETA Service falls back not to `congestionFactor = 1.0` but to a **historical-typical-traffic model** keyed by `(segmentId, dayOfWeek, hourOfDay)` — during a known-busy period (rush hour, a recurring large event), the historical model predicts meaningfully worse-than-free-flow conditions even with zero live data, which is a far better approximation than assuming an empty road.
 3. **Lag-driven autoscaling**: the Traffic Service's Kafka consumer group now autoscales based on consumer lag (cross-ref [`../observability/observability.md`](../observability/observability.md)), so a regional ping-volume spike triggers additional consumer capacity for that region's partitions before lag accumulates to a freshness-impacting level.
 
@@ -659,7 +659,7 @@ they are not accounts of specific, publicly-reported outages at named companies.
 
 **Impact**: A major bridge underwent emergency closure for safety inspection, announced and effective the same morning. The live overlay could reduce the bridge segment's effective speed via `congestionFactor`, but `congestionFactor` has a practical floor (representing "crawling, but still moving") — it had no value meaning "do not route here at all." The Routing Service continued returning routes that crossed the now-closed bridge, weighted as merely "very congested" rather than impossible, sending navigating users toward a route that physically could not be completed. The fix — removing the bridge's edges from the CH graph and re-running preprocessing — was scheduled for that night's batch job, roughly **14 hours later**. For the entire intervening window, every route through that corridor was wrong, with drivers discovering the closure only upon arrival.
 
-**Fixed**: Extended the live overlay (§4.6) with a binary **"closed" state** per edge, distinct from (and overriding) `congestionFactor`. At query time, the bidirectional CH search (§4.5) checks the overlay for each candidate edge; if an edge is marked closed, the search treats it as having infinite weight and is forced to find an alternative path through the existing precomputed graph — the CH node-rank structure doesn't need to change for this, only the weight of one edge, so the search remains both correct and fast (the "fast path" continues to apply for the overwhelming majority of queries that don't intersect the closure). The nightly full CH re-preprocessing job still runs to permanently retire shortcut edges that depended on the now-closed bridge — but this is now a **structural optimization** (keeping the precomputed graph lean over time), not a **correctness requirement**, since the overlay check provides correctness immediately at query time.
+**Fixed**: Mark the bridge edge closed in the live overlay. Route affected regions on the base graph with that edge excluded until the affected hierarchy is rebuilt. A CH shortcut can hide a closed edge, and the hierarchy may have omitted detours that were longer before the closure.
 
 ### Map Data Ingestion Pipeline: Connecting the War Stories
 
@@ -678,17 +678,17 @@ flowchart LR
     Diff(["Raw Map Data Diff<br/>bounding boxes + changed entities<br/>out of scope §1"])
     RM("Release Manager<br/>assigns version N<br/>computes affected regions/tiles/POIs")
     FanOut("Per-Region Fan-Out<br/>only affected regions queued")
-    TileBump("Tile Version Bump<br/>§4.2 · immediate")
+    TileBump("Publish Region's Tile Versions<br/>§4.2")
     CHQueue("CH Graph Rebuild Queue<br/>§4.5 · nightly")
     POIApply("Geocoding / POI Index Online Apply<br/>§4.3, §4.4 · near-immediate")
-    Rollout(["Staged Regional Rollout<br/>one region at a time · War Story 3"])
+    Rollout(["Staged Regional Rollout<br/>gate on previous region cache miss rate"])
 
     Diff --> RM
     RM --> FanOut
-    FanOut --> TileBump
+    FanOut --> Rollout
     FanOut --> CHQueue
     FanOut --> POIApply
-    CHQueue --> Rollout
+    Rollout --> TileBump
 
     class Diff frozen
     class RM mathOp
@@ -699,7 +699,7 @@ flowchart LR
     class Rollout io
 ```
 
-A single map-data diff fans out to three independent update paths at three different speeds — immediate tile-version bumps, near-immediate index updates, and a nightly-batch CH road-graph rebuild — matching each subsystem's blast radius (§9's "why four speeds" table). Only the CH-rebuild path gates the staged, region-by-region rollout that War Story 3 made mandatory after its 100x origin traffic spike.
+A map-data diff triggers index updates, a staged tile rollout, and a nightly CH rebuild. The rollout advances when the previous region’s tile cache miss rate recovers. The CH rebuild runs on its own schedule.
 
 ```java
 public class MapDataReleaseManager {
@@ -715,16 +715,10 @@ public class MapDataReleaseManager {
         Set<RegionId> affectedRegions = regionIndex.regionsCoveredBy(diff.boundingBoxes());
         Set<TileCoordinate> affectedTiles = computeAffectedTiles(diff.boundingBoxes());
 
-        for (TileCoordinate tile : affectedTiles) {
-            tileVersions.bump(tile, version); // §4.2 -> new /tiles/v{version}/z/x/y URL
-        }
         return new ReleasePlan(version, affectedRegions, affectedTiles, diff);
     }
 
     public void applyRelease(ReleasePlan plan) {
-        // Speed 1 (immediate): tile version bumps already happened in planRelease().
-        // New URLs are organic cache misses (§4.2) - nothing to "push".
-
         // Speed 2 (near-immediate): geocoding + POI indexes are read-mostly and
         // tolerate online updates - apply the diff directly, region by region.
         for (RegionId region : plan.affectedRegions()) {
@@ -734,15 +728,19 @@ public class MapDataReleaseManager {
 
         // Speed 3 (nightly batch): structural road-graph changes require CH
         // re-preprocessing (§4.5). Until the rebuild completes, the live
-        // overlay's "closed"/"new edge" flags (War Story 4) bridge the gap.
+        // routing uses the updated base graph in affected regions.
         for (RegionId region : plan.affectedRegions()) {
             chRebuildQueue.enqueue(region, plan.diff());
         }
 
-        // Speed 4 (staged, hours): CDN/version cutover proceeds one region at
-        // a time, each gated on the previous region's miss-rate returning to
-        // baseline before the next begins (War Story 3).
-        rolloutScheduler.scheduleStaged(plan.affectedRegions());
+        // The scheduler waits for the previous region's miss rate to recover.
+        rolloutScheduler.scheduleStaged(plan.affectedRegions(), region -> {
+            for (TileCoordinate tile : plan.affectedTiles()) {
+                if (regionIndex.servingRegion(tile).equals(region)) {
+                    tileVersions.bump(tile, plan.version());
+                }
+            }
+        });
     }
 
     private Set<TileCoordinate> computeAffectedTiles(List<BoundingBox> boxes) {
@@ -766,7 +764,7 @@ public class MapDataReleaseManager {
 |---|---|---|
 | Tile versions (§4.2) | Immediate (next cache miss) | A stale tile is purely cosmetic — worst case, a user sees an old road layout for one more cache cycle |
 | Geocoding / POI index (§4.3, §4.4) | Near-immediate (online apply) | These indexes are read-mostly and were already designed for incremental updates; staleness here means a new business doesn't show up in search for a few minutes |
-| CH road graph (§4.5) | Nightly batch, bridged by live overlay | A *structural* error here (routing through a closed road) is the highest-severity failure mode (War Story 4) — the overlay provides immediate correctness while the slow, expensive re-preprocessing catches up |
+| CH road graph (§4.5) | Nightly batch with base-graph fallback | For a closure, the fallback excludes the edge while the slow, expensive re-preprocessing catches up |
 | CDN regional rollout (§4.2, War Story 3) | Staged over hours | Deliberately slow — this is the one update path where moving *too fast* (all regions simultaneously) is what causes an incident (War Story 3), not a benefit being traded away |
 
 The unifying principle: **update latency should be inversely proportional to blast radius, except where a fast-but-cheap safety net (the live overlay) exists to cover the gap for the slowest path.** A system that applied all four updates at the same speed would either be unacceptably slow for cosmetic changes (tiles) or unacceptably risky for structural ones (the road graph) — matching speed to risk, with the overlay as an explicit bridge for the one case where "slow but eventually correct" isn't good enough on its own, is what makes the four-speed design coherent rather than arbitrary.
@@ -785,13 +783,13 @@ The unifying principle: **update latency should be inversely proportional to bla
 
 ### Road Graph and Routing Fleet — Regional Tiering
 
-Not all ~200 regions (§2) carry equal routing/API traffic (~20,000 req/sec peak). Traffic concentrates heavily in dense metro areas, so a flat "N nodes per region" allocation would either starve Tier-1 cities or massively over-provision rural coverage. A three-tier model:
+Size the routing fleet with the routing share of the 20,000 requests/sec combined peak (§2). Let `R` be that routing peak in requests/sec. The table shows mean load per region within each tier at peak, and an illustrative node allocation. Traffic concentrates heavily in dense metro areas, so a flat "N nodes per region" allocation would either starve Tier-1 cities or massively over-provision rural coverage. A three-tier model:
 
-| Tier | Example Regions | Region Count | Share of Routing Traffic | Avg Req/sec per Region | Routing Nodes per Region |
+| Tier | Example Regions | Region Count | Share of Routing Traffic | Peak Req/sec per Region within Tier | Routing Nodes per Region |
 |---|---|---|---|---|---|
-| Tier 1 (major metro) | Tokyo, New York, London, Sao Paulo, Mumbai | ~15 | 50% | ~667 req/sec | 6-8 |
-| Tier 2 (mid-size metro) | regional capitals, secondary cities | ~60 | 35% | ~117 req/sec | 2-3 |
-| Tier 3 (rural / low-density) | remaining global coverage | ~125 | 15% | ~24 req/sec | 1-2 (sometimes pooled across adjacent regions) |
+| Tier 1 (major metro) | Tokyo, New York, London, Sao Paulo, Mumbai | ~15 | 50% | 0.50 × R / 15 | 6-8 |
+| Tier 2 (mid-size metro) | regional capitals, secondary cities | ~60 | 35% | 0.35 × R / 60 | 2-3 |
+| Tier 3 (rural / low-density) | remaining global coverage | ~125 | 15% | 0.15 × R / 125 | 1-2 (sometimes pooled across adjacent regions) |
 
 ```mermaid
 quadrantChart
@@ -810,8 +808,8 @@ quadrantChart
 Just 15 Tier-1 regions (7.5% of the roughly 200 total) carry 50% of routing traffic, while 125 Tier-3 regions (62.5% of the total) carry only 15% — the concentration that makes a flat per-region node allocation wrong in both directions (§10).
 
 - Each routing node holds that region's CH-augmented graph in memory — ~172MB average base graph (§2), growing to about **~285MB** once shortcut edges are included (§5: shortcuts roughly double the *edge* count, and §2's split is 12GB of nodes against 22.4GB of edges, so the graph as a whole grows by ~65%, not 100%) — plus its slice of the POI index (~200MB average) and geocoding index, comfortably within a single modest instance's RAM.
-- Tier 1's 6-8 nodes per region serve two purposes: headroom (each individual CH query is sub-millisecond, but request handling, the live-overlay lookup §4.6, and response serialization add real overhead at 667 req/sec) and **fault isolation** — losing 1 of 8 nodes in Tokyo is a 12.5% capacity hit, while losing 1 of 1-2 nodes in a Tier 3 region is a 50-100% hit, which is acceptable there only because Tier 3's absolute traffic is low enough that a brief failover doesn't threaten the global P99 latency SLO.
-- Total routing fleet: `(15 x 7) + (60 x 2.5) + (125 x 1.5)` ~= `105 + 150 + 187.5` ~= **~440 routing nodes globally**
+- Tier 1's 6-8 nodes per region serve two purposes: headroom (each individual CH query is sub-millisecond, but request handling, the live-overlay lookup §4.6, and response serialization add real overhead at regional peak) and **fault isolation** — losing 1 of 8 nodes in Tokyo is a 12.5% capacity hit, while losing 1 of 1-2 nodes in a Tier 3 region is a 50-100% hit, which is acceptable there only because Tier 3's absolute traffic is low enough that a brief failover doesn't threaten the global P99 latency SLO.
+- Illustrative routing fleet: `(15 x 7) + (60 x 2.5) + (125 x 1.5)` ~= `105 + 150 + 187.5` ~= **~440 routing nodes globally**
 
 ### Traffic Service Consumer Sizing
 
@@ -852,7 +850,7 @@ The roughly 100x gap between CDN egress (~32 Gbps) and origin egress (~320 Mbps)
 | Component | Sizing Basis | Estimated Footprint |
 |---|---|---|
 | Tile Rendering Service origin | ~2,000 req/sec peak x ~50ms/render, 2x headroom | ~200 concurrent render slots, ~20 machines |
-| Routing fleet | ~20K req/sec peak across ~200 regions, 3-tier distribution | ~440 nodes globally |
+| Routing fleet | Routing share of 20,000 combined req/sec across about 200 regions | About 440 nodes in the illustrative allocation |
 | Road graph (CH-augmented, in-memory) | ~200 regions x ~285MB with shortcuts | ~57GB total, ~285MB/region |
 | POI / Places index | ~200M POIs x ~200 bytes, replicated per-region | ~40GB total, ~200MB/region |
 | Geocoding index | Order-of-magnitude larger than POI index, sharded | ~150-250GB total, dedicated fleet |
@@ -900,16 +898,16 @@ The pseudonymous `deviceId` is dropped entirely at the aggregation boundary — 
 ## 11. Interview Discussion Points
 
 **Q: A user reports "no results" for a nearby search even though they're standing next to several businesses — what's the most likely cause, and how do you fix it?**
-**Short:** The likely cause is a cell boundary, so query the user's cell plus its 8 neighbours and rank the merged results by true haversine distance.
-A: The most likely cause is the geohash (or naive cell-prefix) boundary problem from War Story 1 — the user's location and the nearby businesses fall into adjacent cells whose prefixes (or keys) don't share a common substring, so a single-cell prefix-match query misses them entirely. The fix is to always query the user's cell **plus its full ring of 8 neighboring cells**, merge results, and rank by true haversine distance rather than cell membership — this guarantees correctness for anything within `radius` of the user regardless of which side of a cell boundary it falls on. The deeper lesson for an interview: any spatial index built on a fixed-grid linearization (geohash, S2, H3 alike) has this failure mode at *some* boundary, and "query neighbors too" is the universal fix, not a geohash-specific patch.
+**Short:** A single-cell lookup can miss nearby results, so query all cells that intersect the search disk and rank the matches within it.
+A: The most likely cause is the geohash (or naive cell-prefix) boundary problem from War Story 1 — the user's location and the nearby businesses fall into adjacent cells whose prefixes (or keys) don't share a common substring, so a single-cell prefix-match query misses them entirely. Query all cells that intersect the search disk. Filter candidates by distance, then rank the matches.
 
 **Q: Why precompute routes with Contraction Hierarchies instead of running Dijkstra or A* per request?**
 **Short:** Dijkstra or A* can touch millions of nodes per query, while Contraction Hierarchies precompute shortcuts so a query touches only hundreds to thousands.
-A: Plain Dijkstra/A* over a 600M-node, 700M-edge global road graph can touch millions of nodes per query — at 20,000 routing requests/sec (§2), that's computationally infeasible for sub-second responses. CH preprocessing (§4.5) does the expensive work once, offline, by contracting nodes in an importance order and inserting shortcut edges, so that an online query's bidirectional search only ever "climbs" toward important roads and touches a few hundred to a few thousand nodes — a 1,000x-or-greater reduction. The tradeoff (§5) is that CH assumes edge weights are relatively stable, which is why §4.6's live overlay and §9's War Story 4 exist — precomputation buys speed at the cost of needing a separate mechanism for handling change.
+A: Plain Dijkstra/A* over a 600M-node, 700M-edge global road graph can touch millions of nodes per query — at the modeled scale, with 20,000 peak requests/sec across routing, ETA, geocoding, and POI search (§2), that's computationally infeasible for sub-second responses. CH preprocessing (§4.5) does the expensive work once, offline, by contracting nodes in an importance order and inserting shortcut edges, so that an online query's bidirectional search only ever "climbs" toward important roads and touches a few hundred to a few thousand nodes — a 1,000x-or-greater reduction. The tradeoff (§5) is that CH assumes edge weights are relatively stable, which is why §4.6's live overlay and §9's War Story 4 exist — precomputation buys speed at the cost of needing a separate mechanism for handling change.
 
 **Q: How do you update routing for a road closure without waiting for a full CH re-preprocessing run?**
-**Short:** Mark the edge closed in the live overlay, so the CH search treats it as infinite weight and routes around it with no re-preprocessing.
-A: You don't update the CH structure at all for a transient closure — you mark the affected edge as **closed** in the live overlay (§4.6) and check that overlay at query time (§4.5). The bidirectional search treats a closed edge as having infinite weight, forcing it to find an alternative path through the existing precomputed graph; the node-rank hierarchy itself doesn't change, so the search remains both correct and fast. War Story 4 (§9) is the cautionary tale of what happens without this: routes continued through a closed bridge for the ~14 hours until the next nightly re-preprocessing run. Full re-preprocessing still runs nightly, but as a structural cleanup (retiring now-irrelevant shortcuts), not as the correctness mechanism.
+**Short:** Exclude the closed edge in a base-graph search until the hierarchy reflects the closure.
+A: A closed edge can be hidden inside a precomputed shortcut. Even discarding that shortcut may miss alternative paths pruned during preprocessing. For affected regions, search the base graph with the closure applied until the hierarchy is rebuilt. Customizable Contraction Hierarchies can update shortcut weights for a new metric.
 
 **Q: Live traffic data is stale for an entire region due to a pipeline issue — what does the system do, and what's the wrong way to handle it?**
 **Short:** Treating no data as no congestion is wrong, so alert on overlay freshness and fall back to a historical traffic model per segment, weekday and hour.

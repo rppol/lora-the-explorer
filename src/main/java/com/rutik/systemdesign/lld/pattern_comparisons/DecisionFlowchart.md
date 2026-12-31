@@ -350,7 +350,7 @@ The decision tree tells you which pattern fits. This table tells you what you pa
 |--------|-------------------------------|-------------|---------------|
 | Singleton | 1 type | None | Testability and per-tenant scoping, unless the container owns the instance |
 | Factory Method | 1 creator interface + 1 concrete creator per product | One virtual call | Nothing significant — the cheapest pattern here |
-| Abstract Factory | 1 factory interface + N concrete factories + M product interfaces; every new product type edits all N factories | One virtual call | Cheap addition of product types, in exchange for cheap addition of families |
+| Abstract Factory | 1 factory interface + N concrete factories + M product interfaces; every new product type edits all N factories | One virtual call | Adding a product type changes the factory interface and every existing factory |
 | Builder | 1 extra nested type, roughly one method per field | One extra object per construction | Compile-time detection of a missing required field, unless the generator checks it |
 | Prototype | 1 copy method per type, recursive for a deep graph | Proportional to the graph size | Safety around cycles and mutable shared references |
 | Adapter / Facade | 1 type per adapted boundary | One delegation | Direct access to capabilities you chose not to expose |
@@ -368,7 +368,7 @@ The decision tree tells you which pattern fits. This table tells you what you pa
 | State | 1 type or enum constant per state | One virtual call per action | A single place to read the whole transition graph |
 | Strategy | 1 interface + 1 type per algorithm | One virtual call | Very little — prefer lambdas to keep the class count down |
 | Template Method | 1 abstract base + 1 subclass per variant | One virtual call per hook | The subclass's only inheritance slot, and independent testability of the hook |
-| Visitor | 1 visitor interface + `accept` on every element; each new element type edits every visitor | Double dispatch | Cheap addition of element types, in exchange for cheap addition of operations |
+| Visitor | 1 visitor interface + `accept` on every element; each new element type edits every visitor | Double dispatch | Adding an element type changes the visitor interface and every existing visitor |
 
 Read the table for the two structural inversions, because they are the classic interview question. **Abstract Factory** makes adding a family cheap and adding a product type expensive; **Visitor** makes adding an operation cheap and adding an element type expensive. In both cases the pattern is right only if the axis it makes cheap is the axis your system actually changes along — and choosing the wrong axis leaves you with the full class-count cost and none of the benefit.
 

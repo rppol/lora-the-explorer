@@ -76,7 +76,7 @@ def redact_pii(text: str) -> str:
 
 # Before sending to LLM:
 # "My name is John Smith, email: john@example.com"
-# → "My name is [PERSON], email: [EMAIL]"
+# Example output: "My name is [PERSON], email: john@example.com"
 ```
 
 **Prompt Injection Detection**:
@@ -155,9 +155,9 @@ That split matters because the two are tuned by different people for different r
       precision = 150 / (150 + 10)   = 150 / 160  = 0.938
       recall    = 150 / (150 + 50)   = 150 / 200  = 0.750
       F1        = 2(0.938)(0.750) / (0.938 + 0.750) = 1.407 / 1.688 = 0.833
-      FPR       =  10 / (10 + 9790)  =  10 / 9800 = 0.00102 = 0.10%
+      FPR       =  10 / (10 + 9790)  =  10 / 9800 = 0.00102 = 0.102%
 
-  tau = 0.5   (block when score > 0.5 — same model, looser policy)
+  tau = 0.5   (block when score > 0.5 — same model, stricter policy)
                             predicted TOXIC     predicted SAFE
         actually toxic          TP =   180        FN =    20    <- 30 fewer got through
         actually benign         FP =    49        TN =  9751    <- 39 more users blocked
@@ -168,12 +168,12 @@ That split matters because the two are tuned by different people for different r
       FPR       =  49 / 9800 = 0.00500 = 0.50%
 
   Delta from 0.7 -> 0.5:   harm caught  +30      innocent blocks  +39
-                           recall  0.75 -> 0.90  FPR  0.10% -> 0.50%  (5x)
+                           recall  0.75 -> 0.90  FPR  0.102% -> 0.50%  (4.9x)
 ```
 
-Read the delta row, not the F1 row. F1 barely moved (`0.833 -> 0.839`) while the false-positive rate quintupled — because F1 weights a false positive and a false negative exactly the same, and a safety filter almost never does. A blocked customer files a support ticket; a leaked toxic response is a screenshot on social media. Pick the threshold from the *cost ratio* you actually face, then report F1 as a sanity check, never as the objective.
+Read the delta row, not the F1 row. F1 barely moved (`0.833 -> 0.839`) while the false-positive rate rose by a factor of 4.9. F1 combines precision and recall without business costs. A blocked customer files a support ticket; a leaked toxic response is a screenshot on social media. Pick the threshold from the *cost ratio* you actually face, then report F1 as a sanity check, never as the objective.
 
-**Why the FPR denominator is 9,800 and not 160.** FPR divides by the benign population, not by the set you blocked. That is what makes it comparable across days when attack volume swings — a spike in real toxicity would inflate a "blocks that were wrong / total blocks" figure even with the filter behaving identically. It is also why the `<0.1%` target in the monitoring section below is achievable at all: 0.1% of 9,800 benign messages is ten people, which is the entire error budget for a day.
+**Why the FPR denominator is 9,800 and not 160.** FPR divides by the benign population. If a rise in toxicity adds true positives and false positives stay fixed, the share of blocks that are wrong falls. It is also why the `<0.1%` target in the monitoring section below is achievable at all: A strict target below 0.1% of 9,800 benign messages allows at most nine blocks per day.
 
 **Format validation** (for structured outputs):
 ```python
@@ -194,9 +194,9 @@ def check_groundedness(response: str, context_docs: list[str]) -> float:
     prompt = f"""Is the following response supported by the context?
 Context: {' '.join(context_docs)}
 Response: {response}
-Answer: [supported/unsupported]"""
+Answer with one word: supported or unsupported."""
     result = llm(prompt)
-    return 1.0 if "supported" in result.lower() else 0.0
+    return 1.0 if result.strip().lower() == "supported" else 0.0
 ```
 
 **Secrets/PII in output**:
@@ -266,8 +266,7 @@ that sheds load with an overload response (v0.24.1). In v0.24.0 it covers 59 of 
 67 action-backed input and output rail surfaces. The `Guardrails` wrapper picks the engine:
 `use_iorails=True` (the default) uses IORails when `IORails.unsupported_reason(config, llm)` finds
 nothing and otherwise falls back to `LLMRails` with a warning; `require_iorails=True` raises
-instead of falling back. A config with dialogue flows therefore lands on `LLMRails` silently
-unless you set `require_iorails`.
+instead of falling back.
 
 **Custom rail actions return `RailOutcome`.** From v0.24.0 a rail action returns
 `RailOutcome.allow(...)`, `RailOutcome.block(...)` or `RailOutcome.transform([(target, text)])`,
@@ -475,9 +474,9 @@ flowchart TD
     class SAFE,PII,MERGE mathOp
 ```
 
-Total latency = max(LLM, classifier) — no added latency when classifiers finish before LLM.
+For input checks, total latency = max(LLM, classifier): no added latency when classifiers finish before the LLM. A check of the full output runs after generation and adds its own time.
 
-**Stated plainly.** "Because the checks run beside the model instead of in front of it, you pay for the slowest one, not for all of them added up — and the LLM is almost always the slowest one, so the checks are free."
+**Stated plainly.** "Because the input checks run beside the model instead of in front of it, you pay for the slowest one, not for all of them added up — and the LLM is almost always the slowest one, so the checks are free."
 
 That `max` is the entire argument for the parallel layout. The serial version costs a sum, and sums grow every time someone adds a guardrail; the max stops growing the moment every classifier is faster than inference.
 
@@ -550,7 +549,7 @@ Solutions:
   5. User appeals: "Was this response helpful?" → feedback improves classifier
 
 Monitoring:
-  Track false positive rate (user complaints / total blocks)
+  Track FPR on labeled benign traffic. Track complaints per block separately.
   Target: <0.1% of legitimate requests blocked
 ```
 
@@ -579,7 +578,7 @@ The ROC curve is not a model quality report — it is the menu of policies a sin
     tau     TP    FN     FP      TN     recall(TPR)   FPR      precision
    ----    ---   ---    ---    ----     -----------  ------    ---------
    0.90     96   104      2    9798        0.480     0.02%       0.980
-   0.70    150    50     10    9790        0.750     0.10%       0.938
+   0.70    150    50     10    9790        0.750    0.102%       0.938
    0.50    180    20     49    9751        0.900     0.50%       0.786
    0.30    192     8    196    9604        0.960     2.00%       0.495
    0.10    198     2    980    8820        0.990    10.00%       0.168
@@ -598,7 +597,7 @@ The ROC curve is not a model quality report — it is the menu of policies a sin
 
 **Why AUC does not pick the threshold for you.** AUC integrates over *all* thresholds, including the absurd ones — it summarizes the classifier, and it is the right number for comparing two candidate models. It is the wrong number for shipping, because your users only ever experience one operating point. Two classifiers with identical AUC can behave completely differently in the low-FPR region you actually live in, which is why the sweep table above is the deliverable and AUC is the footnote.
 
-**Why the monitoring formula above is a lower bound, not the FPR.** `user complaints / total blocks` is not `FP / (FP + TN)`. Its denominator is the blocks, not the benign population, and its numerator counts only the wrongly-blocked users who bothered to complain — realistically a single-digit percentage of them. Treat it as a cheap production tripwire that catches a threshold regression, and measure the real FPR offline against a labeled benign set. A team that tunes on the complaint ratio alone will keep tightening the filter, because silence reads as success.
+**Complaint rate and FPR.** Complaints per block uses all blocks as its denominator. It can sit above or below the FPR. Use it to spot production changes, and measure FPR offline on labeled benign traffic. A team that tunes on the complaint ratio alone will keep tightening the filter, because silence reads as success.
 
 -> Deep dive: [guardrail_evaluation_and_operations.md](guardrail_evaluation_and_operations.md) — the machinery behind the five solutions above: building the labelled eval set that measures the real FPR (and how large it must be), rolling a threshold change through shadow and canary, and the appeal loop for wrongly-blocked users.
 
@@ -724,9 +723,9 @@ own before you write it into an SLA.
 
   fail OPEN   : 10 unchecked responses/day. At §4.2's 2% toxic base rate that is
                 0.2 toxic responses shipped per day, indefinitely and invisibly.
-  fail CLOSED : 10 blocked legitimate messages/day = 10 / 9,800 = 0.102% FPR,
-                which on its own overruns the <0.1% target in §6 before the
-                classifier has made a single mistake.
+  fail CLOSED : if outages have the same traffic mix, expect 9.8 benign blocks per day.
+                9.8 / 9,800 = 0.1% more FPR. With the 0.102% at tau 0.70, the total is
+                about 0.202%, which misses the <0.1% target.
 ```
 
    Decide per tier and per risk profile. Tier 1 rules run in-process and cannot fail independently; the Tier 2 and Tier 3 network calls are the ones needing an explicit policy. Fail closed on a children's or clinical product, where an unchecked response is unacceptable at any rate; fail open with a degraded-mode banner and a paging alert on a low-risk internal tool, where a total outage is worse than a missed toxic message. Whichever you choose, emit a distinct `guardrail_unavailable` counter separate from `guardrail_passed` — conflating the two is how a six-hour fail-open goes unnoticed.
@@ -980,7 +979,7 @@ async def chat(user_message: str) -> str:
     safe_response = await guardrail.check_output(response)  # 150ms
     return safe_response   # total: 1100ms
 
-# FIX: run input check in parallel with LLM prefill; use streaming to interleave output check
+# Overlap input checking with generation. Check the full output before returning it.
 async def chat_fast(user_message: str) -> str:
     input_task = asyncio.create_task(guardrail.check_input(user_message))
     llm_task   = asyncio.create_task(llm.complete(user_message))
@@ -988,7 +987,7 @@ async def chat_fast(user_message: str) -> str:
     if not input_safe:
         return "I can't help with that."
     return await guardrail.check_output(response)
-# Latency: 1100ms → ~950ms (input check overlaps with LLM prefill)
+# Latency: max(150, 800) + 150 = 950 ms for an allowed request.
 ```
 
 **How do you handle the latency vs. safety trade-off for real-time applications?** A strict synchronous guardrail adds 200-400ms latency (Llama Guard inference, regex + classifier pipeline). For real-time voice or chat: (1) use a fast pre-filter (regex + blocked-word list, < 1ms) to catch obvious violations before the LLM call; (2) run a heavier classifier (Llama Guard 3 8B, or Llama Guard 4 12B when you need image inputs) asynchronously in parallel with LLM generation; (3) for output safety, stream the response token-by-token and apply the classifier only when a complete sentence is formed — this allows early truncation without blocking the full response. Accept that some borderline content (low-severity policy violations) may slip through in exchange for < 100ms guardrail overhead.

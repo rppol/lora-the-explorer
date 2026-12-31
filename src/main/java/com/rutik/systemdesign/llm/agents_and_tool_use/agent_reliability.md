@@ -11,7 +11,7 @@ Agent reliability is the property of an agentic system to complete assigned task
 
 Unlike reliability in conventional software (which means "the service responds within SLA"), agent reliability means "the agent accomplishes the goal despite partial failures along the way." A tool returning an error should not abort the task — it should trigger recovery. A model choosing the wrong tool should not loop forever — it should self-correct or escalate.
 
-Agent reliability matters because production agents fail at high rates without explicit reliability engineering. Empirically: a 10-step agent with 10% per-step failure probability has only a (0.9)^10 = 35% end-to-end success rate without recovery logic. With retry and fallback, the same agent achieves >95%.
+Agent reliability matters because production agents fail at high rates without explicit reliability engineering. For example, if steps fail independently, a 10-step agent with 10% per-step failure probability has only a (0.9)^10 = 35% end-to-end success rate without recovery logic. With retry and fallback, the same agent achieves >95%.
 
 ```
 P(success) = p^n
@@ -25,7 +25,7 @@ Reliability is not additive across steps, it is *multiplicative*. That single fa
 |--------|------------|
 | `p` | Probability one step succeeds — the tool call plus the model's correct use of its result |
 | `n` | Number of steps in the trajectory (loop iterations before a final answer) |
-| `p^n` | Probability *all* `n` steps succeed. Assumes independence; correlated failures are worse |
+| `p^n` | Probability *all* `n` steps succeed. Assumes independent steps with the same success rate |
 | `1 - p` | Per-step failure probability — the "10% per-step" in the sentence above |
 
 **Walk one example.** Hold the tool at a healthy-looking `p = 0.9` and stretch the trajectory:
@@ -77,7 +77,7 @@ For incident response and reliability practice across AI systems in production, 
 
 **Progress checkpointing**: Save agent state after each successful step. If the agent crashes or is interrupted, resume from the last checkpoint rather than restarting from scratch. This is essential for long-running agents (30+ steps, 10+ minutes) — see [Durable Long-Running Agents](durable_long_running_agents.md) for the full persistence architecture.
 
-**Dead-loop detection**: Track not just step count but semantic progress. If the agent has called the same tool with the same arguments twice (or if the last N actions are identical), the agent is stuck in a dead loop. Trigger recovery or escalation.
+**Dead-loop detection**: Track not just step count but semantic progress. Repeated tool calls are a signal. Check for a lack of progress before you recover or escalate.
 
 **Human handoff**: Define explicit escalation criteria. When the agent is stuck (stuck-rate trigger), when all tools have failed, or when confidence is low, surface the current state to a human and pause the agent loop.
 
@@ -89,21 +89,21 @@ For incident response and reliability practice across AI systems in production, 
 
 ### 4.1 Optimistic Retry
 
-Retry the failed operation with the assumption that the failure is transient. Use when: the tool's failure mode is "transient" (rate limit, network timeout, 5xx). Limit to 3 retries maximum; use exponential backoff (1s, 2s, 4s). After 3 failures, transition to fallback strategy.
+Retry the failed operation with the assumption that the failure is transient. Use when: the tool's failure mode is "transient" (rate limit, network timeout, 5xx). Allow up to three attempts with exponential backoff (1s, then 2s). After three failures, use the fallback.
 
 **Read it like this.** "Wait twice as long after every failure, so a tool that just needs a moment gets one, while a tool that is genuinely down stops being hammered."
 
-The wait before attempt `i` is `min(multiplier x 2^(i-1), max) + jitter` — that is exactly what `wait_exponential(multiplier=1, min=1, max=10)` computes in the Section 6 code.
+For attempt `i >= 2`, Section 6 sets the wait to `max(min, min(multiplier x 2^(i-2), max))`. Add jitter separately when needed.
 
 | Symbol | What it is |
 |--------|------------|
 | `i` | Attempt number, 1-indexed. The first call is `i = 1` and never sleeps |
-| `multiplier x 2^(i-1)` | The doubling schedule. With `multiplier = 1`: 1s, 2s, 4s, 8s, ... |
-| `max` | Ceiling on any single sleep (10s here) so backoff cannot outgrow the task SLA |
+| `multiplier x 2^(i-2)` | The doubling schedule. With `multiplier = 1`: 1s, 2s, 4s, 8s, ... |
+| `max` | Ceiling on the base wait (10s here), before any jitter |
 | `min` | Floor on the sleep, so attempt 2 never fires instantly into a rate limit |
 | `jitter` | A random offset, `random.uniform(0, 1)`, that desynchronizes concurrent agents |
 
-**Walk one example.** Three attempts against a tool with a 30s timeout:
+**Walk one example.** Assume each tool attempt ends at its 30s timeout.
 
 ```
   attempt   sleep before it        cumulative sleep
@@ -112,13 +112,13 @@ The wait before attempt `i` is `min(multiplier x 2^(i-1), max) + jitter` — tha
      3        1 x 2^1 = 2s               3s
      (4th would be 1 x 2^2 = 4s, but stop_after_attempt(3) ends it)
 
-  worst-case wall time = 3 attempts x 30s timeout + 3s sleeping = 93s
+  example wall time = 3 attempts x 30s timeout + 3s sleeping = 93s
 ```
 
 Compare the broken config from Section 10 — `stop_after_attempt(10)` with `wait_fixed(1)`:
 
 ```
-  worst-case wall time = 10 x 30s + 9 x 1s = 309s
+  example wall time = 10 x 30s + 9 x 1s = 309s
 
   Over five minutes on ONE tool call, inside an agent whose whole task SLA is
   20 minutes. The step budget never fires because the agent never got a step.
@@ -136,7 +136,7 @@ When the agent cannot self-recover, escalate to a human. Surface the current sta
 
 ### 4.4 Rollback
 
-For agents that take irreversible actions (file writes, API mutations), checkpoint state before each action and roll back on failure. Implement as a transactional step: acquire lock → write checkpoint → execute action → release lock; on failure, restore from checkpoint.
+Checkpoint agent state before an external write so you can restore the agent. Register a compensating action before the write if an inverse exists. Require approval before actions with no inverse.
 
 | Strategy | Use Case | Cost | Recovery Speed |
 |---------|---------|------|---------------|
@@ -162,7 +162,7 @@ flowchart TD
     AgentNode["Agent node\n(LLM reasoning)"] --> ToolCall{"tool call?"}
     ToolCall -- YES --> ToolWrapper
     ToolCall -- "NO (final answer)" --> Output([Output])
-    ToolWrapper["Tool call wrapper\n– timeout\n– retry 3×\n– circuit breaker"] --> Result{"ok / fail?"}
+    ToolWrapper["Tool call wrapper\n- timeout\n- up to 3 attempts\n- circuit breaker"] --> Result{"ok / fail?"}
     Result -- OK --> Inject
     Result -- FAIL --> Fallback
     Fallback["Fallback handler\n– use alternative\n– inject error observation"] --> Inject
@@ -206,7 +206,7 @@ flowchart LR
     class HALFOPEN decide
 ```
 
-The circuit opens after N failures, cools down, then probes with a single test call before resetting to CLOSED.
+The circuit opens after N failed retry groups. After cooldown, it accepts probe groups. A successful probe closes the circuit.
 
 ---
 
@@ -221,7 +221,7 @@ from typing import Any, Callable
 
 # Async timeout wrapper
 async def call_tool_with_timeout(tool_fn: Callable, args: dict, timeout: float = 30.0) -> Any:
-    """Execute a tool with a hard timeout."""
+    """Request cancellation at the timeout and wait for it to finish."""
     try:
         return await asyncio.wait_for(tool_fn(**args), timeout=timeout)
     except asyncio.TimeoutError:
@@ -238,6 +238,8 @@ def call_tool_sync_with_timeout(tool_fn: Callable, args: dict, timeout: float = 
         except concurrent.futures.TimeoutError:
             raise ToolTimeoutError(f"Tool timed out after {timeout}s")
 ```
+
+The thread pool waits for the worker when it exits the `with` block. The caller can receive the timeout error after the worker finishes.
 
 ### Retry with Exponential Backoff (tenacity)
 
@@ -261,7 +263,7 @@ class ToolRateLimitError(ToolError):
 
 @retry(
     stop=stop_after_attempt(3),
-    wait=wait_exponential(multiplier=1, min=1, max=10),  # 1s, 2s, 4s
+    wait=wait_exponential(multiplier=1, min=1, max=10),
     retry=retry_if_exception_type((ToolTimeoutError, ToolRateLimitError)),
     before_sleep=before_sleep_log(logger, logging.WARNING),
     reraise=True  # re-raise on final failure
@@ -292,7 +294,7 @@ class CircuitState(Enum):
 
 @dataclass
 class CircuitBreaker:
-    failure_threshold: int = 5       # open after 5 consecutive failures
+    failure_threshold: int = 5       # Counts retry groups.
     cooldown_seconds: float = 60.0   # try again after 60s
     state: CircuitState = CircuitState.CLOSED
     failure_count: int = 0
@@ -304,9 +306,9 @@ class CircuitBreaker:
         if self.state == CircuitState.OPEN:
             if datetime.now() - self.last_failure_time > timedelta(seconds=self.cooldown_seconds):
                 self.state = CircuitState.HALF_OPEN
-                return True  # allow one test call
+                return True
             return False
-        return True  # HALF_OPEN: allow the test call
+        return True
 
     def record_success(self):
         self.failure_count = 0
@@ -336,33 +338,31 @@ async def circuit_broken_tool_call(tool_name: str, tool_fn: Callable, args: dict
         raise
 ```
 
-**The idea behind it.** "Count failures in a row; at the threshold, stop calling entirely for a cooldown, then let exactly one call through to test whether the tool came back."
+The breaker counts failed retry groups. After five groups fail, it opens. Each group can make up to three tool calls, so five failed groups can send fifteen calls.
 
 The breaker is two numbers and a clock: `failure_threshold` decides how much evidence counts as "broken", `cooldown_seconds` decides how often you are willing to re-check.
 
 | Symbol | What it is |
 |--------|------------|
-| `failure_count` | Consecutive failures. `record_success()` resets it to 0 — one success erases the streak |
+| `failure_count` | Consecutive failed retry groups. `record_success()` resets it to zero |
 | `failure_threshold` | Evidence bar for declaring the tool broken. 5 here; lower = trigger-happy |
 | `cooldown_seconds` | How long OPEN suppresses all calls. 60s here |
 | `now - last_failure_time > cooldown` | The clock test that promotes OPEN to HALF-OPEN |
-| HALF-OPEN | Exactly one probe call allowed. Success closes the circuit; failure re-opens it |
+| HALF-OPEN | Callers can start concurrent probe groups, each with its own retries |
 
-**Walk one example.** One agent worker facing a 2-hour (7200s) tool outage:
+**Walk one example.** During a two-hour outage, one worker runs retry groups in series. Assume all 1,000 tasks reach the tool, each failed group uses all three attempts, and failed groups take much less than a minute.
 
 ```
   without a breaker
-    every task retries 3x against a dead tool, forever, for the full 2 hours
-    1000 tasks x 10 attempts   = 10,000 doomed calls, plus 10,000 timeouts of waiting
+    1000 tasks x 3 attempts = 3000 tool calls
 
   with the breaker (threshold 5, cooldown 60s)
-    5 failing calls              -> circuit OPEN
-    then 7200 / 60 = 120 probes  -> one per cooldown window
-    ------------------------------------------------
-    total calls to the dead tool = 5 + 120 = 125
+    5 failed groups open the circuit
+    about 120 probe groups fit in two hours
+    at most 3 calls per group, or about 375 calls
 ```
 
-125 calls instead of 10,000 — an 80x reduction in load on a service that is already on fire, and every suppressed call returns instantly to the agent as an error observation instead of burning a 30s timeout first. That second effect matters as much as the first: the agent gets to its fallback path in milliseconds.
+While the circuit is open, the worker can take the fallback path without waiting for another tool timeout.
 
 **Why the counter resets on success.** `record_success()` setting `failure_count = 0` is what makes the threshold mean "5 in a row" rather than "5 ever". A tool with a steady 10% error rate would otherwise trip the breaker after 50 healthy calls, permanently disabling a perfectly usable tool. Consecutive-failure counting is the difference between detecting an outage and detecting normal noise.
 
@@ -428,11 +428,11 @@ class DeadLoopDetector:
         self.max_duplicates = max_duplicates
         self.action_history: deque = deque(maxlen=window)
 
-    def record_action(self, tool_name: str, args: dict) -> bool:
-        """Returns True if a dead loop is detected."""
+    def record_action(self, tool_name: str, args: dict, result: object = None) -> bool:
+        """Flag a repeated action and result in the full window."""
         # Create a hashable fingerprint of the action
         action_hash = hashlib.md5(
-            f"{tool_name}:{json.dumps(args, sort_keys=True)}".encode()
+            f"{tool_name}:{json.dumps(args, sort_keys=True)}:{result}".encode()
         ).hexdigest()
 
         self.action_history.append(action_hash)
@@ -441,7 +441,7 @@ class DeadLoopDetector:
         if len(self.action_history) == self.window:
             duplicate_count = self.action_history.count(action_hash)
             if duplicate_count >= self.max_duplicates:
-                return True  # Dead loop detected
+                return True
 
         return False
 
@@ -449,11 +449,11 @@ class DeadLoopDetector:
 loop_detector = DeadLoopDetector(window=6, max_duplicates=2)
 
 def agent_loop_step(state: AgentState, tool_call: dict) -> AgentState:
-    if loop_detector.record_action(tool_call["name"], tool_call["args"]):
-        # Dead loop: same tool called with same args twice in last 6 steps
-        return escalate_to_human(state, reason="Dead loop detected — agent stuck")
+    result = execute_tool(tool_call)
+    if loop_detector.record_action(tool_call["name"], tool_call["args"], result):
+        return escalate_to_human(state, reason="Same call, same result: no progress.")
 
-    # ... normal tool execution
+    # ... add the result to state
 ```
 
 ### Human-in-Loop Handoff Trigger
@@ -618,48 +618,34 @@ Route those tools through the human-approval pattern in
 ## 10. Common Pitfalls
 
 **Pitfall 1: Retry amplification storm**
-Illustrative incident (composite, not a published postmortem): a web search tool returned 503 for 2 hours during a traffic spike. The agent had `max_retries=10` with 1s backoff. For 1000 concurrent agent runs, this created 10,000 retries/second to an already overloaded search API — worsening the outage. Fix: (1) circuit breaker — after 5 failures, stop calling; (2) jitter — add `random.uniform(0, 1)` to backoff to spread retries; (3) per-service rate limit on retry volume.
+In this example, a web search tool returns 503 for two hours. A cohort of 1,000 runs uses ten attempts with a fixed one-second wait. Each of the nine retry waves can send 1,000 calls in a burst. A circuit breaker cuts calls during cooldown, jitter spreads them out, and a shared budget caps retry volume.
 
 ```python
 from tenacity import retry, stop_after_attempt, wait_fixed, wait_exponential, wait_random
 
-# BROKEN: fixed 1s backoff, 10 attempts, no jitter — 1000 agents synchronize into 10,000 retries/s
+# Fixed waits align the retry waves.
 @retry(stop=stop_after_attempt(10), wait=wait_fixed(1))
 async def search(query): ...
 
-# FIXED: 3 attempts, exponential backoff + jitter, circuit breaker gates the call entirely
-# (tenacity wait strategies compose with `+`, summing their delays)
 @retry(stop=stop_after_attempt(3),
-       wait=wait_exponential(multiplier=1, min=1, max=10) + wait_random(0, 1))
+       wait=wait_exponential(multiplier=1, min=1, max=10) + wait_random(0, 1),
+       retry=retry_if_exception_type((ToolTimeoutError, ToolRateLimitError)))
 async def search(query):
     if not breakers["web_search"].call_allowed():
-        raise ToolError("Circuit OPEN for web_search — use fallback, do not retry")
+        raise ToolError("Circuit OPEN for web_search. Use fallback.")
     ...
 ```
 
-**What it means.** "The load you inflict on a failing service is the number of agents times the attempts each makes, divided by the width of the time window they land in — and backoff plus jitter exist purely to widen that denominator."
-
 | Symbol | What it is |
 |--------|------------|
-| `A` | Concurrent agent runs that hit the failing tool at roughly the same moment |
-| `R` | Retry attempts each run makes before giving up |
-| `W` | Width, in seconds, of the window those `A x R` calls actually spread across |
-| `A x R / W` | Requests per second arriving at the already-degraded service |
+| `A` | Concurrent runs that hit the tool at roughly the same time |
+| `R` | Retries per run |
+| `W` | Length of the time window in seconds |
+| `A x R / W` | Average retries per second over that window |
 
-**Walk one example.** The 500-agent / 5-retry case from the Section 12 retry-amplification Q&A (the incident above is 1000 agents at 10 retries — same shape, twice the numbers), both configs:
+**Walk one example.** If 500 agents each retry five times and every attempt fails immediately, they send 2,500 retries. Fixed one-second waits produce five waves of 500 calls and an average of 500 retries per second over five seconds. With base waits of 1s, 2s, 4s, 8s, and 10s, plus up to 1s of jitter each, the retries fit within 30 seconds from the first failure. Over that 30-second window they average about 83 retries per second. Actual peak load depends on how the calls land.
 
-```
-  fixed 1s backoff, no jitter
-    A x R = 500 x 5 = 2500 calls
-    W     = 1s  (everyone slept exactly 1s, so everyone wakes together)
-    rate  = 2500 / 1 = 2500 req/s     <- against a service that served 100 req/s
-
-  exponential backoff 1s, 2s, 4s + uniform(0, 1) jitter
-    W     = 1 + 2 + 4 + 1 = 8s  (the schedule's span, widened by the jitter tail)
-    rate  = 2500 / 8 = 312.5 req/s    <- 8x lower peak, same 2500 total calls
-```
-
-Note what backoff does *not* do: the total call count is unchanged at 2500. Backoff only reshapes when they arrive. Cutting the total is the circuit breaker's job — and that is why the two mechanisms are complements, not alternatives. Layer them and the 2500 becomes 125 calls arriving one per minute.
+Backoff and jitter change when the calls arrive. The circuit breaker and retry budget can cut the total.
 
 **Pitfall 2: Infinite retry loops at the agent level**
 A step counter prevents infinite loops at the step level, but not at the retry level. An agent with `max_retries=∞` on each tool call can run a single tool call indefinitely. Always set `stop_after_attempt(3)` in tenacity and cap total task wall time with an outer timeout.
@@ -671,10 +657,10 @@ A research agent with 50 steps and 50KB state per step (retrieved documents incl
 
 | Symbol | What it is |
 |--------|------------|
-| `S` | Serialized state size per checkpoint, in KB. The only factor you fully control |
+| `S` | State size per checkpoint as written, in KB. The only factor you fully control |
 | `k` | Checkpoints per task — equals step count when checkpointing every step |
 | `T` | Tasks per day. Set by product demand, not by you |
-| `S x k x T` | Bytes written per day, before compression and before TTL expiry |
+| `S x k x T` | Bytes written per day, before TTL expiry |
 | TTL | Retention days. Multiplies the *stored* total, not the daily write rate |
 
 **Walk one example.** The blowup above, then the Section 14 configuration:
@@ -691,10 +677,10 @@ A research agent with 50 steps and 50KB state per step (retrieved documents incl
 
 The two configurations differ in every factor, but the decisive one is `S`: dropping from 50KB to 4KB is what turns document text into a 40-byte S3 key plus a compressed remainder. Steps and tasks are dictated by the workload; bytes-per-step is a design choice, and it is a multiplicative one.
 
-**Why TTL is a separate lever.** `S x k x T` is a *rate* — GB per day. Storage cost tracks the standing total, which is that rate times the retention window. At 60MB/day a 7-day TTL means 420MB resident forever; the same rate with 90-day retention means 5.4GB. Compression and TTL are the two knobs that act after the write has already happened.
+**Why TTL is a separate lever.** `S x k x T` is a *rate* — GB per day. Storage cost tracks the standing total, which is that rate times the retention window. At 60MB/day a 7-day TTL means 420MB resident forever; the same rate with 90-day retention means 5.4GB. Compression reduces the bytes written. TTL limits how long they stay in storage.
 
 **Pitfall 4: Dead-loop detector with false positives**
-A legitimate research workflow calls `search("LLM architecture")` multiple times with different intents. A naive deduplication hash triggers a false dead-loop detection. Fix: include a sequence index in the action fingerprint, or detect loops only when both tool name AND semantic similarity of results are high (not just argument hash).
+A legitimate research workflow calls `search("LLM architecture")` multiple times with different intents. A naive deduplication hash triggers a false dead-loop detection. Compare the results and check for progress before you flag a loop.
 
 **Pitfall 5: Human handoff without context**
 Paging a human with "agent stuck" and no context forces them to reconstruct the task from logs. Fix: the escalation payload must include: (1) original task description; (2) last 5 actions with observations; (3) current state summary; (4) specific stuck reason; (5) suggested next actions. A well-formed escalation resolves in 2 minutes; a bare "agent stuck" takes 20.
@@ -710,7 +696,7 @@ A multi-tenant agent platform where all tenants share one circuit breaker per to
 |------|----------|-------|
 | `tenacity` | Retry library | Python; decorator-based; exponential backoff, stop conditions, retry predicates |
 | `pybreaker` | Circuit breaker | Python; configurable thresholds, listeners, Redis-backed state for distributed use |
-| `asyncio.wait_for` | Async timeout | Built-in; raises `asyncio.TimeoutError` after deadline |
+| `asyncio.wait_for` | Async timeout | Requests cancellation at the timeout and waits for it to finish |
 | `LangGraph checkpointing` | State persistence | `MemorySaver`, `SqliteSaver`, `PostgresSaver`; automatic per-node checkpointing |
 | `LangGraph interrupt()` | Human-in-loop | Dynamic interrupt inside node; surfaces state to caller |
 | `langsmith` | Observability | Trace every agent step; filter by stuck rate, error rate, step count |
@@ -718,12 +704,12 @@ A multi-tenant agent platform where all tenants share one circuit breaker per to
 | `aiobotocore` / `boto3` | Checkpoint storage | S3 for large checkpoint blobs; keep only references in DB |
 
 **Concrete numbers for configuration:**
-- Retry: 3 attempts max; backoff: 1s, 2s, 4s with ±0.5s jitter
+- Retry: up to 3 attempts with base waits of 1s and 2s, each with up to 0.5s of jitter
 - Circuit breaker: open after 5 consecutive failures; cooldown 60s
 - Step limit: set `recursion_limit=25` in LangGraph; add manual `step_count >= 20` check
 - Checkpoint: per-step for agents >20 steps; every 5 steps for shorter agents
 - Tool timeout: 30s default; 120s for code execution; 10s for search/lookup APIs
-- Dead-loop window: 6 steps; trigger if same action appears 2+ times
+- Dead-loop window: 6 steps. Check progress after a repeated action.
 
 ---
 
@@ -743,15 +729,15 @@ Retry handles transient failures: the assumption is the tool will succeed "event
 
 **Q: How do you implement dead-loop detection that avoids false positives?**
 **Short:** Fingerprint tool name and arguments in a rolling window and require a repeat with unchanged results before flagging a dead loop.
-Track a rolling window (last 6 steps) of action fingerprints, where a fingerprint is a hash of (tool_name, sorted_args). Trigger dead-loop only when the same fingerprint appears 2+ times in the window. To avoid false positives: (1) include a step sequence number in the fingerprint — same tool called at step 3 vs step 7 with different context is different; (2) use semantic similarity of results, not just argument hashes — if two calls produce different results, the agent IS making progress; (3) allow some repetition for verification patterns (agent calls `read_file` twice to double-check — legitimate). Tune the window and threshold empirically on a sample of successful runs before deploying.
+Track tool names and sorted arguments in a rolling window of six steps. When a fingerprint repeats, compare the results and check whether the task has advanced. Allow expected repeats, such as a second file read to verify a change. Tune the window and threshold on successful runs.
 
 **Q: How does LangGraph's `interrupt()` differ from compile-time `interrupt_before`?**
 **Short:** interrupt_before always pauses at a named node; interrupt() pauses conditionally based on state computed inside the node.
 `interrupt_before=["node_name"]` at compile time always pauses before that specific node, regardless of state. `interrupt()` called inside a node allows conditional, context-aware interrupts: the node executes partially, evaluates the current state, and calls `interrupt(payload)` only when the escalation condition is met. This is more flexible: you can interrupt only when risk level is high, only after N retries, or only when confidence is below a threshold. The `interrupt()` function receives the node's computed context at that moment — richer than compile-time interrupts which only have the state before the node ran.
 
 **Q: What is retry amplification and how do you prevent it?**
-**Short:** Concurrent agents retrying together can multiply load on a degraded service; jitter, circuit breakers, and a retry budget prevent it.
-Retry amplification occurs when many concurrent agents simultaneously retry a failing tool, multiplying the load on an already degraded service. Example: 500 agents, each retrying 5 times with 1s fixed interval = 2500 requests/second to a service that was handling 100 requests/second before the outage. Prevention: (1) exponential backoff with jitter — spread retries across a time window; (2) circuit breaker — after tool enters OPEN state, retries are blocked (zero amplification); (3) global retry budget — count total retries per tool per minute across all agents; stop retrying when budget exhausted; (4) backpressure — when the retry queue grows, shed new tasks rather than queuing more retries.
+**Short:** Concurrent retries can overload a degraded service, so use jitter, a circuit breaker, and a shared retry budget.
+Retry amplification occurs when many agents retry a failing tool at the same time. If 500 agents each retry five times with one-second waits, they can send five waves of 500 calls. Jitter spreads each wave out. A circuit breaker rejects calls during cooldown, a shared retry budget caps retries across agents, and backpressure sheds work when the queue grows.
 
 **Q: How do you design progress checkpointing that minimizes storage cost?**
 **Short:** Checkpoint only IDs and references, push large blobs to object storage, and compress the serialized state.
@@ -800,7 +786,7 @@ A checkpoint restores the agent's own state — messages, step counter, scratchp
 1. **Layer reliability mechanisms** — timeout + retry + circuit breaker together; each handles a different failure mode. Timeout alone does not prevent retry amplification; circuit breaker alone does not handle transient failures.
 2. **Set step limits at two levels** — `recursion_limit` as a hard kill, explicit `step_count` check for graceful escalation at a lower threshold.
 3. **Include jitter in all retry backoff** — without jitter, all retrying agents synchronize, creating request bursts on the recovering tool.
-4. **Checkpoint state before irreversible actions** — never execute a destructive action without a checkpoint to roll back to.
+4. **Checkpoint agent state before external writes.** Require approval for actions with no inverse.
 5. **Define escalation criteria explicitly** — don't wait until after launch to decide when to call humans; write the escalation conditions in the system spec.
 6. **Test with fault injection, not just happy path** — run reliability tests with 10%, 30%, and 50% tool failure rates before production.
 7. **Monitor stuck rate as the primary reliability KPI** — task success rate masks partial failures; stuck rate reveals where agents need help.
@@ -826,7 +812,7 @@ A checkpoint restores the agent's own state — messages, step counter, scratchp
 ```
 Tool calls:
   - Timeout: 30s per call (SEC API), 10s (web search)
-  - Retry: 3 attempts, exponential backoff with jitter (1s, 2s, 4s ± 0.5s)
+  - Retry: 3 attempts, base waits of 1s and 2s, each with up to 0.5s of jitter
   - Circuit breaker per tool: open after 5 consecutive failures, 60s cooldown
 
 Agent loop:
@@ -841,7 +827,7 @@ Fallback paths:
 
 Human handoff triggers:
   - Step 25 reached without completion
-  - Dead loop detected (same tool, same args, twice in window)
+  - Possible loop (same tool and arguments twice in the window)
   - Circuit breaker for 2+ tools simultaneously open
   - Confidence score < 0.4 on final report generation step
 

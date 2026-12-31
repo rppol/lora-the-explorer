@@ -160,21 +160,16 @@ flowchart TD
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    Start(["@InjectMocks resolves a target"]) --> C{"Constructor injection possible?\n(largest ctor with all mocks available)"}
-    C -->|yes| Done1["Inject via constructor"]
-    C -->|no| S{"Setter injection possible?\n(setters matching mock type/name)"}
-    S -->|yes| Done2["Inject via setters"]
-    S -->|no| F{"Field injection possible?\n(fields matching mock type/name)"}
-    F -->|yes| Done3["Inject via fields (least preferred)"]
-    F -->|no| Fail["No-arg constructor used;\nfields remain null"]
+    Start(["@InjectMocks resolves a target"]) --> C{"Constructor injection succeeds?"}
+    C -->|yes| Done1["Keep constructor result"]
+    C -->|cannot use constructor| S["Try setter, then field injection for each candidate field"]
 
     class Start req
-    class C,S,F mathOp
-    class Done1,Done2,Done3 train
-    class Fail lossN
+    class C mathOp
+    class Done1,S train
 ```
 
-If none of the three strategies works: Mockito creates the instance with a no-arg constructor and leaves the unmatched fields null — always check your mocks are actually injected (an NPE at runtime is often a silent injection failure, not a bug in the code under test).
+In the fallback path, Mockito can use a no-arg constructor if the target has no instance. Check the result for missing dependencies.
 
 ### AAA Structure
 ```
@@ -638,9 +633,8 @@ try (MockedConstruction<FinalGateway> mc = mockConstruction(FinalGateway.class,
 }
 ```
 
-Leaking a `MockedStatic` outside its try-with-resources leaves the static mock registered on
-that thread and breaks every later test in the JVM, which is why the API is a `Closeable`
-rather than an annotation. One build-level gotcha: the inline mock maker needs a Java agent,
+`MockedStatic` and `MockedConstruction` implement `AutoCloseable`. Use try-with-resources.
+If the scope leaks, later calls on that thread can see the mock. One build-level gotcha: the inline mock maker needs a Java agent,
 and Mockito currently self-attaches one at runtime while warning that this will stop working
 in a future JDK — configure `mockito-core` as `-javaagent` in Surefire now rather than after
 the JDK removes dynamic attach.
@@ -699,7 +693,7 @@ void premiumGetsADiscount() {
 // passes unchanged even if the discount math becomes cents - 1, cents / 2, or 0
 ```
 
-PIT (`org.pitest:pitest-maven`) answers the question line coverage can't. It recompiles the production code with small, mechanical **mutations** — flip a conditional (`<` to `<=`), swap an arithmetic operator (`+` to `-`), replace a method body with a constant, delete a call — and reruns the test suite against each mutant. A mutant the suite kills means some test's assertion actually depended on that exact behavior; a mutant that **survives** (every test still passes unmodified) marks a line the suite executes but never verifies — precisely the `cents / 10` line above, which no mutation of `/ 10` breaks the single `< 1000` assertion.
+PIT (`org.pitest:pitest-maven`) answers the question line coverage can't. It mutates compiled bytecode. For each covered mutant, PIT selects tests that cover the change and can stop at the first test that detects it. A mutant the suite kills means some test's assertion actually depended on that exact behavior; a mutant that **survives** (every test still passes unmodified) marks a line the suite executes but never verifies — precisely the `cents / 10` line above, which no mutation of `/ 10` breaks the single `< 1000` assertion.
 
 ```xml
 <plugin>
@@ -723,7 +717,7 @@ PIT (`org.pitest:pitest-maven`) answers the question line coverage can't. It rec
 
 Without `pitest-junit5-plugin`, PIT silently finds and mutates zero tests against a JUnit-5-only module instead of failing loudly — add it whenever the target module has no JUnit 4 tests left.
 
-Two objections explain why most teams run PIT nightly rather than as a PR gate, and both are legitimate rather than laziness. **Runtime**: a mutation run recompiles and reruns the suite once per surviving mutation candidate, so wall-clock time is a multiple — often 10-50x — of a plain test run; the practical fix is scoping `targetClasses` to the module under active work and scheduling the full run nightly or weekly instead of per-PR. **Equivalent mutants**: some mutations change the bytecode without ever changing observable behavior — a mutated line that's dead code, or a comparison where both branches produce the same result for every reachable input — and no test can ever kill one, so a permanent floor of "survived" noise is expected, not a bug in the run. Chasing a 100% mutation score is usually a sign of asserting trivia to kill a mutant rather than testing better behavior; watching the score's *trend* and investigating *new* survivors after a change is the useful signal, not treating the absolute number as a target.
+Two objections explain why most teams run PIT nightly rather than as a PR gate, and both are legitimate rather than laziness. **Runtime**: a mutation run can execute covering tests for many mutants, so wall-clock time is a multiple — often 10-50x — of a plain test run; the practical fix is scoping `targetClasses` to the module under active work and scheduling the full run nightly or weekly instead of per-PR. **Equivalent mutants**: some mutations change the bytecode without ever changing observable behavior — a mutated line that's dead code, or a comparison where both branches produce the same result for every reachable input — and no test can ever kill one, so a permanent floor of "survived" noise is expected, not a bug in the run. Chasing a 100% mutation score is usually a sign of asserting trivia to kill a mutant rather than testing better behavior; watching the score's *trend* and investigating *new* survivors after a change is the useful signal, not treating the absolute number as a target.
 
 ---
 
@@ -763,8 +757,8 @@ Two objections explain why most teams run PIT nightly rather than as a PR gate, 
 
 ## 10. Common Pitfalls
 
-### War Story 1: `@InjectMocks` silently fails injection
-A developer used `@Mock UserRepository repo` and `@InjectMocks UserService service`. The service had no setter and no matching constructor — `@InjectMocks` fell through to field injection, which requires the field name to match the mock name. The field was named `repository` but the mock was named `repo`. Injection silently failed; the field was null. The first test method threw NPE deep inside the service. **Fix**: Use constructor injection in production code — `@InjectMocks` always succeeds with constructor injection if all parameters have matching mocks. Name mocks to match fields exactly for field injection.
+### War Story 1: Ambiguous `@InjectMocks` field injection
+A developer used `@Mock UserRepository repo`, `@Mock UserRepository backup`, and `@InjectMocks UserService service`. The service had no setter and only a no-arg constructor, so `@InjectMocks` fell through to field injection, which matches by type first. The service had two `UserRepository` fields, `primary` and `replica`, so the type alone did not decide, and Mockito compared the names. Mockito reported ambiguous injection because both mocks matched the field type and neither matched its name. **Fix**: Use constructor injection in production code — `@InjectMocks` then fills every parameter that has a matching mock. With field injection, give each mock the name of its field when two fields have the same type.
 
 ### War Story 2: Testing implementation, not behavior
 A developer wrote a test that verified `verify(cache).put(any(), any())` to check that caching worked. After refactoring to use a different cache method (`putIfAbsent()`), the test broke even though caching still worked correctly. **Fix**: Test observable behavior (subsequent calls return cached value) not internal implementation (which method was called on the cache). Mock what crosses system boundaries, not internal collaborators.
@@ -810,8 +804,8 @@ With `junit.jupiter.execution.parallel.enabled=true`, Jupiter runs tests on a `F
 `@Mock` creates a complete mock — all methods return defaults (null, 0, false, empty) unless explicitly stubbed. The real class is never called. `@Spy` wraps a real object — all methods execute their real implementation unless stubbed with `doReturn()`. Use `@Mock` when you want to fully control a collaborator and don't need its real behavior. Use `@Spy` when you want to call the real implementation but override specific methods or verify interactions. Rule: if you find yourself stubbing most methods of a spy, use a mock instead.
 
 **Q2: How does `@InjectMocks` choose an injection strategy?**
-**Short:** @InjectMocks tries constructor injection first, then setter injection, then field injection, in that order.
-Mockito tries three strategies in order: (1) Constructor injection — finds the largest constructor whose parameters can be satisfied by available mocks and spies; injects them. (2) Setter injection — calls setters that match mock types and names. (3) Field injection — sets fields directly via reflection that match mock types and names. If constructor injection succeeds, setters and fields are skipped. If none succeeds, an instance is created with the no-arg constructor and injection silently fails (fields remain null). This is a common source of NPEs — prefer constructor injection in production code so `@InjectMocks` always uses the explicit constructor.
+**Short:** When constructor injection succeeds, Mockito skips setter and field injection.
+Mockito first tries the largest constructor and matches parameters by type. It can pass `null` for a reference parameter with no matching mock. If constructor injection succeeds, Mockito skips setters and fields. If it cannot use that constructor, it can try the other strategies. For each field, Mockito matches by type and uses the name to resolve ambiguity, then tries the setter before writing the field directly.
 
 **Q3: When should you NOT use mocks?**
 **Short:** Mocks should never replace value objects, the class under test, simple JDK types, or third-party APIs you don't own.
@@ -904,16 +898,16 @@ Dummy, Stub, Fake, Spy and Mock — the taxonomy Gerard Meszaros defined in *xUn
 5. **Mock** — a pre-programmed object with strict expectations; fails if unexpected calls happen or expected calls don't occur. Mockito's `@Mock` is a stub by default; add `verify()` to make it a mock. **Practical rule**: prefer stubs for "tell-don't-ask" APIs; use mocks (with `verify`) only for side effects you must assert on (emails sent, events published, DB writes). Over-mocking — asserting on every method call — makes tests brittle to refactoring.
 
 **Q18: What is strict stubbing, and what do you do when it fails your build?**
-**Short:** Strict stubbing throws UnnecessaryStubbingException at teardown for any stub that no test in the class ever calls.
-Strict stubbing is `MockitoExtension`'s default (`Strictness.STRICT_STUBS`): a stub that no test ever calls throws `UnnecessaryStubbingException` at teardown. It also reports an argument mismatch — calling `repo.find(2L)` when only `repo.find(1L)` was stubbed — as a `PotentialStubbingProblem` naming both arguments, instead of quietly returning `null` and surfacing as an NPE ten frames later. When it fires, the first move is to delete the stub, because dead setup left behind by a refactor is exactly what the check is for. When the stub genuinely belongs to a shared `@BeforeEach` that only some tests exercise, narrow the exemption to that one line with `lenient().when(...)`. Relaxing the whole class with `@MockitoSettings(strictness = Strictness.LENIENT)` is a last resort — it turns off the mechanism that tells you your test has drifted from the code it exercises.
+**Short:** At teardown, MockitoExtension reports unused strict stubs when the test has no earlier failure.
+`MockitoExtension` defaults to `Strictness.STRICT_STUBS`. At teardown, when the test has no earlier failure, it reports unused strict stubs with `UnnecessaryStubbingException`. This includes strict stubs from a shared `@BeforeEach`. It also reports an argument mismatch — calling `repo.find(2L)` when only `repo.find(1L)` was stubbed — as a `PotentialStubbingProblem` naming both arguments, instead of quietly returning `null` and surfacing as an NPE ten frames later. When it fires, the first move is to delete the stub, because dead setup left behind by a refactor is exactly what the check is for. When the stub genuinely belongs to a shared `@BeforeEach` that only some tests exercise, narrow the exemption to that one line with `lenient().when(...)`. Relaxing the whole class with `@MockitoSettings(strictness = Strictness.LENIENT)` is a last resort — it turns off the mechanism that tells you your test has drifted from the code it exercises.
 
 **Q19: How do you mock a `final` class, a static method, or an object the code constructs itself?**
 **Short:** Mockito 5's inline mock maker lets mock(), mockStatic(), and mockConstruction() mock final classes, statics, and constructed objects directly.
-All three work with plain `mockito-core` 5.x, because the inline mock maker became the default in Mockito 5.0. `mock(FinalGateway.class)` needs no extra artifact and no `MockMaker` resource file; the separate `mockito-subclass` artifact now exists for the cases the inline maker cannot serve, chiefly GraalVM native image. Statics use `mockStatic(Util.class)` and constructors use `mockConstruction(Foo.class)`; both return a `Closeable` scope that must sit in a try-with-resources, because the mock is registered per thread and leaking it corrupts every later test in that JVM. Treat all three as escape hatches for code you cannot change — a `final` collaborator you own is better injected as an interface, and a static call is better wrapped behind one. One build concern: the inline maker needs a Java agent, and Mockito currently self-attaches one while warning that dynamic attach will be disallowed in a future JDK, so wire `mockito-core` in as a `-javaagent` in Surefire before that lands.
+All three work with plain `mockito-core` 5.x, because the inline mock maker became the default in Mockito 5.0. `mock(FinalGateway.class)` needs no extra artifact and no `MockMaker` resource file; the separate `mockito-subclass` artifact now exists for the cases the inline maker cannot serve, chiefly GraalVM native image. Statics use `mockStatic(Util.class)` and constructors use `mockConstruction(Foo.class)`; both return an `AutoCloseable` scope. Use try-with-resources because later calls on the same thread can see a leaked mock. Treat all three as escape hatches for code you cannot change — a `final` collaborator you own is better injected as an interface, and a static call is better wrapped behind one. One build concern: the inline maker needs a Java agent, and Mockito currently self-attaches one while warning that dynamic attach will be disallowed in a future JDK, so wire `mockito-core` in as a `-javaagent` in Surefire before that lands.
 
 **Q20: A service has 92% line coverage and still ships bugs — what does that number not tell you, and what measures the gap?**
 **Short:** Line coverage shows which lines ran, not which lines were actually verified by an assertion.
-Line coverage only proves a line executed during the suite; it says nothing about whether any assertion checked the result that line produced. A test can call a method, run every branch inside it, and assert something trivial or unrelated — coverage still reports 100% on code nothing meaningfully checks. Mutation testing (PIT) measures the gap directly: it changes the production code in small ways (flip a conditional, swap an operator, return a constant) and reruns the suite; if every test still passes, that mutant *survived*, meaning the line it changed was executed but never verified. A high line-coverage number paired with a low mutation score is the signature of a suite that runs code without testing it — the fix is adding assertions on the actual computed values, not adding more calls that merely invoke the method.
+Line coverage only proves a line executed during the suite; it says nothing about whether any assertion checked the result that line produced. A test can call a method, run every branch inside it, and assert something trivial or unrelated — coverage still reports 100% on code nothing meaningfully checks. Mutation testing (PIT) measures the gap directly: it changes compiled bytecode and runs selected tests that cover the change. If the selected tests all pass, that covered mutant survived. A high line-coverage number paired with a low mutation score is the signature of a suite that runs code without testing it — the fix is adding assertions on the actual computed values, not adding more calls that merely invoke the method.
 
 **Q21: Why is `@TempDir` better than `File.createTempFile()` plus `deleteOnExit()`?**
 **Short:** deleteOnExit only fires on a normal JVM exit, so a killed test run leaks the file forever.
@@ -1104,7 +1098,7 @@ when(svc.charge(req)).thenReturn(approved);   // you stubbed the answer you asse
 // FIX: instantiate the real service with mocked DEPENDENCIES (@InjectMocks above)
 ```
 
-**`@InjectMocks` silently not injecting.** With constructor injection, if the constructor signature does not match the available mocks, Mockito quietly falls back to field/setter injection and may leave a dependency `null`, hiding a wiring bug until an NPE at runtime.
+**Missing dependencies with `@InjectMocks`.** Mockito can pass `null` for a reference parameter with no matching mock. If the constructor succeeds, Mockito skips setter and field injection. If it cannot use the constructor, it can try those strategies.
 ```java
 // FIX: prefer explicit constructor wiring in the test so a mismatch fails loudly
 service = new PaymentService(gateway, auditRepo, fraudDetector);
@@ -1120,7 +1114,7 @@ service = new PaymentService(gateway, auditRepo, fraudDetector);
 
 **When do you use `ArgumentCaptor` versus argument matchers in `verify()`?** Use matchers (`eq`, `any`) when you only need to assert the call happened with values matching a predicate; use a captor when you must inspect a complex object's internal fields after the fact — as with the audit record, where the bug was a transposed field that a simple `eq` would not have surfaced.
 
-**What is strict stubbing and why does `MockitoExtension` enable it?** Strict stubbing fails the test if a `when(...).thenReturn(...)` is never used (`UnnecessaryStubbingException`), catching dead setup and tests that drifted from the code they exercise; it pushes you toward stubbing only what the path under test actually calls.
+**What is strict stubbing and why does `MockitoExtension` enable it?** If the test has no earlier failure, `MockitoExtension` reports unused strict stubs at teardown. Stub what the path under test calls.
 
 **How do you verify an ordering constraint between mocks?** Use `InOrder` over the relevant mocks and call `verify` on it in sequence; this proved the fraud check runs before the costly gateway call, a business rule that a set of unordered `verify` calls would not enforce.
 

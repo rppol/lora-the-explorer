@@ -115,7 +115,7 @@ tools                  40         9 days            51
 per feature: 191 / 40 = 4.8 on average, about 12 on the four largest features
 ```
 
-191 concurrent releases is the number that shapes the design. One canary at a time per feature
+The medians give a rough sizing estimate of 191 concurrent releases. Use mean wall times to estimate mean concurrency with Little’s law. One canary at a time per feature
 would cap throughput at about 7 one-day canaries per feature per week, 280 a week across 40
 features, below the 300 required before counting A/Bs that last two weeks. Concurrent releases
 per feature are a requirement, which makes the champion a contended resource (§4.2).
@@ -292,7 +292,7 @@ REVERSAL = {"prompt": 0, "decoding": 0, "guardrail": 0, "model": 1, "adapters": 
 
 def ab_days(daily_units: int, p0=0.71, mde=0.02, z_a=1.96, z_b=0.84) -> float:
     n = (z_a + z_b) ** 2 * (p0 * (1 - p0) + (p0 + mde) * (1 - p0 - mde)) / mde ** 2
-    return 2 * n / daily_units
+    return 2 * n / (0.20 * daily_units)
 
 
 def plan(champion: dict, candidate: dict, tier: str, daily_units: int) -> dict:
@@ -320,13 +320,13 @@ if __name__ == "__main__":
     assert "ab" not in plan(champ, champ | {"model": "m@sha256:9c41"}, "T3", 300)["rungs"]
     assert plan(champ, champ | {"tools": "orders-rw@2.0"}, "T4", 400_000)["reversal"] == 2
     assert plan(champ, champ | {"eval_set": "es-23"}, "T2", 1)["rungs"] == []
-    print(round(ab_days(300)), round(ab_days(753), 1))     # 53 21.0
+    print(round(ab_days(300)), round(ab_days(3762), 1))    # 263 21.0
 ```
 
 Three rules sit in this code. An eval-set bump is not a release: the champion is re-scored and
 nothing rolls out. The A/B is dropped when it cannot reach power in 21 days: at 71% task success
 and a 2-point effect it needs about 7,900 units per arm, so 300 conversations a day would need
-53 days (753 a day is the break-even), and the plan records the online effect as unmeasured. And
+about 263 days at a combined 20% allocation (3,762 a day meets the 21-day budget), and the plan records the online effect as unmeasured. And
 the reversal class is the maximum over changed fields, so a prompt tweak bundled with a refund
 tool inherits the tool's dry-run. The output becomes the frozen release plan, format as in
 [AI Release Engineering](../ai_release_engineering/ai_release_engineering.md) §6.2.
@@ -637,8 +637,7 @@ times a day. At `z = 4` the per-test false-alarm rate is about 3 in 100,000.
 | 400,000 a day | 3.8 h | 2.9 min | 0.3 min |
 | 30,000 a day | 51 h | 38 min | 3.8 min |
 
-On features above 400,000 requests a day a broken output format shows in under a minute and a
-10x error rate in under 3. A doubling of a 0.5% error rate takes 46 minutes at 2M a day and
+At 400,000 requests a day, the samples in the table arrive in about 0.3 minutes for schema failures and 2.9 minutes for a tenfold error rise. These are sampling times. At a 10% schema-failure rate, all four requests still pass about 66% of the time. A doubling of a 0.5% error rate takes 46 minutes at 2M a day and
 days on a small feature; that is the A/B's and the slow-burn alert's job. Burn-rate alerts follow
 [SLO and Error Budget Math](../../devops/case_studies/cross_cutting/slo_error_budget_math.md),
 with the canary lane's own guardrail as the SLI.
@@ -881,7 +880,7 @@ cache key with judge and scorer version; a judge change schedules a rebaseline.
 
 **Flat 20% shadow on the largest feature.** The first shadow allocator mirrored 20% for 48 h by
 default. On a 3M-a-day feature that is 1.2 million mirrored requests, $14,400, to answer a
-question 50,000 requests answer for $648. The ten shadows a week on the four largest features
+question the rounded 0.9% share answers with 54,000 requests for $648. The ten shadows a week on the four largest features
 came to $144,000 at that default, more than the whole $130,000 evidence budget, and held 11 other
 releases. Fix: §4.4 sized mirror share; the weekly shadow bill went from a projected $284,400 to
 $45,000.
@@ -1005,7 +1004,7 @@ Per-digest metric series: 230 digests x 12 metrics x 3 lanes = ~8,300 active ser
 
 Shadow answers a question with a fixed evidence requirement: enough requests to estimate format,
 error and cost rates. On an 8M-a-day feature 20% for 48 hours is 3.2 million requests, $38,400,
-where 50,000 requests cost $768 and answer the same question. On a 30,000-a-day feature 20% is
+where the rounded 0.4% share sends 64,000 requests and costs $768. On a 30,000-a-day feature 20% is
 12,000 requests, which never answers it. Size the mirror share from the count, extend the window
 for small features, and record a shortfall when even 100% for 72 hours is not enough.
 
@@ -1038,10 +1037,10 @@ every candidate. A judge or eval-set change should trigger a scheduled rebaselin
 on-demand rerun inside someone's release.
 
 **Q: A feature gets 300 conversations a day. How do you release a model change to it?**
-**Short:** Drop the A/B, which would need about 53 days, run the offline gate and a long canary, and record that the online effect is unmeasured.
+**Short:** Drop the A/B, which would need about 263 days at a combined 20% share, then run the offline gate and a long canary.
 
 At 71% task success and a 2-point minimum effect, an A/B needs about 7,900 conversations per arm.
-At 300 a day that is 53 days, longer than any reasonable release window. The offline gate carries
+At 300 conversations a day and a combined 20% share, that takes about 263 days. The offline gate carries
 the quality decision, the canary runs at a large share for long enough to catch severe failures,
 and the release notes say the online effect was not measured. If several small features share a
 user base, a pooled experiment across them is an option worth raising.

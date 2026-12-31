@@ -506,7 +506,7 @@ memory_store = AzureAISearchMemoryStore(
 ```
 
 **Pitfall 5: Over-decomposition under automatic function calling**
-With `FunctionChoiceBehavior.Auto()` and many plugins advertised, the model can chain 10+ function calls for a simple task. Each call is a model round trip. A "summarize this document" task should be 1 step; the loop sometimes runs: translate → clean text → extract topics → format → summarize (5 steps × $0.005 = $0.025 per call). Use direct function invocation (`kernel.invoke(...)`) for known, simple tasks, and advertise only the functions a task needs; reserve the auto-calling loop for genuinely open multi-step coordination.
+With `FunctionChoiceBehavior.Auto()` and many plugins advertised, the model can chain 10+ function calls for a simple task. Each call is a model round trip. A "summarize this document" task should be 1 step; the loop sometimes runs: translate → clean text → extract topics → format → summarize (five steps and a final answer turn at $0.005 each, for $0.030 per task). Use direct function invocation (`kernel.invoke(...)`) for known, simple tasks, and advertise only the functions a task needs; reserve the auto-calling loop for genuinely open multi-step coordination.
 
 **Put simply.** "An auto-calling loop charges you one model call per step it invents, plus one to write the answer, so the cost of a task is decided by the model's choices rather than by the task."
 
@@ -514,7 +514,7 @@ With `FunctionChoiceBehavior.Auto()` and many plugins advertised, the model can 
 |--------|------------|
 | `s` | Steps the model chained, model-chosen, not specified by you |
 | `p` | Cost per step, $0.005 at this model and prompt size |
-| `s x p` | Execution cost of the plan |
+| `(s + 1) x p` | Cost of the plan and final answer turn at the example's flat rate |
 | `s_min` | Steps the task actually required, 1 for "summarize this document" |
 | `kernel.invoke()` | Direct invocation, skips the auto-calling loop entirely, fixes `s` at 1 |
 
@@ -523,28 +523,28 @@ With `FunctionChoiceBehavior.Auto()` and many plugins advertised, the model can 
 ```
   auto-calling path
     translate + clean + extract + format + summarize   =  5 steps
-    5 x $0.005                                         =  $0.025 per call
+    5 x $0.005                                         =  $0.025 before the final turn
     (plus the final answer turn, typically ~$0.005)    =  $0.030
 
   direct kernel.invoke() path
     1 x $0.005                                         =  $0.005
 
-  overspend   $0.025 / $0.005                          =  5x
-  waste       (0.025 - 0.005) / 0.025                  =  80%
+  cost ratio  $0.030 / $0.005                          =  6x
+  extra share (0.030 - 0.005) / 0.030                  =  83.3%
 
   at 10,000 calls/day
-    auto loop  10,000 x $0.025                         =  $250 / day
+    auto loop  10,000 x $0.030                         =  $300 / day
     direct     10,000 x $0.005                         =  $ 50 / day
-    annual difference  ($250 - $50) x 365              =  $73,000
+    annual difference  ($300 - $50) x 365              =  $91,250
 ```
 
 Four of those five steps do nothing a summarizer would not do internally — translating text
 that is already English, "cleaning" text that is already clean. The model is not
 malfunctioning; it was handed five tools and a goal, and it used them. Decomposition applied
-to a task that needs none is pure overhead, and at volume it is $73,000/year of it.
+to a task that needs none is pure overhead, and at volume it is $91,250/year of it.
 
 **Why latency compounds the problem worse than cost.** The five steps run sequentially, each
-waiting on the last, so a 1.2s task becomes ~6s. Unlike the parallel tool case elsewhere in
+waiting on the last. If the final answer turn also takes 1.2 seconds, all six turns take 7.2 seconds. Unlike the parallel tool case elsewhere in
 this section, these steps are genuinely dependent — step 3 consumes step 2's output — so
 there is no `max` to fall back to. You cannot parallelize your way out of an
 over-decomposed plan; you have to not generate it.

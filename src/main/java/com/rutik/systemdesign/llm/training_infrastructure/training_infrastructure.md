@@ -78,16 +78,16 @@ Large linear layer (d_model × 4d_model):
   GPU 2: W[:, 2d:3d]  -- computes third quarter
   GPU 3: W[:, 3d:4d]  -- computes fourth quarter
 
-AllReduce at end of each layer to combine partial outputs
+AllGather joins the output slices when the next operation needs the full vector
 ```
 
-- Communication: All-Reduce after each layer (expensive if inter-node)
+- Communication depends on the layout. Gather output-column slices when a full vector is needed. Sum contributions when an input-row split computes partial sums of the same features.
 - Best within a single node (NVLink bandwidth 600-900 GB/s)
 - Typical TP degree: 4-8 within a server
 
 **Read it like this.** "Cut the weight matrix into vertical strips, give each GPU one strip, and every GPU computes a slice of the answer for the *same* tokens — then glue the slices back together."
 
-The slicing is along the output dimension, not the batch. Every GPU sees the full input activation and produces a different piece of the output, which is why the pieces must be stitched with an all-reduce before the next layer can run.
+The slicing is along the output dimension, not the batch. Every GPU sees the full input activation and produces a different piece of the output, which is why an all-gather joins the pieces if the next operation needs the full output.
 
 | Symbol | What it is |
 |--------|------------|
@@ -95,7 +95,7 @@ The slicing is along the output dimension, not the batch. Every GPU sees the ful
 | `4d_model` | Output width of the MLP's up-projection. The "4x" expansion is the standard transformer FFN ratio |
 | `W[:, a:b]` | Columns `a` through `b` of the weight matrix. `:` = "all rows", so each GPU keeps every row but only its own columns |
 | TP degree | How many GPUs the layer is split across. Here 4, so each gets `4d_model / 4 = d_model` columns |
-| AllReduce | Sum the partial outputs across all TP ranks so every GPU ends up with the identical full output |
+| AllGather | Collect the disjoint feature slices on each rank |
 
 **Walk one example.** One MLP up-projection at `d_model = 4096`, split across TP = 4:
 
@@ -111,10 +111,10 @@ The slicing is along the output dimension, not the batch. Every GPU sees the ful
   GPU 3 holds W[:, 12288:16384]  -> output features 12288..16383
 
   memory per GPU  = 0.134 / 4 = 0.034 GB    <- the whole point: 4x less weight memory
-  each GPU output = 4096 of the 16384 features, so nothing is usable until AllReduce
+  each GPU output = 4096 of the 16384 features, and AllGather can join them
 ```
 
-**Why TP must stay inside a node.** That AllReduce fires *once per layer*, not once per step. An 80-layer model at TP=4 means 80 collectives in the forward pass and 80 more in the backward pass — every one of them a hard barrier where fast GPUs wait for slow links. Over NVLink at 600-900 GB/s that cost hides under compute; over InfiniBand it does not, which is exactly the "wrong TP/PP balance" failure in Section 10.
+**Why TP must stay inside a node.** TP collectives run within model layers. With one collective per layer per pass, 80 layers use 80 collective calls in the forward pass and 80 in the backward pass. Over NVLink at 600-900 GB/s that cost hides under compute; over InfiniBand it does not, which is exactly the "wrong TP/PP balance" failure in Section 10.
 
 ### 4.3 Pipeline Parallelism (PP)
 
@@ -276,7 +276,7 @@ ZeRO Stage 2:           Each GPU stores: [params] [1/N gradients] [1/N optimizer
   Memory reduction: ~8x
 
 ZeRO Stage 3 (FSDP):    Each GPU stores: [1/N params] [1/N gradients] [1/N optimizer states]
-  Memory reduction: ~N/16x (where N = number of GPUs)
+  Training-state memory per GPU: 16/N bytes per parameter (Nx smaller)
   Cost: All-gather parameters before each forward pass (extra communication)
 ```
 
@@ -313,7 +313,7 @@ The 16 bytes/param is the number to have memorized. Every ZeRO stage is just a d
     Stage 2           2 B       14 B        2.875           201.2 GB        5.57x
     Stage 3 (FSDP)    0 B       16 B        1.000            70.0 GB       16.00x
 
-  Stage 3's bytes/param is exactly 16/N -- the "N/16x reduction" in the block above.
+  Stage 3 takes 16/N bytes per parameter, a factor of N below Stage 0.
 ```
 
 The quoted "~4x" and "~8x" for Stages 1 and 2 are the large-`N` limits, not the `N = 16` values. Push `N` to 64 and the replicated part dominates: Stage 1 lands at `4 + 12/64 = 4.19` bytes/param (`3.82x`) and Stage 2 at `2 + 14/64 = 2.22` bytes/param (`7.21x`), converging on the 16/4 and 16/2 ceilings set by what each stage refuses to shard.
@@ -364,7 +364,7 @@ Every number in that budget is `70B × (bytes per parameter for that tensor)`. N
     1120 / 16 =  70.0 GB per GPU  + activations   -> uncomfortably tight
 ```
 
-Note the budget stops at 840 GB because it counts Adam's `m` and `v` but not the FP32 master copy that the mixed-precision recipe in Section 6 also requires; carrying it takes the same model to the full 16 bytes/param and 1120 GB. Both framings appear in the wild, which is why "is the master copy in your number?" is a fair interview follow-up. Either way the conclusion is unchanged: weights are 17% of the bill at 840 GB and 12.5% at 1120 GB, so memory planning that only counts weights is off by roughly 6x.
+Note the budget stops at 840 GB because it counts Adam's `m` and `v` but not the FP32 master copy that the mixed-precision recipe in Section 6 also requires; carrying it takes the same model to the full 16 bytes/param and 1120 GB. Both framings appear in the wild, which is why "is the master copy in your number?" is a fair interview follow-up. Either way the conclusion is unchanged: weights are 17% of the bill at 840 GB and 12.5% at 1120 GB, so a weights-only estimate is too small by a factor of 6 or 8, respectively.
 
 ---
 
@@ -596,7 +596,7 @@ run several times higher.
 
 **Q: What is the difference between tensor parallelism and pipeline parallelism?**
 **Short:** Tensor parallelism splits each layer's matrix ops across GPUs needing an all-reduce every layer, while pipeline parallelism assigns whole layers per GPU needing only point-to-point transfers.
-A: Tensor parallelism (TP) splits individual matrix operations across GPUs — each GPU computes part of each layer's output. Requires all-reduce after every layer, so needs high-bandwidth connections (NVLink within node). Pipeline parallelism (PP) assigns different layers to different GPUs — data flows sequentially through pipeline stages. Requires only point-to-point communication between adjacent stages, tolerates lower bandwidth (can cross nodes). In practice: TP within nodes, PP across nodes.
+A: Tensor parallelism (TP) splits individual matrix operations across GPUs — each GPU computes part of each layer's output. Requires a collective (AllReduce or AllGather, depending on the split) in every layer, so needs high-bandwidth connections (NVLink within node). Pipeline parallelism (PP) assigns different layers to different GPUs — data flows sequentially through pipeline stages. Requires only point-to-point communication between adjacent stages, tolerates lower bandwidth (can cross nodes). In practice: TP within nodes, PP across nodes.
 
 **Q: What is ZeRO and what problem does it solve?**
 **Short:** ZeRO shards optimizer states, gradients, and parameters across data-parallel GPUs instead of replicating all 16 bytes/param on every GPU, cutting per-GPU memory to roughly total/N.
@@ -624,7 +624,7 @@ ZeRO partitions optimizer states, gradients, and parameters across data-parallel
 
 **Q: When should you use tensor parallelism vs pipeline parallelism vs data parallelism?**
 **Short:** Data parallelism suits a model that fits on one GPU, tensor parallelism suits fast NVLink within a node, and pipeline parallelism suits spanning nodes over slower interconnects.
-Use data parallelism (DP) when the model fits on a single GPU — it scales linearly with minimal communication (gradient all-reduce once per step). Use tensor parallelism (TP) when the model doesn't fit on one GPU and you have fast interconnects (NVLink at 900GB/s) — TP splits each layer across GPUs and requires all-reduce after every layer. Use pipeline parallelism (PP) when spanning multiple nodes with slow interconnects (InfiniBand at 200-400GB/s) — PP splits layers across stages and only sends activations between stages. Production pattern for large models: TP within a node (fast NVLink), PP across nodes (slower network), DP across replica groups. LLaMA 3 405B used TP=8 within a node, PP=16 across nodes, and DP=128 filling out the 16,384-GPU cluster (plus context parallelism, CP, once sequences reached 128K). Rule: TP degree = GPUs per node, PP degree = number of nodes needed, DP fills the rest.
+Use data parallelism (DP) when the model fits on a single GPU — it scales linearly with minimal communication (gradient all-reduce once per step). Use tensor parallelism (TP) when the model doesn't fit on one GPU and you have fast interconnects (NVLink at 900GB/s) — TP splits each layer across GPUs and requires a collective (AllReduce or AllGather, depending on the split) in every layer. Use pipeline parallelism (PP) when spanning multiple nodes with slow interconnects (InfiniBand at 200-400GB/s) — PP splits layers across stages and only sends activations between stages. Production pattern for large models: TP within a node (fast NVLink), PP across nodes (slower network), DP across replica groups. LLaMA 3 405B used TP=8 within a node, PP=16 across nodes, and DP=128 filling out the 16,384-GPU cluster (plus context parallelism, CP, once sequences reached 128K). Rule: TP degree = GPUs per node, PP degree = number of nodes needed, DP fills the rest.
 
 **Q: What are the key differences between FSDP (PyTorch) and DeepSpeed ZeRO?**
 **Short:** FSDP is PyTorch's native ZeRO-3 implementation favored for models up to about 30B, while DeepSpeed adds ZeRO-Infinity offloading and better MoE support for 70B-plus models.
@@ -693,15 +693,15 @@ Communication overhead in distributed training comes from gradient synchronizati
   │    Per-GPU gradients: 14 GB / 64 = 0.22 GB                 │
   │    Model weights (full replica): 14 GB                     │
   │    Activations (batch=4, seq=4096, grad ckpt): ~8 GB       │
-  │    Total per GPU: ~25 GB (fits in 80 GB, 69% utilized)     │
+  │    Listed per GPU: ~23.1 GB (about 29% of 80 GB)     │
   └────────────────────────────────────────────────────────────┘
 
   Training Loop:
   ┌──────────────────────────────────────────────────────────┐
   │  Megatron-LM + DeepSpeed ZeRO Stage 2                   │
-  │  Global batch size: 4M tokens                           │
-  │  Micro-batch per GPU: 4 sequences × 4096 tokens = 16K   │
-  │  Gradient accumulation steps: 4M / (64 GPUs × 16K) = 4  │
+  │  Global batch size: 4,194,304 tokens                           │
+  │  Micro-batch per GPU: 4 sequences × 4096 tokens = 16,384   │
+  │  Gradient accumulation: 4 micro-steps per update  │
   │                                                         │
   │  Data pipeline (asynchronous):                          │
   │  ┌──────────┐    ┌──────────┐    ┌──────────────────┐   │
@@ -714,7 +714,7 @@ Communication overhead in distributed training comes from gradient synchronizati
   └──────────────────────────────────────────────────────────┘
 
   Checkpoint Strategy:
-  Every 1B tokens (= 250 steps at 4M token batch):
+  About every 1B tokens (238 steps at 4,194,304 tokens per step):
     - Full checkpoint: model + optimizer → NFS mount
     - Checkpoint size: 14 GB (weights) + 56 GB (optim) = 70 GB
     - Checkpoint write time: ~90s at 800 MB/s NFS throughput
@@ -739,25 +739,27 @@ Block 1 — ZeRO Stage 2 DeepSpeed configuration:
 ```python
 from __future__ import annotations
 import json
+from math import ceil
 from pathlib import Path
 
 
 def build_deepspeed_config(
     output_dir: Path,
-    global_batch_size: int = 4_000_000,        # tokens
+    target_batch_tokens: int = 4_000_000,
     micro_batch_per_gpu: int = 4,              # sequences per GPU step
     seq_len: int = 4096,
     num_gpus: int = 64,
     lr: float = 3e-4,
     warmup_steps: int = 2_000,
 ) -> dict:
-    tokens_per_gpu_step = micro_batch_per_gpu * seq_len
-    grad_accum_steps = global_batch_size // (num_gpus * tokens_per_gpu_step)
+    sequences_per_step = num_gpus * micro_batch_per_gpu
+    grad_accum_steps = ceil(target_batch_tokens / (sequences_per_step * seq_len))
+    train_batch_size = sequences_per_step * grad_accum_steps
 
     config = {
-        "train_batch_size": global_batch_size // seq_len,     # in sequences
+        "train_batch_size": train_batch_size,
         "train_micro_batch_size_per_gpu": micro_batch_per_gpu,
-        "gradient_accumulation_steps": grad_accum_steps,      # 4
+        "gradient_accumulation_steps": grad_accum_steps,
         "gradient_clipping": 1.0,
 
         "bf16": {"enabled": True},
@@ -784,13 +786,11 @@ def build_deepspeed_config(
         },
 
         "scheduler": {
-            "type": "WarmupDecayLR",
+            "type": "WarmupCosineLR",
             "params": {
-                "warmup_min_lr": 0,
-                "warmup_max_lr": lr,
+                "warmup_min_ratio": 0.0,
                 "warmup_num_steps": warmup_steps,
-                "total_num_steps": 375_000,      # 1.5T / 4M token batch
-                "decay_style": "cosine",
+                "total_num_steps": ceil(1_500_000_000_000 / (train_batch_size * seq_len)),
             },
         },
 
@@ -987,7 +987,7 @@ def fixed_async_checkpoint(state: dict, path: str) -> threading.Thread:
 ```python
 # BROKEN: One GPU on a node with a faulty NVLink link runs at 60% speed.
 # AllReduce waits for all 64 GPUs — entire run throttled to 60% throughput.
-# MFU drops from 45% to 28%; the 95-day plan becomes 153 days.
+# MFU drops from 45% to 27%. The 95-day plan takes about 158 days.
 # Symptom: step times vary ±40% between steps.
 
 # FIX: Monitor per-GPU throughput via DCGM exporter (Prometheus).
@@ -1058,13 +1058,13 @@ def verify_optimizer_dtype(optimizer: torch.optim.Optimizer) -> None:
 **Interview Q&As:**
 
 **Q: Why choose ZeRO Stage 2 over Stage 3 for 7B model training on 64 A100s?**
-ZeRO Stage 2 shards optimizer states and gradients across GPUs but keeps full model parameters replicated on each GPU. Stage 3 additionally shards parameters, reducing per-GPU memory further but adding all-gather communication for every forward pass. For a 7B model in BF16 (14 GB weights), each A100 can hold the full replica with 66 GB remaining for optimizer states, activations, and gradients. Stage 2 delivers lower communication overhead than Stage 3 and achieves higher MFU; Stage 3 is reserved for models too large to fit a single copy per GPU (typically > 80B parameters on A100 80GB with FP16).
+ZeRO Stage 2 shards optimizer states and gradients across GPUs but keeps full model parameters replicated on each GPU. Stage 3 additionally shards parameters, reducing per-GPU memory further but adding all-gather communication for every forward pass. For a 7B model in BF16 (14 GB weights), each A100 can hold the full replica with 66 GB remaining for optimizer states, activations, and gradients. Stage 2 delivers lower communication overhead than Stage 3 and achieves higher MFU; Stage 3 helps when Stage 2 cannot fit the model and training state. On an 80 GB GPU, 40B FP16 weights alone use 80 GB before gradients, activations, and other allocations.
 
 **Q: What is Model FLOP Utilization (MFU) and why does it matter for training efficiency?**
 MFU is the ratio of actual training FLOP throughput to theoretical GPU peak FLOP throughput. An A100 has 312 BF16 TFLOPS peak; achieving 45% MFU means 140 TFLOPS of actual useful compute. The remainder is lost to memory bandwidth limits, communication overhead (AllReduce), checkpointing pauses, and data loading stalls. MFU directly determines how long training takes — improving from 35% to 47% MFU reduces a 30-day training run to 22.3 days, saving 8 days of GPU cost (~$24K at $2/GPU-hour for 64 GPUs).
 
 **Q: How does gradient checkpointing reduce memory at the cost of compute?**
-Normally, all activations from the forward pass are kept in GPU memory to compute gradients during backprop. For a 7B model with batch size 4 and sequence length 4096, activations require ~32 GB per GPU — exceeding available memory. Gradient checkpointing drops intermediate activations during the forward pass and recomputes them during backprop when needed. Memory reduction: ~8× for typical transformer layers. Compute overhead: ~33% more FLOPs (one extra forward pass per checkpoint boundary). The tradeoff — 33% more compute, 8× less activation memory — is almost always worthwhile for large models.
+Normally, all activations from the forward pass are kept in GPU memory to compute gradients during backprop. For a 7B model with batch size 4 and sequence length 4096, the example estimates about 32 GB of activations per GPU. With about 15.1 GB for the other listed tensors, the total is about 47.1 GB before unlisted allocations. Gradient checkpointing drops intermediate activations during the forward pass and recomputes them during backprop when needed. Memory reduction: ~8× for typical transformer layers. Compute overhead: ~33% more FLOPs (one extra forward pass per checkpoint boundary). The tradeoff — 33% more compute, 8× less activation memory — is almost always worthwhile for large models.
 
 **Q: Why is learning rate warmup essential for large model training?**
 At initialization, model weights are random and the loss landscape is highly irregular — large gradient magnitudes in some directions, small in others. Starting at the full learning rate (3e-4) causes parameter updates too large for the random initialization to handle, often causing NaN loss within 100-500 steps. Warmup ramps the learning rate from 0 to max_lr over 2,000 steps (a small fraction of total training), allowing the optimizer to settle into a stable region of the loss landscape before taking full-sized steps. Skipping warmup makes early divergence a routine failure mode rather than a rare one, which is why every published large-model recipe includes a warmup phase.
@@ -1073,7 +1073,7 @@ At initialization, model weights are random and the loss landscape is highly irr
 A straggler is a GPU running significantly slower than peers, causing AllReduce operations to wait at the slowest participant and throttling the entire run. Diagnosis: monitor per-GPU utilization via DCGM/Prometheus; a straggler shows consistently lower compute utilization (< 85%) compared to peers. Common causes: faulty NVLink link, thermal throttling (GPU overheating), slow NFS data path, CPU bottleneck on data preprocessing. Resolution: identify the node, pause training at the next checkpoint, hot-swap the node (replace with a healthy node), resume from checkpoint. The 20-minute interruption is preferable to sustained MFU degradation.
 
 **Q: What is the relationship between global batch size, gradient accumulation steps, and training stability?**
-Global batch size (in tokens) determines the gradient noise level — larger batches produce lower-variance gradient estimates, allowing higher learning rates and more stable training. For a 7B model, 4M token batches (the Llama/Mistral standard) provide good signal-to-noise. Gradient accumulation achieves large effective batch sizes without requiring each GPU to hold all the samples simultaneously: if 64 GPUs each process 16K tokens per step with 4 accumulation steps, the effective batch is 64 × 16K × 4 = 4M tokens. Training stability is maintained because the gradient update uses the same 4M token aggregate regardless of how many accumulation steps are used.
+Global batch size (in tokens) determines the gradient noise level — larger batches produce lower-variance gradient estimates, allowing higher learning rates and more stable training. For a 7B model, 4M token batches (the Llama/Mistral standard) provide good signal-to-noise. Gradient accumulation achieves large effective batch sizes without requiring each GPU to hold all the samples simultaneously: if 64 GPUs each process 16,384 tokens per micro-step and accumulate four steps, the update uses 4,194,304 tokens.
 
 ---
 

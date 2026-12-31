@@ -360,6 +360,8 @@ Updated net balances after settlement:
 ========================================
 ```
 
+The $50.00 payment comes from Carol's group net. Dave owes Carol $20.00 on the pairwise sheet. Recording $50.00 against that pair reverses their balance, so Carol owes Dave $30.00. The sample displays the group nets after payment.
+
 ---
 
 ## Cross-Perspective: HLD Connections

@@ -195,8 +195,7 @@ def exposure_check(model, canary: Canary, prefix_len: int = 24) -> bool:
 # extraction at duplicates=100 tells you your dedup threshold must be < 100.
 ```
 
-**Put simply.** "A zero-extraction gate is not proof of zero memorization -- it is proof that the
-memorization rate is below whatever rate your number of canaries was able to detect."
+**What zero extractions show.** A clean run supports a statistical upper bound under the independence assumption. It can miss nonzero extraction rates.
 
 The gate is a statistical test, and the arithmetic that decides how much it is worth is a single
 line. If each planted canary is independently extractable with probability `p`, then a tier of `n`
@@ -221,7 +220,7 @@ canaries misses the problem entirely with probability:
      0.01              0.366                             63.4%
      0.03              0.0476                            95.2%
      0.05              0.0059                            99.4%
-     0.10              0.000027                          100.0% (to 4 decimals)
+     0.10              0.000027                          99.9973%
 
   Worked for p = 0.03:  (1 - 0.03)^100 = 0.97^100 = 0.0476
                         power = 1 - 0.0476 = 0.9524
@@ -317,7 +316,7 @@ set of outcomes `S`:
 
 **What the formula is telling you.** "Whatever an attacker concludes from the trained model, they
 would have concluded almost the same thing from a model trained without you in the data -- and
-`e^eps` is exactly how much 'almost' is worth."
+the bound includes a multiplier e^eps and an additive term delta."
 
 The load-bearing detail is that epsilon sits in an *exponent*. Every discussion of "is ε = 8
 acceptable?" is really a discussion about `e^8`, and people who read epsilon as a linear dial
@@ -328,34 +327,28 @@ consistently under-price the risk by three orders of magnitude.
 | `M` | The whole training mechanism -- DP-SGD plus everything downstream. Randomized, so its output is a distribution |
 | `D`, `D'` | Two corpora identical except one record: you are in, or you are out |
 | `S` | Any set of possible outcomes an attacker cares about -- e.g. "models that complete this prefix" |
-| `e^eps` | The privacy loss, as a likelihood ratio. `eps = 0` -> ratio 1 -> the two worlds are indistinguishable |
-| `eps` | The budget. Not a probability, not a percentage -- the logarithm of the worst-case ratio |
-| `delta` | Probability the whole guarantee simply does not hold. The escape hatch in the inequality |
+| `e^eps` | Multiplicative factor on event probability |
+| `eps` | Logarithm of the multiplicative factor |
+| `delta` | Additive allowance in the event-probability bound |
 
 **Walk one example.** An attacker starts at a 50/50 prior on "was this person's record in the
-training set?" and observes the model. Because prior odds are 1:1, the posterior odds are capped at
-exactly `e^eps`, so `posterior = e^eps / (1 + e^eps)`:
+training set?" and observes the model. In this pure-DP example (delta = 0), posterior odds are at most e^eps, so the posterior is bounded by e^eps / (1 + e^eps).
 
 ```
-  eps     e^eps      posterior on membership from a 50% prior
+  eps     e^eps      maximum posterior from a 50% prior (pure DP)
   1.0     2.72        2.72 / 3.72       =  73.1%
   3.0    20.09       20.09 / 21.09      =  95.3%
   8.0  2980.96     2980.96 / 2981.96    =  99.97%
 
-  Worked for eps = 3:  e^3 = 20.09 -> attacker moves 50% -> 95.3% certainty
+  For eps = 3, the pure-DP bound allows a posterior up to 95.3%.
 
   And the gap between the ends of that table:
     e^8 / e^1  =  e^7  =  1096.6
 ```
 
-That last line is the sentence to say out loud in an interview: **ε = 8 is not "8x weaker" than
-ε = 1, it is about 1097x weaker in likelihood-ratio terms.** At ε = 1 an attacker who was
-maximally uncertain ends up merely suspicious; at ε = 8 they end up certain, with a 0.03% chance of
-being wrong. This is why published DP deployments cluster at single-digit epsilon, and why "we used
-DP" is a meaningless claim without the number attached.
+For pure DP, the likelihood-ratio bound at ε = 8 is about 1,097 times the bound at ε = 1. With positive delta an event may have probability delta with the record and zero without it. On that event, the posterior can reach 100%.
 
-**Stated plainly.** "`delta` is the probability that the elegant `e^eps` bound above simply fails --
-that some record's presence leaks in full."
+**Delta.** Delta bounds the additive slack for any event.
 
 So `delta` is not a knob you trade against utility the way you trade epsilon. It has to be small
 relative to the dataset, and the standard bar is `delta << 1/N`: if `delta` were as large as `1/N`,
@@ -366,16 +359,16 @@ record in the clear and still pass the audit.
 |--------|------------|
 | `N` | Number of records in the corpus. This file's case study: 2,000,000 conversations |
 | `1/N` | The "one person, in the clear" scale. The line delta must sit well below |
-| `N x delta` | Expected number of records for which the guarantee provides nothing |
+| `N x delta` | Ratio of delta to the reference scale 1/N |
 
 **Walk one example.** N = 2,000,000 conversations, the Section 14 fine-tune corpus:
 
 ```
   1 / N  =  1 / 2,000,000  =  5.0e-07     <- the do-not-cross line
 
-  delta = 1e-05  ->  N x delta = 2e6 x 1e-05 = 20 records unprotected    REJECT
+  delta = 1e-05  ->  N x delta = 2e6 x 1e-05 = 20
                      (1e-05 is 20x LARGER than 1/N)
-  delta = 1e-08  ->  N x delta = 2e6 x 1e-08 = 0.02 records unprotected  OK
+  delta = 1e-08  ->  N x delta = 2e6 x 1e-08 = 0.02
                      (1e-08 is 50x smaller than 1/N)
 ```
 
@@ -702,9 +695,9 @@ Because the regulated bytes move when the request is served, not when a row is w
 - The pgvector store of embedded transcripts had no per-tenant filter enforcement in two query paths — a cross-tenant leak waiting for one missing WHERE clause.
 
 **Redesign**:
-1. **No customer content in weights.** Fine-tuning restricted to 30K *pseudonymized and human-audited* conversations selected purely for tone/format; all factual lookups moved to RAG with server-side tenant-ID filter pushdown enforced in a single retrieval service (the two raw query paths were deleted).
+1. **Pseudonymized customer conversations for fine-tuning.** Fine-tuning restricted to 30K *pseudonymized and human-audited* conversations selected purely for tone/format; all factual lookups moved to RAG with server-side tenant-ID filter pushdown enforced in a single retrieval service (the two raw query paths were deleted).
 2. **PII pipeline at four boundaries** (Presidio-style NER + Luhn-validated patterns + vault pseudonymization): inference input, RAG ingestion, fine-tune set construction, and inside the tracing SDK before export. Detector recall benchmarked at 96.4% on a 5K-message labeled sample; the gap covered by an output identifier-scan filter.
-3. **Memorization gates**: corpus MinHash dedup (removed 23% near-duplicates); 300 canaries at duplication tiers 1/10/100; release gate = zero extraction at ≤10 duplicates. The first candidate fine-tune *failed* the gate at tier-100 (boilerplate refund template containing a real agent's phone number, duplicated 412 times) — caught pre-launch, fixed by template normalization in dedup.
+3. **Memorization gates**: corpus MinHash dedup (removed 23% near-duplicates); 300 canaries at duplication tiers 1/10/100; release gate = zero extraction at ≤10 duplicates. The first candidate triggered a tier-100 finding. Review found a refund template with an agent's phone number repeated 412 times. The team normalized the template before deduplication.
 4. **Governance**: logs TTL 30 days (sampled 20%), hashed user IDs, dashboard access cut from org-wide to 14 people; deletion ledger + quarterly retrain exclusion cycle; EU traffic routed to EU-region ZDR endpoints under DPA; DSR fire-drill before launch found the forgotten store — a golden eval set in git with 41 real conversations — replaced with pseudonymized versions.
 
 ### Decoding the retention and deletion-latency arithmetic
@@ -747,11 +740,10 @@ The second calculation is the one teams get wrong, because deletion is not done 
 statement commits:
 
 ```
-  effective deletion latency  =  deletion SLA  +  backup retention window
+  latest containing snapshot expiry <= live deletion deadline + snapshot retention
 ```
 
-**The idea behind it.** "A record is not gone when you delete it -- it is gone when the last backup
-that still contains it expires."
+**Live deletion and snapshots.** A retained snapshot can still contain a deleted live row.
 
 This term exists because every store worth having has backups, and a restore from a backup taken
 before the deletion silently resurrects the record. Without accounting for it, a team reports a
@@ -761,28 +753,18 @@ before the deletion silently resurrects the record. Without accounting for it, a
 |--------|------------|
 | `deletion SLA` | Time from request to the row being gone from live stores. Here: 72h = 3 days |
 | `backup retention window` | How long the oldest surviving backup is kept. Assume nightly backups held 35 days |
-| `effective deletion latency` | When the record actually stops being recoverable anywhere |
-| GDPR window | The statutory response deadline: one month (~30 days), extensible |
+| Latest snapshot expiry | When the last backup containing the row reaches the end of its retention |
+| GDPR response window | In principle one month from receipt, with extensions in certain cases |
 
 **Walk one example.** The redesign's 72-hour SLA against a 35-day backup rotation:
 
 ```
   deletion SLA            :   3 days   (live stores: corpora, vector DB, logs, caches)
-  backup retention window :  35 days   (oldest nightly snapshot still holding the record)
-
-  effective deletion latency = 3 + 35 = 38 days
-
-  GDPR response window       = 30 days
-  38 > 30  ->  the deletion is not complete inside the statutory window
+  backup retention window :  35 days from each snapshot
+  latest expiry          :  at most 3 + 35 = 38 days from the request
 ```
 
-Two defensible fixes, and an interview answer should name which one it picked: shorten the backup
-window below `30 - 3 = 27 days` so the tail closes inside the deadline, or keep the 35-day rotation
-and maintain a **deletion replay ledger** -- restore from backup, then immediately re-apply every
-deletion logged since that snapshot. The second is what most mature shops do, because backup
-retention is usually pinned by a disaster-recovery requirement that privacy does not get to
-overrule. What is not defensible is reporting "deleted in 72h" while the 35-day tail exists
-undocumented.
+An earlier last snapshot expires earlier. On restore, replay deletions from the ledger before serving traffic. Replay protects the restored live store while the original snapshot keeps its retention schedule. Track backup expiry separately from the response deadline.
 
 **Quantified outcome**: deletion requests close in <72h across 6 stores (vs "technically impossible" in the v1 design); the canary gate has since blocked 2 of 9 fine-tune candidates; PCI assessment passed with the vault pattern (PANs never reach model, logs, or provider); incremental infra cost of the entire privacy layer measured at ~4% of inference spend — against a v1 design whose single cross-tenant leak would have been a contract-terminating event for the affected customers.
 

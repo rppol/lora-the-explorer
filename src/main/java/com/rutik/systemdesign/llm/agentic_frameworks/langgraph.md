@@ -35,7 +35,7 @@ Released by LangChain, Inc. in January 2024, LangGraph became the recommended wa
 
 **Reducers merge updates**: When a node returns `{"messages": [new_message]}`, the graph needs to know whether to replace the messages list or append to it. Reducers define this merge behavior. The built-in `add_messages` reducer appends; default is replace.
 
-**Checkpointers enable persistence**: A checkpointer (SQLite, PostgreSQL, Redis) saves the full state after each node. If the graph is interrupted (human-in-the-loop, crash, timeout), it can resume from the last checkpoint.
+**Checkpointers enable persistence**: A checkpointer (SQLite, PostgreSQL, Redis) saves the full state at each superstep boundary. If the graph is interrupted (human-in-the-loop, crash, timeout), it can resume from the last checkpoint.
 
 ---
 
@@ -309,7 +309,7 @@ print(result["messages"][-1].content)
 ```python
 from langgraph.checkpoint.sqlite import SqliteSaver
 
-# SQLite checkpointer — saves state after each node
+# SQLite checkpointer
 checkpointer = SqliteSaver.from_conn_string(":memory:")  # use file path for persistence
 
 app = graph.compile(checkpointer=checkpointer)
@@ -683,16 +683,14 @@ Using a file-based checkpointer in tests causes test isolation failures — stat
 With `add_messages` reducer and checkpointing, a 100-turn conversation accumulates 100 messages in state. Passing all 100 messages to the LLM on turn 101 costs thousands of tokens. Fix: implement a `trim_messages` node that runs periodically and summarizes old context, keeping only recent N messages plus a running summary.
 
 **Pitfall 7: Large state objects in checkpointer**
-State with large blobs (retrieved documents, binary data) gets checkpointed after every node. With SQLite checkpointer, a 100KB state × 10 nodes × 1000 runs/day = 1GB/day of checkpoint data. Store large objects in external storage (S3, database); keep only references (IDs) in graph state.
+LangGraph saves a full snapshot at each superstep boundary. Parallel nodes share that snapshot. The checkpointer stores individual task writes separately. The estimate below counts ten execution snapshots for ten serial nodes and excludes other writes. Store large objects in external storage (S3, database); keep only references (IDs) in graph state.
 
-**In plain terms.** "Checkpoint volume is not the size of your state — it is the size of your state multiplied by every node it survives and every run you serve."
-
-The trap is that `nodes` is a multiplier people forget. A checkpoint is written **after each node**, not once per run, so a graph that grows from 10 nodes to 20 doubles your storage bill without a single extra user.
+**In plain terms.** Multiply snapshot size by the number of snapshots per run and the number of runs.
 
 | Symbol | What it is |
 |--------|------------|
 | `S` | Serialized size of the graph state, 100KB when documents are inlined |
-| `N` | Nodes per run — one checkpoint write each, so this is a straight multiplier |
+| `N` | Execution snapshots per run in this estimate |
 | `R` | Runs per day, 1000 here |
 | `S x N x R` | Checkpoint bytes written per day |
 
@@ -711,10 +709,7 @@ The trap is that `nodes` is a multiplier people forget. A checkpoint is written 
 ```
 
 A 50× reduction from a change that alters no graph logic at all — the nodes still see the
-same documents, they just fetch them by ID. Note the asymmetry worth remembering in an
-interview: **adding nodes is as expensive as adding traffic.** Splitting one node into three
-for readability triples checkpoint volume, which is a genuinely surprising cost for a
-refactor that looks free.
+same documents, they just fetch them by ID. Under the same write model, splitting one of ten nodes into three adds two writes per run. Checkpoint volume rises 20% if state size stays constant.
 
 **What breaks if you skip checkpointing to avoid this.** The writes are what make
 `interrupt()`, time-travel replay, and crash resumption work — they are the feature, not
@@ -755,8 +750,8 @@ LangGraph models workflows as cyclic state machines (graphs), while LangChain ch
 A `StateGraph` is parameterized by a `TypedDict` that defines all data flowing through the graph. State fields can have reducers specified via `Annotated[type, reducer_function]`. The `add_messages` reducer appends new messages to the existing list; without a reducer, the default behavior replaces the field entirely. Nodes take the full state and return a partial dict — only keys being updated. The graph merges node outputs into state using the specified reducers. Design tip: define state before writing any nodes; state shape determines everything else.
 
 **Q: How does checkpointing work and what persistence backends are supported?**
-**Short:** After each node, state is saved by `thread_id` to a backend like `PostgresSaver`, enabling crash recovery and resumable conversations.
-A checkpointer saves the full graph state (as JSON) after each node execution. When a graph is invoked with a `thread_id`, it loads the previous state for that thread from the checkpointer, runs the new node, and saves the updated state. This enables: resuming after crashes, multi-turn conversations, and human-in-the-loop workflows. Production backends: `SqliteSaver` (development/low-volume), `PostgresSaver` (production-grade, supports concurrent access), `RedisSaver` (high-throughput with TTL). The checkpointer must be thread-safe — multiple requests for different thread IDs can run concurrently.
+**Short:** A checkpointer such as `PostgresSaver` saves state by `thread_id` at superstep boundaries so a graph can resume.
+A checkpointer saves the full graph state at each superstep boundary. When a graph is invoked with a `thread_id`, it loads the previous state for that thread from the checkpointer, runs the new node, and saves the updated state. This enables: resuming after crashes, multi-turn conversations, and human-in-the-loop workflows. Production backends: `SqliteSaver` (development/low-volume), `PostgresSaver` (production-grade, supports concurrent access), `RedisSaver` (high-throughput with TTL). The checkpointer must be thread-safe — multiple requests for different thread IDs can run concurrently.
 
 **Q: How does human-in-the-loop work in LangGraph?**
 **Short:** `interrupt_before`/`interrupt_after` save the state and stop the graph at a node, so a human can approve or edit the state before it resumes.
@@ -911,8 +906,9 @@ flowchart TD
     SEC --> SYN["synthesize_review\ncombines findings into review_comments\nsets has_critical_issues"]
     STYLE --> SYN
     SYN --> ROUTE{"route_review"}
-    ROUTE -->|"has_critical_issues=True"| HUM["interrupt: human_approval\n(human approves/edits)"]
-    HUM --> POST[["post_to_github"]]
+    ROUTE -->|"has_critical_issues=True"| HUM{"human_approval\n(interrupt for decision)"}
+    HUM -->|"approved"| POST[["post_to_github"]]
+    HUM -->|"rejected"| E
     ROUTE -->|"has_critical_issues=False"| POST
     POST --> E([END])
 
@@ -929,29 +925,33 @@ flowchart TD
 
 ```python
 from langgraph.graph import StateGraph, END
-from langgraph.types import Send
-from langgraph.checkpoint.postgres import PostgresSaver
+from langgraph.types import interrupt
 
 def route_after_synthesis(state: CodeReviewState) -> str:
     if state["has_critical_issues"]:
-        return "human_approval"  # will be interrupted here
+        return "human_approval"
     return "post_to_github"
 
+def human_approval(state: CodeReviewState) -> dict:
+    approved = interrupt({"comments": state["review_comments"]})
+    return {"approved_by_human": approved is True}
+
+def route_after_approval(state: CodeReviewState) -> str:
+    return "post_to_github" if state["approved_by_human"] else END
+
 def post_to_github(state: CodeReviewState) -> dict:
-    # Only runs after human approval (if critical) or directly
     github_client.post_review(
         pr_url=state["pr_url"],
         comments=state["review_comments"]
     )
     return {}
 
-checkpointer = PostgresSaver.from_conn_string(os.environ["DATABASE_URL"])
-
 graph = StateGraph(CodeReviewState)
 graph.add_node("fetch_pr_diff", fetch_pr_diff)
 graph.add_node("security_scan", security_scan_node)
 graph.add_node("style_check", style_check_node)
 graph.add_node("synthesize_review", synthesize_review)
+graph.add_node("human_approval", human_approval)
 graph.add_node("post_to_github", post_to_github)
 graph.set_entry_point("fetch_pr_diff")
 graph.add_edge("fetch_pr_diff", "security_scan")
@@ -959,19 +959,19 @@ graph.add_edge("fetch_pr_diff", "style_check")   # parallel with security_scan
 graph.add_edge("security_scan", "synthesize_review")
 graph.add_edge("style_check", "synthesize_review")
 graph.add_conditional_edges("synthesize_review", route_after_synthesis)
+graph.add_conditional_edges("human_approval", route_after_approval)
 graph.add_edge("post_to_github", END)
 
-app = graph.compile(
-    checkpointer=checkpointer,
-    interrupt_before=["post_to_github"]  # always require human final approval
-)
+app = graph.compile(checkpointer=checkpointer)
 ```
+
+Pass an open PostgreSQL checkpointer as `checkpointer`. To resume a paused review, send `Command(resume=True)` to approve or `Command(resume=False)` to reject, using the same thread ID.
 
 ### Results
 
 - Review time: 45 seconds end-to-end (security + style run in parallel, saving 30s vs sequential)
 - Human review required for: 12% of PRs (those with critical findings)
-- False positive rate: 8% after prompt tuning (reduced from 31% with generic security prompts)
+- False alarms among flagged PRs: 8% after prompt tuning, down from 31% with generic security prompts
 - GitHub API failures handled: retry node with `step_count` guard, max 3 retries
 - Checkpointing: all reviews recoverable from PostgreSQL if agent crashes mid-run
 
@@ -982,7 +982,7 @@ app = graph.compile(
 | `45s` | Measured end-to-end review time with `security_scan` and `style_check` in parallel |
 | `30s` | Time the parallel fan-out saves — i.e. the duration of whichever scan finishes first |
 | `12%` | Share of PRs routed through the `human_approval` interrupt |
-| `8%` / `31%` | False-positive rate after / before prompt tuning |
+| `8%` / `31%` | Share of flagged PRs that are false alarms, after / before prompt tuning |
 
 **Walk one example.** First the fan-out, then the queue it feeds:
 
@@ -993,7 +993,7 @@ app = graph.compile(
     sequential   45 + 30                         =  75s
     speedup      75 / 45                         =  1.67x
 
-  human queue, per 1000 PRs/day
+  human queue, per 1000 PRs/day (assume the same number flagged before and after tuning)
     routed to human   1000 x 0.12                =  120 PRs
     of those, false alarms  before  120 x 0.31   =   37.2 PRs
                             after   120 x 0.08   =    9.6 PRs
@@ -1007,8 +1007,4 @@ scan taking 20s would be free, while making `security_scan` 10s slower costs the
 Second, the prompt tuning is worth more than the parallelism here — 4.6 engineer-hours/day
 dwarfs 30 seconds of machine time, which is the usual shape of these systems.
 
-**Why `interrupt_before` sits on `post_to_github` and not on the scans.** Interrupting
-costs a human context-switch, so you want it at the single point where the graph does
-something irreversible. Placing it earlier would multiply the 12% by every node it guarded;
-placing it at the write boundary means one pause per PR at most, no matter how many nodes
-ran.
+**Human approval before posting.** The graph pauses once for a PR with critical findings. On rejection it ends without posting.

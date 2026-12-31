@@ -231,11 +231,12 @@ def top_k_filter(logits: torch.Tensor, k: int) -> torch.Tensor:
     """Keep the k highest logits, set the rest to -inf.
     FAILS when the true distribution has <k plausible tokens (admits
     garbage from the tail) OR >k plausible tokens (cuts off valid options)."""
-    if k <= 0:
+    if k <= 0 or k >= logits.numel():
         return logits
-    top_k_vals, _ = torch.topk(logits, k)
-    threshold = top_k_vals[-1]
-    return torch.where(logits < threshold, torch.full_like(logits, float("-inf")), logits)
+    values, indices = torch.topk(logits, k)
+    kept = torch.full_like(logits, float("-inf"))
+    kept[indices] = values
+    return kept
 
 
 def top_p_filter(logits: torch.Tensor, p: float) -> torch.Tensor:
@@ -243,11 +244,12 @@ def top_p_filter(logits: torch.Tensor, p: float) -> torch.Tensor:
     cumulative probability >= p. ADAPTS to distribution shape, but
     on a FLAT distribution can still admit the last token added to
     cross the threshold even if its individual probability is tiny."""
+    if p >= 1.0:
+        return logits
     probs = F.softmax(logits, dim=-1)
     sorted_probs, sorted_idx = torch.sort(probs, descending=True)
     cumsum = torch.cumsum(sorted_probs, dim=-1)
-    # keep the first token that crosses p, plus everything before it
-    cutoff = (cumsum > p).float().argmax().item()
+    cutoff = (cumsum < p).sum().item()
     mask = torch.full_like(logits, float("-inf"))
     keep_idx = sorted_idx[: cutoff + 1]
     mask[keep_idx] = logits[keep_idx]
@@ -334,7 +336,7 @@ That is the whole taxonomy. Once you know which column a sampler consults, you c
      min-p=0.05 -> 7 tokens, 0.9734 of the mass
 ```
 
-**The `0.8989` line is the whole argument against top-p.** Top-p's decision to admit `white` turned on the cumulative sum missing `0.90` by `0.0011`. Nudge any of the five tokens above it by a rounding error and `white` is excluded — the nucleus boundary is decided by an accumulated quantity no single token controls. Min-p's boundary, by contrast, is a direct comparison: `orange` is in because `0.0281` clears `0.017135`, a fact about `orange` alone.
+**The `0.8989` line is the whole argument against top-p.** Top-p's decision to admit `white` turned on the cumulative sum missing `0.90` by `0.0011`. The five preceding probabilities must gain at least 0.0011 in total to exclude `white`. Rounding them to four decimal places cannot close that gap. Min-p's boundary, by contrast, is a direct comparison: `orange` is in because `0.0281` clears `0.017135`, a fact about `orange` alone.
 
 **Why min-p's threshold is a fraction and not a number.** If min-p were an absolute floor (say "keep everything above `0.017`"), it would behave like epsilon sampling and break at the extremes: on the peaked distribution from Section 5.2, where `p(Paris)=0.92`, an absolute `0.017` floor still admits every token in a long mediocre tail; on a genuinely flat 200-way distribution where nothing exceeds `0.01`, it admits *nothing*. Scaling by `max_prob` is what makes one parameter value work on both — the floor auto-tightens to `0.05 x 0.92 = 0.046` on the peaked case and auto-loosens on the flat one, which is the entire pitch for min-p as a single global default.
 
@@ -402,7 +404,7 @@ The reason this bug is so hard to spot in the field is that nothing errors and n
     then T=2 is applied to the 3 survivors and re-softmaxed
 
   Same T=2.0, same top_p=0.9.  Order A: 4 candidates.  Order B: 3 candidates.
-  Token 4 held 0.1030 of the mass under Order A and exactly 0 under Order B.
+  Token 4 has mass 0.1030 before truncation in Order A and about 0.1086 after renormalization. Order B removes it.
 ```
 
 **Why token 4 is the entire story.** Under Order A the temperature flattened the head enough that the cumulative sum needed a fourth token to reach `0.9`; under Order B the un-flattened head reached `0.95` in three, so the fourth was gone before temperature was consulted. Raising temperature further under Order B cannot bring it back — the candidate set was frozen at three. That is the precise mechanism behind Pitfall #3 ("temperature appears to have no effect on diversity"): the knob is still moving, it just has nothing left to move.
@@ -490,7 +492,7 @@ def dry_penalty(logits, generated_ids, multiplier: float = 0.8,
     ...
 ```
 
-**What it means.** "Repetition penalty shrinks a seen token's logit *toward zero* by a multiplicative factor; presence penalty subtracts a flat amount the moment a token is seen once; frequency penalty subtracts that amount again for every additional time it was used."
+**What it means.** "Repetition penalty divides positive logits and multiplies negative logits by the penalty factor; presence penalty subtracts a flat amount the moment a token is seen once; frequency penalty subtracts that amount again for every additional time it was used."
 
 Multiplicative versus additive is the real dividing line, and it is why repetition penalty needs the sign branch while the OpenAI-style penalties do not. Subtracting `0.6` always moves a logit down. Dividing by `1.15` only moves a logit down if the logit is positive.
 
@@ -528,7 +530,7 @@ Multiplicative versus additive is the real dividing line, and it is why repetiti
 
 Presence and repetition penalties barely distinguish a word used once from a word used ten times. Frequency penalty took `blue` from the clear leader to below `black` — and `green`, which was never penalized at all, rose from `0.2297` to `0.3574` purely because the leader's mass had to go somewhere. That redistribution is worth internalizing: penalties do not just demote the penalized token, they promote everything else.
 
-**Why the sign branch exists, and what breaks without it.** Look at `ochre`, whose logit is negative (`-1.0`). The correct rule multiplies: `-1.0 x 1.15 = -1.15`, further from zero, less likely — `p` moves `0.00345 -> 0.00360` (it still ticks up slightly only because the head shrank more). The naive "always divide" implementation gives `-1.0 / 1.15 = -0.870`, which is *closer* to zero, i.e. **more** likely:
+**Why the sign branch exists, and what breaks without it.** Look at `ochre`, whose logit is negative (`-1.0`). The correct rule multiplies: `-1.0 x 1.15 = -1.15`, further from zero, so the logit falls — yet `p` still moves up, `0.00345 -> 0.00360`, because the head shrank more. The naive "always divide" implementation gives `-1.0 / 1.15 = -0.870`, which is *closer* to zero, i.e. **more** likely:
 
 ```
   ochre, logit -1.0, penalty 1.15
@@ -539,7 +541,7 @@ Presence and repetition penalties barely distinguish a word used once from a wor
   than the correct rule leaves it -- and 38% more likely than no penalty at all.
 ```
 
-The bug is self-reinforcing: the tokens with negative logits are the unlikely ones, and each time one slips through it gets "penalized" into being even more attractive. This is a genuine class of implementation bug in hand-rolled samplers, and knowing *why* the branch is there — logits are unbounded in both directions, so "shrink toward zero" and "make less likely" are the same operation only on the positive side — is a common interview follow-up.
+The buggy division raises a negative logit once per distinct token at each step. Seeing that token again adds no extra factor. This is a genuine class of implementation bug in hand-rolled samplers, and knowing *why* the branch is there — logits are unbounded in both directions, so "shrink toward zero" and "lower the logit" are the same operation only on the positive side — is a common interview follow-up.
 
 **Why DRY exists despite repetition/frequency penalties already existing**: those penalties operate per-*token*, uniformly. A model stuck in a loop repeating an entire 12-token sentence has each individual token only modestly penalized (each token also appears in normal text) — the *loop* isn't punished, only common words are. DRY detects the *structural* repetition (an exact long substring recurrence) and penalizes it specifically, regardless of whether the individual tokens are common.
 
@@ -552,8 +554,8 @@ The exponent is a *length*, not a count — that is the design choice that separ
 | `penalty(x)` | Amount **subtracted** from the candidate token's logit. In logit units, like presence/frequency — not a multiplicative factor |
 | `multiplier` | Overall strength, `dry_multiplier`. `0.0` disables DRY entirely (llama.cpp's default); `0.8` is the common enabled setting |
 | `base` | Growth rate per extra token of match, default `1.75` |
-| `repeat_length` | How long a verbatim run choosing `x` would create |
-| `allowed_length` | Free allowance, default `2`. Runs *shorter* than this are never scored at all |
+| `repeat_length` | Length of the existing match that candidate `x` would extend |
+| `allowed_length` | Minimum existing match length that triggers the penalty. Default: `2` |
 | `repeat_length - allowed_length` | The exponent. Zero at the allowance, then one per extra token |
 
 **Walk one example.** `multiplier = 0.8`, `base = 1.75`, `allowed_length = 2`:
@@ -572,7 +574,7 @@ The exponent is a *length*, not a count — that is the design choice that separ
   From a 3-token to a 12-token run: 1.40 -> 215.51, a 154x increase.
 ```
 
-Compare that curve against `no_repeat_ngram_size=3`, which is a step function: penalty `0` at length 2, penalty `infinity` at length 3, forever. DRY at length 3 subtracts `1.40` from the logit — a nudge the model can overrule if the continuation is genuinely correct — while still reaching `22.98` by length 8, which is far beyond any logit gap and therefore a de facto ban. The exponential is doing the job the hard ban cannot: being wrong about a short repeat is cheap, and being wrong about a long one is impossible. This is why the case study in Section 14 could set `dry_allowed_length=3` and still leave a user's name or a recurring topic noun untouched.
+Compare that curve against `no_repeat_ngram_size=3`, which in the same match lengths is a step function: penalty `0` at an existing match of 1, `infinity` from a match of 2, because the candidate would complete a seen trigram. DRY at length 3 subtracts `1.40` from the logit — a nudge the model can overrule if the continuation is genuinely correct — while still reaching `22.98` by length 8, which is far beyond any logit gap and therefore a de facto ban. The exponential is doing the job the hard ban cannot: being wrong about a short repeat is cheap, and being wrong about a long one is impossible. In Section 14, a match of three tokens starts at a 0.8 penalty. Shorter matches are free.
 
 ### 6.5 Contrastive search and contrastive decoding
 
@@ -629,7 +631,7 @@ score(x) = log p_expert(x | context) - alpha * log p_amateur(x | context)
 
 **Stated plainly.** "Reward a token for how much the expert likes it *more than the amateur does* — anything both models agree on was never expert knowledge in the first place."
 
-Working in log space is what makes this a subtraction rather than a division, and it is why the score can go negative: a negative score means the amateur liked the token more than the expert, which is exactly the profile of a generic filler word.
+At alpha = 1 the score is the log probability ratio. With other weights, the sign alone does not tell you which model assigned the higher probability.
 
 | Symbol | What it is |
 |--------|------------|
@@ -637,7 +639,7 @@ Working in log space is what makes this a subtraction rather than a division, an
 | `p_amateur(x)` | The weak model's probability for the same token — a smaller model, or the same one with less context |
 | `log p` | Log-probability. Always negative for `p < 1`; closer to `0` means more likely |
 | `alpha` | How much of the amateur's opinion to subtract, typically `0.5` to `1.0` |
-| `log p_e - alpha x log p_a` | The score. Positive when the expert's edge is large; negative when the amateur agrees or dominates |
+| `log p_e - alpha x log p_a` | The weighted difference in log probabilities |
 
 **Walk one example.** Two candidates, `alpha = 0.5`:
 
@@ -654,7 +656,7 @@ Working in log space is what makes this a subtraction rather than a division, an
   is real knowledge -- and that gap is what the score rewards.
 ```
 
-The `-0.7702` on `the` is the mechanism working as designed: because `p_amateur > p_expert` for that token, subtracting the amateur's log-probability pushes the score below what raw likelihood alone would give. Generic high-frequency tokens are precisely the ones every model, however small, assigns high probability — so they are systematically suppressed without anyone having to enumerate a stopword list.
+The score of `the` rises from -1.2040 to -0.7702. The score of `photosynthesis` rises by more because its amateur probability is lower. That relative change flips the ranking.
 
 Tokens that BOTH models find likely (generic, high-frequency continuations — "the", "and", common phrases) get suppressed because the amateur also assigns them high probability; tokens the expert specifically favors get amplified. This is the same family of idea as classifier-free guidance in diffusion models, applied to language model logits — and it's a useful interview connection to draw.
 
@@ -823,7 +825,7 @@ This is a proportional controller — the same shape as a thermostat. Recognizin
 
 **Why the minus sign is the one thing to remember.** A *low* surprise means the model is taking obvious choices — the road to repetition loops — so the controller responds by *widening* `k`. A *high* surprise means it is reaching into the tail, so it *narrows*. Flip the sign and you have built a divergence amplifier: loops would tighten `k` until only the looping token remained.
 
-That four-step trace is also Pitfall #8 made visible. After four tokens `k` has oscillated around its setpoint without settling — on a ten-token completion you are sampling from the initial `k_0`, not from anything Mirostat converged to. The controller needs hundreds of tokens for the error to average out, which is exactly why Mirostat is a long-form tool.
+That four-step trace is also Pitfall #8 made visible. Surprise crosses its target of 5.0 after two steps. The controller first raises k, then lowers it. The short trace shows the response to an error before it shows stable behavior.
 
 ### 6.7 Beam search — mechanics, cost, and why it's rare in production
 
@@ -832,14 +834,14 @@ Beam search maintains `k` candidate sequences ("beams"). At each step, every bea
 ```
 score(sequence) = (1/len^alpha) * sum_t log p(token_t | token_<t)
                   (length normalization alpha ~0.6-1.0 prevents
-                   beam search from always preferring shorter
+                   a bias toward shorter
                    sequences, which have fewer negative log-probs
                    to sum)
 ```
 
-**Said without the notation.** "Add up the log-probability of every token in the sequence, then divide by the length raised to `alpha` — because a raw sum of negative numbers always makes shorter sequences look better."
+**Said without the notation.** "Add up the log-probability of every token in the sequence, then divide by the length raised to `alpha` . This reduces the preference for short sequences."
 
-The problem being solved is structural, not empirical: every `log p` term is negative, so appending any token to any sequence lowers its score. Without normalization, beam search's optimum is to stop immediately.
+Extending a sequence cannot raise its raw log-probability. A longer finished sequence can still beat a shorter one. An immediate EOS at probability 0.01 loses to a continuation at 0.9 followed by EOS at 0.9.
 
 | Symbol | What it is |
 |--------|------------|
@@ -962,7 +964,7 @@ not a sampler issue.
 4. **Grammar mask applied after truncation can produce an empty candidate set.** If top-p/min-p already excluded every grammar-valid token, masking afterward leaves nothing to sample — engines must apply the grammar mask *first* (Section 6.9, and [constrained_decoding_and_structured_outputs.md](constrained_decoding_and_structured_outputs.md)).
 5. **Mismatched draft/target sampler config silently slows speculative decoding.** Another temperature in the draft lowers the acceptance rate. The output is wrong only when the verify pass scores a wrong target distribution, for example with one penalty history for all positions. See [speculative_decoding.md §6.9](speculative_decoding.md).
 6. **Expecting `seed` to give bit-exact reproducibility against a production API.** Batch-composition-dependent floating-point rounding (Section 6.8) means even `temperature=0` + fixed `seed` can occasionally diverge across calls — this is infrastructure, not a sampler bug, and eval harnesses should tolerate small divergence rather than assert exact string equality.
-7. **min_p set too low (e.g., 0.01) on already-low-entropy outputs effectively becomes top-1**, silently removing all diversity — tune relative to your *typical* distribution shape, not in isolation.
+7. **Min-p can collapse to one candidate on a peaked distribution.** Raising min-p raises the floor. Lowering it admits more candidates when their probabilities clear the new floor.
 8. **Mirostat's feedback loop can oscillate on short generations.** Its control loop needs several tokens to converge toward the target perplexity; on very short outputs (a few tokens), behavior is closer to its initial `k` than to its steady-state target — don't expect Mirostat's benefits on single-sentence completions.
 
 **Pitfall 6 in code — test the contract, not bit-exact equality:**
@@ -1099,7 +1101,7 @@ Per-route defaults, not one global config: code-generation routes should default
 **v2 design**:
 1. Replaced `top_p=1.0` (no-op) with `min_p=0.05` — addresses the tail-sampling incoherence directly, with minimal effect on the "obvious continuation" cases where the distribution is already peaked (min-p barely trims those).
 2. Added `frequency_penalty=0.3` — targets the "overused transitional phrase" complaint (these phrases recur across many turns, so frequency-based penalty accumulates appropriately) without the over-broad effect a higher repetition_penalty would have on common words needed for grammatical text.
-3. Added DRY (`dry_multiplier=0.8, dry_base=1.75, dry_allowed_length=3`) specifically for the verbatim-sentence-repeat failure mode in 20+-turn conversations — exponential penalty only engages on genuinely long repeated runs, leaving short natural repetition (e.g., a user's name, a recurring topic noun) untouched.
+3. Added DRY (`dry_multiplier=0.8, dry_base=1.75, dry_allowed_length=3`) specifically for the verbatim-sentence-repeat failure mode in 20+-turn conversations — the penalty starts at 0.8 when a candidate extends a three-token match, then grows for longer matches.
 4. Left `temperature=0.7` unchanged — the team's A/B testing showed temperature itself wasn't the driver of either complaint; the truncation and penalty configuration was.
 5. Did NOT add Mirostat or contrastive search — both complaints were addressed by the above, and the team's policy (Best Practice #1) is to avoid adding samplers beyond what a measured failure mode justifies.
 

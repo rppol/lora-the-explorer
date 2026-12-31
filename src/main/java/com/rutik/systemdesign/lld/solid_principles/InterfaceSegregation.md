@@ -564,9 +564,9 @@ A: `MultifunctionPrinter` bundled `print`, `scan`, `fax`, `staple`, and `printDu
 ---
 
 **Q: How does ISP make unit testing easier for a report service that only reads users?**
-**Short:** Mocking a narrow UserReader interface needs stubbing two methods instead of the four on a combined read/write interface.
+**Short:** The test stubs findAll, and the report service uses a read-only interface.
 
-A: `UserReportService` depends only on `UserReader` (`findById`, `findAll`), not on the combined `UserRepositoryImpl` that also implements `UserWriter` (`save`, `delete`). Testing `UserReportService` means mocking two methods instead of four, and the mock can't accidentally call a write method the test never intended to exercise. This is ISP's testability payoff: a client's test surface shrinks to exactly the interface it actually depends on.
+A: `UserReportService` depends only on `UserReader` (`findById`, `findAll`), not on the combined `UserRepositoryImpl` that also implements `UserWriter` (`save`, `delete`). The test stubs `findAll()` with either interface. The narrower interface prevents the report service from calling a write method through that dependency. This is ISP's testability payoff: a client's test surface shrinks to exactly the interface it actually depends on.
 
 ---
 

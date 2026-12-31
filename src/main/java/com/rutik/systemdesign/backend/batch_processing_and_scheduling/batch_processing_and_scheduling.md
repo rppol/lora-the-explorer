@@ -31,7 +31,7 @@ Most backend teams run dozens of these jobs, and most of them start life as one 
 | **Data interval** | "events with `event_time` in [2026-11-24 00:00, 2026-11-25 00:00)" | the job's logic |
 | **Wall-clock time of execution** | "it actually started at 02:07 and finished at 02:41" | the infrastructure |
 
-A correct job reads only the data interval it was given, writes output keyed by that interval, and does not care about the other two clocks. Then a retry at 03:00, a rerun next week and a backfill of last March all produce the same output.
+A correct job reads only the data interval it was given, writes output keyed by that interval, and does not care about the other two clocks. A retry, rerun, and backfill produce the same output if the work is deterministic and the input stays the same.
 
 **Why it matters:** batch jobs move money (billing, payouts), feed decisions (reports, fraud features) and delete data (retention, GDPR erasure). Their failures are silent by default: a job that did not run emits no error.
 
@@ -45,7 +45,7 @@ A correct job reads only the data interval it was given, writes output keyed by 
 The unit of work is `(job_name, interval_start, interval_end)`. It names the partition of the output and is the argument a backfill passes. The run ledger uses `(job_name, interval_start)` as its primary key, because the start fixes the end for one schedule. Never derive the interval from `now()` inside the job.
 
 **Idempotent effect, not exactly-once execution.**
-You cannot guarantee a job runs exactly once. You can guarantee that running it twice for the same interval produces the same output: overwrite the interval's partition, upsert on a business key, or stage and atomically swap.
+You cannot guarantee a job runs exactly once. Make reruns replace the interval’s output. Deterministic reruns with the same input produce the same output. Late data can change it. Use a partition overwrite, an upsert on a business key, or an atomic swap.
 
 **One active runner per interval.**
 Use a lease (a database row, a lock service) with an expiry and a fencing token, so a second runner either skips or is rejected when it tries to commit.
@@ -166,14 +166,14 @@ data interval [==============================)
 lateness                                     [==)  events for 11-24 still arriving
 schedule                                        ^ 02:00  run for interval 11-24 starts
 wall clock                                         ^ 02:07 actually started, 02:41 done
-retry                                                      ^ 03:15 same interval, same output
-backfill (in March 2027)                 run(interval=11-24) -> identical output again
+retry                                                      ^ 03:15 same interval; deterministic work with unchanged input gives the same output
+backfill (in March 2027)                 run(interval=11-24) -> recompute from available input
 
 A job keyed on now() - 1 day would read [02:07 on 11-24, 02:07 on 11-25) at 02:07, and a
 different window at 03:15. A job keyed on its interval reads [11-24 00:00, 11-25 00:00)
 every time.
 ```
-*The schedule fires after the interval closes plus the allowed lateness. The wall-clock start time varies from run to run, and an interval-keyed job ignores it, which is why the retry and the backfill read the same interval and produce identical output from the same input.*
+*The schedule fires after the interval closes plus the allowed lateness. A retry and a backfill read the same interval. For deterministic work on unchanged input, the rule is “same interval, same output.”*
 
 <!-- clip window-that-follows-the-clock -->
 
@@ -643,7 +643,7 @@ void dailyRollup() {
 void dailyRollup(LocalDate day) {     // from the run ledger or the scheduled-time annotation
     var from = day.atStartOfDay(ZoneOffset.UTC).toInstant();
     var to = day.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
-    replaceUsageDailyPartition(day, rollup(from, to));   // same output on every rerun
+    replaceUsageDailyPartition(day, rollup(from, to));
 }
 ```
 
@@ -704,7 +704,7 @@ A job is scheduled at 01:30 America/New_York on a scheduler that fires again dur
 **Q: Why must a scheduled batch job be idempotent even when the scheduler forbids concurrent runs?**
 **Short:** Schedulers trigger at-least-once at best; retries, failovers and manual reruns can execute the same interval again.
 
-A concurrency setting prevents two runs at the same moment, not two runs of the same interval. Kubernetes documents that a CronJob may create two Jobs, or none, for one schedule time; pods are retried after a crash; operators rerun failed jobs; and backfills rerun old intervals on purpose. If the output is appended, every one of those cases corrupts data. Key the run by its data interval and replace that interval's output, so any number of runs leaves the same result.
+A concurrency setting prevents two runs at the same moment, not two runs of the same interval. Kubernetes documents that a CronJob may create two Jobs, or none, for one schedule time; pods are retried after a crash; operators rerun failed jobs; and backfills rerun old intervals on purpose. If the output is appended, every one of those cases corrupts data. Key the run by its data interval and replace that interval's output, so reruns replace rows and can include late input.
 
 **Q: What is wrong with computing a job's window as `now() minus one day`?**
 **Short:** The window then depends on when the job happens to run, so retries, delays and backfills read different data.
@@ -752,9 +752,9 @@ With `LIMIT 10000 OFFSET k`, page k reads about k times 10,000 rows, so the tota
 Each chunk is one transaction that writes output and the checkpoint together. Bigger chunks amortise commit and round-trip cost but hold locks and snapshots longer, increase replica conflicts and redo more work after a failure. Smaller chunks spend more time on commits. Start around a few thousand rows, measure time per chunk, and keep each chunk's transaction to well under a few seconds so the database's cleanup and replication are not held back.
 
 **Q: What makes "overwrite the partition" safer than appending results?**
-**Short:** Replacing an interval's output in one transaction gives the same result on every rerun and never exposes a half-written interval.
+**Short:** Replacing an interval's output in one transaction keeps partial results hidden from readers.
 
-Appending makes correctness depend on running exactly once, which no scheduler guarantees. Deleting and inserting the interval inside one transaction, or writing to staging and swapping, makes reruns converge to the same state, removes rows that should no longer exist, and lets readers see either the old or the new interval. Upserts are retry-safe too but leave stale rows behind, so they fit stable keys rather than recomputed sets.
+Appending makes correctness depend on running exactly once, which no scheduler guarantees. Deleting and inserting the interval inside one transaction, or writing to staging and swapping, removes stale rows and lets readers see either the old or the new interval. Deterministic reruns give the same result if the input stays the same. Upserts are retry-safe too but leave stale rows behind, so they fit stable keys rather than recomputed sets.
 
 **Q: When would you choose Airflow, when Temporal, and when plain cron with a ledger?**
 **Short:** Cron or a CronJob with a ledger for independent jobs, Airflow for DAGs of dataset dependencies, Temporal for long multi-step processes with external calls.

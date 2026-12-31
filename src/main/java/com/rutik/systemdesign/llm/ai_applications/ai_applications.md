@@ -82,9 +82,9 @@ OpenEvidence:
 
 **Regulatory considerations:**
 ```
-FDA clearance: Any "clinical decision support" software → FDA 510(k) or De Novo
-  Risk-based: low risk (informational) → no clearance needed
-               high risk (treatment recommendation) → clearance required
+FDA: Clinical decision support functions that meet all four statutory
+criteria in FD&C Act section 520(o)(1)(E) fall outside the device definition.
+For a device function, the intended use and classification determine the pathway.
 
 HIPAA:
   PHI in prompts: requires BAA with LLM provider
@@ -830,7 +830,7 @@ Route by risk and confidence so humans review only what matters, not every outpu
 
 **Problem Statement**
 
-A law firm reviews 1,000 contracts per month for M&A due diligence. Each contract is approximately 50 pages. The current process requires 5 attorneys at 8 hours each per contract — 40 attorney-hours. At $500/hr, this is $20,000 per contract and $20 million per year. The bottleneck is not attorney judgment on complex issues; it is the time spent reading and flagging standard clause types before expert analysis begins.
+A law firm reviews 1,000 contracts per month for M&A due diligence. Each contract is approximately 50 pages. The current process requires 5 attorneys at 8 hours each per contract — 40 attorney-hours. At $500 per hour, this costs $20,000 per contract, $20 million per month, and $240 million per year. The bottleneck is not attorney judgment on complex issues; it is the time spent reading and flagging standard clause types before expert analysis begins.
 
 **Architecture Overview**
 ```
@@ -879,17 +879,18 @@ Contract PDF
 ```
 Metric                          Before AI     After AI
 ------                          ----------    --------
-Time per contract               40 hours      3.25 hours
+Attorney time per contract      40 hours      3 hours
   - AI first-pass review        —             25 minutes
   - Attorney review of output   —             3 hours
-Cost per contract               $20,000       $1,625
-Monthly cost (1,000 contracts)  $20M          $1.625M
-Annual savings                  —             $18.375M
+Labor cost per contract         $20,000       $1,500
+Monthly labor cost              $20M          $1.5M
+Monthly labor savings           -             $18.5M
+Annual labor savings            -             $222M
 
 Quality metrics:
   Clause identification recall: 94%
-  Risk flag precision:          87% (13% false positives reviewed by attorneys)
-  Critical issue capture rate:  99% (most important metric — no material issue missed)
+  Risk flag precision:          87% (13% of flags were false)
+  Critical issue capture rate:  99%
 ```
 
 ```
@@ -899,9 +900,7 @@ cost per contract = attorney-hours x $500/hr
 **Put simply.** "Cost per contract is attorney-hours times the hourly rate. The AI does not make
 attorneys cheaper — it removes hours from the numerator, and that is the entire mechanism."
 
-Notice what is absent from both columns: the cost of the AI itself. At $500/hour of attorney time,
-inference is a rounding error, which is why domain applications in expensive-expert fields have such
-violent economics compared to consumer AI.
+The AI pass runs for 25 minutes. If it runs before the three-hour attorney review, the two stages take three hours and 25 minutes. The cost table covers attorney time.
 
 | Symbol | What it is |
 |--------|------------|
@@ -920,23 +919,21 @@ violent economics compared to consumer AI.
     40 x $500             = $20,000 per contract
 
   AFTER
-    AI first-pass review              25 minutes (compute cost, negligible)
+    AI first-pass review              25 minutes (compute cost excluded)
     attorney review of AI output       3 hours
-    billable equivalent               3.25 hours
-    3.25 x $500                     = $1,625 per contract
+    3 attorney-hours x $500         = $1,500 per contract
 
   THE DELTA
-    hours     40 -> 3.25       = 12.3x reduction
-    cost   $20,000 -> $1,625   = $18,375 saved per contract, a 91.9% cut
+    attorney-hours   40 -> 3
+    labor cost       $20,000 -> $1,500, a 92.5% reduction
 
   AT 1,000 CONTRACTS PER MONTH
     before  1,000 x $20,000 = $20.000M
-    after   1,000 x  $1,625 =  $1.625M
-    saved                   = $18.375M
+    after   1,000 x  $1,500 =  $1.5M
+    labor saved             = $18.5M before AI costs
 ```
 
-The 12.3x reduction comes entirely from deleting the read-and-flag phase, and the 3 remaining
-attorney-hours are the part no model removes. That floor matters more than the savings: it means the
+Attorney time falls from 40 to 3 hours per contract. That floor matters more than the savings: it means the
 ceiling on this application is 40/3 ≈ 13x no matter how good the model gets, so pushing recall from
 94% to 97% is worth far less than it appears. Which is exactly why the results table puts
 **critical issue capture rate at 99%** as the most important metric rather than recall. A missed
@@ -945,7 +942,7 @@ costs the deal, and no amount of hours saved compensates for it.
 
 **Tradeoffs and Alternatives**
 
-The 13% false positive rate on risk flags creates attorney review overhead. The alternative — tuning for higher precision — reduces recall and risks missing material clauses, which is the worse failure mode in M&A due diligence. The design deliberately accepts false positives to maintain 99% critical issue capture. As attorney correction data accumulates (each rejected flag is logged), the model is retrained quarterly and false positive rate has declined from 20% at launch to 13% at 9 months.
+Attorneys must review the 13% of risk flags that are false. The alternative — tuning for higher precision — reduces recall and risks missing material clauses, which is the worse failure mode in M&A due diligence. The design deliberately accepts false positives to maintain 99% critical issue capture. As attorney correction data accumulates (each rejected flag is logged), the model is retrained quarterly and the share of false flags fell from 20% at launch to 13% at nine months.
 
 An alternative architecture using only RAG over a clause risk taxonomy (without fine-tuned LegalBERT) was evaluated. It reduced segmentation accuracy to 81% clause recall, missing entire clause types in some contracts. The hybrid approach (fine-tuned segmentation + generative risk analysis) outperformed pure RAG by 13 percentage points on clause recall.
 
@@ -953,7 +950,7 @@ An alternative architecture using only RAG over a clause risk taxonomy (without 
 
 **Additional war story — Medical diagnosis assistant returning stale drug interaction data due to RAG index lag:**
 
-A hospital system deployed an LLM-powered medical diagnosis assistant with a RAG pipeline over a clinical knowledge base updated weekly. A new drug interaction warning (metformin + new GLP-1 agonist) was issued by the FDA on a Monday; the RAG index was not updated until Sunday (7-day lag). During the week, the assistant correctly retrieved older guidance that did not include the new interaction warning, and three physicians received recommendations that omitted the critical interaction. Detection came from a physician reporting a near-miss, not from monitoring.
+In this example, a hospital updates its clinical RAG index weekly. A drug interaction warning goes out on Monday. The index receives it on Sunday, six calendar days later. During the week, the assistant correctly retrieved older guidance that did not include the new interaction warning, and three physicians received recommendations that omitted the critical interaction. Detection came from a physician reporting a near-miss, not from monitoring.
 
 ```python
 # BROKEN: weekly batch re-indexing with no freshness metadata or staleness alerts
@@ -963,9 +960,8 @@ def index_knowledge_base(articles: list[dict]) -> None:
         vector_db.upsert(article["id"], embedding, metadata={"title": article["title"]})
         # BUG: no publication_date, source, or last_reviewed metadata stored
 
-# FIX: store freshness metadata + implement staleness detection in retrieval
-from datetime import datetime, timedelta
-import warnings
+# FIX (partial): store freshness metadata and warn on old rows in retrieval
+from datetime import datetime
 
 def index_knowledge_base_safe(articles: list[dict]) -> None:
     for article in articles:
@@ -1001,11 +997,13 @@ def retrieve_with_freshness_check(
     return fresh_results, stale_warnings
 ```
 
+An age check cannot detect a new warning that the index does not hold yet. Index safety alerts when they are published, and alert on the lag between publication and indexing.
+
 **Additional interview Q&As:**
 
 **How do you balance recall and precision in a medical RAG system where false negatives (missed findings) are more dangerous than false positives?** Tune the retrieval recall threshold to maximize recall first (retrieve top-20 chunks instead of top-5), then use a reranker to select the most relevant among the recalled set. Accept a higher false positive rate in retrieved context (the LLM can reason around irrelevant context) but minimize false negatives (missing a critical contraindication). Measure recall on a labeled medical question set where ground truth relevant documents are known; target >95% recall at the retrieval stage. Monitor downstream: track cases where the LLM says "I could not find information on X" — each such case may indicate a retrieval false negative.
 
-**What are the regulatory considerations for deploying an LLM in a clinical decision support role, and how do they affect architecture?** In the US, FDA regulates clinical decision support (CDS) software: if the software provides recommendations that a clinician cannot independently review, it may require 510(k) clearance. Architecture implications: (1) all recommendations must cite sources so physicians can verify (citation grounding is a regulatory requirement, not a UX feature); (2) the system must not make final decisions — it must present options for physician review (human-in-the-loop is required, not optional); (3) audit logs of all queries, retrieved documents, and generated responses must be retained (HIPAA: 6 years minimum); (4) model updates must go through a re-validation process, not continuous deployment. These constraints typically force a slower deployment cycle (quarterly model updates) than commercial LLM products.
+**What are the regulatory considerations for deploying an LLM in a clinical decision support role, and how do they affect architecture?** In the US, apply the statutory criteria to each software function. One criterion for the non-device CDS exclusion is that a health care professional can independently review the basis for a recommendation. Show the source material, the inputs, and the basis for each recommendation. [FDA clinical decision support guidance](https://www.fda.gov/media/109618/download)
 
 **How do you measure the quality of an LLM medical assistant beyond accuracy, and what production metrics matter most?** Accuracy on closed-domain eval sets measures knowledge correctness but misses real-world quality dimensions: (1) calibration — does the model express appropriate uncertainty ("consult a specialist") for rare conditions?; (2) citation precision — are retrieved documents actually relevant to the claim being made?; (3) hallucination rate — measure with a factuality checker against a medical knowledge graph on 10% of production outputs; (4) physician override rate — when physicians edit or discard a recommendation, log the case; high override rates for specific intent categories signal model gaps; (5) time-to-diagnosis metric — does the assistant reduce the time physicians spend on research per case (target: 30% reduction)?
 
@@ -1024,10 +1022,7 @@ def retrieve_with_freshness_check(
 # BROKEN: raw LLM response for drug dosage question presented to doctor without grounding
 async def answer_clinical_question(question: str) -> str:
     return await llm.complete(f"Medical question: {question}")
-# LLM confidently states "Adult dosage of metformin: 500mg twice daily"
-# Correct answer: 500-2000mg/day in divided doses — the range matters clinically
-
-# FIX: ground every numerical claim against a structured drug database
+# FIX: check each claim against a structured drug database and mark the ones it cannot check
 async def answer_grounded(question: str, drug_db: DrugDatabase) -> str:
     raw_answer = await llm.complete(question)
     # Extract claims about dosages, interactions, contraindications
@@ -1035,11 +1030,14 @@ async def answer_grounded(question: str, drug_db: DrugDatabase) -> str:
     verified = []
     for claim in claims:
         db_fact = drug_db.lookup(claim.drug, claim.property)
-        if db_fact and not db_fact.matches(claim.value):
+        if db_fact is None:
+            verified.append(f"[UNVERIFIED] {claim.text}")
+        elif not db_fact.matches(claim.value):
             verified.append(f"[CORRECTED] {db_fact.canonical_text}")
         else:
-            verified.append(claim.text)
-    return "\n".join(verified) + "\n\n[Sources: FDA label, AHFS Drug Information]"
+            verified.append(f"[VERIFIED] {claim.text}")
+    sources = "[Sources for VERIFIED and CORRECTED claims: FDA label, AHFS Drug Information]"
+    return "\n".join(verified) + "\n\n" + sources
 ```
 
 **How do you implement responsible AI disclosure for LLM-powered healthcare applications?** Regulatory bodies (FDA, EU MDR) require clear disclosure when AI contributes to a clinical decision. Implementation: (1) every LLM response includes a disclaimer ("AI-generated — requires clinical verification"); (2) log every query and response with the user ID, model version, timestamp, and response hash for audit; (3) implement a "report error" button that sends the query+response to a human expert review queue; (4) track disagreement rates (clinician overrides AI suggestion) per query type — high override rate (> 30%) signals the model is not calibrated for that use case. In the EU, AI systems providing medical advice are Class IIb medical devices requiring conformity assessment.

@@ -28,11 +28,11 @@ Key insight: JWTs are not encrypted by default. The payload is Base64URL-encoded
 
 ## 3. Core Principles
 
-Stateless vs stateful tokens: JWT access tokens are stateless (server needs no DB lookup to validate, but cannot be revoked before expiry). Opaque tokens are stateful (server must call an introspection endpoint, but can be revoked instantly).
+Stateless vs stateful tokens: A resource server can check a JWT signature and claims locally. To reject a revoked token before expiry, it must also check revocation state. Opaque tokens are stateful (server must call an introspection endpoint, but can be revoked instantly).
 
 Short-lived access tokens: access tokens should expire in 5–60 minutes. A stolen token that expires in 15 minutes limits the attacker's window to 15 minutes.
 
-Refresh token rotation: each use of a refresh token issues a new refresh token and invalidates the old one. If an old (already-used) refresh token is presented, revoke the entire token family — this indicates the refresh token was stolen. RFC 9700 requires authorization servers to detect refresh token replay for public clients by **one of two** methods: refresh token rotation, or sender-constrained refresh tokens.
+Refresh token rotation: each use of a refresh token issues a new refresh token and invalidates the old one. If an old (already-used) refresh token is presented, revoke the entire refresh token family — this indicates the refresh token was stolen. RFC 9700 requires authorization servers to detect refresh token replay for public clients by **one of two** methods: refresh token rotation, or sender-constrained refresh tokens.
 
 Sender-constrained (proof-of-possession) tokens: a bearer token is usable by whoever holds it, so binding the token to a key the client must prove it controls removes the value of a stolen token. The two standardized bindings are DPoP (RFC 9449, application-level proof JWT) and mutual-TLS client certificate binding (RFC 8705). The OAuth 2.1 draft says authorization and resource servers SHOULD use one of them for access tokens.
 
@@ -408,12 +408,12 @@ sequenceDiagram
     Note over A: RT1 invalidated
 
     X->>A: POST /token<br/>refresh_token=RT1 (stolen)
-    Note over A: RT1 already used!<br/>revoke entire token family
+    Note over A: RT1 already used<br/>revoke the refresh token family
     A-->>X: 401 Unauthorized
     Note over C,A: Client is also logged out<br/>RT2 revoked too
 ```
 
-*Reuse of an already-rotated refresh token is itself the breach signal — the server cannot tell attacker from legitimate client, so it revokes the whole token family and logs both out.*
+*Reuse of an already rotated token signals a breach. Revoke the refresh token family. Issued access tokens can still work until expiry unless the resource server checks revocation state.*
 
 ### WebAuthn Registration and Authentication Ceremonies
 
@@ -532,6 +532,9 @@ boolean valid = jwt.verify(verifier); // checks actual cryptographic signature
 
 ### Refresh Token Rotation with Redis Blocklist
 
+This example deletes existing refresh keys. In production, rotate and revoke the family atomically.
+Use a revocation marker that prevents later refresh issuance for that family.
+
 ```java
 @Service
 public class RefreshTokenService {
@@ -552,9 +555,8 @@ public class RefreshTokenService {
         // The delete is the check: of two requests with the same token, only one deletes the key
         if (!Boolean.TRUE.equals(redis.delete(redisKey))) {
             // Token not found — either never issued or already used
-            // This could be a replay attack — revoke entire family
             revokeFamily(familyId);
-            throw new SecurityException("Refresh token reuse detected — session revoked");
+            throw new SecurityException("Refresh token reuse detected");
         }
 
         String newTokenId = UUID.randomUUID().toString();
@@ -714,11 +716,9 @@ above (half the space), the attacker lands on a key after about 109,000 seconds,
 function of the byte count, which is why "32 bytes from `SecureRandom`" is the whole
 recommendation and no amount of clever formatting substitutes for it.
 
-**Why the prefix is stored separately.** `prefix(rawKey.substring(0, 10))` looks like it weakens
-the key by persisting part of it in plaintext, and it would if the prefix carried entropy. It
-does not: `sk_live_` is a constant plus two characters, so the searchable prefix narrows
-`2^256` to roughly `2^244` — an irrelevant reduction. What it buys is real: operators can
-identify a key in a UI without ever storing the secret, and GitHub's secret scanner can
+**Why the prefix is stored separately.** The stored prefix includes the fixed `sk_live_` and two random
+base64url characters. Those characters disclose 12 bits and leave 244 bits unknown. Operators can
+identify a key in a UI without storing the full secret, and GitHub's secret scanner can
 recognize a leaked key on sight (Section 7). Never extend that prefix far enough to matter —
 storing the first 30 characters would reveal 22 base64 characters (132 bits) and leave only 124
 bits unknown.
@@ -807,11 +807,8 @@ server is not trivial; it is a real capacity line item that the "just use short 
 tends to skip.
 
 The blocklist itself stays small because of the TTL rule above. At 5,000 revocations per hour
-with a 15-minute token lifetime, the steady-state resident key count is `5000/60 × 15 = 1,250`
-keys — bounded, regardless of how long the system has been running. Set the TTL to a fixed
-large value instead of `exp − now` and that same workload grows without limit, which is the
-usual reason a "revocation is easy, just use Redis" design eventually runs the auth cache out
-of memory.
+with a 15-minute token lifetime, the blocklist holds at most about `5000/60 × 15 = 1,250` keys at that
+steady rate. Tokens revoked later in their lifetime expire sooner. A fixed 24-hour TTL instead holds about 120,000 keys at the same rate.
 
 ### Passkey Registration and Verification with WebAuthn4J
 
@@ -1165,9 +1162,9 @@ JWT headers contain an `alg` field. Some early implementations read the algorith
 Access tokens are short-lived credentials (5–60 minutes) used to call protected APIs. They should be validated on every API call. Because they are short-lived, if stolen they are only valid briefly. Refresh tokens are long-lived credentials (days to weeks) used only to obtain new access tokens when the current one expires. They are exchanged directly with the authorization server's token endpoint, not sent to resource servers. Refresh tokens must be stored more securely than access tokens and support revocation.
 
 **Q: How does refresh token rotation work and what does it protect against?**
-**Short:** Refresh token rotation issues a new token on each use and revokes the whole family if a stolen token's reuse is detected.
+**Short:** Refresh token rotation replaces each used refresh token and revokes the refresh family on detected reuse.
 
-In refresh token rotation, each successful use of a refresh token issues a new refresh token and immediately invalidates the old one. If an attacker steals a refresh token and uses it, two events occur: the attacker receives a new token pair, and when the legitimate client's old token is presented, the server detects a token reuse (the old token is no longer valid). At this point, the server revokes the entire token family (all refresh tokens for that session), forcing the user to re-authenticate. This limits the damage of a stolen refresh token to the window between theft and the legitimate client's next use.
+In refresh token rotation, each successful use of a refresh token issues a new refresh token and immediately invalidates the old one. If an attacker steals a refresh token and uses it, two events occur: the attacker receives a new token pair, and when the legitimate client's old token is presented, the server detects a token reuse (the old token is no longer valid). At this point, the server revokes the entire token family (all refresh tokens for that session), forcing the user to re-authenticate. This stops further refreshes. Issued access tokens can still work until expiry unless the resource server checks revocation state.
 
 **Q: What is the difference between RBAC and ABAC?**
 **Short:** RBAC grants permissions by role membership, while ABAC decides access from subject, resource, action, and environment attributes.
@@ -1175,9 +1172,9 @@ In refresh token rotation, each successful use of a refresh token issues a new r
 RBAC assigns permissions to roles, and users are assigned roles. Authorization decisions are based solely on which roles the user holds — `hasRole('MANAGER')`. RBAC is simple, performant, and easy to audit. ABAC makes decisions based on attributes: the subject's attributes (department, clearance level), the resource's attributes (classification, owner, data sensitivity), the action, and the environment (time, location). ABAC is more flexible and can enforce fine-grained, context-aware policies, but requires a policy engine and is more complex to manage.
 
 **Q: How do you revoke a JWT before it expires?**
-**Short:** A JWT can't be revoked directly since it's stateless; revocation needs a Redis blocklist, short expiry, or opaque tokens.
+**Short:** A resource server can reject a JWT before expiry by checking its ID against a revocation list.
 
-JWTs are stateless by design and cannot be revoked by changing a flag in a database — the resource server does not look anything up. Revocation requires either: (1) maintaining a blocklist in Redis of revoked JWT IDs (`jti` claim); the resource server checks this on every request — one Redis lookup per request; (2) short expiry windows (5–15 minutes) so stolen tokens are naturally short-lived; (3) using opaque tokens instead of JWT for high-security contexts where instant revocation is required. The Redis blocklist approach is the most common for JWTs requiring revocation, with TTLs set to the remaining token lifetime to avoid unbounded growth.
+For immediate revocation, keep a blocklist of revoked JWT IDs (`jti`) and check it on every request. Set each entry’s TTL to the token’s remaining lifetime. Short JWT lifetimes limit exposure, and opaque tokens support revocation through introspection.
 
 **Q: How would you secure API keys?**
 **Short:** Secure API keys by generating them with a CSPRNG, hashing with SHA-256 before storage, and showing the raw key only once.
@@ -1376,7 +1373,6 @@ public class TenantExtractionFilter extends OncePerRequestFilter {
     }
 }
 
-// Repository automatically scopes queries to current tenant
 @Repository
 public interface ProjectRepository extends JpaRepository<Project, Long> {
     @Query("SELECT p FROM Project p WHERE p.id = :id AND p.tenantId = :tenantId")
@@ -1385,4 +1381,4 @@ public interface ProjectRepository extends JpaRepository<Project, Long> {
 }
 ```
 
-**Outcome:** partners use client credentials flow with a service account scoped to `projects:read` only. Human users authenticate via OIDC with 15-minute access tokens and 30-day rotating refresh tokens. Cross-tenant access is impossible by construction — the `tenantId` in the token never matches another tenant's data. A Keycloak admin policy prevents issuing tokens with a `tenantId` the user does not belong to. The `jti` is stored in Redis on logout to immediately invalidate the access token before its 15-minute expiry.
+**Outcome:** partners use client credentials flow with a service account scoped to `projects:read` only. Human users authenticate via OIDC with 15-minute access tokens and 30-day rotating refresh tokens. Callers must pass the authenticated tenant ID from `TenantContext` to the repository query. A Keycloak admin policy prevents issuing tokens with a `tenantId` the user does not belong to. The `jti` is stored in Redis on logout to immediately invalidate the access token before its 15-minute expiry.

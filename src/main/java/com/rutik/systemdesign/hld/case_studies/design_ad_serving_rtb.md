@@ -36,7 +36,7 @@ Protocol facts are from the [OpenRTB 2.6 specification](https://github.com/Inter
 
 - **Deadline**: 200 ms from ad request to response at p99, of which bidders get 120 ms including the network.
 - **Isolation**: one slow bidder never delays an auction.
-- **Budget bound**: spend is at most the released budget plus bills that arrive after their hold was released (§4.5). The advertiser never pays more than the budget.
+- **Budget bound**: spend is at most the released budget plus the uncovered part of all bills (§4.5). The advertiser never pays more than the budget.
 - **Billing**: no double charge, no lost billable event, and a daily reconciliation with each partner.
 - **Availability**: if budget or cap data is unavailable, serve other campaigns. Do not stop the page.
 
@@ -87,7 +87,7 @@ Fan-out multiplies the load by 15. Everything else in the exchange is smaller th
 
 ### Money in Flight
 
-For that campaign, a bill arrives up to 10 minutes after the win. The value of wins that are not billed yet is at most $1.16 / 0.85 x 600 s = $819, or 0.8% of the daily budget. A system that ignores money in flight can overspend by about this amount when the budget ends. A campaign that spends its budget in one evening hour has 24 times more in flight.
+For that campaign, a bill arrives up to 10 minutes after the win. At the average spend rate, the estimate for unbilled wins is $1.16 / 0.85 x 600 s = about $819, or 0.8% of the daily budget. A system that ignores money in flight can overspend by about this amount when the budget ends. If the campaign spends at a steady rate across one evening hour, the estimate is 24 times as high, about $19,700.
 
 ### Latency Budget
 
@@ -346,8 +346,8 @@ stateDiagram-v2
     Held --> Released: loss notice, or no win notice after 2 s
     Held --> Booked: billing notice
     Held --> Closed: lease closes after the bill window
-    Released --> Overspend: a bill arrives anyway
-    Closed --> Overspend: a bill arrives anyway
+    Released --> LateBill: a bill arrives anyway
+    Closed --> LateBill: a bill arrives anyway
     Booked --> [*]
 ```
 
@@ -445,17 +445,17 @@ class BidServer:
             self.free += hold.amount
 ```
 
-**The bound.** Let *late* be the total price of impressions whose bill arrived after their hold was released, by a wrong loss or by a closed lease. Then:
+**The bound.** A bill has cover up to the amount that remains in its lease. A bill with no open lease has no cover.
 
 ```text
-covered + open leases  <=  released(now)  <=  budget      at all times
-uncovered              <=  late
-spent                  <=  budget + late
+covered + open leases  <=  released(now)  <=  budget
+spent                  =   covered + uncovered
+spent                  <=  released(now) + uncovered
 ```
 
-The released amount must never fall during the day. The first line then holds because `lease` never promises more than the released amount, and a bill only moves money from a lease to `covered`. For the second line, a server never holds more than its lease unless it reuses released money. So a bill that finds no cover exists only because a released hold was billed.
+The released amount must never fall during the day. The ledger grants leases from that amount and books covered spend from those leases. Normally, a server never holds more than its lease. If a server releases a hold by mistake and reuses the money, a late bill for the first hold can take cover from a second hold. Even a bill below the first bid can cause this, since the ledger subtracts the full hold from the lease.
 
-The bound does not depend on the number of servers, on timing, or on a crash. If a server dies, its lease closes after 610 seconds and the unbilled part returns. The test runs eight threads against one ledger, first without faults and then with lost win notices and very late bills:
+If a server dies, its lease closes after 610 seconds and the unbilled part returns. The test runs eight threads against one ledger, first without faults and then with lost win notices and very late bills:
 
 ```python
 class FastLedger(BudgetLedger):
@@ -510,8 +510,8 @@ for seed in range(5):
     ledger, late = storm(seed, faults=False)
     assert late == 0 and ledger.spent <= ledger.budget
     ledger, late = storm(seed, faults=True)
-    assert late > 0 and ledger.spent <= ledger.budget + late        # the bound
-    assert ledger.uncovered <= late
+    assert late > 0
+    assert ledger.spent <= ledger.budget + ledger.uncovered
 
 ledger = BudgetLedger(budget=10)                 # a bill below the bid frees the rest at once
 server = BidServer("s", ledger, lease_size=10)
@@ -519,11 +519,11 @@ assert ledger.bill(server.hold(10, now=1), price=4, now=2) == "ok"
 assert ledger.lease(10, now=2).left == 6
 ```
 
-Without faults, this test spends 97% to 99% of the budget and never passes it. With 7.5% of wins released by mistake and one third of the bills late, it spends 125% to 133%, and every dollar above the budget is in `late`. The fault rates are far above real ones. They show that the bound holds when the budget is broken.
+Thread order changes the exact spend. The test checks that spend stays within budget without faults. With faults, it checks that spend stays within the budget plus uncovered charges.
 
-**Choosing the bill window.** A longer window makes *late* smaller and locks more money. Measure the delay from auction to billing notice for each format, and take the 99.9th percentile. The implementation guide suggests 1 minute for web browsers, 5 minutes for cached app banners, and 30 minutes or more for interstitials. `imp.exp` and `bid.exp` carry these limits in the protocol, as guidance and not as a contract.
+**Choosing the bill window.** A longer window leaves fewer bills without an open lease and locks more money. Measure the delay from auction to billing notice for each format, and take the 99.9th percentile. The implementation guide suggests 1 minute for web browsers, 5 minutes for cached app banners, and 30 minutes or more for interstitials. `imp.exp` and `bid.exp` carry these limits in the protocol, as guidance and not as a contract.
 
-**Who pays for *late*.** The platform. The invoice is `min(spent, budget)`. Google Ads reports the same two numbers as "served cost" and "billed cost" (§6).
+**Who pays for overspend.** The platform. The invoice is `min(spent, budget)`. Google Ads reports the same two numbers as "served cost" and "billed cost" (§6).
 
 **The hot row.** A campaign with 5,000 bills per second cannot lock one row for each. The billing consumer reads the log in partitions by campaign, inserts events in batches, and updates the budget row once per batch in the same transaction.
 
@@ -690,7 +690,7 @@ for order in itertools.permutations(events):     # any arrival order, every noti
         books.record(*event)
     assert books.click_total("c9") == 500_000_000
 
-books.record(shown, "invalid_click", 9_000)      # fraud review, one day later
+books.record(shown, "invalid_click", 86_530)
 assert books.click_total("c9") == 0              # credited, and the click row is still there
 try:
     books.record(shown.replace(".5000000.", ".9000000."), "click", 150)
@@ -700,7 +700,7 @@ except PermissionError:
 ```
 
 - **The hold id is the event id.** The bidder creates it before the bid, so each copy of the notice carries the same key. An id that the receiver creates would be different for each retry.
-- **The token carries the hold.** The billing consumer needs no lookup of the bid. The signature stops an outsider from booking impressions, and the hold amount limits the price that an exchange can report. A production token also carries the day of the auction.
+- **The token carries the hold.** The billing consumer needs no lookup of the bid. The signature stops an outsider from booking impressions. BudgetLedger.bill checks the impression price against the hold amount. Books.record stores events after it checks the token signature. A production token also carries the day of the auction.
 - **Clicks and impressions join by hold id, in any order.** A click can arrive before its impression. A query over both rows gives the same answer for each order, and a counter does not.
 - **Fraud decisions are new rows.** An invalid click adds a row that removes it from the bill. The original stays for the audit.
 - **Answer 200 only after the log has the event.** If the write fails, answer 500 and let the sender retry.
@@ -719,7 +719,7 @@ except PermissionError:
 |---|---|---|---|
 | Compare with a spend total | Rate x delay | None | None |
 | Subtract an estimate of money in flight | Small, no bound | Small | None |
-| **Lease and hold the full bid (chosen)** | Only late bills | Up to the money in flight, near the end | One subtraction |
+| **Lease and hold the full bid (chosen)** | Uncovered charges | Bills after lease expiry or early hold release | One subtraction |
 | One central check per bid | Only late bills | Same | A network call and one hot row |
 
 The estimate is the usual choice at very large scale and for cost per click. Leases cost little more for cost per impression, and they give a number that finance can check.
@@ -937,9 +937,9 @@ A server can then spend only money that the ledger already promised. The ledger 
 The race between servers is the smaller problem. The larger one is time: a bill comes seconds or minutes after the bid. An atomic counter works if you subtract at bid time and add back on a loss. That is a hold, and it then needs an expiry for bids with no answer.
 
 **Q: What is the exact overspend bound of your design?**
-**Short:** Spend is at most the budget plus the price of impressions billed after their hold was released, and nothing else can pass the limit.
+**Short:** Spend is at most the released budget plus the uncovered portion of all bills.
 
-There are two causes: a win notice that was lost, so the win looked like a loss, and a bill that came after the lease closed. Both depend on the partner and not on our concurrency. Set the bill window from the 99.9th percentile of the measured delay, and alert when the uncovered amount passes 0.5%.
+A bill can arrive after its lease closes. An incorrect loss notice can also cause a reused hold to lose its cover. Set the bill window from the 99.9th percentile of the measured delay, and alert when the uncovered amount passes 0.5%.
 
 **Q: What does the exchange do when a bidder does not answer in time?**
 **Short:** It runs the auction with the bids that it has, ignores the late one, and sends that bidder less traffic until its success rate recovers.

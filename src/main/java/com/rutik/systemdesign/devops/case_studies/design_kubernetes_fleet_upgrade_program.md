@@ -4,7 +4,7 @@
 
 > **Version anchor (2026-11-25).** **Kubernetes 1.37** is the current minor (latest patch 1.37.2, released 2026-10-13); the project maintains 1.37, 1.36 and 1.35, each for about 14 months (12 standard plus 2 maintenance; 1.35 ends 2027-02-28, 1.36 ends 2027-06-28, 1.37 ends 2027-10-28). **Version skew:** `kube-apiserver` instances within one minor of each other; `kube-controller-manager`, `kube-scheduler` and `cloud-controller-manager` never newer than the API server and at most one minor older; `kubelet` and `kube-proxy` never newer and at most **three** minors older; `kubectl` within one minor either way; the API server never skips a minor. The upstream deprecated-API guide lists **no built-in API removals after v1.32** (`flowcontrol.apiserver.k8s.io/v1beta3`), so most removal risk on current jumps comes from add-on CRDs. **Amazon EKS:** 14 months of standard support from the EKS release, then 12 months of extended support at **$0.60 instead of $0.10 per cluster-hour**; versions in standard support are 1.37, 1.36, 1.35 and 1.34 (1.34 leaves standard support 2026-12-02); in-place upgrades can be rolled back **one minor within 7 days**. **GKE:** blue-green node-pool soak defaults to 3,600 s, surge drains honour PodDisruptionBudgets for **up to one hour**, fleet rollout sequencing supports up to five fleets with a soak time between them. **AKS:** 12-month support per minor; **from 2027-06-01 AKS upgrades clusters that stay on an unsupported version, ignoring the maintenance window and deprecated-API usage, and can override a PDB**. **Cluster API v1.14.x:** no downgrades, skip-upgrades at most n-3, N and N-1 minors supported. **Karpenter** 1.15.x is the line that supports Kubernetes 1.37. **cert-manager 1.21** lists Kubernetes 1.33 to 1.36 (not 1.37) as supported. Every duration, count and dollar figure marked "assumption" below is modeled, not measured.
 
-**Key insight:** The hard part of a fleet upgrade is not the upgrade command. It is the **program** around it: knowing before each wave which clusters will break (API removals, add-on gaps, PDBs that cannot drain), moving them in an order that makes every failure small and early, and accepting that the control plane cannot be taken back, so all your rollback has to be built out of soak time, snapshots and blue-green capacity. A fleet that upgrades three times a year with gates and waves is calmer than one that upgrades once a year by heroics.
+**Key insight:** The hard part of a fleet upgrade is not the upgrade command. It is the **program** around it: knowing before each wave which clusters will break (API removals, add-on gaps, PDBs that cannot drain), moving them in an order that makes every failure small and early, and planning recovery around the soak window, EKS rollback eligibility, snapshots, and blue-green capacity. A fleet that upgrades three times a year with gates and waves is calmer than one that upgrades once a year by heroics.
 
 ---
 
@@ -64,7 +64,7 @@ This case study applies the single-cluster mechanics in [cluster_lifecycle_and_f
 - **FR5, add-on compatibility matrix.** A machine-readable matrix of CNI, CSI, ingress or Gateway controller, service mesh, cert-manager, autoscaler and operators, checked per cluster against the target minor before the wave and before the control-plane step.
 - **FR6, node-pool strategy per pool.** Each pool declares surge, minimal (drain-first), blue-green, or Karpenter drift, and the program applies it uniformly across clouds.
 - **FR7, PDB and drain hygiene.** Pods that cannot be evicted are found and fixed before the wave, and admission prevents new ones.
-- **FR8, bounded rollback.** For every step the runbook states what can be undone, for how long, and what it costs; control-plane downgrade is never part of the plan.
+- **FR8, bounded rollback.** For every step the runbook states what can be undone, for how long, and what it costs. Eligible EKS clusters can roll back one minor during the soak.
 - **FR9, progress tracking.** A dashboard and SLOs show, per minor, how many clusters are done, blocked, halted or forced by a provider.
 - **FR10, halt and resume.** Any wave can be stopped by a person or by an automatic gate and resumed without redoing finished clusters.
 
@@ -178,10 +178,11 @@ AKS lags upstream by 2 to 3 months. Measured from upstream GA, the lead time wou
 ```
 EKS standard support    = 14 months from EKS release (about 426 days)
 Train start lag         = up to 90 days (AKS)  +  program 66 days  = 156 days after upstream GA
-Slack to standard-support end = 426 - 156 = 270 days before any cluster is in danger
+EKS 1.36 release to upstream 1.37 GA = 85 days
+EKS 1.36 standard-support slack at 1.37 train end = 426 - 85 - 156 = 185 days
 ```
 
-Even with a fully halted quarter (another 91 days) the fleet still has 179 days of margin on EKS. The margin that actually binds is AKS: 12 months from AKS GA, with platform-initiated upgrades 60 days after end of life.
+Even with a fully halted quarter (another 91 days) the fleet still has 94 days of modeled EKS 1.36 standard-support margin. The margin that actually binds is AKS: 12 months from AKS GA, with platform-initiated upgrades 60 days after end of life.
 
 ### API-removal blast radius (assumption)
 
@@ -293,7 +294,7 @@ stateDiagram-v2
     Blocked --> Planned: owner fixes,<br/>re-run gates
     Planned --> ControlPlane: wave starts
     ControlPlane --> Soaking: CP at target,<br/>nodes at old minor
-    Soaking --> Nodes: soak passed,<br/>SLO burn under 10%
+    Soaking --> Nodes: soak passed,<br/>upgrade stays within budget
     Soaking --> Halted: burn or failed check
     Nodes --> AddOns: pools replaced
     AddOns --> Verified: smoke + matrix green
@@ -311,7 +312,7 @@ stateDiagram-v2
  API server at 1.37 (single-instance or all HA instances)
  ------------------------------------------------------------------------------------
  Component                   1.34   1.35   1.36   1.37   1.38     Rule
- kube-apiserver (HA peer)     x      x      ok     ok     x       within 1 minor of each other
+ kube-apiserver (HA peer)     x      x      ok     ok     ok      within 1 minor of each other
  controller-mgr / scheduler   x      x      ok     ok     x       not newer, at most 1 older
  kubelet, kube-proxy          ok     ok     ok     ok     x       not newer, at most 3 older
  kubectl                      x      x      ok     ok     ok      within 1 minor either way
@@ -319,6 +320,8 @@ stateDiagram-v2
  ------------------------------------------------------------------------------------
  ok = supported   x = unsupported   Fleet policy: kubelets within 1 minor of the API server
 ```
+
+With a 1.37 API server, either 1.36 or 1.38 can be an HA peer. Running both would span two minors.
 
 *The supported window for kubelets is wide (1.34 to 1.37), the fleet policy is narrow (1.36 or 1.37). The gap between the two is the room the program uses when a train is halted: nodes may lag without leaving support. A kubelet at exactly three minors behind is a hazard, not a state: the next control-plane step is blocked until those nodes move.*
 
@@ -394,7 +397,7 @@ The metric is a per-process gauge, so on its own it forgets on every restart, an
 
 ```promql
 # Clusters that requested an API removed in the target minor (1.37) or the one after (1.38) in 30 days,
-# with the request rate so a one-off kubectl is distinguishable from a hot controller.
+# This gauge records whether the server saw a request for the deprecated API.
 max by (cluster, group, version, resource, removed_release) (
   max_over_time(apiserver_requested_deprecated_apis{removed_release=~"1.37|1.38"}[30d])
 )
@@ -757,6 +760,7 @@ The program is a service, so it has SLIs. These metrics come from a small export
 | `fleet_cluster_kubelet_skew` | Control-plane minor minus oldest kubelet minor |
 | `fleet_cluster_days_to_standard_support_end` | Provider standard-support end minus today |
 | `fleet_cluster_state{state}` | The state-machine value from §3 |
+| `fleet_upgrade_budget_fraction{cluster,tier,wave}` | Fraction of the monthly budget spent on SLO loss attributed to upgrades in the active train |
 
 ```yaml
 groups:
@@ -772,8 +776,9 @@ groups:
     expr: fleet_cluster_days_to_standard_support_end < 60
     labels: {severity: page}
   - alert: FleetWaveBurnGate
-    # slo:burn_budget_fraction:ratio is a per-cluster recording rule (fraction of the monthly budget used)
-    expr: count(fleet_cluster_state{state="Soaking"} and on(cluster) slo:burn_budget_fraction:ratio > 0.10) >= 1
+    expr: |
+      (fleet_upgrade_budget_fraction{tier="prod-tier-1"} > 0.10)
+      and on(cluster) (fleet_cluster_state{state="Soaking"} == 1)
     labels: {severity: page}
 ```
 
@@ -786,7 +791,7 @@ groups:
 | Clusters halted by a gate | at most 5% (10) | per train |
 | Provider-forced upgrades | 0 | per year |
 
-The burn gate uses the budget math in [slo_error_budget_math](./cross_cutting/slo_error_budget_math.md): a 99.95% monthly objective is 43,800 minutes x 0.0005 = **21.9 minutes**, so 10% is **2.19 minutes** per tier-1 cluster per train. Any cluster over that in `Soaking` halts the wave; two clusters in the same wave over it halt the train. Per-cluster Prometheus federation and label hygiene for 200 clusters follow [prometheus_cardinality_and_scale](./cross_cutting/prometheus_cardinality_and_scale.md).
+The burn gate uses the budget math in [slo_error_budget_math](./cross_cutting/slo_error_budget_math.md): a 99.95% monthly objective is 43,800 minutes x 0.0005 = **21.9 minutes**, so 10% is **2.19 minutes** per tier-1 cluster per train. The exporter starts this measure at zero for each train and adds only SLO loss attributed to the upgrade. A tier-1 cluster over the threshold during soak halts its wave. Two tier-1 breaches in the same wave halt the train. Per-cluster Prometheus federation and label hygiene for 200 clusters follow [prometheus_cardinality_and_scale](./cross_cutting/prometheus_cardinality_and_scale.md).
 
 ---
 
@@ -868,10 +873,10 @@ Never run a wave on a Friday, during a customer freeze, or while the previous ba
 
 ### (b) Halt criteria (automatic unless stated)
 
-1. Any `Soaking` cluster uses more than 10% of its monthly error budget (2.19 min at 99.95%).
+1. A tier-1 cluster in `Soaking` exceeds 10% of its monthly error budget due to upgrades in the active train.
 2. Two clusters in the same wave fail the post-check.
 3. Any cluster reports `PodEvictionFailure`, `PodDrainFailure` or a stuck drain beyond 30 minutes (page, manual).
-4. A control-plane step does not complete within 90 minutes (assumption: twice the 40-minute model).
+4. A control-plane step does not complete within 80 minutes (twice the modeled 40 minutes).
 5. An unexpected add-on error rate increase on any canary.
 
 ### (c) Named runbooks
@@ -896,7 +901,7 @@ These are **modeled failure modes**, not reported incidents: the mechanisms and 
 # FIX: W0 = 1 EKS + 1 GKE + 1 AKS + 1 CAPI; AKS preflight runs dig +udp and dig +tcp against the custom DNS server
 ```
 
-**2. A PDB at zero in the middle of a wave.** Six PDBs per cluster sit at zero allowed disruptions (§2). In a 15-cluster batch that is 90 stuck drains: EKS fails each node group at 15 minutes, GKE force-evicts after an hour, and the pool is left split across versions. FIX is §4.5: the admission policy plus the runtime query as a hard gate.
+**2. A PDB at zero in the middle of a wave.** Six PDBs per cluster sit at zero allowed disruptions (§2). A 15-cluster batch can have 90 blocking PDBs. Several PDBs can block the same node drain. EKS can fail a node group at 15 minutes, and GKE can force eviction after an hour. FIX is §4.5: the admission policy plus the runtime query as a hard gate.
 
 **3. An unpinned AMI starts a fleet-wide roll.** 30 Karpenter clusters (1,800 nodes) reference `al2023@latest`. A new AMI lands on a Tuesday; every NodePool drifts at once, and the default budget lets 10% of nodes go at a time, so 180 nodes are replaced fleet-wide with no wave, no soak and no gate.
 

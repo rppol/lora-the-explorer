@@ -504,7 +504,7 @@ query_engine = index.as_query_engine(
 ```
 
 **Pitfall 6: SubQuestion engine cost explosion**
-SubQuestionQueryEngine generates N sub-questions and executes N LLM queries + N retrieval calls. For complex questions: 8 sub-questions × (1 retrieval + 1 synthesis) on a frontier model = $0.80/query. In production, a customer asked a complex question that generated 12 sub-questions, costing $1.20 for a single query. `from_defaults` has no count argument — the cap lives in the question generator's prompt:
+SubQuestionQueryEngine generates N sub-questions and sends each to its query engine. At $0.10 per sub-query, eight cost $0.80 and twelve cost $1.20. Question generation and final synthesis add to both totals. The example asks the question generator for at most three sub-questions.
 
 ```python
 from llama_index.core.question_gen import LLMQuestionGenerator
@@ -517,16 +517,16 @@ engine = SubQuestionQueryEngine.from_defaults(
 )
 ```
 
-**Put simply.** "The engine does not answer your question once — it answers `N` smaller questions, each with its own retrieval and its own synthesis call, so the price of a query is set by a number the model chooses at runtime."
+**Put simply.** The engine generates the sub-questions, gets an answer to each, then combines the answers.
 
-That last clause is the whole danger. `N` is decided by the LLM while decomposing, not by you, so cost per query is unbounded until you cap the generator's prompt.
+The example does not check the number returned. For a hard cap, reject or trim the list before starting the sub-queries.
 
 | Symbol | What it is |
 |--------|------------|
-| `N` | Sub-questions the decomposer generated — model-chosen unless capped |
+| `N` | Sub-questions passed to the query engines |
 | `c` | Cost of one sub-question: 1 retrieval + 1 synthesis LLM call, $0.10 here |
-| `N x c` | Total query cost — linear in a number you did not pick |
-| capped `question_gen` | The bound that converts `N` from model-chosen into engineer-chosen |
+| `N x c` | Branch cost before question generation and final synthesis |
+| Hard cap | A count check before dispatch |
 
 **Walk one example.** Back out the unit cost from the pitfall, then apply it:
 
@@ -535,21 +535,17 @@ That last clause is the whole danger. `N` is decided by the LLM while decomposin
 
   N = 3   (capped)    3 x $0.10                    =  $0.30
   N = 8   (typical)   8 x $0.10                    =  $0.80
-  N = 12  (the incident)  12 x $0.10               =  $1.20
+  N = 12  (larger example)  12 x $0.10               =  $1.20
 
-  capping 8 -> 3   (0.80 - 0.30) / 0.80            =  62.5% cheaper
-  worst observed vs capped   1.20 / 0.30           =  4.0x
+  capping 8 -> 3   (0.80 - 0.30) / 0.80            =  62.5% lower branch cost
+  12 branches vs 3   1.20 / 0.30           =  4.0x
 ```
 
-The $1.20 single query is not a bug — the engine did exactly what it was asked. It is a
-missing bound. And because a normal vector query on this corpus runs a couple of cents, one
-uncapped complex question costs more than fifty ordinary ones, which is why these blow-ups
-show up as spiky bills rather than a gradual climb.
+The full query also pays for decomposition and final synthesis. Their token counts can change with the number and length of sub-answers.
 
 **Why `use_async=True` does not help here.** Running sub-questions in parallel cuts latency
 60-80% (Section 13), but every sub-question still issues its own retrieval and synthesis
-call — `N x c` is unchanged. Parallelism buys wall-clock time; only a capped `question_gen`
-buys money. Conflating the two is a common and expensive mistake.
+call — `N x c` is unchanged. Parallelism buys wall-clock time; running fewer sub-queries reduces this part of the cost. Conflating the two is a common and expensive mistake.
 
 **Pitfall 7: PropertyGraphIndex quality depends on LLM extraction**
 Building a property graph runs the `kg_extractors` chain — by default `SimpleLLMPathExtractor` — to pull entity-relationship triples out of every chunk with an LLM. With a small, cheap model extraction quality is poor; with a frontier model it is acceptable but expensive ($0.05-0.20 per document at 1K tokens). Teams built graph indices with a cheap model, got low-quality graphs, and saw worse Q&A results than basic vector search. Recommendation: use `PropertyGraphIndex` only when your data has strong entity relationships; test extraction quality on a sample before committing to it.
@@ -596,7 +592,7 @@ Auto-merging builds a hierarchical index: small leaf chunks (128-256 tokens), me
 
 **Q: How does the SubQuestionQueryEngine work?**
 **Short:** It decomposes a complex query into sub-questions routed to different query engine tools in parallel, then synthesizes their answers.
-Given a complex query, a question-generator LLM decomposes it into sub-questions. Each sub-question is routed to the most relevant `QueryEngineTool` (different indices for different data sources). Sub-questions run in parallel (with `use_async=True`). Answers are collected and a synthesis LLM generates the final answer by combining them. Limitation: expensive (N LLM calls), can generate redundant or irrelevant sub-questions. Best for: well-defined multi-source research questions. Not for: simple factual queries or when cost is a concern.
+Given a complex query, a question-generator LLM decomposes it into sub-questions. Each sub-question is routed to the most relevant `QueryEngineTool` (different indices for different data sources). Sub-questions run in parallel (with `use_async=True`). Answers are collected and a synthesis LLM generates the final answer by combining them. The request pays for question generation, the sub-queries, and final synthesis. The generator can produce redundant or irrelevant questions. Best for: well-defined multi-source research questions. Not for: simple factual queries or when cost is a concern.
 
 **Q: What is the difference between `from_documents` and loading from a persisted index?**
 **Short:** `from_documents` reprocesses and re-embeds every document, while loading a persisted index reconnects to storage without reprocessing.
@@ -659,7 +655,7 @@ Three patterns: (1) Full rebuild — delete and rebuild the entire index on a sc
 7. **Cache ingestion pipelines** — `IngestionPipeline(cache=IngestionCache())` skips re-processing unchanged docs.
 8. **Use LlamaParse for complex PDFs** — superior table handling vs PyPDF2/pdfminer for business documents.
 9. **Evaluate with RAGAs metrics** — faithfulness and answer relevance; set thresholds and alert on regression.
-10. **Cap SubQuestionQueryEngine decomposition** — pass a `question_gen` whose prompt allows at most 3-5 sub-questions; don't use the engine for simple queries.
+10. **Cap SubQuestionQueryEngine decomposition.** Check the count before dispatch if cost depends on a strict limit.
 
 ---
 
@@ -728,7 +724,7 @@ for matter_id in user.matter_ids:
 sub_question_engine = SubQuestionQueryEngine.from_defaults(
     query_engine_tools=matter_tools,
     use_async=True,
-    # cost control: the generator's prompt caps decomposition at 4 sub-questions
+    # The prompt requests at most four sub-questions.
     question_gen=LLMQuestionGenerator.from_defaults(prompt_template_str=CAPPED_AT_4),
 )
 

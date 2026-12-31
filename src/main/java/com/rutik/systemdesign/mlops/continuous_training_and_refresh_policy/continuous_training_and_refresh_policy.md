@@ -17,7 +17,7 @@ Every artifact an AI feature ships goes stale at its own rate. A fraud model los
 attackers adapt. A ranking model loses lift as the catalog turns over. A fine-tuned classifier
 loses accuracy when the product taxonomy changes. A vector index loses recall when documents
 change and the index does not. A prompt loses quality when the provider retires the model it
-was tuned on. A LoRA adapter stops working entirely the day its base model is upgraded.
+was tuned on. A LoRA adapter can lose quality or fail on a different base. Keep the old base serving until its adapters migrate.
 
 A **refresh policy** is the written answer, per artifact, to five questions:
 
@@ -341,10 +341,14 @@ Fixed: compute label completeness by event age from history, and cut the window 
 crosses the policy level.
 
 ```python
+from math import ceil
+
+import numpy as np
+
 def maturity_cutoff_days(history, completeness=0.97):
     """history: delays in days from event to chargeback, for transactions old enough
     that all labels have arrived (for example, older than 180 days)."""
-    return int(np.quantile(history, completeness))     # 61 days for this portfolio
+    return ceil(np.quantile(history, completeness, method="inverted_cdf"))
 
 cutoff = maturity_cutoff_days(chargeback_delays)
 df = load_transactions(start=today - days(cutoff + 90), end=today - days(cutoff))

@@ -130,7 +130,7 @@ sequenceDiagram
     end
 ```
 
-**Make illegal states unrepresentable.** A connection modelled as one class with a status enum and nullable fields admits dozens of combinations; only three are legal:
+**Make illegal states unrepresentable.** A connection modelled as one class with a status enum and nullable fields admits dozens of combinations; only five are legal:
 
 ```
  class Connection { State state; Instant connectedAt; String sessionId;
@@ -147,10 +147,10 @@ sequenceDiagram
    record Connecting()                                           -> 1 shape
    record Connected(Instant at, String sessionId, Optional<Instant> lastPing)
    record Disconnected(Optional<Instant> wasConnectedAt, Instant at)
- representable: 5 shapes      legal: 5      illegal: 0
+ valid shapes: 5      unchecked constructors also accept null
 ```
 
-*The sealed version is not shorter, it is smaller in the number of things it can mean. Every check that "connected implies sessionId != null" disappears, because the illegal 43 combinations cannot be constructed.*
+*The sealed version gives each variant its own fields. Its constructors still need to reject null references for required values, such as `Connected.sessionId`.*
 
 **Connection lifecycle as a type**, with the transitions the sealed hierarchy allows:
 
@@ -290,7 +290,7 @@ The modern reading separates two kinds of liberal:
 // BROKEN: liberal about the wrong thing. Guessing turns a client bug into a silent data bug.
 static long parseAmountCents(String raw) {
     String cleaned = raw.replace(",", ".").replaceAll("[^0-9.]", "");
-    return Math.round(Double.parseDouble(cleaned) * 100);   // "1,234.50" becomes 1.2345
+    return Math.round(Double.parseDouble(cleaned) * 100);   // "1,234.50" becomes "1.234.50" and fails to parse
 }
 
 // FIX: strict on the known field, tolerant only where tolerance is specified.
@@ -435,7 +435,7 @@ static String describe(PaymentState s) {
 }
 ```
 
-A `Captured` without an `authCode` cannot exist, so no code checks for it. Adding a fifth state, `Refunded`, turns every non-exhaustive `switch` into a compile error, which is exactly the list of places to update. The [State pattern](../behavioral/state/state.md) is the behavioural cousin: it moves per-state behaviour into per-state classes; sealed records move per-state *data* into per-state types.
+The shown `Captured` constructor accepts a null `authCode`. Add a null check if every captured payment must have a code. Adding a fifth state, `Refunded`, turns every non-exhaustive `switch` into a compile error, which is exactly the list of places to update. The [State pattern](../behavioral/state/state.md) is the behavioural cousin: it moves per-state behaviour into per-state classes; sealed records move per-state *data* into per-state types.
 
 ---
 
@@ -651,11 +651,11 @@ A: `validate()` reads like a query that returns or throws. If it also trims and 
 
 ---
 
-## 14. Case Study: The Shipment Table That Allowed 43 Impossible States
+## 14. Case Study: Shipment State Validation
 
 **Context.** An order-fulfilment service modelled shipments as one JPA entity: a `status` enum (`CREATED`, `PACKED`, `SHIPPED`, `DELIVERED`, `RETURNED`) and eight nullable columns that were "required in some states". Validation lived in two REST controllers. A nightly CSV import from a third-party warehouse and a Kafka consumer for carrier events called the `ShipmentService` directly.
 
-**Symptoms.** Over one quarter, customer support logged 1,900 tickets for "shipped but no tracking link". The carrier-event consumer occasionally marked a shipment `DELIVERED` that had never been `SHIPPED`. A report of "delivered in under one hour" turned out to be shipments with `deliveredAt` set and `shippedAt` null, defaulting to the epoch in the report's arithmetic.
+**Symptoms.** Over one quarter, customer support logged 1,900 tickets for "shipped but no tracking link". The carrier-event consumer occasionally marked a shipment `DELIVERED` that had never been `SHIPPED`. The delivery-time report substituted the epoch when `shippedAt` was null. It then measured time since the epoch instead of the shipment's duration.
 
 **Diagnosis.**
 1. **Validate-and-forget.** The controllers checked "SHIPPED requires trackingNumber"; the CSV import and the Kafka consumer did not, because they never went through a controller.

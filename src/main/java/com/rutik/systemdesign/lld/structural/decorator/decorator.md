@@ -53,7 +53,7 @@ BufferedGzipEncryptedFileInputStream
 ... (2^n combinations for n features)
 ```
 
-With 7 features, you'd need up to 2^7 = 128 classes to cover every combination. Adding one more feature doubles that to 256 — one new subclass for every combination that already exists. This is clearly untenable.
+Six optional features on the required file reader give 64 combinations. One more optional feature doubles the count to 128.
 
 Additionally:
 - You can't mix features at runtime with inheritance.

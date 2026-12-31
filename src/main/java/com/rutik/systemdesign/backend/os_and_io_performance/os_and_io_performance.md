@@ -403,7 +403,7 @@ sendmmsg(sock, msgs, 64, 0);   /* 1 syscall instead of 64 */
 ```
   1,000 x write()                    : 1,000 x 412 ns = 412 us of pure toll
   1,000 records in 1 x writev()      :     1 x 412 ns =  0.4 us
-  1,000 records via io_uring, 32/SQE :    32 x 412 ns =  13 us
+  1,000 records via io_uring, 32 SQEs per submit :    32 x 412 ns =  13 us
                                           (or ~0 with IORING_SETUP_SQPOLL)
 
   saving on the syscall boundary alone: 411 us per 1,000 records.
@@ -519,7 +519,7 @@ The flusher threads do the writing. Past the middle between the two limits, the 
   Host with 256 GiB RAM, backing store sustaining 500 MB/s:
 
     dirty_ratio 20%  ->  up to 51.2 GiB of dirty pages allowed
-    flushing 51.2 GiB at 500 MB/s = 102 SECONDS
+    flushing 51.2 GiB at 500 MB/s = about 110 SECONDS
 
   No single write() waits 102 seconds. But as long as the bulk writer keeps
   the backlog high, every other writer on the host is paused again and
@@ -792,7 +792,9 @@ This matters for cross-region replication and bulk transfer and essentially nowh
   TCP handshake                    : 1 RTT
   TLS 1.3 full handshake           : 1 RTT      (TLS 1.2 was 2)
   -----------------------------------------------
-  time to first byte, new conn     : 2 RTT
+  handshakes before request        : 2 RTT
+  request and first response byte : 1 RTT
+  time to first byte, new conn     : 3 RTT plus server time
 
   same-AZ    (0.4 ms RTT)   ->   0.8 ms      -- noise
   cross-AZ   (1.5 ms RTT)   ->   3.0 ms      -- noticeable
@@ -1127,7 +1129,7 @@ A: The bandwidth-delay product is what must be in flight to saturate a link: 10 
 **Q: What does connection setup actually cost, and why does a connection pool sometimes not help?**
 **Short:** A new TLS 1.3 connection costs two round trips before any payload moves, which is 130ms cross-region, and a pool with a short idle timeout pays it on every request anyway.
 
-A: TCP's handshake is one RTT and a full TLS 1.3 handshake is another, so time-to-first-byte on a new connection is 2 RTT before your request is even transmitted: about 0.8ms same-AZ, 3ms cross-AZ, and roughly 130ms cross-region — larger than most SLOs, spent doing nothing. Server-side crypto adds real CPU on top: roughly 50-100us for an ECDHE P-256 exchange and 0.5-1ms for an RSA-2048 signature, which is why a connection storm is a CPU event as well as a latency one. The fix is not to establish connections: pooling with generous keep-alive, HTTP/2 or HTTP/3 multiplexing over a single connection, and TLS session resumption. The trap is a pool whose idle timeout is *shorter than your call interval* — a 30-second idle eviction against a downstream called every 45 seconds means every single request pays the full setup cost, while looking in every metric exactly like a slow downstream. Check the pool's connection-creation rate: if it tracks the request rate, the pool is not pooling.
+A: TCP's handshake is one RTT and a full TLS 1.3 handshake is another, so setup on a new connection costs two RTTs before the request: about 0.8ms same-AZ, 3ms cross-AZ, and roughly 130ms cross-region — larger than most SLOs, spent doing nothing. Server-side crypto adds real CPU on top: roughly 50-100us for an ECDHE P-256 exchange and 0.5-1ms for an RSA-2048 signature, which is why a connection storm is a CPU event as well as a latency one. The fix is not to establish connections: pooling with generous keep-alive, HTTP/2 or HTTP/3 multiplexing over a single connection, and TLS session resumption. The trap is a pool whose idle timeout is *shorter than your call interval* — a 30-second idle eviction against a downstream called every 45 seconds means every single request pays the full setup cost, while looking in every metric exactly like a slow downstream. Check the pool's connection-creation rate: if it tracks the request rate, the pool is not pooling.
 
 **Q: A write() call that normally returns in a microsecond occasionally blocks for seconds. What is going on?**
 **Short:** Too many dirty pages: the kernel puts each writer to sleep inside balance_dirty_pages(), up to 200 ms at a time, until the disk catches up.
@@ -1215,10 +1217,10 @@ Four hypotheses, four teams, one shared mistake: nobody had divided a measured n
 | Fetch 40,000 order rows | 3.1 s | ~2 s at this row count | 1.5x | Physics. Fine |
 | CSV encode + gzip | 2.4 s | ~2 s of CPU | 1.2x | Physics. Fine |
 | **Write 4,000 progress rows** | **51 s** | 4,000 x 1 ms fsync = 4 s | **13x** | **Queue** |
-| **Upload 180 MiB to S3** | **17 s** | 180 MiB at 100 MB/s = 1.8 s | **9.4x** | **Queue** |
+| **Upload 180 MiB to S3** | **17 s** | 180 MiB at 100 MB/s = 1.89 s | **9.0x** | Below 10x threshold |
 | Job bookkeeping | 0.4 s | - | - | Fine |
 
-Two legs at 13x and 9.4x. Both were queues, and each turned out to be two defects stacked.
+The progress writes crossed the 10x threshold. The upload also warranted a closer look, and both paths showed queueing on inspection.
 
 **Defect 1 — one `fsync` per progress row, plus CFS throttling on top.**
 
@@ -1254,20 +1256,20 @@ The 02:00-03:20 window matched a `pg_dump` of a 210 GiB database on the same nod
      under them were.
 
   2. Host: 128 GiB RAM, vm.dirty_ratio = 20 -> up to 25.6 GiB of dirty
-     pages. At ~450 MB/s that backlog takes 57 seconds to drain, and
+     pages. At ~450 MB/s that backlog takes about 61 seconds to drain, and
      balance_dirty_pages() pauses every WRITER on the host, up to 200 ms
      at a time, while it is high.
 ```
 
 **FIXED — four changes, none of them in the CSV writer**
 
+Call `recordProgress` with 50 progress rows per transaction.
+
 ```java
-// 1. Batch the progress writes: one fsync per 500 rows instead of per 10.
-//    4,000 commits -> 80 commits. 4 s of fsync -> 0.08 s.
 @Transactional
 public void recordProgress(long jobId, List<ProgressRow> batch) {
     jdbc.batchUpdate("INSERT INTO export_progress (job_id, row_no, ts) VALUES (?,?,?)",
-                     batch, 500, (ps, r) -> { /* ... */ });
+                     batch, 50, (ps, r) -> { /* ... */ });
 }
 ```
 

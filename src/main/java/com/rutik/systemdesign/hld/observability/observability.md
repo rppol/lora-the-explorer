@@ -331,7 +331,7 @@ Reframing reliability as a spend rate is what makes the page/ticket decision mec
     -> real, but survivable until business hours: TICKET.
 ```
 
-Note the two ways to read the same result: `40,320 / 100 = 403 minutes` of wall clock, or `40.32` budget-minutes spent at ten times the allowed pace. Both land on ~6.7 hours, which is what separates "wake someone" from "file it."
+Note the two ways to read the same result: `40,320 / 100 = 403 minutes` of wall clock, or `40.32` budget-minutes spent at 100 times the allowed pace. Both land on ~6.7 hours, which is what separates "wake someone" from "file it."
 
 The two-window rule is the part worth drawing: both the short and long window must independently confirm the breach before either alert fires, which is what keeps a single brief blip from paging anyone.
 
@@ -763,7 +763,7 @@ flowchart LR
 
 ### Key Design Decisions
 
-1. **SLIs defined per-service, rolled up to a checkout-level SLI** — each of the 6 services gets its own RED-based SLI ("% requests < Xms"), but the customer-facing SLO is defined on the *end-to-end* checkout latency and success rate measured at `api-gateway` — this is what the 99.9% SLA actually refers to, and per-service SLOs are set tighter (e.g., 99.95% each) so that 6 services compounding still meets the end-to-end target.
+1. **SLIs defined per-service, rolled up to a checkout-level SLI** — each of the 6 services gets its own RED-based SLI ("% requests < Xms"), but the customer-facing SLO is defined on the *end-to-end* checkout latency and success rate measured at `api-gateway` — this is what the 99.9% SLA actually refers to. If six independent required services share the reliability target equally, the per-service target is `0.999^(1/6)`, or 99.9834% rounded up.
 
 2. **`traceparent` propagation added at every HTTP client and Kafka producer/consumer** — including the async `order-service -> fulfillment` handoff via Kafka, where the trace ID is added as a message header. This directly targets the War Story 3 failure mode: the next cross-service incident is traceable end-to-end, including through the async boundary.
 
@@ -771,7 +771,7 @@ flowchart LR
 
 4. **USE metrics added for every connection pool, thread pool, and queue** — the original incident's root cause (a connection-pool exhaustion, structurally identical to §6.2's example) was invisible because only RED metrics existed; USE metrics would have shown `inventory-service`'s DB pool at 100% utilization with a growing wait queue *before* the RED error rate spiked.
 
-5. **Burn-rate alerting replaces the previous 60+ threshold alerts** — two alerts per service-level SLI (fast burn: 5m+1h windows, page; slow burn: 1h+6h windows, ticket), plus one end-to-end checkout SLO burn-rate alert that's the primary page for the on-call rotation. Total active pages dropped from ~60 rules to 14.
+5. **Burn-rate alerting replaces the previous 60+ threshold alerts** — two alerts per service-level SLI (fast burn: 5m+1h windows, page; slow burn: 1h+6h windows, ticket), plus one end-to-end checkout SLO burn-rate alert that's the primary page for the on-call rotation. The design uses 13 rules: seven page, and six create tickets.
 
 6. **Dashboard exemplars link metrics directly to traces** — a spike in the `inventory-service` p99 latency panel in Grafana links directly to an example trace from that time window, which links to the corresponding Loki logs filtered by `trace_id` — collapsing the "find a representative failing request" step that used to take the most time.
 
@@ -780,7 +780,7 @@ flowchart LR
 | Decision | Alternative considered | Why this choice |
 |----------|------------------------|-------------------|
 | Tail-based sampling at regional collector | Head-based 1% sampling (cheaper) | Flash-sale traffic spikes (4x normal) make rare errors statistically likely to be missed by head-based sampling exactly when they matter most |
-| Per-service SLOs tighter than end-to-end SLA (99.95% vs 99.9%) | Same SLO at every layer | A 6-service chain at 99.9% each compounds to ~99.4% end-to-end (0.999^6) — tighter per-service targets are needed to meet the aggregate SLA |
+| Per-service SLOs tighter than the 99.9% end-to-end SLA | Same SLO at every layer | A 6-service chain at 99.9% each compounds to ~99.4% end-to-end (0.999^6) — tighter per-service targets are needed to meet the aggregate SLA |
 | OTel Collector per-region | Single global collector | Cross-region collector traffic for tail sampling would add latency and a cross-region dependency for an observability function — kept regional, with regional Prometheus/Tempo/Loki instances federated centrally for global dashboards |
 
 **Read it like this.** "Availability multiplies down a serial call chain, so six services that are each 'three nines' deliver noticeably less than three nines end to end."
@@ -817,7 +817,7 @@ The lesson generalizes: never set a per-service SLO equal to the end-to-end SLA.
 
 - MTTR (mean time to root cause) for cross-service incidents: 3h40m -> 11 minutes (one trace_id query)
 - Trace storage volume: 3.2% of theoretical 100%-sampling volume, while retaining 100% of error/SLO-violating traces
-- Active paging alert rules: 60 -> 14
+- Active paging alert rules: about 60 to 7
 - Pages per on-call shift: 22 -> 3 (all actionable, per a 1-month audit)
 - USE metrics caught 2 connection-pool-saturation incidents *before* RED error rates moved, both resolved via pool-size tuning before customer impact
 

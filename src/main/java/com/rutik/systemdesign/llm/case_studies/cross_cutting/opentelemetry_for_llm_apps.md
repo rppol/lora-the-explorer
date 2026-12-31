@@ -42,7 +42,7 @@ OpenTelemetry (OTel) introduced the **GenAI Semantic Conventions** (`gen_ai.*` a
 
 **Timing streaming responses**: the conventions define a dedicated server metric, `gen_ai.server.time_to_first_token`, for TTFT. If you also want per-chunk detail on the trace, attach span events — a span event is a timestamped log entry attached to a span — and compute inter-token latency from the event timestamps. Note that the old `gen_ai.content.prompt` / `gen_ai.content.completion` attributes were replaced by `gen_ai.input.messages` / `gen_ai.output.messages`, so custom event attributes for chunk text are now your own namespace, not a standard one.
 
-**Sampling keeps cost manageable**: Recording every span for a 10 million request/day application at P99 = 8 seconds produces 80 million span-seconds of data per day. Sampling strategies (head-based: decide at trace root; tail-based: decide after seeing full trace; adaptive: vary rate by endpoint or error status) reduce data volume while preserving the traces you care about.
+**Sampling keeps cost manageable**: If a request creates eight span-seconds on average, ten million requests generate 80 million span-seconds per day. Sampling strategies (head-based: decide at trace root; tail-based: decide after seeing full trace; adaptive: vary rate by endpoint or error status) reduce data volume while preserving the traces you care about.
 
 **Baggage propagates context across service boundaries**: OTel Baggage is a key-value store propagated alongside trace context in HTTP headers. Use it to carry tenant ID, user ID, and feature name across service hops without re-reading from a database at each hop.
 
@@ -586,7 +586,7 @@ In 2023, Samsung engineers accidentally pasted proprietary chip design schematic
 
 **Pitfall 2: Missing TTFT data due to single span without events**
 
-A team recorded one span per streaming LLM call with only final token counts and end time. The P99 latency metric looked fine (8.2 seconds). Users were complaining about "slow responses." The actual problem: TTFT P99 was 4.1 seconds — users waited 4 seconds before seeing the first word. Without per-chunk span events, TTFT was invisible. The fix: add `span.add_event("app.gen_ai.chunk", timestamp=time.time_ns())` on the first token chunk, record the `gen_ai.server.time_to_first_token` histogram, and mirror TTFT onto the span as an application attribute. After the fix, the dashboard showed TTFT and total latency separately, revealing that 90% of perceived latency was TTFT — a retrieval pre-processing step was the bottleneck, not the LLM.
+A team recorded one span per streaming LLM call with only final token counts and end time. The P99 latency metric looked fine (8.2 seconds). Users were complaining about "slow responses." The actual problem: TTFT P99 was 4.1 seconds — users waited 4 seconds before seeing the first word. Without per-chunk span events, TTFT was invisible. The fix: add `span.add_event("app.gen_ai.chunk", timestamp=time.time_ns())` on the first token chunk, record the `gen_ai.server.time_to_first_token` histogram, and mirror TTFT onto the span as an application attribute. The dashboard could then show P99 TTFT of 4.1 seconds and P99 total latency of 8.2 seconds separately. Compare timings within each trace to measure how much time retrieval adds before the first token.
 
 **Pitfall 3: Baggage not propagated across Celery/Redis worker queues**
 

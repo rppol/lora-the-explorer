@@ -191,7 +191,7 @@ bundle digest = sha256(canonical bytes)
 |   +-- guardrails.digest
 |   +-- decision.questions_digest, decision.policy_digest
 |   +-- eval_set.digest ......................... the gate contract, not the gate result
-|   +-- runtime.image, runtime.engine_version, runtime.gpu
+|   +-- runtime.image, runtime.engine, runtime.engine_version, runtime.gpu
 |   +-- unpinned[] .............................. the boundary is part of the release
 |
 +-- OUT of the digest
@@ -456,7 +456,7 @@ The release pipeline validates every manifest against this schema before hashing
 
 `unpinned` is required even when empty. An empty list is a claim ("nothing behavior-changing is outside this bundle") that a reviewer can challenge; a missing key is not a claim at all.
 
-A schema cannot express cross-field rules. The builder checks two of them in code: every `adapters[].base_digest` equals `model.digest`, and `index.dim` equals the output dimension recorded for `index.embedding_model_digest` in the model registry.
+Before building a bundle, check that each adapter base digest matches its self-hosted model and that the index dimension matches the encoder in the registry. The sample builder checks schema shape and common moving references.
 
 ### 6.3 Computing the digest: broken, then fixed
 
@@ -528,14 +528,15 @@ The serving side sorts tools by name too, so the order in which tool definitions
 
 ### 6.4 Diff and the gate a change needs
 
-The lineage store keeps one row per component. The same flattening drives a field-level diff, and the diff decides the cheapest gate that still covers the change.
+The lineage store keeps one row per component. The diff uses these fields to select a gate. A runtime engine or version change selects the full gate plus shadow.
 
 ```python
 def components(doc: dict) -> dict[str, str]:
     """Flatten a manifest into field -> identity rows for the lineage store."""
     rows = {"code": doc["code"]["image"], "runtime": doc["runtime"]["image"]}
-    if "gpu" in doc["runtime"]:
-        rows["runtime.gpu"] = doc["runtime"]["gpu"]
+    for key in ("engine", "engine_version", "gpu"):
+        if key in doc["runtime"]:
+            rows[f"runtime.{key}"] = doc["runtime"][key]
     model = doc["model"]
     rows["model"] = model["digest"] if model["kind"] == "self_hosted" else model["id"]
     for a in doc.get("adapters", []):
@@ -657,7 +658,7 @@ What each gate class costs for `support-assistant` (1,840-row eval set, judge at
 | `none` | Metadata only, same digest | 0 | 0 | $0 |
 | `policy_replay` | `decision.policy` | 0 (stored probabilities re-scored) | under 1 min | $0 |
 | `full_gate` | Prompt, decoding, tools, index, code, guardrails, eval set, decision questions, `unpinned` | 1,840 app calls plus 1,840 judge calls | 12 to 20 min | about $37 judge plus app tokens |
-| `full_gate_plus_shadow` | Model, adapter, tokenizer, runtime image or GPU | Full gate plus 24 h shadow | 1 to 2 days | full gate plus shadow GPU hours |
+| `full_gate_plus_shadow` | Model, adapter, tokenizer, runtime image, engine, engine version, or GPU | Full gate plus 24 h shadow | 1 to 2 days | full gate plus shadow GPU hours |
 
 Gate statistics and how the eval set is sized are in [Evaluation Gates and Eval Sets](../../evaluation_gates_and_eval_sets/evaluation_gates_and_eval_sets.md).
 
@@ -712,18 +713,22 @@ Registry records join the same identity:
 
 ### 6.7 Serving: verify, load, stamp
 
-The server receives only a digest. It pulls the bytes, verifies them, checks every component it can check locally, and stamps the digest it actually loaded.
+The server receives only a digest. It verifies the manifest bytes, checks local model and adapter compatibility and tool schemas, and stamps the digest it loaded. The gateway records the returned model ID for provider calls.
 
 ```python
 def start(bundle_digest: str):
     raw = pull_blob(bundle_digest)                 # OCI blob by digest
     doc = verify(raw, bundle_digest)
     errors = []
-    if weights_root(MODEL_DIR) != doc["model"]["digest"]:
-        errors.append("model digest mismatch")
-    for a in doc.get("adapters", []):
-        if a["base_digest"] != doc["model"]["digest"]:
-            errors.append(f"adapter {a['name']} trained on another base")
+    model = doc["model"]
+    if model["kind"] == "self_hosted":
+        if weights_root(MODEL_DIR) != model["digest"]:
+            errors.append("model digest mismatch")
+        for a in doc.get("adapters", []):
+            if a["base_digest"] != model["digest"]:
+                errors.append(f"adapter {a['name']} trained on another base")
+    elif doc.get("adapters"):
+        errors.append("this server requires a local base for adapters")
     for t in doc.get("tools", []):
         if tool_schema_digest(t["name"]) != t["schema_digest"]:
             errors.append(f"tool {t['name']} schema drifted")
@@ -842,19 +847,23 @@ ORDER BY (d.env = 'prod') DESC, d.traffic_pct DESC;
 
 The suspect can be a base-model digest, a tool image, an embedding model or a guardrail policy. Rolling back means finding, for each returned feature, the newest `Warm` bundle that does not contain the suspect, which is the same query with `NOT EXISTS`.
 
-**Which live bundles were gated on an eval set that is no longer the pinned one?**
+**Which live bundles lack a passing gate on the pinned eval set?**
 
 ```sql
-SELECT d.feature, d.bundle_digest, b.manifest->'eval_set'->>'version' AS gated_on,
+SELECT d.feature, d.bundle_digest, b.manifest->'eval_set'->>'version' AS manifest_eval,
        p.version AS pinned_now
 FROM deployment d
 JOIN bundle b ON b.digest = d.bundle_digest
 JOIN pinned_eval_set p ON p.feature = d.feature
 WHERE d.env = 'prod' AND upper_inf(d.valid)
-  AND b.manifest->'eval_set'->>'digest' <> p.digest;
+  AND NOT EXISTS (
+    SELECT 1 FROM gate_result g
+    WHERE g.bundle_digest = d.bundle_digest AND g.eval_set_digest = p.digest
+      AND g.passed AND g.gate_class IN ('full_gate', 'full_gate_plus_shadow')
+  );
 ```
 
-`pinned_eval_set` is the eval-set owners' table of the current version and digest per feature. A row here does not mean the bundle is bad. It means its gate result says nothing about the cases added since. The usual action is a re-gate of the live digest on the new eval set, with no redeploy.
+`pinned_eval_set` is the eval-set owners' table of the current version and digest per feature. A row here does not mean the bundle is bad. It means the pinned set has no passing full gate for that digest. The usual action is a re-gate of the live digest on the new eval set, with no redeploy.
 
 **Which artifacts are safe to delete?**
 
@@ -907,7 +916,7 @@ The `deployment` row for a rollback carries `change_ref` pointing at the inciden
 
 ## 7. Real-World Examples
 
-**OpenAI GPT-4, March vs June 2023.** Chen, Zaharia and Zou evaluated the March 2023 and June 2023 versions of GPT-4 and measured accuracy on identifying prime vs composite numbers falling from 84% to 51% on the same questions. A bundle whose `model` field held only the name `gpt-4` would have shown no change between the two versions. The schema in §6.2 rejects that state: a provider model must be a dated snapshot id, and the returned model id goes on the trace.
+**OpenAI GPT-4, March vs June 2023.** Chen, Zaharia and Zou evaluated the March 2023 and June 2023 versions of GPT-4 and measured accuracy on identifying prime vs composite numbers falling from 84% to 51% on the same questions. A bundle whose `model` field held only the name `gpt-4` would have shown no change between the two versions. Use a dated snapshot ID from the provider catalog and record the returned model ID on the trace. The schema rejects names ending in `latest`, so the resolver also needs to check the catalog.
 
 **Dated model snapshot ids.** OpenAI shipped dated snapshots such as `gpt-4o-2024-08-06` next to the moving `gpt-4o` alias, and Anthropic model ids such as `claude-3-5-sonnet-20241022` carry a date suffix. The provider variant of the `model` field exists because these ids are the strongest pin a hosted model offers.
 

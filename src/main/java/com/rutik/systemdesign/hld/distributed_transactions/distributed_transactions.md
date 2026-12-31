@@ -138,7 +138,7 @@ the thing that owns the data — anything decided in application memory can be d
 
 **The toolkit, cheapest first.**
 
-- **Atomic conditional update** (above). No lock, no coordination, and correct by construction. Reach for this first; most "we need a distributed lock" problems are this in disguise.
+- **Atomic conditional update** (above). The database takes a row lock and applies the condition with the update. Reach for this first; most "we need a distributed lock" problems are this in disguise.
 - **Optimistic version column.** `UPDATE ... SET v = v + 1 WHERE id = ? AND v = ?`, retry on zero rows. Good for entity edits with occasional collisions.
 - **Pessimistic row lock.** `SELECT ... FOR UPDATE`, ideally with `NOWAIT` or a short `lock_timeout` so a wait fails fast instead of piling up. Always lock rows in a consistent order to avoid deadlocks, and **never hold a lock across a network call** — see §10.
 - **Hold-with-TTL reservation.** Convert contention into a two-phase claim: `Try` marks the seat held for 10 minutes, `Confirm` makes it permanent, `Cancel` or expiry releases it. This is exactly TCC (§4.4), and it is why booking systems show a countdown timer.
@@ -453,7 +453,7 @@ def relay_loop():
                                 "event_type": row.event_type})
             db.execute("UPDATE outbox SET published_at = now() WHERE id = %s",
                        row.id)
-        sleep(0.1)  # ~10 polls/sec; CDC (Debezium) eliminates this entirely
+        sleep(0.1)
 ```
 
 > In production, **Debezium** tailing the Postgres WAL (or MySQL binlog) replaces this poll loop entirely — sub-second latency, zero polling load on the database. The table schema is identical either way.
@@ -465,10 +465,10 @@ The poll loop's two literals (`LIMIT 100` and `sleep(0.1)`) are not style choice
 | Symbol | What it is |
 |--------|------------|
 | `LIMIT 100` | Batch size — the most rows one poll can claim and publish |
-| `sleep(0.1)` | Pause between polls, in seconds. `0.1s` = 10 polls per second |
+| `sleep(0.1)` | Sleep after each batch. The ceiling is ten polls/sec before batch work. |
 | `FOR UPDATE SKIP LOCKED` | Lets a second relay instance grab a *different* 100 rows instead of blocking. Two instances can then send the events of one order out of order, so give each instance its own share of `aggregate_id` when order matters |
 | relay instances | Horizontal multiplier — each one independently runs the same loop |
-| publish lag | Worst-case wait before an unpublished row is picked up: one full poll interval |
+| publish lag | Wait before pickup includes any in-progress work, sleep, and earlier batches |
 
 <!-- clip second-relay-overtakes-the-first -->
 
@@ -476,16 +476,16 @@ The poll loop's two literals (`LIMIT 100` and `sleep(0.1)`) are not style choice
 
 ```
   batch size          = 100 rows per poll
-  poll interval       = 0.1 s   ->  1 / 0.1 = 10 polls/sec
+  sleep after batch   = 0.1 s   ->  at most 10 polls/sec before batch work
 
   ceiling (1 relay)   = 100 x 10        = 1,000 events/sec
   ceiling (3 relays)  = 1,000 x 3       = 3,000 events/sec
 
-  Worst-case publish lag for a row written just after a poll:
-      0.1 s poll interval  (plus the batch's own publish time)
+  With 201 rows ready just after a poll, the last row waits for at least
+  three polls at 100 rows per batch, plus the work between polls.
 
   PaySwift peak (Section 14) = 150 transfers/sec
-      150 / 1,000 = 15% of a single relay's ceiling  -> one instance is plenty
+      150 / 1,000 = 15% of a single relay's ceiling before batch work
 ```
 
 The ceiling is why the batch size and sleep must be tuned together: halving the sleep to `0.05s` doubles the ceiling to 2,000/sec but also doubles the number of queries hitting the database, which is exactly the polling load Debezium exists to remove.
@@ -746,7 +746,7 @@ A payment service's HTTP client had a 5-second timeout and retried on timeout wi
 **War Story 4 — The Saga Compensation That Wasn't a True Inverse**
 
 A travel-booking saga's compensation for "ChargeCard" was implemented as "RefundCard(amount)". What the team missed: the payment processor deducted a $1.50 non-refundable processing fee on the *original* charge, and `RefundCard` only refunded the $450 booking amount — not the fee. When a downstream "HotelUnavailable" failure triggered the compensation chain, customers received a "Booking Cancelled — Refunded" email but were quietly out $1.50 each. At ~3,000 cancellations/month, this generated a steady stream of confused support tickets and, eventually, a regulatory complaint about "hidden fees."
-*Fix*: the compensation was redesigned to be **explicit about partial recovery** — `RefundCard` now refunds `amount - nonRefundableFee` and the cancellation email explicitly states the fee was retained, with a link to the fee policy. The lesson generalizes: **every compensating transaction must be designed and reviewed as its own operation with its own edge cases — never assume "compensate" means "undo."**
+*Fix*: the compensation was redesigned to be **explicit about partial recovery** — `RefundCard` refunds `totalCharged - nonRefundableFee` and the cancellation email explicitly states the fee was retained, with a link to the fee policy. The lesson generalizes: **every compensating transaction must be designed and reviewed as its own operation with its own edge cases — never assume "compensate" means "undo."**
 
 **What it means.** "A compensation that recovers 99.67% of the charge is not a rounding error — multiplied by the cancellation rate, the missing 0.33% is a five-figure annual liability."
 
@@ -1054,13 +1054,13 @@ The wallet debit commits locally in single-digit milliseconds; Kafka carries the
 
 1. **Wallet debit happens first, locally, with the outbox** — `wallet-service` never waits on `payments-service` or the external network inside its transaction. Its local transaction (debit + outbox insert) commits in single-digit milliseconds.
 
-2. **Idempotency key on the client request becomes the saga's `transfer_id`** — the same ID is threaded through every step (`outbox` payload, `payment_ledger` row, and the external network's idempotency header). Any retry at any layer — client retry, Kafka redelivery, payments-service crash-and-restart — converges on the same `transfer_id` and is deduplicated at each hop.
+2. **Idempotency key on the client request becomes the saga's `transfer_id`** — the `outbox` payload and `payment_ledger` row carry that ID. For a UUID, the network header uses its 32 hex digits without hyphens. Any retry at any layer — client retry, Kafka redelivery, payments-service crash-and-restart — converges on the same `transfer_id` and is deduplicated at each hop.
 
 3. **The external payment network call is isolated in its own retryable step**, *outside* any database transaction. It's the one step that can take 200-400ms and can fail for reasons unrelated to PaySwift's databases (network timeout, processor downtime). Because it's idempotent (via the processor's own idempotency-key support, same as Stripe in §7), it can be retried with exponential backoff without risk.
 
 4. **Compensation (`FundsCredited`) is a true inverse here** — unlike the payment-fee example in §10 War Story 4, PaySwift's internal wallet debit has no associated fee, so crediting the exact debited amount back is correct. This was explicitly verified during design review (per Best Practice #3) — the team documented *why* this compensation is safe, rather than assuming it.
 
-5. **Ledger entries have a `PENDING` -> `COMPLETED` / `FAILED` state machine**, satisfying the regulatory "no phantom debits" requirement: a `PENDING` ledger entry *is* the audit record that a debit occurred and is being processed — there's never a window where the debit exists with zero record of it.
+5. **Ledger entries have a `PENDING` -> `COMPLETED` / `FAILED` state machine**, The outbox records the debit at commit. The downstream ledger row starts as `PENDING` when payments-service consumes the event.
 
 6. **A reconciliation job runs every 15 minutes**, querying for `payment_ledger` rows that have been `PENDING` for > 20 minutes — the external network's documented 12-minute worst-case timeout plus buffer, a threshold arrived at the hard way in Pitfall #3 below — and either re-driving the external call (if not yet attempted due to a crash) or triggering the `TransferFailed` compensation (if the external call's idempotency key shows it never succeeded).
 
@@ -1109,7 +1109,7 @@ public TransferResult initiateTransfer(String idempotencyKey, TransferRequest re
 | Approach | Lock duration on wallet row | Cross-org reach | Phantom-debit risk | Operational complexity |
 |----------|------------------------------|------------------|---------------------|-------------------------|
 | 2PC (original) | Until coordinator decides (unbounded on crash) | No (can't 2PC the external network) | Yes — gap after 2PC commit, before external call | High (XA drivers, manual recovery) |
-| Saga + Outbox + Idempotency (target) | Single local UPDATE (~1-2ms) | Yes | No — `PENDING` ledger entry is the audit record | Medium (Debezium, reconciliation job, Kafka) |
+| Saga + Outbox + Idempotency (target) | Single local UPDATE (~1-2ms) | Yes | Debit and outbox record commit together | Medium (Debezium, reconciliation job, Kafka) |
 
 ### Metrics & Results (post-migration)
 

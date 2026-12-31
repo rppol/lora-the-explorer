@@ -198,8 +198,7 @@ export const options = {
     },
   },
 };
-// Unlike constant-vus, this sends 100 req/s regardless of response time
-// When system slows, k6 will spin up more VUs to maintain the rate
+// k6 drops iterations if all 300 VUs are busy.
 // This reflects real-world traffic (arrivals don't wait for prior responses)
 ```
 
@@ -268,12 +267,12 @@ xychart-beta
 
 ```
 Rule: NEVER alert or SLO on averages.
-      A p999 of 2100ms means 100 users/second (6,000/minute) at 100K RPS experience
-      > 2 second latency.
+      At 100K RPS the slowest 0.1% is about 100 requests per second.
+      Ties at 2100ms can make the count strictly above it smaller.
 
 Coordinated omission check:
   If test tool used 50 VUs and each waited for response before next request:
-  - When system slows to 450ms p99, 50 VUs * (1000ms/450ms) = ~111 RPS (not 1000 RPS)
+  - When mean iteration time reaches 450ms, 50 VUs * (1000ms/450ms) = ~111 RPS (not 1000 RPS)
   - Latency histogram only has samples at those 111 req/s, missing the queued-up requests
   - Fix: use constant-arrival-rate in k6 or open-model injection in Gatling
 ```
@@ -313,16 +312,15 @@ executor keeps firing at 1000 RPS and lets the queue build, which is what produc
 
 <!-- clip tester-waits-with-the-server -->
 
-**Read it like this.** The p999 rule above says "0.1% of requests are worse than 2100ms" —
-multiply that fraction by real traffic to turn a percentile into a headcount.
+**Read it like this.** At 100,000 requests/s, the slowest 0.1% contains about 100 requests/s. Some can tie at 2100 ms.
 
 | Symbol | What it is |
 |--------|------------|
-| `p999` | The latency 99.9% of requests beat. 1 request in 1,000 is slower |
+| `p999` | The latency at or below which at least 99.9% of requests finish |
 | `1 - 0.999` | The affected fraction, `0.001` |
-| `RPS x 0.001` | How many users per second land in that tail |
+| `RPS x 0.001` | How many requests per second land in that tail |
 
-**Walk one example.** Turning the 2100ms p999 into affected users at 100K RPS:
+**Walk one example.** Counting requests in the slowest 0.1% at 100,000 requests/s.
 
 ```
   affected fraction = 1 - 0.999          = 0.001
@@ -332,7 +330,7 @@ multiply that fraction by real traffic to turn a percentile into a headcount.
   Compare against the average, which reports 62 ms:
     p999 / avg = 2100 / 62 = 33.9x
 
-  The average is 34x more optimistic than what 6,000 users a minute experience.
+  The p999 is about 34 times the average.
 ```
 
 This is why an SLO written on the average passes while the service is visibly broken for

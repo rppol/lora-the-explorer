@@ -47,7 +47,7 @@ inside the model?
 | Scratchpad | Depth | Free-form draft space, false starts and corrections allowed | 1 call plus tokens | Same family as CoT | Pure reasoning where format would get in the way |
 | ReAct | Depth, interleaved with the world | Thought, Action, Observation, repeated | `N` calls for `N` steps | 71% vs 45% on ALFWorld, 40.0% vs 30.1% on WebShop against act-only | Agentic tasks with tools — the default |
 | Self-consistency | Breadth | `N` independent chains at temperature > 0, majority vote | `N x` calls | +3.9 to +17.9 points across ARC-c, StrategyQA, SVAMP, AQuA, GSM8K | High-stakes single questions |
-| Tree of Thoughts | Breadth, with search | Candidate thoughts scored and pruned, BFS/DFS/beam | `B x D` pruned, `B^D` unpruned | +20-40% on planning | Planning where early choices dominate the outcome |
+| Tree of Thoughts | Breadth, with search | Candidate thoughts scored and pruned, BFS/DFS/beam | Up to `B + (D-1) x K x B` scores with beam width `K` | +20-40% on planning | Planning where early choices dominate the outcome |
 | Reflexion | Time | Attempt, evaluate, write a verbal lesson, retry with it in context | `K` attempts x `N` steps | +15-30% on retry | Tasks with verifiable feedback (tests, execution) |
 
 ### Where the Reasoning Lives
@@ -300,7 +300,7 @@ The `B × D` figure quoted above is the *pruned* cost, not the tree's true size.
 | `D` | Search depth — reasoning steps before a final answer. 3-5 in practice |
 | `B^D` | Leaf count of the *unpruned* tree. What naive BFS actually expands |
 | `B x D` | Calls along a single surviving path — the beam-of-1 lower bound |
-| beam width | How many nodes survive per level. This is the exponent-killer |
+| `K` | Beam width, the maximum number of nodes kept per level |
 
 **Walk one example.** The same `B` and `D`, pruned and unpruned:
 
@@ -314,11 +314,7 @@ The `B × D` figure quoted above is the *pruned* cost, not the tree's true size.
     unpruned would be = 3 + 9 + 27 + 81 = 120 calls   <- 10x more
 ```
 
-3,905 calls is not a budget overrun, it is a different product. This is why the Common Pitfalls section caps ToT at 20-50 calls: that ceiling only holds if a beam width is set, because `B x D` and `B^D` diverge the moment depth passes 2.
-
-**Why the evaluator is load-bearing.** Pruning is what converts `B^D` into `B x D`, and pruning is only as good as the score that decides what to cut. A miscalibrated evaluator either prunes the correct branch early — in which case you paid exponential-ish cost for a wrong answer — or scores everything alike, in which case nothing prunes and you drift back toward the full tree. ToT without a trustworthy scorer is just expensive sampling.
-
-Full deep dive: [Tree of Thoughts for Agents](tree_of_thoughts_for_agents.md).
+With beam width `K`, the first level has up to `B` candidates. Each later level has up to `K x B`. With `K = 3` and `B = D = 5`, the scorer can see `5 + 4 x 3 x 5 = 65` candidates. A 50-call budget needs its own stop check and must count generation calls too. An inaccurate scorer can remove the branch that would have solved the task.
 
 ### Self-Consistency
 
@@ -353,7 +349,7 @@ Self-consistency:
   No gain: factual lookup tasks (voting doesn't help if the fact is wrong)
 ```
 
-**The idea behind it.** "The vote is right whenever a majority of the chains happen to be right, so the accuracy you end up with is the binomial tail above the vote threshold — which is why voting amplifies a model that is already better than a coin flip and does nothing for one that is not."
+The vote is right when a majority of independent samples choose the correct answer. With two possible answers, voting raises accuracy above a 50% base rate and lowers it below 50%.
 
 | Symbol | What it is |
 |--------|------------|
@@ -378,6 +374,7 @@ The gain per added chain is already collapsing by `N = 9`, which is the arithmet
 Now watch the same machinery at a weaker `p`, and then at a stronger one:
 
 ```
+  p = 0.4   N=5 majority -> 31.7%    (-8.3 pts)
   p = 0.6   N=5 majority -> 68.3%    (+8.3 pts)
   p = 0.7   N=5 majority -> 83.7%    (+13.7 pts)
   p = 0.8   N=5 majority -> 94.2%    (+14.2 pts)
@@ -385,7 +382,7 @@ Now watch the same machinery at a weaker `p`, and then at a stronger one:
 
 **Why "no gain on factual lookup" falls straight out of this.** Every line above assumes chain errors are *independent* — different chains slip in different places. On a fact the model does not know, the errors are perfectly correlated: all `N` chains reproduce the same wrong fact, so effectively `p = 0` for that item and the tail sum is 0 no matter how large `N` gets. Voting cannot manufacture information; it only suppresses uncorrelated noise.
 
-**Reading the medical 5-of-7 rule.** The clinical example below raises `t` from 4 to 5 out of 7. At `p = 0.7` that moves the accept probability from 87.4% down to 64.7% — the other 35.3% of cases fail to reach supermajority and escalate to a human reviewer. That is the trade being made on purpose: a higher `t` buys confidence in what gets auto-accepted by refusing to auto-accept as much.
+**Reading the 5-of-7 rule.** With two possible answers and independent votes at `p = 0.7`, about 64.7% of cases reach a correct supermajority, 2.9% reach a wrong supermajority, and 32.4% reach neither and go to review.
 
 ### Scratchpad Prompting
 
@@ -522,7 +519,7 @@ A healthcare AI system uses N=7 self-consistency for clinical decision support:
 | Standard CoT | 1× call (+tokens) | +10-20% reasoning | Math, logic |
 | ReAct | N calls (N steps) | +20-30% multi-step | Agentic tasks with tools |
 | Reflexion | K attempts × N steps | +15-30% on retry | Tasks with verifiable feedback |
-| Tree of Thoughts | B × D calls | +20-40% planning | Complex planning, search |
+| Tree of Thoughts | B × D calls at beam width 1, more for wider beams | +20-40% planning | Complex planning, search |
 | Self-consistency | N× calls | +5-15% on reasoning | High-stakes single Q&A |
 
 ---
@@ -574,7 +571,7 @@ T = N x L
 
 2. **Observation fabrication**: In some implementations, if the tool call fails silently, the model invents an Observation. Always require real tool execution before injecting an observation; never allow the model to self-fill the observation field.
 
-3. **ToT cost explosion**: Branching factor 5 × depth 5 = 3,125 leaf nodes with naive BFS. Always set a beam width limit (top-3) and prune early with evaluator scores. Budget 20-50 LLM calls maximum for ToT.
+3. **ToT cost explosion**: Branching factor 5 × depth 5 = 3,125 leaf nodes with naive BFS. Set a beam width and check the model-call budget before each generation or scoring call.
 
 4. **Reflexion memory overflow**: Storing every reflection in context will eventually exceed the context window. Summarize reflections periodically; keep only the last 5-10 or a compressed summary.
 
@@ -746,20 +743,19 @@ Analyst Question
 | `A` | Tokens one step appends to the transcript — Thought + Action + Observation |
 | `N` | Total steps in the loop |
 | `A x N` | Final transcript length. This grows linearly and is what people picture |
-| `A x N(N+1)/2` | Total tokens *billed as input*, since the whole transcript is re-sent each step |
+| `A x N(N-1)/2` | Transcript tokens read by the loop calls, before any extra synthesis call |
 | `N - i` | Extra times a token written at step `i` gets re-sent before the loop ends |
 
 **Walk one example.** A transcript that grows by `A = 800` tokens per step:
 
 ```
-  steps N     final length (A x N)      cumulative input (A x N(N+1)/2)
-     5           4,000                        12,000
-     7           5,600                        22,400      <- ~the 6.8-step average
-    10           8,000                        44,000
-    15          12,000                        96,000      <- the step cap
+  steps N     final length (A x N)      cumulative input (A x N(N-1)/2)
+     5           4,000                         8,000
+     7           5,600                        16,800      <- ~the 6.8-step average
+    10           8,000                        36,000
+    15          12,000                        84,000      <- the step cap
 
-  Doubling the steps from 5 to 10 doubles the transcript but nearly QUADRUPLES
-  what you pay to read it.
+  One extra synthesis call adds A x N tokens. For 10 steps it adds 8,000.
 ```
 
 **Which is why the 2,000-token figure above understates the damage.** Those 200 extra Thought tokens per step are counted once as output — but each one is then re-read as input on every later step:
@@ -774,9 +770,9 @@ So verbose Thoughts generate 4.5x more re-sent input tokens than the output toke
 
 2. Structured SQL results: `run_sql` returns `{"rows": [...], "row_count": N, "columns": [...], "truncated": bool, "query_time_ms": T}` — never raw psycopg2 output. The `truncated` flag tells the model to add a `LIMIT` or aggregate when the result was cut.
 
-3. Step limit with countdown injection: at step 8 of 15, the system injects "You have 7 steps remaining. Prioritize answering the core question." This prevents the model from exhaustively querying every dimension and failing to synthesize.
+3. Step limit with countdown injection. After nine completed steps out of 15, the system reports six steps remaining and asks the model to prioritize synthesis.
 
-4. Repetition detection: the executor checks if the last SQL query is a substring of any prior query. If so, it injects "You already ran a similar query at step N and received [result]. Do not repeat — synthesize from existing results."
+4. Repetition detection: the executor checks whether the new SQL query has a similarity score above 0.85 against any prior query. If so, it injects "You already ran a similar query at step N and received [result]. Do not repeat — synthesize from existing results."
 
 5. Chart creation as the final ReAct step: `create_chart` is always the last tool call before Final Answer. The system prompt instructs: "Only create one chart per question, after you have gathered all necessary data."
 
@@ -862,15 +858,16 @@ async def react_data_agent(question: str, max_steps: int = 15) -> str:
         tool_call = extract_tool_call(response)
         if tool_call.name == "run_sql":
             query = tool_call.args["query"]
-            for prior in prior_queries:
+            for prior_step, prior, prior_result in prior_queries:
                 if similarity(query, prior) > 0.85:
                     result = {"status": "skipped",
-                              "reason": f"Similar query already executed at a prior step.",
+                              "reason": f"Similar query already executed at step {prior_step}.",
+                              "prior_result": prior_result,
                               "suggestion": "Synthesize from existing results."}
                     break
             else:
                 result = await execute_sql(query)
-                prior_queries.append(query)
+                prior_queries.append((step + 1, query, result))
         else:
             result = await execute_tool(tool_call)
 

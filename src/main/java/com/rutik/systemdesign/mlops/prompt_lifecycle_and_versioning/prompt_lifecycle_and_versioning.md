@@ -229,8 +229,7 @@ newer version stays registered so the incident review can replay it.
  versions v14, v15, v16 unchanged. Only one pointer moved.
 ```
 
-Rollback is a single pointer write; the alias column is the only thing that differs between the
-two halves. Clients with a 60-second cache TTL converge on v14 within about a minute of 14:06.
+One pointer write changes the production row from version v15 and hash `7f3a91` to v14 and `c0de42`. Clients can keep serving cached versions until they refresh.
 
 ### Prompt-cache prefix and what a change invalidates
 
@@ -310,7 +309,7 @@ def prompt_hash(template: str) -> str:
 # model id, effort and response schema can all change; the hash does not.
 ```
 
-Fixed: hash the canonical unit, including the bytes of every referenced file.
+Fixed: hash the canonical unit with the template and response schema text. The eval set, judge, and tool set enter as pinned references.
 
 ```python
 import hashlib, json, pathlib, yaml
@@ -374,8 +373,11 @@ def render(unit: dict, template_text: str, variables: dict) -> str:
     unknown = set(variables) - set(unit["variables"])
     if unknown:
         raise ValueError(f"unknown variables: {sorted(unknown)}")
-    validate(variables, unit_json_schema(unit))   # required, enum, max_len
     safe = dict(variables)
+    for name, spec in unit["variables"].items():
+        if not spec.get("required", False) and "default" in spec:
+            safe.setdefault(name, spec["default"])
+    validate(safe, unit_json_schema(unit))
     for name, spec in unit["variables"].items():
         if spec.get("untrusted") and name in safe:
             safe[name] = safe[name].replace("</ticket", "&lt;/ticket")   # cannot close its slot
@@ -383,8 +385,7 @@ def render(unit: dict, template_text: str, variables: dict) -> str:
 ```
 
 The CI contract test renders every template with a fixture per caller and fails the build on
-three conditions: a variable the template uses that no caller sends, a variable a caller sends
-that the template ignores, and a rendered prompt over the token budget.
+three conditions: a template variable has neither a caller value nor a default, a caller sends a variable the template ignores, or a rendered prompt exceeds the token budget.
 
 ```python
 def test_support_answer_contract(unit, template_text, caller_fixtures):
@@ -469,8 +470,8 @@ flag off, new conversations in the candidate bucket would get it.
 |---|---|
 | Alias or label move (API or UI) | under 1 s |
 | SDK client cache TTL (Langfuse default `cache_ttl_seconds` 60; MLflow alias loads default 60 s) | up to 60 s |
-| Stale-while-revalidate: the first request after expiry still gets the cached version | one request interval |
-| Total for new conversations | about 61 s |
+| Stale-while-revalidate | wait for the next request after expiry, then refresh in the background |
+| Total for new conversations | alias write plus remaining TTL, with request and refresh delays for stale-while-revalidate |
 
 A team that raises the TTL to 3,600 s "to save registry calls" has set its rollback time to an
 hour. Keep the TTL at 60 s and add a registry webhook that invalidates caches on alias moves.
@@ -658,7 +659,7 @@ deprecated on September 30, 2026 and retires on November 30, 2026.
 
 | Dimension | Runtime fetch with cache | Baked into the image |
 |---|---|---|
-| Rollback | Seconds plus TTL | Redeploy, minutes |
+| Rollback | Alias write plus remaining TTL, with request and refresh delays for stale-while-revalidate | Redeploy, minutes |
 | Registry outage | Cached or fallback version serves | No dependency |
 | Reproducibility | Need trace-level version logging | Image digest identifies the prompt |
 | Change without deploy | Yes, which is also the risk | No |
@@ -790,12 +791,12 @@ hash of the full unit as a version tag at registration, recompute it on a schedu
 registry returns, and alert on mismatch. Only change config by registering a new version.
 
 **Q: Why can rolling back a prompt alias take longer than the alias write?**
-**Short:** Rollback time is the slowest client cache: an alias moves in under a second, but each SDK keeps serving its cached version until its TTL expires.
+**Short:** Clients switch after they refresh their caches, which can take longer than the configured TTL when refresh starts on a request.
 
 The alias write is under a second; the clients are the slow part. Langfuse SDKs cache prompts for
 60 s by default and serve the stale version on the first request after expiry while refreshing in
 the background, and MLflow alias loads also cache for 60 s by default. A service that raised the
-TTL to an hour keeps serving the bad version for up to an hour. Cap the TTL in platform config,
+TTL to an hour can keep serving the bad version for an hour or longer with stale-while-revalidate. Cap the TTL in platform config,
 add a webhook that invalidates caches on alias moves, and use a kill flag that overrides
 per-conversation pinning for harmful versions.
 

@@ -170,7 +170,7 @@ the artifact, the more variants the manifest must carry.
 | Install-time asset pack | Google Play install-time pack; Apple managed asset pack with the `essential` download policy | Yes on Play; Apple-hosted packs upload to App Store Connect independent of app builds | Required model that must be present at first launch |
 | On-demand or fast-follow pack | Play Asset Delivery fast-follow or on-demand; Apple Background Assets `prefetch` or `onDemand` policy | Yes on Play, where pack updates ride app updates; no for Apple-hosted packs | Optional features, large models |
 | Self-hosted OTA | App fetches a signed manifest and chunks from your CDN | No | Frequent model updates, cohort rollout, kill switch |
-| OS-provided model | Apple Foundation Models (`SystemLanguageModel`), Android AICore with Gemini Nano through ML Kit GenAI, Chrome built-in AI | Not applicable: you ship no weights | Generic tasks the OS model covers; zero download |
+| OS-provided model | Apple Foundation Models (`SystemLanguageModel`), Android AICore with Gemini Nano through ML Kit GenAI, Chrome built-in AI | Not applicable: you ship no weights | Generic tasks the OS model covers, with weights managed by the system |
 
 Google Play caps compressed download size: 500 MB for the base module, 1.5 GB for one asset
 pack, 4 GB for the base plus all install-time packs, and 30 GB for fast-follow and on-demand
@@ -902,7 +902,7 @@ model, so a local regression hides behind low-end phones that use the cloud. Rep
 metric split by path and evaluate both paths on the same suite.
 
 **Q: When is an OS-provided model a better choice than shipping your own?**
-**Short:** When the task is generic, zero download matters, and you can live without pinning the model version or covering devices the OS excludes.
+**Short:** Use the OS model when it covers the task and the app can use the system-managed weights and supported devices.
 
 Apple Foundation Models, ML Kit GenAI with Gemini Nano, and Chrome built-in AI cost no download or
 storage for you. In exchange the OS chooses the model and updates it, eligibility follows the OS

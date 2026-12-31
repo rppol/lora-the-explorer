@@ -220,15 +220,16 @@ number straight off the group.
   2   correct, well-formed             1.2       +0.55              +1.014
   3   correct, well-formed             1.2       +0.55              +1.014
   4   correct, missing <think> tags    1.0       +0.35              +0.645
-  5   wrong, well-formed               0.2       -0.45              -0.829
-  6   wrong, well-formed               0.2       -0.45              -0.829
-  7   wrong, well-formed               0.2       -0.45              -0.829
+  5   wrong, well-formed               0.2       -0.45              -0.830
+  6   wrong, well-formed               0.2       -0.45              -0.830
+  7   wrong, well-formed               0.2       -0.45              -0.830
   8   wrong, malformed                 0.0       -0.65              -1.198
 
   mean(r) = (1.2+1.2+1.2+1.0+0.2+0.2+0.2+0.0) / 8  =  5.2 / 8  =  0.65
   std(r)  = 0.5425          (torch's rewards.std(): sample std, ddof=1)
 
-  sum of all eight A_i                             =  0.000
+  sum of displayed A_i                            = -0.001
+  sum before rounding                              =  0.000
 ```
 
 Two things to read off that table. Response 4 was *correct* and still gets only `+0.645`, 64% of
@@ -423,7 +424,7 @@ test suite passes or it does not, and the arithmetic collapses:
 ```
 
 **Stated plainly.** "With a pass/fail verifier the baseline is just the fraction of attempts that
-worked, so the entire learning signal for a prompt is decided by the count `k` â€” and when `k` is
+worked. For the reward term, when `k` is
 `0` or `G`, there is nothing left to compare anything against."
 
 | Symbol | What it is |
@@ -440,7 +441,7 @@ worked, so the entire learning signal for a prompt is decided by the count `k` â
   case A -- ALL CORRECT      r = [1,1,1,1,1,1,1,1]
     mean = 8/8 = 1.0     std = 0.0   ->  std < eps, function returns zeros
     A_i = 0 for every i                  gradient contribution: exactly 0 from the reward term
-    8 full-length rollouts generated and verified, and nothing learned from them
+    8 rollouts give no reward gradient. The KL term can still give a gradient.
 
   case B -- ALL WRONG        r = [0,0,0,0,0,0,0,0]
     mean = 0/8 = 0.0     std = 0.0   ->  std < eps, function returns zeros
@@ -487,7 +488,7 @@ or `p = 0.9`.
 Priced against Section 6.3's `GRPOConfig` (256 prompts x G=16 = 4,096 rollouts/step at up to 8,192
 tokens each), take a run sitting at `p = 0.1`. For `G = 16` the zero-signal share is
 `0.9^16 + 0.1^16 = 18.5%`, less than the 43.05% of `G = 8`. That throws away
-`0.185 x 4,096 = 759` rollouts per step, up to `6.2 million` generated tokens per step with no
+`(0.9^16 + 0.1^16) x 4,096 = 759` rollouts per step, up to `6.2 million` generated tokens per step with no
 signal from the reward. Curriculum filtering
 is not hygiene here; at 70-85% of wall-clock spent on rollouts, it is the single largest lever on
 throughput, and it is exactly what DAPO's dynamic sampling automates.

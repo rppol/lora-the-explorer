@@ -195,7 +195,7 @@ DaemonSet can open every GPU device file on the node while other pods use the GP
 | Active ratio | mean `GR_ENGINE_UTIL_RATIO` over allocated GPUs | Idle-allocation hunting | One tiny kernel reads as 1.0 |
 | SM active | mean `SM_UTIL_RATIO` | Batch size, launch overhead | Memory-bound decode at full speed reads low |
 | MFU | achieved model FLOP/s / peak FLOP/s | Training efficiency, cross-cluster comparison | Applied to decode-heavy inference |
-| HFU | MFU plus recomputed FLOPs | Kernel efficiency | Compared with someone else's MFU |
+| HFU | (Model FLOPs + recomputed FLOPs) / peak FLOPs over the same interval | Kernel efficiency | Compared with someone else's MFU |
 | MBU | bytes moved per step / step time / peak bandwidth | Decode efficiency | Prefill-heavy traffic |
 | Tokens per GPU-second | output tokens / (GPUs x seconds), at the SLO | Inference unit economics | Measured past the SLO knee |
 

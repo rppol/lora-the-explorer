@@ -295,7 +295,7 @@ flowchart LR
 ## Why It's Harmful
 
 **Untestable in Isolation**
-To test "what happens when inventory is insufficient", you must provide a valid payment token, a real database connection, and a working mail client. There is no seam where a single concern can be tested without the others.
+A test for insufficient stock needs valid input and a database connection for the stock query. The method returns before it reads the payment token or sends mail.
 
 **Change Amplification**
 A requirement to change how loyalty points are calculated requires reading and understanding the whole method before safely modifying 5 lines at the bottom. Any change risks breaking any of the other 6 concerns.
@@ -516,8 +516,8 @@ Spaghetti Code describes code whose control flow is so tangled and unstructured 
 Watch for methods exceeding 100-200 lines performing multiple unrelated operations, nesting depth of 4 or more levels (if inside if inside for inside try), and boolean flag variables like `isValid`, `shouldSend`, `hasFailed` used to control flow across distant parts of a method. Cyclomatic complexity scores above 15 on individual methods, vague method names like `doEverything()` or `process()`, and comments explaining what the code does line-by-line (a sign the code cannot speak for itself) round out the list. The example `processOrder()` method scores 32 by Checkstyle's counting and has 6+ levels of nesting.
 
 **Q: Why is a 175-line `processOrder()` that does validation, inventory, payment and notifications untestable in isolation?**
-**Short:** Testing any one concern requires providing valid data for all six others, since there's no seam between them.
-To test "what happens when inventory is insufficient," you must also supply a valid payment token, a real database connection, and a working mail client, because validation, inventory, payment, persistence, email, SMS, and loyalty points are all sequential steps inside one 175-line method with no separation. There is no seam where a single concern — like the inventory check — can be exercised without also exercising the six others. The refactored `OrderProcessingService` fixes this by making each concern an injectable interface that can be mocked independently.
+**Short:** The stock check shares the order method's validation and database setup but returns before payment or mail.
+An insufficient-stock test goes through validation and the database stock query. The early return skips payment, order persistence, and notifications. The refactored `OrderProcessingService` delegates to injected collaborators, including the concrete `OrderValidator`.
 
 **Q: What went wrong with transaction management in the `processOrder()` example, and why can `@Transactional` not fix it alone?**
 **Short:** Payment could succeed while the insert failed, but @Transactional cannot undo a card charge, so save a PENDING order first and charge with an idempotency key.
@@ -528,8 +528,8 @@ In the violation example, Step 4 (persist order) can throw a `SQLException` afte
 The control-flow diagram in this file shows `processOrder`'s validation step alone producing five distinct exits (`NULL_REQUEST`, `MISSING_CUSTOMER_ID`, `INVALID_CUSTOMER`, `MISSING_ITEMS`, `INVALID_ITEMS`) before any business logic even runs, out of twelve return statements total across the whole method. Each exit point is a separate path a reader must trace to understand what the method does, and each is a place where a future change could introduce a regression that only manifests on that specific path — the sheer count is itself evidence of a method doing too much.
 
 **Q: What refactoring technique turns a 175-line tangled method into a 9-line orchestrator?**
-**Short:** Extract each responsibility into its own interface-backed collaborator, leaving the method as a linear sequence of delegated calls.
-The refactored `OrderProcessingService.processOrder()` calls `validator.validate(request)`, `inventoryService.reserveStock(...)`, `pricingService.calculateTotal(...)`, `orderRepository.save(...)` for the PENDING order, `paymentService.charge(...)`, `orderRepository.save(...)` for the confirmed order, `notificationService.notifyOrderConfirmed(...)`, and `loyaltyService.awardPoints(...)` — one line per responsibility, each delegated to a focused, independently-testable, interface-typed collaborator. This is the Extract Method refactoring applied aggressively: "any time you find yourself writing a comment above a block of code, that comment is the name of a method" — extract it.
+**Short:** Extract each responsibility into its own collaborator, leaving the method as a linear sequence of delegated calls.
+The refactored `OrderProcessingService.processOrder()` calls `validator.validate(request)`, `inventoryService.reserveStock(...)`, `pricingService.calculateTotal(...)`, `orderRepository.save(...)` for the PENDING order, `paymentService.charge(...)`, `orderRepository.save(...)` for the confirmed order, `notificationService.notifyOrderConfirmed(...)`, and `loyaltyService.awardPoints(...)` — one line per responsibility, each delegated to a focused collaborator that can be tested separately. This is the Extract Method refactoring applied aggressively: "any time you find yourself writing a comment above a block of code, that comment is the name of a method" — extract it.
 
 **Q: Why does Spaghetti Code make onboarding new engineers especially difficult?**
 **Short:** New engineers can't build a mental model when a method violates every principle of readable design at once.

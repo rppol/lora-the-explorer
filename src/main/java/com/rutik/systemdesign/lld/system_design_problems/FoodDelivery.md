@@ -524,8 +524,8 @@ A zone can be surge-priced with plenty of idle delivery partners nearby, or norm
 
 **Q: Why does `RestaurantNotifier` react to both `PLACED` and `CANCELLED`, when `RideSharing`'s `DriverNotifier` reacts to exactly one event?**
 **Short:** A restaurant that's already shopping/cooking for an order genuinely needs the cancellation signal; a driver never needs an equivalent.
-
-`DriverNotifier` only needs `REQUESTED` because a driver's own subsequent actions (`acceptRide`, `arriveAtPickup`, `startRide`) are what drive every later transition — the driver already knows what happened because they caused it, and `IN_PROGRESS` can't be cancelled at all. A restaurant that accepted an order and is midway through `PREPARING` when the *customer* cancels (a legal transition from `ACCEPTED`) needs to actually stop cooking — there's no other party who could have caused that cancellation, so silence would mean wasted food. `RestaurantNotifier` reacting to two events rather than one isn't inconsistency; it's each observer's reaction set being sized to what its audience can and can't already infer.
+**Short:** The restaurant needs notice when the customer cancels an accepted order before preparation starts.
+`DriverNotifier` only needs `REQUESTED` because a driver's own subsequent actions (`acceptRide`, `arriveAtPickup`, `startRide`) are what drive every later transition — the driver already knows what happened because they caused it, and `IN_PROGRESS` can't be cancelled at all. A restaurant that has accepted the order needs notice if the customer cancels before preparation starts. Once the order reaches `PREPARING`, the demo rejects cancellation. `RestaurantNotifier` reacting to two events rather than one isn't inconsistency; it's each observer's reaction set being sized to what its audience can and can't already infer.
 
 **Q: Walk through why `RoundRobinStrategy` picks Farah over the much closer Om in the Sample Output.**
 **Short:** Suresh is still busy with Order 1 when Order 2's round-robin runs, so it rotates through only the two remaining partners.

@@ -406,23 +406,21 @@ except MaxTurnsExceeded:
 ### Pitfall 2: Missing context type annotation
 
 ```python
-# BROKEN: untyped Agent — runtime type errors on context access in tools
-agent = Agent(  # No [CustomerContext] generic
+agent = Agent(
     name="Billing",
-    tools=[issue_refund],  # issue_refund expects RunContextWrapper[CustomerContext]
+    tools=[issue_refund],
 )
-# At runtime: AttributeError when issue_refund accesses ctx.context.subscription_tier
 ```
 
 ```python
-# FIXED: Always parameterize Agent[YourContext]
 agent = Agent[CustomerContext](
     name="Billing",
     instructions="...",
     tools=[issue_refund],
 )
-# Static type checker (mypy/pyright) catches mismatches at dev time
 ```
+
+`Agent[CustomerContext]` helps static type checkers catch mismatches. At run time, the tool gets the object passed as `context` to `Runner.run()`.
 
 ### Pitfall 3: Guardrail that itself uses the same LLM call indefinitely
 
@@ -595,7 +593,7 @@ Tools per agent vary:
 
 **Implementation highlights**:
 - Typed `HelpdeskContext` carries employee_id, department, manager_email
-- Output guardrail validates that ticket category matches handoff target (catches misroutes before submission)
+- The output guardrail checks the final response after the specialist handoff.
 - Security Incident agent uses `o1` for deep reasoning but ALWAYS escalates (no auto-resolution allowed)
 - All runs traced; weekly review of low-confidence routes used to refine handoff descriptions
 - max_turns=8 with explicit fallback to human for any timeout
@@ -603,28 +601,28 @@ Tools per agent vary:
 **Results**:
 - Triage latency: 4-8 minutes → 3-9 seconds (P95)
 - Misrouting rate: 22% → 4%
-- Auto-resolution rate (password resets, basic software installs): 47% of tickets close without human
+- Auto-resolution rate: 47% of correctly routed tickets, or about 45.1% of all tickets
 - Cost per ticket: $0.012 average (mostly triage agent + one specialist call)
 - L1 staffing reduced 40%; remaining L1 focused on complex tickets that escalated
 
-**Read it like this.** "Two independent percentages decide this system's value — how often triage sends a ticket to the right specialist, and how often that specialist can finish without a human — and they compose multiplicatively."
+**Read it like this.** Multiply the correctly routed share by the fraction of correctly routed tickets that close without a human.
 
 | Symbol | What it is |
 |--------|------------|
 | `V` | Ticket volume per day, 800-1200 |
 | `m` | Misrouting rate — tickets handed to the wrong specialist, 0.22 then 0.04 |
 | `1 - m` | Correctly routed share |
-| `a` | Auto-resolution rate among handled tickets, 0.47 |
+| `a` | Auto-resolution rate among correctly routed tickets, 0.47 |
 | `(1 - m) x a` | Tickets that are both correctly routed and closed without a human |
 
 **Walk one example.** Take the midpoint volume of 1000 tickets/day:
 
 ```
-  before the guardrail   m = 0.22
+  before the routing changes   m = 0.22
     correctly routed   1000 x 0.78              =  780
     misrouted          1000 x 0.22              =  220   <- each needs re-triage
 
-  after the guardrail    m = 0.04
+  after the routing changes    m = 0.04
     correctly routed   1000 x 0.96              =  960
     misrouted          1000 x 0.04              =   40
     misroutes avoided                           =  180 / day
@@ -639,19 +637,15 @@ Tools per agent vary:
     per misroute avoided   $12 / 180            =  $0.067
 ```
 
-The whole day of LLM inference costs $12 — less than a single hour of L1 time — while
-removing 180 misroutes. That asymmetry is why the lessons call the output guardrail the
-highest-ROI feature: it is the cheapest component and it multiplies the value of every
-component downstream of it.
+At 1,000 tickets per day, the reported routing rates differ by 180 misroutes and the new system spends $12 per day on inference.
 
 **Why the two rates multiply rather than add.** A ticket must clear both gates: routed
 correctly *and* resolvable by the specialist. Improving auto-resolution from 47% to 60%
-while leaving `m` at 0.22 yields `0.78 x 0.60 = 46.8%` — barely better than fixing routing
-alone achieved. Whenever stages compose in series, the weakest multiplier caps the whole
+while leaving `m` at 0.22 yields `0.78 x 0.60 = 46.8%` — slightly above the case's 45.1% rate. Whenever stages compose in series, the weakest multiplier caps the whole
 chain, and routing was the weak one here.
 
 **Lessons learned**:
-1. The output guardrail catching misroutes was the highest-ROI feature — prevented broken handoffs before they hit the user.
+1. Check the route before handoff if a wrong specialist must never receive the ticket.
 2. Handoff instructions matter more than agent instructions — ambiguous descriptions cause routing failures.
 3. Always-escalate security path was non-negotiable for compliance — even if the model "thought" it could resolve, escalate.
 4. Tracing dashboard revealed that 8% of tickets caused TriageAgent to loop briefly — fixed by sharpening handoff descriptions.

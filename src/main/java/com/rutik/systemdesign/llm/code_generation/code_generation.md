@@ -325,7 +325,7 @@ must always travel with the number.
 | Symbol | What it is |
 |--------|------------|
 | `k` | How many completions you are allowed to generate per problem before judging |
-| `n` | How many you actually sampled to estimate the score. Must exceed `k` |
+| `n` | How many you actually sampled to estimate the score. Must be at least `k` |
 | `c` | How many of those `n` samples passed all tests |
 | pass@1 | Effectively the per-sample success rate, `c / n` |
 | "passes" | All unit tests green. No partial credit, no judge model, no human |
@@ -543,8 +543,8 @@ A: Copilot collects: (1) current file with cursor position; (2) other open tabs,
 A: SWE-bench consists of 2294 real GitHub issues with their corresponding patches. The task: given the issue description and codebase, generate a patch that resolves the failing tests. It's harder than HumanEval because: (1) tasks are multi-file, not single-function; (2) requires understanding existing codebase structure; (3) real-world bugs are messier than toy problems; (4) evaluation is via test suite, not simple output comparison. HumanEval is saturated (96-98% pass@1 across frontier models, so it no longer discriminates between them). The 500-task SWE-bench Verified subset then went the same way: OpenAI stopped reporting it on 2026-02-23, at a state of the art of 80.9%, because many of its hard tasks had flawed tests and frontier models had seen its gold patches in training. SWE-bench Pro — 1,865 tasks across 41 actively maintained repos, copyleft-licensed or private to resist training-set leakage, with top models near 23% on the public set at release — is the variant to use now.
 
 **Q: How is pass@k actually computed, and what is the common mistake?**
-**Short:** pass@k is an unbiased estimator over n>k samples per problem, and the common mistake of generating only k samples overestimates the score.
-A: pass@k is estimated with the unbiased estimator pass@k = E[1 - C(n-c, k)/C(n, k)], where you generate n samples per problem (n > k, typically n=200 for k=100), count c correct ones, and compute the probability that at least one of k random draws is correct. The common mistake is the naive approach — generate exactly k samples and check if any passes — which has high variance and systematically overestimates pass@k on small sample counts. A second trap is temperature: pass@1 should be measured near-greedy (temperature ~0.2) while pass@100 benefits from diverse sampling (temperature ~0.8), so a single temperature setting understates one metric or the other — the Codex paper established this dual-temperature convention. Always report n, k, and temperature alongside any pass@k number, or the result is not comparable.
+**Short:** Estimate pass@k from at least k samples per problem, using more samples to reduce variance.
+A: pass@k is estimated with the unbiased estimator pass@k = E[1 - C(n-c, k)/C(n, k)], where you generate n samples per problem (n >= k, for example n=200 for k=100), count c correct ones, and compute the probability that at least one of k random draws is correct. With exactly k samples, there is one k-sample subset and the estimate is either zero or one. More samples reduce the variance. A second trap is temperature: pass@1 should be measured near-greedy (temperature ~0.2) while pass@100 benefits from diverse sampling (temperature ~0.8), so a single temperature setting understates one metric or the other — the Codex paper established this dual-temperature convention. Always report n, k, and temperature alongside any pass@k number, or the result is not comparable.
 
 **Q: What is benchmark contamination in code evals, and how do you detect it?**
 **Short:** Contamination means benchmark problems leaked into training data, detected via n-gram overlap search and accuracy drops under variable-renaming perturbation.
@@ -674,13 +674,13 @@ def build_fim_prompt_safe(
     suffix_tokens = tokenizer.encode(suffix)[:suffix_budget]
     overhead = 20  # special tokens
     prefix_budget = model_context - completion_budget - len(suffix_tokens) - overhead
-    prefix_tokens = tokenizer.encode(prefix)[-prefix_budget:]  # keep tail (near cursor)
+    prefix_tokens = tokenizer.encode(prefix)[-prefix_budget:] if prefix_budget > 0 else []  # keep tail
     prefix_str = tokenizer.decode(prefix_tokens)
     suffix_str = tokenizer.decode(suffix_tokens)
     return f"<PRE>{prefix_str}<SUF>{suffix_str}<MID>"
 ```
 
-**Why left-truncate prefix, not right-truncate?** Code immediately before the cursor is far more predictive of the next token than code at the top of the file (imports, class declarations seen earlier). Always keep the suffix tail and the prefix tail closest to the cursor.
+**Why left-truncate prefix, not right-truncate?** Code immediately before the cursor is far more predictive of the next token than code at the top of the file (imports, class declarations seen earlier). Keep the tail of the prefix and the head of the suffix. Both touch the cursor.
 
 **Stated plainly.** "The context window is a fixed pot. Reserve room for everything you *know* you
 need — the completion, the suffix, the special tokens — and whatever is left is the only space the
@@ -739,7 +739,7 @@ those two lines is load-bearing.
 
 **How do you measure the quality of code completions in production without running every suggestion through tests?** Use acceptance rate as a leading indicator (target >30%) and post-acceptance edit distance as a lagging quality metric. A completion accepted and immediately deleted within 5 seconds has near-zero value; a completion accepted and left unmodified for 60+ seconds is a high-quality signal. Segment by language, file type, and trigger context (line-end vs mid-line) to find quality gaps.
 
-**What is the latency budget for an IDE inline completion, and how do you hit it?** Users perceive latency above 200ms as sluggish for inline completions. The budget is: network RTT (20-50ms) + tokenization (2ms) + model inference (100-140ms at FP8 on A100 with speculative decoding) + decode + streaming first token (10ms). Speculative decoding with a small draft model (e.g., 200M parameter model drafting 4 tokens per step) reduces wall-clock inference from 180ms to 110ms at the cost of 40% more GPU FLOPS.
+**What is the latency budget for an IDE inline completion, and how do you hit it?** Users perceive latency above 200ms as sluggish for inline completions. The example spends 20-50 ms on the network, 2 ms on tokenization, 100-140 ms on inference, and 10 ms on first-token streaming. That is 132-202 ms before any additional decode time and misses the under-100 ms target. Speculative decoding with a small draft model (e.g., 200M parameter model drafting 4 tokens per step) reduces wall-clock inference from 180ms to 110ms at the cost of 40% more GPU FLOPS.
 
 **Quick-reference table:**
 

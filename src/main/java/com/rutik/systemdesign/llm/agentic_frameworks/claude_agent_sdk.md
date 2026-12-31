@@ -250,7 +250,6 @@ async def execute_tool(tool_name: str, tool_input: dict) -> str:
 async def run_agent(user_query: str, max_iterations: int = 10) -> str:
     """Run the agent loop with parallel tool execution and prompt caching."""
     
-    # System prompt is CACHED — pay full price once, then 90% off
     system = [
         {
             "type": "text",
@@ -353,11 +352,11 @@ for block in response.content:
 
 | Step | Input toks | Output toks | Cache writes | Cache reads | Cost |
 |---|---|---|---|---|---|
-| 1 | 4000 (3500 written to cache) | 800 | 3500 | 0 | 500×$2 + 3500×$2.50 + 800×$10 = $0.018 |
-| 2 | 5200 (3500 cache hit) | 750 | 0 | 3500 | 1700×$2 + 3500×$0.10 + 750×$10 = $0.011 |
-| 3 | 6100 (3500 cache hit) | 600 | 0 | 3500 | 2600×$2 + 3500×$0.10 + 600×$10 = $0.012 |
-| 4 | 6800 (3500 cache hit) | 500 | 0 | 3500 | 3300×$2 + 3500×$0.10 + 500×$10 = $0.012 |
-| 5 | 7400 (3500 cache hit) | 1200 | 0 | 3500 | 3900×$2 + 3500×$0.10 + 1200×$10 = $0.020 |
+| 1 | 4000 (3500 written to cache) | 800 | 3500 | 0 | (500×$2 + 3500×$2.50 + 800×$10) / 1,000,000 ≈ $0.018 |
+| 2 | 5200 (3500 cache hit) | 750 | 0 | 3500 | (1700×$2 + 3500×$0.10 + 750×$10) / 1,000,000 ≈ $0.011 |
+| 3 | 6100 (3500 cache hit) | 600 | 0 | 3500 | (2600×$2 + 3500×$0.10 + 600×$10) / 1,000,000 ≈ $0.012 |
+| 4 | 6800 (3500 cache hit) | 500 | 0 | 3500 | (3300×$2 + 3500×$0.10 + 500×$10) / 1,000,000 ≈ $0.012 |
+| 5 | 7400 (3500 cache hit) | 1200 | 0 | 3500 | (3900×$2 + 3500×$0.10 + 1200×$10) / 1,000,000 ≈ $0.020 |
 | **Total** | | | | | **$0.073** |
 
 Without caching: the same task costs ~$0.098 (1.3× more).
@@ -366,7 +365,7 @@ Without caching: the same task costs ~$0.098 (1.3× more).
 
 Note that each token lands in exactly **one** bucket. On step 1 the 4000-token request is 3500 cache-write tokens plus 500 fresh ones — it is not 4000 fresh tokens *and* a 3500-token write on top. Billing a cached prefix twice is the most common way a hand-rolled cost model overstates an agent's spend.
 
-The `×$2`, `×$2.50`, `×$0.10` and `×$10` in that table are **dollars per million tokens**, so each product is `tokens / 1,000,000 × price`. Read them as raw multiplications and every row comes out a thousand times too large.
+The `×$2`, `×$2.50`, `×$0.10` and `×$10` in that table are **dollars per million tokens**, so each product is `tokens / 1,000,000 × price`. Without the divisor, each exact cost is one million times too large.
 
 | Symbol | What it is |
 |--------|------------|
@@ -560,11 +559,7 @@ system = [{
                      N                     =  1.28 calls
 ```
 
-Break-even at `N = 1.28` means caching is already ahead on the **second** call — you never
-need a long conversation to justify it. That is the number behind the war story below: at
-100K conversations/day with 5-20 messages each, every single conversation clears the
-threshold many times over, so the monthly bill falls from $4200 to $1100, a
-`(4200 - 1100) / 4200 = 74%` reduction.
+Break-even at `N = 1.28` means the first cache hit covers the write premium on the second call.
 
 **What breaks without the 5-minute TTL in the picture.** The break-even above silently
 assumes the prefix is still resident when call 2 arrives. If a user's messages are spread
@@ -572,7 +567,7 @@ assumes the prefix is still resident when call 2 arrives. If a user's messages a
 rather than a 90% discount. Bursty traffic is not a nice-to-have for prompt caching — it is
 the precondition that makes the arithmetic work.
 
-**War story**: A team running 100K agent conversations/day was billed $4200/month before they added prompt caching. Their system prompt was 3500 tokens describing 12 tools. After enabling cache_control on system+tools: bill dropped to $1100/month (74% reduction). The 5-minute cache TTL was sufficient because the agent processed conversations in bursts (each user had 5-20 messages within a 5-minute window).
+**Example**. At 100K conversations per day, one uncached 3,500-token prefix per conversation costs $31,500 over 30 days at $3/M. More calls add cost. To estimate the bill with caching, count prefix writes and hits, then add other input and output tokens.
 
 ---
 
@@ -716,7 +711,7 @@ All 20 Sonnet subagents are dispatched in parallel via `asyncio.gather()`, each 
 - System prompt (1800 tokens) + tools (1200 tokens) cached on every API call — 70% input cost savings.
 - 20 subagents dispatched in parallel via `asyncio.gather()` — total runtime ~90 seconds despite 20 competitors.
 - Each subagent has max_iterations=8 to bound cost; typical actual: 4-5 iterations.
-- Parent extended thinking enabled (budget 3000 tokens) for final synthesis.
+- The Opus 5.5 parent uses adaptive thinking for final synthesis.
 
 **Results**:
 - Daily runtime: 90 seconds (was 6 hours manual)

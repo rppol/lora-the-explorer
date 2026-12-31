@@ -279,7 +279,7 @@ A cache is always full. Eviction is the steady state, not an emergency, so the e
 
 Two memory facts surprise teams. First, `maxmemory` is **0 (unlimited) by default on 64-bit builds**, so an unconfigured node grows until the kernel's OOM killer ends it. Second, replication and AOF buffers are **not counted** towards `maxmemory`, so a node configured at 100 GB on a 128 GB host can still run out of memory during a replica resync. The Redis documentation recommends leaving headroom for exactly this reason; this design sets `maxmemory` to about **75%** of host RAM.
 
-**TTL is part of eviction design.** If 50 million keys are written by a 20-minute nightly batch with `ttl = 86,400 s`, they all expire in the same 20 minutes the following night, and the tier sees tens of thousands of misses per second (§9, War Story 1). Every TTL gets **jitter**: `ttl x (1 + uniform(-0.1, +0.1))` spreads that expiry across about 4.8 hours.
+**TTL is part of eviction design.** If 50 million keys are written by a 20-minute nightly batch with `ttl = 86,400 s`, they all expire in the same 20 minutes the following night, and the tier sees tens of thousands of misses per second (§9, War Story 1). Every TTL gets **jitter**: `ttl x (1 + uniform(-0.1, +0.1))` spreads expiry across 4 hours and 48 minutes for keys written together. With the full 20-minute batch, the expiry window can span 5 hours and 8 minutes.
 
 ### 4.4 Replication and Failover
 
@@ -389,7 +389,7 @@ public void updateBroken(Product p) {
 
 The interleaving `(1) -> (2a) -> (2b) -> (3)` leaves **v1 in the cache after v2 is committed**, and it stays wrong for the full 3,600-second TTL. The writer did everything right, and so did the reader; the bug is in the gap between them. At 2M writes/sec on a tier with 18M reads/sec, a window of a few hundred milliseconds turns this from "rare" into "several times a minute".
 
-***Fix:*** a fill token (a lease) that the delete revokes. A reader that misses takes a token for the key; the writer's delete removes both the value and any outstanding token; the reader may only write back if its token is still the current one. Readers that miss while another reader holds the token do not query the database; they wait briefly and retry, or serve a stale copy if the pool allows it, which also solves the stampede.
+***Fix:*** a fill token (a lease) that the delete revokes. A reader that misses takes a token for the key; the writer's delete removes both the value and any outstanding token; the reader may only write back if its token is still the current one. Other readers wait for up to three 20 ms sleeps. They can query the database together when that wait ends.
 
 ```java
 import java.util.List;
@@ -433,7 +433,7 @@ public final class LeasedCacheAside {
                            List.of(token, fromDb.encodeAsString(), String.valueOf(TTL_SECONDS)));
                 return fromDb;  // correct for this caller even if the fill was revoked
             }
-            Thread.sleep(20);   // someone else is filling: wait, do not stampede the DB
+            Thread.sleep(20);
         }
         return productDao.load(id); // bounded fallback after ~60 ms of waiting
     }
@@ -493,7 +493,7 @@ Use XFetch for the top few thousand keys by request rate, where it removes the e
 - **Slower**: typical lag is tens to hundreds of milliseconds, which is why the service's own fast delete remains the primary path.
 - **Key mapping is the hard part.** A row change in `products` must invalidate `product:<id>`, every rendered fragment that embedded it, and every list key that contained it. Keep the mapping explicit and owned by the same team that owns the key format; an unmapped derived key is a permanent staleness bug that only TTL bounds.
 
-**Deletes must survive cache-node unavailability.** If the owning shard is unreachable when a delete arrives, the delete cannot be dropped. mcrouter's documented answer is a *reliable delete stream*: deletes to an unreachable destination are logged to disk and replayed asynchronously by a separate process, while the caller is told the delete succeeded. Any router in this design does the same, with the log sized for the longest expected outage (at 2M deletes/sec tier-wide and 1/85 per shard, about 24k/sec per shard, so a 10-minute outage is about 14M entries per shard).
+**Deletes must survive cache-node unavailability.** If the owning shard is unreachable when a delete arrives, the delete cannot be dropped. mcrouter's documented answer is a *reliable delete stream*: deletes to an unreachable destination are logged to disk and replayed asynchronously by a separate process, while the caller is told the delete succeeded. Any router in this design does the same, with the log sized for the longest expected outage (at 2M writes/sec tier-wide and an even shard split, a 10-minute outage needs up to 14.1M entries per shard if all writes are deletes. An even mix of sets and deletes needs about 7.1M).
 
 **TTL as the final bound.** Every key has one, and its length is a product decision: it is the worst-case staleness when both delete paths fail. Prices and permissions get minutes; rendered profile fragments get hours.
 
@@ -548,7 +548,7 @@ One shared pool for every team is cheap and dangerous: a single team's batch job
 
 | Pool | Example keys | Memory | Eviction | TTL guidance | Replicas |
 |---|---|---|---|---|---|
-| `objects` | `user:`, `post:`, `product:` | 60% | `allkeys-lru` | 1-24 h, jittered | 1 |
+| `objects` | `user:`, `post:`, `product:` | 60% minus the hot-config share | `allkeys-lru` | 1-24 h, jittered | 1 |
 | `fragments` | rendered cards and lists | 20% | `allkeys-lru` | 5-60 min | 0 (cheap to rebuild) |
 | `hot-config` | feature flags, configuration | < 1% | `allkeys-lru`, sized at 10x its data so it never evicts | minutes | replicated pool (§4.4) |
 | `counters` | likes, views | 10% | `allkeys-lfu` | hours | 1 |
@@ -712,7 +712,7 @@ The war stories below are **composite, illustrative incidents** that combine com
 
 **Impact**: the catalogue pool's hit ratio fell from 98.5% to 81% within 4 minutes. The catalogue database, sized for 150k reads/sec of miss traffic, received about 1.1M reads/sec. Query latency went from 4 ms to over 2 s, connection pools filled, and the product page error rate reached 23% for 26 minutes before the pre-warm completed again. Because the nightly job ran again that night, the incident repeated the following night as well.
 
-**Fixed**: (1) TTL jitter of plus or minus 10% in every writer, spreading the same expiry over about 4.8 hours; (2) the pre-warm job removed, since the jittered TTLs plus fill tokens made a cold key cost one database read instead of thousands; (3) a hit-ratio alert per pool, which would have fired at 02:02 instead of the product-page error alert at 02:09.
+**Fixed**: (1) TTL jitter of plus or minus 10% in every writer, spreading expiry over up to 5 hours and 8 minutes for a 20-minute batch; (2) the pre-warm job removed, since jittered TTLs spread misses and fill tokens cut duplicate reads; (3) a hit-ratio alert per pool, which would have fired at 02:02 instead of the product-page error alert at 02:09.
 
 ### War Story 2: A Delete Lost in a Failover Serves the Wrong Price
 
@@ -734,7 +734,7 @@ The war stories below are **composite, illustrative incidents** that combine com
 
 **Broken**: a platform team upgraded a language's cache client. The new major version defaulted to a different consistent-hash function. Half of the application fleet ran the new version after the canary passed, because the canary only checked error rates.
 
-**Impact**: the two halves of the fleet routed the same key to different nodes. Each half missed on the keys the other half had filled, the hit ratio settled at about 52%, and the database received about 8.6M reads/sec of offered miss traffic. Most of it was shed by connection limits, so users saw errors instead of slowness, for 18 minutes, until the rollout was reverted.
+**Impact**: the two halves of the fleet routed the same key to different nodes. Each half initially missed on keys the other half had filled. With two maps, the same keys can take up space on two nodes and leave less room for other keys. During the incident the hit ratio was about 52%, and misses offered about 8.6M reads/sec to the database. Most of it was shed by connection limits, so users saw errors instead of slowness, for 18 minutes, until the rollout was reverted.
 
 **Fixed**: (1) the hash function and its parameters pinned in shared configuration, never taken from a library default; (2) a router-side routing self-test that hashes 10,000 fixed keys at start-up and refuses to serve if the results differ from the expected table; (3) hit ratio added to the canary's success criteria.
 
@@ -790,7 +790,7 @@ At 30% annual growth in items and 20% in traffic (assumptions), memory is the bi
 | Hot key ceiling after near cache | 5,000 hosts x 1 refresh/sec | ~5,000 gets/sec per hot key |
 | DB read load at 98% hit ratio | 18M x 2% | 360k/sec |
 | Extra DB load per cold shard | 18M / 85 | ~212k/sec |
-| Reliable-delete log per shard, 10-minute outage | 24k/sec x 600 s | ~14M entries |
+| Reliable-delete log per shard, 10-minute outage | Up to (2M deletes/sec / 85) x 600 s | Up to 14.1M entries |
 | Slot step size for resharding | ~1% of keyspace | ~164 slots |
 
 ---
@@ -815,7 +815,7 @@ Losing one of 85 shards sends its share of reads, about 212k/sec here, to a data
 **Q: What goes wrong with plain cache-aside plus delete-on-write?**
 **Short:** A slow reader can load the old row, lose a race with a writer's commit and delete, then write the old value back for a full TTL.
 
-The interleaving is read-miss, load v1, writer commits v2 and deletes, reader sets v1. Nothing fails and no alert fires. The fix is a fill token (lease) that the writer's delete revokes, so the slow reader's set is refused (§4.6). It also stops stampedes, because only the token holder queries the database, as long as its fill ends within the wait of the others (about 60 ms in §4.6).
+The interleaving is read-miss, load v1, writer commits v2 and deletes, reader sets v1. Nothing fails and no alert fires. The fix is a fill token (lease) that the writer's delete revokes, so the slow reader's set is refused (§4.6). The token limits duplicate fills if the holder fills the cache within about 60 ms. After that wait, several callers can query the database.
 
 **Q: How do you handle a single key that receives 180,000 reads per second?**
 **Short:** Detect it automatically, absorb it in a short-TTL near cache on each host, and spread any remaining load over several replicated physical keys.

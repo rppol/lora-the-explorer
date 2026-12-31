@@ -655,7 +655,7 @@ inputs = { bucket_name = "acme-prod-exports", environment = "prod" }
 ```
 
 ```rego
-# FIX part 2: OPA policy blocks public buckets at plan time, before apply.
+# Reject bucket ACL changes that set public-read.
 # policy/s3_public.rego
 package main
 deny contains msg if {
@@ -667,8 +667,8 @@ deny contains msg if {
 ```
 
 ```go
-// FIX part 3: Terratest proves the module deploys and the bucket is private.
-func TestStoragePrivate(t *testing.T) {
+// Deploy the example and check its reported ACL.
+func TestStorageACLOutput(t *testing.T) {
     opts := &terraform.Options{TerraformDir: "../examples/storage"}
     defer terraform.Destroy(t, opts)
     terraform.InitAndApply(t, opts)
@@ -677,9 +677,9 @@ func TestStoragePrivate(t *testing.T) {
 }
 ```
 
-The CI pipeline now runs `terragrunt run --all plan` → `trivy config` → `conftest test plan.json` → (nightly) Terratest, and only applies via Atlantis after every gate passes. The public-bucket PR is rejected by OPA before any resource is created; the module is verified in a sandbox before it can reach prod; and the 30 environments share one root and one module, so a fix applies everywhere instead of diverging.
+CI saves a plan per Terragrunt unit, exports each plan as JSON, and runs `conftest` on the JSON. It also runs `trivy config` and nightly Terratest. Atlantis applies after the gates pass. OPA rejects the shown public-read ACL before apply; Terratest applies the module in a sandbox and checks its bucket_acl output; and the 30 environments share one root and one module, so a fix applies everywhere instead of diverging.
 
-**Outcome:** the public-bucket class of incident became impossible (policy gate blocks it pre-apply), config divergence across environments dropped to zero (single source of truth via Terragrunt), and a broken module is now caught by Terratest in a sandbox instead of in production. The team's mean time to provision a new environment fell from a day of copy-paste to a single `terragrunt run --all apply`.
+**Outcome:** the gate rejects planned public-read ACL changes, config divergence across environments dropped to zero (single source of truth via Terragrunt), and a broken module is now caught by Terratest in a sandbox instead of in production. The team's mean time to provision a new environment fell from a day of copy-paste to a single `terragrunt run --all apply`.
 
 **Discussion questions:**
 1. Why is blocking the public bucket at `plan` time fundamentally safer than detecting it post-deploy with a scanner?

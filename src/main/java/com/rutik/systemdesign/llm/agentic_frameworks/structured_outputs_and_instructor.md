@@ -455,10 +455,7 @@ The sums assume that each attempt fails independently of the others:
   failures reaching a human   2.7% / 0.0125% =  216x more
 ```
 
-The 39% cost overhead is the part teams notice. The 216× difference in unrecoverable
-failures is the part that matters more: at 500 invoices/month a 2.7% hard-failure rate is
-13-14 documents dumped into a human queue every month purely because a regex was in the
-extraction schema rather than after it. That holds only when the attempts are independent. When the paper itself has
+The strict schema uses 39% more calls than a single attempt and about 32% more than the relaxed schema. At 500 invoices per month, a 2.7% hard-failure rate sends about 13 to 14 invoices for review. That holds only when the attempts are independent. When the paper itself has
 the SKU in another format, all three attempts fail for the same reason. If that is the cause
 of the whole 30%, the hard-failure rate is close to 30% and not 2.7%.
 
@@ -627,26 +624,15 @@ Schema evolution requires backward-compatible changes to avoid breaking existing
 ### Schema Design
 
 ```python
-from pydantic import BaseModel, Field, field_validator
+from decimal import Decimal
+from pydantic import BaseModel, Field
 from typing import List, Optional
-from datetime import date
 
 class LineItem(BaseModel):
     description: str = Field(description="Item or service description")
     quantity: float = Field(description="Number of units", gt=0)
     unit_price: float = Field(description="Price per unit in USD", gt=0)
     amount: float = Field(description="Total amount for this line (quantity × unit_price)")
-
-    @field_validator("amount")
-    @classmethod
-    def validate_amount(cls, v: float, info) -> float:
-        # Soft validation: flag if amount doesn't match, but don't fail
-        # (OCR/parsing errors sometimes introduce small rounding differences)
-        expected = info.data.get("quantity", 0) * info.data.get("unit_price", 0)
-        if abs(v - expected) > 0.05:
-            # Log discrepancy but don't fail — human review will catch
-            pass
-        return v
 
 class VendorInfo(BaseModel):
     name: str = Field(description="Legal name of the vendor")
@@ -705,6 +691,13 @@ async def extract_invoice(pdf_path: Path) -> Invoice | None:
         if abs(calculated_total - invoice.total_amount) > 1.0:
             invoice.extraction_confidence = "low"
             flag_for_review(invoice, reason="total_mismatch")
+        elif any(
+            abs(Decimal(str(item.amount)) - item.quantity * Decimal(str(item.unit_price)))
+            > Decimal("0.05")
+            for item in invoice.line_items
+        ):
+            invoice.extraction_confidence = "low"
+            flag_for_review(invoice, reason="line_amount_mismatch")
 
         return invoice
 

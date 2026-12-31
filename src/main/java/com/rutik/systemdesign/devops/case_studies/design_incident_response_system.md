@@ -53,7 +53,7 @@
 | N4 | Escalation timeliness | Unacked page escalates within **5 min** (± 5s jitter); zero missed escalations. |
 | N5 | Notification durability | Every accepted page is delivered or escalated; **no silent drops** — at-least-once with idempotent dedup keys. |
 | N6 | Audit completeness | 100% of paging events persisted with ≤ 1s write lag; 18-month retention. |
-| N7 | Provider redundancy | Survive a single SMS/voice provider outage with automatic failover (Twilio → Bandwidth) in < 10s. |
+| N7 | Provider redundancy | Start the fallback SMS or voice attempt in under 10 seconds (Twilio to Bandwidth). |
 
 ### Out of Scope
 
@@ -261,7 +261,7 @@ The Incident Engine's core lifecycle (F7) — distinct from the escalation ladde
 
 ### Why the delivery plane is isolated (multi-region)
 
-The delivery plane runs in a **separate cloud account and region** from production, with its own DNS, its own database, and no dependency on the monitored services. If `us-east-1` (where production lives) goes fully dark, the paging path in `us-west-2` still pages the on-call engineer to tell them about it. See `cross_cutting/multi_cluster_networking.md` for cross-region webhook delivery and failover routing, and `cross_cutting/kubernetes_production_hardening.md` for running the delivery plane itself with anti-affinity and PodDisruptionBudgets.
+The delivery plane runs in a **separate cloud account and region** from production, with its own DNS, its own database, and no dependency on the monitored services. If `us-east-1` goes dark, the external heartbeat checker detects the missed ping within 6 minutes. It sends a page through the independent delivery path. See `cross_cutting/multi_cluster_networking.md` for cross-region webhook delivery and failover routing, and `cross_cutting/kubernetes_production_hardening.md` for running the delivery plane itself with anti-affinity and PodDisruptionBudgets.
 
 ---
 
@@ -351,13 +351,12 @@ Static-threshold alerts ("error rate > 1% for 5 min") are the #2 cause of pager 
 ```
 
 ```yaml
-# BROKEN: single-window static threshold. Flaps on a 90-second blip,
-#         and a slow steady 0.5% error leak never fires until it's huge.
+# A steady 0.5% error rate stays below this fixed threshold.
 - alert: HighErrorRate
   expr: sum by (service) (rate(http_requests_total{code=~"5.."}[5m]))
         / sum by (service) (rate(http_requests_total[5m])) > 0.01
   for: 5m
-  labels: { severity: critical }   # pages on every transient blip -> storm
+  labels: { severity: critical }
 ```
 
 ```yaml
@@ -400,7 +399,7 @@ Static-threshold alerts ("error rate > 1% for 5 min") are the #2 cause of pager 
   labels: { severity: ticket, slo_burn: slow }   # default-ticket receiver, not a page
 ```
 
-The long window prevents flapping; the short window ensures the problem is still active before paging. Each burn rate pairs with its own window pair — 14.4x with 1h/5m, 6x with 6h/30m, 1x with 3d/6h — which is the SRE Workbook's recommended set. A 14.4x burn rate means 2% of the month's budget per hour, so the whole 30-day budget is gone in **30/14.4 ≈ 50 hours (about two days)** — that warrants waking someone. A 1x slow burn takes the full 30 days and is a tomorrow-morning ticket.
+The long window prevents flapping; the short window ensures the problem is still active before paging. Each burn rate pairs with its own window pair — 14.4x with 1h/5m, 6x with 6h/30m, 1x with 3d/6h — which is the SRE Workbook's recommended set. A 14.4x burn rate means 2% of the month's budget per hour, so the whole 30-day budget is gone in **30/14.4 ≈ 50 hours (about two days)** — that warrants waking someone. A steady 1x burn spends the budget in 30 days. The rule sends a ticket only when both windows stay above 1x for 15 minutes.
 
 ```mermaid
 flowchart LR
@@ -414,20 +413,22 @@ flowchart LR
 
     ER(["error-ratio<br/>stream"]) --> LW{"1h window<br/>over 14.4x?"}
     ER --> SW{"5m window<br/>over 14.4x?"}
-    LW -->|"yes"| AND{"both<br/>windows agree?"}
+    LW -->|"yes"| AND{"both above threshold<br/>for 2 minutes?"}
     SW -->|"yes"| AND
     LW -->|"no"| QUIET(["no page yet<br/>(not sustained)"])
     SW -->|"no"| QUIET
-    AND -->|"yes"| PAGE(["PAGE:<br/>fast burn confirmed"])
+    AND -->|"yes"| WAIT["Alertmanager:<br/>wait 5s for a new group"]
+    WAIT --> PAGE(["Page"])
     AND -->|"no"| QUIET
 
     class ER io
     class LW,SW,AND mathOp
+    class WAIT req
     class PAGE lossN
     class QUIET frozen
 ```
 
-Why "multi-window" matters: a single 5m window alone would page on any 90-second blip, and a single 1h window alone would keep paging for most of an hour after the fault is fixed. Only agreement across both gates the page.
+At steady traffic, 90 seconds at 2% errors averages 0.6% over 5 minutes. A full outage can push the 1-hour average above 1.44% in under a minute. Both windows must exceed the threshold to start the alert timer.
 
 <!-- clip two-windows-before-the-page -->
 
@@ -522,13 +523,13 @@ flowchart LR
     A2 -->|"no"| VOICE["voice"]
     VOICE --> OK
 
-    SMS --> PSMS{"Twilio<br/>healthy?"}
-    PSMS -->|"yes"| TW1(["Twilio"])
-    PSMS -->|"no"| BW1(["Bandwidth<br/>failover under 10s"])
+    SMS --> PSMS{"Twilio SMS<br/>send succeeded?"}
+    PSMS -->|"yes"| TW1(["Twilio sent SMS"])
+    PSMS -->|"error or timeout"| BW1(["Bandwidth<br/>fallback attempt"])
 
-    VOICE --> PVOICE{"Twilio<br/>healthy?"}
-    PVOICE -->|"yes"| TW2(["Twilio"])
-    PVOICE -->|"no"| BW2(["Bandwidth<br/>failover"])
+    VOICE --> PVOICE{"Twilio voice<br/>send succeeded?"}
+    PVOICE -->|"yes"| TW2(["Twilio sent voice"])
+    PVOICE -->|"error or timeout"| BW2(["Bandwidth<br/>failover"])
 
     class PG io
     class DQ req
@@ -538,7 +539,7 @@ flowchart LR
     class TW1,TW2,BW1,BW2 frozen
 ```
 
-Two independent redundancy axes stack on every page: the channel ladder escalates push to SMS to voice on no-ack, while a per-channel provider ring fails over from Twilio to Bandwidth within 10s (N7), as soon as a send errors or times out.
+Two independent redundancy axes stack on every page: the channel ladder escalates push to SMS to voice on no-ack, while the provider ring tries Bandwidth as soon as Twilio errors or times out.
 
 ```go
 // Send with provider failover. The key stops a second send after one is confirmed.
@@ -569,7 +570,7 @@ func (d *Dispatcher) sendSMS(ctx context.Context, n Notification) error {
 }
 ```
 
-Failover is in-band first, and that is what buys the **< 10s** of N7: a send that errors or blows its 8s timeout is retried on the next provider in the ring immediately, so the second provider has the page after 8s at the latest, even on the very first request that hits a dead provider. Health probes every 15s with 3 consecutive failures then open the circuit (~45s), after which sends skip the dead provider outright and stop paying the 8s penalty. The dispatcher's own failures emit a meta-alert routed to a *different* paging path (e.g., a dead-man's-switch — see §8).
+The dispatcher starts the second attempt after the first error or 8-second timeout. The second attempt has its own 8-second timeout, so the two send attempts can take about 16 seconds in total. Health probes every 15s with 3 consecutive failures then open the circuit (~45s), after which sends skip the dead provider outright and stop paying the 8s penalty. The dispatcher's own failures emit a meta-alert routed to a *different* paging path (e.g., a dead-man's-switch — see §8).
 
 ### 4.5 Dead-man's switch: paging on the absence of alerts
 
@@ -771,7 +772,7 @@ Symptom: incident found via dashboard/customer, no ack in the audit log. Diagnos
 Symptom: the same incident escalating in a loop, paging the whole org. Diagnosis: an ack callback isn't cancelling timers (race between late ack and escalation), or `repeat_interval` too short combined with a non-resolving firing alert. Mitigation: resolve/silence the underlying alert; manually mark the incident acknowledged to cancel all timers. Resolution: make the ack cancel the timers, with the GetIncident re-check of §4.3 behind it; cap max escalation levels and add a circuit breaker that broadcasts once then stops re-paging.
 
 **Runbook 4 — Notification provider outage (Twilio down).**
-Symptom: `dispatcher_provider_failover_total` spiking, SMS/voice delivery failing. Diagnosis: check provider status page + health-probe metrics; confirm circuit breaker tripped to Bandwidth. Mitigation: failover should be automatic (< 10s, N7); if not, manually pin the provider ring to the healthy provider via feature flag. Resolution: confirm both providers' webhooks/numbers are warm; add the affected provider to the meta-alert allowlist so its outage is itself a SEV2.
+Symptom: `dispatcher_provider_failover_total` spiking, SMS/voice delivery failing. Diagnosis: check provider status page + health-probe metrics; confirm circuit breaker tripped to Bandwidth. Mitigation: the fallback attempt should start within 10 seconds (N7); if not, manually pin the provider ring to the healthy provider via feature flag. Resolution: confirm both providers' webhooks/numbers are warm; add the affected provider to the meta-alert allowlist so its outage is itself a SEV2.
 
 **Runbook 5 — Heartbeat missing for one cluster (dead-man's switch fired).**
 Symptom: the external checker pages "no Watchdog ping from `prod-eu-west-1` for 5 min" while other clusters ping normally. Diagnosis: treat it as "this cluster has no alerting" until proven otherwise. Check, in order: Alertmanager Pods (`kubectl -n monitoring get pods`, crash loops after a config push), Prometheus Pods and their rule evaluation (`prometheus_rule_group_last_evaluation_timestamp_seconds` stale), the webhook egress path to the checker (NetworkPolicy, proxy, DNS). Mitigation: while the cluster is blind, the on-call watches its golden-signal dashboards from the central metrics store and declares a SEV2 so other teams know paging there is down; roll back the last Alertmanager or Prometheus config change if one landed in the window. Resolution: restore paging, then fire a synthetic critical alert in that cluster and confirm it reaches a phone end to end before closing.
@@ -787,11 +788,11 @@ Symptom: F10 analytics flag a rotation; the on-call engineers report fatigue. Di
 
 **P2 — Pager storm: 41 pages for one dead node.** A node failed; with no inhibition rule, `NodeDown` plus 40 `KubePodNotReady` alerts each paged. The on-call silenced their phone in frustration and **missed the next, unrelated SEV1** 20 minutes later — a checkout outage that ran **18 minutes** undetected at an estimated **$140k** in lost transactions ($7.8k/min). Root cause: missing `inhibit_rules`. Fix: §4.1 inhibition + group_by; per-shift page cap alerting.
 
-**P3 — Static threshold slow-leak.** A 0.4% error rate from a bad config crept in just under a static `> 1%` page threshold. It never paged; against a 99.95% SLO (0.05% budget) that is an 8x burn, so the entire quarterly budget drained in **11 days** and the SLO was breached for the quarter, blocking a launch tied to the error budget. Root cause: single static threshold can't catch slow burns. Fix: multi-window slow-burn ticket (§4.2) that tickets at 1x burn.
+**P3 — Static threshold slow-leak.** A 0.4% error rate from a bad config crept in just under a static `> 1%` page threshold. It never paged; against a 99.95% SLO (0.05% budget) that is an 8x burn, so the entire quarterly budget drained in **11 days** and the SLO was breached for the quarter, blocking a launch tied to the error budget. Root cause: single static threshold can't catch slow burns. Fix: multi-window slow-burn ticket (§4.2) that tickets above 1x burn.
 
 **P4 — Stale on-call after handoff.** An escalation resolved the on-call target *at page creation time*, but the rotation handed off 4 minutes later. The L2 escalation paged the *previous* on-call (now asleep), delaying response by **11 minutes** on a SEV1 — enough to breach the customer-facing 99.9% availability SLA and trigger a contractual credit of **$25k**. Root cause: on-call resolved once, not fresh per escalation. Fix: resolve on-call at each escalation step (§4.3).
 
-**P5 — Single SMS provider outage.** Twilio had a regional SMS degradation for **22 minutes**. With no failover provider, pages queued and arrived **18 minutes late**; one SEV1 was effectively unhandled until voice (also Twilio) finally connected. Estimated impact: **$90k** in SLA credits across affected customers. Root cause: single-provider dependency. Fix: multi-provider ring with < 10s failover (§4.4) + provider health probes.
+**P5 — Single SMS provider outage.** Twilio had a regional SMS degradation for **22 minutes**. With no failover provider, pages queued and arrived **18 minutes late**; one SEV1 was effectively unhandled until voice (also Twilio) finally connected. Estimated impact: **$90k** in SLA credits across affected customers. Root cause: single-provider dependency. Fix: multi-provider ring with immediate retry after an error or timeout (§4.4) + provider health probes.
 
 **P6 — Audit gap killed the postmortem.** A SEV1 was resolved, but chat retention (90 days) expired before the regulator's postmortem request (130 days later). The timeline couldn't be reconstructed, resulting in a **compliance finding** and a remediation mandate. Root cause: conflating chat retention with audit retention. Fix: persist the full timeline + every paging event to an object-locked audit store with 18-month retention, independent of chat (§3).
 
@@ -892,7 +893,7 @@ Because a pager that shares fate with production goes silent during the exact ou
 Three stacked reductions that multiply to 200:1 end to end: grouping (`group_by: [alertname, cluster, service]` with a 30s `group_wait` collapses correlated alerts ~40:1, the bulk of the win), inhibition (a `NodeDown` rule suppresses the 40 dependent pod-down alerts → 1 page instead of 41), and routing by severity (warnings go to Slack/tickets, only symptom-based criticals page). The key is symptom-based alerting (page on what users feel) plus multi-burn-rate SLO alerts so you page on real budget burn, not on transient blips. Inhibited alerts are suppressed, not deleted: the Alertmanager API still lists them, and the Incident Engine copies them into the timeline from there.
 
 **Q: Explain multi-window multi-burn-rate alerting and why it beats a static threshold.**
-A static `error rate > 1% for 5m` forces a bad tradeoff: tight enough to catch problems means it flaps on 90-second blips; loose enough to avoid flaps means slow leaks bleed your budget for days. Multi-burn-rate fires when the error-budget burn rate exceeds a multiple of normal — a fast 14.4x burn (2% of a 30-day budget in 1 hour) pages immediately, while a slow burn above 1x tickets. The "multi-window" part requires BOTH a long window (1h, prevents flapping) and a short window (5m, confirms it's still happening) to fire, killing false alarms. Full math: `cross_cutting/slo_error_budget_math.md`.
+The static rule misses a steady 0.5% error rate. The fast-burn rule requires both windows above 14.4x for 2 minutes. Alertmanager waits another 5 seconds to group a new alert before paging. The slow rule sends a ticket when both windows stay above 1x for 15 minutes. Full math is in `cross_cutting/slo_error_budget_math.md`.
 
 **Q: How does escalation guarantee zero missed escalations across process restarts?**
 Timers are persisted durably (Temporal workflows or SQS delayed messages), never held only in process memory — a dispatcher restart re-loads pending timers. Each escalation step re-checks the ack state just before it sends (an ack that lands after that check stops only the next level) and re-resolves the current on-call freshly (handoffs between page time and escalation must route to the new person — war story P4). If schedule resolution fails, the engine degrades to a static fallback target rather than going silent, because over-paging is strictly better than a missed escalation.
@@ -901,7 +902,7 @@ Timers are persisted durably (Temporal workflows or SQS delayed messages), never
 Symptoms are what users experience (latency, error rate, availability/SLO violations); causes are internal states (CPU 90%, disk filling, pod restarts). You page on symptoms and ticket on causes. Cause-based paging produces ~10x more pages, most non-actionable (high CPU users never notice), which drives alert fatigue and missed real pages. The risk — a novel cause with no symptom yet — is covered by slow-burn tickets that surface degradation before it becomes user-visible.
 
 **Q: How do you handle a notification-provider (Twilio) outage?**
-A multi-provider ring per channel. Failover happens in-band on the very first affected send: an error or an 8s timeout immediately retries the next provider in the ring, which is what keeps the switch inside the < 10s budget. Health probes every 15s with 3 consecutive failures then trip a circuit breaker (~45s) so subsequent sends skip the dead provider (e.g., Bandwidth takes over) rather than paying the timeout each time. Each send carries an idempotency key (`hash(incidentID, target, channel, attempt)`) so a retry after a confirmed send is skipped. A provider that delivers and then times out can still cause a second page, because the next provider sends it again. War story P5 ($90k in SLA credits from an 18-min delay) is exactly the single-provider failure this prevents. The dispatcher's own failures emit a meta-alert on a *separate* paging path.
+A multi-provider ring per channel. Failover happens in-band on the very first affected send: an error or an 8-second timeout starts the next attempt. The second provider can take another 8 seconds to respond. Health probes every 15s with 3 consecutive failures then trip a circuit breaker (~45s) so subsequent sends skip the dead provider (e.g., Bandwidth takes over) rather than paying the timeout each time. Each send carries an idempotency key (`hash(incidentID, target, channel, attempt)`) so a retry after a confirmed send is skipped. A provider that delivers and then times out can still cause a second page, because the next provider sends it again. War story P5 ($90k in SLA credits from an 18-min delay) is exactly the single-provider failure this prevents. The dispatcher's own failures emit a meta-alert on a *separate* paging path.
 
 **Q: Why ChatOps-first instead of ticket-first incident coordination?**
 Incidents need real-time, low-friction coordination and chat is where engineers already work; a bot can auto-create a war-room channel, run one-click runbook commands, and capture the timeline automatically — ticketing systems are too high-latency for SEV1. The ticket still exists behind the scenes as the durable record. The pitfall is losing decisions in scrollback and conflating chat retention (often 90 days) with audit retention (18 months, war story P6) — solved by persisting the full timeline to an independent object-locked store.

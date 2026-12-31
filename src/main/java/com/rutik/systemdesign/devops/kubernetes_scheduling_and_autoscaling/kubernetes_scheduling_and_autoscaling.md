@@ -336,7 +336,7 @@ The key framing is that HPA is not a controller that nudges replicas up or down 
   91% of a 250m request = 227.5m actual CPU per pod, against a 175m target.
 ```
 
-Row two is the row people get wrong in interviews: 73% is *above* the 70% target and the formula says 11 replicas, but `|1.0429 - 1| = 0.0429` sits inside the 10% band, so HPA writes nothing. Without that band a metric jittering around 70% would issue a scale event every 15s sync forever, and each one would restart the 5-minute scale-down stabilization clock. The band is what makes the controller quiet at steady state.
+Row two is the row people get wrong in interviews: 73% is *above* the 70% target and the formula says 11 replicas, but `|1.0429 - 1| = 0.0429` sits inside the 10% band, so HPA writes nothing. Without that band, a small rise can trigger scale-up after rounding. A small drop can still round to the current count. The scale-down window uses recent recommendations to avoid scaling down too soon.
 
 The last row is a separate 200-replica Deployment, outside this HPA's `maxReplicas: 20`, and shows the cost of a fixed band at scale. At 200 replicas a 10% band is a 20-pod dead band on each side: at 76% the formula wants 218 Pods, 18 more than are running, and HPA still writes nothing. The cluster-wide flag cannot fix that without changing every other HPA, so set it per HPA (Stable since 1.37):
 
@@ -526,7 +526,7 @@ disruptionsAllowed = currentHealthy - minAvailable          (floored at 0)
 
 **The idea behind it.** "Count how many healthy pods I have above my stated floor; that number, and only that number, may be voluntarily evicted right now."
 
-The subtlety worth internalizing is that a PDB never *stops* a drain — it makes the eviction API return 429 and forces `kubectl drain` to block and retry until pods rescheduled elsewhere restore `currentHealthy`. It converts a fast simultaneous eviction into a slow serialized one.
+When the budget allows no more disruptions, the eviction API returns 429 and kubectl drain retries. The drain can stay blocked if no replacement restores the budget.
 
 | Symbol | What it is |
 |--------|------------|

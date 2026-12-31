@@ -350,8 +350,7 @@ report how many were dropped.
 
 ### 6.4 Many slices
 
-A gate with 10 slices, each tested for harm at one-sided 5%, blocks a truly neutral change with
-probability `1 - 0.95^10 = 40%`. At 16 slices it is 56%.
+For independent harm tests at a one-sided 5% level, a neutral change has about a 40% chance of at least one false block across ten slices. At 16 slices it is 56%.
 
 **Holm** controls the family-wise error rate (the chance of any false block) at alpha and is
 never less powerful than Bonferroni. Sort the k p-values ascending; compare the i-th smallest
@@ -371,8 +370,7 @@ that are false): find the largest i with `p_(i) <= i * alpha / k` and flag all s
 | en / billing | 0.71 | 0.05 | pass | 0.05 | pass |
 
 Use Holm for the block decision and BH for the review queue. A block costs a release; a flag
-costs a reviewer's hour. Holm blocks on two slices; BH sends four to a human, accepting that
-about one in twenty flags is noise.
+costs a reviewer's hour. Holm blocks on two slices. BH sends four to a human. The 5% target bounds the expected false share across runs under independence or suitable positive dependence.
 
 <!-- clip last-passing-rank-pulls-earlier-slices-in -->
 
@@ -668,7 +666,7 @@ of passing.
 
 **Ten slices at 5% each.** A team added harm tests per language and per intent, each at one-sided
 5%, without a correction. An A/A run later measured 41% of champion-against-champion runs
-blocked, close to the expected `1 - 0.95^10 = 40%`. Engineers had learned to rerun blocked gates,
+blocked, close to the independent-test benchmark of `1 - 0.95^10 = 40%`. Engineers had learned to rerun blocked gates,
 which also reran past real regressions. Fix: Holm across slices for blocks, BH for the review
 queue, and a monthly A/A run to measure the false-block rate.
 
@@ -917,7 +915,7 @@ at temperature 0.7, and tested 10 slices (5 languages and 5 document types) for 
 
 | Finding | Effect |
 |---|---|
-| 10 uncorrected harm tests at 5% | Expected `1 - 0.95^10 = 40%` false blocks; A/A measured 41% |
+| 10 uncorrected harm tests at 5% | Independent-test benchmark of `1 - 0.95^10 = 40%` false blocks; A/A measured 41% |
 | Standard error over 15,000 samples, not 3,000 items | Intervals 1.8 times too narrow; noise read as signal in both directions |
 | Point comparison with a stored champion score | Small regressions passed on noise; reruns raised the pass rate |
 | No anchor | Each release judged only against the last one; 14 passes added up to -4.1 points |

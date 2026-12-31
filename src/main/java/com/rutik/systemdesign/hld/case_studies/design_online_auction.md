@@ -297,7 +297,7 @@ Two ordering rules carry the correctness: the owner commits **before** it acknow
 
 ### (b) Proxy Bidding: Second-Price With Increments
 
-eBay calls this **automatic bidding**: "enter the maximum amount you'd like to pay for the item ... We'll bid in increments on your behalf to keep you in the lead but only up to your limit." The increment depends on the current price band. eBay's published table (US site, fetched 2026-11-25):
+eBay calls this **automatic bidding**: "enter the maximum amount you'd like to pay for the item ... We'll bid in increments on your behalf to keep you in the lead but only up to your limit." The minimum next bid uses the current price band. The proxy price uses the band of the losing maximum. eBay's published table (US site, fetched 2026-11-25):
 
 | Current price | Bid increment |
 |---|---|
@@ -418,7 +418,7 @@ public final class CloseRules {
 
 **Whose clock?** A bid is accepted only if the **owner's** `serverNow` is before `ends_at`. The client's countdown is a display. It is computed from the server's `ends_at` plus a measured clock offset, and it can be wrong by the round-trip time. The rule to publish to bidders: "a bid counts if our server receives and sequences it before the end time". This is the only rule that is the same for every bidder and every replay.
 
-**The bid that arrives at T minus 40 ms.** It is in flight when the close timer fires. Both are commands to the same owner, so they are serialized: whichever the owner dequeues first wins. With hard close, a bid sequenced at 18:59:59.960 is accepted and the close at 19:00:00.000 follows it. A bid dequeued after the close is `REJECTED_CLOSED`, even if the bidder pressed the button "in time" on their screen.
+**The bid that arrives at T minus 40 ms.** It is in flight when the close timer fires. The owner processes both commands in order and accepts bids only while the auction is open and its clock is before `ends_at`. With hard close, a bid sequenced at 18:59:59.960 is accepted and the close at 19:00:00.000 follows it. A bid processed at or after the deadline is `REJECTED_CLOSED`, even if the bidder pressed the button "in time" on their screen.
 
 **Close timers.** Two working designs:
 

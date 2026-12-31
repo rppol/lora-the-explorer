@@ -38,7 +38,7 @@ Requirements given in the prompt are typically:
 
 1. One entry point, `NotificationService.submit(Notification)`, dispatches to a channel behind a single `Channel` interface — email, SMS, push, in-app, webhook
 2. Per-user, per-category, per-channel preferences: a user can opt out of `marketing` on `SMS` while staying opted in on `email`
-3. Quiet hours: a user-configured local-time window during which non-critical sends are suppressed, not queued for later
+3. Quiet hours: users configure a time window that suppresses non-critical sends. The demo interprets the window in the JVM's time zone
 4. Templates: a producer sends a `templateId` and a parameter map; the service renders the final text via `{variable}` substitution
 5. Two priority classes: `TRANSACTIONAL` (OTP, payment failure, security alert) — must never be throttled and must never be suppressed by quiet hours; `MARKETING` (promotions, re-engagement) — may be both
 6. Retry with exponential backoff on a transient provider failure, and a dead-letter path once retries are exhausted
@@ -47,7 +47,7 @@ Requirements given in the prompt are typically:
 ### Non-Functional
 
 1. Thread-safe under concurrent `submit()` calls from many producer threads at once
-2. Adding a sixth channel touches zero existing classes (Strategy + Factory, not a `switch` on channel type)
+2. To add a channel, implement the strategy, add a `ChannelType` value, and register an instance in `ChannelFactory`.
 3. A slow or degraded provider on one channel must never delay or block delivery on another channel (bulkhead)
 4. Bounded memory — one throttle bucket per *active* user, not one per notification, not one per all-time user
 5. No duplicate sends on retry, even when the provider's acknowledgement is lost after the message was actually accepted
@@ -153,7 +153,7 @@ classDiagram
     Channel <|.. PushChannel
     Channel <|.. InAppChannel
     Channel <|.. RetryingChannel : decorates
-    ChannelFactory ..> Channel : creates
+    ChannelFactory ..> Channel : returns registered instance
     RetryingChannel "1" o-- "1" RetryPolicy
     NotificationFilter <|.. PreferenceFilter
     NotificationFilter <|.. QuietHoursFilter
@@ -179,8 +179,8 @@ classDiagram
 **Wrong fit**: if every channel needed the *same* retry/backoff/dedup logic duplicated inside it, Strategy alone would scatter that logic four times. That's why retry lives in a Decorator around the strategy, not inside each strategy.
 
 ### 2. Simple Factory — `ChannelFactory`
-**Name it precisely** (same discipline as this section's [RateLimiter](RateLimiter.md#patterns-used)): a static `create(ChannelType)` switching on an enum is a **Simple Factory**, not GoF Factory Method or Abstract Factory — neither of those describes a static switch statement.
-**Why**: centralizes construction so `NotificationService` never does `new EmailChannel()` directly.
+**Name it precisely** (same discipline as this section's [RateLimiter](RateLimiter.md#patterns-used)): a static `create(ChannelType)` is a static lookup in a registry of channel instances.
+**Why**: The registry constructs the channel instances once. `NotificationService` looks up the instance it needs.
 **Wrong fit**: if channel construction needed per-request configuration — a different SendGrid API key per tenant, say — a static factory can't carry that; a small DI container or an `Abstract Factory` per tenant would fit better.
 
 ### 3. Observer — `DeliveryListener`
@@ -208,7 +208,7 @@ classDiagram
 | Throttle scope | Per-user token bucket; `TRANSACTIONAL` bypasses it entirely | Protects each user's own quota from every *other* user's marketing blast, at O(active users) memory | A single global bucket caps total output but does nothing to stop one user's traffic from starving everyone else's — the bucket has no notion of whose request it is |
 | Dispatch | Async — `submit()` filters and throttles synchronously, then hands off to a per-channel `ExecutorService` and returns | A caller gets an immediate accept/reject; the actual provider I/O never runs on the caller's thread | Fully synchronous dispatch would make `submit()`'s latency equal to the slowest provider's, defeating the "fast producer, slow provider" split entirely |
 | Worker pools | One fixed pool **per channel type** | A backlog of slow Twilio calls exhausts only the SMS pool's threads — email keeps sending on its own, untouched pool (the bulkhead) | One shared pool sized for the whole system reintroduces the coupling the bulkhead exists to remove: a burst of slow SMS sends can consume every thread, leaving zero for a perfectly healthy email provider |
-| Idempotency | A `Set<String>` of already-sent idempotency keys, owned by `RetryingChannel`, checked *before* every dispatch | Provider-agnostic: it catches a duplicate whether the provider supports its own dedup (Twilio's `Idempotency-Key` header) or not at all (SendGrid — see Q&A) | Relying only on the provider's own idempotency support fails for SendGrid outright, and even where a provider supports it, that only dedupes one literal retried HTTP request, not two logically-identical `submit()` calls with different notification ids |
+| Idempotency | A `Set<String>` of already-sent idempotency keys, owned by `RetryingChannel`, claimed once before the retry loop | Suppresses repeated submissions to this dispatcher. An internal retry can still duplicate an accepted send | Relying only on the provider's own idempotency support fails for SendGrid outright, and even where a provider supports it, that only dedupes one literal retried HTTP request, not two logically-identical `submit()` calls with different notification ids |
 | Quiet hours vs. transactional | `QuietHoursFilter` checks `priority == TRANSACTIONAL` **first**, before it ever reads the clock | A fraud alert is not a courtesy notification — it must never wait for morning | Checking the clock first and priority second would suppress a genuinely urgent alert during a user's quiet window, which is the one outcome the requirement explicitly forbids |
 | Full-queue drop policy | Not implemented — fixed pools with the default unbounded queue | Named as a cut under the 90-minute clock (see below), not silently skipped | A production `ThreadPoolExecutor` needs an explicit bounded queue and a rejection policy that differs by priority: drop `MARKETING`, escalate or page on-call before dropping `TRANSACTIONAL` |
 
@@ -578,11 +578,11 @@ public final class RetryingChannelBroken implements Channel {
 }
 ```
 
-*Fix:* check the idempotency key before dispatching, so a retry after a lost acknowledgement is a no-op, not a second send.
+*Partial fix:* claim the key before dispatch to block duplicate submissions to this worker. Retrying within the same dispatch after a lost acknowledgement still needs provider deduplication or status confirmation.
 
 ```java
 // FIX: claim the idempotency key BEFORE dispatching. Set.add() is atomic, so two concurrent
-// attempts for the same logical event race safely — exactly one of them actually sends.
+// dispatches for the same logical event cannot both enter the retry loop.
 public final class RetryingChannel implements Channel {
     private final Channel delegate;
     private final RetryPolicy policy;
@@ -709,10 +709,6 @@ public final class NotificationServiceDemo {
             .channel(ChannelType.SMS).template("otp").param("code", "482913").build());
 
         // Marketing burst: capacity 3, so requests 4 and 5 are throttled.
-        // NOTE the varying param. The idempotency key is
-        // userId:category:templateId:params -- five IDENTICAL sends would collapse onto one
-        // key and be dropped by RetryingChannel's dedupe BEFORE the throttle ever saw them.
-        // Five distinct offers is what actually exercises the rate limiter.
         for (int i = 1; i <= 5; i++) {
             service.submit(Notification.builder()
                 .userId("user-88").category("marketing").priority(Priority.MARKETING)
@@ -731,7 +727,7 @@ public final class NotificationServiceDemo {
 }
 ```
 
-**Thread safety, explicitly.** `UserPreferences` uses `ConcurrentHashMap`/`newKeySet()` for lock-free reads on the hot preference-check path. `PerUserThrottle` synchronizes on the *individual user's* bucket object, not a shared lock, so users never contend with each other. `RetryingChannel.sentKeys` is a concurrent set whose `add()` is the atomic check-and-claim that makes the idempotency fix correct under concurrent retries. `Notification.status` is a plain `volatile` field, safe because exactly one thread — the worker that owns that notification through its whole dispatch — ever writes it; other threads (listeners) only read it, and `volatile` is exactly the tool for single-writer, multi-reader visibility. `attempts` is an `AtomicInteger` for the same reason a plain `int` would not be: `nextAttempt()` needs `++` to be a single indivisible operation even though, again, only one thread calls it per notification — the atomic type costs nothing here and removes the need to reason about it.
+**Thread safety, explicitly.** `UserPreferences` uses `ConcurrentHashMap`/`newKeySet()` for lock-free reads on the hot preference-check path. `PerUserThrottle` synchronizes on the *individual user's* bucket object, not a shared lock, so users never contend with each other. `RetryingChannel.sentKeys` is a concurrent set whose `add()` is the atomic check-and-claim that makes the idempotency fix correct under concurrent retries. The submit thread writes the initial status. After handoff, the worker writes delivery states. `volatile` makes those writes visible to readers. `attempts` is an `AtomicInteger` for the same reason a plain `int` would not be: `nextAttempt()` needs `++` to be a single indivisible operation even though, again, only one thread calls it per notification — the atomic type costs nothing here and removes the need to reason about it.
 
 **Time-box note (90-minute round).** First 40 minutes: `Channel` interface, `Notification` + Builder, `EmailChannel`/`SmsChannel`, `ChannelFactory`, and a `main()` that sends one notification end to end with no filters, no throttle, no retry — a trivial path running early, per [§3b's own advice](system_design_problems.md#3b-the-90-minute-machine-coding-round). Minutes 40–70: layer in `UserPreferences` + the two filters, `PerUserThrottle`, and `RetryingChannel` with the idempotency fix — the interview's real signal, since "add retry" or "add quiet hours" is a common live extension. Minutes 70–90: the full `main()` demo above, the dead-letter queue, and naming the cuts out loud: no `WebhookChannel` wiring, no bounded-queue rejection policy, no per-user timezone (uses JVM default), no bucket eviction for idle users. Naming these beats hiding them — see the House Rules in [§3b](system_design_problems.md#3b-the-90-minute-machine-coding-round).
 
@@ -786,9 +782,9 @@ Three `FILTERED` lines come first, all printed on the caller's thread inside `su
 A generous limit for transactional traffic still has a ceiling, and any ceiling means there exists a burst of legitimate security alerts (a credential-stuffing attack triggering many failed-login notifications, say) that exceeds it and gets dropped. `PerUserThrottle.tryAcquire()` checks `priority == Priority.TRANSACTIONAL` and returns `true` immediately, before touching the bucket at all — there is no number of transactional notifications that can exhaust it, because it is never consulted. This is a correctness requirement stated directly in the problem, not a tuning knob, which is why the code path is a bypass rather than a separate, larger bucket.
 
 **Q: Why does `RetryingChannel` check the idempotency key BEFORE dispatching, instead of after a failed send?**
-**Short:** By the time a send fails, the provider may have already accepted it — the check has to happen before that ambiguity exists.
+**Short:** The key claim prevents separate submissions from entering the retry loop for the same notification.
 
-The dangerous case isn't a request that never reached the provider; it's one that reached the provider, was accepted, and then the acknowledgement was lost on the way back — from the caller's side, that looks identical to a request that failed outright, so any decision made *after* the exception is guessing. Claiming the idempotency key with `sentKeys.add()` before the first dispatch attempt removes the guess: a second attempt for the same logical event — whether from this retry loop or a completely separate `submit()` call racing it — finds the key already present and returns immediately instead of dispatching. This is exactly the fix shown against the broken version above, which retries on any exception with no way to tell "lost in transit" from "lost on the way back."
+`sentKeys.add()` claims the key before the loop. A separate submission with that key stops at the claim. Each attempt in the existing loop still calls the provider. If an acknowledgement is lost, use a provider that honors the same key or confirm the send's status before retrying.
 
 **Q: Why is the idempotency key derived from `(userId, category, templateId, params)` instead of `Notification.id()`, which is already unique?**
 **Short:** `id()` is unique to the object, but a retried `submit()` call creates a NEW object for the same logical event.
@@ -800,10 +796,10 @@ If the key were the random `id()`, every retry — including a legitimate produc
 
 `NotificationService`'s constructor allocates one `Executors.newFixedThreadPool(2)` per `ChannelType`, and `submit()` routes a notification to `pools.get(n.channelType())` — the SMS pool's two threads can both be blocked inside `SmsChannel.send()`'s simulated 300ms Twilio round trip (or a real one hung far longer) with zero effect on the two threads dedicated to `EMAIL`, because they are different `ExecutorService` instances with no shared queue. A single shared pool sized for the whole system would reintroduce exactly this coupling: enough slow SMS sends in flight and every thread is busy, so even a perfectly healthy email provider has nothing free to send on.
 
-**Q: SendGrid has no server-side idempotency support, but Twilio does — how does that affect `RetryingChannel`?**
-**Short:** The dedup can't rely on any one provider's feature, so it lives inside `RetryingChannel` itself, ahead of every provider.
+**Q: What does `RetryingChannel` deduplicate across providers?**
+**Short:** RetryingChannel skips duplicate submissions in its local set, but a retry can still duplicate an accepted send.
 
-Twilio accepts an idempotency-key-style header on message creation and returns the original response instead of sending a duplicate on a retried request with the same key, but SendGrid intentionally offers nothing equivalent — retrying a SendGrid call sends a second email, full stop. Because the two providers disagree, `RetryingChannel`'s `sentKeys` check has to be provider-agnostic: it never depends on whether the underlying `Channel` happens to support dedup, so `EmailChannel` (backed by a provider with no idempotency story) gets exactly the same duplicate-prevention guarantee as `SmsChannel` does. Relying on Twilio's own header and skipping the application-level check would work for SMS and silently double-send every retried email.
+`RetryingChannel` checks its local `sentKeys` set once before the retry loop. If a provider accepts a send but the caller sees a failure, the loop calls `send()` again. The local set cannot prevent a duplicate from that retry. Provider-level deduplication requires support on the send operation and reuse of the same key.
 
 **Q: Why does `QuietHoursFilter` still return `true` for a `TRANSACTIONAL` notification at 3am inside the user's configured quiet-hours window?**
 **Short:** The priority check runs first inside the filter, before the clock is ever read, so quiet hours never apply to transactional traffic.
@@ -816,9 +812,9 @@ Twilio accepts an idempotency-key-style header on message creation and returns t
 `synchronized (b)` locks only the specific `Bucket` retrieved for that `userId` — two different users calling `tryAcquire()` at the same instant acquire two different monitors and proceed in parallel, with zero contention between them. A single lock guarding the whole `PerUserThrottle` instance would force every concurrent `submit()` call, across every user, through one serialized critical section, turning a per-user rate check into a global bottleneck under load even though the actual computation touches only one user's state. `computeIfAbsent` itself is what guarantees each user maps to exactly one `Bucket` object for every caller to synchronize on.
 
 **Q: Why is `Notification.status` a plain `volatile` field instead of something guarded by an explicit lock?**
-**Short:** Exactly one thread ever writes it per notification, so `volatile` gives correct visibility without paying for a lock nobody needs.
+**Short:** Volatile makes each status write visible, but a repeated submission of the same object can race with the worker.
 
-A given `Notification` is dispatched to exactly one channel worker thread, and that thread is the only writer of `status` across the entire lifecycle — `submit()`'s thread sets `FILTERED`/`QUEUED`, then the assigned pool thread sets `SENDING`/`SENT`/`FAILED`/`RETRYING`/`DEAD_LETTER`, one at a time, never concurrently with another writer for the same object. `volatile` solves exactly the problem that remains: making sure any other thread reading `status()` — a `DeliveryListener`, a dashboard poll — sees the latest write rather than a stale cached value. Locking would add contention for a race that structurally cannot happen; `volatile` is the correctly-sized tool.
+For one submission, the caller sets `FILTERED` or `QUEUED`. If it queues the notification, the worker can then update its status. A second submission of the same object can write `FILTERED` or `QUEUED` while the first worker is active. `volatile` gives readers visibility, and it cannot enforce a valid sequence of status transitions.
 
 **Q: What happens to a notification whose provider send fails on every retry attempt?**
 **Short:** It lands in `RetryingChannel`'s dead-letter queue with status `DEAD_LETTER`, for a human or an ops process to inspect, not for automatic resubmission.
@@ -826,9 +822,9 @@ A given `Notification` is dispatched to exactly one channel worker thread, and t
 Inside the retry loop, when `attempt == policy.maxAttempts()`, the notification's status is set to `DEAD_LETTER` and the object itself is added to `deadLetterQueue`, then the method returns — no further automatic attempt is made. This is a deliberate terminal state distinct from a transient `FAILED`: `FAILED` means "this one attempt didn't work, try again," while `DEAD_LETTER` means "this notification's retry budget is spent," and conflating the two would either retry forever (never actually give up) or discard the notification with no trace once it stops retrying. In this LLD, `deadLetterQueue()` exposes the queue directly for a caller to drain; in a real deployment that queue is durable storage an ops dashboard or a reprocessing job reads from.
 
 **Q: Why is `ChannelFactory` a Simple Factory rather than GoF Factory Method or Abstract Factory?**
-**Short:** ChannelFactory has one static method that switches on the channel enum; no subclass overrides the choice, and it builds one Channel, not a family.
+**Short:** ChannelFactory.create() returns the existing channel for the requested enum value.
 
-`ChannelFactory.create(ChannelType)` looks up a concrete `Channel` from a static map keyed by an enum — the same shape as `RateLimiterFactory` in [`RateLimiter.md`](RateLimiter.md#patterns-used), which is explicitly named a Simple Factory there for the same reason. GoF's actual Factory Method defers the "what to instantiate" decision to an overridable method on a subclass — nothing here is overridden or subclassed. Abstract Factory produces *families* of related objects together (a UI toolkit's button-and-checkbox pair, for instance) — `ChannelFactory` produces one `Channel` per call, not a family. Calling a static switch "Factory Method" is a precision error worth avoiding out loud in an interview.
+`ChannelFactory.create(ChannelType)` returns a stored channel from the static map. A GoF Factory Method lets a subclass choose a product through an overridable method. An Abstract Factory creates related products as a family.
 
 **Q: Why is retry logic implemented as a `Decorator` around `Channel` instead of inside each channel implementation?**
 **Short:** Retry, backoff, and dedup are identical across every channel — duplicating that logic four times invites four slightly different bugs.
@@ -843,7 +839,7 @@ Google deprecated the legacy FCM HTTP and XMPP APIs in mid-2023 and shut them do
 **Q: How would adding a sixth channel — say, a Slack webhook — touch this design, and which classes stay untouched?**
 **Short:** One new class implementing `Channel`, one line in `ChannelFactory`'s map, and a `ChannelType` enum value — `NotificationService` never changes.
 
-A `SlackChannel implements Channel` handles the Slack-specific HTTP call; `ChannelType` gains a `SLACK` value; `ChannelFactory.REGISTRY` gains one entry. `NotificationService` never references any concrete channel type by name — it looks up `channels.get(n.channelType())` and `pools.get(n.channelType())`, both driven by the enum, so the orchestrator, the filter chain, the throttle, and `RetryingChannel` all work unmodified the instant the new channel is registered. This is the concrete payoff of Strategy plus Simple Factory the "Patterns Used" section claims in the abstract: the extension really is additive, not a `switch` statement growing a new case in three files.
+A `SlackChannel implements Channel` handles the Slack-specific HTTP call; `ChannelType` gains a `SLACK` value; `ChannelFactory.REGISTRY` maps `SLACK` to a `SlackChannel` instance. `NotificationService` never references any concrete channel type by name — it looks up `channels.get(n.channelType())` and `pools.get(n.channelType())`, both driven by the enum, so the orchestrator, the filter chain, the throttle, and `RetryingChannel` all work unmodified the instant the new channel is registered. This is the concrete payoff of Strategy plus Simple Factory the "Patterns Used" section claims in the abstract: the extension really is additive, not a `switch` statement growing a new case in three files.
 
 **Q: Why do both a preference opt-out and a throttle drop terminate at the same `FILTERED` status, even though they're checked in different places?**
 **Short:** Neither is a provider failure and neither should ever retry, so they share the one terminal state that means exactly that.

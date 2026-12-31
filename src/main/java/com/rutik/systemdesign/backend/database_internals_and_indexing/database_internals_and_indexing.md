@@ -80,7 +80,7 @@ Leaf nodes (linked list):
 
 Finding row with key=45:
   Root: 45 >= 30, 45 < 60 → go to middle child
-  Internal: 45 >= 40, 45 < 50 → go to [40|50] child
+  Internal: 45 >= 40, 45 < 50 → go to the leaf for [40, 50)
   Leaf: scan for key=45 → found
   → pointer to row in heap file
 

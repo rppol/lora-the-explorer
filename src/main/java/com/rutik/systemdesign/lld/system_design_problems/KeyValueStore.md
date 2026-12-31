@@ -39,7 +39,7 @@ This is a common machine-coding round (sometimes phrased as "implement Redis-lik
 5. Two sessions that read and then write the same key concurrently must not both succeed silently (no lost update).
 
 ### Non-Functional
-1. `get` and `set` in O(1) average; commit in O(k) for k keys written; expiry sweep O(log n) per expired key.
+1. `get` and non-TTL `set` take O(1) on average. Commit validates each recorded version and applies each write in expected O(1) per key, plus heap insertion for each TTL write; An expiry sweep costs O(log(H + 1)) per popped deadline for H heap entries, including stale ones.
 2. Thread-safe across sessions; each session is used by one thread at a time.
 3. Expired keys must not grow memory without bound: something must eventually remove them.
 4. Deterministic tests: time comes from an injected clock, not `System.nanoTime()` directly.
@@ -142,7 +142,7 @@ Layer lookups are O(depth), and real nesting depth is small (rarely above 3), so
 |----------|---------------------|-----|-------|
 | Lazy only (check on read) | Grows forever for keys never read again | None extra | Leaks under write-once keys such as session tokens |
 | Active scan of every key | Bounded | O(n) per scan | Too slow at millions of keys |
-| **Lazy + min-heap of deadlines (chosen)** | Bounded | O(log n) per expired key | Heap entries for overwritten keys are skipped by version |
+| **Lazy + min-heap of deadlines (chosen)** | Due entries drain during sweeps | O(log(H + 1)) per popped deadline |  Heap entries for overwritten keys are skipped by version |
 | Lazy + random sampling (Redis) | Bounded statistically | Bounded per cycle | Redis samples 20 keys with a TTL per loop, runs the cycle 10 times per second (`hz 10`), and repeats while more than 10% of a sample was expired (`active-expire-effort 1`, the default) |
 | Hashed timer wheel | Bounded | O(1) per tick | Best for millions of short, similar TTLs; coarser precision |
 
@@ -157,7 +157,7 @@ Between sessions the design gives read committed for single reads, plus first-co
 
 ### One store-wide lock
 
-All commits take one `ReentrantReadWriteLock` write lock. That is simple and correct, and commits are short (O(k) map puts). Reads take the read lock and run in parallel. The ceiling is commit throughput on many cores; striping the map into N segments with per-segment locks, acquired in segment order at commit to avoid deadlock, is the next step.
+All commits take one `ReentrantReadWriteLock` write lock. That is simple and correct, and commits are short (one version check per tracked key and one update per written key, plus TTL inserts). Reads take the read lock and run in parallel. The ceiling is commit throughput on many cores; striping the map into N segments with per-segment locks, acquired in segment order at commit to avoid deadlock, is the next step.
 
 ---
 
@@ -339,7 +339,7 @@ With per-key versions, a key at version 1 that is deleted and re-created starts 
 **Q: Why combine lazy expiry with an active sweep?**
 **Short:** Lazy expiry alone never frees keys that are never read again, such as session tokens, so memory grows; a sweep removes them without scanning every key.
 
-Lazy expiry checks the deadline on `get` and hides the key, which is cheap and exact for keys that are read. A write-once key that is never read stays in memory forever. The sweep pops deadlines from a min-heap until it reaches one in the future, which costs O(log n) per expired key and nothing for live keys. Redis uses lazy expiry plus a sampling cycle instead of a heap, to keep per-key memory lower.
+Lazy expiry checks the deadline on `get` and hides the key, which is cheap and exact for keys that are read. A write-once key that is never read stays in memory forever. The sweep pops deadlines from a min-heap until it reaches one in the future, which costs O(log(H + 1)) per popped deadline for a heap of H entries. Some popped deadlines are stale and remove no key. Redis uses lazy expiry plus a sampling cycle instead of a heap, to keep per-key memory lower.
 
 **Q: What happens to the heap when a key with a TTL is overwritten?**
 **Short:** The old heap entry stays; each entry carries the version it was created for, and the sweep skips any entry whose version no longer matches the stored one.
@@ -384,6 +384,6 @@ The commit path writes one log record per transaction (all keys, values, deadlin
 **Q: Which data structure would you use to support `scan(prefix)` or range queries?**
 **Short:** A sorted map such as ConcurrentSkipListMap or a B-tree, which gives O(log n) lookups and ordered iteration, instead of a HashMap.
 
-`HashMap` has no order, so a prefix scan reads every key. `ConcurrentSkipListMap.subMap(prefix, prefix + Character.MAX_VALUE)` returns the range directly and supports lock-free concurrent reads. Point operations become O(log n) instead of O(1), so choose it only if range queries are a real requirement. Persistent stores use B-trees (bbolt, LMDB) or LSM-trees (RocksDB) for the same reason.
+`HashMap` has no order, so a prefix scan reads every key. Iterate `ConcurrentSkipListMap.tailMap(prefix, true)` and stop at the first key that does not start with the prefix. This includes keys whose next character is `Character.MAX_VALUE`. Point operations become O(log n) instead of O(1), so choose it only if range queries are a real requirement. Persistent stores use B-trees (bbolt, LMDB) or LSM-trees (RocksDB) for the same reason.
 
 ---

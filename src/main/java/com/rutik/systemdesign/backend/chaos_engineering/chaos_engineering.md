@@ -418,11 +418,11 @@ This converts an argument about risk appetite into an arithmetic check that anyo
       cost = f x D = 0.05 x 10                  = 0.5 error-minutes
       burn = 0.5 / 43.2                         = 1.16% of the month
 
-    the section 10 incident (50% of services, down 2 hours)
-      cost = 0.50 x 120                         = 60 error-minutes
-      burn = 60 / 43.2                          = 138.9% of the month
+    the section 10 incident (50% of services stopped, full outage for 2 hours)
+      cost = 1.00 x 120                         = 120 error-minutes
+      burn = 120 / 43.2                         = 277.8% of the month
 
-The first run is affordable — you could execute it roughly 86 times in a month and still meet the SLO. The second was never an experiment; at 138.9% it spent the entire month's budget and then some in a single Friday afternoon, which is why it reads as an outage in the postmortem rather than as a learning exercise. Run this two-line calculation in the approval step, and treat any experiment above roughly 5% of the remaining budget as needing a smaller `f` or a shorter `D`.
+The first run is affordable — you could execute it roughly 86 times in a month and still meet the SLO. The second was never an experiment; at 277.8% it spent the entire month's budget and then some in a single Friday afternoon, which is why it reads as an outage in the postmortem rather than as a learning exercise. Run this two-line calculation in the approval step, and treat any experiment above roughly 5% of the remaining budget as needing a smaller `f` or a shorter `D`.
 
 ---
 
@@ -631,7 +631,7 @@ burn = cost / budget
   D          = fault window duration, in minutes
 ```
 
-**What the formula is telling you.** "A rejected hypothesis is worth the price when the experiment's error-minutes are a rounding error next to the outage it predicts — and here the same failure in production would have cost 30 times more."
+**What the formula is telling you.** "A rejected hypothesis is worth the price when the experiment's error-minutes are a rounding error next to the outage it predicts — and here the same failure in production would have cost 12 times as much."
 
 The value of a chaos experiment is not the incident it caused; it is the incident it priced. Putting both on the same error-minute scale is what justifies the practice to the people who approve it.
 

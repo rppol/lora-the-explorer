@@ -158,11 +158,9 @@ P(correct)     = P(category right) x P(tool right | category right)
                    P(tool|category) = 0.90
                    P(correct)       = 0.94 x 0.90 = 0.846   ->  ~85%
 
-  0.94 alone looks fine. 0.90 alone looks fine.
-  Chained, they land below either one.
 ```
 
-That `0.846` is the ~85% recall reported in the Section 8 table, and the multiplication is exactly why the note there says category assignment errors "eliminate the correct tool entirely" — no amount of skill at step 2 recovers a wrong step 1.
+With all tools in the chosen category visible, recall is 94%. The product, 84.6%, is final selection accuracy in this example.
 
 ### 4.4 Tool routing classifier
 
@@ -197,8 +195,8 @@ search by default) and expands them into full definitions inline. Two variants
 exist: `tool_search_tool_regex_20251119`, where the model writes Python
 `re.search()` patterns (200-character limit), and `tool_search_tool_bm25_20251119`,
 where it writes natural-language queries (500-character limit). Both search names,
-descriptions, argument names and argument descriptions — the same four fields
-`embedding_text()` concatenates in 6.2.
+descriptions, argument names, and argument descriptions. The local helper in
+Section 6.2 uses tool names, tool descriptions, and parameter names.
 
 Three constraints are worth memorising, because each is a 400 or a silent
 regression. At least one tool must stay non-deferred, so deferring everything
@@ -454,7 +452,10 @@ class Tool:
         return f"{self.name}: {self.description}. Parameters: {', '.join(param_names)}"
 
     def schema_hash(self) -> str:
-        payload = json.dumps(self.parameters, sort_keys=True)
+        payload = json.dumps(
+            {"description": self.description, "parameters": self.parameters},
+            sort_keys=True,
+        )
         return hashlib.sha256(payload.encode()).hexdigest()[:12]
 
 
@@ -503,7 +504,7 @@ class ToolRegistry:
         q_norm = q_norm.astype(np.float32)
 
         scores, indices = self.index.search(q_norm, k)
-        retrieved = [self.tools[i] for i in indices[0] if i < len(self.tools)]
+        retrieved = [self.tools[i] for i in indices[0] if 0 <= i < len(self.tools)]
         return retrieved
 
     def retrieve_as_openai_functions(self, query: str, k: int = 10) -> list[dict[str, Any]]:
@@ -721,12 +722,6 @@ def select_tools_hybrid(
 ### 6.4 Schema versioning and drift detection
 
 ```python
-import hashlib, json
-
-def compute_schema_fingerprint(tool: Tool) -> str:
-    canonical = json.dumps(tool.parameters, sort_keys=True)
-    return hashlib.sha256(canonical.encode()).hexdigest()[:16]
-
 class VersionedToolRegistry(ToolRegistry):
     def __init__(self) -> None:
         super().__init__()
@@ -734,16 +729,15 @@ class VersionedToolRegistry(ToolRegistry):
 
     def register(self, tools: list[Tool]) -> None:
         super().register(tools)
-        self._fingerprints = {t.name: compute_schema_fingerprint(t) for t in tools}
+        self._fingerprints = {t.name: t.schema_hash() for t in tools}
 
     def detect_drift(self, live_tools: list[Tool]) -> list[str]:
-        """Return names of tools whose schema has changed since last index build."""
-        drifted = []
-        for t in live_tools:
-            fp = compute_schema_fingerprint(t)
-            if self._fingerprints.get(t.name) != fp:
-                drifted.append(t.name)
-        return drifted
+        """Return names of tools added, changed, or removed since last index build."""
+        live = {t.name: t.schema_hash() for t in live_tools}
+        return sorted(
+            name for name in live.keys() | self._fingerprints.keys()
+            if live.get(name) != self._fingerprints.get(name)
+        )
 ```
 
 ---
@@ -806,7 +800,7 @@ The gap between 96.5% and 82% is the tell: a fixed overhead rides along on every
 
 Notes:
 - Recall is the probability the correct tool appears in the retrieved set. The Recall@10 column holds **illustrative** figures used consistently throughout this file — the token-cost and latency columns are computable, recall is not; measure it on your own catalogue.
-- Hierarchical menu recall is lower because category assignment errors eliminate the correct tool entirely.
+- The hierarchical menu figure is a separate estimate, not the 84.6% final selection accuracy of the Section 4.3 example. Category assignment errors lower it because they eliminate the correct tool.
 - Hybrid achieves highest recall by using two independent filtering signals.
 
 ### Decoding the token-cost column
@@ -836,7 +830,7 @@ dollars_call = tool_tokens x price_per_token
   Naive -> RAG:  150,000 - 3,000 = 147,000 tokens saved = 98.0% of the block
 ```
 
-The hybrid row in the table reads ~2.5K rather than the 2,400 computed here because the classifier stage adds its own small prompt. Note the shape of the two columns: latency is *additive* (a fixed 5–15ms for FAISS) while cost is *multiplicative*. Spending 15ms once to delete 98% of the tool block is why the RAG row dominates the naive row on every axis except implementation effort.
+The hybrid row includes the classifier prompt. In this example, RAG cuts tool tokens by 98% and adds 5 to 15ms of retrieval latency. It can omit the correct tool, which a full listing always includes.
 
 Schema-design factors, ordered by the leverage practitioners consistently report. The
 directions are robust; the magnitudes are not published numbers, so run an ablation on
@@ -1063,8 +1057,8 @@ Reach for the provider's version first: it deletes the retrieval layer entirely 
 The prompt cache matches the prefix byte for byte in the order `tools`, `system`, `messages`, so editing `tools` on turn 30 re-bills the whole conversation at the uncached rate. On the Claude API, a mid-conversation `role: "system"` message with `tool_addition` or `tool_removal` blocks changes availability from that point on while `tools` stays the same. A reference add (beta `mid-conversation-tool-changes-2026-07-01`) names a tool already declared, usually with `defer_loading: true`; an inline add (beta `inline-tools-2026-09-15`) carries the full definition, which also covers schema changes and server-tool version bumps. Keep one non-deferred tool in `tools` so the first inline definition does not change the start of the prompt. The general rule is that a long agent conversation should be append-only: instructions, effort, and tools all change through new messages, not edits.
 
 **Q: What is schema drift and how do you detect it at runtime?**
-**Short:** Fingerprint each tool's parameter schema and recompute it on deploy to detect a stale embedding index.
-Schema drift occurs when a tool's parameter structure or description changes after the FAISS index was built, making the stored embedding stale. Detect it by storing a SHA-256 fingerprint of each tool's parameter JSON at index build time. On each deployment, recompute fingerprints and compare; rebuild the index for any drifted tool.
+**Short:** Fingerprint each tool's description and parameters, then compare on deploy to detect a stale embedding index.
+Schema drift occurs when a tool's parameter structure or description changes after the FAISS index was built, making the stored embedding stale. Detect it by storing a SHA-256 fingerprint of each tool's description and parameters at index build time. On each deployment, recompute fingerprints and compare; rebuild the index for any drifted tool.
 
 **Q: How does a hierarchical menu approach reduce token consumption?**
 **Short:** A two-level category-then-tool menu cuts per-selection tokens roughly sevenfold versus listing every tool at once.
@@ -1162,7 +1156,7 @@ flowchart TD
 
 3. Token budget: 12 retrieved tools x 280 tokens = 3360 tool tokens per call. Total prompt: ~4500 tokens with system prompt and user message. Cost: $0.011 per call (vs $0.27 naive). Savings: 96%.
 
-4. Fallback: if classifier confidence score < 0.5 for all categories, skip classifier and run RAG across full 380-tool catalogue (k=15). This handles out-of-distribution queries at 96% token overhead instead of 100%.
+4. Fallback: if classifier confidence score < 0.5 for all categories, skip classifier and run RAG across full 380-tool catalogue (k=15). The fallback uses 4,200 tool tokens, 25% more than the normal route. With the same fixed tokens, the full prompt rises to about 5,340 tokens, an increase of 18.7%.
 
 5. Schema drift monitoring: on every GitHub Actions deploy, a CI step recomputes schema fingerprints for all 380 tools and compares against the stored fingerprint manifest. Any drift triggers index rebuild before deploy completes.
 
@@ -1207,7 +1201,7 @@ index_bytes   = N x D x 4                      4 bytes per float32
                     FAISS keeps       12 / 380 =  3.2% of tools
 ```
 
-**Why Recall@12 of 96.4% can beat a 94.2% classifier.** Chained stages normally multiply, and `0.942 x 0.99 = 0.933` would cap recall *below* the classifier's own accuracy. It does not here because of design decision 4: when no category clears 0.5 confidence, the classifier is bypassed and RAG runs across all 380 tools. That escape hatch converts the chain from a product into a union, and it is worth `0.964 / 0.942 = 1.023x` the recall the classifier could reach alone. Delete the fallback and Recall@12 drops to roughly 93%.
+The 96.4% Recall@12 result includes fallback queries, scored on the first 12 of their 15 tools. When no category clears the confidence threshold, retrieval searches all 380 tools. Measure recall with fallback off to learn how many correct tools this recovers.
 
 **Lessons Learned**
 

@@ -672,4 +672,4 @@ ALTER TABLE orders DROP COLUMN customer_name;
 - After full rollout: writes to `buyer_name` only
 - V23/V24 deployed: `customer_name` index and column dropped
 
-**Outcome**: Zero downtime. 200M rows backfilled over 28 hours using a background job. No table locks taken during business hours. Entire migration completed over 2 weeks with full rollback capability at each step.
+**Outcome**: Zero downtime. 200M rows backfilled over 28 hours using a background job. No table locks taken during business hours. The migration took two weeks. After V24, restoring `customer_name` requires a reverse migration and a policy for values longer than 100 characters.

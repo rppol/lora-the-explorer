@@ -2,7 +2,7 @@
 
 > Cross-Cutting Primitive — DevOps Case Studies · Difficulty: Advanced
 
-> **Version anchor (2026-11-25).** **Cilium 1.20** (latest patch 1.20.5, 2026-11-17) is the ClusterMesh reference; ClusterMesh needs a unique cluster ID (1-255 by default) and non-overlapping Pod CIDRs per cluster. **Gateway API v1.7.0** (2026-10-29) is current. Each public IPv4 address on AWS costs $0.005 per hour, one reason IPv6 Pod CIDRs (see [ipv6_and_dual_stack](../../kubernetes_networking/ipv6_and_dual_stack.md)) avoid overlap problems entirely. Fleet placement and Cluster API are in [multi_cluster_and_fleet_management](../../multi_cluster_and_fleet_management/multi_cluster_and_fleet_management.md).
+> **Version anchor (2026-11-25).** **Cilium 1.20** (latest patch 1.20.5, 2026-11-17) is the ClusterMesh reference; ClusterMesh needs a unique cluster ID (1-255 by default) and non-overlapping Pod CIDRs per cluster. **Gateway API v1.7.0** (2026-10-29) is current. Each public IPv4 address on AWS costs $0.005 per hour, and the larger IPv6 address space makes distinct [IPv6 Pod CIDRs](../../kubernetes_networking/ipv6_and_dual_stack.md) easier to assign. Fleet placement and Cluster API are in [multi_cluster_and_fleet_management](../../multi_cluster_and_fleet_management/multi_cluster_and_fleet_management.md).
 
 ---
 
@@ -30,7 +30,7 @@ The dominant implementations are service-mesh-based (Cilium Cluster Mesh at the 
 
 ## 3. Core Principles
 
-1. **Non-overlapping CIDRs are a prerequisite, not a detail.** Pod, Service, and node CIDRs must be globally unique across clusters that will route to each other (unless you deliberately add NAT/egress-gateway translation, which adds latency and complexity).
+1. **Non-overlapping CIDRs are a prerequisite, not a detail.** Use distinct Pod, Service, and node CIDRs across clusters that route directly to one another. To connect networks that overlap, use a separate gateway design with address translation.
 2. **Clusters stay independent failure domains.** The whole point is blast-radius containment: a control-plane outage or bad rollout in cluster A must not take down cluster B. Avoid designs that create a shared single point of failure (one global control plane).
 3. **Discovery must be explicit and namespaced.** A Service is not globally visible by default; you export it (`ServiceExport`) and it becomes importable, scoped to a clusterset. Implicit global exposure is a security footgun.
 4. **Locality-aware routing first, failover second.** Prefer endpoints in the same zone, then same region, then remote — both for latency and to avoid cross-region cost. Spill to remote only on local unavailability.
@@ -50,7 +50,7 @@ The dominant implementations are service-mesh-based (Cilium Cluster Mesh at the 
 
 **Connectivity architectures:**
 - **Flat L3 (Submariner, Cilium Cluster Mesh tunneling)** — pods route directly to remote pod IPs via encrypted tunnels (IPsec/WireGuard/VXLAN or native routing). Requires non-overlapping CIDRs.
-- **Cilium Cluster Mesh** — connects clusters at the eBPF/CNI layer; global Services, identity-aware policy, and pod-to-pod across clusters with low overhead. Needs unique pod CIDRs and a shared cluster ID per cluster.
+- **Cilium Cluster Mesh** — connects clusters at the eBPF/CNI layer; global Services, identity-aware policy, and pod-to-pod across clusters with low overhead. Needs unique pod CIDRs and a unique cluster ID for each cluster.
 - **Istio multi-primary** — every cluster runs a full Istiod control plane; symmetric, resilient (no shared control plane SPOF). East-west gateways bridge clusters; endpoints discovered across clusters.
 - **Istio primary-remote** — one cluster's Istiod controls remote clusters that have no local control plane; cheaper but the primary is a dependency.
 
@@ -112,7 +112,7 @@ flowchart LR
 
 ## 6. How It Works — Detailed Mechanics
 
-**Step 1 — Plan non-overlapping CIDRs.** Allocate distinct pod, Service, and node ranges per cluster *before* provisioning. Example: Cluster A pod `10.10.0.0/16`, Service `10.96.0.0/12`; Cluster B pod `10.20.0.0/16`, Service `10.112.0.0/12`. Overlap here is unrecoverable without redeploying the CNI.
+**Step 1. Plan non-overlapping CIDRs.** Allocate distinct pod, Service, and node ranges per cluster *before* provisioning. Example: Cluster A pod `10.10.0.0/16`, Service `10.96.0.0/12`; Cluster B pod `10.20.0.0/16`, Service `10.112.0.0/12`. For Cilium Cluster Mesh, change any overlapping Pod CIDRs before connecting the clusters. A separate gateway design can translate overlapping addresses for traffic that crosses the gateway.
 
 **Step 2 — Establish a shared trust root.** Issue each cluster's intermediate CA from a common root so workload mTLS certs are mutually verifiable. In Istio, plant the same root in each cluster's `cacerts` secret; in Cilium Cluster Mesh, the shared CA backs cross-cluster identities.
 
@@ -292,7 +292,7 @@ End-to-end: a user hits the global LB → lands in the nearest region's cluster 
 - Cross-region cost would dominate because your call graph is chatty and not cleanly partitionable by region.
 
 **Do NOT mesh clusters when:**
-- Their pod/Service CIDRs overlap and you cannot re-IP — fix addressing first or you are building on sand.
+- Their pod or Service CIDRs overlap and you cannot change the ranges or translate addresses.
 - There is no shared trust root and no path to one — cross-cluster mTLS will not authenticate.
 - The "need" is really just HA within one region, which an additional AZ in a single cluster solves more cheaply.
 
@@ -384,7 +384,7 @@ Comparison of global-LB strategies:
 Single clusters hit practical ceilings (~5000 nodes, ~110 pods/node, ~150k pods) where etcd and the API server strain, and one cluster is one blast radius — a bad upgrade or noisy tenant affects everything. Multi-cluster gives independent failure domains, regional latency-local serving, and hard tenant isolation. You trade those benefits for substantial networking and operational complexity.
 
 **Q: What is the pod CIDR overlap problem and how do you solve it?**
-If two clusters use overlapping pod CIDRs (e.g. both `10.0.0.0/16`), a pod IP is ambiguous and packets cannot be routed between clusters. The clean fix is allocating globally-unique, non-overlapping ranges per cluster *before* provisioning the CNI, since changing it later means redeploying networking. If re-IPing is impossible, you can add an egress-gateway/NAT translation layer, but that adds latency and complexity.
+If two clusters use overlapping pod CIDRs (e.g. both `10.0.0.0/16`), a pod IP is ambiguous and packets cannot be routed between clusters. The clean fix is allocating globally-unique, non-overlapping ranges per cluster *before* provisioning the CNI, since changing it later means redeploying networking. If you cannot change the addresses, a separate gateway design can translate traffic that crosses the gateway. Cilium Cluster Mesh still requires distinct Pod CIDRs.
 
 **Q: Compare Cilium Cluster Mesh and Istio multi-primary for cross-cluster connectivity.**
 Cilium Cluster Mesh works at the eBPF/CNI layer with no sidecar, giving low-overhead L3/L4 cross-cluster routing and identity-aware policy; Istio multi-primary works at L7 with a full Istiod per cluster and east-west gateways, giving rich traffic management and observability at the cost of a sidecar per pod — or, in ambient mode, a per-node ztunnel plus optional waypoint proxies. Both avoid a control-plane SPOF. Choose Cilium for raw connectivity and policy efficiency, Istio when you need L7 routing, retries, and fine-grained traffic shifting.

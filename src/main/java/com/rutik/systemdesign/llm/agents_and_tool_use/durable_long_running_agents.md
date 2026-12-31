@@ -15,7 +15,7 @@ See also: [Agent Harness Engineering](../agent_harness_engineering/agent_harness
 
 **One-line analogy**: A durable agent is like a paper invoice flowing between desks — even if someone gets sick (process crash), the work continues from where they left off because the paper has all the state on it.
 
-**Mental model**: Think of agent execution as a series of small steps, each writing its result to permanent storage before announcing "done". If the process crashes between steps, on restart we resume from the last checkpoint — never re-execute completed work, never lose in-flight tool results. The agent becomes "event-sourced" — the conversation history IS the state, persisted durably.
+**Mental model**: Think of agent execution as a series of small steps, each writing its result to permanent storage before announcing "done". If the process crashes between steps, the worker resumes from the last checkpoint and reuses recorded results. A crash before it saves a tool result can cause another external call. The agent becomes "event-sourced" — the conversation history IS the state, persisted durably.
 
 **Why it matters**: Production agents face mortality constantly — OOM kills from large contexts, deployment restarts (rolling updates), spot instance preemption, accidental kills. For agents that take >5 minutes, the probability of a crash during execution becomes non-trivial. Without durability, every crash means losing work and money (re-running an agent that already spent $2 in tokens).
 
@@ -110,14 +110,12 @@ Temporal Workflow Execution
   Continues from Activity 3
 ```
 
-**In plain terms.** "How much work a crash destroys is not a property of your crash rate — it is the distance back to your last checkpoint, and checkpointing every step drives that distance to zero."
-
-The two diagrams above differ in exactly one quantity: work redone after restart. With checkpoints every `k` steps and a crash landing uniformly at random, you re-execute `(k-1)/2` steps on average.
+A crash loses the time spent since the last checkpoint. For equal-length steps and a crash uniform in time, each checkpoint interval loses half its duration on average. Weight each interval by its share of the run.
 
 | Symbol | What it is |
 |--------|------------|
 | `k` | Steps between checkpoints. `k = 1` is per-step checkpointing |
-| `(k-1)/2` | Average steps redone after a crash. Zero when `k = 1` |
+| `k/2` | Average work lost in a full interval, in step equivalents including the partial step |
 | `p` | Probability a given run is interrupted. The Section 14 agent measured `5%` |
 | `T` | Total run length. `32` minutes average for that same agent |
 | `p x (redo time)` | Expected wasted minutes per run — what durability actually buys back |
@@ -125,16 +123,16 @@ The two diagrams above differ in exactly one quantity: work redone after restart
 **Walk one example.** The patent agent from Section 14: `T = 32` min, `p = 5%`, roughly 24 steps, so about `32 / 24 = 1.33` min per step:
 
 ```
-  checkpoint every k    steps redone (avg)   minutes redone   expected loss/run
+  checkpoint every k    step equivalents     minutes redone   expected loss/run
   ------------------    ------------------   --------------   -----------------
   never (k = all)             12.0               16.00           0.05 x 16.00
                                                                   = 0.800 min
   k = 10                       4.5                6.00           = 0.300 min
-  k = 5                        2.0                2.67           = 0.133 min
-  k = 1 (per step)             0.0                0.00           = 0.000 min
+  k = 5                        2.42               3.22           = 0.161 min
+  k = 1 (per step)             0.5                0.67           = 0.033 min
 ```
 
-The "never" row is the diagram's first case: a crash at Step 4 sends you back to Step 1, and averaged over a uniformly-timed crash you lose half the run, `T/2 = 16` minutes. Note that `p` scales the whole column but changes no ranking — halving your crash rate halves the loss, while checkpointing every step eliminates it entirely. This is why the case study reports "5% baseline -> 0%" rather than "5% -> 2%": Temporal did not make crashes rarer, it made them free.
+Without checkpoints, a uniformly timed crash loses half the run on average. With per-step checkpoints, a crash can still lose part of the active step.
 
 **Why replay is not re-execution.** The Temporal panel says the new worker "replays events 1, 2 (no re-execution of activities)". Replay walks the event log to rebuild in-memory state, reading recorded results instead of calling the tools again. Without that distinction the checkpoint would be worthless for anything with side effects — Worker B would resend every email Worker A already sent, which is exactly the Pitfall 2 failure below.
 
@@ -190,19 +188,19 @@ async def agent_step(state: AgentState) -> dict:
     )
     
     cost_delta = (
-        resp.usage.input_tokens * 3e-6 + resp.usage.output_tokens * 15e-6
+        resp.usage.input_tokens * 2e-6 + resp.usage.output_tokens * 10e-6
     )
     
     return {
         "messages": [{"role": "assistant", "content": resp.content}],
-        "cost_usd": cost_delta,  # Accumulates via operator.add if changed to list
-        "iteration": 1,
+        "cost_usd": state["cost_usd"] + cost_delta,
+        "iteration": state["iteration"] + 1,
     }
 
 
 async def check_budget(state: AgentState) -> str:
     """Routing: stop if budget exceeded or done."""
-    if state["cost_usd"] > 5.00:
+    if state["cost_usd"] >= 5.00:
         return END
     if state["iteration"] >= 50:
         return END
@@ -314,7 +312,7 @@ async def execute_tool(tool_name: str, tool_input: dict, idempotency_key: str) -
     if cached:
         return cached
     
-    result = await TOOLS[tool_name](**tool_input)
+    result = await TOOLS[tool_name](**tool_input, idempotency_key=idempotency_key)
     await cache.set(idempotency_key, result, ttl=86400)
     return result
 
@@ -327,7 +325,7 @@ class DurableAgentWorkflow:
         cost = 0.0
         
         for iteration in range(50):
-            if cost > 5.0:
+            if cost >= 5.0:
                 return f"Budget exceeded: ${cost:.2f}"
             
             resp = await workflow.execute_activity(
@@ -335,6 +333,8 @@ class DurableAgentWorkflow:
                 start_to_close_timeout=timedelta(seconds=120),
                 retry_policy=RetryPolicy(maximum_attempts=3),
             )
+            usage = resp["usage"]
+            cost += usage["input_tokens"] * 2e-6 + usage["output_tokens"] * 10e-6
             messages.append({"role": "assistant", "content": resp["content"]})
             
             tool_uses = [b for b in resp["content"] if b["type"] == "tool_use"]
@@ -382,14 +382,14 @@ class DurableAgentWorkflow:
 ```
   per-attempt p    fails as 1-p    (1-p)^3     effective = 1 - (1-p)^3
   -------------    ------------    --------    -----------------------
-      0.95            0.05         0.000125           0.99987
+      0.95            0.05         0.000125           0.99988
       0.90            0.10         0.001              0.99900
       0.70            0.30         0.027              0.97300
 
   Read the 0.90 row: a 1-in-10 flaky call becomes 1-in-1,000 with 3 attempts.
 ```
 
-**What exponential backoff adds, and its cost.** Retries only help if the failures are *independent*; immediate retries against a rate-limited or overloaded API are highly correlated, so the third attempt fails for the same reason as the first and the `(1-p)^3` model collapses. Backoff decorrelates them by spacing attempts out — doubling each time, `1 + 2 + 4 = 7` seconds of added latency in the worst case here. That 7 seconds is the price of the three-nines column above, and it is why `start_to_close_timeout=timedelta(seconds=120)` must be set generously enough to contain both the call and its backoff waits, or the timeout fires before the retries can pay off.
+**What exponential backoff adds, and its cost.** Retries only help if the failures are *independent*; immediate retries against a rate-limited or overloaded API are highly correlated, so the third attempt fails for the same reason as the first and the `(1-p)^3` model collapses. Backoff spaces out attempts. Three attempts use delays of 1s and 2s, for 3s of total wait. Start-to-Close limits each attempt. Schedule-to-Close limits the entire activity, including retries and waits.
 
 ---
 
@@ -589,7 +589,7 @@ Processes die — from OOM kills, deployments, spot termination, network failure
 
 **Q: What does idempotency mean for an agent tool call and why is it required?**
 **Short:** Idempotency ensures a retried tool call produces the same result as one call, preventing duplicate emails or charges.
-Idempotency means executing a tool call twice produces the same result as executing once. Required because durable systems (Temporal, Inngest) may retry tool activities if the worker crashes mid-execution. Non-idempotent tools (send email, charge card, create record) cause duplicates on retry. Solution: use idempotency keys (unique per logical call), check key before execution, cache results by key.
+Idempotency means executing a tool call twice produces the same result as executing once. Required because durable systems (Temporal, Inngest) may retry tool activities if the worker crashes mid-execution. Non-idempotent tools (send email, charge card, create record) cause duplicates on retry. Solution: use idempotency keys (unique per logical call), check key before execution, cache results by key, and pass the key to the external API, because a crash before the cache write repeats the call.
 
 **Q: How does LangGraph's checkpointing work?**
 **Short:** LangGraph's checkpointer saves full state at every node transition, keyed by thread_id, so a None-input call resumes it.
@@ -677,14 +677,14 @@ The server terminates the workflow: Temporal caps a single Workflow Execution at
 **Architecture**:
 - Temporal workflow per patent application
 - Activities: extract_claims, search_prior_art (USPTO), search_prior_art (Google), search_academic, summarize_finding, generate_opinion
-- Each LLM call: max 3 retries with exponential backoff
+- Each LLM call: max 3 total attempts with exponential backoff
 - Idempotency keys: `{workflow_id}:{activity_name}:{input_hash}` — caches results across retries
 - Context compaction triggered at 140K tokens (70% of 200K)
 - Cost cap: $5/workflow (terminates gracefully if exceeded, attorney can extend)
 - Human-in-the-loop signal: attorney can inject "focus on novelty" or "skip US prior art" mid-execution
 
 **Results**:
-- Lost work due to crashes: 5% baseline → 0% after Temporal
+- Work saved by Temporal: completed activities with results in the event history survive worker crashes
 - Average completion time: 32 minutes
 - Cost per patent: $1.40 average
 - Deploys during workflow execution: ~10/day, zero workflow losses
@@ -709,23 +709,21 @@ Two of this architecture's constants are the same arithmetic seen from opposite 
 | `f` | Tokens each agent iteration adds to context |
 | `W / f` | Iterations until the window is full with no compaction |
 
-**Walk one example.** Lesson 2 says uncompacted workflows hit the context limit at iteration 35, and compaction triggers at 140K — divide one by the other:
+**Walk one example.** Assume each iteration adds 4,000 tokens, starting from an empty context.
 
 ```
-  tokens per iteration  f = 140,000 / 35  = 4,000 tokens
-
   iterations to fill the full window = 200,000 / 4,000 = 50
-  iterations to reach the 70% trigger = 140,000 / 4,000 = 35   <- matches Lesson 2
+  iterations to reach the 70% trigger = 140,000 / 4,000 = 35
 
   reserve after trigger = 60,000 / 4,000 = 15 more iterations of runway
 ```
 
-That `50` is not a coincidence: it is the `for iteration in range(50)` bound in the Temporal workflow above. The loop cap and the context window are the same constraint expressed twice — the workflow simply cannot run longer than its context allows, so the iteration limit was set to where the tokens run out. The 15-iteration reserve is the safety margin: compaction is itself an LLM call that needs room to run, and a trigger set at 95% would leave no space to summarize in.
+The loop cap also allows 50 iterations. The token limit can arrive earlier if the starting prompt is large or each iteration adds more tokens. The 60,000-token reserve gives compaction room to run.
 
-**Reading the cost cap.** `Cost cap: $5/workflow` against a `$1.40` average gives `5 / 1.40 = 3.57x` headroom — the cap sits well above the typical run, so it never fires on normal work and only catches genuine runaways (a tool loop, a pathological document). Same design rule as the `max_calls` circuit breaker in tree search: set the limit above the analytical worst case, because a cap that trips routinely is silently degrading every run instead of protecting the outliers.
+The $5 threshold is about 3.57 times the $1.40 average. The examples check the running model cost after calls. A call can take the run past the threshold.
 
 **Lessons**:
 1. Idempotency keys saved the project — early version retried prior-art searches and double-billed the API.
-2. Compaction at 140K tokens was critical — without it, 70% of workflows hit context limit at iteration 35.
+2. At 4,000 tokens per iteration, the example reaches the 140K compaction trigger after 35 iterations.
 3. Human-in-the-loop signals (attorney guidance mid-execution) lifted opinion quality from "good" to "great" — attorneys often had context only they knew.
 4. Temporal UI was the key debugging tool — without it, debugging multi-hour workflows would have been impractical.

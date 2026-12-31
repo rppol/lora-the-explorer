@@ -7,7 +7,7 @@ Design patterns rarely appear in isolation. Real systems use them together — s
 
 > **One-line analogy**: Pattern combinations are like chord progressions in music — individual notes (patterns) are useful, but the real craft is knowing which ones harmonize and which ones clash.
 
-**Mental model**: Real systems solve multiple problems simultaneously: create objects (Factory), ensure one instance (Singleton), react to changes (Observer), vary behavior (Strategy). The combinations are not accidental — they emerge naturally from design requirements. Factory + Singleton ensures one factory manages all objects. Strategy + Observer lets behavior changes trigger notifications. Command + Memento gives you a full undo/redo stack.
+**Mental model**: Real systems solve multiple problems simultaneously: create objects (Factory), ensure one instance (Singleton), react to changes (Observer), vary behavior (Strategy). The combinations are not accidental — they emerge naturally from design requirements. Factory + Singleton ensures one factory manages all objects. Strategy + Observer lets behavior changes trigger notifications. Command and Memento can support undo and redo. The example implements undo.
 
 **Why it matters**: Knowing individual patterns is necessary but not sufficient. Understanding which patterns naturally combine — and why — separates engineers who can design from engineers who can only implement.
 

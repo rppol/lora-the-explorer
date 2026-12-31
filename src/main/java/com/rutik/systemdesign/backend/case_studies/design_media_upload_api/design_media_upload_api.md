@@ -16,10 +16,10 @@ The second insight is that **"upload" is really five product promises with five 
 ### Functional Requirements
 
 - A signed-in user can attach a file of up to 5 GiB to a message, document or ticket in a workspace (5 GiB is a product limit chosen for this design, not a storage limit).
-- Files up to 100 MB upload in one request; larger files upload in parts and can **resume** after a network drop or a browser restart without re-sending completed parts.
+- Files up to 100 MiB upload in one request; larger files upload in parts and can **resume** after a network drop or a browser restart without re-sending completed parts.
 - The bytes never pass through the API servers. The API issues short-lived, narrowly scoped upload credentials; the client sends bytes directly to the object store.
 - The backend verifies that the bytes arrived, checks the real content type against an allowlist, scans for malware, and generates previews (image thumbnails, PDF first-page render, video poster frame).
-- A file is visible to other users only when it is `READY`. A file that fails the scan is `QUARANTINED`, never served, and the uploader is told why.
+- A file is visible to authorized users when it is `READY` or `READY_NO_PREVIEW`. A file that fails the scan is `QUARANTINED`, never served, and the uploader is told why.
 - Each workspace has a storage quota. An upload that would exceed it is refused **before** any bytes move.
 - Downloads use short-lived signed URLs served through a CDN from a separate user-content domain.
 - Integrators get a `file.ready` / `file.quarantined` webhook and can poll `GET /v1/files/{id}`.
@@ -35,7 +35,7 @@ The second insight is that **"upload" is really five product promises with five 
 | Unscanned files served to anyone other than the uploader | 0 | The one requirement with no error budget |
 | Quota drift (charged bytes vs stored bytes) | < 0.1% per workspace, reconciled daily | Customers dispute storage invoices to the megabyte |
 | Orphaned bytes (in the store, no `READY`/`QUARANTINED` row) | < 0.5% of stored bytes | Untracked bytes are untracked cost and untracked liability |
-| Control-plane availability | 99.95%/month | Upload sessions cannot be created if this is down; downloads of existing files must not depend on it |
+| Control-plane availability | 99.95%/month | The control plane creates upload sessions and signs fresh download URLs. Issued URLs can work until expiry. |
 | Resume after interruption | Resume from the last completed part, for up to 24 h | Covers a laptop closed overnight |
 
 ### Clarifying Questions to Ask in the Interview
@@ -107,18 +107,18 @@ Direct-to-store:
 
 ### Multipart Part Sizing
 
-S3 multipart allows at most **10,000 parts per upload**, part sizes from **5 MiB to 5 GiB** (no minimum on the last part), and a maximum object size of **48.8 TiB** ([Amazon S3 multipart upload limits](https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html)). AWS recommends considering multipart once an object reaches 100 MB, which is where this design puts its single-PUT cut-off.
+S3 multipart allows at most **10,000 parts per upload**, part sizes from **5 MiB to 5 GiB** (no minimum on the last part), and a maximum object size of **48.8 TiB** ([Amazon S3 multipart upload limits](https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html)). AWS recommends considering multipart once an object reaches 100 MB. This design uses a 100 MiB single-PUT cutoff.
 
 ```
 Part size rule:  max(16 MiB, ceil(size / 10,000) rounded up to 1 MiB)
 
 5 GiB file at 16 MiB parts:   5,120 MiB / 16 = 320 parts   (well under 10,000)
 Largest file 16 MiB parts allow: 10,000 x 16 MiB = 156.25 GiB  (headroom over 5 GiB)
-80 MB video:                   5 parts
+80 MB video:                   single PUT
 700 MiB archive:               44 parts
 ```
 
-A 16 MiB part is also the unit of **lost work** on an interruption: a client that drops mid-part re-sends at most 16 MiB, not the file.
+A client may resend up to 16 MiB per interrupted part, or up to 64 MiB with four parallel uploads.
 
 ### Scan and Preview Compute
 
@@ -149,12 +149,12 @@ Rows/year:                 4,000,000 x 365 = 1.46 B rows -> ~876 GB/year
 ### Abandonment
 
 ```
-Assume 3% of multipart sessions are abandoned after 30% of bytes upload:
-  multipart bytes/day = 17.6 + 14.0 = 31.6 TB
-  abandoned           = 31.6 TB x 0.03 x 0.30 = 0.284 TB/day
+Assume 3% of multipart bytes belong to sessions abandoned after 30% upload:
+  multipart bytes/day <= 17.6 + 14.0 = 31.6 TB
+  abandoned           <= 31.6 TB x 0.03 x 0.30 = 0.284 TB/day
 
 Without an abort rule, incomplete parts are billed storage that no object
-listing shows: 0.284 TB/day x 365 = 104 TB of invisible parts in a year.
+listing shows. The upper estimate is about 104 TB per year. The actual total depends on bytes in uploads above the cutoff.
 ```
 
 That last number is why §4.9 exists.
@@ -460,7 +460,7 @@ public FileView complete(@PathVariable String uploadId, @RequestBody CompleteReq
             .multipartUpload(m -> m.parts(req.parts())));
     files.setState(s.fileId(), "READY");             // 1. skips scan and sniff entirely
     quota.commit(s.workspaceId(), s.declaredSize()); // 2. charges the size the client CLAIMED
-    outbox.publish(new FileReady(s.fileId()));       // 3. fires on every retry of /complete
+    outbox.publish(new FileReady(s.fileId()));       // 3. publishes before scanning
     return files.view(s.fileId());
 }
 ```
@@ -470,9 +470,9 @@ What goes wrong, in order of how fast it shows up in production:
 ```
 day 1    a client retries /complete after a gateway timeout; CompleteMultipartUpload
          returns NoSuchUpload the second time; the handler 500s; the first call had
-         already flipped READY and published file.ready -> integrators see it twice
-week 2   a modified client declares size 1 KB and uploads 4.9 GiB of parts;
-         quota charges 1 KB; the workspace's storage bill is wrong by 5 GiB per upload
+         already flipped READY and published file.ready once
+week 2   the handler trusts the requested size for quota accounting and skips
+         the object metadata check
 week 3   an attacker uploads an HTML file declared as image/png; READY without a
          sniff; the download URL serves it; stored XSS on the usercontent domain
 ```
@@ -543,13 +543,13 @@ public class UploadFlow {
 Four things changed and each is a separate interview answer:
 
 1. **The state transition is conditional** (`WHERE state IN ('CREATED','UPLOADING')`). A retried `/complete` and the object-created event (§4.4) race to call `markUploaded`; exactly one wins, and the other updates zero rows.
-2. **Size and checksum come from `HeadObject`**, not the request body. The quota is adjusted to the real size. A multipart object created with `CRC32_C` reports a composite CRC32C of its parts, not the client's whole-file SHA-256, so for that path the scan worker computes the SHA-256 while it streams the object to the scanner and quarantines on a mismatch.
+2. **Size and checksum come from `HeadObject`**, not the request body. The quota is adjusted to the real size. A multipart object created with `CRC32_C` reports a composite CRC32C of its parts, not the client's whole-file SHA-256, so compare a separately computed whole-file SHA-256 with the client checksum before promotion. The scan worker example omits this check.
 3. **The response is `202 Accepted`**, not `200` with `READY`. The client polls or waits for the webhook. The HTTP semantics now match reality: the work is not finished.
 4. **The scan job row is written in the same transaction as the state change**, so there is no window where a file is `UPLOADED` with no scan scheduled.
 
 ### 4.4 Two Paths to `UPLOADED`: the Client and the Event
 
-A client can upload every byte and then crash before calling `/complete`. A single-PUT client may never call `/complete` at all. So the object store's own event is the second, independent path to `UPLOADED`.
+A successful single PUT can trigger the object-created event without a call to `/complete`. A multipart upload emits that event only after the object is assembled. If the client leaves after uploading the parts, it must resume and call `/complete`.
 
 Amazon S3 event notifications are "designed to be delivered at least once" and are "typically delivered in seconds but can sometimes take a minute or longer" ([S3 Event Notifications](https://docs.aws.amazon.com/AmazonS3/latest/userguide/EventNotifications.html)). The event payload carries the key, size, ETag and a `sequencer` value used to order PUT and DELETE events for the same key ([event message structure](https://docs.aws.amazon.com/AmazonS3/latest/userguide/notification-content-structure.html)). The consumer is therefore written for duplicates and for lateness:
 
@@ -808,7 +808,7 @@ Daily, a second pass joins the object store inventory report for `clean/` agains
 | Byte path | Direct to object store with presigned URLs | Proxy through API servers | The API handles 556 req/s of JSON instead of 11.2 Gbit/s of bytes; no long-held connections on app servers |
 | Who decides `UPLOADED` | Server, from `HeadObject` and the object-created event | Client calls `/complete` and is believed | The client is not a source of truth for size, checksum or type |
 | Large-file protocol | Store-native multipart behind own JSON endpoints | tus server (tusd) in front of storage | Parallel independent parts, no upload server in the byte path; tus wins when you want stock clients |
-| Single-PUT cut-off | 100 MB | Multipart for everything | Multipart costs 3+ extra round trips; most files are 2.5 MB images |
+| Single-PUT cut-off | 100 MiB | Multipart for everything | Multipart costs 3+ extra round trips; most files are 2.5 MB images |
 | Part size | max(16 MiB, size / 10,000) | Fixed 5 MiB | 5 MiB parts would allow only 48.8 GiB per upload and multiply request count by 3 |
 | Scan placement | Async worker before promotion to clean bucket | Inline in the request | A 700 MB scan does not fit an HTTP request budget; a bucket boundary is easier to audit than a flag |
 | Visibility before scan | Uploader-only, others wait for `READY` | Visible immediately, scan in background | "Visible then retracted" is a malware distribution window |
@@ -920,7 +920,7 @@ The stories below are **illustrative composites** built from the failure modes i
 
 **2. Trusting `/complete`.** The version in §4.3's BROKEN block shipped with a mobile client that retried `/complete` on any non-2xx. A gateway timeout during a regional slowdown produced duplicate `file.ready` webhooks for 11% of uploads in a 40-minute window. One integrator's workflow created a support ticket per `file.ready`; it opened 18,000 duplicate tickets. Fix: conditional transitions and `202 Accepted`.
 
-**3. The invisible bill.** A product launched multipart uploads without an abort rule. Incomplete parts do not appear in normal object listings. A year later, 104 TB of abandoned parts (§2's arithmetic) showed up only as a storage line item no dashboard explained. At an illustrative $0.023 per GB-month that is about $2,400 a month by year end, and it grows every month until someone adds two lines of lifecycle XML. Fix: §4.9.
+**3. The invisible bill.** A product launched multipart uploads without an abort rule. Incomplete parts do not appear in normal object listings. At the upper estimate of 104 TB from §2 and $0.023 per GB-month, these parts can cost about $2,400 per month by year end, and it grows every month until someone adds two lines of lifecycle XML. Fix: §4.9.
 
 **4. Filename as key.** Two members of the same workspace uploaded `invoice.pdf` within a second of each other. The second presigned PUT replaced the first object; both `files` rows pointed at the second invoice. A customer's accountant downloaded the wrong company's invoice. Fix: §4.2, keys from server-generated ids.
 
@@ -963,7 +963,7 @@ Monthly partitions on created_at; keep 3 months hot, detach older to a read repl
 
 ```
 Scan workers:     peak 28 cores (from §2) -> 8 x 4-vCPU instances, 10 with headroom
-                  split: 6 for files < 100 MB, 4 for files >= 100 MB
+                  split: 6 single PUT at or below 100 MiB, 4 multipart above 100 MiB
 Preview workers:  images peak 36 cores + video 15 cores = 51 cores
                   -> 14 x 4-vCPU instances, 18 with headroom
 Completion consumer: 139 events/s peak, each one HeadObject + one UPDATE
@@ -1009,9 +1009,9 @@ than originals (MB) in list views is the main lever.
 At this design's peak the bytes are 11.2 Gbit/s, while the control plane is about 556 small JSON requests per second. Proxying the bytes means app servers hold thousands of slow connections open for minutes, buffer request bodies, and scale with bandwidth instead of request count. A presigned URL hands the client a narrowly scoped credential (one key, one method, a signed size and checksum, one hour) and the object store does what it is built for. The API keeps the decisions: who may upload, how much quota, which part size, and which state the file is in.
 
 **Q: The client says the upload finished. Why not mark the file ready?**
-**Short:** The client is not a source of truth for size, checksum or type, so the server verifies with the object store.
+**Short:** The server checks object metadata before accepting the upload and waits for scanning before marking it ready.
 
-A modified client can declare 1 KB and upload 5 GiB, declare `image/png` and upload HTML, or retry `/complete` after a lost response. The server calls `HeadObject` with checksum mode, compares the real size and checksum with the session, and moves the file only to `UPLOADED`. Scan and preview workers, which read the bytes, are the only components allowed to go further. The response is `202 Accepted` because the work is genuinely not finished.
+A client can declare `image/png` for HTML or retry `/complete` after losing the response. `HeadObject` supplies the object size and S3 checksum. At this point the server moves a verified upload only to `UPLOADED`. For multipart uploads, the worker must verify the client’s whole-file SHA-256 before promotion. Scan and preview workers, which read the bytes, are the only components allowed to go further. The response is `202 Accepted` because the work is genuinely not finished.
 
 **Q: How do you make completion idempotent when both the client and an S3 event can trigger it?**
 **Short:** Use a conditional state transition so only the first writer moves the row and every other call updates nothing.
@@ -1026,7 +1026,7 @@ The client keeps only the upload id. On resume, `GET /v1/uploads/{id}/parts` pag
 **Q: How do you choose the part size?**
 **Short:** The server picks max(16 MiB, size divided by 10,000) so no upload can hit the 10,000-part limit.
 
-S3 allows 10,000 parts of 5 MiB to 5 GiB. With a fixed 5 MiB part the largest possible upload is about 48.8 GiB, and a 5 GiB file needs 1,024 requests. Sixteen MiB keeps a 5 GiB file at 320 parts and bounds the work lost on an interruption to 16 MiB. The server returns the part size in the session response so no client can choose a size that fails at 98%.
+S3 allows 10,000 parts of 5 MiB to 5 GiB. With a fixed 5 MiB part the largest possible upload is about 48.8 GiB, and a 5 GiB file needs 1,024 requests. Sixteen MiB keeps a 5 GiB file at 320 parts and limits retransmission to 16 MiB per interrupted part. The server returns the part size in the session response so no client can choose a size that fails at 98%.
 
 **Q: tus, the IETF resumable upload draft, or S3 multipart?**
 **Short:** Multipart for direct-to-store parallel parts, tus for stock clients, the IETF draft to watch but not yet depend on.
@@ -1046,7 +1046,7 @@ Charging only on completion lets a user open 50 sessions of 5 GiB each against a
 **Q: Where does storage cost leak in an upload system?**
 **Short:** Incomplete multipart parts, orphaned staging objects and untiered cold files leak cost without appearing in normal listings.
 
-Incomplete parts are billed but invisible to `ListObjects`; at this design's abandonment rate that is about 104 TB in a year without an `AbortIncompleteMultipartUpload` rule. Staging objects whose session expired before the scan are the second leak. The third is not a leak but a missed saving: at the assumed prices, tiering files unread for 30 days cuts the month-12 bill from about $340,000 to about $224,000.
+Incomplete parts are billed but invisible to `ListObjects`; at this design's abandonment rate that is up to about 104 TB in a year without an `AbortIncompleteMultipartUpload` rule. Staging objects whose session expired before the scan are the second leak. The third is not a leak but a missed saving: at the assumed prices, tiering files unread for 30 days cuts the month-12 bill from about $340,000 to about $224,000.
 
 **Q: Why is the scanner's "file too large" result treated as a failure?**
 **Short:** A scanner that skips oversized files and reports nothing lets the largest, least-inspected files reach the clean bucket.

@@ -91,7 +91,7 @@ The pyramid narrows from a broad base of fast unit tests (70%) to a thin peak of
 
 **In plain terms.** "Total suite time is the count of tests at each layer times what one test at that layer costs. Because the per-test costs differ by four orders of magnitude, the shape of the distribution matters far more than the total number of tests."
 
-The 70/20/10 split looks like an arbitrary convention until you multiply it out. It is not a style preference — it is the only distribution where a four-figure test count still finishes inside a coffee break.
+The 70/20/10 split illustrates how much the test mix can affect suite time.
 
 | Symbol | What it is |
 |--------|------------|

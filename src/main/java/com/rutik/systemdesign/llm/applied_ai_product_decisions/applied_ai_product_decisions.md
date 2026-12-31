@@ -552,10 +552,9 @@ The Wilson interval stays inside [0, 1] and behaves at small n and near 0 or 1, 
 approximation does not. Twenty correct out of twenty gives a Wilson lower bound of 0.839, which
 is below this bar. A demo set of 20 with no errors cannot prove a 0.894 use case.
 
-A width target is not a power target. If the true accuracy is exactly 0.92, the observed rate
-falls below 0.92 about half the time, and then the lower bound misses 0.894. At 453 items the
-chance of a go on the first look is 46%. The extension to 906 items lifts it to 73%, and about
-1,050 items reach 80%. Budget labeling for the larger number when the expected accuracy sits near
+The lower bound determines the result. For example, 829 correct out of 906 gives observed accuracy of about 0.915 and a Wilson lower bound of about 0.895, which clears the 0.894 bar. At 453 items the
+chance of a go on the first look is 46%. With the stop rules above, the one extension to 906 items
+lifts it to 76%. A single fixed sample of 906 items gives 73%, and about 1,050 items reach 80%. Budget labeling for the larger number when the expected accuracy sits near
 the bar.
 
 The spike also records cost per task, p95 latency and the top failure categories from open

@@ -336,7 +336,7 @@ python3 aa_floor.py a.jsonl b.jsonl
 
 ```python
 # aa_floor.py -- the noise floor of this harness on this machine, today.
-import json, statistics, sys
+import json, math, statistics, sys
 
 def medians(path):
     return [json.loads(line)["median_ns"] for line in open(path)]
@@ -345,12 +345,10 @@ a, b = medians(sys.argv[1]), medians(sys.argv[2])
 deltas = [100.0 * (y - x) / x for x, y in zip(a, b)]
 
 deltas.sort()
-# Nearest-rank percentiles. With n <= 40 the upper index is deltas[-1], and with n < 40
-# the lower one is deltas[0] -- min and max wearing a "95%" label, which is how a noise
-# floor gets reported as twice its real width. Assert rather than trust the caller.
+
 assert len(deltas) > 40, f"need more than 40 pairs for a 95% spread, got {len(deltas)}"
-lo = deltas[int(0.025 * len(deltas))]
-hi = deltas[int(0.975 * len(deltas))]
+lo = deltas[math.ceil(0.025 * len(deltas)) - 1]
+hi = deltas[math.ceil(0.975 * len(deltas)) - 1]
 
 print(f"A/A deltas      n={len(deltas)}")
 print(f"  median        {statistics.median(deltas):+.2f}%")
@@ -403,13 +401,12 @@ def median_delta_ci(baseline, candidate, resamples=10_000, alpha=0.05):
     return point, lo, hi
 
 point, lo, hi = median_delta_ci(baseline_ns, candidate_ns)
-verdict = "REAL" if (lo > 0) == (hi > 0) else "INDISTINGUISHABLE FROM ZERO"
+verdict = "REAL" if lo > 0 or hi < 0 else "INDISTINGUISHABLE FROM ZERO"
 print(f"delta {point:+.2f}%  95% CI [{lo:+.2f}%, {hi:+.2f}%]  {verdict}")
 ```
 
 10,000 resamples is the conventional floor and costs milliseconds; the CI itself is stable
-to about a tenth of a percent by then. The rule is simple and unforgiving: **if the
-interval contains zero, you have not measured a change.**
+to about a tenth of a percent by then. If the interval includes zero, the result does not establish a change.
 
 **Mann-Whitney U for "did the distribution shift at all".** A rank-based test — it throws
 away the magnitudes and keeps only the ordering, which is exactly what makes outliers
@@ -521,7 +518,7 @@ def steady_from(times, window=50, cv_threshold=0.02, stable_windows=3):
     """Index of the first iteration after which the series looks stationary.
     Returns None if it never settles -- which is a real and common outcome."""
     stable = 0
-    for start in range(0, len(times) - window, window):
+    for start in range(0, len(times) - window + 1, window):
         w = times[start:start + window]
         cv = statistics.pstdev(w) / statistics.mean(w)
         prev = times[start - window:start] if start else None
@@ -1010,8 +1007,8 @@ effect fell from 15 per side to 1 (`sigma ≈ 2.0 / 2.8 ≈ 0.7%`).
     machine:    dedicated instance, governor pinned, turbo off, cores 4-7
     statistic:  median per run, percentile bootstrap on paired deltas
     reported:   -2.8% CPU per message, 95% CI [-3.9%, -1.6%]
-    result:     real -- the interval excludes zero and clears the 2.0%
-                floor -- but four times smaller than claimed.
+    result:     the paired interval excludes zero. The measured
+                change is about one quarter of the original claim.
 ```
 
 **Step 4 — Where the other 9 points went.** Hardware counters explained it. Under

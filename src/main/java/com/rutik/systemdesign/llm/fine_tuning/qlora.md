@@ -11,7 +11,7 @@ QLoRA made fine-tuning accessible beyond research labs. Before QLoRA (paper rele
 
 > **One-line analogy**: QLoRA is like storing your textbooks in compressed PDFs to save shelf space, then printing only the pages you need to annotate.
 
-**Mental model**: Standard LoRA loads the full-precision (BF16) base model weights to GPU — 7B model × 2 bytes/param = 14GB just for weights. QLoRA compresses those 14GB to ~3.5GB using 4-bit quantization, leaving 12GB more headroom for adapters, gradients, and activations. The LoRA adapters themselves are still trained in full BF16 precision — the quantization only affects the frozen base weights, not the learning process.
+**Mental model**: Standard LoRA loads the full-precision (BF16) base model weights to GPU — 7B model × 2 bytes/param = 14GB just for weights. QLoRA compresses those 14GB to ~3.5GB using 4-bit quantization, freeing 10.5 GB before scale metadata. The LoRA adapters themselves are still trained in full BF16 precision — the quantization only affects the frozen base weights, not the learning process.
 
 **Why it matters**: Hardware access is the primary barrier to LLM fine-tuning. QLoRA removed the A100 requirement and made 7B-13B model fine-tuning accessible on consumer hardware, dramatically expanding who can train specialized models.
 
@@ -39,7 +39,7 @@ QLoRA is not a single fixed recipe — it is a stack of four independent choices
 |--------|-----------------|-------------------------------------------|--------------|
 | INT4 | Uniform value spacing | 34.34 | Never for LLM weights — wastes levels on empty tails |
 | FP4 (E2M1) | Floating-point exponent/mantissa grid | 31.07 | Only as a fallback; it is the bitsandbytes **default** |
-| NF4 | Equal-probability quantiles of `N(0,1)` | 27.41 (with double quant) | Always — set `bnb_4bit_quant_type="nf4"` explicitly |
+| NF4 | Quantiles of `N(0,1)`, plus an exact zero | 27.41 (with double quant) | Always — set `bnb_4bit_quant_type="nf4"` explicitly |
 
 **Axis 2 — Metadata compression.** NF4 needs one absmax scale per block of 64 weights, and that metadata is itself a tunable.
 
@@ -54,7 +54,7 @@ QLoRA is not a single fixed recipe — it is a stack of four independent choices
 |-----------|--------------------------|--------------|--------------|
 | AdamW fp32 | 64 MB | Nothing extra | Plenty of headroom |
 | `adamw_8bit` | 16 MB | 4x smaller to hold and to move | Standard QLoRA runs |
-| `paged_adamw_8bit` | 16 MB, spillable to CPU RAM | Insurance: a ~1ms PCIe stall instead of a fatal OOM | Tight memory; long runs you cannot afford to lose |
+| `paged_adamw_8bit` | 16 MB, spillable to CPU RAM | Insurance: a ~2ms PCIe round trip instead of a fatal OOM | Tight memory; long runs you cannot afford to lose |
 
 Paging never makes a run faster. Its value is that the alternative is not "slower" but "process dead, hours of training lost."
 
@@ -67,7 +67,7 @@ Paging never makes a run faster. Its value is that the alternative is not "slowe
 
 FSDP-QLoRA is the axis with a silent failure mode: FSDP shards float parameters, so the 4-bit payload must be *stored* in a float container, and if `torch_dtype` and `bnb_4bit_quant_storage` disagree nothing raises — each `Linear4bit` is simply wrapped alone and the memory win disappears.
 
-Orthogonal to all four, gradient checkpointing is effectively mandatory rather than optional under QLoRA: activations are the one term quantization does not shrink, and trading ~33% more compute for ~6x less activation memory is always the right side of that asymmetry when the alternative is a dead run.
+Orthogonal to all four, gradient checkpointing is the safe default under QLoRA: activations are the one term quantization does not shrink, and trading ~33% more compute for ~6x less activation memory is the right side of that asymmetry when the alternative is a dead run.
 
 ---
 
@@ -169,12 +169,11 @@ Standard 4-bit integer quantization (INT4) uniformly divides the weight range in
 ```
 Uniform INT4 quantization:
   Weights range: [-1.0, +1.0]
-  4-bit → 16 levels: -1.0, -0.867, -0.733, ..., 0.0, ..., +0.733, +0.867, +1.0
+  4-bit, 16 levels: -1.0, -0.867, -0.733, ..., -0.0667, +0.0667, ..., +0.867, +1.0
   Equal spacing; mismatched to weight distribution
 
 NF4 (NormalFloat4):
-  16 levels chosen so each level captures equal probability mass
-  of a standard normal distribution N(0, 1)
+  16 levels derived from standard-normal quantiles, including an exact zero
   Level values (bitsandbytes get_4bit_type("nf4"), rounded to 4 dp):
     -1.0000, -0.6962, -0.5251, -0.3949, -0.2844, -0.1848, -0.0911, 0.0000,
      0.0796,  0.1609,  0.2461,  0.3379,  0.4407,  0.5626,  0.7230,  1.0000
@@ -184,7 +183,7 @@ NF4 (NormalFloat4):
 
 Why NF4 works:
   LLM pre-trained weights approximately follow N(0, 1) after per-block normalization
-  NF4's equal-probability-mass quantization minimizes quantization error
+  NF4 places more code levels near the center of the weight distribution
     for normally distributed weights
 
 Memory: 4 bits = 0.5 bytes per weight
@@ -199,7 +198,7 @@ Memory: 4 bits = 0.5 bytes per weight
 |--------|------------|
 | 4 bits | The storage budget per weight. `2^4 = 16` — the entire vocabulary of values a weight may take |
 | the 16 levels | The lookup table. Every stored weight is an index `0..15` into it, not a number |
-| NF4 quantile spacing | Levels placed so each covers `1/16 = 6.25%` of the probability mass of `N(0,1)` |
+| NF4 quantile spacing | Levels derived from normal quantiles. The nearest-level cells can have different probability mass. |
 | INT4 uniform spacing | Levels placed at equal *value* intervals instead, ignoring where the mass is |
 | bytes/weight | `4 bits / 8 = 0.5 bytes`. Against BF16's `2 bytes`, exactly `4×` compression |
 | per-block absmax | The scale that maps a real block of weights onto the fixed `[-1, +1]` table range |
@@ -225,7 +224,7 @@ Note what is and is not stored: a 4-bit weight is an *index*, and the 16 float v
 
 That last block is the whole reason QLoRA exists as a named technique rather than a footnote. The compression ratio is a boring constant 4×; what is not boring is that 4× is precisely the factor that moves a 70B model across the one-GPU line. Halving again to int8 leaves no headroom, and the section's own case study confirms it — 70B at 8-bit is 70 GB against an 80 GB card, which the case study flags as still too large once scales, gradients and activations are stacked on top.
 
-**Why the level placement matters more than the bit count.** Both INT4 and NF4 spend the same 4 bits. Since roughly 68% of a standard normal's mass sits inside `±1σ`, uniform INT4 spacing spends a large share of its 16 levels on tail regions holding almost no weights, while the dense center gets coarse resolution. NF4's equal-probability construction guarantees every level is responsible for the same `6.25%` of weights, so no level is wasted and none is overloaded. Same storage, better-placed levels: the QLoRA paper (Table 2) measured mean Pile Common Crawl perplexity across 125M-13B OPT/BLOOM/LLaMA/Pythia models at `34.34` for Int4, `31.07` for FP4 (E2M1) and `27.41` for NF4 + double quantization. That gap is why Pitfall 2 says never to leave `bnb_4bit_quant_type` at its default.
+**Why the level placement matters more than the bit count.** Both INT4 and NF4 spend the same 4 bits. Since roughly 68% of a standard normal's mass sits inside `±1σ`, uniform INT4 spacing spends a large share of its 16 levels on tail regions holding almost no weights, while the dense center gets coarse resolution. The code values come from quantiles, and nearest-value rounding uses the midpoints between them. The zero cell in this table contains about 3.4% of a standard normal. Same storage, better-placed levels: the QLoRA paper (Table 2) measured mean Pile Common Crawl perplexity across 125M-13B OPT/BLOOM/LLaMA/Pythia models at `34.34` for Int4, `31.07` for FP4 (E2M1) and `27.41` for NF4 + double quantization. That gap is why Pitfall 2 says never to leave `bnb_4bit_quant_type` at its default.
 
 ### NF4 vs INT4 — Match the Levels to the Weights
 ```
@@ -239,11 +238,11 @@ INT4 — 16 evenly spaced levels (wastes resolution on the near-empty tails):
        |   |   |   |   |   |   |   |
        -1.0        0.0        +1.0
 
-NF4 — 16 levels at equal-probability quantiles (packed near zero):
+NF4: 16 quantile-derived levels, with more near zero
              | || ||||||||| || |
        -1.0        0.0        +1.0
 
-Each NF4 level carries equal probability mass, so resolution is finest exactly where
+NF4 uses smaller intervals near zero, where
 weights cluster. QLoRA paper Table 2: mean Pile CC perplexity 34.34 (Int4) vs 27.41
 (NF4 + double quant) at the same 4 bits.
 ```
@@ -354,7 +353,7 @@ Combined memory savings of paged 8-bit Adam vs. standard Adam:
 | `m`, `v` | Adam's two per-parameter momentum tensors. Both exist only for *trainable* params, so only for the adapter |
 | `2 × P × bytes` | Optimizer state size. The `2` is `m` and `v`; `bytes` is 4 for fp32, 1 for 8-bit |
 | unified memory | An allocation the GPU addresses normally but that CUDA may physically place in CPU RAM |
-| page event | One spill-or-restore round trip across PCIe. Cost is `size / bandwidth`, nothing more |
+| page event | A spill followed by a restore. Ideal transfer time is `2 x size / bandwidth`. |
 | PCIe 3.0 x16 | The pipe, 15.75 GB/s per direction (rounded to 16 below). PCIe 4.0 x16 doubles it to 31.5 GB/s. The only term that turns megabytes into milliseconds |
 
 **Walk one example.** Optimizer state for the 8M-parameter adapter above, and the cost of moving it:
@@ -368,13 +367,13 @@ Combined memory savings of paged 8-bit Adam vs. standard Adam:
 
   PAGE-EVENT COST at 16 GB/s (PCIe 3.0 x16; halve these on PCIe 4.0 x16)
 
-     16 MB  ->   1.00 ms
-     64 MB  ->   4.00 ms
-    160 MB  ->  10.00 ms
-    320 MB  ->  20.00 ms
+     16 MB  ->   2.00 ms
+     64 MB  ->   8.00 ms
+    160 MB  ->  20.00 ms
+    320 MB  ->  40.00 ms
 
   8-bit states do double duty: they are 4x smaller to HOLD and 4x faster to MOVE.
-  A page event on 8-bit state costs 1 ms; the same state in fp32 costs 4 ms.
+  The modeled round trip takes 2 ms for 8-bit state and 8 ms for FP32 state.
 ```
 
 Paging is worth understanding as an *insurance policy*, not an optimization. It never makes a run faster. Its entire value is that the alternative outcome is not "slower" but "CUDA OOM, process dead, 14 hours of training lost." The case study's run paged 23 times across three epochs — a handful of millisecond-scale stalls bought a training run that would otherwise have crashed.
@@ -395,7 +394,7 @@ Paging is worth understanding as an *insurance policy*, not an optimization. It 
                                                             -> +33% compute
 ```
 
-So the trade is roughly **6x less activation memory for 33% more compute**, and under QLoRA you take it every time. The reason is asymmetry: the 4-bit weights already bought the memory headroom, and if activations then blow past what is left, the run does not get slower — it dies. Compute overruns are survivable; memory overruns are not. That asymmetry is why Pitfall 3 makes checkpointing mandatory rather than optional, and it stacks with the dequantization overhead from Pitfall 1 — a QLoRA step is meaningfully slower than a LoRA step on both counts, which is the real price of the memory savings.
+So the trade is roughly **6x less activation memory for 33% more compute**, and under QLoRA you take it every time. The reason is asymmetry: the 4-bit weights already bought the memory headroom, and if activations then blow past what is left, the run does not get slower — it dies. Compute overruns are survivable; memory overruns are not. That asymmetry is why Pitfall 3 makes checkpointing the safe default, and it stacks with the dequantization overhead from Pitfall 1 — a QLoRA step is meaningfully slower than a LoRA step on both counts, which is the real price of the memory savings.
 
 ### 6.4 Full QLoRA Memory Layout
 
@@ -668,12 +667,12 @@ model.gradient_checkpointing_enable()
 A: QLoRA (Quantized LoRA) combines base model weight quantization with LoRA adapter training. The frozen base model is quantized to 4-bit NF4 precision — reducing a 7B model from 14GB (BF16) to ~3.5GB. LoRA adapters are then trained on top in standard BF16 precision. During the forward pass, 4-bit weights are dequantized to BF16 on-the-fly for matrix multiplication and immediately discarded — the GPU stores 4-bit but computes in 16-bit. Three additional innovations: double quantization (quantizes the quantization scaling factors themselves to save ~0.37 bits/param), paged optimizer (pages Adam states to CPU RAM to prevent OOM), and NF4 format optimized for normally-distributed LLM weights. Result: 7B model fine-tuning in ~6GB VRAM vs. 15GB for standard LoRA.
 
 **Q: What is NF4 quantization and why is it better than INT4 for LLM weights?**
-**Short:** NF4 spaces its 16 levels at the quantiles of a normal distribution to match LLM weight statistics, beating INT4's uniform spacing on perplexity.
-A: INT4 quantization divides the weight value range into 16 uniformly spaced levels. LLM pre-trained weights are approximately normally distributed (most weights near zero, few large values). Uniform levels waste resolution on the extremes where few weights cluster, and sacrifice resolution near zero where most weights cluster. NF4 (NormalFloat4) uses 16 levels chosen so each captures equal probability mass of a standard normal distribution N(0,1). This places more quantization levels near zero (where most LLM weights are) and fewer at the extremes. NF4 minimizes quantization error for the specific distribution of LLM weights. Empirically, the QLoRA paper's Table 2 reports mean Pile Common Crawl perplexity of 34.34 for Int4, 31.07 for FP4 and 27.41 for NF4 with double quantization, across 125M-13B OPT, BLOOM, LLaMA and Pythia models.
+**Short:** NF4 derives its 16 levels from normal quantiles and includes an exact zero, which beats INT4's uniform spacing on perplexity.
+A: INT4 quantization divides the weight value range into 16 uniformly spaced levels. LLM pre-trained weights are approximately normally distributed (most weights near zero, few large values). Uniform levels waste resolution on the extremes where few weights cluster, and sacrifice resolution near zero where most weights cluster. NF4 (NormalFloat4) uses 16 levels derived from quantiles of a standard normal, with an exact zero. This places more quantization levels near zero (where most LLM weights are) and fewer at the extremes. NF4 minimizes quantization error for the specific distribution of LLM weights. Empirically, the QLoRA paper's Table 2 reports mean Pile Common Crawl perplexity of 34.34 for Int4, 31.07 for FP4 and 27.41 for NF4 with double quantization, across 125M-13B OPT, BLOOM, LLaMA and Pythia models.
 
 **Q: How does paged optimizer prevent OOM during QLoRA training?**
 **Short:** The paged optimizer spills Adam's momentum states to CPU RAM via CUDA unified memory when GPU memory is tight, avoiding an OOM crash.
-A: During training, Adam optimizer maintains two momentum states (m and v) per parameter, each the same size as the parameter. Even for LoRA adapters (~50-160MB), optimizer states add another ~100-300MB. In tight memory situations (especially with long sequences), peak memory usage during optimizer updates can cause CUDA out-of-memory errors that terminate training. Paged optimizer stores optimizer states in CUDA unified memory — a region that appears to the GPU as GPU memory but can overflow to CPU RAM. When GPU memory is tight, CUDA automatically "pages" optimizer states to CPU RAM and pages them back when needed for updates. This prevents OOM crashes at the cost of PCIe bus transfer overhead (~5-10ms per page event, acceptable since it's infrequent).
+A: During training, Adam optimizer maintains two momentum states (m and v) per parameter, each the same size as the parameter. Even for LoRA adapters (~50-160MB), optimizer states add another ~100-300MB. In tight memory situations (especially with long sequences), peak memory usage during optimizer updates can cause CUDA out-of-memory errors that terminate training. Paged optimizer stores optimizer states in CUDA unified memory — a region that appears to the GPU as GPU memory but can overflow to CPU RAM. When GPU memory is tight, CUDA automatically "pages" optimizer states to CPU RAM and pages them back when needed for updates. This prevents OOM crashes at the cost of PCIe bus transfer overhead (about 2ms per round trip for 16MB of 8-bit state on PCIe 3.0 x16, acceptable since it's infrequent).
 
 **Q: What quality difference should you expect between QLoRA and standard LoRA fine-tuning?**
 **Short:** QLoRA matches standard LoRA and full 16-bit fine-tuning within about a point on GLUE and Super-NaturalInstructions, per the paper's own comparison.
@@ -693,7 +692,7 @@ A: Two main approaches. Merge-then-inference: (1) load the BF16 base model (requ
 
 **Q: How does gradient checkpointing interact with QLoRA's memory savings?**
 **Short:** Gradient checkpointing trades recomputed activations for memory, cutting a 7B model's activation memory from several gigabytes to a few hundred megabytes.
-A: Gradient checkpointing recomputes activations during the backward pass rather than storing them through the forward pass. This trades compute (recompute activations) for memory (don't store activations). For a 7B model with 32 transformer layers and sequence length 2048, activations can be 3-4GB without checkpointing. With gradient checkpointing, activation memory drops to ~300-500MB. QLoRA is especially dependent on gradient checkpointing because the base model's 4-bit weights already use most of the memory savings on weights — without checkpointing, activation memory easily causes OOM during training. You rarely need to call it yourself: PEFT's `prepare_model_for_kbit_training(model)` takes `use_gradient_checkpointing=True` by default and invokes `model.gradient_checkpointing_enable()` internally for k-bit-loaded models.
+A: Gradient checkpointing recomputes activations during the backward pass rather than storing them through the forward pass. This trades compute (recompute activations) for memory (don't store activations). For a 7B model with 32 transformer layers and sequence length 2048, activations can be 3-4GB without checkpointing. With gradient checkpointing, activation memory drops to ~300-500MB. QLoRA is especially dependent on gradient checkpointing because the base model's 4-bit weights already use most of the memory savings on weights — without checkpointing, activation memory can cause OOM during training. You rarely need to call it yourself: PEFT's `prepare_model_for_kbit_training(model)` takes `use_gradient_checkpointing=True` by default and invokes `model.gradient_checkpointing_enable()` internally for k-bit-loaded models.
 
 **Q: What is the difference between QLoRA and GPTQ for model quantization?**
 **Short:** QLoRA quantizes the base model only during training for memory savings, while GPTQ is a separate post-training quantization step for the final inference model.
@@ -705,15 +704,15 @@ A: Unsloth (built by Daniel Han, Michael Han and the Unsloth team) advertises up
 
 **Q: What is the difference between NF4 and INT4 quantization for LLM weights, and why does it matter?**
 **Short:** bitsandbytes never actually exposes an INT4 option, only fp4 and nf4, so leaving the quant_type at its fp4 default is the real common mistake.
-A: NF4 (NormalFloat4) is information-theoretically optimal for normally distributed data, while INT4 uses uniform level spacing regardless of the data distribution. INT4 divides the weight value range into 16 equal intervals. LLM pre-trained weights cluster near zero following approximately N(0, 1) after per-block normalization, meaning uniform INT4 wastes most of its 16 levels on the extremes where very few weights exist, while allocating only a few levels to the dense zero-region. NF4 assigns levels at the quantiles of a standard normal distribution — each of the 16 levels captures equal probability mass, so more levels are near zero where weights actually cluster. The practical impact, from the QLoRA paper's Table 2: mean Pile Common Crawl perplexity of 34.34 for Int4 versus 27.41 for NF4 with double quantization. One nuance to state correctly in an interview: bitsandbytes never exposed an `"int4"` option — `bnb_4bit_quant_type` accepts only `"fp4"` and `"nf4"`, and it defaults to `"fp4"` (31.07 mean PPL), so the real mistake is leaving the default rather than picking INT4.
+A: NF4 (NormalFloat4) is information-theoretically optimal for normally distributed data, while INT4 uses uniform level spacing regardless of the data distribution. INT4 divides the weight value range into 16 evenly spaced levels (15 intervals). LLM pre-trained weights cluster near zero following approximately N(0, 1) after per-block normalization, meaning uniform INT4 wastes most of its 16 levels on the extremes where very few weights exist, while allocating only a few levels to the dense zero-region. NF4 derives its levels from normal quantiles and includes zero. The rounding cells have different mass. The practical impact, from the QLoRA paper's Table 2: mean Pile Common Crawl perplexity of 34.34 for Int4 versus 27.41 for NF4 with double quantization. One nuance to state correctly in an interview: bitsandbytes never exposed an `"int4"` option — `bnb_4bit_quant_type` accepts only `"fp4"` and `"nf4"`, and it defaults to `"fp4"` (31.07 mean PPL), so the real mistake is leaving the default rather than picking INT4.
 
 **Q: How does double quantization work and what is its memory overhead?**
 **Short:** Enabling double quantization saves roughly 326MB on a 7B model and 3.26GB on a 70B model versus single-level NF4 quantization.
 A: Standard NF4 quantization normalizes each block of 64 weights using an FP32 absmax scaling factor before mapping to NF4 levels. Those scaling factors occupy 32 bits per block of 64 weights = 0.5 bits per parameter, which is 12.5% overhead on top of the 4-bit payload. Double quantization eliminates most of it by quantizing the scaling factors themselves to 8-bit, grouped into super-blocks of 256 with one FP32 scale each. The resulting overhead is 8/64 + 32/(64 × 256) = 0.127 bits per parameter, or 3.2% of the payload — a reduction from 12.5% to 3.2%. The memory saving is 0.373 bits per parameter, roughly 326MB on a 7B model and 3.26GB on a 70B model. Double quantization adds negligible compute overhead because scaling factor dequantization is a tiny fraction of total forward-pass compute. Enable it with `bnb_4bit_use_double_quant=True` — it defaults to `False`.
 
 **Q: When does the paged optimizer actually trigger and what is its performance cost?**
-**Short:** Paged optimizer spills cost roughly 10-30ms of PCIe transfer per event and trigger only a handful of times per epoch, negligible against an OOM crash.
-A: The paged optimizer triggers when GPU memory is under pressure during the optimizer update step, which happens after each gradient accumulation cycle. Peak memory moments occur when: (1) the optimizer simultaneously holds gradients, parameters, and both Adam momentum states (m and v); (2) long sequences create large activation tensors before gradient checkpointing discards them. When GPU memory drops below a CUDA-configured threshold, the paged optimizer spills the least-recently-used optimizer state tensors to CPU RAM via the CUDA unified memory mechanism. Each spill-and-restore cycle costs roughly 10-30ms of PCIe transfer time (at ~16 GB/s, a PCIe 3.0 x16 link, 160MB of optimizer states transfers in ~10ms; PCIe 4.0 x16 halves that). In typical QLoRA runs on tight hardware (16GB GPU), paging triggers a handful of times per epoch, so the total is milliseconds to seconds across a multi-hour run — negligible against wall-clock. The alternative — OOM crash terminating training — makes this overhead completely acceptable. Use `optim="paged_adamw_8bit"` to activate both paging and 8-bit optimizer state quantization simultaneously.
+**Short:** A paged-optimizer spill and restore of 160MB takes about 20ms on PCIe 3.0, and a few per epoch cost little next to an OOM crash.
+A: The paged optimizer triggers when GPU memory is under pressure during the optimizer update step, which happens after each gradient accumulation cycle. Peak memory moments occur when: (1) the optimizer simultaneously holds gradients, parameters, and both Adam momentum states (m and v); (2) long sequences create large activation tensors before gradient checkpointing discards them. When GPU memory drops below a CUDA-configured threshold, the paged optimizer spills the least-recently-used optimizer state tensors to CPU RAM via the CUDA unified memory mechanism. At ~16 GB/s on a PCIe 3.0 x16 link, 160MB of optimizer states moves in ~10ms each way, so a spill-and-restore cycle costs ~20ms (PCIe 4.0 x16 halves that). In typical QLoRA runs on tight hardware (16GB GPU), paging triggers a handful of times per epoch, so the total is milliseconds to seconds across a multi-hour run — negligible against wall-clock. The alternative — OOM crash terminating training — makes this overhead completely acceptable. Use `optim="paged_adamw_8bit"` to activate both paging and 8-bit optimizer state quantization simultaneously.
 
 **Q: What is the quality gap between QLoRA and full fine-tuning, and when does it widen?**
 **Short:** QLoRA shows essentially no measured gap against full fine-tuning on GLUE and Super-NaturalInstructions, with any wider gap on long context or structured output unquantified.
@@ -774,7 +773,7 @@ Post-training Export:
 
 **Key Design Decisions**:
 1. NF4 4-bit with double quantization reduces 70B model from 140GB (BF16) to ~35GB — the only configuration that fits on a single A100 80GB with room for gradients and activations.
-2. Gradient checkpointing mandatory: without it, 70B model activations at sequence length 1024 would consume 18-24GB, causing OOM even with quantized weights.
+2. Gradient checkpointing reduces the modeled activation budget. At 1,024 tokens without checkpointing, the listed terms total about 55 to 61 GB before unlisted runtime overhead.
 3. Rank r=16 targeting all attention projections (q_proj, k_proj, v_proj, o_proj) only — not FFN — because the 47-category classification task is a behavior change (output structure) rather than new knowledge injection; keeping FFN frozen also reduces adapter memory.
 4. Effective batch size of 32 via gradient accumulation (batch_size=2, accumulation_steps=16) — physical batch size limited to 2 by activation memory at sequence length 512.
 5. Merge-then-GPTQ export strategy: merge adapter to BF16 on a CPU instance with 256GB RAM, then re-quantize to GPTQ 4-bit for production inference on a single A100; avoids runtime dependency on BitsAndBytes at inference.

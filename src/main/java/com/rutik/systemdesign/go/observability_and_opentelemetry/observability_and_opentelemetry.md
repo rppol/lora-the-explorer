@@ -69,8 +69,8 @@ attributes and span attributes. They never go in metric labels.**
    `sdk/trace` forces its exporter and its lifecycle on every program that imports it.
 4. **Propagation is context in, headers out, headers in, context out.** Nothing else. If a
    trace stops at a process boundary, exactly one of those four steps is missing.
-5. **Every metric label is a multiplier.** The series count is the product of every label's
-   cardinality. There is no other formula and no exception.
+5. **Every metric label is a multiplier.** The series count can reach the product of every
+   label's cardinality, so budget for that product.
 6. **The runtime already knows.** Heap size, GC pauses, scheduler latency and thread count
    are available from `runtime/metrics` at a cost of microseconds. Export them before you
    write your first custom gauge.
@@ -123,7 +123,8 @@ attributes and span attributes. They never go in metric labels.**
 Head-based sampling in the SDK decides before the request runs, so it cannot preferentially
 keep errors. Tail sampling can, but requires the whole trace to reach one collector instance.
 The standard production shape is `ParentBased(TraceIDRatioBased(0.05))` in the SDK feeding a
-tail-sampling collector.
+tail-sampling collector. The collector then picks from that 5% only; to keep every error,
+sample at 100% in the SDK and let the collector do all the dropping.
 
 ### Instrumentation strategies
 
@@ -567,10 +568,13 @@ func main() {
     <-ctx.Done()
     log.Info("shutting down", "cause", context.Cause(ctx))    // [1.26] names the signal
 
-    drain, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+    drain, cancel := context.WithTimeout(context.Background(), 20*time.Second)
     defer cancel()
     _ = srv.Shutdown(drain)      // finish in-flight requests, ending their spans
-    _ = shutdown(drain)          // NOW flush: the batch processor holds up to 5s of spans
+
+    flush, cancelFlush := context.WithTimeout(context.Background(), 5*time.Second)
+    defer cancelFlush()
+    _ = shutdown(flush)          // NOW flush: the batch processor holds up to 5s of spans
 }
 ```
 
@@ -721,19 +725,19 @@ schema; use exponential when the backend speaks OTLP.
 
 ### The cardinality trap, with the arithmetic
 
-Series count is the **product** of every label's cardinality, multiplied by the storage cost
-of the instrument's shape:
+The series count can reach the **product** of every label's cardinality, multiplied by the
+number of series the instrument's shape needs:
 
 ```
 http.server.duration, explicit buckets:
-  11 buckets + _sum + _count            = 13 series per label combination
+  11 boundaries + the +Inf bucket + _sum + _count  = 14 series per label combination
 
 Labels:
   method    5 values   (GET, POST, PUT, DELETE, PATCH)
   route    40 values
   status    6 values   (2xx, 3xx, 4xx, 5xx, and two you did not expect)
 
-  5 x 40 x 6 = 1,200 combinations x 13 = 15,600 active series.   Fine.
+  5 x 40 x 6 = 1,200 combinations x 14 = 16,800 active series.   Fine.
 ```
 
 Now add one label:
@@ -741,21 +745,21 @@ Now add one label:
 ```
   + user_id  200,000 values
 
-  5 x 40 x 6 x 200,000 = 240,000,000 combinations x 13 = 3.1 BILLION series.
+  5 x 40 x 6 x 200,000 = 240,000,000 combinations x 14 = 3.4 BILLION series.
 ```
 
 At a conservative **2 KB of resident memory per active series** in a Prometheus-class
-backend, 3.1 billion series is **6.2 TB of RAM**. The backend does not degrade gracefully; it
+backend, 3.4 billion series is **6.7 TB of RAM**. The backend does not degrade gracefully; it
 OOMs, and it takes with it your ability to see anything at all.
 
 The Go metric SDK puts a ceiling on this inside each process. Since
 `go.opentelemetry.io/otel/sdk/metric` v1.44.0 a `MeterProvider` collects at most **2000
-attribute sets per instrument per collect cycle** by default. Measurements for any further
-set are folded into one series carrying `otel.metric.overflow=true`, so totals stay correct
-but per-label detail is gone. `metric.WithCardinalityLimit(n)` changes the cap (zero or
+attribute sets per instrument per collect cycle** by default. That is 1,999 of your own sets
+plus one carrying `otel.metric.overflow=true`, which takes the measurements of every further
+set, so totals stay correct but per-label detail is gone. `metric.WithCardinalityLimit(n)` changes the cap (zero or
 negative means unlimited), and `metric.WithCardinalityLimitSelector` on a reader sets it per
 instrument kind. The cap bounds each process, not the fleet: 300 pods each emitting 2000
-distinct `user_id` sets on a 13-series histogram still send 7.8 million series to the
+sets on a 14-series histogram still send 8.4 million series to the
 backend. And the visible failure moves from an OOM to quietly merged data, which is harder to
 notice (see the overflow pitfall in section 10).
 
@@ -1002,13 +1006,13 @@ log.InfoContext(ctx, "order served", "order_id", id, "ms", elapsed)   // log, wi
 
 A team added `user_id` to their HTTP request-duration histogram to answer "which users are
 slow". The service had 200,000 monthly active users, 40 routes, 5 methods and 6 status
-classes; with 11 buckets plus sum and count, that is 3.1 billion potential active series. The
+classes; with 12 buckets plus sum and count, that is 3.4 billion potential active series. The
 metrics backend absorbed it for **90 minutes** as the label values accumulated, then the
 ingester OOMed at 340 GB resident and the entire org's dashboards went dark — including the
 dashboards needed to diagnose it.
 
 ```go
-// BROKEN: 200,000 label values, permanent, on a 13-series-per-combination histogram.
+// BROKEN: 200,000 label values, permanent, on a 14-series-per-combination histogram.
 requestDuration.Record(ctx, elapsed, metric.WithAttributes(
     attribute.String("route", route),
     attribute.String("user_id", u.ID),
@@ -1032,7 +1036,7 @@ exporter. The cultural guard is stating a label's cardinality as a number in cod
 
 A service on `go.opentelemetry.io/otel/sdk/metric` v1.44.0 or later labels a counter with
 `route` and `customer_id`. Below 2000 combinations every series is correct. The day the
-2001st combination appears, the SDK folds every new combination into a single series tagged
+2000th combination appears, the SDK folds it and every later one into a single series tagged
 `otel.metric.overflow=true`. Totals still add up, so the request-rate panel looks normal, but
 per-customer panels stop showing new customers and a per-route SLO query can miss a route
 that started failing after the cap was hit. Nothing errors and nothing OOMs.
@@ -1069,7 +1073,7 @@ deferred functions at all. Even in the clean path, `defer shutdown(ctx)` ran wit
 immediately with `context.Canceled`.
 
 Two fixes, both in §6: shut the server down first and flush telemetry second, and give the
-flush a **fresh** context with its own 25-second budget rather than the cancelled one. After
+flush a **fresh** context with its own 5-second budget rather than the cancelled one. After
 the change, the spans covering the final 5 seconds before termination — the interesting ones —
 survived.
 
@@ -1139,13 +1143,13 @@ point at which you give up is the one that tells you that you are giving up.
 ## 12. Interview Questions with Answers
 
 **Q: A user id label on a histogram took down the metrics backend. What is the arithmetic?**
-**Short:** Series count is the product of every label's cardinality, so one 200,000-value label multiplies an entire metric by 200,000.
+**Short:** The series count can reach the product of every label's cardinality, so one 200,000-value label can multiply an entire metric by 200,000.
 
-Take a duration histogram with 11 buckets plus sum and count — 13 series per label
-combination — labelled by method (5), route (40) and status class (6): 1,200 combinations,
-15,600 series, comfortable. Add `user_id` with 200,000 values and it becomes 240 million
-combinations and 3.1 billion series. At roughly 2 KB of resident memory per active series in a
-Prometheus-class backend that is 6.2 TB of RAM, and the backend OOMs rather than degrading.
+Take a duration histogram with 11 boundaries, so 12 buckets with `+Inf`, plus sum and count —
+14 series per label combination — labelled by method (5), route (40) and status class (6):
+1,200 combinations, 16,800 series, comfortable. Add `user_id` with 200,000 values and it can
+reach 240 million combinations and 3.4 billion series. At roughly 2 KB of resident memory per active series in a
+Prometheus-class backend that is 6.7 TB of RAM, and the backend OOMs rather than degrading.
 The rule that prevents every instance: state a label's cardinality as a number before adding
 it, and if you cannot bound it, it is not a label. High-cardinality identifiers go on span
 attributes and log attributes, both of which are sampled or storage-bound rather than
@@ -1228,7 +1232,8 @@ cancelled by `signal.NotifyContext` fails immediately with `context.Canceled` be
 exporter's first OTLP call is already dead. And flushing before draining the HTTP server ends
 spans for in-flight requests after the flush. The correct order is: wait for the signal, call
 `srv.Shutdown` with a fresh timeout context so in-flight requests finish and their spans end,
-then call the OTel `shutdown` with that same fresh context. `os/signal.NotifyContext` `[1.26]`
+then call the OTel `shutdown` with a second fresh context, so a slow drain cannot use up the
+time for the flush. `os/signal.NotifyContext` `[1.26]`
 cancels with a cause, so `context.Cause(ctx)` also tells you which signal you received.
 
 **Q: What is the difference between head-based and tail-based sampling, and where does each run?**
@@ -1477,7 +1482,7 @@ embedded quotes) to zero.
 **Phase 2 — traces, one week.** `otelhttp.NewHandler` on the mux, `otelhttp.NewTransport` on
 the payments client, `otelgrpc.NewClientHandler` on the inventory client,
 `otelsql` on the database pool, `ParentBased(TraceIDRatioBased(0.05))` in the SDK, tail
-sampling in the collector keeping 100% of errors and 100% of traces above 1 second.
+sampling in the collector keeping, out of that 5%, every error and every trace above 1 second.
 
 **Phase 3 — metrics, and the incident.** Four instruments went in: a request counter, a
 duration histogram, an inventory-call histogram and a queue-depth gauge. A week later someone
@@ -1485,8 +1490,8 @@ added `user_id` to the duration histogram to answer "which users are slow".
 
 ```go
 // BROKEN: 200,000 users x 40 routes x 5 methods x 6 status classes,
-// times 13 series per combination for an 11-bucket histogram.
-// 3.1 billion potential active series.
+// times 14 series per combination for a histogram with 11 boundaries.
+// 3.4 billion potential active series.
 requestDuration.Record(ctx, elapsed, metric.WithAttributes(
     attribute.String("route", route),
     attribute.String("method", method),
@@ -1524,7 +1529,8 @@ mp := sdkmetric.NewMeterProvider(
 )
 ```
 
-Post-fix the service holds **3,000 active series** in total. The `AttributeFilter` drops
+Post-fix the histogram has at most **3,000 label combinations**, 42,000 series at 14 each. The
+`AttributeFilter` drops
 anything outside the allowlist inside the SDK, before the exporter, so the same pull request
 today would ship and simply have no effect.
 

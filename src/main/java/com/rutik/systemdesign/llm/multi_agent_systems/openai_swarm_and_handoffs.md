@@ -118,9 +118,7 @@ Instructions for Sales Agent:
 A handoff is a one-way door: control moves to the specialist and the specialist owns the rest of
 the conversation. That is wrong whenever a specialist should do a **bounded piece of work and give
 control back**. The Agents SDK's answer is `Agent.as_tool()`, which wraps an agent as an ordinary
-callable tool on another agent — the "Parallel (SDK only)" row of §4.3 and the only way to get
-fan-out on this SDK, because a run has exactly one active agent and therefore cannot hand off to
-two specialists at once.
+callable tool on another agent. A function tool can also call Runner.run for a specialist. A handoff picks one active agent inside its run.
 
 ```python
 orchestrator_agent = Agent(
@@ -690,19 +688,20 @@ result = await Runner.run(triage_agent, input, max_turns=8)
 # max_turns prevents runaway loops; raises MaxTurnsExceeded after 8 turns
 ```
 
-### Pitfall 3: Guardrail that re-calls LLM inside itself (causes recursion)
+### Pitfall 3: Guardrail run cycles
 
-**Broken:**
+A guardrail can run a separate classifier agent. A cycle occurs only if the nested run invokes a guardrail that starts the cycle again.
+
 ```python
 @input_guardrail
 async def classify_guardrail(ctx, agent, input):
-    # Calls another agent to classify -- triggers another Runner.run inside a guardrail
-    result = await Runner.run(classifier_agent, input)  # WRONG
+    result = await Runner.run(classifier_agent, input)
     if "harmful" in result.final_output:
-        return GuardrailFunctionOutput(tripwire_triggered=True, ...)
+        return GuardrailFunctionOutput(output_info=result.final_output, tripwire_triggered=True)
+    return GuardrailFunctionOutput(output_info=result.final_output, tripwire_triggered=False)
 ```
 
-**Fixed:**
+**Local check without a nested run:**
 ```python
 import re
 
@@ -719,7 +718,7 @@ async def classify_guardrail(ctx, agent, input):
     return GuardrailFunctionOutput(output_info="ok", tripwire_triggered=False)
 ```
 
-### Pitfall 4: Not awaiting async tools in Agents SDK
+### Pitfall 4: Blocking HTTP inside a tool
 
 **Broken:**
 ```python
@@ -793,8 +792,8 @@ max_turns is a parameter to Runner.run (default 10) that limits the total number
 Input guardrails run before the LLM receives the user message; they can inspect and block PII, prompt injection, or policy violations. Output guardrails run after the LLM produces its response; they can block toxic, off-topic, or malformed outputs. Both return GuardrailFunctionOutput; setting tripwire_triggered=True aborts the run by raising InputGuardrailTripwireTriggered or OutputGuardrailTripwireTriggered — two distinct exception classes, so catch both.
 
 **Q: Can a guardrail call another LLM?**
-**Short:** Avoid calling Runner.run inside a guardrail since it nests runs recursively; use a direct cheap-model call instead.
-You should avoid calling Runner.run inside a guardrail because it causes nested runs and can trigger guardrails recursively. Instead, use a direct openai.chat.completions.create call with a fast, cheap model (e.g., gpt-5.4-nano), a regex heuristic, or a local classifier. The latency budget for a guardrail is typically under 200ms.
+**Short:** Yes: a guardrail can run a small classifier agent or call a cheap model directly; it recurses only if the nested run triggers it again.
+Yes. A guardrail can run a separate classifier agent with Runner.run. That starts a nested run, which recurses only if it triggers the same guardrail again. A lighter option is a direct openai.chat.completions.create call with a fast, cheap model (e.g., gpt-5.4-nano), a regex heuristic, or a local classifier. The latency budget for a guardrail is typically under 200ms.
 
 **Q: How does streaming change when you migrate a Swarm handoff system to the Agents SDK?**
 **Short:** Swarm's stream=True generator yielded message chunks; the SDK's run_streamed returns immediately and is iterated with async for, adding agent-change events that make each handoff visible.
@@ -868,7 +867,7 @@ workflow, then add a small fixed slack — not from a number that felt safe."
 
   each turn is one LLM call at ~200-400 ms:
     typical path  : 6 turns x 200 ms = 1.2 s
-    worst allowed : 8 turns x 400 ms = 3.2 s   <- matches the case study's 3.2 s average
+    worst allowed : 8 turns x 400 ms = 3.2 s
 ```
 
 Both failure directions cost something real. Set it too low and legitimate long conversations
@@ -950,12 +949,7 @@ All runs used Runner.run with max_turns=12. Trace URLs were stored in the CRM al
 - Average cost per conversation: $0.021 → $0.009 (nano for triage, gpt-5.6-terra only for specialists)
 - GDPR audit requests satisfied in < 2 minutes (trace URL lookup in CRM)
 
-**In plain terms.** "Every one of these percentages is a rate, and a rate only becomes a
-decision once you multiply it by the 3,000 tickets a day that actually flow through it."
-
-Percentages hide magnitude. The same 3,000/day multiplier turns each result line into a number
-you can take to a budget or a staffing meeting, which is the only form in which any of these
-improvements is arguable.
+Apply each rate to the ticket set it measures. Billing hallucinations use billing ticket volume.
 
 | Symbol | What it is |
 |--------|------------|
@@ -965,11 +959,11 @@ improvements is arguable.
 | `cost_per_conv` | Blended model spend for one conversation, $0.021 → $0.009 |
 | Relative reduction | `(before - after) / before` — the number quoted in the results list |
 
-**Walk one example.** All four headline results, converted to daily units:
+**Walk one example.** Daily counts and mean latency:
 
 ```
-  hallucinated billing answers : 3,000 x 0.140 =  420/day
-                                 3,000 x 0.018 =   54/day    -> 366 fewer wrong answers/day
+  hallucinated billing answers : 14.0% -> 1.8% of billing tickets
+                                 daily reduction = 0.122 x daily billing ticket count
 
   human escalations            : 3,000 x 0.220 =  660/day
                                  3,000 x 0.090 =  270/day    -> 390 fewer handoffs to staff/day
@@ -978,7 +972,7 @@ improvements is arguable.
                                  3,000 x $0.009 = $27.00/day
                                  saving          = $36.00/day = $13,140/year
 
-  first-response latency       : 8.0 s -> 3.2 s   = 60% faster, on every one of the 3,000
+  first-response latency       : 8.0 s -> 3.2 s   = 60% lower mean latency
 
   relative reductions: cost 57.1%   latency 60.0%   escalation 59.1%   hallucination 87.1%
 ```

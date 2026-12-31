@@ -168,7 +168,7 @@ classDiagram
 
 2. **Double-checked locking without `volatile`:** DCL is broken on *every* Java version if the field is not `volatile` — this is not a pre-Java-5-only problem. What Java 5 (JSR-133) changed is that a `volatile` field now establishes the happens-before edge that makes DCL correct; before that, even `volatile` did not fix it. You must declare the `instance` field as `volatile` to prevent the JVM or CPU from publishing the reference before the constructor finishes.
 
-3. **Serialization breaks Singleton:** If the Singleton implements `Serializable`, deserialization creates a new instance, defeating the pattern. You must implement `readResolve()` to return the existing instance.
+3. **Serialization and identity:** Deserializing an ordinary serializable Singleton can create a second instance unless `readResolve()` returns the existing one. Enum deserialization returns the existing constant.
 
 4. **Reflection breaks Singleton:** Using `java.lang.reflect`, any code can call the private constructor and create a second instance. Defend by throwing an exception inside the constructor if the instance already exists, or use an enum. JEP 500 (JDK 26) does not close this hole: it covers `Field.set` on `final` fields, not `Constructor.newInstance`.
 
@@ -338,8 +338,7 @@ figures depend on JVM, CPU architecture, and contention, and none of these are p
 Working the arithmetic on the illustrative 500k reads/sec, using the contended ~200 ns figure from the
 row above: a `synchronized getInstance()` burns 500,000 x 200 ns = 0.1 s of CPU per second — roughly
 10% of one core, and worse still once threads actually park. At the uncontended end of that row
-(~20 ns) the same rate costs 0.01 s/s, about 1% of a core. The lock-free forms (enum, holder idiom,
-or DCL with `volatile`) cost a plain field read, so at the same rate their overhead is negligible.
+(~20 ns) the same rate costs 0.01 s/s, about 1% of a core. The enum and holder use a plain field read. The DCL fast path still reads a volatile field.
 Note that JSR-133's own FAQ recommends the holder idiom over DCL — it is "thread-safe and a lot
 easier to understand," and the FAQ argues the performance advantage that originally motivated DCL
 no longer exists — even though DCL-with-`volatile` is correct.
@@ -434,7 +433,7 @@ Related pages: [Thread-Safe Singleton](../../concurrency_patterns/ThreadSafeSing
 **Q: What is the Singleton pattern and when would you use it?**
 **Short:** Singleton guarantees exactly one instance with global access, at the cost of testability and hidden global state.
 
-A: State the intent (one instance, global access), give a concrete example (connection pool, config), and immediately mention the trade-off (testability, global state). Show you know when NOT to use it. Concretely: the class has a private constructor and a static accessor, so every caller gets the same object, for example one connection pool per JVM. Use it only when the resource is single by nature, and when a DI framework is present, use the container's singleton scope so a test can replace the instance.
+A: State the intent (one instance, global access), give a concrete example (connection pool, config), and immediately mention the trade-off (testability, global state). Show you know when NOT to use it. Concretely: the class has a private constructor and a static accessor, so every caller gets the same object, for example one connection pool per defining class loader. Use it only when the resource is single by nature, and when a DI framework is present, use the container's singleton scope so a test can replace the instance.
 
 **Q: How do you make a Singleton thread-safe in Java?**
 **Short:** Enum Singleton is safest; Holder idiom, synchronized getInstance, and DCL with volatile are the alternatives.
@@ -453,7 +452,7 @@ A: Java guarantees each enum value is instantiated once by the classloader. It's
 **Q: Can you break a Singleton?**
 **Short:** Yes, reflection, deserialization, and multiple class loaders can all create a second instance of a classic Singleton.
 
-A: Yes — via reflection (calling private constructor), serialization (deserializing creates a new instance), or multiple class loaders. Explain the defenses.
+A: Yes — via reflection (calling private constructor), ordinary class deserialization without `readResolve()`, or multiple class loaders. Explain the defenses.
 
 **Q: Does JEP 500 in JDK 26 stop reflection from creating a second Singleton instance?**
 **Short:** No, JEP 500 restricts writes to final fields via Field.set, not private constructor calls, so the newInstance attack still needs a constructor guard or an enum.
@@ -503,8 +502,8 @@ A: When the class holds no state and its behaviour is genuinely fixed — `Math`
 A: Yes, and it is one of the hardest production hangs to diagnose. The JVM guards each class's initialization with a lock held for the duration of its static initializer, so if class A's initializer touches B while B's touches A, one thread initializing A and another initializing B each hold one lock and wait for the other, and the process hangs with no exception and no obvious culprit — the thread dump shows threads blocked in class initialization rather than in your code. Single-threaded startup hides it, because one thread re-entering its own initialization is permitted and simply proceeds with a partially initialized class, which produces a different bug: a mysterious null in a static field. Keep static initializers trivial, do not have one singleton's initializer reach for another's `getInstance()`, and move cross-singleton wiring into an explicit start-up step or a DI container that can order construction.
 
 **Q: What does Singleton guarantee in a cluster of several JVMs?**
-**Short:** Nothing beyond one instance per JVM, so cluster-wide uniqueness needs an external lock or leader election, not a static field.
-A: Only one instance per class loader per JVM, which means a service scaled to six pods has six of them, each with its own counters, caches, and scheduled jobs. That is fine for a stateless helper and actively harmful for anything that assumed uniqueness — an in-memory sequence generator now issues duplicate ids, a cache holds six divergent copies, and a scheduled task that should run once runs six times. Cluster-wide single execution is a distributed-systems problem, solved with leader election or a lease in a coordination service, a database advisory lock or unique-constraint claim, or a scheduler that itself guarantees one execution. Say explicitly in an interview that the pattern's scope is one JVM, then name the mechanism you would use for the distributed case, because the interviewer is usually probing whether you conflate the two.
+**Short:** A static Singleton uses the instance from its defining class loader, so each replica can have its own instance.
+A: With one defining class loader in each of six pods, the service has six instances with separate counters, caches, and scheduled jobs. That is fine for a stateless helper and actively harmful for anything that assumed uniqueness — an in-memory sequence generator now issues duplicate ids, a cache holds six divergent copies, and a scheduled task that should run once runs six times. Cluster-wide single execution is a distributed-systems problem, solved with leader election or a lease in a coordination service, a database advisory lock or unique-constraint claim, or a scheduler that itself guarantees one execution. Name the defining class loader as the scope of the static instance, then name a mechanism for cluster-wide coordination.
 
 **Q: Is lazy initialization actually worth it for a Singleton?**
 **Short:** Usually not, because class initialization is already lazy, so an eager static final field costs nothing until the class is first touched.
@@ -531,7 +530,7 @@ A: The holder idiom gets constant folding because its field is `static final`, b
 - **Connection pools** — Every microservice has a singleton database connection pool (HikariCP, c3p0). Creating a new pool per request would exhaust DB connections; the singleton lifecycle matches the service lifetime.
 - **API gateway rate-limiter registry** — The per-client token bucket store is a singleton: one shared structure tracks quotas across all request-handling threads. Backed by Redis in distributed deployments.
 - **Config managers** — Distributed config clients (Consul, etcd client, Spring Cloud Config) are singletons that hold the live config snapshot and propagate changes to all in-process consumers.
-- **Distributed caveat** — A JVM Singleton only guarantees one instance per process. Across N microservice replicas, there are N singletons. State that must be globally unique requires distributed coordination (ZooKeeper, Redis locks), not a local Singleton.
+- **Distributed caveat** — If each of N replicas initializes the class in one defining loader, the fleet has N instances. State that must be globally unique requires distributed coordination (ZooKeeper, Redis locks), not a local Singleton.
 
 ---
 

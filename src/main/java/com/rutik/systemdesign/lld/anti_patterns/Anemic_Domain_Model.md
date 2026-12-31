@@ -330,7 +330,7 @@ class OrderTest {
 }
 ```
 
-The two `cancelOrder` implementations above differ in exactly one way: who makes the decision. The sequence below lines up the anemic call chain (the service asks `Order` for its status, decides externally, then commands a raw setter) against the rich call chain (the service simply tells `Order` to `cancel()` and the entity enforces its own rule) — the runtime picture of the Tell, Don't Ask violation and its fix.
+The two `cancelOrder` implementations put the cancellation rule in different classes. The sequence below lines up the anemic call chain (the service asks `Order` for its status, decides externally, then commands a raw setter) against the rich call chain (the service simply tells `Order` to `cancel()` and the entity enforces its own rule) — the runtime picture of the Tell, Don't Ask violation and its fix.
 
 ```mermaid
 sequenceDiagram

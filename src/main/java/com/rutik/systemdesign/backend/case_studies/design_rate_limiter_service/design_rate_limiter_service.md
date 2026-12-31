@@ -298,7 +298,7 @@ requests ever arrived.
 
 ```
 emission_interval  T = window / limit          (time "cost" of one request)
-burst_allowance    B = number of requests a client may fire instantly
+burst_allowance    B = extra requests above the first request in an idle burst
 
 On a request at time now, given the stored tat (default = now if absent):
   tat_now   = max(tat, now)

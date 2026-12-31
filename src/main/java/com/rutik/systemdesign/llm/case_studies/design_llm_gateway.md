@@ -351,13 +351,13 @@ Retry strategy: timeout → retry once same provider; rate limit → immediate f
 Two types of limits:
 
 1. Rate limiting (requests per time window):
-   Implementation: Token bucket algorithm in Redis
-   Buckets per tenant:
+   Implementation: Redis counter with a window that starts at the first request
+   Counters per tenant:
      requests_per_minute: 1,000 (configurable)
      tokens_per_minute: 1,000,000
      requests_per_day: 100,000
 
-   Redis implementation:
+   Redis implementation for requests per minute:
      lua_script = """
        local key = KEYS[1]
        local limit = tonumber(ARGV[1])
@@ -457,12 +457,17 @@ def classify_and_route(messages: list[dict], tenant_config: dict) -> RoutingDeci
     if tenant_config.get("force_model"):
         return _build_decision(tenant_config["force_model"], prompt_tokens)
     if tenant_config.get("residency") == "vpc_only":   # data never leaves the VPC
-        return RoutingDecision("self_hosted", "llama-3.1-8b-instruct", 512,
+        room = 128_000 - prompt_tokens
+        if room < 1:
+            raise ValueError("Prompt leaves no room for output")
+        return RoutingDecision("self_hosted", "llama-3.1-8b-instruct", min(512, room),
                                prompt_tokens * 0.0000002, "residency")
-    if prompt_tokens > 16_000 or has_tool_calls:        # long context / tools
-        return RoutingDecision("anthropic", "claude-sonnet-5-5",
-                               min(4096, 1_000_000 - prompt_tokens),
-                               prompt_tokens * 0.000002 + 1000 * 0.00001, "long_or_tools")
+    if prompt_tokens > 16_000 or has_tool_calls:
+        room = 1_000_000 - prompt_tokens
+        if room < 1:
+            raise ValueError("Prompt leaves no room for output")
+        return RoutingDecision("anthropic", "claude-sonnet-5-5", min(4096, room),
+                               prompt_tokens * 0.000002 + min(1000, room) * 0.00001, "long_or_tools")
     if has_code or prompt_tokens > 4_000:               # code / complex
         return RoutingDecision("openai", "gpt-6.2-sol", 1024,
                                prompt_tokens * 0.000002 + 1024 * 0.00001, "code_or_complex")
@@ -643,7 +648,7 @@ Streaming: SSE format, compatible with OpenAI streaming
 | API format | OpenAI-compatible | Custom format | Drop-in replacement; minimal client changes |
 | Semantic cache | Embedding similarity | Exact match hash | ~20% hit rate vs 2%; semantic queries benefit |
 | Cache similarity threshold | 0.92 | 0.85 (too loose) or 0.98 (too strict) | 0.92 calibrated on this deployment's query mix; 0.85 causes cache poisoning; 0.98 yields near-zero hit rate |
-| Rate limiting | Redis token bucket | DB-based | Microsecond latency; atomic operations |
+| Rate limiting | Redis window counter | DB-based | Microsecond latency; atomic operations |
 | Circuit breaker | Proportional (adaptive) | Binary open/closed | Handles partial degradation (8% error rate) that binary breakers miss |
 | Routing | Rule-based hybrid | ML-based | Interpretable; debuggable; ML adds complexity for marginal gain |
 | Logs | Kafka + ClickHouse | Direct DB write | Async logging; no latency impact; analytical DB for queries |
@@ -673,7 +678,7 @@ Streaming: SSE format, compatible with OpenAI streaming
 | Layer | Choice | Why | Alternative |
 |-------|--------|-----|-------------|
 | Gateway runtime | Go or Rust service (LiteLLM proxy for v1) | < 10 ms overhead at 350 req/s peak with streaming passthrough | Envoy AI Gateway, Kong AI Gateway |
-| Rate limits and budgets | Redis (`noeviction`) with Lua token buckets | Atomic, sub-millisecond, survives cache memory pressure | Postgres counters (too slow on the hot path) |
+| Rate limits and budgets | Redis (`noeviction`) with Lua window counters | Atomic, sub-millisecond, survives cache memory pressure | Postgres counters (too slow on the hot path) |
 | Semantic cache | Separate Redis (`allkeys-lru`) + HNSW index, 0.92 threshold | 15-25% hit rate measured in 4.2 | pgvector, Qdrant |
 | Logs and analytics | Kafka -> ClickHouse | Async, no hot-path cost; per-tenant cost queries | Direct DB writes |
 | Tracing | OpenTelemetry `gen_ai.*` -> Tempo or Jaeger | Cost attribution per span | Vendor APM |
@@ -805,7 +810,7 @@ See [Multi-Region LLM Topology](./cross_cutting/multi_region_llm_topology.md) fo
 
 **What happened:** The gateway's Redis cluster (32 GB) hit 100% memory utilization at 2:47 AM on a Monday. Redis began evicting LRU keys — including rate limit counters. Evicting a rate limit counter resets the counter to 0, effectively bypassing per-tenant rate limits. High-volume tenants burst past their limits, generating 40× normal traffic to the primary provider, whose account-level limits then rate-limited the whole gateway. All tenants experienced 429 errors for 18 minutes.
 
-**Root cause:** Semantic cache entries had a default TTL of 7 days. Over 3 months, the cache grew to 28 GB of entries. A marketing campaign that week increased unique query diversity, adding 4 GB in 6 hours. The eviction policy (allkeys-lru) prioritized evicting rate limit counters (small, accessed frequently, LRU score was high) over cache entries (large, less frequently accessed, same query rarely repeated twice in 7 days).
+**Root cause:** Semantic cache entries had a default TTL of 7 days. Over 3 months, the cache grew to 28 GB of entries. A marketing campaign that week increased unique query diversity, adding 4 GB in 6 hours. The shared `allkeys-lru` policy made both cache entries and limit counters eligible for eviction. Redis ranks sampled keys by access recency.
 
 **Fix applied:**
 ```python

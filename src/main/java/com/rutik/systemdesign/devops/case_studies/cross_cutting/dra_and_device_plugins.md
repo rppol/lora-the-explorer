@@ -208,6 +208,13 @@ spec:
         partition2:        { int: 4 }       # ID of its 2-GPU NVSwitch partition
       capacity:
         memory: { value: "141Gi" }
+    - name: gpu-4
+      attributes:
+        productName:       { string: "NVIDIA H200" }
+        cudaComputeCapability: { version: "9.0.0" }
+        partition2:        { int: 4 }       # ID of its 2-GPU NVSwitch partition
+      capacity:
+        memory: { value: "141Gi" }
 ```
 
 `attributes` is a map of typed values — exactly one of `bool`, `int`, `string` or `version` per entry — and `capacity` values are `Quantity`. The hard limits are worth knowing before you design an attribute schema: **at most 32 attributes and capacities combined per device**, and **at most 128 devices per `ResourceSlice`, dropping to 64 if any device carries taints or consumes counters**. A driver with more devices than that splits across several slices in the same pool, which is what `resourceSliceCount` is for.

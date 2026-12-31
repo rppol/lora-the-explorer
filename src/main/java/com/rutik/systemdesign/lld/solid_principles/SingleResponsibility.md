@@ -81,7 +81,7 @@ public class Employee {
 **What goes wrong:**
 - Finance asks to change overtime calculation — you touch `calculatePay()`, and risk breaking `saveToDatabase()` in the same commit
 - DBA changes the schema — you change `saveToDatabase()`, and might accidentally conflict with an in-flight Finance change
-- Unit testing `calculatePay()` requires the class to be instantiable with all DB concerns too
+- Pay, report formatting, and SQL generation share one class even though a pay test only needs the employee fields
 
 ```mermaid
 classDiagram

@@ -84,12 +84,11 @@ flowchart TD
     subgraph qp["Query Pipeline"]
         UQ([User Query]) --> GW["API Gateway + Auth"]
         GW --> QS["Query Service\npreprocessing,\nmulti-query,\ntenant context"]
-        QS --> EMB["Embedding Service\ndense search (semantic)"]
-        QS --> KW["Keyword Service\nBM25/sparse (lexical)"]
-        QS --> MF["Metadata Filter\ndate, type, author filters"]
+        QS --> MF["Metadata constraints\ndate, type, author"]
+        MF --> EMB["Embedding Service\ndense search (semantic)"]
+        MF --> KW["Keyword Service\nBM25/sparse (lexical)"]
         EMB --> FUSE["Hybrid results\n(RRF fusion)"]
         KW --> FUSE
-        MF --> FUSE
         FUSE --> RR["Reranking Service\ncross-encoder\ntop-50 → top-5"]
         RR --> CA["Context Assembly\nfull chunk text,\nsurrounding context,\ncitations"]
         CA --> GEN["LLM Generation\nGPT-6.2 Sol or\nClaude Sonnet 5.5,\ngrounded answer"]
@@ -116,7 +115,7 @@ flowchart TD
     class VDB frozen
 ```
 
-The query pipeline is a fork-join: the Query Service fans out to three parallel retrieval paths (dense semantic, BM25 lexical, metadata filters) whose results reconverge via RRF fusion before the cross-encoder narrows top-50 to top-5. The indexing pipeline fans each chunk out to three independent stores — vector DB, Elasticsearch, and PostgreSQL — which is what makes hybrid retrieval possible at query time.
+The Query Service applies metadata constraints to dense and BM25 retrieval. RRF joins the two ranked lists, and the cross-encoder narrows the top 50 results to five. The indexing pipeline fans each chunk out to three independent stores — vector DB, Elasticsearch, and PostgreSQL — which is what makes hybrid retrieval possible at query time.
 
 ---
 
@@ -698,9 +697,9 @@ class SafeVectorIndex:
 
 ### Incident 2: Context Window Overflow on Large Document Retrieval
 
-**What happened:** Users asking about financial reports submitted queries that retrieved 10 chunks × 512 tokens = 5,120 tokens of context, plus a 2,048-token system prompt, plus their 200-token query. Total: 7,368 tokens. The LLM (a self-hosted 8B model served with an 8K max context) truncated the context silently — cutting the last 3 chunks. The model answered based on incomplete context and did not indicate the truncation. Users received partial answers they trusted as complete.
+**What happened:** Users asking about financial reports submitted queries that retrieved 10 chunks × 512 tokens = 5,120 tokens of context, plus a 2,048-token system prompt, plus their 200-token query. The input uses 7,368 tokens before formatting. With an 8,000-token context, 1,000 reserved for output, and 200 for formatting, only eight complete chunks fit. The model answered based on incomplete context and did not indicate the truncation. Users received partial answers they trusted as complete.
 
-**Impact:** about 30% of financial-report queries hit the 10-chunk path; for 3 weeks those answers silently dropped their last 3 sources, and finance users made quarter-end decisions on partial summaries they trusted as complete.
+**Impact:** about 30% of financial-report queries hit the 10-chunk path; for 3 weeks those answers could omit two sources unless the prompt builder disclosed the limit, and finance users made quarter-end decisions on partial summaries they trusted as complete.
 
 **Fix applied:**
 ```python

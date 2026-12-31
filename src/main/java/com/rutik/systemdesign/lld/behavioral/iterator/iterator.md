@@ -286,7 +286,7 @@ The same `uniq` as a decorator iterator needs a lookahead field, a `hasNext()` t
 
 ## 13. Common Pitfalls
 
-1. **`ConcurrentModificationException`** — modifying a collection while iterating it (adding/removing elements) causes this exception. Use `iterator.remove()` instead of `collection.remove()` during iteration, or use a `CopyOnWriteArrayList`.
+1. **`ConcurrentModificationException`** — adding or removing elements directly can cause this exception if the iterator detects the change. Use `iterator.remove()` instead of `collection.remove()` during iteration, or use a `CopyOnWriteArrayList`.
 
 2. **Not closing resource iterators** — iterators over databases, files, or network streams must be closed. A for-each loop does NOT close anything; wrap the resource in try-with-resources and iterate inside it: `try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) { for (Path p : ds) { ... } }`.
 
@@ -322,7 +322,7 @@ only when the database keeps up.
 **Scale numbers** — illustrative for this one hypothetical export pipeline (order-of-magnitude,
 not a published benchmark; the parallel figure in particular assumes the database is not the
 bottleneck, which on a single local PostgreSQL it usually is):
-- 50M records; page size 1,000 rows; 50,000 JDBC fetches total
+- A full unsplit scan of 50M rows fetches 50,000 pages of 1,000 rows, then one empty page. A full split scan fetches one empty page per range.
 - Memory footprint: ~500 KB for one thread (one page at a time), ~4 MB for 8 threads (one page each)
 - Throughput: 500,000 records/sec at p99 < 2 ms per page fetch from local PostgreSQL
 - Parallel stream with 8 threads: ~4,000,000 records/sec (linear scaling to thread count)
@@ -655,12 +655,12 @@ flowchart LR
 
 **Q: What is the Iterator pattern and why does Java use it?**
 **Short:** Iterator lets Java traverse any collection uniformly via hasNext()/next() without exposing its internal structure.
-A: Iterator provides a uniform way to traverse collections without exposing their internal structure. Java uses it so that arrays, linked lists, trees, and hash sets are all traversable with identical `hasNext()`/`next()` code, and for-each loops work with any `Iterable`. The enhanced for-each desugars to `Iterator<T> it = collection.iterator(); while (it.hasNext()) { T e = it.next(); ... }`. Because the traversal state lives in the iterator, several iterators can walk one collection at once, each with its own cursor. A structural change made outside `Iterator.remove()` trips the `modCount` check and throws `ConcurrentModificationException`; use `Iterator.remove()`, copy the collection first, or use a concurrent collection such as `CopyOnWriteArrayList`.
+A: Iterator provides a uniform way to traverse collections without exposing their internal structure. Java uses it so that arrays, linked lists, trees, and hash sets are all traversable with identical `hasNext()`/`next()` code, and for-each loops work with any `Iterable`. The enhanced for-each desugars to `Iterator<T> it = collection.iterator(); while (it.hasNext()) { T e = it.next(); ... }`. Because the traversal state lives in the iterator, several iterators can walk one collection at once, each with its own cursor. An external structural change can make a fail-fast iterator throw `ConcurrentModificationException` if it reaches a modification check. Use `Iterator.remove()`, copy the collection first, or use a concurrent collection such as `CopyOnWriteArrayList`.
 
 **Q: Does `reversed()` on a `SequencedCollection` copy the collection?**
 **Short:** No, reversed() returns a live view in reverse order, so it costs O(1) to create and writes through it change the original collection.
 
-A: No. JEP 431 (JDK 21) defines `reversed()` as a reverse-ordered view of the original collection, so creating it allocates one small wrapper regardless of size, iterating it walks the backing structure backwards, and `reversed().addFirst(x)` is the same as `addLast(x)` on the original. Two consequences matter in practice. A structural change to the backing list during iteration of the view still triggers the fail-fast `ConcurrentModificationException`, because the view uses the backing iterator. And `SortedSet.addFirst()` or `addLast()` throws `UnsupportedOperationException`, because a comparator owns element position. Use `List.copyOf(list.reversed())` when you need a snapshot instead of a view.
+A: No. JEP 431 (JDK 21) defines `reversed()` as a reverse-ordered view of the original collection, so creating it allocates one small wrapper regardless of size, iterating it walks the backing structure backwards, and `reversed().addFirst(x)` is the same as `addLast(x)` on the original. Two consequences matter in practice. A structural change to the backing list during iteration of the view can still trigger `ConcurrentModificationException` if the iterator detects it. And `SortedSet.addFirst()` or `addLast()` throws `UnsupportedOperationException`, because a comparator owns element position. Use `List.copyOf(list.reversed())` when you need a snapshot instead of a view.
 
 **Q: When does a stream stage need a `Gatherer` rather than `map`, `filter`, or a decorator `Iterator`?**
 **Short:** When the stage keeps state across elements or stops early, such as windows or run dedupe; a Gatherer adds it to any stream, while an Iterator or Spliterator defines a source.
@@ -672,8 +672,8 @@ A: An `Iterator` or `Spliterator` defines where elements come from: a tree walk,
 A: `Iterable` is the collection side — it has `iterator()` that creates a new Iterator. `Iterator` is the traversal state — it has `hasNext()` and `next()`. Implementing `Iterable` enables for-each loops. You can have multiple active Iterators on one Iterable simultaneously.
 
 **Q: What is `ConcurrentModificationException` and how do you avoid it?**
-**Short:** It fires when a collection is structurally modified during iteration, avoidable via iterator.remove() or a copy-on-write collection.
-A: It's thrown when the collection is structurally modified during iteration (detected via a `modCount` counter). Avoid it by: using `iterator.remove()` instead of `collection.remove()`, using `CopyOnWriteArrayList`, or collecting modifications and applying them after iteration.
+**Short:** A fail-fast iterator can throw ConcurrentModificationException when it detects a structural change during iteration.
+A: A fail-fast iterator can throw when it detects a structural change. For example, `ArrayList.Itr.next()` checks `modCount`, but `hasNext()` can end the loop before the check runs. Avoid it by: using `iterator.remove()` instead of `collection.remove()`, using `CopyOnWriteArrayList`, or collecting modifications and applying them after iteration.
 
 **Q: How would you implement a binary tree iterator?**
 **Short:** An explicit stack simulating in-order traversal, pushing left spines and popping nodes, implements a binary tree iterator.
@@ -721,7 +721,7 @@ A: You cannot through the `Iterator` interface, because it defines only `hasNext
 
 **Q: What is the difference between iterating a map through entrySet() and through keySet() with get()?**
 **Short:** entrySet() visits each pair once, while keySet() plus get() hashes every key a second time and breaks on a map that permits null values.
-A: `entrySet()` yields the key and value together in a single pass, whereas `keySet()` followed by `map.get(key)` performs a second hash and bucket lookup for every entry, roughly doubling the per-entry work for no benefit. The correctness difference matters more than the speed one: with a map that allows null values, such as `HashMap`, a `get()` returning null is ambiguous between "mapped to null" and "absent", while an `Entry` states the mapping unambiguously. `Entry.setValue(v)` is also the one legal way to change a value during iteration — it updates the mapping in place without a structural modification, so it does not trip the fail-fast check, whereas calling `map.put` for a new key during the loop throws `ConcurrentModificationException`. Use `entrySet()` by default, `keySet()` only when you genuinely need just the keys, and `forEach((k, v) -> ...)` when you need neither removal nor early exit.
+A: `entrySet()` yields the key and value together in a single pass, whereas `keySet()` followed by `map.get(key)` performs a second hash and bucket lookup for every entry, roughly doubling the per-entry work for no benefit. The correctness difference matters more than the speed one: with a map that allows null values, such as `HashMap`, a `get()` returning null is ambiguous between "mapped to null" and "absent", while an `Entry` states the mapping unambiguously. `Entry.setValue(v)` is also the one legal way to change a value during iteration — it updates the mapping in place without a structural modification, so it does not trip the fail-fast check, whereas calling `map.put` for a new key during the loop can throw `ConcurrentModificationException` on the next iterator advance. Use `entrySet()` by default, `keySet()` only when you genuinely need just the keys, and `forEach((k, v) -> ...)` when you need neither removal nor early exit.
 
 ---
 
@@ -766,4 +766,4 @@ A: `entrySet()` yields the key and value together in a single pass, whereas `key
 | `java.nio.file.DirectoryStream` / `Files.walk` | Lazy, closeable iteration over a directory tree | Filesystem traversal without materializing a file list |
 | Project Reactor `Flux` / RxJava 3 `Flowable` | The push-based dual of Iterator, with backpressure | Asynchronous or unbounded sources where the consumer cannot pull |
 
-Two traps worth knowing cold. JDK collection iterators are **fail-fast**: they compare a `modCount` snapshot on each `next()` and throw `ConcurrentModificationException` on structural modification — remove through `Iterator.remove()` or `Collection.removeIf()`, or switch to `CopyOnWriteArrayList` / `ConcurrentHashMap`, whose iterators are weakly consistent instead. And anything backed by a resource — `Files.walk`, a `ResultSet`-backed stream, a Spring Data `Stream<T>` — must be closed in try-with-resources; the iterator holding a cursor open is a connection leak waiting for load.
+Two traps worth knowing cold. A **fail-fast** iterator can throw `ConcurrentModificationException` when it detects a structural change — remove through `Iterator.remove()` or `Collection.removeIf()`, or switch to `CopyOnWriteArrayList` / `ConcurrentHashMap`, whose iterators are weakly consistent instead. And anything backed by a resource — `Files.walk`, a `ResultSet`-backed stream, a Spring Data `Stream<T>` — must be closed in try-with-resources; the iterator holding a cursor open is a connection leak waiting for load.

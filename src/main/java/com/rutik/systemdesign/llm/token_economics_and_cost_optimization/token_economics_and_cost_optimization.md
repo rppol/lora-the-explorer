@@ -63,7 +63,7 @@ The gap between expensive frontier models and cheap small models, combined with 
 strategies, is where most cost optimization opportunity lives.
 
 **The idea behind it.** "A price quoted as `$2.50 / 1M tokens` means every single token costs
-one 2.5-millionth of a dollar; a request's bill is just tokens-in at the input rate plus tokens-out
+2.5 millionths of a dollar; a request's bill is just tokens-in at the input rate plus tokens-out
 at the output rate, and nothing else."
 
 That framing matters because the table above is not a menu of model prices — it is a menu of *two*
@@ -149,7 +149,7 @@ generation, chain-of-thought reasoning) are disproportionately expensive. Constr
 length, using structured extraction instead of free-form generation, and streaming with early
 termination all target the expensive side of the ratio.
 
-**Prompt caching provides 50-90% discount on repeated prefixes.** Anthropic requires you to opt in
+**Cached reads cost 50% to 97.5% less in the examples below.** Anthropic requires you to opt in
 with a `cache_control` breakpoint — it is not on by default — and the minimum cacheable prefix is
 per-model and non-monotonic: 512 tokens on Opus 5.5, Sonnet 5.5, Haiku 5.5, Opus 5, Fable 5 and
 Fable 5.1, 1,024 on Sonnet 5 and Opus 4.8, 2,048 on Opus 4.7, 4,096 on Opus 4.6/4.5 and Haiku 4.5.
@@ -178,7 +178,7 @@ one poorly scoped feature is responsible for 60% of spend and can be fixed in a 
 
 **Routing decisions compound.** Every query that can be answered by a cheaper model without quality
 loss multiplies savings at scale. A classifier that routes 70% of queries to a model 10x cheaper
-reduces overall cost by 63%, even if the router itself costs tokens to run. Router architectures
+cuts model-call spend by 63% before router charges. Subtract those charges to get the total saving. Router architectures
 are covered in [LLM Routing & Model Selection](../llm_routing_and_model_selection/llm_routing_and_model_selection.md).
 
 ---
@@ -341,9 +341,9 @@ Monthly TCO = GPU lease
 
 | Daily Volume | Recommendation | Reasoning |
 |---|---|---|
-| < 10M tokens/day | API only | API cost is low; self-hosting overhead exceeds savings |
-| 10-50M tokens/day | Hybrid | Route high-volume, latency-tolerant tasks to self-hosted; keep real-time on API |
-| > 50M tokens/day | Self-host primary workloads | Self-hosting cost per token drops well below API rates at this scale |
+| Below the break-even | API for comparable workloads | The API bill is below the fixed monthly bill in this example |
+| Above the break-even, within node capacity | Consider self-hosting | Check the workload against the node's tested throughput and latency |
+| Above node capacity | Price more capacity or use the API for overflow | The single-node bill cannot apply to the whole volume |
 
 The break-even point for a 70B model on 4x A100 (reserved) at an illustrative $28,700/month TCO
 versus a commercial API at $5.20/1M blended token cost falls at approximately 184M tokens/day
@@ -488,8 +488,8 @@ Assume 60/40 input/output split, avg 1,500 tokens total per request.
   At 184M tokens/day = 5.52B tokens/month:
     API cost:         5,519 * $5.20 = $28,700/month  <-- break-even
     Self-hosted:      $28,700/month
-  At 250M tokens/day = 7.5B tokens/month:
-    API cost:         7,500 * $5.20 = $39,000/month
+  At 200M tokens/day = 6.0B tokens/month (node capacity):
+    API cost:         6,000 * $5.20 = $31,200/month
     Self-hosted:      $28,700/month   <-- self-hosting wins
 ```
 
@@ -535,10 +535,9 @@ Step 3 -- verify by pricing both sides at three volumes:
     ----------    ------------    ------------------------    ---------    ------
       50M          1,500M         1,500 x $5.20 = $ 7,800     $28,700      API
      184M          5,519M         5,519 x $5.20 = $28,700     $28,700      tie
-     250M          7,500M         7,500 x $5.20 = $39,000     $28,700      self
+     200M          6,000M         6,000 x $5.20 = $31,200     $28,700      self
 
-    At 250M/day the annual gap is ($39,000 - $28,700) x 12 = $123,600/year,
-    which is the ~$124,000 figure quoted in Section 7.
+    At 200M/day the annual gap is ($31,200 - $28,700) x 12 = $30,000.
 ```
 
 The shape to remember: the self-hosted line is flat and the API line is a ray through the origin.
@@ -547,8 +546,8 @@ FTE — just moves one of the two lines and slides the crossing point.
 
 **Why the blended rate has to be there.** Skipping Step 1 and dividing by the input price alone
 gives `$28,700 / $2.00 = 14,350M tokens/month = 478M tokens/day` — a break-even line 2.6x too high,
-which would tell a team at 250M tokens/day to stay on the API while they overpay by roughly
-$10,300/month (250M/day = 7,500M/month; 7,500 x $5.20 = $39,000 API vs $28,700 self-hosted). The
+which would overstate the break-even. At 200M tokens/day the API costs $31,200/month and the
+node costs $28,700/month. The
 blend is the term that makes the answer depend on *your* output verbosity rather than the
 provider's cheapest headline number.
 
@@ -813,7 +812,7 @@ on a latency-price ladder, selected by one request field:
 
 | Tier | How you select it | Price vs standard | What you trade |
 |---|---|---|---|
-| Ultrafast (OpenAI) | `service_tier: "ultrafast"`, gpt-6-astra and gpt-6.1-sol only | 6x standard ($60/$300 per 1M on gpt-6-astra, $12/$60 on gpt-6.1-sol) | OpenAI's fastest tier; separate rate limits from Standard and Fast |
+| Ultrafast (OpenAI) | `service_tier: "ultrafast"`, gpt-6.2-astra, gpt-6.2-sol, gpt-6-astra and gpt-6.1-sol only | 6x standard on gpt-6-astra ($60/$300 per 1M) and gpt-6.1-sol ($12/$60); 3x on the two GPT-6.2 models through 2027-02-28, then 6x | OpenAI's fastest tier; separate rate limits from Standard and Fast |
 | Fast mode (OpenAI) | `service_tier: "fast"` (`"priority"` selects the same tier) | 2x standard on GPT-5.6 Sol ($8/$40 per 1M) | Up to 2.5x faster output; fine-tuned and embedding models are not supported |
 | Fast mode (Anthropic) | `speed: "fast"` | 2x standard: $8/$40 per 1M on Opus 5.5 (against $4/$20), $10/$50 on Opus 5 and Opus 4.8 (against $5/$25) | Faster output; unavailable with the Batch API |
 | Standard | default (`service_tier: "auto"`) | 1.0x | The baseline |
@@ -935,9 +934,11 @@ def check_and_consume_budget(user_id: str, estimated_tokens: int, daily_limit: i
     if used + estimated_tokens > daily_limit:
         return False  # reject or queue for batch
     r.incrby(key, estimated_tokens)
-    r.expire(key, 86400)  # expire at end of day
+    r.expire(key, 86400)
     return True
 ```
+
+The date in the key switches the counter at midnight. Each accepted request sets the expiry of its key to 24 hours from that request.
 
 ### Cost Metadata Logging
 
@@ -998,16 +999,11 @@ multiple similar deployments, total savings exceeded $33K/month.
 API (50% discount) reduced this to $2,100/night, saving $63,000/month with no change in output
 quality and acceptable 6-hour latency.
 
-**Self-hosting LLaMA 3 70B, ~$124K/year savings at 250M tokens/day.** A content moderation platform
+**Self-hosting LLaMA 3 70B at 200M tokens/day.** A content moderation platform
 switched from a commercial API ($5.20/1M blended) to self-hosted LLaMA 3 70B on 4x reserved A100
 instances ($28,700/month). The break-even is 184M tokens/day: at 50M tokens/day the API costs
 50M * 30 * $5.20/1M = $7,800/month against $28,700 self-hosted, so the API wins by a wide margin.
-Only above 184M does the flat bill pay off. They were at 250M tokens/day, where the API would be
-$39,000/month vs $28,700 self-hosted — an annual saving of ($39,000 - $28,700) * 12 = ~$124,000,
-with 3 months engineering time to set up and ongoing 0.5 FTE maintenance already factored into the
-$28,700. Note how much thinner this case became when Sonnet 5 settled at $2/$10 rather than the
-$3/$15 once scheduled for 2026-09-01: the break-even moved from 123M to 184M tokens/day, and the
-annual saving at their old 200M/day volume would have been only ~$30,000.
+At the modeled capacity of 200M tokens/day, the API costs $31,200/month compared with $28,700/month for the node. The difference is $30,000/year. The monthly node bill includes 0.5 FTE for maintenance.
 
 ---
 
@@ -1019,7 +1015,7 @@ annual saving at their old 200M/day volume would have been only ~$30,000.
 |---|---|---|---|---|
 | Remove filler from prompts | 5-20% | 1-2 days | Low (if audited) | Neutral |
 | Output length constraints | 10-30% | 1 day | Medium | Positive |
-| Prompt caching | 50-90% on prefix | 1 day (rearrange prompt order) | None | Positive |
+| Prompt caching | 50-97.5% on prefix reads | 1 day (rearrange prompt order) | None | Positive |
 | Batch API | 50% | 1-3 days | None | Negative (24h SLA) |
 | Model routing | 40-80% | 1-2 weeks (needs eval set) | Medium | Neutral |
 | Semantic response caching | 60-95% | 1 week | Low-Medium | Positive |
@@ -1197,7 +1193,7 @@ Each turn resends the entire conversation history as input tokens, so an N-turn 
 for the history N times — cumulative input cost grows O(N²) in turns. A 50-turn session averaging
 300 tokens per turn pays for roughly 375K cumulative input tokens against only 15K generated: the
 replayed history, not the answers, dominates the bill. Mitigations: prompt caching (the history is
-a stable, append-only prefix — 50-90% discount on the replayed portion), summarizing or truncating
+a stable, append-only prefix — 50-97.5% discount on prefix reads in the listed examples), summarizing or truncating
 history beyond a window (keep the last 10 turns verbatim plus a rolling summary), and hard caps on
 session length. Monitor cost-per-conversation, not just cost-per-request, or this effect stays
 invisible.
@@ -1220,12 +1216,12 @@ the prefix, so any variation in the static portion breaks the cache. In a RAG sy
 retrieved documents should come after the system prompt, not interleaved with it.
 
 **Q: Walk through the break-even analysis for self-hosting a 70B model versus using a cloud API.**
-**Short:** At 250M tokens/day, a $28,700/month self-hosted 70B setup beats a $39,000/month API bill, with the break-even near 184M tokens/day.
+**Short:** At the node capacity of 200M tokens per day, self-hosting costs $28,700 per month versus $31,200 on the API.
 Start with total monthly cost of self-hosting: GPU lease ($20,000 for a 4x A100 1-year reservation),
 storage ($200), engineering maintenance ($8,000 for 0.5 FTE), and monitoring ($500) = $28,700/month.
 Then calculate API cost per token at your expected volume with your input/output mix. At a blended
-$5.20/1M tokens and 250M tokens/day (7.5B/month), API cost = $39,000/month. Self-hosting saves
-$10,300/month. At 50M tokens/day, API = $7,800/month — self-hosting is more expensive. The
+$5.20/1M tokens and 200M tokens/day (6B/month), API cost = $31,200/month. Self-hosting saves
+$2,500/month at that capacity. At 50M tokens/day, API = $7,800/month — self-hosting is more expensive. The
 break-even point here is $28,700 / $5.20 = 5,519M tokens/month, about 184M tokens/day. Always
 include engineering FTE in the self-hosting total; this is the most commonly omitted factor.
 
@@ -1382,8 +1378,8 @@ task stability (stable, narrow tasks are better fine-tuning candidates).
 A multi-tenant platform needs layered rate limiting across three dimensions: per-user limits, per-organization budgets, and global capacity limits. Per-user RPM and TPM limits prevent individual abuse, per-organization monthly token budgets control cost, and global capacity limits prevent infrastructure overload. Implementation uses token bucket algorithm with Redis + Lua scripts for atomic counting — the bucket fills at quota/period rate and drains by estimated token count per request. Sliding window rate limiting is preferred over fixed windows to prevent the boundary-burst problem where clients hit 2x the limit by straddling two fixed windows. Return HTTP 429 with Retry-After header and include X-RateLimit-Remaining in every response so clients can self-throttle. For overflow handling, queue lower-priority requests (free tier) rather than rejecting immediately, while high-priority requests (paid, SLA-bound) bypass the queue. Budget enforcement: warn at 80% of monthly allocation, soft-cap at 100% with a 10% grace period, hard-cap at 110%. The key production lesson is to enforce limits at the API gateway layer (not the application layer) to catch all traffic uniformly.
 
 **Q: When does self-hosting LLMs become cost-effective versus using commercial APIs?**
-**Short:** Below 10M tokens/day the API almost always wins, 10-50M favors a hybrid split, and above 50M tokens/day self-hosting primary workloads becomes clearly cost-effective.
-The break-even depends on daily token volume and whether all costs are honestly accounted for. For a 70B model on 4x A100 80GB reserved instances, the illustrative all-in monthly TCO used throughout this module is $28,700 (GPU lease $20,000 + storage $200 + 0.5 FTE personnel $8,000 + monitoring/tooling $500). Against a commercial API at ~$5.20/1M blended token cost (Sonnet 5 at $2/$10 on a 60/40 split, as of 2026-09-04), this breaks even at $28,700 / $5.20 = 5,519M tokens/month, about 184M tokens/day. Below 10M tokens/day, the API is almost always cheaper because self-hosting overhead (personnel, infrastructure, maintenance) exceeds any per-token savings. Between 10M tokens/day and the break-even, a hybrid approach works: route high-volume, latency-tolerant tasks (batch processing, embeddings) to self-hosted infrastructure while keeping real-time, user-facing queries on the API. Only above the break-even does self-hosting primary workloads become clearly cost-effective — and note how far that line moved when Sonnet 5 settled at $2/$10 instead of the $3/$15 once scheduled for 2026-09-01: from 123M to 184M tokens/day. The most commonly underestimated costs are personnel (0.5-1.0 FTE ML engineer for maintenance), GPU failure rates (2-5% annually, requiring spare capacity), and inference framework tuning (vLLM/TensorRT-LLM configuration is not set-and-forget). Revisit the analysis every 6 months: providers reprice and retire model tiers several times a year, and a break-even computed against a rate that has since moved is worse than no analysis at all.
+**Short:** Self-hosting costs less above the estimated break-even of 184M tokens per day in this example if the node can serve that volume.
+The break-even depends on daily token volume and whether all costs are honestly accounted for. For a 70B model on 4x A100 80GB reserved instances, the illustrative all-in monthly TCO used throughout this module is $28,700 (GPU lease $20,000 + storage $200 + 0.5 FTE personnel $8,000 + monitoring/tooling $500). Against a commercial API at ~$5.20/1M blended token cost (Sonnet 5 at $2/$10 on a 60/40 split, as of 2026-09-04), this breaks even at $28,700 / $5.20 = 5,519M tokens/month, about 184M tokens/day. Below the break-even, the example API costs less. At 100M tokens/day it costs $15,600/month. Above the break-even, the fixed bill applies only while the node can handle the workload — and note how far that line moved when Sonnet 5 settled at $2/$10 instead of the $3/$15 once scheduled for 2026-09-01: from 123M to 184M tokens/day. The most commonly underestimated costs are personnel (0.5-1.0 FTE ML engineer for maintenance), GPU failure rates (2-5% annually, requiring spare capacity), and inference framework tuning (vLLM/TensorRT-LLM configuration is not set-and-forget). Revisit the analysis every 6 months: providers reprice and retire model tiers several times a year, and a break-even computed against a rate that has since moved is worse than no analysis at all.
 
 **Q: How do you calculate the break-even point for using the Anthropic Batch API vs real-time API for a RAG product with 1M requests/day?**
 **Short:** Batch API bills at 50% of real-time within a 24-hour window, so break-even is simply the share of requests that tolerate that latency.
@@ -1519,7 +1515,7 @@ Step 2 -- apply each feature's lever to its own slice:
                                 then caching + compression -> $ 4,000
     customer support   $16,000  mini fine-tune + 40% cache -> $ 5,000
     writing assistant  $ 9,000  caching + max_tokens=1200  -> $ 8,000
-    query enhancement  $ 4,000  75% fewer input tokens     -> $ 2,000
+    query enhancement  $ 4,000  80% fewer input tokens     -> $ 2,000
                                                               --------
     blended total                                             $19,000
 
@@ -1529,7 +1525,8 @@ Step 3 -- the headline number:
 
 Step 4 -- what each lever actually contributed to that 62%:
 
-    document summary   ($21,000 - $4,000) / $50,000 = 34.0 points
+    summary batch      ($21,000 - $10,500) / $50,000 = 21.0 points
+    summary cache/compression ($10,500 - $4,000) / $50,000 = 13.0 points
     customer support   ($16,000 - $5,000) / $50,000 = 22.0 points
     writing assistant  ($ 9,000 - $8,000) / $50,000 =  2.0 points
     query enhancement  ($ 4,000 - $2,000) / $50,000 =  4.0 points
@@ -1537,9 +1534,9 @@ Step 4 -- what each lever actually contributed to that 62%:
                                                        62.0 points
 ```
 
-Step 4 is the payoff. The 75% prompt compression on query enhancement is the most impressive
+Step 4 is the payoff. The 80% prompt compression on query enhancement is the most impressive
 *percentage* in the whole project and contributes 4 of the 62 points, because it acts on an 8% slice.
-The batch API change — one API field — contributes 34 points, because it acts on a 42% slice.
+Batch pricing saves 21 percentage points on document summarization. Caching and compression save another 13.
 
 **Why the weights cannot be assumed.** Teams routinely guess that spend is spread evenly across
 features and optimize the feature they find most interesting. The Week-1 instrumentation exists to
@@ -1587,7 +1584,7 @@ max_tokens=1200 (p99) and adding "be concise and focused" to the prompt drops av
 1,100 tokens to 680 tokens — a 38% output token reduction on a high-cost feature.
 
 Query enhancement: prompts contained 400 tokens of explanation for a task that could be described
-in 80 tokens. Compression reduces input tokens by 75% on this feature.
+in 80 tokens. Compression reduces input tokens by 80% on this feature.
 
 #### Implementation
 
@@ -1676,14 +1673,13 @@ was batch-eligible), prompt caching (trivially enabled by reordering prompt cont
 or major architectural changes. The prerequisite for all of them was per-feature cost visibility,
 which required one week of instrumentation work before any optimization was possible.
 
-The general lesson: measure before optimizing. The instinct to move to self-hosting is almost
-always wrong at sub-200M tokens/day, and always wrong without first exhausting API-tier optimizations.
+Compare the optimized API bill with the cost of enough self-hosted capacity to serve the same workload.
 
 ---
 
-**Additional war story — Prompt caching cache miss spike after system prompt update causing a 10x cost spike on the affected window:**
+**Prompt cache misses after a system prompt update:**
 
-A RAG product with a static 2,000-token system prompt relied on Anthropic's prompt caching to reduce costs by 90% (cache hit rate was 97%). An engineer updated the system prompt to add a disclaimer sentence. Because the new prompt differed in the first 2,000 tokens, all cached prefixes were invalidated simultaneously — every request was a cache miss for the next 5 minutes (until the cache warmed up again). During those 5 minutes, 10,000 requests × 2,000 tokens × $2/MTok = $40 in un-cached input costs, against $4 for the same window at the cache-read rate — a 10x spike on that window. Over a full week of prompt updates (3 updates per week), those windows cost $120 instead of $12, or $108/week of avoidable spend — invisible in the monthly bill but attributable to the practice of updating system prompts without cache warmup strategy.
+A RAG product with a static 2,000-token system prompt relied on Anthropic's prompt caching to reduce costs by 90% (cache hit rate was 97%). An engineer updated the system prompt to add a disclaimer sentence. The changed prompt could no longer use the old prefix entry. Identical requests can hit after a successful write. To estimate an upper-cost scenario, suppose all 10,000 requests in a five-minute window miss and write the prefix. At the Section 6 rates, 20 million prefix tokens cost $50 at the write rate or $2 at the read rate. Three such all-write windows cost $150 versus $6 for reads. Actual costs depend on how many requests miss.
 
 ```python
 # BROKEN: system prompt updated without cache warmup — spike in un-cached costs
@@ -1729,7 +1725,7 @@ def get_cache_hit_rate_from_logs(traces: list[dict]) -> float:
 
 | Optimization | Cost reduction | Implementation effort | Latency impact |
 |---|---|---|---|
-| Prompt caching (static system prompt) | 50-90% on input tokens for cached prefix | Low — add `cache_control` flag | Near-zero (cache hit adds <5ms) |
+| Prompt caching (static system prompt) | 50-97.5% on cached prefix reads in the listed examples | Low — add `cache_control` flag | Near-zero (cache hit adds <5ms) |
 | Batch API for async workflows | 50% across all tokens | Low — change API endpoint | High — 24-hour SLA only |
 | Model cascade (cheap model first) | 30-60% | Medium — need quality gate logic | Adds 200-500ms for classifier |
 | Output token budgeting (max_tokens) | 10-30% | Low — set max_tokens conservatively | Reduces quality if set too low |

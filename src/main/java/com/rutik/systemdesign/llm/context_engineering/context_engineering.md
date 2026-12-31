@@ -137,18 +137,19 @@ retrieval itself."
   At the matrix's own 200k boundary, per query:
 
       long context:  200,000 x $0.0000025  =  $0.5000
-      RAG:             7,000 x $0.0000025  =  $0.0175  + $0.00002  =  $0.0175
+      RAG:             7,000 x $0.0000025 + $0.00002 = $0.01752
 
-      ratio = 0.5000 / 0.0175 = 28.6x
+      ratio = 0.5000 / 0.01752 = 28.5x
 
-  At the 1M queries/day scale from Section 1:
+  At 10 queries/s around the clock (864,000/day):
 
-      long context:  $500,000/day
-      RAG:           $ 17,500/day        difference: $482,500/day
+      long context:  $432,000/day
+      RAG:           $15,137/day
+      difference:    $416,863/day
 ```
 
 **Why the matrix still says "long context" for a 200k corpus.** Because cost is not the binding
-constraint — 28.6x cheaper and the recommendation still goes the other way. What the matrix is
+constraint — 28.5 times lower cost and the recommendation still goes the other way. What the matrix is
 actually trading is *recall risk against engineering cost*. Long context has recall 1.0 by
 construction: the answer is definitionally in the window. RAG multiplies two fallible terms:
 
@@ -162,10 +163,10 @@ construction: the answer is definitionally in the window. RAG multiplies two fal
                               = 1.00    x 0.75                    = 0.750
 ```
 
-Those land within three points of each other, so at 200k the accuracy argument is a wash and the
+Those estimates differ by 3.2 percentage points, so at 200k the accuracy argument is a wash and the
 tiebreaker is that RAG costs you a retriever, an index, a reranker, an embedding pipeline, and a
 freshness story. Below 200k, skip all of it. Above 200k, `recall@k` stays roughly flat while
-long-context accuracy keeps sliding down the U-curve *and* the 28.6x cost gap widens — which is
+long-context accuracy keeps sliding down the U-curve *and* the cost gap widens — which is
 when RAG becomes not just cheaper but more accurate, and the matrix flips.
 
 **Compaction strategies:**
@@ -291,8 +292,8 @@ produces truncated answers under exactly the conditions where the answer matters
 
   slack = 32,000 - 20,500 - 4,000 = 7,500 tokens  (23.4% of the window, unspent)
 
-  Check against Pitfall 6's "reserve 20-30%":
-      reserve + slack = 4,000 + 7,500 = 11,500 = 35.9% of 32,000  -> comfortably inside
+  Output reserve: 4,000 / 32,000 = 12.5%, below the 20-30% guideline in Pitfall 6.
+  Reserve plus unallocated slack: 11,500 tokens, or 35.9%.
 
   Cacheable share:  7,000 / 20,500 = 34.1% of input tokens are the stable prefix
 ```
@@ -301,8 +302,8 @@ produces truncated answers under exactly the conditions where the answer matters
 contiguous and come first — that is not aesthetic ordering, it is the KV-cache alignment principle
 from Section 3 expressed as arithmetic. Because prefix caching matches from position 0 forward, the
 cacheable quantity equals the length of the *unbroken* stable run at the front. Move tool
-definitions after the retrieved context and the cacheable run collapses from 7,000 to 3,000 tokens
-— you lose 4,000 tokens of discount per request without changing a single word of content.
+definitions after retrieval and the stable prefix falls from 7,000 to 5,000 tokens. The
+system prompt and few-shot examples still come before retrieval.
 
 ```mermaid
 xychart-beta
@@ -314,10 +315,9 @@ xychart-beta
 
 The U-curve (Liu et al. 2023, multi-document QA, 20 total documents, GPT-3.5-Turbo): accuracy is
 75.8% when the key fact is in the first document and 63.2% in the last, but drops to 53.8% in the
-middle — below that model's own 56.1% closed-book baseline, and exactly where naive RAG lands its
-retrieved docs (after 14k tokens of system+history), so critical facts there go unnoticed. Fix:
-place the most critical retrieved chunks BEFORE conversation history, immediately after the stable
-prefix.
+middle, below the model’s 56.1% closed-book baseline. In the layout above, retrieval spans
+positions 7,000 to 14,000. Place the most relevant chunks immediately after the stable prefix,
+before the conversation history.
 
 **Decoding the U-curve into a number you can act on.** The chart shows accuracy per position; what
 you actually care about is expected accuracy over your *placement policy*, which is a weighted
@@ -348,11 +348,11 @@ in a long context is positional: it decides *where in the U-curve* the right doc
 measured points from the chart above as the curve:
 
 ```
-  random placement -- the key doc is equally likely to be anywhere:
+  baseline: equal probability across the three measured slots
 
       position       i=1      i=10     i=20
       A(i)          75.8%    53.8%    63.2%
-      weight        0.333    0.333    0.333
+      weight        1/3      1/3      1/3
       contribution  25.27    17.93    21.07
 
       E[A] = 25.27 + 17.93 + 21.07 = 64.3%
@@ -365,7 +365,7 @@ measured points from the chart above as the curve:
 
       E[A] = 60.64 + 10.76 = 71.4%
 
-  lift = 71.4 - 64.3 = 7.1 accuracy points, for zero extra tokens
+  lift against the three-slot baseline: 71.4 - 64.3 = 7.1 percentage points
 
   Worst case -- Pitfall 1, chunks dumped after 5,000 tokens of history so the key
   doc reliably lands mid-context:

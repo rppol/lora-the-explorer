@@ -626,8 +626,8 @@ data around the circle."
 | `O(seq²/N)` | Each GPU scores its `seq/N` queries against all `seq` keys |
 | `O(seq/N × d)` | Bytes moved per hop: one KV chunk |
 
-**Walk one example.** 1M tokens on 8 GPUs, with the KV figure from above rounded to 320 KB/token
-(the exact 320 KiB adds 2.4% to each size):
+**Walk one example.** At 320 KiB per token, one million tokens use 327.68 GB total, or
+40.96 GB per GPU on eight GPUs. The sketch below rounds 320 KiB to 320 KB for the transfer budget.
 
 ```
    full attention on one device : 1,000,000 x 1,000,000  = 1.0e12 score ops
@@ -932,9 +932,9 @@ For deciding *what* goes into the window and in what order (compaction, ordering
 
 | Context Size | Attention Cost | Memory | Use Case |
 |-------------|---------------|--------|---------|
-| 4K | 16M ops | 1× | General chat |
+| 4K | 16.8M ops | 1× | General chat |
 | 32K | 1B ops | 8× | Long documents |
-| 128K | 16B ops | 32× | Full books, codebases |
+| 128K | 17.2B ops | 32× | Full books, codebases |
 | 1M | 1T ops | 250× | Entire document corpora |
 
 ---

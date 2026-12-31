@@ -2,9 +2,9 @@
 
 > Phase 5 — Cloud Platforms · Difficulty: Advanced
 
-> **Version anchor (2026-11-25).** Lambda prices and quotas checked against the AWS pricing page and the Lambda quotas page on this date: compute is **$0.0000166667 per GB-s on x86_64 and $0.0000133334 on arm64** (us-east-1, first tier), requests $0.20 per million; each function scales by at most **1,000 execution environments every 10 seconds**; asynchronous invocation payloads are capped at **1 MB**. Since **2025-08-01** AWS Lambda bills the INIT phase in every configuration, including on-demand ZIP functions on managed runtimes ([AWS announcement](https://aws.amazon.com/blogs/compute/aws-lambda-standardizes-billing-for-init-phase/)). **Knative Serving v1.24.0** (2026-10-26) is the current Knative release. One Lambda invocation runs for at most **30 minutes** (Lambda quotas page, checked on 2026-12-23). Lambda **durable functions** and **Lambda Managed Instances** were launched at re:Invent 2025: durable executions run up to one year via checkpoint and replay (managed-runtime support for Node.js, Python, Java and .NET; Terraform needs AWS provider 6.25.0+), and Managed Instances bill the EC2 instance price plus a 15% management fee. Lambda **response streaming** returns up to 200 MB (buffered responses stay at 6 MB). The Lambda extension facts and the **Cloudflare Workers** limits and prices in §6 were checked against the AWS and Cloudflare documentation on 2026-12-22.
+> **Version anchor (2026-11-25).** Lambda prices and quotas checked against the AWS pricing page and the Lambda quotas page on this date: compute is **$0.0000166667 per GB-s on x86_64 and $0.0000133334 on arm64** (us-east-1, first tier), requests $0.20 per million; each function scales by at most **1,000 execution environments every 10 seconds**; asynchronous invocation payloads are capped at **1 MB**. Since **2025-08-01** AWS Lambda bills the INIT phase in every configuration, including on-demand ZIP functions on managed runtimes ([AWS announcement](https://aws.amazon.com/blogs/compute/aws-lambda-standardizes-billing-for-init-phase/)). **Knative Serving v1.24.0** (2026-10-26) is the current Knative release. The standard Lambda timeout limit is **30 minutes**. Lambda Managed Instances allow **90 minutes** for asynchronous invocations and event source mappings other than Amazon MQ and Amazon DocumentDB. Lambda **durable functions** and **Lambda Managed Instances** were launched at re:Invent 2025: durable executions run up to one year via checkpoint and replay (managed-runtime support for Node.js, Python, Java and .NET; Terraform needs AWS provider 6.25.0+), and Managed Instances bill the EC2 instance price plus a 15% management fee. Lambda **response streaming** returns up to 200 MB (buffered responses stay at 6 MB). The Lambda extension facts and the **Cloudflare Workers** limits and prices in §6 were checked against the AWS and Cloudflare documentation on 2026-12-22.
 
-Serverless lets you run code without provisioning or managing servers — the platform handles scaling (including to zero), patching, and capacity, and you pay only for actual execution. **Function-as-a-Service (FaaS)** — AWS Lambda, Google Cloud Run functions, Azure Functions, and the Kubernetes-native **Knative** — is the purest form. This module covers the FaaS execution model, the **cold-start** problem, **event-driven** architectures, **API Gateway** as the HTTP front door, and **Step Functions** for orchestrating multi-step workflows, with concrete limits (Lambda's 30-minute max timeout, ~100ms-1s cold starts, 10 GB memory ceiling) that shape real designs.
+Serverless lets you run code without provisioning or managing servers — the platform handles scaling (including to zero), patching, and capacity, and you pay only for actual execution. **Function-as-a-Service (FaaS)** — AWS Lambda, Google Cloud Run functions, Azure Functions, and the Kubernetes-native **Knative** — is the purest form. This module covers the FaaS execution model, the **cold-start** problem, **event-driven** architectures, **API Gateway** as the HTTP front door, and **Step Functions** for orchestrating multi-step workflows, with concrete limits (Lambda's standard 30-minute max timeout, ~100ms-1s cold starts, 10 GB memory ceiling) that shape real designs.
 
 ---
 
@@ -18,7 +18,7 @@ Serverless is a spectrum: FaaS (Lambda) at one end, serverless containers (Farga
 - **API Gateway** turns HTTP requests into function invocations, handling auth, throttling, and routing.
 - **Step Functions** (AWS) / Workflows (GCP) / Durable Functions (Azure) orchestrate multi-step, stateful workflows with retries, branching, and parallelism — solving the problem that individual functions are stateless and time-limited.
 
-Concrete Lambda limits: 30-minute max timeout, 128 MB-10 GB memory (CPU scales with memory), 6 MB synchronous payload, 250 MB unzipped deployment (or 10 GB container image), 1000 default concurrent executions per account (soft limit).
+Concrete standard Lambda limits: 30-minute max timeout, 128 MB-10 GB memory (CPU scales with memory), 6 MB synchronous payload, 250 MB unzipped deployment (or 10 GB container image), 1000 default concurrent executions per account (soft limit).
 
 Serverless GPU and the other targets for model serving are compared in [Deployment Targets and Serving Patterns](../../mlops/deployment_targets_and_serving_patterns/deployment_targets_and_serving_patterns.md).
 
@@ -90,7 +90,7 @@ Serverless GPU and the other targets for model serving are compared in [Deployme
 |---|---|---|---|---|---|
 | Lambda (default) | GB-seconds + requests | 30 min per invocation | Yes, scales from zero | 1 | Spiky, short, event-driven |
 | Durable functions | Same, but waits are not billed | 1 year per durable execution (each invocation still 30 min max) | Yes | 1 | Multi-step workflows that mostly wait: approvals, polling, LLM agent loops |
-| Lambda Managed Instances | EC2 instance price + 15% management fee; Savings Plans and RIs apply to the EC2 part | 30 min per invocation; 90 min for asynchronous and event source mapping invocations | No; scales on CPU utilization, keeps a minimum | Many | High, steady, predictable volume; specific instance types such as Graviton4 |
+| Lambda Managed Instances | EC2 instance price + 15% management fee; Savings Plans and RIs apply to the EC2 part | 30 min standard; 90 min for async and event source mappings except Amazon MQ and Amazon DocumentDB | No; scales on CPU utilization, keeps a minimum | Many | High, steady, predictable volume; specific instance types such as Graviton4 |
 | Response streaming | Same as default | 30 min | Yes | 1 | Large (up to 200 MB) or incremental responses: LLM tokens, reports |
 
 ---
@@ -565,7 +565,7 @@ async function logRequest(id, status) {
 }
 ```
 
-**CPU billing favors code that waits.** Take 100 million requests a month that each use 7 ms of CPU. The Workers bill is the same whether a request waits 20 ms or 2 s for a backend:
+**CPU billing favors code that waits.** Take 100 million requests a month that each use 7 ms of CPU. The Workers bill is the same whether a request waits 20 ms or 2 s for a backend. Assume the wait and CPU work run in sequence:
 
 ```
   Workers  subscription                                         $ 5.00
@@ -573,14 +573,14 @@ async function logRequest(id, status) {
            CPU       (700M ms - 30M included) x $0.02 / M ms    $13.40
                                                        total    $45.40
 
-  Lambda, 128 MB, x86, us-east-1, 2 s duration, free tier ignored
+  Lambda, 128 MB, x86, us-east-1, 2.007 s duration, free tier ignored
            requests  100M x $0.20 / M                           $20.00
-           compute   100M x 2 s x 0.125 GB = 25M GB-s
-                     25M x $0.0000166667                       $416.67
-                                                       total   $436.67
+           compute   100M x 2.007 s x 0.125 GB = 25,087,500 GB-s
+                     25,087,500 x $0.0000166667                $418.13
+                                                       total   $438.13
 ```
 
-At a duration of 20 ms, the Lambda compute line falls to $4.17 and the total to $24.17, below Workers. The waiting time decides the comparison.
+With 20 ms of wait, Lambda bills 27 ms. That costs $5.63 in compute, for a total of $25.63. The waiting time decides the comparison.
 
 **State at the edge.** Workers KV is eventually consistent. A write can take 60 seconds or more to appear in other locations, so a revoked session token stays valid for that time. When one key needs strict order or an immediate read of the last write, use a **Durable Object**, a single instance that owns the state for one ID.
 
@@ -633,7 +633,7 @@ Mitigations:
 
 **Use serverless/FaaS when:** workloads are spiky, event-driven, or unpredictable; you want zero ops and pay-per-use; tasks are short and stateless (image processing, webhooks, cron jobs, glue code, ETL steps); or you're prototyping and want to move fast. It shines for "glue" between managed services.
 
-**Reconsider when:** workloads are steady and high-throughput (a constantly busy service is often cheaper on reserved/containers — see [cloud_cost_optimization_finops](../cloud_cost_optimization_finops/cloud_cost_optimization_finops.md)); a single piece of work needs more than 30 minutes of continuous compute (durable functions cover long workflows that are mostly waiting) or needs persistent connections; you need predictable sub-10ms tail latency (cold starts hurt); or you require GPUs/specialized hardware. Very chatty, latency-sensitive microservices can suffer from cold starts and per-invocation overhead — containers on [kubernetes_architecture](../kubernetes_architecture/kubernetes_architecture.md) may fit better.
+**Reconsider when:** workloads are steady and high-throughput (a constantly busy service is often cheaper on reserved instances or containers (see [cloud cost optimization](../cloud_cost_optimization_finops/cloud_cost_optimization_finops.md))); a single run exceeds the timeout for its invocation type or needs persistent connections; you need predictable sub-10ms tail latency (cold starts hurt); or you require GPUs/specialized hardware. Very chatty, latency-sensitive microservices can suffer from cold starts and per-invocation overhead. Containers on [kubernetes_architecture](../kubernetes_architecture/kubernetes_architecture.md) may fit better.
 
 **Choosing FaaS vs the alternative:**
 
@@ -651,9 +651,9 @@ flowchart LR
     d1 -->|"yes"| containers["Reserved instances<br/>/ containers"]
     d1 -->|"no"| d2{"Needs persistent<br/>connections?"}
     d2 -->|"yes"| containers
-    d2 -->|"no"| d4{"One run over<br/>30 min?"}
+    d2 -->|"no"| d4{"One run over the<br/>invocation timeout?"}
     d4 -->|"no"| d3{"Needs sub-10ms tail latency,<br/>or GPU/specialized HW?"}
-    d4 -->|"yes"| d5{"Each compute burst<br/>under 30 min,<br/>rest is waiting?"}
+    d4 -->|"yes"| d5{"Workflow can use<br/>shorter steps?"}
     d5 -->|"yes"| durable(["Lambda durable<br/>functions"])
     d5 -->|"no"| containers
     d3 -->|"yes"| containers
@@ -665,7 +665,7 @@ flowchart LR
     class faas,durable train
 ```
 
-*A run longer than 30 minutes no longer rules Lambda out by itself: if the time is mostly waiting between short steps, durable functions hold it for up to a year. Each "reconsider" criterion becomes a gate a workload must clear before landing on FaaS: steady high-throughput load, work exceeding Lambda's 30-minute timeout or needing persistent connections, and sub-10ms tail latency or GPU needs all route to reserved instances/containers instead.*
+*Use the timeout for the invocation type. Standard Lambda allows up to 30 minutes. Lambda Managed Instances allow up to 90 minutes for asynchronous invocations and event source mappings other than Amazon MQ and Amazon DocumentDB. Durable functions can run workflows of shorter steps for up to a year.*
 
 ---
 
@@ -800,7 +800,7 @@ Because event sources like SQS, Kinesis, and EventBridge guarantee at-least-once
 **Q: When is serverless the wrong choice?**
 **Short:** Serverless is wrong for steady high-throughput workloads, tasks exceeding the timeout or needing persistent connections, single-digit-ms tail latency, or specialized hardware.
 
-When the workload is steady and high-throughput, an always-on container or reserved instance is usually cheaper than per-invocation billing; when one piece of work needs more than 30 minutes of continuous compute (a long workflow that mostly waits fits durable functions) or needs persistent connections; when you need predictable single-digit-millisecond tail latency that cold starts violate; or when you need GPUs/specialized hardware. Serverless excels at spiky, event-driven, short, stateless work — not at constant heavy load or long-running stateful processes.
+When the workload is steady and high-throughput, an always-on container or reserved instance is usually cheaper than per-invocation billing; when one run exceeds the timeout for its invocation type or needs persistent connections; when you need predictable single-digit-millisecond tail latency that cold starts violate; or when you need GPUs/specialized hardware. Serverless excels at spiky, event-driven, short, stateless work.
 
 **Q: How does Lambda's memory setting affect performance and cost?**
 **Short:** Lambda memory and CPU are coupled, so a CPU-bound function can run faster and sometimes cheaper at higher memory because it finishes sooner, not at the smallest setting.
@@ -856,9 +856,9 @@ Set reserved concurrency to cap a function's maximum concurrent executions, avoi
 Each function gets its own IAM execution role with a policy scoped to exactly the actions and resources it needs — for example, `dynamodb:PutItem` on one table and `s3:GetObject` on one bucket prefix — and nothing more. Avoid sharing a broad role across many functions, because that widens the blast radius if one function is compromised. Use IAM Access Analyzer and per-function roles, and reference [secrets_management](../secrets_management/secrets_management.md) for any credentials the function needs.
 
 **Q: What are Lambda's key hard limits, and how should they shape a design?**
-**Short:** Lambda enforces a 30-minute timeout, a 6 MB sync payload, a 250 MB unzipped package (10 GB for containers), and a shared 1000 concurrent executions.
+**Short:** Standard Lambda invocations can run for 30 minutes, while eligible Managed Instances invocations can run for 90 minutes.
 
-Lambda enforces a 30-minute max timeout, a 6 MB synchronous payload, a 250 MB unzipped deployment package (10 GB for container images), and a default 1000 concurrent executions per account. These push you toward short, stateless, small-footprint functions: a task needing more than 30 minutes of continuous compute belongs in a container, a long workflow of short steps belongs in Step Functions or durable functions, and a payload over 6MB should go through S3 with a presigned URL or, for responses up to 200 MB, response streaming. The 250MB package ceiling (or 10GB container image) forces lean dependencies, which directly reduces cold-start init time too. Design any Lambda-based system around these ceilings from the start rather than discovering them under production load.
+The standard Lambda limits include a 30-minute max timeout, a 6 MB synchronous payload, a 250 MB unzipped deployment package (10 GB for container images), and a default 1000 concurrent executions per account. Lambda Managed Instances allow up to 90 minutes for asynchronous invocations and event source mappings other than Amazon MQ and Amazon DocumentDB. If one continuous run exceeds its invocation limit, use a container or split the work into shorter steps with Step Functions or durable functions. For a payload over 6 MB, use S3 with a presigned URL, or stream responses up to 200 MB. The 250MB package ceiling (or 10GB container image) forces lean dependencies, which directly reduces cold-start init time too. Design any Lambda-based system around these ceilings from the start rather than discovering them under production load.
 
 **Q: How does a poison record on a Kinesis or DynamoDB stream differ from an SQS failure, and how do you handle it?**
 **Short:** A poison record on an ordered stream blocks the whole shard from progressing, unlike SQS where one bad message is isolated and redriven independently.

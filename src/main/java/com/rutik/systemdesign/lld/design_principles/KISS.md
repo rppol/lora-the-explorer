@@ -163,7 +163,7 @@ public class UserRepository {
 }
 ```
 
-Same behavior. One class. Immediately understandable. Easy to test. Easy to replace when requirements change.
+Both look up a user. The simpler API returns `Optional<User>`, so callers must handle that return type. One class. Immediately understandable. Easy to test. Easy to replace when requirements change.
 
 ```mermaid
 classDiagram

@@ -241,16 +241,16 @@ async def execute_agent_code(user_request: str) -> str:
             timeout=30,  # per-execution timeout (separate from sandbox lifetime)
         )
         
+        output = execution.text or ""
         if execution.error:
-            # Return stderr to agent for self-correction
-            return f"Execution error:\n{execution.error}\n\nStdout so far:\n{execution.text}"
-        
-        # Truncate output to prevent token flooding (50KB limit)
-        output = execution.text[:50_000]
-        if len(execution.text) > 50_000:
-            output += "\n[Output truncated at 50KB]"
-        
-        return output
+            output = f"Execution error:\n{execution.error}\n\nStdout so far:\n{output}"
+
+        data = output.encode("utf-8")
+        if len(data) <= 50_000:
+            return output
+        notice = b"\n[Output truncated at 50 KB]"
+        prefix = data[:50_000 - len(notice)].decode("utf-8", errors="ignore")
+        return prefix + notice.decode("ascii")
 
 
 async def main() -> None:
@@ -270,20 +270,18 @@ asyncio.run(main())
 | `run_code(timeout=30)` | Per-execution ceiling. Kills one call, leaves the sandbox alive |
 | `async with` | The destroy guarantee — the VM dies on exit even if the body raises |
 | `execution.error` | Stderr handed back to the agent so it can self-correct and retry |
-| `[:50_000]` | The output cap from the table above, enforced at the call site |
-| `k` | How many `run_code` calls fit inside one sandbox lifetime |
+| `50_000` | UTF-8 byte limit on the full result returned to the agent |
 
 **Walk one example.** Bound the worst case for one `execute_agent_code` call at E2B's `$0.0000325` per second (2 vCPU + 1 GiB):
 
 ```
-  k = floor(60 / 30)      =  2 executions max inside one sandbox
   sandbox lifetime cost   =  60s x $3.25e-5  =  $0.001950   (hard ceiling)
   a single 30s execution  =  30s x $3.25e-5  =  $0.000975
 
   1M agent calls, all hitting the ceiling    =  $1,950
 ```
 
-The per-execution timeout is what makes the retry loop work: a `30s` kill returns a real error string the agent can reason about, whereas hitting the `60s` sandbox timeout destroys the VM and loses the session filesystem with it. Set them equal and you get only one attempt per sandbox and pay a fresh sub-`200ms` sandbox start for every retry. The `2:1` ratio here buys exactly one retry inside a warm box — a deliberate choice, not a default.
+The per-execution timeout is what lets a retry loop inside the sandbox work (the function above calls `run_code` once): a `30s` kill returns a real error string the agent can reason about, whereas hitting the `60s` sandbox timeout destroys the VM and loses the session filesystem with it. Set them equal and one execution that hits its timeout uses the whole lifetime, so the retry pays a fresh sub-`200ms` sandbox start. A retry uses whatever lifetime remains after the first attempt and any overhead. Shorter calls can fit more than twice.
 
 ### Riza: WebAssembly Execution (No Network)
 
@@ -333,7 +331,7 @@ print(json.dumps(result))
 
 output = execute_riza(code)
 print(output)
-# {"mean": 24.216..., "median": 25.65, "stdev": 5.81}
+# {"mean": 24.216..., "median": 25.65, "stdev": 6.31}
 ```
 
 ### Modal: Serverless Container with GPU
@@ -477,9 +475,9 @@ def execute_code(code: str) -> str:
 from e2b_code_interpreter import Sandbox
 
 def execute_code(code: str) -> str:
-    with Sandbox(
+    with Sandbox.create(
         timeout=30,
-        # No network needed for data analysis
+        allow_internet_access=False,
         metadata={"agent_session": session_id}
     ) as sbx:
         execution = sbx.run_code(code)
@@ -488,7 +486,7 @@ def execute_code(code: str) -> str:
         return execution.text[:50_000]
 
 # Same malicious code runs in VM — host is protected
-# Network call fails (no egress configured)
+# The sandbox blocks outbound internet access.
 ```
 
 ### Pitfall 2: No output size limit
@@ -496,7 +494,7 @@ def execute_code(code: str) -> str:
 ```python
 # BROKEN: Unbounded output floods agent context
 output = sandbox.run_code("print('x' * 10_000_000)")
-# Returns 10MB → consumed as LLM tokens → $5 wasted, context overflowed
+
 
 # FIXED: Truncate output
 output = sandbox.run_code(code)
@@ -509,17 +507,17 @@ if len(result) > 50_000:
 
 | Symbol | What it is |
 |--------|------------|
-| chars | Bytes of stdout the sandbox produced. `10_000_000` in the broken case |
+| chars | Characters produced by the sandbox. `10_000_000` in the first case |
 | `chars / 4` | Rough chars-per-token for English and code — the conversion that makes it money |
-| `50_000` | The cap, in characters, from the resource-limit table above |
+| `50_000` | The character cutoff in this separate illustration |
 | `$2.00/M` | Claude Sonnet 5.5 list input price per million tokens |
 | 1M | Sonnet 5.5's context window, for comparison against the token count |
 | `[Truncated: N chars total]` | Tells the agent output was cut, so it narrows the query instead of retrying |
 
-**Walk one example.** Price `print('x' * 10_000_000)` against the same run with the cap in place:
+**Walk one example.** Take representative output, not the repeated `x` string above, at an assumed four characters per token. Token counts depend on the content, and the figures ignore the short notice.
 
 ```
-  uncapped   10,000,000 chars  ->  2,500,000 tok  ->  $5.00 at $2.00/M
+  uncapped   10,000,000 chars  ->  2,500,000 tok  ->  $5.00 if accepted
   capped         50,000 chars  ->     12,500 tok  ->  $0.025
 
   ratio                            200x fewer tokens, 200x cheaper
@@ -527,7 +525,7 @@ if len(result) > 50_000:
   2,500,000 tok / 1,000,000 window =   2.5x   -> the call cannot even be made
 ```
 
-The comment in the broken snippet says `$5 wasted`, which matches: 2.5M tokens at Sonnet 5.5's `$2.00/M` input rate is `$5.00`. But the money is the smaller problem: at `2.5×` the context window the request fails outright even on a 1M-token model, and on a model with a large enough window it would succeed and then re-send those 2.5M tokens on every subsequent turn of the loop. That is the compounding failure — one unbounded `print` poisons the entire remaining agent run, not just the call that produced it.
+At that estimate, the uncapped request exceeds a 1M-token context window. A model that accepts a larger request would receive the same output again if later calls resend the full history.
 
 ### Pitfall 3: Secrets in sandbox environment
 

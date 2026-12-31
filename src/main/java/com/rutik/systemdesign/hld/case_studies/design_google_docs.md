@@ -19,7 +19,7 @@
 - **Access control**: Documents have view / comment / edit roles per user (or link-based sharing with a role).
 
 ### Non-Functional Requirements
-- **Convergence (Strong Eventual Consistency)**: All replicas that have received the same set of operations — in any order — compute the same final document. This is the formal CRDT/OT correctness property and is non-negotiable.
+- **Convergence (Strong Eventual Consistency)**: All replicas that apply the same set of operations in a valid order for that algorithm compute the same final document. This is the formal CRDT/OT correctness property and is non-negotiable.
 - **Causality preservation**: An operation that depends on text (e.g., "delete characters 10-15") cannot be applied on a replica before the operation that inserted those characters has been applied there. Out-of-order delivery must not violate this.
 - **Durability**: No committed edit is lost, even if the collab server process crashes mid-session.
 - **Low latency**: <100ms local echo; <1s for an edit to be visible to a remote collaborator under normal network conditions.
@@ -55,8 +55,8 @@
 ### Storage
 - **Document snapshot size**: average ~50KB (a few thousand words of formatted text plus structural metadata).
 - **Operation log growth for an active document**: ~1MB/day of appended operations (each operation is small — tens to low-hundreds of bytes — but they accumulate quickly during active editing sessions).
-- **Compaction**: periodically (every N ops or T minutes), the collab server materializes the current document state into a new snapshot and truncates (or archives) the operation log preceding that snapshot, bounding both storage growth and reload-replay time.
-- **Fleet-wide storage**: 330K actively-edited documents × ~1MB/day of new ops ≈ **~330GB/day of new operation-log data** system-wide (before compaction discards superseded log segments) — well within the throughput of a sharded event store like Kafka or a log-structured database.
+- **Compaction**: periodically (every N ops or T minutes), the collab server materializes the current document state into a new snapshot and archives the older part of the hot operation log to bound hot storage and reload time.
+- **Fleet-wide storage**: 330K actively-edited documents × ~1MB/day of new ops ≈ **~330GB/day of new operation-log data** system-wide (before compaction moves older segments to cold storage) — well within the throughput of a sharded event store like Kafka or a log-structured database.
 - **Snapshot storage**: assume 1B total documents in the system (most dormant) × 50KB average snapshot ≈ **~50TB** of blob storage for snapshots — trivial for S3-class object storage.
 
 ---
@@ -443,7 +443,7 @@ public final class RgaSite {
     }
 
     /** When receiving a remote element, advance our clock to be
-     *  greater than the remote element's clock (Lamport "merge" rule) —
+     *  at least the remote element's clock.
      *  this is what prevents the clock-skew issue in War Story 3. */
     public void observeRemoteClock(long remoteClock) {
         logicalClock.updateAndGet(current -> Math.max(current, remoteClock));
@@ -509,6 +509,8 @@ By contrast, OT's per-operation overhead is just the operation itself (`siteId`,
 
 ---
 
+The RGA sample requires the referenced element before it applies an insert. If a child arrives first, the receiver must buffer it until its parent arrives.
+
 ### 4.4 Persistence — Operation Log + Snapshots
 
 The operation log is the durable source of truth — a textbook application of **event sourcing** (see [Event Sourcing & CQRS](../event_sourcing_cqrs/event_sourcing_cqrs.md) and [Event Sourcing & CQRS — Backend Deep Dive](../../backend/event_sourcing_and_cqrs/event_sourcing_and_cqrs.md)):
@@ -523,7 +525,7 @@ Operation Log (Kafka topic, partitioned by doc_id):
 
 - **Why an event log and not "just update a row"?** The log gives you (a) version history for free — any historical state is "replay ops 1..N", (b) the canonical convergence order — every replica that replays the same log segment in the same order ends up in the same state, and (c) auditability — who changed what, when.
 - **Snapshotting**: replaying 50,000 operations on every document load would be slow. Every N operations (e.g., every 500) or every T minutes (e.g., every 5 minutes) of active editing, the collab server serializes the current document state to blob storage as a snapshot, tagged with the sequence number it represents. Reload becomes: fetch the latest snapshot, then replay only the (small number of) operations appended since that snapshot's sequence number.
-- **Compaction**: once a snapshot at sequence N exists and has been durably written, log segments containing operations with sequence < N can be archived to cold storage or deleted, bounding the *active* log size that must be kept hot.
+- **Compaction**: once a snapshot at sequence N exists and has been durably written, archive older log segments to cold storage. Keep the snapshots and operations needed to rebuild every retained revision (§4.7).
 
 ---
 
@@ -638,7 +640,7 @@ Because the operation log is the system of record (§4.4), "version history" is 
 | Authority model | Centralized — one server assigns total order, runs `transform()` | Decentralized — any replica can merge any other replica's state |
 | Per-character/op overhead | Small — just the op itself (tens of bytes) | Larger — unique ID + origin reference per character (~40-50 bytes/char) |
 | Correctness difficulty | Notoriously hard to get `transform()` right for ALL op-pair combinations, especially with rich-text formatting and embedded objects (tables, images, comments) | Mathematically guaranteed convergence (commutative, associative, idempotent merge) — correctness is a property of the data structure, not hand-written transform logic |
-| Offline-first support | Possible but awkward — offline ops must be transformed against potentially large batches on reconnect (§4.5) | Natural fit — any replica can apply any operation in any order and still converge; this is *why* CRDTs are popular for local-first apps |
+| Offline-first support | Possible but awkward — offline ops must be transformed against potentially large batches on reconnect (§4.5) | Natural fit. Replicas can merge offline operations after their dependencies arrive. |
 | Server role | Must be an active arbiter (runs the transform engine) | Can be a "dumb" relay/persistence layer — clients can theoretically sync peer-to-peer |
 | Production maturity for rich text | Google Docs has run production OT for over a decade | Yjs and Automerge are mature, but rich-text CRDTs are a younger field than rich-text OT |
 
@@ -754,7 +756,7 @@ These map onto the standard three pillars (metrics, logs, traces) — see [Obser
 1. Health checks detect the shard is unresponsive; the routing layer marks it down.
 2. All WebSocket connections to that shard drop; clients enter reconnect-with-backoff (§9 War Story 2).
 3. A new collab-server instance (or an existing peer, depending on the sharding scheme) is assigned ownership of the affected `doc_id` range via the consistent-hash ring.
-4. For each affected document: load the most recent snapshot from blob storage, replay operations from the log starting at the snapshot's sequence number, rebuild canonical in-memory state.
+4. For each affected document: load the most recent snapshot from blob storage, replay operations with sequence numbers greater than the snapshot's, rebuild canonical in-memory state.
 5. Reconnecting clients send their `baseSeq`; the server replies with any operations they missed (from the now-rebuilt log/state) and accepts their buffered offline operations per the §4.5 flow.
 6. Presence state is naturally rebuilt as clients reconnect and re-announce cursors — no special recovery needed (by design, §5).
 

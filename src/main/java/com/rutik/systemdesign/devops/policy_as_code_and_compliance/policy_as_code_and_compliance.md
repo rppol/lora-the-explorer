@@ -24,7 +24,7 @@ Model risk controls, approvals, and audit evidence for AI systems are covered in
 
 **Mental model**: A policy is a pure function: given the JSON of a resource, it returns either silence (allowed) or a deny message (violation). The same function runs in CI against a Terraform plan and at the cluster door against a live request, so the rule is enforced identically wherever the resource tries to enter.
 
-**Why it matters**: Manual compliance review is slow, inconsistent, and only samples a point in time; an auditor checks 30 configs and signs off, while the other 3,000 drift unchecked. Policy as code evaluates 100% of resources on every change, turning compliance from a periodic event into a continuous property and producing an audit trail for free.
+**Why it matters**: Manual compliance review is slow, inconsistent, and only samples a point in time; an auditor checks 30 configs and signs off, while the other 3,000 drift unchecked. Admission policy evaluates changes that match its rules. The policy below checks Pod changes in prod.
 
 **Key insight**: **A policy that only runs at CI time can be bypassed; a policy that only runs at admission time gives no early feedback.** Mature platforms run the same rules in both places — Conftest in the pipeline for fast developer feedback, Gatekeeper or Kyverno at the cluster as the non-bypassable backstop.
 
@@ -220,7 +220,7 @@ violation contains msg if { line1; line2; line3 }
 
 Now the same rule against a Pod where all three are unprivileged: no binding satisfies the body, the set stays empty, `count(violation) = 0`, and the Pod is admitted. That is precisely what the two `opa test` cases below assert — `== 1` for the privileged fixture, `== 0` for the clean one.
 
-The `[_]` is where the safety comes from. Written with `containers[0]` instead, the rule would only inspect the first container and a privileged container in second position would sail through — which is exactly the "a Rego typo can silently allow everything" pitfall in section 10. An empty set is indistinguishable from a policy that never fired, so a rule that matches nothing and a rule that is broken look identical in production. Only the test suite tells them apart.
+With `pod[field][0]` the rule would only inspect the first container in the array, and a privileged container in second position would sail through. Here `containers` is a set, and `containers[0]` tests for the value 0. An empty set is indistinguishable from a policy that never fired if you look only at the admission result. At that point a rule that matches nothing and a rule that is broken look identical in production. Only the test suite tells them apart in this example.
 
 <!-- clip rule-that-checks-nothing-stays-green -->
 
@@ -315,7 +315,7 @@ Twenty thousand passes over two weeks is the point: audit is not a scan you sche
    a Deployment rollout of 50 pods      250 ms  .. 600 ms  ..  2500 ms added
 ```
 
-Sub-second on a 50-pod rollout is why admission enforcement is affordable. The number that actually matters is not this one, though: it is the failure mode. At `failurePolicy: Fail`, a webhook that stops responding does not add 50 ms — it rejects 100% of matching writes, including the writes that would restart the webhook. That asymmetry, not the latency, is why section 10 insists on excluding `kube-system` and `gatekeeper-system` from the selector.
+Those totals add webhook time across 50 Pod requests. Calls can overlap, so the sums do not give rollout duration. The number that actually matters is not this one, though: it is the failure mode. At `failurePolicy: Fail`, a webhook that stops responding does not add 50 ms — it rejects 100% of matching writes, including the writes that would restart the webhook. That asymmetry, not the latency, is why section 10 insists on excluding `kube-system` and `gatekeeper-system` from the selector.
 
 **Kyverno mutate example** — inject a secure default so developers do not have to:
 

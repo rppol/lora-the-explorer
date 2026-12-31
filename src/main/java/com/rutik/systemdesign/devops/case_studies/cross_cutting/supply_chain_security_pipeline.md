@@ -20,7 +20,7 @@ SLSA (Supply-chain Levels for Software Artifacts) is the framework that grades h
 
 > **One-line analogy**: A tamper-evident shipping seal plus a notarized chain-of-custody log — you don't trust the box because it looks fine, you trust it because the seal verifies and the notary publicly recorded who sealed it and when.
 
-**Mental model**: Every artifact carries a verifiable passport stamped at each border crossing: a manifest of what's inside (SBOM), a customs inspection record (scan), a signature proving who packed it (cosign), and an itinerary proving the route it took (provenance attestation). The admission controller is the border guard who refuses entry if any stamp is missing, expired, or signed by the wrong authority.
+**Mental model**: Every artifact carries a verifiable passport stamped at each border crossing: a manifest of what's inside (SBOM), a customs inspection record (scan), a signature proving who packed it (cosign), and an itinerary proving the route it took (provenance attestation). The admission controller checks the required evidence and signer identity. A trusted timestamp can prove the signature dates to the certificate validity period.
 
 **Why it matters**: An attacker who compromises one CI runner can inject a backdoor into an otherwise-legitimate release, and traditional code review never sees it because the malicious code is added *after* the source is approved. Signing the source is not enough — you must sign and verify the *built artifact* and prove which builder produced it, or you are trusting infrastructure you cannot audit.
 
@@ -207,7 +207,6 @@ flowchart LR
     c1{"Cosign signature<br/>verifies against Fulcio CA?"}
     c2{"Cert issuer ==<br/>expected OIDC issuer?"}
     c3{"Cert subject matches<br/>subjectRegExp?"}
-    c4{"Provenance attestation<br/>present + digest matches?"}
     admitN(["ADMIT"])
     denyN(["DENY<br/>fail closed"])
 
@@ -217,17 +216,15 @@ flowchart LR
     c2 -->|"no: wrong issuer"| denyN
     c2 -->|"yes"| c3
     c3 -->|"no: wrong<br/>repo/workflow"| denyN
-    c3 -->|"yes"| c4
-    c4 -->|"no: missing<br/>or mismatched"| denyN
-    c4 -->|"yes"| admitN
+    c3 -->|"yes"| admitN
 
     class pod io
-    class c1,c2,c3,c4 mathOp
+    class c1,c2,c3 mathOp
     class admitN train
     class denyN lossN
 ```
 
-*Checking "is this image signed?" alone — the single most common admission-policy mistake — only satisfies the first gate; an attacker's own valid keyless signature passes it too. Only after the cert's issuer, its subject regex, and a matching provenance attestation all also verify does the Pod admit — any single "no" fails closed to DENY.*
+*This policy checks the signature and pins the issuer and subject. Section 14 adds a separate requirement for SLSA provenance on the same digest.*
 
 **Putting it together — the full CI workflow.** The OIDC permission (`id-token: write`) is what lets the runner mint a token Fulcio trusts; no secret is stored.
 
@@ -354,14 +351,14 @@ implicit consequence of the `verifyImages` block — you can see what is being a
 | Public auditability | Yes (Rekor) | Only if you log | None |
 | Air-gapped support | Hard (needs Fulcio/Rekor or private Sigstore) | Easy | Easy |
 | Identity binding | Strong (OIDC subject) | Weak (key = anyone with key) | None |
-| Revocation story | Cert expires in 10 min | Manual key rotation | N/A |
-| Tamper detection | Build-time injection caught | Only post-key-theft | Misses injection entirely |
+| Key lifetime | Short-lived certificate and timestamped signature | Manual key rotation | N/A |
+| Tamper detection | Verifies the digest and expected signer | Verifies the digest and trusted key | No signature check |
 
 | Control | Catches accidental vuln | Catches malicious injection | Cost / friction |
 |---|---|---|---|
 | CVE scan (Trivy) | Yes | No (zero-day backdoor) | Low (DB ~600MB) |
 | SBOM | Enables later vuln lookup | No (on its own) | Low |
-| Signature + identity | No | Yes (wrong signer rejected) | Medium |
+| Signature + identity | No | Rejects the wrong signer or a changed digest | Medium |
 | SLSA L3 provenance | No | Yes (builder tamper caught) | High (hardened builder) |
 | Reproducible build | No | Yes (bit-for-bit divergence) | Highest |
 
@@ -376,12 +373,12 @@ quadrantChart
     quadrant-4 Injection only
     "CVE scan (Trivy)": [0.1, 0.85]
     "SBOM": [0.15, 0.55]
-    "Signature + identity": [0.92, 0.18]
+    "Signature + identity": [0.15, 0.18]
     "SLSA L3 provenance": [0.92, 0.30]
     "Reproducible build": [0.92, 0.42]
 ```
 
-*Reading the table above as coordinates: scanning and SBOMs land in the vuln-detection-only quadrant while signing, SLSA L3 provenance, and reproducible builds land in the injection-detection-only quadrant — no single control reaches "catches both," which is exactly why Core Principle #6 (defense in depth) requires layering controls from each side.*
+*Signing checks the artifact and the signer. A compromised build can still sign its own output. Scans, hardened provenance, and reproducible builds address other risks.*
 
 ---
 

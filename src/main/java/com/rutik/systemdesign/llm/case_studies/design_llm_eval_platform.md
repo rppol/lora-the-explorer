@@ -297,7 +297,7 @@ class TraceCollector:
         self._flush_once()
 ```
 
-Measured impact: synchronous upload added 180-220ms P50 latency to production LLM calls. After switching to the buffered async collector, added latency dropped to <1ms P99. The 1-second flush interval means at most 1 second of trace data is lost on a crash — acceptable for eval (not for billing).
+Measured impact: synchronous upload added 180-220ms P50 latency to production LLM calls. After switching to the buffered async collector, added latency dropped to <1ms P99. The flush thread waits up to one second when the buffer is quiet. Upload and retries run on the same thread, so attempts can be much farther apart. A crash can lose queued and in-flight traces, including batches waiting for retry. Use durable storage if the traces support billing.
 
 ### 4.2 Eval Function Registry
 

@@ -23,7 +23,7 @@ This is the day-two operations content for RabbitMQ, split out of [`rabbitmq_dee
 ## 3. Core Principles
 
 - **Queue arguments are immutable; policies are not.** Arguments (`x-message-ttl`, `x-max-length`) are fixed at declare time, and where an argument and a policy set the same key, the argument wins.
-- **One policy per queue.** The matching policy with the highest `priority` applies; policies never merge.
+- **Policy selection.** RabbitMQ selects one matching regular policy by priority and can combine it with an operator policy.
 - **`x-queue-type` cannot be changed.** Moving a classic queue to quorum is always declare-new, move consumers, move publishers, delete old.
 - **One queue is one Erlang process.** A saturated queue is fixed by sharding across more queues, not by adding consumers.
 - **Vhosts isolate names and permissions, not resources.** Memory, disk, file descriptors, and alarms are shared.
@@ -102,7 +102,7 @@ rabbitmqctl set_policy dlx-all "^orders\." \
 
 Note the naming: in a policy the key is `dead-letter-exchange`, without the `x-` prefix. Two rules decide the outcome when both exist:
 
-1. **Only one policy applies to a queue** — the matching one with the highest `priority`. Policies do not merge. A second policy that matches the same queue with a lower priority contributes nothing, which is the most common "my policy is not working" cause.
+1. **Regular policy selection.** The matching regular policy with the highest `priority` applies. RabbitMQ can also merge a matching operator policy. A second policy that matches the same queue with a lower priority contributes nothing, which is the most common "my policy is not working" cause.
 2. **Where a queue argument and a policy set the same thing, the queue argument wins.** So a queue declared with `x-max-length: 1000` ignores a policy setting `max-length: 1000000` forever, silently.
 
 And the setting that cannot be policied at all: **`x-queue-type`**. A queue's type is fixed at declaration. There is no policy, no `rabbitmqctl` command and no management-UI button that converts a classic queue to a quorum queue — the migration is always declare-new, move-consumers, move-publishers, delete-old. Setting `default_queue_type` on a vhost changes what *new* queues get when the client does not specify, which is worth doing on day one and does nothing for what already exists:
@@ -259,9 +259,9 @@ connection.addBlockedListener(
 ## 12. Interview Questions with Answers
 
 **Q: You set a policy on a queue and nothing changed. What are the two reasons?**
-**Short:** A queue argument with the same setting always beats a policy, and only the single highest-priority matching policy applies since policies never merge.
+**Short:** RabbitMQ selects the highest-priority regular policy, can combine it with an operator policy, and generally gives queue arguments precedence over regular policies.
 
-Two independent causes, and both are silent. First, **a queue argument beats a policy** for the same setting: a queue declared with `x-max-length: 1000` ignores a policy setting `max-length: 1000000` forever, and arguments are immutable so the only fix is a redeclare. Second, **only one policy applies to a queue** — the matching one with the highest `priority` — because policies do not merge; a second matching policy at a lower priority contributes nothing at all. Diagnose with `rabbitmqctl list_queues name policy effective_policy_definition arguments`, which shows the applied policy alongside the arguments overriding it. And note the setting no policy can ever change: `x-queue-type` is fixed at declare time, so there is no way to convert a classic queue to a quorum queue in place.
+Two independent causes, and both are silent. First, **a queue argument generally beats a regular policy** for the same setting: a queue declared with `x-max-length: 1000` ignores a policy setting `max-length: 1000000` forever, and arguments are immutable so the only fix is a redeclare. Second, **only one regular policy applies to a queue**. RabbitMQ selects it by `priority` and merges any matching operator policy. A second matching regular policy at a lower priority contributes nothing at all. Diagnose with `rabbitmqctl list_queues name policy effective_policy_definition arguments`, which shows the applied policy alongside the arguments overriding it. And note the setting no policy can ever change: `x-queue-type` is fixed at declare time, so there is no way to convert a classic queue to a quorum queue in place.
 
 **Q: Do virtual hosts isolate tenants?**
 **Short:** They isolate namespaces and permissions, not resources — memory and disk alarms are node-wide, so a noisy tenant blocks publishers everywhere.

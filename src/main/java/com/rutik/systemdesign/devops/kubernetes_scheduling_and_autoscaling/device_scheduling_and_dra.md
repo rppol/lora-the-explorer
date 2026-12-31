@@ -252,7 +252,7 @@ spec:
                                # optional `request:` narrows to one request within the claim
 ```
 
-There is no integer anywhere. The claim *is* the request.
+The claim requests one device that matches the class. The count is one field of the request.
 
 ### Asking for a topologically coherent set
 
@@ -346,7 +346,7 @@ Then the kubelet calls the driver's `NodePrepareResources` gRPC hook, which retu
 - **Intel resource drivers for Kubernetes** — one repository covering **GPU, Gaudi and QAT** accelerators through the same API. That a single vendor ships three unrelated device families against one unmodified scheduler is the whole architectural argument.
 - **Kueue** — quota and gang admission on top of DRA claims, with a sharp caveat covered in §10.
 - **Volcano 1.15** — adds DRA-aware queue quota in its capacity plugin, so a batch queue can be capped in devices rather than in fake integer resources.
-- **Managed distributions** — GKE, EKS and AKS all run 1.34+ control planes, which means the DRA gate is locked on and the API is present whether or not you have installed a driver. An empty `kubectl get resourceslices` on a modern cluster means no driver, not no DRA.
+- **Managed distributions.** GKE, EKS and AKS offer control planes with the GA DRA API. The gate is locked on starting in 1.35. An empty `kubectl get resourceslices` result means the list returned no slices. The driver may be absent, have no inventory, or fail to publish it.
 
 ---
 
@@ -486,7 +486,7 @@ kubectl get resourceclaims -A -o json | jq -r '
 | NVIDIA GPU Operator | Node lifecycle | Installs driver, toolkit, DCGM, and the DRA driver | Owns node bring-up; see [gpu_node_lifecycle](../case_studies/cross_cutting/gpu_node_lifecycle.md) |
 | Kueue | Quota and gang admission | Queues DRA-backed jobs, enforces per-team quota | TAS does **not** account for DRA devices — §10 |
 | Volcano 1.15 | Batch scheduler | DRA queue quota in the capacity plugin | Replaces the default scheduler for its Pods |
-| `kubectl get resourceslices` | Inspection | Ground truth for what the driver published | Empty output means no driver, not no DRA |
+| `kubectl get resourceslices` | Inspection | Ground truth for what the driver published | A successful empty list returns no published slices |
 | Container Device Interface | Runtime | The format `NodePrepareResources` returns | Applied by containerd/CRI-O before container start |
 | `DeviceTaintRule` | Fencing | Declarative device-level taints from a health controller | GA and on by default in 1.37; Beta and **off by default** in 1.36 |
 
@@ -540,9 +540,9 @@ Set `allocationMode: ExactCount` with `count: 4` on the request, then add `const
 `status.allocation` records which devices a claim received; `status.reservedFor` records who may use them. The scheduler appends to it at binding and the ResourceClaim controller removes entries as Pods terminate, which is what makes a shared claim usable by several Pods at once. The cap is 256, raised from an earlier 32 specifically to accommodate GB200-class NVLink domains and large TPU slices where one allocation legitimately backs many Pods. Exceeding it is a bind failure, and the error does not obviously read as "too many consumers," so a very wide fan-out over a single shared claim fails in a confusing way. It is also the field that shows who holds a device: when the last entry goes, the controller clears the allocation.
 
 **Q: Who creates a ResourceSlice, and what does an empty `kubectl get resourceslices` mean?**
-**Short:** The DRA driver publishes ResourceSlices continuously; empty output means no driver is installed, not that DRA is unavailable.
+**Short:** The DRA driver publishes ResourceSlices, and a successful empty list shows no published slices.
 
-`ResourceSlice` is the driver's inventory declaration — for each pool it owns, the devices that exist and their typed attributes and capacities. It is the only one of the four kinds a human never writes. Because the DRA gate has been locked on since 1.35, every modern cluster has the `resource.k8s.io/v1` API present and every `kubectl get resourceslices` succeeds, so an empty list is easy to misread as "this cluster does not support DRA." It means the CRDs are there and nothing is publishing into them: no driver DaemonSet, or one that is crash-looping. That is also the first thing to check when a claim sits Pending forever, because a claim against an empty inventory can never be satisfied and the scheduler has nothing interesting to say about it.
+`ResourceSlice` lists the devices in a driver's pool, with their typed attributes and capacities. It is the only one of the four kinds a human never writes. Kubernetes 1.35 and later lock the DRA gate on. A successful empty list means the API returned no slices. The driver may be absent, have no inventory, or fail to publish it. Check the inventory if a claim that needs a published device stays Pending.
 
 **Q: How does DRA let you fence one bad GPU without draining the node?**
 **Short:** Device taints apply to an individual device rather than the node, so a failing card is fenced while its healthy siblings keep scheduling.
@@ -579,7 +579,7 @@ Filter is a pure predicate: given this node's published devices, could this clai
 **Q: A Pod with a claim is stuck Pending. How do you debug it?**
 **Short:** Check that ResourceSlices exist, then read the scheduling event, which names the claim as the blocking reason exactly like an unsatisfiable affinity rule.
 
-Work outward from inventory. `kubectl get resourceslices` first — an empty list means no driver is publishing and no claim can ever be satisfied, which is the most common cause and the least obvious one. If slices exist, `kubectl get resourceclaims -n <ns>` shows whether the claim was generated at all and whether it reached `allocated`; a claim stuck at pending allocation means the CEL selector matched nothing, so dump a real slice with `-o yaml` and compare attribute names against your `DeviceClass` expression — a typo in an attribute key silently matches zero devices rather than erroring. Then `kubectl describe pod`, where the DRA plugin names the claim in the scheduling event just as it would an unsatisfiable `nodeAffinity`. Finally check for idle holders: allocated claims whose `reservedFor` names a Pod that does no work hold devices your pending Pod is waiting for.
+Work outward from inventory. Run `kubectl get resourceslices` first. If the list is empty, check whether the driver has inventory and can publish it. If slices exist, `kubectl get resourceclaims -n <ns>` shows whether the claim was generated at all and whether it reached `allocated`; a claim stuck at pending allocation means the CEL selector matched nothing, so dump a real slice with `-o yaml` and compare attribute names against your `DeviceClass` expression. An incorrect key can match zero devices. Then `kubectl describe pod`, where the DRA plugin names the claim in the scheduling event just as it would an unsatisfiable `nodeAffinity`. Finally check for idle holders: allocated claims whose `reservedFor` names a Pod that does no work hold devices your pending Pod is waiting for.
 
 **Q: What would make you recommend AGAINST adopting DRA on a GPU cluster?**
 **Short:** Homogeneous nodes where every Pod wants one whole card: counting expresses that perfectly, and DRA adds four object kinds and an idle-holder mode for nothing.
@@ -725,9 +725,9 @@ Plus a standing alert, because a forgotten pod keeps its own card with a templat
   difference                         =   6   <- exactly the idle claims
 ```
 
-The dashboard was counting **allocations**; the team was reasoning about **work**. A shared claim hides the gap, because the notebook that used the card is gone and the name on the claim is a debug pod that nobody looks at. The gap between the two numbers is the metric worth alerting on.
+The dashboard was counting **allocations**; the team was reasoning about **work**. A shared claim hides the gap, because the notebook that used the card is gone and the name on the claim is a debug pod that nobody looks at. Alert when a claim holds GPUs without use beyond the expected startup time.
 
-**Outcome.** Large-model OOMs went to zero once jobs could ask for 80 GB directly instead of inheriting a node label. The NVLink constraint made split-partition placement impossible rather than unlikely. The `nodeAffinity` blocks came out of 400 manifests over the following quarter, which returned the A100 nodes to general scheduling. The device plugin stayed on the nodes that had not moved, so there was no cutover and no deadline.
+**Outcome.** Large-model OOMs went to zero once jobs could ask for 80 GB directly instead of inheriting a node label. The NVLink constraint kept all GPUs within each claim in one partition. Separate claims can select different partitions. The `nodeAffinity` blocks came out of 400 manifests over the following quarter, which returned the A100 nodes to general scheduling. The device plugin stayed on the nodes that had not moved, so there was no cutover and no deadline.
 
 ### Discussion questions
 

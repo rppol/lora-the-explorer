@@ -325,7 +325,7 @@ each stays under its own 3000/1000 ceiling.
 W + R > RF
 ```
 
-**What it means.** "If the set of nodes you wrote to and the set you read from are guaranteed to overlap in at least one node, then every read meets the last write that was acknowledged."
+**What it means.** "If the set of nodes you wrote to and the set you read from are guaranteed to overlap in at least one node, a read quorum overlaps a completed write quorum. Cassandra resolves competing values by timestamp. A later write with a lower timestamp can lose."
 
 Consistency here is not a property of any single node — it is a property of two *sets* being forced to intersect. That is the entire trick, and it is why the rule is stated as an inequality rather than a configuration flag.
 

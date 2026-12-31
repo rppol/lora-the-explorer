@@ -270,8 +270,7 @@ flowchart LR
     class e out
 ```
 
-*Each arrow is a budget decision. Sending 4,500 candidates to the reranker instead of 200 would
-multiply its cost by 22x for a recall gain the per-shard top 100 has mostly already captured.*
+*Each arrow is a budget decision. Sending 4,500 candidates to the reranker instead of 200 gives it 22.5 times as many inputs.*
 
 ---
 
@@ -334,8 +333,7 @@ a delete finds no version to compare against and **recreates the deleted documen
 ```
 
 The robust fix is a **soft delete**: index the delete as a versioned update
-(`{"deleted": true}` at v8), filter `deleted: false` in every query, and purge soft-deleted
-documents in the periodic rebuild. The version check then always has something to compare to.
+(`{"deleted": true}` at v8) and filter `deleted: false` in every query. Carry that delete version into the rebuilt index while older updates can still arrive.
 
 ### 6.3 Reindexing as an Operation
 
@@ -347,7 +345,7 @@ is the part that goes wrong:
 ```
   1. Create posts_v2 with the new mapping; refresh disabled, replicas 0 for the backfill.
   2. Record the CDC topic offset O (or the snapshot LSN) at snapshot start.
-  3. Backfill posts_v2 from the snapshot with the same build_document().
+  3. Backfill posts_v2 with the same build_document(). Copy delete markers with their versions.
   4. Start a second consumer group writing to posts_v2 from offset O
      (external versions make overlap between backfill and stream harmless).
   5. Wait until consumer lag on v2 is under the freshness budget.
@@ -374,7 +372,7 @@ query over many shards consumes many search threads at once. A worked sizing:
     per month: 600M x 1 KB = 600 GB -> 15 shards of 40 GB, 40M docs each
     36 monthly indices x 15 shards = 540 primary shards, 1,080 with one replica
 
-  Default query window = last 90 days -> 3 indices x 15 = 45 shards per query
+  Default query window = last 90 days -> 3 to 4 indices x 15 = 45 to 60 shards per query
   "All time" query                      -> 540 shards per query
 ```
 
@@ -386,7 +384,8 @@ probability a query sees no slow shard is `0.99^n`:
   ------------------    -------------------------------    ----------------
           1                        99.0%                     1 in 100
          15                        86.0%                     1 in 7
-         45                        63.6%                     1 in 3
+         45                        63.6%                     36.4%
+         60                        54.7%                     45.3%
         540                         0.4%                     almost every query
 ```
 
@@ -600,7 +599,7 @@ def on_change(event):
     body = {"deleted": True} if event.op == "delete" else build_document(event.after)
     search.index("posts", id=event.key, body=body,
                  version=event.source_version, version_type="external")
-    # every query filters deleted: false; the periodic rebuild drops soft-deleted docs
+    # Copy delete markers into any rebuild that can receive older writes.
 ```
 
 ### 3. Permissions filtered after retrieval
@@ -694,9 +693,7 @@ clock. With both in place, at-least-once delivery and overlapping consumers beco
 Elasticsearch keeps a deleted document's version only for `index.gc_deletes`, 60 seconds by
 default. A retried or delayed update with an older version that arrives after that window finds
 nothing to compare against and is indexed, recreating the deleted document. The fix is to index
-deletes as versioned soft deletes (`deleted: true`) so the version check always has a newer
-version to compare to, filter `deleted: false` in every query, and purge soft-deleted documents
-during the periodic rebuild. Never rely on a short-lived tombstone to order a delete against a
+deletes as versioned soft deletes (`deleted: true`). Filter them out of queries and keep their versions across rebuilds while older events can still arrive. Never rely on a short-lived tombstone to order a delete against a
 late retry.
 
 **Q: How do you decide how fresh the search index needs to be, and where does the staleness come from?**
@@ -804,7 +801,7 @@ budget and a correctness check to operate.
 Split the corpus into time-based indices, such as monthly, and choose each index's shard count so
 shards fall within Elastic's 10 to 50 GB and under-200-million-document guidance. For 600 million
 posts a month at about 1 KB each, that is 600 GB and 15 shards of 40 GB. Default queries to a recent
-window so they touch 45 shards rather than 540. Old indices become read-only, can be force-merged,
+90-day window so they touch 45 to 60 shards rather than 540. Old indices become read-only, can be force-merged,
 and move to cheaper tiers, which time-based indexing makes a whole-index operation instead of a
 document-by-document delete.
 
@@ -846,7 +843,7 @@ separately, and state a freshness SLO such as 10 seconds with its stage budget.
    streaming consumer and the snapshot rebuild, so the two can never disagree.
 2. **Use CDC or an outbox, never dual writes.** Partition the change stream by document id and
    index with external versions from the source.
-3. **Soft-delete in the index.** Deletes are versioned updates; purge in the rebuild.
+3. **Soft-delete in the index.** Keep delete markers through rebuilds until older writes can no longer arrive.
 4. **Write down the freshness budget per stage** and alert on consumer lag in seconds, because
    lag during spikes is the real p99 driver.
 5. **Bound fan-out.** Time-partition, route by tenant, keep shards within the 10 to 50 GB
@@ -926,14 +923,13 @@ flowchart LR
   Index footprint ~1 KB per post (measured on a 10M sample, assumption)
     per month: 600M posts -> 600 GB        -> 15 shards x 40 GB, 40M docs each
     36 monthly indices                      -> 540 primaries, 1,080 shards with one replica
-  Default window 90 days                    -> 45 shards per query
-  Query load on shards: 3,500 QPS x 45      = 157,500 shard-searches/s at peak
-    at ~5 ms CPU per shard-search (assumption) -> 788 cores busy at peak
-    at 60% target utilization                  -> about 1,300 search cores across hot-tier nodes
+  Default window 90 days                    -> 45 to 60 shards per query
+  Peak shard load: 3,500 QPS x 60           = 210,000 shard-searches/s
+    at ~5 ms CPU per shard-search            -> 1,050 cores busy at peak
+    at 60% target utilization                -> 1,750 search cores across hot-tier nodes
 ```
 
-The arithmetic says the cost driver is fan-out, not corpus size: a 30-day default window would cut
-shard-searches by 3x. Product accepted 90 days as default with a "search older posts" link that
+A 30-day window can touch three monthly indices and 45 shards. At 3,500 QPS that is up to 157,500 shard searches per second. Product accepted 90 days as default with a "search older posts" link that
 issues a separate, timeout-bounded query over the warm tier.
 
 ### The Visibility Filter
@@ -974,9 +970,7 @@ def search(viewer, q):
     return hydrate_and_recheck(viewer, ranked)           # drops posts whose visibility just changed
 ```
 
-The filter runs before scoring, so every returned page is full and counts reflect only visible
-posts. The hydration re-check catches the rare post whose visibility changed within the freshness
-window; it removed 0.02% of results in the shadow test.
+The filter runs before scoring, so counts reflect visibility in the index. Hydration checks current visibility and can leave a short page. It removed 0.02% of results in the shadow test.
 
 ### Freshness and Correctness
 
@@ -992,7 +986,7 @@ window; it removed 0.02% of results in the shadow test.
 | Stage | Budget |
 |---|---|
 | Parse, spell-correct, friend list from cache | 25 ms |
-| Search over 45 shards, adaptive replica selection, 250 ms timeout | 200 ms |
+| Search over 45 to 60 shards, adaptive replica selection, 250 ms timeout | 200 ms |
 | Rerank 200 candidates | 40 ms |
 | Hydrate 20 posts from post cache | 30 ms |
 | Network and serialization | 50 ms |

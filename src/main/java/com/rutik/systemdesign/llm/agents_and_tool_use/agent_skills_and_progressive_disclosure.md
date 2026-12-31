@@ -19,9 +19,9 @@ See also: [Agent Harness Engineering](../agent_harness_engineering/agent_harness
 
 **One-line analogy**: [MCP](../mcp_model_context_protocol/mcp_model_context_protocol.md) is the driver — it puts the agent behind the wheel of a real car with real controls; a Skill is the runbook taped to the dashboard telling the driver which route to take, which turns are dangerous, and where the toll booth expects exact change.
 
-**Mental model**: think of every installed Skill as a card in a card catalog. At startup the agent reads only the card's title and one-line summary — that is nearly free. When a request looks like a match for a card, the agent pulls the whole card and reads it — still cheap, and only for that one card. If the card says "for details on X, see the folder in the back," the agent walks over and reads that folder — but only if the request actually needs X. Nothing is loaded until something requests it, and nothing stays loaded once it is not needed. That staged loading is the mechanism this file is named for: **progressive disclosure**.
+**Mental model**: think of every installed Skill as a card in a card catalog. At startup the agent reads only the card's title and one-line summary — that is nearly free. When a request looks like a match for a card, the agent pulls the whole card and reads it — still cheap, and only for that one card. If the card says "for details on X, see the folder in the back," the agent walks over and reads that folder — but only if the request actually needs X. The metadata loads at startup. An activated body can stay in context for later calls. That staged loading is the mechanism this file is named for: **progressive disclosure**.
 
-**Why it matters**: an agent with fifty tools and fifty procedures cannot afford to hold all fifty procedures in context on every turn — the token cost alone would crowd out the actual conversation (worked out with real numbers in §6), and burying the model's attention in forty-nine irrelevant procedures degrades its ability to use the one that matters, the same selection-pressure problem covered for tools in [Tool Selection at Scale](tool_selection_at_scale.md). Progressive disclosure is what lets the size of the catalog grow without the per-turn cost growing with it — cost tracks what gets *used*, not what gets *installed*.
+**Why it matters**: an agent with fifty tools and fifty procedures cannot afford to hold all fifty procedures in context on every turn — the token cost alone would crowd out the actual conversation (worked out with real numbers in §6), and burying the model's attention in forty-nine irrelevant procedures degrades its ability to use the one that matters, the same selection-pressure problem covered for tools in [Tool Selection at Scale](tool_selection_at_scale.md). Catalog growth adds metadata tokens to each turn. Skill bodies and resources enter context on demand.
 
 **Key insight**: the description field is the entire routing surface. The model never sees a Skill's body, its scripts, or its reference files until it has already decided — from the `name` and `description` alone — that this Skill is worth loading. A Skill with excellent internal content and a vague description will simply never be picked; this is the exact same lesson [Function Calling & Tool Design](function_calling_and_tool_design.md) teaches about tool descriptions, applied one layer up, to whole procedures instead of single calls.
 
@@ -36,7 +36,7 @@ Note the naming overlap worth being precise about: [Tool Selection at Scale](too
 - **Code beats prose for anything deterministic.** A bundled script's *output* enters context; its *source* never does. A ten-step deterministic procedure written as a script costs the same few hundred tokens of output whether it is step 3 or step 300; written as prose it costs tokens on every single activation, and it can still be misread.
 - **A Skill is untrusted code until proven otherwise.** It can direct the agent to invoke tools or run commands in ways that do not match its stated purpose — see Anthropic's own guidance in §10. Installing a Skill is installing software, and it should get the same scrutiny.
 - **A Skill is a directory, and it should be versioned like a dependency.** It has a name, it can drift out of date with the system it documents, and it can be pinned, reviewed, and rolled back the same way a library dependency is.
-- **The spec is thin on purpose.** One required file (`SKILL.md`), five defined frontmatter fields, three optional conventional subdirectories. The thinness is what makes it portable across Claude Code, the API, claude.ai, and any third-party client that adopts the open spec — see §4.
+- **The spec is thin on purpose.** One required file (`SKILL.md`), six frontmatter fields including experimental `allowed-tools`, three optional conventional subdirectories. The thinness is what makes it portable across Claude Code, the API, claude.ai, and any third-party client that adopts the open spec — see §4.
 - **Directory conventions are advisory, not enforced.** `scripts/`, `references/`, and `assets/` are the names the spec's own examples use, and following them is what keeps a skill's file references one level deep, but nothing in the spec mechanically requires those exact names — the requirement is `SKILL.md` at the root.
 - **Progressive disclosure changes what "context budget" means for a catalog.** Without it, budgeting a tool or procedure catalog means budgeting for its *total size*. With it, budgeting means budgeting for the *largest plausible number of simultaneous activations* — a much smaller and much more stable number, which is why §6 works the arithmetic both ways.
 
@@ -512,7 +512,7 @@ A team ships a project skill named `deploy` in `.claude/skills/deploy/` expectin
 
 The collision is invisible in code review, too — the project skill file is committed and looks correct; the shadowing only exists on the one contributor's machine, in a directory the repo cannot see.
 
-Seven pitfalls, but one root cause runs through four of them: (a), (b), (b'), and the merged-`deploy` regression in §14 are all the same failure — a description or a name that does not carry enough distinguishing information for the matcher, or for a teammate, to tell two things apart. Two more — (f) cross-surface sync and (g) precedence — are registration-and-resolution problems, not matching problems. The remainder — (c) sprawl, (d) drift, (e) supply chain — are lifecycle problems that have nothing to do with matching at all and everything to do with a Skill being a living artifact nobody assigned an owner to maintain.
+Eight pitfalls follow. Pitfalls (a), (b), and (b') share a cause with the merged `deploy` example in Section 14. The name or description gives the matcher or reader too little information to tell two choices apart. Two more — (f) cross-surface sync and (g) precedence — are registration-and-resolution problems, not matching problems. The remainder — (c) sprawl, (d) drift, (e) supply chain — are lifecycle problems that have nothing to do with matching at all and everything to do with a Skill being a living artifact nobody assigned an owner to maintain.
 
 ---
 
@@ -677,7 +677,7 @@ after:   12 skills   x  ~100 tokens   =   1,200 tokens, always-resident metadata
 
 **Results**: the always-resident metadata cost across all 12 skills came to ~1,200 tokens, against 152,000 tokens the old approach paid unconditionally on every session. Runbook drift across teams dropped to near zero, since there was now exactly one file per procedure instead of three or four independently-edited copies.
 
-**Decoding the consolidation math.** "A 99% reduction in the always-on tax does not mean the new approach is free — it means the remaining cost only shows up on the sessions that actually need it, instead of on every session whether they need it or not."
+Every session pays for 1,200 metadata tokens. When a skill activates, its instructions and any resources it reads add to that cost.
 
 | Symbol | What it is |
 |--------|------------|
@@ -691,9 +691,8 @@ after:   12 skills   x  ~100 tokens   =   1,200 tokens, always-resident metadata
   reduction_idle   = 1 - (1,200 / 152,000)          = 99.2%
   reduction_active = 1 - ((1,200 + 5,000) / 152,000) = 95.9%
 
-  Even the WORST case the new architecture ever pays -- a session that
-  triggers a skill and pays its full Level 2 body -- still beats the old
-  flat tax by 96%. The 99.2% figure is the common case, not the ceiling.
+  three active skills = 1,200 + 3 x 5,000 = 16,200 tokens
+  reduction before resource reads = 1 - (16,200 / 152,000) = 89.3%
 ```
 
 **The regression**: two of the merged skills — `deploy-staging` and `deploy-production`, which had started as one combined `deploy` skill during the first merge pass — had to be split back apart within the first month. The combined skill's description, written broadly enough to cover both environments ("handles deploying the application"), started matching requests that were about neither: a request to "deploy the docs site" activated it, and once, an ambiguous "can you deploy this" during a staging-only conversation triggered guidance written for production, including a production Slack-notification step that had no reason to fire against staging. The fix was exactly Pitfall (b): split the skill back into two, each with a description naming its specific environment, rather than trying to write a broad description precise enough to disambiguate — a lesson the team then applied retroactively to two other merges that had made the same mistake at smaller scale.

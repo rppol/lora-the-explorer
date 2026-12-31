@@ -27,7 +27,7 @@ For versioning, releasing, and retiring tools and MCP servers after they are des
 - **Schema drives argument accuracy**: Well-typed JSON Schema (enums, required fields, descriptions on each property) dramatically reduces argument hallucination.
 - **Structured output > natural language results**: Tool results should be structured JSON, not prose, so the model can reliably parse fields.
 - **Parallel where independent**: If two tool calls don't depend on each other's results, call them in parallel — reduces latency by N×.
-- **Strict mode prevents hallucination**: OpenAI's `strict: true` mode constrains tool arguments to the declared schema using constrained decoding, eliminating argument hallucination.
+- **Strict mode checks argument shape.** OpenAI uses constrained decoding to match the tool schema. The app still must check that the values match the request.
 
 ---
 
@@ -468,9 +468,9 @@ content carries the message-content protections. And **forced tool use is not
 available everywhere**: Claude Opus 5.5, Sonnet 5.5, Fable 5.1, and Mythos 5.1
 return HTTP 400 for `{"type": "any"}` and `{"type": "tool"}` whatever the
 thinking settings, and manual extended thinking (`thinking: {"type": "enabled"}`)
-accepts only `auto` and `none` on older models. On those models, get the
-extraction guarantee from `auto` plus `strict: true` with one tool and a prompt
-that asks for it, or from structured outputs. On models that still accept forcing
+accepts only `auto` and `none` on older models. On those models, `auto` lets the model choose whether to call a tool. With
+`strict: true`, the arguments of a tool call follow the schema. Use structured
+outputs when the response itself must follow a schema. On models that still accept forcing
 (Opus 5, Haiku 5.5), check what forcing does to thinking: on Haiku 5.5 the response starts with the
 `tool_use` block and has no `thinking` block.
 
@@ -688,22 +688,23 @@ total_input       = sum over steps i of (i x tokens_per_result)
 
 **Read it like this.** "Tool results do not cost you once — every later step re-sends every earlier result, so the bill grows with the square of the step count, not linearly."
 
-Nothing is removed from the message list between steps. Step 1 sends one result, step 2 re-sends result 1 plus result 2, step 3 re-sends all three. That is the triangular number `N(N+1)/2`, not `N`.
+The first model call sees no tool results. Each later call sends all the prior results again. With ten tool-producing calls, the tenth sees nine results. A final call to answer the user sees all ten.
 
 | Symbol | What it is |
 |--------|------------|
 | `N` | Number of agent steps. 10 in the pitfall above |
 | `tokens_per_result` | One tool result converted to tokens. 10KB / 4 = 2,560 |
-| `N x (N+1) / 2` | Triangular number: total result payloads billed across all N calls |
+| `N x (N+1) / 2` | Total result payloads across N tool-producing calls and one final answer call |
 | `price_per_token` | $0.000005, i.e. $5 per 1M input tokens (GPT-5.6 Sol list price) |
 
-**Walk one example.** Ten agent steps, 10KB of JSON per tool result:
+**Walk one example.** Ten tool-producing calls, one final call, and 10 KB of JSON per result.
 
 ```
   tokens_per_result = 10 x 1024 / 4 = 2,560 tokens
 
   naive reading ("100KB of context"):   10 x 2,560 =  25,600 tokens -> $0.128
-  what you are actually billed:       2,560 x 10 x 11 / 2
+  first ten calls:                    2,560 x 45    = 115,200 tokens -> $0.576
+  with the final call:                2,560 x 10 x 11 / 2
                                     = 2,560 x 55    = 140,800 tokens -> $0.704
 
   ratio = 0.704 / 0.128 = 5.5x more than the context figure alone suggests
@@ -768,7 +769,7 @@ A: Version by name: `search_v2` replaces `search`. During migration: include bot
 
 **Q: What is the tool_choice parameter and when would you set it to "required"?**
 **Short:** tool_choice="required" forces at least one tool call, useful for guaranteeing structured extraction output.
-A: `tool_choice` controls whether the model must call a tool. `"auto"` (default): model decides freely. `"required"`: model must call at least one tool — use for structured extraction workflows where you always want a tool call, never a prose response. `"none"`: prohibit tool calls — use for final synthesis steps where you want prose. Specific tool: `{"type": "function", "function": {"name": "extract_entities"}}` — forces that exact tool, effectively turning the LLM into a structured extraction engine with `strict: true`. The most powerful combination: `tool_choice="required"` + `strict: true` + single tool = guaranteed structured output matching a schema on every call, with no parsing failures. Anthropic's equivalent, `{"type": "any"}`, returns HTTP 400 on Claude Opus 5.5, Sonnet 5.5, Fable 5.1, and Mythos 5.1, so on those models the guarantee comes from structured outputs or from `strict: true` under `auto`.
+A: `tool_choice` controls whether the model must call a tool. `"auto"` (default): model decides freely. `"required"`: model must call at least one tool — use for structured extraction workflows where you always want a tool call, never a prose response. `"none"`: prohibit tool calls — use for final synthesis steps where you want prose. Specific tool: `{"type": "function", "function": {"name": "extract_entities"}}` — forces that exact tool, effectively turning the LLM into a structured extraction engine with `strict: true`. The most powerful combination: `tool_choice="required"` + `strict: true` + single tool = guaranteed structured output matching a schema on every call, with no parsing failures. Anthropic's equivalent, `{"type": "any"}`, returns HTTP 400 on Claude Opus 5.5, Sonnet 5.5, Fable 5.1, and Mythos 5.1, so on those models a guaranteed schema-shaped reply comes from structured outputs. `strict: true` under `auto` validates the arguments of a call, but `auto` permits no call.
 
 **Q: How do you design tools for a code generation agent vs. a research agent?**
 **Short:** Code-agent tools return execution feedback like stdout and exit codes; research tools return ranked snippets.
@@ -807,7 +808,7 @@ A: Version by appending `_v2`, `_v3` to the tool name when making breaking chang
 ## 13. Best Practices
 
 1. **Write tool descriptions as triggers**: "Call this when X" and "Do NOT call this when Y" — disambiguate between similar tools explicitly.
-2. **Use strict mode in production**: It eliminates argument hallucination at zero reliability cost; the constraints are `additionalProperties: false` on every object and every property listed in `required` (optional = null union).
+2. **Use strict mode in production.** Set `additionalProperties: false` on each object. List each property in `required` and include `null` in the type for optional values.
 3. **Always structured tool results**: Return JSON with a `status` field; never raw prose; truncate to 500-word equivalent maximum.
 4. **Parallelize independent calls**: Identify tool calls with no data dependency and execute them concurrently; this is the primary latency optimization for agents.
 5. **Log every tool call**: name, arguments, result, latency — essential for debugging which tool selection decision caused an incorrect final answer.
@@ -863,7 +864,7 @@ flowchart TD
     class API frozen
 ```
 
-The read-only search tools run in parallel (cutting response latency from ~6 s sequential to ~3 s) while the irreversible write tools are structurally gated behind explicit user approval — the partitioning that keeps the booking error rate at 0.02%.
+The read-only search tools run in parallel (cutting response latency from ~6 s sequential to ~3 s) while the irreversible write tools are structurally gated behind explicit user approval — the partitioning used in the example.
 
 **Key Design Decisions**:
 
@@ -965,7 +966,7 @@ async def execute_tools(tool_calls: list) -> list:
 **Results**:
 
 - Tool selection accuracy: 97.3% (measured by logging tool calls vs. user intent)
-- Booking error rate: 0.02% (eliminated wrong-tool booking via description disambiguation)
+- Wrong-tool booking rate per attempt: 0.02%
 - Average session latency: 3.1s per round (parallel search saves ~3s vs sequential)
 - User approval rate for booking: 84% (16% cancel after seeing confirmation details)
 
@@ -996,7 +997,7 @@ expected_bad       = sessions x (1 - p ^ C)
    50,000 x (1 - 0.7606) = 11,970 sessions/day touched by a selection error
 ```
 
-A headline 97.3% quietly becomes "roughly one session in four goes wrong somewhere." That is precisely why the design separates read tools from write tools: almost all of those errors land on a harmless read-only search and self-correct on the next turn, and the approval gate catches the rare one that lands on `confirm_flight`.
+A headline 97.3% quietly becomes "roughly one session in four goes wrong somewhere." That is precisely why the design separates read tools from write tools: almost all of those errors land on a harmless read-only search and self-correct on the next turn, and the approval gate gives the user a chance to reject a wrong `confirm_flight` call.
 
 ### Decoding the 0.02% booking error rate
 
@@ -1023,7 +1024,7 @@ executed     = booking_attempts x approval_rate
   wrong bookings     =  5,000 x 0.0002  =     1 per day
 ```
 
-The gate's real value is not the 1 model error it blocks but the 800 human changes of mind it catches — ordinary cancellations outnumber model mistakes by 800 to 1 here. That asymmetry is what justifies the 200ms HITL overhead discussed next.
+The 800 cancellations count all proposals that users declined. The single wrong booking is an expected executed error under the stated rate.
 
 **Tradeoffs and Alternatives**:
 

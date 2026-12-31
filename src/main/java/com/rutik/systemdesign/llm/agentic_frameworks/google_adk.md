@@ -231,17 +231,17 @@ stateDiagram-v2
 
 `LoopAgent([Generator, Critic], max_iterations=5)` as a lifecycle: `escalate=True` is the only
 early exit; `max_iterations` is the unconditional hard bound — with neither set per iteration, the
-loop always burns the full 5 × 2 = 10 LLM calls (§6.4).
+broken, tool-free example uses five iterations of two model calls (§6.4).
 
-**What this actually says.** "A `LoopAgent` costs you iterations times sub-agents, and if nobody sets `escalate` that product is not a worst case — it is the bill, every single run."
+**What this actually says.** Count the calls each sub-agent makes, including the critic's follow-up after a tool response.
 
 | Symbol | What it is |
 |--------|------------|
 | `I` | `max_iterations`, the unconditional hard bound (5 here) |
 | `A` | LLM-backed sub-agents per iteration — `Generator` and `Critic`, so 2 |
-| `I x A` | LLM calls when `escalate` never fires: the full, unconditional cost |
+| `I x A` | Calls in the broken example, with one call per agent per round |
 | `i` | The iteration at which the critic actually approves, when wiring works |
-| `i x A` | Actual calls paid — the whole point of the early exit |
+| `3 x (i - 1) + 2` | Calls in the fixed example when the critic rejects each earlier draft and approves at iteration `i` |
 
 **Walk one example.** The same loop with a working critic and a broken one:
 
@@ -250,25 +250,19 @@ loop always burns the full 5 × 2 = 10 LLM calls (§6.4).
     calls  =  I x A  =  5 x 2   =  10 LLM calls     <- every run, always
 
   escalate set on iteration 2 (critic wired to a tool)
-    calls  =  i x A  =  2 x 2   =   4 LLM calls
-    saved  =  10 - 4            =   6 calls         =  60%
+    calls  =  3 + 2             =   5 LLM calls
+    saved  =  10 - 5            =   5 calls         =  50%
 
   cost at $0.004 per gemini-3.8-flash call (~2K in, ~700 out)
     broken   10 x $0.004        =  $0.040 / run
-    working   4 x $0.004        =  $0.016 / run
+    working   5 x $0.004        =  $0.020 / run
 ```
 
-The 60% is the whole argument for wiring the critic to a tool that sets
-`actions.escalate`. Note the failure mode is silent: a broken loop produces *correct
-output* — it just produced it on iteration 2 and then paid for three more rounds of
-polishing nobody read. Nothing errors, nothing looks wrong in the response, and the only
-visible symptom is the bill.
+In this example, approval on iteration two saves five calls. Without an exit signal, the loop keeps running after the draft meets the approval criteria.
 
 **Why `max_iterations` still has to exist once escalate works.** `escalate` is set by an
 LLM's judgment, and a miscalibrated critic ("approve only if perfect") may never fire it.
-`max_iterations` is the term that converts an unbounded spend into a known one: without it,
-`I` is infinity and the product above has no upper bound at all. Early exit optimizes the
-common case; the hard bound is what makes the worst case survivable.
+`max_iterations` limits the number of rounds. To bound model spend, also limit the calls each sub-agent can make per round.
 
 ### 5.3 Session / State / Memory / Artifact Services
 
@@ -467,7 +461,8 @@ def approve_or_continue(approved: bool, tool_context: ToolContext) -> dict:
         approved: True if the draft meets quality standards.
     """
     if approved:
-        tool_context.actions.escalate = True   # ends the LoopAgent
+        tool_context.actions.escalate = True
+        tool_context.actions.skip_summarization = True
     return {"approved": approved}
 
 critic_fixed = LlmAgent(
@@ -486,43 +481,30 @@ refine_loop_fixed = LoopAgent(
     sub_agents=[generator, critic_fixed],
     max_iterations=5,
 )
-# Cost: 2 LLM calls when the first draft is approved (the common case),
-# up to 10 only for drafts that genuinely need multiple revisions.
-# Measured on a product-description workload: 78% of requests approved
-# on iteration 1 -- average calls per request dropped from 10.0 to 3.8.
+
 ```
 
-**The idea behind it.** "Once early exit works, your cost is no longer the loop's bound — it is a weighted average of the easy path and the hard path, and the easy path's share is what you are really tuning."
+**The idea behind it.** Approval takes two model calls in this example. Each rejected round takes three when the critic calls the tool once and then writes feedback. Five rejected rounds take 15 calls.
 
 | Symbol | What it is |
 |--------|------------|
-| `p` | Fraction approved on iteration 1 — 0.78 on this workload |
+| `p` | Fraction approved on iteration 1, 0.78 in the workload example |
 | `c_fast` | Calls for an approved-first-draft request: 1 generator + 1 critic = 2 |
-| `c_slow` | Calls for a request that runs to `max_iterations`: 5 x 2 = 10 |
+| `c_slow` | Mean calls among requests that need more than one round |
 | `E[c]` | Expected calls per request = `p x c_fast + (1 - p) x c_slow` |
 
-**Walk one example.** The measured 78% approval rate, pushed through:
+**Walk one example.** Suppose all requests outside the first-round group reject all five drafts.
 
 ```
   E[c]  =  p x c_fast   +   (1 - p) x c_slow
-        =  0.78 x 2     +   0.22 x 10
-        =  1.56         +   2.20
-        =  3.76 calls               ->  the comment's "3.8"
-
-  versus the unconditional loop      =  10.0 calls
-  reduction  (10.0 - 3.76) / 10.0    =  62%
+        =  0.78 x 2     +   0.22 x 15
+        =  1.56         +   3.30
+        =  4.86 calls
 ```
 
-The lesson hiding in that weighted sum: the 22% minority contributes **more** total calls
-(2.20) than the 78% majority (1.56). Tail requests dominate agent cost. Chasing the
-approval rate from 78% to 85% saves only 0.56 calls (3.76 down to 3.20), whereas dropping
-`max_iterations` from 5 to 3 cuts `c_slow` from 10 to 6 and pulls `E[c]` down to 2.88 — a
-larger win from a one-line change.
+Under those call counts, 4.86 is an upper bound. If every remaining request approves on iteration two, the mean is 2.66 calls. Use the observed average for the remaining requests to estimate the actual mean.
 
-**Why you cannot read the average off the bound.** The tempting shortcut is "max is 10, most
-finish early, so call it 5." That is wrong in both directions depending on `p`, and the
-error is worst exactly where it matters: at `p = 0.5`, `E[c]` is 6.0, not 5. Always compute
-the weighted sum with a measured `p` rather than assuming the midpoint.
+**Why you cannot read the average off the bound.** At `p = 0.5`, the five-rejection assumption gives 8.5 calls on average. The same assumption at `p = 0.78` gives 4.86 calls.
 
 ---
 

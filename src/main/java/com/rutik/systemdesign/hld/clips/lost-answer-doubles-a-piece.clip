@@ -42,8 +42,7 @@ show d3 from A[2]
 then send d3 A[2] "got it" green lost
 
 > The phone hears nothing and sends piece 3 again. The server adds it again.
-quote its correct, spec-following behavior is to retry the same chunk
-quote appends the *same bytes again*
+quote A retry then appends the *same bytes again*
 show w3 from A[2]
 expect 1 w3 red "3"
 
@@ -65,7 +64,7 @@ show d3 from f3
 then send d3 A[2] "got it" green lost
 
 > The answer got lost again. So the phone sends the same piece once more.
-quote its correct, spec-following behavior is to retry the same chunk
+quote the response is lost to a network blip *before* the client sees it
 show r3 from A[2]
 expect 1 r3 gold
 

@@ -223,12 +223,12 @@ The explosion is not addition, it is a product — and that is the whole reason 
   head RAM  ~=  series x 1.5 KB
 ```
 
-**What the formula is telling you.** "Adding a label does not add series, it multiplies them — and RAM tracks the series count, not the traffic." A metric's memory cost is therefore set entirely by how many distinct *values* its labels can take, and is completely unrelated to how many requests per second flow through it.
+**What the formula is telling you.** A label can multiply possible series. Actual series depend on the combinations that occur. Memory for active series follows that count.
 
 | Symbol | What it is |
 |--------|------------|
 | `card(label)` | Cardinality: how many distinct values that one label can ever take |
-| `instances` | Scrape targets exposing the metric; every pod multiplies the series count again |
+| `instances` | Scrape targets exposing the metric. Each target adds the series it exposes |
 | `series` | Distinct `(metric, label-set)` combinations — the thing Prometheus holds in the head |
 | `~1.5 KB` | Per-series head-block overhead (labels, index entries, open chunk), not per sample |
 
@@ -688,7 +688,7 @@ Here SLO = 99.9% so the budget is `1 - 0.999 = 0.001`. Multi-window pairing (sho
   reference:  burn = 1.0  ->  720 / 1  =  720 h  =  exactly 30 days (by definition)
 ```
 
-Note that neither number is a latency or an error count — they are both *deadlines*, which is why 14.4 pages and 6 only tickets. A 1.44% error rate leaves you ~2 days from a blown budget and warrants waking someone; 0.6% leaves five days and can wait for business hours. The comment in the YAML above ("14.4x burns a 30-day budget in ~2 days") is that `720 / 14.4 = 50 h` line, and the AND-pairing gives each window one job: the 1-hour window shows that real budget is gone, so a small, short blip does not page, and the 5-minute window shows that the errors still happen, so the alert stops soon after the fix. A short and hard burst still pages: one minute of 100% errors is 1.67% over the hour, above the 1.44% line.
+Note that neither number is a latency or an error count — they are both *deadlines*, which is why 14.4 pages and 6 only tickets. A 1.44% error rate leaves you ~2 days from a blown budget and warrants waking someone; 0.6% leaves five days and can wait for business hours. The comment in the YAML above ("14.4x burns a 30-day budget in ~2 days") is that `720 / 14.4 = 50 h` line, and the AND-pairing gives each window one job: the 1-hour window shows that real budget is gone, so a small, short blip does not page, and the 5-minute window requires enough recent errors, so the condition clears sooner after the fix. A short, severe burst can still page. At constant traffic, one minute of 100% errors gives 1.67% over an hour and 20% over five minutes. Both can stay above 1.44% during the two-minute hold.
 
 ---
 

@@ -8,7 +8,7 @@
 
 ## 1. Concept Overview
 
-Cardinality in Prometheus is the number of distinct time series a metric produces. A time series is uniquely identified by its metric name plus the full set of label key-value pairs: `http_requests_total{method="GET", status="200", handler="/api/users"}` is one series, and changing any single label value creates a brand-new, independently-stored series. The total series count for a metric equals the Cartesian product of its label-value cardinalities — a metric with `method` (5 values) × `status` (8 values) × `handler` (40 values) yields 1,600 series before you add a single new dimension.
+Cardinality in Prometheus is the number of distinct time series a metric produces. A time series is uniquely identified by its metric name plus the full set of label key-value pairs: `http_requests_total{method="GET", status="200", handler="/api/users"}` is one series, and changing any single label value creates a brand-new, independently-stored series. The Cartesian product gives the upper bound. With 5 methods, 8 status codes, and 40 handlers, there can be up to 1,600 series. Only label combinations that occur create series.
 
 This multiplicative behavior is the root of the cardinality explosion problem. The moment a label carries an unbounded value — `user_id`, `request_id`, `email`, `session_token`, a raw URL with query params, or a full error message — cardinality grows linearly with traffic and never plateaus. One `request_id` label on a service doing 10,000 requests/second generates 10,000 new series every second, each of which Prometheus must allocate memory for, index, persist to the WAL, and carry through every query.
 
@@ -32,9 +32,9 @@ This file is the shared reference for cardinality budgeting, measurement, mitiga
 
 ## 3. Core Principles
 
-1. **Series = metric name × product of label-value cardinalities.** Bound every label's value set explicitly. A label with N possible values multiplies the series count of that metric by N.
+1. **Series count is bounded by the product of label-value counts.** A label with N possible values can raise the upper bound by a factor of N.
 
-2. **Bounded labels only.** Acceptable label values come from a small, enumerable set: HTTP method (~7), status class (5: `2xx`–`5xx`), region (~20), instance (~hundreds). Never `user_id`, `request_id`, `trace_id`, `email`, raw path, or unbounded enum.
+2. **Bounded labels only.** Acceptable label values come from a small, enumerable set: HTTP method (~7), status class (5: `1xx` through `5xx`), region (~20), instance (~hundreds). Never `user_id`, `request_id`, `trace_id`, `email`, raw path, or unbounded enum.
 
 3. **Memory is proportional to active series, not samples.** Retention and scrape interval affect disk and ingest rate; cardinality affects RAM. Roughly 1-3 KB head memory per active series. 1M series ≈ 1-3 GB; 10M series ≈ 10-30 GB and instability.
 
@@ -128,10 +128,10 @@ metric: http_requests_total
   label status  : {200,301,400,401,403,404,500,503}      = 8
   label handler : 40 routes                              = 40
   ---------------------------------------------------------------
-  series so far = 5 × 8 × 40                              = 1,600   (OK)
+  possible series = 5 × 8 × 40                              = 1,600   (OK)
 
   + add label user_id (1,000,000 users)
-  series = 1,600 × 1,000,000 = 1,600,000,000             (EXPLOSION)
+  possible series = 1,600 × 1,000,000 = 1,600,000,000             (EXPLOSION)
 ```
 
 Thanos long-term storage topology:
@@ -472,7 +472,7 @@ func obs2(route, statusClass, traceID string, s float64) {
 
 5. **No `sample_limit`.** Without a circuit breaker, one bad deploy ships 10M series and OOM-kills the server, losing the unpersisted head and blinding alerting during the incident.
 
-6. **Forgetting the `+Inf` bucket and the `_sum`/`_count` pair.** Every histogram series count is `(explicit_boundaries + 3) × other-label-combinations` — the `le="+Inf"` bucket is always emitted and is the one people forget. Easy to underestimate by 14x at the default 11 boundaries.
+6. **Forgetting the `+Inf` bucket and the `_sum`/`_count` pair.** Every histogram series count is `(explicit_boundaries + 3) × other-label-combinations` — the `le="+Inf"` bucket is always emitted and is the one people forget. With 11 boundaries, counting only those boundaries gives 11 series per label combination instead of 14.
 
 ---
 
@@ -497,7 +497,7 @@ Diagnostic tooling: `promtool tsdb analyze` (per-block cardinality report), the 
 A time series is a stream of timestamped samples identified by its metric name plus its complete set of label key-value pairs. Two series are distinct if they differ in the metric name or in any single label value — `m{a="1"}` and `m{a="2"}` are two separate, independently-stored series. Internally each is a 64-bit fingerprint of the sorted label set, indexed in the head block. This is why adding label values multiplies, not adds, to your series count.
 
 **Q: How do you calculate the cardinality of a metric?**
-Multiply the cardinalities of each label's value set together. A metric with `method` (5), `status` (8), and `handler` (40) has 5 × 8 × 40 = 1,600 series. For a histogram, also multiply by `(explicit_boundaries + 3)` to account for one `_bucket` series per boundary, the always-emitted `le="+Inf"` bucket, and `_sum` plus `_count`. The danger is that one unbounded label turns this finite product into something proportional to traffic or customer count.
+Multiply the label-value counts to get the upper bound. With 5 methods, 8 status codes, and 40 handlers, the bound is 5 × 8 × 40 = 1,600 series. For a histogram, also multiply by `(explicit_boundaries + 3)` to account for one `_bucket` series per boundary, the always-emitted `le="+Inf"` bucket, and `_sum` plus `_count`. The danger is that one unbounded label turns this finite product into something proportional to traffic or customer count.
 
 **Q: Why is putting `user_id` on a label catastrophic?**
 Because `user_id` is unbounded — it grows with your customer base and never plateaus, so series count grows linearly with users. With 1M users, a metric gains 1M× its base cardinality, and a histogram gains 14M+ series. Each series costs ~1-3 KB of head RAM, so you add gigabytes and eventually OOM the server. Identifiers belong in logs, traces, or exemplars, never in labels.
@@ -564,7 +564,7 @@ First confirm and locate the offender with `topk(20, count by (__name__)(...))` 
 
 ## 14. Case Study
 
-**Scenario**: A payments platform runs a single Prometheus scraping 120 API pods at 15s intervals, sitting comfortably at 900k active series and 6 GB RAM. A new feature ships a latency histogram intended to help debug slow checkout. Within 8 minutes Prometheus RAM climbs from 6 GB to 22 GB, hits the cgroup limit, gets OOM-killed, loses ~90 minutes of unpersisted head data, and on restart immediately starts climbing again. Alerting is blind during the incident and a real downstream outage goes unnoticed for 11 minutes.
+**Scenario**: A payments platform runs a single Prometheus scraping 120 API pods at 15s intervals, sitting comfortably at 900k active series and 6 GB RAM. A new feature ships a latency histogram intended to help debug slow checkout. Within 8 minutes Prometheus RAM climbs from 6 GB to 22 GB, hits the cgroup limit, and gets OOM-killed. Prometheus replays its WAL on restart, and memory use climbs again. Alerting is blind during the incident and a real downstream outage goes unnoticed for 11 minutes.
 
 Investigation with `topk(10, count by (__name__)({__name__=~".+"}))` shows `checkout_latency_seconds_bucket` at 9.8M series. Drilling in with `count(count by (merchant_id) (checkout_latency_seconds_count))` reveals 70,000 distinct `merchant_id` values on a default 11-boundary histogram: 70,000 × (11 + 1 + 2) = 980,000 base, further multiplied by `region` (8) and `method` (2) → ~15.7M potential series.
 

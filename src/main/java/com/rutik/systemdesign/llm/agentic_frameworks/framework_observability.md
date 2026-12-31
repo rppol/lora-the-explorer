@@ -478,7 +478,7 @@ With 10K requests/day × 20KB per trace = 200MB/day. After 1 year: 73GB. Without
 | `d` | Retention window in days — the term that caps the total |
 | `R x b x d` | Steady-state footprint once the window is full |
 
-**Walk one example.** The same ingest under each retention setting LangSmith offers:
+**Walk one example.** The same ingest under four example retention settings:
 
 ```
   daily ingest   10,000 x 20 KB          =  200,000 KB  =  0.2 GB / day
@@ -489,10 +489,7 @@ With 10K requests/day × 20KB per trace = 200MB/day. After 1 year: 73GB. Without
   d = infinity                              unbounded, grows 0.2 GB every day forever
 ```
 
-The 73GB is not the problem — it is the *only* row that is stable. The last row is, and it
-is the default when nobody sets a policy. Also note `b` is the lever nobody thinks of:
-traces that log full retrieved-document text instead of document IDs can push 20KB to 200KB,
-turning the 365-day figure into 730GB without a single extra request.
+All three finite retention windows reach steady state. Without a limit, storage grows by 0.2 GB per day. If traces grow from 20 KB to 200 KB, the 365-day footprint rises to 730 GB at the same request rate.
 
 **Why the daily rate matters more than the total.** Storage cost is usually the smaller
 worry; query performance is the real one. A ClickHouse or PostgreSQL trace table that grows
@@ -523,11 +520,7 @@ Teams sampling 0.1% of traces for quality evaluation get 10 samples/day at 10K R
   0.010           100             sqrt(0.09/100) = 0.0300           +/-  5.9 pts
 ```
 
-At `s = 0.001` the daily faithfulness reading swings +/-18.6 points on noise alone: a true
-drop from 90% to 80% is completely invisible. At the 50-100 trace floor the pitfall
-recommends, the band tightens to 6-8 points — still coarse, but now a 10-point regression
-clears it. Note that `n` sits under a square root, so buying 4× the samples only halves the
-error; there is no cheap route to a tight band.
+The table gives approximate bands for one daily estimate. To compare two independent samples, add their variances before taking the square root. At 50 traces per sample, observed rates of 90% and 80% give a 95% margin of about 13.9 points for the difference. The interval includes zero. Quadrupling the sample sizes halves the margin.
 
 **Why stratified sampling changes the economics.** The table assumes uniform random
 sampling, where finding the rare bad traces requires a large `n`. Sampling all error traces

@@ -2,7 +2,7 @@
 
 > Phase 1 — Foundations · Difficulty: Intermediate
 
-> **Version anchor (2026-11-25).** Kubernetes **1.37** is the current minor (latest patch 1.37.2, released 2026-10-13 per kubernetes.io/releases). Cluster DNS and certificate tools named on this page: **CoreDNS v1.15.0** (2026-10-21) and **cert-manager v1.21.3** (2026-10-23). AWS has charged **$0.005 per hour for every public IPv4 address** since 2024-02-01, the main cost driver behind IPv6 adoption covered in §6. Public TLS certificate limits follow CA/Browser Forum ballot SC-081v3 (passed 2025-04-11): maximum validity 200 days for certificates issued from 2026-03-15, 100 days from 2027-03-15 and 47 days from 2029-03-15. Let's Encrypt's default `classic` profile moves to 64-day certificates on 2027-02-10 and 45-day certificates on 2028-02-16. ACME Renewal Information (ARI) is RFC 9773 (June 2025).
+> **Version anchor (2026-11-25).** Kubernetes **1.37** is the current minor (latest patch 1.37.3, released 2026-11-25 per kubernetes.io/releases). Cluster DNS and certificate tools named on this page: **CoreDNS v1.15.0** (2026-10-21) and **cert-manager v1.21.3** (2026-10-23). AWS has charged **$0.005 per hour for every public IPv4 address** since 2024-02-01, the main cost driver behind IPv6 adoption covered in §6. Public TLS certificate limits follow CA/Browser Forum ballot SC-081v3 (passed 2025-04-11): maximum validity 200 days for certificates issued from 2026-03-15, 100 days from 2027-03-15 and 47 days from 2029-03-15. Let's Encrypt's default `classic` profile moves to 64-day certificates on 2027-02-10 and 45-day certificates on 2028-02-16. ACME Renewal Information (ARI) is RFC 9773 (June 2025).
 
 Networking is where "it works locally" goes to die. DNS resolution, CIDR planning, NAT, firewall rules, load-balancer health checks, and TLS termination are the layers a DevOps engineer debugs daily. This module covers the operational networking knowledge that underpins VPCs, Kubernetes Services, ingress, and service mesh — focused on *what breaks and how to find it*.
 
@@ -280,7 +280,7 @@ The `/28` row is the one that bites. Sixteen addresses sounds like room for a do
   a whole /16 provides  =  256 x 251 usable          = 64,256 pod IPs
 ```
 
-Twenty-four `/24`s is a lot of subnets to hand-manage across three AZs, and it is why teams carve `/20`s (4,091 usable each) instead. Note that the node count barely matters — the multiplier is pods per node, so raising density from 30 to 60 doubles the IP bill without adding a single instance.
+Twenty-four `/24`s is a lot of subnets to hand-manage across three AZs, and it is why teams carve `/20`s (4,091 usable each) instead. Doubling the node count or doubling Pods per node doubles the Pod IP demand.
 
 #### Health-check thresholds are a multiplication
 
@@ -293,7 +293,7 @@ The Section 10 fix sets `HealthCheckIntervalSeconds: 15`, `UnhealthyThresholdCou
 
 **In plain terms.** "A target must fail the check three times in a row before the LB believes it, so you are blind to a dead backend for up to 45 seconds."
 
-Asymmetry is deliberate: eject slowly (3 strikes) so a single GC pause or transient blip does not drain the pool, but re-admit quickly (2 passes) so recovered capacity comes back fast. Set `UnhealthyThresholdCount: 1` and one hiccup empties your target group — which is exactly the Pitfall 1 failure mode, reached by a different route.
+Asymmetry is deliberate: eject slowly (3 strikes) so a single GC pause or transient blip does not drain the pool, but re-admit quickly (2 passes) so recovered capacity comes back fast. A threshold of one marks a target unhealthy after its first failed check. A shared failure can affect every target.
 
 ### IPv6 addressing and subnetting
 
@@ -358,7 +358,7 @@ connLimit      = 55,000 simultaneous connections per uniqueDest, per IPv4 addres
 
 **What it means.** "The NAT can rewrite every private host to its own IP, but each of its addresses gets only 55,000 live connections to any one destination it is talking to."
 
-The reason this surprises people is the *per-destination* scoping. Fan-out traffic to a thousand different endpoints never exhausts anything, because each destination gets its own fresh 55,000-connection pool. It is the concentrated case — every pod hammering one S3 regional endpoint or one payment API — that collapses the whole fleet onto a single pool.
+The reason this surprises people is the *per-destination* scoping. Per NAT gateway IPv4 address, each destination gets its own fresh 55,000-connection pool. A single busy destination can still fill its own pool. It is the concentrated case — every pod hammering one S3 regional endpoint or one payment API — that collapses the whole fleet onto a single pool.
 
 | Symbol | What it is |
 |--------|------------|
@@ -598,7 +598,7 @@ Reach for tcpdump only after application-level tools (curl -v, dig, openssl s_cl
 
 **Q: In the payments-API case study, why did switching to a pooled HTTP client reduce exposure to the stale DNS entries?**
 **Short:** A pooled client reuses warm connections instead of re-resolving DNS every call, structurally reducing how often a request re-samples the stale round-robin set.
-A pooled client resolves DNS once and reuses warm, already-connected sockets, so once a request lands on one of the two healthy IPs it keeps reusing that connection instead of re-rolling the DNS dice on every call. The broken code created a new client per request, forcing a fresh DNS lookup and TCP connect each time, so roughly half of all calls had an even chance of landing on one of the two stale IPs and paying the full ~3s timeout. Pooling doesn't fix the underlying stale-DNS problem, but it structurally reduces how often a request re-samples the round-robin set, and the added explicit 1s connect timeout capped the worst case regardless. Pair connection reuse with a short connect timeout, since pooling alone still leaves the first connection per pool member exposed to a stale IP.
+A pooled client resolves DNS once and reuses warm, already-connected sockets, so once a request lands on one of the two healthy IPs it keeps reusing that connection instead of re-rolling the DNS dice on every call. The broken code created a new client per request, forcing a fresh DNS lookup and TCP connect each time, so roughly half of all calls had an even chance of landing on one of the two stale IPs and paying the full ~3s timeout. Pooling doesn't fix the underlying stale-DNS problem, but it structurally reduces how often a request re-samples the round-robin set, and the explicit 1 s connect timeout bounded each connection attempt. Pair connection reuse with a short connect timeout, since pooling alone still leaves the first connection per pool member exposed to a stale IP.
 
 ---
 
@@ -676,7 +676,7 @@ def charge(payload):
 
 Operationally, the team also lowered their resolver cache reliance, used FQDNs to kill the `ndots` amplification, and added a short connect timeout so a dead IP fails in 1 s and retries a healthy one instead of hanging.
 
-**Outcome:** P99 returned to ~90 ms; the connect-timeout + pooling change capped worst-case at ~1.1 s even when a stale IP was hit, and connection reuse naturally favored the healthy edges.
+**Outcome:** P99 returned to ~90 ms; warm connections reduced new connection attempts. The client allows 1 s to connect and 2 s for reads.
 
 **Discussion questions:**
 1. Why did connection pooling reduce the chance of hitting a stale IP? (Warm connections stick to an already-resolved healthy edge.)

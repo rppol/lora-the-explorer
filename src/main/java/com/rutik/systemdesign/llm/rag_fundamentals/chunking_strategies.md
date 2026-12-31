@@ -406,7 +406,7 @@ Halving the chunk instead changes the other side of the ledger: at chunk 250 wit
 
 ### 6.7 Header-Aware Chunking for Markdown and HTML
 
-Sections 6.1-6.4 split a flat string. Real corpora are rarely flat: Markdown docs, API references and scraped HTML carry an explicit heading hierarchy that already marks the boundaries the other strategies are trying to guess. `RecursiveCharacterTextSplitter` cannot see it — its default separators are `["\n\n", "\n", " ", ""]`, so `##` is just two characters, and a pipe table is a run of newline-separated lines the splitter will happily cut between the header row and the data rows, leaving orphan rows whose columns no longer have names.
+Sections 6.1-6.4 split a flat string. Real corpora are rarely flat: Markdown docs, API references and scraped HTML carry an explicit heading hierarchy that already marks the boundaries the other strategies are trying to guess. `RecursiveCharacterTextSplitter` uses the default separators `["\n\n", "\n", " ", ""]`. Section 6.2 adds `". "`. Neither list marks headings or tables, so `##` is just two characters, and a pipe table is a run of newline-separated lines the splitter will happily cut between the header row and the data rows, leaving orphan rows whose columns no longer have names.
 
 <!-- clip row-chunk-loses-its-column-header -->
 

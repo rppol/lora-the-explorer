@@ -62,7 +62,7 @@ Everything communicates through the API server — components **never** talk to 
 | External etcd HA | 3+ (dedicated nodes) | 3 | Large clusters, etcd isolation |
 | Managed (EKS/GKE/AKS) | Cloud-operated | Cloud-operated | Most production — cloud owns the control plane |
 
-etcd uses Raft, so it needs an **odd number** (3 or 5) for quorum: 3 tolerates 1 failure, 5 tolerates 2. An even number adds no fault tolerance: 4 members need 3 for a majority, so they survive one failure, the same as 3 members.
+etcd uses Raft, so use **3 or 5 members** for fault tolerance: 3 tolerates 1 failure, 5 tolerates 2. An even number adds no fault tolerance: 4 members need 3 for a majority, so they survive one failure, the same as 3 members.
 
 #### The quorum arithmetic behind "always odd"
 
@@ -98,9 +98,9 @@ The reason a strict majority is required — rather than, say, any two nodes —
    7            4                        3
 ```
 
-Look at the `N=3` and `N=4` rows. Adding a fourth member raises quorum from 2 to 3, so you still tolerate exactly one failure — you have bought an extra machine, an extra fsync participant on every write, and zero additional resilience. Even sizes are strictly worse, never merely neutral, which is why the guidance is a hard "odd only" rather than a preference.
+Look at the `N=3` and `N=4` rows. Adding a fourth member adds a replica and raises quorum from two to three. The cluster still tolerates one member failure. An odd size uses fewer members for the same fault tolerance.
 
-Note also what `faultsTolerated` does *not* mean. At `N=3` losing two members does not give you a degraded single-node cluster; `quorum = 2` is unreachable, so etcd refuses all writes and all default reads, and the entire control plane freezes. The NOSPACE alarm in Section 6 also stops writes, but it still allows reads.
+Note also what `faultsTolerated` does *not* mean. At `N=3` losing two members does not give you a degraded single-node cluster; `quorum = 2` is unreachable, so etcd refuses all writes and all default reads, and the entire control plane freezes. The NOSPACE alarm in Section 6 allows reads and key deletes.
 
 ### Key controllers
 
@@ -581,7 +581,7 @@ ETCDCTL_API=3 etcdctl snapshot save /backup/etcd-$(date +%F).db \
   --cert=...  --key=...
 # Defaults that bite: etcd's DB size quota (--quota-backend-bytes) defaults to 2 GiB;
 # 8 GiB is the suggested ceiling, and etcd warns at startup if you configure more.
-# Exceeding the quota puts etcd into a read-only "alarm" state -> the whole cluster stops accepting writes.
+# NOSPACE permits reads and key deletes.
 ```
 
 ```mermaid
@@ -592,7 +592,7 @@ stateDiagram-v2
     NS --> Writable: etcdctl compact, defrag,<br/>then alarm disarm
 ```
 
-*The 2 GiB default quota is a hard boundary, not a soft warning: crossing it flips etcd into the NOSPACE alarm, and the whole cluster — including the self-healing writes that would normally fix things — stops accepting writes until you compact, defrag, and disarm the alarm, in that order.*
+*The 2 GiB default quota is a hard boundary, not a soft warning: crossing it flips etcd into the NOSPACE alarm, and the whole cluster — including the self-healing writes that would normally fix things — refuses ordinary writes. Compact, defrag, and disarm the alarm to restore them.*
 
 **Secrets in that database are not encrypted by default.** The API server's default provider is `identity`, which writes objects to etcd as they are, so an etcd snapshot like the one above contains readable Secrets. Encryption at rest is an API server feature (`--encryption-provider-config`), and etcd itself stays unaware of it. The KMS v2 configuration, the key hierarchy, and the rewrite of existing objects are in [kubernetes_security](../kubernetes_security/kubernetes_security.md).
 
@@ -721,8 +721,8 @@ Declarative means you specify the desired end state (`spec`), not the steps to g
 It centralizes authentication, authorization, admission, validation, and auditing in one place, and gives every component a consistent, watchable view of state via etcd. Direct component-to-component calls would fragment security and consistency. The cost is that the API server (and etcd) is the scalability and reliability bottleneck — which is why protecting it (rate limits, efficient watches) is critical.
 
 **Q: What is etcd, and what happens if it fails or fills up?**
-**Short:** etcd is the Raft-based key-value store holding all cluster state, and once it exceeds its default 2 GiB quota it goes read-only, halting all writes including self-healing.
-etcd is the strongly-consistent, Raft-based key-value store holding all cluster state. Lose it without a backup and you lose the cluster's desired state (Deployments, Secrets, everything). It has a default DB size quota of 2 GiB (`--quota-backend-bytes`, with 8 GiB the suggested ceiling); exceeding it raises a NOSPACE alarm and puts etcd read-only, so the cluster stops accepting writes — including self-healing — until you compact/defragment and clear the alarm. Hence: HA (3/5 nodes), scheduled snapshots, tested restores, and size monitoring.
+**Short:** etcd stores cluster state, and its NOSPACE alarm allows reads and key deletes while blocking other writes.
+etcd is the strongly-consistent, Raft-based key-value store holding all cluster state. Lose it without a backup and you lose the cluster's desired state (Deployments, Secrets, everything). It has a default DB size quota of 2 GiB (`--quota-backend-bytes`, with 8 GiB the suggested ceiling); exceeding it raises a NOSPACE alarm that allows reads and key deletes. Compact, defrag, and clear the alarm to restore ordinary writes. Hence: HA (3/5 nodes), scheduled snapshots, tested restores, and size monitoring.
 
 **Q: Why 3 or 5 etcd nodes and not 2 or 4?**
 **Short:** Quorum is ⌊N/2⌋+1, so an even node count like 4 tolerates the same one failure as 3 while adding write latency and split-vote risk — hence always odd counts.
@@ -891,7 +891,7 @@ func (o *Operator) run() {
   for {
     pods, _ := o.client.CoreV1().Pods("").List(ctx, metav1.ListOptions{}) // 4000 objects, every 2s
     for _, p := range pods.Items {
-      // sets the label and a "last-synced" time, so every patch changes the pod -> new etcd revision
+      // A successful change to the Pod creates an etcd revision.
       go o.client.CoreV1().Pods(p.Namespace).Patch(...)
     }
     time.Sleep(2 * time.Second)
@@ -919,27 +919,27 @@ for key := range queue {                    // rate-limited workqueue
 The broken loop's numbers are all in the code above; multiplying them out is what turns "this operator is inefficient" into "this operator is the outage":
 
 ```
-readLoad   = objectCount / interval
-writeLoad  = objectCount / interval          (because the patch is unconditional)
-etcdGrowth = writeLoad x revisionsPerWrite   (every patch writes a new time, so a new revision)
+objectsReadPerSec = objectCount / loopDuration
+patchesPerSec     = objectCount / loopDuration          (because the patch is unconditional)
+revisionsPerSec   = patchesPerSec x fractionThatChangePods
 ```
 
-**The idea behind it.** "One `List` of everything on a 2-second timer is not one request — it is a sustained request rate equal to the whole cluster's object count divided by your sleep."
+**The idea behind it.** One `List` request returns many objects. The loop makes one patch attempt per object, and only a patch that changes a stored Pod adds an etcd revision.
 
-The dangerous term is `objectCount`, because it grows with the cluster while `interval` stays whatever the author hardcoded. The loop was harmless in a 40-pod dev cluster and lethal at 4,000 pods; nothing about the code changed.
+The dangerous term is `objectCount`, because it grows with the cluster while the sleep stays fixed. The loop was harmless in a 40-pod dev cluster and lethal at 4,000 pods; nothing about the code changed.
 
 | Symbol | What it is |
 |--------|------------|
 | `objectCount` | `4000` pods — every one deserialized on every pass, no field selector |
-| `interval` | The hardcoded `time.Sleep(2 * time.Second)` |
-| `revisionsPerWrite` | 1 per patch, because each one writes a new `last-synced` time. The API server skips the etcd write only when a patch changes nothing at all |
+| `loopDuration` | The list, patches, and two-second sleep |
+| `fractionThatChangePods` | Share of patch attempts that change a stored Pod. Failed patches and patches that leave the Pod unchanged add no revision |
 | inflight limit | The apiserver's concurrency cap; saturating it queues *every other* component |
-| `etcdGrowth` | Why the DB reached `1.9 GiB` against the default `2 GiB` quota |
+| `revisionsPerSec` | Why the DB reached `1.9 GiB` against the default `2 GiB` quota |
 
 **Walk one example.** Broken versus fixed, at steady state with no pods actually changing:
 
 ```
-                              BROKEN (list+patch every 2s)     FIXED (informer + idempotent)
+                              BROKEN (upper bound, 2s sleep)     FIXED (informer + idempotent)
   object reads / sec          4000 / 2      = 2,000            0 (served from local cache)
   etcd writes / sec           4000 / 2      = 2,000            0 (no diff -> no patch)
   etcd writes / hour          2,000 x 3600  = 7,200,000        0
@@ -948,7 +948,7 @@ The dangerous term is `objectCount`, because it grows with the cluster while `in
   P99 improvement: 8000 ms / 45 ms = ~178x
 ```
 
-Seven million writes an hour, none of which change anything except a time stamp, is the whole story: it saturates the inflight limit (starving the scheduler, HPA, and `kubectl` alike), and each revision is retained until compaction, which is what walked the DB to 95% of its 2 GiB quota with only 0.1 GiB of headroom left. The idempotent guard — `if desiredLabel(pod) == pod.Labels["team"] { continue }` — takes the steady-state write rate to literally zero, which is a far bigger win than merely making the writes cheaper.
+The loop can issue up to 7.2 million patches per hour, and each patch changes the timestamp. The requests compete for the API server inflight limit, and each revision takes space until compaction. The idempotent guard — `if desiredLabel(pod) == pod.Labels["team"] { continue }` — takes the steady-state write rate to literally zero, which is a far bigger win than merely making the writes cheaper.
 
 Operationally the team also defragmented etcd (`etcdctl defrag`) to reclaim space below the quota and added alerts on `apiserver_current_inflight_requests` and `etcd_mvcc_db_total_size_in_bytes`.
 

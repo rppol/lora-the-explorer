@@ -564,9 +564,9 @@ max_num_seqs <= token_capacity / max_model_len         (the no-preemption condit
 sets a ceiling on the whole card, and the KV cache is whatever survives after the weights and the
 runtime overhead have taken their cut."
 
-This indirection is why the flag behaves counter-intuitively. Raising it from 0.90 to 0.95 does not
-add 5% more capacity; it adds 5% of *total VRAM* to a pool that may only have been 60% of the card,
-and it takes that headroom from CUDA graphs and NCCL buffers that still need it.
+Raising the cap from 0.90 to 0.95 adds 4 GB to the allowed budget on an 80 GB card.
+If the overhead estimate is unchanged, that adds 4 GB to the KV pool and leaves 4 GB less
+outside the budget.
 
 | Symbol | What it is |
 |--------|------------|
@@ -607,10 +607,9 @@ then watch `vllm:num_preemptions_total` and `vllm:kv_cache_usage_perc` and raise
 preemptions stay at zero.
 
 **Why the overhead term cannot be dropped.** With `gpu_memory_utilization=0.98` the arithmetic above
-gives 78.4 - 16 - 4 = 58.4 GB, which is 12% more blocks and looks like free throughput. The 4 GB in it is
-an estimate, and only 1.6 GB of the card stays outside the budget. When CUDA graph capture, NCCL
-buffers or another process need more than that, an allocation fails. More blocks also do not stop
-preemption when `max_num_seqs` is set for the average case. That is the incident in §21: a burst of long
+gives 78.4 - 16 - 4 = 58.4 GB, which is 12% more blocks and looks like free throughput. The pool already deducts the estimated 4 GB of overhead. Only 1.6 GB stays outside the budget for
+allocations beyond the estimate. Separately, requests can fill the KV pool if `max_num_seqs` is
+sized for the average sequence length. That is the incident in §21: a burst of long
 requests, a cascade of preemptions, and p99 TTFT from 600 ms to 8,000 ms.
 
 ---
@@ -2156,9 +2155,9 @@ Tensor parallelism (TP) splits each weight matrix across N GPUs. Each GPU holds 
 The draft model generates K candidate tokens cheaply. The target model verifies all K in one forward pass (parallel, not sequential). For each token, if the draft's proposal matches the target's distribution (up to a rejection threshold), it's accepted. If rejected at position i, tokens 0..i-1 are accepted and a corrected token at i is sampled from the target. The modified rejection sampling algorithm guarantees the accepted tokens are distributed exactly as if the target model had generated them autoregressively — the distribution is unchanged, only the latency is reduced.
 
 **Q7: What is the tradeoff between gpu_memory_utilization and throughput?**
-**Short:** It caps the whole card, not the KV pool, so raising it can starve CUDA graphs and NCCL; from v0.34.0 it defaults to 1.0 and is best left unset unless the GPU is shared.
+**Short:** Raising the memory cap can grow the KV pool and leave less space for allocations outside the budget.
 
-Higher `gpu_memory_utilization` allocates more GPU RAM for KV cache blocks after model weights are loaded. From v0.34.0 the default is 1.0 with the extensible KV cache, which sizes the pool from memory measured free after CUDA-graph capture and warmup; the release notes advise leaving it unset in most configs and setting it (for example 0.9) only to share the GPU or when extensible KV cache is disabled. Before v0.34.0 the default was 0.92. More blocks means more concurrent sequences and higher throughput, up to a point. The trap is that the flag caps the *whole card*, not the KV pool: raising it from 0.90 to 0.95 does not add 5% of KV capacity, it adds 5% of total VRAM to a pool that may only be 60% of the card, and it takes that headroom from CUDA graphs and NCCL buffers that still need it. Too high risks allocation failure under a traffic spike rather than at steady state; too low leaves throughput on the table. Practical approach on a pre-v0.34.0 release or with extensible KV cache off: start at or slightly below 0.92, then raise it only while `vllm:num_preemptions_total` stays at zero.
+Higher `gpu_memory_utilization` allocates more GPU RAM for KV cache blocks after model weights are loaded. From v0.34.0 the default is 1.0 with the extensible KV cache, which sizes the pool from memory measured free after CUDA-graph capture and warmup; the release notes advise leaving it unset in most configs and setting it (for example 0.9) only to share the GPU or when extensible KV cache is disabled. Before v0.34.0 the default was 0.92. More blocks means more concurrent sequences and higher throughput, up to a point. The cap applies to the total budget before model weights and profiled overhead. Raising it by five percentage points on an 80 GB card adds 4 GB to that budget. Unexpected allocations still need free memory. Practical approach on a pre-v0.34.0 release or with extensible KV cache off: start at or slightly below 0.92, then raise it only while `vllm:num_preemptions_total` stays at zero.
 
 **Q8: When would you use LoRA serving vs separate model deployments?**
 **Short:** LoRA serving suits many small adapters sharing one base model; separate deployments suit differing configs, traffic, or isolation needs.
@@ -2317,7 +2316,7 @@ def build_engine() -> AsyncLLMEngine:
         kv_cache_dtype="fp8",                # separate flag; halves KV memory
         max_model_len=8192,
         max_num_batched_tokens=2048,         # per-step token budget (2048 is the default on an A100)
-        max_num_seqs=52,                     # max concurrent sequences (default 128 here, 256 in `vllm serve` on an A100)
+        max_num_seqs=52,
         gpu_memory_utilization=0.92,         # the pre-v0.34.0 default; v0.34.0 defaults to 1.0
         enable_prefix_caching=True,          # on by default in V1; explicit here
         enable_chunked_prefill=True,         # on by default in V1; explicit here

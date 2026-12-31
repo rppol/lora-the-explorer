@@ -6,9 +6,9 @@
 
 GPU inference for LLMs operates under fundamentally different constraints than CPU workloads. A CPU-bound service scales by adding cores and threads; an LLM inference cluster scales by managing High Bandwidth Memory (HBM) and compute FLOPS as two independent bottlenecks that must be balanced simultaneously.
 
-The two dominant phases of LLM inference have opposing resource profiles. Prefill (processing the input prompt) is compute-bound: the GPU must perform a full forward pass through all layers for every token in the prompt simultaneously, generating the initial KV cache. Decode (autoregressive token generation) is memory-bandwidth-bound: each step reads the entire model weight matrix plus the accumulated KV cache from HBM to produce a single new token. The H100 SXM5 delivers 989 TFLOPS of dense FP16 tensor-core compute (NVIDIA's headline 1,979 TFLOPS figure is the with-sparsity number — always halve it for dense inference) but only 3.35 TB/s of HBM3 bandwidth. A single decode step for a 70B FP16 model reads roughly 140GB of weights + growing KV cache; because 140GB does not fit in one 80GB H100, that read is spread over at least two GPUs, and it saturates bandwidth while leaving compute at 5-10% utilization.
+The two dominant phases of LLM inference have opposing resource profiles. Prefill (processing the input prompt) is compute-bound: the GPU must perform a full forward pass through all layers for every token in the prompt simultaneously, generating the initial KV cache. Decode (autoregressive token generation) is memory-bandwidth-bound: each step reads the entire model weight matrix plus the accumulated KV cache from HBM to produce a single new token. The H100 SXM5 delivers 989 TFLOPS of dense FP16 tensor-core compute (NVIDIA's headline 1,979 TFLOPS figure is the with-sparsity number — always halve it for dense inference) but only 3.35 TB/s of HBM3 bandwidth. A single decode step for a 70B FP16 model reads roughly 140GB of weights + growing KV cache; because 140GB does not fit in one 80GB H100, that read is spread over at least two GPUs, and compute use then depends on the group throughput and batch size.
 
-This memory-bound nature means the economics of GPU inference are driven by batch size. One GPU idle costs the same per hour whether it is processing 1 request or 256. Continuous batching — the practice of filling in-flight requests into decode slots as they complete — is the single most impactful operational decision for GPU pool economics. Without it, a $5.00/hr H100 on-demand instance generating 30 tokens/second for one user costs $46.30 per 1M tokens. With continuous batching at batch size 64 and 65% MBU, the same GPU generates 1,920 tokens/second and costs $0.72 per 1M tokens — a 64x reduction.
+Continuous batching fills decode slots as requests finish. For a pair of H100s at $5 per GPU-hour, 30 tokens/s costs $92.59 per million tokens. At 1,920 tokens/s the pair costs $1.45 per million tokens, about 64 times less.
 
 **References**: [vLLM deep dive](../../vllm_deep_dive/vllm_deep_dive.md) | [Inference engines](../../inference_engines/inference_engines.md) | [Quantization](../../optimization_and_quantization/optimization_and_quantization.md)
 
@@ -28,9 +28,9 @@ This memory-bound nature means the economics of GPU inference are driven by batc
 
 ## 3. Core Principles
 
-**MFU (Model FLOP Utilization)**: The ratio of observed compute throughput to theoretical peak. A 70B parameter model requires roughly 2 × 70B = 140 GFLOP per token per forward pass (the factor of 2 is for multiply-accumulate). At batch size 1, decode on H100 at 30 tokens/second = 30 × 140G / 989T = 0.42% MFU. At batch size 256 with continuous batching, 7,680 tokens/second = 7,680 × 140G / 989T = 108% apparent MFU — which shows MFU is misleading for decode because compute is not the bottleneck. Target MFU of 30-45% for prefill-heavy workloads; it means you are at or near the compute-bound ceiling.
+**MFU (Model FLOP Utilization).** Divide useful model FLOPS by the peak dense FLOPS of the GPUs that served the tokens. A 70B model uses roughly 140 GFLOP per token in this estimate. With two 989 TFLOPS H100s, 30 tokens/s gives about 0.21% MFU and 7,680 tokens/s gives about 54.4%.
 
-**MBU (Memory Bandwidth Utilization)**: The ratio of bytes read per second from HBM to theoretical peak bandwidth. For decode, each *step* reads the model weights once (140GB for FP16 70B) plus the KV cache — the read is per step, not per token, which is exactly why batching is free throughput. A 70B FP16 model needs at least TP=2, so each H100 reads 70GB per step; at 30 steps/second that is 2.1 TB/s of the 3.35 TB/s available, or 63% MBU. The same 63% MBU at batch size 64 yields 1,920 tokens/second. MBU target for decode: 60-80%. Below 60% means batch size is too small; above 80% means you are at the wall and should add GPUs.
+**MBU (Memory Bandwidth Utilization).** Divide HBM traffic per second by peak bandwidth. At 30 steps/s, each H100 in the TP=2 example reads 70 GB of weights per step, about 63% of peak bandwidth before KV reads. Adding a full read of a 42.95 GB cache split across the same two GPUs would bring the estimate to 82%, although that cache and the weights do not fit on the two 80 GB cards.
 
 **Decode is memory-bandwidth-bound; prefill is compute-bound**: This asymmetry is the core reason disaggregated serving exists. Mixing prefill and decode on the same GPU forces both to compete for different resources at different times.
 
@@ -56,7 +56,7 @@ This memory-bound nature means the economics of GPU inference are driven by batc
 
 | Model Size | GPU Tier | VRAM Required | Rationale |
 |---|---|---|---|
-| 70B+ FP16 | H100/H200 80GB (2+ GPUs) | 140GB+ | Only HBM3 bandwidth sufficient |
+| 70B+ FP16 | H100 SXM 80 GB or H200 141 GB (2+ GPUs for 70B with KV headroom) | 140GB+ | Only HBM3 bandwidth sufficient |
 | 13-34B FP16 | A100 80GB | 26-68GB | A100 still viable, cheaper |
 | 7-13B FP16 | A10G 24GB or 2x A10G | 14-26GB | Major cost reduction |
 | 1-7B FP16 | T4 16GB or A10G | 2-14GB | Embedding, small models |
@@ -92,12 +92,12 @@ Each H100: 80 GB HBM3
 |  CUDA kernels / fragmentation:         ~1-2 GB   |
 |  Reserved for OOM headroom:            ~3-5 GB   |
 |                                                  |
-|  Usable for additional KV cache:      ~50-54 GB  |
+|  Usable for additional KV cache:      ~46-51 GB  |
 +--------------------------------------------------+
 
 Memory budget summary (per GPU, 70B FP16, TP=8):
   Weights    :  17.5 GB  (fixed)
-  KV cache   :  up to 55 GB  (grows with batch + context)
+  KV cache   :  up to 55 GB total with the fixed overhead below
   Activations:   3.0 GB  (peak during prefill)
   System     :   4.5 GB  (reserved)
   -----------   -------
@@ -177,13 +177,13 @@ KV transfer overhead: 4 KiB/token/layer * 80 layers = 328 KB/token for 70B
 ```python
 from dataclasses import dataclass
 
-BYTES_PER_DTYPE: dict[str, int] = {
+BYTES_PER_DTYPE: dict[str, float] = {
     "fp32": 4,
     "fp16": 2,
     "bf16": 2,
     "fp8":  1,
     "int8": 1,
-    "int4": 1,  # stored in nibble-packed format, treated as 0.5 bytes
+    "int4": 0.5,
 }
 
 
@@ -313,15 +313,13 @@ def calculate_mfu(
     Args:
         observed_tokens_per_sec: Measured throughput in tokens/second
         model_params_b: Parameter count in billions
-        gpu_flops_tflops: GPU peak DENSE FLOPS in TFLOPS (H100 SXM5 FP16 = 989 dense;
-                          do not use NVIDIA's 1,979 with-sparsity figure here)
+        gpu_flops_tflops: Aggregate peak dense TFLOPS for the serving group
 
     Returns:
-        MFU as a float (0.0 to 1.0+; >1.0 is physically impossible on one GPU and
-        means the throughput figure spans multiple GPUs)
+        MFU as a fraction of the serving group peak
 
     Examples:
-        H100, 70B model, batch=1, decode: 30 tok/s -> 30*1.4e11/9.89e14 = 0.0042 (0.42%) — memory-bound
+        Two H100s, 70B model, batch=1, decode: 30 tok/s -> 0.0021 (0.21%)
         H100, 7B model, prefill: 25,000 tok/s -> 25000*1.4e10/9.89e14 = 0.354 (35.4%) — compute-bound
         A100 (312 TFLOPS dense), 7B model, prefill: 10,000 tok/s -> 0.449 (44.9%) — at the ceiling
     """
@@ -337,16 +335,17 @@ def calculate_mbu(
     gpu_bandwidth_tbps: float,
     batch_size: int = 1,
     tp_degree: int = 1,
+    kv_read_gb_per_step: float = 0,
 ) -> float:
     """
-    Memory Bandwidth Utilization (MBU) for decode workloads.
+    Estimated HBM read utilization for decode. The default counts weights only.
 
     One decode STEP reads every weight shard on the GPU exactly once and emits
     batch_size tokens. So the per-GPU byte rate is driven by steps/second, not
-    tokens/second — dividing by batch_size is what keeps MBU inside [0, 1]:
+    tokens per second. Use measured HBM traffic to include writes and other reads.
 
         steps_per_sec = observed_tokens_per_sec / batch_size
-        bytes_per_step_per_gpu = model_size_bytes / tp_degree
+        bytes_per_step_per_gpu = (model_size_bytes + kv_read_bytes_per_step) / tp_degree
         MBU = steps_per_sec * bytes_per_step_per_gpu / peak_bandwidth
 
     Args:
@@ -356,7 +355,8 @@ def calculate_mbu(
         gpu_bandwidth_tbps: HBM bandwidth in TB/s (H100 SXM5 = 3.35, H200 = 4.8, A100 = 2.0)
         batch_size: Concurrent sequences decoding in the same forward pass
         tp_degree: Tensor-parallel degree — weights are sharded, so each GPU
-                   reads model_size_bytes / tp_degree per step
+                   reads its shard of the weights each step
+        kv_read_gb_per_step: KV bytes read in GB per step across the group
 
     Returns:
         MBU as float in [0, 1] (target: 0.60 to 0.80 for healthy decode utilization)
@@ -371,7 +371,8 @@ def calculate_mbu(
     """
     bytes_per_element = BYTES_PER_DTYPE[dtype]
     model_size_bytes = model_params_b * 1e9 * bytes_per_element
-    bytes_per_step_per_gpu = model_size_bytes / tp_degree
+    kv_read_bytes_per_step = kv_read_gb_per_step * 1e9
+    bytes_per_step_per_gpu = (model_size_bytes + kv_read_bytes_per_step) / tp_degree
     steps_per_sec = observed_tokens_per_sec / max(batch_size, 1)
     peak_bandwidth = gpu_bandwidth_tbps * 1e12
     return (steps_per_sec * bytes_per_step_per_gpu) / peak_bandwidth
@@ -385,26 +386,16 @@ def calculate_cost_per_million_tokens(
     Compute cost per million output tokens given GPU hourly rate and throughput.
 
     Args:
-        gpu_hourly_cost_usd: Fully-loaded hourly cost per GPU (on-demand, spot, or amortized reserved)
-        tokens_per_sec: Aggregate tokens/second across all concurrent requests on that GPU
+        gpu_hourly_cost_usd: Total hourly cost for the GPUs that produced the measured throughput
+        tokens_per_sec: Aggregate tokens per second across that GPU group
 
     Returns:
         Cost in USD per 1,000,000 tokens
 
     Examples:
-        On-demand H100 @ $5.00/hr, naive single-request: 30 tok/s
-          -> $5.00 / (30 * 3600) * 1e6 = $46.30 per million tokens
-        Same GPU with continuous batching, 64 concurrent: ~1920 tok/s
-          -> $5.00 / (1920 * 3600) * 1e6 = $0.72 per million tokens
-        Spot H100 @ $2.50/hr, continuous batching 1920 tok/s:
-          -> $2.50 / (1920 * 3600) * 1e6 = $0.36 per million tokens
-
-    Compare to API pricing (list prices checked July 2026):
-        Claude Sonnet 5 output: $15.00 per million tokens
-        Claude Opus 5 output:   $25.00 per million tokens
-        Together AI serverless Llama-3.3-70B: $1.04 per million tokens (in or out)
-        Self-hosted at $0.36: ~42x cheaper than a $15/M frontier API, and ~3x
-        cheaper than a managed open-model endpoint — before SLA and ops burden.
+        Two H100s at $5.00/hr each, 30 tok/s: $92.59 per million tokens
+        Same pair, 1,920 tok/s: $1.45 per million tokens
+        Two H100s at $2.50/hr each, 1,920 tok/s: $0.72 per million tokens
     """
     tokens_per_hour = tokens_per_sec * 3600
     return (gpu_hourly_cost_usd / tokens_per_hour) * 1_000_000
@@ -532,7 +523,7 @@ class ModelLoader:
       S3 us-east-1 @ 5 Gbps (typical EC2 bandwidth): 140GB * 8 / 5e9 = 224 seconds
       S3 with 10 parallel shards @ 5 Gbps each: 14GB/shard / 5e9 * 8 = 22.4 seconds
       NVMe local SSD cache (pre-warmed): 140GB @ 10 GB/s = 14 seconds
-      NVMe + parallel load (10 shards): ~2-3 seconds to transfer to GPU VRAM
+      Parallel NVMe reads at 10 GB/s total still take at least 14s for 140 GB
     """
 
     def __init__(self, model_cache_dir: Path, s3_bucket: str) -> None:
@@ -610,7 +601,7 @@ from queue import Queue, Empty
 # Bandwidth is saturated (~63% MBU) but yields only ONE token per full weight read,
 # so every byte moved is amortized across a single token instead of 64.
 # Throughput: 30 tokens/sec on 2x H100 (TP=2) for a 70B FP16 model
-# Cost: $5.00/hr / (30 * 3600) * 1e6 = $46.30 per million tokens
+# The pair costs $92.59 per million tokens at $5.00 per GPU-hour.
 
 class NaiveGPUScheduler:  # BROKEN
     def __init__(self, gpu_endpoint: str) -> None:
@@ -629,15 +620,14 @@ class NaiveGPUScheduler:  # BROKEN
 # FIX: Continuous batching scheduler
 # MBU: ~65%  (H100 HBM bandwidth actually utilized)
 # Throughput: 1920 tokens/sec (64 concurrent sequences)
-# Cost: $5.00/hr / (1920 * 3600) * 1e6 = $0.72 per million tokens — 64x improvement
+# At the same hourly rate the pair costs $1.45 per million tokens.
 
 class ContinuousBatchingScheduler:  # FIX
     """
     Implements continuous batching (also called dynamic or iteration-level batching).
 
-    Key insight: decode steps are short (microseconds). Instead of waiting for one
-    request to FULLY COMPLETE before starting the next, we interleave decode steps
-    from multiple requests in the same GPU forward pass.
+    In this example, each decode step takes about 33 ms. A forward pass can
+    advance several requests by one token each.
 
     Iteration-level scheduling:
       Step 1: Batch [req_A token 1, req_B token 1, req_C token 1] -> forward pass
@@ -828,7 +818,7 @@ A production deployment allowed up to 128K context length (long-context model) b
 ## 12. Interview Questions with Answers
 
 **Q: What is the difference between MFU and MBU, and which dominates LLM decode?**
-MFU measures how much of the GPU's compute (FLOPS) is utilized; MBU measures how much of the HBM bandwidth is utilized. For LLM decode, MBU dominates because each decode step reads the entire model weight matrix from HBM to produce just one token per sequence — an O(N_params) memory read for O(N_params) compute, making it inherently memory-bandwidth-bound. A 70B FP16 model is 140 GB, which does not fit in one 80GB H100, so it runs at TP=2 or higher: each GPU reads 70 GB per step, and at 3.35 TB/s that step cannot finish faster than ~21ms, capping the pair at ~48 steps/second. A healthy production system runs around 30 steps/second (63% MBU) and multiplies that by the batch size to get tokens/second. Target MBU 60-80% for decode; below 60% means batch size is too small.
+MFU measures how much of the GPU's compute (FLOPS) is utilized; MBU measures how much of the HBM bandwidth is utilized. For LLM decode, MBU dominates because each decode step reads the entire model weight matrix from HBM to produce just one token per sequence — an O(N_params) memory read for O(N_params) compute, making it inherently memory-bandwidth-bound. A 70B FP16 model is 140 GB, which does not fit in one 80GB H100, so it runs at TP=2 or higher: each GPU reads 70 GB per step, and at 3.35 TB/s that step cannot finish faster than ~21ms, capping the pair at ~48 steps/second. A healthy production system runs around 30 steps/second (63% of bandwidth for weight reads) and multiplies that by the batch size to get tokens/second. Target MBU 60-80% for decode; below 60% means batch size is too small.
 
 **Q: Write the KV cache memory formula and compute it for Llama-70B, 4096 tokens, batch 32.**
 KV cache bytes = 2 (K+V) x num_layers x num_kv_heads x head_dim x context_len x batch_size x bytes_per_element. For Llama-3 70B: 2 x 80 x 8 x 128 x 4096 x 32 x 2 = 42,949,672,960 bytes = 42.9 GB. Note the GQA reduction: Llama-3 70B uses 8 KV heads versus 64 query heads, which reduces KV cache by 8x compared to MHA (Multi-Head Attention). Without GQA, KV cache would be 343 GB for the same settings — more than four H100s' worth of VRAM before you have loaded a single weight.
@@ -843,7 +833,7 @@ In disaggregated serving, prefill (processing the input prompt) runs on dedicate
 Streaming requests should never be routed to spot instances. The reason: a preemption mid-stream produces a broken SSE/WebSocket connection with a truncated response that cannot be resumed (the KV cache is on the preempted GPU). Route all streaming requests exclusively to on-demand instances. For non-streaming requests on spot, implement a 2-minute preemption warning handler (AWS/GCP provide this): drain the node immediately (stop new routing), allow in-flight requests to complete naturally up to 90 seconds, then forcibly migrate remaining requests to on-demand with full regeneration. The cost of regeneration is cheaper than the on-demand cost for all traffic.
 
 **Q: How do you calculate cost per million tokens for a self-hosted GPU cluster?**
-cost_per_million = (gpu_hourly_cost_usd / (tokens_per_sec x 3600)) x 1,000,000. For an H100 on-demand at $5.00/hr running at 1920 tokens/second with continuous batching: $5.00 / (1920 x 3600) x 1,000,000 = $0.72/million tokens. Compare to a frontier API at $15.00/million output tokens (Claude Sonnet 5 list, July 2026) — self-hosting is ~21x cheaper at this throughput, though only ~1.4x cheaper than a managed open-model endpoint such as Together's Llama-3.3-70B at $1.04/million. But the break-even requires sustained high utilization: at 30 tokens/second (no batching), self-hosted costs $46.30/million tokens — 3x more expensive than the frontier API and 45x more than the managed endpoint.
+Multiply the serving group's hourly cost by one million and divide by its tokens per hour. Two H100s at $5 per GPU-hour cost $1.45 per million tokens at 1,920 tokens/s or $92.59 per million at 30 tokens/s.
 
 **Q: Why is LLM decode memory-bandwidth-bound rather than compute-bound?**
 Each decode step generates exactly one output token. This requires a full forward pass through all model layers, reading all weights from HBM. For a 70B FP16 model, that is 140 GB of reads per step. The arithmetic intensity (FLOPS per byte) for this operation is approximately 1-2 FLOPS/byte, while the H100's compute-to-bandwidth ratio is 989 TFLOPS / 3.35 TB/s = ~295 FLOPS/byte. The operation requires far fewer FLOPS than the GPU can supply given the bandwidth required — it will always be bottlenecked by bandwidth, not compute, until batch size is large enough to raise arithmetic intensity.
@@ -917,7 +907,7 @@ At any moment, the 4-GPU group holds 320 GB of VRAM total: the base model (140 G
 
 Take a hypothetical 10 million concurrent conversations — the order of magnitude a top-tier consumer assistant operates at. The engineering challenge is not serving one conversation well; it is keeping thousands of GPU nodes at 65-80% MBU simultaneously. No frontier lab publishes its fleet size or batching configuration, so treat the numbers below as a sizing exercise from first principles rather than a description of any specific deployment.
 
-At 10M concurrent conversations averaging 50 tokens/minute each, total token throughput = 10M x 50 / 60 = 8.3M tokens/second. Using the 2x H100 TP=2 node from Section 3 as the unit — ~1,920 tokens/second at 63% MBU and batch 64 — that is 8.3M / 1,920 = 4,323 such nodes, or roughly 8,650 H100s continuously active. A larger frontier model on TP=8 needs proportionally more. The AZ-aware routing (minimum 3 AZs, maximum 40% traffic per AZ) and preemption circuit breakers (described in Pitfall 1) become critical — a single routing bug at this scale can cause a global outage within minutes as preemption cascades compound.
+At 10M concurrent conversations averaging 50 tokens/minute each, total token throughput = 10M x 50 / 60 = 8.3M tokens/second. Using the 2x H100 TP=2 node from Section 3 as the unit — ~1,920 tokens/second at batch 64, with weight reads using about 63% of peak bandwidth — that is 8.3M / 1,920 = 4,323 such nodes, or roughly 8,650 H100s continuously active. A larger frontier model on TP=8 needs proportionally more. The AZ-aware routing (minimum 3 AZs, maximum 40% traffic per AZ) and preemption circuit breakers (described in Pitfall 1) become critical — a single routing bug at this scale can cause a global outage within minutes as preemption cascades compound.
 
 ### Case Study 3: GPU Scheduling — Training vs Inference on a Shared Pool
 
@@ -931,7 +921,7 @@ The solution: time-multiplex the pool. Training jobs run exclusively on spot ins
 
 **Referenced by**: [`../design_video_generation_platform.md`](../design_video_generation_platform.md)
 
-Video diffusion models (Sora-class, SDXL Video, Wan2.1) have fundamentally different GPU economics than LLM token generation. Instead of tokens/second, the primary metric is frames/second or seconds-of-video/hour. Diffusion models run 20-50 denoising steps per image frame; each step is a full UNet or DiT forward pass over the entire latent — compute-bound, not memory-bandwidth-bound, which is the mirror image of LLM decode. SDXL's UNet is roughly 2.6B parameters, so a single denoising step costs at minimum 2 x 2.6e9 = 5.2 TFLOP and in practice around 6 TFLOP once the convolutional stack's spatial reuse is counted — six *thousand* times the per-token compute of an LLM decode step, which is why the bottleneck flips.
+Video diffusion serving can use frames per second or seconds of video generated per GPU-hour. The SDXL paper lists 2.6B UNet parameters. FLOP per denoising step also depends on the latent dimensions and the layers. For the sizing below, assume 6 TFLOP per denoising step, about 43 times the 140 GFLOP per token in the LLM example.
 
 Work the batch arithmetic: 50 steps for a batch of 4 images is 50 x 6 TFLOP x 4 = 1,200 TFLOP. On an H100 at 989 dense FP16 TFLOPS that is 1.2 seconds at theoretical peak and roughly 3-4 seconds at a realistic 30-40% MFU. There is no idle compute to reclaim here — unlike LLM decode, the GPU is genuinely saturated, and larger batches (16-64) buy kernel efficiency rather than a bandwidth amortization. At 35% MFU an H100 sustains about 350 TFLOPS of useful work, or 350 / (50 x 6) = ~1.2 images/second at 50 steps, costing $5.00 / (1.2 x 3600) x 1000 = **$1.16 per 1,000 images**. The key difference from LLM serving: spot preemption is fully recoverable for diffusion (generation is stateless — restart the denoise steps from step 0 on a new GPU). Running 90%+ spot at ~$2.50/hr brings that to roughly **$0.60 per 1,000 images**, or $0.0006 per image, against per-image API list prices in the $0.002-0.04 range depending on tier — so the markup providers charge over raw GPU cost spans roughly 3x at the budget end to 60x+ at the premium end, and quoting a single "typical margin" for image APIs is not meaningful.
 

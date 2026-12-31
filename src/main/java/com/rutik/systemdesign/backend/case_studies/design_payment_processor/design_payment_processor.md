@@ -292,7 +292,7 @@ sequenceDiagram
     end
 ```
 
-The API returns `202 Accepted` right after saving the saga as `PENDING`; every subsequent command/event pair (Steps 1-3) is durably queued through the outbox before the orchestrator advances state, and the `alt` block shows the compensation branch — notification (Step 4) is intentionally outside it since it never triggers a rollback.
+The API returns `202 Accepted` after committing the saga as `INVENTORY_RESERVING`. every subsequent command/event pair (Steps 1-3) is durably queued through the outbox before the orchestrator advances state, and the `alt` block shows the compensation branch — notification (Step 4) is intentionally outside it since it never triggers a rollback.
 
 ### Saga State Machine
 
@@ -381,7 +381,7 @@ CREATE INDEX idx_postings_transfer     ON ledger_postings (transfer_id);
 REVOKE UPDATE, DELETE ON ledger_postings FROM app_writer;
 ```
 
-**Invariant 1 — every transfer sums to zero, per currency.** A `CHECK` constraint cannot span rows, so this is a deferred constraint trigger that fires once at commit:
+**Invariant 1 — every transfer sums to zero, per currency.** A `CHECK` constraint cannot span rows, so this is a constraint trigger that defers each inserted row's check until commit:
 
 ```sql
 CREATE OR REPLACE FUNCTION assert_transfer_balances() RETURNS TRIGGER AS $$
@@ -411,9 +411,9 @@ CREATE CONSTRAINT TRIGGER trg_transfer_balances
 
 `DEFERRABLE INITIALLY DEFERRED` is load-bearing: the first posting of a pair is, by definition, unbalanced. The check must run at `COMMIT`, after all postings of the transfer are in.
 
-**Invariant 2 — no cross-currency posting inside one transfer.** An FX conversion is *two* transfers linked by a conversion account, never one transfer with a USD leg and a EUR leg. The `GROUP BY currency` above enforces this by making each currency balance independently.
+**Invariant 2 — no cross-currency posting inside one transfer.** An FX conversion is *two* transfers linked by a conversion account, never one transfer with a USD leg and a EUR leg. The trigger checks each currency balance independently. Enforcing one currency per transfer requires a separate check.
 
-**Invariant 3 — amounts are integers in minor units, and the exponent is per-currency.** ISO 4217 assigns JPY an exponent of **0**, USD/EUR/GBP **2**, and KWD/BHD **3** (CLF is 4). A schema that hard-codes `DECIMAL(12,2)` sends `1000 JPY` as `10.00` — off by a factor of 100 — and cannot represent `10.500 KWD` at all. Storing `amount_minor BIGINT` plus the currency code, and resolving the exponent only at display, makes the arithmetic exact and the bug impossible.
+**Invariant 3 — amounts are integers in minor units, and the exponent is per-currency.** ISO 4217 assigns JPY an exponent of **0**, USD/EUR/GBP **2**, and KWD/BHD **3** (CLF is 4). A conversion that always divides minor units by 100 turns `1000 JPY` into `10.00` incorrectly. `DECIMAL(12,2)` cannot represent `10.501 KWD` exactly. Storing `amount_minor BIGINT` plus the currency code, and resolving the exponent only at display, makes the arithmetic exact and the bug impossible.
 
 A single $38.00 capture at a 2.9% + $0.30 processing rate produces this balanced set (`38.00 x 0.029 = 1.102`, `+ 0.30 = 1.402`, rounded to `140` minor units):
 
@@ -674,9 +674,7 @@ public class OutboxRelay {
     @Scheduled(fixedDelay = 50)   // 50 ms poll: 500 rows x 20 polls/s = 10,000 events/s
     @Transactional
     public void drain() {
-        // FOR UPDATE SKIP LOCKED lets N relay workers share one table with no
-        // coordination and no double-publish: a row locked by worker A is simply
-        // invisible to worker B for the duration of A's transaction.
+        // Other workers skip this row until the transaction ends.
         List<OutboxRow> batch = jdbc.query("""
             SELECT id, seq, aggregate_id, event_type, payload
               FROM outbox_events
@@ -704,7 +702,7 @@ public class OutboxRelay {
 
 **The outbox gives at-least-once, never exactly-once.** If the broker acknowledges and the process dies before the `UPDATE` commits, the next poll republishes. That is by design and it is why every consumer needs its own inbox/dedupe table keyed on the event id — the outbox guarantees *no event is lost and none is fabricated*, and the consumer guarantees *no event is applied twice*. Together those two properties are what people mean by "effectively once".
 
-**Why poll rather than `@TransactionalEventListener(AFTER_COMMIT)`.** The listener runs in the application process after the DB commit; if the process dies in that window the event is gone with no record it ever existed. The outbox row survives the crash. The polling cost is the 50 ms average publish latency, and the alternative that removes it is CDC — Debezium tailing the PostgreSQL WAL — at the cost of a Kafka Connect cluster to operate.
+**Why poll rather than `@TransactionalEventListener(AFTER_COMMIT)`.** The listener runs in the application process after the DB commit; if the process dies in that window the event is gone with no record it ever existed. The outbox row survives the crash. With negligible drain time and uniform arrivals, the 50 ms delay adds 25 ms of wait on average. Actual publish latency also depends on drain time and backlog. CDC can follow the PostgreSQL WAL without this polling interval.
 
 ### 4.5 Saga Orchestrator
 
@@ -942,7 +940,7 @@ public class ReconciliationEngine {
 }
 ```
 
-A break is never silently auto-corrected. It is written to a `reconciliation_breaks` table with an age, and the SLO is on the **age of the oldest unresolved break** (target: none older than 48 hours), not on the count — a hundred one-hour breaks is a normal Monday, one three-week break is an unmeasured liability.
+Record each break in `reconciliation_breaks` before resolving it. Record the reason when an automatic rule resolves it. The SLO targets an oldest unresolved break of at most 48 hours.
 
 ---
 
@@ -954,7 +952,7 @@ A break is never silently auto-corrected. It is written to a `reconciliation_bre
 | Saga style | Orchestration | Choreography | Payment compensation logic is genuinely complex and must be traceable for compliance; a central state machine is one place to look. Cost: the orchestrator is a coupled component |
 | API shape | `202 Accepted` + async result | Synchronous, block until settled | Synchronous holds an HTTP connection for 5-10 s across four services; at 1,000 req/sec that is 5,000-10,000 concurrent connections for no correctness benefit |
 | Balance storage | Derived from postings | Mutable `balance` column | A stored balance can drift from its own history with no way to detect which is right. Derived balances cannot lie; the cost is a rollup/snapshot table for fast reads |
-| Amount type | `BIGINT` minor units + currency code | `DECIMAL(12,2)` | ISO 4217 exponents differ by currency (JPY 0, USD 2, KWD 3); a hard-coded scale of 2 is silently wrong for JPY and cannot represent KWD at all |
+| Amount type | `BIGINT` minor units + currency code | `DECIMAL(12,2)` | ISO 4217 exponents differ by currency (JPY 0, USD 2, KWD 3); a two-decimal column cannot store KWD amounts such as 10.501 exactly |
 | Ledger mutability | Append-only, `UPDATE`/`DELETE` revoked | Correct rows in place | An in-place correction destroys the evidence needed to explain the error to an auditor or a regulator |
 | Command publication | Transactional outbox | Publish inside the transaction | A `kafka.send()` inside `@Transactional` can succeed while the transaction rolls back, fabricating an event for state that does not exist |
 | PSP charge dedupe | Deterministic key from `sagaId` | Fresh UUID per attempt | A fresh key deduplicates nothing; the key must survive a process restart to be worth anything |
@@ -976,7 +974,7 @@ A break is never silently auto-corrected. It is written to a `reconciliation_bre
 | Dimension | Outbox + poller | Outbox + Debezium CDC | Publish in-transaction |
 |---|---|---|---|
 | Events lost on crash | Never | Never | Yes, silently |
-| Publish latency added | ~50 ms (poll interval) | ~5 ms | 0 |
+| Publish latency added | About 25 ms mean idle poll wait, plus publish and backlog time | ~5 ms | 0 |
 | Operational surface | A `@Scheduled` method | A Kafka Connect cluster | None |
 | Table churn | 64.8M rows/day inserted + deleted | Same | None |
 | Ordering guarantee | `ORDER BY seq` | WAL order | Whatever the broker saw |
@@ -1128,7 +1126,7 @@ Four of the five below are publicly reported incidents with sources. The fifth i
 
 **1. Compensating a step that never committed — Revolut, reported 2023 (loss: ~$20M net).** The *Financial Times* reported, and multiple outlets covered, that a flaw arising from discrepancies between Revolut's US and European systems caused funds to be **refunded using Revolut's own money when some transactions were declined**. Criminal groups worked out the pattern and industrialized it — encouraging people to attempt expensive purchases that would be declined, then withdrawing the erroneous refunds from ATMs. The problem was first detected in late 2021; roughly **$23M was taken in total and about $20M was not recovered — close to two-thirds of Revolut's 2021 annual net profit** — and it surfaced when a US partner bank noticed it was holding less cash than expected.
 
-This is the single most instructive payments failure for this design, because the shape is exactly a compensation bug: a *decline* is a step that did not commit, and issuing a refund for it credits real money against a debit that never happened. Two defences in this architecture would have caught it. First, the compensation guard `if (saga.wasPaymentCharged())` — a refund is only ever emitted for a charge the saga durably recorded as successful. Second, the ledger's sum-to-zero invariant plus daily three-way reconciliation: a refund with no matching capture is a `MISSING_IN_PSP` break on day one, not a discovery months later via a partner bank's cash position. Reconciliation is not bookkeeping hygiene; it is fraud detection with a one-day SLA.
+This is the single most instructive payments failure for this design, because the shape is exactly a compensation bug: a *decline* is a step that did not commit, and issuing a refund for it credits real money against a debit that never happened. Two defences in this architecture would have caught it. First, the compensation guard `if (saga.wasPaymentCharged())` — a refund is only ever emitted for a charge the saga durably recorded as successful. The capture-only reconciliation shown here needs a separate check that matches every refund to a successful capture. A balanced refund can pass the ledger trigger without a matching capture.
 
 **2. The single point of failure nobody tested — Visa Europe, 1 June 2018 (impact: 5.2M failed transactions).** A component within a switch in Visa's primary data centre suffered what Visa's own letter to the UK Treasury Committee called a "very rare partial failure" that **prevented the backup switch from activating**. The outage ran from 14:35 on 1 June to 00:45 the next day — roughly 10 hours. **5.2 million card transactions failed across Europe, 2.4 million of them in the UK, affecting 1.7 million cards; at peak, around 35% of attempted transactions failed.** Visa acknowledged that software to automatically detect such a failure was not in place.
 
@@ -1314,9 +1312,9 @@ Three purposes: compliance evidence, dispute investigation, and latency analysis
 First, do not refund and do not insert a backdated posting; both destroy information. Establish the facts in order: pull the PSP charge and read its idempotency key. If the key matches an existing saga's `chg_<sagaId>`, this is a duplicate authorization from a retry — refund the extra, and file the incident against the retry path, because it will recur. If the key matches nothing, the request never reached durable orchestrator state, which usually means a consumer acknowledged before committing. Either way, immediately book a correcting transfer into a `suspense:unidentified_receipts` account, dated today with `effective_at` set to the original settlement date, so the ledger balances and the amount is visible rather than missing. Then determine whether the customer received goods, which is a business decision, not an engineering one. The invariant to state clearly: **the PSP is authoritative for what happened to the card, the ledger is authoritative for what we owe, and you never edit one to match the other** — you post a new transfer that explains the difference.
 
 **Q: Why store amounts as integer minor units rather than `DECIMAL(12,2)`?**
-**Short:** The decimal exponent belongs to the currency, so a fixed DECIMAL(12,2) scale is wrong for JPY and cannot represent KWD at all.
+**Short:** Integer minor units preserve each currency’s precision, including amounts such as 10.501 KWD.
 
-Because the number of decimal places is a property of the currency, not of the schema. ISO 4217 assigns JPY an exponent of 0, USD/EUR/GBP 2, KWD and BHD 3, and CLF 4. A hard-coded `DECIMAL(12,2)` sends 1000 JPY as `10.00` — wrong by 100x — and cannot represent 10.500 KWD at all. Storing `amount_minor BIGINT` alongside the ISO 4217 numeric currency code, and applying the exponent only at display and at the PSP boundary, makes every intermediate operation exact integer arithmetic. It also makes the sum-to-zero check trivially exact and fast. `DECIMAL` is also exact, so this is not the float argument; the argument is that a fixed scale of 2 is a per-currency bug waiting for your first Japanese customer. And to say the obvious explicitly: never `float` or `double` — `0.10` has no exact binary representation and a ledger built on it will not balance.
+Because the number of decimal places is a property of the currency, not of the schema. ISO 4217 assigns JPY an exponent of 0, USD/EUR/GBP 2, KWD and BHD 3, and CLF 4. Dividing by 100 regardless of currency sends 1,000 JPY as 10.00. A two-decimal column cannot store 10.501 KWD exactly. Storing `amount_minor BIGINT` alongside the ISO 4217 numeric currency code, and applying the exponent only at display and at the PSP boundary, makes every intermediate operation exact integer arithmetic. It also makes the sum-to-zero check trivially exact and fast. `DECIMAL` is also exact, so this is not the float argument; the argument is that a fixed scale of 2 is a per-currency bug waiting for your first Japanese customer. And to say the obvious explicitly: never `float` or `double` — `0.10` has no exact binary representation and a ledger built on it will not balance.
 
 **Q: Why saga orchestration rather than choreography or two-phase commit?**
 **Short:** 2PC cannot include the external PSP, and orchestration keeps the conditional compensation logic and the audit trail in one state machine.

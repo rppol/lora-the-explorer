@@ -372,11 +372,9 @@ def project_l1(a: np.ndarray, radius: float) -> np.ndarray:
 ```
 
 `StepFn` is the whole world model as far as a planner is concerned: a batch of latents and a batch of
-actions in, a batch of next latents out. `project_l1` is the safety rail that the V-JEPA 2 paper
-describes: every sampled action stays in an L1 ball of radius 0.075. In metres, that caps the
-displacement at 7.5 cm per action. The paper gives about 13 cm, which fits a box instead: the released
-code clips each axis on its own, and the corner of a box with sides ±0.075 is `0.075 x sqrt(3) = 0.13`
-away. Check which of the two your planner uses.
+actions in, a batch of next latents out. `project_l1` confines samples to the paper's stated L1 ball. At a radius of 0.075 m, straight-line
+translation is at most 7.5 cm. The paper also gives about 13 cm. That distance follows from the
+released planner's per-axis clip at ±0.075 m, which permits a diagonal of `0.075 × sqrt(3)` m.
 
 ### 6.2 Latent MPC with the cross-entropy method
 
@@ -769,7 +767,7 @@ On one RTX 4090, V-JEPA 2-AC planned an action in 16 seconds using 800 samples, 
 **Q: Walk through how V-JEPA 2-AC plans a pick-and-place.**
 **Short:** V-JEPA 2-AC scores predicted outcomes by distance to the goal in latent space. It executes the first planned action and re-plans from a fresh observation.
 
-Pretraining on 1M+ hours of video and 1M images gives a frozen encoder. The team trains a 300M-parameter block-causal predictor on under 62 hours of DROID robot video with a teacher-forcing loss and a rollout loss. At run time the encoder produces `z_now` and `z_goal`. CEM samples 800 action sequences per iteration for 10 iterations, with each action constrained to a radius of 0.075 (the paper gives about 13 cm as the longest step, see §6.1). The planner minimizes the L1 gap between the imagined final latent and `z_goal`. The robot executes the first planned action, then the planner uses the next camera frame to plan again. For longer tasks the system uses a sequence of image subgoals, which produced 65% to 80% pick-and-place success on new objects in unseen environments.
+Pretraining on 1M+ hours of video and 1M images gives a frozen encoder. The team trains a 300M-parameter block-causal predictor on under 62 hours of DROID robot video with a teacher-forcing loss and a rollout loss. At run time the encoder produces `z_now` and `z_goal`. CEM samples 800 action sequences per iteration for 10 iterations, with action bounds discussed in §6.1. The released notebook uses a per-axis clip. With a limit of ±0.075 m per axis, the largest diagonal is about 13 cm. The planner minimizes the L1 gap between the imagined final latent and `z_goal`. The robot executes the first planned action, then the planner uses the next camera frame to plan again. For longer tasks the system uses a sequence of image subgoals, which produced 65% to 80% pick-and-place success on new objects in unseen environments.
 
 **Q: What is the real disagreement between the JEPA and generative-video camps?**
 **Short:** JEPA argues predicting pixels wastes capacity on unpredictable detail, while generative camps value pixels for data and checkability; evidence supports each on different jobs.

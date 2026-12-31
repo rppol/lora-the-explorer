@@ -40,7 +40,6 @@ Copy-Paste Programming, also called Code Cloning, is the practice of duplicating
 
 ```java
 // Three service classes, each written at different times by different engineers.
-// All three contain identical email and phone validation logic.
 // Nobody noticed because the classes are in different packages.
 
 // -------------------------------------------------------------------------
@@ -147,7 +146,7 @@ public class SupportTicketService {
         // Still has the original phone regex bug.
         // Email regex was "updated" by a well-meaning engineer to fix a slightly
         // different edge case, so now the email regex is DIFFERENT from the other two.
-        // Three classes, three different validation behaviours — all appearing identical.
+        // Support rejects plus signs and limits the email suffix to six letters.
         if (reporterEmail == null || reporterEmail.trim().isEmpty()) {
             throw new IllegalArgumentException("Email cannot be empty");
         }

@@ -35,7 +35,7 @@ Design an in-memory cache with a fixed capacity that:
 1. O(1) time for `get`, `put`, and eviction — no scans, no sorting
 2. Generic `<K, V>` — works for any key/value types (subject to `equals`/`hashCode` correctness)
 3. Thread-safety must be **opt-in** via composition, not baked into the core class (so single-threaded callers pay no locking overhead)
-4. Memory overhead bounded by O(capacity) — exactly `capacity` nodes plus `capacity` HashMap entries, never more
+4. Memory overhead bounded by O(capacity) — at most `capacity + 2` list nodes and `capacity` map entries
 
 ---
 
@@ -305,7 +305,7 @@ accesses pushed it to the tail — exactly the case LFU is built for.
 
 The contrast block feeds **both** caches the identical operation sequence and prints the key each one actually evicted, rather than asserting what the other policy "would" do. It is deliberately chosen so the two disagree: after `get(1)` three times key 1 has frequency 4, but the two trailing one-off accesses `get(2)`/`get(3)` push it to the LRU tail, so **LRU throws away the hottest key** while LFU keeps it and drops key 2. On the earlier `LFUCache` sequence above (`put 1,2,3; get(1); get(1)`) the two policies would in fact agree on evicting key 2 — a contrast needs a pattern that separates recency from frequency.
 
-The `ThreadSafeLRUCache` block submits four tasks to a four-thread pool, so its line ordering is a valid interleaving, not a guaranteed one; only the final state and the absence of corruption are invariant.
+The `ThreadSafeLRUCache` block submits four tasks to a four-thread pool, so its line ordering is a valid interleaving, not a guaranteed one; the final contents and recency order depend on that interleaving.
 
 ---
 
@@ -390,9 +390,9 @@ After `put(1,2,3)` and `get(1)` three times, key 1 has accumulated a frequency o
 Plain LRU promotes a key to most-recently-used on its very first access, meaning a single one-off read of a rarely-used key can push out a genuinely hot key that simply hasn't been touched in the last few milliseconds. LRU-K (commonly LRU-2) instead tracks the timestamp of the *K-th* most recent access, so a key needs to be accessed at least K times before it's treated as truly "recently used" in the eviction ordering — a single access doesn't artificially inflate its priority. It was proposed in 1993 (O'Neil, O'Neil and Weikum) for database buffer pools, precisely because database access patterns include a lot of one-off scans that shouldn't be allowed to evict genuinely hot pages. PostgreSQL solves the same problem with a clock sweep over a per-buffer usage count capped at 5, plus a small ring buffer for large sequential scans.
 
 **Q: What's the memory bound for `LRUCacheImpl`, and can it ever exceed O(capacity)?**
-**Short:** Exactly `capacity` nodes plus `capacity` HashMap entries — no more, by the non-functional requirement itself.
+**Short:** A cache with n live entries has n map entries and n + 2 list nodes, including the two sentinels.
 
-The design's non-functional requirement states memory overhead must be bounded by O(capacity) — exactly `capacity` `Node` objects and `capacity` `HashMap` entries, never more, since every `put()` that would exceed capacity evicts one entry first. This holds as long as `evictLRU()` runs correctly on every over-capacity `put` and the map and list stay in sync (an entry never exists in one without the other), which the sentinel-node design and the coupled `addToFront`/`map.put` calls in `put()` guarantee by construction. It would only be violated by a bug — e.g., an eviction that removes the list node but forgets to remove the corresponding map entry, silently leaking memory unbounded by `capacity`.
+There is one map entry and one data node per live key, plus two list sentinels. The map and list stay within O(capacity). This holds as long as `evictLRU()` runs correctly on every over-capacity `put` and the map and list stay in sync (an entry never exists in one without the other), which the sentinel-node design and the coupled `addToFront`/`map.put` calls in `put()` guarantee by construction. It would only be violated by a bug — e.g., an eviction that removes the list node but forgets to remove the corresponding map entry, silently leaking memory unbounded by `capacity`.
 
 **Q: How would you add TTL-based expiry on top of LRU eviction?**
 **Short:** Give each `Node` an `expiresAt` field; check it lazily on `get` and optionally sweep it actively in the background.

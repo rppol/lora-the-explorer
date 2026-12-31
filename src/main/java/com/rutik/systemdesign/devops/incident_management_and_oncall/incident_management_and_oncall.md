@@ -117,7 +117,7 @@ flowchart LR
     class nextIncident frozen
 ```
 
-*The four metrics are consecutive segments of one incident's timeline, not independent numbers: MTTD ends at detection, MTTA at acknowledgement, MTTR at resolution, and MTBF is the gap until the next incident starts.*
+*MTTD runs from onset to detection, MTTA from detection to acknowledgement, and MTTR from detection to resolution. MTBF measures the gap to the next incident.*
 
 **Read it like this.** "Each metric is a subtraction between two timestamps on the same incident, so the only thing you ever have to be careful about is which timestamp you subtract from."
 
@@ -264,7 +264,7 @@ schedule:
     layers: [follow-the-sun: [na-team, eu-team, apac-team]]   # avoid 3am pages
 ```
 
-**Stated plainly.** "The escalation delays are a countdown chain, not a single timeout: each unanswered tier hands the page up after its own delay, so the worst case before a human is guaranteed to be looking is the sum of the delays above them."
+**Stated plainly.** Each unanswered tier pages the next tier after its own delay. The sum gives the time to page that tier. An acknowledgement can stop the chain.
 
 | Symbol | What it is |
 |--------|------------|
@@ -282,15 +282,15 @@ schedule:
   t = 20 min   no ack       ->  paged: eng-manager          (rule 2 delay expires)
   t = 30 min   no ack       ->  policy exhausted            (rule 3 delay expires)
 
-  worst-case time to a guaranteed human = 10 + 10 = 20 min before the manager is even paged
-  this delay is pure MTTA, and it lands on top of MTTD before any fixing starts
+  time to page the manager = 10 + 10 = 20 min if nobody acknowledges
+  no acknowledgement in this example, so there is no observed time to acknowledge
 
   follow-the-sun cover: 3 regional layers over a 24-hour day
     24 / 3 = 8 hours of coverage per region -> everyone is paged inside their workday
     without it, one region carries all 24 hours and eats the 03:00 pages
 ```
 
-**Why the delay is 10 minutes and not 2 or 30.** Two minutes escalates before a woken engineer has reached their laptop, so the secondary and manager get dragged into every incident and quickly start ignoring pages themselves. Thirty minutes adds half an hour of pure MTTA to any page the primary genuinely missed. Ten minutes is the usual compromise, and the reason step 1 of the on-page runbook below is "ACK within the escalation window" — acknowledging is what stops the countdown, and it is deliberately separate from actually fixing anything.
+**Why the delay is 10 minutes and not 2 or 30.** Two minutes escalates before a woken engineer has reached their laptop, so the secondary and manager get dragged into every incident and quickly start ignoring pages themselves. Thirty minutes makes the secondary wait half an hour for a page if the primary misses it. Ten minutes is the usual compromise, and the reason step 1 of the on-page runbook below is "ACK within the escalation window". Acknowledging stops the countdown.
 
 ### Declaring an incident (the runbook for the first 5 minutes)
 
@@ -688,15 +688,16 @@ After adopting the process: the next deploy-induced incident was detected by the
     ~90 min diagnosing + 3 people colliding         ~1 min  runbook step 1: recent deploy? yes
             with no IC and no declaration
     ~0.5min the actual rollback                     ~0.5min the actual rollback
+    ~29.5min other time after detection
     ------                                          ------
-    ~120 min total                                  <10 min total
+    ~120 min MTTR (excludes MTTD)                   <10 min MTTR (excludes MTTD)
 
   improvement = 120 / 10 = 12x
   the rollback itself took ~30 seconds in BOTH columns -> 0.5 / 120 = 0.4% of the
-  original outage was spent doing the thing that fixed it
+  original MTTR went to the rollback itself
 ```
 
-Under a 99.9% SLO that is the difference between burning 88% of the month's 43.2-minute budget and burning 23% of it. The lesson generalizes past this one story: when MTTR is measured in hours, the fix is almost never a faster fix — it is a runbook that removes the guessing and an IC who stops three engineers from undoing each other's changes.
+If checkout was fully unavailable from onset to resolution, the first outage used about 306% of the 43.2-minute time budget and the second used less than 31%. The lesson generalizes past this one story: when MTTR is measured in hours, the fix is almost never a faster fix — it is a runbook that removes the guessing and an IC who stops three engineers from undoing each other's changes.
 
 **Outcome:** MTTR fell ~12x, customers got transparent communication instead of silence, conflicting actions ceased (one IC, clear roles), and the blameless culture surfaced the *systemic* fix (canary at peak load + auto-rollback) that a blame-focused retro would never have produced. The error budget, previously incinerated by the 2-hour outage, was protected by the fast rollback.
 

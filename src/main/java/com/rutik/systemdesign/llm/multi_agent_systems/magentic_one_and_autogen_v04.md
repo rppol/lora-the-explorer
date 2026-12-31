@@ -28,7 +28,7 @@ Key insight: separating "what do we know about the task" (task ledger) from "wha
 
 **Separation of planning from execution.** The Orchestrator never directly touches a browser, file, or terminal. It reads ledgers, chooses the next agent, and updates the progress ledger after each step. Specialists execute without knowing the global plan.
 
-**Typed message contracts (AutoGen v0.4).** Every inter-agent message is a Pydantic model with a declared type. The event bus routes by type, not by agent name string, eliminating the "wrong agent activated" bugs common in v0.2 string-matched GroupChat.
+**Typed message contracts (AutoGen v0.4).** A routed message has a declared type, such as a dataclass or Pydantic model. The event bus routes by type, not by agent name string, eliminating the "wrong agent activated" bugs common in v0.2 string-matched GroupChat.
 
 **Async-first concurrency.** AutoGen v0.4 agents are asyncio coroutines. Multiple agents can process messages concurrently without blocking the event loop. On I/O-bound tasks (browser wait, code execution) this removes the head-of-line blocking that synchronous v0.2 `initiate_chat` imposed; Microsoft publishes no benchmark quantifying the speedup, so treat the gain as workload-dependent rather than a fixed percentage.
 
@@ -52,7 +52,7 @@ Key insight: separating "what do we know about the task" (task ledger) from "wha
 
 ### 4.2 Orchestrator Ledger Schema
 
-**Task Ledger** — persistent across the entire task, updated only when replanning:
+**Task Ledger.** Facts accumulate during the task. Replanning can replace the plan.
 - `original_request`: verbatim user request
 - `facts`: list of verified facts gathered so far
 - `plan`: ordered list of steps the Orchestrator intends to execute
@@ -81,7 +81,7 @@ Key insight: separating "what do we know about the task" (task ledger) from "wha
 |---|---|---|
 | Execution model | Synchronous, blocking | Async (asyncio), non-blocking |
 | Message routing | GroupChat string matching | Typed messages, event bus |
-| Type safety | None — plain strings | Pydantic models, `@message_handler` |
+| Type safety | Plain strings | Typed messages with `@message_handler` |
 | Human input | `human_input_mode` enum | Explicit `UserProxyAgent` with async input |
 | Orchestration | `GroupChatManager` + `GroupChat` | `RoundRobinGroupChat`, `SelectorGroupChat`, `RoutedAgent` |
 | Concurrency | One agent active at a time | Multiple handlers can run concurrently |
@@ -786,7 +786,7 @@ A FileSurfer + Coder team processes quarterly reports: FileSurfer lists PDFs, Co
 |---|---|---|
 | Execution model | Synchronous, blocking `initiate_chat` | Async (asyncio), non-blocking |
 | Message routing | `GroupChat` with string-matched speaker selection | Typed `@message_handler`, event bus |
-| Type safety | None — all messages are plain strings | Pydantic message models |
+| Type safety | None — all messages are plain strings | Typed dataclass or Pydantic message models |
 | Human-in-loop | `human_input_mode` ("ALWAYS", "NEVER", "TERMINATE") | Explicit `UserProxyAgent` with `async` input |
 | Orchestration | `GroupChatManager` + `GroupChat` | `RoundRobinGroupChat`, `SelectorGroupChat`, `RoutedAgent` |
 | Nested teams | Not supported natively | A team can be a participant of another team (`SocietyOfMindAgent`) |
@@ -863,20 +863,20 @@ async def run_forever(self, request: str) -> str:
         )
 ```
 
-**Fixed — MAX_STEPS guard + stall detection:**
+**Fixed: bounded step count**
 ```python
 MAX_STEPS = 30
 
 async def run(self, request: str) -> str:
     task_ledger = TaskLedger(original_request=request)
     progress_ledger = ProgressLedger()
-    for step in range(MAX_STEPS):            # hard upper bound
+    for step in range(MAX_STEPS):
         decision = await self._llm_decide(task_ledger, progress_ledger)
         if decision["is_done"]:
             return "Done"
         agent = self._agents.get(decision["assigned_agent"])
         if agent is None:
-            break
+            return f"Unknown agent at step {step + 1}"
         progress_ledger.last_observation = await agent.handle(
             decision["instruction_to_agent"]
         )
@@ -926,10 +926,7 @@ asyncio.run(run())
 
 **Broken — raw observation passed to LLM:**
 ```python
-# BROKEN: agent returns 50 KB of HTML; it lands in every later orchestrator prompt
 progress_ledger.last_observation = await agent.handle(instruction)
-# next LLM call carries the full 50 KB (~12,500 tokens) in the prompt, every remaining step:
-# ~$0.025 per step at gpt-6.2-sol's $2/1M input, ~$0.75 across a 30-step run, and it crowds the window
 ```
 
 **Fixed — truncate + summarize observations:**
@@ -947,15 +944,14 @@ if len(raw) > 10_000:
     progress_ledger.last_observation = summarized[:MAX_OBSERVATION_CHARS]
 ```
 
-**The idea behind it.** "A 50 KB observation is not a big string — it is a 12,500-token bill that
-you pay again on every remaining step of a 30-step task."
+Each decision after the first can receive the latest observation. A 30-step run can include at most 29 such inputs.
 
 English text runs about 4 characters per token, which is the conversion that turns a size in
 kilobytes into a number you can put in a context budget and a price:
 
 ```
   tokens ~= chars / 4
-  cost_per_step = tokens x $2.50/1M      (observation rides in as input)
+  cost_per_step = tokens x $2.00/1M
 ```
 
 | Symbol | What it is |
@@ -963,24 +959,22 @@ kilobytes into a number you can put in a context budget and a price:
 | `chars` | Raw observation length. A rendered HTML page is 50,000-200,000 |
 | `/ 4` | Characters per token for English/HTML. A working approximation, not exact |
 | `MAX_OBSERVATION_CHARS` | The cap, 3,000 chars. Applied to the *tail* — newest output survives |
-| `MAX_STEPS` | 30. How many times the per-step cost gets paid |
+| `MAX_STEPS` | 30. Upper bound on decisions, including the first decision without an observation |
 
 **Walk one example.** The broken path versus the fixed path, on a 50 KB page:
 
 ```
   BROKEN : 50,000 chars / 4     = 12,500 tokens per observation
            share of a 128K window          = 9.8%  from ONE observation
-           30 steps x 12,500 x $2.50/1M    = $0.94
+           29 steps x 12,500 x $2.00/1M     = $0.725
 
   FIXED  :  3,000 chars / 4     =    750 tokens per observation
-           30 steps x   750 x $2.50/1M     = $0.056
+           29 steps x   750 x $2.00/1M     = $0.0435
 
-  reduction = 12,500 / 750 = 16.7x        savings = $0.88 per task
+  reduction = 12,500 / 750 = 16.7x        input savings = $0.6815 before summarization cost
 ```
 
-Set that $0.94 beside the case study's $0.06 total: one unbounded observation stream costs more
-than the entire correctly-built report pipeline. And 12,500 tokens is the *small* case — the
-200 KB end of the HTML range is 50,000 tokens, 39% of the window, from a single page fetch.
+At this rate, including 12,500 observation tokens in every later decision costs $0.725. A 200 KB observation at the same ratio uses about 50,000 tokens.
 
 The reason the cap slices the **tail** (`raw[-MAX_OBSERVATION_CHARS:]`) rather than the head is
 that agent observations are chronological: the end of a stdout stream holds the exception, the
@@ -1061,7 +1055,7 @@ Magentic-One's best configuration scored 38.00% overall on the GAIA test set, an
 
 **Q: What is the fundamental architectural difference between AutoGen v0.2 and v0.4?**
 **Short:** AutoGen v0.4 replaces v0.2's blocking GroupChat loop with an async actor model of typed, independently routable agents.
-AutoGen v0.2 uses synchronous, blocking `initiate_chat` calls and routes messages via a GroupChat string-matching speaker selection loop. AutoGen v0.4 replaces this with an async-first actor model: each agent is a `RoutedAgent` that declares typed `@message_handler` methods, and a `SingleThreadedAgentRuntime` (or distributed runtime) routes typed Pydantic message objects to the correct handler. v0.4 eliminates the global mutable GroupChat state and enables concurrent execution of independent agents.
+AutoGen v0.2 uses synchronous, blocking `initiate_chat` calls and routes messages via a GroupChat string-matching speaker selection loop. AutoGen v0.4 replaces this with an async-first actor model: each agent is a `RoutedAgent` that declares typed `@message_handler` methods, and a `SingleThreadedAgentRuntime` (or distributed runtime) routes typed message objects (dataclasses or Pydantic models) to the correct handler. v0.4 eliminates the global mutable GroupChat state and enables concurrent execution of independent agents.
 
 **Q: What is a RoutedAgent and how does message routing work in AutoGen v0.4?**
 **Short:** A RoutedAgent dispatches by the first parameter's type annotation, silently dropping any message with no matching handler.
@@ -1197,7 +1191,7 @@ Step 5 (ComputerTerminal): "Run: wkhtmltopdf /tmp/report.html /output/acme_repor
 
 All external web requests go through WebSurfer's Playwright sandbox, which runs in a Docker container with a rotating proxy pool — blocking IP detection is prevented. ComputerTerminal is restricted to `/tmp` reads and `/output` writes; no network access is permitted from the shell. SEC filing downloads are pre-fetched nightly by a separate cron job to `/tmp/sec_filings/`, reducing WebSurfer calls and latency.
 
-Observation truncation is set to 3,000 characters. For the 10-Q (100+ pages), Coder performs its own chunked reading with `pathlib.read_text()` and extracts only the risk factors section — the Orchestrator never sees the full document.
+Observation truncation is set to 3,000 characters. For the 10-Q (100+ pages), Coder reads the file locally and passes only the risk factors section to the Orchestrator.
 
 A "fact deduplication" step runs before each Orchestrator LLM call: if the new_fact from the previous step already exists in `task_ledger.facts` (case-insensitive substring match), it is not added. This prevents the Orchestrator context from bloating with repeated facts during retries.
 
@@ -1214,13 +1208,7 @@ A "fact deduplication" step runs before each Orchestrator LLM call: if the new_f
 
 At $0.06 per report vs the $2.00 budget, there is a 33x cost margin — sufficient to absorb GPT-4o price fluctuations and occasional replanning steps.
 
-**What this actually says.** "Every row is the same two-line sum — tokens in times the input
-price, plus tokens out times the output price — and output tokens cost 4x what input tokens do,
-so a component's bill is driven by how much it *writes*, not how much it reads."
-
-Worth reconstructing because the intuition it produces is counter-intuitive: the WebSurfer reads
-6,000 tokens and the Orchestrator reads 5,400, yet they cost almost the same — the read volume
-barely matters.
+Each bill adds input and output token costs. Output costs four times as much per token here, but the WebSurfer and Orchestrator spend more on input because they read more tokens.
 
 ```
   cost = input_tokens x $2.50/1M  +  output_tokens x $10.00/1M

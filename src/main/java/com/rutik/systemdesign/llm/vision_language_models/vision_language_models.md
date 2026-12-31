@@ -74,10 +74,10 @@ Everything downstream — cost, latency, context budget, how much detail survive
   ViT sequence      = 196 + 1 [CLS]     = 197 tokens
 
   CLIP keeps  1 token   ([CLS] only)      -> a single global vector
-  LLaVA keeps 196 tokens (drops [CLS])    -> spatial detail survives
+  A patch-token VLM keeps the 196 patch tokens and drops [CLS].
 
-  LLaVA-1.6 tiling: 4 tiles + 1 thumbnail, each 196 tokens
-  total = 5 x 196 = 980 visual tokens for ONE image
+  LLaVA uses 336px inputs with 14px patches, so it keeps 24 x 24 = 576 per input.
+  Four tiles and one thumbnail give 5 x 576 = 2,880 patch tokens before merging.
 ```
 
 **Why the `+1` for `[CLS]` matters.** The 196 patch tokens each describe a 16x16 corner of the picture; none of them describes the picture. `[CLS]` is a slot with no pixels attached, so attention is free to fill it with whatever global summary the training objective rewards — which is exactly the vector CLIP pools and compares against text. Drop `[CLS]` and CLIP has nothing to embed; keep only `[CLS]` and you get CLIP's blindness to location.
@@ -156,7 +156,7 @@ Architecture: CLIP ViT image encoder feeding a small MLP projection layer whose 
 - MiniCPM-V 4.5 (OpenBMB, 8.7B): optimized for edge deployment; strong OCR and high-resolution document/video understanding for its size
 - LLaVA-Med: domain-adapted version fine-tuned on medical images
 
-**Advantage over BLIP-2**: all 196 (or more) visual patch tokens are passed directly to the LLM rather than compressed through a Q-Former bottleneck. The LLM can attend to individual patch embeddings, preserving spatial detail.
+**Advantage over BLIP-2**: all 576 visual patch tokens per 336px input are passed directly to the LLM rather than compressed through a Q-Former bottleneck. The LLM can attend to individual patch embeddings, preserving spatial detail.
 
 ---
 
@@ -359,10 +359,10 @@ flowchart LR
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     inputImg(["Input Image<br/>336x336"]) --> vitFrozen["CLIP ViT-L/14<br/>(FROZEN)"]
-    vitFrozen --> patchTok(["196 visual patch tokens<br/>(1024-d each)"])
+    vitFrozen --> patchTok(["576 visual patch tokens<br/>(1024-d each)"])
     patchTok --> mlp["2-Layer MLP Projection<br/>(TRAINED, Stage 1)"]
-    mlp --> projTok(["196 projected tokens<br/>(4096-d)"])
-    projTok --> prompt["Prompt: SYSTEM + 196 visual<br/>tokens + USER + ASSISTANT"]
+    mlp --> projTok(["576 projected tokens<br/>(4096-d)"])
+    projTok --> prompt["Prompt: SYSTEM + 576 visual<br/>tokens + USER + ASSISTANT"]
     prompt --> llm["Llama-3-8B / Vicuna-13B<br/>(FROZEN S1, UNFROZEN S2)"]
     llm --> output(["Autoregressive<br/>token generation"])
 
@@ -376,19 +376,19 @@ flowchart LR
 **LLaVA-1.6 High-Resolution Tiling**
 
 ```
-  High-res image (e.g. 1344x336)
+  High-res image (e.g. 672x672)
        |
   Divide into dynamic tiles
-  +------+------+------+------+
-  | tile1| tile2| tile3| tile4|  (each 336x336)
-  +------+------+------+------+
+  +------+------+
+  | tile1| tile2|  (each 336x336)
+  +------+------+
+  | tile3| tile4|
+  +------+------+
   + 1 thumbnail (full image downsampled to 336x336)
        |
-  5x ViT inference -> 5 x 196 = 980 visual tokens + 196 thumbnail
+  5 ViT inputs x 576 patch tokens = 2,880 raw patch tokens
        |
-  MLP projection -> concatenated -> LLM
-
-  Result: ~4x more visual detail than LLaVA-1.5
+  MLP projection -> merge + 48 image-row tokens -> 2,928 tokens into LLM
 ```
 
 **ViT Patch Embedding Detail**
@@ -504,7 +504,7 @@ InfoNCE is not a similarity target; it is a *ranking* target dressed as classifi
 
 **Why the temperature exists at all.** Cosine similarity is trapped in `[-1, 1]`, so the widest gap the model can ever express between a true pair and a negative is 2.0 — far too flat for softmax to produce a confident distribution. Dividing by `tau = 0.07` multiplies every gap by ~14x, stretching that cramped range into logits softmax can actually separate. Making tau *learnable* lets the model choose its own confidence: it sharpens tau as alignment improves, and CLIP clamps it to stop the loss collapsing to zero by driving tau toward 0 instead of learning anything.
 
-**Why bigger batches are the whole game.** A model that guesses randomly scores `-log(1/N) = ln(N)`, so the batch size sets both the difficulty and the loss floor:
+**Why bigger batches are the whole game.** A model that guesses randomly scores `-log(1/N) = ln(N)`, so the batch size sets the uniform-guess loss:
 
 ```
   random-guess loss = ln(N)
@@ -665,7 +665,7 @@ spatial_conversation = [
         ],
     },
 ]
-# LLaVA's patch tokens (196+) preserve spatial information that the LLM can attend to.
+# LLaVA's patch tokens preserve spatial information that the LLM can attend to.
 # It can distinguish top-right from bottom-left. CLIP cannot.
 ```
 
@@ -803,7 +803,7 @@ GPT-4V and GPT-4o charge per image based on resolution and tile count. A 1024x10
 
 **Stated plainly.** "An image is not a free attachment — it is a block of tokens that is charged, and that eats your context window, before the user has typed a single word."
 
-The tile formula is the part people miss: cost scales with image *area*, so doubling both dimensions quadruples the token bill.
+Under this formula, going from four to 16 tiles quadruples the tile charge. The 85-token base stays fixed, so the total rises from 765 to 2,805 tokens, about 3.67x.
 
 | Symbol | What it is |
 |--------|------------|
@@ -812,7 +812,7 @@ The tile formula is the part people miss: cost scales with image *area*, so doub
 | `85` | Flat base cost per image, charged once regardless of size |
 | "low" detail | Fixed 85 tokens, no tiles — the whole image as one coarse thumbnail |
 | `765` | Total for a 1024x1024 image at high detail: 4 tiles plus the base |
-| `980` | LLaVA-1.6's visual token count for one tiled image (5 x 196) |
+| `2,928` | Visual tokens in the 672px square LLaVA-1.6 example |
 
 **Walk one example.** Price a single request that carries ten 1024x1024 images:
 
@@ -829,7 +829,7 @@ The tile formula is the part people miss: cost scales with image *area*, so doub
   daily volume, 1M images   x $0.002     = $2,000/day from images alone
 ```
 
-**The same tax appears self-hosted, as latency instead of dollars.** LLaVA-1.6 spends 980 visual tokens where LLaVA-1.5 spent 196 — `980 / 196 = 5x` — and those tokens sit at the front of every prompt, attended to on every generated token. Nothing was billed, but the prefill got 5x longer and the KV cache 5x bigger, which is precisely the ~1.5x latency increase quoted in Section 12. Whether the bill arrives from a vendor or from your own GPU, resolution is bought with tokens.
+**Self-hosted prompt length.** At the same KV cost per token, text length `T` gives a prefill KV ratio of `(T + 2928) / (T + 576)` for the tiled input versus LLaVA-1.5's fixed 576-patch input. Time depends on vision encoding, prefill, and the runtime. Measure it on the serving hardware.
 
 ---
 
@@ -896,8 +896,8 @@ The tile formula is the part people miss: cost scales with image *area*, so doub
 CLIP maps images and text into a shared embedding space and measures their similarity. It can answer "does this image match this text description?" with a cosine similarity score. It absolutely cannot generate text — it has no autoregressive decoder, no language generation head, and no way to produce a description, answer, or any free-form text. CLIP is a retrieval and classification model only. Candidates who confuse CLIP with a captioning model are demonstrating a fundamental architectural misunderstanding.
 
 **Q: LLaVA and CLIP both use ViT encoders. Why can LLaVA answer spatial questions ("what's in the top-right corner?") while CLIP cannot?**
-**Short:** CLIP pools the entire image into one CLS token discarding spatial structure, while LLaVA passes all 196 patch tokens to the LLM, preserving position information.
-CLIP uses only the [CLS] token — a single global pooled embedding that aggregates the entire image into one vector, discarding all spatial structure. LLaVA passes all 196 patch token embeddings (for a 336px image with 24x24 patches) directly to the LLM. The LLM can attend to individual patch embeddings and learn position-dependent patterns during instruction tuning. The spatial information is present in the patches; CLIP throws it away, LLaVA preserves it.
+**Short:** CLIP pools the entire image into one CLS token discarding spatial structure, while LLaVA-1.5 passes 576 patch tokens from a 336-pixel image to preserve position information.
+CLIP uses only the [CLS] token — a single global pooled embedding that aggregates the entire image into one vector, discarding all spatial structure. LLaVA passes all 576 patch token embeddings for a 336px image with a 24 × 24 patch grid directly to the LLM. The LLM can attend to individual patch embeddings and learn position-dependent patterns during instruction tuning. The spatial information is present in the patches; CLIP throws it away, LLaVA preserves it.
 
 **Q: Walk me through CLIP's InfoNCE contrastive loss. Why does a large batch size matter?**
 **Short:** CLIP's contrastive loss treats every other pair in the batch as a negative, so a large batch size like 32,768 creates far harder training signal than a small one.
@@ -912,8 +912,8 @@ Visual grounding is predicting bounding box coordinates for objects described by
 Freeze the ViT encoder completely — CLIP's ImageNet-pretrained features transfer well to medical images (edges, textures, shapes are universal). Optionally freeze the first N LLM layers to preserve general language capabilities. Train: the MLP projection (always), upper LLM layers, and ideally the full LLM if you have 10K+ medical image-instruction pairs. Do not unfreeze ViT without 100K+ domain-specific images — you will degrade general visual features without enough data to replace them. Use low-rank adaptation (LoRA) on LLM layers if GPU memory is limited.
 
 **Q: How does ViT patch embedding work for a 224x224 image with 16x16 patches? How many tokens does the LLM receive?**
-**Short:** A 224x224 image with 16x16 patches produces 196 patches, and with the prepended CLS token that's 197 ViT outputs, of which LLaVA keeps only the 196 patch tokens.
-224 / 16 = 14 patches per dimension, so 14 x 14 = 196 patches total. Each 16x16x3 patch (768 raw values) is flattened and linearly projected to d_model (e.g., 1024 for ViT-L). Position embeddings are added. The [CLS] token is prepended, giving 197 ViT output tokens. CLIP uses only [CLS]. LLaVA uses the 196 patch tokens (dropping [CLS]) and projects them through the MLP to the LLM's hidden size. The LLM input sequence is: [system prompt tokens] + [196 visual tokens] + [user text tokens].
+**Short:** A 224x224 image with 16x16 patches produces 196 patches, and with the prepended CLS token that's 197 ViT outputs, of which a patch-token VLM keeps the 196 patch tokens.
+224 / 16 = 14 patches per dimension, so 14 x 14 = 196 patches total. Each 16x16x3 patch (768 raw values) is flattened and linearly projected to d_model (e.g., 1024 for ViT-L). Position embeddings are added. The [CLS] token is prepended, giving 197 ViT output tokens. CLIP uses only [CLS]. A patch-token VLM can drop [CLS] and project the 196 patch tokens to the LLM's hidden size. The LLM input sequence is: [system prompt tokens] + [196 visual tokens] + [user text tokens].
 
 **Q: What VQA benchmarks matter and what do they actually measure?**
 **Short:** VQAv2 measures general open-ended visual QA, MMMU tests college-level reasoning, and POPE specifically measures hallucination on nonexistent-object questions.
@@ -929,7 +929,7 @@ SigLIP (Sigmoid Loss for Language-Image Pre-Training) replaces CLIP's softmax cr
 
 **Q: How does LLaVA-1.6 handle high-resolution images differently from LLaVA-1.5, and why does it matter?**
 **Short:** LLaVA-1.5 crushes every image to 336x336 losing small text, while LLaVA-1.6 tiles high-resolution images into multiple tiles plus a thumbnail, roughly quadrupling resolution.
-LLaVA-1.5 downsamples all input images to 336x336 pixels before ViT processing. A 1200x800 document image is crushed to 336x336, making small text illegible and fine chart details unreadable. LLaVA-1.6 uses dynamic high-resolution tiling: the image is divided into up to 6 non-overlapping 336x336 tiles based on the original aspect ratio, plus one global thumbnail tile. Each tile is processed independently by ViT, producing 196 tokens per tile. For a 1344x336 image, this yields 4 tiles x 196 + 1 thumbnail x 196 = 980 visual tokens passed to the LLM. This roughly quadruples the effective visual resolution, dramatically improving chart reading, document QA, and OCR tasks at the cost of ~5x more visual tokens and ~1.5x higher LLM latency.
+LLaVA-1.5 downsamples all input images to 336x336 pixels before ViT processing. A 1200x800 document image is crushed to 336x336, making small text illegible and fine chart details unreadable. LLaVA-1.6 uses dynamic high-resolution tiling: the model picks a tile grid for the image and includes one global thumbnail. Each 336px tile produces 576 patch tokens. A 672px square uses four tiles and one thumbnail, giving 2,880 patch tokens. The spatial merge appends an image-row token to each of the 48 local rows, giving 2,928 visual tokens for this image.
 
 **Q: How do Qwen2-VL-style native-resolution encoders differ from AnyRes tiling, and what does M-RoPE add?**
 **Short:** Native-resolution encoders run the ViT on the image's own size and aspect ratio instead of fixed tiles, and M-RoPE gives each visual token separate time, height and width rotary positions.
@@ -1023,7 +1023,7 @@ problem at 8x the catalog and 6x the QPS, with the full indexing and freshness p
 - CLIP cannot generate text. LLaVA-1.5-7B generates a natural language product description in ~800ms.
 - At 500K queries/day with ~800ms LLM latency, need ~5 concurrent A10G GPUs for description generation.
 - Alternative: GPT-4V API at ~$0.002/image = $1,000/day for 500K queries — exceeds budget.
-- Use LLaVA self-hosted: ~$15/day for 5x A10G (spot instances), well within budget.
+- Use LLaVA self-hosted. The cost model budgets about $2/day for five A10G spot GPUs.
 - Prompt: "Describe this product: material, color, style, category, notable features. Be concise."
 
 **Subtask 3 — Multi-modal ranking of top-10 results**: Combine CLIP visual similarity score with BM25/bi-encoder text relevance score.
@@ -1124,9 +1124,8 @@ Model upgrades (e.g., CLIP ViT-L/14 -> SigLIP SO400M for 8% better precision@10)
 **Strategy: dual-index rollout**
 
 ```
-1. Start background re-embedding job: process 50M products at ~1500 images/sec
-   (2x A10G GPUs dedicated to batch embedding)
-   Total time: 50M / 1500 = ~9.3 GPU-hours = ~5 hours wall time
+1. Start background re-embedding job: process 50M products at ~1500 images/sec across two A10Gs
+   Total: about 9.3 hours of wall time, or 18.5 GPU-hours
 
 2. Write new embeddings to a parallel index (index_v2) without touching index_v1
 
@@ -1163,7 +1162,8 @@ Optimization: parallelize CLIP+ANN and LLaVA
   CLIP embedding + ANN search:  25ms p50 / 45ms p99
   LLaVA description (parallel): 600ms p50 / 950ms p99  <- critical path
   Wait for both, then rank:      5ms p50 / 10ms p99
-  Total:                        630ms p50 / 960ms p99
+  Budget with upload and response: 630ms at p50 / 1060ms at p99
+  Measure end-to-end percentiles directly.
 
 Still exceeds 500ms p99 target. Options:
   (a) Async UX: return top-10 visual results immediately from CLIP (~100ms),

@@ -36,7 +36,7 @@ Kubernetes security spans the request lifecycle and the workload runtime:
 
 **Why it matters**: The default Kubernetes posture is dangerously permissive — Pods run as root, mount a ServiceAccount token, can talk to any other Pod, and Secrets are merely base64. Real breaches (cryptojacking, data theft, cluster takeover) almost always exploit these defaults: an over-privileged ServiceAccount, a root container with a host mount, a Secret readable cluster-wide, or an exposed Kubelet/API.
 
-**Key insight**: The most dangerous Kubernetes credential is the **ServiceAccount token** automatically mounted into every Pod. If a workload is compromised and that token has broad RBAC (or the default has more than it should), the attacker can query/modify the cluster. Disabling auto-mount where unneeded and scoping RBAC to least privilege closes the most common escalation path.
+**Key insight**: The most dangerous Kubernetes credential is the **ServiceAccount token** mounted into Pods by default. If a workload is compromised and that token has broad RBAC (or the default has more than it should), the attacker can query/modify the cluster. Disabling auto-mount where unneeded and scoping RBAC to least privilege closes the most common escalation path.
 
 ---
 
@@ -357,7 +357,7 @@ resources:
 
 ### Certificate and token TTLs — the numbers that matter
 
-- **Bound ServiceAccount tokens** default to `expirationSeconds: 3600` (1 hour) via the `TokenRequest` API and the projected-volume mechanism every Pod uses; the kubelet proactively rotates a token once it has lived past 80% of its TTL, or after 24 hours, whichever comes first. The API server refuses to issue a token with `expirationSeconds` below **600 (10 minutes)** — there is a floor on how short-lived a token can be, so "rotate every few seconds" is not an available knob.
+- **Bound ServiceAccount tokens** default to `expirationSeconds: 3600` (1 hour) via the `TokenRequest` API and projected volumes; the kubelet proactively rotates a token once it has lived past 80% of its TTL, or after 24 hours, whichever comes first. The API server refuses to issue a token with `expirationSeconds` below **600 (10 minutes)** — there is a floor on how short-lived a token can be, so "rotate every few seconds" is not an available knob.
 - Treat a `TokenRequest` audience-bound token (scoped to one API via `audiences:`) as the default for any workload that calls an external service — an unaudienced token is valid wherever the issuer is trusted, while an audience-scoped one is worthless if exfiltrated to anywhere else.
 - **Pod certificates** (stable in v1.37): the signer sets `status.beginRefreshAt` on each `PodCertificateRequest` and the kubelet generates a new key and requests a new certificate when that time passes; the API caps third-party signer lifetimes at **91 days**. See [workload_identity_and_federation](workload_identity_and_federation.md).
 - Client-certificate authentication (kubeadm-issued control-plane and kubelet client certs) has no equivalent short default — treat any long-lived cert credential as the weaker option versus a bound, auto-rotated token wherever the client can use one.
@@ -458,7 +458,7 @@ A Role grants permissions within a single namespace; a ClusterRole grants them c
 
 **Q: Why is the ServiceAccount token the most dangerous default credential?**
 **Short:** Every Pod auto-mounts its namespace's default ServiceAccount token, so a compromised Pod inherits whatever RBAC that SA has, making over-privileged SAs a direct escalation path.
-By default every Pod auto-mounts its namespace's `default` ServiceAccount token at a known path. If the Pod is compromised, the attacker has that token and can call the API server with whatever RBAC the SA has. If the SA is over-privileged (or `default` was granted broad rights), this is direct cluster escalation. Mitigate by `automountServiceAccountToken: false` where unneeded and scoping every SA's RBAC to least privilege.
+By default a Pod mounts a token for its ServiceAccount at a known path. The Pod uses the namespace default ServiceAccount when it names no other account. If the Pod is compromised, the attacker has that token and can call the API server with whatever RBAC the SA has. If the SA is over-privileged (or `default` was granted broad rights), this is direct cluster escalation. Mitigate by `automountServiceAccountToken: false` where unneeded and scoping every SA's RBAC to least privilege.
 
 **Q: What is a hardened securityContext?**
 **Short:** A hardened securityContext runs as non-root, disallows privilege escalation, uses a read-only root filesystem, drops all capabilities, and applies RuntimeDefault seccomp.

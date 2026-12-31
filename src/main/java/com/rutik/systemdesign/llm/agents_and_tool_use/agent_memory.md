@@ -15,7 +15,7 @@ See also: [Personal and Ambient Agents](../personal_and_ambient_agents/personal_
 
 **Mental model**: The context window is a desk with limited space. Long conversations and accumulated tool results fill it up. Evicting older content saves space but loses information. MemGPT solves this like an OS: the context window is RAM; external databases are disk; the agent itself manages paging — deciding what to move to disk (store externally) and what to load from disk (retrieve). This OS metaphor clarifies why memory management for agents is structurally similar to memory management in operating systems.
 
-**Why it matters**: Even a large window fills fast once you account for a system prompt (2K), conversation history (50K), and multiple tool results (10K each) — and cost, not capacity, is usually what bites first, since every token in the window is re-billed on every call. After ~10 tool calls in a long session, a 128K working budget is exhausted. Without memory management, either the agent crashes (context overflow) or loses critical earlier information (truncation).
+**Why it matters**: Even a large window fills fast once you account for a system prompt (2K), conversation history (50K), and multiple tool results (10K each) — and cost, not capacity, is usually what bites first, since every token in the window is re-billed on every call. In this example, seven tool calls fill 122K tokens. The eighth reaches 132K and exceeds the 128K budget. Without memory management, either the agent crashes (context overflow) or loses critical earlier information (truncation).
 
 **Key insight**: The context window is the agent's working memory, and it is finite. All non-trivial agents need some mechanism to handle context overflow — whether compression, summarization, or retrieval-augmented memory injection.
 
@@ -369,7 +369,7 @@ class BudgetedAgentMemory:
         memory_budget = min(5000, budget_remaining - 5000)
         for memory in retrieved_memories:
             mem_tokens = count_tokens([memory])
-            if memory_budget - mem_tokens > 0:
+            if mem_tokens <= memory_budget:
                 context.append(memory)
                 memory_budget -= mem_tokens
 
@@ -413,7 +413,7 @@ The budget is not the context window. `token_budget = 50000` against a 128,000-t
   full 128K window for comparison        = $0.640 per call   (2.8x more)
 ```
 
-**The bug hiding in the ordering.** The comment says "inject up to 5K tokens" of memory, but the walk above lands on 2,000 — because history is filled *first* and greedily, leaving only `7,000 - 5,000` for memory. Retrieval quality silently drops by 60% and nothing in the code reports it. The fix is to reserve memory's 5,000 before the history loop runs, subtracting it from `budget_remaining` up front, so that history competes for what is left rather than the other way round. This is pitfall 4 in Section 10 arriving from the opposite direction: there, memory crowded out conversation; here, conversation crowds out memory. A budget that is allocated in a fixed order always starves whatever is last in line.
+**The bug hiding in the ordering.** The comment says "inject up to 5K tokens" of memory, but the walk above lands on 2,000 — because history is filled *first* and greedily, leaving only `7,000 - 5,000` for memory. The available memory budget falls by 60%. The example does not measure retrieval quality. The fix is to reserve memory's 5,000 before the history loop runs, subtracting it from `budget_remaining` up front, so that history competes for what is left rather than the other way round. This is pitfall 4 in Section 10 arriving from the opposite direction: there, memory crowded out conversation; here, conversation crowds out memory. A budget that is allocated in a fixed order always starves whatever is last in line.
 
 ### Mem0: Production Memory Library
 
@@ -771,7 +771,7 @@ Student Session Start
 
 3. Mastery map as semantic memory: a JSON object per student per subject tracks mastery level (0.0-1.0) for each topic. Updated at session end: `mastery["quadratic_equations"] = 0.35 (↑ from 0.20)`. Retrieved as a single structured document rather than a semantic search — direct key lookup, not cosine similarity. This avoids retrieval misses on short topic names.
 
-4. Privacy-first design: student memory is scoped by `(student_id, subject)`. No cross-student retrieval is possible at the database query level (row-level security). Sensitive observations (family context, emotional state) are flagged during extraction and routed to a human review queue rather than stored automatically.
+4. Student memory is scoped by `(student_id, subject)`. Enforce that scope in the stores' access policies as well as in the queries. Sensitive observations (family context, emotional state) are flagged during extraction and routed to a human review queue rather than stored automatically.
 
 5. Memory compression for long-term students: after 6 months, episodic memories older than 30 days are compressed: an LLM summarizes the previous month's sessions into a 100-word "learning phase summary." This keeps the episodic store bounded even for students using the platform for years.
 
@@ -810,7 +810,7 @@ class TutorMemorySystem:
         struggle_query = f"student struggles with {current_topic} {subject}"
         recent_struggles = self.vdb.search(
             query=struggle_query,
-            filter={"student_id": student_id, "type": "struggle",
+            filter={"student_id": student_id, "subject": subject, "type": "struggle",
                     "created_at": {"gte": (datetime.now() - timedelta(days=30)).isoformat()}},
             top_k=5
         )
@@ -819,7 +819,7 @@ class TutorMemorySystem:
         strategy_query = f"effective teaching {learning_style} {subject}"
         strategies = self.vdb.search(
             query=strategy_query,
-            filter={"student_id": student_id, "type": "strategy"},
+            filter={"student_id": student_id, "subject": subject, "type": "strategy"},
             top_k=3
         )
 
@@ -877,7 +877,7 @@ Transcript: {session_transcript[:4000]}  # truncate for cost control
                 self.vdb.upsert(
                     text=f"Struggled with {struggle['topic']}: {struggle['error_type']}",
                     metadata={
-                        "student_id": student_id, "type": "struggle",
+                        "student_id": student_id, "subject": subject, "type": "struggle",
                         "topic": struggle["topic"], "created_at": datetime.now().isoformat(),
                         "importance": min(1.0, struggle["mistake_count"] / 10)
                     }
@@ -892,7 +892,7 @@ Transcript: {session_transcript[:4000]}  # truncate for cost control
         for strategy in data.get("effective_strategies", []):
             self.vdb.upsert(
                 text=strategy,
-                metadata={"student_id": student_id, "type": "strategy",
+                metadata={"student_id": student_id, "subject": subject, "type": "strategy",
                            "created_at": datetime.now().isoformat(), "importance": 0.7}
             )
 ```
@@ -962,6 +962,6 @@ Two separate numbers are doing two separate jobs here, and conflating them is a 
     saved                              $81,600 / week
 ```
 
-Note the first line: 240,000 tokens is nearly 2x the 128,000-token working budget this module has been costing against, and would not fit in a single call on a 200K-window model at all. At 50+ sessions the full-history approach is not merely expensive — past the budget it silently becomes multiple calls or a truncation, which is why it was abandoned rather than merely budgeted for. A 1M-token model would technically hold it, at roughly $1.20 of input **per call**, which is the same wall arriving as a bill instead of an error. This is what the token-budget code above is built to stay behind.
+The 240,000 tokens are an estimate across the session. Measure the largest prompt in that session to check whether it fits the model window or the working budget.
 
 **Why splitting the index moved precision 18 points.** The single-store version put "struggled with factoring trinomials" and "prefers visual examples" in one embedding space, so an algebra query retrieved learning-style facts and vice versa — 71% precision means roughly 3 of every 10 retrieved memories were off-type. Separating episodic, semantic, and procedural stores does not improve any embedding; it removes the competition, lifting precision to 89% (a 25% relative gain) purely by narrowing what each query is allowed to match. The mastery map goes further and abandons similarity search entirely for a keyed lookup, because "quadratic_equations" is too short a string for cosine similarity to rank reliably.

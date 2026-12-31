@@ -394,7 +394,7 @@ def resolve_model(name: str, alias: str) -> dict:
     return {"uri": f"models:/{name}/{mv.version}", "version": mv.version, "source": mv.source}
 ```
 
-The release pipeline calls resolvers like this for every aliased input, writes the resolved versions and digests into the manifest, and fails the build if any field still holds an alias, a branch name, an image tag without a digest, or a provider name ending in `latest`. A recursive lint over the manifest catches all four:
+The release pipeline calls resolvers like this for every aliased input, writes the resolved versions and digests into the manifest, and fails the build if any field still holds an alias, a branch name, an image tag without a digest, or a provider name ending in `latest`. Validate revision IDs and digests in the resolver for each registry. This sample lint catches common moving references in named fields, including fields inside list objects.
 
 ```python
 import re
@@ -573,9 +573,9 @@ The `path` array stops cycles; the depth cap stops runaway walks if a bad edge s
 | Fine-tuned weights and adapters | Record the decision: retrain without the data, or document the legal basis for keeping the model; the lineage row is the evidence either way |
 | Traces and logs | Delete by subject id within the trace store's retention tooling |
 
-Whether trained weights must be retrained is a legal question this module does not answer; [AI Governance and Model Risk Operations](../ai_governance_and_model_risk_operations/ai_governance_and_model_risk_operations.md) covers how the decision is recorded. Lineage makes the list complete, which is what an auditor checks first.
+Whether trained weights must be retrained is a legal question this module does not answer; [AI Governance and Model Risk Operations](../ai_governance_and_model_risk_operations/ai_governance_and_model_risk_operations.md) covers how the decision is recorded. Check that producers recorded every edge. This query stops at ten hops, so a deeper chain requires a larger traversal bound.
 
-**Blast radius.** The same walk runs in the other direction of concern: a compromised base model, a poisoned dataset or a bad tool-server release. The query output is the list of bundles to roll back, sorted by traffic share. PyTorch's December 2022 incident is the template: a malicious `torchtriton` package on PyPI was installed by PyTorch-nightly Linux pip installs between December 25 and December 30, 2022. The useful question was "which images and environments installed nightly in that window", and teams with a per-build dependency record answered it in minutes.
+**Blast radius.** The same walk runs in the other direction of concern: a compromised base model, a poisoned dataset or a bad tool-server release. The query lists reachable artifacts by digest, with the closest hit for each digest. Join live bundles and their traffic shares to rank rollback targets. PyTorch's December 2022 incident is the template: a malicious `torchtriton` package on PyPI was installed by PyTorch-nightly Linux pip installs between December 25 and December 30, 2022. The useful question was "which images and environments installed nightly in that window", and teams with a per-build dependency record answered it in minutes.
 
 ---
 

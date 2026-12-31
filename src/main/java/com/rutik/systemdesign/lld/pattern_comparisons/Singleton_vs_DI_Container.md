@@ -9,11 +9,11 @@ Both give you "one instance, reused everywhere." That surface similarity is exac
 
 > **One-line analogy**: A classic Singleton is a fixture bolted into the wall by the class itself — you can never move it, and every renovation has to work around it. A DI container's singleton scope is a shared tool the workshop manager hands out from a labeled shelf — still one copy in circulation, but the manager can swap it, lend a different one for a fire drill, or hand out a second labeled copy if the workshop grows.
 
-**Mental model**: The GoF Singleton pattern makes uniqueness the class's own responsibility — a private constructor and a static field mean the class can *only ever* be constructed one way, and that decision is baked into the source. A DI container's singleton **scope** makes uniqueness a *policy the container applies from outside* — the class itself has an ordinary public constructor, knows nothing about being a singleton, and the container simply chooses to construct it once and hand back the same reference to every injection point. The class is identical either way; only where the "there shall be one" decision lives has moved.
+**Mental model**: The GoF Singleton pattern makes uniqueness the class's own responsibility — the public accessor returns the instance stored in a static field, and ordinary callers cannot use the private constructor. A DI container's singleton **scope** makes uniqueness a *policy the container applies from outside* — the class itself has an ordinary public constructor, knows nothing about being a singleton, and the container simply chooses to construct it once and hand back the same reference to every injection point. The examples move construction from a private constructor and static accessor to a public constructor managed by the container.
 
 **Why it matters**: This is the pattern-recognition trap interviewers reach for most, because "one instance, globally reused" describes both, and only one of the two survives contact with a real test suite, a multi-tenant deployment, or a second environment that needs a different instance.
 
-**Key insight**: **Singleton scope is not the Singleton pattern.** A class under singleton scope can be constructed a hundred times with a hundred different mock dependencies in a hundred different tests — the container just chooses, in production, to construct it once. A classic `getInstance()` Singleton cannot be constructed any other way, ever, by design. That one word — *chooses* versus *cannot* — is the entire answer.
+**Key insight**: **Singleton scope is not the Singleton pattern.** A class under singleton scope can be constructed a hundred times with a hundred different mock dependencies in a hundred different tests — the container just chooses, in production, to construct it once. A classic `getInstance()` Singleton blocks direct construction in ordinary Java code. Reflection or deserialization can still create another instance for some plain-class implementations. That one word — *chooses* versus *cannot* — is the entire answer.
 
 ---
 
@@ -82,7 +82,7 @@ classDiagram
 | **Constructor visibility** | Private — cannot be called except by the class | Public — any caller, including a test, can call it |
 | **Global access point** | `Foo.getInstance()`, reachable from anywhere in the JVM | Only reachable through the container's injected reference graph |
 | **Testability** | Cannot substitute a mock; the dependency is looked up, not passed in | `new MyService(mock)` works with zero framework involvement |
-| **Multiple named instances** | Structurally impossible — one class, one instance, forever | Trivial — two beans of the same class under different names (e.g., `primaryDataSource`, `readOnlyDataSource`) |
+| **Multiple named instances** | The static accessor exposes one instance per defining class loader | Trivial — two beans of the same class under different names (e.g., `primaryDataSource`, `readOnlyDataSource`) |
 | **Initialization ordering** | Whatever order static references happen to trigger — fragile, can deadlock | Container resolves a dependency graph and constructs in topological order |
 | **Lifecycle hooks** | None by default — nothing calls a `close()` | Container-managed `@PreDestroy`/`DisposableBean` hooks on shutdown |
 | **Scope flexibility** | Fixed at compile time — always one instance, forever | Changeable in config — `singleton`, `prototype`, `request`, `session` without touching the class |
@@ -260,7 +260,6 @@ public class ReportService {
     public String currencyCode() { return config.get("report.currency"); }
 }
 
-// The test supplies its own instance — no container, no file on disk
 class ReportServiceTest {
     @Test
     void usesConfiguredCurrency() {

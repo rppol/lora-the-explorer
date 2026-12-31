@@ -334,24 +334,24 @@ Every row's last column matches `p` exactly. Change `q` to anything you like —
 For K draft tokens with a constant per-token acceptance probability α (geometric approximation), the expected number of tokens produced per verification round is:
 
 ```
-E[accepted] = (1 - α^(K+1)) / (1 - α)        (includes the K+1'th "bonus" token
+E[emitted] = (1 - α^(K+1)) / (1 - α)        (includes the K+1'th "bonus" token
                                                 if all K are accepted)
 
 K=4 draft tokens, straight from the closed form (an UPPER BOUND -- see the
 depth-decay note below the tables):
-  α = 0.90 -> E[accepted] = 4.10  -> up to 4.10x per target pass, before draft cost
-  α = 0.75 -> E[accepted] = 3.05  -> up to 3.05x
-  α = 0.60 -> E[accepted] = 2.31  -> up to 2.31x
-  α = 0.50 -> E[accepted] = 1.94  -> up to 1.94x
+  α = 0.90 -> E[emitted] = 4.10  -> up to 4.10x per target pass, before draft cost
+  α = 0.75 -> E[emitted] = 3.05  -> up to 3.05x
+  α = 0.60 -> E[emitted] = 2.31  -> up to 2.31x
+  α = 0.50 -> E[emitted] = 1.94  -> up to 1.94x
 
 Overhead: a 1B draft against a 70B target is only ~1.4% of the target's
 FLOPs per token, but the MEASURED wall-clock cost per draft token runs
 far higher (~0.2 target passes) because kernel launches, sampling and
 scheduling do not shrink with the model. Use the measured ratio.
-Total speedup ≈ E[accepted] / (1 + K * draft_cost_fraction)
+Total speedup ≈ E[emitted] / (1 + K * draft_cost_fraction)
 
 Break-even (speedup = 1): solve for α such that
-  E[accepted] = 1 + K * draft_cost_fraction
+  E[emitted] = 1 + K * draft_cost_fraction
   For K=4 at the measured draft_cost_fraction ≈ 0.2:  α ≈ 0.45
   (at the FLOPs-ratio 0.014 the bar is only 1.056 tokens/pass and
    break-even would sit near α ≈ 0.05 -- which is exactly why a
@@ -370,20 +370,20 @@ Every dense-looking piece of `(1 - α^(K+1)) / (1 - α)` is just the closed form
 | `1 + α + α² + ... + α^K` | Expected tokens per round: the accepted guesses plus the 1 token the target always adds. The accepted guesses alone are `α + ... + α^K` |
 | `α^(K+1)` | The tail you never get to collect, because you only drafted `K` tokens |
 | `(1 - α^(K+1)) / (1 - α)` | Closed form of that geometric sum — one division instead of `K` additions |
-| `E[accepted]` | Tokens emitted per target forward pass. This is the raw speedup, before draft cost |
+| `E[emitted]` | Tokens emitted per target forward pass, before draft cost |
 
-The `+1` in the exponent is the **bonus token**. If all `K` drafts are accepted, the verify pass already computed the target's distribution at position `K+1`, so you sample one more token for free. That is why the sum starts at `α^0 = 1`: even at `α = 0`, a round still produces exactly one token — the correction — so speculation can never emit *fewer* tokens than plain decoding, only cost more wall-clock.
+The sum runs up to `α^K`, so its closed form has `K+1` in the exponent. The extra `1` beside the `K` drafts is the token the target adds: the **bonus token** if all `K` drafts are accepted, sampled from the distribution the verify pass already computed at position `K+1`, or else a correction. That is why the sum starts at `α^0 = 1`: even at `α = 0`, a round still produces exactly one token — the correction — so speculation can never emit *fewer* tokens than plain decoding, only cost more wall-clock.
 
 **Walk one example.** `α = 0.8`, `K = 4` — expand the sum before collapsing it:
 
 ```
   depth i   survives with   contribution
   -------   -------------   ------------
-     0        alpha^0          1.0000     <- guaranteed token (accepted or corrected)
+     0        alpha^0          1.0000     <- one target token per round
      1        alpha^1          0.8000
      2        alpha^2          0.6400
      3        alpha^3          0.5120
-     4        alpha^4          0.4096     <- the bonus token, only if all 4 accepted
+     4        alpha^4          0.4096     <- fourth accepted draft token
                               --------
                        sum =   3.3616
 
@@ -395,9 +395,9 @@ The `+1` in the exponent is the **bonus token**. If all `K` drafts are accepted,
 
 **Put simply.** "No matter how many tokens you let the draft propose, the expected run length can never exceed `1 / (1 - α)` — the acceptance rate alone sets a hard ceiling."
 
-Push `K -> infinity` and `α^(K+1) -> 0`, so `E[accepted] -> 1 / (1 - α)`. This is the single most useful number in the whole topic, because it tells you the maximum speedup available *before* you tune anything.
+Push `K -> infinity` and `α^(K+1) -> 0`, so `E[emitted] -> 1 / (1 - α)`. This is the single most useful number in the whole topic, because it tells you the maximum speedup available *before* you tune anything.
 
-| α | Ceiling `1 / (1 - α)` | `E[accepted]` at K=4 | Fraction of ceiling reached |
+| α | Ceiling `1 / (1 - α)` | `E[emitted]` at K=4 | Fraction of ceiling reached |
 |---|----------------------|----------------------|------------------------------|
 | 0.50 | 2.00 | 1.94 | 97% |
 | 0.60 | 2.50 | 2.31 | 92% |
@@ -407,7 +407,7 @@ Push `K -> infinity` and `α^(K+1) -> 0`, so `E[accepted] -> 1 / (1 - α)`. This
 
 Read the last column as "how much headroom raising K would buy you." At α=0.50 a K=4 chain is already within 3% of everything speculation can ever give you — raising K is wasted draft compute. At α=0.90 you have captured only 41% of the ceiling, and a longer chain (or a tree) pays. **This is the real reason high-acceptance methods like EAGLE and MTP matter**: they do not just move you along the curve, they raise the ceiling itself. Going from α=0.52 (the case study's 1B chat draft) to α=0.83 (its EAGLE replacement) lifts the ceiling from 2.08 to 5.88 tokens per pass.
 
-**In plain terms.** "Divide what you gained by what you paid — the accepted tokens are the numerator, and every draft token you generated is a small tax in the denominator, whether or not it survived."
+**In plain terms.** "Divide what you gained by what you paid — the expected emitted tokens are the numerator, and every draft token you generated is a small tax in the denominator, whether or not it survived."
 
 The denominator `1 + K × draft_cost_fraction` is the part teams forget. Draft tokens are generated *sequentially*, before the verify pass, and you pay for all `K` of them even when the target rejects at depth 1.
 
@@ -416,11 +416,11 @@ The denominator `1 + K × draft_cost_fraction` is the part teams forget. Draft t
 | `draft_cost_fraction` | Cost of one draft token as a share of one target forward pass. `c` below |
 | `K × c` | Total draft tax per round — linear in K, and paid on rejected tokens too |
 | `1 + K × c` | Cost of a full round: one target verify pass plus the draft chain |
-| `E[accepted] / (1 + K × c)` | Net speedup. Numerator saturates at the ceiling; denominator grows forever |
+| `E[emitted] / (1 + K × c)` | Net speedup. Numerator saturates at the ceiling; denominator grows forever |
 
 **Walk one example.** Sweep K at a fixed α = 0.80 under two cost regimes — the theoretical FLOPs ratio `c = 0.014` (1B draft vs 70B target) and a measured wall-clock ratio `c = 0.20`:
 
-| K | `E[accepted]` | cost at c=0.014 | net speedup | cost at c=0.20 | net speedup |
+| K | `E[emitted]` | cost at c=0.014 | net speedup | cost at c=0.20 | net speedup |
 |---|---------------|------------------|-------------|-----------------|-------------|
 | 1 | 1.800 | 1.014 | 1.775 | 1.20 | 1.500 |
 | 2 | 2.440 | 1.028 | 2.374 | 1.40 | 1.743 |
@@ -431,11 +431,11 @@ The denominator `1 + K × draft_cost_fraction` is the part teams forget. Draft t
 | 7 | 4.161 | 1.098 | 3.790 | 2.40 | 1.734 |
 | 8 | 4.329 | 1.112 | 3.893 | 2.60 | 1.665 |
 
-The right-hand column is the one that matches production: net speedup **peaks at K=4 (1.868×) and falls off after it**, because `E[accepted]` is climbing toward its 5.00 ceiling with rapidly diminishing steps (+0.41 from K=3→4, but only +0.17 from K=7→8) while the draft tax keeps adding a flat `c` per token. Under the optimistic `c = 0.014` the tax is so small that the curve never turns over within K≤8 — which is exactly why a FLOPs-ratio estimate will tell you to crank K up and real hardware will not agree.
+The right-hand column is the one that matches production: net speedup **peaks at K=4 (1.868×) and falls off after it**, because `E[emitted]` is climbing toward its 5.00 ceiling with rapidly diminishing steps (+0.41 from K=3→4, but only +0.17 from K=7→8) while the draft tax keeps adding a flat `c` per token. Under the optimistic `c = 0.014` the tax is so small that the curve never turns over within K≤8. That is why a FLOPs-ratio estimate will tell you to crank K up and real hardware will not agree.
 
-**Why the measured cost ratio is so much larger than the parameter ratio.** A 1B draft is ~1.4% of a 70B model's FLOPs, but decode is memory-bandwidth-bound and latency-floored: kernel launches, sampling, and Python-side scheduling do not shrink with the model. Invert the file's own break-even to see the implied number — solving `E[accepted] = 1 + 4c` at the stated break-even of α≈0.45 gives `E(0.45, 4) = 1.7846`, so `c = (1.7846 - 1) / 4 = 0.196`. The real draft tax is ~20% of a target pass per token, roughly 14× the FLOPs ratio. Budget with measured wall-clock, never with parameter counts.
+**Why the measured cost ratio is so much larger than the parameter ratio.** A 1B draft is ~1.4% of a 70B model's FLOPs, but decode is memory-bandwidth-bound and latency-floored: kernel launches, sampling, and Python-side scheduling do not shrink with the model. Invert the file's own break-even to see the implied number. Solving `E[emitted] = 1 + 4c` at the stated break-even of α≈0.45 gives `E(0.45, 4) = 1.7846`, so `c = (1.7846 - 1) / 4 = 0.196`. The real draft tax is ~20% of a target pass per token, roughly 14× the FLOPs ratio. Budget with measured wall-clock, never with parameter counts.
 
-**Why every `E[accepted]` in this file is an upper bound.** The geometric model assumes a *constant* per-token α, and real acceptance decays with draft depth — the 4th draft token is conditioned on three prior guesses and is empirically harder to accept than the 1st. So the closed form systematically over-predicts, by an amount nobody has published as a general constant because it depends on the draft/target pair and the workload. Do not apply a fixed discount factor to it; measure `accepted_tokens / proposed_tokens` per depth on your own traffic and rebuild the table from your own α. What survives regardless of the discount is the *shape*: the ceiling `1/(1-α)`, the diminishing returns in K, and the fact that the draft tax is linear while the gain saturates.
+**Why every `E[emitted]` in this file is an upper bound.** The geometric model assumes a *constant* per-token α. Real acceptance can decay with draft depth. The 4th draft token is conditioned on three prior guesses and is empirically harder to accept than the 1st. So the closed form systematically over-predicts, by an amount nobody has published as a general constant because it depends on the draft/target pair and the workload. Do not apply a fixed discount factor to it; measure `accepted_tokens / proposed_tokens` per depth on your own traffic and rebuild the table from your own α. What survives regardless of the discount is the *shape*: the ceiling `1/(1-α)`, the diminishing returns in K, and the fact that the draft tax is linear while the gain saturates.
 
 When α < 0.45 for K=4, the draft model's sequential overhead exceeds the savings from accepted tokens — speculative decoding becomes a net *slowdown*. This is the number production monitors alarm on (Section 6.9).
 
@@ -862,7 +862,7 @@ Always close this loop after a rollout. A measured speedup that *exceeds* the th
 |--------|------------|
 | `α = 0.71 / 0.52` | Measured acceptance on the code and chat routes respectively |
 | `K = 5` | `num_speculative_tokens` in the deployed vLLM config |
-| `E[accepted]` | Predicted tokens per target pass, from `(1 - α^6) / (1 - α)` |
+| `E[emitted]` | Predicted tokens per target pass, from `(1 - α^6) / (1 - α)` |
 | `1 / (1 - α)` | The ceiling for each route — the best any K could ever reach |
 | 20 → 7.8 ms/token | The measured per-token decode improvement, i.e. the observed speedup |
 

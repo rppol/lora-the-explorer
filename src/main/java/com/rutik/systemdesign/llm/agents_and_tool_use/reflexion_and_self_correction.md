@@ -31,8 +31,8 @@ error reduction  = (err_before - err_after) / err_before
 
 | Symbol | What it is |
 |--------|------------|
-| `pass@1` | Fraction correct on the first attempt, no retries. The GPT-4 baseline, 80.1% here |
-| `pass@k` | Fraction correct within `k` attempts. Reflexion reaches 91.0% |
+| `pass@1` | Fraction of tasks that pass with one submitted solution. The paper reports 80.1% for GPT-4 and 91.0% for Reflexion, which can refine its solution before submission |
+| `pass@k` | Fraction of tasks with at least one correct solution among `k` submissions |
 | absolute gain | `after - before`, in percentage points. Unflattering when the baseline is high |
 | relative gain | `(after - before) / before`. The weakest of the three framings here |
 | error reduction | `(err_before - err_after) / err_before`. What survives into production |
@@ -45,10 +45,10 @@ error reduction  = (err_before - err_after) / err_before
   absolute gain                            +10.9 points
   relative gain          10.9 / 80.1    =  +13.6%
   residual error         19.9%     9.0%
-  error reduction        10.9 / 19.9    =  -54.8%     <- what ops actually feels
+  error reduction        10.9 / 19.9    =  +54.8%     <- what ops actually feels
 ```
 
-**Why error reduction is the honest framing.** Absolute points compress as you approach the ceiling: going 90% -> 95% is only 5 points but halves your failures, while 40% -> 45% is the same 5 points and barely dents them. That compression is exactly what makes the +10.9 points here look unimpressive and the -54.8% error reduction look decisive — the same move, two framings. Error reduction is scale-free, so it is the metric that stays comparable across tasks with different baselines, and the one to quote when arguing that a 2-4x cost increase is worth paying.
+**Why error reduction is the honest framing.** Absolute points compress as you approach the ceiling: going 90% -> 95% is only 5 points but halves your failures, while 40% -> 45% is the same 5 points and barely dents them. That compression is exactly what makes the +10.9 points here look unimpressive and the 54.8% error reduction look decisive — the same move, two framings. Error reduction is scale-free, so it is the metric that stays comparable across tasks with different baselines, and the one to quote when arguing that a 2-4x cost increase is worth paying.
 
 **Key insight**: The quality of self-correction is bounded by the quality of the evaluator. An LLM evaluating its own output using only the original prompt will regress to sycophancy. External ground truth (test execution, API calls, calculator) breaks this cycle.
 
@@ -136,7 +136,7 @@ flowchart TD
     class MEM train
 ```
 
-Loop max 3 times; after N failures the actor returns best attempt with caveats.
+When the retry budget runs out, the sample returns the last failed candidate and prints a failure message.
 
 ### Self-Refine Loop
 
@@ -303,7 +303,7 @@ def reflexion_loop(
 
         if attempt_num == max_retries:
             print(f"Failed after {max_retries + 1} attempts")
-            return code  # return best attempt
+            return code
 
         # Reflector: generate verbal critique
         reflector_response = client.messages.create(
@@ -520,8 +520,8 @@ A: Self-Refine uses the same model to generate, critique, and refine in a single
 A: On HumanEval (code generation), GPT-4 pass@1 improves from 80.1% to 91.0%. On AlfWorld (interactive text games), Reflexion solves 130 of 134 tasks (97%) across 12 trials against a ReAct-only baseline that plateaus near 96/134 (72%). On HotpotQA (multi-hop reasoning), Reflexion adds roughly 14 points over the chain-of-thought baseline even when that baseline is given ground-truth context. Note the paper's one negative result: on MBPP, Reflexion scored 77.1% against the 80.1% baseline — worse than no reflection. These gains are domain-specific and depend on evaluator quality.
 
 **Q: What are the cost implications of adding Reflexion to a production agent?**
-**Short:** A three-retry Reflexion budget costs up to four times a single attempt, justified only when it meaningfully raises success rate.
-A: Each Reflexion retry adds approximately 2 LLM calls (reflector + actor) plus the evaluation cost. With a 3-retry budget, worst-case cost is 4× the single-attempt baseline for LLM calls plus evaluation overhead (negligible for code execution, ~1 extra LLM call for LLM-based evaluation). At Claude Sonnet 5 list pricing ($3/M input, $15/M output), a task using 2K input tokens and 500 output tokens costs ~$0.014 per attempt, $0.056 worst-case with 4 attempts. For tasks where self-correction increases quality from 68% to 91% success rate, as in the Section 14 deployment, this cost is well justified; for tasks already at 95%+, it is not.
+**Short:** A three-retry Reflexion budget allows four actor and three reflector calls, justified only when it meaningfully raises success rate.
+A: Each Reflexion retry adds approximately 2 LLM calls (reflector + actor) plus the evaluation cost. With a 3-retry budget, the worst case is four actor calls and three reflector calls, more than 4× the single-attempt baseline, plus evaluation overhead (negligible for code execution, ~1 extra LLM call for LLM-based evaluation). At Claude Sonnet 5 list pricing ($2/M input, $10/M output), a task using 2K input tokens and 500 output tokens costs ~$0.009 per attempt, so four actor calls of that size cost $0.036 before reflector calls and prompt growth. For tasks where self-correction increases quality from 68% to 91% success rate, as in the Section 14 deployment, this cost is well justified; for tasks already at 95%+, it is not.
 
 **Q: How do you decide which tasks should have self-correction enabled?**
 **Short:** Enable self-correction only with an objective evaluator and a baseline pass rate roughly between 50 and 85 percent.
@@ -604,7 +604,7 @@ Grounded pytest failures drive the retry loop: pass rate rises from 68% at first
 - Pass@1 baseline: 68%
 - Pass@4 with Reflexion: 91%
 - Human manual fix rate: dropped from 32% to 9%
-- Average extra cost per task: $0.04 (2 extra Sonnet calls for actors + 1 Haiku call for reflector)
+- Reported average extra cost per task is $0.04.
 - Analyst time saved: ~20 minutes/script × (32% - 9%) × 400 scripts/month = ~1,840 minutes/month = ~30.7 hours/month saved
 - Using Haiku for the reflector (vs Sonnet) cut reflection cost by 80% with no measurable quality loss
 
@@ -612,7 +612,7 @@ Grounded pytest failures drive the retry loop: pass rate rises from 68% at first
 
 | Symbol | What it is |
 |--------|------------|
-| `20 min/script` | Analyst time to hand-fix one failing script (the 15-30 min range, midpoint) |
+| `20 min/script` | Analyst time to hand-fix one failing script (estimate within the 15 to 30 min range) |
 | `32% - 9%` | Share of scripts that used to need a manual fix and no longer do — 23 points |
 | `400 scripts/month` | Monthly volume the pipeline handles |
 | the product | Person-minutes saved per month. Divide by 60 for hours |
@@ -626,7 +626,7 @@ Grounded pytest failures drive the retry loop: pass rate rises from 68% at first
   The 1,840 figure above is in minutes, not hours; the hour figure is 30.7.
 ```
 
-**And the cost side of the same ledger.** The $0.04 average extra cost per task is an *average*, not the 4x worst case, because most tasks never reach the retry budget. Attempt counts follow the pass curve — 68% finish in one attempt, 16% more in two, 7% across attempts three and four, and the 9% that never pass burn all four:
+**And the cost side of the same ledger.** The $0.04 average extra cost per task is an *average*, not the worst case of four actor calls and three reflector calls, because most tasks never reach the retry budget. Attempt counts follow the pass curve — 68% finish in one attempt, 16% more in two, 7% across attempts three and four, and the 9% that never pass burn all four:
 
 ```
   attempts   share    contribution
@@ -638,7 +638,7 @@ Grounded pytest failures drive the retry loop: pass rate rises from 68% at first
   expected attempts per task  =  1.57 to 1.64
 ```
 
-So the realistic multiplier is ~1.6x the single-attempt call cost, not the 4x worst case that a naive budget calculation would provision for. Sizing the retry budget off the worst case is correct for rate limits and timeouts; sizing the monthly bill off it overstates spend by roughly 2.5x.
+The range implies 0.57 to 0.64 extra actor calls and as many reflection calls per task on average. Dollar cost also depends on the tokens per call and the rate for each model.
 
 ### Key Lessons
 
@@ -665,6 +665,6 @@ So the realistic multiplier is ~1.6x the single-attempt call cost, not the 4x wo
   2 and 3          91%         9%          +7 pts          7 / 16  = 43.8%
 ```
 
-Retries 2 and 3 look four times weaker than retry 1 on the points column (+7 versus +16) but are clearing 43.8% of what remained against retry 1's 50.0% — nearly as effective per attempt, working a pool half the size. The flat-looking tail of the curve is mostly arithmetic, not the retries getting worse.
+Retry one adds 16 points and clears 50% of the remaining failures. Retries two and three add seven points together and clear 43.8% of the failures left by retry one. The table gives no separate rate for either later retry.
 
-**Why the budget still stops at 1 here.** Each retry costs a roughly constant amount, while the points it can return are bounded above by the residual. Retry 1 buys 16 points for one unit of cost; retries 2 and 3 together buy 7 points for two units — about 4.6x worse per point. When analyst time is the thing being bought back, that is the crossover, and it lands at a budget of 1 for this workload.
+**Why the budget still stops at 1 here.** Each retry costs a roughly constant amount, while the points it can return are bounded above by the residual. Retry 1 runs for 32% of tasks and buys 16 points, 0.50 new passes per extra actor call. Retry 2 runs for 16% of tasks and retry 3 for 9% to 16%. Together they buy 7 points, 0.22 to 0.28 new passes per extra call, about half as good. When analyst time is the thing being bought back, that is the crossover, and it lands at a budget of 1 for this workload.

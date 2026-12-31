@@ -129,7 +129,7 @@ User A (French)                              User B (Japanese)
   v
 [Translation Cache Layer (Redis)]
   - Exact match: hash(source + src_lang + tgt_lang + domain)
-  - Fuzzy match: embedding similarity (cosine > 0.95)
+  - Fuzzy match: embedding similarity (cosine > 0.97)
   - Hit → return cached translation (skip inference)
   - Miss → continue pipeline
   |
@@ -278,7 +278,7 @@ Only the relative ordering per pair carries the lesson):
 
 ### 4.2a NMT vs LLM Routing Code
 
-The `TranslationRouter` makes the cheapest-model decision for every request. Three tiers:
+The `TranslationRouter` sample chooses among three direct translation tiers. The production pivot path in Section 4.8 uses a separate route table.
 
 ```python
 from enum import Enum
@@ -540,12 +540,11 @@ async def translate_voice_naive(audio: bytes, src_lang: str, tgt_lang: str) -> b
     return audio_out
 ```
 
-**FIX: Streaming pipeline — STT emits partials every 200ms, NMT translates each partial,
-TTS starts while the next partial arrives. Perceived latency drops from 2.1s to 540ms.**
+**Streaming pipeline.** Translate partials of at least four words and send them as text. Start TTS when STT marks a sentence final.
 
 ```python
 # Latency budget (A10G GPU): 200ms audio chunk + STT 120ms + NMT 80ms + TTS 90ms
-#   + ~50ms network = 540ms perceived first-audio latency (processing alone is 290ms)
+# Add about 50 ms for the network: 540 ms if the first chunk yields a final sentence.
 # (LLM path: 250ms for the MT step on complex sentences → ~710ms, still under 1s)
 
 class TranslationStreamPipeline:
@@ -578,8 +577,8 @@ class TranslationStreamPipeline:
                     yield {"event": "correction", "text": correction,
                            "latency": {"stt": stt_ms, "nmt": nmt_ms}}
                 t2 = time.monotonic()
-                async for _ in self._tts.stream_synthesise(translated, lang=self._tgt_lang):
-                    yield {"event": "final", "text": translated,
+                async for audio in self._tts.stream_synthesise(translated, lang=self._tgt_lang):
+                    yield {"event": "final", "text": translated, "audio": audio,
                            "latency": {"stt": stt_ms, "nmt": nmt_ms,
                                        "tts": int((time.monotonic()-t2)*1000)}}
                 self._last_partial = partial
@@ -740,7 +739,7 @@ Pivot language selection:
   Spanish: better pivot for Romance language pairs (Portuguese, Italian, Catalan).
   Arabic: better pivot for Middle Eastern language pairs (Farsi, Urdu).
 
-  Router maintains a pivot preference table:
+  Production routing adds a pivot preference table to the direct selector:
     (src_lang, tgt_lang) → {direct_model | pivot_via_X | llm_direct}
 
 Multi-hop cost:
@@ -790,7 +789,7 @@ Cost savings from caching:
     NMT           $0.0000025/translation  x 34.0M avoided (85%) = $85/day
     GPT-6 Luna    $0.0000300/translation  x  5.2M avoided (13%) = $156/day
     GPT-6.1 Terra $0.0003/translation     x  0.8M avoided ( 2%) = $240/day
-  Blended savings: ~$481/day (~14% of the $3,528/day run rate).
+  Blended savings: $481/day, or 20% of the $2,405 inference estimate and about 14% of total spend.
   The dollar saving is modest; the real wins are the 5ms cache path replacing a
   80-800ms inference, and 20% less GPU fleet to provision for peak.
 ```
@@ -947,7 +946,7 @@ Paging thresholds: P99 latency > 2 s for any pair, QE mean drop > 0.1 in 30 minu
 
 **Pivot translation compounding errors.** Swahili to Thai via English loses gendered and formality cues twice. Measured QE on pivoted pairs averaged 0.71 against 0.83 for direct NMT pairs, and human review flagged 2.4x more meaning changes. Fix: route pivot-only pairs to the LLM tier when the message is longer than 20 words, and label pivoted output in the UI.
 
-**LLM tier "helpfully" answering the message.** Without the "output only the translation" rule, the LLM tier answered questions instead of translating them in about 0.4% of requests ("What time is it?" came back as a time). At 26M LLM translations/day that is about 100K wrong messages a day. Fix: strict output rules, a length-ratio check, and output language ID before delivery; anything that fails falls back to NMT.
+**LLM tier "helpfully" answering the message.** Without the "output only the translation" rule, the LLM tier answered questions instead of translating them in about 0.4% of requests ("What time is it?" came back as a time). At 30 million LLM translations per day across both tiers, that is about 120,000 wrong messages. Fix: strict output rules, a length-ratio check, and output language ID before delivery; anything that fails falls back to NMT.
 
 **Provider fallback with a different tokenizer.** Failing over from GPT-6 Luna to Claude Haiku 5.5 during an outage looked cost-neutral at equal list prices, but the same text tokenizes differently per provider, and Anthropic's own docs note that Haiku 5.5 counts about 30% more tokens than Haiku 4.5 did. Budget alerts tuned on the primary's token counts fired all afternoon while the real spend overran by an amount nobody could read off the dashboards. Fix: alert on dollars per 1,000 translations, not tokens, and keep a per-provider token multiplier in the cost model.
 
@@ -1072,4 +1071,4 @@ A pre-processing step scans the source text with compiled regex patterns and a m
 **Q: How does the three-tier cache change the economics, and what is the risk of fuzzy matching?**
 **Short:** Exact and fuzzy tiers skip inference for about 20% of traffic, saving about $481/day and much GPU headroom, but fuzzy matches risk serving a subtly wrong translation.
 
-The exact-match tier (SHA256 of source + language pair + domain + formality) hits ~12% of traffic in under 5ms, and the fuzzy tier adds ~8% by embedding the source with multilingual-e5-small and matching at cosine > 0.97 -- together they eliminate inference for roughly 40M of the 200M daily translations, saving about $481/day blended (a modest 14% of the run rate — the bigger wins are latency and 20% less peak GPU capacity to provision). The risk concentrates in the fuzzy tier: two similar-looking but semantically opposite sentences ("I can pay you tomorrow" vs. "I can't pay you tomorrow") can clear a loose similarity threshold and silently deliver the wrong cached translation, which is why the threshold is set at a very conservative 0.97 rather than the 0.90-0.95 typical of semantic caches. Cache entries are also invalidated wholesale on any glossary or model update, because a stale cached translation is indistinguishable from a model error to the user -- cache correctness bugs surface as unexplained quality complaints, not clean failures.
+The exact-match tier (SHA256 of source + language pair + domain + formality) hits ~12% of traffic in under 5ms, and the fuzzy tier adds ~8% by embedding the source with multilingual-e5-small and matching at cosine > 0.97 -- together they eliminate inference for roughly 40M of the 200M daily translations, saving about $481/day blended (20% of the inference estimate and about 14% of total spend). The risk concentrates in the fuzzy tier: two similar-looking but semantically opposite sentences ("I can pay you tomorrow" vs. "I can't pay you tomorrow") can clear a loose similarity threshold and silently deliver the wrong cached translation, which is why the threshold is set at a very conservative 0.97 rather than the 0.90-0.95 typical of semantic caches. Cache entries are also invalidated wholesale on any glossary or model update, because a stale cached translation is indistinguishable from a model error to the user -- cache correctness bugs surface as unexplained quality complaints, not clean failures.

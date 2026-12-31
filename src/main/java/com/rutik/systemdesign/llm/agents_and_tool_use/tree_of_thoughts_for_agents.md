@@ -409,15 +409,16 @@ def tot_beam_search(
     """
     Tree of Thoughts with beam search.
 
-    Returns the best path found and its value.
+    Returns the highest-scoring path that passes the goal check, or a partial path if none passes.
 
     LLM call budget: one generate call per expanded node (each returns k thoughts)
                    + one evaluate call per generated thought.
     With defaults (beam 3, branching 3, depth 3):
       generate: 1 + 3 + 3            =  7 calls
       evaluate: 3 + 9 + 9            = 21 calls
+      goal checks: 3 + 3 + 3         =  9 calls
                                        -------
-                                        28 calls maximum.
+                                        37 calls maximum.
     """
     # beam holds ThoughtNode objects; start with root
     root = ThoughtNode.root(problem)
@@ -425,6 +426,7 @@ def tot_beam_search(
 
     best_path: list[str] = []
     best_value: float = -1.0
+    best_goal: ThoughtNode | None = None
 
     for depth in range(1, max_depth + 1):
         candidates: list[ThoughtNode] = []
@@ -432,9 +434,8 @@ def tot_beam_search(
         for node in beam:
             # Early exit: already at goal
             if depth > 1 and is_goal(problem, node.path):
-                if node.value > best_value:
-                    best_value = node.value
-                    best_path = node.path[:]
+                if best_goal is None or node.value > best_goal.value:
+                    best_goal = node
                 continue
 
             # Generate branching_factor thoughts from this node
@@ -462,13 +463,13 @@ def tot_beam_search(
                 )
                 candidates.append(child)
 
-                # Track best solution seen so far
                 if score > best_value:
                     best_value = score
                     best_path = new_path
 
         if not candidates:
-            break  # no viable branches remain
+            beam = []
+            break
 
         # Keep top beam_width candidates (heapq gives smallest neg_value = largest value)
         beam = heapq.nsmallest(beam_width, candidates)
@@ -476,10 +477,11 @@ def tot_beam_search(
     # Final goal check on the surviving beam
     for node in beam:
         if is_goal(problem, node.path):
-            if node.value > best_value:
-                best_value = node.value
-                best_path = node.path[:]
+            if best_goal is None or node.value > best_goal.value:
+                best_goal = node
 
+    if best_goal is not None:
+        return best_goal.path, best_goal.value
     return best_path, best_value
 
 
@@ -522,10 +524,11 @@ Depth 2: 3 nodes -> 3 generate calls, 9 thoughts = 9 evaluate calls
 Depth 3: 3 nodes -> 3 generate calls, 9 thoughts = 9 evaluate calls
          Kept: top 3 (final beam)
 
-Total: 28 LLM calls  (7 generate + 21 evaluate)
+Total: up to 37 LLM calls (7 generate + 21 evaluate + 9 goal checks)
 At gpt-5.6-terra list pricing ($2.50 / 1M input, $15 / 1M output) and
 roughly 400 input + 150 output tokens per generate call, 400 input +
-5 output per evaluate call: ~$0.05 per planning run (~$0.002 per call)
+5 output per evaluate call: about $0.045 for generation and evaluation.
+Goal checks add cost based on their actual token counts.
 ```
 
 ---
@@ -572,8 +575,8 @@ roughly 400 input + 150 output tokens per generate call, 400 input +
 
 - **Routine RAG Q&A**: single-turn retrieval + generation. The answer space is dominated by information access, not planning search. Chain-of-thought is sufficient.
 - **Email drafting, summarization, classification**: no meaningful branching; any reasonable next token is acceptable. Beam search on tokens is already built into the decoder.
-- **Conversational agents**: users expect low-latency responses (< 2 s). Even beam_width=2 with branching 2 and depth=2 adds 9 LLM calls (3 generate + 6 evaluate) before the first response.
-- **Cost-sensitive applications**: at ~$0.002 per call (gpt-5.6-terra list pricing, short prompts), 28 calls = $0.056 per query. For a 1M query/day system that is $56K/day.
+- **Conversational agents**: users expect low-latency responses (< 2 s). Even beam_width=2 with branching 2 and depth=2 adds up to 13 LLM calls (3 generate, 6 evaluate, and up to 4 goal checks) before the first response.
+- **Cost-sensitive applications**: at ~$0.002 per call (gpt-5.6-terra list pricing, short prompts), 37 calls cost about $0.074 per query. At 1M queries a day, that comes to about $74K/day.
 - **Tasks without a useful value function**: if the evaluator is just restating the generator's output, scoring noise dominates and beam selection becomes random.
 - **Long-horizon open-ended tasks**: trees with depth > 5 and branching > 3 become intractable even with beam search. Use hierarchical planning instead (decompose into sub-problems, apply ToT to each — see [Plan-and-Execute](plan_and_execute.md)).
 
@@ -587,7 +590,7 @@ roughly 400 input + 150 output tokens per generate call, 400 input +
 # BROKEN: no cost controls, will exhaust rate limits and budget
 
 def naive_tot(problem: str, depth: int = 5, branching: int = 5) -> list[str]:
-    """BFS with depth=5, branching=5 => 5^5 = 3,125 leaf paths, ~4,700 LLM calls."""
+    """Unpruned DFS with depth and branching of five, 3,125 leaves and 4,686 calls."""
     def expand(path: list[str], d: int) -> list[list[str]]:
         if d == 0:
             return [path]
@@ -701,7 +704,7 @@ def safe_tot(
 Fix summary:
 - `max_depth=3` caps recursion (worst case 7 generate + 21 evaluate = 28 calls)
 - `beam_width=3` caps memory and branching at each level
-- `pruning_threshold=5.0` discards the bottom half of candidates immediately
+- `pruning_threshold=5.0` discards candidates with scores below five
 - `max_calls=100` is a hard circuit breaker — safe for production
 - `best_value` tracked throughout; winner is highest-scored node, not longest path
 
@@ -835,7 +838,7 @@ Use beam search when: depth is shallow (< 5), latency matters (serial expansion 
 
 ## 13. Best Practices
 
-**Start with beam search, not BFS.** BFS is theoretically clean but practically expensive. Beam_width=3 with branching_factor=3 and depth=3 gives 28 calls — a sensible default. Adjust beam_width up if quality is insufficient; bring branching_factor down first if cost is the constraint.
+**Start with beam search, not BFS.** BFS is theoretically clean but practically expensive. The Section 6 beam with width, branching factor, and depth of three uses up to 37 model calls including goal checks. Adjust beam_width up if quality is insufficient; bring branching_factor down first if cost is the constraint.
 
 **Always set a hard call budget.** Implement a `max_calls` circuit breaker. Rate limits, network failures, and recursive bugs can cause unbounded expansion. Log every LLM call and terminate gracefully when the budget is exhausted, returning the best path found so far.
 
@@ -845,9 +848,9 @@ Use beam search when: depth is shallow (< 5), latency matters (serial expansion 
 
 **Include the full path in every generator and evaluator call.** Without path context, generated thoughts ignore prior steps, and evaluated scores are incoherent with the actual plan state. Pass the complete history of actions, not just the most recent one.
 
-**Tune the pruning threshold empirically.** A threshold of 5/10 (discard the bottom half) is a reasonable starting point. If the evaluator is conservative (rarely scores above 7), lower the threshold to 4. If paths converge too quickly (beam collapses to identical nodes), lower the threshold and increase beam width.
+**Tune the pruning threshold empirically.** A threshold of 5/10 discards every score below five. If the evaluator is conservative (rarely scores above 7), lower the threshold to 4. If paths converge too quickly (beam collapses to identical nodes), lower the threshold and increase beam width.
 
-**Parallelize within a depth level.** All nodes at the same beam level are independent — their generate and evaluate calls can run concurrently. Use `asyncio.gather` or `concurrent.futures.ThreadPoolExecutor` to reduce wall-clock time from O(calls) to O(max_calls_per_level).
+**Parallelize within a depth level.** All nodes at the same beam level are independent. Run their generate calls concurrently, then run the evaluate calls concurrently once the candidates exist. Use `asyncio.gather` or `concurrent.futures.ThreadPoolExecutor` to reduce wall-clock time from O(calls) to O(max_calls_per_level).
 
 **Log tree structure for debugging.** Persist the full tree (each node's thought, path, depth, value) to a structured log. When ToT underperforms, inspecting discarded branches reveals whether the evaluator is miscalibrated or the generator is not diverse enough.
 
@@ -917,7 +920,7 @@ ASCII view:
 
 3. Deduplication at beam selection: before keeping top B nodes, check cosine similarity of thought embeddings. If two nodes score identically but embed similarly (> 0.9 cosine), keep only one to ensure diverse feedback.
 
-4. Call budget: max_calls=60. Typical run: 4+4+4=12 generate, 4+12+12=28 evaluate, 3 dedup checks = ~43 calls. Budget provides ~40% headroom for retries.
+4. Call budget: max_calls=60. As an upper estimate, the example budgets seven generation calls, 28 evaluation calls, and three dedup checks counted as model calls, for 38 calls. Static analysis results and embedding-only dedup lower the count. The cap leaves 22 calls for retries.
 
 **Results vs Greedy Baseline**
 
@@ -928,12 +931,12 @@ The figures below are an **illustrative composite**, not measured results from a
 | Issues found (recall@3) | 61% | 79% | +18% |
 | Redundant suggestions (%) | 34% | 9% | -25% |
 | Fix correctness (human eval) | 52% | 71% | +19% |
-| Avg LLM calls per review | 3 | 43 | +40 |
+| LLM calls per review (upper estimate) | 3 | 38 | +35 |
 | Avg latency (parallel exec) | 1.2 s | 4.1 s | +2.9s |
-| Cost per review ($0.002/call) | $0.006 | $0.086 | +$0.08 |
+| Cost per review ($0.002/call) | $0.006 | $0.076 | +$0.070 |
 
-In this composite, ToT improves issue recall by 18 percentage points and fix correctness by 19 points at 14x higher LLM call count. For a code review product where fix quality is the value driver and $0.09/review is within budget, that tradeoff is justified. For a high-volume automated linting tool processing 10K PRs/day ($800/day cost delta), the greedy baseline with targeted ToT on high-complexity diffs is the right architecture.
+In this composite, ToT improves issue recall by 18 percentage points and fix correctness by 19 points with 12.7 times the model calls. For a code review product where fix quality is the value driver and $0.09/review is within budget, that tradeoff is justified. For a high-volume automated linting tool processing 10K PRs/day ($700/day cost delta), the greedy baseline with targeted ToT on high-complexity diffs is the right architecture.
 
 **Implementation Note on Parallelism**
 
-At depth 2, the 3 surviving depth-1 nodes are independent — their 4*3=12 candidate generation calls can run concurrently with `asyncio.gather`. This reduces wall-clock latency from 4.1 s to ~1.8 s at the cost of higher peak API concurrency (12 simultaneous requests). Most production LLM APIs enforce per-minute token limits that make this feasible without rate-limit errors.
+At depth two, three surviving nodes can generate candidates concurrently. Once candidates arrive, up to twelve evaluation calls can run in parallel, within the API concurrency and rate limits.

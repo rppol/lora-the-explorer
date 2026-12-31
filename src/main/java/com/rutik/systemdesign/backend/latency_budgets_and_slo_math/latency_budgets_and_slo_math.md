@@ -44,21 +44,22 @@ This module is the arithmetic. How latency composes serially and in parallel, wh
 
 | Composition | Formula | Effect on p99 | Where it shows up |
 |---|---|---|---|
-| **Serial** | `T = sum(t_i)` | Means add; variances add; p99 of the sum is usually *less* than the sum of p99s if hops are independent, and close to it if they slow down together; rare long stalls can push it above the sum | Gateway → auth → service → DB chain |
-| **Parallel, all needed** | `T = max(t_i)` | The tail dominates: N leaves each with 1% chance of being slow gives `1 - 0.99^N` chance of a slow request | Scatter-gather, search shards, fan-out reads |
+| **Serial** | `T = sum(t_i)` | Means add. Variances add for independent hops. The end-to-end p99 depends on the joint latency distribution. | Gateway → auth → service → DB chain |
+| **Parallel, all needed** | `T = max(t_i)` | The tail dominates: N independent leaves each with a 1% chance of being slow gives `1 - 0.99^N` chance of a slow request | Scatter-gather, search shards, fan-out reads |
 | **Parallel, first-wins** | `T = min(t_i)` | The tail *improves*: hedged requests, this is why a duplicate request at p95 is cheap insurance | Hedged requests, multi-replica reads |
-| **Conditional** | `T = p*t_hit + (1-p)*(t_hit + t_miss)` | A 95% cache hit still pays the miss path 5% of the time, and p99 lives entirely in that 5% | Every cache |
+| **Conditional** | `T = t_hit` on a hit, `T = t_hit + t_miss` on a miss. Mean: `p*t_hit + (1-p)*(t_hit + t_miss)` | A 95% cache hit still pays the miss path 5% of the time. | Every cache |
 | **Retried** | `T = t + backoff + t` (per retry) | A retry is serial composition with yourself; the budget must contain all attempts | Any client with retries |
 
 The mathematics of serial composition contains a trap worth stating precisely. Take five independent hops, each with a mean of 10ms and a p99 of 50ms:
 
 ```
-Sum of the means .................... 50 ms   <- this is roughly your p50, not your p99
-Sum of the p99s .................... 250 ms   <- a safe margin for smooth latencies, no strict limit
-True p99 of the sum (independent) .. ~126 ms  <- what you will actually measure
+Per hop: 0 ms (98%), 50 ms (1%), 950 ms (1%)
+End-to-end mean: 50 ms
+Sum of hop p99s: 250 ms
+End-to-end p99: 950 ms
 ```
 
-**Budget on the sum of p99s.** It over-provisions by roughly 2x under independence, and that over-provision is exactly the safety margin you want — because independence is the assumption that fails first. When hops share a node, a GC pause, a connection pool or a saturated dependency, their slow moments *correlate*, and the true p99 climbs toward the sum of the p99s. The sum is no strict limit, though: five independent hops of about 2ms that each stall for 200ms in 0.8% of calls have a p99 of 6ms each (sum 31ms) and a chain p99 of 212ms, so check each hop at p99.8 too. Budgeting on the sum of means is the version that is always wrong: it produces a budget for the median request and an SLO measured on the 99th.
+**End-to-end budget.** Use hop p99s as planning inputs and measure the whole request. Even independent rare stalls can put the end-to-end p99 above their sum. When hops share a node, a GC pause, a connection pool or a saturated dependency, their slow moments *correlate*, and the true p99 climbs toward the sum of the p99s. The sum is no strict limit, though: five independent hops of about 2ms that each stall for 200ms in 0.8% of calls have a p99 of 6ms each (sum 31ms) and a chain p99 of 212ms, so check each hop at p99.8 too. Budgeting on the sum of means is the version that is always wrong: it produces a budget for the median request and an SLO measured on the 99th.
 
 ### 4.2 The Physical Floor
 
@@ -72,17 +73,17 @@ RTT_min = 2 x fibre_path_km / 200,000 km/s
 |---|---|---|---|
 | Loopback, same host | — | — | 25-50 us |
 | Same rack | ~10 m | ~0.1 us | 60-150 us |
-| Same AZ | 1-2 km | ~20 us | 0.15-0.5 ms |
+| Same AZ | 1-2 km | 10-20 us | 0.15-0.5 ms |
 | Cross-AZ, same region | 5-100 km | 0.05-1 ms | 0.5-2 ms |
 | `us-east-1` to `us-east-2` | ~1,050 km | 10.5 ms | 12-15 ms |
 | `us-east-1` to `us-west-2` | ~5,500 km | 55 ms | 60-70 ms |
-| `us-east-1` to `eu-west-1` | ~6,750 km | 67 ms | 68-80 ms |
+| `us-east-1` to `eu-west-1` | ~6,750 km | 67.5 ms | 68-80 ms |
 | `eu-west-1` to `ap-southeast-1` | ~15,500 km | 155 ms | 155-180 ms |
 | `us-east-1` to `ap-southeast-1` | ~21,000 km | 210 ms | 210-240 ms |
 
 Two things follow, and both are architectural rather than technical:
 
-1. **Observed RTT is already close to the floor on major routes.** `us-east-1` to `eu-west-1` measures 68-80ms against a 67ms floor. There is nothing left to optimize — no protocol, no compression, no faster NIC, no CDN, no amount of money. Hollow-core fibre pushes the propagation speed toward 99% of `c` and shaves perhaps 30%, and it exists on a handful of financial routes, not on your VPC peering.
+1. **Observed RTT is already close to the floor on major routes.** `us-east-1` to `eu-west-1` measures 68-80ms against a 67.5ms floor. There is nothing left to optimize — no protocol, no compression, no faster NIC, no CDN, no amount of money. Hollow-core fibre pushes the propagation speed toward 99% of `c` and shaves perhaps 30%, and it exists on a handful of financial routes, not on your VPC peering.
 2. **A synchronous cross-region call is a topology decision, not a performance bug.** If your 200ms p99 budget includes one round trip to Europe, 70ms — 35% of the entire budget — is spent before any code executes. The only fixes are topological: replicate the data, move the computation, or make the call asynchronous.
 
 ### 4.3 Budget Allocation Strategies
@@ -145,7 +146,7 @@ flowchart LR
     class hd train
 ```
 
-Note that `Redis` and `Pricing` are drawn as separate branches from the service: they are issued **in parallel**, so the path cost is `max(4 or 35, 45) = 45ms`, not their sum. That single decision is worth 39ms of budget and is invisible in a diagram that draws everything as one chain.
+Note that `Redis` and `Pricing` are drawn as separate branches from the service: they are issued **in parallel**, so the path cost is `max(4 + 35, 45) = 45ms`, not their sum. That single decision is worth 39ms of budget and is invisible in a diagram that draws everything as one chain.
 
 ### 5.2 Where the 200 Milliseconds Goes
 
@@ -174,14 +175,15 @@ SERIAL: four hops, each p99 = 40 ms
 
 PARALLEL: four hops, each p99 = 40 ms
     A |----40----|
-    B |--22--|                                             total p99 = MAX = 40 ms
-    C |------31------|                                     (looks like a 4x win)
+    B |--22--|                                             one request: MAX = 40 ms
+    C |------31------|                                     (take p99 across requests)
     D |----38----|
 
 BUT the max draws from the tail once PER LEAF:
-    P(all N leaves under their own p99) = 0.99^N
+    Each leaf independently meets its threshold with probability 0.99.
+    P(all N leaves at or below their thresholds) = 0.99^N
       N=1    99.0%      N=20    81.8%
-      N=5    95.1%      N=50    60.5%
+      N=4    96.1%      N=50    60.5%
       N=10   90.4%      N=100   36.6%   <- 63% of requests hit a slow leaf
 
     To hold a 99% chance that ALL 100 leaves are fast, each leaf needs
@@ -207,11 +209,11 @@ The worked example. Path: mobile client → CloudFront → API Gateway → check
 | 5 | Business logic, validation, mapping | 12 ms | CPU-bound; measured on a warm JIT |
 | 6a | Redis lookup (intra-AZ, pooled) | 4 ms | 95% of requests stop here |
 | 6b | Postgres query on cache miss, incl. pool acquire | 35 ms | Indexed, p99 including a 2ms acquire budget |
-| 7 | Pricing service gRPC call | 45 ms | Issued in parallel with 6; the max of this branch and 6b |
+| 7 | Pricing service gRPC call | 45 ms | Issued in parallel with 6; the max of this branch and the 39 ms data-access miss path |
 | 8 | Response serialization (30 KB JSON) | 6 ms | |
 | 9 | Service to gateway, network | 1 ms | |
 | 10 | Gateway egress + gzip | 4 ms | gzip level 4 on 30 KB, ~1.5ms; rest is proxy |
-| | **Allocated (serial path, with 6 and 7 in parallel)** | **82 ms** | `8+3+1+2+12+max(4or35, 45)+6+1+4` |
+| | **Allocated (serial path, with 6 and 7 in parallel)** | **82 ms** | `8+3+1+2+12+max(4+35, 45)+6+1+4` |
 | | GC and scheduler jitter reserve | 25 ms | One G1 mixed pause plus scheduling noise |
 | | Retained headroom (46%) | 93 ms | Unallocated. Do not spend it in the design review |
 | | **Total** | **200 ms** | |
@@ -237,7 +239,7 @@ Before your first line of handler code runs, the request has already consumed ti
 | JIT warmup | 0 | 3-10x slower for the first ~10,000 calls | Tiered compilation reaches C2 only after ~5,000-15,000 invocations of a method; visible in every deploy's p99 spike |
 | Connection pool acquire | 0-2 ms | up to the acquire timeout | See [`connection_pooling_deep_dive`](../connection_pooling_deep_dive/connection_pooling_deep_dive.md) |
 
-The arithmetic that surprises people: a **cold** cross-region HTTPS call at 70ms RTT costs DNS (say 40ms) + TCP (70ms) + TLS 1.3 (70ms) + request/response (70ms) = **250ms before the server does anything**. On TLS 1.2 it is 320ms. The same call on a pooled warm connection is 70ms. That 180ms delta is the entire justification for connection pooling to external services, and it is why a client library that opens a fresh connection per call is a latency bug, not a style issue.
+The arithmetic that surprises people: a **cold** cross-region HTTPS call at 70ms RTT costs DNS (say 40ms) + TCP (70ms) + TLS 1.3 (70ms) + request/response (70ms) = **250ms before adding server processing**, including 180ms of connection setup. On TLS 1.2 it is 320ms. The same call on a pooled warm connection is 70ms. That 180ms delta is the entire justification for connection pooling to external services, and it is why a client library that opens a fresh connection per call is a latency bug, not a style issue.
 
 ### 6.3 Deadline Propagation, Not Timeouts
 
@@ -288,7 +290,7 @@ Client SLO                                            200 ms
 Two arithmetic facts hide in that ladder:
 
 - **A retry lives inside its hop's allocation, not outside it.** Pricing gets 45ms total, so its per-attempt timeout is 20ms with a 5ms jittered backoff, giving `20 + 5 + 20 = 45`. Setting a 45ms attempt timeout *with* a retry silently doubles the hop to 95ms and blows the budget.
-- **Retries multiply downward.** Three tiers each retrying three times turns one leaf failure into 27 leaf requests. Cap total retry load with a retry budget (a token bucket allowing retries only up to ~10% of successful request volume) rather than per-call retry counts. See [`fault_tolerance_patterns`](../fault_tolerance_patterns/fault_tolerance_patterns.md).
+- **Retries multiply downward.** Three attempts at each of three tiers can produce 27 leaf requests. Cap total retry load with a retry budget (a token bucket allowing retries only up to ~10% of successful request volume) rather than per-call retry counts. See [`fault_tolerance_patterns`](../fault_tolerance_patterns/fault_tolerance_patterns.md).
 
 ### 6.5 What to Cut When the Budget Is Overspent
 
@@ -333,12 +335,12 @@ histogram_quantile(0.99,
 
 # Better as an SLI: a ratio of countable events. Aggregates by simple addition,
 # composes with the error budget, and needs no percentile machinery at all.
-sum(rate(http_server_request_duration_seconds_bucket{route="/checkout", le="0.2"}[30d]))
+sum(increase(checkout_slo_good_requests_total[30d]))
   /
-sum(rate(http_server_request_duration_seconds_count{route="/checkout"}[30d]))
+sum(increase(checkout_slo_valid_requests_total[30d]))
 ```
 
-The second form requires that `0.2` is an actual bucket boundary in your histogram. Choose bucket boundaries to include your SLO thresholds — a histogram whose nearest buckets are 0.1 and 0.25 cannot measure a 200ms SLO, and this is a configuration decision made once, at instrumentation time, that is painful to change later because it invalidates history.
+Increment the valid counter for each valid checkout request. Also increment the good counter if its status is below 500 and duration is strictly less than 0.2 seconds. A histogram bucket with `le="0.2"` includes observations at exactly 0.2 seconds.
 
 ### 6.7 Where Latency Budgets Meet Error Budgets
 
@@ -384,7 +386,7 @@ That single definition makes latency and availability spend the *same* budget, w
 | Loose timeouts | Fewer errors under transient slowness | Threads and connections held; a stuck dependency takes the whole tier |
 | Deadline propagation | Downstream can reject doomed work early | Requires every client and framework in the path to honour it |
 | Regional read replica | Removes 60-210ms of physics | Replication lag becomes a correctness concern |
-| Cache with 95% hit rate | Mean drops hard | p99 unchanged — it lives entirely in the 5% miss path |
+| Cache with 95% hit rate | Mean drops hard | If every miss is slower than every hit, overall p99 is the miss p80 |
 | Degrade past a sub-deadline | Bounded worst case by construction | Requires product agreement on partial results |
 | Threshold-ratio SLI | Aggregates, composes with error budget | Bucket boundaries fixed at instrumentation time |
 | Percentile SLI | Familiar, one number | Does not aggregate across instances or windows |
@@ -459,7 +461,7 @@ resilience4j:
 
 **Impact of the fix**: the same degraded-replica event three months later produced 71 seconds of elevated errors on one route and no cascade.
 
-**A 95% cache hit rate did nothing for p99.** A catalog service added Redis, hit rate reached 95%, mean latency fell from 180ms to 22ms, and the team declared victory. p99 was unchanged at 840ms, because p99 *is* the miss path — at a 95% hit rate the 99th percentile request is a miss by definition. Worse, the miss path got slower: the cache had absorbed enough load that the origin's connection pool had been downsized, so misses now queued. **A cache improves the mean; only a cache with a hit rate above the SLO percentile improves that percentile.** To move p99 you need 99%+ hits, or you need to fix the miss path.
+**A 95% cache hit rate did nothing for p99.** A catalog service added Redis, hit rate reached 95%, mean latency fell from 180ms to 22ms, and the team declared victory. The p99 stayed at 840 ms. In this case every miss was slower than every hit, so the 99th percentile request fell in the miss path. Worse, the miss path got slower: the cache had absorbed enough load that the origin's connection pool had been downsized, so misses now queued. A cache improves the mean when hits save time. To move p99 you need 99%+ hits when the target latency is below every miss. At a fixed hit rate of 95%, either the miss p80 meets your budget or you need to fix the miss path.
 
 <!-- clip rare-miss-decides-the-p99 -->
 
@@ -467,7 +469,7 @@ resilience4j:
 
 <!-- clip one-bad-pod-lost-in-the-average -->
 
-**Budgeted the fan-out on the leaf's p99.** A search service fanned out to 60 shards and budgeted 40ms because each shard's p99 was 40ms. Measured end-to-end p99 was 310ms. With 60 leaves, only `0.99^60 = 55%` of requests have every shard inside its own p99, so 45% hit at least one slow shard and the fan-out's p99 tracked the leaf's p99.983 (`0.99^(1/60) = 0.99983`), not its p99. The fix was hedging — reissue to a replica at the 40ms mark — which brought p99 to 62ms for a 4% increase in leaf load. See [`tail_latency_and_fan_out`](../tail_latency_and_fan_out/tail_latency_and_fan_out.md).
+**Budgeted the fan-out on the leaf's p99.** A search service fanned out to 60 shards and budgeted 40ms because each shard's p99 was 40ms. Measured end-to-end p99 was 310ms. If all 60 shards independently meet their threshold 99% of the time, only `0.99^60 = 55%` of requests meet all 60 thresholds, so 45% hit at least one slow shard and the fan-out's p99 tracked the leaf's p99.983 (`0.99^(1/60) = 0.99983`), not its p99. The fix was hedging — reissue to a replica at the 40ms mark — which brought p99 to 62ms for a 4% increase in leaf load. See [`tail_latency_and_fan_out`](../tail_latency_and_fan_out/tail_latency_and_fan_out.md).
 
 **Put a cross-region call in a 150ms budget.** A team moved a fraud vendor from a US endpoint to the vendor's EU endpoint for data-residency reasons. Nobody recomputed the budget: the call went from a 12ms p99 to 79ms, of which 67ms is the physics floor between `us-east-1` and `eu-west-1`. p99 went from 118ms to 191ms against a 150ms SLO and stayed there through two sprints of profiling, because there was nothing in the code to find. The eventual fix was a regional deployment of the calling service — a topology change, which is the only category of fix that works against physics.
 
@@ -503,12 +505,12 @@ For a hop to contribute its p99 to a given request, that request must be unlucky
 **Q: Why is parallel composition a maximum, and why does that make fan-out dangerous?**
 **Short:** A request needing all N parallel responses finishes with the slowest, so it draws from the tail once per leaf rather than once per request.
 
-If every leaf must return, the request time is `max(t_i)`, which looks like a huge win over the sum — four 40ms calls in parallel cost 40ms instead of 160ms. The danger is in the tail. If each leaf has a 1% chance of exceeding its own p99, the probability that all N are fast is `0.99^N`: 90% at ten leaves, 82% at twenty, 37% at a hundred. So a 100-way fan-out's p99 corresponds to the leaf's p99.99, which is the most expensive number in any system to hold. The mitigations are hedged requests, tail-tolerant replication and reducing the fan-out width; the full treatment is in the tail-latency module. The budgeting rule is simple: never budget a fan-out at the leaf's p99.
+If every leaf must return, the request time is `max(t_i)`, which looks like a huge win over the sum — four 40ms calls in parallel cost 40ms instead of 160ms. The danger is in the tail. If each leaf independently has a 1% chance of exceeding its threshold, the probability that all N are fast is `0.99^N`: 90% at ten leaves, 82% at twenty, 37% at a hundred. So a 100-way fan-out's p99 corresponds to the leaf's p99.99, which is the most expensive number in any system to hold. The mitigations are hedged requests, tail-tolerant replication and reducing the fan-out width; the full treatment is in the tail-latency module. The budgeting rule is simple: never budget a fan-out at the leaf's p99.
 
 **Q: How much latency does physics charge between us-east-1 and eu-west-1, and can you engineer it away?**
 **Short:** About 67ms round trip at the speed of light in fibre, and no protocol, hardware, or CDN can recover it because the medium sets the floor.
 
-Light moves at roughly 200,000 km/s in silica fibre, about 200km per millisecond one way, so the round-trip floor is about 1ms per 100km of fibre. Real cable routes run 1.2 to 1.5 times the great-circle distance, and the Ashburn-Dublin great circle is about 5,525km, giving roughly 6,750km of fibre and a 67ms floor. Observed RTT is 68-80ms, so the route is already at physics — there is nothing left to optimize. Hollow-core fibre and microwave links beat it by changing the medium, but by tens of percent, on a handful of financial routes, at enormous cost. The only real fixes are topological: replicate the data closer, move the computation, or make the call asynchronous. That is why a synchronous cross-region call inside a 200ms budget is an architecture decision, not a performance bug.
+Light moves at roughly 200,000 km/s in silica fibre, about 200km per millisecond one way, so the round-trip floor is about 1ms per 100km of fibre. Real cable routes run 1.2 to 1.5 times the great-circle distance, and the Ashburn-Dublin great circle is about 5,525km, giving roughly 6,750km of fibre and a 67.5ms floor. Observed RTT is 68-80ms, so the route is already at physics — there is nothing left to optimize. Hollow-core fibre and microwave links beat it by changing the medium, but by tens of percent, on a handful of financial routes, at enormous cost. The only real fixes are topological: replicate the data closer, move the computation, or make the call asynchronous. That is why a synchronous cross-region call inside a 200ms budget is an architecture decision, not a performance bug.
 
 **Q: How do you decompose a 200ms p99 SLO into per-hop budgets?**
 **Short:** Subtract the physics and connection floor first, allocate the remainder by criticality, then hold back 25-30% as named headroom.
@@ -536,9 +538,9 @@ Take 9,890 requests at 10ms and 110 at 10 seconds. The mean is 120ms, which pass
 If instance A serves 10 rps with a p99 of 1 second and instance B serves 1,000 rps with a p99 of 20ms, their averaged p99 of 510ms describes neither instance nor the fleet. The failure is not merely imprecise, it is systematically blind to exactly the case you care about: one bad pod out of eighty, serving 1.25% of traffic at eleven seconds, disappears completely into an averaged panel while customers on that pod complain for weeks. The correct computation sums the histogram buckets across instances first and takes the quantile of the summed distribution — in Prometheus, `histogram_quantile(0.99, sum by (le) (rate(..._bucket[5m])))`. Better still, use a threshold ratio, which needs no percentile machinery because counters simply add.
 
 **Q: What latency have you already spent before your handler runs?**
-**Short:** DNS, TCP handshake, TLS handshake and the first byte, which on a cold cross-region connection totals roughly 250ms before any code executes.
+**Short:** A cold call budgets 180 ms for setup and another 70 ms for the request and response on this route.
 
-On a warm pooled connection almost all of it is zero and you pay only the one round trip carrying the request. Cold is a different system: DNS resolution 20-120ms, TCP handshake one RTT, TLS 1.3 handshake another RTT — TLS 1.2 costs two — and then the request itself. At a 70ms cross-region RTT that is roughly 250ms on TLS 1.3 and 320ms on 1.2, entirely outside your budget. Add a Java Lambda cold start at 400ms to 6 seconds, or JIT warmup making the first ten thousand or so calls 3-10x slower until C2 compiles the hot paths, and a deploy's p99 spike stops being mysterious. This arithmetic is the whole justification for connection pooling to external services: a client that opens a fresh connection per call is a latency bug of about 180ms, not a style preference.
+On a warm pooled connection almost all of it is zero and you pay only the one round trip carrying the request. Cold is a different system: DNS resolution 20-120ms, TCP handshake one RTT, TLS 1.3 handshake another RTT — TLS 1.2 costs two — and then the request itself. At a 70ms cross-region RTT that is roughly 250ms on TLS 1.3 and 320 ms on TLS 1.2, before adding server processing. Add a Java Lambda cold start at 400ms to 6 seconds, or JIT warmup making the first ten thousand or so calls 3-10x slower until C2 compiles the hot paths, and a deploy's p99 spike stops being mysterious. This arithmetic is the whole justification for connection pooling to external services: a client that opens a fresh connection per call is a latency bug of about 180ms, not a style preference.
 
 **Q: Your budget is overspent by 60ms — what do you do, in order?**
 **Short:** Delete unnecessary work first, then parallelize independent hops, then batch, cache, precompute, degrade, and only last move data or relax the SLO.
@@ -556,9 +558,9 @@ Write `good = status < 500 AND duration < 200ms` over `valid = all requests you 
 The arithmetic is `20 + 5 + 20 = 45`. The mistake people make is setting the per-attempt timeout to the full 45ms and enabling a retry, which silently makes the hop cost 95ms and blows the budget from a config file that looks reasonable. Exponential backoff usually does not fit inside a tight hop at all — there is no room to back off within 45ms — so use a small jittered fixed delay or no retry. The second-order problem is amplification: three tiers each retrying three times turns one leaf failure into 27 leaf requests, and four tiers gives 81, which converts a brief blip into an outage. Cap it with a retry budget — a token bucket allowing retries only up to about 10% of successful request volume — rather than trusting per-call retry counts.
 
 **Q: A cache gets a 95% hit rate and the mean drops from 180ms to 22ms — what happened to p99?**
-**Short:** Nothing, because at a 95% hit rate the 99th percentile request is a cache miss by definition, so p99 still lives entirely in the miss path.
+**Short:** At a 95% hit rate, the overall p99 falls at the miss p80 if all misses are slower than all hits.
 
-The percentile you improve is bounded by the hit rate: a 95% hit rate can move p90 and p95, and cannot touch p99. To improve p99 you need a hit rate above 99%, or you have to fix the miss path itself. Worse, caching often makes the miss path slower: with 95% of load absorbed, the origin's pool gets downsized or its buffer cache cools, so the rare miss now queues or reads from disk. Teams routinely ship a cache, celebrate the mean, and discover months later that the SLO — which is a percentile — never moved. The budgeting discipline is to write the miss path as its own line item at its own p99 and check whether the SLO survives it, because that is the request the SLO is actually about.
+With all hits below all misses, the overall p99 sits four percentage points into the 5% of requests that miss. That puts it at the miss p80. Worse, caching often makes the miss path slower: with 95% of load absorbed, the origin's pool gets downsized or its buffer cache cools, so the rare miss now queues or reads from disk. Teams routinely ship a cache, celebrate the mean, and discover months later that the SLO — which is a percentile — never moved. The budgeting discipline is to write the miss path as a separate budget line and measure the overall percentile on real traffic.
 
 **Q: Where does time spent waiting for a pooled connection go in a latency budget?**
 **Short:** Pool wait is inside your handler but outside the database span, so give it its own budget line and measure it, or a full pool looks like a slow database.
@@ -700,16 +702,16 @@ private Duration budget(Instant deadline, long allocationMs) {
 | Auth | 84 ms | 1.4 ms | Local JWT verify, cached JWKS |
 | Tenant config | 22 ms | 0.2 ms | 60s in-process cache |
 | Elasticsearch | 96 ms | 96 ms | — |
-| Pricing + inventory | 209 ms serial | 60 ms | Parallel, plus a 60ms degrade sub-deadline |
+| Pricing + inventory | 209 ms serial | 61 ms | Parallel, with a 60 ms pricing sub-deadline and 61 ms for inventory |
 | Assembly + serialization | 71 ms | 18 ms | Sparse fieldsets |
 | Gateway egress | 6 ms | 4 ms | Smaller payload |
-| **Allocated** | **497 ms** | **188.6 ms** | |
-| Jitter reserve | — | *(inside the 188.6)* | |
-| Headroom | — | 11 ms | **Too thin** |
+| **Allocated** | **497 ms** | **189.6 ms** | |
+| Jitter reserve | — | *(inside the 189.6)* | |
+| Headroom | — | 10.4 ms | **Too thin** |
 
-188.6ms against a 200ms SLO leaves 11ms of headroom — under 6%, against the 25-30% the budget discipline asks for. The team took one more step rather than declaring victory: Elasticsearch's 24-shard fan-out was budgeted at the shard p99, which §5.3 says is wrong. Adding hedged shard requests at 40ms brought the Elasticsearch line from 96ms to 51ms for a 5% increase in shard load, giving **143.6ms allocated and 56ms of headroom, 28%**.
+189.6ms against a 200ms SLO leaves 10.4ms of headroom — under 6%, against the 25-30% the budget discipline asks for. The team took one more step rather than declaring victory: Elasticsearch's 24-shard fan-out was budgeted at the shard p99, which §5.3 says is wrong. Adding hedged shard requests at 40ms brought the Elasticsearch line from 96ms to 51ms for a 5% increase in shard load, giving **144.6ms allocated and 55.4ms of headroom, about 28%**.
 
-**Step 5 — Enforcement, so it stays fixed.** Deadlines propagated from the gateway; per-hop timeouts derived from the table above; the k6 suite given per-hop thresholds that fail the build; the SLI redefined as a threshold ratio (`status < 500 AND duration < 0.2` over valid requests) with `0.2` added as an explicit histogram bucket boundary; and an alert on any hop exceeding its allocation, not only on the end-to-end SLO.
+**Step 5 — Enforcement, so it stays fixed.** Deadlines propagated from the gateway; per-hop timeouts derived from the table above; the k6 suite given per-hop thresholds that fail the build; the SLI redefined as a threshold ratio (`status < 500 AND duration < 0.2` over valid requests) with separate counters for good and valid requests; and an alert on any hop exceeding its allocation, not only on the end-to-end SLO.
 
 **Result.** p99 640ms → **151ms**. 30-day SLI 91.2% → **99.71%**, above the 99.5% target with budget left to spend. Error-budget burn moved from an empty budget after two days to 58% of the window's allowance, which is a healthy number — a service that never burns budget is over-provisioned.
 

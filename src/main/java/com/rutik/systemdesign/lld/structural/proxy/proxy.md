@@ -21,7 +21,7 @@ Provide a surrogate or placeholder for another object to control access to it â€
 
 **Why it matters**: Proxies are ubiquitous in frameworks â€” Spring's `@Transactional` and `@Cacheable` use dynamic proxies; Hibernate's lazy loading uses proxies to defer database queries; JavaScript's built-in `Proxy` object, which Vue 3 uses for reactivity, intercepts every property read and write on a target object. Understanding proxies explains how many "magic" framework features work.
 
-**Key insight**: Proxy and Decorator are structurally identical (both wrap and delegate), but their intent differs. Proxy controls access to the real subject; Decorator adds new behavior. A proxy always has a reference to the real object it controls; a Decorator may be composed without knowing the final component.
+**Key insight**: Proxy and Decorator are structurally identical (both wrap and delegate), but their intent differs. Proxy controls access to the real subject; Decorator adds new behavior. A virtual proxy can load its subject on the first call that needs it.
 
 ---
 

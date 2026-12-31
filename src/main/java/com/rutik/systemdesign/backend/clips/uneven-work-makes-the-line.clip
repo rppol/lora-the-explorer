@@ -9,7 +9,7 @@ lA text 0.8,2.6 left "server A, busy 80% of the time"
 lB text 0.8,10.2 left "server B, busy 80% of the time"
 gA cells 10.95,5.6 grey "_" side=209 tall=2
 gB cells 10.95,13.2 grey "_" side=209 tall=2
-B1 bar 21,21.8 green hidden w=130 35/210 "A: average time" "35 ms"
+B1 bar 21,21.8 green hidden w=130 30/210 "A: average time" "30 ms"
 B2 bar 21,23.8 red hidden w=130 210/210 "B: average time" "210 ms"
 lg text 0.8,26 left "the longer the block, the more work it is"
 lh text 0.8,27.9 left "blue: a job, purple: a long one, orange: a job that waits"
@@ -57,7 +57,7 @@ b15 cells 1.70,13.2 blue hidden "_" side=3 tall=24
 b16 cells 1.70,13.2 blue hidden "_" side=3 tall=24
 BL cells 7.60,13.2 purple hidden "_" side=126 tall=24
 
-> Two servers get jobs at the same rate. The jobs of A are all about equally long.
+> Two servers get jobs at the same rate. The jobs of A are all equally long.
 quote Same lambda. Same S. Same rho. Same hardware.
 quote Both run at `ρ = 0.8` with `S = 10ms`
 quote deterministic work (fixed-size hash + fixed-size write)
@@ -196,8 +196,8 @@ move b12 15.45,13.2
 paint b12[0] orange
 expect 10 b3+b4+b5+b6+b7+b8+b9+b10+b11+b12 orange
 
-> So with the same load, a job takes 35 ms at A and 210 ms at B on average.
-quote Wq = (0.8/0.2) * ((1 + 0.25)/2) * 10 = 4 * 0.625 * 10 = 25 ms R = 35 ms
+> So with the same load, a job takes 30 ms at A and 210 ms at B on average.
+quote Wq = (0.8/0.2) * ((1 + 0)/2) * 10 = 4 * 0.5 * 10 = 20 ms R = 30 ms
 quote Wq = (0.8/0.2) * ((1 + 9)/2) * 10 = 4 * 5.0 * 10 = 200 ms R = 210 ms
 show B1
 then show B2

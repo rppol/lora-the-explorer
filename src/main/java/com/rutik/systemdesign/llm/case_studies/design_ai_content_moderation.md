@@ -120,8 +120,8 @@ flowchart TD
     gw --> pre["Pre-Processing Layer\ntext normalization · language detection (fastText, under 1ms) · PII redaction"]
     pre --> t1["Tier 1: Fast Classifier\nDistilBERT multi-label · under 10ms · handles 80% of decisions"]
     t1 --> conf{"Tier 1\nconfidence?"}
-    conf -->|"high-confidence SAFE\nscore under 0.05,\nconf over 0.95 (65%)"| pub(["PUBLISH immediately\nlog decision"])
-    conf -->|"high-confidence VIOLATION\nscore over 0.95,\nconf over 0.95 (15%)"| act["ACTION immediately\nremove / warn / restrict\nuser notified + appeal link"]
+    conf -->|"high-confidence SAFE\nscore under 0.05,\nconf 0.95 or more (65%)"| pub(["PUBLISH immediately\nlog decision"])
+    conf -->|"high-confidence VIOLATION\nscore over 0.95,\nconf 0.95 or more (15%)"| act["ACTION immediately\nremove / warn / restrict\nuser notified + appeal link"]
     conf -->|"borderline 0.4–0.95 (15%)\npublished with under-review flag"| t2["Tier 2: LLM Judge\nClaude Sonnet 5.5 / gpt-6-luna + policy prompt · 500ms–2s"]
     pub -.->|"async spot-check (1% sample)"| t2
     t2 --> t2conf{"LLM\nconfidence?"}
@@ -133,7 +133,7 @@ flowchart TD
     fb -.->|"retrained classifier"| t1
     fb -.->|"updated policy prompt"| t2
 
-    appeal([User contests decision]) --> arev["Appeals\nindependent human reviewer\nverdict: uphold / overturn (restore + trust score up)"]
+    appeal([User contests decision]) --> arev["Appeals\nTier 2 re-run auto-restores when safe at 0.85\notherwise independent human reviewer\nverdict: uphold / overturn (restore + trust score up)"]
     arev -->|"high-value training signal"| fb
 
     scan["Retroactive Scanning (nightly batch)\nre-scan last 7 days · 700M posts · latest model version"] -.-> t1
@@ -375,7 +375,10 @@ FIX: the cascade, with the Section 2 tier split
   Tier 2: 15M posts at 180 ms, $0.185/1K
   Tier 3:  5M posts queued for humans (costed in Section 10)
 
-  Blended latency: 0.80 x 8 ms + 0.15 x 180 ms = 6.4 + 27.0 = 33.4 ms
+  Take 8 ms and 180 ms as mean end-to-end times of the Tier 1 and Tier 2 paths
+  (the Tier 2 time includes its Tier 1 call). They are modeled means, not p50s.
+  Automated outcomes: (0.80 x 8 ms + 0.15 x 180 ms) / 0.95 = 35.2 ms mean.
+  Overall mean: 33.4 ms + 0.05 x mean latency for the human path.
   Blended AI cost: 0.80 x $0.00034 + 0.15 x $0.185 = $0.028 per 1K items
                    vs $0.185/1K for all-Tier-2: an 85% reduction
 ```
@@ -399,8 +402,12 @@ community_type]` outputs an adjustment in [-0.4, +0.3] that is added to the base
 
 ```
 "I'll kill you" in a gaming community:   0.85 base - 0.40 = 0.45 -> borderline -> Tier 2
-"I'll kill you" in political discussion: 0.85 base + 0.05 = 0.90 -> high-confidence violation
+"I'll kill you" in political discussion: 0.85 base + 0.05 = 0.90 -> Tier 2
 ```
+
+These scores assume the phrase sits in a post of 20 characters or more. `classify` auto-allows a
+shorter post, such as the bare 13-character phrase, before it scores it.
+
 ### 4.4 False Positive Minimization
 
 Over-moderation is not a cosmetic error. Removed legitimate posts drive churn, fall hardest on
@@ -416,9 +423,9 @@ audit of a random sample, which is the only way to get a real FP rate.
 
 Five mechanisms keep FP under 1%:
 
-1. **Asymmetric thresholds.** Auto-remove only above 0.95 confidence; auto-pass from 0.80. More
-   traffic reaches Tier 2 (cost), but fewer legitimate posts are auto-removed.
-2. **Category thresholds.** Hate speech 0.97 (FPs silence discussion of discrimination); spam 0.90
+1. **Default Tier 1 thresholds.** Auto-allow when all scores are below 0.05. Auto-remove when
+   the top score exceeds 0.95. Both require confidence of at least 0.95.
+2. **Category threshold overrides.** Hate speech 0.97 (FPs silence discussion of discrimination); spam 0.90
    (cheap to repost); CSAM and violent threats 0.80 (FNs are catastrophic, so accept more FPs).
 3. **Two-model agreement.** Auto-removal requires DistilBERT and an XLM-RoBERTa trained on a
    different data split to both score > 0.95; disagreement goes to Tier 2. Independent errors
@@ -448,15 +455,15 @@ Flow:
 
 Volumes (100M posts/day, ~15% actioned = ~15M):
   Appeal rate 3% of actioned content         = ~450K appeals/day
-  Auto-resolved by the Tier 2 re-run (30%)   = 135K, 6-minute median
-  Human-reviewed                             = 315K, 18-hour median, 5 min each
+  Auto-restored by the Tier 2 re-run (10%)  = 45K, 6-minute median
+  Human-reviewed                           = 405K, 18-hour median, 5 min each
+  Restored after human review              = 9K
   Restoration rate                           = ~12% of all appeals
   Overturn target 10-15%: lower suggests rubber-stamping, higher a bad model;
   a hate_speech overturn rate > 20% triggers retraining for that category
 ```
 
-Auto-resolution rate (30%) and restoration rate (12%) are different metrics. Conflating them is how
-a design ends up claiming "34% auto-restored" next to a "10-15% overturn target".
+The modeled 54,000 restorations include 45,000 automatic and 9,000 human decisions.
 
 ```python
 from __future__ import annotations
@@ -617,7 +624,7 @@ resolves confidently becomes a Tier 1 training example. That is the lever behind
 | Multi-language strategy | Hybrid (dedicated + multilingual) | Single multilingual model | Tier A languages get best quality; manageable complexity at 7 models |
 | False positive target | < 1% (aggressive) | < 3% | Platform differentiation. Note there is no published "industry standard" FP rate and no public study linking an FP rate to a DAU delta — set this target from your own retention experiments, not from a number you read somewhere |
 | LLM for Tier 2 | Claude Sonnet 5.5 + gpt-6-luna | Self-hosted open-weights guard model (e.g. Llama Guard 4 12B) | Reasoning quality matters for nuance; self-hosting saves cost but loses rapid model improvement |
-| Appeals auto-resolution | AI pre-screening (30% auto-resolved) | All appeals to humans | Cost savings of $82M/year; auto-overturn only with > 0.90 confidence |
+| Appeals auto-resolution | AI pre-screening (10% auto-restored) | All appeals to humans | Saves about $27M/year in human review time at the modeled rate. Auto-restore requires a safe verdict at 0.85 confidence or above. |
 | Audit log storage | Append-only cloud storage (S3) | Relational database | 200GB/day writes; S3 is 10x cheaper at this scale; relational cannot handle volume |
 | Retroactive scanning | Nightly batch rescan of 7-day window | No retroactive scanning | Catches evolving threats and model improvements; batch API pricing is 50% cheaper |
 | Content held vs published | Configurable per community | Platform-wide policy | Gaming community tolerates more; parenting community wants pre-publish gate |
@@ -798,7 +805,7 @@ Tier 3 humans: 5M/day, 30% removed by AI pre-screening = 3.5M reviews
   x 90 s = 87,500 reviewer-hours/day x $18/h = $1,575,000/day
   At 6 productive hours per shift: ~14,600 reviewer shifts per day
 
-Appeals: 450K/day, 30% auto-resolved; 315K x 5 min = 26,250 h x $20/h = $525,000/day
+Appeals: 450K/day, 10% auto-restored. 405K x 5 min = 33,750 h x $20/h = $675,000/day
 
 Retroactive scan: 700M posts nightly on Tier 1 (spare GPU capacity); ~2% (14M)
   re-judged on gpt-6-luna via the Batch API at 50% off:
@@ -809,28 +816,28 @@ Infrastructure: Kafka $500, PostgreSQL $300, S3 audit (200 GB/day) $15,
 ```
 
 ```mermaid
-pie title Total daily moderation cost, $2,116,612/day ($773M/year)
+pie title Total daily moderation cost, $2,266,612/day ($827M/year)
     "Tier 3 human review" : 1575000
-    "Appeals handling" : 525000
+    "Appeals handling" : 675000
     "Tier 2 LLM judge" : 13463
     "Retroactive scan" : 1300
     "Infrastructure" : 1815
     "Tier 1 GPU" : 34
 ```
 
-Humans are 99.2% of the bill; the AI tiers are a rounding error.
+Humans are 99.3% of the bill; the AI tiers are a rounding error.
 
 ```
-Per decision: all-in $2,116,612 / 100M = $0.021 per post
+Per decision: all-in $2,266,612 / 100M = about $0.023 per post
   AI only ($34 + $13,463 + $1,300 + $1,815 = $16,612) = $0.00017 per post
-  Per human review: $2,100,000 / 3.815M = $0.55
+  Per human review: $2,250,000 / 3.905M = about $0.58
 
 The lever: cutting Tier 3 by 1 point of traffic (1M posts, 700K reviews after
   pre-screening) saves 700K x 1.5 min / 60 x $18 = $315K/day = $115M/year.
   Moving Tier 1 absorption from 80% to 85% is worth $100M+/year.
 
 Fully human baseline: 100M x 90 s = 2.5M reviewer-hours/day x $18 = $45M/day
-  = $16.4B/year; the cascade costs $773M/year, a 95.3% reduction
+  = $16.4B/year; the cascade costs about $827M/year, a 95.0% reduction
 ```
 
 Scaling scenarios:

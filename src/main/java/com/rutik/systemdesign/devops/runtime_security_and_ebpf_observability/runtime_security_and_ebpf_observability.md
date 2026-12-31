@@ -585,12 +585,12 @@ base_syscalls:
 
 A sample metrics snapshot in the [Falco docs on dropped events](https://falco.org/docs/troubleshooting/dropping/) shows `falco.evts_rate_sec` 93,345 on `falco.host_num_cpus` 96, so 93,345 / 96 = **972 events/s per CPU**, just under the comfort line. The same snapshot gives average kernel-side program times of 194 ns for `sys_enter` and 205 ns for `sys_exit`. Using those as an illustration (kernel-side BPF time only, not userspace rule evaluation):
 
-| Load | Kernel cost of one syscall, entry plus exit | Kernel-side CPU share |
+| Assumed syscalls/s per CPU | Kernel cost of one syscall, entry plus exit | Estimated kernel-side CPU share |
 |------|----------------------|----------------------|
-| 972 events/s per CPU | 194 + 205 = 399 ns | 972 x 399 ns = 0.39 ms per second = **0.04% of a CPU** |
-| 164,000 events/s per CPU | 399 ns | 164,000 x 399 ns = 65 ms per second = **6.5% of a CPU** |
+| 972 | 194 + 205 = 399 ns | 972 x 399 ns = 0.39 ms per second = **0.04% of a CPU** |
+| 164,000 | 399 ns | 164,000 x 399 ns = 65 ms per second = **6.5% of a CPU** |
 
-The table counts one full syscall for each event, so it is an upper estimate: when the entry and the exit count as two events, the share is about half. The kernel-side cost is small at normal rates; the real risk is **userspace backpressure**: slow rules or heavy outputs on the single-threaded engine fill the ring buffer and cause drops. That is why the docs list "audit and optimise Falco rules" next to buffer tuning.
+The table shows two assumed syscall rates. To estimate CPU use from a Falco snapshot, multiply each hook’s own run rate by its mean time and add the costs. The kernel-side cost is small at normal rates; the real risk is **userspace backpressure**: slow rules or heavy outputs on the single-threaded engine fill the ring buffer and cause drops. That is why the docs list "audit and optimise Falco rules" next to buffer tuning.
 
 <!-- clip full-ring-buffer-loses-the-attackers-event -->
 

@@ -21,7 +21,7 @@ Design an ATM (Automated Teller Machine) system that supports:
 - Withdrawals with denomination-aware cash dispensing
 - Deposits, balance inquiries, and fund transfers
 - Transaction receipts and an auditable transaction history with rollback capability
-- Clean state management so invalid transitions (e.g., withdraw without a card) are silently rejected
+- Clean state management so invalid transitions (e.g., withdraw without a card) print a message and leave the state unchanged
 
 The system must be extensible to support multi-currency ATMs, network timeouts, and card-skimming detection.
 
@@ -50,7 +50,7 @@ stateDiagram-v2
     OUT_OF_CASH --> IDLE : refillCash() by technician
 ```
 
-Five states: `ejectCard()` and three wrong PIN attempts always fall back to `IDLE`, `processTransaction()` forks to `OUT_OF_CASH` the instant the cassette empties, and `OUT_OF_CASH` rejects every *customer* action — only `ATMContext.refillCash()`, a technician action deliberately kept off the `ATMStateHandler` interface, returns the machine to `IDLE`. The table below is the authoritative version this diagram mirrors.
+Five states: `ejectCard()` returns to `IDLE` from states that accept it, and three wrong PIN attempts return `CARD_INSERTED` to `IDLE`, `processTransaction()` forks to `OUT_OF_CASH` the instant the cassette empties, and `OUT_OF_CASH` rejects every *customer* action — only `ATMContext.refillCash()`, a technician action deliberately kept off the `ATMStateHandler` interface, returns the machine to `IDLE`. The table below is the authoritative version this diagram mirrors.
 
 **Valid transitions summary:**
 
@@ -211,7 +211,7 @@ flowchart LR
 
 This is exactly the `Cash.canDispense()` / `Cash.dispense()` pair from the class diagram above, made concrete: the ATM never partially dispenses, so a pass that bottoms out with a nonzero remainder must reject the whole withdrawal rather than hand over an incomplete stack of notes.
 
-**Greedy is not exhaustive — and this is the interview trap.** A single high-to-low pass finds a valid combination only when the denominations are *canonical* (each note divides evenly into the ones above it, as US $100/$50/$20/$10 nearly is) **and** every needed note is in stock. Once note counts are finite, greedy rejects amounts that are genuinely dispensable: with one $50 and three $20s in the cassettes, `canDispense(60)` takes the $50 first, is left with $10 it cannot make, and returns `false` — even though three $20s pay it exactly. An exhaustive answer needs a bounded-knapsack DP or backtracking over `(denomination, count)` pairs; state the greedy limitation explicitly rather than letting the interviewer find it.
+**Greedy is not exhaustive — and this is the interview trap.** With unlimited stock, canonical denominations make greedy use the fewest notes for every payable amount. Finite stock can make the same pass miss a valid combination. Once note counts are finite, greedy rejects amounts that are genuinely dispensable: with one $50 and three $20s in the cassettes, `canDispense(60)` takes the $50 first, is left with $10 it cannot make, and returns `false` — even though three $20s pay it exactly. An exhaustive answer needs a bounded-knapsack DP or backtracking over `(denomination, count)` pairs; state the greedy limitation explicitly rather than letting the interviewer find it.
 
 ---
 
@@ -344,12 +344,12 @@ Every `Ctx->>St` call is dispatched to whichever `ATMStateHandler` is currently 
 **Q: Why is greedy, largest-denomination-first cash dispensing not a complete algorithm?**
 **Short:** With finite note counts, greedy can reject an amount that a different combination could pay exactly.
 
-Greedy works only when denominations are canonical *and* every needed note is still in stock; once note counts are finite, a single high-to-low pass can strand a nonzero remainder even though a different combination of the same cassettes pays the amount exactly. The example on this page: one $50 and three $20s in stock, `canDispense(60)` takes the $50 first, is left needing $10 it cannot make, and rejects — despite three $20s covering it precisely. The exhaustive fix is a bounded-knapsack DP or backtracking over `(denomination, count)` pairs. State this limitation before the interviewer finds it — it's the single most valuable thing to say out loud on this problem.
+With finite note counts, greedy can leave a remainder even when another combination pays the amount exactly. The example on this page: one $50 and three $20s in stock, `canDispense(60)` takes the $50 first, is left needing $10 it cannot make, and rejects — despite three $20s covering it precisely. The exhaustive fix is a bounded-knapsack DP or backtracking over `(denomination, count)` pairs. State this limitation before the interviewer finds it — it's the single most valuable thing to say out loud on this problem.
 
 **Q: `BankAccount.balance` is a `double` — what's the risk, and what's the fix?**
 **Short:** Binary floating point can't represent cents exactly, so balances drift after repeated debit/credit.
 
-Binary floating point cannot exactly represent values like 0.10 or 0.25, so a long sequence of debits and credits accumulates rounding error, and an equality check against an expected balance can eventually fail even though the "real" amounts match. The fix is `BigDecimal` with a fixed scale, or a `long` count of cents — the same fix `VendingMachine.java` and `OnlineBookingSystem.java` need for the identical shortcut. This page names the shortcut explicitly rather than hiding it, and repeating that observation unprompted is a cheap, easy interview point.
+Binary floating point cannot exactly represent values such as 0.10, so a long sequence of debits and credits accumulates rounding error, and an equality check against an expected balance can eventually fail even though the "real" amounts match. The fix is `BigDecimal` with a fixed scale, or a `long` count of cents — the same fix `VendingMachine.java` and `OnlineBookingSystem.java` need for the identical shortcut. This page names the shortcut explicitly rather than hiding it, and repeating that observation unprompted is a cheap, easy interview point.
 
 **Q: Why can only a technician's `refillCash()` exit `OUT_OF_CASH`, and why is that method kept off `ATMStateHandler`?**
 **Short:** Every customer action is rejected in `OUT_OF_CASH`; only a non-customer, non-interface call recovers it.
@@ -402,9 +402,9 @@ The dispensing algorithm's core step is "take as many notes of the highest remai
 The Follow-Up Extensions describe exactly this: `Cash` becomes `Map<Currency, Map<Integer, Integer>>` and `BankAccount.balance` becomes `Map<Currency, Double>` (ideally `BigDecimal`), plus a `CurrencyConverter` service for cross-currency transfers. None of this requires changing the `Transaction` interface's `execute()`/`rollback()`/`getReceipt()` contract — `WithdrawalTransaction`, `DepositTransaction`, `BalanceInquiryTransaction`, and `TransferTransaction` all still implement the same shape, they just now read/write a currency-keyed structure instead of a scalar. This is the payoff of the Command pattern's abstraction boundary: the *data* each transaction operates on can grow in dimensionality without the *interface* between `ATMStateHandler` and `Transaction` changing at all.
 
 **Q: How would you add network-timeout handling around `Transaction.execute()`?**
-**Short:** Wrap execute() in a timed `CompletableFuture` and call rollback() on timeout, guarded by idempotency keys.
+**Short:** Treat a timeout as an unknown result and reuse the same idempotency key for retries of the transaction.
 
-Wrapping `Transaction.execute()` in a `CompletableFuture` with a timeout lets the caller detect a hung network call to the bank's core system and react instead of blocking indefinitely; on timeout, the natural response is to call the same `rollback()` every transaction already implements, since the Command pattern's reversibility was built for exactly this kind of partial-failure recovery. The subtlety the page names explicitly: a timed-out call might have actually succeeded on the backend even though the response never arrived, so a naive retry could double-process the transaction — the fix is an idempotency key per transaction attempt, so a resubmission is recognized as "already done" rather than executed twice. Exposing a `NETWORK_ERROR` ATM state for the "please try again" message is the customer-facing half of the same fix.
+Apply a timeout to the wait for `Transaction.execute()`. If the wait expires, the backend may still have committed the transaction. Query its status or retry with the same idempotency key for that logical transaction so the backend can return the existing result. Reverse it only through a separate, confirmed reversal.
 
 **Q: In greedy ATM cash dispensing, what causes a withdrawal to be rejected outright rather than partially dispensed?**
 **Short:** The algorithm never hands over an incomplete stack of notes; a nonzero remainder rejects the whole request.

@@ -378,7 +378,7 @@ Chart: kube-prometheus-stack style, many dashboards and rules
 Release JSON, gzip-compressed:            720 KiB
 base64 expansion (x 4/3):                 720 x 4/3 = 960 KiB
 Secret metadata, labels:                  ~1 KiB
-Total:                                    ~961 KiB of a 1,024 KiB cap  -> ~94% used
+Counted Secret data:                       960 KiB of a 1,024 KiB cap  -> 93.75% used
 
 Add 80 KiB of compressed dashboards:      800 x 4/3 = 1,067 KiB  -> over the cap
 Result: upgrade fails, "Too long: must have at most 1048576 bytes"

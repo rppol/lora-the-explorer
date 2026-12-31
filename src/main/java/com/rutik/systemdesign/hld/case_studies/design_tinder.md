@@ -146,7 +146,7 @@ flowchart LR
 ### Request Flows
 1. **App open**: the client posts its location. The location service computes the user's S2 cell, maps it to a geoshard (§4.a), and upserts the user's document in that geoshard's index. If the geoshard changed, it deletes the document from the old one (§4.b).
 2. **Deck fetch**: the recs service maps the viewer's discovery circle to the geoshards that cover it, queries them in parallel for 200 candidates with hard filters, removes seen and blocked ids with the viewer's Bloom filter and block list, ranks, and returns 50 cards. The rest are cached as the next deck.
-3. **Swipe**: the swipe service validates the swipe, adds the target to the viewer's seen-set, appends a swipe event to the log keyed by the pair, writes the swiper's history row, and acknowledges. Match detection is asynchronous but fast (§4.d).
+3. **Swipe**: the swipe service validates the swipe, adds the target to the viewer's seen-set, appends a swipe event to the log keyed by the pair, and acknowledges. A log consumer writes the swiper's history row. Match detection is asynchronous but fast (§4.d).
 4. **Match**: the match detector, the single consumer for that pair's partition, applies the like to the pair state; if both sides now like each other and no match exists, it creates the match and emits a match event. Chat and notifications consume it.
 
 ### The Match Path End to End
@@ -273,7 +273,7 @@ public final class GeoshardMapper {
 }
 ```
 
-**Why not many tiny geoshards?** Tinder gives the arithmetic: "if the geoshard is 100 square miles, one query would need to hit 314 geoshards" for a 100-mile radius (the circle's area, pi x 100², is about 31,400 square miles). Fanning one deck request out to 314 searches wrecks P90 and P99 ([`../../backend/tail_latency_and_fan_out/tail_latency_and_fan_out.md`](../../backend/tail_latency_and_fan_out/tail_latency_and_fan_out.md)). **Why not a few huge ones?** Then each index is large again, and a dense city becomes a hot shard. The load-balanced Hilbert walk is the middle path: physically large geoshards where few people live, small ones in dense cities.
+**Why not many tiny geoshards?** A circle with a 100-mile radius covers about 31,416 square miles. With 100 square miles per shard, one deck request touches at least 315 shards. That fan-out raises P90 and P99 latency ([`../../backend/tail_latency_and_fan_out/tail_latency_and_fan_out.md`](../../backend/tail_latency_and_fan_out/tail_latency_and_fan_out.md)). **Why not a few huge ones?** Then each index is large again, and a dense city becomes a hot shard. The load-balanced Hilbert walk is the middle path: physically large geoshards where few people live, small ones in dense cities.
 
 ```mermaid
 flowchart LR
@@ -608,7 +608,7 @@ public void onUnlike(SwipeEvent e) {              // runs in the pair's single c
 | Decision | Option A | Option B | Choice and why |
 |---|---|---|---|
 | Discovery index layout | One global index | Geosharded indices balanced by load | **Geosharded.** Queries are bounded at 100 miles, and Tinder measured 20x more compute capacity after the change. |
-| Geoshard granularity | Many small geoshards | 40-100 load-balanced geoshards | **Load-balanced, coarse.** Small shards blow up query fan-out (314 shards for a 100-mile circle at 100 sq mi each). |
+| Geoshard granularity | Many small geoshards | 40-100 load-balanced geoshards | **Load-balanced, coarse.** Small shards blow up query fan-out (at least 315 shards for a 100-mile radius at 100 sq mi each). |
 | Cell system | Geohash | S2 | **S2.** Cells of similar area at one level (the largest is about 2x the smallest), a mature library, and Hilbert ordering for the balancing walk. |
 | Match detection | Read reverse like, then write | Pair-keyed conditional transition, serialized per pair | **Pair-keyed.** Read-then-write fails in both directions: zero matches or two. |
 | Swipe ack | After match detection | After the swipe is durable in the log | **After the log write.** Detection is fast and async; the user should not wait on it. |
@@ -828,7 +828,7 @@ Tinder started with one Elasticsearch index and five shards and kept adding repl
 Hilbert order keeps each shard geographically contiguous. Balancing load rather than area gives large shards in empty regions and small ones in dense cities, which avoids hot shards.
 
 **Q: Why not use many small geoshards?**
-**Short:** Query fan-out explodes: at 100 square miles per shard, a 100-mile radius covers about 314 shards, and tail latency grows with every parallel search.
+**Short:** A 100-mile radius touches at least 315 shards of 100 square miles each, so each deck request can fan out to hundreds of searches.
 
 Tinder found 40 to 100 geoshards globally balanced P50, P90 and P99 best. Fewer and the shards get big and hot; more and every deck request fans out too wide.
 

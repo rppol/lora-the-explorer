@@ -4,7 +4,7 @@ An eBay-style timed auction: many bidders, one item, one deadline. The problem l
 
 ## Intuition
 
-> **One-line analogy**: every bidder hands a sealed envelope with their maximum to an auctioneer, who then bids for each of them one step at a time, never revealing anyone's envelope. The visible price is "the second-best envelope plus one step".
+> **One-line analogy**: every bidder hands a sealed envelope with their maximum to an auctioneer, who then bids for each of them one step at a time, never revealing anyone's envelope. The price rises one step above the competing maximum, up to the winner's maximum. If the leader can cover the reserve, it sets a price floor.
 
 **Mental model**: an auction is one small piece of shared state (leader, leader's hidden maximum, visible price, end time) that many threads want to change, plus a clock that eventually freezes it. Everything else, listing, search, payment, shipping, is outside the class you are asked to design.
 
@@ -35,7 +35,7 @@ Design the core of an online auction service:
 ### Functional
 1. `list(auction)` registers an auction with start price, reserve, start and end time, increment policy and end policy
 2. `placeBid(requestId, auctionId, bidder, max)` accepts or rejects a bid and returns the new leader and price
-3. Proxy bidding: the visible price is the lower of the leader's maximum and the runner-up's maximum plus one increment; equal maxima keep the earlier bidder in the lead
+3. Proxy bidding raises the price by one step above the competing maximum, up to the leader's maximum. A reserve the leader can cover sets a price floor. Equal maxima keep the earlier bidder in the lead.
 4. Reject: bids before the start, bids at or after the end, bids below the minimum, bids by the seller, a leader lowering their own maximum
 5. Close at the end time: `SOLD` to the leader if the price reaches the reserve, else `UNSOLD`; closing happens exactly once
 6. A seller may cancel before the start or while there are no bids
@@ -186,7 +186,7 @@ classDiagram
 | Close as a rule evaluated on every call (`now < endTime`) plus a scheduler | Scheduler only | A late or crashed scheduler would otherwise let bids land after the end. The scheduler only makes sure the close event fires for auctions nobody touches |
 | End time exclusive (`now >= endTime` is closed) | Inclusive | One rule, no tie: a bid at 13:00:00.000 on an auction ending at 13:00:00.000 is rejected. Write the rule down; both sides of the boundary are tested in the demo |
 | Money as `long` cents | `double` dollars | `0.1 + 0.2 != 0.3`. The increment ladder adds small steps to large prices thousands of times |
-| Request-id map for idempotency | Trust the client not to retry | Mobile clients retry on timeout. Without the map, a retry is a second bid with a later timestamp, which loses ties it should have won |
+| Request-id map for idempotency | Trust the client not to retry | Mobile clients retry on timeout. The map returns the first result for the same request ID |
 | Append-only log of accepted bids | Store only current leader and price | The log gives replay, audit ("why did I lose?") and dispute handling; current state is a fold over it |
 | Listeners called under the lock (demo) | Collect events, call listeners after unlock | Simple in a demo. In production, put events in an outbox or queue inside the lock and deliver after, so a slow e-mail call never holds the auction lock |
 
@@ -510,14 +510,14 @@ Each thread reads the current highest ($100.00), sees that its bid is higher, an
 Bids on different auctions never interact, so a global lock adds contention with no correctness benefit. A single `AtomicLong` for the price would make the price update atomic but leave the leader, the hidden maximum, the log and the end time free to tear. A per-auction `ReentrantLock` guards exactly the state that must change together and nothing more. If one auction becomes hot, only its bidders wait.
 
 **Q: How does proxy bidding decide the visible price?**
-**Short:** The price is the lower of the leader's maximum and the runner-up's maximum plus one increment.
+**Short:** The proxy price stays within the leader's maximum and rises to the reserve if the leader can cover it.
 
-Each bidder submits a maximum that stays hidden. When a challenger beats the leader's maximum, the challenger leads at `min(challengerMax, oldLeaderMax + inc)`. When the challenger does not beat it, the leader keeps the lead and the price rises to `min(leaderMax, challengerMax + inc)`. The result is close to a second-price auction: the winner pays about what the runner-up was willing to pay, not their own maximum. In the demo, dave leads at $51.00 with a $75.00 maximum.
+Each bidder submits a maximum that stays hidden. When a challenger beats the leader's maximum, the challenger leads at `min(challengerMax, oldLeaderMax + inc)`. When the challenger does not beat it, the leader keeps the lead and the price rises to `min(leaderMax, challengerMax + inc)`. If the leader's maximum covers the reserve, the reserve sets a floor for the visible price. Without a reserve, the result is close to a second-price auction. In the demo, dave leads at $51.00 with a $75.00 maximum.
 
 **Q: Two bidders enter the same maximum. Who wins?**
-**Short:** The earlier bid keeps the lead, and the price rises to that shared maximum.
+**Short:** When the auction accepts a bid that matches the leader's maximum, the leader stays and the price reaches that maximum.
 
-The tie rule must be stated, because "higher maximum wins" does not decide it. Earlier-wins is the natural choice: the first bidder committed that amount first, and it gives the later bidder a reason to bid a little more. In the demo, carol matches alice's $50.00 maximum, alice keeps the lead and the price becomes exactly $50.00. This tie rule is also why idempotent retries matter: a retried request that became a new bid would carry a later timestamp and lose ties it had won.
+The tie rule must be stated, because "higher maximum wins" does not decide it. Earlier-wins is the natural choice: the first bidder committed that amount first, and it gives the later bidder a reason to bid a little more. In the demo, carol matches alice's $50.00 maximum, alice keeps the lead and the price becomes exactly $50.00. The original accepted bid keeps its place if a later copy arrives.
 
 **Q: What happens to a bid that arrives at exactly the end time?**
 **Short:** It is rejected: the end is exclusive, so a bid is valid only while now is strictly before endTime.
@@ -540,14 +540,14 @@ Schedulers run late: GC pauses, a backlog of millions of timers, a restart. If c
 Under a fixed end, proxy bidding already protects a bidder who entered their true maximum, because their proxy answers instantly. Sniping only beats bidders who planned to raise later. A soft close goes further: any bid in the last N minutes pushes the end to `now + N`, so the auction ends only after N quiet minutes. The cost is an unpredictable end time, which complicates "ending soon" pages and the close scheduler. `AuEndPolicy` makes the choice a configuration, not a fork in the bid code.
 
 **Q: How do you handle a client that retries a bid after a timeout?**
-**Short:** The client sends a request id; the server stores the first result for that id and returns it again.
+**Short:** The server returns the stored result when the client sends the same request ID again.
 
-A mobile client that times out cannot know whether the bid landed, so it retries. Without deduplication, the retry is a second bid with a later timestamp: harmless in the best case, and a lost tie or a self-outbid in the worst. The facade keys results by request id and returns the stored result for a repeat. Across servers the same idea is a table with a unique constraint on the request id, written in the same transaction as the bid, and expired after a retention window.
+A mobile client that times out cannot know whether the bid landed, so it retries. Without deduplication, the server checks the bid again and can return a different result. For example, the auction may now be closed. The facade keys results by request id and returns the stored result for a repeat. Across servers the same idea is a table with a unique constraint on the request id, written in the same transaction as the bid, and expired after a retention window.
 
 **Q: How do reserve prices work in this design?**
-**Short:** The reserve is hidden; once the leader's maximum covers it, the price jumps to it; at close, below-reserve means UNSOLD.
+**Short:** The hidden reserve sets a price floor once the leader can cover it, and an unmet reserve leaves the auction unsold.
 
-The reserve protects the seller from selling too cheaply without showing a high start price. While no maximum reaches the reserve, bidding proceeds normally and the auction closes `UNSOLD` if it ends there. As soon as the leader's maximum is at or above the reserve, the price is raised to the reserve, because the leader has already agreed to pay at least that much. In the demo a $150.00 maximum against a $200.00 reserve ends unsold, and a $250.00 maximum sells at exactly $200.00.
+The reserve protects the seller from selling too cheaply without showing a high start price. While no maximum reaches the reserve, bidding proceeds normally and the auction closes `UNSOLD` if it ends there. If the leader's maximum covers the reserve, the auction raises a lower price to the reserve. It keeps any price already at or above the reserve. In the demo a $150.00 maximum against a $200.00 reserve ends unsold, and a $250.00 maximum sells at exactly $200.00.
 
 **Q: Why store money as `long` cents?**
 **Short:** Floating point cannot represent most decimal amounts exactly, and auction prices are built by adding many small steps.

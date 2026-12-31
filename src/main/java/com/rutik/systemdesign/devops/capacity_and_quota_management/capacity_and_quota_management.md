@@ -46,7 +46,7 @@ A cluster is full long before the nodes are busy. Capacity is a stack of ceiling
 5. **PDB is best-effort under preemption and strict under the Eviction API.** Drains and Karpenter honor it; the scheduler tries to and will violate it.
 6. **Allocatable, not capacity, is the ceiling.** A node never offers all of its cores to pods.
 7. **Headroom is bought three ways:** idle nodes, low-priority placeholder pods, or pre-purchased reservations. Each has a different cost and reaction time.
-8. **Plan the ceilings in order.** Cloud quota above autoscaler limits above sum of tenant quotas above AZ-safe capacity. An inverted pair is a latent outage.
+8. **Plan the ceilings in order.** Cloud quota caps autoscaler limits. Keep the sum of tenant quotas within AZ-safe capacity. An inverted pair is a latent outage.
 9. **Alert at 80%, not 100%.** Quotas with a lead time must alarm while there is still time to raise them.
 
 ---
@@ -174,10 +174,10 @@ Each arrow should point from a larger number to a smaller one. If the autoscaler
 
   GKE pre-1.37.2 memory formula, 64 GiB node (shares of the bar are to scale)
 
-  |<------------------------------- 64.00 GiB machine --------------------------------->|
-  +-----------+------------------------------------------------------------------------+
-  |###########|                   allocatable to pods: 58.42 GiB                       |
-  +-----------+------------------------------------------------------------------------+
+  |<-------------------------------- 64.00 GiB machine --------------------------------->|
+  +-------+----------------------------------------------------------------------------+
+  |#######|                       allocatable to pods: 58.42 GiB                       |
+  +-------+----------------------------------------------------------------------------+
    reserved 5.58 GiB (8.7%) = 2.60 + 2.88 + 0.10 eviction
 ```
 
@@ -581,17 +581,17 @@ nodes_AZ_safe    = AZs * ceil( nodes_needed / (AZs - 1) )          # survive los
 
 Worked example. A 16 vCPU / 64 GiB node on the GKE pre-1.37.2 formula: allocatable 15.89 vCPU (110 m reserved) and 58.42 GiB (5.58 GiB reserved). Five DaemonSets at 100 m / 128 MiB take 0.5 vCPU and 0.625 GiB, leaving 15.39 vCPU and 57.80 GiB. A pod of 500 m / 2 GiB fits `floor(15.39/0.5) = 30` by CPU and `floor(57.80/2) = 28` by memory, so **28 per node, memory bound**. 4,000 pods need `ceil(4000/28) = 143` nodes. For single-AZ tolerance across 3 AZs: `3 x ceil(143/2) = 3 x 72 = 216` nodes (+51%). A 20% HPA-burst allowance on top of 4,000 pods is 4,800 pods, `ceil(4800/28) = 172` nodes before AZ tolerance.
 
-Quota sizing for the same family with 100 nodes: allocatable after DaemonSets is 100 x 15.39 = 1,539 vCPU and 5,780 GiB. AZ-safe share is 2/3: 1,026 vCPU and 3,853 GiB. A defensible split:
+Quota sizing for the same family with 100 nodes: allocatable after DaemonSets is 100 x 15.39 = 1,539 vCPU and 5,780 GiB. An even spread is 34, 33, and 33 nodes. Losing the largest zone leaves 66 nodes, with 1,015.74 vCPU and 3,814.8 GiB. A defensible split:
 
 | Tenant | requests.cpu | requests.memory (4 GiB per vCPU) | Share of AZ-safe CPU |
 |--------|--------------|----------------------------------|----------------------|
-| payments | 400 | 1,600 GiB | 39.0% |
-| search | 250 | 1,000 GiB | 24.4% |
-| data | 250 | 1,000 GiB | 24.4% |
-| Sum of guarantees | 900 | 3,600 GiB | 87.7% |
-| Platform reserve | 126 | 253 GiB | 12.3% |
+| payments | 400 | 1,600 GiB | 39.4% |
+| search | 250 | 1,000 GiB | 24.6% |
+| data | 250 | 1,000 GiB | 24.6% |
+| Sum of guarantees | 900 | 3,600 GiB | 88.6% |
+| Platform reserve | 115.74 | 214.8 GiB | 11.4% |
 
-Check: 400+250+250 = 900; 900/1,026 = 87.7%; 1,026-900 = 126; 3,853-3,600 = 253. If the sum of quotas exceeds allocatable the quotas are oversubscribed; contention is then first-come-first-served, so oversubscribe on purpose, with priority and borrowing rules, not by accident.
+Check: 400+250+250 = 900; 900/1,015.74 = 88.6%. The reserve is 115.74 vCPU and 214.8 GiB. If the sum of quotas exceeds allocatable the quotas are oversubscribed; contention is then first-come-first-served, so oversubscribe on purpose, with priority and borrowing rules, not by accident.
 
 ### 6.10 Multi-tenant fairness
 
@@ -948,7 +948,7 @@ Karpenter treats an insufficient-capacity error from the Fleet API as a separate
 
 **Q: How do you size headroom to survive the loss of an availability zone?**
 **Short:** Buy enough nodes that the remaining zones still hold the steady load: extra capacity is 1 divided by (zones minus 1), so 3 AZs cost about 50% more nodes than the baseline.
-For a 143-node steady need, 3 AZs require `3 x ceil(143/2) = 216` nodes (+51%), 4 AZs require 192 (+34%) and 6 AZs 174 (+22%). Two zones need double. Rounding adds a little per zone. Apply the same factor to quota: AZ-safe allocatable is 2/3 of total for 3 zones, so the sum of tenant quotas should stay below that. It is a policy choice; many teams accept degraded capacity for non-critical tiers and keep N+1 AZ only for the revenue path.
+For a 143-node steady need, 3 AZs require `3 x ceil(143/2) = 216` nodes (+51%), 4 AZs require 192 (+34%) and 6 AZs 174 (+22%). Two zones need double. Rounding adds a little per zone. Apply the same factor to quota: For three evenly sized zones, AZ-safe allocatable is two-thirds of the total. If zone sizes differ, subtract the largest zone. It is a policy choice; many teams accept degraded capacity for non-critical tiers and keep N+1 AZ only for the revenue path.
 
 **Q: Why use object-count quotas such as `count/jobs.batch` or `services.loadbalancers`?**
 **Short:** They protect the control plane and the cloud bill, not the nodes: a runaway CronJob, thousands of Secrets or surprise LoadBalancer Services can break etcd, controllers or the budget.
@@ -964,7 +964,7 @@ A pod in phase `Succeeded` or `Failed` is terminal and drops out of the `pods`, 
 
 **Q: A namespace quota is 400 CPU but the cluster only has 300 free. What happens?**
 **Short:** Quota is independent of cluster capacity, so the pods are admitted but the extra ones stay Pending; contention is resolved first-come-first-served, not fairly.
-The docs state that if total capacity is less than the sum of quotas there may be contention, handled first-come-first-served. Adding nodes does not raise any quota. To get fair behavior, keep the sum of guarantees below AZ-safe allocatable (in the worked example 900 of 1,026 vCPU), or use a queueing layer with borrowing and fair sharing such as Kueue, covered in the mlops module. A controller that adjusts `hard` values from usage is the documented way to make quota follow demand.
+The docs state that if total capacity is less than the sum of quotas there may be contention, handled first-come-first-served. Adding nodes does not raise any quota. To get fair behavior, keep the sum of guarantees below AZ-safe allocatable (in the worked example 900 of 1,015.74 vCPU), or use a queueing layer with borrowing and fair sharing such as Kueue, covered in the mlops module. A controller that adjusts `hard` values from usage is the documented way to make quota follow demand.
 
 **Q: How would you detect a quota problem before it causes an incident?**
 **Short:** Alert on kube_resourcequota used over hard at 90%, on cluster CPU requested over allocatable, on Pending pods that persist, and on cloud quota utilization at 80% through Service Quotas or GCP quota alerts.
@@ -985,7 +985,7 @@ Extended resources allow only `requests.nvidia.com/gpu` in a quota; DRA devices 
 - Keep the PDB as `maxUnavailable: 1` with `unhealthyPodEvictionPolicy: AlwaysAllow`; never `minAvailable` equal to replicas.
 - Enforce only `pods` in `enforceNodeAllocatable` first; read allocatable from the node, not a formula.
 - Hold burst headroom with `-10` placeholders sized as growth rate x node launch time.
-- Order the ceilings: cloud quota > autoscaler limits > sum of tenant quotas (AZ-safe) > requests.
+- Keep autoscaler limits within cloud quota and tenant quota totals within AZ-safe allocatable capacity.
 - Alarm on quotas at 80%: `kube_resourcequota` used/hard at 90%, cloud Service Quotas and GCP quota alerts at 80%.
 - Record your own quota-increase turnaround; file increases ahead of the capacity review.
 - Reserve scarce instance types; keep instance-type requirements wide for the rest.
@@ -1014,7 +1014,7 @@ flowchart LR
         direction LR
         B1["HPA scales checkout<br/>needs +20 nodes"] --> B2["Karpenter launches<br/>12 nodes, then fails"]
         B2 --> B3["Cloud vCPU quota<br/>1,800 reached"]
-        B3 --> B4(["123 checkout pods<br/>Pending"])
+        B3 --> B4(["120 checkout pods<br/>Pending"])
         B5["40 nodes of batch<br/>all priority 0"] --> B6(["Equal priority<br/>no preemption"])
     end
     subgraph GOOD["After: ordered ceilings and tiers"]
@@ -1084,9 +1084,9 @@ aws service-quotas request-service-quota-increase --service-code ec2 \
 
 | Metric | Before | After |
 |--------|--------|-------|
-| Max launchable nodes | 112 (1,800 / 16, rounded down) | 150 (2,400 / 16); NodePool limit 125 |
+| Launch limit for planning | 112 (1,800 / 16, rounded down) | 125 (2,000 / 16) based on the NodePool limit |
 | Peak need | 120 nodes (1,920 vCPU) | 120 nodes, 80% of quota, alarm fires on purpose |
-| Pending checkout pods at peak | about 123 | 0 |
+| Pending checkout pods at peak | 120 | 0 |
 | Capacity freed by preemption | none (equal priority) | batch pods evicted, graceful period 30 s by default |
 | Free vCPU headroom at steady state | 200 of 1,800 (11%) | 400 of 2,000 (20%), the NodePool limit binds first |
 | Quota-planning mismatches | NodePool 2,400 vs quota 1,800 | Limit 2,000 vs quota 2,400 |
@@ -1095,13 +1095,16 @@ aws service-quotas request-service-quota-increase --service-code ec2 \
 
 ```
 max nodes (before)   = floor(1800 / 16)            = 112      (+12 over the 100 running)
+planned limit (after) = min(2400, 2000) / 16        = 125
 nodes still needed   = 120 - 112                    = 8
-pods that cannot run = 8 x 15.39 vCPU / 1 vCPU      = 123.1   -> about 123 pods of 1 vCPU
+pods that cannot run = 8 x floor(15.39 / 1)         = 120
 batch footprint      = 40 nodes x 15.39             = 615.6 vCPU  (quota set to 620 above)
 alarm threshold      = 0.80 x 2400                  = 1920 vCPU = 120 nodes at 16 vCPU
 steady headroom      = (2000 - 1600) / 2000         = 20%     (NodePool limit, below the 2400 quota)
 steady headroom (before) = (1800 - 1600) / 1800     = 11.1%
 ```
+
+Karpenter can briefly exceed the NodePool limit during rapid scale-out because it checks the limit with eventually consistent counts.
 
 **Stated plainly.** "The cluster was never short of Kubernetes capacity; it was short of permission to buy nodes and of a rule for who yields." Three separate defects stacked: the autoscaler limit exceeded the cloud quota, the quota had no alarm, and no priority tier let production displace batch.
 

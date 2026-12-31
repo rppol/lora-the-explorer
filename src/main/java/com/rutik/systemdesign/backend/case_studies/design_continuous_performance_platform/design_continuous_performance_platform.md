@@ -48,7 +48,7 @@ The failure mode is not technical. Platforms of this shape are usually built, te
 | Detection latency | p95 < 1 h from merge to a filed detection | Merge → bench → result → detector tick |
 | Fleet-wide false alerts | **< 20 / day across all series** | Not "1% per series" — see §4.5, this is the interesting constraint |
 | Profile retention | 7 d full resolution, 30 d hourly, 400 d daily | Cost-driven, §10 |
-| Benchmark result retention | Forever | It is 27 MB/day. There is no reason to ever delete it |
+| Benchmark result retention | Forever | The store adds about 81 MB/day. There is no reason to ever delete it |
 
 ### Out of Scope
 
@@ -111,14 +111,14 @@ The 8x comes from the fact that consecutive profiles from the same `(service, bu
   metrics per benchmark                          3   (latency_ns, alloc_bytes, cpu_ns)
   merges benchmarked per service per day        18
 
-  results/day = 120 x 25 x 18            =  54,000 rows/day
+  results/day = 120 x 25 x 18 x 3        = 162,000 rows/day
   series count = 120 x 25 x 3            =   9,000 time series
   row size (30-sample array + metadata)  =    ~500 bytes
-  bytes/day                              =     27 MB/day
-  bytes/year                             =     10 GB/year
+  bytes/day                              =     81 MB/day
+  bytes/year                             =     30 GB/year
 ```
 
-**Ten gigabytes a year.** This is why §4.4 keeps the full sample array rather than a summary, and why the retention policy for benchmark results is "never delete". The profile plane, at 189 GB/day stored, is about 7,000x larger per day.
+**About 30 GB a year.** This is why §4.4 keeps the full sample array rather than a summary, and why the retention policy for benchmark results is "never delete". The profile plane, at 189 GB/day stored, is about 2,300x larger per day.
 
 ### Bisect plane
 
@@ -380,7 +380,7 @@ The key is the ELF build-id (`.note.gnu.build-id`, a 20-byte hash the linker emb
 
 ```text
   native (Go/Rust/C++)  small wire payload, ~40 ms/profile symbolization at ingest
-                        -> 25% of profiles, 30% of ingest CPU
+                        -> 25% of profiles
   JVM/Python            larger wire payload (~1.6x, function names inline),
                         zero ingest symbolization cost, agent pays ~0.05% extra
   mixed-mode (JVM +
@@ -481,18 +481,16 @@ Check 5 encodes the rule that results from different runners are never compared.
 
 ### 4.5 Change-point detection at fleet scale — the multiple-comparisons problem
 
-The detector itself is E-Divisive, exactly as [`performance_regression_detection` §6.2](../../performance_regression_detection/performance_regression_detection.md) describes it, and this platform does not reimplement it. What the platform adds is the thing a single-series module never has to face: **9,000 series, each getting 6 new points a day, is 54,000 statistical tests a day.**
+The detector itself is E-Divisive, exactly as [`performance_regression_detection` §6.2](../../performance_regression_detection/performance_regression_detection.md) describes it, and this platform does not reimplement it. What the platform adds is the thing a single-series module never has to face: **9,000 series get 18 points each per day, or 162,000 tests if the detector runs once per point.**
 
 ```text
   Naive: run the detector per series, alert at p < 0.01.
 
-    tests/day                 = 54,000
-    expected false positives  = 54,000 x 0.01 = 540 per day
-
-  540 alerts a day is not a noisy platform, it is an unused one.
+    tests/day                 = 162,000
+    expected false positives  = 162,000 x 0.01 = 1,620 per day if all null hypotheses are true
 ```
 
-Four filters, applied in order, each of which is cheap and each of which the naive design omits:
+Five filters, applied in order, each of which is cheap and each of which the naive design omits:
 
 ```python
 # changepoint_service.py -- runs on a 5-minute tick over dirty series.
@@ -532,9 +530,7 @@ def tick(dirty_series):
                 continue
             candidates.append((series, cp))
 
-    # FILTER 5: Benjamini-Hochberg across the whole daily batch. Controls the
-    # false DISCOVERY rate -- "what fraction of what I filed is wrong" -- which is
-    # the number a triage queue actually cares about, not the per-test alpha.
+    # FILTER 5: Apply Benjamini-Hochberg to the candidates from this tick.
     if not candidates:
         return
     pvals = [cp.pvalue for _, cp in candidates]
@@ -594,7 +590,7 @@ def maybe_bisect(detection):
 
     return enqueue(BisectJob(
         window=window, predicate_effect_pct=detection.effect_pct,
-        reps_initial=reps, budget_hours=hours * 1.5, pool=POOL_SIZE,
+        reps_initial=reps, budget_hours=min(hours * 1.5, MAX_MACHINE_HOURS), pool=POOL_SIZE,
     ))
 ```
 
@@ -689,7 +685,7 @@ The rules that keep the ratchet from becoming a rubber stamp — and the drift i
 
 1. **A human name and a written reason are required.** A service account may never accept a baseline. The `bench_baseline` row records `accepted_by` and `reason` and both are mandatory.
 2. **The reviewer is not the author.** Same rule as code review, same reason.
-3. **Cumulative drift is surfaced.** The PR bot shows *total drift since the last named-and-approved absolute baseline*, not just this delta. Fourteen accepted 2% ratchets are a 31% regression, and nobody sees that unless the tool says it.
+3. **Cumulative drift is surfaced.** The PR bot shows *total drift since the last named-and-approved absolute baseline*, not just this delta. Fourteen accepted 2% increases compound to about 32%.
 4. **A quarterly absolute-baseline review.** Once a quarter the accumulated ratchets are compared against a target and either endorsed or turned into work.
 
 ### 4.9 Multi-tenancy
@@ -703,7 +699,7 @@ Four tenancy problems, four different mechanisms — they are genuinely separate
 | Profiles leak private code paths | Per-tenant read ACL on the profile store, checked at the query API | Function names from a payments service are not fleet-public by default |
 | One team wants 400-day full-resolution retention | Per-tenant retention policy, with the cost charged back | Default 7/30/400 tiers, overrides billed to the team |
 
-The ingest quota deserves emphasis: **check it before you parse.** A tenant that has misconfigured its agent to 1,000 Hz is sending 10x the traffic, and if the gateway parses each of those profiles before rejecting them, the abusive tenant consumes exactly the resource the quota exists to protect. The handler in §4.1 does the quota check as its first non-header operation, and that ordering is not stylistic.
+The ingest quota deserves emphasis: **check it before you parse.** At 1,000 Hz the agent takes ten times as many samples as at 100 Hz. It still sends one profile per minute, and the compressed payload may grow. Parsing over-quota profiles uses the CPU the quota protects. The handler in §4.1 does the quota check as its first non-header operation, and that ordering is not stylistic.
 
 ---
 
@@ -718,7 +714,7 @@ The ingest quota deserves emphasis: **check it before you parse.** A tenant that
 | Detector | E-Divisive over the series + FDR control | Fixed threshold per run | Threshold that catches 5% fires on 5% of clean commits | O(n²) per series; needs the trailing-window bound |
 | Alerting unit | Triage queue with an owner | Pager | A 4% p99 regression is work, not an incident | Someone must own queue hygiene |
 | Bench runners | Pinned dedicated instances, plus 1 metal host for the sub-1% suite | All bare metal; or shared CI | Metal buys sigma 0.5% → 0.3% for 3x the price — worth it for 6 benchmarks, not 3,000 | Two runner classes to operate, and series keyed by class |
-| Bench result retention | Forever, with samples | Keep medians, expire at 90 d | 10 GB/year. Re-analysis needs the samples | None worth naming |
+| Bench result retention | Forever, with samples | Keep medians, expire at 90 d | About 30 GB/year at 500 bytes per result row. Re-analysis needs the samples | None worth naming |
 | Profile retention | 7 d full / 30 d hourly / 400 d daily | Uniform 30 d | Incident debugging needs the last week at full resolution; trend analysis needs a year at low resolution | Downsampling loses the ability to diff two specific old deploys |
 | Bisect trigger | Automatic above 40 commits, cost-estimated first | Always automatic; or always manual | Below 40 commits reading beats 14 machine-hours | An estimator that can be wrong about runtime |
 
@@ -752,9 +748,9 @@ The ingest quota deserves emphasis: **check it before you parse.** A tenant that
 | Wire format | pprof (protobuf) | JFR binary, `perf.data`, OTLP profiles | Universal support; OTLP profiles are converging on it |
 | Profile backend | Grafana Pyroscope, Polar Signals Parca | Build on Parquet + DuckDB | Buy this. Building it is a multi-year team |
 | Debuginfo store | `parca-debuginfo`, or S3 keyed by build-id | debuginfod | Retention must exceed profile retention |
-| Benchmark store | PostgreSQL 19 (+ TimescaleDB if series get large) | ClickHouse | 10 GB/year. Postgres is correct and boring |
+| Benchmark store | PostgreSQL 19 (+ TimescaleDB if series get large) | ClickHouse | About 30 GB/year at 500 bytes per result row |
 | Change-point detection | E-Divisive (MongoDB's `signal-processing-algorithms`, or R `ecp`) | PELT, BOCPD, Bayesian estimators | E-Divisive is non-parametric — no distributional assumption |
-| Multiple-comparison control | Benjamini-Hochberg (`statsmodels.multitest`) | Bonferroni | Bonferroni over 54,000 tests kills every real signal |
+| Multiple-comparison control | Benjamini-Hochberg (`statsmodels.multitest`) | Bonferroni | Bonferroni across 162,000 tests sets a much lower per-test threshold |
 | Bisect | `git bisect run` + an adaptive-rep predicate | Custom search | The predicate is the work, not the search |
 | Runner isolation | cgroup v2 `cpuset` + `isolcpus` + `nohz_full`, governor pinned | Bare metal only | See [`os_and_io_performance`](../../os_and_io_performance/os_and_io_performance.md) |
 | Load generation | k6, Gatling | JMeter | Open-model generators. [`load_and_performance_testing`](../../load_and_performance_testing/load_and_performance_testing.md) |
@@ -851,7 +847,7 @@ The team did the rational thing: they used the ratchet. Fourteen times over five
 
 **Impact:** the recorded baseline drifted **31% slower** than the original, and the gate had by then accepted every real regression that occurred in that window. The genuine 12% regression that prompted the investigation had sailed through as ratchet number nine.
 
-**Lesson:** three fixes, all now enforced in §4.4 and §4.8. A benchmark may not gate until an A/A run proves its noise floor is smaller than half the gate threshold (the store returns 409). A service account may never accept a baseline. And the PR bot must show **cumulative drift since the last absolute baseline**, because fourteen individually reasonable 2% acceptances are invisible one at a time and obvious in aggregate.
+**Lesson:** three fixes, all now enforced in §4.4 and §4.8. A benchmark may not gate until an A/A run proves its noise floor is at most half the gate threshold (the store returns 409). A service account may never accept a baseline. And the PR bot must show **cumulative drift since the last absolute baseline**, because fourteen individually reasonable 2% acceptances are invisible one at a time and obvious in aggregate.
 
 ### 9.6 The adoption problem — the actual reason these platforms fail
 
@@ -891,11 +887,11 @@ This is the largest line item in the platform — ahead of the $7,299 runner poo
 
      ingest rate                            200 profiles/sec (CPU)
                                             350 profiles/sec (all types)
-     CPU per profile: parse 3 ms + symbolize 40 ms x 30% native
-                      + intern 4 ms + encode 2 ms      ~= 21 ms mean
-     steady CPU                             350 x 0.021 = 7.4 cores
+     CPU per profile: parse 3 ms + symbolize 40 ms x 25% native
+                      + intern 4 ms + encode 2 ms      ~= 19 ms mean
+     steady CPU                             350 x 0.019 = 6.65 cores
      compaction + downsampling                          = 4 cores
-     2x headroom for burst and rebuild                  = 23 cores
+     2x headroom for burst and rebuild                  = 21.3 cores
      provisioned: 6 x c7g.2xlarge (8 vCPU)              = 48 vCPU
      -----------------------------------------------------
      6 x $0.29/h x 730                              = $1,270 / month
@@ -912,7 +908,7 @@ This is the largest line item in the platform — ahead of the $7,299 runner poo
      warm  (8-30 d, hourly rollup, 10x)         = 0.4 TB @ $0.023      = $10
      cold  (31-400 d, daily rollup, 100x)       = 0.7 TB @ $0.004      =  $3
      debuginfo (2,400 binaries x 40 MB, 400 d)  = 0.1 TB @ $0.023      =  $3
-     benchmark store (10 GB/yr, Postgres db.r7g.large, multi-AZ)       = $290
+     benchmark store (30 GB/yr, Postgres db.r7g.large, multi-AZ)       = $290
      -----------------------------------------------------
                                                              ~ $336 / month
 
@@ -945,7 +941,7 @@ This is the largest line item in the platform — ahead of the $7,299 runner poo
 | Pods added | Linear in agent overhead, ingest CPU, hot storage | The whole bill scales with fleet size |
 | Profile types enabled | Linear per pod that enables them | Off-CPU and alloc profiles are the common second and third |
 | Sampling rate | Linear in overhead and ingest, sublinear in usefulness | The first lever to pull, always |
-| Benchmark series | O(n) storage, **O(n) detector tests but O(1) alerts** if FDR is applied per batch | Filter 5 in §4.5 is what makes series count safe to grow |
+| Benchmark series | O(n) storage, O(n) tests per point across all series | Filter 5 applies Benjamini-Hochberg per tick. Alert count depends on the results. |
 | Retention | Linear, and cheap | Not a lever worth pulling. Extend it before cutting sampling |
 | Engineers | Query tier only | Query load is negligible relative to ingest |
 
@@ -965,10 +961,10 @@ Because a metrics TSDB materializes one stored series per distinct label combina
 
 Two independent multipliers. First, the unit of storage was the pod-minute, so one service-day was 30 pods x 1,440 minutes = 43,200 objects and 2.2 GB — even at 200-way parallelism that is 4.3 seconds of pure S3 round trips. Second, symbolization was deferred to read time at roughly 40 ms per profile, which is 29 CPU-minutes of work per query, repeated for every query. The fix changed both: symbolize once at ingest against a build-id-keyed debuginfo store, and make the storage unit the service-hour, giving 24 columnar segments totalling 216 MB. p95 went to 1.4 s. Neither change is clever, and both are effectively irreversible after a few hundred days of history, which is the real reason to get them right on day one.
 
-**Q: You have 9,000 benchmark series getting 54,000 new points a day. Your detector has a 1% false-positive rate. What happens?**
-**Short:** About 540 false alerts a day; it is a multiple-comparisons problem, fixed with a pipeline of filters rather than a lower alpha.
+**Q: You have 9,000 benchmark series getting 162,000 new points a day. Your detector has a 1% false-positive rate. What happens?**
+**Short:** At one test per point, expect 1,620 false alerts a day if all null hypotheses are true.
 
-540 false alerts a day, and a platform nobody reads within a fortnight. The important framing is that this is a *multiple-comparisons* problem, not a detector-quality problem — you cannot tune your way out of it by lowering alpha, because a low enough alpha stops detecting real 3% regressions. The fix is a pipeline of filters: seed known environment transitions so a base-image bump is one known change point rather than 9,000 discovered ones; alert only on *newly* appearing change points, not on the continued existence of old ones; require a practical effect-size floor of 3%; require the new level to persist for three points; and finally apply Benjamini-Hochberg across the daily batch to control the false *discovery* rate at 5%. On this fleet that takes 540 to about 15, of which roughly 14 are real. Note which filter does the most work: the environment seeding, which is not statistics at all.
+A 1% false-positive rate gives an expected 1,620 false positives in 162,000 tests if all null hypotheses are true. The important framing is that this is a *multiple-comparisons* problem, not a detector-quality problem — you cannot tune your way out of it by lowering alpha, because a low enough alpha stops detecting real 3% regressions. The fix is a pipeline of filters: seed known environment transitions so a base-image bump is one known change point rather than 9,000 discovered ones; alert only on *newly* appearing change points, not on the continued existence of old ones; require a practical effect-size floor of 3%; require the new level to persist for three points; and finally apply Benjamini-Hochberg at 5% to the candidates from each five-minute tick. The measured count across all filters falls from about 540 to 15 detections per day. Note which filter does the most work: the environment seeding, which is not statistics at all.
 
 **Q: When do you bisect automatically, and how do you decide it is worth it?**
 **Short:** Only above about 40 commits, and only after you estimate the machine-hours from steps, repetitions and benchmark runtime.
@@ -983,7 +979,7 @@ They sit at different points on the precision/recall curve because their costs o
 **Q: Your gate has been running for five months and the baseline is 31% slower than when it started, with a green build every day. What went wrong?**
 **Short:** The ratchet was ungoverned: a 9% noise floor against a 5% gate trained the team to accept failing runs, and the accepted regressions added up.
 
-The ratchet was not governed. The benchmark ran on a burstable shared runner whose A/A noise floor was 9% against a 5% gate threshold, so the gate fired on roughly a third of clean pull requests. The team responded rationally by accepting each one, fourteen times, via a bot-approved workflow. Three specific defects, and each has a specific fix. The gate should never have been allowed to exist: the results API now refuses to mark a benchmark as gating unless a recorded A/A run shows the noise floor is below half the gate threshold, returning a 409 with both numbers. A service account accepted the baselines: acceptance now requires a human name and a written reason, reviewed by someone other than the author. And nobody could see the aggregate: the PR bot now shows cumulative drift since the last named absolute baseline, because fourteen individually reasonable 2% acceptances are invisible one at a time.
+The ratchet was not governed. The benchmark ran on a burstable shared runner whose A/A noise floor was 9% against a 5% gate threshold, so the gate fired on roughly a third of clean pull requests. The team responded rationally by accepting each one, fourteen times, via a bot-approved workflow. Three specific defects, and each has a specific fix. The gate should never have been allowed to exist: the results API now refuses to mark a benchmark as gating unless a recorded A/A run shows the noise floor is at most half the gate threshold, returning a 409 with both numbers. A service account accepted the baselines: acceptance now requires a human name and a written reason, reviewed by someone other than the author. And nobody could see the aggregate: the PR bot now shows cumulative drift since the last named absolute baseline, because fourteen individually reasonable 2% acceptances are invisible one at a time.
 
 **Q: A base-image update changed the JDK patch version on every runner. Your detector filed 1,900 tickets in 40 minutes. Fix it.**
 **Short:** Seed the env_hash change into the detector as a known change point, and open a new series segment when the comparability key changes.
@@ -1011,9 +1007,9 @@ Native profiles older than 30 days render as raw hex addresses — byte-perfect,
 Three separate mechanisms for three separate failure modes, and the ordering matters. A per-tenant token bucket at the gateway, sized at twice the tenant's provisioned pod count in profiles per minute — and checked *before* parsing the body, because an abusive tenant that gets parsed before being rejected is consuming exactly the resource the quota protects. A label allowlist enforced at the same gateway, rejecting unknown labels with a 400 naming the offender, which is what stops the `request_id` cardinality bomb that OOM-crashlooped our normalizers for 2 hours 40 minutes. And per-tenant query concurrency plus a bytes-scanned budget on the read path, since a single unbounded time-range scan starves the query tier just as effectively. The lesson from the outage was not really the allowlist — it was that one tenant's ingest failure was allowed to become a fleet-wide failure, and isolating the ingest path mattered more than the specific bug that triggered it.
 
 **Q: If you had to cut this platform's cost in half tomorrow, what would you cut?**
-**Short:** Cut the sampling rate, since agent overhead is 49% of the bill and scales linearly with it; 50 Hz still resolves any function above 1-2%.
+**Short:** Halving the sampling rate saves about $4,900 per month in this model, so reaching $10,000 per month requires more cuts.
 
-Sampling rate, and nothing else, because 49% of the bill is agent overhead on production pods and it scales linearly in that one number. Going from 100 Hz to 50 Hz halves roughly $9,800 a month and still yields several hundred samples per second per host, enough to resolve any function above one or two percent of total time. The GWP-style alternative — full rate on a rotating 25% of pods — cuts it 4x and preserves fleet-level resolution, at the cost of per-pod resolution during an incident, which is a real loss worth naming. What you should *not* cut: storage is under 2% of the bill and cutting retention saves nothing while destroying the ability to diff against a six-week-old baseline. And cutting the pinned runner pool is the most expensive saving available, because the same bisect that takes 4.8 machine-hours at sigma 0.6% takes 120 at sigma 6% — you would save $7,300 a month in instances and spend far more than that in machine-hours and engineer-days.
+Start with sampling rate, since agent overhead accounts for about 49% of the bill. Going from 100 Hz to 50 Hz leaves about $15,100 per month in this model. Test coverage at the lower rate before deciding where else to cut. The GWP-style alternative — full rate on a rotating 25% of pods — cuts it 4x and preserves fleet-level resolution, at the cost of per-pod resolution during an incident, which is a real loss worth naming. What you should *not* cut: storage is under 2% of the bill and cutting retention saves nothing while destroying the ability to diff against a six-week-old baseline. And cutting the pinned runner pool is the most expensive saving available, because the same bisect that takes 4.8 machine-hours at sigma 0.6% takes 120 at sigma 6% — you would save $7,300 a month in instances and spend far more than that in machine-hours and engineer-days.
 
 ---
 

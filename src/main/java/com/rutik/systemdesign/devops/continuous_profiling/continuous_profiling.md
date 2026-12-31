@@ -55,7 +55,7 @@ Metrics say a service uses 400 vCPU. Traces say one request spent 180 ms inside 
 
 1. **Sample, never trace every call.** A timer interrupt captures the current stack. Overhead is set by sample rate, not by call rate.
 2. **Aggregate to get precision.** Error falls with the square root of sample count. Low per-process frequency plus fleet-wide aggregation gives accurate shares.
-3. **Choose frequencies that do not align with periodic work.** Parca samples at 19 Hz because 19 is prime, and `perf` users pick 99 Hz instead of 100 Hz for the same reason.
+3. **Choose frequencies that do not align with periodic work.** Parca samples at 19 Hz because 19 is prime, and `perf` users pick 99 Hz to avoid sampling in step with work on a 10 ms timer.
 4. **Label with the dimensions you deploy by.** `service_name`, `version` (or commit), `namespace`, `pod`, `node`, `region`. Never a per-request value.
 5. **Symbols are part of the pipeline.** A stack of hex addresses is useless. Plan symbol tables, debug info or `debuginfod` the same way you plan the agent.
 6. **CPU time is not latency.** A request that waits on a lock or the network uses no CPU. Use wall-clock or off-CPU profiles for latency questions.
@@ -317,7 +317,7 @@ pyroscope.write "backend" {
 
 ### 6.3 Pull: scraping pprof endpoints
 
-Go services already serve `net/http/pprof`. Alloy's `pyroscope.scrape` pulls them on a 15 s `scrape_interval` with a 10 s `scrape_timeout`.
+Go services already serve `net/http/pprof`. Alloy's `pyroscope.scrape` pulls them on a 15 s `scrape_interval` with a 10 s `scrape_timeout`. For delta profiles such as CPU, Alloy adds `scrape_interval` minus 1 second to that timeout. The default CPU request thus has a 24 s timeout.
 
 | Profile | Path | Default in `pyroscope.scrape` |
 |---------|------|-------------------------------|
@@ -648,7 +648,7 @@ The observed share of a function has standard error `sqrt(p(1-p)/n)`. For a 2% f
 
 **Q: Why do profilers sample at 19, 97 or 99 Hz instead of 20 or 100 Hz?**
 **Short:** A prime or off-round rate avoids sampling in lockstep with periodic work such as 10 ms timers, which would over- or under-count the code that runs on that schedule.
-If a job wakes every 10 ms and the profiler ticks every 10 ms, every sample can land in the same phase of the job's cycle, so its share is badly wrong. Parca's design docs say the agent uses 19 Hz because 19 is prime, and `perf` users pick 99 Hz for the same reason. The defaults in Alloy's `pyroscope.ebpf` and Parca Agent are both 19 Hz. Language SDKs often use 100 Hz because the runtime's own profiler is fixed there, which is acceptable because they sample per thread CPU time rather than wall time.
+If a job wakes every 10 ms and the profiler ticks every 10 ms, every sample can land in the same phase of the job's cycle, so its share is badly wrong. Parca's design docs say the agent uses 19 Hz because 19 is prime, and `perf` users pick 99 Hz to avoid sampling in step with a 10 ms timer. The defaults in Alloy's `pyroscope.ebpf` and Parca Agent are both 19 Hz. Language SDKs often use 100 Hz because the runtime's own profiler is fixed there, which is acceptable because they sample per thread CPU time rather than wall time.
 
 **Q: A flame graph shows hex addresses instead of function names. What went wrong and how do you fix it?**
 **Short:** The binary has no symbols the agent can read, usually a stripped C, C++ or Rust release build; upload the debug info before you strip the binary, keyed by build ID.

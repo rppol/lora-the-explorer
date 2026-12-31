@@ -51,12 +51,10 @@ Arrows are only allowed to point from outer to inner. The specific diagram (hexa
 onion rings, four concentric circles, or a stack of layers) is presentation; the arrow
 direction is the actual rule being taught.
 
-**Why it matters**: a codebase that gets this backwards — where the domain's business
-rules import `jakarta.persistence.Entity` or `org.springframework.web.bind.annotation.*`
-— cannot be unit tested without a database, cannot swap Postgres for DynamoDB without
-touching business logic, and cannot be understood by reading the domain alone, because
-the domain's classes are entangled with infrastructure concerns that have nothing to do
-with the business problem.
+**Why it matters**: When domain rules import `jakarta.persistence.Entity` or
+`org.springframework.web.bind.annotation.*`, the domain depends on framework types.
+An annotated `Order.cancel()` can still run in memory. Persistence details in domain
+methods can make isolated tests harder and force changes to business code when storage changes.
 
 **Key insight**: layered and hexagonal architecture can produce an *identical folder
 listing* — `controller/`, `service/`, `repository/`, `entity/` — while disagreeing
@@ -434,7 +432,7 @@ public class Order {
     // no @Entity, no @Id, no @OneToMany anywhere in this file
 }
 
-// infrastructure/persistence/OrderJpaEntity.java — the ONLY class that knows about JPA
+// infrastructure/persistence/OrderJpaEntity.java
 @jakarta.persistence.Entity
 @jakarta.persistence.Table(name = "orders")
 class OrderJpaEntity {
@@ -517,7 +515,7 @@ exactly the anti-pattern that section documents in depth.
 
 | Approach | What you gain | What it costs | How the wrong choice shows up |
 |---|---|---|---|
-| Layered (N-Tier) | Fast to start; every framework tutorial teaches it; low ceremony for small CRUD apps | No enforced boundary — a persistence detail leaks into the service layer the first time someone is in a hurry | Swapping the ORM touches half the service layer; unit tests need a database |
+| Layered (N-Tier) | Fast to start; every framework tutorial teaches it; low ceremony for small CRUD apps | No enforced boundary — a persistence detail leaks into the service layer the first time someone is in a hurry | Swapping the ORM touches half the service layer; tests that use persistence need a database or a substitute |
 | Hexagonal | Domain is fully framework-agnostic; any number of driving/driven adapters swap freely; tests run without infrastructure | More interfaces and mapping code up front; a small CRUD screen pays the same ceremony as a complex one | A team applies it to a five-field settings page and burns a day on ports nobody will ever swap |
 | Onion | Explicit intermediate rings (domain services vs. application services) give a home for cross-entity logic that hexagonal's single "core" blob leaves ambiguous | One more ring to explain to new hires than hexagonal's two-sided port/adapter split | Domain services and application services end up as two names for the same undifferentiated bucket |
 | Clean Architecture | The Dependency Rule is named and testable; the Entities/Use-Cases split maps directly onto DDD's Aggregate/Application-Service split | Four rings is the most ceremony of the four options; over-applied to a small service it multiplies files with no payoff | A five-endpoint microservice ships with `entities/`, `usecases/`, `interface_adapters/`, `frameworks/` — sixteen files for what a layered service does in four |

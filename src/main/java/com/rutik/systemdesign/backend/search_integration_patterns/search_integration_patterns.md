@@ -43,7 +43,7 @@ A fifth question closes the loop: **ranking feedback**. Clicks, add-to-carts and
 - **Never write the index in the request path as the only propagation channel.** A dual write (database commit, then index call) loses updates whenever the process dies between the two calls, and it races when two requests update the same row. Propagate from a durable log of committed changes instead.
 - **Order by a version that comes from the database.** Use Elasticsearch external versioning (`version_type=external`) with a version the database assigns. The index then rejects stale writes for you.
 - **Deletes are writes too.** A delete must survive reordering, so index it as a versioned write when the row still exists (section 6.4). Elasticsearch keeps a deleted document's version only for `index.gc_deletes` (60s default), so a stale index operation that arrives later than that can resurrect the deleted document.
-- **Clients talk to aliases, never to concrete indices.** The alias is the indirection that makes zero-downtime reindexing and rollback a metadata operation.
+- **Clients query the read alias.** Each consumer uses a fixed write alias so both indices keep receiving updates when the read alias moves.
 - **Choose read-your-writes deliberately.** Most search traffic tolerates one or two seconds of lag. The few flows that do not (the editor who just saved a listing) get a targeted fix, not a cluster-wide `refresh=true`.
 - **Search returns identifiers; the database returns truth.** For anything where staleness has a cost (price, stock, permissions), hydrate the final page of hits from the system of record or a cache in front of it.
 - **Measure drift.** A reconciliation job that compares the database and the index is the only way to know the pipeline is correct.
@@ -73,7 +73,7 @@ Most production systems combine two of these: CDC or outbox for steady-state fre
 | Changed fields only | A patch | Partial update | A lost patch leaves the document permanently wrong until the next full rebuild |
 | Id only | `{"type":"product","id":42}` | Read the current row, build the document | Read load on the DB; a lagging replica can return an older row |
 
-The id-only shape is the most forgiving. It makes ordering irrelevant, because the indexer always reads the newest committed state. Its cost is one database read per event, which you can batch (`WHERE id = ANY(?)`) and point at a replica if you accept replica lag.
+The id-only shape is the most forgiving. The consumer reads the row for each ID. Index writes can still finish out of order, so send the version of the row you read. Its cost is one database read per event, which you can batch (`WHERE id = ANY(?)`) and point at a replica if you accept replica lag.
 
 ### 4.3 Document shaping and denormalization fan-out
 
@@ -124,8 +124,9 @@ flowchart LR
     cdc --> topic[("Kafka topic<br/>keyed by product id")]
     topic --> idx("Indexer<br/>batch and bulk")
     idx -->|"read by id"| db
-    idx -->|"bulk, external version"| alias(["products alias"])
-    alias --> v7[("products_v7")]
+    idx -->|"bulk, external version"| write(["Fixed write alias"])
+    write --> v7[("products_v7")]
+    alias(["products read alias"]) --> v7
     idx -->|"rejected"| dlq[("Indexer DLQ")]
     recon("Reconciler<br/>hourly") --> db
     recon --> alias
@@ -134,7 +135,7 @@ flowchart LR
     class api io
     class cdc,idx,recon svc
     class db,topic,v7,dlq store
-    class alias warn
+    class alias,write warn
 ```
 
 The database is the only writer of truth. Kafka keys by product id, so every change for one product lands on one partition and keeps log order. The reconciler re-enqueues ids it finds missing or stale, so the same indexer code path repairs drift.
@@ -186,10 +187,10 @@ stateDiagram-v2
     CatchUp --> Verify: lag under threshold
     Verify --> CatchUp: diff found, repair
     Verify --> Swap: counts and samples match
-    Swap --> Serve: atomic alias move
+    Swap --> Serve: atomic read alias move
     Serve --> Rollback: error rate or relevance drop
-    Rollback --> Serve: alias back to old index
-    Serve --> Retire: old index kept 7 days
+    Rollback --> Serve: check old index lag and move read alias back
+    Serve --> Retire: end rollback window
     Retire --> [*]
 ```
 
@@ -248,7 +249,7 @@ WHERE  id = 42
 RETURNING version;
 ```
 
-Soft deletes (`deleted_at`) are easier to index than hard deletes, because the delete is just another versioned row change. If you must hard-delete, the id-only indexer of section 6.4 finds no row and sends a delete without a version. An indexer that reads the CDC event itself can use the version in the `before` image plus one, when the event carries the full old row (in PostgreSQL, set `REPLICA IDENTITY FULL` on the table).
+Soft deletes (`deleted_at`) carry a version, like other row changes. For hard deletes, store a versioned deletion marker in the same transaction. The repository in section 6.4 must return that marker with `deleted = true`. A missing row on a replica can mean the replica is behind.
 
 ### 6.2 The transactional outbox variant
 
@@ -302,24 +303,23 @@ record ChangeEvent(long productId, long kafkaOffset) {}
 record ProductRow(long id, String title, long priceCents, String categoryPath,
                   String status, long version, boolean deleted) {}
 
-sealed interface BulkOp permits IndexOp, DeleteOp {}
-record IndexOp(String index, long id, long version, Map<String, Object> doc) implements BulkOp {}
-record DeleteOp(String index, long id) implements BulkOp {}   // the row is gone, so it has no version
+record IndexOp(String index, long id, long version, Map<String, Object> doc) {}
 
 enum ItemResult { OK, VERSION_CONFLICT, RETRYABLE, PERMANENT }
 
 interface ProductRepository { Map<Long, ProductRow> loadByIds(Collection<Long> ids); }
-interface SearchBulkClient { List<ItemResult> bulk(List<BulkOp> ops); }
+interface SearchBulkClient { List<ItemResult> bulk(List<IndexOp> ops); }
 interface DeadLetter { void send(long productId, String reason); }
 
 final class ProductIndexer {
-    private static final String ALIAS = "products";        // write alias, never a concrete index
+    private final String writeAlias;
     private final ProductRepository repo;
     private final SearchBulkClient search;
     private final DeadLetter dlq;
 
-    ProductIndexer(ProductRepository repo, SearchBulkClient search, DeadLetter dlq) {
+    ProductIndexer(ProductRepository repo, SearchBulkClient search, DeadLetter dlq, String writeAlias) {
         this.repo = repo; this.search = search; this.dlq = dlq;
+        this.writeAlias = writeAlias;
     }
 
     /** Process one poll of up to 500 events. Returns ids to retry. */
@@ -327,21 +327,21 @@ final class ProductIndexer {
         // 1. Collapse duplicates: 500 events for 120 distinct products -> 120 reads, 120 writes.
         List<Long> ids = batch.stream().map(ChangeEvent::productId).distinct().toList();
 
-        // 2. Re-read current state. Ordering of events no longer matters.
         Map<Long, ProductRow> rows = repo.loadByIds(ids);
 
-        List<BulkOp> ops = new ArrayList<>(ids.size());
+        List<IndexOp> ops = new ArrayList<>(ids.size());
+        List<Long> retry = new ArrayList<>();
         for (long id : ids) {
             ProductRow r = rows.get(id);
             if (r == null) {
-                ops.add(new DeleteOp(ALIAS, id));
+                retry.add(id);
             } else if (r.deleted() || !"active".equals(r.status())) {
                 // A normal versioned document keeps its version; a delete forgets it after gc_deletes.
-                ops.add(new IndexOp(ALIAS, id, r.version(), Map.of(
+                ops.add(new IndexOp(writeAlias, id, r.version(), Map.of(
                         "status", r.deleted() ? "deleted" : r.status(),
                         "version", r.version())));
             } else {
-                ops.add(new IndexOp(ALIAS, id, r.version(), Map.of(
+                ops.add(new IndexOp(writeAlias, id, r.version(), Map.of(
                         "title", r.title(),
                         "price_cents", r.priceCents(),
                         "category_path", r.categoryPath(),
@@ -349,16 +349,12 @@ final class ProductIndexer {
                         "version", r.version())));
             }
         }
-        if (ops.isEmpty()) return List.of();
+        if (ops.isEmpty()) return retry;
 
         // 3. One bulk request. Each index item carries version_type=external.
         List<ItemResult> results = search.bulk(ops);
-        List<Long> retry = new ArrayList<>();
         for (int i = 0; i < ops.size(); i++) {
-            long id = switch (ops.get(i)) {
-                case IndexOp op -> op.id();
-                case DeleteOp op -> op.id();
-            };
+            long id = ops.get(i).id();
             switch (results.get(i)) {
                 case OK, VERSION_CONFLICT -> { }   // conflict = index already newer: success
                 case RETRYABLE -> retry.add(id);   // 429 or 503: back off and retry
@@ -377,15 +373,14 @@ The bulk body the client sends for that batch looks like this. `version_type: ex
 { "title": "Trail runner", "price_cents": 8000, "category_path": "shoes/running", "status": "active", "version": 18 }
 { "index":  { "_index": "products", "_id": "77", "version": 5, "version_type": "external" } }
 { "status": "deleted", "version": 5 }
-{ "delete": { "_index": "products", "_id": "81" } }
 ```
 
 Four details carry the correctness:
 
-- **A deleted product stays in the index** as a small document with `status: deleted` and its version, and every query filters on `status: active`. Only a row that is gone from the database gets a real delete.
-- **A version conflict is success.** It means the index already holds a newer version. Treat it as an ack, or the consumer will retry it forever.
-- **Commit the Kafka offset after the bulk response,** not before. A crash between the two replays the batch, which is harmless because every index write is versioned and a second delete changes nothing.
-- **Write through the alias.** During a rebuild you point a second consumer at the new index (section 6.6) without touching this code.
+- **A deleted product stays in the index** as a small document with `status: deleted` and its version, and every query filters on `status: active`. Retry a missing row until the repository can read the row or its versioned deletion marker.
+- **A version conflict is success.** The index already holds the same or a newer version. Treat it as an ack, or the consumer will retry it forever.
+- **Commit the Kafka offset after the bulk response,** not before. A crash between the two replays the batch, which is harmless because every index write carries a version.
+- **Write through a fixed alias.** Set a separate write alias for each consumer group during a rebuild (section 6.6).
 
 ### 6.5 Denormalization fan-out
 
@@ -408,25 +403,25 @@ The runbook below rebuilds from the system of record, which also repairs drift. 
 
 1. **Create** `products_v8` with the new mapping, `number_of_replicas: 0` and `refresh_interval: -1`. Both settings cut write cost during the bulk load.
 2. **Record the change-stream position** (Kafka offsets of the indexer topic) before the scan starts. Everything after this point will be replayed.
-3. **Start a second consumer group** that reads from the recorded offsets and writes to `products_v8` only. Keep the first consumer group writing to `products_v7`. Both indices now receive live changes.
+3. **Set fixed write aliases.** Point the first consumer's write alias at `products_v7`. Start a second group that reads from the recorded offsets and writes through an alias for `products_v8`.
 4. **Backfill**: scan the table in keyset order (`WHERE id > ? ORDER BY id LIMIT 5000`) and bulk-index into `products_v8` with external versions. 40,000,000 / 20,000 = 2,000 s, about 33 minutes. External versioning makes the scan and the live stream safe to interleave in any order.
 5. **Restore** `number_of_replicas: 1` and an explicit `refresh_interval: 1s`, then wait for green.
 6. **Verify**: compare total counts, compare per-bucket checksums (section 6.8), and replay a sample of production queries against both indices to compare top-10 overlap.
-7. **Swap** the alias atomically:
+7. **Swap** the read alias atomically:
 
 ```json
 POST /_aliases
 {
   "actions": [
-    { "remove": { "index": "products_v7", "alias": "products" } },
-    { "add":    { "index": "products_v8", "alias": "products", "is_write_index": true } }
+    { "remove": { "index": "products_v7", "alias": "products", "must_exist": true } },
+    { "add":    { "index": "products_v8", "alias": "products" } }
   ]
 }
 ```
 
-8. **Keep** `products_v7` and its consumer running for a rollback window (7 days is a common choice). Rollback is the same `_aliases` call in reverse.
+8. **Keep** the first consumer writing to `products_v7` for the rollback window. Before rolling back, check that it is caught up, then reverse the read alias swap.
 
-Elasticsearch performs all actions in one `_aliases` request as a single atomic operation, so no query ever sees an alias with zero indices or with both.
+The read alias moves atomically. With `must_exist`, Elasticsearch fails the request if the old alias is missing.
 
 ### 6.7 Read-your-writes
 
@@ -457,7 +452,7 @@ WHERE   deleted_at IS NULL AND status = 'active'
 GROUP BY 1;
 ```
 
-The same aggregation runs in the index: store `bucket` and a precomputed `row_hash` on each document at index time, then run a `terms` aggregation on `bucket` with a `sum` of `row_hash`, over the documents with `status: active`. Keep the hash at 32 bits, as `hashtext` does: an Elasticsearch `sum` is a double and is exact only up to 2^53, which about 10,000 hashes of 32 bits in a bucket do not reach. Only buckets whose count or checksum differ get an id-level diff, and only the differing ids are re-enqueued through the normal pipeline. For 40 million products this turns a full comparison into 4,096 numbers plus a handful of bucket scans.
+The same aggregation runs in the index: store `bucket` and a precomputed `row_hash` on each document at index time, then run a `terms` aggregation on `bucket` with `size: 4096` to include every nonempty bucket and a `sum` of `row_hash`, over the documents with `status: active`. Keep the hash at 32 bits, as `hashtext` does: an Elasticsearch `sum` is a double and is exact only up to 2^53, which about 10,000 hashes of 32 bits in a bucket do not reach. Only buckets whose count or checksum differ get an id-level diff, and only the differing ids are re-enqueued through the normal pipeline. For 40 million products this turns a full comparison into up to 8,192 summary values per store, plus scans of the buckets that differ.
 
 ### 6.9 Ranking feedback
 
@@ -626,14 +621,14 @@ With external versioning the index stores the version you supply and accepts a n
 After a versioned delete, the record that remembers the delete's version is garbage-collected after `index.gc_deletes`. A delayed retry or a slow consumer that writes an older version after that window finds nothing to compare against and indexes the document as new. The robust fix is to soft-delete: index the deleted state as a normal versioned document with `status: deleted` and filter it out at query time, or re-read the current row before every retry so the indexer never writes stale data.
 
 **Q: What does the id-only event shape buy you over sending the full row?**
-**Short:** The indexer re-reads the current row for each id, so event order and duplicates stop mattering; the cost is one batched database read per poll.
+**Short:** ID-only events let the indexer batch row reads and use row versions to reject stale index writes.
 
-When the event says only "product 42 changed", the indexer loads the latest committed row and indexes that. Reordered or duplicated events all converge on the same final state, and denormalized fields come from the same join query. Batch the reads with `WHERE id = ANY(?)` and collapse duplicate ids within a poll; reading from a lagging replica is safe only if writes still carry external versions, because the replica may return an older version.
+When the event says only "product 42 changed", the indexer reads the row and its version. Denormalized fields come from the same join query. Batch reads with `WHERE id = ANY(?)` and collapse duplicate IDs within a poll. A replica can return an older version, and even primary reads can produce writes that finish out of order. External versioning rejects a stale write once the index has a newer version.
 
 **Q: How do you change an index mapping without downtime?**
-**Short:** Build a new index behind the scenes, backfill it, replay live changes into it, verify it, then move the alias atomically and keep the old index for rollback.
+**Short:** Backfill and verify the new index, then swap the read alias and keep both write aliases fixed for rollback.
 
-Clients query an alias, never a concrete index. Create `products_v8` with the new mapping, replicas 0 and refresh disabled; record the change-stream position; start a second consumer that writes live changes to v8; backfill from the database with external versions; restore replicas and refresh; compare counts, checksums and sampled query results; then run one `_aliases` request that removes v7 and adds v8. Elasticsearch applies the actions in that request atomically, and rollback is the reverse call.
+Create `products_v8` with the new mapping, zero replicas, and refresh disabled. Record the change-stream position. Give each consumer its own write alias and start the second consumer at the recorded position. Backfill v8 from the database with external versions. Restore replicas and refresh, then compare counts, checksums, and sampled query results. Move the read alias from v7 to v8 in one `_aliases` request. To roll back, check that v7 is caught up, then reverse the read alias swap.
 
 **Q: Why record the change-stream offset before starting a backfill scan?**
 **Short:** Rows the scan already copied can change minutes later, so every change from the scan's start must be replayed into the new index.
@@ -710,7 +705,7 @@ To return page 500 of 20 results, every shard sorts and returns its top 10,000 h
 - Propagate with CDC or an outbox; never with a request-path dual write as the only channel.
 - Key the change stream by entity id, collapse duplicate ids per poll, and size bulk requests by bytes (a few megabytes) rather than by document count.
 - Treat version conflicts as success and commit offsets only after a batch is fully resolved.
-- Query and write through aliases; keep the previous index for a rollback window after every swap.
+- Use separate read and write aliases. Keep writing to the previous index during the rollback window.
 - Set `refresh_interval` explicitly, use `dynamic: strict`, and cap field counts for open-ended attributes.
 - Hydrate prices, stock and permissions from the system of record at response time.
 - Run a reconciler, and alert on DLQ depth, indexer lag in seconds and replication slot lag in bytes.

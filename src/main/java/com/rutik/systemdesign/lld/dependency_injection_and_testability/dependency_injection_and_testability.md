@@ -400,7 +400,7 @@ public final class CheckoutHandler {
 }
 ```
 
-The test count shifts, not the coverage. `CheckoutRules` gets the many edge-case tests (expiry boundary, exact balance, zero total) as one-line value assertions that run in microseconds and survive any refactor of the shell. `CheckoutHandler` gets two or three integration tests against an in-memory fake or a Testcontainers database, because it has no branches beyond the `switch` the compiler already checks for exhaustiveness. Compare §12's question on mock-heavy suites: a test that asserts `verify(gateway).charge(...)` breaks when the call order changes; a test that asserts `decide(...)` returns `Charge(4200)` does not.
+The test count shifts, not the coverage. `CheckoutRules` gets the many edge-case tests (expiry boundary, exact balance, zero total) as one-line value assertions that run in microseconds and survive any refactor of the shell. `CheckoutHandler` gets two or three integration tests against an in-memory fake or a Testcontainers database, because it has no branches beyond the `switch` the compiler already checks for exhaustiveness. See [the functional core interview question](#functional-core-interview-question). A test that asserts `verify(gateway).charge(...)` breaks when the call order changes; a test that asserts `decide(...)` returns `Charge(4200)` does not.
 
 The limit: the shell must know up front what data the core needs. When the decision itself determines what to read next (read A, and only if A says so read B), the pattern either reads B eagerly, splits the core into two steps with the shell in between, or falls back to injecting a port. Humble Object (§6.4) and this pattern share the goal of a logic-free boundary; Humble Object stops at "logic out of the framework class", while functional core also takes the I/O out of the logic.
 
@@ -428,7 +428,7 @@ None of these tools change what makes a class testable — that decision was alr
 |---|---|---|
 | Mandatory dependency | ✓ enforced — cannot construct without it | ✗ object can exist half-configured |
 | Immutability (`final` fields) | ✓ | ✗ |
-| Circular dependency support | ✗ cannot express (see §12 Q20) | ✓ can break the cycle |
+| Circular dependency support | ✗ cannot wire both constructors directly | ✓ can break the cycle |
 | Readable "what does this need" | ✓ one signature | ✗ scattered across setter calls |
 
 **Container vs. manual wiring**
@@ -586,6 +586,8 @@ Michael Feathers defines a seam as any point where you can change what runs with
 **Short:** Shrink an untestable framework boundary to one line and move all logic beside it.
 Some code — an Android `Activity`, a servlet's lifecycle callback — is dictated by a platform that instantiates it directly, leaving no composition root to inject through. The Humble Object pattern keeps that boundary deliberately trivial (a one-line delegate call with no logic worth testing) and moves every actual decision into a plain, constructor-injected class next to it that the framework boundary merely calls into — so 95% of the logic gets ordinary unit tests and only a thin, self-evidently-correct sliver is left untested.
 
+<a name="functional-core-interview-question"></a>
+
 **Q: What is "functional core, imperative shell", and how does it reduce the number of mocks a test suite needs?**
 **Short:** The shell does all I/O and passes plain values to a pure core that returns a decision, so the core's many tests need no test doubles at all.
 Gary Bernhardt named it in 2012: business decisions live in pure functions that take values (the order, the balance, the current `Instant`) and return a value describing what to do, such as a sealed `Charge` or `Reject`. A thin shell reads the inputs from repositories and clocks, calls the core, and executes the returned decision. Edge-case tests target the core with plain assertions, run in microseconds and never break when the I/O code is reorganized; the shell has almost no branches, so two or three integration tests against a fake or a real database cover it. Use it where the logic can read everything first and decide once; when each decision determines the next read, keep an injected port for that step.
@@ -628,7 +630,7 @@ Constructor injection cannot express a cycle — to build `A` you need a finishe
 
 ## 14. Case Study: Untestable Order Processing to Testable in Three Moves
 
-**The starting class.** `OrderProcessor` looks unremarkable and is completely untestable without a live database, a live clock, and stdout capture:
+**The starting class.** `OrderProcessor` reads the wall clock and constructs a live payment gateway inside `process()`.
 
 ```java
 public class OrderProcessor {
@@ -641,9 +643,9 @@ public class OrderProcessor {
             return false;
         }
         PaymentGateway gateway = new StripeGateway(System.getenv("STRIPE_KEY"));  // hidden, network I/O
-        boolean charged = gateway.charge(orderId, amountCents);
-        LOG.info("Order " + orderId + " charged=" + charged);
-        return charged;
+        gateway.charge(orderId, amountCents);
+        LOG.info("Order " + orderId + " charged");
+        return true;
     }
 }
 ```
@@ -684,9 +686,9 @@ public class OrderProcessor {
             LOG.info("Order " + orderId + " rejected: after hours");
             return false;
         }
-        boolean charged = gateway.charge(orderId, amountCents);
-        LOG.info("Order " + orderId + " charged=" + charged);
-        return charged;
+        gateway.charge(orderId, amountCents);
+        LOG.info("Order " + orderId + " charged");
+        return true;
     }
 }
 

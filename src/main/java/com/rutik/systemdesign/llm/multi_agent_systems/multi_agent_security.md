@@ -176,7 +176,7 @@ agents process external content — web pages, emails, documents — and produce
 never directly triggering actions), a **reasoning zone** (where agents plan and decide, consuming
 findings from the untrusted zone as *data*), and a **privileged-action zone** (where capability-
 scoped actions actually execute, with no direct path back to the untrusted zone). The dual-LLM
-pattern (§6.3) is essentially a two-zone instantiation of this idea — a "quarantined" LLM in the
+pattern (§5.4) is essentially a two-zone instantiation of this idea — a "quarantined" LLM in the
 untrusted zone and a "privileged" LLM in the reasoning/action zones, with a non-LLM controller
 mediating between them.
 
@@ -230,7 +230,7 @@ What changes in the defense, relative to the message-borne case:
 | Threat | Mechanism | Primary Defense |
 |---|---|---|
 | **Cross-agent prompt injection** (§3.2) | Injected instruction in external content → Agent A's output → Agent B's context, treated as instruction | Boundary input validation (§6.2); treat peer-agent output as data, not instructions |
-| **Prompt-infection / worm** (§3.3) | Injection instructs receiving agent to reproduce it in its own output, propagating across the agent network | Output scanning for instruction-like content before forwarding (§6.4); trust zones limiting propagation paths |
+| **Prompt-infection / worm** (§3.3) | Injection instructs receiving agent to reproduce it in its own output, propagating across the agent network | Output scanning for instruction-like content before forwarding (§6.3); trust zones limiting propagation paths |
 | **Emergent collusion** (§3.4) | Repeated multi-agent interaction converges on a jointly harmful outcome no single agent was told to produce | Explicit constraint representation (not assumed-emergent); outcome-level monitoring, not just per-agent monitoring |
 | **Adversarially-induced collusion** (§3.4) | Attacker manipulates shared input/environment so individually-correct agents compose into a harmful outcome | Diversity of information sources per agent; detect correlated errors across agents |
 | **Cross-agent confused deputy / privilege escalation** (§3.5) | Low-privilege agent's request manipulates high-privilege agent into acting with its own legitimate privileges | Capability scoping per request type (§3.7), not just per credential |
@@ -365,16 +365,10 @@ CaMeL's key insight: the Controller is plain code — it can never be prompt-inj
     Agent 1 (legitimate): votes A
     Agent 2 (Sybil): votes B
     Agent 3 (Sybil): votes B
-  Majority: B wins (2-1) -- attacker controls the outcome despite
-  appearing as a 1-vs-2 minority.
+  Majority: B wins (2-1). One operator controls two of the three votes.
 ```
 
-**Stated plainly.** "A majority vote survives compromised participants only while fewer than half
-of them are compromised — and a Sybil attack does not raise the compromised count, it lowers the
-participant count."
-
-Both scenarios above are the same inequality evaluated with a different denominator, which is
-exactly why they look identical from outside and behave oppositely.
+**Voting identities.** If the honest votes agree, they win when they hold more than half the votes. Both examples have three identities. The second case counts two votes from one attacker.
 
 ```
   honest_votes = N - f
@@ -406,13 +400,7 @@ exactly why they look identical from outside and behave oppositely.
     f = 1 -> N >= 3      f = 2 -> N >= 5      f = 3 -> N >= 7
 ```
 
-**Why the term that breaks is `N`, not `f`.** Every Byzantine-tolerance argument silently assumes
-`N` counts *independent parties*. A Sybil attack never touches `f` in the defender's bookkeeping —
-the defender still sees 3 votes and one dissenter and concludes it is in the robust case. What
-changed is that the real `N` is 2, and against `N = 2` an attacker needs `f = 2` only because
-they already have it. Adding more agents does not help if the attacker can register them too:
-going to `N = 5` requires `f <= 2`, but an attacker who can mint identities freely simply mints
-three.
+**The lone dissenting vote.** In the first case the compromised agent dissents. In the second case the honest agent dissents. The vote count alone does not establish independent ownership.
 
 This is the precise reason identity verification (KYA-style registration, §3.6's mitigation)
 is not a "nice to have" layered on top of a robust voting scheme — it is the thing that makes
@@ -706,9 +694,7 @@ def route_to_human_review(message: ResearchFindings) -> None: ...
 The single most common multi-agent security gap: concatenating another agent's full output into
 the next agent's prompt with no schema, no field separation between "data" and "instructions" —
 because it's the *simplest* thing to implement (`f"Based on this: {previous_agent.output}"`) and
-works correctly on every non-adversarial input during development. The fix (§6.2) — structured
-messages with explicit data fields and no "instructions" field — requires more upfront design but
-makes the injection-propagation pathway **structurally absent**, not just unlikely.
+works correctly on every non-adversarial input during development. Section 6.2 uses a schema with explicit data fields. Strings in those fields can still carry instructions. Treat them as untrusted and validate them at the recipient.
 
 **10.2 "Internal Agent" as a Trust Shortcut**
 

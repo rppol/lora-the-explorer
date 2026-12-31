@@ -251,7 +251,7 @@ public final class ServiceabilityService {
 }
 ```
 
-The response carries the table **version**. Checkout re-resolves with the current version and rejects an order whose address dropped out of the zone since the customer opened the app (for example, because the zone shrank in a courier shortage), with a clear message rather than a late order.
+The response carries the zone-table version. Checkout honors the cart’s version for up to 10 minutes unless the DC is closed. After the grace period, checkout uses the current table and rejects addresses outside the zone.
 
 **Boundary handling.** A customer whose address sits exactly on the edge of a zone gets the cell's answer, which is accurate to about 200 m. That is the deliberate tradeoff: a 200 m quantisation at the edge is invisible in a 15-minute promise, while an exact point-in-polygon test per request costs more and gains nothing. If a cell is half inside a zone, `polygonToCells` includes it based on its centre, which is the same rule for every cell and therefore explainable. The general boundary problem is covered in [`../geospatial_indexing/geospatial_indexing.md`](../geospatial_indexing/geospatial_indexing.md) §6.5.
 
@@ -299,7 +299,7 @@ CREATE TABLE stock_movement (            -- append-only ledger, the audit trail
 **Sellable** = `on_hand - reserved - safety`. The customer never sees `on_hand`.
 
 - **Safety stock** absorbs the gap between the system count and the shelf. It is set per SKU from measured shrink (damage, theft, mis-slotting): an SKU that is short-picked 3% of the time with a typical shortfall of 1 unit gets `safety = 1`; a high-theft item (razors, energy drinks) gets more. This is how §1's 98% accuracy target is met without lying about stock.
-- **Display buckets**: sellable 0 = hidden; 1-3 = "Only N left"; 4+ = "In stock". Exact counts above 3 change too often to be worth showing and leak competitive data.
+- **Display buckets**: sellable at or below 0 = hidden; 1-3 = "Only N left"; 4+ = "In stock". Exact counts above 3 change too often to be worth showing and leak competitive data.
 
 **The snapshot.** The catalogue does not query the ledger per item. Each inventory change emits an event; a per-DC snapshot builder folds events into a compact map `sku_id -> bucket` and publishes it to a cache every **2 seconds** or on any transition across a bucket boundary. One catalogue page = one snapshot fetch (§2's ~560/s), not 40 row reads.
 
@@ -480,7 +480,7 @@ A customer's cell can be served by two DCs (overlapping zones, §4.a). The prima
 | Cart-level DC choice | Choose the one DC that can fulfil the whole cart | Must be decided before checkout, re-evaluated as the cart changes |
 | Show unavailable | Keep the primary DC, mark the item unavailable | Lost line, simple |
 
-This design uses **cart-level DC choice with a bias toward the primary DC**: the catalogue is the primary DC's menu; if the customer adds an item that only the secondary DC has, the app offers "switch to the [secondary] store for this order: +6 min" when the secondary can fulfil the whole current cart. The cart is always single-DC at checkout, which keeps the reservation single-shard (§3).
+This design uses **cart-level DC choice with a bias toward the primary DC**: the catalogue is the primary DC's menu; if the customer adds an item that only the secondary DC has, the app offers "switch to the [secondary] store for this order: +6 min" when the secondary snapshot shows every item. The snapshot ranks candidates, and checkout tests the requested quantities. The cart is always single-DC at checkout, which keeps the reservation single-shard (§3).
 
 ```java
 public Optional<Integer> chooseDc(List<ZoneEntry> candidates, List<CartLine> cart, AvailabilitySnapshots snaps) {
@@ -490,15 +490,13 @@ public Optional<Integer> chooseDc(List<ZoneEntry> candidates, List<CartLine> car
             return Optional.of(e.dcId());
         }
     }
-    return Optional.empty();                            // no single DC can fulfil the cart
+    return Optional.empty();
 }
 ```
 
 ### (f) Dispatch, Promise Time and the Zone Controller
 
-The promise shown at app open is `prep_time + travel_time`:
-- **Prep time** from the DC's current pick-queue depth: with 6 pickers and a median of 3 minutes per order, a queue of 24 orders adds 24 / 6 x 3 = **12 minutes**.
-- **Travel time** from the zone table's ETA band.
+The zone builder adds the DC’s prep time to road travel time and stores the resulting ETA band. The app displays that band. With six pickers and three minutes per order, a queue of 24 orders adds 12 minutes to prep.
 
 When prep time rises, the promise widens; when it crosses the product limit (for example 45 minutes), the **zone controller** shrinks the DC's zone: it removes the outermost ring of cells (the longest travel times) from the published table. Fewer new orders arrive, the queue drains, and the zone grows back. The controller runs every 60 s with hysteresis (shrink at 40 minutes, grow back at 30) so the zone does not flap.
 
@@ -551,12 +549,19 @@ Replenishment reads the movement stream to compute each SKU's sell-through per D
 ```sql
 -- Step 1, at the source DC shard: stock leaves and is recorded in transit.
 BEGIN;
-UPDATE stock SET on_hand = on_hand - :qty, version = version + 1
-WHERE dc_id = :src AND sku_id = :sku AND on_hand - reserved - safety >= :qty;
-INSERT INTO stock_movement (dc_id, sku_id, movement_id, kind, qty, ref)
-VALUES (:src, :sku, :move_out_id, 'TRANSFER_OUT', -:qty, :transfer_id);
+WITH shipped AS (
+    UPDATE stock SET on_hand = on_hand - :qty, version = version + 1
+    WHERE dc_id = :src AND sku_id = :sku AND on_hand - reserved - safety >= :qty
+    RETURNING dc_id, sku_id
+), movement AS (
+    INSERT INTO stock_movement (dc_id, sku_id, movement_id, kind, qty, ref)
+    SELECT dc_id, sku_id, :move_out_id, 'TRANSFER_OUT', -:qty, :transfer_id FROM shipped
+    RETURNING movement_id
+)
 INSERT INTO outbox (event_id, kind, payload)
-VALUES (:move_out_id, 'TRANSFER_SHIPPED', json_build_object('transfer', :transfer_id, 'dst', :dst, 'sku', :sku, 'qty', :qty));
+SELECT movement_id, 'TRANSFER_SHIPPED',
+       json_build_object('transfer', :transfer_id, 'dst', :dst, 'sku', :sku, 'qty', :qty)
+FROM movement;
 COMMIT;
 
 -- Step 2, at the destination DC shard, only when the van is unloaded and scanned.
@@ -574,7 +579,7 @@ WHERE stock.dc_id = :dst AND stock.sku_id = :sku;
 COMMIT;
 ```
 
-Stock in the van belongs to neither DC's sellable count, which is correct: it cannot be picked. A transfer that never arrives shows up in the reconciliation of `TRANSFER_OUT` against `TRANSFER_IN` per `transfer_id`, which is exactly the outbox-plus-saga shape in [`../distributed_transactions/distributed_transactions.md`](../distributed_transactions/distributed_transactions.md).
+Stock in the van belongs to neither DC's sellable count, which is correct: it cannot be picked. Reconciliation compares quantities in `TRANSFER_OUT` and `TRANSFER_IN` by transfer and SKU across shards, which is exactly the outbox-plus-saga shape in [`../distributed_transactions/distributed_transactions.md`](../distributed_transactions/distributed_transactions.md).
 
 ### (j) Reconciliation: Proving the Counters
 
@@ -603,10 +608,13 @@ JOIN (
 ) m USING (sku_id)
 WHERE s.dc_id = :dc AND s.on_hand <> m.total;
 
--- 3. transfers shipped but not received after 24 hours
-SELECT ref AS transfer_id FROM stock_movement
-WHERE kind = 'TRANSFER_OUT' AND at < now() - interval '24 hours'
-  AND ref NOT IN (SELECT ref FROM stock_movement WHERE kind = 'TRANSFER_IN');
+-- 3. compare transfer quantities across source and destination shards
+SELECT ref AS transfer_id, sku_id
+FROM stock_movement
+WHERE kind IN ('TRANSFER_OUT', 'TRANSFER_IN')
+GROUP BY ref, sku_id
+HAVING MIN(CASE WHEN kind = 'TRANSFER_OUT' THEN at END) < now() - interval '24 hours'
+   AND SUM(qty) <> 0;
 ```
 
 Check 2 is only possible because `stock_movement` is append-only and every change to `on_hand` is a movement. The `stock` row is a materialised view of the ledger that is kept in the same transaction for fast reads, the same projection idea as [`../event_sourcing_cqrs/event_sourcing_cqrs.md`](../event_sourcing_cqrs/event_sourcing_cqrs.md).
@@ -840,7 +848,7 @@ The system count drifts from the shelf through damage, theft and mis-slotting. S
 Trust the shelf: if the bin is empty, every later reservation on that SKU will also be short. Zeroing it removes the item from the app immediately. A targeted cycle count then restores the true count. Use a supervised mode during re-slots, or one bad bin map zeroes hundreds of SKUs.
 
 **Q: How do you handle a cart where the nearest DC lacks one item but another DC has it?**
-**Short:** Keep carts single-DC and offer a switch to a DC that can fulfil the whole cart, rather than splitting the order across couriers.
+**Short:** Use snapshot buckets to suggest one DC per cart, then check the quantities with the reservation.
 
 Splitting doubles delivery cost and gives two arrival times; transferring stock breaks the promise. A single DC per cart also keeps the reservation single-shard. The overlapping zone table already lists every DC that can serve the cell.
 
@@ -877,7 +885,7 @@ Reserving before payment is still right, because the failure is reversible. Duri
 **Q: How would you move stock between two DCs that live on different shards?**
 **Short:** As two local transactions with an in-transit state and an outbox event, reconciled by transfer id, never as one distributed transaction.
 
-The source DC decrements `on_hand` and records `TRANSFER_OUT`; the destination records `TRANSFER_IN` when the van is scanned. Stock in the van belongs to neither DC's sellable count, which is physically true. A reconciliation query finds transfers shipped but not received.
+The source DC decrements `on_hand` and records `TRANSFER_OUT`; the destination records `TRANSFER_IN` when the van is scanned. Stock in the van belongs to neither DC's sellable count, which is physically true. A cross-shard reconciliation query compares quantities shipped and received for each transfer and SKU.
 
 **Q: How do you prove the inventory counters are right?**
 **Short:** Keep an append-only movement ledger and check that on_hand equals the sum of movements and reserved equals the open holds, per DC.
@@ -885,7 +893,7 @@ The source DC decrements `on_hand` and records `TRANSFER_OUT`; the destination r
 The `stock` row is a projection kept in the same transaction as the movement for fast reads. Because every change is a movement with an idempotency key, the projection can be recomputed and compared at any time, and any drift points at a bug or a manual edit.
 
 **Q: Why re-resolve serviceability at checkout if the app already did it at launch?**
-**Short:** The zone may have shrunk since the app opened; re-resolving with the table version stops an order the DC can no longer deliver on time.
+**Short:** Checkout honors the cart’s zone version for up to 10 minutes, then checks the current zone before accepting the order.
 
 The response carries the zone-table version. Checkout honours the cart's version for a short grace period to avoid flapping, then rejects with a clear message rather than accepting an order that will be late.
 

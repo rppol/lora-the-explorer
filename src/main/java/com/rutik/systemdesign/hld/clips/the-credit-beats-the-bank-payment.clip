@@ -18,7 +18,7 @@ example 0 50 100 5 11 a payment of $50 from a wallet with $100, and minutes on t
 
 > The wallet takes off $50 at once, and the payment leaves for the bank.
 quote **Wallet debit happens first, locally, with the outbox**
-quote a `PENDING` ledger entry *is* the audit record that a debit occurred
+quote The downstream ledger row starts as `PENDING`
 math 100 - 50 = 50
 show p
 set W "$50"

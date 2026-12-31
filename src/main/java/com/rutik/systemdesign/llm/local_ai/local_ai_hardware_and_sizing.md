@@ -66,9 +66,7 @@ became good.
 
 - **Decode ceiling = usable bandwidth / bytes read per token.** Bytes read per token is active
   parameters times bits per weight / 8, plus the KV cache read for the current context.
-- **Plan below the ceiling.** Dense models reach 80-90% of it in published runs (Apple: 82% on M3
-  Ultra, 89% on M5 Ultra; llama.cpp on DGX Spark: about 87% for a dense 7B Q8_0). Small-active MoE
-  models reach about 30-70% (section 6.3). Use 0.85 and 0.5 as starting factors.
+- **Plan below the ceiling.** The dense rows in section 6.3 reach about 42-87% of the estimated peak. The small-active MoE rows reach about 24-71%. Measure the ratio for the model and machine.
 - **Prefill scales with compute.** Apple's M5 GPU Neural Accelerators raised time-to-first-token
   speed 3.3-4.6x across Apple's tests, while decode rose 1.19-1.27x on M5 vs M4 and tracked the
   bandwidth gain from 120 to 153 GB/s.
@@ -337,9 +335,7 @@ at 17.31 GB of memory in MLX, which confirms the footprint side of the arithmeti
 ### 6.3 Checking the formula against llama.cpp's own benchmarks
 
 llama.cpp's `benches/dgx-spark` and `benches/mac-m2-ultra` files run six models with
-`llama-bench -fa 1 -p 2048 -n 32 -ub 2048`. Dividing each file size by bandwidth gives the time the
-weight read must take; the gap to the measured time is the fixed per-token overhead. Apple's 2023
-spec gives the M2 Ultra 800 GB/s.
+`llama-bench -fa 1 -p 2048 -n 32 -ub 2048`. Estimate weight read time from active bytes per token divided by bandwidth. The difference from measured time includes other work, such as routing and KV reads. The M2 Ultra has 800 GB/s of bandwidth.
 
 | Model (GGUF) | Bytes read per token (derived) | DGX Spark: measured / ceiling | M2 Ultra: measured / ceiling |
 |--------------|-------------------------------|-------------------------------|------------------------------|
@@ -357,8 +353,7 @@ overhead` gives about 3-4 ms for the dense rows on both machines and 5-13 ms for
 7 ms for gpt-oss-120b on the DGX Spark); Apple's Qwen 3.8 27B BF16 run on M5 Ultra implies about
 6 ms. Second, the
 faster the memory, the bigger the share the overhead takes, so a high-bandwidth machine gains less
-from small-active MoE models than the raw bandwidth ratio suggests. Plan dense models at 80-90% of
-the ceiling and small-active MoE models at 30-70%, or use the overhead form directly.
+from small-active MoE models than the raw bandwidth ratio suggests. Use measurements for the target model to fit the overhead.
 
 ### 6.4 Worked example: gpt-oss-120b on one consumer GPU with expert offload
 
@@ -819,8 +814,7 @@ layers that hold no growing cache, so the true figure is lower than this conserv
 | 2x M5 Ultra, tensor parallel | 2,400 / 9.6 = 250 tok/s | under 100 tok/s: 4 ms read + 6 ms overhead + all-reduce | only if one box is not enough |
 
 All three estimates are derived; benchmark the real model with `mlx_lm.benchmark` or `llama-bench`
-before buying more than one unit. With four concurrent streams, aggregate throughput rises and
-per-stream speed falls; both options clear 25 tok/s per stream on paper.
+before buying more than one unit. Four concurrent streams need at least 100 tokens/s in aggregate and at least 25 tokens/s on each stream. Measure both at the requested context length.
 
 **Prefill.** For 32K-token prompts time to first token matters as much as decode. Apple's measured
 TTFT for a dense 27B BF16 at 8,192 tokens was 4.1 s on one M5 Ultra; the DGX Spark's Blackwell

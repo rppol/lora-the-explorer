@@ -43,7 +43,7 @@ then paint L[0] red
 set x "first line B, first entry A"
 
 > It tries again and fails again. So do all 40,000 runs that stand at this place.
-quote Each of those roughly 40,000 in-flight executions fails its next decision simultaneously
+quote Each of those roughly 40,000 in-flight executions fails when its next decision is due
 quote the same executions fail, retry, and fail again in a loop
 math 40000 / 8 = 5000
 move d1 0.5833,3.9

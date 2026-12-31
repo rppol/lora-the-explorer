@@ -625,8 +625,7 @@ def main():
 
 
 def plan(adapters, order):
-    """List-schedule one-GPU retrain jobs over GPU_BUDGET GPUs. Returns the hour at
-    which each share of traffic has a retrained adapter that passed its gate."""
+    """Return traffic milestones from retrain finish times weighted by FIRST_PASS."""
     free_at = [0.0] * GPU_BUDGET
     finished = []
     for a in sorted(adapters, key=order):
@@ -657,9 +656,8 @@ if __name__ == "__main__":
 ```
 
 Both orders finish all 3,400 retrains in 18 hours on 64 GPUs (1,133 GPU-hours). Ordered by
-traffic, half the traffic has a passing new adapter after 18 minutes and 80% after 4 hours.
-Ordered by creation, 50% takes 9.3 hours. The same ratio applies to gate and canary slots,
-which are the real bottleneck, and the difference there is weeks, not hours (Section 9).
+traffic, the estimate reaches half the traffic after 20 minutes and 80% after 4 hours.
+In creation order, 50% takes 9.3 hours. The planner credits 91% of each adapter's traffic at retrain completion. It excludes gate and canary time.
 
 The campaign controller's scheduling rules:
 
@@ -765,7 +763,7 @@ Section 6.5.
 | Placement objects | `ModelAdapter` for about 60 contract adapters only | One object per adapter | 5,000 objects with per-adapter Services and slices do not fit the tail |
 | Rank limits | Rank-class pool for `b8` ranks 32 and 64, rank 16 cap on `b32` and `b70` | One pool at the largest rank | Every slot is sized at `max_lora_rank`; one rank-64 adapter shrinks KV for all |
 | Disaggregation | Off for LoRA pools | P/D split | KV is per adapter; pair placement doubles the routing problem |
-| Campaign order | Traffic share, then tier | Creation order or tenant request | 80% of traffic migrates in 4 h of retrain time instead of 15 h |
+| Campaign order | Traffic share, then tier | Creation order or tenant request | 80% traffic estimate at 4 h versus 15 h of retraining |
 | Old base after campaign | 2-pod floor until a dated sunset, billed to exempt tenants | Keep full pool or cut at once | Rollback needs the old pool; exempt tenants pay for the floor |
 | Merging | Only for contract tenants whose adapter fills 4+ replicas | Merge the top 50 | Merging removes the 10-15% LoRA cost but needs a full model deploy per adapter version |
 
@@ -968,7 +966,7 @@ Exempt floor:     2 GPUs x 90 days                     =  4,320 GPU-h  ($10.8k)
 The pool overlap, the area between the two lines of the Section 4.6 chart, costs about ten
 times the retraining. Shortening the campaign's calendar time is
 therefore the cost lever, and calendar time is set by gate and canary throughput, which is
-why traffic order matters (Section 4.6). For `b70` the retrain line grows to 400 x 150
+why traffic order matters (Section 4.6). For `b70` the retrain line falls to 400 x 150
 GPU-minutes = 1,000 GPU-hours, and the overlap, with the same curve on the 132-GPU pool, to
 about 14,100 GPU-hours.
 
@@ -1035,9 +1033,8 @@ at much higher rank or many more bases; then the node keeps a traffic-ranked sub
 
 Stand up the new pool, retrain from stored snapshots, gate each adapter against its
 predecessor on its own eval set, canary through the alias, migrate, shrink the old pool, and
-give exempt tenants a sunset date. Ordered by traffic, 80% of traffic has a passing adapter
-after 4 hours of retraining; in creation order, 15 hours, and weeks once canary slots are the
-limit. The pool overlap (about 10,900 GPU-hours) costs about ten times the retraining. Ask what the
+give exempt tenants a sunset date. With a 91% first-pass estimate, retrains cover 80% of traffic
+in 4 hours by traffic order or 15 hours by creation order. These times exclude gates and canaries. The pool overlap (about 10,900 GPU-hours) costs about ten times the retraining. Ask what the
 candidate does with the 3% that cannot be retrained.
 
 **Q: What is the failure mode that produces no errors at all, and how do you detect it?**

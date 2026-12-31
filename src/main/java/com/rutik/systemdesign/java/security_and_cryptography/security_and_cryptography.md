@@ -274,10 +274,9 @@ That split is the entire design rationale for password hashing. Every iteration 
   scrypt           10^2    = 100         28,211,099,075      895 years
   Argon2id         10^1.7  = ~50         56,288,542,847      1,785 years
 
-  the ratio that matters
-    SHA-256 -> PBKDF2-600k = 1e10 / 1e4 = 1,000,000x slower for the attacker
-    and roughly 600,000x slower for YOU, once, per legitimate login
 ```
+
+For a 32-byte output, PBKDF2-HMAC-SHA-256 with 600,000 iterations evaluates the PRF 600,000 times. Measure verification latency on the login server.
 
 **Why bcrypt's `cost` is written 10-12 and not as an iteration count.** The `cost` parameter is an exponent: bcrypt runs `2^cost` key-expansion rounds, so cost 10 is 1,024 rounds, cost 11 is 2,048, and cost 12 is 4,096. Each `+1` doubles the attacker's work *and* your own login latency, which is why the recommended band is narrow — you tune `cost` until a single hash takes roughly 100 ms on your production hardware, then re-tune it upward every few years as hardware improves. Moving from cost 10 to cost 12 is a 4x slowdown (`4,096 / 1,024`), not a 20% one.
 
@@ -358,7 +357,7 @@ The GCM output layout is a byte map — store all three parts together:
 
 **Stated plainly.** "GCM does not change the size of your data — the ciphertext is exactly as long as the plaintext — so the entire storage cost of authenticated encryption is a flat 28 bytes of nonce plus tag per record, no matter how big or small the record is."
 
-Flat overhead is the key word. On a 1 MB blob it is invisible; on a 9-byte SSN it triples the stored size, which is why field-level encryption is a schema decision and not a drop-in change.
+Flat overhead is the key word. On a 1 MB blob it is invisible; on a 9-byte SSN it makes the stored size 4.1x (9 to 37 bytes), which is why field-level encryption is a schema decision and not a drop-in change.
 
 | Symbol | What it is |
 |--------|------------|
@@ -995,7 +994,7 @@ With envelope encryption you only re-wrap the DEKs, never the ciphertext: unwrap
 
 ### A Field-Level Encryption Service with Envelope Encryption and Key Rotation
 
-**Scenario.** A fintech platform must encrypt PII columns (SSN, bank account, date of birth) across ~40 million rows before writing them to the primary database, and decrypt them on read at **8,000 reads/sec**. Requirements: (1) a single leaked ciphertext must not compromise other rows; (2) the master key must never sit on the data-access hot path in raw form; (3) the master key must be **rotatable in under an hour** without re-encrypting all 40M rows; (4) compliance mandates AES-256 authenticated encryption with per-record uniqueness. The answer is **envelope encryption**: a KEK in a KeyStore (backed by KMS in production), a fresh DEK per row, AES-GCM everywhere.
+**Scenario.** A fintech platform must encrypt one PII bundle (SSN, bank account, and date of birth) for each of about 40 million rows before writing them to the primary database, and decrypt them on read at **8,000 reads/sec**. Requirements: (1) a single leaked ciphertext must not compromise other rows; (2) the master key must never sit on the data-access hot path in raw form; (3) the master key must be **rotatable in under an hour** without re-encrypting all 40M rows; (4) compliance mandates AES-256 authenticated encryption with per-record uniqueness. The answer is **envelope encryption**: a KEK in a KeyStore (backed by KMS in production), a fresh DEK per row, AES-GCM everywhere.
 
 ```mermaid
 flowchart TD
@@ -1130,11 +1129,6 @@ public final class KeyStoreKekProvider implements KekProvider {
 #### Key rotation — re-wrap DEKs, never re-encrypt data
 
 ```java
-// BROKEN approach a junior might reach for: decrypt every field and re-encrypt with a new key.
-// 40M rows x (unwrap + decrypt + re-encrypt + re-wrap) = hours of DB churn + plaintext in memory.
-// for (Row r : allRows) { byte[] pt = svc.decrypt(...); store(svc.encrypt(pt, ...)); } // DON'T
-
-// FIX: rotation only re-wraps the small DEK under the new KEK. Ciphertext is untouched.
 public EncryptedField rewrapToCurrentKek(EncryptedField f) throws Exception {
     KekProvider.Kek oldKek = kekProvider.byVersion(f.kekVersion());
     // unwrap DEK with old KEK
@@ -1149,70 +1143,70 @@ public EncryptedField rewrapToCurrentKek(EncryptedField f) throws Exception {
     byte[] nwn = new byte[12]; SecureRandom.getInstanceStrong().nextBytes(nwn);
     Cipher wrap = Cipher.getInstance("AES/GCM/NoPadding");
     wrap.init(Cipher.WRAP_MODE, newKek.key(), new GCMParameterSpec(128, nwn));
-    byte[] newWrapped = ByteBuffer.allocate(12 + wrap.wrap(dek).length).array(); // (recompute in practice)
+    byte[] newWrapped = concat(nwn, wrap.wrap(dek));   // nonce first, as in encrypt()
 
     // ciphertext + data nonce are copied verbatim — the bulk data never leaves the DB encrypted-at-rest
     return new EncryptedField(newKek.version(), newWrapped, f.nonce(), f.ciphertext());
 }
 ```
 
-#### Measured impact
+#### Rotation cost example
 
 ```
-                             Full re-encrypt (naive)   Re-wrap only (envelope)
-Bytes touched per row         SSN+acct+DOB (~64 B)      wrapped DEK (~60 B)
-Plaintext exposed in memory   yes (every field)         no (only the DEK)
-Time to rotate 40M rows       ~3.5 hours                ~7 minutes
-DB write amplification        full PII columns          one small blob column
+                             Full re-encrypt            Rewrap only
+Data rewritten per row       bundle and wrapped DEK    wrapped DEK only (~60 B)
+PII plaintext in memory      one bundle at a time      none
+Illustrative time (40M rows)  70 minutes                 35 minutes
+For 1 MB bundles             read and write 40 TB each still ~60 B written per row
 ```
 
-Because rotation is O(number of DEKs to re-wrap) and each re-wrap moves ~60 bytes instead of decrypting-and-re-encrypting the payload, the KEK rotation window drops from hours to minutes and no plaintext ever materializes.
+Both jobs make one pass over 40 million rows with one encrypted bundle and one DEK per row. The times are illustrative. Rewrapping avoids decrypting or rewriting the encrypted bundle.
 
-**What it means.** "Envelope encryption changes what rotation is proportional to — from the size of your data to the number of your keys — and since a wrapped DEK is 60 bytes regardless of how large the record it protects is, that swap is what turns a multi-hour operation into a multi-minute one."
+**What it means.** "Envelope encryption changes what rotation is proportional to — from the size of your data to the number of your keys — and since a wrapped DEK is 60 bytes regardless of how large the record it protects is, each row needs one unwrap and one wrap regardless of bundle size."
 
-The requirement in the scenario ("rotatable in under an hour") is not a performance target that tuning could have met. It is a constraint that only a change in complexity class satisfies.
+With one DEK per row, the number of keys is the number of rows. The example uses half as many cryptographic operations per row.
 
 | Symbol | What it is |
 |--------|------------|
-| naive rotation | `O(bytes of data)` — unwrap, decrypt, re-encrypt, re-wrap every field of every row |
+| naive rotation | `O(bytes of data)` — unwrap, decrypt, re-encrypt, re-wrap once per row |
 | envelope rotation | `O(number of DEKs)` — unwrap and re-wrap a 60-byte blob; ciphertext is never touched |
 | crypto ops per row | 4 for naive (unwrap, decrypt, encrypt, wrap) vs 2 for re-wrap (unwrap, wrap) |
 | plaintext exposure | Whether cleartext PII ever exists in process memory during the operation |
 
-**Walk one example.** The measured-impact table above, pushed through:
+**Walk one example.** The table above, pushed through:
 
 ```
   naive full re-encrypt
     rows            = 40,000,000
-    time            = 3.5 hours = 12,600 seconds
-    throughput      = 40,000,000 / 12,600 = 3,175 rows/second
+    time            = 70 minutes = 4,200 seconds
+    throughput      = 40,000,000 / 4,200 = 9,524 rows/second
     ops per row     = 4 (unwrap DEK, decrypt PII, re-encrypt PII, re-wrap DEK)
     plaintext in memory = yes, ~64 bytes of PII per row, 40M times
 
   envelope re-wrap only
     rows            = 40,000,000
-    time            = 7 minutes = 420 seconds
-    throughput      = 40,000,000 / 420 = 95,238 rows/second
+    time            = 35 minutes = 2,100 seconds
+    throughput      = 40,000,000 / 2,100 = 19,048 rows/second
     ops per row     = 2 (unwrap DEK, re-wrap DEK)
     plaintext in memory = never — only the 32-byte DEK is ever in the clear
 
-  speedup           = 12,600 / 420 = 30x
+  speedup           = 4,200 / 2,100 = 2x in this illustrative model
   requirement       = "under an hour" = 3,600 seconds
-    naive:    12,600 s -> MISSES by 3.5x
-    envelope:    420 s -> meets it with 8.5x headroom
+    naive:    4,200 s -> misses it
+    envelope: 2,100 s -> meets it with 25 minutes to spare
 ```
 
-**Why the per-row nonce budget also depends on this.** GCM's safety margin is roughly `2^32` messages per key. At the scenario's 8,000 operations/sec, a *single* table-wide key would exhaust `2^32 = 4,294,967,296` nonces in about 6.2 days — so one shared key was never viable at this scale regardless of rotation speed. A fresh DEK per row makes the per-key message count exactly 1, which places the nonce-collision risk at zero rather than merely low.
+**GCM invocation limits.** Count each encryption or wrap under the key that performs it. The random-IV limit is 2^32 invocations per key. If you encrypt three fields separately under one table-wide key, the first load uses 120 million invocations, about 2.8% of that limit. The bundle design uses one encryption per fresh DEK. Count wraps under the KEK version that performs them. Reads only decrypt or unwrap, so they add no encryption invocations.
 
 #### Why each design choice matters (interview discussion)
 
-**Why a fresh DEK per row instead of one key for the whole table?** A per-row DEK caps the blast radius — cracking or leaking one DEK exposes exactly one record, and it lets each row carry an independent GCM nonce, sidestepping the 2^32-message nonce limit that a single shared key would hit across 40M rows.
+**Why a fresh DEK per row instead of one key for the whole table?** A per-row DEK caps the blast radius — cracking or leaking one DEK exposes exactly one record, and it lets each row carry an independent GCM nonce, so the 2^32-message limit of GCM never comes near for a data key, while one shared key would add up every write of the table.
 
 **Why wrap the DEK with GCM rather than store it in plaintext?** The wrapped DEK sits in the same database as the ciphertext, so it must itself be encrypted and tamper-evident. GCM wrapping means a modified wrapped-DEK blob fails the tag check on unwrap rather than silently yielding a wrong key.
 
 **Why keep old KEKs as decrypt-only?** Rows encrypted under KEK v2 must stay readable during and after rotation to v3. Marking older KEKs decrypt-only lets new writes use v3 while old rows decrypt with their stored version, and you retire a KEK only once no row references it.
 
-**Why bind AAD (column + row id)?** Passing the column name and row id as AAD means a ciphertext copied from one column/row into another fails authentication — it prevents a "cut-and-paste" attack where an attacker with DB write access swaps ciphertexts to move a value into a different context.
+**Why bind AAD (column + row id)?** Bind the bundle to its row ID and column name so a bundle copied to a different row or column fails authentication.
 
 **Where does the KEK actually live in production?** In a KMS/HSM (AWS KMS, GCP KMS, or a PKCS11 HSM), not a file — the wrap/unwrap calls go to the KMS so the KEK never enters application memory, and the KeyStore version shown here is the local-dev/testing analogue.
 

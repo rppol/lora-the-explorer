@@ -238,7 +238,7 @@ graph.add_edge("generate", END)
   latency multiple vs standard: i = 3 -> 9/1.5  =  6x
                                 i = 5 -> 15/1.5 = 10x   <- the "5-10x" in Section 3
 
-  doubling i from 5 to 10 doubles the calls (11 -> 21) but multiplies tokens
+  doubling i from 5 to 10 raises the call count to 1.91 times its prior value (11 -> 21) but multiplies tokens
   read by 137,500 / 37,500 = 3.67x. Cost does not scale with iterations; it
   scales with iterations squared.
 ```
@@ -353,7 +353,7 @@ Decompose the query into a DAG instead of a list: nodes are sub-questions, edges
 Four things break when you parallelize the loop, and all four are silent:
 
 - **Sufficiency must be checked at the join, not per branch.** One check per branch reads the whole accumulated context `N` times, multiplying the quadratic term instead of reducing it.
-- **`seen_ids` deduplication stops working.** Concurrent branches cannot filter on each other's results, so Pitfall 4's `$nin` filter no longer prevents overlap; dedup after the join instead, and expect the token count to exceed `N x top_k x chunk_size` minus duplicates.
+- **`seen_ids` deduplication stops working.** Concurrent branches can return the same chunks. Deduplicate after the join and remove chunks already in context. The new results contain at most `N x top_k x chunk_size` tokens before those removals.
 - **The slowest branch sets the wall clock.** A per-branch timeout with partial-result handling is mandatory; without it, one slow tool erases the entire speedup.
 - **Peak context arrives all at once.** Serial accumulation gives the compressor a chance to run between hops; a fan-out delivers `N` branches' worth of chunks simultaneously, so the token-budget guard from 6.2 has to be enforced before dispatch, not after.
 

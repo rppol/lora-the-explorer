@@ -33,7 +33,7 @@ Design an in-process logging framework: a caller writes `logger.info("message")`
 2. Multiple appenders active at once — console, file, rolling file, remote — each independently configured
 3. Each appender has its own minimum level threshold, independent of the logger's threshold (e.g., console shows `INFO+`, a file captures `DEBUG+`, a remote appender only ships `WARN+`)
 4. Each appender has its own `Formatter` (plain text vs. structured/JSON)
-5. Loggers are named hierarchically by dotted package path (`com.app.service.PaymentService`) and inherit their effective level and appender set from their nearest configured ancestor, up to a root logger, unless explicitly overridden
+5. Loggers use dotted names such as `com.app.service.PaymentService`. The nearest configured level applies, including the logger's own. Appenders accumulate until an ancestor disables propagation or the walk reaches the root.
 6. Levels are changeable at runtime, per logger name, without a restart
 7. A caller can pass a lazily-evaluated message (`Supplier<String>`) so expensive formatting never runs when the level is disabled
 
@@ -42,8 +42,8 @@ Design an in-process logging framework: a caller writes `logger.info("message")`
 1. Thread-safe: any number of threads may log through the same `Logger` instance concurrently with no corruption and no lost records under normal load
 2. A disabled log call costs one integer comparison — no string concatenation, no object allocation, no formatter invocation
 3. Bounded memory under a burst — an async appender's internal queue has a fixed capacity and a stated, explicit policy for what happens when it fills
-4. No log lines are lost on a clean shutdown — draining the queue is part of `close()`, not best-effort
-5. A blocked or slow appender (a stuck disk, a wedged socket) must not deadlock or indefinitely stall the calling thread once the queue policy triggers
+4. On a clean shutdown, the design must drain the queue before it closes the delegate. The demo uses a timed wait.
+5. A drop policy must let the caller continue when a slow appender fills the queue. Under `BLOCK`, the caller can wait until a slot opens.
 
 ---
 
@@ -177,7 +177,7 @@ classDiagram
     Formatter <|.. JsonFormatter : implements
 ```
 
-`Logger` never writes bytes itself — it only decides *whether* a record is worth building, builds it once, and hands it down `LoggerConfig`'s appender list. `AsyncAppender` implements the same `Appender` interface it wraps, which is what lets any appender become non-blocking with zero change to its own code: `new AsyncAppender(new FileAppender(...))` is a legal appender everywhere a `FileAppender` was.
+`Logger` never writes bytes itself — it only decides *whether* a record is worth building, builds it once, and hands it down `LoggerConfig`'s appender list. `AsyncAppender` implements the same `Appender` interface it wraps, so a worker can call a wrapped appender through the same interface: `new AsyncAppender(new FileAppender(...))` is a legal appender everywhere a `FileAppender` was.
 
 ---
 
@@ -203,9 +203,9 @@ See [`../behavioral/strategy/strategy.md`](../behavioral/strategy/strategy.md) f
 
 See [`../structural/decorator/decorator.md`](../structural/decorator/decorator.md) for the pattern in general.
 
-**Why**: Making an appender non-blocking is a cross-cutting concern that applies identically to a `FileAppender`, a `RollingFileAppender`, or a hypothetical `RemoteAppender` — the queueing and worker-thread logic has nothing to do with *where* the record ultimately lands. Baking async behavior into each appender would duplicate the queue-and-worker code four times and make it impossible to have both a sync console appender (fast, cheap, no worry about losing the last few lines on a crash) and an async file appender (slow disk, must not block the caller) side by side.
+**Why**: Moving appender writes onto a worker is a cross-cutting concern that applies identically to a `FileAppender`, a `RollingFileAppender`, or a hypothetical `RemoteAppender` — the queueing and worker-thread logic has nothing to do with *where* the record ultimately lands. Baking async behavior into each appender would duplicate the queue-and-worker code four times and make it impossible to have both a sync console appender (fast, cheap, no worry about losing the last few lines on a crash) and an async file appender (a worker writes to disk) side by side.
 
-**How**: `AsyncAppender implements Appender`, holds a delegate `Appender` and a bounded `BlockingQueue<LogRecord>`. `append()` offers the record to the queue (never calls the delegate synchronously) and returns immediately; a single dedicated worker thread drains the queue and calls `delegate.append()`. `close()` signals the worker to stop, then joins it after draining whatever remains — satisfying the "no lost logs on clean shutdown" requirement. This is Decorator in its purest form: `AsyncAppender` adds a behavior (non-blocking dispatch) to any `Appender` without the wrapped appender knowing it is wrapped.
+**How**: `AsyncAppender implements Appender`, holds a delegate `Appender` and a bounded `BlockingQueue<LogRecord>`. `append()` hands the record to the queue. Under `BLOCK` it waits for space when the queue is full. A dedicated worker drains the queue and calls `delegate.append()`. `close()` signals the worker to drain the queue and waits up to two seconds. It can close the delegate before the worker finishes. The wrapper adds asynchronous dispatch to any `Appender`.
 
 ### 4. Singleton (registry) — `LoggerFactory`
 
@@ -275,22 +275,27 @@ sequenceDiagram
         Log->>App1: append(record)
         App1->>App1: threshold check, format, write to System.out
         Log->>Async: append(record)
-        Async->>Async: queue.offer(record)
-        Async-->>Log: return immediately, caller never waits on disk
-        Worker->>Async: queue.take()
+        alt BLOCK
+            Async->>Async: queue.put(record), wait for space if full
+        else Drop policy
+            Async->>Async: queue.offer(record), apply drop policy if full
+        end
+        Async-->>Log: return
+        Worker->>Async: queue.poll(200 ms)
         Worker->>File: delegate.append(record)
         File->>File: format, write to BufferedWriter
     end
 ```
 
-**In plain terms.** Two early exits protect the hot path: `effectiveLevel()` can reject the call before any object exists, and each individual appender's own threshold check (not shown expanded above, but identical in shape) can reject it again per-destination — a record that passes the logger's gate at INFO can still be silently skipped by a remote appender configured for `WARN+` only. The caller thread's involvement ends the instant `Async.append()` returns; everything from `queue.take()` onward runs on the worker thread, which is the entire point of the Decorator.
+**In plain terms.** Two early exits protect the hot path: `effectiveLevel()` can reject the call before any object exists, and each individual appender's own threshold check (not shown expanded above, but identical in shape) can reject it again per-destination — a record that passes the logger's gate at INFO can still be silently skipped by a remote appender configured for `WARN+` only. The caller thread's involvement ends the instant `Async.append()` returns; the worker polls the queue and writes to the delegate.
 
 | Symbol | What it is |
 |--------|-----------|
 | `effectiveLevel()` | The first explicitly-set level found walking `this -> parent -> ... -> root` |
 | `effectiveAppenders()` | The **union** of appenders found walking the same chain, since appenders are additive by default |
 | `queue.offer(record)` | Non-blocking enqueue; returns `false` immediately if the bounded queue is full, triggering the configured `DropPolicy` |
-| `queue.take()` | Blocking dequeue on the worker thread only — this is where any backpressure is absorbed, never on the caller |
+| `queue.put(record)` | Under `BLOCK`, the caller waits for space when the queue is full |
+| `queue.poll(200, TimeUnit.MILLISECONDS)` | The worker waits up to 200 ms for a record |
 
 ---
 
@@ -839,10 +844,10 @@ The textbook Chain of Responsibility example (an exception handler chain, a serv
 
 If `FileAppender` handled its own queueing and worker thread internally, `RollingFileAppender` and any future `RemoteAppender` would each need to reimplement the identical queue-management and shutdown-draining logic, with three separate chances to get the drop policy or the clean-shutdown drain wrong. Making `AsyncAppender implements Appender` and wrap a delegate means the async behavior is written exactly once and composes with every current and future appender for free — `new AsyncAppender(new FileAppender(...))` and a hypothetical `new AsyncAppender(new RemoteAppender(...))` share all of their queueing code. It also preserves the option to leave some appenders synchronous (the demo's `ConsoleAppender` is never wrapped) where the extra latency and worker thread of async dispatch buys nothing.
 
-**Q: Why does `close()` on `AsyncAppender` join the worker thread after draining, rather than discarding whatever is still queued?**
-**Short:** The requirement is no lost logs on a clean shutdown, so draining is mandatory, not best-effort.
+**Q: Can `AsyncAppender.close()` return before the worker drains the queue?**
+**Short:** The demo waits up to two seconds for the worker, so close() can return before the queue drains.
 
-`close()` sets `running = false` and then joins the worker thread, but the worker's `drain()` loop condition is `while (running || !queue.isEmpty())` — so it keeps consuming until the queue is genuinely empty even after `running` flips to false, rather than exiting the instant the flag changes. If `close()` simply interrupted the worker or exited the loop the moment `running` became false, any records still sitting in the queue at shutdown time would be silently discarded, violating the stated non-functional requirement that a clean shutdown loses nothing. This is the same "drain, don't abandon" pattern used by any bounded producer-consumer shutdown — see [`../concurrency_patterns/ProducerConsumer.md`](../concurrency_patterns/ProducerConsumer.md) for the general form.
+`close()` sets `running = false`. The worker keeps polling while the queue has records. `worker.join(2000)` can time out while the queue still has records or the worker is writing one. The demo closes the delegate even in that case. A shutdown that must preserve queued records needs to confirm the worker finishes before it closes the delegate.
 
 **Q: Does a plain `ThreadLocal`-based MDC still work correctly under Java's virtual threads?**
 **Short:** Yes for one thread per request, but children spawned via `StructuredTaskScope` don't automatically inherit it.

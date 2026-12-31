@@ -46,7 +46,7 @@ The 11 GoF behavioral patterns covered here, plus the non-GoF Null Object and Sp
 | [Command](command/command.md) | Encapsulate an action, its receiver, and its parameters as an object | Undo/redo; task queuing; deferred execution | Command objects becoming fat with business logic |
 | [Interpreter](interpreter/interpreter.md) | Define a grammar and interpret sentences in it | Simple DSLs; expression parsers; SQL WHERE clauses | Performance degrades for complex grammars |
 | [Iterator](iterator/iterator.md) | Provide sequential access to elements without exposing the container | Any traversal abstraction over a collection or cursor | ConcurrentModificationException on structural modification |
-| [Mediator](mediator/mediator.md) | Route communication between objects through a central hub | N objects with M*N connections; chat rooms; UI controllers | Mediator becomes a god object |
+| [Mediator](mediator/mediator.md) | Route communication between objects through a central hub | N objects with N(N-1)/2 pairwise links; chat rooms; UI controllers | Mediator becomes a god object |
 | [Memento](memento/memento.md) | Capture and restore an object's state without exposing its internals | Undo history; save points; transactional rollback | Deep copy cost on large object graphs |
 | [Observer](observer/observer.md) | Notify multiple subscribers when a subject's state changes | Domain events; UI data binding; Spring ApplicationEvent | Listener leaks; synchronous I/O in observers |
 | [State](state/state.md) | Allow an object to alter its behavior when its internal state changes | Vending machines; order lifecycles; TCP connections | Class explosion for large FSMs |
@@ -92,7 +92,7 @@ flowchart LR
         direction TB
         Q3{"How do objects<br/>interact?"}
         Q3 -->|"One broadcasts to<br/>many subscribers"| P5("Observer")
-        Q3 -->|"Many talk to many<br/>(N x M connections)"| P6("Mediator")
+        Q3 -->|"Many talk to many<br/>(N(N-1)/2 pairwise links)"| P6("Mediator")
     end
 
     subgraph ALGO["Algorithm Variation"]
@@ -188,7 +188,7 @@ flowchart LR
     class HM train
 ```
 
-Six participants need 15 direct connections without a mediator, growing quadratically as more join; with a mediator the same six need only six connections to the hub — the N-squared-to-N reduction the table row describes.
+Six participants need 15 direct connections without a mediator, growing quadratically as more join; with a mediator the same six need only six connections to the hub.
 
 ---
 
@@ -353,7 +353,7 @@ In Strategy, the client chooses which strategy to use and the strategy object ne
 **Q: Observer vs Mediator: both handle communication between objects — when do you pick each?**
 **Short:** Observer broadcasts one-to-many; Mediator centralizes many-to-many communication through one hub.
 
-Observer is 1-to-many: a subject broadcasts to all subscribers without knowing who they are. Mediator is many-to-many: all participants communicate through a central hub, and no participant knows about the others. Use Observer for event notification where subscribers react independently (UI refresh, domain events). Use Mediator when N objects all need to communicate with each other — the alternative is N-squared direct connections; Mediator reduces that to N connections to the hub. The failure mode for overusing Observer is N objects each subscribing to each other, which is the symptom that tells you to switch to Mediator.
+Observer is 1-to-many: a subject broadcasts to all subscribers without knowing who they are. Mediator is many-to-many: all participants communicate through a central hub, and no participant knows about the others. Use Observer for event notification where subscribers react independently (UI refresh, domain events). Use Mediator when N objects all need to communicate with each other. A full mesh needs N(N-1)/2 bidirectional links, and a mediator needs N links to the hub. The failure mode for overusing Observer is N objects each subscribing to each other, which is the symptom that tells you to switch to Mediator.
 
 ---
 
@@ -388,7 +388,7 @@ Chain of Responsibility breaks down in three ways. First, silent drops: no defau
 **Q: Memento with a large object graph — what breaks?**
 **Short:** Deep copies of large object graphs become expensive in memory and CPU, and can fail on non-serializable fields.
 
-Deep copies of complex object graphs are expensive in both memory and CPU. If the graph contains non-serializable fields, open I/O streams, references to external resources, or circular references, `Cloneable` and manual copying both fail silently or incompletely. Storing one Memento per action in a long-lived undo history causes memory bloat proportional to object size times history depth. Fix: snapshot only the relevant state fields rather than the full object; use Command with `undo()` instead (stores the delta — what changed — rather than a full snapshot); or adopt Event Sourcing for the large-scale equivalent, where the current state is always derived by replaying a log of events.
+Deep copies of complex object graphs are expensive in both memory and CPU. A manual copy can handle cycles by recording each new object before copying its links. Open streams and other external resources need a separate policy. Storing one Memento per action in a long-lived undo history causes memory bloat proportional to object size times history depth. Fix: snapshot only the relevant state fields rather than the full object; use Command with `undo()` instead (stores the delta — what changed — rather than a full snapshot); or adopt Event Sourcing for the large-scale equivalent, where the current state is always derived by replaying a log of events.
 
 ---
 
@@ -430,7 +430,7 @@ Three forces push you to Visitor: type safety, separation of concerns, and open/
 **Q: When does the Mediator pattern turn into a God Object?**
 **Short:** Mediator turns into a God Object when it centralizes so much coordination logic that it knows every participant's behavior.
 
-Mediator reduces N² connections to N, but if the mediator handles too many peers, it centralizes all coordination logic in one class that knows about every participant's behavior — violating SRP. Signs: the mediator has dozens of `if (sender instanceof X)` branches, participants call the mediator for things that don't need coordination, and modifying any participant requires modifying the mediator. Fix: extract sub-mediators by domain boundary; or replace peer-to-peer coordination with domain events (Observer) so the mediator doesn't need to know about every peer.
+A mediator replaces N(N-1)/2 direct links with N links to the hub. A mediator that owns too many coordination rules can violate SRP. Signs: the mediator has dozens of `if (sender instanceof X)` branches, participants call the mediator for things that don't need coordination, and modifying any participant requires modifying the mediator. Fix: extract sub-mediators by domain boundary; or replace peer-to-peer coordination with domain events (Observer) so the mediator doesn't need to know about every peer.
 
 ---
 

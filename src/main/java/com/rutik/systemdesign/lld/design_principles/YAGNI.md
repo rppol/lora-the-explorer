@@ -79,7 +79,7 @@ Martin Fowler's "Yagni" article (2015) splits the price of a presumptive feature
 | Cost of carry | Extra complexity that every later change must work around while the feature sits unused |
 | Cost of repair | Rework when the real requirement arrives and differs from the guess |
 
-If the guess is right, you still pay the cost of delay and the cost of carry. If the guess is wrong, you pay all four.
+Building early still costs time and adds code to maintain. Repair adds a fourth cost if the real requirement arrives in a different form.
 
 ---
 

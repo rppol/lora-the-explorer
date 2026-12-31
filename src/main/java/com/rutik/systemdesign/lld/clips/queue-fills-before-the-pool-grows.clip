@@ -18,7 +18,7 @@ k8 value 3.283,1.2 gold "8"
 example 1..8 eight tasks, and a pool with smaller sizes than the 2, 8 and 100 of the page
 
 > Here a pool has 2 core threads. Tasks 1 and 2 take them.
-quote First, if a core thread is available (fewer than `corePoolSize` are running), the task is assigned straight to a core thread.
+quote In a running pool, the executor first checks whether it can start a worker below `corePoolSize`
 move k1 c[0]
 then move k2 c[1]
 

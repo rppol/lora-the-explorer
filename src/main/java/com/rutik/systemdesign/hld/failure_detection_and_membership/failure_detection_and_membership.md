@@ -160,9 +160,7 @@ with a continuous suspicion level, **phi**:
 phi(t) = -log10( 1 - F(t_since_last_heartbeat) )
 ```
 
-`F` is the cumulative distribution of recent heartbeat inter-arrival times. A phi of 1
-means about a 10% chance that declaring death now is a mistake, phi 2 about 1%, phi 8
-about 0.000001%. Each application picks a threshold: Apache Pekko's cluster defaults are a
+`F` is the cumulative distribution of recent heartbeat inter-arrival times. In that model, the chance of a gap longer than the current silence is 10% at phi 1, 1% at phi 2, and 0.000001% at phi 8. Each application picks a threshold: Apache Pekko's cluster defaults are a
 1 s heartbeat interval, a phi threshold of 8.0, a 100 ms minimum standard deviation and a
 3 s acceptable heartbeat pause; Cassandra's `phi_convict_threshold` is 8. The detector
 **adapts**: on a jittery network the distribution widens and the same silence produces a
@@ -496,7 +494,7 @@ while True:
         misses = 0
     else:
         misses += 1
-    if misses >= 3:                       # 3 s of silence from ONE vantage point
+    if misses >= 3:                       # 5 s if all three pings time out
         promote(replica)                  # replica starts accepting writes
         repoint_clients(replica)
         break
@@ -504,7 +502,7 @@ while True:
 ```
 
 Failure modes: the monitoring host's own link drops and it "sees" the primary die; the
-primary is in a 4 s pause and wakes up still accepting writes from clients that have not
+primary is in a 6 s pause and wakes up still accepting writes from clients that have not
 been repointed; a 43-second partition produces two primaries, each with writes the other
 lacks — the shape of GitHub's October 2018 incident.
 
@@ -713,11 +711,10 @@ perfect, the system must make the actions taken on a suspicion safe — reversib
 requiring agreement — and repair any divergence afterwards.
 
 **Q: What does a phi accrual failure detector output, and why is that useful?**
-**Short:** A continuous suspicion level phi equal to minus log10 of the chance a heartbeat is still coming, instead of a yes or no answer.
+**Short:** Phi is a continuous suspicion score equal to minus log10 of the modeled chance of a heartbeat gap longer than the current silence.
 
 It keeps a window of recent heartbeat inter-arrival times and asks how unlikely the current
-silence is under that distribution. Phi 1 means about a 10% chance of being wrong if you
-declare death now, phi 8 about one in a hundred million. Different consumers can act at
+silence is under that distribution. In that model, a gap longer than the current silence has a 10% probability at phi 1 and a one-in-100-million probability at phi 8. Different consumers can act at
 different thresholds, and the detector adapts: on a noisy network the same silence gives a
 lower phi. Cassandra and Pekko both default to a threshold of 8.
 
@@ -934,7 +931,7 @@ flowchart LR
 
 **1. SWIM instead of all-to-all.** Each node probes one random peer per second with a
 500 ms direct timeout and 3 indirect probes, as in memberlist's LAN defaults. Membership
-traffic dropped from about 2.9 million to a few thousand packets per second cluster-wide.
+traffic drops from about 2.9 million packets per second. At five gossip rounds per second and three peers per round, the cluster can send about 18,000 gossip packets per second before probes.
 
 **2. Suspicion sized above the worst pause.** With N = 1,200 the base suspicion timeout is
 `4 x log10(1200) x 1 s`, about 12.3 s, far above the 2.5 s worst GC pause, so a paused node
@@ -982,7 +979,7 @@ def control_plane_tick(now):
 ### Metrics and Results (Illustrative)
 
 - Membership flaps: from 20 to 60 per hour at peak to fewer than 1 per day.
-- Membership packets: from about 2.9 million per second to about 6,000 per second.
+- Membership traffic: about 2.9 million packets per second before SWIM. The gossip estimate under load is about 18,000 sends per second before probes.
 - Database read spikes from cache remaps: eliminated outside real failures and planned
   scale-downs.
 - Mean time to route around a crashed node: about 13 s, accepted because database capacity

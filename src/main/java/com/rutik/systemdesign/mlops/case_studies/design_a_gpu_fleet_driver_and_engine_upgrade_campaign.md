@@ -71,7 +71,7 @@ layer under them, the GPU stack they run on.
 | Training effective time during the campaign | at least 92% over the 8 execution weeks |
 | Wave halt | automatic halt within 10 minutes of a gate breach |
 | Node revert | 30 minutes per node batch, whole wave inside one 8-hour night window |
-| Alert coverage | zero alert rules that lose their input series (checked by `absent()` guards) |
+| Alert coverage | zero alert rules that lose their inputs (check fleet-wide absence and per-node coverage) |
 | Numeric drift | per model, greedy disagreement within 1.5x of the same-stack noise floor |
 | Calendar and compute | 2 weeks preparation plus 8 weeks execution, under 10,000 GPU-hours direct |
 
@@ -102,8 +102,9 @@ Clusters (all nodes: 8 x H100 80GB SXM, 8 GPUs per node)
 
 ```
 Training: 2 jobs of 1,024 GPUs (128 nodes each), checkpoint every 17 minutes (Young, Section 4.6)
-Inference: peak demand is 78% of provisioned capacity, 12% is the burst reserve we keep for spikes
-           -> at most 8% of nodes may be out at peak, 25% off-peak (22:00 to 06:00 local)
+Inference: 78% peak demand plus 12% burst reserve needs 90% of provisioned capacity
+           -> the separate 92% floor limits outage to 8% at peak
+           -> the off-peak limit is 25% (22:00 to 06:00 local)
 Telemetry: 212 alert rules, 38 dashboards, 14 recording-rule groups reference DCGM metric names
 ```
 
@@ -115,8 +116,7 @@ streams), driver unload, load and operator validation 8, weights from the warm l
 warmup and graph capture 3. DCGM `-r 2` then adds up to 10.5 minutes, NVIDIA's Hopper bound for 8
 GPUs. A training node is upgraded while idle, so its time costs spare-slice capacity and no job time.
 The Operator's default `upgradePolicy` is `maxParallelUpgrades: 1` and `maxUnavailable: 25%`. At
-one node at a time, `C-infer-a` alone takes `384 x 18 min = 115 hours`, almost 5 days with no
-soak. Setting `maxParallelUpgrades: 0` (no limit) evicts a quarter of the cluster at once. The
+one node at a time, `C-infer-a` can take `384 x 28.5 min = 182.4 hours` with level 2 diagnostics, before soak. Setting `maxParallelUpgrades: 0` (no limit) evicts a quarter of the cluster at once. The
 campaign picks a wave size from headroom, not from either extreme.
 
 ### Wave Plan for `C-infer-a` (384 nodes)
@@ -142,10 +142,10 @@ baseline rate and a regression to 3x:
 ```
 W0:  8 nodes x 8 GPUs x 48 h =  3,072 GPU-h   P(0 events | 3x) = 10.0%   P(0 events | base) = 46.4%
 W1: 24 nodes x 8 GPUs x 48 h =  9,216 GPU-h   P(0 events | 3x) =  0.1%   P(0 events | base) = 10.0%
-W2: 72 nodes x 8 GPUs x 48 h = 27,648 GPU-h   P(0 events | 3x) <  0.1%
+W2: 72 nodes x 8 GPUs x 24 h = 13,824 GPU-h   P(0 events | 3x) < 0.01%
 ```
 
-So a clean W0 leaves a 10% chance that a tripled fault rate went unseen. W1 and W2 are where rare
+If the fault rate triples, W0 still has a 10% chance of recording zero faults. W1 and W2 are where rare
 faults show up, which is why each wave is also the canary for the next and why the gate compares
 against a paired control (Section 4.7).
 
@@ -241,8 +241,7 @@ carries its source so a reviewer can re-read it.
  Kubernetes, Kueue      frozen                         not part of this campaign
 ```
 
-*Each campaign axis constrains only its neighbour, which is what allows one axis per wave.* The
-rules that matter most, each with its source:
+Check all dependencies before changing one axis per wave. CUDA has a direct driver requirement.
 
 | Rule | Source |
 |---|---|
@@ -581,8 +580,7 @@ groups:
 ```
 
 Because `max without` collapses the two label sets, a pod that exports both names during the
-transition is counted once. The `absent()` alert guards the failure the rename causes: a rule
-whose input vanished and which therefore never fires. A team that wrote
+transition is counted once. The `absent()` alert detects fleet-wide failure of either canonical input: a rule whose input vanished and which therefore never fires. To find missing canary inputs, compare expected nodes with the nodes that emit each metric. A team that wrote
 `DCGM_FI_DEV_GPU_UTIL > 95` is in the BROKEN position of the sibling module; a team that writes
 `gpu:util_ratio > 0.95` is not, whichever exporter runs on the node.
 
@@ -649,20 +647,20 @@ through the spare instead of upgrading in place:
 <!-- clip jobs-hop-onto-the-spare-slice -->
 
 The cost is the restart, not the upgrade. The checkpoint cadence uses the Young formula from the
-training module, and a move that did not force a checkpoint also loses the mean half interval:
+training module, and a move between checkpoints loses work since the last checkpoint:
 
 ```
 MTTF of a 1,024-GPU job = 1.8 h x 16,384 / 1,024 = 28.8 h   so T = sqrt(2 x 5 s x 28.8 h) = 17.0 min
 in place: 1,024 GPUs x (18 + 10.5 upgrade + 12 restart) min / 60 = 691 GPU-h per job
 rotation: 1,024 GPUs x 12 restart min / 60                       = 205 GPU-h per job
-no forced checkpoint: + 1,024 GPUs x (17.0 / 2) min / 60        = + 145 GPU-h
+move between checkpoints: + 1,024 GPUs x (17.0 / 2) min / 60        = + 145 GPU-h
 ```
 
 | Option | GPU-hours lost per job | Property |
 |---|---|---|
 | In place | 691 | job runs on a slice nobody tested at scale |
 | Rotation, on-demand checkpoint | 205 | the target slice passed r3 and a 1,024-rank NCCL test first |
-| Rotation, wait for the periodic checkpoint | 350 | simpler, no hook into the job |
+| Rotation, wait for the periodic checkpoint | 205 | waits for the next checkpoint to commit |
 
 On-demand checkpoint means the controller asks the job to save now and waits for the commit
 marker described in the training module, with a 10-minute timeout after which the move waits for
@@ -691,6 +689,8 @@ hides a 3% regression under a 10% daily swing. XIDs need a statistical test beca
 small (Section 2): given the total events in both arms, the canary's share is binomial with its
 GPU-hour share as the probability.
 
+Count each metric with a gap on any expected node in `series_missing`. Use the per-metric coverage check from Section 4.5 during the soak. If the fleet-wide alarm fires, record at least one missing input.
+
 ```python
 from math import comb
 from dataclasses import dataclass
@@ -709,7 +709,7 @@ class Arm:
     itl_p95_ms: float
     nodes: int
     upgrade_failed: int
-    series_missing: int      # alert inputs that fired absent() during the soak
+    series_missing: int
 
 
 def wave_gate(control: Arm, canary: Arm, drift_ok: bool, alpha=0.05):
@@ -774,7 +774,7 @@ present.
 | Driver management | Containerized, `NVIDIADriver` resources per wave group | Host-installed in the OS image | Per-node state machine, metrics, events and pause/skip controls come with it; the cost is that kernel and driver container versions are coupled, so the kernel is frozen |
 | Target branch | R620 LTSB (end of life September 2029) | Stay on R580 LTSB (June 2028) or move to R595 Production (March 2027) | R620 makes this the last driver campaign for 3 years. R595 is a 1-year branch and would need another campaign inside the same hardware cycle. Staying is valid and is the baseline in the branch-choice Q&A in Section 11 |
 | Telemetry change | Recording-rule layer plus CI audit, exporter flipped first | Rewrite every rule and dashboard in place | A consumer-facing canonical name survives the next rename, and a rollback of the exporter is invisible |
-| Wave shape | 2%, 6%, 19%, 25%, 48% with soak, sized from headroom | Fixed 10% batches, or Operator defaults | The defaults are one node at a time (115 hours per cluster), and the opposite extreme evicts a quarter of the cluster |
+| Wave shape | 2%, 6%, 19%, 25%, 48% with soak, sized from headroom | Fixed 10% batches, or Operator defaults | The defaults are one node at a time (up to 182.4 hours for 384 nodes with level 2 diagnostics), and the opposite extreme evicts a quarter of the cluster |
 | Validation depth | r2 on every node, r3 on canaries, spare slice and repaired nodes | r3 on every node | r3 everywhere is 5,973 GPU-hours against 1,792 for r2, and the extra tests add little on a node that passes r2 and the golden smoke |
 | Training upgrade | Rotate through the spare slice | In-place per slice | 205 against 691 GPU-hours per job, and the job never runs on an unverified slice |
 | Engine canary | Two arms: v0.34.0 defaults, and the old sizing and block size pinned | One arm with v0.34.0 defaults | v0.34.0 changed three defaults at once, and the second arm separates a configuration effect from a code effect |
@@ -1010,14 +1010,14 @@ JIT-compiles device code must be exercised on the old driver, which is why cell 
 v0.34.0) must be green.
 
 **Q: How do you upgrade to dcgm-exporter 4.9.0 without silently disabling alerts?**
-**Short:** Put recording rules in front of the raw names that union old and new names and units, guard them with absent(), audit rules in CI, and flip the exporter a week before any driver wave.
+**Short:** Use canonical recording rules, check fleet-wide and per-node coverage, audit rules in CI, and switch the exporter a week before the driver waves.
 
 Version 4.9.0 renames 23 default fields, changes the unit of 11 and renames the driver-version
 label. A rule on the old name evaluates against an empty vector and never fires, and a rule with
 the new name and an old threshold fires always or never. Canonical series such as
-`gpu:util_ratio` hide the rename from consumers and keep history continuous across a rollback,
-the CI audit fails a build that names a metric the next phase will not export, and `absent()`
-pages when an input vanishes anyway. Also check the non-name breaks: the final v2 config format,
+`gpu:util_ratio` hide the rename from consumers and keep history continuous across a rollback.
+The CI audit fails a build that uses a metric the next phase cannot export.
+The `absent()` alert pages when a canonical input disappears across the fleet. Check each metric against the expected node list for partial losses. Also check the non-name breaks: the final v2 config format,
 pod label allowlists and the DCGM 4.7 host engine requirement.
 
 **Q: Why is the GPU Operator upgrade itself a risk, before any driver changes?**
@@ -1032,7 +1032,7 @@ under another name. And v26.7.3 ships exporter 4.9.0, so an Operator bump with d
 also flips the metric names fleet-wide unless the exporter is pinned in phase 1.
 
 **Q: Why does a clean 8-node canary not prove that a driver is safe?**
-**Short:** At one hardware XID per 4,000 GPU-hours, 8 nodes over 48 hours expect 0.77 events, so a tripled fault rate goes unseen 10% of the time.
+**Short:** At triple the baseline fault rate, an eight-node canary has a 10% chance of recording zero faults over 48 hours.
 
 A canary proves deterministic regressions: the node boots, DCGM passes, the NCCL test holds its
 floor, the golden replay stays inside its noise budget. Rare faults need exposure:

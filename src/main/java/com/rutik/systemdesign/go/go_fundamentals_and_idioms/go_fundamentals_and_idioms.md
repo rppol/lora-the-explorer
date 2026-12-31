@@ -71,8 +71,8 @@ must justify.
 **3. Everything is passed by copy.**
 Go has no reference parameters. Passing a struct copies every byte of it. Passing a pointer copies the
 8-byte pointer. Passing a slice copies the 24-byte slice header, not the backing array. Ranging over a
-slice of structs copies each element into the loop variable. There is exactly one way to let a function
-mutate a caller's value: pass a pointer.
+slice of structs copies each element into the loop variable. To let a function reassign a caller's
+variable, pass a pointer. A copied slice, map or channel still reaches the data it shares with the caller.
 
 **4. `defer` evaluates arguments now and runs the body later, in LIFO order.**
 `defer f(x)` evaluates `f` and `x` at the moment the `defer` statement executes, records the call on a
@@ -91,9 +91,9 @@ is satisfied structurally — no `implements` clause exists. A type satisfies `i
 `Write([]byte) (int, error)` method, whether or not its author ever heard of `io.Writer`.
 
 **7. Formatting and vetting are not opinions.**
-`gofmt` output is the only legal formatting. `go vet` runs as part of `go test` by default, and since
-Go 1.27 the `stdversion` check is part of that default set, catching use of a symbol newer than the
-module's declared Go version.
+`gofmt` output is the only legal formatting. `go test` runs a small subset of `go vet` by default, and since
+Go 1.27 the `stdversion` check is part of that subset, catching use of a symbol newer than the
+module's declared Go version. Run `go vet ./...` in CI for the full set, `copylocks` included.
 
 ---
 
@@ -129,7 +129,7 @@ current block*, and the current block is the trap. Everything else is preference
 
 ### Strategy 1: `var` for zero values and package scope
 
-`var` is the only declaration form legal at package level, and the only one that lets you state a type
+`var` is the only way to declare a variable at package level, and the only one that lets you state a type
 without an initialiser. Reach for it when the zero value is the intended starting state
 (`var b strings.Builder`), when you need a wider type than the literal implies (`var ratio float64 = 3`),
 or when you are declaring a variable whose value is assigned in several branches below.
@@ -804,7 +804,7 @@ was measuring the cost of `time.Since` on a timestamp taken microseconds earlier
 | Tool | What it does | Why it matters here |
 |---|---|---|
 | `gofmt` / `gofumpt` | Canonical formatter; `gofumpt` is a stricter superset | Formatting is not reviewable in Go, which removes a whole class of PR comments |
-| `go vet` | Ships with the toolchain, runs by default under `go test` | Catches `copylocks`, `printf` mismatches, `lostcancel`, and since Go 1.27 the `stdversion` check |
+| `go vet` | Ships with the toolchain; `go test` runs only a subset | Catches `copylocks` and `lostcancel` under `go vet ./...`, and `printf` mismatches and `stdversion` under `go test` too |
 | `staticcheck` | Deep static analysis, roughly 150 checks | Finds dead code, impossible conditions, and misuse of standard-library APIs that `go vet` does not |
 | `golangci-lint` | Runs many linters in parallel with shared parsing | The CI standard; enable `govet` with `shadow`, `errcheck`, `ineffassign`, `revive` |
 | `errcheck` | Reports unchecked error returns | The `_ = err` smell from Pitfall 1 shows up here first |

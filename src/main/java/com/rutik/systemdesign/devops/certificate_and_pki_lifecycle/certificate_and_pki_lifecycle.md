@@ -591,7 +591,7 @@ Every expiry outage is one of six shapes. Naming them is what lets a runbook and
 The monitoring stack has three independent layers, because each catches a shape the others miss:
 
 1. **Controller view** (cert-manager metrics): `certmanager_certificate_not_after_timestamp_seconds`, `..._not_before_timestamp_seconds`, `..._renewal_timestamp_seconds`, `..._expiration_timestamp_seconds` and `certmanager_certificate_ready_status{condition=...}` per `Certificate`, plus `certmanager_http_acme_client_request_count` (labels `host`, `action`, `status`) for CA-side errors.
-2. **Inventory view** (x509-certificate-exporter): reads certificates out of TLS Secrets, ConfigMaps, kubeconfigs, **on-disk PKI on the nodes**, admission `caBundle` fields on webhooks, `APIService` and conversion-webhook CRDs, and **CRLs**. Metrics: `x509_cert_not_after`, `x509_cert_expired`, `x509_crl_next_update`, `x509_crl_stale`, `x509_source_up`. Its Helm chart defaults to a warning at **28 days** and critical at **14 days** left, which are the right numbers for a 90-day world and too late for a 47-day one.
+2. **Inventory view** (x509-certificate-exporter): reads certificates out of TLS Secrets, ConfigMaps, kubeconfigs, **on-disk PKI on the nodes**, admission `caBundle` fields on webhooks, `APIService` and conversion-webhook CRDs, and **CRLs**. Metrics: `x509_cert_not_after`, `x509_cert_expired`, `x509_crl_next_update`, `x509_crl_stale`, `x509_source_up`. Its Helm chart defaults to a warning at **28 days** and critical at **14 days** left, For a 47-day certificate, the 28-day warning starts before scheduled renewal. Both fixed thresholds fire earlier than the fractional thresholds below.
 3. **Black-box view** (blackbox_exporter): `probe_ssl_earliest_cert_expiry` is the earliest expiry among **the certificates the endpoint actually presents**, intermediates included. This is the only layer that sees "renewed but not loaded".
 
 ```yaml
@@ -936,7 +936,7 @@ A controller metric catches a failing renewal and a certificate not Ready; an in
 **Q: Why use fraction-of-lifetime alert thresholds instead of "less than 14 days left"?**
 **Short:** A fixed day count fits only one lifetime and is too late or constantly firing for the rest; a fraction of lifetime stays correct from 1 hour to 398 days.
 
-cert-manager renews with one third of the lifetime left, so the useful ticket point is when one third of that slack is gone (2/9, 22.2% of the lifetime left) and the page when two thirds is gone (1/9, 11.1%). That is 10.4 and 5.2 days for 47-day certificates, 20 and 10 days for 90 days, 5.3 and 2.7 hours for 24-hour certificates; one PromQL rule using `not_after` and `not_before` covers all. x509-certificate-exporter's chart defaults of 28 and 14 days are right for 90-day certificates and too late for 47-day ones.
+cert-manager renews with one third of the lifetime left, so the useful ticket point is when one third of that slack is gone (2/9, 22.2% of the lifetime left) and the page when two thirds is gone (1/9, 11.1%). That is 10.4 and 5.2 days for 47-day certificates, 20 and 10 days for 90 days, 5.3 and 2.7 hours for 24-hour certificates; one PromQL rule using `not_after` and `not_before` covers all. On 47-day certificates, the fixed 28-day warning can fire before the scheduled renewal. Both fixed thresholds fire earlier than their fractional counterparts.
 
 **Q: Why not use Let's Encrypt for internal mTLS between services?**
 **Short:** Its certificates no longer carry the client-authentication EKU, are published in public Certificate Transparency logs, are rate-limited and cannot be constrained; a private CA fits mTLS better.
@@ -1060,7 +1060,7 @@ sudo kubeadm certs renew all
 
 The consolidation matters as much as the automation: 140 certificates covering 1,400 names is about 10 names per certificate, so renewals come to roughly 1,630 a year instead of the 16,300 a one-certificate-per-name layout would need, and the wildcard removes per-tenant onboarding from the 50-per-7-days limit.
 
-**Outcome:** both outage shapes (cluster PKI and hand-managed public certificate) are now alerts weeks before they are incidents; the public estate renews itself at 6.3 events per working day without a person; and the next Baseline Requirements step (100 days on 2027-03-15) changes a number in the exporter's alert thresholds, not a process.
+**Outcome:** both outage shapes (cluster PKI and hand-managed public certificate) are now alerts weeks before they are incidents; the 45-day profile averages about 6.5 automated renewals per working day if all 140 certificates remain; and the next Baseline Requirements step (100 days on 2027-03-15) changes a number in the exporter's alert thresholds, not a process.
 
 ```mermaid
 xychart-beta

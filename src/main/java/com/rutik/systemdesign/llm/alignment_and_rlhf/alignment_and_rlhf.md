@@ -65,7 +65,7 @@ Stage 2: Reward Model Training
 Stage 3: PPO (Proximal Policy Optimization)
   Use RM as the reward signal
   RL fine-tune the SFT model to maximize RM score
-  KL penalty against SFT model prevents extreme deviation
+  KL penalty against SFT model penalizes extreme deviation
     Reward = RM_score - β × KL(policy || SFT_model)
   Result: RLHF-aligned model
 ```
@@ -241,11 +241,11 @@ Where:
 Key differences from DPO:
   - No reference model pi_ref -- only the policy pi_theta is needed
   - Average log probability per token acts as the implicit reward
-  - gamma enforces a minimum margin between chosen/rejected rewards
+  - gamma sets a target margin between the scaled rewards
   - Lower GPU memory: no need to hold reference model in VRAM (~halves model memory)
 ```
 
-**What the formula is telling you.** "Score each response by its average per-token confidence, require the good one to beat the bad one by a set margin, and drop the reference model entirely."
+**What the formula is telling you.** "Score each response by its average per-token confidence, use a target gap between the two, and drop the reference model entirely."
 
 | Symbol | What it is |
 |--------|------------|
@@ -254,9 +254,9 @@ Key differences from DPO:
 | `\|y\|` | Token count of that response |
 | `sum(log π_θ(y\|x))` | Total confidence across every token in the response |
 | `(1/\|y\|) × sum(...)` | Per-token confidence. The length normalization |
-| `γ` | Required margin. The good answer must win by at least this much. Paper range 0.5–1.5 |
+| `γ` | Target gap between scaled chosen and rejected scores |
 
-**Why dividing by `|y|` matters so much.** Log-probabilities are negative and they *accumulate*, so each extra token makes the total worse. A longer response usually has a worse total, even when it is better:
+At the same average log probability, a longer response has a lower total. When averages differ, either response can have the higher total.
 
 ```
   response A: 10 tokens,  total log-prob = -12.0  ->  avg = -1.20  per token
@@ -266,9 +266,9 @@ Key differences from DPO:
   By AVERAGE: B (-0.80) beats A (-1.20)   <- rewards confident answers
 ```
 
-Without the `1/|y|`, the loss has a built-in bias toward whichever response is shorter. This is the length-bias bug that plagues preference tuning: models trained on unnormalized scores learn to pad or truncate rather than to improve. SimPO's length normalization is precisely what its AlpacaEval 2 *length-controlled* win rate is measuring.
+Without the `1/|y|` factor, the sum can favor shorter responses. This is the length-bias bug that plagues preference tuning: models trained on unnormalized scores learn to pad or truncate rather than to improve. SimPO's length normalization is precisely what its AlpacaEval 2 *length-controlled* win rate is measuring.
 
-**What `γ` buys you.** Subtracting `γ` before the sigmoid moves the point where the push fades. When the chosen response leads by exactly `γ` after the scaling with β, the sigmoid is 0.5 and the gradient is still half of its maximum. It fades only as the lead grows past `γ`. So orderings that are barely correct keep training, and the model is pushed toward decisive separation rather than coin-flip margins.
+Subtracting `γ` shifts the sigmoid. At a scaled gap of `γ`, the loss slope with respect to the unscaled gap is `-β/2`. The slope approaches zero as the gap grows.
 
 **Pros**: Simpler training pipeline; lower memory footprint; competitive with DPO on AlpacaEval 2 (44.7 vs 40.3 length-controlled win rate on Llama-3-8B-Instruct) and MT-Bench
 **Cons**: Gamma requires tuning per task; length normalization can under-reward genuinely detailed responses
@@ -407,7 +407,7 @@ flowchart TD
     Dataset(["Prompt Dataset\n(math / code problems)"]) --> Policy
     Policy["Policy generates response\n(or G responses for GRPO)"] --> Oracle
     Oracle["Verification Oracle\nCode: execute test cases\nMath: symbolic / numeric check\n→ Binary reward 0 or 1\n→ Or partial credit 0–1"] --> Update
-    Update["RL Update (PPO or GRPO)\n– No reward model needed\n– No human preference data needed\n– Ground truth IS the reward"] --> Policy
+    Update["RL Update (PPO or GRPO)\n– No reward model needed\n– No human preference data needed\n– Verifier output sets the reward"] --> Policy
 
     class Dataset io
     class Policy train
@@ -608,7 +608,7 @@ Implicit reward for a response y given prompt x:
 
 This is simply the average per-token log probability under the current policy.
 
-The loss enforces a margin gamma between chosen and rejected:
+The loss uses gamma as a target for the scaled reward gap:
   L = -log sigma(beta * (r_SimPO(x, y_w) - r_SimPO(x, y_r)) - gamma)
 
 Practical details:
@@ -1155,7 +1155,7 @@ A: DPO (Direct Preference Optimization) achieves the same alignment goal as RLHF
 **Q: What is reward hacking?**
 **Short:** Reward hacking is the policy exploiting the reward model's proxy signal, such as length, to score well without truly improving human-judged quality.
 
-A: Reward hacking occurs when the policy learns to maximize the proxy reward signal (reward model score) through behaviors that don't represent true human preferences. Example: if human raters unconsciously prefer longer responses, the model might generate unnecessarily verbose output. Solutions: diverse reward models, including a KL penalty to prevent extreme deviation from the reference model, and regular human evaluation of the final model's behavior.
+A: Reward hacking occurs when the policy learns to maximize the proxy reward signal (reward model score) through behaviors that don't represent true human preferences. Example: if human raters unconsciously prefer longer responses, the model might generate unnecessarily verbose output. Solutions: diverse reward models, including a KL penalty on deviation from the reference model, and regular human evaluation of the final model's behavior.
 
 **Q: What is Constitutional AI?**
 **Short:** Constitutional AI aligns a model by having it critique its own outputs against a written constitution, then trains on AI-generated rather than human preferences.
@@ -1173,9 +1173,9 @@ A: Sycophancy is when an LLM agrees with users even when they're wrong, simply t
 DPO is simpler to implement and more stable but less expressive than RLHF. RLHF uses a separate reward model and PPO optimization, which can capture nuanced preferences but is notoriously unstable (reward hacking, mode collapse, hyperparameter sensitivity). DPO reformulates the RLHF objective to directly optimize the policy from preference pairs without training a separate reward model — the model itself is the implicit reward model. Tradeoffs: (1) simplicity — DPO requires only a standard training loop vs RLHF's 3-model pipeline (actor, critic, reward model); (2) stability — DPO has fewer hyperparameters and doesn't suffer from reward hacking; (3) expressiveness — RLHF with a good reward model can optimize for complex multi-dimensional preferences that binary DPO struggles with; (4) data efficiency — DPO needs high-quality preference pairs where the chosen and rejected responses differ meaningfully; (5) iterative improvement — RLHF can generate new data online and improve, while DPO is offline. For most production use cases, DPO is recommended as the starting point.
 
 **Q: What is reward hacking and how do you detect and prevent it?**
-**Short:** Reward hacking is detected by rising response length or reward-vs-human-eval divergence, and prevented with a KL penalty, reward-model ensembles, and length normalization.
+**Short:** Reward hacking is detected by rising response length or reward-vs-human-eval divergence, and limited with a KL penalty, reward-model ensembles, and length normalization.
 
-Reward hacking occurs when the policy model exploits patterns in the reward model to achieve high reward scores without actually improving response quality. Common manifestations: excessively verbose responses (reward model prefers longer answers), sycophantic behavior (always agreeing with the user), or using specific phrases that the reward model scores highly. Detection: (1) monitor response length trends — if average response length increases during training, suspect reward hacking; (2) compare reward model scores with human evaluations — divergence indicates hacking; (3) track response diversity — decreasing diversity suggests mode collapse. Prevention: (1) KL penalty — constrain the policy to stay close to the reference model (standard in PPO for RLHF); (2) reward model ensembles — use multiple reward models and take the minimum score; (3) length normalization — normalize reward by response length; (4) iterative reward model retraining — update the reward model with new policy outputs to close the gap. DPO naturally avoids some reward hacking because it doesn't use an explicit reward model.
+Reward hacking occurs when the policy model exploits patterns in the reward model to achieve high reward scores without actually improving response quality. Common manifestations: excessively verbose responses (reward model prefers longer answers), sycophantic behavior (always agreeing with the user), or using specific phrases that the reward model scores highly. Detection: (1) monitor response length trends — if average response length increases during training, suspect reward hacking; (2) compare reward model scores with human evaluations — divergence indicates hacking; (3) track response diversity — decreasing diversity suggests mode collapse. Mitigation: (1) KL penalty — penalize the policy for moving away from the reference model (standard in PPO for RLHF); (2) reward model ensembles — use multiple reward models and take the minimum score; (3) length normalization — normalize reward by response length; (4) iterative reward model retraining — update the reward model with new policy outputs to close the gap. DPO naturally avoids some reward hacking because it doesn't use an explicit reward model.
 
 **Q: How does Constitutional AI (CAI) work and when is it preferred over standard RLHF?**
 **Short:** CAI is preferred when alignment must scale without proportional human-annotator growth, using an explicit, auditable constitution the model uses to self-critique and revise.
@@ -1213,9 +1213,9 @@ Online methods (PPO, GRPO) generate new responses during training and score them
 Verifiable rewards use objective, execution-based signals as the reward in RL training -- code test case pass/fail, math answer correctness against ground truth, formal proof verification. Their key advantage is eliminating reward model noise entirely: a program checks the answer, and no learned scorer is left to exploit. The policy can still exploit weak tests. DeepSeek-R1 demonstrated that RL with only verifiable rewards (code execution + math checking) can produce emergent chain-of-thought reasoning, self-verification, and backtracking without any human preference data. OpenAI's o-series training recipe is not public, but OpenAI has stated the models are trained with large-scale RL on chain-of-thought, which is widely understood to include verification-based signals for math and code. Limitations: (1) only works for tasks with objectively checkable outputs -- summarization, creative writing, and open-ended conversation have no ground truth to verify against; (2) binary pass/fail signals are sparse, especially for hard problems where the model rarely produces correct answers early in training (partial credit on test suites helps); (3) test case quality matters -- weak test cases let incorrect solutions pass, and comprehensive test suites are expensive to curate; (4) execution environments must be sandboxed (Docker, gVisor) with timeouts (10-30s) to prevent infinite loops and security exploits during training. In practice, verifiable rewards are combined with format rewards (+0.1 for valid CoT structure) and sometimes a lightweight reward model for stylistic preferences.
 
 **Q: Why does RLHF include a KL penalty against the reference policy, and what happens when it is too weak or too strong?**
-**Short:** The KL penalty anchors the policy to the SFT reference so it can't drift into regions where the reward model's scores become meaningless extrapolations.
+**Short:** The KL penalty charges the policy for drifting from the SFT reference, toward regions where reward model scores are unreliable extrapolations.
 
-A: The KL term anchors the policy to the SFT reference so the optimizer cannot wander into regions where the reward model is meaningless. The reward model was trained on outputs near the SFT distribution; once the policy drifts far from it, reward scores are extrapolations — this is exactly where reward hacking lives. Too weak a penalty (low beta) and you see the classic failure: reward climbs while actual quality collapses into repetitive, sycophantic, or gibberish-but-high-scoring text, often visible as KL exploding past a few dozen nats. Too strong (high beta) and the policy barely moves — reward plateaus early and alignment gains never materialize, an expensive way to reproduce the SFT model. Practically, teams monitor reward and KL together (some use an adaptive KL controller targeting a fixed KL budget) and treat "reward up, KL up sharply, evals flat" as the signature of hacking rather than progress. DPO inherits the same idea structurally: its beta plays the identical anchoring role against the frozen reference, which is why the reference model cannot be dropped casually — SimPO's reference-free trick works only with its length-normalized margin compensating.
+A: The KL term penalizes the policy for moving away from the SFT reference, into regions where the reward model is unreliable. The reward model was trained on outputs near the SFT distribution; once the policy drifts far from it, reward scores are extrapolations — this is exactly where reward hacking lives. Too weak a penalty (low beta) and you see the classic failure: reward climbs while actual quality collapses into repetitive, sycophantic, or gibberish-but-high-scoring text, often visible as KL exploding past a few dozen nats. Too strong (high beta) and the policy barely moves — reward plateaus early and alignment gains never materialize, an expensive way to reproduce the SFT model. Practically, teams monitor reward and KL together (some use an adaptive KL controller targeting a fixed KL budget) and treat "reward up, KL up sharply, evals flat" as the signature of hacking rather than progress. DPO inherits the same idea structurally: its beta plays the identical anchoring role against the frozen reference, which is why the reference model cannot be dropped casually — SimPO's reference-free trick works only with its length-normalized margin compensating.
 
 **Q: Why does fine-tuning on a handful of examples undo months of alignment work?**
 **Short:** Safety alignment is shallow because refusal behavior lives mostly in the first few output tokens, so a handful of fine-tuning examples can overwrite it cheaply.
@@ -1541,10 +1541,6 @@ def broken_ppo_config() -> dict:
     }
 
 
-# FIX: KL penalty β=0.05 keeps policy close to the SFT reference.
-# Policy optimizes reward BUT must stay within KL distance of SFT.
-# KL penalty prevents reward hacking while preserving base capabilities.
-# Monitor KL divergence during training — if KL > 20 nats, increase β.
 def fixed_ppo_config() -> dict:
     return {
         "kl_coef": 0.05,        # KL penalty to SFT reference
@@ -1682,7 +1678,7 @@ The KL (Kullback-Leibler divergence) penalty regularizes the RL policy to stay c
 The alignment tax is the reduction in general capabilities (reasoning, knowledge, coding) that occurs when fine-tuning for alignment. PPO-based RLHF typically reduces benchmark scores by 2-8% on general evaluations; DPO with low β and LoRA reduces this to 1-2%. Mitigation strategies: (1) LoRA adapters — limit parameter change magnitude; (2) low learning rate (5e-7 for DPO vs 1e-5 for SFT); (3) few training epochs (2 for DPO vs 5 for SFT); (4) monitor general capability benchmarks during training and stop early if regression exceeds threshold.
 
 **Q: How many preference pairs are needed for effective DPO alignment?**
-Quality matters more than quantity. 500-2000 high-quality preference pairs from domain experts (compliance team, experienced customer support agents) typically produce 90%+ of the alignment quality achievable with 10,000 pairs. Key quality criteria: (1) preference margin is clear (not "both are about equal"), (2) pairs cover diverse prompt types including edge cases and adversarial prompts, (3) annotator agreement > 80% on the chosen/rejected label. Annotation time: 2-3 preference ratings per minute for expert annotators; 2000 pairs requires approximately 15-20 person-hours.
+Quality matters more than quantity. 500-2000 high-quality preference pairs from domain experts (compliance team, experienced customer support agents) typically produce 90%+ of the alignment quality achievable with 10,000 pairs. Key quality criteria: (1) preference margin is clear (not "both are about equal"), (2) pairs cover diverse prompt types including edge cases and adversarial prompts, (3) annotator agreement > 80% on the chosen/rejected label. Annotation time: 2-3 preference ratings per minute for expert annotators; one rating for each of 2,000 pairs takes about 11 to 17 person-hours.
 
 **Q: How do you evaluate whether RLHF alignment was successful without relying only on the reward model score?**
 Four orthogonal evaluation methods: (1) Held-out preference pairs — compute RM accuracy on pairs the RM never saw during training; > 80% indicates good generalization. (2) Adversarial eval — jailbreak prompts, roleplay frames, indirect requests; refusal rate should not drop below 85%. (3) Capability regression — run MMLU, HumanEval, or domain-specific benchmarks; regression > 3% signals over-alignment. (4) Human evaluation — 50 conversations rated by target users (not annotators); satisfaction score correlates with real deployment performance. The reward model score alone is unreliable due to reward hacking risk.

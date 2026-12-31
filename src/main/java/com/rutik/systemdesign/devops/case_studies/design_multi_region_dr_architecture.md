@@ -32,7 +32,7 @@ This builds on [`../disaster_recovery_and_resilience/disaster_recovery_and_resil
 - **FR4** — Automatically detect a region failure and fail traffic over to the surviving region with no manual DNS edits.
 - **FR5** — Provide a controlled, audited **failback** path once the failed region recovers.
 - **FR6** — Guarantee a single authoritative writer at all times (no split-brain / no conflicting ledger writes).
-- **FR7** — Run scheduled game-day drills that measure *actual* RTO/RPO against targets and gate releases on them.
+- **FR7** — Run scheduled drills that time switchover, check a sentinel write, and gate releases on the drill and sampled lag.
 
 ### Non-Functional Requirements
 
@@ -44,7 +44,7 @@ This builds on [`../disaster_recovery_and_resilience/disaster_recovery_and_resil
 | Region survival | Survive **full loss of 1 of 2 regions** | us-east-1 (primary) + us-west-2 (secondary). |
 | Failover correctness | **Zero double-writes** | Split-brain prohibited even during a network partition. |
 | Replication lag SLO | p99 < 1s, alert at > 800ms | Lag is the leading indicator of RPO risk. |
-| Drill cadence | Monthly automated game-day | Failover + failback exercised, RTO/RPO measured. |
+| Drill cadence | Monthly automated game-day | Switchover and failback practiced. Check the sentinel and sampled lag. |
 
 ### Out of Scope
 
@@ -400,7 +400,7 @@ Each health check is an HTTPS GET /healthz against the ALB target, 10s interval 
 
 #### BROKEN → FIX: failover record with 1-hour TTL and no health check
 
-The classic DR-on-paper mistake. The record "exists" so the architecture diagram looks correct, but the TTL is 3600s and there is no health check, so DNS keeps handing clients the dead region for up to an hour.
+The classic DR-on-paper mistake. The static record keeps returning the failed region even after a client cache expires. After a record change, clients can still cache the old address for up to an hour.
 
 ```hcl
 # BROKEN — looks like failover, behaves like a brick
@@ -410,7 +410,6 @@ resource "aws_route53_record" "api_broken" {
   type    = "A"
   ttl     = 3600                      # 1 HOUR — clients cache the dead IP
   records = ["203.0.113.10"]          # static IP, no health check, no failover
-  # RTO is now bounded by 1 hour of DNS caching. Target was 5 minutes.
 }
 ```
 
@@ -679,19 +678,19 @@ For the Kubernetes-side hardening of the warm standby tier (pod-disruption budge
 ### Decision 2 — Async storage-layer replication (Aurora Global DB), not synchronous
 
 - **Alternatives:** synchronous cross-region commit (e.g., a stretched quorum).
-- **Rationale:** Synchronous cross-region commit adds the full 60–70 ms RTT to *every* write — at 20K writes/s that destroys throughput and tail latency, and a network blip stalls all commits. Async storage replication keeps p99 lag < 1s, which meets RPO < 1s.
-- **Consequences:** A hard region loss can lose up to ~1s of in-flight redo (the RPO we accepted). For the rare case where RPO must be truly 0, only a graceful switchover gives it, and only while both regions are still reachable; an unplanned failover accepts the lag-bounded loss.
+- **Rationale:** Synchronous cross-region commit adds the full 60–70 ms RTT to *every* write — at 20K writes/s that destroys throughput and tail latency, and a network blip stalls all commits. Async storage replication targets p99 lag below one second. That percentile does not bound data loss in a region failure.
+- **Consequences:** A hard region loss can lose commits that are still missing from the secondary, including more than one second of writes if lag exceeds the target. For the rare case where RPO must be truly 0, only a graceful switchover gives it, and only while both regions are still reachable; an unplanned failover accepts the lag-bounded loss.
 
 ### Decision 3 — Automated failover with a human-confirmed promotion gate
 
 - **Alternatives:** fully automatic promotion; fully manual.
 - **Rationale:** Fully automatic risks promoting on a false positive (a transient network partition) and causing an unnecessary failover + the failback cost. Fully manual blows the 5-min RTO waiting for a human to wake up. We automate detection, fencing, DNS, and *read* failover instantly, and gate only the **destructive writer-promotion** behind either (a) auto-promote at 45s of sustained failure, or (b) a one-click on-call confirmation — whichever fires first. The lock, the fencing token, and the old writer's own stop at 20s protect the ledger either way, and the 45s ceiling is the Detection + Orchestration slice of the §2 budget, so the gate consumes no slack.
-- **Consequences:** Up to 45s of deliberate delay before the irreversible step (the human path can only make it *faster*, never slower); near-zero risk of an avoidable split-brain. Note that 45s is also the point at which the fence's 30s lease-staleness condition is comfortably satisfied — the two thresholds are deliberately compatible.
+- **Consequences:** Up to 45s of deliberate delay before the irreversible step (the human path can only make it *faster*, never slower); near-zero risk of an avoidable split-brain. Promotion still waits until the lease is more than 30 seconds old. A primary that can keep renewing prevents a transfer even after 45 seconds.
 
 ### Decision 4 — DNS-based failover, with Global Accelerator as an evolution path
 
 - **Alternatives:** AWS Global Accelerator / anycast (steers at the network edge, no DNS TTL); pure DNS.
-- **Rationale:** DNS failover is simple, cheap, and well-understood; the 60s TTL of an ALB alias is within budget. Global Accelerator removes DNS caching from the RTO entirely (sub-30s edge re-steer) at higher cost — we keep it as the documented upgrade if RTO must drop below 3 min.
+- **Rationale:** DNS failover is simple, cheap, and well-understood; the 60s TTL of an ALB alias is within budget. Global Accelerator can remove the DNS TTL from the critical path. The other steps still total about 225 seconds before edge re-steering time.
 - **Consequences:** A long-tail of clients with broken DNS caching (ignoring TTL) may stick to the dead region for minutes — Global Accelerator eliminates that class of client.
 
 ### Decision 5 — Warm standby app tier (~30%), not pilot-light
@@ -770,7 +769,7 @@ Aurora Global DB is chosen for the ledger because it gives managed, low-lag, sin
 
 ### (a) Game-Day / Restore-Drill Eval Gate
 
-DR that is never exercised is DR that does not work. We run a **monthly automated game-day** that fails over to us-west-2, measures actual RTO/RPO, and **gates the release pipeline** if the measured numbers regress past target.
+DR that is never exercised is DR that does not work. We run a **monthly automated game-day** that switches over to us-west-2 and gates releases on the switchover time, sentinel check, and sampled lag. It adds a modeled 30 seconds for detection.
 
 ```bash
 #!/usr/bin/env bash
@@ -781,10 +780,10 @@ RTO_BUDGET=300   # seconds (5 min)
 RPO_BUDGET=1000  # milliseconds
 DETECTION=30     # seconds of health-check detection, which a drill skips
 
-# 1. Record a sentinel write + its commit LSN in the PRIMARY
+# 1. Commit a sentinel write on the primary.
 SENTINEL="gameday-$(date +%s)"
-PRIMARY_LSN=$(psql "$PRIMARY_DSN" -tAc \
-  "INSERT INTO drill_sentinel(token, ts) VALUES ('$SENTINEL', now()) RETURNING pg_current_wal_lsn();")
+psql "$PRIMARY_DSN" -v ON_ERROR_STOP=1 -c \
+  "INSERT INTO drill_sentinel(token, ts) VALUES ('$SENTINEL', now());"
 
 # 2. Trigger the orchestrated failover (controller does fence → promote → steer)
 START=$(date +%s)
@@ -792,26 +791,32 @@ aws stepfunctions start-execution --state-machine-arn "$FAILOVER_SM" \
   --input '{"reason":"gameday","target":"us-west-2","mode":"drill"}'
 
 # 3. Poll until the secondary serves writes (RTO clock)
-until curl -fsS "https://api.payments.example.com/healthz?require_writer=usw2" >/dev/null 2>&1; do
+until curl -fsS --max-time 2 "https://api.payments.example.com/healthz?require_writer=usw2" >/dev/null 2>&1; do
   sleep 2
   NOW=$(date +%s); ELAPSED=$((NOW-START+DETECTION))
   if (( ELAPSED > RTO_BUDGET )); then echo "FAIL: RTO ${ELAPSED}s > ${RTO_BUDGET}s"; exit 1; fi
 done
-RTO_ACTUAL=$(( $(date +%s) - START + DETECTION ))
+RTO_ESTIMATE=$(( $(date +%s) - START + DETECTION ))
+if (( RTO_ESTIMATE > RTO_BUDGET )); then
+  echo "FAIL: RTO ${RTO_ESTIMATE}s > ${RTO_BUDGET}s"
+  exit 1
+fi
 
 # 4. The drill is a switchover, which drains the redo first, so the sentinel must be there.
-#    It proves that the switchover lost nothing. It does not measure the RPO.
+#    The check confirms this sentinel survived.
 FOUND=$(psql "$SECONDARY_DSN" -tAc \
   "SELECT count(*) FROM drill_sentinel WHERE token='$SENTINEL';")
 [[ "$FOUND" == "1" ]] || { echo "FAIL: sentinel lost in a switchover"; exit 1; }
 
-# 5. RPO check: the worst lag of the month is what an unplanned failover would have lost
-RPO_ACTUAL=$(curl -fsSG "$PROM_URL/api/v1/query" \
-  --data-urlencode 'query=max_over_time(aws_rds_aurora_global_db_rpo_lag_maximum[30d])' \
-  | jq -r '.data.result[0].value[1]')
-(( ${RPO_ACTUAL%.*} <= RPO_BUDGET )) || { echo "FAIL: RPO lag ${RPO_ACTUAL}ms"; exit 1; }
+# 5. Compare the largest sampled lag in the month with the target.
+RPO_LAG_SAMPLE=$(curl -fsSG "$PROM_URL/api/v1/query" \
+  --data-urlencode 'query=max(max_over_time(aws_rds_aurora_global_db_rpo_lag_maximum[30d]))' \
+  | jq -er '.data.result[0].value[1] | tonumber | select(isfinite and . >= 0)') \
+  || { echo "FAIL: missing or invalid RPO lag sample"; exit 1; }
+jq -en --argjson lag "$RPO_LAG_SAMPLE" --argjson budget "$RPO_BUDGET" \
+  '$lag <= $budget' >/dev/null || { echo "FAIL: RPO lag ${RPO_LAG_SAMPLE}ms"; exit 1; }
 
-echo "PASS: RTO=${RTO_ACTUAL}s (budget ${RTO_BUDGET}s), worst RPO lag=${RPO_ACTUAL}ms"
+echo "PASS: RTO=${RTO_ESTIMATE}s (budget ${RTO_BUDGET}s), worst RPO lag=${RPO_LAG_SAMPLE}ms"
 # Pipeline gate: a regression here BLOCKS the next production deploy.
 ```
 
@@ -870,7 +875,7 @@ Resolution: lag back under 800ms; if the spike was capacity, right-size the seco
 **Runbook 4 — Failback to Primary (after us-east-1 recovers).**
 Symptom: primary region healthy again; running on secondary.
 Diagnosis: confirm the original primary has fully recovered, rejoined the global cluster as a *secondary*, and replication has caught up (lag ≈ 0).
-Mitigation: schedule a *graceful switchover* during low traffic — never an emergency failback. Re-fence: `acquireWriteAuthority(from=usw2, to=use1)`.
+Mitigation: schedule a *graceful switchover* during low traffic — never an emergency failback. Stop and drain writes in us-west-2. Stop its lease renewals. After its last renewal is more than 30 seconds old, run `acquireWriteAuthority(from=usw2, to=use1)`.
 Resolution: promote us-east-1 back to writer with `switchover-global-cluster` (RPO 0 — it needs both regions healthy, which is exactly the failback precondition), flip Route 53 + SSM, verify, then scale us-west-2 back to warm-standby footprint. Document the round-trip RTO.
 
 ---
@@ -895,7 +900,7 @@ Resolution: promote us-east-1 back to writer with `switchover-global-cluster` (R
 
 ### Standby Capacity Sizing
 
-The secondary must be able to absorb **100% of production load** the instant it becomes primary, even if it idles at 30% warm.
+Size the secondary database for full load at promotion. The app tier starts at about 30% and must reach full capacity within the 90-second warmup budget.
 
 ```
 Steady-state secondary pods      = ceil(0.30 × N_primary)
@@ -907,10 +912,10 @@ Warm-pool pre-provisioned nodes  = enough to host (N_primary - 0.30·N_primary) 
 ### Replication Bandwidth Sizing
 
 ```
-Replication bandwidth (sustained) = peak_write_rows/s × avg_wire_bytes/row × redo_amplification
+Replication bandwidth (sustained) = sustained_write_rows/s × avg_wire_bytes/row × redo_amplification
                                   = 20,000 × 1.5 KB × ~2
                                   = 60 MB/s ≈ 480 Mbps  (well under backbone capacity)
-Headroom rule: provision for 2× peak (batch settlement bursts) → plan for ~120 MB/s.
+Headroom rule: 2 × 100 MB/s settlement peak = 200 MB/s.
 ```
 
 ### Worked Example (real instance types + costs)
@@ -934,7 +939,7 @@ Sizing rule of thumb: the secondary's Aurora readers must equal the primary writ
 ## 11. Interview Discussion Points
 
 **Q1: What is the difference between RTO and RPO, and which is harder for a payments system?**
-RTO is how long until service is restored after a disaster; RPO is how much data you can afford to lose, measured as replication lag at the failure instant. For payments, RPO is harder because losing even one second of ledger writes means money moved without a record — you cannot reconcile what you never replicated. RTO is bounded by engineering (faster health checks, a short DNS TTL, warm standby); RPO is bounded by physics (cross-region latency vs synchronous commit cost). The practical answer is async replication tuned so p99 lag < your RPO target, plus idempotency so retries during the gap don't compound the loss.
+RTO is how long until service is restored after a disaster; RPO is how much data you can afford to lose, measured as replication lag at the failure instant. For payments, RPO is harder because losing even one second of ledger writes means money moved without a record — you cannot reconcile what you never replicated. RTO is bounded by engineering (faster health checks, a short DNS TTL, warm standby); RPO is bounded by physics (cross-region latency vs synchronous commit cost). Measure replication lag against the RPO target. Idempotent retries limit duplicate writes.
 
 **Q2: Active-active vs active-passive — when would you choose each?**
 Active-passive (warm standby) is right when a single writer simplifies correctness — financial ledgers, anything where conflicting concurrent writes are unacceptable. Active-active is right for read-heavy or conflict-tolerant workloads (content, sessions, analytics) where you want zero-RTO and can resolve conflicts. The nuanced production answer is hybrid: active-active for *reads* (latency + keeps standby proven) but single-writer for the *ledger*. Pure active-active multi-writer on money requires distributed conflict resolution that almost no payments team should build.
@@ -943,16 +948,16 @@ Active-passive (warm standby) is right when a single writer simplifies correctne
 Two layers: a single-writer lock (strongly-consistent conditional write naming the active region) and a fencing token (a monotonic generation number stamped on every write that the database validates). The lock prevents two regions from *deciding* to be writer; the fencing token prevents a paused "zombie" old-writer from succeeding when it resumes, because its token is stale and the DB rejects it. This works on the promoted cluster only; on the old cluster the writer must stop by itself when its lease runs out. Crucially, promotion also requires the old writer to have stopped renewing its lease (e.g., > 30s) — so a reachable-but-partitioned primary keeps authority and we never split. A lock alone is insufficient; the fencing token is the part juniors miss.
 
 **Q4: Walk me through your 5-minute RTO budget.**
-~30s health-check detection (3 failures × 10s), ~15s orchestration/fencing, ~60s DNS TTL (fixed for an ALB alias), ~60s Aurora managed writer promotion, ~90s warm-standby app warmup, ~30s client reconnect/backoff: ~4m45s with ~15s slack if nothing overlaps. The biggest levers are making reads active-active (so only the writer is on the critical path) and keeping the standby warm (so warmup is 90s not 5 min). If we needed sub-3-min, we'd move to Global Accelerator to remove DNS from the path.
+~30s health-check detection (3 failures × 10s), ~15s orchestration/fencing, ~60s DNS TTL (fixed for an ALB alias), ~60s Aurora managed writer promotion, ~90s warm-standby app warmup, ~30s client reconnect/backoff: ~4m45s with ~15s slack if nothing overlaps. The biggest levers are making reads active-active (so only the writer is on the critical path) and keeping the standby warm (so warmup is 90s not 5 min). Removing the 60-second DNS wait leaves about 3 minutes 45 seconds before any edge routing delay.
 
 **Q5: Why async replication instead of synchronous for RPO < 1s?**
-Synchronous cross-region commit adds the full ~60–70 ms RTT to every write; at 20K writes/s that destroys throughput and tail latency, and any network blip stalls all commits — it trades availability for RPO 0. Async storage-layer replication (Aurora Global DB) keeps p99 lag under 1s, which *meets* RPO < 1s without the latency tax. We accept losing up to ~1s of in-flight redo on a hard, unplanned region loss (`failover-global-cluster --allow-data-loss`); for a planned switchover we get RPO 0 anyway. Synchronous only makes sense within a metro (RTT < 2ms), which is the bank two-tier pattern.
+Synchronous cross-region commit adds the full ~60–70 ms RTT to every write; at 20K writes/s that destroys throughput and tail latency, and any network blip stalls all commits — it trades availability for RPO 0. Aurora Global Database uses async replication. Unplanned failover can lose commits that have yet to reach the secondary. Planned switchover waits for synchronization and has RPO zero. Synchronous only makes sense within a metro (RTT < 2ms), which is the bank two-tier pattern.
 
 **Q6: How does DNS failover actually work, and what are its limits?**
 Route 53 runs health checks (HTTPS GET /healthz, 10s interval, 3-failure threshold) from multiple vantage points; on failure it stops returning the unhealthy region's ALIAS record and serves the secondary per the failover routing policy. Limits: client/resolver DNS caching can ignore your TTL, so a long tail of traffic sticks to the dead region for minutes; an ALIAS record to an ALB carries a fixed 60s TTL, so a client that follows the TTL moves within about a minute. To remove DNS from the RTO entirely you use anycast / Global Accelerator, which re-steers at the network edge in seconds regardless of client caching.
 
 **Q7: What's the worst DR mistake you've seen, and how do you avoid it?**
-DR that exists only on paper — replicated data, a diagram, and automation no one has ever run. It fails on first real use: a single-region KMS key makes encrypted data unreadable in the DR region, ECR has no replicated images so the standby cold-starts past RTO, or the failover Lambda has a permissions bug. The avoidance is monthly automated game-days that *measure* actual RTO/RPO and gate releases on regression. If your DR isn't exercised on a schedule, assume it's broken.
+DR that exists only on paper — replicated data, a diagram, and automation no one has ever run. It fails on first real use: a single-region KMS key makes encrypted data unreadable in the DR region, ECR has no replicated images so the standby cold-starts past RTO, or the failover Lambda has a permissions bug. The avoidance is monthly automated game-days that time switchover, check the sentinel, and compare sampled lag against the target. If your DR isn't exercised on a schedule, assume it's broken.
 
 **Q8: How do you handle the config and state that stateless apps depend on across regions?**
 Replicate everything out-of-band the app needs to function: secrets (Secrets Manager multi-region replicas), encryption keys (multi-Region KMS keys so ciphertext is portable), feature flags/runtime config (SSM Parameter Store replicated), container images (ECR cross-region replication), and TLS certs (ACM is regional — you must request the cert in each region, you cannot copy it). The silent killers are single-region KMS keys and missing ACM certs, because they only fail at the moment of a real failover when you can least afford to debug them.

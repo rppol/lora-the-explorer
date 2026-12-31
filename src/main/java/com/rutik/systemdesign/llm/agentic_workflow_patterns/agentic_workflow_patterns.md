@@ -48,24 +48,22 @@ Sequential LLM calls where the output of step N becomes input to step N+1. Gates
 
 **Performance**: Each hop adds 200-500ms network + inference latency. On a 5-step chain with a frontier model, expect 1-2.5 seconds of added wall-clock time versus a single call. Hallucination rate on complex long-document tasks falls relative to a single monolithic prompt, because each LLM call operates on a smaller, cleaner input — no vendor publishes a general reduction figure, so measure it on your own eval set rather than quoting a number.
 
-**Reliability compounds multiplicatively — the single most important number in this module.** A chain succeeds only if *every* step succeeds, so per-step reliabilities multiply:
+**Reliability compounds multiplicatively — the single most important number in this module.** A chain succeeds if every step succeeds. Multiply the success rates conditional on all prior steps succeeding.
 
 ```
-  P(chain succeeds)  =  p_1 x p_2 x ... x p_n  =  p^n     (when every step is equally reliable)
+  P(chain succeeds)  =  p_1 x p_2 x ... x p_n  =  p^n     (when every conditional success rate equals p)
 ```
 
-**The idea behind it.** "A chain is not as reliable as its steps — it is as reliable as all of its steps *at once*, which is a much smaller number than anyone's intuition suggests."
-
-The reason this deserves top billing is that "95% reliable" sounds like a good step and reads like a good system, and it is not. Human intuition averages; chains multiply. Everything else in this module — gates, retries, routing away from long chains — exists to fight this one exponent.
+**The idea behind it.** Independent steps let you use each step's overall success rate. With dependent steps, use the rates among runs that pass each preceding step.
 
 | Symbol | What it is |
 |--------|------------|
-| `p` | Per-step success rate. The chance one LLM call in the chain does its job correctly |
+| `p` | Success rate for a step among runs that passed all prior steps |
 | `n` | Chain length. How many sequential steps must all succeed |
 | `p^n` | End-to-end success rate. Multiply `p` by itself once per step |
 | `1 - p^n` | End-to-end failure rate. What your users actually experience |
 
-**Walk one example.** Take a step that is 95% reliable — a perfectly respectable LLM call — and lengthen the chain:
+**Walk one example.** Assume each step succeeds on 95% of runs that reach it.
 
 ```
     n        p^n                          end-to-end     failure rate     1 in every
@@ -236,7 +234,7 @@ def routing_pipeline(query: str) -> str:
 
 Two sub-patterns:
 
-**Sectioning**: Split a large input into N independent chunks, process all N in parallel, merge results. Latency drops from O(N) sequential to O(1) parallel (bounded by the slowest chunk). Cost stays the same.
+**Sectioning**: Split a large input into N independent chunks, process all N in parallel, merge results. With enough workers, elapsed time is the slowest chunk plus the merge. A model-based merge adds one call.
 
 **Voting**: Send the same prompt to the LLM N times (often with temperature > 0), collect N independent answers, pick the majority. Reduces variance on stochastic tasks; useful for classification, fact verification, and risk assessment. Cost multiplies by N.
 
@@ -277,13 +275,13 @@ Both hidden terms bite in production. The `ceil(N/W)` says that a half-full last
 **Cost is the mirror image.** Latency and cost move in opposite directions across the two sub-patterns, which is why they are separate patterns at all:
 
 ```
-                    LLM calls made        token cost        wall-clock latency
-  sequential          N  = 20                 1.00x            40 min
-  sectioning          N + 1 = 21              1.05x             3 min    <- time win, cost flat
-  voting (N=5)        N  =  5                 5.00x           ~1 call    <- cost hit, no time win
+                    LLM calls made        wall-clock latency
+  sequential          N  = 20                 40 min
+  sectioning          N + 1 = 21               3 min
+  voting (N=5)        N  =  5                 ~1 call
 ```
 
-Sectioning splits *different* work across calls, so total tokens are unchanged and you pay only the merge — a 5% premium for a 13.3x latency win. Voting repeats the *same* work, so tokens multiply by `N` while latency stays flat at roughly one call (all `N` start together). Code counts the votes, so there is no sixth call. Sectioning buys latency with negligible cost; voting buys variance reduction with a 5x bill and buys no latency at all.
+Sectioning uses 21 calls for 20 chunks, or 5% more calls than processing the chunks without a merge. Token cost depends on the prompts and outputs, including the merge. Voting sends the prompt five times here and counts the results in code.
 
 ```python
 import anthropic
@@ -791,7 +789,7 @@ def llm_gate(output: str, criteria: str) -> bool:
 
 ### Routing — Classifier Accuracy Impact on Cost
 
-If the classifier has 90% accuracy and misroutes 10% of simple queries to the expensive model:
+If the classifier routes 90% of simple queries and all complex queries correctly, its overall accuracy is 94%. The cost example also assumes the same input length for each query.
 - 60% simple queries: 10% misrouted → 6% sent to expensive model unintentionally
 - Effective distribution: 54% cheap + 46% expensive
 - Blended cost: $0.15×0.54 + $5×0.46 = $2.38/1M vs $2.09/1M at 100% accuracy
@@ -800,13 +798,13 @@ Classifier accuracy matters. A 5% improvement in routing accuracy can save 10-15
 
 **What this actually says.** "Your bill is not set by what your queries *are* — it is set by what your classifier *thinks* they are, and every misread simple query gets billed at the expensive model's rate."
 
-The framing that matters is that the classifier sits upstream of the pricing. A router with 90% accuracy is not 10% wrong about cost; it is wrong in a direction that is 33x more expensive per unit, so a small accuracy error produces a disproportionate cost error.
+In this example, 6% of queries move to a model with a per-token price about 33 times higher.
 
 | Symbol | What it is |
 |--------|------------|
 | `f_simple` | Share of traffic that genuinely needs only the cheap model. 60% above |
-| `a` | Classifier accuracy. 0.90 in the worked figures above |
-| `1 - a` | Misroute rate. The 10% that lands on the wrong model |
+| `a` | Correct routing rate for simple queries, 0.90 in this example |
+| `1 - a` | Fraction of simple queries routed to the expensive model |
 | `c_cheap` | Cheap model price. $0.15 per 1M tokens |
 | `c_exp` | Expensive model price. $5 per 1M tokens — a **33x** ratio |
 | `blended` | `c_cheap x share_cheap + c_exp x share_exp`. What you are actually billed |
@@ -830,12 +828,12 @@ The framing that matters is that the classifier sits upstream of the pricing. A 
   perfect router (a = 1.00):
            = $0.15 x 0.60  +  $5 x 0.40  =  $0.09 + $2.00  =  $2.090 per 1M
 
-  overpayment from 10% misrouting = $0.291 per 1M = 13.9% above the floor
+  overpayment from misrouting 10% of simple queries = $0.291 per 1M = 13.9% above the floor
 ```
 
 Six percent of all traffic moved to a model costing 33x more, and that alone is a 13.9% surcharge on the entire bill.
 
-**When the "5% accuracy = 10-15% savings" rule holds.** Push accuracy from 90% to 95% and rerun the same arithmetic, at two traffic mixes:
+**When the "5% accuracy = 10-15% savings" rule holds.** Raise the simple-query routing rate from 90% to 95% and compare two traffic mixes.
 
 ```
   mix 60/40 (the example above)       a = 0.90     a = 0.95     saving
@@ -847,7 +845,7 @@ Six percent of all traffic moved to a model costing 33x more, and that alone is 
     blended per 1M                      $1.508       $1.314     12.9%
 ```
 
-The rule of thumb is a statement about *traffic shape*, not about classifiers. The savings scale with how much simple traffic there is to misroute — at a 60/40 mix the same 5-point accuracy gain returns 6.1%, while the 80/20 mix typical of high-volume assistants returns 12.9%, landing squarely in the quoted 10-15%. Before funding classifier work, check your mix: on complex-heavy traffic there is very little to win, because most queries belong on the expensive model anyway.
+The rule of thumb is a statement about *traffic shape*, not about classifiers. The savings scale with how much simple traffic there is to misroute — at a 60/40 mix the same 5-point gain on simple queries returns 6.1%, while the 80/20 mix typical of high-volume assistants returns 12.9%, landing squarely in the quoted 10-15%. Before funding classifier work, check your mix: on complex-heavy traffic there is very little to win, because most queries belong on the expensive model anyway.
 
 **Why the other error direction is missing from this arithmetic — and why that is the dangerous one.** The calculation above only counts simple-to-expensive misroutes. The reverse error, a complex query routed to the cheap model, makes the bill go *down*:
 
@@ -1318,7 +1316,7 @@ Routing reduces cost by directing low-complexity queries to cheaper models and r
 
 **Q: What is the difference between sectioning and voting in parallelization?**
 **Short:** Sectioning splits one input into parallel chunks merged afterward, capping speedup below N; voting reruns the same prompt N times to cut variance.
-Sectioning splits a single large input into N independent chunks, processes each in parallel, and merges results. Speedup is always less than N, because the serial merge step sets a latency floor — with 20 chunks, 2 minutes each and a 1-minute merge, the win is 13.3x, not 20x — and total cost rises only by that one extra merge call. Voting sends the same prompt to the LLM N times with non-zero temperature and picks the majority result. It does not reduce latency (all calls start at the same time and finish at similar times) but reduces variance — it is useful when a single call might produce different correct-looking but wrong answers due to sampling randomness.
+Sectioning splits a single large input into N independent chunks, processes each in parallel, and merges results. Speedup is always less than N, because the serial merge step sets a latency floor — with 20 chunks, 2 minutes each and a 1-minute merge, the win is 13.3x, not 20x — and the merge adds one model call. Voting sends the same prompt to the LLM N times with non-zero temperature and picks the majority result. It does not reduce latency (all calls start at the same time and finish at similar times) but reduces variance — it is useful when a single call might produce different correct-looking but wrong answers due to sampling randomness.
 
 **Q: When does voting fail to improve accuracy?**
 **Short:** Voting only cancels random sampling errors, so a systematic model bias makes all N votes confidently agree on the same wrong answer.
@@ -1605,19 +1603,18 @@ Cost derivation, at claude-haiku-5-5 $0.10/$0.50 per 1M input/output (every call
   extraction (haiku)     60K in x $0.10/1M       = $0.0060
                          ~4K out x $0.50/1M      = $0.0020   -> $0.0080 every document
   risk classify (haiku)                                      -> $0.0001
-  low-risk summary (haiku, 60% of docs)                      -> $0.0004
   clause flags (opus, 40% of docs, avg 1.8 rounds x 2 calls) -> $0.0920
 
-  low-risk doc    = 0.0080 + 0.0001 + 0.0004                 = $0.0085
-  med/high doc    = 0.0085 + 0.0920                          = $0.1005
-  blended         = 0.6 x 0.0085 + 0.4 x 0.1005              = $0.0453
+  low-risk doc    = 0.0080 + 0.0001                          = $0.0081
+  med/high doc    = 0.0081 + 0.0920                          = $0.1001
+  blended         = 0.6 x 0.0081 + 0.4 x 0.1001              = $0.0449
 ```
 
 **Key architectural decisions**:
 
 1. Sectioning parallelization on chunks of 10 pages keeps each chunk (~7.5K tokens) far below claude-haiku-5-5's 100K-token price threshold, past which input cost rises 5x, while enabling 8× parallel speedup.
 
-2. Routing on risk tier concentrates claude-opus-5-5 spend on medium and high risk contracts (40% of volume) — low risk contracts get a haiku-generated summary only, holding cost per low-risk doc to ~$0.0085 (the haiku extraction pass dominates; see the derivation above).
+2. Only medium- and high-risk contracts use Claude Opus 5.5 for clause flagging. Each low-risk document costs about $0.0081 for extraction and risk classification.
 
 3. Evaluator-optimizer on clause flagging limited to 3 rounds with a hard cap. Modeled average rounds to approval: 1.8, because many drafts start nearer to the threshold than the 6.0 in the Section 4 example. A well-tuned loop should rarely hit the cap — but the cap must stay in place regardless, because its purpose is to bound the pathological inputs, not the typical ones.
 

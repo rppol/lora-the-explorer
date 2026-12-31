@@ -97,7 +97,8 @@ public void resizeToDoubleWidth(Rectangle rect) {
 }
 
 // Caller
-Rectangle r = new Square(); // LSP says this should work
+Rectangle r = new Square();
+r.setWidth(2);
 resizeToDoubleWidth(r);      // It does NOT work — assertion fails
 ```
 
@@ -107,7 +108,7 @@ sequenceDiagram
     participant Resize as resizeToDoubleWidth
     participant Sq as Square
 
-    Note over Caller,Sq: Rectangle r = new Square() — passed in as rect, declared Rectangle, actually a Square
+    Note over Caller,Sq: r is a Square with width and height 2
     Caller->>Resize: resizeToDoubleWidth(r)
     Resize->>Sq: getHeight()
     Sq-->>Resize: originalHeight
@@ -308,7 +309,7 @@ public class PremiumBankAccount extends BankAccount {
     @Override
     public void deposit(double amount) {
         // VIOLATION: strengthening precondition (parent only required > 0)
-        if (amount <= 100) throw new IllegalArgumentException("Minimum deposit is $100");
+        if (amount <= 100) throw new IllegalArgumentException("Deposit must exceed $100");
         balance += amount;
     }
 }
@@ -506,7 +507,7 @@ A: Five rules, drawn from Meyer's Design by Contract and from Liskov and Wing's 
 ---
 
 **Q: Give a concrete LSP violation involving strengthening a precondition.**
-**Short:** A PremiumBankAccount that rejects deposits under $100 strengthens BankAccount's "any positive amount" rule.
+**Short:** A PremiumBankAccount that rejects deposits at or below $100 strengthens BankAccount's "any positive amount" rule.
 
 A: `BankAccount.deposit()` accepts any amount greater than zero. `PremiumBankAccount` overrides `deposit()` to reject anything at or below $100 — a stricter precondition than the parent ever imposed. Code written against `BankAccount` that calls `account.deposit(5)`, valid per the base contract, now throws when given a `PremiumBankAccount`. The fix is to never require more from callers in an override than the base type promised to accept.
 
@@ -541,9 +542,9 @@ A: Java's compiler enforces that an overriding method cannot declare a broader c
 ---
 
 **Q: Walk through the `ReadOnlyList extends ArrayList` example — what's wrong and what's the fix?**
-**Short:** Overriding add()/remove() to throw breaks List's contract; the fix is a narrower interface with no mutators.
+**Short:** Overriding ArrayList mutators to throw violates its mutation contract, while a read-only interface can omit those methods.
 
-A: `ReadOnlyList` extends `ArrayList` and overrides `add()` and `remove()` to throw `UnsupportedOperationException`. Code written against the `List` interface — like a method that calls `list.add("DEFAULT")` — has no idea it might explode at runtime when handed a `ReadOnlyList`. The fix is composition instead of inheritance: define a separate `ReadableList` interface with only `get()`, `size()`, and `contains()`, so an `ImmutableList` implementing it never needs to throw, because the interface never promised mutation in the first place.
+A: `ReadOnlyList` extends `ArrayList` and overrides `add()` and `remove()` to throw `UnsupportedOperationException`. A caller that relies on `ArrayList` supporting mutation can fail when passed a `ReadOnlyList`. The broader `List` interface already makes these operations optional. The fix is composition instead of inheritance: define a separate `ReadableList` interface with only `get()`, `size()`, and `contains()`, so an `ImmutableList` implementing it never needs to throw, because the interface never promised mutation in the first place.
 
 ---
 

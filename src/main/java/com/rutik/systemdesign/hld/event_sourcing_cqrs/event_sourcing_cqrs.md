@@ -98,20 +98,20 @@ Rebuilding aggregate state from event zero is O(N) in the number of events. For 
 ```
 replay_cost = N mod k
 
-  speedup = N / replay_cost
+  speedup = (N * event_apply_time) / (snapshot_load_time + replay_cost * event_apply_time)
 ```
 
-**Put simply.** "Without a snapshot, loading an aggregate costs you its entire lifetime of events; with one, it costs only the events since the last snapshot — a bounded number, no matter how old the aggregate is."
+**Put simply.** "Without a snapshot, loading an aggregate replays its entire stream. With one, load the snapshot and replay only the events that follow it."
 
-The snapshot interval converts an unbounded `O(N)` load into a constant-bounded one. That is the whole trade: a little write amplification in exchange for a read cost that stops growing.
+The snapshot interval bounds the number of events to replay. Each snapshot costs an extra write.
 
 | Symbol | What it is |
 |--------|------------|
 | `N` | Total events in the aggregate's stream over its lifetime |
 | `k` | Snapshot interval — take a snapshot every `k` events (50–100 typical) |
-| replay cost | Events applied on load: `N` without snapshots, at most `k` with them |
-| snapshot writes | `N / k` — extra writes paid over the aggregate's life |
-| speedup | `N / (N mod k)` for a given load, or roughly `N / k` in the worst case |
+| replay cost | Events applied on load: `N` without snapshots, at most `k - 1` with them |
+| snapshot writes | `floor(N / k)` extra writes over the aggregate's life |
+| speedup | Time for full replay divided by snapshot load time plus remaining replay time |
 
 **Walk one example.** The `order-123` stream from §5, then a long-lived trading account:
 
@@ -120,16 +120,16 @@ The snapshot interval converts an unbounded `O(N)` load into a constant-bounded 
     no snapshot : apply v1..v52   = 52 event applications
     with snapshot: load v50 state
                    apply v51, v52 =  2 event applications
-    speedup = 52 / 2 = 26x
+    50 event applications saved, with one snapshot load
 
   TRADING ACCOUNT, N = 50,000 events, k = 500
     no snapshot : 50,000 applications -> seconds of CPU per load
-    with snapshot: at most 500 applications
-    worst-case speedup = 50,000 / 500 = 100x
+    with snapshot: load v50,000 and apply zero events
+    Between snapshots, at most 499 events need replay.
     snapshot writes paid = 50,000 / 500 = 100 snapshots over its life
 ```
 
-100 extra writes to make every one of thousands of loads 100x cheaper is why the threshold sits at 50–500 rather than 5: too small a `k` and you write a snapshot on nearly every command; too large and cold-start latency creeps back in.
+100 extra writes to bound the work per load is why the threshold sits at 50–500 rather than 5: too small a `k` and you write a snapshot on nearly every command; too large and cold-start latency creeps back in.
 
 ---
 
@@ -308,7 +308,7 @@ function rebuildProjection(projectionName):
         readModel.saveCheckpoint(projectionName, checkpoint)
 ```
 
-Projection rebuild processes ~100,000–500,000 events/second on modern hardware. A 100M-event store rebuilds in 3–15 minutes depending on event size and handler complexity.
+Projection rebuild processes ~100,000–500,000 events/second on modern hardware. A 100M-event store rebuilds in 3.3 to 16.7 minutes of event processing depending on event size and handler complexity.
 
 **The idea behind it.** "Rebuild time is just your total event count divided by how fast one projector can chew through events — and the numerator only ever grows."
 
@@ -320,7 +320,7 @@ This is the number to quote when someone asks "can we just change the projection
 | throughput | Events/second one projector applies (~100K–500K, handler-dependent) |
 | rebuild time | `total events / throughput` |
 | batch size | Events fetched per round trip (1,000 in the pseudocode above) |
-| checkpoint | Last applied `globalSeq`, saved so a crashed rebuild resumes instead of restarting |
+| checkpoint | Last scanned `globalSeq`, saved after each batch. This rebuild starts over after a crash. |
 
 **Walk one example.** A 100M-event store, at both ends of the throughput range:
 
@@ -331,7 +331,7 @@ This is the number to quote when someone asks "can we just change the projection
   SLOW handler, 100,000 events/sec
     100,000,000 / 100,000 =  1,000 s = 16.7 minutes
 
-  -> the quoted "3-15 minutes" is exactly this range.
+  -> 3.3 to 16.7 minutes before fetch overhead.
 
   round trips at batch = 1,000:
     100,000,000 / 1,000 = 100,000 fetches
@@ -466,7 +466,7 @@ Write latency to a well-tuned KurrentDB or PostgreSQL event store: p50 ~1ms, p99
 
 **3. Eventual Consistency Surprises (Read-Your-Own-Writes)**: A user posts a comment, immediately refreshes, and does not see it because the read model has not yet processed the event. Fix: return the command result from the write side directly in the API response; or issue a consistency token and poll until the read model reaches that sequence number; or use synchronous projection update for the issuing user's session only.
 
-**4. Projection Rebuild at Scale**: Changing a projection's logic requires replaying all events from the beginning. For 100M events, this takes 3–15 minutes during which the old read model may serve stale data. Fix: build the new projection in parallel (blue/green projection rebuild), keep the old one serving traffic, atomic swap when the new one reaches current sequence, then decommission the old.
+**4. Projection Rebuild at Scale**: Changing a projection's logic requires replaying all events from the beginning. For 100M events, processing takes 3.3 to 16.7 minutes before fetch overhead. The old read model may lag during the rebuild. Fix: build the new projection in parallel (blue/green projection rebuild), keep the old one serving traffic, atomic swap when the new one reaches current sequence, then decommission the old.
 
 **5. Missing Idempotency in Event Handlers**: Network failures cause event redelivery. A projector that processes `PaymentConfirmed` twice will double-count revenue. Fix: each projector tracks the last processed `globalSeq` (or event ID) per aggregate; skip events already applied. Track this in the same transaction as the read model update.
 
@@ -547,9 +547,9 @@ A snapshot is a serialized copy of aggregate state at a specific event version, 
 Use upcasters — pure functions that transform an event at an older schema version to the current version at read time. The event store retains the original bytes permanently; the upcaster chain is applied when loading events. Rules: never delete or rename an event type; add fields as optional with defaults; remove fields by deprecation (stop writing them, stop reading them, after all consumers are updated). Include a `schemaVersion` field in every event payload from day one.
 
 **Q: What is a projection and how do you rebuild one safely in production?**
-**Short:** A projection is a read-side materialized view rebuilt safely via a blue/green shadow projection and atomic swap.
+**Short:** Rebuild a read-side materialized view in a shadow copy, then switch reads after it reaches the stream tail.
 
-A projection is a read-side materialized view built by consuming events from the event store. It is the answer to "what does this data look like for queries?" A safe production rebuild: (1) Start a new projection instance consuming events from globalSeq 0 into a shadow read model (blue/green). (2) Keep the old projection serving live traffic. (3) When the shadow projection reaches the current tail of the event stream, perform an atomic swap (flip the read model pointer). (4) Decommission the old projection. Rebuild time: 3–15 minutes for 100M events on modern hardware.
+A projection is a read-side materialized view built by consuming events from the event store. It is the answer to "what does this data look like for queries?" A safe production rebuild: (1) Start a new projection instance consuming events from globalSeq 0 into a shadow read model (blue/green). (2) Keep the old projection serving live traffic. (3) When the shadow projection reaches the current tail of the event stream, perform an atomic swap (flip the read model pointer). (4) Decommission the old projection. Rebuild time: 3.3 to 16.7 minutes of event processing for 100M events on modern hardware.
 
 **Q: What is a Saga and what are the two implementation styles?**
 **Short:** Choreography lets services react to each other's events; orchestration uses a central coordinator.
@@ -844,4 +844,4 @@ Tying the rebuild figure back to a *date* rather than an event count is what tur
     292,000,000 / 200,000 = 1,460 s = 24.3 minutes
 ```
 
-Note that the snapshot threshold of every 50 events does nothing for this number. Snapshots bound the cost of loading one aggregate; only archiving or tiering bounds the cost of replaying the global stream.
+Note that the snapshot threshold of every 50 events does nothing for this number. Snapshots bound the replay for one aggregate. A full global rebuild still reads every event, even if the events use different storage tiers.

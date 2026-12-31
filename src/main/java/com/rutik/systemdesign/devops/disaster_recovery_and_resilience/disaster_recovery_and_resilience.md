@@ -58,7 +58,7 @@ The four AWS DR strategies, ordered by increasing cost and decreasing RTO/RPO:
 
 - **Warm Standby** — A scaled-down but fully functional copy runs continuously in the DR region (e.g., 2 app servers instead of 20). It can serve traffic immediately, then auto-scale to full capacity. RTO: minutes. RPO: seconds (continuous async replication). Cost: moderate — you run real (if small) infrastructure 24/7.
 
-- **Multi-Site Active/Active** — Full production capacity runs in 2+ regions simultaneously, both serving live traffic behind Route53 latency/weighted routing. Data replicates bidirectionally (Aurora Global Database, DynamoDB Global Tables). On region loss, Route53 drains the dead region; surviving regions absorb the load. RTO: seconds. RPO: near zero (Aurora Global DB RPO typically <1s). Cost: highest — 2× full footprint plus replication egress.
+- **Multi-Site Active/Active** — Full production capacity runs in 2+ regions simultaneously, both serving live traffic behind Route53 latency/weighted routing. DynamoDB Global Tables accept writes in multiple Regions. Aurora Global Database routes writes to one primary Region, even when app traffic runs in several Regions. On region loss, Route53 drains the dead region; surviving regions absorb the load. RTO: seconds. RPO: near zero (Aurora Global DB RPO typically <1s). Cost: highest — 2× full footprint plus replication egress.
 
 Plotting the four strategies by relative cost against recovery speed shows why the choice is a straight line, not a free lunch — there is no cheap-and-fast option in the top-left quadrant:
 
@@ -345,7 +345,7 @@ stateDiagram-v2
 
 - **AWS US-EAST-1 outages (2020, 2021, 2025)** repeatedly demonstrated why even single-cloud shops with global ambitions multi-region: Kinesis in 2020, the network control plane in 2021, and in October 2025 a race condition in DynamoDB's automated DNS management that left the regional endpoint record empty. Each cascaded into dozens of dependent services — the 2025 event ran roughly 15 hours and took down consumer apps, payment platforms, and enterprise SaaS worldwide. Workloads pinned to a single region went dark; those with warm standby elsewhere stayed up.
 
-- **Salesforce / Hyperforce** uses active/active across availability zones with synchronous database replication for RPO 0 on transactional data, plus async cross-region for regional DR, sized to a sub-4-hour RTO contractual commitment.
+- **Salesforce / Hyperforce** replicates data at the infrastructure layer across availability zones. Salesforce offers cross-region disaster recovery separately.
 
 ---
 
@@ -568,7 +568,7 @@ export DATABASE_URL="postgres://app@app-global.global-abc123xyz.global.rds.amazo
 # target_session_attrs=read-write reject a cached address that is no longer the writer.
 ```
 
-**Outcome**: After switching to the global writer endpoint and adding `target_session_attrs=read-write` so the driver refuses to write to a read-only node, the next game day measured RTO of 2 minutes 50 seconds and RPO 0 (verified by reconciling the last committed ledger ID across regions). The RPO of 0 belongs to the drill: a planned switchover waits until the other Region has every commit. A real Region loss costs the commits that are still in the lag, up to 4,000 transactions at 1 s. The team now runs the region-evacuation game day monthly, and replication lag is alerted at 500 ms, half the 1 s RPO budget, giving headroom before any breach. The game day itself is an ARC Region switch plan (a manual-approval step, Aurora Global Database switchover, ECS scaling in us-west-2, then the Route 53 shift), so the drill and a real failover run the same steps in the same order (a real one uses failover in place of switchover), and the plan's 30-minute readiness check flags a broken step, such as a deleted IAM role, between drills.
+**Outcome**: After switching to the global writer endpoint and adding `target_session_attrs=read-write` so the driver refuses to write to a read-only node, the next game day measured RTO of 2 minutes 50 seconds and RPO 0 (verified by reconciling the last committed ledger ID across regions). The RPO of 0 belongs to the drill: a planned switchover waits until the other Region has every commit. A real Region loss costs the commits that are still in the lag, up to 4,000 transactions at 1 s. The team now runs the region-evacuation game day monthly, and replication lag is alerted at 500 ms, half the 1 s RPO budget, giving headroom before any breach. The game day itself is an ARC Region switch plan (a manual-approval step, Aurora Global Database switchover, ECS scaling in us-west-2, then the Route 53 shift), so the drill exercises the shared steps. An unplanned failover promotes the secondary without waiting for it to catch up. The plan's 30-minute readiness check flags a broken step, such as a deleted IAM role, between drills.
 
 ### Decoding the numbers behind the mandate
 

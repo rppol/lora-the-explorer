@@ -59,7 +59,7 @@ For anything past ~50 lines or needing data structures, JSON, or robust error ha
 
 | Flag | Effect |
 |------|--------|
-| `-e` (errexit) | Exit on any command returning non-zero |
+| `-e` (errexit) | Exit on an unhandled nonzero status, subject to the exceptions below |
 | `-u` (nounset) | Error on use of an unset variable (catches typos) |
 | `-o pipefail` | Pipeline returns the **rightmost non-zero** exit code instead of only the last command's |
 | `-x` (xtrace) | Print each command before running (debugging) |
@@ -299,7 +299,7 @@ The doubling exists to protect the *callee*, not the caller. A fixed 2-second re
   max = 10  ->  9 sleeps,  total wait 1,022 s   (17 minutes)
 ```
 
-Going from 5 to 10 attempts is a 2x change in the parameter and a **34x** change in wall-clock time. This is why retry loops need a total-deadline cap alongside the attempt count, and why the `--timeout=120s` on the `kubectl rollout status` above matters: without an outer bound, a backoff loop inside a CI job can silently hold a runner for a quarter of an hour.
+Going from 5 to 10 attempts is a 2x change in the parameter and about 34 times as much sleep time. Each attempt adds its own run time. This is why retry loops need a total-deadline cap alongside the attempt count, and why the `--timeout=120s` on the `kubectl rollout status` above matters: without an outer bound, a backoff loop inside a CI job can silently hold a runner for a quarter of an hour.
 
 One thing this implementation omits deliberately worth naming: there is no **jitter**. Every instance that started together retries at exactly 2s, 4s, 8s, 16s, so a fleet of 100 nodes recovering from the same outage arrives in synchronized waves. Production retry helpers randomize each delay (e.g. `sleep $((RANDOM % delay + 1))`) to spread the herd.
 
@@ -595,7 +595,7 @@ echo "backup OK: ${actual} bytes -> $KEY"
 1048576 = 1024 x 1024 = 2^20 bytes = 1 MiB
 
   gate:  actual >= min_bytes           -> proceed
-         remote == actual              -> upload verified byte-for-byte
+         remote == actual              -> uploaded size matches the local size
 ```
 
 **What the formula is telling you.** "A real backup of this database is never smaller than a megabyte, so anything under that is proof of failure even when every exit code says success."

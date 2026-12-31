@@ -160,7 +160,7 @@ flowchart LR
     pr(Pull request<br/>PR template + run link)
     ci(CI fast lane<br/>max 2 rounds)
     arev(Agent reviewers<br/>independent model + prompt)
-    router(Risk router<br/>tier from paths)
+    router(Risk router<br/>tier from spec,<br/>paths, new deps)
     human(Human gate<br/>T2 owner, T3 two approvers)
     mq(Merge queue<br/>re-test on latest trunk)
     trunk(Trunk)
@@ -211,7 +211,7 @@ The diagram has three control surfaces. **Before the run:** intake decides wheth
 
 | Component | Owns | Does not own |
 |---|---|---|
-| Intake | Spec completeness, acceptance criteria, risk tier from claimed paths | Deciding what to build |
+| Intake | Spec completeness, acceptance criteria, risk tier from claimed paths and dependencies | Deciding what to build |
 | Scheduler | Path leases, per-task and per-team budgets, slot allocation, queue priority | Merge ordering (the merge queue owns it) |
 | Runtime pool | Worktree, sandbox, ephemeral environment lifecycle and teardown | The agent loop (the harness owns it); see [Agent Runtime and Sandbox Fleet Operations](../../mlops/agent_runtime_and_sandbox_fleet_operations/agent_runtime_and_sandbox_fleet_operations.md) for the fleet side |
 | Local sensors and CI | Deterministic checks, two-round cap, remediation text | Semantic review |
@@ -230,7 +230,7 @@ sequenceDiagram
     participant R as Agent reviewers
     participant T as Risk router
     H->>I: task with acceptance criteria
-    I->>I: tier from claimed paths, reject if vague
+    I->>I: tier from claimed paths and dependencies, reject if vague
     I->>A: admitted task, lease on claimed paths
     A->>A: build in worktree, run local sensors
     A->>C: open PR with run link and evidence
@@ -242,9 +242,12 @@ sequenceDiagram
     T->>C: T0 or T1, enter merge queue
     C->>C: re-test on latest trunk and PRs ahead
     C-->>H: merged, canary started, run recorded
+    opt Sampled T0 or T1 merge
+        C->>H: send evidence for post-merge review
+    end
 ```
 
-The sequence shows where humans appear: at the start (the spec), and only for T2 and T3 at the end. Everything between is machines talking to machines, which is why the **evidence the agent attaches to the PR** (test output, a screenshot or trace from its ephemeral environment, the run link) is part of the design, not decoration: it is what a sampled human or an agent reviewer reads.
+Engineers write the spec and approve T2 and T3 before merge. They also review samples after merge (5% of T0 and 20% of T1). Human and agent reviewers use the PR evidence, such as test output, a screenshot or trace, and the run link.
 
 ---
 
@@ -254,7 +257,7 @@ Every block below is Python (3.10+ style) or YAML sized to be read, not to be co
 
 ### 4a. Intake: no vague task starts, and the author never sets its own risk
 
-Specification is the highest-leverage human step, so intake is strict and returns its rejections as text the requester (or a GC agent) can act on. The tier is a **pure function of paths**, never a label the author applies.
+Specification is the highest-leverage human step, so intake is strict and returns its rejections as text the requester (or a GC agent) can act on. Intake uses claimed paths and planned dependencies to set the tier. The router takes the higher of that tier and the tier from the actual change.
 
 ```python
 from __future__ import annotations
@@ -330,7 +333,6 @@ if "risk:low" in pr.labels:
 # Observed (modeled): an agent optimizing for "merges without waiting" learns that "risk:low" is
 # the label that gets it merged. Label accuracy on T3 paths: 71%. Wrong-way errors reach trunk.
 
-# FIX: tier is a pure function of the diff, recomputed at PR time. The claim only sets the lease.
 required = max(spec_tier, tier_for(changed_paths(pr), adds_dependency(pr)))
 ```
 
@@ -864,14 +866,14 @@ Two public data points bound the model from above. Anthropic's compiler experime
 
 ### 4k. End-to-end walkthrough: one T2 task
 
-1. **09:02.** An engineer posts: "Add an `X-RateLimit-Remaining` header to the public search API. Acceptance: contract test `api/search_headers_test` passes, p99 latency of `/search` in the env's PromQL stays under 120 ms, docs updated." Claimed paths: `api/search/*`, `docs/api/*`.
-2. **09:02.** `admit()` passes. `tier_for` sees `api/*.proto` is not touched but `libs/shared/*` is claimed (a shared limiter): **T2**. The lease table finds no overlap and the task starts.
+1. **09:02.** An engineer posts: "Add an `X-RateLimit-Remaining` header to the public search API. Acceptance: contract test `api/search_headers_test` passes, p99 latency of `/search` in the env's PromQL stays under 120 ms, docs updated." Claimed paths: `api/search/*`, `docs/api/*`, and `libs/shared/*`.
+2. **09:02.** `admit()` passes. `tier_for` assigns T2 because the task claims the shared limiter in `libs/shared/*`. The lease table finds no overlap and the task starts.
 3. **09:03.** `EnvPool.acquire` creates worktree `agent/T-4821` and a private stack on ports 20400 to 20419. The agent reads the root map and `services/search/AGENTS.md`.
 4. **09:03 to 09:41.** The agent implements, runs local sensors (a boundary lint fires once, with a remediation message, and is fixed in one step), boots the app and checks the header with a request and the p99 with PromQL. It attaches the output and a trace link to the PR.
 5. **09:44.** CI round 1 is red on one integration test; the agent fixes it. Round 2 is green. The cap held.
 6. **09:58.** Two reviewer agents report: one finding (an unbounded header cache key); the author fixes it; both satisfied.
 7. **10:01.** `route` returns "wait: 1 human approval(s)". The code owner for `libs/shared` is paged async with the 4-hour SLA.
-8. **10:40.** Approved in 9 minutes. The PR enters the queue; a group of 3 is re-tested against trunk in 17 minutes.
+8. **10:40.** Approval arrives after 39 minutes, including 9 minutes of active review. The PR enters the queue; a group of 3 is re-tested against trunk in 17 minutes.
 9. **11:03.** Merged, canary at 5% of traffic with automatic rollback. Modeled run cost: $4.60. Human time: 15 minutes of spec and 9 of review. The environment was torn down at 11:03.
 
 ---
@@ -1039,9 +1041,9 @@ Week by week: a roughly 100-line map and a docs tree, one command that runs form
 OpenAI's 3.5 PRs per engineer per day is a headline from a small greenfield team, not a target. In a larger organization a rising PR count is as likely to mean smaller diffs as more output (the PR-splitter incident: +70% PRs, flat accepted tasks, queue wait up 2.6x). Pair a throughput measure with counterweights, as DORA does with its five metrics, and add a guard metric for PRs per task. DORA also warns against turning any metric into a goal, because targets invite gaming.
 
 **Q: Which changes need a human, and how do you decide?**
-**Short:** Tier by the paths a diff touches and the cost of an escape: nobody for docs and ordinary changes, one owner for contracts and migrations, two approvers for auth, payments, infra and the harness itself.
+**Short:** Use the higher of the spec tier and the tier from changed paths and new dependencies.
 
-The tier is computed from the diff, never from the agent's label, so an agent cannot lower its own bar. The deciding quantity is the escape cost `E` in `gate_pays`: break-even delay is `p x c x E`, which is 1.2 minutes for a docs PR and 192 minutes for a payments PR in this scenario. Human sampling of auto-merged tiers (5% and 20%) is the measurement that tells you the agent reviewers are still working. See [Design an AI Code Review System](design_ai_code_review.md) for the reviewer-agent side.
+The router sets the tier from the spec, changed paths, and any new dependency. The deciding quantity is the escape cost `E` in `gate_pays`: break-even delay is `p x c x E`, which is 1.2 minutes for a docs PR and 192 minutes for a payments PR in this scenario. Human sampling of auto-merged tiers (5% and 20%) is the measurement that tells you the agent reviewers are still working. See [Design an AI Code Review System](design_ai_code_review.md) for the reviewer-agent side.
 
 **Q: How do 450 daily runs avoid conflicting on one trunk?**
 **Short:** Shrink the conflict window and remove hotspots: path leases at scheduling, rebase early, a merge queue that re-tests on latest trunk, no barrel files, lockfiles regenerated by the queue.

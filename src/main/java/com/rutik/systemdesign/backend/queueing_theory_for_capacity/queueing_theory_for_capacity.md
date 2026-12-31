@@ -32,7 +32,7 @@ For applying these capacity models to GPU inference replicas and their autoscali
 
 ## 3. Core Principles
 
-- **Utilization is a probability, not a fuel gauge.** `ρ = λS/c` is the fraction of time the server is busy, which is the chance an arrival finds it busy and must queue.
+- **Utilization is a probability, not a fuel gauge.** `ρ = λS/c` is mean utilization per server. In a shared pool with Poisson arrivals, an arrival waits if it finds all servers busy.
 - **Little's Law holds for any stable system**, with no assumption about arrival or service distributions: `L = λW`. It is a conservation law, and it applies to every nested queue independently — the whole service, one thread pool, one connection pool.
 - **Response time is non-linear in utilization** and the non-linearity is a division by `(1 - ρ)`. Every capacity intuition that assumes linearity is wrong near the knee.
 - **Variability costs exactly as much as utilization does.** Kingman's three factors multiply; halving the service-time coefficient of variation is worth as much as a large utilization reduction, and is usually cheaper.
@@ -51,7 +51,7 @@ For applying these capacity models to GPU inference replicas and their autoscali
 |-------|------------------------------|------------|------------------|
 | M/M/1 | Poisson / exponential / 1 | `R = S / (1 - ρ)` | Single-threaded service, one DB connection, one partition |
 | M/M/c | Poisson / exponential / c | Erlang C for `P(wait)`, then `Wq = C/(cμ - λ)` | A thread pool, a connection pool, a load-balanced fleet |
-| M/M/c/K | ...with a queue bounded at K | Blocking probability; finite worst-case wait | Any correctly-built production queue |
+| M/M/c/K | At most K jobs in the system | Blocking probability. Waits can still exceed any finite duration. | Any correctly-built production queue |
 | M/G/1 | Poisson / general service / 1 | Pollaczek–Khinchine: `Wq = ρS(1 + Cs²) / (2(1 - ρ))` | Realistic service times (bimodal cache) |
 | G/G/1 | General / general / 1 | Kingman's approximation | What you actually have |
 | M/D/1 | Poisson / deterministic / 1 | `Wq = ρS / (2(1 - ρ))` — exactly half of M/M/1 | Fixed-cost work: a hash, a fixed-size write |
@@ -72,7 +72,7 @@ The practical lesson from the last row: making service time *deterministic* halv
 
 | Strategy | Mechanism | What it protects |
 |----------|-----------|------------------|
-| Bounded queue + fast reject | Fixed queue depth, immediate 503 beyond it | Bounds worst-case wait; preserves goodput |
+| Bounded queue + fast reject | Fixed queue depth, immediate 503 beyond it | Bounds occupancy. An admitted request can still wait arbitrarily long with exponential service times. |
 | Load shedding by priority | Drop low-priority classes first | Keeps revenue traffic alive during a spike |
 | Adaptive concurrency limiting | Infer the limit from observed latency (Netflix Gradient2, Envoy adaptive concurrency) | Finds the knee automatically as it moves |
 | CoDel / adaptive LIFO | Bound *queue delay* rather than queue length; flip to LIFO past the target | Bounds wait when service time varies |
@@ -140,12 +140,12 @@ flowchart LR
 ```mermaid
 xychart-beta
     title "Response time at rho = 0.8 and S = 10 ms, varying only service variability"
-    x-axis ["Cs2 = 0.25 deterministic", "Cs2 = 1 exponential", "Cs2 = 9 bimodal cache"]
+    x-axis ["Cs2 = 0 deterministic", "Cs2 = 1 exponential", "Cs2 = 9 bimodal cache"]
     y-axis "Response time in ms" 0 --> 250
-    bar [35, 50, 210]
+    bar [30, 50, 210]
 ```
 
-*Three systems with the same arrival rate, the same mean service time and the same utilization. The only difference is the shape of the service-time distribution, and it is worth 6x. This is the term nobody puts in the capacity spreadsheet.*
+*Three systems with the same arrival rate, the same mean service time and the same utilization. The only difference is the shape of the service-time distribution, and mean response times range from 30 ms to 210 ms. This is the term nobody puts in the capacity spreadsheet.*
 
 ### One queue of c servers beats c queues of one
 
@@ -289,7 +289,7 @@ The ratio `Wq / S = rho / (1 - rho)` is the whole story:
 | 0.95 | **19x** | | 200ms | 53% |
 | 0.99 | **99x** | | 1,000ms | 51% |
 
-Read the last column against the fourth. Moving from 50% to 95% utilization cuts the fleet by **47%** and multiplies response time by **10**. Moving from 95% to 99% saves a further 2% of hardware and multiplies response time by 5 again. This is why 70% is a target and 95% is an outage: at 95% you have bought a rounding error of cost saving and sold your entire latency budget.
+Read the last column against the fourth. Moving from 50% to 95% utilization cuts the fleet by **47%** and multiplies response time by **10**. Moving from 95% to 99% reduces the 95%-utilization fleet by about 4% and multiplies response time by 5 again. This is why 70% is a target and 95% is an outage: at 95% you have bought a rounding error of cost saving and sold your entire latency budget.
 
 The **knee** is not a special point of the formula: the curve only gets steeper, visually gentle to about 0.8 and visually vertical after 0.9. The knee is defined by your SLO: it is the `ρ` at which `S/(1-ρ)` first exceeds your latency budget. Compute it explicitly. With `S = 10ms` and a 60ms budget, `10/(1-ρ) = 60` gives `ρ = 0.833` — that is your ceiling, and your autoscaling target must sit meaningfully below it.
 
@@ -337,13 +337,13 @@ A "95% cache hit rate" — which every dashboard calls excellent — is a `Cs²`
 **Worked comparison — two systems, identical utilization, different variability.** Both run at `ρ = 0.8` with `S = 10ms`:
 
 ```
-  System A — deterministic work (fixed-size hash + fixed-size write), Ca^2 = 1, Cs^2 = 0.25
-     Wq = (0.8/0.2) * ((1 + 0.25)/2) * 10 = 4 * 0.625 * 10 =  25 ms    R =  35 ms
+  System A — deterministic work (fixed-size hash + fixed-size write), Ca^2 = 1, Cs^2 = 0
+     Wq = (0.8/0.2) * ((1 + 0)/2) * 10    = 4 * 0.5   * 10 =  20 ms    R =  30 ms
 
   System B — bimodal cache path, Ca^2 = 1, Cs^2 = 9
      Wq = (0.8/0.2) * ((1 + 9)/2)    * 10 = 4 * 5.0   * 10 = 200 ms    R = 210 ms
 
-  Same lambda. Same S. Same rho. Same hardware.  6x the response time.
+  Same lambda. Same S. Same rho. Same hardware.  7x the response time.
 ```
 
 Nothing on a utilization dashboard distinguishes these two systems. Both read 80% CPU.
@@ -361,7 +361,7 @@ Nothing on a utilization dashboard distinguishes these two systems. Both read 80
   Wq = 4 * ((1 + 1.83)/2) * 2.90 = 4 * 1.415 * 2.90   = 16.4 ms    R = 19.3 ms
 ```
 
-Response time fell from **153ms to 19ms — 8x — at the same utilization, the same hit rate and zero added machines.** The mean service time only improved 2.4x; the rest came from the variability term. Reducing the *worst* path is worth more than improving the *average* path, and the capacity model is the only thing that tells you so.
+At the same modeled utilization and hit rate, mean response time falls from 153 ms to 19 ms. At fixed traffic and server count, utilization falls from 0.8 to about 0.34. The mean service time only improved 2.4x; the rest came from the variability term. Reducing the *worst* path is worth more than improving the *average* path, and the capacity model is the only thing that tells you so.
 
 Arrival variability matters the same way. Poisson traffic has `Ca² = 1`, but batched arrivals do not: a fleet of clients all firing a cron job at `:00` produces `Ca² >> 1`, which multiplies `V` and therefore `Wq`. Adding jitter to client schedules is a capacity intervention, not a cosmetic one.
 
@@ -461,7 +461,7 @@ A worked plan for a user-facing JSON API with a 250ms p99 budget.
   at rho = 0.70:  400 * 0.70                     = 280 req/s   <- the planning number
 ```
 
-Check the target against the SLO before adopting it, and use `Sc` — the queue is for the CPU, and `W` is wall time that includes waiting elsewhere: `R = Sc/(1-ρ) = 20/(1-0.70) = 67ms` of mean CPU-side residence, plus the non-overlapped DB wait on top. Comfortably inside a 250ms p99 budget once the tail is added.
+Check the target against the SLO before adopting it, and use `Sc` — the queue is for the CPU, and `W` is wall time that includes waiting elsewhere: `R = Sc/(1-ρ) = 20/(1-0.70) = 67ms` of mean CPU-side residence, plus the non-overlapped DB wait on top. Under the M/M/1 model the CPU-side p99 is about 307 ms, above the 250 ms budget before database wait.
 
 **5. Instance count for the happy path.**
 
@@ -477,7 +477,7 @@ Check the target against the SLO before adopting it, and use `Sc` — the queue 
   N >= 12000 / (280 * 0.6667)      = 64.3   ->  66 instances (22 per AZ, evenly divisible)
 ```
 
-**7. Headroom for deploys.** With 66 instances the AZ budget has no slack left, so the deploy strategy must not remove capacity: use **surge-first** rolling updates (`maxUnavailable: 0`, `maxSurge: 25%`), which add pods before removing any. If your platform cannot surge, add the deploy's unavailable fraction here instead: `66 / 0.9 = 74`.
+**7. Headroom for deploys.** After an AZ loss, 44 of 66 instances remain. Removing one leaves 12,040 requests/s of capacity. Preserve this margin with **surge-first** rolling updates (`maxUnavailable: 0`, `maxSurge: 25%`), which add pods before removing any. If your platform cannot surge, add the deploy's unavailable fraction here instead: `66 / 0.9 = 74`.
 
 **8. Sanity-check the downstream.** The DB must sustain `L_db = 96` concurrent connections at peak — and 96 across 66 instances is 1.45 per instance, so a per-instance pool of 4 with a fleet total of 264 is generous. Check that 264 is under the database's `max_connections` and under what its own queueing can absorb, or introduce PgBouncer. **This step is skipped more often than any other, and it is where capacity plans die:** the app tier scales out beautifully and drives the database past its own knee.
 
@@ -551,7 +551,7 @@ The asymmetric `behavior` block is not decoration. Scaling up late costs latency
   wait for a request entering now      = 12000 / 1000 = 12 s
   client deadline                      = 2 s
 
-  every dequeued request is 10 s past its deadline
+  a request dequeued at t=60 s arrived at t=50 s and is 8 s past its deadline
   throughput on the dashboard          = 1,000 req/s     "healthy"
   goodput (answers anyone reads)       = 0
   plus: 12,000 queued objects at ~6 KB retained each, heap +70 MB and climbing
@@ -570,7 +570,7 @@ The asymmetric `behavior` block is not decoration. Scaling up late costs latency
      goodput                           = 1,000 req/s   (versus 0 above)
 ```
 
-Rejecting 17% of traffic in 1ms is strictly better than serving 100% of it 10 seconds late, and it is better for the *client* too, which can fail over or retry against a healthy region instead of holding a socket open.
+With an unbounded queue, 200 requests per second accumulate while the service completes 1,000 per second. Rejecting the excess promptly gives callers time to fail over.
 
 <!-- clip longer-queue-only-later-answers -->
 
@@ -643,8 +643,8 @@ Three details that are routinely wrong: `LinkedBlockingQueue()` with no argument
 | Configuration | Worst-case wait | Behaviour at 20% overload | Observability |
 |---------------|-----------------|---------------------------|---------------|
 | Unbounded queue | Unbounded | Goodput -> 0, heap grows, GC death spiral | Throughput looks fine; that is the trap |
-| Bounded, fixed length | `K / service_rate` | Sheds the excess in <1ms, goodput preserved | Reject rate is a first-class metric |
-| Bounded by queue *delay* (CoDel) | The configured target | Correct under any service-time distribution | Queue delay is directly measured |
+| Bounded, fixed length | Unbounded with exponential service times | Sheds the excess in <1ms, goodput preserved | Reject rate is a first-class metric |
+| Bounded by queue *delay* (CoDel) | The target controls when to drop. Wait can exceed it. | Correct under any service-time distribution | Queue delay is directly measured |
 | Adaptive concurrency (Gradient2) | Self-tuning | Tracks a moving knee | Requires an RTT baseline; noisy at low traffic |
 | `CallerRunsPolicy` | Set by the server, not by your bound | The submitting thread does the work: in Tomcat the request threads fill up, an event loop or accept loop stands still | Worst of all: your pool looks bounded, but the wait is in the server or the kernel |
 
@@ -770,10 +770,10 @@ For M/M/1, `R = S/(1-ρ)`. At ρ=0.5 that is 2S; at ρ=0.95 it is 20S; at ρ=0.9
 
 `L = λW` — concurrency equals arrival rate times time in system — and it holds for any stable system with no assumption about the arrival or service distribution, which is why it applies independently to the whole service, one thread pool and one connection pool. Sizing a pool: if the service takes 12,000 req/s and each request holds a database connection for 8ms, then `L_db = 12000 × 0.008 = 96` connections in flight fleet-wide. That is the number the pool must sustain — not "10 per instance because that is the Hikari default." Two consequences follow. If the pool is smaller than 96, the shortfall becomes a *new* queue in front of the pool with its own response-time curve, and requests wait up to `connectionTimeout` (30s by default) before failing. If the pool is much larger than what the database can concurrently serve, you have not added capacity, you have relocated the queue into the database where it is harder to observe.
 
-**Q: Two services run at exactly 80 percent utilization with the same mean service time, and one has 6x the response time. Explain.**
+**Q: Two services run at exactly 80 percent utilization with the same mean service time, and one has 7x the response time. Explain.**
 **Short:** Service-time variability — Kingman's middle term — differs, and it multiplies queue wait just as directly as utilization does.
 
-Kingman's approximation is `Wq ≈ (ρ/(1-ρ)) × ((Ca² + Cs²)/2) × S`: a utilization factor, a variability factor and the service time, multiplied. With `S = 10ms` and `ρ = 0.8`, a service with deterministic work (`Cs² = 0.25`) gets `Wq = 4 × 0.625 × 10 = 25ms`, so `R = 35ms`; a service with a bimodal cache path (`Cs² = 9`) gets `Wq = 4 × 5 × 10 = 200ms`, so `R = 210ms`. Same λ, same S, same ρ, same hardware, 6x the latency — and nothing on a utilization dashboard distinguishes them. `Cs²` is not exotic: a 95%-hit cache with 2ms hits and 100ms misses has `Cs² = 9.58` by direct calculation. The practical payoff is that reducing the *worst* path is often worth more than reducing the *average* path; cutting that miss penalty from 100ms to 20ms takes `R` from 153ms to 19ms at the same utilization and the same hit rate.
+Kingman's approximation is `Wq ≈ (ρ/(1-ρ)) × ((Ca² + Cs²)/2) × S`: a utilization factor, a variability factor and the service time, multiplied. With `S = 10ms` and `ρ = 0.8`, a service with deterministic work (`Cs² = 0`) gets `Wq = 4 × 0.5 × 10 = 20ms`, so `R = 30ms`; a service with a bimodal cache path (`Cs² = 9`) gets `Wq = 4 × 5 × 10 = 200ms`, so `R = 210ms`. Same λ, same S, same ρ, same hardware, 7x the latency — and nothing on a utilization dashboard distinguishes them. `Cs²` is not exotic: a 95%-hit cache with 2ms hits and 100ms misses has `Cs² = 9.58` by direct calculation. The practical payoff is that reducing the *worst* path is often worth more than reducing the *average* path; cutting that miss penalty from 100ms to 20ms takes `R` from 153ms to 19ms at the same utilization and the same hit rate.
 
 **Q: Why does one queue feeding four servers beat four queues of one server at the same utilization?**
 **Short:** Splitting the queue strands idle capacity, so a request can wait behind a busy server while a peer sits doing nothing.
@@ -788,7 +788,7 @@ Three failures. It compresses: going from ρ=0.7 to ρ=0.9 moves CPU from 70% to
 **Q: Why is an unbounded queue a latency bomb, and what should replace it?**
 **Short:** A queue converts an arrival-rate deficit into wait time rather than into capacity, so an unbounded one has no defined worst-case latency.
 
-With 1,000 req/s of capacity, 1,200 req/s arriving and a 2-second client deadline, the queue grows 200/s. After 60 seconds it is 12,000 deep and a request entering now waits 12 seconds — ten seconds past its deadline. Throughput on the dashboard still reads 1,000 req/s, which is the trap; **goodput is zero**, because nothing produced is still wanted. The heap grows with the queued objects and a full GC deepens the incident. The replacement is a bounded queue sized from Little's Law — `bound = acceptable_wait × service_rate`, so 100ms × 1,000/s = 100 entries — plus a fast 503 with `Retry-After` beyond it. That sheds 200 req/s in under a millisecond each while preserving the full 1,000 req/s of goodput and holding p99 near 110ms. Rejecting 17% instantly is strictly better than serving 100% ten seconds late, for the caller too: it can fail over instead of holding a socket.
+With 1,000 req/s of capacity, 1,200 req/s arriving and a 2-second client deadline, the queue grows 200/s. After 60 seconds it is 12,000 deep and a request entering now waits 12 seconds — ten seconds past its deadline. Throughput on the dashboard still reads 1,000 req/s, which is the trap; **goodput is zero**, because nothing produced is still wanted. The heap grows with the queued objects and a full GC deepens the incident. The replacement is a bounded queue sized from Little's Law — `bound = acceptable_wait × service_rate`, so 100ms × 1,000/s = 100 entries — plus a fast 503 with `Retry-After` beyond it. That sheds 200 req/s in under a millisecond each while preserving the full 1,000 req/s of goodput and holding p99 near 110ms. A fast rejection gives callers time to fail over while the service handles the admitted load.
 
 **Q: Where is the knee of the response-time curve, and how do you find yours?**
 **Short:** It is the utilization at which S over one minus rho first exceeds your latency budget, so it is defined by your SLO, not by a universal number.
@@ -808,7 +808,7 @@ A FIFO queue under sustained overload serves the *oldest* request first, which i
 **Q: How do you turn a peak QPS number into an instance count?**
 **Short:** Divide peak QPS by per-instance throughput at your target utilization, then divide again by the fraction of the fleet that survives losing a failure domain.
 
-Six steps. Peak `λ` from the busiest five-minute window of the busiest day plus growth, not an average — say 12,000 req/s. Service time from a profile on a warm instance, separating CPU from wall time — 25ms wall, 20ms CPU. Concurrency from Little's Law, `L = 12000 × 0.025 = 300` in flight, which sizes threads and, via `W_db`, connections. Per-instance throughput at target utilization: an 8-vCPU box at 20ms CPU is 400 req/s at ρ=1.0 and **280 req/s at ρ=0.70**, which is the planning number. Happy-path count: `ceil(12000/280) = 43`. Then headroom: surviving one of three AZs means `(2/3) × N × 280 ≥ 12000`, so N = 66, and the deploy strategy must be surge-first (`maxUnavailable: 0`) because that budget has no slack left. Finally verify the downstream can take `L_db`; the step people skip is the one where the app tier scales beautifully and drives the database past its own knee.
+Six steps. Peak `λ` from the busiest five-minute window of the busiest day plus growth, not an average — say 12,000 req/s. Service time from a profile on a warm instance, separating CPU from wall time — 25ms wall, 20ms CPU. Concurrency from Little's Law, `L = 12000 × 0.025 = 300` in flight, which sizes threads and, via `W_db`, connections. Per-instance throughput at target utilization: an 8-vCPU box at 20ms CPU is 400 req/s at ρ=1.0 and **280 req/s at ρ=0.70**, which is the planning number. Happy-path count: `ceil(12000/280) = 43`. Then headroom: surviving one of three AZs means `(2/3) × N × 280 ≥ 12000`, so N = 66, and the deploy strategy must be surge-first (`maxUnavailable: 0`) to preserve the one-instance margin after an AZ loss. Finally verify the downstream can take `L_db`; the step people skip is the one where the app tier scales beautifully and drives the database past its own knee.
 
 **Q: What does Kendall notation mean and which models are worth knowing?**
 **Short:** A/B/c describes arrival process, service distribution and server count — M/M/1, M/M/c, M/G/1 and G/G/1 cover essentially all practical capacity work.
@@ -941,7 +941,7 @@ The plan was not merely aggressive on utilization; it was using a model that und
      R = 62.7 ms      (was 383 ms)
 ```
 
-**A 6x latency improvement at unchanged utilization and unchanged fleet size**, from one query rewrite. Mean service time only improved 2.1x; the variability term supplied the rest.
+At fixed utilization in the model, mean response time falls about sixfold. Mean service time improved 2.1 times, and the variability term supplied the rest. At fixed traffic and fleet size, the shorter service time also reduces utilization from 0.833 to about 0.397.
 
 **Step 4 — re-plan the fleet properly.**
 
@@ -954,7 +954,7 @@ The plan was not merely aggressive on utilization; it was using a model that und
         Wq = (0.70/0.30) * 0.85 * 11.96 = 23.7 ms  ->  R = 35.7 ms mean   OK
   4. happy path:      ceil(12000 / 583)                   = 21 instances
   5. survive one AZ of three: N >= 12000 / (583 * 0.6667) = 30.9  ->  33 (11 per AZ)
-  6. deploys: maxUnavailable 0, maxSurge 25%              (budget has no slack)
+  6. deploys: maxUnavailable 0, maxSurge 25%              (preserves the one-pod margin after an AZ loss)
   7. downstream: L_db = 12000 * 0.008                     = 96 connections in flight
         pool of 4 x 33 pods = 132 fleet-wide, under max_connections 500
         and under the measured PG knee of ~350 active     OK

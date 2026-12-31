@@ -385,20 +385,20 @@ The triggers above tell a replica *when* to appear. They do not tell you *how ma
 run. That comes from Little's Law, the one capacity formula every serving system reduces to:
 
 ```
-  concurrency = QPS x latency_seconds
+  mean_concurrency = mean_QPS x mean_time_in_system_seconds
 
-  replicas    = ceil( concurrency / (per_replica_concurrency x target_utilization) )
+  replicas    = ceil( planned_concurrency / (per_replica_concurrency x target_utilization) )
 ```
 
-**Stated plainly.** "The number of requests in flight at any instant equals how fast they arrive multiplied by how long each one stays — so size the fleet to hold that many at once, with headroom."
+Little’s Law gives average occupancy over a stable measurement window. For capacity planning, peak QPS multiplied by p95 slot time is a heuristic. Check it under the expected traffic mix.
 
 The reason this matters is that neither QPS nor latency alone tells you anything about fleet size. A system at 100 QPS with 50ms responses needs 5 concurrent slots; the same 100 QPS with 5-second LLM responses needs 500. LLM latency is 10-100x traditional web latency, which is exactly why LLM fleets look absurdly oversized next to the QPS number.
 
 | Symbol | What it is |
 |--------|------------|
-| `QPS` | Arrival rate. Use *peak* QPS, never the monthly average |
-| `latency_seconds` | End-to-end time a request occupies a slot. Use p95, not p50 |
-| `concurrency` | Requests in flight at one instant. The actual thing you provision for |
+| `mean_QPS` | Mean throughput in the measurement window |
+| `mean_time_in_system_seconds` | Mean time a request remains in the measured system |
+| `planned_concurrency` | Concurrency estimate for the traffic window being sized |
 | `per_replica_concurrency` | How many simultaneous sequences one GPU replica can decode. KV-cache bound |
 | `target_utilization` | Headroom factor, typically 0.6-0.8. Above this, queueing latency explodes |
 | `ceil(...)` | Round up. You cannot run 2.9 GPUs |
@@ -418,8 +418,8 @@ The reason this matters is that neither QPS nor latency alone tells you anything
   replicas = ceil( 37 / 12.8 ) = ceil(2.89)   = 3 replicas
 ```
 
-Three replicas carry a 40M-request month. Note how sensitive this is: if p95 latency is
-2.4 seconds rather than the 800ms p50, concurrency becomes `46.2 x 2.4 = 111` and you need
+Three replicas carry a 40M-request month. Note how sensitive this is: if you size with a p95
+latency of 2.4 seconds rather than the 800ms p50, planned concurrency is `46.2 x 2.4 = 111` and you need
 `ceil(111 / 12.8) = 9` replicas — 3x the fleet from a latency number, with QPS unchanged.
 Sizing on p50 is how teams under-provision by a factor of three.
 
@@ -581,15 +581,14 @@ in both directions:
 
   So ~4 requests in 100 hit SOME tail, not 1 in 100.
   Sum of p50s =  700 ms   <- what a naive "typical" estimate gives
-  Sum of p99s = 3,000 ms  <- what you get when all four spike together
-  Real chain p99 sits between: usually one stage tails while the rest run at p50
-                              ~ 600 + 2,200 - 600 = 2,200 ms dominated by LLM decode
+  Sum of component p99s: 3,000 ms for that budget scenario
+  One slow decode: 10 + 60 + 2,200 + 30 = 2,300 ms
+  End-to-end p99 comes from measured request latencies.
 ```
 
-Two lessons fall out. First, tail probability *compounds*: chaining four independent 99%
-services yields a 96% service, so each stage must individually be better than the end-to-end
-target. Second, one stage usually dominates the tail — here LLM decode — so tail work should
-go entirely into that stage rather than being spread evenly.
+With the stated independence assumption, about 3.94% of requests exceed at least one
+component threshold. A rare spike above a component p99 can put the chain above the sum.
+Measure the chain p99 and attribute the slow requests to their actual stages.
 
 ### SLO and Error Budget Arithmetic
 
@@ -598,7 +597,7 @@ An availability SLA converts to a concrete number of minutes you are permitted t
 ```
   error_budget_minutes = (1 - SLO) x minutes_in_period
 
-  burn_rate = observed_bad_minutes / error_budget_minutes
+  burn_rate = observed_bad_fraction / (1 - SLO)
 ```
 
 **In plain terms.** "An SLO of 99.95% is not a promise of perfection — it is a budget of 22 downtime minutes per month that you are allowed, and encouraged, to spend."
@@ -639,8 +638,8 @@ deploy would blow the quarter.
 
 **Why the budget must be a rate, not a count.** A raw "we were down 20 minutes" says nothing
 without the window. Burn rate normalizes it, which is what lets you alert on *trajectory* —
-a 14x burn rate for one hour consumes a month of budget and should page immediately, even
-though total downtime so far is only 8 minutes.
+At a 99.95% SLO, a 14x burn for one hour uses 0.42 downtime minutes, or 1.94% of a
+30-day budget. If it continues for about 51 hours, it uses the entire budget.
 
 ### GPU Memory Monitoring & OOM Prevention
 
@@ -702,16 +701,14 @@ actually fire on, and then stress-tested with one long-context arrival:
   at peak KV cache        = 30 GB  ->  total 78 GB / 80 GB = 97.5% utilization
                                        -> past the 95% EMERGENCY threshold
 
-  now add one 20K-token request (320 KiB/token on a 70B => ~6 GB of KV):
-    78 GB + 6 GB = 84 GB  >  80 GB     -> OOM, and every in-flight request dies
-  (a 128K-token request would need ~40 GB and cannot fit on this card at all)
+  Add one 20,000-token request at 320 KiB per token: 6.55 GB of KV.
+  78 + 6.55 = 84.55 GB, above GPU capacity.
+  A 128,000-token request needs 41.94 GB of KV, above the available 32 GB.
 ```
 
-Compare the 8B FP16 row: a 16 GB fixed floor leaves 64 GB for KV cache, so peak occupancy is
-`(16 + 40 + 3 + 2) / 80 = 76%` and the same 6 GB long-context arrival (an 8B costs only
-128 KiB/token, so 6 GB buys it ~48K tokens rather than 20K) lands at 84% — inside
-the CRITICAL alert band but still alive. Same GPU, same request; the difference is entirely
-how much of the drawer the weights claimed up front.
+The 8B FP16 example uses 21 GB for weights, activations, and CUDA overhead. This leaves 59 GB for KV. Peak occupancy is
+`(16 + 40 + 3 + 2) / 80 = 76.25%`. The same 20,000-token request at 128 KiB per
+token adds 2.62 GB. Utilization reaches about 79.5%, below the 85% critical threshold.
 
 **Why 85% is the critical line and not 95%.** The alert must fire while there is still time to
 act. Degradation (shrink batch, reject long contexts, shed to an API provider) takes seconds to
@@ -742,7 +739,7 @@ Monitoring Strategy:
   Common OOM causes:
     - Long context request: KV cache is linear in tokens. Llama-3-70B (80 layers,
       8 KV heads, head_dim 128, FP16 KV) costs 2*80*8*128*2 = 320 KiB/token, so a
-      20K-token request is ~6 GB and a 128K-token request would need ~40 GB
+      20,000-token request uses 6.55 GB and a 128,000-token request needs 41.94 GB
     - Batch size spike: burst of concurrent requests fills KV cache
     - Memory leaks in custom pre/post-processing code
     - Model loaded at higher precision than expected (FP16 instead of INT4)
@@ -986,7 +983,7 @@ context saves single-digit percentages.
    ```
 6. **No rate limiting per user**: One user floods the system with requests, degrading experience for others.
 7. **Skipping canary for "minor" model updates**: A team deployed a quantized model variant directly to 100% traffic. The INT4 quantization introduced subtle quality regressions in math tasks that only appeared under production query distribution. Always canary model changes, even minor ones -- start at 1-5% traffic, monitor for 24-48 hours, compare quality metrics against the baseline.
-8. **GPU OOM from long-context requests**: A single 20K-token request consumed 6 GB of KV cache (a Llama-3-70B costs 320 KiB/token in FP16) and OOM-killed the serving process, dropping all 47 concurrent requests on that node. Set per-request context length limits, monitor GPU memory at 85% threshold, and implement graceful degradation (reduce batch size before rejecting requests).
+8. **GPU OOM from long-context requests**: A single 20,000-token request consumed about 6.55 GB of KV cache (a Llama-3-70B costs 320 KiB/token in FP16) and OOM-killed the serving process, dropping all 47 concurrent requests on that node. Set per-request context length limits, monitor GPU memory at 85% threshold, and implement graceful degradation (reduce batch size before rejecting requests).
 9. **Cost allocation without enforcement**: Dashboards showing per-team costs were ignored for months until the monthly LLM bill hit $180K. Showback (visibility) alone is not enough -- implement budget alerts and, eventually, hard caps or automatic routing to cheaper models when budgets are exhausted.
 10. **No shadow mode before major model swaps**: Switching model generations directly in production revealed prompt incompatibilities that caused 8% of responses to be malformed JSON. Shadow mode (running the new model in parallel without serving results) would have caught this offline.
 
@@ -1064,7 +1061,7 @@ Scale on KV-cache occupancy and queue depth — `vllm:kv_cache_usage_perc` and `
 
 **Q: How do you prevent GPU OOM crashes in self-hosted LLM serving?**
 **Short:** OOM prevention caps per-request context length, alerts at 75-85% GPU memory, and degrades gracefully by shrinking batch size before returning 503s.
-A single OOM kills every in-flight request on the node, so prevention is layered. Start with the four controls below: (1) cap per-request context length — a Llama-3-70B costs 320 KiB/token in FP16, so a 20K-token request already claims ~6 GB of KV cache; (2) alert on GPU memory at 75% (warning) and 85% (critical), watching early signals like rising KV-cache eviction rate and batch-size auto-reduction in the inference engine; (3) implement a graceful degradation chain — shrink max batch size, then reject long-context requests, then route overflow to an API provider, and only then return 503s. Budget memory explicitly before deploying: an A100 80GB serving a 70B INT4 model runs with only 2-15 GB of peak headroom, while an 8B FP16 model leaves a comfortable 19-30 GB. Use DCGM/dcgm-exporter for production telemetry rather than polling nvidia-smi.
+A single OOM kills every in-flight request on the node, so prevention is layered. Start with the four controls below: (1) cap per-request context length — a Llama-3-70B costs 320 KiB/token in FP16, so a 20,000-token request uses about 6.55 GB of KV cache; (2) alert on GPU memory at 75% (warning) and 85% (critical), watching early signals like rising KV-cache eviction rate and batch-size auto-reduction in the inference engine; (3) implement a graceful degradation chain — shrink max batch size, then reject long-context requests, then route overflow to an API provider, and only then return 503s. Budget memory explicitly before deploying: an A100 80GB serving a 70B INT4 model runs with only 2-15 GB of peak headroom, while an 8B FP16 model leaves a comfortable 19-30 GB. Use DCGM/dcgm-exporter for production telemetry rather than polling nvidia-smi.
 
 **Q: How do you implement cost attribution for LLM usage across many teams?**
 **Short:** Cost attribution meters requests at the gateway by team metadata, starting with showback dashboards before graduating to chargeback budget debits.
@@ -1405,17 +1402,16 @@ means the breaker's opinion is always about *right now*.
 
   t=15.0s .. t=75.0s   is_open == True
            every "complex" request skips gpt-6.2-sol entirely
-           FALLBACK_CHAIN sends it to SONNET in < 5 ms instead of hanging 10 s
+           FALLBACK_CHAIN reroutes to SONNET in < 5 ms, plus SONNET's own answer time
 
   t=75.0s  75.0 - 15.0 >= 60.0  -> _opened_at = None, half-open: one probe allowed
            probe succeeds -> record(is_error=False) -> circuit stays closed
            probe fails    -> record(is_error=True)  -> rate re-trips it
 ```
 
-The payoff is the latency arithmetic. Without the breaker, 220 requests each wait the full
-`timeout=10.0` before failing, so a 60-second outage produces a wall of 10-second p99s. With
-it, the first ~26 requests pay the timeout, then every subsequent request re-routes in under
-5 ms — converting an outage into a barely visible latency blip.
+The breaker trips after 26 errors in the 220-request window. The example gives no count of
+those errors that used the full timeout. During the open interval, new requests skip the
+failing provider. The routing decision time excludes fallback inference.
 
 **Why a fraction and not a raw count.** A threshold of "20 errors" trips instantly on a
 high-traffic provider during a normal blip and never trips on a low-traffic one that is fully
@@ -1446,7 +1442,7 @@ def _has_complex_signals(prompt: str) -> bool:
 **Pitfall 2 — Semantic cache returns stale response for temporally-sensitive queries.**
 
 ```python
-# BROKEN: "Who leads OpenAI?" answered from 2023 cache → wrong name served in 2025
+# A leadership answer can become stale before its seven-day TTL expires.
 # Cache TTL is 7 days for all queries; temporal signals not detected
 
 # FIX: already shown in semantic_cache_store() above with _cache_ttl_seconds()
@@ -1471,16 +1467,14 @@ def build_system_prompt_with_cache_warning(cached_at_ts: float) -> str:
 # known to favour their own outputs; treat any specific inflation figure as unmeasured
 # until you calibrate it on your own data. A regression to Haiku can go unseen.
 
-# FIX: always use a cross-family judge for shadow evaluation
+# Select a judge from a different family than both answer models.
 async def shadow_eval_quality(
     prompt: str,
     routed_response: str,
     reference_response: str,
-    routed_tier: Tier,
+    judge_model: str,
 ) -> float:
     """Returns quality score 0-1 for routed_response relative to reference."""
-    # Use an OpenAI judge when the routed tier is Anthropic, and Claude when it is OpenAI
-    judge_model = "gpt-6.2-sol" if "claude" in routed_tier.value else "claude-sonnet-5"
     rubric = (
         "Rate the quality of Response A vs Reference B on a scale 0-10 "
         "for accuracy, completeness, and helpfulness. "
@@ -1505,7 +1499,7 @@ async def shadow_eval_quality(
 | Provider failover events | n/a | 14 in 90 days (avg 38s outage) |
 | Routing accuracy (heuristic) | n/a | 91.4% correct tier |
 
-**The idea behind it.** "Every percentage in that table is the same one-line calculation — how far the number moved, divided by where it started — and the blended cost is just each tier's price weighted by how much traffic it caught."
+Cost and latency changes divide by the baseline. The cache hit rate rises by 34 percentage points. Blended cost weights each tier’s rate by traffic share.
 
 Reading the table this way matters because the -73.8% headline is not one optimization. It is
 three multiplicative effects (cache removes requests, routing downgrades the survivors, the
@@ -1542,23 +1536,24 @@ self-hosted tier is 11x cheaper than the gpt-6.2-sol tier it replaced) that comp
 ```
 
 The latency win is mostly the cache: a 34% hit rate answers a third of traffic in single-digit
-milliseconds, which drags the median down hard without any model being faster. That is also the
-fragility — the p50 SLA has 20 ms of slack, so a cache hit rate falling from 34% to ~28% breaches
-it while every model in the fleet is behaving perfectly normally. At this hit rate the p99
-request is a cache miss: the slowest 1% of all requests are the slowest 1.5% of the misses. So almost
-all of the p99 gain comes from the routing and not from the cache.
+milliseconds, which drags the median down hard without any model being faster. If all hits are faster than misses, a hit-rate drop from 34% to 28% shifts the overall
+median from about the 24th to the 31st percentile of miss latency. Measure that part of the
+miss distribution to check the 800 ms SLA. At this hit rate the p99
+request is a cache miss: the slowest 1% of all requests are the slowest 1.5% of the misses. With the
+cache, overall p99 reads about the p98.5 of misses, not their p99. How much of the gain that
+explains depends on the miss tail, so measure it before you credit routing or the cache.
 
 <!-- clip rare-miss-decides-the-p99 -->
 
 **Interview Q&As**
 
-**How do you validate that cheaper routed models meet quality SLAs before full rollout?** Shadow evaluation: route 1% of production traffic to both the candidate cheap model and the premium reference model simultaneously, then use a cross-family LLM judge to score both responses. Set a quality-delta threshold (for example, < 5%) and run for at least 10,000 shadow pairs before promoting the routing rule. Using a cross-family judge (an OpenAI model judging Claude outputs, Claude judging OpenAI outputs) removes same-family self-preference from the score; measure the size of that bias on your own data rather than assuming a published figure.
+**How do you validate that cheaper routed models meet quality SLAs before full rollout?** Shadow evaluation: route 1% of production traffic to both the candidate cheap model and the premium reference model simultaneously, then use a cross-family LLM judge to score both responses. Set a quality-delta threshold (for example, < 5%) and run for at least 10,000 shadow pairs before promoting the routing rule. Choose a judge from a family distinct from both answers when possible. Check judge bias against human ratings on your own data.
 
 **What signals does a heuristic routing classifier use and what are its failure modes?** Common signals: token count, regex for code/math markers, instruction-type prefix (classify vs. explain vs. prove), context-window requirement. Failure mode 1: short-but-complex prompts (9-token math expressions) misclassified as simple — fix by adding unicode math symbol detection. Failure mode 2: domain-specific jargon that resembles simple text — fix with an embedding-based secondary classifier when heuristics are ambiguous (confidence < 0.7).
 
-**How does a circuit breaker prevent cascading failures in a multi-provider gateway?** Track per-provider error rate in a 30-second sliding window. If errors exceed 10% of requests, open the circuit: stop routing new requests to that provider for 60 seconds. During open state, the fallback chain activates automatically (Llama → Haiku → gpt-6.2-sol → Sonnet). After 60 seconds, one probe request is allowed (half-open state); if it succeeds, the circuit closes. This converts a provider outage from a p99 latency spike (requests hanging until 10s timeout) into a near-zero-latency fallback (< 5ms to re-route).
+**How does a circuit breaker prevent cascading failures in a multi-provider gateway?** Track per-provider error rate in a 30-second sliding window. If errors exceed 10% of requests, open the circuit: stop routing new requests to that provider for 60 seconds. During open state, the fallback chain activates automatically (Llama → Haiku → gpt-6.2-sol → Sonnet). After 60 seconds, one probe request is allowed (half-open state); if it succeeds, the circuit closes. This converts a provider outage from a p99 latency spike (requests hanging until 10s timeout) into a fallback that re-routes in under 5ms. The request then takes as long as the fallback model takes to answer.
 
-**How do you size the semantic cache to balance memory cost vs hit rate?** Profile cosine similarity distribution across 1 million production query pairs. If P60 similarity is 0.91, setting threshold at 0.95 captures ~40% of requests as cacheable. Each cache entry costs ~1,536 bytes (384-d float32 embedding) + ~2KB average response text ≈ 3.5KB. For 50,000 cached entries: ~175MB Redis memory. ROI: 34% cache hit rate eliminates 13.6M LLM calls/month at avg $0.003/call = $40,800/month saved, easily justifying a 4GB Redis instance at $200/month.
+**How do you size the semantic cache to balance memory cost vs hit rate?** Profile cosine similarity distribution across 1 million production query pairs. If P60 similarity is 0.91, at most 40% of sampled pairs exceed 0.95. Replay requests against the actual index and TTL to estimate hit rate. Each cache entry costs ~1,536 bytes (384-d float32 embedding) + ~2KB average response text ≈ 3.5KB. For 50,000 cached entries: ~175MB Redis memory. ROI: 34% cache hit rate eliminates 13.6M LLM calls/month at avg $0.003/call = $40,800/month saved, easily justifying a 4GB Redis instance at $200/month.
 
 **How do you handle multi-tenant cost attribution and per-customer budget enforcement?** Each request carries a tenant_id. Increment a per-tenant Redis counter (INCRBYFLOAT) with the estimated cost in USD on every LLM call. Check the counter against the tenant's monthly budget before processing. If the counter exceeds 90% of budget, downgrade routing tier by one level (gpt-6.2-sol → Haiku). At 100%, return a 429 with Retry-After header. Reset counters on the 1st of each month via a scheduled job. This prevents one large customer from monopolizing GPU capacity and causing latency spikes for others.
 

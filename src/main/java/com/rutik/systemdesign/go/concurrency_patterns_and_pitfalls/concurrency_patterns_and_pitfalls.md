@@ -98,7 +98,7 @@ writes itself; get it wrong and you will be reading a goroutine profile at 3am.
 |---|---|---|---|---|
 | Bounds in-flight work | yes | yes | yes | yes |
 | Bounds goroutine count | no — one per item still | yes | no — one per item still | yes |
-| Cancellable while waiting | no, the send blocks | yes, `Go` respects the group ctx | yes, `Acquire(ctx, n)` takes a context | yes |
+| Cancellable while waiting | no, the send blocks | no, `Go` blocks until a task ends | yes, `Acquire(ctx, n)` takes a context | yes |
 | Weighted (one task takes 4 units) | no | no | **yes** | no |
 | Collects errors | no | yes, the first one | no | you write it |
 | Cost per item | one channel op | one goroutine + one slot | one goroutine + a mutex | zero — goroutines are reused |
@@ -419,12 +419,11 @@ unwinds without a single extra channel.
 |----------|---------------|-----|
 | CPU-bound (compression, hashing, image resize) | `runtime.GOMAXPROCS(0)` | More goroutines than cores just adds context switches. `GOMAXPROCS` is container-aware since `[1.25]`, so it reflects the CPU limit, not the node |
 | I/O-bound with a downstream limit | the downstream's capacity | 20 workers against a 10-connection database pool means 10 are always blocked. Size to the pool, not the CPU |
-| I/O-bound with a rate limit | `rate × p99 latency` | 200 requests/second at 150 ms p99 needs 30 in flight (Little's Law). More just queues |
+| I/O-bound with a rate limit | `rate × p99 latency` | At 200 requests/s and 150 ms p99, start with 30 workers. Check throughput and queue depth under load |
 | Mixed | measure | Benchmark at 1, 2, 4, 8, 16 and plot throughput; the knee is real and is rarely where you guessed |
 
-Little's Law — `concurrency = throughput × latency` — is the only formula you need here, and it
-is the one that shows a "more workers" change is usually a no-op: if the downstream is the
-constraint, adding workers moves the queue, not the throughput.
+Little's Law relates mean in-flight work to throughput times mean latency. The p99 rule is
+a starting estimate for the worker count.
 
 ### 6.4 `errgroup` versus a hand-rolled `WaitGroup`
 
@@ -565,10 +564,14 @@ in almost every real case.
 func main() {
     // 1. Turn signals into ordinary cancellation. The cause names the signal [1.26].
     ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-    defer stop() // restores default handling, so a SECOND Ctrl-C kills a wedged process
+    defer stop()
 
     app := newApp()
     srv := &http.Server{Addr: ":8080", Handler: app.Routes()}
+
+    // The workers get their own context: they must outlive the HTTP drain.
+    workCtx, stopWorkers := context.WithCancel(context.Background())
+    defer stopWorkers()
 
     g, gctx := errgroup.WithContext(ctx)
     g.Go(func() error {
@@ -577,10 +580,11 @@ func main() {
         }
         return nil
     })
-    g.Go(func() error { return app.Workers.Run(gctx) })
+    g.Go(func() error { return app.Workers.Run(workCtx) })
 
     <-gctx.Done()
     log.Info("shutting down", "cause", context.Cause(gctx))
+    stop() // restores default handling NOW, so a SECOND Ctrl-C kills a wedged process
 
     // 2. Fail readiness FIRST and wait out the load balancer. Skipping this is
     //    why "graceful" deploys still drop requests: the LB is still routing.
@@ -598,9 +602,17 @@ func main() {
     }
 
     // 5. Workers next: the HTTP layer is already quiet, so nothing new is enqueued.
-    stop()                        // unregister the signal handler
-    if err := g.Wait(); err != nil && !errors.Is(err, context.Canceled) {
-        log.Error("worker shutdown", "err", err)
+    //    g.Wait takes no deadline, so wait for it next to the drain deadline.
+    stopWorkers()
+    done := make(chan error, 1)
+    go func() { done <- g.Wait() }()
+    select {
+    case err := <-done:
+        if err != nil && !errors.Is(err, context.Canceled) {
+            log.Error("worker shutdown", "err", err)
+        }
+    case <-shutCtx.Done():
+        log.Error("workers missed the drain deadline")
     }
 
     // 6. Dependencies last, in REVERSE dependency order.
@@ -710,7 +722,7 @@ comparison to a language that enforces the join is
 | Mechanism | Bounds goroutines | Bounds resources | Cancellable wait | Weighted |
 |-----------|------------------|------------------|------------------|----------|
 | Worker pool | yes | indirectly | yes | no |
-| `errgroup.SetLimit` | yes | indirectly | yes | no |
+| `errgroup.SetLimit` | yes | indirectly | no | no |
 | `x/sync/semaphore` | no | **yes** | yes | **yes** |
 | Buffered channel as a token bucket | no | yes | no | no |
 | `rate.Limiter` | no | rate, not concurrency | yes | no |
@@ -903,10 +915,10 @@ for _, shard := range shards {
 ```
 
 **Quantified impact**: a nightly job backed up 24 shards. Because every goroutine read the same
-variable, roughly 21 of 24 goroutines backed up the **last** shard and three shards were never
-touched at all, producing 24 files with 21 identical names overwriting each other. It ran
-undetected for five weeks — the job exited 0, the file count looked right — and was found during
-a restore drill, when three shards had no recoverable backup. `[1.22]` gives each iteration a
+variable, roughly 21 of 24 goroutines backed up the **last** shard, and at least 20 shards were never
+touched at all. The 21 uploads had the same file name and overwrote each other. It ran
+undetected for five weeks — the job exited 0 and logged 24 finished backups — and was found during
+a restore drill, when at least 20 shards had no recoverable backup. `[1.22]` gives each iteration a
 fresh variable and eliminates the bug, but the semantics are selected by the `go` directive in
 `go.mod` per module, so an unmigrated internal module, a vendored dependency, or a pre-2024 code
 sample still behaves the old way.
@@ -982,7 +994,7 @@ and a graph.
 | `runtime/metrics` `[1.26]` | `/sched/goroutines`, `/sched/goroutines-created:goroutines` — export both; a rising first with a flat rate is a leak |
 | `go test -race` | Catches unsynchronised access on the interleavings it actually observes; run it in CI on every package |
 | `testing/synctest` `[1.25]` | A fake clock and deterministic scheduling inside a bubble; `synctest.Sleep` `[1.27]` advances and settles |
-| `go vet` `lostcancel` | Flags the discarded `CancelFunc` behind an entire class of leaks; runs by default under `go test` |
+| `go vet` `lostcancel` | Flags the discarded `CancelFunc` behind an entire class of leaks; run `go vet ./...`, because `go test` leaves it out |
 | `golangci-lint` `noctx` / `contextcheck` | Flags calls made without a context, and a context created from `Background` where one was available |
 | `sourcegraph/conc` | An opinionated wrapper adding panic propagation and typed result pools over the same primitives |
 | `runtime/trace` | Shows *why* a goroutine did not run — scheduler latency, syscall block, GC assist — which pprof cannot |
@@ -1085,16 +1097,14 @@ unblocked, so it distinguishes a genuine leak from a large but healthy pool of w
 `go.uber.org/goleak` fails the build for the same condition.
 
 **Q: How do you choose the size of a worker pool?**
-**Short:** From the constraint, not from taste — GOMAXPROCS for CPU-bound work, and the downstream's own capacity for anything doing I/O.
+**Short:** Start with `GOMAXPROCS` for CPU-bound work or the downstream limit for I/O, then measure throughput and queue depth under load.
 
 For CPU-bound work more goroutines than cores just adds context switches, so `GOMAXPROCS(0)` is
 the ceiling, and it is container-aware since `[1.25]` so it reflects the CPU limit rather than
 the node's core count. For I/O-bound work the pool should match whatever is actually scarce: 20
 workers against a 10-connection database pool means 10 are permanently blocked doing nothing. If
-a rate limit is the constraint, Little's Law gives it directly — 200 requests/second at 150 ms
-p99 needs 30 in flight, and the 31st worker only makes the queue longer. When in doubt,
-benchmark at 1, 2, 4, 8 and 16 and plot throughput; the knee is real and it is rarely where you
-guessed.
+a rate limit is the constraint, use the mean latency with Little's Law. At 200 requests/s
+and 150 ms p99, 30 workers are a starting estimate. Check throughput and queue depth under load.
 
 **Q: What is the shutdown problem in a pipeline, and how do you solve it?**
 **Short:** A downstream stage that quits early leaves the stage above it blocked on a send forever, so every stage needs an escape on its send as well as its receive.
@@ -1315,11 +1325,11 @@ Four incidents, in the order they arrived:
    coverage fell to 4.8%** while the service reported healthy. It ran that way for nine days
    before a downstream analytics team noticed the null rate.
 
-2. **A goroutine leak of exactly one per event.** `results` was unbuffered with two senders and
-   one receiver, so the second write goroutine blocked on its send forever. At 8,000 events/second
-   that is 8,000 permanently blocked goroutines per second per pod. Goroutine count went from
-   3,000 to 1.4 million in three minutes and the pod was OOMKilled on a 4 GB limit. The pods
-   crash-looped every 3–4 minutes for the entire first day.
+2. **A goroutine leak of exactly one per enriched event.** `results` was unbuffered with two senders
+   and one receiver, so the second write goroutine blocked on its send forever. The 5% of lookups
+   that passed the vendor limit are 400 events/second across the fleet, so each pod gained about 33
+   permanently blocked goroutines per second. Goroutine count went from 3,000 to 1.4 million in
+   about 12 hours and the pod was OOMKilled on a 4 GB limit. Each pod died about twice a day.
 
 3. **Postgres connection exhaustion.** Every surviving goroutine wanted a connection from a pool
    of 40. Pool wait time went from 0.4 ms to 11 seconds at p99, and because there was no context
@@ -1329,29 +1339,46 @@ Four incidents, in the order they arrived:
    A 12-pod rolling deploy dropped an average of **2,100 events** with no record of which ones,
    because the Kafka offsets had already been committed by the consumer's own ticker.
 
-**The fixed version.**
+**The fixed version.** Each reader consumes one topic. The commit state uses partition
+and offset within that topic. Each Kafka message contains a JSON object with an `ip` field.
 
 ```go
 // FIX: bounded, rate-limited, leak-free, and shut down in order.
 type Service struct {
     consumer *kafka.Reader
     geo      GeoClient
-    db       *sql.DB
+    db       GeoStore
     producer *kafka.Writer
+    dlq      *kafka.Writer // events that failed for good, kept for a replay
     geoCache *lru.Cache[string, Geo] // 97% hit rate: only misses reach the vendor
     limiter  *rate.Limiter // 30/s per pod x 12 pods = 360/s, under the 400/s fleet cap
     ready    atomic.Bool
     log      *slog.Logger
+
+    mu       sync.Mutex
+    open     map[int][]kafka.Message // per partition: fetched, not committed, in offset order
+    finished map[eventID]bool
+}
+
+type GeoStore interface {
+    InsertContext(context.Context, Geo) error
+}
+
+type eventID struct {
+    partition int
+    offset    int64
 }
 
 const (
-    workers       = 24               // Little's Law: 667 events/s per pod x 35 ms p99 = 24
+    workers       = 24               // 667 events/s per pod x 35 ms p99 = 23.3, rounded up
     queueDepth    = 256              // the backpressure point
     perEventBudget = 900 * time.Millisecond
     drainBudget   = 20 * time.Second // strictly inside the 30s Kubernetes grace period
 )
 
 func (s *Service) Run(ctx context.Context) error {
+    s.open = make(map[int][]kafka.Message)
+    s.finished = make(map[eventID]bool)
     jobs := make(chan kafka.Message, queueDepth)
     g, gctx := errgroup.WithContext(ctx)
 
@@ -1367,6 +1394,9 @@ func (s *Service) Run(ctx context.Context) error {
                 }
                 return fmt.Errorf("fetch: %w", err)
             }
+            s.mu.Lock()
+            s.open[msg.Partition] = append(s.open[msg.Partition], msg)
+            s.mu.Unlock()
             select {
             case jobs <- msg:
             case <-gctx.Done():
@@ -1380,6 +1410,9 @@ func (s *Service) Run(ctx context.Context) error {
         g.Go(func() error {
             for msg := range jobs { // ends when jobs is closed AND drained
                 if err := s.handle(gctx, msg); err != nil {
+                    if gctx.Err() != nil {
+                        return nil // shutting down: msg stays open, Kafka redelivers it
+                    }
                     // A single bad event must not cancel the group. Only an
                     // unrecoverable error returns non-nil here.
                     if errors.Is(err, errFatal) {
@@ -1387,6 +1420,12 @@ func (s *Service) Run(ctx context.Context) error {
                     }
                     s.log.Error("event failed", "offset", msg.Offset, "err", err)
                     eventFailures.Inc()
+                    if err := s.dlq.WriteMessages(gctx, toDeadLetter(msg)); err != nil {
+                        return fmt.Errorf("dead letter: %w", err)
+                    }
+                }
+                if err := s.commit(gctx, msg); err != nil {
+                    return fmt.Errorf("commit: %w", err)
                 }
             }
             return nil
@@ -1411,19 +1450,26 @@ func (s *Service) handle(ctx context.Context, msg kafka.Message) (err error) {
     ctx, cancel := context.WithTimeout(ctx, perEventBudget)
     defer cancel()
 
+    var event struct {
+        IP string `json:"ip"`
+    }
+    if err := json.Unmarshal(msg.Value, &event); err != nil {
+        return fmt.Errorf("decode event: %w", err)
+    }
+
     // The cache is what makes the vendor's ceiling reachable at all: 8,000 events/s
     // fleet-wide, 3% of them a miss, is 240 lookups/s against a 400/s allowance.
-    geo, ok := s.geoCache.Get(msg.IP)
+    geo, ok := s.geoCache.Get(event.IP)
     if !ok {
         // Rate limit BEFORE the call, honouring cancellation while waiting.
         if err := s.limiter.Wait(ctx); err != nil {
             return fmt.Errorf("rate limit wait: %w", err)
         }
-        geo, err = s.geo.Lookup(ctx, msg.IP)
+        geo, err = s.geo.Lookup(ctx, event.IP)
         if err != nil {
-            return fmt.Errorf("lookup %s: %w", msg.IP, err)
+            return fmt.Errorf("lookup %s: %w", event.IP, err)
         }
-        s.geoCache.Add(msg.IP, geo)
+        s.geoCache.Add(event.IP, geo)
     }
 
     // Two writes in parallel. errgroup owns both goroutines and Wait collects
@@ -1431,10 +1477,31 @@ func (s *Service) handle(ctx context.Context, msg kafka.Message) (err error) {
     wg, wgctx := errgroup.WithContext(ctx)
     wg.Go(func() error { return s.db.InsertContext(wgctx, geo) })
     wg.Go(func() error { return s.producer.WriteMessages(wgctx, toMsg(geo)) })
-    if err := wg.Wait(); err != nil {
-        return err // offset NOT committed: Kafka will redeliver
+    return wg.Wait() // the caller commits only after both writes land
+}
+
+// Commit through the last finished event before the first unfinished event.
+func (s *Service) commit(ctx context.Context, msg kafka.Message) error {
+    s.mu.Lock()
+    defer s.mu.Unlock()
+    s.finished[eventID{msg.Partition, msg.Offset}] = true
+
+    open := s.open[msg.Partition]
+    n := 0
+    for n < len(open) && s.finished[eventID{open[n].Partition, open[n].Offset}] {
+        n++
     }
-    return s.consumer.CommitMessages(ctx, msg) // commit only after both writes land
+    if n == 0 {
+        return nil
+    }
+    if err := s.consumer.CommitMessages(ctx, open[n-1]); err != nil {
+        return err
+    }
+    for _, committed := range open[:n] {
+        delete(s.finished, eventID{committed.Partition, committed.Offset})
+    }
+    s.open[msg.Partition] = open[n:]
+    return nil
 }
 
 func main() {
@@ -1493,13 +1560,13 @@ func main() {
 | `errgroup` for the two parallel writes instead of a shared result channel | The one-goroutine-per-event leak disappeared entirely. `goleak.VerifyTestMain` now passes and guards it |
 | `queueDepth` of 256 with a blocking producer | Kafka consumer lag became the backpressure signal instead of pod memory. Lag peaked at 40,000 during a vendor slowdown and drained in 6 minutes with no restarts |
 | Per-event context budget of 900 ms | Postgres pool wait p99 went from 11 s to 1.2 ms, because a stuck write now fails and releases instead of queueing |
-| Commit after both writes | Deploy-time event loss went from ~2,100 per rollout to 0; redelivery replaced loss, and the insert was already idempotent on event id |
-| Deferred recover per unit of work | Three panics from a malformed IP field over the next quarter cost three failed events instead of three fleet-wide crash loops |
+| Commit after both writes, and never past an open event of the partition | Deploy-time event loss went from ~2,100 per rollout to 0; redelivery replaced loss, and the insert was already idempotent on event id |
+| Deferred recover per unit of work | Three panics from a malformed IP field over the next quarter cost three dead-letter events instead of three fleet-wide crash loops |
 | Ordered shutdown with a 20 s budget | Rolling deploys went from 22 minutes with data loss to 4 minutes clean |
 
 **The residual risk, named.** `workers = 24` is derived from the per-pod event rate and a
 measured 35 ms p99, and the 400/s vendor ceiling is only reachable because 97% of lookups hit the
-cache. If write latency doubles, 24 workers can no longer sustain 667 events/second and
+cache. If the mean time per event rises above 36 ms, 24 workers can no longer sustain 667 events/second and
 the queue backs up; if traffic shifts toward first-seen IPs, lookups climb back toward the cap — the service degrades correctly (lag rises, nothing crashes) but it does not
 adapt. The next iteration sizes the pool from observed latency rather than a constant. That is a
 refinement of a system that already survives; the numbers above are what bounding, rate limiting,

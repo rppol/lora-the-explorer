@@ -1089,7 +1089,7 @@ Four alert tiers, each with different on-call implications:
 
 ```
 TIER 1 — Page immediately (P1):
-  - Any customer's per-request cost exceeds $0.50 (10x normal) — indicates runaway loop
+  - Any customer's per-request cost exceeds $0.50 (about 64× the example trace). Check for a runaway loop.
   - Error rate exceeds 5% over 5 minutes — service degradation
   - LLM API latency P95 exceeds 8 seconds — user-facing timeout risk
 

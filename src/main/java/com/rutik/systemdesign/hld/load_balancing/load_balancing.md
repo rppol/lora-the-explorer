@@ -36,7 +36,7 @@ Load balancing operates at multiple layers of the network stack. Choosing the ri
 ## 3. Core Principles
 
 ### 1. Health Awareness
-The load balancer must know which backends are healthy. It runs periodic health checks (TCP ping, HTTP probe) and removes unhealthy instances from rotation immediately.
+The load balancer must know which backends are healthy. It runs periodic health checks and marks a target unhealthy when its checks reach the failure threshold. ALB can still route to unhealthy targets if every registered target in the group is unhealthy.
 
 ### 2. Algorithm-Driven Distribution
 Traffic is distributed according to a configurable algorithm. The choice of algorithm determines whether load is distributed evenly, whether connection cost is considered, or whether client identity drives routing.
@@ -413,39 +413,39 @@ The load balancer sends periodic health checks to each backend:
 
 A backend is marked unhealthy after N consecutive failures (configurable). It is marked healthy again after M consecutive successes. This hysteresis prevents flapping.
 
-**In plain terms.** "How long a dead server keeps receiving traffic is not a tuning mystery — it is exactly the check interval multiplied by the failure threshold."
+For detection, count `N - 1` intervals after the first failed probe starts. Add up to one interval before that probe and the time for the last probe to fail.
 
-Detection time is a product of two numbers you configure, and it trades directly against false positives. Every configuration argument about health checks is really an argument about which of the two factors to change.
+For recovery, use the same calculation with `M` successes and the final probe's response time.
 
 | Symbol | What it is |
 |--------|------------|
 | interval | Seconds between consecutive health checks, `10s` in the case study |
-| N (unhealthy threshold) | Consecutive failures required before removal from rotation, `3` |
+| N (unhealthy threshold) | Consecutive failures required to mark a target unhealthy, `3` |
 | M (healthy threshold) | Consecutive successes required to rejoin, `2` |
-| detection time | `interval x N` — worst-case seconds a failed backend keeps serving traffic |
-| recovery time | `interval x M` — seconds a recovered backend waits before rejoining |
+| detection time | `interval x (N - 1)` to `interval x N`, plus time for the last probe to fail |
+| recovery time | `interval x (M - 1)` to `interval x M`, plus time for the last probe to succeed |
 
 **Walk one example.** The case study's `interval = 10s`, `unhealthy_threshold = 3`, `healthy_threshold = 2`:
 
 ```
-  detection time = 10 s x 3 = 30 s   <- bad traffic window before removal
-  recovery time  = 10 s x 2 = 20 s   <- delay before a healed server returns
+  detection time = 20 to 30 s, plus up to 3 s for the last probe
+  recovery time  = 10 to 20 s, plus time for the last probe to succeed
 
   Compare the pitfall configurations:
-      interval 60 s, threshold 1  ->  60 x 1 = 60 s of bad traffic
-      interval 10 s, threshold 2  ->  10 x 2 = 20 s  (the flapping config)
-      interval  5 s, threshold 3  ->   5 x 3 = 15 s  (fast AND tolerant)
+      interval 60 s, threshold 1  ->   0 to 60 s, plus probe time
+      interval 10 s, threshold 2  ->  10 to 20 s, plus final probe time
+      interval  5 s, threshold 3  ->  10 to 15 s, plus final probe time
 
-  Requests lost during detection, at 50,000 req/sec across 500 instances:
+  Requests sent before removal, at 50,000 req/sec evenly split across 500 instances:
       per-instance rate = 50,000 / 500 = 100 req/sec
-      100 x 30 s = 3,000 requests hit the dead backend before removal
+      100 x 33 s = up to 3,300 requests if the last probe times out
 ```
 
-Note the third row: dropping the interval to 5s while *raising* the threshold to 3 detects failure faster than the 2-threshold config yet survives a 4-second GC pause, because a pause shorter than `interval x (N - 1)` can never accumulate N consecutive failures. Shortening the interval is almost always the better lever than lowering the threshold.
+The third row has a shorter maximum wait to the final probe than the second. A 4-second pause cannot cover three probe starts five seconds apart.
 
 ### Passive Health Checking (Outlier Ejection)
 
-Everything above is **active** health checking: the load balancer sends its own synthetic probe on a fixed interval. That probe is a different request from the ones real users send, which is exactly the failure mode Core Principle 5 (Failure Isolation) runs into — a backend can answer `GET /health` in 2ms while returning 503s or 10-second latencies to actual traffic. Detection time also has a floor of `interval x N`, so between probes the LB has no opinion at all.
+Everything above is **active** health checking: the load balancer sends its own synthetic probe on a fixed interval. That probe is a different request from the ones real users send, which is exactly the failure mode Core Principle 5 (Failure Isolation) runs into — a backend can answer `GET /health` in 2ms while returning 503s or 10-second latencies to actual traffic. Three failed probes 10 seconds apart take at least 20 seconds from the first probe, plus time for the last probe to fail.
 
 **Passive health checking** closes both gaps by judging a backend on the real responses it is already producing, and ejecting it the moment they go bad. Envoy calls this *outlier detection* and offers these independent triggers:
 
@@ -551,7 +551,7 @@ If sticky sessions route all users of a popular account to one server, that serv
 A health check endpoint that returns 200 even when the instance cannot serve provides false confidence. The opposite error is as common: a deep check that fails whenever a shared dependency fails. If every instance uses the same database and the database goes down, every instance fails its check at the same time and the LB has no healthy backend left. AWS ALB then fails open and routes to all targets anyway, so the check removed nothing. Make the LB health check test what is local to the instance (process responsive, worker pool not exhausted, its own connection pool open), and handle a shared-dependency outage with circuit breakers and degraded responses.
 
 ### 4. Slow Health Check Intervals
-If the health check runs every 60 seconds, a failed server serves bad traffic for up to 60 seconds. Use short intervals (5-10s) with a failure threshold of 2-3 for fast failover.
+At a 60-second interval and a threshold of one, detection takes up to 60 seconds plus the probe duration. Use short intervals (5-10s) with a failure threshold of 2-3 for fast failover.
 
 ### 5. Not Accounting for Draining
 When deregistering a server (e.g., for deployment), abruptly stopping it kills in-flight requests. Configure connection draining — give in-flight requests time to complete before removing the instance.
@@ -619,9 +619,9 @@ Round Robin (sequential), Weighted Round Robin, Least Connections, Weighted Leas
 A sticky session (session persistence) routes all requests from a given client to the same backend server. It's needed when the application stores session state server-side (e.g., in memory). The better long-term solution is to make the application stateless, but sticky sessions work as a bridge.
 
 **Q: How does a load balancer detect that a backend is unhealthy?**
-**Short:** Periodic TCP or HTTP probes mark a backend unhealthy after N consecutive failures and remove it from rotation.
+**Short:** Periodic probes mark a backend unhealthy after the configured number of consecutive failures.
 
-Through health checks — periodic probes (TCP or HTTP) sent to each backend. If a backend fails N consecutive checks, it's marked unhealthy and removed from the rotation. After M consecutive successes, it's marked healthy and traffic resumes.
+Through health checks — periodic probes (TCP or HTTP) sent to each backend. After `N` consecutive failures, the load balancer marks the backend unhealthy. After `M` consecutive successes, it marks the backend healthy again. ALB routes to unhealthy targets when all registered targets in the group are unhealthy.
 
 **Q: What is SSL termination and why is it done at the load balancer?**
 **Short:** SSL termination decrypts HTTPS at the load balancer to offload crypto work and centralize certificates.
@@ -686,7 +686,7 @@ Because the three traffic classes have opposite needs, and no single algorithm s
 **Q: What is passive health checking (outlier ejection), and why isn't an active `/health` probe enough on its own?**
 **Short:** Passive health checking ejects backends based on real response failures, catching bad responses an active probe alone would miss.
 
-Passive health checking ejects a backend based on the real responses it is already returning, rather than on a separate synthetic probe. An active check only proves the backend can answer `GET /health` — a server can pass that in 2ms while returning 503s or 10-second latencies to actual user requests, and between probes the load balancer has no signal at all, so detection has a hard floor of `interval x unhealthy_threshold`. Envoy's outlier detection supplies the missing signal with four triggers: consecutive 5xx, consecutive gateway failure (502/503/504), success rate measured against the cluster mean, and a flat failure-percentage threshold for pools too small for a meaningful mean; AWS exposes a softer form on ALB by combining the `weighted_random` routing algorithm with `anomaly_mitigation`, which shifts traffic share away from anomalous targets instead of removing them. The setting that matters most is `max_ejection_percent`, because a shared-dependency outage makes every backend return 5xx at once and an uncapped ejector would remove the entire fleet. Run both layers — active checks catch a process that is gone, passive checks catch a process that is present and useless.
+Passive health checking ejects a backend based on the real responses it is already returning, rather than on a separate synthetic probe. An active check only proves the backend can answer `GET /health` — a server can pass that in 2ms while returning 503s or 10-second latencies to actual user requests, and between probes the load balancer has no signal at all, so `N` consecutive failures span at least `interval x (N - 1)` from the first probe. Envoy's outlier detection supplies the missing signal with four triggers: consecutive 5xx, consecutive gateway failure (502/503/504), success rate measured against the cluster mean, and a flat failure-percentage threshold for pools too small for a meaningful mean; AWS exposes a softer form on ALB by combining the `weighted_random` routing algorithm with `anomaly_mitigation`, which shifts traffic share away from anomalous targets instead of removing them. The setting that matters most is `max_ejection_percent`, because a shared-dependency outage makes every backend return 5xx at once and an uncapped ejector would remove the entire fleet. Run both layers — active checks catch a process that is gone, passive checks catch a process that is present and useless.
 
 **Q: HTTP/3 breaks 4-tuple L4 load balancing — what replaces it?**
 **Short:** Route HTTP/3 on the QUIC connection ID rather than the 4-tuple, because connection migration changes the client's IP and port mid-connection.
@@ -853,11 +853,11 @@ flowchart LR
 
 1. **L7 (ALB) over L4 (NLB) at the edge.** Need content-based routing for `/api/*` vs `/static/*` and WebSocket upgrade detection. *Alternative rejected:* L4 NLB — cannot inspect HTTP path, would require separate IPs per route.
 
-2. **Least-Connections for `/api/*`.** API duration varies 50ms (product page) to 800ms (checkout). Round-robin would overload servers handling long checkouts. *Alternative rejected:* round-robin — observed 3x latency variance across hot/cold servers during load tests.
+2. **Least-Connections for `/api/*`.** API duration varies 50ms (product page) to 800ms (checkout). Round Robin can overload a server if it gets a disproportionate share of long checkouts. *Alternative rejected:* round-robin — observed 3x latency variance across hot/cold servers during load tests.
 
-**Put simply.** "Round Robin equalizes the number of requests each server has received; Least Connections equalizes the amount of work each server is currently holding — and those are only the same thing when every request costs the same."
+**Put simply.** "Round Robin assigns the same number of requests to each server. In the example below, Least Connections equalizes the amount of work each server is currently holding more closely by routing to the server with fewer requests in flight."
 
-The choice between them is decided by one ratio: how far apart the cheapest and most expensive request are. Below that ratio the two algorithms are indistinguishable; above it, Round Robin systematically overloads whichever server drew the long requests.
+The duration spread sets the possible imbalance. Request order determines how much of it Round Robin sees. Two slow requests followed by two fast ones give both servers the same work.
 
 | Symbol | What it is |
 |--------|------------|
@@ -895,11 +895,11 @@ That 16x is not a coincidence — under strict alternation Round Robin's worst-c
 
 4. **Blue/Green deployment with 30s deregistration delay.** New target group registered, traffic shifted via weighted target groups (5% → 50% → 100%), old group deregistered with 30s drain. *Alternative rejected:* rolling deploy in-place — risk of mid-request termination during JVM restart.
 
-5. **Health checks: HTTP `/health`, interval 10s, threshold 2/3.** Health endpoint validates DB connection + Redis + downstream payment service. *Alternative rejected:* TCP-only check — passes even when JVM is in long GC pause and unable to serve traffic.
+5. **Health checks: HTTP `/health`, interval 10s, threshold 2/3.** The health endpoint checks that the application can answer an HTTP request. *Alternative rejected:* TCP-only check — passes even when JVM is in long GC pause and unable to serve traffic.
 
 6. **Hot-key NLB layer for flash-sale SKUs.** A dedicated Envoy tier with `ring_hash` on `product_id` routes `/product/{id}` so all reads for one SKU hit a small subset of cache-warm servers. An NLB cannot do this: it hashes only the L4 flow tuple and never sees the URL. *Alternative rejected:* uniform distribution — cache miss rate climbed to 60% during flash sales as every server cold-loaded the hot SKU.
 
-7. **Circuit breaker (Resilience4j) at app tier behind LB.** When downstream payment p99 > 1s, breaker opens and ALB receives 503; ALB removes the instance from rotation after 3 consecutive 503s. *Alternative rejected:* LB-only failure detection — slow-but-alive servers continue receiving traffic.
+7. **Circuit breaker (Resilience4j) at app tier behind LB.** When the payment breaker opens, payment requests receive 503. ALB takes the target out of rotation after three consecutive failed `/health` probes. *Alternative rejected:* LB-only failure detection — slow-but-alive servers continue receiving traffic.
 
 ### Implementation
 
@@ -929,22 +929,13 @@ resource "aws_lb_target_group" "api" {
 }
 ```
 
-Java health endpoint with grace period for GC pauses:
+Java health endpoint:
 
 ```java
 @RestController
 public class HealthController {
-    private final AtomicLong lastGcEndMs = new AtomicLong(System.currentTimeMillis());
-    private static final long GC_GRACE_MS = 5000;
-
     @GetMapping("/health")
-    public ResponseEntity<?> health() {
-        if (System.currentTimeMillis() - lastGcEndMs.get() < GC_GRACE_MS) {
-            return ResponseEntity.ok("warming up");        // tolerate post-GC pause
-        }
-        if (!db.isConnected() || !redis.ping() || circuitBreaker.isOpen()) {
-            return ResponseEntity.status(503).body("unhealthy");
-        }
+    public ResponseEntity<String> health() {
         return ResponseEntity.ok("ok");
     }
 }
@@ -1002,14 +993,14 @@ An auto-scaling result is only meaningful next to the load curve it was racing. 
   Capacity gained per minute, at the fleet average of 100 req/s per instance:
       31.2 x 100 = 3,120 req/s of new capacity per minute
 
-  Time to cover the full 50,000 req/s peak from a cold 50-instance fleet:
-      50,000 / 3,120 = 16.0 minutes of pure provisioning
+  Time to cover the 50,000 req/s peak from 50 ready instances:
+      (50,000 - 5,000) / 3,120 = 14.4 minutes of pure provisioning
 
   Plus the 60 s slow_start ramp on the last batch, so usable capacity trails
   the instance count by about a minute throughout.
 ```
 
-The 16-minute figure is the reason the case study also lists predictive/scheduled scaling as part of Black Friday prep: at 3,120 req/s of capacity added per minute, reactive scaling alone cannot follow a demand curve that goes from idle to 50,000 req/s in less time than that. Auto-scaling absorbs the surprise; it does not replace pre-warming for a known event.
+The 14.4-minute provisioning estimate is the reason the case study also lists predictive/scheduled scaling as part of Black Friday prep: at 3,120 req/s of capacity added per minute, reactive scaling alone cannot follow a demand curve that goes from 5,000 to 50,000 req/s in less time than that. Auto-scaling absorbs the surprise; it does not replace pre-warming for a known event.
 
 ### Common Pitfalls / Lessons Learned
 

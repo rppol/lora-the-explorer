@@ -351,10 +351,7 @@ class ReportController {
         // Resolved correctly on the request thread by the edge filter (§6.1) — this part is fine.
         String tenantId = TenantContext.get();
 
-        // The lambda below runs on a DIFFERENT, pooled thread. TenantContext.set() was never
-        // called on that thread, so TenantContext.get() inside it does not return null and
-        // fail loudly — it returns whatever the LAST task that ran on that specific reused
-        // worker thread happened to leave behind.
+        // The pool thread can retain a tenant ID from an earlier task.
         return CompletableFuture.supplyAsync(() -> reportService.buildSummary(), reportExecutor);
     }
 }
@@ -1023,10 +1020,9 @@ retail chain, signs an enterprise contract that both roughly 40x's their query v
 dedicated infrastructure for SOC 2 scope reasons.
 
 **The trigger.** Within the first week on the new integration, the retailer's ingestion traffic
-alone approaches 15% of the shared fleet's total request volume — well past the "single tenant
-threatening every co-tenant's SLO" line from §4.1 — and their contract's isolation clause makes
+alone approaches 15% of the shared fleet's total request volume — within the 10-20% guide in §4.1 — and their contract's isolation clause makes
 the decision non-optional regardless of the load question. Two of the three silo triggers from
-§9 fire simultaneously.
+§4.1 apply.
 
 **Why the migration stays cheap.** The platform's tenant context has been propagated correctly
 since day one: every service reads `TenantContext.TENANT_ID` (§6.2) rather than re-deriving

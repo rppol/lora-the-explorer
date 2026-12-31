@@ -236,14 +236,14 @@ Two single dispatches compose into one double dispatch: `elementA.accept(visitor
 
 ### Production Anchor: Tenant-Filter Visitor for SQL ASTs
 
-A multi-tenant SaaS database layer must guarantee row-level isolation: every `SELECT` against shared tables silently gets a `WHERE tenant_id = ?` predicate. The naive approach (`String.format(" AND tenant_id=%d", id)`) is a SQL-injection disaster. The production approach: parse the user's SQL into an AST, run a `TenantFilterVisitor` that rewrites every `SelectNode`, then re-serialise. Vitess (and PlanetScale, which is built on it) does exactly this — its `sqlparser` package builds an AST and rewrites it with `Walk`/`Rewrite` visitors. Hibernate's `@Filter` reaches the same outcome by a different route: it injects the predicate during HQL-to-SQL translation rather than re-parsing emitted SQL. At the database layer, PostgreSQL row-level security enforces the same invariant without any rewriting at all.
+A multi-tenant SaaS database layer must guarantee row-level isolation: every `SELECT` against shared tables silently gets a `WHERE tenant_id = ?` predicate. The integer formatter only inserts a decimal value. Appending a clause to SQL text still leaves the query structure unchecked. The example parses SQL into an AST and adds a filter for the SELECT's FROM table. The sketch leaves joins and nested queries unchanged. Hibernate's `@Filter` reaches the same outcome by a different route: it injects the predicate during HQL-to-SQL translation rather than re-parsing emitted SQL. At the database layer, PostgreSQL row-level security enforces the same invariant without any rewriting at all.
 
 Illustrative numbers for a B2B SaaS at 500 queries/sec sustained, 4k QPS burst (order-of-magnitude, not a published benchmark):
 - AST parse: ~0.3 ms (JSqlParser).
 - Visitor traversal + rewrite: **< 0.5 ms p99** for queries up to 200 tokens.
 - Re-serialise + JDBC dispatch: ~0.4 ms.
 - Cache hit on prepared statement skips parse entirely (~0.05 ms total visitor cost).
-- The decisive win is structural, not numeric: with a Visitor the compiler forces every node type to be handled, so a new clause (UNION, CTE) cannot be silently skipped the way a missed `instanceof` branch is.
+The compiler checks required visitor methods. The traversal must still visit each child, and a default method can leave a new node unhandled.
 
 ```mermaid
 flowchart LR
@@ -258,7 +258,7 @@ flowchart LR
     sqlIn(["user SQL string"])
     parser(Parser)
     ast("Query AST<br/>SelectNode + FromNode<br/>+ WhereNode + JoinNode")
-    visitorNode("TenantFilterVisitor<br/>rewrites every SelectNode")
+    visitorNode("TenantFilterVisitor<br/>checks the FROM table")
     rewritten("Rewritten AST")
     sqlOut("SQL string")
     jdbc(["JDBC"])
@@ -272,9 +272,9 @@ flowchart LR
     class rewritten train
 ```
 
-Each stage maps to the latency budget above: parsing (~0.3 ms) builds the AST, `TenantFilterVisitor` rewrites every `SelectNode` (< 0.5 ms p99), and re-serialisation (~0.4 ms) hands a tenant-safe query to JDBC.
+Each stage maps to the latency budget above: parsing (~0.3 ms) builds the AST, `TenantFilterVisitor` applies the example rewrite (< 0.5 ms p99), and re-serialisation (~0.4 ms) passes the SQL to JDBC.
 
-### Production-grade visitor + element
+### Visitor and element example
 
 ```java
 public interface SqlNode {

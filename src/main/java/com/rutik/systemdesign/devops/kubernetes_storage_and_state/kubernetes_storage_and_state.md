@@ -522,7 +522,7 @@ capacity: 130Gi
 maximumVolumeSize: 120Gi
 ```
 
-**Worked arithmetic: capacity filter and its two races.** Values are assumed for the example. Node-local LVM, `maximumVolumeSize` per node: A = 300 Gi, B = 120 Gi, C = 80 Gi.
+**Worked arithmetic: capacity filter and its two races.** Values are assumed for the example. Use a separate node-local LVM example in which free capacity and maximum volume size start at the same value on each node: A = 300 Gi, B = 120 Gi, C = 80 Gi.
 
 ```
 Pod 1 asks for one 100 Gi PVC
@@ -583,7 +583,7 @@ The docs name the second case as the one that "can fail permanently" and needs m
 **Pitfall 1 — Using `emptyDir` (or no volume) for a database.**
 
 ```yaml
-# BROKEN: "stateful" workload with ephemeral storage -> all data lost on reschedule/restart.
+# Pod replacement deletes the emptyDir data.
 spec:
   containers:
     - name: postgres

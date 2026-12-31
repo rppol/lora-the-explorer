@@ -12,7 +12,7 @@
 > that knows how many registers to open before the rush arrives.
 
 **Key insight for this design**: an LLM request is not a fixed-cost unit of work the way an HTTP
-GET is. Two requests with the same latency budget can cost 50x different amounts of GPU time —
+GET is. Two requests with the same latency budget can cost different amounts of GPU time —
 one asks for a 20-token classification, the other asks for a 4,000-token essay — so anything
 that treats requests as fungible (round-robin load balancing, a queue with no priority, a flat
 per-second rate limit) is wrong by construction. The whole design is organized around admitting,
@@ -120,8 +120,7 @@ Avg input tokens/sec (prefill work, not a steady rate but a load proxy):
 because it depends on model size, batch composition, and sequence-length mix):** the serving unit is a
 **tensor-parallel pair of H100 80GB** running a 70B-class model **quantized to FP8**. The pair,
 not the card, is the unit for a reason: 70B parameters at fp16 is ~140 GB of weights and does not
-fit on one 80 GB GPU at all, and even at FP8 (~70 GB) a single card has nothing left for the KV
-cache. Across two cards FP8 weights cost ~35 GB each, leaving ~45 GB per card for KV cache and
+fit on one 80 GB GPU at all, and even at FP8 (~70 GB) a single card has about 10 GB left for the KV cache and other runtime memory. Across two cards FP8 weights cost ~35 GB each, leaving ~45 GB per card for KV cache and
 activations. Such a pair, with continuous batching at roughly 180 concurrent sequences, sustains
 **~6,000 output tokens/sec aggregate** at a TPOT around 30 ms/token per sequence
 (180 seqs x 33.3 tok/s ≈ 6,000 tok/s), i.e. **~3,000 tok/s per GPU**. Every downstream number in this section inherits this
@@ -143,10 +142,7 @@ Derivation 2 — from Little's Law (L = lambda x W):
               = 21,400 / 90                                ≈  238 GPUs
 ```
 
-232 and 238 agree within 3% — that convergence is the check, not a coincidence: both are
-restatements of the same offered load divided by the same per-GPU capacity, so if they
-diverged sharply it would mean one of the two input numbers (throughput/GPU or seqs/GPU) is
-wrong relative to the other. **~235 GPUs at peak, ~78 GPUs at the daily average** (231,481 /
+The concurrency estimate includes 0.3 seconds of time to first token per request. At 1,737 requests per second and 90 streams per GPU, that adds about six GPUs. **~235 GPUs at peak, ~78 GPUs at the daily average** (231,481 /
 3,000 ≈ 77.2), a 3x spread that is exactly why this system autoscales rather than provisions
 for peak permanently (see §10).
 
@@ -347,14 +343,20 @@ public class CompletionStreamController {
         AtomicBoolean clientGone = new AtomicBoolean(false);
 
         emitter.onTimeout(() -> ticket.release());
-        // Spring's onError fires on write failure — the surest signal a client vanished.
-        // Propagate the cancellation to the worker so the GPU slot frees immediately
-        // instead of finishing a generation nobody is reading (see §9's war story).
         emitter.onError(t -> {
-            clientGone.set(true);
-            router.cancel(ticket.requestId());
+            if (clientGone.compareAndSet(false, true)) {
+                router.cancel(ticket.requestId());
+            }
             ticket.release();
         });
+
+        try {
+            emitter.send(SseEmitter.event().name("start")
+                .data(Map.of("requestId", ticket.requestId())));
+        } catch (IOException e) {
+            ticket.release();
+            throw e;
+        }
 
         // Heartbeat: an SSE comment line (":" prefix) every 15s. Comments are invisible
         // to the client's event parser but keep every hop's idle timer reset.
@@ -363,17 +365,15 @@ public class CompletionStreamController {
             try {
                 emitter.send(SseEmitter.event().comment("hb"));
             } catch (IOException e) {
-                clientGone.set(true);
+                if (clientGone.compareAndSet(false, true)) {
+                    router.cancel(ticket.requestId());
+                }
             }
         }, 15, 15, TimeUnit.SECONDS);
         emitter.onCompletion(() -> {
             heartbeat.cancel(false);
             ticket.release();
         });
-
-        // A new generation always starts at "start": the client drops any older text here.
-        emitter.send(SseEmitter.event().name("start")
-            .data(Map.of("requestId", ticket.requestId())));
 
         router.streamTo(ticket, token -> {
             if (clientGone.get()) return;   // stop pushing into a dead connection
@@ -383,8 +383,9 @@ public class CompletionStreamController {
                     .name("delta")
                     .data(token, MediaType.APPLICATION_JSON));
             } catch (IOException e) {
-                clientGone.set(true);
-                router.cancel(ticket.requestId());
+                if (clientGone.compareAndSet(false, true)) {
+                    router.cancel(ticket.requestId());
+                }
             }
         }, usage -> {
             try {
@@ -528,7 +529,7 @@ progress under sustained interactive load.
 ### 4.3 Router — Prefix-Affinity vs. Least-in-Flight, and Why Round-Robin Is Wrong
 
 Round-robin sizes work by *request count*; it is the same mistake as the naive admission
-queue, one level up. Two requests can differ 50x in GPU-seconds, so a router that sends the
+queue, one level up. Two requests can differ in GPU-seconds, so a router that sends the
 81st request to whichever worker is "next in rotation" can stack three expensive requests on
 one worker while three cheap ones idle on another.
 
@@ -567,7 +568,7 @@ public class InferenceRouter {
 
         // Least-in-flight, not round-robin: a worker with expensive requests keeps them
         // longer, so its count stays high. The count is still a rough measure, because one
-        // request can cost 50x another. Compare open tokens when the workers report them.
+        // request can cost more than another. Compare open tokens when the workers report them.
         WorkerHandle chosen = pool.stream()
             .min(Comparator.comparingInt(WorkerHandle::inFlightRequests))
             .orElseThrow();
@@ -638,9 +639,7 @@ public class TokenBudgetStore {
             granted ? Duration.ZERO : Duration.ofSeconds(result.get(1)));   // Retry-After
     }
 
-    /** Called once generation finishes -- refunds the gap between the conservative
-     *  reservation and what was actually generated, or charges more on an
-     *  under-estimate (e.g. a max_tokens cap that was raised mid-stream). */
+
     public void reconcile(Tenant tenant, int reserved, int actual) {
         int delta = actual - reserved;
         if (delta != 0) {
@@ -651,11 +650,7 @@ public class TokenBudgetStore {
 }
 ```
 
-Estimating `estimatedTokens` at admission uses `request.maxTokens()` if the client set one,
-else a per-tenant historical p95 output length — either way it is a **ceiling**, deliberately
-conservative, because reconciling a reservation downward is cheap (an `INCRBY` with a negative
-delta) while a request that ran over an unreserved budget has already spent GPU-seconds no one
-budgeted for.
+For `estimatedTokens`, add the input token count to the reserved output tokens. Use the enforced `request.maxTokens()` cap when set, or the tenant's historical p95 output length otherwise. Actual output can exceed the p95 estimate. Charge the difference at completion.
 
 ### 4.5 Idempotency and Retry for a Partially-Streamed Response
 
@@ -732,7 +727,7 @@ to a durable, checkpointed state machine instead.
 
 | Option | Pros | Cons | Verdict |
 |---|---|---|---|
-| SSE (HTTP/1.1 or /2, `text/event-stream`) | Plain HTTP — works through every proxy/CDN/LB unmodified; browser-native `EventSource`; simple to reason about (one-directional) | One-directional only (no client->server mid-stream messages); text-only payloads | **Chosen.** Matches the OpenAI and Anthropic public APIs, so client tooling already exists |
+| SSE (HTTP/1.1 or /2, `text/event-stream`) | Plain HTTP with browser-native `EventSource`. Configure intermediaries for streaming and set appropriate idle timeouts. | One-directional only (no client->server mid-stream messages); text-only payloads | **Chosen.** Matches the OpenAI and Anthropic public APIs, so client tooling already exists |
 | WebSocket | Bidirectional (useful for interrupting/steering generation); binary frames | Needs its own reconnect/backpressure logic; many corporate proxies still mishandle the upgrade; stateful connection is harder to load-balance | Reserve for a future interactive/voice mode that genuinely needs bidirectional framing |
 | gRPC server streaming | Strongly typed (protobuf), multiplexed over one HTTP/2 connection, efficient for service-to-service | Browsers cannot speak gRPC directly (need grpc-web + a proxy); worse ecosystem fit for a public API | Good choice for **internal** gateway-to-worker traffic; wrong choice for the public edge |
 
@@ -1015,10 +1010,10 @@ rather than silently blowing every latency SLO.
 ## 11. Interview Discussion Points
 
 **Q: Why does this design shed load with a bounded queue instead of just rate-limiting at a fixed requests-per-second number?**
-**Short:** Because requests differ up to 50x in GPU cost, so request-count limits don't bound the resource that actually saturates.
+**Short:** A request-count limit charges equally for requests with different input and output lengths.
 A fixed RPS limit assumes every request costs roughly the same, which is true for typical CRUD
 endpoints and false here — a 20-token classification and a 4,000-token essay hit the same
-rate limiter identically but cost 50x different GPU-seconds. Bounding by queue depth (a proxy
+rate limiter identically. The essay emits 200 times as many output tokens. Bounding by queue depth (a proxy
 for concurrent in-flight cost) and reserving actual token budget (§4.4) targets the resource
 that is actually scarce, GPU-seconds, rather than the resource that is cheap, HTTP requests.
 
@@ -1042,31 +1037,28 @@ structurally harder than in a synchronous request/response API.
 A warm KV-cache prefix on an overloaded worker is a worse trade than a cold cache on an idle
 one, since a request that waits behind 40 others loses far more time queued than a full
 prefill would have cost. Affinity is checked first as a cheap win when available, but the
-router falls back to least-in-flight whenever the affine candidate's in-flight count exceeds
-its soft capacity threshold.
+router falls back to least-in-flight when the affine candidate's in-flight count reaches or exceeds its soft capacity threshold.
 
 **Q: A client disconnects mid-generation. What is supposed to happen, and what happens if it doesn't?**
-**Short:** The SSE emitter's onError should propagate a cancel to the worker, freeing the GPU slot within one scheduling tick.
+**Short:** When an SSE error reveals a disconnect, the server sends a cancellation so the worker can release its slot.
 `onError` on the server-side SSE emitter must call an explicit
-`router.cancel(requestId)` so the worker stops generating and the slot frees immediately. If
+`router.cancel(requestId)` so the worker can stop generation and release the slot once it handles the cancellation. A disconnect may first become visible on a token or heartbeat write. Spring's `onError` fires on write failure when the servlet container reports it as an async error. If
 that propagation is missing, the worker keeps generating into a dead socket for up to the
 full `max_tokens` budget — measured in this design's own history at roughly 40% of total
 GPU-seconds wasted on abandoned generations before the gap was found and fixed.
 
 **Q: Why is the token budget reserved before generation instead of just billing after the fact?**
 **Short:** Post-hoc billing lets a quota-exhausted tenant consume GPU-seconds before the system realizes the quota was already spent.
-Reserving a conservative ceiling at admission (§4.4) rejects an over-quota request in
+Reserving an estimated token count at admission (§4.4) rejects an over-quota request in
 microseconds, before it ever touches a GPU. Billing only after completion would mean
 discovering the overage only once the (possibly expensive) generation has already finished —
 the resource was already spent by the time anyone could have said no.
 
-**Q: Why is the reservation an upper-bound estimate rather than the exact eventual token count?**
-**Short:** Output length isn't knowable at admission time, so the system reserves a ceiling and reconciles the difference afterward.
+**Q: Why does the reservation estimate output tokens at admission?**
+**Short:** Admission reserves input tokens plus an output allowance and adjusts the charge after generation.
 The exact number of tokens a generation will produce is not known until it stops generating —
 it depends on the model's own stopping behavior, not just the request. The system reserves
-`max_tokens` (or a historical p95 if the client didn't set one) as a safe ceiling, then
-reconciles the gap between reserved and actual at completion, refunding the difference back
-into the tenant's budget.
+`max_tokens` or the historical p95 for output, plus the input token count. At completion it refunds unused tokens or charges the excess.
 
 **Q: Two identical requests arrive concurrently with the same idempotency key. What should happen?**
 **Short:** The second request gets a 409 Conflict, never a second generation, because the first hasn't finished yet.

@@ -360,7 +360,7 @@ sequenceDiagram
 >
 > State is about **modeling a lifecycle** — the object itself drives transitions between states, and state objects often know about other states. Think of a vending machine: it moves through Idle, HasMoney, Dispensing, and OutOfStock states automatically as events occur.
 >
-> The diagnostic question: "Does the encapsulated object trigger transitions to a sibling object?" If yes, it's State. If not, it's Strategy.
+> Ask whether the delegate represents the context's lifecycle state or an algorithm choice. The context or the state object can drive a State transition.
 
 **Q: Strategy and State have nearly identical UML — what single arrow in the class diagrams is the structural tell?**
 **Short:** The dashed `ConcreteStateA ..> ConcreteStateB` "may transition to" arrow exists only in State's diagram, never Strategy's.

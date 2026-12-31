@@ -198,7 +198,7 @@ which word:
 
 | Question | Claim / source |
 |---|---|
-| Whose intent was this? | `sub` on the token (or the innermost `act.sub` in a chain) |
+| Whose intent was this? | Top-level `sub` on the token |
 | Which agent instance acted? | The outermost `act.sub`, or the SPIFFE ID on the mTLS connection that presented the token |
 | Was it authorized at the time? | `iat`/`exp` window, cross-checked against the IdP's revocation log for that identity |
 | What was it allowed to touch? | `scope` (or Entra's equivalent permission grant) |
@@ -432,7 +432,7 @@ hop 1 (orchestrator) accepted: alice@example.com aud= orchestrator
 hop 2 (specialist) accepted: alice@example.com aud= specialist-agent
   delegation chain (subject -> ... -> acting party): alice@example.com -> orchestrator-agent
 hop 3 (resource server) accepted: alice@example.com aud= resource-server
-  delegation chain (subject -> ... -> actor): alice@example.com -> specialist-agent -> orchestrator-agent
+  delegation chain (subject -> ... -> actor): alice@example.com -> orchestrator-agent -> specialist-agent
 
 === Scenario 2: orchestrator forwards its OWN hop-1 token to the resource server ===
 REJECTED as expected: audience mismatch: token is for 'orchestrator', this resource is 'resource-server' -- looks like a forwarded token
@@ -479,8 +479,7 @@ def audit_sentence(claims: dict) -> str:
     )
 ```
 
-No separate log lookup is required — every field the sentence needs was already inside the token
-that was presented at the point of action.
+The presented token contains the fields for this sentence. For a point-in-time authorization check, also consult the IdP revocation log as in §4.5.
 
 ---
 
@@ -622,7 +621,7 @@ async def call_downstream(payload: dict, spire_client: "WorkloadApiClient") -> d
 
 Revoking instance #17 alone — say, its SVID's certificate signing request is denied at the next
 rotation, or its agent identity is disabled at the IdP — stops only #17's future token exchanges;
-#1 through #40 are unaffected.
+The other 39 instances are unaffected.
 
 ### Pitfall 2: An agent granted the union of every scope it has ever needed
 
@@ -721,7 +720,7 @@ A static high-privilege role is a standing grant — the agent carries `billing:
 A 5-minute token that was minted 4 minutes ago is still valid for one more minute regardless of what you do at the IdP — TTL alone cannot make an already-issued token disappear early. What makes revocation immediate is disabling the *identity* (or its blueprint credential) at the IdP, so every subsequent token-exchange request for that identity is rejected at the next hop; the short TTL bounds how long any single already-issued token can still be used, and identity revocation bounds how many more tokens can ever be minted for it.
 
 **Q: Which claim in a token lets an auditor reconstruct "who authorized this" after an incident, without a separate log lookup?**
-**Short:** The token's own `sub`, `aud`, `scope`, and nested `act` chain together carry the full authorization story.
+**Short:** The token's `sub`, `aud`, `scope`, and nested `act` chain show who authorized what; revocation status still needs the IdP log.
 `sub` names whose intent the action serves, the outermost `act.sub` names the agent instance that most recently acted, `scope` names what it was allowed to touch, and the full nested `act` chain — walked outside-in — names every intermediate delegate in order. Because all of this lives inside the token that was actually presented at the point of action, an auditor reconstructs the full sentence from the token alone, without cross-referencing a separately maintained access log that could have drifted.
 
 **Q: How does Microsoft Entra Agent ID's subject/actor distinction map onto RFC 8693?**

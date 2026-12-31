@@ -123,10 +123,10 @@ Weights:            70e9 params x 2 bytes            = 140 GB
 KV cache per token, GQA with 80 layers, 8 KV heads, head_dim 128:
    2 (K and V) x 80 x 8 x 128 x 2 bytes = 327,680 bytes = 320 KiB/token
 
-At 8,000 tokens of context:   327,680 B x 8,000  = 2.6 GB per sequence
+At 8,000 tokens of context:   327,680 B x 8,000 = 2,621,440,000 B per sequence
 On an 8x H100 node (640 GB), weights sharded across 8:
    640 - 140 = 500 GB free, minus ~15% framework overhead ~ 425 GB
-   425 GB / 2.6 GB ~ 165 concurrent 8k-token sequences
+   floor(425,000,000,000 / 2,621,440,000) = 162 whole sequences
 ```
 
 That last line is the number an inference platform is actually built around: **concurrency is memory-bound, not compute-bound**, and the KV cache is what runs out. It is also why `vllm:kv_cache_usage_perc` is the right autoscaling signal — it is a direct measure of how close you are to the wall.
@@ -158,8 +158,8 @@ Little's law, which is what actually sizes the fleet:
    avg request duration = 300 tokens x 50 ms = 15 s
    concurrency          = 500 req/s x 15 s   = 7,500 live sequences
 
-From the memory bound above, ~165 sequences per 8x H100 node:
-   7,500 / 165 = ~46 nodes = ~368 GPUs at saturation
+From the memory bound above, 162 sequences per 8x H100 node:
+   ceil(7,500 / 162) = 47 nodes = 376 GPUs at saturation
 ```
 
 Two things fall out of this that people routinely get wrong. **Concurrency, not request rate, sizes the fleet** — a request that streams for 15 seconds occupies KV cache for 15 seconds whether or not new requests arrive. And **the binding constraint is memory, not FLOPs**, which is why the ITL target and the context length are load-bearing inputs rather than details. §10 adds the headroom the p99 target requires.
@@ -243,7 +243,7 @@ flowchart LR
 
 Sharing one pool between training and serving fails for four independent reasons, any one of which is sufficient: a spot reclaim aimed at a training worker kills a serving pod; Karpenter consolidation churns nodes under latency-sensitive endpoints; one disruption budget cannot satisfy both gang semantics and PDBs; and a training job's memory pressure changes the serving pod's p99 on a shared card. Kueue's cohort borrowing recovers most of the bin-packing efficiency the split costs, which is why the split is affordable.
 
-The **admission path** is the part people miss. A training job never talks to the scheduler directly — it goes through Kueue, which holds it until the *whole* gang's quota is available. The scheduler only ever sees jobs that can be placed. That inversion is what prevents the partial-placement deadlock described in §4.
+The **admission path** is the part people miss. A training job never talks to the scheduler directly — it goes through Kueue, which holds it until the *whole* gang's quota is available. Quota admission lets the Job create Pods. With topology-aware scheduling, Kueue also checks node capacity before admission. The Kubernetes scheduler still places each Pod.
 
 Multi-region is deliberately asymmetric: **inference is multi-region, training is not.** Datasets have gravity, and cross-region all-reduce is not a thing. Serving topology and failover follow [`./cross_cutting/multi_cluster_networking.md`](./cross_cutting/multi_cluster_networking.md).
 
@@ -872,7 +872,7 @@ Symptom: 512 GPUs at ~100% "utilisation", no log output for 20 minutes, no crash
 
 ## 9. Common Pitfalls & War Stories
 
-**The 4%-utilisation fleet that read 100% allocated.** Three large jobs submitted without Kueue queue labels each got partially placed by the default scheduler. Job A held 496 of the 512 GPUs it needed, B held 240 of 256, C held 56 of 64 — and all three waited forever, because the GPUs each needed were held by the others. The dashboard showed the fleet fully allocated, so the capacity team's response was to request more quota. **Quantified impact: 792 GPUs held for ~26 hours — over 20,000 GPU-hours — producing zero output**, plus a capacity request that would have made it worse. **Fix:** Kueue admission is mandatory — an admission webhook now rejects any Pod requesting `nvidia.com/gpu` in the research namespaces without a queue label.
+**The 4%-utilisation fleet that read 100% allocated.** Three large jobs submitted without Kueue queue labels each got partially placed by the default scheduler. Job A held 496 of the 512 GPUs it needed, B held 240 of 256, C held 56 of 64 — and all three waited forever, because the GPUs each needed were held by the others. The dashboard showed the fleet fully allocated, so the capacity team's response was to request more quota. **Quantified impact: 792 GPUs held for ~26 hours — over 20,000 GPU-hours — producing zero output**, plus a capacity request that would have made it worse. **Fix:** Kueue admission is mandatory — an admission webhook rejects GPU Jobs in research namespaces when the Job lacks the `kueue.x-k8s.io/queue-name` label.
 
 **The node that was Ready and computing garbage.** A node threw XID 95 — an *uncontained* ECC error — nine hours into a fine-tune. The kubelet reported `Ready` throughout because the kubelet does not know what a GPU is. The job completed, the model was registered, and it failed evaluation with metrics that looked like a training bug. **Quantified impact: 9 hours × 8 GPUs = 72 GPU-hours wasted, plus three days of debugging a model that was fine and hardware that was not.** **Fix:** NPD rules for XID 48/79/94/95 setting a node condition, and a hard rule that XID 95 evacuates immediately because it is a correctness fault, not a performance one.
 
@@ -924,15 +924,15 @@ Given:  500 req/s peak, 300 output tokens avg, 8k context
 
 Memory bound (from §2, 8x H100 node, 70B bf16):
    ~425 GB usable for KV cache
-   2.6 GB per 8k sequence -> ~165 concurrent sequences per node
+   2,621,440,000 B per 8k sequence -> 162 sequences per node
 
 Concurrency needed (Little's law, from §2):
    concurrency = 500 req/s x 15 s = 7,500 live sequences
-   7,500 / 165 = ~46 nodes = ~368 GPUs at saturation
+   ceil(7,500 / 162) = 47 nodes = 376 GPUs at saturation
 
 Running a queue at saturation gives unbounded latency, so size for
 ~60% steady-state occupancy to hold the p99:
-   368 / 0.6 = ~613 GPUs  ->  77 nodes
+   ceil(7,500 / (162 × 0.6)) = 78 nodes = 624 GPUs
 ```
 
 **Headroom is not waste.** A queueing system run at 100% occupancy has unbounded queue length by construction, so the 40% you appear to be "wasting" is precisely what buys N2 and N3. If that feels expensive, the lever is raising per-node concurrency — shorter `max-model-len`, KV-cache quantisation, better prefix-cache hit rate — not running the queue hotter.

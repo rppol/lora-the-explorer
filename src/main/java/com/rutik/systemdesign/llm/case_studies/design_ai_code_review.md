@@ -133,7 +133,7 @@ flowchart TD
 
     git(["GitHub / GitLab / Bitbucket<br/>PR event: opened, synchronize, reopened"])
     receiver(["Webhook Receiver<br/>HMAC-SHA256 verify + enqueue"])
-    queue[["Job Queue<br/>Redis Streams / SQS<br/>priority + head-SHA dedup"]]
+    queue[["Job Queue<br/>Redis Streams / SQS<br/>priority + repo, PR,<br/>head-SHA dedup"]]
 
     subgraph orch["Review Orchestrator (200 concurrent workers)"]
         direction TD
@@ -186,7 +186,7 @@ PR diff structure (GitHub unified diff format):
   index abc1234..def5678 100644
   --- a/src/UserService.java
   +++ b/src/UserService.java
-  @@ -45,6 +45,12 @@ public class UserService {
+  @@ -45,3 +45,4 @@ public class UserService {
        public User findUser(String email) {
   -        return userRepo.findByEmail(email);
   +        String query = "SELECT * FROM users WHERE email = '" + email + "'";
@@ -199,11 +199,11 @@ Diff parsing extracts:
     language: "java",
     hunks: [
       {
-        old_start: 45, old_count: 6,
-        new_start: 45, new_count: 12,
-        added_lines: [47, 48],       // line numbers in new file
+        old_start: 45, old_count: 3,
+        new_start: 45, new_count: 4,
+        added_lines: [46, 47],       // line numbers in new file
         removed_lines: [46],          // line numbers in old file
-        context_lines: [45, 49],      // unchanged surrounding lines
+        context_lines: [45, 48],      // unchanged surrounding lines
         content: "..."                // raw hunk text
       }
     ]
@@ -243,7 +243,9 @@ Context assembly time: < 2 seconds
   Token counting: tiktoken (cl100k_base) for budget enforcement
 ```
 
-#### DiffContextBuilder — real implementation
+#### DiffContextBuilder sample
+
+The sample leaves `_parse_hunks`, `_symbols`, and `_tests` as stubs. Each must return its annotated type before `build` can run.
 
 ```python
 from dataclasses import dataclass
@@ -259,16 +261,32 @@ class Hunk:
 class ReviewContext:
     hunks: list[Hunk]; file_contents: dict[str, str]   # file -> ±10-line context
     symbol_definitions: dict[str, str]; test_coverage: dict[str, str]; total_tokens: int
+    diff: str
 class DiffContextBuilder:
     # Token budget (default 4,000): hunks 40% | context 30% | LSP symbols 20% | tests 10%.
     SPLIT = {"hunks": 0.40, "ctx": 0.30, "sym": 0.20, "test": 0.10}
     def build(self, diff_text: str, repo_path: Path, budget_tokens: int = 4000) -> ReviewContext:
         b = {k: int(budget_tokens * v) for k, v in self.SPLIT.items()}
         hunks = self._parse_hunks(diff_text)
-        contents = {h.file: self._ctx_snippet(repo_path, h, b["ctx"]) for h in hunks}
-        syms, tests = self._symbols(repo_path, hunks, b["sym"]), self._tests(repo_path, hunks, b["test"])
-        total = len(_ENC.encode(diff_text + "".join((*contents.values(), *syms.values(), *tests.values()))))
-        return ReviewContext(hunks, contents, syms, tests, total)
+        diff = trim(diff_text, b["hunks"])
+        windows: dict[str, str] = {}
+        remaining = b["ctx"]
+        for hunk in hunks:
+            if remaining <= 0:
+                break
+            snippet = self._ctx_snippet(repo_path, hunk, remaining)
+            if snippet:
+                context = windows.get(hunk.file)
+                windows[hunk.file] = trim(
+                    f"{context}\n{snippet}" if context else snippet,
+                    remaining + len(_ENC.encode(context or "")),
+                )
+                remaining = b["ctx"] - sum(len(_ENC.encode(text)) for text in windows.values())
+        symbols = fit(self._symbols(repo_path, hunks, b["sym"]), b["sym"])
+        tests = fit(self._tests(repo_path, hunks, b["test"]), b["test"])
+        total = len(_ENC.encode(diff)) + b["ctx"] - remaining
+        total += sum(len(_ENC.encode(text)) for text in (*symbols.values(), *tests.values()))
+        return ReviewContext(hunks, windows, symbols, tests, total, diff)
     def _parse_hunks(self, diff_text: str) -> list[Hunk]:
         ...  # "+++ b/" -> file; _HUNK_RE groups(1,2) -> Hunk(new_start, new_start+count-1)
     def _ctx_snippet(self, repo_path: Path, h: Hunk, budget: int) -> str:
@@ -276,12 +294,33 @@ class DiffContextBuilder:
         if not (p := repo_path / h.file).exists(): return ""
         lines = p.read_text(errors="replace").splitlines()
         chunk = "\n".join(lines[max(0, h.line_start - 11):min(len(lines), h.line_end + 10)])
-        ids = _ENC.encode(chunk)
-        return _ENC.decode(ids[:budget]) if len(ids) > budget else chunk
+        return trim(chunk, budget)
     def _symbols(self, r: Path, h: list[Hunk], b: int) -> dict[str, str]:
         ...  # LSP textDocument/definition; fallback: import-line extraction
     def _tests(self, r: Path, h: list[Hunk], b: int) -> dict[str, str]:
         ...  # rglob(f"*{stem}*test*"); first 400 chars per matched test file
+
+
+def trim(text: str, budget: int) -> str:
+    tokens = _ENC.encode(text)
+    if len(tokens) <= budget:
+        return text
+    while tokens := tokens[:budget]:
+        prefix = _ENC.decode(tokens, errors="ignore")
+        if len(_ENC.encode(prefix)) <= budget:
+            return prefix
+        budget -= 1
+    return ""
+
+
+def fit(snippets: dict[str, str], budget: int) -> dict[str, str]:
+    result = {}
+    for name, text in snippets.items():
+        if budget <= 0:
+            break
+        result[name] = trim(text, budget)
+        budget -= len(_ENC.encode(result[name]))
+    return result
 ```
 
 ### 4.2 Security Detection
@@ -374,7 +413,7 @@ Style findings severity:
   Grouped: "3 instances of inconsistent naming" instead of 3 separate comments
 
 Example style findings:
-  - "Method getUserData uses snake_case but codebase convention is camelCase"
+  - "Method get_user_data uses snake_case but codebase convention is camelCase"
   - "Missing Javadoc on public method processOrder(). All public methods
      in this package have Javadoc."
   - "Line 142 is 156 characters. Project convention is max 120."
@@ -528,10 +567,10 @@ GitHub Action integration:
 
   Action behavior: receive the PR context (owner, repo, PR number, head SHA), call
   POST /api/v1/reviews, poll GET /api/v1/reviews/{id}/status, post comments with the
-  GitHub App token, then set the commit status: success (no critical) or failure (critical).
+  GitHub App token, then set the commit status according to the blocking rule.
 
-  Blocking gate: with block_on_critical: true and a critical finding, the commit status is
-  "failure" and branch protection blocks the merge until the finding is fixed or dismissed.
+  With block_on_critical: true, a critical finding blocks the merge only if its calibrated
+  confidence exceeds 0.9. In that case the commit status is "failure" until it is fixed or dismissed.
   With block_on_critical: false the status is always "success" (comments are informational).
 
 GitLab: a .gitlab-ci.yml job on merge_request events posts through the MR Notes API and sets
@@ -579,11 +618,15 @@ async def handle_pr_event(payload: dict) -> str:
     job = ReviewJob(str(uuid.uuid4()), payload["repository"]["owner"]["login"],
                     payload["repository"]["name"], pr["number"],
                     pr["head"]["sha"], payload.get("installation_token", ""))
-    if not await _redis.set(f"review:q:{job.owner}:{job.repo}:{job.head_sha}",
-                            job.job_id, nx=True, ex=300):
-        return job.job_id  # dedup: same head SHA already queued
-    await _redis.rpush("review:jobs", json.dumps(job.__dict__))
-    return job.job_id
+    key = f"review:q:{job.owner}:{job.repo}:{job.pr_number}:{job.head_sha}"
+    created = await _redis.eval("""
+        local current = redis.call('GET', KEYS[1])
+        if current then return current end
+        redis.call('RPUSH', KEYS[2], ARGV[2])
+        redis.call('SET', KEYS[1], ARGV[1], 'EX', 300)
+        return ARGV[1]
+    """, 2, key, "review:jobs", job.job_id, json.dumps(job.__dict__))
+    return created.decode()
 async def post_review_comment(job: ReviewJob, findings: list[dict]) -> None:
     """POST findings as a single GitHub PR review.
 
@@ -593,21 +636,32 @@ async def post_review_comment(job: ReviewJob, findings: list[dict]) -> None:
     claim succeeds.
     """
     idem = hashlib.sha256(f"{job.pr_number}:{job.head_sha}".encode()).hexdigest()[:16]
-    if not await _redis.set(f"review:posted:{job.owner}:{job.repo}:{idem}",
-                            job.job_id, nx=True, ex=86400):
-        return  # a previous delivery of this same head SHA already posted
+    key = f"review:posted:{job.owner}:{job.repo}:{idem}"
+    claim = str(uuid.uuid4())
+    if not await _redis.set(key, claim, nx=True, ex=86400):
+        return
     comments = [{"path": f["file"], "line": f["line"], "side": "RIGHT",
                  "body": f"**[{f['severity'].upper()}] {f['type']}**\n\n{f['explanation']}"}
                 for f in findings]
     async with httpx.AsyncClient() as c:
-        await c.post(f"{GITHUB_API}/repos/{job.owner}/{job.repo}/pulls/{job.pr_number}/reviews",
-                     headers={"Authorization": f"Bearer {job.token}"},
-                     json={"event": "COMMENT", "comments": comments}, timeout=15)
+        response = await c.post(
+            f"{GITHUB_API}/repos/{job.owner}/{job.repo}/pulls/{job.pr_number}/reviews",
+            headers={"Authorization": f"Bearer {job.token}"},
+            json={"event": "COMMENT", "commit_id": job.head_sha, "comments": comments},
+            timeout=15,
+        )
+    if response.status_code in {401, 403, 404, 422, 429}:
+        await _redis.eval("""
+            if redis.call('GET', KEYS[1]) == ARGV[1] then
+                return redis.call('DEL', KEYS[1])
+            end
+        """, 1, key, claim)
+    response.raise_for_status()
 ```
 
-Webhook responds in <2s so GitHub never marks the delivery failed; the full review takes 15-45s
-out of band; Redis bridges the gap. The `SET NX` claim on `sha256(pr_number+head_sha)[:16]` is
-the actual duplicate guard — GitHub will happily accept the same review body twice if you ask it to.
+The webhook returns while the worker reviews the diff. The Redis post claim blocks concurrent
+posts. Release it when GitHub rejects the request. If the connection fails or the server gives
+an ambiguous response, check GitHub for the review before retrying.
 
 ### 4.8 Learning from Feedback
 
@@ -763,7 +817,7 @@ showed fewer suggestions to raise the share that authors applied.
 | Layer | Choice | Why | Alternative |
 |-------|--------|-----|-------------|
 | Webhook intake | GitHub App + HMAC-SHA256 verify | per-installation tokens and rate limits; no PAT sprawl | GitHub Action only (no central queue) |
-| Queue | Redis Streams or SQS | head-SHA dedup with `SET NX`, priority by org tier | Kafka (overkill at 2.3 reviews/s) |
+| Queue | Redis Streams or SQS | Dedup by repo, PR, and head SHA, priority by org tier | Kafka (overkill at 2.3 reviews/s) |
 | Parsing | Tree-sitter | one incremental parser for 40+ languages, used for imports and symbol skeletons | per-language LSP servers (accurate, slow to boot) |
 | Token counting | tiktoken / provider token-count API | budget enforcement per pass | character heuristics (off by 20-30% on code) |
 | Analysis models | gpt-6.2-sol or Claude Sonnet 5.5 for security and logic; gpt-6-luna or Claude Haiku 5.5 for style | capability where recall matters, price where it does not | one model for every pass |
@@ -950,9 +1004,9 @@ A leaked AWS key costs $10K-$100K+ in unauthorized compute charges. The conseque
 The first review for a new repository has no historical feedback data, no convention detection cache, and no calibrated confidence model. The solution is a sensible default: use global confidence thresholds (not org-specific), run convention detection on the first review (add 3 seconds), and use the global calibration model. After 50 reviews in a repository, org-specific patterns emerge and confidence improves. Explicit configuration (.codereview.yml) lets teams skip the learning period for style rules.
 
 **Q: Should the AI reviewer block merges in CI?**
-**Short:** Default to comment-only; teams that enable blocking should block only on findings above 0.9 calibrated confidence and keep a fast manual override.
+**Short:** Block only on critical findings above 0.9 calibrated confidence when blocking is enabled, and keep a manual override.
 
-Blocking PRs on critical findings prevents security issues from reaching production but creates friction: a false positive on a Friday afternoon blocks a hotfix deployment. The production-safe default is "comment only" (never block). Teams that enable blocking should set a high confidence threshold (0.9+) for blocking findings and maintain a fast manual override process (the security team can dismiss within minutes). The escalation path matters more than the gate itself.
+Blocking PRs on critical findings prevents security issues from reaching production but creates friction: a false positive on a Friday afternoon blocks a hotfix deployment. The production-safe default is "comment only" (never block). Teams that enable blocking should set a calibrated confidence above 0.9 for critical findings and maintain a fast manual override process (the security team can dismiss within minutes). The escalation path matters more than the gate itself.
 
 **Q: How does cost scale with PR volume, and where are the savings?**
 **Short:** Token cost is linear in PRs with no volume discount, so savings come from skipping passes, small models for style, and caching a stable prompt prefix.
@@ -962,7 +1016,7 @@ At 50,000 PRs/day the LLM cost is ~$5,950/day. Doubling to 100,000 PRs/day doubl
 **Q: How do you avoid wasted reviews when a developer force-pushes repeatedly?**
 **Short:** Dedup the queue on (repo, PR, head SHA), debounce synchronize events for 30-60 s, cancel in-flight jobs for stale SHAs, and claim a SET NX key before posting.
 
-A developer force-pushing five times in two minutes would naively trigger five full reviews at ~$0.12 each, with the first four obsolete on arrival. Two mechanisms prevent this: the queue deduplicates on (repo, PR, head SHA) with a 5-minute NX lock, so identical heads never enqueue twice, and a short debounce window (30-60 seconds) on `synchronize` events collapses rapid pushes into one review of the final SHA. A second `SET NX` claim on `sha256(pr_number + head_sha)` at post time is the last line of defense: even if a worker retries or an operator redelivers the webhook, only one review is posted. This guard must live in your own store, because GitHub's REST API has no idempotency-key header. Also cancel in-flight reviews when a newer head SHA arrives: posting comments on stale code erodes trust faster than a slow review does.
+A developer force-pushing five times in two minutes would naively trigger five full reviews at ~$0.12 each, with the first four obsolete on arrival. Two mechanisms prevent this: the queue deduplicates on (repo, PR, head SHA) with a five-minute Redis claim, so repeat deliveries within that window share a job, and a short debounce window (30-60 seconds) on `synchronize` events collapses rapid pushes into one review of the final SHA. A second `SET NX` claim on `sha256(pr_number + head_sha)` at post time is the last line of defense: the claim blocks duplicate posts while it is active. Retry a definite rejection after releasing the claim. Check GitHub before retrying an ambiguous result. This guard must live in your own store, because GitHub's REST API has no idempotency-key header. Also cancel in-flight reviews when a newer head SHA arrives: posting comments on stale code erodes trust faster than a slow review does.
 
 **Q: How does the "never store or train on customer code" requirement shape the architecture?**
 **Short:** Workers are stateless and discard code after posting, caches hold derived artifacts, and learning uses finding metadata and outcomes, never source code.

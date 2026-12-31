@@ -40,7 +40,7 @@ PydanticAI targets production systems where reliability and developer ergonomics
 
 ### 4.1 Typed Agent with Structured Output
 
-`Agent[Deps, Result]` where Result is a Pydantic model. Agent runs until output matches schema.
+`Agent[Deps, Result]` where Result is a Pydantic model. The run returns valid output or fails when the output retry budget runs out.
 
 ### 4.2 Tools with Dependency Injection
 
@@ -78,12 +78,14 @@ flowchart TD
     LLM["LLM call\ntyped tools + Result schema injected"]
     TOOL["Tool execution\ntyped deps available via ctx.deps"]
     VAL{"Validate output\nagainst OrderResult"}
-    OK(["return result.data\ntyped OrderResult"])
-    RETRY["Feed validation error back\nretry, max 3"]
+    OK(["return result.output\ntyped OrderResult"])
+    RETRY["Feed validation error back\nretry within the configured limit"]
+    FAIL["Raise UnexpectedModelBehavior"]
 
     RUN --> LLM --> TOOL --> VAL
     VAL -->|"valid"| OK
-    VAL -->|"invalid"| RETRY -.-> LLM
+    VAL -->|"invalid, budget remains"| RETRY -.-> LLM
+    VAL -->|"invalid, budget exhausted"| FAIL
 
     class RUN,OK io
     class LLM base
@@ -92,7 +94,7 @@ flowchart TD
     class RETRY io
 ```
 
-The typed `Agent` (generic over `CustomerDeps` and `OrderResult`) loops LLM call → tool execution → schema validation until the output parses as `OrderResult`; invalid outputs are fed back with the validation error for up to 3 retries.
+The agent returns an `OrderResult` after validation. It sends validation errors back to the model while retries remain.
 
 ### Dependency Injection
 
@@ -138,7 +140,7 @@ class OrderSummary(BaseModel):
 agent = Agent[CustomerDeps, OrderSummary](
     model=AnthropicModel("claude-sonnet-5-5"),
     deps_type=CustomerDeps,
-    result_type=OrderSummary,
+    output_type=OrderSummary,
     system_prompt=(
         "You are a customer support agent. Look up order details and "
         "produce a structured summary. Be precise with numbers."
@@ -171,13 +173,13 @@ async def get_current_promotions() -> list[str]:
 async def handle_query(user_input: str, user_id: str, db_pool) -> OrderSummary:
     deps = CustomerDeps(db_pool=db_pool, user_id=user_id)
     result = await agent.run(user_input, deps=deps)
-    return result.data  # Typed as OrderSummary, validated
+    return result.output  # Typed as OrderSummary, validated
 
 
 # Streaming
 async def stream_summary(user_input: str, deps: CustomerDeps):
     async with agent.run_stream(user_input, deps=deps) as result:
-        async for partial in result.stream_structured(debounce_by=0.1):
+        async for partial in result.stream_output(debounce_by=0.1):
             # partial validates against OrderSummary schema progressively
             yield partial
 ```
@@ -193,14 +195,14 @@ from pydantic_ai.messages import ToolCallPart, ToolReturnPart
 async def test_lookup_order_handles_missing():
     # Mock the LLM with TestModel — returns canned tool calls and output
     test_model = TestModel(
-        custom_result_args={"total_amount": 0.0, "item_count": 0, "status": "pending", "flags": ["not_found"]}
+        custom_output_args={"total_amount": 0.0, "item_count": 0, "status": "pending", "flags": ["not_found"]}
     )
     with agent.override(model=test_model):
         result = await agent.run(
             "Find order ABC123",
             deps=CustomerDeps(db_pool=MockDBPool(empty=True), user_id="u_1"),
         )
-    assert "not_found" in result.data.flags
+    assert "not_found" in result.output.flags
 ```
 
 ---
@@ -287,7 +289,7 @@ class OrderResult(BaseModel):
     order_id: str = Field(pattern=r"^[A-Z0-9]{8}$")
     total: float = Field(ge=0)
     status: Literal["pending", "shipped", "delivered"]
-# Invalid model output triggers retry; production code can trust result.data
+# Invalid model output triggers retry; production code can trust result.output
 ```
 
 **War story**: A team migrated their order-processing agent from LangChain (dict-based) to PydanticAI. Within the first week, the static type checker caught 14 cases where the agent's tool returned slightly different keys than downstream code expected — bugs that had been silently miscategorizing orders for months in production.
@@ -312,7 +314,7 @@ class OrderResult(BaseModel):
 
 **Q: What is `Agent[Deps, Result]` and why is it generic?**
 **Short:** It statically types the injected dependency object and the expected output schema, catching mismatches with mypy/pyright.
-It's a typed generic where Deps is your dependency type (injected at runtime) and Result is the expected output schema. The generic parameters enable static type checking — `agent.run(..., deps=...)` requires deps matches Deps, and `result.data` is typed as Result. Catches mismatches at dev time via mypy/pyright.
+It's a typed generic where Deps is your dependency type (injected at runtime) and Result is the expected output schema. The generic parameters enable static type checking — `agent.run(..., deps=...)` requires deps matches Deps, and `result.output` is typed as Result. Catches mismatches at dev time via mypy/pyright.
 
 **Q: How does dependency injection work in PydanticAI?**
 **Short:** Pass a typed deps object to `agent.run(deps=...)`, and tools with `RunContext[Deps]` receive it via `ctx.deps` instead of globals.
@@ -327,8 +329,8 @@ Raise `ModelRetry("explanation")` from inside the tool. PydanticAI catches it, s
 `@agent.tool` requires `RunContext[Deps]` as first parameter — for tools that need deps access. `@agent.tool_plain` is for tools without deps (purely functional). Schema generated identically; only the function signature differs.
 
 **Q: How is structured output enforced?**
-**Short:** `result_type` registers the schema as a required final-result tool or prompt instructions, validated by Pydantic with up to three retries.
-At Agent creation, `result_type=MyPydanticModel`. On providers with tool calling, the schema is registered as a special final-result tool the model must call to finish the run; on providers without it, the JSON schema is injected as prompt instructions. After the LLM call, output is validated by Pydantic. If invalid, the framework auto-retries (up to 3 times) feeding the validation error back to the model.
+**Short:** `output_type` sets the output schema, and the output retry budget limits how many times the agent asks the model to correct invalid output.
+Set `output_type=MyPydanticModel` when creating the agent. With tool output, the schema defines a tool for submitting the result. Pydantic validates the submitted value. The agent sends validation errors back to the model until it exhausts its retry budget.
 
 **Q: Can you use PydanticAI with non-OpenAI providers?**
 **Short:** Yes -- PydanticAI supports OpenAI, Anthropic, Google, Groq, Mistral, and Cohere via swappable model classes.
@@ -344,7 +346,7 @@ After `result = await agent.run(...)`, `result.new_messages()` returns the conve
 
 **Q: How does streaming work for structured outputs?**
 **Short:** `stream_structured()` yields progressively validated partial Pydantic objects as the model's tokens arrive.
-`async with agent.run_stream(...) as result:` then `async for partial in result.stream_structured(debounce_by=0.1):` — yields partially-validated Pydantic objects as the model streams tokens. Useful for UI rendering of structured data progressively.
+`async with agent.run_stream(...) as result:` then `async for partial in result.stream_output(debounce_by=0.1):` — yields partially-validated Pydantic objects as the model streams tokens. Useful for UI rendering of structured data progressively.
 
 **Q: What's the role of Logfire?**
 **Short:** Pydantic's observability platform that visualizes the OpenTelemetry traces PydanticAI emits, including tool calls and validation errors.
@@ -375,8 +377,8 @@ Decorate a function with `@agent.system_prompt`; it runs at the start of each `a
 Pass usage limits to the run: `agent.run(..., usage_limits=UsageLimits(request_limit=5, total_tokens_limit=20_000))`. The framework tracks per-run usage across the internal loop and raises a usage-limit exception when a cap is hit; `result.usage()` reports request and token counts after a run for cost logging. Set a `request_limit` on every production agent — a mis-specified tool that keeps triggering `ModelRetry` is otherwise an unbounded cost loop.
 
 **Q: What's the max retry count for structured output validation?**
-**Short:** 3 by default, configurable via `Agent(retries=N)`, raising `UnexpectedModelBehavior` once exhausted.
-Default 3. Configurable via `Agent(retries=N)`. On each retry, the validation error is fed back to the model with instruction to fix. After max retries, raises `UnexpectedModelBehavior` exception.
+**Short:** PydanticAI defaults to one output retry and raises `UnexpectedModelBehavior` if it exhausts the retry budget.
+Use `Agent(retries={"output": 3})` to allow three output retries. Each retry sends the validation error back to the model. If validation still fails after the last allowed retry, the run raises `UnexpectedModelBehavior`.
 
 ---
 
@@ -414,20 +416,20 @@ Default 3. Configurable via `Agent(retries=N)`. On each retry, the validation er
 - Customer support time per refund: 8 min → 1.5 min (5× improvement)
 - Cost per refund: $0.019 average
 
-**The idea behind it.** "A 30× drop in schema errors is not 30× less work — at 800 refunds a day it is the difference between two dozen broken refunds daily and less than one."
+**The idea behind it.** At 800 refund requests per day, these rates imply 24 schema errors before the change and 0.8 after it.
 
 | Symbol | What it is |
 |--------|------------|
 | `V` | Refund requests per day, 800 |
 | `e` | Schema error rate — malformed or wrong-typed agent output |
-| `V x e` | Broken refunds per day reaching a customer or a support agent |
+| `V x e` | Expected schema errors per day |
 | `e_before / e_after` | The "30×" headline, a ratio of rates |
 
 **Walk one example.** Convert both rates into daily incident counts:
 
 ```
-  before   e = 0.03      800 x 0.03            =  24.0 broken refunds / day
-  after    e = 0.001     800 x 0.001           =   0.8 broken refunds / day
+  before   e = 0.03      800 x 0.03            =  24.0 schema errors / day
+  after    e = 0.001     800 x 0.001           =   0.8 schema errors / day
 
   avoided                24.0 - 0.8            =  23.2 / day
   ratio                  0.03 / 0.001          =  30x
@@ -438,20 +440,11 @@ Default 3. Configurable via `Agent(retries=N)`. On each retry, the validation er
     per incident avoided   $15.20 / 23.2       =  $0.66
 ```
 
-Sixty-six cents to prevent one wrong refund amount is the number that makes this system
-obviously worth running — a single refund issued in cents instead of dollars costs far more
-than that to detect, reverse, and apologize for. Note also that going from 24/day to 0.8/day
-crosses a qualitative threshold: below roughly one per day, incidents become individually
-investigable rather than a background rate someone triages in bulk.
+The example spends $0.66 per schema incident avoided. The estimate uses the reported schema error rates.
 
-**Why the type system, not the model, produced this.** The 30× did not come from a better
-LLM. It came from `amount` being an `int` of cents rather than a `float` of dollars, and
-`status` being a `Literal` rather than a `str` — constraints that make the historically most
-common bug *unrepresentable* rather than merely unlikely. Validation catches errors after
-they occur; a tight schema removes the state space in which they can occur, which is why the
-remaining 0.1% are genuine model mistakes rather than type confusion.
+**Refund amount validation.** The schema requires an integer number of cents. Both `49` and `4900` fit that field, but only `4900` represents a $49 refund. Check the amount and order against the billing record before applying a refund.
 
 **Lessons**:
-1. Tight Result schema (amount in cents as int, status as Literal) eliminated the largest class of historical bugs.
+1. The result schema checks types. A billing check must verify the amount and order.
 2. Dependency injection made it trivial to test against MockCRM in CI — zero real API calls in PRs.
 3. Logfire traces showed which tools were called on each refund — invaluable for audit compliance.

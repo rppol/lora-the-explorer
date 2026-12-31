@@ -30,7 +30,7 @@ At LLM scale the loop must additionally handle: gradient accumulation to simulat
 
 **Why it matters**: Every failure mode in LLM training — loss spikes, NaN gradients, OOM crashes, corrupted checkpoints — traces back to one of these four stages or the bookkeeping around them. Engineers who understand loop internals can diagnose a runaway training job in minutes; engineers who treat it as a black box lose days.
 
-**Key insight**: Gradient accumulation and large-batch training are *not* the same thing, but they produce mathematically equivalent gradients when implemented correctly. The classic bug is implementing accumulation incorrectly and accidentally scaling the effective learning rate by the accumulation factor, causing immediate loss explosion.
+**Key insight**: Gradient accumulation and large-batch training are *not* the same thing, but they produce mathematically equivalent gradients when implemented correctly. Without loss normalization, accumulation multiplies the gradient by the number of micro-steps before clipping.
 
 ---
 
@@ -58,7 +58,7 @@ At LLM scale the loop must additionally handle: gradient accumulation to simulat
 |----------|-----------|-----------------|----------------|---------------|-------------|
 | Single-GPU (LoRA/QLoRA) | 1 | ~65B (4-bit) | 24-80 GB | None | Consumer fine-tuning, experimentation |
 | DDP (Distributed Data Parallel) | 2-8 | Fits in single GPU | Full model per GPU | Gradient all-reduce (ring) | Model fits in memory, fastest multi-GPU setup |
-| FSDP (Fully Sharded Data Parallel) | 8-512 | 70B-405B | ~20 GB / GPU (70B on 8×H100) | All-gather forward, reduce-scatter backward | Large models that exceed single GPU memory |
+| FSDP (Fully Sharded Data Parallel) | 8-512 | 70B-405B | 17.5 GB / GPU for BF16 weights alone (70B on eight GPUs) | All-gather forward, reduce-scatter backward | Large models that exceed single GPU memory |
 | Tensor + Pipeline Parallelism | 512-16,384 | 405B-1T+ | Slice of layer | Point-to-point pipeline bubbles + tensor all-reduce | Pre-training at frontier scale |
 
 ### Mixed Precision Strategies
@@ -87,9 +87,7 @@ At LLM scale the loop must additionally handle: gradient accumulation to simulat
 
 Each micro-step (0 to `accum_steps-1`, e.g. 0..7 for `accum=8`) runs forward, loss,
 and backward but skips the optimizer update; dividing the loss by `accum_steps`
-before `backward()` is the critical step — skipping it silently scales the
-effective learning rate by `accum_steps` (see the broken-loop example in
-Section 6).
+before `backward()` keeps the accumulated gradient at the intended scale. Skipping division multiplies the gradient by `accum_steps` before clipping.
 
 ```mermaid
 flowchart LR
@@ -177,7 +175,7 @@ Loss spike detected at step 820:
         |                                |                          |
         |    rollback to step 500 <------|  [spike: loss 3x mean]   |
 
-After rollback: resume from step 500, skip bad data batch, continue
+Recovery target: restore scheduler and data position at step 500, then skip the bad batch
 ```
 
 ---
@@ -256,8 +254,7 @@ def build_fsdp_model(
 ```python
 # BROKEN: loss is NOT divided by gradient_accumulation_steps before backward.
 # Effect: each micro-step accumulates a full-magnitude gradient.
-# With accum_steps=8, the effective gradient is 8x larger than intended,
-# which is equivalent to multiplying the learning rate by 8.
+# With accum_steps=8, the sum is eight times the intended average before clipping.
 # Symptom: loss spikes to NaN within the first 50 steps.
 
 def train_broken(model, dataloader, optimizer, config):
@@ -265,7 +262,7 @@ def train_broken(model, dataloader, optimizer, config):
     for step, batch in enumerate(dataloader):
         output = model(**batch)
         loss = output.loss                   # full-magnitude loss
-        loss.backward()                      # accumulates 8x gradient
+        loss.backward()
         
         if (step + 1) % config.gradient_accumulation_steps == 0:
             torch.nn.utils.clip_grad_norm_(model.parameters(), config.clip_grad_norm)
@@ -431,6 +428,7 @@ class TrainingLoop:
 ```python
 import json
 import hashlib
+import pickle
 import shutil
 
 from torch.distributed.checkpoint.state_dict import (
@@ -531,26 +529,28 @@ class AsyncCheckpointManager:
         scheduler: LambdaLR,
     ) -> int:
         """Load the latest valid checkpoint; return the global step to resume from."""
-        checkpoints = sorted(self.checkpoint_dir.glob("step_*[0-9]"))
-        # Exclude .tmp directories
-        valid = [c for c in checkpoints if not c.name.endswith(".tmp")]
-        if not valid:
+        checkpoints = sorted(self.checkpoint_dir.glob("step_*[0-9]"), reverse=True)
+        if not checkpoints:
             return 0
 
-        latest = valid[-1]
-        meta_path = latest / "meta.json"
-        if not meta_path.exists():
-            print(f"[Checkpoint] No meta.json in {latest}, skipping.")
-            return 0
-
-        with open(meta_path) as f:
-            meta = json.load(f)
-
-        # Verify checksum before loading to detect mid-write corruption
-        actual_checksum = self._compute_checksum(latest / "model.pt")
-        if actual_checksum != meta.get("model_checksum", ""):
-            print(f"[Checkpoint] Checksum mismatch for {latest}. Skipping.")
-            return 0
+        for latest in checkpoints:
+            try:
+                with (latest / "meta.json").open() as f:
+                    meta = json.load(f)
+                step = meta["step"]
+                if not isinstance(step, int) or step < 0:
+                    raise ValueError("Invalid checkpoint step")
+                checksum = self._compute_checksum(latest / "model.pt")
+                if checksum == meta["model_checksum"]:
+                    model_state = torch.load(latest / "model.pt", map_location="cpu")
+                    optim_state = torch.load(latest / "optimizer.pt", map_location="cpu")
+                    break
+            except (OSError, ValueError, KeyError, TypeError,
+                    RuntimeError, EOFError, pickle.UnpicklingError):
+                pass
+            print(f"[Checkpoint] Failed validation: {latest}")
+        else:
+            raise RuntimeError("No checkpoint passed validation")
 
         # set_state_dict is the counterpart collective: it takes the full,
         # canonical-FQN dicts and reshards them onto this rank's local shards.
@@ -559,18 +559,19 @@ class AsyncCheckpointManager:
         set_state_dict(
             model,
             optimizer,
-            model_state_dict=torch.load(latest / "model.pt", map_location="cpu"),
-            optim_state_dict=torch.load(latest / "optimizer.pt", map_location="cpu"),
+            model_state_dict=model_state,
+            optim_state_dict=optim_state,
             options=StateDictOptions(full_state_dict=True),
         )
 
-        step = meta["step"]
         self.last_good_step = step
-        print(f"[Checkpoint] Resumed from step {step} (loss={meta['loss']:.4f})")
+        print(f"[Checkpoint] Resumed from step {step}")
         return step
 ```
 
 ### Loss Spike Detector
+
+The sample restores model and optimizer state and starts the data iterator over. For an exact resume, save and restore the scheduler and data position. To skip a bad batch, advance past it after restoring that position.
 
 ```python
 class LossSpikeDetector:
@@ -730,7 +731,7 @@ Written-bytes/day is the pre-rotation figure. Production runs retain only the la
 
 A team fine-tuning Llama-2-13B added gradient accumulation (steps=8) to fit the model in 40 GB A100 memory. They computed loss and called `loss.backward()` without dividing by 8. The training appeared to start normally — loss decreased from 2.3 to 1.8 in the first 30 steps. Then, at step 47, loss jumped to 18.2 and the run diverged to NaN by step 60.
 
-The root cause: without dividing by `gradient_accumulation_steps`, the gradients accumulated over 8 micro-steps are 8× larger than a single-step gradient with the same effective batch. This multiplies the effective learning rate by 8 — from 2×10^-5 to 1.6×10^-4, far past the stable threshold for 13B fine-tuning. The first 30 steps looked fine because the model was in a loss basin where even a large LR made progress; the instability only manifested when gradients pointed toward the basin wall.
+Without division, the loop sums eight micro-step gradients instead of averaging them. For an intended norm of 0.5, the sum has norm 4 before clipping and 1 after clipping. AdamW then scales the update using its moment estimates.
 
 Fix: divide loss by `gradient_accumulation_steps` immediately after computing it, before calling `.backward()`. This is the single most common training bug in custom loops.
 
@@ -742,7 +743,7 @@ Lesson: checkpoint frequency is not an engineering nicety. At scale, it is the p
 
 **Pitfall 3: FSDP + gradient checkpointing OOM**
 
-A team training a 70B model on 8× H100 (80 GB each) enabled both full FSDP sharding and PyTorch's `gradient_checkpointing_enable()`. Expected peak memory: ~20 GB (sharded 70B in bf16). Actual peak memory: 78 GB — nearly OOM.
+In a 70B example on eight 80 GB H100s, BF16 weight shards alone take 17.5 GB per GPU. If the model loads in FP32, the sample loop keeps FP32 parameter shards. With those and two FP32 AdamW moments, persistent state takes 105 GB per GPU before gradients and activations. The all-gather spike below applies after the persistent state fits.
 
 The interaction: during FSDP's backward pass, the all-gather materializes each group's full parameters (16 GB for a group of nine decoder layers, 1.75 GB each). Simultaneously, gradient checkpointing re-materializes activations for that same layer. Both events occur in the same backward hook, causing a ~32 GB spike for a single group. The team's first instinct — throttle the prefetch — was a no-op: throttling only bounds you to two consecutive groups co-resident, which is exactly the 32 GB they were already seeing.
 
@@ -784,7 +785,7 @@ Fix: write to a temp path, compute a SHA-256 checksum of the written file, store
 ## 12. Interview Questions with Answers
 
 **Q: Why must you divide loss by gradient_accumulation_steps before calling .backward(), not after?**
-Dividing before `.backward()` ensures each accumulated gradient is proportional to the loss for that micro-batch divided by the number of micro-batches — identical to what you'd get from a single forward pass on the combined batch. PyTorch's autograd scales all gradients by the scalar value of the tensor on which `.backward()` is called. If you accumulate 8 un-normalized losses and then divide only before the optimizer step (dividing the accumulated `.grad` tensors by 8), the effect is the same mathematically — but the standard and safe practice is to normalize the loss scalar before `.backward()` so the gradient magnitude is correct at all times, not just at the optimizer step. Dividing after is not a correctness bug per se, but dividing *never* (the most common mistake) is: with no division, the accumulated gradient is 8× too large, multiplying the effective LR by 8 and causing loss spikes.
+Dividing before `.backward()` ensures each accumulated gradient is proportional to the loss for that micro-batch divided by the number of micro-batches — identical to what you'd get from a single forward pass on the combined batch. PyTorch's autograd scales all gradients by the scalar value of the tensor on which `.backward()` is called. If you accumulate 8 un-normalized losses and then divide only before the optimizer step (dividing the accumulated `.grad` tensors by 8), the effect is the same mathematically — but the standard and safe practice is to normalize the loss scalar before `.backward()` so the gradient magnitude is correct at all times, not just at the optimizer step. Dividing after is not a correctness bug per se, but dividing *never* (the most common mistake) is: without division, the accumulated gradient is eight times the intended value before clipping.
 
 **Q: What is the relationship between FSDP and DeepSpeed ZeRO-3?**
 FSDP and ZeRO-3 implement the same mathematical strategy — shard model parameters, gradients, and optimizer states across all workers — but are different codebases. ZeRO-3 is part of the DeepSpeed library (Microsoft). FSDP is native to PyTorch. ZeRO-3 has more features (CPU offload via ZeRO-Infinity, NVMe offload), while FSDP is better integrated into the PyTorch ecosystem (no extra dependency, works seamlessly with `torch.compile`). For new projects, FSDP is preferred over DeepSpeed for simplicity. For extreme memory constraints (model larger than total GPU memory), ZeRO-Infinity's CPU offload is unmatched.
@@ -799,7 +800,7 @@ BF16 allocates 8 bits to the exponent (same as FP32) and 7 bits to the mantissa.
 Write the checkpoint to a temporary directory, then atomically rename it to the final path only after verifying integrity. An atomic rename (`os.rename` on the same filesystem, `shutil.move` across filesystems) is guaranteed by the OS to be an all-or-nothing operation — the final path either holds the complete checkpoint or does not exist. Additionally, compute a SHA-256 checksum of the model file after writing and store it in `meta.json`; verify this checksum on load before accepting the checkpoint. This two-layer protection (atomic rename + checksum) catches both preemption mid-write and filesystem corruption.
 
 **Q: What causes loss spikes during LLM training and how do you detect and recover?**
-Loss spikes have four common root causes: (1) a corrupt or anomalous training batch (very long sequence, malformed tokenization, extreme token frequency imbalance); (2) a gradient accumulation normalization bug causing an effective LR spike; (3) learning rate too high for the current loss basin; (4) NaN propagation from a previous step reaching full magnitude. Detection: maintain a rolling mean of loss over the last 50 steps; flag any step where `current_loss > 3.0 × rolling_mean` as a spike. Recovery: roll back to the last valid checkpoint, skip the offending batch (or reshuffle the data order), and resume. For chronic spikes, lower the peak LR by 20-30% or increase warmup steps.
+Loss spikes have four common root causes: (1) a corrupt or anomalous training batch (very long sequence, malformed tokenization, extreme token frequency imbalance); (2) missing loss normalization before gradient accumulation; (3) learning rate too high for the current loss basin; (4) NaN propagation from a previous step reaching full magnitude. Detection: maintain a rolling mean of loss over up to the last 50 steps, after ten have accumulated; flag any step where `current_loss > 3.0 × rolling_mean` as a spike. Recovery: roll back to the last valid checkpoint, skip the offending batch (or reshuffle the data order), and resume. For chronic spikes, lower the peak LR by 20-30% or increase warmup steps.
 
 **Q: How do you debug an OOM crash when using FSDP and gradient checkpointing together?**
 Profile peak memory per layer using `torch.cuda.memory_stats()` immediately before and after each FSDP unit's forward and backward. The spike almost always coincides with the all-gather materializing a large group at the same time gradient checkpointing re-materializes activations for the same group. Fix in order of preference: (1) call `fully_shard` once per decoder layer, so that one group is one layer; (2) switch from full gradient checkpointing to selective checkpointing (attention layers only, skip FFN); (3) reduce micro-batch sequence length by 25% and compensate with more accumulation steps. Concrete numbers: one decoder layer of a 70B model with 80 layers has 0.875B parameters, 1.75 GB in BF16. A group of nine such layers is ~16 GB, and two groups in memory at once are ~32 GB on top of the shards and activations.
@@ -832,7 +833,7 @@ With `ShardingStrategy.FULL_SHARD`, FSDP shards parameters, gradients, and optim
 
 ## 13. Best Practices
 
-1. **Divide loss by gradient_accumulation_steps immediately after computing it, before calling .backward().** Do not divide after accumulation or never. The gradient accumulates proportional to the loss scalar at the time `.backward()` is called; normalizing later is too late to prevent an 8× effective LR spike with accumulation=8.
+1. **Divide loss by gradient_accumulation_steps immediately after computing it, before calling .backward().** If you divide the accumulated gradients instead, do it before clipping and the optimizer step.
 
 2. **Use atomic checkpoint writes: write to a `.tmp` path, verify checksum, then rename.** An OS-level rename on the same filesystem is atomic; the final checkpoint path is either fully valid or absent. Never overwrite the existing checkpoint in place — a preempted spot instance mid-write corrupts the only valid save.
 
@@ -860,7 +861,7 @@ With `ShardingStrategy.FULL_SHARD`, FSDP shards parameters, gradients, and optim
 
 A production fine-tuning platform serving enterprise customers needs to fine-tune models from 7B to 70B on customer-supplied data with guaranteed job completion despite hardware failures. The platform runs on AWS spot instances (60% cost reduction vs on-demand) across p4d.24xlarge nodes (8× A100 80 GB each). Jobs are dispatched via a control plane that provisions a cluster, copies the base model checkpoint to shared NFS, and launches training with `torchrun --nproc_per_node=8`.
 
-The training loop uses FSDP with `FULL_SHARD` and the `AsyncCheckpointManager` described in Section 6. On spot preemption (AWS signals 2 minutes before reclamation), a SIGTERM handler triggers `save_checkpoint_async` immediately, waits for the background thread to complete (typically 45 seconds for a 70B checkpoint to NFS), and exits cleanly. The cluster coordinator detects the terminated job, provisions replacement nodes, and resumes from the last valid checkpoint — recovering within 8-12 minutes of preemption. The `LossSpikeDetector` with threshold=3.0 and window=50 catches gradient accumulation bugs introduced by customer-supplied training scripts before they waste more than 50 steps of compute. On spike detection, the job manager pages on-call and rolls back automatically.
+The training loop uses FSDP with `FULL_SHARD` and the `AsyncCheckpointManager` described in Section 6. On spot preemption (AWS signals 2 minutes before reclamation), a SIGTERM handler triggers `save_checkpoint_async` immediately, waits for the background thread to complete (typically 45 seconds for a 70B checkpoint to NFS), and exits cleanly. The cluster coordinator detects the terminated job, provisions replacement nodes, and resumes from the last valid checkpoint — recovering within 8-12 minutes of preemption. The `LossSpikeDetector` compares each loss with three times the mean of up to 50 prior steps, once ten have accumulated. On spike detection, the job manager pages on-call and rolls back automatically.
 
 ### design_chatgpt — RLHF Training Loop: Reward Model and PPO Policy Update
 

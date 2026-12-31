@@ -139,12 +139,12 @@ classDiagram
 ### 1. Strategy — `CodeGenerator`
 **Why**: The code scheme is the most debated choice in this problem, and teams change it (sequential codes leak volume; hashes collide; random codes need a lookup). The service should not care.
 
-**How**: `generate(longUrl, attempt)` returns a candidate. `attempt` starts at 0 and grows on each collision, which matters only for deterministic schemes: `HashGenerator` hashes `longUrl + "#" + attempt`, so a collision produces a different candidate on the retry. Counter generators ignore it, because they never repeat.
+**How**: `generate(longUrl, attempt)` returns a candidate. `attempt` starts at 0 and grows on each collision, which matters only for deterministic schemes: `HashGenerator` hashes `longUrl + "#" + attempt`. A retry changes the input, but the resulting short code can repeat. Counter generators use the next ID for each call.
 
 | Generator | Code for id 1 | Collisions | Reveals volume | Needs coordination |
 |-----------|---------------|------------|----------------|--------------------|
-| `CounterGenerator` | `0000001` | never | yes, codes are sequential | a shared counter or id blocks |
-| `ScrambledCounterGenerator` | `015FTGn` | never (bijection) | not to a casual reader | same as counter |
+| `CounterGenerator` | `0000001` | possible with aliases | yes, codes are sequential | a shared counter or id blocks |
+| `ScrambledCounterGenerator` | `015FTGn` | possible with aliases | not to a casual reader | same as counter |
 | `HashGenerator` (7 chars) | depends on URL | birthday-bound, retried | no | none |
 | Random 7 chars | random | birthday-bound, retried | no | none |
 
@@ -174,8 +174,8 @@ classDiagram
 |----------|-------------|---------------|
 | 7 Base62 characters | 6 characters, or Base64 | 62^7 = 3,521,614,606,208 codes; 62^6 = 56,800,235,584. Base64's `+` and `/` need URL escaping, and `-`/`_` variants look like typos when read aloud |
 | Uniqueness enforced by `saveIfAbsent` | `exists(code)` then `save` | Check-then-insert races: two threads both see "free" and both insert. An atomic insert-if-absent (a unique index) cannot |
-| Counter ids in blocks of 1,000 per instance | One shared counter call per link | One coordination round-trip per 1,000 links instead of per link. A crash wastes at most 999 ids, which is nothing against 3.5 trillion |
-| Scramble by `(id * P) mod 62^7`, P prime and coprime to 62 | Random codes with a uniqueness lookup | Multiplication by a number coprime to the modulus is a bijection: no collisions, no lookup, and codes no longer count upward. It is obfuscation, not security (see the Q&A) |
+| Counter ids in blocks of 1,000 per instance | One shared counter call per link | One coordination round-trip per 1,000 links instead of per link. A crash can skip up to 1,000 IDs |
+| Scramble by `(id * P) mod 62^7`, P prime and coprime to 62 | Random codes with a uniqueness lookup | Multiplication by a number coprime to the modulus is a bijection. Distinct IDs within the code space give distinct generated codes. The atomic insert still checks for aliases. It is obfuscation, not security (see the Q&A) |
 | Dedup by (owner, URL) for links without TTL | Global dedup by URL | Two owners need separate click counts and separate deletion rights. A link with a TTL is never deduplicated, so an expiring campaign link cannot hand back a permanent one |
 | `302` by default | `301` | A `301` is heuristically cacheable by browsers (RFC 9110), so repeat clicks may never reach the service and are never counted. `302` keeps every click visible at the cost of more traffic |
 | Expired link returns `410 Gone` | `404 Not Found` | `410` tells the client the link existed and ended, which support teams and crawlers treat differently from a typo |
@@ -203,7 +203,7 @@ flowchart LR
     class D,E,G,H train
 ```
 
-*Green schemes never collide; red schemes collide at the birthday bound and depend on the repository's atomic insert plus a retry.*
+*The counter schemes give distinct generated codes within the code space. Aliases share that space, so every scheme needs the atomic insert.*
 
 ---
 
@@ -238,7 +238,7 @@ sequenceDiagram
     S-->>H: ShortUrl
 ```
 
-*The repository is consulted for uniqueness on every path. The loop exits on the first successful insert; with a counter it never iterates twice unless an alias already took that exact code.*
+*The repository checks uniqueness on every path. The loop stops at the first successful insert or when the attempt limit runs out. An alias can take a code before the counter issues it.*
 
 ### `resolve(code)`
 
@@ -371,7 +371,7 @@ Section 3's codes still start `01`, `02`, `03` because `P` is only about 2.8 x 1
 | Concurrency | "Two users request alias `black-friday` in the same millisecond" | `if (!exists(alias)) save(alias)` lets both pass | `saveIfAbsent` is one atomic `putIfAbsent`; demo section 9 has 1 winner of 8 |
 | Concurrency | "8 threads share one generator" | `next++` on a plain `long` loses increments and repeats ids | `nextId()` is `synchronized` around the block refill and increment; an `AtomicLong` works for a single unbounded counter |
 | Multi-instance | "Run 10 instances" | Each instance's in-memory counter starts at 1: every instance issues `0000001` | All instances draw blocks from one shared allocator; demo section 8 writes 80,000 links from 2 instances with 0 collisions |
-| Multi-instance | "An instance crashes holding a block" | Nothing breaks; ids in its unused block are skipped | Accept the gap (at most 999 ids per crash); never try to return ids, which would need coordination |
+| Multi-instance | "An instance crashes holding a block" | The allocator skips its remaining IDs | Accept gaps of up to 1,000 IDs per crash |
 | Persistence | "Store links in a database" | Retry loop assumes `saveIfAbsent` is atomic; a read-then-write DAO is not | Back it with a unique index on `code` and `INSERT ... ON CONFLICT DO NOTHING` |
 | Persistence | "Restart: does the counter restart at 1?" | An in-memory counter resets and re-issues every code | The allocator's `next` lives in durable storage, advanced before a block is handed out |
 | Persistence | "Owner dedup under concurrency" | Two concurrent `shorten` calls for the same owner and URL can create two codes | Accept it (both redirect correctly), or add a unique index on `(owner, url_hash)` and return the existing row on conflict |
@@ -393,16 +393,16 @@ synchronized long nextId() {
 }
 ```
 
-The broken form is not caught by uniqueness, because `saveIfAbsent` rejects the duplicate and the retry loop asks for a fresh id. It shows up as a `collisions` counter that is non-zero for a scheme that should never collide, which is why the demo prints it.
+The broken form is not caught by uniqueness, because `saveIfAbsent` rejects the duplicate and the retry loop asks for a fresh id. The demo uses no aliases for this test, so a nonzero `collisions` count exposes duplicate generated codes.
 
 ---
 
 ## Interview Questions with Answers
 
 **Q: Counter plus Base62 or hash of the URL: which do you pick and why?**
-**Short:** Counter plus Base62 when instances can share an id allocator: it never collides and needs no lookup before insert.
+**Short:** A shared counter produces distinct generated codes within the code space, and the atomic insert catches any occupied alias.
 
-A counter produces each id once, so with a shared allocator the code is unique by construction and every insert succeeds on the first try (0 collisions for 80,000 links in demo section 8). A hash needs no coordination and gives the same code for the same URL everywhere, but truncated to 7 characters it collides at the birthday bound, so every insert needs a uniqueness check and a retry. Choose the hash only when instances cannot coordinate at all. Either way, keep the repository's atomic insert, because aliases can still collide.
+A shared counter issues each ID once, so generated codes differ within the code space. Demo section 8 stores 80,000 links with zero collisions. An alias can still block a generated code, so the service tries the next ID. The hash strategy needs no shared ID allocator. At seven characters, distinct inputs can give the same code. Both strategies use the atomic insert and retry if the code is occupied.
 
 **Q: How many characters should a code have?**
 **Short:** Seven Base62 characters give 3.52 trillion codes; six give 56.8 billion. Size it from links per year times retention.
@@ -417,7 +417,7 @@ A counter produces each id once, so with a shared allocator the code is unique b
 **Q: A plain counter makes codes `0000001`, `0000002`. What is wrong with that, and how do you fix it?**
 **Short:** Sequential codes reveal link volume and let anyone enumerate links; scramble the id with a bijection before encoding.
 
-Anyone can shorten two links an hour apart and subtract to learn your creation rate, and anyone can iterate codes to scrape every link, including ones meant to be unlisted. `ScrambledCounterGenerator` computes `(id * P) mod 62^7` with P coprime to 62^7, which is a bijection on the space: still collision-free, no lookup, and consecutive ids no longer produce consecutive codes. Unlisted content still needs real access control, because scrambling only stops casual enumeration.
+Anyone can shorten two links an hour apart and subtract to learn your creation rate, and anyone can iterate codes to scrape every link, including ones meant to be unlisted. `ScrambledCounterGenerator` computes `(id * P) mod 62^7` with P coprime to 62^7, which maps each ID in the code space to a distinct code. The atomic insert still checks for aliases. Unlisted content still needs real access control, because scrambling only stops casual enumeration.
 
 **Q: Is the scrambled code secure against enumeration?**
 **Short:** No. Two consecutive codes reveal P, after which every code can be predicted; it is obfuscation, not cryptography.
@@ -427,12 +427,12 @@ Decode two codes created one after the other and subtract: the difference is P m
 **Q: How do several instances generate codes without colliding and without calling a counter service per link?**
 **Short:** Each instance claims a block of ids (1,000 here) from a shared allocator and hands them out locally until the block is used.
 
-`IdBlockAllocator.claim()` is the only shared operation; in a database it is one `UPDATE ... RETURNING` that advances a counter row by 1,000. Between claims, `CounterGenerator.nextId()` is a local increment. Demo section 8 runs two instances on 8 threads, 80,000 links, 80 claims and 0 collisions. If an instance crashes, its unused ids are skipped; at most 999 per crash, which is irrelevant against 3.5 trillion codes.
+`IdBlockAllocator.claim()` is the only shared operation; in a database it is one `UPDATE ... RETURNING` that advances a counter row by 1,000. Between claims, `CounterGenerator.nextId()` is a local increment. Demo section 8 runs two instances on 8 threads, 80,000 links, 80 claims and 0 collisions. A crash can skip up to 1,000 IDs if the instance stops after claiming a block and before using its first ID.
 
 **Q: How do you handle hash collisions?**
 **Short:** On a failed insert, retry with a salted input (URL plus attempt number) until an insert succeeds or the attempt budget runs out.
 
-`HashGenerator` hashes `longUrl + "#" + attempt`, so attempt 1 yields a different candidate than attempt 0, and `shorten` loops until `saveIfAbsent` returns true. Demo section 6 squeezes 200 URLs into a 2-character space of 3,844 codes and retries 4 collisions, close to the birthday estimate of n^2 / 2N = 5.2. In a real 7-character space collisions are rare, but the loop still has to exist, with a cap and an alarm on its rate.
+`HashGenerator` changes the input on each attempt. The short code can still repeat. `shorten` returns when `saveIfAbsent` succeeds and throws if it uses all attempts. Demo section 6 squeezes 200 URLs into a 2-character space of 3,844 codes and retries 4 collisions, close to the birthday estimate of n^2 / 2N = 5.2. In a real 7-character space collisions are rare, but the loop still has to exist, with a cap and an alarm on its rate.
 
 **Q: The same user shortens the same URL twice. Same code or a new one?**
 **Short:** The same code for the same owner and no TTL; different owners and expiring links get their own codes.
@@ -475,6 +475,6 @@ A code's target is fixed at creation, and expiry is checked on every resolve, so
 `resolve` notifies `RedirectListener`s; `ClickCounter` does a `LongAdder.increment()`, which avoids contention between threads on the same hot code. A database `UPDATE links SET clicks = clicks + 1` on every redirect turns the hottest link into the hottest row lock in the system. In production the listener publishes an event and returns; aggregation happens downstream, and the redirect latency does not depend on analytics health.
 
 **Q: Why not use a UUID as the code?**
-**Short:** A UUID is 128 bits, which is 22 Base62 characters; the point of the service is a short code, and 7 characters already give 3.5 trillion.
+**Short:** A full UUID can take 22 Base62 characters, while seven characters give about 3.5 trillion codes.
 
-RFC 9562 (May 2024, which obsoletes RFC 4122) defines UUIDs as 128-bit values; version 4 is random. A UUID removes all coordination and collisions, but at 22 characters it is not short. Truncating it to 7 characters gives the same birthday-bound collisions as a hash. UUIDs are the right choice for internal ids, such as the row's primary key, and the wrong one for the public code.
+RFC 9562 defines UUIDs as 128-bit values. Version 4 can generate IDs independently, and two draws can still produce the same ID. A full UUID can take 22 Base62 characters. Truncating it to 7 characters gives the same birthday-bound collisions as a hash. UUIDs are the right choice for internal ids, such as the row's primary key, and the wrong one for the public code.

@@ -42,7 +42,7 @@ An instruction-tuning run is defined by four choices: which prompt template it s
 | Mistral | `[INST] ... [/INST]` inside `<s>...</s>` | No | Mistral family; the thinnest frame, no per-turn headers |
 | Alpaca | Plain-text `### Instruction:` / `### Response:` headers | No | Legacy; still seen in older datasets, now uncommon |
 
-The framing overhead differs by only ~13 tokens per example between the thinnest and thickest — real but small (about 125K tokens over a 4,800-example, 2-epoch run). The reason to care is correctness, not cost.
+The Mistral and Alpaca examples differ by about 22 frame slots per example, or 211,200 slots across two epochs of 4,800 examples.
 
 **Data-source strategies.** These are the four ways production instruction datasets actually get built.
 
@@ -53,7 +53,7 @@ The framing overhead differs by only ~13 tokens per example between the thinnest
 | Community aggregation | OpenHermes 2.5 | 1M+ | Diversity across many task types beats repetitive domain data |
 | Multi-round production pipeline | LLaMA-3-Instruct | Undisclosed | SFT rounds interleaved with rejection sampling and DPO; explicit safety data |
 
-The LIMA finding is the one that reorders intuitions: a 4,800-example curated set scored 4.3 on physician rating where 50,000 unfiltered synthetic examples scored 3.8. Past the ~1-5K needed to teach the format, extra noisy examples add gradient noise, not skill.
+In the healthcare case example, 4,800 curated examples scored 4.3 on physician ratings and 50,000 unfiltered synthetic examples scored 3.8. LIMA separately tests a curated set of 1,000 examples.
 
 **Dataset-size and epoch tiers.**
 
@@ -68,10 +68,10 @@ Epochs pair with this: 1 underfits small sets, 2-3 is the sweet spot for nearly 
 
 **Batching strategy.**
 
-| Strategy | GPU utilization | Cost | Applies when |
+| Strategy | Share of slots with real tokens | Cost | Applies when |
 |----------|-----------------|------|--------------|
-| Padded (`packing=False`) | ~12-20% on short examples | Wasted compute on padding slots | Debugging; step-indexed settings already tuned |
-| Packed (`packing=True`, `bfd`) | ~98% | Step count drops by `max_length / avg example length` | Almost always — but recompute every step-indexed setting |
+| Padded (`packing=False`) | ~12-20% on short examples padded to `max_length` | Wasted compute on padding slots | Debugging; step-indexed settings already tuned |
+| Packed (`packing=True`, `bfd`) | ~98% | Step count drops by up to `max_length / avg example length` | Almost always — but recompute every step-indexed setting |
 
 Two invariants cut across all four axes and are non-negotiable regardless of which cells you pick: **label masking**, so loss is computed only on response tokens, and a correctly emitted **terminator token**, without which the tuned model never stops generating.
 
@@ -277,14 +277,14 @@ Now the same forward pass with masking forgotten — every position counted, den
   unmasked (wrong)   sum = 1.746 + 12.311 = 14.058   N = 10   loss = 14.058 / 10 = 1.406
 
   0.349  ->  1.406      the reported loss is 4.03x higher
-  instruction tokens contribute 12.311 / 14.058 = 87.6% of the total gradient signal
+  instruction tokens contribute 12.311 / 14.058 = 87.6% of the loss sum
 ```
 
 **What breaks, precisely.** Two separate failures, and the second is the dangerous one.
 
 First, the number lies. Loss jumps from 0.349 to 1.406 and *stays high forever*, because instruction tokens are genuinely unpredictable — the model cannot know a user will ask about French translation. You will read that plateau as "the model isn't learning" and burn epochs chasing it.
 
-Second, and worse: 87.6% of the gradient is now spent teaching the model to generate instructions. It is being optimized to produce `<|begin_of_text|><|start_header_id|>user...` — which is exactly the reported symptom, a fine-tuned model whose responses begin with prompt template tokens. The response, the only thing you wanted to teach, contributes 12.4% of the signal.
+The unmasked objective trains on instruction tokens as well as responses. Their loss share is 87.6%. The correct-token logit gradient magnitude is about 77% instruction-side in this example. Neither figure measures the share of gradients on model weights.
 
 Note that the ratio depends on the mix: this example is half instruction, half response. A short instruction with a long response dilutes the damage; a long document in the instruction with a one-line answer makes it near-total. That is why the fix is verification, not intuition — print `labels` beside `input_ids` for the first few examples and confirm the `-100` boundary sits exactly where the response begins.
 
@@ -449,7 +449,7 @@ trainer = SFTTrainer(
 trainer.train()
 ```
 
-**Stated plainly.** "Two batch-size knobs multiply into one effective batch, and that effective batch times the sequence length is how many tokens each optimizer step actually consumes."
+**Stated plainly.** The effective batch times the sequence limit gives a token capacity per step. Actual token count depends on the sequence lengths in that batch.
 
 Nearly every SFT config quantity derives from one chain: examples to tokens, tokens to steps, steps to warmup. Getting the chain wrong is how people ship runs whose eval callbacks never fire.
 
@@ -458,15 +458,15 @@ Nearly every SFT config quantity derives from one chain: examples to tokens, tok
 | `per_device_train_batch_size` | Sequences per forward pass, 4 — bounded by GPU memory |
 | `gradient_accumulation_steps` | Forward passes accumulated before one optimizer update, 8 |
 | effective batch | `4 × 8 = 32` sequences per weight update |
-| `max_length` | 2048 — every sequence is this long once packed or padded |
-| tokens per step | `effective batch × max_length` |
+| `max_length` | Maximum length of a training sequence or packed row, here 2,048 |
+| Maximum tokens per step | `effective batch × max_length` |
 | `num_train_epochs` | 2 — how many times the dataset is traversed |
 | `warmup_ratio` | 0.03 — fraction of total steps spent ramping the learning rate up |
 
 **Walk one example.** The Section 14 case study's dataset (4,800 examples after filtering) through this exact config, at two plausible average example lengths:
 
 ```
-  tokens per optimizer step  =  32 x 2048  =  65,536
+  maximum tokens per optimizer step =  32 x 2048  =  65,536
 
                              avg 400 tok/ex        avg 800 tok/ex
   tokens per epoch           4,800 x 400            4,800 x 800
@@ -477,7 +477,7 @@ Nearly every SFT config quantity derives from one chain: examples to tokens, tok
   warmup = 0.03 x steps    =      1.8  ->  2      =      3.5  ->  4
 ```
 
-**The trap this arithmetic exposes.** The case study sets `eval_steps=200`, `save_steps=200`, and `load_best_model_at_end=True` with `metric_for_best_model="eval_loss"`. The whole run is 59 to 118 steps. **The evaluation callback never fires once**, no step-checkpoint is ever written, and "load best model at end" has no evaluations to choose between — it falls back to the final model. Always compute your step count before setting `eval_steps`; a good rule is 10 to 20 evals per run, which here means `eval_steps=5` or `10`, not 200. (A second, louder trap sits next to it: `load_best_model_at_end=True` raises `ValueError` outright unless `eval_strategy` and `save_strategy` match — the default `eval_strategy="no"` means `eval_steps` alone does nothing.)
+With the default `eval_strategy="no"` and step-based saving, `load_best_model_at_end=True` fails strategy validation. The case study sets both strategies to `steps`. Its estimated 59 to 118 updates still fall short of the 200-step evaluation interval. Set evaluation and save intervals for the actual packed run length.
 
 The warmup row has the same problem in miniature: a 3% ratio on a 59-step run gives a **2-step** warmup. Warmup exists to stop the first few updates from destabilizing the optimizer's moment estimates, and two steps barely does that. On short SFT runs, set warmup by absolute step count (20 to 50 steps) rather than by ratio.
 
@@ -485,19 +485,18 @@ The warmup row has the same problem in miniature: a 3% ratio on a 59-step run gi
 
 ### 6.5 Sequence Packing
 
-Pack short examples into full-length sequences to maximize GPU utilization:
+Pack short examples into full-length sequences to fill more token slots:
 
 ```
-Without packing (inefficient):
+Without packing, with every row padded to max_length:
   Example 1: 200 tokens → padded to 2048 tokens (1848 padding tokens wasted)
   Example 2: 300 tokens → padded to 2048 tokens (1748 padding tokens wasted)
-  GPU utilization: ~12% for these two examples
+  Real tokens / slots: ~12% for these two examples
 
 With packing:
   [Example 1: 200 tokens][Example 2: 300 tokens][Example 3: 400 tokens]
   [Example 4: 600 tokens][Example 5: 500 tokens]  = 2000 tokens total
-  Padded to 2048: 48 padding tokens
-  GPU utilization: ~98%
+  Fill: about 98% of the 2,048-token limit. Padding-free execution processes 2,000 tokens.
 
 Implementation:
   SFTConfig(packing=True) in TRL handles this automatically
@@ -512,24 +511,22 @@ Caution: packing combines multiple examples in one sequence
   SFTTrainer handles this correctly; manual implementations must be careful
 ```
 
-**Put simply.** "You pay for 2048 token slots whether or not you fill them, so stop shipping half-empty sequences."
-
-Attention cost is set by `max_length`, not by how much real content sits inside it. A padded slot consumes the same compute as a real token and teaches the model nothing. Utilization is therefore just `real tokens / allocated slots`.
+Padding-free execution processes the real tokens in each row. For fixed-length padded batches, compare real tokens with allocated slots to estimate packing efficiency.
 
 | Symbol | What it is |
 |--------|------------|
-| `max_length` | 2048 — the slot budget every sequence occupies regardless of content |
+| `max_length` | Upper limit of 2,048 tokens per packed row |
 | real tokens | Actual example content in a sequence |
 | padding tokens | Slots filled to reach 2048; compute is spent, nothing is learned |
-| GPU utilization | `real tokens / (num_sequences × 2048)` |
-| `packing_strategy="bfd"` | The TRL packer that concatenates examples to fill 2048 exactly |
+| utilization | Share of slots with real tokens: `real tokens / (num_sequences × 2048)` |
+| `packing_strategy="bfd"` | The TRL packer that groups examples up to the row limit |
 
 **Walk one example.** The five examples from the block above (200, 300, 400, 600, 500 tokens), costed both ways:
 
 ```
   real content = 200 + 300 + 400 + 600 + 500 = 2,000 tokens
 
-  WITHOUT packing -- one example per sequence
+  WITHOUT packing -- one example per sequence, padded to 2048
     sequences          5
     slots allocated    5 x 2048          = 10,240
     padding             10,240 - 2,000   =  8,240   (80.5% wasted)
@@ -704,8 +701,8 @@ A: Label masking ensures the model only learns to generate responses, not to rec
 A: Both have distinct tradeoffs. Human-annotated data: highest quality (experts write genuinely good responses); most expensive ($5-50 per example, depending on complexity); small scale (1K-50K examples is typical). Synthetic data (GPT-4 generated): cheap ($0.01-0.10 per example); scalable to millions; risk of hallucinations, biases, and style artifacts from the teacher model. Best practice: use GPT-4 to generate 50K-500K synthetic examples, then apply quality filtering (remove short, inconsistent, or harmful examples), and supplement with 1K-5K human-annotated examples for quality anchoring. For production models: human examples in the training mix significantly improve real-world quality even at <5% of the dataset.
 
 **Q: What is sequence packing and why does it improve training efficiency?**
-**Short:** Sequence packing fills one training sequence with several short examples using a masked attention boundary, raising GPU utilization from under 30% to over 90%.
-A: Sequence packing combines multiple short examples into a single sequence of the model's maximum length (e.g., 2048 tokens). Without packing, each example occupies a full sequence with padding — a 200-token example in a 2048-token sequence wastes 90% of compute on attention over padding tokens. With packing, 5-8 short examples fill one sequence: GPU utilization increases from ~10-30% to 90%+, reducing training time proportionally. Critical requirement: an attention mask must prevent examples from attending to each other — example 1 should not influence example 2 in the same packed sequence. TRL's SFTTrainer with `packing=True` handles this correctly. Warning: attention masks in packed sequences must be carefully validated; incorrect implementation can contaminate learning across examples.
+**Short:** Sequence packing fills one training sequence with several short examples using a masked attention boundary, raising the share of slots with real tokens from under 30% to over 90%.
+A: Sequence packing combines short examples within a row limit such as 2,048 tokens. Without packing, the data collator pads each batch, often to its longest example. With fixed padding to 2048, a 200-token example leaves 90% of its slots as padding. With packing, 5-8 short examples fill one sequence: the share of slots with real tokens rises from ~10-30% to 90%+ against fixed padding, which cuts the number of steps. Critical requirement: an attention mask must prevent examples from attending to each other — example 1 should not influence example 2 in the same packed sequence. TRL's SFTTrainer with `packing=True` handles this correctly. Warning: attention masks in packed sequences must be carefully validated; incorrect implementation can contaminate learning across examples.
 
 **Q: How do you curate high-quality instruction tuning data?**
 **Short:** Curating instruction data means diversifying sources, filtering the lowest-scoring 20-30% of responses, deduplicating near-identical instructions, and reviewing for safety.

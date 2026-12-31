@@ -324,7 +324,7 @@ The hash function distributes keys pseudo-randomly across shards, achieving unif
 
 **In plain terms.** "Scramble the key into a big meaningless number, then ask which of the N shards that number falls into."
 
-The hash step is what earns the uniformity. Without it, `user_id % 4` would still split into four groups, but any structure in how IDs are assigned (sequential signup, region-prefixed IDs, batch-imported blocks) survives the modulo and reappears as a lopsided shard. Hashing first destroys that structure so the modulo has nothing left to correlate with.
+Consecutive IDs round-robin under `user_id % 4`. Patterns that favor some remainders, such as IDs that are all multiples of four, can skew the shards. Use a hash that spreads the workload's key patterns evenly across the shard count.
 
 | Symbol | What it is |
 |--------|------------|
@@ -622,9 +622,7 @@ flowchart LR
     class s1,s2,s3 shard
 ```
 
-The shard key is the only thing that lets the router avoid fanning out. A query that does not
-carry it becomes a scatter-gather across every shard (§6), which is why shard-key choice and
-query patterns have to be designed together. Sharding and replication are orthogonal: each
+The shard key lets the router select a shard directly. Queries without it need a lookup such as a global index or a scatter-gather across shards (§6). Sharding and replication are orthogonal: each
 shard is independently replicated for availability.
 
 ### A Split, Step by Step
@@ -935,8 +933,9 @@ Salting is a deliberate trade: it converts a write hotspot into a read fan-out. 
     read amplification   = 100x
 
   Note the ceiling: the write relief can never beat 1 / num_shards.
-  Raising num_splits from 100 to 1000 still leaves each shard 25% --
-  it only makes the read fan-out 10x worse.
+  With 1000 splits and even placement, each shard still gets 25%.
+  If one shard gets 260 of the 1000 sub-keys, it gets 26%.
+  The read path fans out to ten times as many keys.
 ```
 
 <!-- clip one-key-fills-one-shard -->
@@ -1263,9 +1262,9 @@ A: Fan-out-on-write turns one write into roughly 250,000 writes per shard — 1M
 A: Directory-based sharding trades routing simplicity for placement flexibility: any entity can move to any shard, at the cost of a lookup on every request's path. Hash- and range-based sharding compute the shard from the key itself with no external state, so there's nothing extra to keep available or consistent; a directory-based router, by contrast, becomes a single point of failure and a potential bottleneck unless it's cached and made highly available itself. The payoff is real: a directory lets you rebalance a hot entity onto its own dedicated shard, or migrate a tenant, without changing a formula that every other key also depends on — exactly what the case study's logical-shard-to-host mapping and the module's directory-based approach both exploit. Cache directory entries aggressively — the case study's shard-lookup cache runs at a 99.97% hit rate — so the common case avoids the extra network hop entirely.
 
 **Q: Why did Instagram embed the shard ID inside the photo ID itself instead of always doing a directory lookup?**
-**Short:** Instagram embeds the shard ID in the photo ID itself, letting a bit-shift replace a directory lookup on reads.
+**Short:** The photo ID gives the logical shard directly, and the shard map resolves it to a physical host.
 
-A: Embedding the shard ID lets you route a request to the correct shard using only the ID you already have, with no extra database or cache lookup required. Instagram's 64-bit scheme packs 41 bits of timestamp, 13 bits of shard ID, and 10 bits of per-shard sequence into every photo_id, so recovering the shard is a pure bit-shift operation — given a photo_id from a permalink URL, you know its shard instantly. This only works because the shard_id is embedded at write time from a value that's already being computed (`user_id % 1000`), and it trades away the flexibility of a pure directory lookup: since the shard is baked into the ID forever, moving that entity to a different logical shard later is no longer possible without changing its ID. Reach for an embedded-ID scheme when reads by ID (not by owning entity) are common and you want to eliminate the lookup hop; keep a separate directory when entities need to migrate shards over their lifetime.
+A: Embedding the shard ID lets the router compute the logical shard from the ID. The router still checks the logical-to-physical shard map. Instagram's 64-bit scheme packs 41 bits of timestamp, 13 bits of shard ID, and 10 bits of per-shard sequence into every photo_id, so recovering the shard is a pure bit-shift operation — given a photo_id from a permalink URL, you know its shard instantly. This only works because the shard_id is embedded at write time from a value that's already being computed (`user_id % 1000`), and it trades away the flexibility of a pure directory lookup: since the shard is baked into the ID forever, moving that entity to a different logical shard later is no longer possible without changing its ID. Reach for an embedded-ID scheme when reads by ID (not by owning entity) are common and you want to eliminate the lookup hop; keep a separate directory when entities need to migrate shards over their lifetime.
 
 **Q: In a sharded database, what is the difference between a local and a global secondary index?**
 **Short:** A local secondary index still scatters lookups across shards; a global index removes the scatter but makes writes cross-shard.
@@ -1430,7 +1429,7 @@ flowchart LR
 
 5. **Lookup table cached in Redis with 1-day TTL** — Avoids hitting a single config DB on every request. Resharding events write through to Redis and invalidate stale entries.
 
-6. **Pre-generated ID with embedded shard hint** — Instagram's 64-bit ID scheme: 41 bits timestamp + 13 bits shard_id + 10 bits sequence. The shard_id is embedded in the photo_id so given a photo_id you can route to the correct shard without a lookup.
+6. **Pre-generated ID with embedded shard hint** — Instagram's 64-bit ID scheme: 41 bits timestamp + 13 bits shard_id + 10 bits sequence. The shard_id is embedded in the photo_id so given a photo_id you can compute the logical shard before checking the host map.
 
 7. **No cross-shard JOINs** — Feed assembly is done at the application layer: query each followee's shard for recent photos, merge in memory. Acceptable because the followee count for a typical user is bounded (median ~200).
 
@@ -1457,7 +1456,7 @@ def shard_from_photo_id(photo_id: int) -> int:
 
 **Stated plainly.** "Pack three separate counters into one 64-bit integer by giving each a fixed slice of the bits, so the ID carries its own routing address."
 
-Without the embedded shard, resolving a permalink like `/p/8388608000353287` would need a lookup just to learn which of the 100 hosts to ask. With it, the router shifts and masks — no network hop, no cache miss.
+The router shifts and masks to recover the logical shard from the ID. It still uses the cached shard map to find the physical host.
 
 | Symbol | What it is |
 |--------|------------|
@@ -1487,7 +1486,7 @@ Without the embedded shard, resolving a permalink like `/p/8388608000353287` wou
     8192000000345 & 0x1FFF = 345      -> logical shard 345  (matches)
 ```
 
-The field widths are capacity decisions, not arbitrary. `13` shard bits allow `2^13 = 8192` shards against the 1000 in use, so the scheme survives 8x growth. `10` sequence bits allow `2^10 = 1024` photos per millisecond per shard. `41` timestamp bits cover `2^41` ms, about `69.7` years from the custom epoch — which is precisely why the epoch was moved off 1970 rather than burning 40 years of the range on the past.
+The 13-bit shard field holds 8,192 values. The 10-bit sequence field holds 1,024 values per shard per millisecond. Positive signed `BIGINT` IDs use only the lower 40 timestamp bits, about 34.8 years from the epoch. At `2^40` ms the timestamp reaches the sign bit.
 
 Schema on each shard:
 
@@ -1581,4 +1580,4 @@ Immutable photos mean no write-write conflicts, no cross-shard transactions, no 
 Monitor per-physical-host: storage utilization, write IOPS, replication lag, query latency. Alert when any host crosses 70% of any limit. Also track per-shard size and QPS — if one logical shard is 5x the median, it's a candidate for split before the whole host degrades.
 
 **Q7: Why embed shard_id in the photo_id?**
-Given a photo_id (e.g., a permalink URL), you can route to the correct shard without an extra DB lookup. The 13-bit shard_id supports up to 8192 shards, far beyond the current 1000. The 41-bit timestamp gives 69 years of unique IDs; the 10-bit sequence handles 1024 photos/ms per shard.
+The photo ID gives the logical shard. The router resolves it with the host map. The shard field holds 8,192 values, the sequence field holds 1,024 per millisecond per shard, and positive IDs span about 34.8 years.

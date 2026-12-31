@@ -271,11 +271,11 @@ to catch.
   QUANTIZATION -- what the judge can even express
     individual score steps: 1/10          = 0.1
     mean steps over N = 50:  0.1 / 50     = 0.002
-    A "0.851 vs 0.849" distinction is real, but only 2 steps wide.
+    0.850 and 0.852 are one step apart. 0.849 and 0.851 are unreachable.
 
   CASE A -- uniformly decent
-    all 50 examples score 8/10 = 0.85 each
-    mean = 0.85                              -> PASS (exactly on the line)
+    all 50 examples score 8/10 = 0.80 each
+    mean = 0.80                              -> FAIL
 
   CASE B -- mostly great, some catastrophic
     45 examples score 9/10 = 0.90  -> 40.5
@@ -294,11 +294,7 @@ to catch.
     Two complete failures ship.
 ```
 
-Two total failures shipping past a quality gate is not a rounding error — on a support chatbot that
-is an entire category of question answered wrong. The fix is not a higher threshold (raising it to
-0.90 makes Case A fail while still permitting one zero) but a **second gate on the minimum or on the
-count below a floor**: `min(scores) >= 0.5`, or "no more than 1 example below 0.6." Means gate the
-average experience; floors gate the worst one, and users churn over the worst one.
+At a 0.90 mean threshold, the row with one zero fails because its mean is 0.882. A mean can still hide a low score when the other scores are high. Add a separate gate such as `min(scores) >= 0.5` or "no more than 1 example below 0.6" to control those failures directly.
 
 **Why the exit code carries the whole contract.** CI knows nothing about scores — it only sees 0 or
 1. That means every judgment call (threshold, which failures matter, whether a flaky judge run gets

@@ -13,7 +13,7 @@ Build outputs — container images, language packages (npm/Maven/PyPI), Helm cha
 An **artifact** is the immutable, versioned output of a build. A **repository/registry** stores artifacts, serves them to builds and clusters, and provides:
 
 - **Hosting** — your own published artifacts (internal libraries, images, charts).
-- **Proxying/caching** — a pull-through cache of public registries (Docker Hub, npmjs, Maven Central) so builds don't depend on (or get rate-limited by) the public internet.
+- **Proxying/caching** uses a pull-through cache of public registries (Docker Hub, npmjs, Maven Central) to reduce upstream pulls and exposure to rate limits.
 - **Virtual/aggregated repos** — one URL fronting hosted + proxied repos.
 - **Metadata & promotion** — labels, properties, and the ability to move an artifact through `dev → staging → prod` *without rebuilding*.
 - **Security** — RBAC, vulnerability scanning, signing/verification, retention/cleanup.
@@ -28,7 +28,7 @@ Versioning and lineage for model weights, datasets, and prompts are covered in [
 
 > **One-line analogy**: An artifact registry is a bonded warehouse for finished goods. Each item has an immutable serial number (digest/version), a paper trail (provenance/metadata), and a customs process to move it from the bonded zone (dev) to the showroom (prod) — you never re-manufacture the item at the showroom door, you ship the exact crate that passed inspection.
 
-**Mental model**: The registry is the boundary between "built" and "deployed." CI pushes a versioned, immutable artifact in; CD pulls the *same* artifact out for each environment. Promotion is metadata/movement, not a rebuild. A proxy/cache layer insulates you from public-registry outages and rate limits, and retention policies stop storage from growing forever.
+**Mental model**: The registry is the boundary between "built" and "deployed." CI pushes a versioned, immutable artifact in; CD pulls the *same* artifact out for each environment. Promotion is metadata/movement, not a rebuild. A proxy/cache layer reduces exposure to public-registry outages and rate limits, and retention policies stop storage from growing forever.
 
 **Why it matters**: Without a controlled registry you get untraceable deploys (`latest` tags that change underneath you), supply-chain risk (pulling unverified public images directly), build fragility (Docker Hub rate limits or an npm outage breaks CI), and runaway storage cost. The registry is also a prime supply-chain attack target — it's where "what runs in prod" is decided.
 
@@ -40,7 +40,7 @@ Versioning and lineage for model weights, datasets, and prompts are covered in [
 
 1. **Artifacts are immutable and versioned.** Identify by digest or unique version, never a moving tag.
 2. **Build once, promote — don't rebuild.** Move the same artifact through environments via metadata.
-3. **Proxy/cache public dependencies.** Insulate builds from public-registry outages, rate limits, and removals.
+3. **Proxy/cache public dependencies.** Reduce exposure to public-registry outages, rate limits, and removals.
 4. **Secure the registry.** RBAC, scanning, signing/verification, and admission gating on what runs.
 5. **Retention is mandatory.** Without cleanup policies, artifact storage grows without bound.
 6. **The registry is supply-chain critical.** Treat provenance, signing, and access control as first-class.
@@ -122,8 +122,9 @@ flowchart LR
 
     A([build]) -->|"pull"| B(virtual repo)
     B --> C{cache hit?}
-    C -->|"hit"| D([served locally<br/>fast, no rate limit])
+    C -->|"hit"| D([served locally<br/>cached content])
     C -->|"miss"| E(remote proxy)
+    C -.->|"tag check if needed"| E
     E --> F([Docker Hub, npm,<br/>Maven Central])
     F -.->|"caches result<br/>for next time"| B
 
@@ -135,7 +136,7 @@ flowchart LR
     class F frozen
 ```
 
-*A cache hit is served locally with no rate-limit exposure; a miss falls through to the remote proxy and the public registry, whose result is cached for next time — so a public-registry outage or rate limit no longer blocks the build.*
+*The cache can serve stored content locally, but a tag pull can still check the upstream registry. The proxy fetches and stores missing content. An outage or rate limit can still block a miss.*
 
 **Artifact lifecycle: build to rollback or retirement**
 
@@ -204,7 +205,7 @@ resource "aws_ecr_repository" "app" {
 }
 ```
 
-### Pull-through cache (insulate from public outages/rate limits)
+### Pull-through cache (reduce exposure to upstream outages and rate limits)
 
 A pull-through cache is a remote repository that fetches an image from the public registry on the first pull and serves later pulls from its own storage. ECR creates one rule per upstream and Region:
 
@@ -227,7 +228,7 @@ aws ecr create-pull-through-cache-rule \
 FROM 111122223333.dkr.ecr.us-east-1.amazonaws.com/docker-hub/library/node:26
 ```
 
-The first pull creates the repository `docker-hub/library/node` in ECR and caches the image. Later pulls come from ECR and use IAM, not Docker Hub's anonymous limit. Add a repository creation template so cached repositories get your lifecycle policy and scan settings. Artifactory and Nexus do the same with a remote (proxy) repository, and Harbor with a proxy cache project.
+The first pull creates the repository `docker-hub/library/node` in ECR and caches the image. Clients use IAM to pull from ECR. If the cached tag has not been checked in the last 24 hours, ECR checks Docker Hub with the rule credentials. If the refresh fails, ECR serves the last cached image. Add a repository creation template so cached repositories get your lifecycle policy and scan settings. Artifactory and Nexus do the same with a remote (proxy) repository, and Harbor with a proxy cache project.
 
 **Worked example: when a CI fleet hits the Docker Hub limit.** Docker Hub counts a pull as one `GET` of a manifest. Unauthenticated pulls are limited to 100 per 6 hours per IPv4 address. CI runners in private subnets reach the internet through a NAT gateway, so they all share its public IP.
 
@@ -245,11 +246,11 @@ The first pull creates the repository `docker-hub/library/node` in ECR and cache
   Authenticated Personal account (200 / 6 h): 200 / 1,200 h = 10 minutes. Still not enough.
 
   With a pull-through cache, 12 distinct images in use
-    upstream pulls                 = about 12 (one per image on first pull, plus refreshes)
-    CI pulls served from ECR       = 1,200/hour, under IAM, no Docker Hub limit
+    initial upstream image pulls   = about 12 (one per image in this model)
+    CI pulls to ECR                = 1,200/hour, under IAM
 ```
 
-The arithmetic shows why the fix is a cache and not a paid account alone. A paid Docker Hub plan raises the limit, but the cache also removes Docker Hub from the build's critical path, so a Docker Hub outage no longer stops CI.
+The arithmetic shows why the fix is a cache and not a paid account alone. A paid Docker Hub plan raises the limit. The cache cuts upstream pulls. Misses and tag refreshes can still contact Docker Hub.
 
 ### Provenance & SBOM attach (supply chain)
 
@@ -365,7 +366,7 @@ A host with only `pull` serves content by digest but cannot resolve a tag, which
 - **Docker Hub rate-limit outages**: many teams hit anonymous/free pull limits in CI and migrated to a pull-through cache (ECR/Artifactory) so builds stopped failing with `toomanyrequests`.
 - **Artifactory promotion pipelines**: enterprises promote the same artifact across `dev → staging → release` repos by setting properties/labels on a gate pass — never rebuilding — with replication to regional/prod instances.
 - **Harbor with cosign + Trivy**: self-hosted registries scan on push and store signatures, and clusters admit only signed, scan-clean images (Connaisseur/Kyverno verify-images) — see [devsecops_and_supply_chain_security](../devsecops_and_supply_chain_security/devsecops_and_supply_chain_security.md).
-- **Language package registries**: internal npm/PyPI/Maven repos host private packages and proxy public ones, so a public package yank/outage doesn't break builds and internal libs are access-controlled.
+- **Language package registries**: internal npm/PyPI/Maven repos host private packages and proxy public ones, so builds can use cached copies during upstream outages and internal libs are access-controlled.
 
 ---
 
@@ -407,7 +408,7 @@ image: registry.example.com/prod/app@sha256:abc123...   # exact, traceable, sign
 
 <!-- clip tag-moves-digest-stays -->
 
-**Pitfall 2 — No pull-through cache; public rate limits break CI intermittently.** A busy CI fleet pulling base images directly from Docker Hub hits anonymous rate limits and fails with `toomanyrequests` at random. FIX: configure a pull-through cache/proxy repo so builds pull cached layers locally and survive public-registry throttling/outages.
+**Pitfall 2. Public rate limits break CI builds with no pull-through cache.** A busy CI fleet pulling base images directly from Docker Hub hits anonymous rate limits and fails with `toomanyrequests` at random. FIX: configure a pull-through cache/proxy repo to reduce upstream pulls. Cached layers may still be available during upstream throttling or outages, depending on the cache.
 
 **Pitfall 3 — No retention policy; storage (and cost) grow unbounded.** Every CI run pushes an image; untagged/old images accumulate into terabytes. FIX: lifecycle policies — expire untagged images after N days, keep the last N tagged releases per repo — and exempt signed/prod artifacts you need for rollback/audit.
 
@@ -462,8 +463,8 @@ Tags are mutable — `app:1.4` or `app:latest` can be re-pushed to point at diff
 The registry must store the immutable artifact (by digest) and allow you to move/copy or label it across environments without rebuilding — via repo-per-stage copies, property/label promotion (Artifactory), or replication. The deploy for each environment references the same digest. This ensures prod runs exactly what was tested and scanned, eliminating "rebuilt a different binary for prod" bugs.
 
 **Q: Why use a pull-through cache / proxy repository?**
-**Short:** It caches public-registry artifacts locally, giving resilience to outages and rate limits, faster pulls, and a control point to scan what enters the environment.
-It caches artifacts from public registries (Docker Hub, npm, Maven Central) locally, so builds don't depend on the public internet for every pull. Benefits: resilience to public-registry outages and removals (yanked packages), immunity to anonymous rate limits (Docker Hub throttles unauthenticated pulls, breaking busy CI), faster pulls, and a control point for scanning/allow-listing what enters your environment.
+**Short:** A pull-through cache speeds up cache hits, reduces upstream pulls, and gives teams a place to scan artifacts.
+It caches artifacts from public registries (Docker Hub, npm, Maven Central) locally, so builds don't depend on the public internet for every pull. Benefits: resilience to public-registry outages and removals (yanked packages), lower exposure to anonymous rate limits (Docker Hub throttles unauthenticated pulls, breaking busy CI), faster pulls, and a control point for scanning/allow-listing what enters your environment.
 
 **Q: What is dependency confusion, and how do you prevent it?**
 **Short:** A build that resolves one package name from internal and public registries picks the highest version, so an attacker publishes the internal name publicly with a higher version and their code runs.
@@ -518,8 +519,8 @@ Hosted (local) repos store artifacts your org publishes. Proxy (remote) repos ar
 They defend different layers, so both are worth running rather than picking one. Digest pinning secures the deploy reference itself — a manifest pointing at `app@sha256:abc123` runs those exact bytes no matter what happens to any tag afterward. Tag immutability (like ECR's `IMMUTABLE` setting) secures the registry's write path instead, blocking anyone from ever re-pushing an existing tag, which protects consumers who still pull by tag — a human running a manual `docker pull`, an older script, or a manifest nobody has migrated yet. Use digest pinning for automated deploys and tag immutability as the backstop for everything still tag-based.
 
 **Q: What Docker Hub rate-limit tiers does a pull-through cache protect a CI fleet from?**
-**Short:** Docker Hub caps anonymous pulls at 100 per 6 hours per IP and free authenticated pulls at 200 per 6 hours, but a cache serves nearly all fleet pulls without touching that quota.
-Docker Hub throttles pulls by identity tier, and a pull-through cache removes your fleet from that quota entirely. Unauthenticated pulls are capped at 100 pulls per 6 hours per IPv4 address (or per IPv6 /64 subnet); an authenticated free Personal account gets 200 per 6 hours; Pro, Team and Business plans are unlimited under a fair-use policy. A pull-through cache (Artifactory, Nexus, or an ECR pull-through cache rule) sits in front of all of it — after the first fetch, every later pull across hundreds of CI runners is served from the cache instead of hitting Docker Hub again, so the fleet's actual upstream request count stays tiny regardless of how many builds run. Skip the cache and a shared office or CI IP burns through the anonymous ceiling within a few busy hours, failing builds at random with `toomanyrequests`.
+**Short:** Docker Hub caps anonymous pulls at 100 per 6 hours per IP and free authenticated pulls at 200 per 6 hours, and a cache reduces upstream pulls.
+Docker Hub throttles pulls by identity tier. Unauthenticated pulls are capped at 100 pulls per 6 hours per IPv4 address (or per IPv6 /64 subnet); an authenticated free Personal account gets 200 per 6 hours; Pro, Team and Business plans are unlimited under a fair-use policy. A pull-through cache (Artifactory, Nexus, or an ECR pull-through cache rule) can serve stored content across runners. Cache misses and tag refreshes can still make upstream requests. Skip the cache and a shared office or CI IP burns through the anonymous ceiling within a few busy hours, failing builds at random with `toomanyrequests`.
 
 **Q: How can an overly aggressive lifecycle policy delete an image that's still deployed?**
 **Short:** A retention rule keyed only on tag pattern or a flat keep-last-N count can expire a digest that a live deployment or pending rollback still depends on.
@@ -545,7 +546,7 @@ Deleting a tag only removes the pointer to a manifest, not the underlying image 
 
 - **Promote by immutable digest**; enable **tag immutability**; never deploy `latest` to prod.
 - **Build once, promote** across environments (copy/label/replicate) — never rebuild per env.
-- **Proxy/cache public registries** to survive outages and rate limits; control what enters.
+- **Proxy/cache public registries** to reduce exposure to outages and rate limits; control what enters.
 - Resolve each **internal package name from one source only**, and claim those names on the public registries.
 - Give nodes a **kubelet credential provider** for cloud registries instead of Secrets built from short-lived tokens.
 - **Scan on push** (Trivy), **sign + attach SBOMs** (cosign/syft), and **admit only verified digests**.
@@ -599,7 +600,7 @@ resource "aws_secretsmanager_secret" "dockerhub" {
   name = "ecr-pullthroughcache/dockerhub"   # holds {"username":..., "accessToken":...}
 }
 # Dockerfile now: FROM <acct>.dkr.ecr.<region>.amazonaws.com/dockerhub/library/node:26
-# -> cached locally, no Hub rate limits, survives Hub outages.
+# Misses and tag refreshes can contact Docker Hub.
 # ECR revalidates a cached tag against the upstream at most once every 24h.
 ```
 
@@ -621,7 +622,7 @@ resource "aws_ecr_repository" "app" {
 **Outcome:** the pull-through cache eliminated the `toomanyrequests` build failures (and made builds resilient to Docker Hub outages); immutable, SHA-tagged, digest-referenced images made "what's in prod" a one-line answer (digest → commit) and rollback deterministic; scan-on-push plus a lifecycle policy added supply-chain hygiene and capped storage growth. The registry went from an afterthought to the reliable system of record for "what runs."
 
 **Discussion questions:**
-1. Why do anonymous Docker Hub pulls break CI at scale, and how does a pull-through cache fix both rate limits and outages?
+1. Why do anonymous Docker Hub pulls break CI at scale, and how does a pull-through cache reduce the risk?
 2. Why is `latest` in prod an operational and security problem, and how does digest-based deploy solve it?
 3. How would signing (cosign) + admission verification extend this into a full supply-chain guarantee (see [devsecops_and_supply_chain_security](../devsecops_and_supply_chain_security/devsecops_and_supply_chain_security.md))?
 

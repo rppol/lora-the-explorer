@@ -9,7 +9,7 @@ Circular Dependencies occur when two or more modules, packages, or classes form 
 
 > **One-line analogy**: Circular dependencies are like two people each waiting for the other to arrive first — nothing can start without the other, so neither starts.
 
-**Mental model**: `OrderService` needs `UserService` to look up the customer. `UserService` needs `OrderService` to list a user's orders. Neither can be created without the other. Spring throws `BeanCurrentlyInCreationException`. Tests can't instantiate either class cleanly. The two classes have merged into one logical blob wearing two names — all the disadvantages of a God Object with none of the obvious warning signs.
+**Mental model**: `OrderService` needs `UserService` to look up the customer. `UserService` needs `OrderService` to count a user's orders and select a tier. Each real service requires the other at construction. Spring throws `BeanCurrentlyInCreationException` for this constructor cycle. A test can pass a mock peer. The two classes have merged into one logical blob wearing two names — all the disadvantages of a God Object with none of the obvious warning signs.
 
 **Why it matters**: Cycles collapse modularity. You cannot compile, test, or deploy one side of the cycle independently. Every change to either class forces consideration of the other. Deployment ordering becomes undefined.
 
@@ -23,7 +23,7 @@ Circular Dependencies occur when two or more modules, packages, or classes form 
 
 - Class A's import list includes a class from package B, and class B's import list includes a class from package A
 - Spring application context fails to start with `BeanCurrentlyInCreationException` — a direct symptom of circular bean dependencies
-- Unit tests for class A require instantiating class B, which requires class A — a test setup loop with no clean entry point
+- Tests that use both real classes require a way to break their constructor cycle
 - Two (or more) services that seem to "know too much" about each other: `UserService` has methods that clearly belong to `OrderService` and vice versa
 - Architects describe the design as "everything connects to everything" or draw dependency diagrams with bidirectional arrows
 - Deployment ordering cannot be determined: "which service do we start first?"
@@ -245,8 +245,8 @@ public class Order {
 
 **What is wrong with this code:**
 - `UserService` and `OrderService` each require the other in their constructor — Spring cannot resolve the initialization order and throws `BeanCurrentlyInCreationException`
-- The bidirectional call graph (UserService calls OrderService, which calls back into UserService) can create runtime loops
-- No unit test can instantiate `UserService` without a real or mock `OrderService`, and vice versa — mocking both creates a circular mock setup
+- `createOrder()` calls `UserService` twice, and a separate `getUserTier()` call goes back to `OrderService`
+- A unit test can construct either service with a mock peer, but wiring both real services requires breaking the constructor cycle
 - `getUserTier()` lives in `UserService` but is really a derived fact computed from `OrderService` data — the responsibility is misplaced
 - `notifyUserOfOrderConfirmation()` in `UserService` is an event handler that was placed in the wrong class
 - Static initialization cycle in `ConfigA`/`ConfigB` silently yields `ConfigB.EXTENDED == 500` instead of `700` when `ConfigA` is touched first, because the re-entrant read of `ConfigA.TIMEOUT` sees the field's default `0` — a class of bug that is nearly impossible to reproduce in tests, since it depends on which class the process happens to touch first
@@ -285,7 +285,7 @@ sequenceDiagram
 **Spring Bean Initialization Failure**
 Constructor injection with circular dependencies causes an immediate application startup failure. Since Spring Boot 2.6, `spring.main.allow-circular-references` defaults to `false`, so field and setter injection cycles also fail at startup. `@Lazy`, or setting that property to `true`, can mask it, but the underlying design problem remains — and lazy initialization defers the failure to runtime.
 
-**Unit Testing Impossibility**
+**Unit and Integration Tests**
 A mock lets you build either class alone: `new UserService(userRepo, mock(OrderService.class))` works. The pain starts one level up. The real classes cannot be wired without a proxy or `@Lazy`, an integration test must load both, and a mock `OrderService` must stub calls that loop back into `UserService` behavior. Clean testing and wiring need a dependency tree (DAG), not a dependency cycle.
 
 **Deployment Ordering Cannot Be Defined**
@@ -601,7 +601,7 @@ Adding `@Lazy` to one side of the injection makes Spring inject a lazy-resolutio
 The fix is almost always to extract the shared concept that both classes depend on into a third module, breaking the cycle by introducing the abstraction that was missing — not to rearrange imports or add workarounds like `@Lazy`. In the worked example, `getUserTier()` living in `UserService` but really depending on `OrderService` data was the actual signal: the responsibility was misplaced, and moving it into a new `UserTierService` that sits above both (and that nothing depends back on) resolved the cycle by fixing the underlying misplaced logic, not by hiding it.
 
 **Q: Which runtime calls show that the `OrderService`/`UserService` cycle is more than two imports?**
-**Short:** createOrder() calls UserService twice, and getUserTier() calls OrderService back, so each service really runs code in the other one.
+**Short:** The service calls run in both directions, with a separate entry point for each direction.
 The sequence diagram in this file shows `createOrder()` calling `UserService.getUser()` to validate the user, then calling `UserService.notifyUserOfOrderConfirmation()` after the order is saved. Both calls go from `OrderService` to `UserService`. `getUserTier()` is the call in the opposite direction: `UserService` calls `OrderService.getOrderCount()`. No single request runs round the circle here, but one new call is enough to close it, for example a tier check inside `getUser()` or a notification that reads the order. That is why the call graph of a cycle is hard to reason about.
 
 **Q: How does the static-initialization cycle between `ConfigA` and `ConfigB` produce a silently wrong value?**
@@ -650,7 +650,7 @@ Before `@Lazy`, `BeanCurrentlyInCreationException` failed every CI run the momen
 | **Also Known As** | Dependency Cycle, Circular Reference, Cyclic Coupling |
 | **Root Cause** | Misplaced responsibilities, missing abstractions, lack of architectural enforcement |
 | **Primary Symptom** | A depends on B, B depends on A (or longer chains); Spring BeanCurrentlyInCreationException |
-| **Key Code Smells** | Bidirectional imports between packages, `@Lazy` used to "fix" Spring startup, cannot test class A without class B |
+| **Key Code Smells** | Bidirectional imports between packages, `@Lazy` used to "fix" Spring startup, cannot wire both real classes directly |
 | **Main Harm** | Application startup failures, unit test impossibility, deployment ordering deadlocks, class loading race conditions |
 | **Detection Tools** | ArchUnit `slices().should().beFreeOfCycles()`, jQAssistant cycle queries, IntelliJ Dependency Structure Matrix |
 | **Fix Strategy** | Introduce domain events (publisher/subscriber), extract shared interface, move shared concept to a core module |

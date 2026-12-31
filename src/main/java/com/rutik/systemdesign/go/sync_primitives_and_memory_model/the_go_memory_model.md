@@ -601,8 +601,8 @@ whether an `atomic.Bool` is sufficient on its own, explaining a bug that only re
 arm64, or arguing about whether a "read-only after init" field needs synchronisation.
 
 **Reach for it when** somebody proposes removing a mutex "because the field is only written
-once at startup". That claim is either backed by a package-`init` edge or it is a race; the
-model tells you which.
+once at startup". That claim is either backed by an edge, from package `init` or from a `go`
+statement after the write, or it is a race; the model tells you which.
 
 **Do NOT reach for it** to justify writing racy code that you believe is harmless. The
 specification's own advice section is blunt: *if you must read this document to understand
@@ -640,7 +640,7 @@ type Flags struct {
 
 func (f *Flags) refresh() {
     m := fetchFlags()
-    f.m = m       // multiword write: (pointer, hmap state)
+    f.m = m       // one pointer, but no edge covers the map contents behind it
     f.ready = true
 }
 
@@ -648,7 +648,7 @@ func (f *Flags) Enabled(k string) bool {
     if !f.ready {
         return false
     }
-    return f.m[k]  // may read a map header the writer had not finished publishing
+    return f.m[k]  // may read map contents the writer had not finished publishing
 }
 
 // FIX: publish the whole snapshot through one atomic pointer swap.
@@ -670,9 +670,10 @@ func (f *Flags) Enabled(k string) bool {
 }
 ```
 
-Note that the fix is not "make `ready` atomic". The map assignment is a multiword write, so it
-sits in the unbounded category of §4.2 — a torn map header is not a stale answer, it is a
-segfault waiting for the right key. Swapping the whole snapshot through one
+Note that the fix is not "make `ready` atomic". That would order only the first refresh; every
+later one writes `f.m` while handlers read it. The assignment copies a single pointer, but the
+lookup then walks the many words behind it, so it sits in the unbounded category of §4.2 — a
+half-visible map is not a stale answer, it is a segfault waiting for the right key. Swapping the whole snapshot through one
 `atomic.Pointer[T]` gives the reader an edge to everything the writer did.
 **Impact: 1 in 40,000 requests wrong for six hours, and two `fatal error: concurrent map read
 and map write` crashes before rollback.**
@@ -693,19 +694,19 @@ actually specified.
 
 ### 10.3 Assuming a mutex publishes state it never guarded
 
-A team protected a config struct with a mutex, then added a `Version int` field that was
-written during startup *before* any locking existed and read from handlers *without* the lock,
+A team protected a config struct with a mutex, then added a `Version int` field that a loader
+goroutine wrote once at startup *outside* the lock and handlers read *without* the lock,
 "because it never changes". Under Go's model the write is ordered against the reader only if
-the reader takes the same lock, and it did not. The field read as `0` on approximately one
+some edge joins the two, and here none did. The field read as `0` on approximately one
 pod per deploy, which routed those pods to the wrong schema migration path. **Impact: three
 incidents over five months, each requiring a manual data repair.**
 
 The general rule: a mutex creates an edge between an `Unlock` and a later `Lock` *on that
 mutex*. It publishes whatever was written before the `Unlock` to whoever takes the `Lock`. A
-field read outside the lock has no edge, however immutable you believe it to be. The only
-things safe to read without synchronisation are package-level variables initialised in `init`
-or a package-level `var` declaration, because package initialisation is an edge to
-`main.main`.
+field read outside the lock has no edge from that mutex, however immutable you believe it to
+be. A plain read is safe only when another §4.1 edge comes after the last write: a package-level
+variable set before `main.main` starts, or a value written before the `go` statement that
+starts its reader.
 
 ### 10.4 Treating a `-race` report as a false positive
 
@@ -1037,7 +1038,8 @@ func (r *Ring) Drain() []sample {
 ```
 
 The author's reasoning was that `head` is atomic, so the drainer reads a consistent index, and
-each producer owns a distinct slot, so there is no contention. Both statements are true and
+each producer owns a distinct slot, so there is no contention. The first statement is true, the
+second holds only until the ring wraps, since positions `i` and `i+4096` share a slot, and
 neither is the question the memory model asks.
 
 **What the model actually says.** The atomic `Add` on `head` orders the *index* between
@@ -1051,52 +1053,32 @@ a plain read and the producer's write is a plain write, with no edge between the
   unbounded category: the drainer could take the pointer of one route and the length of
   another. It never crashed on amd64 because TSO kept the two halves in order in practice; on
   arm64 it produced garbage route labels, which is how the bug was finally caught.
-- The producer's write and the drainer's read were also free to be reordered by the compiler
-  relative to the atomic `Add`, since only the atomic itself is ordered.
+- The producer writes the slot *after* its atomic `Add`, and an `Add` publishes only what came
+  before it. A drainer that sees the new `head` has no promise about the slot.
 
 **The fix.**
 
 ```go
-// FIX: give every slot its own publication edge with a sequence counter.
-// Even sequence means "stable and readable"; odd means "a writer is inside".
-type slot struct {
-    seq   atomic.Uint64
-    ns    int64
-    route string
-}
-
+// FIX: give every slot its own publication edge. A slot holds a pointer to a
+// finished sample that nobody changes, or nil when there is nothing to read.
 type Ring struct {
-    buf  [4096]slot
+    buf  [4096]atomic.Pointer[sample]
     head atomic.Uint64
 }
 
 func (r *Ring) Observe(ns int64, route string) {
     i := r.head.Add(1) - 1
-    s := &r.buf[i%4096]
-    s.seq.Add(1)              // now odd: writer inside. Publishes nothing yet.
-    s.ns = ns
-    s.route = route
-    s.seq.Add(1)              // now even: everything above is ordered before this store
+    r.buf[i%4096].Store(&sample{ns: ns, route: route}) // publishes the whole sample
 }
 
 func (r *Ring) Drain() []sample {
-    n := r.head.Load()
-    lo := uint64(0)
-    if n > 4096 { // head is a uint64: n-4096 wraps before the ring has filled
-        lo = n - 4096
-    }
-    out := make([]sample, 0, n-lo)
-    for i := lo; i < n; i++ {
-        s := &r.buf[i%4096]
-        before := s.seq.Load()
-        if before%2 == 1 {
-            continue          // a writer is inside; skip rather than read torn state
+    var out []sample
+    for i := range r.buf {
+        // Swap takes the sample out. A claimed but unfilled slot is nil and waits
+        // for the next drain.
+        if p := r.buf[i].Swap(nil); p != nil {
+            out = append(out, *p)
         }
-        v := sample{ns: s.ns, route: s.route}
-        if s.seq.Load() != before {
-            continue          // a writer arrived mid-read; discard
-        }
-        out = append(out, v)
     }
     return out
 }
@@ -1104,19 +1086,19 @@ func (r *Ring) Drain() []sample {
 
 **The happens-before argument, written out**, because §12's last answer demands one:
 
-1. The producer's writes to `s.ns` and `s.route` are sequenced before its second `s.seq.Add(1)`.
-2. That `Add` is an atomic operation. The drainer's second `s.seq.Load()` observes its effect,
-   so by the atomic edge the `Add` is synchronized before that `Load`.
-3. The drainer's reads of `s.ns` and `s.route` are sequenced before that `Load` — but that is
-   the wrong direction, which is exactly why the *first* `Load` exists.
-4. The first `Load` reads an even sequence, meaning some `Add` completing a write is
-   synchronized before it, and therefore the writes preceding that `Add` are visible.
-5. The second `Load` returning the same value establishes that no new writer entered between
-   the two loads, so the values read in step 3 came from the generation step 4 ordered.
+1. The producer's writes to `ns` and `route` are sequenced before its `Store` of the pointer.
+2. The drainer's `Swap` that returns this pointer observes that `Store`, so by the atomic edge
+   the `Store` is synchronized before the `Swap`.
+3. The drainer's reads of `*p` are sequenced after the `Swap`, so by transitivity they see both
+   writes.
+4. Nobody writes to a sample after its `Store`, so no later write can race with step 3. When the
+   ring wraps before a drain, two producers replace a whole pointer: the older sample is lost,
+   and no reader ever sees half of each.
 
-This is the standard seqlock, and the point of writing it out is that the argument is five
-steps long for eleven lines of code. That ratio is the honest cost of lock-free programming
-and the reason the practical rule is what it is.
+A sequence counter around plain fields, the C-style seqlock, does not pass this test in Go: the
+drainer's plain reads race with a writer that enters late, and `-race` reports it. The argument
+is four steps long for two short functions. That ratio is the honest cost of lock-free
+programming and the reason the practical rule is what it is.
 
 **Result.** Sample loss went from 4% to zero, the arm64 garbage-label failures stopped, and
 the hot path went from 18 ns to 31 ns per `Observe` — a cost the team accepted immediately once
@@ -1124,7 +1106,8 @@ the histograms were correct.
 
 **What should have been done instead.** A `sync.Mutex` around a per-P sharded buffer was
 benchmarked afterwards at 24 ns per `Observe` — *faster* than the corrected lock-free version,
-because the corrected version pays two atomic RMWs per sample where the mutex pays one CAS. The
+because the corrected version pays two atomic writes and a 24-byte allocation per sample where
+the mutex pays one CAS and allocates nothing. The
 lock-free design was never a win; it only looked like one while it was incorrect. That is the
 most common shape this failure takes, and it is why the rule that closes this page is to reach
 for a channel or a mutex first, use atomics only for counters and flags whose ordering you can

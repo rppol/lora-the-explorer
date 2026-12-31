@@ -38,7 +38,7 @@ new Pizza("Large", "Thin", "Extra Cheese")
 new Pizza("Large", "Thin", "Extra Cheese", "Mushrooms")
 new Pizza("Large", "Thin", "Extra Cheese", "Mushrooms", true, false)
 ```
-With 8 optional toppings, you'd need dozens of overloads. Adding a 9th topping is a major refactor. Callers must count positional arguments and guess which boolean is which.
+Eight optional toppings give 256 possible subsets. Overloads with the same parameter types cannot distinguish subsets of the same size. Callers must count positional arguments and guess which boolean is which.
 
 **JavaBeans pattern** — default constructor plus setters:
 ```java
@@ -113,7 +113,7 @@ classDiagram
     Builder ..> Product : creates
 ```
 
-*`Builder` is a static nested class inside `Product` — the only code path to its private constructor. All of `Product`'s fields are `final`; `Builder`'s required field has no default while its optional fields do, and `fieldB()`/`fieldC()` return `Builder` (not `void`) so calls chain fluently. `build()` is the sole place that validates and constructs the immutable `Product`. `Director` is optional: in the modern Java idiom used throughout this file, the client calls the Builder directly and skips it entirely.*
+*`Builder` is a static nested class inside `Product` — the only code path to its private constructor. All of `Product`'s fields are `final`; `Builder`'s required field has no default while its optional fields do, and `fieldB()`/`fieldC()` return `Builder` (not `void`) so calls chain fluently. In this diagram, `build()` validates and constructs `Product`. A builder can also validate required inputs in its constructor. `Director` is optional: in the modern Java idiom used throughout this file, the client calls the Builder directly and skips it entirely.*
 
 **Relationships:**
 - `Builder` is a static nested class inside `Product` (preferred modern idiom) OR a separate top-level class.
@@ -189,7 +189,7 @@ sequenceDiagram
 - **Readable construction**: Named setter calls (`connectTimeout(5000).readTimeout(30000)`) are far clearer than positional arguments.
 - **Required vs. optional separation**: Required fields go in the Builder constructor; optional fields have defaults.
 - **Immutable products**: The final Product can have all-`final` fields, which is impossible with the JavaBeans setter pattern.
-- **Cross-field validation in one place**: `build()` validates all constraints atomically before the object exists — no partially valid state.
+- **Cross-field validation in one place**: `build()` can check combinations of values before it creates the product.
 - **Same construction process, different representations**: Swap in a different ConcreteBuilder to produce a different type (e.g., XML report vs. JSON report from the same Director).
 - **Open/Closed**: Adding a new optional field means adding one setter to the Builder; existing call sites continue to compile.
 
@@ -200,7 +200,7 @@ sequenceDiagram
 - **Verbose**: Each field requires a line in the Builder class. For truly simple objects (2–3 fields), a constructor is less code.
 - **Duplication**: The Builder mirrors the Product's fields — keeping both in sync during refactoring is an extra maintenance burden.
 - **Mutable intermediate state**: The Builder itself is mutable. If shared across threads during construction, it needs synchronization.
-- **Cannot build in a loop without resetting**: A single Builder instance cannot be reused to build two different Products without resetting all optional fields.
+- **Builder reuse**: A reused builder carries its settings into the next build unless the caller changes them.
 - **Director coupling**: If a Director hardcodes a specific construction sequence, it becomes tightly coupled to a particular use case.
 
 ---
@@ -219,9 +219,9 @@ sequenceDiagram
 
 ## 11. Common Pitfalls
 
-1. **Forgetting validation in `build()`**: If `build()` does no validation, you gain readability but lose the safety guarantee. Always validate required fields and cross-field constraints in `build()`.
+1. **Missing validation**: Check required values in the builder constructor or before the product is created. Check constraints across fields after the caller supplies all values.
 
-2. **Builder is not reset between builds**: If you re-use a Builder instance to create two objects, the second object inherits all settings from the first. Either create a new Builder each time, or add a `reset()` method.
+2. **Builder is not reset between builds**: If you reuse a builder, the next product gets the settings that are still on it. Change the settings you want to vary, or create a fresh builder for independent defaults.
 
 3. **Mutable collections in the Builder**: `queryParams` is a `HashMap` in the Builder. Passing external maps directly into the product without defensive copying makes the product's state mutable from outside. Always do `Collections.unmodifiableMap(new HashMap<>(builder.map))` in the product.
 
@@ -757,9 +757,9 @@ A: Builder constructs a single complex object step-by-step with many optional pa
 A: The Director encapsulates reusable construction recipes. It accepts a Builder and calls its methods in a predefined sequence. It isolates "how to build a standard configuration" from both the client and the Builder. The Director is entirely optional — in modern Java, clients usually call the Builder directly.
 
 **Q: Why should the Product's constructor be private?**
-**Short:** A private Product constructor forces every creation path through the Builder, guaranteeing build()'s validation always runs.
+**Short:** A private Product constructor lets the class control which code can create a product.
 
-A: To enforce that the only way to create a Product is through the Builder. This ensures all validation in `build()` runs, all required fields are present, and the object is never created in a partially-initialized state.
+A: In this example, only the builder calls the private constructor. The builder checks the values before construction. A product constructor can also check invariants itself.
 
 **Q: How does Builder support immutability?**
 **Short:** The Product's all-final fields are set once inside build(), so the object is fully initialized and then frozen atomically.
@@ -782,9 +782,9 @@ A: Telescoping constructors buy compile-time immutability and required-field enf
 A: Use Lombok for plain data carriers with no invariants, and hand-write the builder the moment validation enters the picture. Lombok `@Builder` eliminates all boilerplate for simple immutable DTOs (2-6 fields, no cross-field invariants): annotate the class and you get a full static nested `Builder` with fluent setters and `build()` for free, which is ideal at API/gRPC boundaries. The moment you need validation — "orderId must not be blank," "a REFUND must carry an originalPaymentId," "GET requests must have no body" — Lombok's generated `build()` has none of that by default, and bolting it on means either putting `@Builder` on a hand-written constructor that validates (workable for 3-5 simple checks, because Lombok routes its generated `build()` through that constructor), or abandoning `@Builder` for a fully hand-written builder once cross-field constraints multiply. Note the trap: subclassing the generated builder to override `build()` does *not* work, because `Payment.builder()` returns the generated builder type and never your subclass, so the override is unreachable and validation silently never runs. That is exactly the failure shape to watch for — a `@Builder`-generated `build()` accepting `customerId = null` and `amountCents = -500`, with the error surfacing much later as a database constraint violation far from the actual bug. The practical guidance: start with Lombok for greenfield DTOs, but treat "the first validation rule appears" as the trigger to move validation into an `@Builder`-annotated constructor, not a reason to keep stacking `if` statements into setters.
 
 **Q: How do you validate invariants in `build()` vs. in each setter — and why does it matter?**
-**Short:** Cross-field invariants belong in build(), since only it sees the complete object regardless of setter call order.
+**Short:** Check cross-field invariants after all inputs are available, in build() or in the product constructor.
 
-A: Setters can only check one field at a time, so cross-field invariants have to wait for `build()`, which is the one place that sees the whole object. A setter-level check such as `public Builder ovenTempC(int t) { if (t < 100) throw ...; this.ovenTempC = t; return this; }` cannot express "GET requests must not have a body," since `.method("GET")` and `.body(...)` are called independently and possibly in either order. Validating only in `build()` means every setter is "unsafe" individually, but `build()` sees the complete picture and can enforce constraints that span multiple fields, plus it runs exactly once regardless of how many setters were called or in what order. The practical guidance: do cheap, single-field, fail-fast sanity checks in setters when it improves the error message's locality (e.g., `ovenTempC` must be a positive integer — reject `-5` immediately rather than waiting), but always do cross-field and "is this object complete and consistent" validation in `build()` — never assume setters alone can guarantee a valid final object.
+A: Setters can check their own inputs early. Check cross-field invariants after all inputs are available. A setter-level check such as `public Builder ovenTempC(int t) { if (t < 100) throw ...; this.ovenTempC = t; return this; }` cannot express "GET requests must not have a body," since `.method("GET")` and `.body(...)` are called independently and possibly in either order. Validating only in `build()` means every setter is "unsafe" individually, but `build()` sees the complete picture and can enforce constraints that span multiple fields, plus it runs exactly once regardless of how many setters were called or in what order. The practical guidance: do cheap, single-field, fail-fast sanity checks in setters when it improves the error message's locality (e.g., `ovenTempC` must be a positive integer — reject `-5` immediately rather than waiting), and check the complete configuration in `build()` or in the product constructor.
 
 **Q: What is the "self-type" / generic builder problem when Builder meets inheritance, and how do you solve it in Java?**
 **Short:** An inherited fluent setter returns the parent builder's type, breaking the chain; Java fixes this with a recursive self-type generic.
@@ -797,7 +797,7 @@ A: The builder keeps its fields, so the second `build()` silently carries over e
 
 **Q: How do you make the compiler enforce that required fields are set before build()?**
 **Short:** Take required values as builder constructor arguments, or use a staged builder where each step returns the interface exposing only the next step.
-A: A plain fluent builder cannot do it, because every setter returns the same builder type, so `build()` is always callable and missing required fields can only be caught by a runtime check. Two ways to get compile-time enforcement: pass the required values as arguments to the builder's constructor or to a static entry point, so an incomplete builder cannot exist — the simplest option and usually enough; or use a staged builder, where `name(...)` returns an `AgeStep` interface that exposes only `age(...)`, which finally returns a `BuildStep` that exposes `build()`, making the ordering a type-level guarantee. The staged form gives excellent IDE guidance but multiplies the interfaces and reads badly once optional fields interleave, so reserve it for widely used public APIs. Whichever you choose, keep the runtime validation in `build()` too, since cross-field invariants such as "start before end" cannot be expressed either way.
+A: A plain fluent builder cannot do it, because every setter returns the same builder type, so `build()` is always callable and missing required fields can only be caught by a runtime check. Two ways to get compile-time enforcement: pass the required values as arguments to the builder's constructor or to a static entry point, so an incomplete builder cannot exist — the simplest option and usually enough; or use a staged builder, where `name(...)` returns an `AgeStep` interface that exposes only `age(...)`, which finally returns a `BuildStep` that exposes `build()`, making the ordering a type-level guarantee. The staged form gives excellent IDE guidance but multiplies the interfaces and reads badly once optional fields interleave, so reserve it for widely used public APIs. Check cross-field rules such as "start before end" at runtime after the caller supplies both values.
 
 **Q: Do Java records remove the need for a Builder?**
 **Short:** No, records fix boilerplate and immutability but not readability, so a record with many optional components still wants a builder in front of it.
@@ -841,7 +841,7 @@ A: When the product has roughly three or fewer parameters, all required and of d
 
 2. **Make the Product immutable** — declare all Product fields as `final`. The whole point of the Builder is to allow incremental configuration before a complete, valid, frozen object is created.
 
-3. **Do the completeness and cross-field validation in `build()`** — only build time sees all fields together. Cheap single-field sanity checks may also sit in the setter (or the Builder constructor, for required fields) when a local error message helps, but never rely on setters alone to guarantee a valid object.
+3. **Check the complete configuration** in `build()` or the product constructor. Check individual values earlier if an error at the call site helps.
 
 4. **Defensive copy mutable fields** — when the Product copies a `List` or `Map` from the Builder, wrap it: `Collections.unmodifiableList(new ArrayList<>(builder.items))`.
 

@@ -6,7 +6,7 @@ Java strings are immutable, interned objects backed by a `byte[]` array (Java 9+
 
 Key capabilities:
 - String immutability + constant pool sharing
-- `String.intern()` and JVM string table (heap-resident since Java 7u40)
+- `String.intern()` and JVM string table (interned strings are on the heap since Java 7)
 - Compact Strings (JEP 254, Java 9): `LATIN1` vs `UTF16` coder
 - `StringBuilder` vs `StringBuffer` vs `+` operator (invokedynamic / `StringConcatFactory`)
 - Text blocks (JEP 378, Java 15 GA)
@@ -32,7 +32,7 @@ Key capabilities:
 1. **Immutability** — `String` is `final`; its `byte[] value` is `final` and `private`; every "modification" creates a new `String` instance.
 2. **String constant pool** — string literals are automatically interned; two literals with the same content share one object (`"a" == "a"` is `true`; `new String("a") == "a"` is `false`).
 3. **Compact Strings (JEP 254)** — uses `byte[]` + a 1-byte `coder` field (`LATIN1=0`, `UTF16=1`). Strings that fit in ISO-8859-1 use 1 byte/char instead of 2 bytes/char (UTF-16). This halves the *character data* of a Latin-1 string; the saving on the whole object is smaller because the two object headers and the cached hash do not shrink (see the worked example in Section 5).
-4. **String table is on the heap** — since Java 7u40, interned strings reside in the main heap (not PermGen / Metaspace). They are GC-eligible; string table size is tunable via `-XX:StringTableSize`.
+4. **Interned strings are on the heap** — since Java 7, interned strings reside in the main heap (not PermGen / Metaspace). They are GC-eligible; string table size is tunable via `-XX:StringTableSize`.
 5. **Concatenation via `invokedynamic`** — since Java 9, the compiler emits a single `invokedynamic` call-site instead of a `new StringBuilder` chain. `StringConcatFactory.makeConcatWithConstants()` generates the actual strategy at link time.
 6. **`StringBuilder` is for explicit multi-step mutation in a single thread**; `StringBuffer` is synchronized (rarely needed since Java 5; prefer `StringBuilder` + explicit locks).
 
@@ -59,7 +59,7 @@ Java 8 and earlier used `char[] value` (always 2 bytes/char, even for pure-ASCII
 ```
        Source                  Storage                  Lifecycle
   ─────────────────────────────────────────────────────────────────
-  String literal "abc"    →  string table (heap)      GC-eligible (Java 7u40+)
+  String literal "abc"    →  string table (heap)      GC-eligible (Java 7+)
   String.intern()         →  string table (heap)      GC-eligible
   new String("abc")       →  ordinary heap object     GC-eligible
   String.valueOf(42)      →  ordinary heap object      never interned; Integer.toString(int)
@@ -70,7 +70,7 @@ Java 8 and earlier used `char[] value` (always 2 bytes/char, even for pure-ASCII
 
 | Strategy | When Compiler Generates It | Notes |
 |---|---|---|
-| `invokedynamic` + `StringConcatFactory` | Java 9+, any `+` in source | Exact-size `MethodHandle` path up to 20 arguments; a generated `StringBuilder` class above that |
+| `invokedynamic` + `StringConcatFactory` | Java 9+ string concatenation | The JDK selects the implementation at link time |
 | `new StringBuilder().append()...toString()` | Java 8 and below | Still valid to write explicitly |
 | `StringBuilder` in a loop | Any version, explicit loop | Best for unknown N iterations |
 | `String.join` / `Collectors.joining` | Stream/array join | Overhead: creates a `StringJoiner` internally |
@@ -176,7 +176,7 @@ flowchart TD
 
 **In plain terms.** "Compact Strings halve the *character data*, not the whole object — the header, the array header and the cached hash are the same size either way, so the real saving depends on how long your strings are."
 
-That distinction is why the reported saving varies between roughly 40 and 50 percent. For long strings the array dominates and you approach the full 50; for a five-character string the fixed overhead dominates and one non-Latin1 character wipes the saving out entirely.
+That distinction is why the saving varies with the length: 14 percent for five characters and 33 percent for forty in the walk below. For long strings the array dominates and you approach the full 50; for a five-character string the fixed overhead dominates and one non-Latin1 character wipes the saving out entirely.
 
 | Symbol | What it is |
 |--------|------------|
@@ -245,7 +245,7 @@ System.out.println(s1.intern() == s2.intern()); // true — both return the tabl
 // Inspect: jcmd <pid> VM.stringtable statistics
 ```
 
-**When intern() helps:** deduplicate millions of short, repeating strings (IP addresses, HTTP headers, enum-like constants from database). Not for arbitrary user input — unbounded growth fills the table.
+**When intern() helps:** deduplicate millions of short, repeating strings (IP addresses, HTTP headers, enum-like constants from database). Avoid interning arbitrary user input. Many distinct values increase table and GC work.
 
 **String Deduplication** (`-XX:+UseStringDeduplication`): the collector automatically deduplicates the `byte[]` backing arrays of equal `String`s without programmer involvement. Introduced for G1 in Java 8u20 and extended to Serial, Parallel, ZGC and Shenandoah in Java 18, so it is no longer a G1-only lever. Different from interning (separate `String` references, one shared array).
 
@@ -270,14 +270,7 @@ String result = sb.toString();
 
 ### 6.4 StringConcatFactory Strategies (Java 9+)
 
-Early JDK 9 builds shipped a menu of six selectable strategies behind a `-Djava.lang.invoke.stringConcat` system property. That menu is gone; the surviving code picks between exactly two paths on **arity**, with no user-facing switch:
-
-- **`generateMHInlineCopy`** — the normal path, taken when the call site has 20 or fewer arguments (`HIGH_ARITY_THRESHOLD`). It composes `MethodHandle`s that first *mix* every argument to compute the exact final length and coder, allocate one `byte[]` of precisely that size, then *prepend* each argument into it back to front. No intermediate `StringBuilder`, no resize, no copy.
-- **`SimpleStringBuilderStrategy`** — the fallback above 20 arguments, where composing that many method handles costs more than it saves. It spins a hidden class that does the obvious `StringBuilder` sequence.
-
-A call site whose arguments exceed 200 JVM slots (`MAX_INDY_CONCAT_ARG_SLOTS`) is rejected outright and javac falls back to emitting `StringBuilder` code itself.
-
-The exact-size path is why `+` beats Java 8's `StringBuilder` chain for short fixed-arity concatenations such as `"id=" + id + " name=" + name`: `StringBuilder` starts at 16 characters and may resize and copy, while the concat call site allocates the final array once and never grows it.
+Java 9 and later can link string concatenation through `StringConcatFactory`. The JDK selects its implementation. It can size the result before copying the parts. Use a `StringBuilder` when you accumulate one string across loop iterations.
 
 ### 6.5 String.format vs formatted() vs MessageFormat
 
@@ -464,12 +457,12 @@ The consequence is a cliff, not a slope:
 
 ```java
 String latin1 = "user-agent";           // coder == LATIN1, 10 bytes, vectorized path
-String utf16  = "user-agentµ";     // one micro sign -> coder == UTF16, 22 bytes
+String utf16  = "user-agent€";     // one euro sign (U+20AC) -> coder == UTF16, 22 bytes
 ```
 
-A **single** non-Latin-1 character anywhere in the string flips `coder` for the *whole*
-string. Its footprint doubles and its `indexOf`/`equals` move to the narrower UTF-16 stub.
-Nothing warns you; the string simply costs more in both dimensions.
+With Compact Strings, a non-Latin-1 character switches the backing array to UTF-16.
+The payload uses two bytes per UTF-16 code unit. The String object header stays the same,
+and operations such as `indexOf` use the UTF-16 path.
 
 What to do with that:
 
@@ -507,7 +500,7 @@ long id = Long.parseLong(line, 0, c1, 10);          // parses in place, no subst
 int c2 = line.indexOf(',', c1 + 1);
 int c3 = line.indexOf(',', c2 + 1);
 int c4 = line.indexOf(',', c3 + 1);
-if (!line.regionMatches(c3 + 1, "OK", 0, 2)) return;
+if (c4 - c3 != 3 || !line.regionMatches(c3 + 1, "OK", 0, 2)) return;   // length first: not "OKAY"
 ```
 
 The two JDK methods doing the work here are worth knowing by name:
@@ -566,7 +559,7 @@ ORMs and serialization frameworks resolve entity field names, column names, and 
 | `String.join` / `Collectors.joining` | Clean API for collections/arrays | Creates `StringJoiner` overhead; not for mixed content | Joining arrays/lists with delimiter |
 | `String.format` / `formatted()` | Readable formatted output | 3–5x slower than `+`; parsing overhead each call | Debug messages, logs, human output |
 | `MessageFormat` | Locale-aware, supports plurals | Slowest; verbose API | I18N / L10N requirements |
-| `String.intern()` | Reduces heap for repeated strings | Risk of table overflow; moved to heap (GC-eligible) in Java 7u40+ | Controlled, finite set of known strings |
+| `String.intern()` | Reduces heap for repeated strings | Many distinct values add table and GC work. Interned strings live in the heap since Java 7. | Controlled, finite set of known strings |
 | String deduplication | Transparent; no code change needed | Only shares `byte[]` backing arrays; `String` references remain separate, so `==` is still false | GC-managed dedup without code coupling |
 
 ---
@@ -632,8 +625,8 @@ if ("delete".equals(input)) {  // null-safe; uses .equals()
 
 ### Pitfall 3: Interning unbounded data
 ```java
-// BROKEN: username comes from HTTP — unbounded; attacker can flood the string table
-String user = username.intern();  // denial-of-service via string table overflow
+// Avoid adding arbitrary request values to the string table.
+String user = username.intern();
 
 // FIX: only intern known-finite sets
 private static final Map<String, String> ALLOWED_HEADERS = Map.of(
@@ -679,7 +672,7 @@ logger.debug("Processing record: {}", record);
 | Text Blocks | Java 13 preview → Java 15 GA (JEP 378) | Multi-line string literals with incidental whitespace stripping |
 | String Templates | Previewed in Java 21 (JEP 430) and 22 (JEP 459), then **withdrawn**; not present in Java 23 or later | A redesign may return in a future release; there is no shipping interpolation syntax today |
 | String deduplication | G1 since Java 8u20; all collectors since Java 18 | `-XX:+UseStringDeduplication`; shares equal `byte[]` backing arrays |
-| `String.intern()` | All versions | Returns canonical instance; table on heap since Java 7u40 |
+| `String.intern()` | All versions | Returns canonical instance; strings on the heap since Java 7 |
 | `jcmd VM.stringtable` | Java 7+ | Dumps string table stats (count, table size, histogram) |
 | `String.chars()` | Java 8 | Returns `IntStream` of `char` values (UTF-16 code units) |
 | `String.codePoints()` | Java 8 | Returns `IntStream` of Unicode code points (correct for emoji) |
@@ -687,7 +680,7 @@ logger.debug("Processing record: {}", record);
 | `BreakIterator.getCharacterInstance()` | Java 20 (grapheme rules) | Iterates user-perceived characters per UAX #29 |
 | ICU4J (`com.ibm.icu`) | Library | Grapheme, word, and line breaking on any JDK, with its own Unicode version |
 | `String.isBlank()` | Java 11 | Returns `true` if empty or whitespace only (`Character.isWhitespace`) |
-| `String.strip()` | Java 11 | Unicode-aware trim; use over `trim()` which only handles `<= U+0020` |
+| `String.strip()` | Java 11 | Strips leading and trailing characters that satisfy `Character.isWhitespace()` |
 | `String.repeat(n)` | Java 11 | Repeats string n times; uses `Arrays.copyOf` internally |
 | `String.indent(n)` | Java 12 | Adjusts leading whitespace, normalises line endings |
 | `String.formatted(args)` | Java 15 | Instance version of `String.format`; same performance |
@@ -706,8 +699,8 @@ logger.debug("Processing record: {}", record);
 `"abc"` is a compile-time literal; the JVM automatically interns it — the first time it is loaded, one object is created in the string table and all references to `"abc"` share it. `new String("abc")` bypasses the table and allocates a fresh `String` object on the heap; `==` against the literal returns `false` even though `.equals()` returns `true`. The literal in the constructor argument is still interned, but the result of `new String(...)` is not. To force the heap object into the table, call `.intern()`.
 
 **Q3: What changed in Java 9 regarding how String concatenation is compiled?**
-**Short:** Java 9 replaced the compiler-built StringBuilder chain for concatenation with a single invokedynamic call via StringConcatFactory.
-Before Java 9, the compiler translated `a + b + c` into `new StringBuilder().append(a).append(b).append(c).toString()` — fixed bytecode. In Java 9 (JEP 280), this became a single `invokedynamic` call-site bootstrapped by `StringConcatFactory.makeConcatWithConstants()`. The JVM selects the best strategy at link-time (`MH_INLINE_COPY` by default): it pre-allocates an exact-size `byte[]`, copies all parts in, and wraps it without an intermediate `StringBuilder`. This is faster for fixed-arity expressions and produces smaller bytecode. However, a `+` inside a loop still emits a `StringConcatFactory` call per iteration — `StringBuilder` is still needed for loops.
+**Short:** Java 9 and later can link a string concatenation call site through StringConcatFactory.
+Java 9 and later can compile `a + b + c` as an `invokedynamic` call site linked through `StringConcatFactory.makeConcatWithConstants()` (JEP 280). The JDK selects the implementation. Use a `StringBuilder` when you accumulate one string across loop iterations.
 
 **Q4: Explain Compact Strings (JEP 254). How do they save memory, and when are they NOT active?**
 **Short:** Compact Strings store content in a byte[] using one byte per character when every code point fits in Latin-1, otherwise two bytes.
@@ -715,7 +708,7 @@ Compact Strings (Java 9, JEP 254) store `String` content in a `byte[]` instead o
 
 **Q5: When should you use `String.intern()`, and what are the risks?**
 **Short:** String.intern() should only be used for a finite, controlled set of repeated strings, since flooding the table causes memory pressure.
-Use `intern()` only for a finite, controlled set of repeated strings where reference-equality comparison provides a measured benefit. Typical qualifying sets are HTTP header names, column names from a fixed schema, and enum-like values from a configuration file. The risks: (1) the string table is bounded; flooding it with arbitrary user input causes memory pressure and long GC pauses; (2) interned strings were in PermGen (fixed size) before Java 7u40 — in modern Java they are heap-resident and GC-eligible, but the table itself is a hash table with modest default capacity (65,536 buckets); resize with `-XX:StringTableSize`; (3) profiling with `jcmd <pid> VM.stringtable` is essential before committing to an interning strategy.
+Use `intern()` only for a finite, controlled set of repeated strings where reference-equality comparison provides a measured benefit. Typical qualifying sets are HTTP header names, column names from a fixed schema, and enum-like values from a configuration file. Interned strings have lived in the main heap since Java 7. HotSpot can grow its string table, and many distinct values increase table and GC work. Use `jcmd <pid> VM.stringtable` to inspect the table.
 
 **Q6: What is String Deduplication and how does it differ from interning?**
 **Short:** String deduplication shares the backing byte[] between equal strings while their String objects and == stay distinct, unlike interning.
@@ -778,11 +771,11 @@ A code-point boundary only avoids splitting a surrogate pair. One user-visible c
 
 **Q15: How does `String.hashCode()` work, and why can a hash code be 0 for a non-empty string?**
 **Short:** String.hashCode() computes a polynomial hash with base 31 and caches it, with a Java 13 hashIsZero flag avoiding recomputation of a zero hash.
-`hashCode()` computes `s[0]*31^(n-1) + s[1]*31^(n-2) + ... + s[n-1]` modulo the `int` overflow boundary (31 is a small prime that reduces collisions). The result is cached in the `hash` field after first computation. Java 8 has a race (two threads compute it simultaneously) — both compute the same value, making the benign data race safe by the JMM's guarantee that `int` writes are atomic and the computation is deterministic. In Java 13+, a second field `hashIsZero` is added: if the hash computes to exactly 0, it is stored as 0 and `hashIsZero = true` prevents re-computation on every call (before Java 13 such a string re-hashed on every single call — `""` and the classic `"polygenelubricants"` are the well-known examples). Practical implication: never rely on `hash == 0` to mean "not computed."
+`hashCode()` computes `s[0]*31^(n-1) + s[1]*31^(n-2) + ... + s[n-1]` modulo the `int` overflow boundary (31 is a small prime that reduces collisions). The result is cached in the `hash` field after first computation. Java 8 has a race (two threads compute it simultaneously) — both compute the same value, making the benign data race safe by the JMM's guarantee that `int` writes are atomic and the computation is deterministic. In Java 13+, a second field `hashIsZero` is added: if the hash computes to exactly 0, it is stored as 0 and `hashIsZero = true` prevents recomputation. Without the flag, a nonempty string with hash 0, such as `"pollinating sandboxes"`, recomputes its hash. Java 8 skips the computation for the empty string through a length check. Practical implication: never rely on `hash == 0` to mean "not computed."
 
 **Q16: How does `String.strip()` differ from `String.trim()`, and why should you prefer `strip()` in Java 11+?**
-**Short:** strip() removes Unicode whitespace via Character.isWhitespace(), while trim() only strips characters at or below code point U+0020.
-`trim()` removes leading and trailing characters with code point ≤ U+0020 (space and ASCII control characters). `strip()` (Java 11) uses `Character.isWhitespace()`, which additionally removes Unicode whitespace like U+00A0 (no-break space), U+2009 (thin space), U+3000 (ideographic space), and others. Modern web and database content often includes these Unicode whitespace characters from copy-paste, rich-text editors, or non-English sources. `trim()` on such a string returns a string that still looks padded to the user. `stripLeading()` and `stripTrailing()` are available for asymmetric stripping. Prefer `strip()` for all new code on Java 11+.
+**Short:** String.strip() follows Character.isWhitespace(), which excludes non-breaking spaces such as U+00A0.
+`trim()` removes leading and trailing characters with code point ≤ U+0020 (space and ASCII control characters). `strip()` (Java 11) uses `Character.isWhitespace()`, which additionally removes Unicode whitespace like U+2009 (thin space), U+3000 (ideographic space), and others, but not the no-break space U+00A0. Modern web and database content often includes these Unicode whitespace characters from copy-paste, rich-text editors, or non-English sources. `trim()` on such a string returns a string that still looks padded to the user. `stripLeading()` and `stripTrailing()` are available for asymmetric stripping. Choose the method that matches the whitespace rules for the input.
 
 **Q17: Describe three places in the JDK where `String` interning or constant pooling provides a concrete performance benefit.**
 **Short:** Interned strings speed up class loading, Boolean.toString(), and enum name comparisons by letting == replace content equality checks.
@@ -793,15 +786,15 @@ A code-point boundary only avoids splitting a surrogate pair. One user-visible c
 
 They are the same text in two different Unicode **normalization forms** — almost always a composed (NFC) form against a decomposed (NFD) one. The character `é` is legally either the single code point U+00E9 or the pair `e` + U+0301 (a combining acute accent), so `"café"` can be 4 chars or 5. `String.equals` compares `byte[]` contents, so it reports them as different, and because `hashCode()` differs too they land in different `HashMap` buckets — which is how you end up with two "identical" entries in a `Set` and a "file not found" for a filename that is visibly right in the directory listing. Text originating on macOS arrives decomposed far more often than text from Linux or Windows, because Apple's filesystems store filenames in a decomposed form, so this reliably shows up at platform boundaries. The permanent fix is `Normalizer.normalize(input, Normalizer.Form.NFC)` applied **once at the trust boundary** — on ingestion, before storing, hashing, or signing — never scattered at each comparison site. Use NFC for storage and keys; use NFKC only for search and identifier matching, remembering it is lossy (`x²` becomes `x2`), so it is wrong for content you will render again. And do not mistake normalization for a security control: username uniqueness needs NFKC plus case folding plus an explicit confusable policy, since `admin` and `аdmin` with a Cyrillic а are distinct under every normalization form.
 
-**Q19: Why is a single non-ASCII character in a hot-path string a performance problem, not just a memory one?**
-**Short:** One non-Latin-1 char flips the whole string's coder to UTF-16, doubling its size and moving it off the widest SIMD intrinsic paths.
+**Q19: Why is a single non-Latin-1 character in a hot-path string a performance problem, not just a memory one?**
+**Short:** A non-Latin-1 character switches the backing array to two bytes per UTF-16 code unit and can change the search path.
 
-Because the Compact Strings `coder` flag selects the machine code, not just the storage width. `String.equals`, `compareTo`, `indexOf`, and `hashCode` are HotSpot intrinsics — the JIT replaces the bytecode with hand-written assembly that compares 16 or 32 bytes per instruction using SIMD registers — and the Latin-1 (one byte per character) paths get the widest of those stubs, because twice as many characters fit in a vector register. A `coder` is a property of the whole string, so **one** non-Latin-1 character anywhere flips it: `"user-agent"` is 10 bytes on the wide path, and `"user-agentµ"` is 22 bytes on the narrower one. Nothing warns you; the string just costs more in both dimensions. The practical rule is to keep identifiers you control and compare millions of times a second — header names, protocol tokens, cache keys, log field names — ASCII. The corollary matters just as much: do not hand-write a `charAt()` loop to "optimize" a search, because that opts out of the intrinsic and is slower than `indexOf` [Effective Java Item 67: "Optimize judiciously"]. The JDK method is the fast path.
+Because the Compact Strings `coder` flag selects the machine code, not just the storage width. `String.equals`, `compareTo`, `indexOf`, and `hashCode` are HotSpot intrinsics — the JIT replaces the bytecode with hand-written assembly that compares 16 or 32 bytes per instruction using SIMD registers — and the Latin-1 (one byte per character) paths get the widest of those stubs, because twice as many characters fit in a vector register. A `coder` is a property of the whole string, so **one** non-Latin-1 character anywhere flips it: `"user-agent"` has a 10-byte backing-array payload, and `"user-agent€"` has a 22-byte payload. The String object header stays the same. The practical rule is to keep identifiers you control and compare millions of times a second — header names, protocol tokens, cache keys, log field names — ASCII. The corollary matters just as much: do not hand-write a `charAt()` loop to "optimize" a search, because that opts out of the intrinsic and is slower than `indexOf` [Effective Java Item 67: "Optimize judiciously"]. The JDK method is the fast path.
 
 **Q20: A CSV parser allocates 900,000 objects/second. How do you cut that without changing what it parses?**
 **Short:** Parse in place with indexOf, regionMatches, and the range-taking parseLong overloads instead of materializing substrings.
 
-Stop creating the strings you never look at. `String.substring()` has copied since Java 7 — the shared-`char[]` version is gone — so splitting a line into 8 fields allocates 9 objects, and at 100,000 lines/second that is 900,000 allocations feeding the young generation. The fix is index arithmetic over the original line: `indexOf(',', from)` to walk the delimiters, `Long.parseLong(CharSequence, begin, end, radix)` (and the matching `Integer.parseInt` overload, both Java 9+) to parse a *range* without materializing a substring, and `String.regionMatches(int, String, int, int)` to compare a field against a constant without extracting either. That takes the per-line allocation to zero for the fields you only test. Where you need a read-only view rather than an index, `CharBuffer.wrap(seq, start, end)` gives a `CharSequence` over the original with no copy, usable anywhere an API takes `CharSequence` including `Matcher` — though `Matcher.group()` returns a fresh `String`, so a regex parser is zero-copy only up to the point you ask for a group. One thing not to "fix": `String.split` has a fast path that skips `Pattern` compilation when the argument is a single non-metacharacter, so `split(",")` compiles nothing while `split("\\s*,\\s*")` does — hoist a `static final Pattern` for the latter. Measure first and rewrite where the profiler points [Effective Java Item 67: "Optimize judiciously"]; index arithmetic is harder to read than `split`, and that cost is real everywhere it does not buy anything.
+Stop creating the strings you never look at. `String.substring()` has copied since Java 7 — the shared-`char[]` version is gone — so splitting a line into 8 fields allocates 9 objects, and at 100,000 lines/second that is 900,000 allocations feeding the young generation. The fix is index arithmetic over the original line: `indexOf(',', from)` to walk the delimiters, `Long.parseLong(CharSequence, begin, end, radix)` (and the matching `Integer.parseInt` overload, both Java 9+) to parse a *range* without materializing a substring, and `String.regionMatches(int, String, int, int)` to compare a field against a constant without extracting either (check the field length too, or `OKAY` passes for `OK`). That takes the per-line allocation to zero for the fields you only test. Where you need a read-only view rather than an index, `CharBuffer.wrap(seq, start, end)` gives a `CharSequence` over the original with no copy, usable anywhere an API takes `CharSequence` including `Matcher` — though `Matcher.group()` returns a fresh `String`, so a regex parser is zero-copy only up to the point you ask for a group. One thing not to "fix": `String.split` has a fast path that skips `Pattern` compilation when the argument is a single non-metacharacter, so `split(",")` compiles nothing while `split("\\s*,\\s*")` does — hoist a `static final Pattern` for the latter. Measure first and rewrite where the profiler points [Effective Java Item 67: "Optimize judiciously"]; index arithmetic is harder to read than `split`, and that cost is real everywhere it does not buy anything.
 
 ---
 
@@ -809,7 +802,7 @@ Stop creating the strings you never look at. `String.substring()` has copied sin
 
 1. **Prefer `+` for ≤5 fixed parts; use `StringBuilder` for loops** — the JIT optimises small fixed-arity concatenation but cannot hoist loop-body `String` allocations [Effective Java Item 63: "Beware the performance of string concatenation"].
 2. **Use `"literal".equals(variable)` pattern** — avoids `NullPointerException`; `null.equals(...)` would throw, `"literal".equals(null)` returns `false`.
-3. **`String.strip()` over `String.trim()`** in Java 11+ — Unicode-correct whitespace removal.
+3. **Use `String.strip()`** for `Character.isWhitespace()` rules, which preserve non-breaking spaces such as U+00A0.
 4. **`String.isBlank()` over `.isEmpty()`** when whitespace-only strings count as "empty" for your use case.
 5. **Use `codePoints()` for any Unicode iteration** that must be correct for emoji and supplementary characters, and grapheme clusters (`\X`, `BreakIterator` on Java 20+) for anything user-visible: length limits, truncation, cursor movement, reversal.
 6. **Limit `intern()` to finite, controlled string sets**; monitor the table with `jcmd VM.stringtable`.
@@ -824,9 +817,9 @@ Stop creating the strings you never look at. `String.substring()` has copied sin
 
 **Scenario: Bulk log-line builder in a high-throughput audit service**
 
-A financial audit service processes 50,000 events per second, building a structured log line per event for an immutable audit trail. Initial code used `String.format()` inside the hot loop.
+A financial audit service processes 440,000 events per second, building a structured log line per event for an immutable audit trail. Initial code used `String.format()` inside the hot loop.
 
-**Before (production incident — 18% CPU on string formatting):**
+**Before (production incident — string formatting takes 18% of one core):**
 ```java
 public String buildAuditLine(AuditEvent e) {
     return String.format(
@@ -835,7 +828,7 @@ public String buildAuditLine(AuditEvent e) {
         e.getResource(), e.getResult(), e.getDurationMs()
     );
 }
-// Called 50,000 × per second → 50,000 × printf parse overhead
+// Called 440,000 × per second → 440,000 × 412 ns = 0.18 s of CPU per second
 ```
 
 **After (profiling-driven fix):**
@@ -853,7 +846,7 @@ public String buildAuditLine(AuditEvent e) {
         .toString();
 }
 // Zero printf parsing; pre-sized buffer; single toString() allocation.
-// Result: 18% CPU → 4% CPU for string building; allocation rate -60%
+// Result: 18% → 3% of one core for string building (440,000 × 78 ns); allocation rate -60%
 ```
 
 **Measurement — illustrative shape, not a published benchmark.** Re-run it on your own hardware and JDK before quoting a number; what generalises is the *ordering* and the rough ratio, not the absolute figures:

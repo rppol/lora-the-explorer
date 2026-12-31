@@ -185,7 +185,7 @@ The client is decoupled from the adaptee. Neither needs to know about the other.
 - **When the interfaces are too different** — if adapting requires significant business logic, consider a Facade or a service layer.
 - **Premature abstraction** — don't create adapters speculatively for providers you haven't integrated yet.
 - **When the interface gap is trivial** — a one-line translation doesn't need a full adapter class; a lambda or method reference suffices.
-- **When you need object identity** — the adapter is a different object than the adaptee; code checking `instanceof` Adaptee will fail.
+- **When callers require the `Adaptee` type**: A class adapter passes that type check through inheritance. An object adapter wraps a separate `Adaptee` instance.
 
 ---
 
@@ -242,7 +242,7 @@ The client is decoupled from the adaptee. Neither needs to know about the other.
 
 *Worked scenario, not a report on a named company. Every figure below (call-site counts, latencies, the 1.2µs adapter overhead) is an illustrative number for this one hypothetical setup, chosen so the tradeoffs are concrete — not a published benchmark.*
 
-A mid-size SaaS platform has 40 call sites scattered across 12 microservices invoking an in-house `LdapAuthService` running against an aging Active Directory cluster. Scale: ~500 auth requests/sec at peak, p99 latency 80ms, 99.95% availability requirement. Leadership decides to migrate to Okta OAuth2 over 6 months, but a flag-day cutover is impossible — different services have different release trains. Solution: introduce a new `AuthProvider` interface; build `OAuth2AuthProvider` (new) and `LdapAuthProviderAdapter` (wraps the legacy service). Callers depend only on `AuthProvider`; a feature flag routes between the two. Net result: zero changes to the 40 call sites during migration; rollback is a config flip.
+A mid-size SaaS platform has 40 call sites scattered across 12 microservices invoking an in-house `LdapAuthService` running against an aging Active Directory cluster. Scale: ~500 auth requests/sec at peak, p99 latency 80ms, 99.95% availability requirement. Leadership decides to migrate to Okta OAuth2 over 6 months, but a flag-day cutover is impossible — different services have different release trains. Solution: introduce a new `AuthProvider` interface; build `OAuth2AuthProvider` (new) and `LdapAuthProviderAdapter` (wraps the legacy service). Callers depend only on `AuthProvider`; a feature flag routes between the two. Net result: zero changes to the 40 call sites during migration; a config change can switch back while both providers are deployed.
 
 ```mermaid
 classDiagram
@@ -412,7 +412,7 @@ public AuthResult authenticate(String u, String p) throws AuthException {
 
 ### Migration Story
 
-Month 1: introduce `AuthProvider` interface; ship `LdapAuthProviderAdapter` as the default — production behavior unchanged. Month 2-3: add `OAuth2AuthProvider`; enable for 1% of internal users via flag; compare results in shadow mode (call both, log mismatches). Month 4: ramp OAuth2 to 50%, then 100%. Month 5: legacy LDAP routes deprecated, alarms removed. Month 6: delete adapter, delete `LdapAuthService`, remove `org.springframework.ldap` dependency. The Adapter pattern made the migration reversible at every step — a property worth far more than the 1.2µs of overhead.
+Month 1: introduce `AuthProvider` interface; ship `LdapAuthProviderAdapter` as the default — production behavior unchanged. Month 2-3: add `OAuth2AuthProvider`; add a router for a 1% cohort and a separate shadow comparison. The shown `AuthConfig` selects one provider for the bean. Month 4: ramp OAuth2 to 50%, then 100%. Month 5: legacy LDAP routes deprecated, alarms removed. Month 6: delete adapter, delete `LdapAuthService`, remove `org.springframework.ldap` dependency. After that deletion, switching back to LDAP requires redeploying a version that includes the LDAP code.
 
 ---
 

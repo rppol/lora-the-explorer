@@ -288,7 +288,7 @@ class CrossEncoderReranker:
   diminishing-returns curve is.
 ```
 
-**Where the linearity breaks.** `k` also multiplies cost on managed APIs. Cohere Rerank bills `$2/1000 queries` regardless of `k`, so `k = 100` costs `$0.002` per query, or `$0.00002` per pair — at Section 14's 100,000 queries/day that is `$200/day`. Self-hosting BGE-reranker-large costs roughly `$15/day` in GPU time for the same volume, a `200/15 = 13.3x` reduction, which is exactly the tradeoff the case study's alternatives section weighs.
+**Where the linearity breaks.** Managed API cost follows the billing unit. In this example, a Cohere Rerank search costs `$2/1000 queries` for a batch within the plan limits, so `k = 100` costs `$0.002` per query, or `$0.00002` per pair — at Section 14's 100,000 queries/day that is `$200/day`. Self-hosting BGE-reranker-large costs roughly `$15/day` in GPU time for the same volume, a `200/15 = 13.3x` reduction, which is exactly the tradeoff the case study's alternatives section weighs.
 
 ### 6.4 ColBERT: Late Interaction
 
@@ -404,7 +404,7 @@ The three architectures in this module emit numbers that look comparable and are
 ```
   bi-encoder cosine   : cos(q, d)                    range [-1, 1], in practice [0, 1]
   cross-encoder       : sigmoid(logit)               range  (0, 1), NOT a probability
-  ColBERT MaxSim      : Σ_i max_j (q_i · d_j)        range  [0, m], grows with query length
+  ColBERT MaxSim      : Σ_i max_j (q_i · d_j)        range  [-m, m] for unit token vectors
 ```
 
 **What it means.** Each of these answers a different question. Cosine answers "how aligned are two fixed summaries of meaning"; the cross-encoder logit answers "how much more relevant than not, on a scale the training loss chose"; MaxSim answers "how much total token-level evidence did I accumulate." Only the first is bounded by geometry; the other two are bounded by convention.
@@ -417,7 +417,7 @@ The three architectures in this module emit numbers that look comparable and are
 | `m` | Query token count; MaxSim's implicit upper bound and its scale problem |
 | threshold | A cutoff applied to a score, e.g. Cohere's `0.30` in Section 14 |
 
-**Why `sigmoid` output is not a probability.** The model is trained to rank — its loss only ever compares a positive against a negative for the *same* query. Nothing in that objective forces `0.8` to mean "relevant 80% of the time." Two consequences follow directly. First, a fixed threshold must be calibrated per deployment on labeled data, which is exactly what Section 14 does when it settles on `0.30` (89% answer precision) rather than `0.40` (94% precision but 28% of queries deflected to humans). Second, scores from different reranker models are never interchangeable — swapping BGE-reranker-large for Cohere invalidates every threshold you tuned.
+**Why `sigmoid` output is not a probability.** The model is trained to rank — its loss only ever compares a positive against a negative for the *same* query. Nothing in that objective forces `0.8` to mean "relevant 80% of the time." Two consequences follow directly. First, a fixed threshold must be calibrated per deployment on labeled data, which is exactly what Section 14 does when it settles on `0.30` (89% answer precision) rather than `0.40` (94% precision, with at least as many queries routed to humans on the same set). Second, scores from different reranker models are never interchangeable — swapping BGE-reranker-large for Cohere invalidates every threshold you tuned.
 
 **Walk the quantified gain.** Section 14's before/after, converted from percentages into chunks the LLM actually sees:
 
@@ -428,16 +428,15 @@ The three architectures in this module emit numbers that look comparable and are
   precision@5          51%         81%      +30 points
   NDCG@5              0.61        0.84      +0.23  = +37.7% relative
 
-  precision@5 as chunk counts, out of the 5 sent to the LLM:
+  precision@5 as chunk counts across the first 5 ranks:
     before : 0.51 x 5 = 2.55 relevant, 2.45 irrelevant
     after  : 0.81 x 5 = 4.05 relevant, 0.95 irrelevant
 
-  The reranker converts ~1.5 of the 5 context slots from noise into signal.
-  That is the mechanism behind the hallucination rate falling 31% -> 8%:
-  the generator is no longer being handed near-half a context of distractors.
+  The first five ranks contain 1.5 more relevant chunks on average.
+  This comparison changes retrieval and reranking together.
 ```
 
-Note which metric moved most. Recall@5 gained 17 points and precision@5 gained 30 — reranking is a *precision* intervention. It cannot invent documents the retriever never fetched, which is why Section 10's first pitfall (too small a candidate pool) is fatal: with `k = 10`, recall@10 is the hard ceiling on everything the reranker can achieve.
+Note which metric moved most. Recall@5 gained 17 points and precision@5 gained 30 across both changes. It cannot invent documents the retriever never fetched, which is why Section 10's first pitfall (too small a candidate pool) is fatal: with `k = 10`, recall@10 is the hard ceiling on everything the reranker can achieve.
 
 ---
 
@@ -513,7 +512,7 @@ Fix: Ensure chunk size is under the reranker's context limit. For 512-token rera
 
 **3. Using reranker score as confidence score**
 Cross-encoder scores are calibrated for ranking (relative comparison), not as absolute confidence levels. A score of 0.8 doesn't mean "80% probability of being relevant."
-Fix: Do not threshold on reranker score for "is this relevant?" decisions. Use reranker scores for ranking only; use a separate relevance classifier if you need a confidence threshold.
+Fix: Calibrate a score threshold on labeled results for the deployment. Use a separate classifier if you need an estimate of confidence.
 
 **4. Reranking after filtering, with too few candidates**
 After metadata filtering (date, department), only 15 documents remain. Reranking 15 documents is marginally valuable.
@@ -670,7 +669,7 @@ A: Pointwise reranking scores each document independently with a single relevanc
 
 **Problem Statement**
 
-A SaaS company's customer support RAG system handles 100,000 queries per day across a knowledge base of 45,000 chunks (support articles, product documentation, and troubleshooting guides). The initial pipeline: text-embedding-3-small for retrieval, top-5 chunks sent directly to GPT-4o for answer generation. Observed problems: customer satisfaction scores for self-service answers were 3.1/5.0 (target: 4.0/5.0). An audit of 200 failed queries revealed that 68% of failures were caused by irrelevant context in the top-5 retrieved chunks — the LLM generated plausible-sounding but incorrect answers based on tangentially related documentation. Retrieval recall@5 on a 500-query labeled eval set: 72%. The top-5 precision (fraction of top-5 chunks actually relevant) was 51% — retrieval was surfacing mostly irrelevant chunks.
+A SaaS company's customer support RAG system handles 100,000 queries per day across a knowledge base of 45,000 chunks (support articles, product documentation, and troubleshooting guides). The initial pipeline: text-embedding-3-small for retrieval, top-5 chunks sent directly to GPT-4o for answer generation. Observed problems: customer satisfaction scores for self-service answers were 3.1/5.0 (target: 4.0/5.0). An audit of 200 failed queries revealed that 68% of failures were caused by irrelevant context in the top-5 retrieved chunks — the LLM generated plausible-sounding but incorrect answers based on tangentially related documentation. Retrieval recall@5 on a 500-query labeled eval set: 72%. The top-5 precision (fraction of top-5 chunks actually relevant) was 51%. The other 49% of chunks were irrelevant.
 
 **Architecture Overview**
 
@@ -800,11 +799,11 @@ The $200/day increase in retrieval cost (Cohere Rerank) was justified on quality
 **Tradeoffs and Alternatives**
 
 - Self-hosted BGE-reranker-large alternative: would cost ~$15/day GPU vs. $200/day Cohere but required handling the 512-token truncation problem (34% of chunks) — truncation caused the reranker to miss relevant content in the second half of long support articles. Switching to 400-token chunks (with re-indexing) would resolve the truncation issue and make BGE-reranker-large viable at a 13× cost reduction.
-- The relevance threshold (0.30) was calibrated on the labeled eval set: at 0.30, the precision of returned answers was 89%; raising to 0.40 improved precision to 94% but routed 28% of queries to human agents (unacceptable deflection rate). The threshold is a product decision as much as a technical one.
+- The relevance threshold (0.30) was calibrated on the labeled eval set: at 0.30, returned answers had 89% precision and 33% of queries went to human agents. At 0.40, precision reached 94%. The higher cutoff can only keep or increase the routing rate on the same queries. The threshold is a product decision as much as a technical one.
 - Flash reranking (FlashRank): a lightweight CPU-only reranker that eliminates the GPU dependency at a real but corpus-specific quality cost. Neither its latency nor its quality gap versus BGE-reranker-large is published as a comparable head-to-head benchmark, so measure both on your own eval set — in this deployment the gap was tolerable for Tier 2 support (general product questions) but not Tier 1 (billing, security, account access).
 
 **Interview Discussion Points**
 
-- How do you measure whether the reranker is actually adding value? Compare NDCG@5 before reranking (using retrieval rank order) and after reranking (using reranker rank order) on the labeled eval set. In this case, NDCG@5 improved from 0.61 to 0.84 — a 38% improvement confirming significant value. Also monitor the correlation between reranker score and actual helpfulness ratings from CSAT — if high-scoring chunks consistently produce high CSAT answers, the reranker is well-calibrated.
+- How do you measure whether the reranker is actually adding value? Compare NDCG@5 before reranking (using retrieval rank order) and after reranking (using reranker rank order) on the labeled eval set. In this case, NDCG@5 improved from 0.61 to 0.84 across both changes. Keep the retrieval pool fixed to measure the reranker's effect. Also monitor the correlation between reranker score and actual helpfulness ratings from CSAT — if high-scoring chunks consistently produce high CSAT answers, the reranker is well-calibrated.
 - What happens if the Cohere API is unavailable? The fallback is to use the raw hybrid retrieval top-10 directly, bypassing the reranker. This degrades precision@5 from 81% to ~58% — acceptable as a temporary fallback but triggers an alert for on-call. The relevance threshold check is also bypassed in fallback mode, accepting some quality degradation to maintain availability.
 - How do you handle seasonal query distribution shifts? Customer support query topics shift with product releases (new feature queries spike) and seasonal events (billing queries spike at renewal periods). Monitor per-query-type Recall@5 weekly. If a query category's recall drops below 80%, investigate whether new documentation chunks need to be added or the embedding model fine-tuned on the new query types.

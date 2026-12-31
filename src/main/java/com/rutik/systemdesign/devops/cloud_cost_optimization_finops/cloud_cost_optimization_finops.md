@@ -245,7 +245,7 @@ flowchart LR
 
 The Auto Scaling Group (or Karpenter) splits capacity 70/30 between Spot and On-Demand; a queue or load balancer in front absorbs the 2-minute Spot reclaim as a graceful retry, not an outage.
 
-**In plain terms.** "The fleet's price is just a weighted average of the two lanes, so a 70/30 split does not give you 70% of Spot's discount — it gives you a blended rate that is dragged upward by the On-Demand third you kept for safety."
+With 70% of capacity on Spot, the fleet saves 70% of the Spot discount relative to all On-Demand. A 90% Spot discount saves the blended fleet 63%.
 
 | Symbol | What it is |
 |--------|------------|

@@ -51,7 +51,7 @@ See also: [multi_cluster_and_fleet_management](../multi_cluster_and_fleet_manage
 | Upgrade cadence | N-1 within 60 days of upstream GA; never run an unsupported minor |
 | Policy admission latency | p99 < 100 ms added to API request |
 | Cost attribution accuracy | ≥ 95% of spend mapped to a cost center |
-| Blast radius | One cluster failure affects 1/50 = 2% of workloads on average, at most 1,000/15,000 nodes = 6.7% |
+| Blast radius | One cluster holds about 2% of fleet workloads on average, with a cap of 1/15 per cluster |
 | Platform team size | 12 engineers (the binding constraint) |
 
 ### Out of scope
@@ -918,7 +918,8 @@ Pods per m5.2xlarge:    ~40  (8 vCPU / 32 GiB, avg pod 200m / 512Mi, with system
 Worker nodes:           6,400 / 40 = 160 nodes
 
 Add headroom (surge + burst): ×1.25 → 200 nodes
-Blast-radius check:     200 < 700 shard threshold → ONE cluster suffices
+Node check:             200 nodes < 700-node shard threshold
+Blast-radius check:     1,600 of about 30,000 fleet workloads ≈ 5.3%, below 1/15
 
 System node pool (tainted): 3 × m5.2xlarge (addons: Cilium, Kyverno, Karpenter, Prom agent)
 
@@ -932,15 +933,14 @@ Cost:
   ----------------------------------------------------
   Cluster total:        ~$30,600 / month
 
-If tenant count doubles to 80 → ~12,800 pods → ~400 nodes (still < 700) → still one cluster,
-~$60k/month. At ~5 nodes per tenant the 700-node shard threshold lands at ~140 tenants, so
-~60 tenants beyond that point → provision a second eu-central cluster and split tenants by
-tier (prod vs dev/staging) for blast-radius separation.
+If tenant count doubles to 80, the region needs about 400 nodes and runs 3,200 workloads.
+Adding 1,600 workloads brings the fleet to 31,600. The region runs about 10.1% of them. Split the load across two clusters
+for about $61,200/month at the same cost per cluster.
 ```
 
 The tenant limit holds for these small tenants only. A tenant with the fleet average of 3,000 pods needs 75 nodes, ~94 with headroom, so the 700-node threshold lands at ~7 such tenants.
 
-The decisive lever remains node bin-packing: improving average pods/node from 40 to 50 (better requests, Karpenter consolidation) drops the 200-node cluster to 160 nodes — a ~$5.6k/month saving on this one cluster, and ~$280k/month (~$3.4M/year) if the same 20% win lands across all 50.
+The decisive lever remains node bin-packing: improving average pods/node from 40 to 50 (better requests, Karpenter consolidation) drops the 200-node cluster to 160 nodes — a ~$5.6k/month saving on this one cluster, and ~$420k/month (about $5.04M/year) if the same 20% win lands across all 50.
 
 ---
 

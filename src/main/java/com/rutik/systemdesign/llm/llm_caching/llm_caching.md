@@ -126,20 +126,19 @@ drops a term. A 200k-token system prefix parked on Gemini 3.1 Pro for a day cost
 it — fine at high hit rates, ruinous for a cache that sits idle overnight.
 
 **The formula hiding behind that cache-read price.** The discount is a ceiling, not a bill. What
-you actually pay is a blend of the cached price and the full price, weighted by how often you hit:
+you actually pay is a blend of the cached price and the full price, weighted by the share of input tokens that hit, before write premiums:
 
 ```
-  hit rate          h = cache_hits / (cache_hits + cache_misses)
+  cache-read share  h = cache_read_input_tokens / total_input_tokens
   effective price   E = h x p_cached + (1 - h) x p_full
   savings           S = 1 - E / p_full
 ```
 
 **The idea behind it.** "Your real token price is not the list price and it is not the
-cached price — it is the two averaged together, weighted by how often you actually hit."
+cached price — it is the two averaged by their input token shares."
 
 That framing matters because teams quote the provider's 90% figure as if it were the saving. It is
-the saving *on the tokens that hit*. Hit rate is the only lever you control; the discount is a
-constant handed to you.
+the saving *on the tokens that hit*. Section 14 hits on 80% of model calls, but cache reads cover only 53.3% of their input tokens.
 
 | Symbol | What it actually is |
 |--------|---------------------|
@@ -240,8 +239,7 @@ take to earn that back?"
 **Why `N* = 1` is the whole argument for prefix caching.** The write penalty is only $0.50/1M while
 each read saves $1.80/1M — a 3.6:1 payoff. That is why you should mark a prefix cacheable even when
 you are unsure it will be reused: the downside of a wasted write is 25% of one request, the upside
-is 90% off every subsequent one. The only case where it loses is a prefix that is *never* hit again
-inside the TTL.
+is 90% off each later read at these rates. The five-minute tier loses with zero reads. The one-hour tier loses with zero or one read.
 
 ### 4.4 Self-hosted KV-prefix caching
 
@@ -330,10 +328,7 @@ Fix: Use metadata filters as hard equality constraints in vector search:
      search WHERE country_code = request.country AND similarity > threshold
 ```
 
-**Decoding the prefix-layout arithmetic.** The `[0]--[7,000]` boundaries above are not decorative —
-they are the exact quantity the cache matcher computes. A prefix cache does not match your request
-against a stored one fuzzily; it walks both token sequences from position 0, stops at the first
-byte that differs, then rounds that length DOWN to a whole block:
+**Prefix length and billing.** Cache reuse requires a matching prefix. Claude caches up to a matching breakpoint when it meets the model's minimum. In a block-based cache such as vLLM, reuse rounds down to complete shared blocks:
 
 ```
   L        = length of the longest common prefix, in tokens
@@ -358,40 +353,30 @@ The "from the very beginning" clause is the entire reason Pitfall 4 exists. A pr
 | `cached` | What you get billed at `p_read`. Reported as `cache_read_input_tokens` |
 
 **Walk one example.** The exact layout drawn above — 14,200 total tokens, 7,000 marked cacheable —
-on Claude Sonnet 5, whose minimum cacheable prefix is `M` = 1,024, under three scenarios (on Opus
-4.5 or Haiku 4.5 the floor is `M` = 4,096: scenario 1 still caches, but every prefix shorter than
-4,096 tokens joins scenario 2 and caches nothing at all):
+on Claude Sonnet 5, using the prices and 1,024-token minimum in the layout above:
 
 ```
   Scenario 1: prefix byte-identical (the happy path)
 
-      L = 7,000       floor(7000 / 64) x 64 = 109 x 64 = 6,976 tokens
-      6,976 >= M (1,024)                              -> cache applies
-      remaining 14,200 - 6,976 = 7,224 tokens         -> full price
+      L = 7,000       all tokens through the marked breakpoint match
+      remaining 14,200 - 7,000 = 7,200 tokens         -> full price
 
-      billed = 6,976 x $0.20/1M + 7,224 x $2.00/1M
-             = $0.001395        + $0.014448          = $0.01584
+      billed = 7,000 x $0.20/1M + 7,200 x $2.00/1M = $0.01580
 
   Scenario 2: a timestamp lands at token 500 of the system prompt (Pitfall 4)
 
-      L = 499         floor(499 / 64) x 64 = 7 x 64 = 448 tokens
-      448 < M (1,024)                                 -> NOTHING is cached
+      L = 499         below 1,024                         -> no cache read
       all 14,200 tokens                               -> full price
 
       billed = 14,200 x $2.00/1M                      = $0.02840
-                                                        ^ 1.79x scenario 1
+                                                        ^ 1.80x scenario 1
 
   Scenario 3: the timestamp moves to the user turn, at token 14,050 (the fix)
 
-      L = 7,000       -> identical to scenario 1      = $0.01584
+      L = 7,000       -> identical to scenario 1      = $0.01580
 ```
 
-**Why the `floor(L / B) x B` term exists.** KV tensors are stored per block, not per token — a
-partial block has no addressable home, so the engine recomputes it. This costs you 24 tokens in
-scenario 1 (7,000 - 6,976), which is noise. It matters only when your prefix is *just* over the
-minimum: a 1,030-token prefix floors to 1,024 and squeaks through, while a 1,020-token prefix
-floors to 960, falls under `M`, and caches nothing at all. If you are near the floor, pad the
-stable prefix rather than trimming it.
+**Block granularity in vLLM.** With 64-token blocks, a 7,000-token match can reuse 109 full blocks, or 6,976 tokens. That block size does not apply to the Claude bill above.
 
 <!-- clip big-block-size-loses-the-shared-prefix -->
 
@@ -443,8 +428,8 @@ staleness rate falls out:
 
 ```
   lambda        = rate at which the underlying fact changes, per day
-  mean_age      = TTL / 2          (entries are served at all ages between 0 and TTL)
-  P(stale)      = 1 - e^(-lambda x mean_age)
+  x             = lambda x TTL
+  P(stale)      = 1 - (1 - exp(-x)) / x  (0 if x = 0)
   wrong_per_day = daily_requests x hit_rate x P(stale)
 ```
 
@@ -452,17 +437,15 @@ staleness rate falls out:
 when you stored it and when you served it — so double the TTL and you roughly double your odds of
 having missed a change."
 
-The `TTL / 2` is the piece people skip. An entry is not served at age TTL; it is served at every
-age from fresh to expiring, so the *average* entry you hand out is half a TTL old. Reasoning with
-the full TTL overstates staleness by about 2x.
+Assume cache hits have uniformly distributed ages from zero to TTL. Average the change probability over those ages. For small lambda × TTL, the result is about lambda × TTL / 2.
 
 | Symbol | What it actually is |
 |--------|---------------------|
 | `lambda` | Change rate. A policy page edited monthly is `1/30 = 0.0333` per day |
 | `TTL` | How long an entry is allowed to be served before Redis evicts it |
-| `mean_age` | Average staleness of an entry at the moment it is served. `TTL / 2` |
+| `x` | Expected number of changes during one TTL |
 | `e^(-lambda x t)` | Probability of NO change in time `t`. The survival curve |
-| `1 - e^(...)` | Flip it: probability at least one change DID happen. That is your error rate |
+| `1 - e^(-lambda x t)` | Probability of at least one change for a hit at age t |
 
 **Walk one example.** A return-policy FAQ that changes about monthly (`lambda = 0.0333/day`), at
 the 1M requests/day and 60% semantic hit rate from Section 1:
@@ -470,14 +453,12 @@ the 1M requests/day and 60% semantic hit rate from Section 1:
 ```
   served-from-cache per day = 1,000,000 x 0.60 = 600,000 responses
 
-    TTL       mean_age    P(stale) = 1 - e^(-0.0333 x mean_age)   wrong answers/day
-    -------   ---------   ------------------------------------   -----------------
-    1 hour    0.0208 d    1 - e^(-0.000694) = 0.00069  (0.07%)              416
-    1 day     0.5    d    1 - e^(-0.01667)  = 0.01653  (1.65%)            9,918
-    7 days    3.5    d    1 - e^(-0.11667)  = 0.11011  (11.01%)          66,066
+    TTL      stale share    stale answers/day
+    1 hour      0.069%                416
+    1 day       1.648%              9,890
+    7 days     10.810%             64,859
 
-  Going 1 day -> 7 days buys you almost no extra hit rate (the queries were already
-  hitting) but multiplies wrong answers 6.7x, from ~9.9k to ~66k per day.
+  With the same hit rate, seven days yields about 6.56 times as many stale answers as one day.
 ```
 
 **Why TTL alone is the wrong tool for fast-changing facts.** The table shows the ceiling: even a

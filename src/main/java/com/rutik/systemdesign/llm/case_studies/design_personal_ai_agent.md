@@ -267,7 +267,7 @@ Every provider push channel is a lease with a different term. Treat the lease ta
 |---|---|---|---|---|
 | Gmail | `users.watch` to Cloud Pub/Sub | At most 7 days, Google recommends daily | `history.list` from the last saved `historyId` | One notification per second per watched user, extras dropped. Notifications can be "delayed or dropped" |
 | Google Calendar | `events.watch` webhook channel | Optional `expiration` you request, echoed in `X-Goog-Channel-Expiration` | `events.list` with a sync token | The channel `token` returns in `X-Goog-Channel-Token`, so use it to reject spoofed posts |
-| Microsoft Graph (Outlook mail, events, contacts) | Change-notification subscription | 10,080 minutes (under 7 days), and 1,440 minutes with resource data | Delta query | Lifetime is per resource type, so keep a table, not a constant |
+| Microsoft Graph (Outlook mail, events, contacts) | Change-notification subscription | 10,080 minutes, or 1,440 minutes with resource data | Delta query | Lifetime is per resource type, so keep a table, not a constant |
 | Slack | Events API over HTTP or Socket Mode | Retries on failure, no lease | Conversations history | Acknowledge fast, process later |
 | WhatsApp | Business Platform webhook | None, but a **24-hour customer service window** opens on each user message | Message status webhooks | Outside the window only approved templates are allowed, so a proactive nudge to a user silent for 25 hours must be a template |
 
@@ -311,7 +311,7 @@ def is_self_inflicted(change: dict, own_message_ids: set[str]) -> bool:
     return change.get("message_id") in own_message_ids
 ```
 
-Two operational rules come with it. First, **renewals are rate-limited by the provider's quota, not by your CPU**, so the renewer pulls a bounded batch per second and obeys a global token bucket. Second, **every reconcile writes `history_id` only after the events it yielded are durably on the bus**. If the worker crashes between fetch and publish, the next reconcile re-reads the same range and the bus dedupe (section 4g keys) absorbs the repeats.
+Two operational rules come with it. First, **renewals are rate-limited by the provider's quota, not by your CPU**, so the renewer pulls a bounded batch per second and obeys a global token bucket. Second, **each reconcile drains all history pages and saves the final response cursor after publishing their changes**. If the worker crashes between fetch and publish, the next reconcile re-reads the same range, and the event dedupe key (`gmail|<messageId>`) absorbs the repeats.
 
 ```python
 # BROKEN: trust push alone, and let the agent react to its own label changes.
@@ -320,12 +320,23 @@ def on_push(msg):
         bus.publish(h)                  # includes records produced by our own agent.labelling
     lease.history_id = msg["historyId"] # advanced before publish is durable, a crash loses events
 
-# FIXED: filter own effects, publish first, then advance the cursor, and reconcile on silence.
-def on_push_fixed(msg, own_ids):
-    changes = [h for h in gmail.history_list(start=lease.history_id) if not is_self_inflicted(h, own_ids)]
-    bus.publish_batch(changes, key=lease.user_id)     # durable ack before we move the cursor
-    lease.history_id = msg["historyId"]
-    lease.last_event_at = time.time()
+def reconcile_history(own_ids):
+    start = lease.history_id
+    token = None
+    while True:
+        page = gmail.history_list_page(startHistoryId=start, pageToken=token)
+        changes = [h for h in page.get("history", []) if not is_self_inflicted(h, own_ids)]
+        if changes:
+            for c in changes:
+                c["dedupe_key"] = f"gmail|{c['message_id']}"
+            # Must return only after the broker has durably acknowledged every event.
+            bus.publish_batch(changes, key=lease.user_id)
+        token = page.get("nextPageToken")
+        if not token:
+            lease.history_id = page["historyId"]
+            lease.last_event_at = time.time()
+            save_lease(lease)
+            return
 ```
 
 ### 4b. The User Actor: Serialized Runs, Fence Tokens, Coalesced Timers
@@ -397,7 +408,7 @@ from dataclasses import dataclass
 
 @dataclass
 class Budget:
-    tokens_per_day: int = 400_000        # about 10x the modeled median of 24k x 8 runs = 192k
+    tokens_per_day: int = 400_000        # about 2.1 times the modeled 192,000 tokens/day
     runs_per_hour: int = 30
     per_sender_runs_per_day: int = 5
     spent_tokens: int = 0
@@ -554,11 +565,14 @@ def exchange_request(subject_token: str, agent_token: str, audience: str, scope:
 
 
 def check_delegated(claims: dict, expect_user: int, expect_agent: str, expect_aud: str) -> None:
-    assert claims["sub"] == f"user:{expect_user}"
-    assert claims["act"]["sub"] == expect_agent                         # RFC 8693 4.1 actor
-    assert claims["aud"] == expect_aud
-    assert claims["exp"] - time.time() <= 300                           # 5 minute ceiling
-    assert claims["grant_epoch"] == current_epoch(expect_user)          # revocation bump, see below
+    if (
+        claims["sub"] != f"user:{expect_user}"
+        or claims["act"]["sub"] != expect_agent
+        or claims["aud"] != expect_aud
+        or not 0 < claims["exp"] - time.time() <= 300
+        or claims["grant_epoch"] != current_epoch(expect_user)
+    ):
+        raise ValueError("Invalid delegated claims")
 ```
 
 The audit log records `sub`, `act.sub`, audience and action hash on every effect, so "agent X acting for user Y" is a query, not an inference. Fine-grained limits ("up to 5 emails to @acme.com until Friday") are the job of Rich Authorization Requests (RFC 9396 `authorization_details`) where the provider supports them, and of the policy gate where it does not. The full chain is in [Agent Identity and Authorization](../llm_security/agent_identity_and_authorization.md) and [MCP Security](../mcp_model_context_protocol/mcp_security.md).
@@ -677,7 +691,7 @@ Privacy limits apply: the detector stores only a hash and a set of pseudonymous 
 
 ### 4g. Exactly-Once Side Effects: The Outbox
 
-No network can give exactly-once delivery. The design gives **at-least-once attempts plus an idempotent effect**, which is observably exactly-once. Every effect is a row first, a provider call second.
+No network can give exactly-once delivery. An outbox records each intent once. A provider idempotency key allows retries of the external call with the same key. Every effect is a row first, a provider call second.
 
 ```sql
 CREATE TABLE effect_outbox (
@@ -708,13 +722,20 @@ class OutboxWorker:
             raise StaleFence(f"user {h.user_id} fence {h.fence}")
 
     def deliver(self, key: str) -> str:
-        row = self.db.claim("SELECT * FROM effect_outbox WHERE key=%s AND state IN ('pending','unknown') FOR UPDATE", key)
+        # claim() must commit before it returns, so a crash during send leaves the row 'unknown'.
+        row = self.db.claim(
+            "UPDATE effect_outbox SET state='unknown', updated_at=now() "
+            "WHERE key=%s AND state='pending' RETURNING *", key,
+        )
         if row is None:
-            return "already_done"
-        if row["state"] == "unknown" and self.conn.already_sent(row["payload"]):   # check Sent by our stamped header
-            self.db.mark(key, "sent")
-            return "recovered"
-        self.db.mark(key, "unknown")                    # BEFORE the call: a crash now leaves a findable state
+            row = self.db.fetch_one("SELECT * FROM effect_outbox WHERE key=%s", key)
+            if row is None or row["state"] != "unknown":
+                return "already_done"
+            if self.conn.already_sent(row["payload"]):
+                self.db.mark(key, "sent")
+                return "recovered"
+            if not self.conn.supports_idempotency:
+                return "unknown"
         ref = self.conn.send(row["payload"], idempotency_key=key)
         self.db.mark(key, "sent", provider_ref=ref)
         return "sent"
@@ -725,11 +746,10 @@ class OutboxWorker:
 ref = connector.send(msg)
 db.record_sent(event_id, ref)
 
-# FIXED: record intent under a deterministic key, mark unknown before the call, resolve unknown by asking
-# the provider (search Sent for the header we stamped), and let the key make a second attempt a no-op.
+# Commit the pending-to-unknown update before calling the provider.
 ```
 
-The honest limit: a provider that accepts an idempotency key (many payment and chat APIs) makes the retry free. A mail provider where you cannot dedupe by key needs the stamped-header lookup, and that lookup is itself eventually consistent, so the `unknown` state can persist for a few seconds. The design prefers a delayed send to a duplicate one. The same discipline shows in [Design a Computer Use Agent](design_computer_use_agent.md) for irreversible UI actions.
+An eventually consistent Sent lookup can miss a completed send. Recheck unknown rows later or send them for manual review. Retry an unknown call automatically only with a provider idempotency key.
 
 ### 4h. Hybrid Local and Cloud Placement at Fleet Scale
 
@@ -879,7 +899,7 @@ Real incidents are labelled **Public**. Arithmetic scenarios built from the assu
 3. **Modeled: the mail-bomb.** 5,000 emails to one user, 25% passing triage, is 1,250 runs and about $20.6 against a $0.16 median day. Aimed at 50,000 users it is about $1.03M in a day without a governor. With the 400,000-token cap each victim costs at most about $0.35 of model spend a day (400,000 tokens is about 17 runs at $0.0198 each).
 4. **Modeled: the viral signup day.** 50,000 signups backfilling 10,000 messages each at 20 units is 10 billion units against a 1.2M units a minute project limit, which is 8,333 minutes, or 5.8 days of the whole project's quota. Cap the backfill at 30 days and 500 messages and it is 417 minutes (about 7 hours), and spread it.
 5. **Modeled: silent lease death.** If 0.5% of renewals fail each week, 5,000 users go deaf for up to 7 days. The 48-hour silence watchdog bounds the worst case at 2 days. Gmail also drops a user's notifications above one event per second, so a 40-mail newsletter burst can lose events even with a healthy lease. Reconcile covers both.
-6. **Modeled: the zombie double-send.** 8M runs a day, about a third ending in a send (2.7M effects), and a 0.01% lease-overlap rate would be about 270 duplicate sends a day. The fence token and outbox key (4b, 4g) make the number zero, not smaller.
+6. **Modeled: the zombie double-send.** 8M runs a day, about a third ending in a send (2.7M effects), and a 0.01% lease-overlap rate would be about 270 duplicate sends a day. The fence and outbox key reject stale writes and duplicate intents. The provider still determines whether a retry can repeat an external effect.
 7. **Modeled: approval fatigue.** If a launch asks for 12 cards a day instead of 3, the safe plan is the opposite of "ask more". Batch low-risk cards into the digest, promote proven classes, and measure time-to-tap: a median under 2 seconds on a long email body is a rubber stamp, not consent.
 8. **Policy cliff.** An architecture that fans out REST calls per user is fine today and, from 2027-02-01, is held to Standard Tier quotas if the caller is an AI agent. Build the connector tier so the transport (REST or MCP) is swappable.
 9. **Template windows.** A proactive WhatsApp nudge sent 25 hours after the user's last message is rejected unless it is an approved template. Design the nudge as a push notification first and a WhatsApp template second.
@@ -939,7 +959,7 @@ At 1,000 users each Gmail `watch` renewal and each backfill fits inside one proj
 **Q: How do you keep push subscriptions alive across a million mailboxes?**
 **Short:** Treat each subscription as a jittered lease, renew well inside its term, reconcile from the change cursor on every renewal and silence, and watch for dead mailboxes.
 
-Gmail `watch` expires in at most 7 days and Graph Outlook subscriptions in under 7 days (1,440 minutes with resource data), so keep a per-provider lifetime table and renew at 40% to 60% of the term with random jitter so leases never expire together. Push is a hint: Gmail drops notifications above one event a second per user and may delay or lose others. So every renewal and every 48-hour silence on a busy mailbox triggers `history.list` from the saved cursor. Advance the cursor only after events are durable on the bus.
+Gmail `watch` expires in at most 7 days and Graph Outlook lists a 10,080-minute limit (1,440 minutes with resource data), so keep a per-provider lifetime table and renew at 40% to 60% of the term with random jitter so leases never expire together. Push is a hint: Gmail drops notifications above one event a second per user and may delay or lose others. So every renewal and every 48-hour silence on a busy mailbox triggers `history.list` from the saved cursor. Advance the cursor only after events are durable on the bus.
 
 **Q: How would you design the permission model so approvals do not turn into a rubber stamp?**
 **Short:** Tier actions by reversibility, ask only for visible or irreversible ones with the exact payload, cap cards at about 3 a day, and promote proven classes using a statistical bound.
@@ -962,9 +982,9 @@ A classifier is one layer and was bypassed in EchoLeak. Provenance labels (CaMeL
 Layout memory as one encrypted blob per user so there is no shared index to scrub. Destroying the wrapped data key makes copies in backups unreadable, which meets "without undue delay" in Article 17 without rewriting terabytes. Article 12(3) gives one month to respond, extendable by two months for complex requests. State the limits plainly: the mail stays in Gmail, recipients keep sent mail, a model provider's retention depends on contract, and a minimal erasure tombstone remains for proof.
 
 **Q: How do you get exactly-once side effects when the network and the provider cannot?**
-**Short:** You cannot; you get at-least-once attempts with an idempotent effect, using an outbox keyed by a deterministic hash and a fence token that rejects stale workers.
+**Short:** Record one outbox row per effect and retry an ambiguous call only when the provider supports an idempotency key.
 
-Write an effect row with a key derived from the event, the tool and the approved action hash, before any provider call. Insert it only if the actor's fence token is still current. Mark it `unknown` before the call, and after a crash resolve `unknown` by asking the provider (search Sent for a stamped header) before retrying. Prefer a delayed send to a duplicate. Where the provider accepts an idempotency key, pass the same key.
+Write an effect row with a key derived from the event, the tool and the approved action hash, before any provider call. Insert it only if the actor's fence token is still current. Commit the `unknown` state before the call. For a provider without idempotency, a Sent lookup can confirm delivery. Keep the row for later checks if it finds nothing.
 
 **Q: What does it cost to run this per user per month, and which levers matter?**
 **Short:** Under these assumptions about $4.9 for models plus $0.5 for connectors, and the biggest levers are not calling the model, the prefix cache, then price.

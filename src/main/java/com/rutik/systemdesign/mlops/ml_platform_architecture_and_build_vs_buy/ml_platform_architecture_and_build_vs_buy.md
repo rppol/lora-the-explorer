@@ -449,7 +449,7 @@ At `U = 1,400,000` useful GPU-hours (about 245 GPUs busy at 65%):
 | Buy | 3,111,111 | $10.32M | $7.37 |
 
 Assemble beats buy by $2.8M a year here. Build loses to assemble by $1.1M: its 5 points of
-extra utilization are worth $0.39M of GPU time, and it costs $1.5M more in people.
+extra utilization are worth $0.39M of GPU time, and it costs $1.5M more in total fixed costs.
 
 ### 6.3 Sensitivity: the utilization assumption
 

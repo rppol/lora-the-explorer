@@ -39,7 +39,7 @@ expect 19 a green
 expect 1 b orange
 
 > The wait is over. So the caller sends the same 5 requests to server B too.
-quote by construction only about 5% of requests are still outstanding at that point
+quote cheap in steady traffic, where roughly 5% of requests qualify
 show c from C
 then move c 29.2,13.4
 fill N 105/200

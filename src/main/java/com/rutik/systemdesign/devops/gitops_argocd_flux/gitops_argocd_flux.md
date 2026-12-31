@@ -4,7 +4,7 @@
 
 > **Version anchor (2026-11-25).** **Argo CD v3.6.3** (2026-11-24; the 3.6 line opened with 3.6.0 on 2026-11-03); on older lines run at least 3.5.4, 3.4.10 or 3.3.15, the releases that fix CVE-2026-55797 (repo-server command injection through SSH repository proxy settings, CVSS 8.8, affects 2.11.0 onward); **Flux v2.10.1** (2026-11-20); **Argo Rollouts v1.10.2** (2026-11-04); **Gateway API v1.7.0** (2026-10-29), the API Argo Rollouts and Flagger drive traffic through for GitOps-managed progressive delivery. Argo CD 3.x has **not** removed ApplicationSet fasttemplate; `goTemplate: true` remains opt-in.
 
-GitOps makes **Git the single source of truth for the desired state of your infrastructure**, and an in-cluster agent continuously reconciles reality to match it. Instead of a pipeline pushing `kubectl apply` with cluster credentials, an operator (ArgoCD or Flux) *pulls* from Git, detects drift, and self-heals. The result: every change is a reviewed, audited Git commit; rollback is `git revert`; and the cluster can never silently diverge from what's declared.
+GitOps makes **Git the single source of truth for the desired state of your infrastructure**, and an in-cluster agent continuously reconciles reality to match it. Instead of a pipeline pushing `kubectl apply` with cluster credentials, an operator (Argo CD or Flux) pulls from Git and detects drift. Flux repairs drift during reconciliation. Argo CD needs automated sync with `selfHeal: true` to repair live drift automatically. Review and audit desired-state changes in Git. To roll one back, use `git revert`.
 
 ---
 
@@ -90,7 +90,7 @@ Canary rollout and rollback of model servers are covered in [Progressive Deliver
 
 ## 5. Architecture Diagrams
 
-**GitOps pull-based flow.** The agent watches the config repo and reconciles the cluster to match Git; if someone edits the live cluster directly, that out-of-band drift is detected and self-healed back to the committed state.
+**GitOps pull-based flow.** The agent watches the config repo. Flux repairs live drift during reconciliation, and Argo CD does so when automated sync and self-heal are enabled.
 
 ```mermaid
 flowchart LR

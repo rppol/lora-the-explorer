@@ -164,7 +164,7 @@ flowchart LR
     class ord,cat,bil,inv,cust,ntf mod
     class kern shared
 ```
-*Solid arrows are compile-time dependencies on another module's public API and must form a DAG. Dashed arrows are events, which invert the dependency: `billing` reacts to `OrderPlaced` without `orders` knowing `billing` exists, and `orders` reacts to `InvoicePaid` without a cycle. The shared kernel holds only value types, never services.*
+*Solid arrows are compile-time dependencies on another module's public API and must form a DAG. Dashed arrows show event delivery. A typed listener imports the event contract. For delivery in both directions, put those event records in a shared package that imports neither module.*
 
 ### 5.3 Schema per module: the database enforces ownership
 
@@ -669,7 +669,7 @@ Turning on strict rules against a big ball of mud produces thousands of failures
 **Q: How do you break a dependency cycle between two modules?**
 **Short:** Invert one direction with an event, or move the shared concept into the module that truly owns it.
 
-If `orders` calls `billing` to open an invoice and `billing` calls `orders` to mark the order paid, the two cannot be built, tested or released apart. Keep the direct call in the direction where the caller needs an answer now (`orders` to `billing`), and replace the other with an event: `billing` publishes `InvoicePaid` and `orders` listens. Events invert compile-time dependencies, because the publisher does not know who listens. If both sides really manipulate one concept, the cycle is a sign the concept is split; move it.
+If `orders` calls `billing` to open an invoice and `billing` calls `orders` to mark the order paid, the two cannot be built, tested or released apart. Keep the direct call in the direction where the caller needs an answer now (`orders` to `billing`), and replace the other with an event: `billing` publishes `InvoicePaid` and `orders` listens. The publisher need not know who listens. The listener still imports the event type, so check that the resulting dependencies form a DAG. If both sides really manipulate one concept, the cycle is a sign the concept is split; move it.
 
 **Q: What does a BFF own, and what must it never own?**
 **Short:** A BFF owns client-specific shaping and aggregation; it must never own business rules or data.

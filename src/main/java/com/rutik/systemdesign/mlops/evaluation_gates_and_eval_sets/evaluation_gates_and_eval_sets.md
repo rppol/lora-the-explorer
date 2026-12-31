@@ -606,7 +606,7 @@ this much. A paired gate scores champion and challenger, so double each cost:
 | Generative judge at assumed $3 / $15 per 1M | 10.8M in, 1.08M out | $48.60 | 7 full + 40 smoke | about $12,000 |
 | Generative judge, 3 votes per item | 3x | $145.80 | same | about $36,000 |
 
-Smoke runs use 80 items, so they cost 80/2,400 of a full run. The candidate's own inference cost
+Smoke runs use 80 items. With the same arms, criteria, and token cost per judgment, they cost 80/2,400 of a full run. The candidate's own inference cost
 comes on top. Tiering, decision-model judges for binary criteria, and generative judges only for
 uncertain items keep the gate inside a budget. The budget itself and how it is charged back are
 in [AI Cost Engineering and Unit Economics](../ai_cost_engineering_and_unit_economics/ai_cost_engineering_and_unit_economics.md).
@@ -1062,7 +1062,7 @@ a stale number. It was rejected in review.
    margin at 90% per gated slice, plus absolute floors per slice set at the champion's level
    minus 5 points. Champion and challenger disagreed on about 2% of items on typical prompt
    changes. At that discordance a truly neutral change passes the full rule set about 90% of the
-   time; at 4% it would pass less than half the time, so the gate reports discordance on every
+   time; at 4% it would pass about 57% of the time, so the gate reports discordance on every
    run. The operating curve is in [Statistics of Release Gates](statistics_of_release_gates.md) §6.6.
 5. Added `INVALID` for infra error rates above 2% and removed the ability to rerun a `BLOCK`
    without a new commit.

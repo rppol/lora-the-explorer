@@ -226,7 +226,7 @@ flowchart LR
     class Hit train
 ```
 
-*The middle-of-the-line case is the only one that separates the two checks, which is why tests that build lines left to right never catch the bug.*
+*The one-way scan misses a win when it needs discs on the other side of the last move. Demo step 1 shows this at the top-right end of a diagonal.*
 
 ### The bitboard: the fast path for solvers
 
@@ -272,7 +272,7 @@ stateDiagram-v2
     class RED_WINS,YELLOW_WINS,DRAW done
 ```
 
-*Only `IN_PROGRESS` accepts `play()`. Undo is the only way out of a terminal state, and it always lands back in `IN_PROGRESS` because removing one disc removes the only line it could have completed.*
+*Only `IN_PROGRESS` accepts `play()`. Undo is the only way out of a terminal state, and it always lands back in `IN_PROGRESS` because undo removes the disc that completed every new winning line or filled the last free cell.*
 
 **One `play()` call, in the order the checks run:**
 
@@ -581,7 +581,7 @@ Bit `col * 7 + row` marks a disc, and row 6 of each column is an always-empty se
 **Q: How do you test the win check properly?**
 **Short:** Cover all four directions, both ends and both middle positions of a line, the board edges, and cross-check against a second implementation.
 
-The minimal table is: each direction x the new disc at each of the 4 positions in the line, plus lines that touch the board edges, plus near-misses (three in a row with a gap or an opponent's disc). The demo adds a property test: play 10,000 random games on the array board and on the bitboard and compare every verdict. Two independent implementations that agree on 213,479 verdicts are stronger evidence than any hand-written case list, because random play hits the gap-filling cases constantly.
+Test each position gravity permits for the last disc. For a vertical line, only the top position is possible. Include board edges and near-misses with a gap or an opponent's disc. The demo adds a property test: play 10,000 random games on the array board and on the bitboard and compare every verdict. Two independent implementations that agree on 213,479 verdicts are stronger evidence than any hand-written case list, because random play hits the gap-filling cases constantly.
 
 **Q: How would you make the AI stronger than win-or-block?**
 **Short:** Negamax with alpha-beta pruning over the bitboard, centre-first move ordering and a transposition table.
@@ -601,4 +601,4 @@ In PopOut a player may remove one of their own discs from the bottom row instead
 **Q: Why should listeners be notified only after the move is committed?**
 **Short:** A listener that sees a half-applied move can broadcast a disc that was then rejected or rolled back.
 
-`play()` validates, drops, records the move and updates the state, and only then calls `onMove` and `onGameOver`. If notification came first, a listener could push "RED played column 3" to the opponent and then the state update could fail, leaving two screens that disagree. The distributed version of this rule is the transactional outbox: write the event in the same transaction as the state change, and publish only what was committed.
+The excerpt updates the board, history, and state before calling `onMove`. The runnable implementation also calls `onGameOver` after a terminal move. If notification came first, a listener could push "RED played column 3" to the opponent and then the state update could fail, leaving two screens that disagree. The distributed version of this rule is the transactional outbox: write the event in the same transaction as the state change, and publish only what was committed.

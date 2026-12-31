@@ -358,22 +358,24 @@ flowchart LR
     C --> D(Check git blame for<br/>last touch and why)
     D --> E{"Callers or recent<br/>activity found?"}
     E -- Yes --> F([Keep, document<br/>why it stays])
-    E -- No --> G(Gate behind a<br/>feature flag, default off)
+    E -- No --> L{"Is deletion still<br/>uncertain?"}
+    L -- Yes --> G(Gate behind a<br/>feature flag, default off)
+    L -- No --> M([Delete code])
     G --> H(Monitor one full<br/>release cycle)
     H --> I{"Anything break<br/>during monitoring?"}
     I -- Yes --> J([Re-enable, keep code,<br/>investigate further])
     I -- No --> K([Delete code and<br/>flag together])
 
     class A io
-    class B,C,D,E,I mathOp
+    class B,C,D,E,I,L mathOp
     class F frozen
     class G base
     class H req
     class J lossN
-    class K train
+    class K,M train
 ```
 
-*This merges strategies 4 and 5 into one decision flow: a method only reaches the feature-flag gate after surviving the callers, log, and git-blame audit, and only gets deleted after surviving a full release cycle behind that flag. Anything that breaks along the way is kept and re-investigated instead of deleted — the diagram makes both escape hatches explicit instead of leaving them implicit in two separate numbered lists.*
+*Delete the code if the audit establishes that it is unused. If doubt remains, disable it behind a flag and monitor a full release cycle before deletion.*
 
 **6. Enforce Clean Commit History**
 Commented-out code should fail code review. Version control is the history — use `git log` to find deleted code, not inline comments.

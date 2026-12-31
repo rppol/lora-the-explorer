@@ -346,11 +346,11 @@ response2 = chain.invoke([system_message, HumanMessage(content="Question 2")])
 # response2.response_metadata["usage"] includes "cache_read_input_tokens"
 ```
 
-For OpenAI, automatic prefix caching is enabled by default on the GPT-5.x and GPT-6 models. Inspect `usage.prompt_tokens_details.cached_tokens` in the response metadata to verify cache hits. Cached input bills at 10% of the standard input price on most of these models (e.g. $1.00/1M against $10.00/1M on `gpt-6-astra`) and 5% on `gpt-6.1-sol` ($0.10/1M against $2.00/1M); the older GPT-4.1 family discounted cached input by 75%. Cached prefixes are retained for up to 24 hours by default, and from `gpt-5.6` onward cache writes are billed at 1.25x the uncached input rate.
+For OpenAI, automatic prefix caching is enabled by default on the GPT-5.x and GPT-6 models. Inspect `usage.prompt_tokens_details.cached_tokens` in the response metadata to verify cache hits. Cached input bills at 10% of the standard input price on most of these models (e.g. $1.00/1M against $10.00/1M on `gpt-6-astra`) and 5% on `gpt-6.1-sol` ($0.10/1M against $2.00/1M); the older GPT-4.1 family discounted cached input by 75%. From `gpt-5.6` onward, the default cache lifetime is at least 30 minutes. Writes at that setting cost 1.25 times the uncached input rate.
 
 **Cost impact**: A RAG chain with a 4096-token system prompt making 1000 calls/day: uncached = $0.02/call × 1000 = $20/day; cached = $0.002/call × 1000 = $2/day. Cache hits also cut time-to-first-token noticeably on long prompts, because the cached prefix skips prefill.
 
-**In plain terms.** "The repeated part of your prompt is charged at full price on every single call unless you tell the provider it repeats — then it is charged at a tenth."
+**In plain terms.** OpenAI checks eligible prompts for cached prefixes automatically. The model and provider determine the cache read price and whether you must mark the prefix.
 
 | Symbol | What it is |
 |--------|------------|
@@ -372,11 +372,7 @@ For OpenAI, automatic prefix caching is enabled by default on the GPT-5.x and GP
   per year   $18.00 x 365             =  $6,570
 ```
 
-The 90% figure quoted at the top of this section is not a marketing round number — it falls
-straight out of the 0.1× read rate. Note also what is *not* discounted: output tokens and
-the user's actual question. Caching only ever attacks the fixed prefix, so its leverage is
-exactly the ratio of static prefix to total prompt. A chain with a 200-token system prompt
-and 4000 tokens of retrieved context has almost nothing to cache.
+At the example's read rate, a hit saves 90% of the cost of the matched prefix. Multiply 90% by the matched share of input tokens to estimate input savings before write charges. Output and unmatched input tokens keep their usual prices.
 
 **A warning about the minimum block size.** The per-model minimum thresholds in the code
 above (512 to 4096 tokens depending on the model) are the reason many teams see zero savings
@@ -492,10 +488,7 @@ most of another model call spent entirely inside Python. This is the concrete re
 "When NOT to use" section flags performance-critical paths — the overhead does not
 amortize, it accumulates linearly with composition depth.
 
-**Why chain P99 is not the sum of the steps' P99s.** The tempting move is to add the four
-steps' P99 latencies and call that the chain's P99. That usually overestimates. With smooth latencies a chain hits
-the summed figure only if all four steps are at their tail together, and if the steps
-are roughly independent the chance that *any* one of them exceeds its own P99 is:
+**Why chain P99 is not the sum of the steps' P99s.** Suppose four independent steps each take one second on 99% of requests and two seconds on 1%. Each step has a p99 of one second. The chance that any step exceeds one second is
 
 ```
   P(at least one step over its p99)  =  1 - (0.99 ^ 4)
@@ -503,10 +496,7 @@ are roughly independent the chance that *any* one of them exceeds its own P99 is
                                      =  0.0394   ->  3.94%
 ```
 
-So about 4% of requests have a straggler somewhere, while the probability of all four
-stalling at once is ~1e-8. The chain's true P99 therefore usually sits **above any single step's
-P99 but far below their sum**. Rare long stalls that no single P99 shows can push it above the sum. So you must measure end-to-end latency rather
-than compose it from per-step percentiles.
+Only about 96.1% of requests finish in four seconds. About 99.94% finish within five seconds, so the chain p99 is five seconds. Measure latency end to end.
 
 **LCEL vs Legacy Chains:**
 
@@ -554,11 +544,12 @@ LangChain releases broke production deployments multiple times in 2023-2024. Bre
 "We'll add tracing later" is the most common mistake. When a production agent starts hallucinating or looping, retroactive debugging without traces means replaying queries and guessing. LangSmith setup is 2 lines (`LANGSMITH_API_KEY` env var + `LANGSMITH_TRACING=true`). Add it before writing any logic.
 
 **Pitfall 5: Mutable state in RunnableLambda**
+This counter raises `UnboundLocalError` on the first call. Keep the counter in the input state for each run.
+
 ```python
-# BROKEN: count is shared across all requests
 count = 0
 def my_lambda(x):
-    count += 1  # Race condition in concurrent batch()
+    count += 1
     return x
 
 # FIX: keep lambda stateless, pass state through the chain dict
@@ -610,17 +601,15 @@ This approach is thread-safe (LangSmith handles concurrency), captures full inpu
      100               50,000                    $0.250   <- the pitfall's number
 
   with ConversationBufferWindowMemory(k=5)
-     any m     2 x 5 x 500 = 5,000 tok           $0.025   <- flat forever
+       4        4 x 500   = 2,000 tok           $0.010
+    10 or more 10 x 500   = 5,000 tok           $0.025
 ```
 
-The buffer version charges 10× more at message 100 than at message 10, for a conversation
-the user experiences as identical. The window version is flat: `k` turns is `2k` messages
-regardless of how long the session runs, so cost per call never moves.
+The full buffer costs ten times as much at message 100 as at message 10. A five-turn window holds up to ten messages. Its history cost per call stops rising once the window fills.
 
 **Why the quadratic bites harder than the table shows.** The table prices a *single* call.
 Summing across the whole session, an unbounded buffer costs roughly `t x m^2 / 2` tokens in
-total — a 100-message session moves about 2.5M history tokens, or ~$12.50, versus $2.50
-for the windowed version. This is the mechanism behind most "our chatbot bill grew but
+total. At one call after each of 100 messages, the full buffer costs about $12.63 for history. The window costs about $2.39. This is the mechanism behind most "our chatbot bill grew but
 traffic didn't" incidents: usage per session got longer, not more frequent.
 
 ---
@@ -762,7 +751,7 @@ Access Control Layer
     |
     v
 RunnableParallel:
-  - branch 1: retriever (Chroma + BM25 hybrid, k=8, reranked to top 3)
+  - branch 1: retriever (k=12, reranked to top 3)
   - branch 2: RunnablePassthrough (keep original query)
     |
     v
@@ -827,7 +816,7 @@ def build_rag_chain(user: User) -> Runnable:
 ### Results
 
 - Query latency P50: 1.8 seconds (streaming first token in 400ms)
-- Retrieval precision@3: 0.82 (after tuning from default k=4 to hybrid k=12 + rerank to 3)
+- Retrieval precision@3: 0.82 (after tuning from default k=4 to k=12 with reranking to 3)
 - Monthly cost per 1000 queries: $12 (tracked per department via callbacks)
 - LangSmith evaluation: 87% answer faithfulness (using LLM-as-judge on 500 sampled queries)
 - Breaking change incidents: 0 after pinning all LangChain packages to exact versions

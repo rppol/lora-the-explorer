@@ -32,7 +32,7 @@ through the model in one forward pass. It is compute-bound: a 70B dense model sp
 bound: each step reads all 140 GB of BF16 weights plus every live sequence's KV cache, to
 produce one token per sequence.
 
-Two problems push inference past one GPU.
+Three problems push inference past one GPU.
 
 | Problem | Example | Answer |
 |---|---|---|
@@ -568,7 +568,7 @@ pods = {
 assert pick(toks, pods) == "b"
 ```
 
-Pod `a` holds the whole prefix but is near full; pod `b` holds half of it with an empty queue
+Pod `a` holds the whole prefix but is near full; pod `b` holds half of it with two requests queued
 and wins. Hashes chain on the parent block, so a match must be a prefix, which is how engine
 prefix caches key their blocks. The block size must equal the engine's KV block size or every
 hash misses, so a router written for 16-token blocks silently loses every prefix hit when the

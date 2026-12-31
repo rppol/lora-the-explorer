@@ -213,13 +213,13 @@ sequenceDiagram
 
 ### Production Anchor: JDBC Savepoints in a multi-step order workflow
 
-The canonical Java Memento in production is JDBC `Connection.setSavepoint()` / `Connection.rollback(Savepoint)`. A multi-step order workflow — validate, reserve inventory, charge payment, create shipment — wraps each step in a savepoint so a failure rolls back only that step, not the entire transaction. The database is the Caretaker; the `Savepoint` handle is the Memento; the transaction's internal undo log is the snapshot.
+The canonical Java Memento in production is JDBC `Connection.setSavepoint()` / `Connection.rollback(Savepoint)`. A multi-step order workflow — validate, reserve inventory, charge payment, create shipment — wraps each step in a savepoint so a failure rolls back only that step, not the entire transaction. `OrderWorkflow` is the Caretaker. It holds the `Savepoint` handle and asks the connection to restore the transaction to that point.
 
 Illustrative numbers for an order-processing service at 10k attempted orders/day (order-of-magnitude, not a published benchmark):
 - Savepoint creation: ~0.2 ms — `setSavepoint()` issues a `SAVEPOINT` statement, so it does cost a round-trip.
 - `rollback(Savepoint)` p99: **< 5 ms** for steps touching < 100 rows.
 - Full transaction rollback discards the whole write set, so a retry must REDO the earlier steps. That redo costs the time, not the rollback itself.
-- Without savepoints, a fraud-flag step at the tail forced full rollback + restart, doubling order latency from 220 ms to 510 ms.
+- Without savepoints, a fraud-flag step at the tail forced full rollback + restart, raising order latency from 220 ms to 510 ms.
 - Savepoint-per-step sharply reduced retry storms during a payment-gateway flap, because a failed tail step no longer forced the whole workflow to restart.
 
 ```mermaid

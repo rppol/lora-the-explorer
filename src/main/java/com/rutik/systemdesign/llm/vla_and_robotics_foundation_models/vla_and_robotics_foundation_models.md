@@ -256,9 +256,8 @@ Each dimension independently binned into 256 bins over its observed range, e.g. 
             = floor( (0.012 + 0.05) / 0.1 * 256 )
             = floor( 158.7 ) = 158
 
-Each bin index (0-255) is mapped to a TOKEN ID -- often by overwriting the 256 LEAST-USED
-tokens in the model's existing vocabulary (RT-2's approach: reuses rarely-used text tokens
-rather than expanding the vocabulary, so the pretrained embedding table doesn't need resizing).
+Each bin index (0-255) maps to a token ID shared across dimensions. RT-2 with PaLM-E reassigns
+256 text tokens. RT-2 with PaLI-X uses existing integer tokens.
 
 Result: 7-DOF action -> 7 discrete tokens, generated AUTOREGRESSIVELY:
   [TOKEN_158, TOKEN_096, TOKEN_129, TOKEN_205, TOKEN_115, TOKEN_128, TOKEN_230]

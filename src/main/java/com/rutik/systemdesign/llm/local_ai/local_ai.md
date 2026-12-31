@@ -676,9 +676,7 @@ claim, with DFlash 2 speculation). Put a TLS reverse proxy in front instead of b
 ### 6.6 Three broken deployments and their fixes
 
 **BROKEN 1: the silent 4k context.** An agent on a 16 GB GPU calls Ollama with defaults and sends a
-30K-token repository map. Ollama's default context depends on VRAM: under 24 GiB it is 4k, from 24 to
-48 GiB it is 32k, and from 48 GiB it is 256k. On the 16 GB card the map is cut to the last 4k tokens
-with no error, and the agent "ignores" instructions that were dropped before the model saw them.
+30K-token repository map. Ollama v0.40.18 uses 4K below 23 GiB of VRAM, 32K from 23 GiB up to 47 GiB, and 256K at 47 GiB or more. On a 16 GB GPU, truncation can remove context before generation.
 
 ```python
 import httpx
@@ -694,7 +692,7 @@ resp = httpx.post("http://127.0.0.1:11434/api/chat", json={
 ```
 
 **FIX 1:** size the context for the agent (Ollama's docs ask for at least 64,000 tokens for agents and
-coding tools), check it, and assert it in the client.
+coding tools). Disable truncation and context shifting so an oversized request can fail.
 
 ```python
 import httpx
@@ -703,17 +701,16 @@ AGENT_CONTEXT = 65_536  # or start the server with OLLAMA_CONTEXT_LENGTH=64000 o
 
 
 def chat_checked(model: str, messages: list[dict[str, str]]) -> dict:
-    resp = httpx.post("http://127.0.0.1:11434/api/chat", json={
+    response = httpx.post("http://127.0.0.1:11434/api/chat", json={
         "model": model,
         "messages": messages,
         "options": {"num_ctx": AGENT_CONTEXT},
+        "truncate": False,
+        "shift": False,
         "stream": False,
-    }, timeout=600).json()
-    sent_chars = sum(len(m["content"]) for m in messages)
-    seen_tokens = resp["prompt_eval_count"]
-    if seen_tokens < sent_chars / 8:  # well under the usual 3-4 chars per token
-        raise RuntimeError(f"prompt truncated: {seen_tokens} tokens for {sent_chars} chars")
-    return resp
+    }, timeout=600)
+    response.raise_for_status()
+    return response.json()
 ```
 
 Then run `ollama ps` and read the CONTEXT column for the loaded model; it shows the context the
@@ -897,10 +894,10 @@ unified memory; NVIDIA has not published their memory bandwidth.
 
 ### Pitfall 1: The 4k context nobody noticed
 A team piloted a coding agent on Ollama on 16 GB GPUs. The agent kept ignoring the repository
-conventions in its system prompt. The cause was Ollama's VRAM-based default context: under 24 GiB it
+conventions in its system prompt. The cause was Ollama v0.40.18's default context: under 23 GiB it
 is 4k, so the 30K-token prompt was cut and the conventions never reached the model. No error was
 raised. Fix: `OLLAMA_CONTEXT_LENGTH=64000` (Ollama's own minimum for agents), check `ollama ps`, and
-assert `prompt_eval_count` in the client (section 6.6).
+disable truncation and shifting in the client (section 6.6).
 
 ### Pitfall 2: A quant too small for tools
 To fit a 27B model beside an IDE on a 16 GB laptop, a team took a 1-bit dynamic quant. Chat demos
@@ -1021,15 +1018,13 @@ cost is memory: you must hold all 35B parameters. Quality is a separate question
 because the two models are not interchangeable on every task.
 
 **Q: My coding agent ignores half its instructions on Ollama. What is the first thing you check?**
-**Short:** The context length: Ollama's default depends on VRAM (4k under 24 GiB), longer prompts are cut silently, so set OLLAMA_CONTEXT_LENGTH to 64000 or more and verify it in ollama ps.
+**Short:** Check the context length with ollama ps and set it explicitly for the agent.
 
-Ollama picks a default context from available VRAM: 4k under 24 GiB, 32k from 24 to 48 GiB and 256k
-at 48 GiB or more. A coding agent's system prompt, tool schemas and repository map easily pass 30K
+Ollama v0.40.18 uses a 4K default below 23 GiB, 32K from 23 GiB up to 47 GiB, and 256K at 47 GiB or more. A coding agent's system prompt, tool schemas and repository map easily pass 30K
 tokens, so on a 16 GB GPU the start of the prompt is dropped and no error is raised. Ollama's
 documentation asks for at least 64,000 tokens for agents and coding tools. Set it server-wide with
 `OLLAMA_CONTEXT_LENGTH=64000 ollama serve` or per request with `num_ctx`, then confirm the CONTEXT
-column in `ollama ps` for the loaded model. In the client, compare `prompt_eval_count` with the size
-of what you sent and fail loudly on a mismatch. Remember the KV cache for 64K tokens must also fit, so
+column in `ollama ps` for the loaded model. Disable request truncation and shifting as shown in section 6.6. To budget the prompt before sending it, count tokens with the model tokenizer and chat template. Remember the KV cache for 64K tokens must also fit, so
 a bigger context can push a model off the GPU.
 
 **Q: Is NVFP4 a Blackwell-only format in 2026?**
@@ -1281,7 +1276,7 @@ Apache-2.0) at 768 dimensions, or 256 to cut vector storage.
 | Item | Size |
 |------|------|
 | Qwen3.6-35B-A3B at about 4.5 bpw | 19.7 GB |
-| KV for 6 slots x 32K tokens (illustrative 48-layer, 8 KV-head config, f16) | 6 x 6.4 = 38.6 GB |
+| KV for 6 slots x 32K tokens (illustrative 48-layer, 8 KV-head config, f16) | 38.65 GB at head width 128 |
 | KV with `-ctk q8_0 -ctv q8_0` | about 20 GB |
 | EmbeddingGemma 2 and the vector index | under 3 GB |
 | Runtime overhead and margin | 4 GB |

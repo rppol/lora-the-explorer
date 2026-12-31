@@ -855,7 +855,8 @@ Twenty kilobytes of state to summarise a hundred gigabytes is the entire argumen
 ```java
 ForkJoinPool pool = new ForkJoinPool(8);
 Map<Integer, Long> histogram = pool.submit(() ->
-    StreamSupport.stream(new LineSpliterator(reader), true)   // parallel = true
+    shardReaders.parallelStream()                             // List<BufferedReader>, one per shard
+        .flatMap(r -> StreamSupport.stream(new LineSpliterator(r), false))
         .map(LogLine::parse)
         .collect(toCodeHistogram())
 ).get();
@@ -865,11 +866,12 @@ Submitting the parallel pipeline through `pool.submit(...)` makes the ForkJoinTa
 
 ### Common Pitfalls (production war stories)
 
-**1. `collect(toList())` then post-grouping in a parallel stream caused contention.** The first version collected all 100M lines to a list, then grouped — both an OOM risk and a synchronized-merge bottleneck. Switching to a concurrent collector kept memory flat and removed the merge contention.
+**1. `collect(toList())` then post-grouping in a parallel stream caused contention.** The first version collected all 100M lines to a list, then grouped — both an OOM risk and a synchronized-merge bottleneck. The concurrent collector keeps one sum per host and stores no log lines. Updates for a hot host can still contend.
 
 ```java
-.collect(Collectors.groupingBy(LogLine::host));                 // BROKEN under parallel
-.collect(Collectors.groupingByConcurrent(LogLine::host));       // FIX: CONCURRENT collector
+.collect(Collectors.groupingBy(LogLine::host));                 // BROKEN: a List of all lines per host
+.collect(Collectors.groupingByConcurrent(LogLine::host,
+        Collectors.summingLong(LogLine::bytes)));               // FIX: CONCURRENT, one sum per host
 ```
 
 **2. Stateful lambda in `filter()` broke parallel correctness.** Someone deduplicated with `Set<String> seen = ...; .filter(seen::add)`. Under `parallel()` the unsynchronized `HashSet` corrupted and the line count was non-deterministic across runs. Stream operations must be stateless; dedup belongs in `distinct()` or a concurrent set.
@@ -907,12 +909,12 @@ try (Stream<String> lines = Files.lines(path)) { ... }          // FIX: closes t
 
 **Naive approach**: 4 separate stream passes over the data (4× cost).
 
-**Optimized approach**: Custom `Collector` + `Collectors.teeing()` to do everything in one pass.
+**Optimized approach**: One custom `Collector` that does everything in one pass.
 
 ```java
 record Sale(String region, String product, int qty, double price) {}
 
-// Single-pass report using teeing + custom Collector
+// Single-pass report using a custom Collector
 public class SalesReport {
     record Report(
         double totalRevenue,
@@ -982,7 +984,7 @@ public class SalesReport {
 }
 ```
 
-**Key stream concepts**: custom `Collector` with combiner (parallel-safe), single-pass aggregation, `Map.merge()` for concurrent accumulation, `finisher` for post-processing, `Records` for type-safe result objects.
+**Key stream concepts**: custom `Collector` with combiner (parallel-safe), single-pass aggregation, `Map.merge()` for accumulation, `finisher` for post-processing, `Records` for type-safe result objects.
 
 **Performance**: One pass O(n) vs four passes O(4n). For 1M sales records, this matters — measured with JMH at ~4× faster than 4 separate stream passes due to better cache utilization (data touched once instead of 4 times).
 

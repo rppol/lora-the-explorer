@@ -234,7 +234,9 @@ Example conversation:
     → Intent: refund_request
     → Tool call: check_refund_eligibility("12345")
     → Result: {"eligible": true, "reason": "within 30-day window", "max_amount": 49.99}
-    → Tool call: process_refund("12345", 49.99, "customer_request")
+    → Response: "Confirm a refund of $49.99 for order #12345?"
+  Customer: "Yes, confirm the refund."
+    → Confirmed tool call: process_refund("12345", 49.99, "customer_request")
     → Result: {"confirmation_id": "REF-456", "processed": "3-5 business days"}
     → Response: "I've processed your refund of $49.99 (Confirmation: REF-456).
                  It will appear in 3-5 business days."
@@ -979,7 +981,7 @@ During a major product launch, 40% of incoming queries were about the new produc
 
 **Detection:** Escalation rate alert (threshold: >20% of conversations) fired within 8 minutes.
 
-**Recovery:** (1) Immediate: raised the escalation confidence threshold from 0.6 to 0.4 for the next 4 hours (accept lower-confidence intent matches to reduce escalation rate). (2) Added a "new product" catch-all intent with a pre-written FAQ response. (3) Long-term: added a pre-launch KB update process — product FAQ articles indexed 48 hours before launch so the intent model has training signal.
+**Recovery:** (1) Immediate: lowered the escalation confidence threshold from 0.6 to 0.4 for the next 4 hours (accept lower-confidence intent matches to reduce escalation rate). (2) Added a "new product" catch-all intent with a pre-written FAQ response. (3) Long-term: added a pre-launch KB update process — product FAQ articles indexed 48 hours before launch so the intent model has training signal.
 
 **Failure 2 — Context Handoff Dropping Critical Information During Agent Transfer**
 

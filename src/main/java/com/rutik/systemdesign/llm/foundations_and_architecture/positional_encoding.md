@@ -393,7 +393,7 @@ the two most common head counts:
 
 Both ladders terminate at exactly `2^-8 = 0.00390625`. Doubling the head count mostly *subdivides*
 the range: seven of the eight new rates lie between the old ones, and one (`0.707107`) lies above them.
-The `8` in the exponent is what fixes the endpoint; `H` only sets the resolution.
+The minimum stays at 2^-8. The largest slope rises from 0.5 to about 0.7071.
 
 Now the toll itself, for three heads out of the `H = 8` ladder:
 

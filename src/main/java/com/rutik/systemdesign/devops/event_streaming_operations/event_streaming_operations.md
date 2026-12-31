@@ -26,7 +26,7 @@ The operational surface area:
 
 > A Kafka cluster is a **fleet of append-only ledgers in a bank vault**. Each partition is one ledger; you only ever write to the bottom and read forward. Replication factor 3 means three clerks keep identical copies in three different vault rooms (AZs), so a fire in one room loses nothing. Consumer lag is *how many pages behind the slowest reader is* — if it grows without bound, someone is falling behind and will eventually be locked out (data expires past retention) before they catch up. A rebalance is *reshuffling which clerk reads which ledger* — necessary, but everyone stops reading while the reshuffle happens.
 
-**Mental model:** Partitions are the atom of everything. Parallelism is capped at partition count (you cannot have more active consumers in a group than partitions). Disk cost scales with `partitions × retention × throughput × replication factor`. Open file handles scale with partitions. So "how many partitions" is the load-bearing capacity decision.
+**Mental model:** Partitions are the atom of everything. Parallelism is capped at partition count (you cannot have more active consumers in a group than partitions). Retained payload scales with total average topic throughput, retention time, and replication factor. Open file handles scale with partitions. So "how many partitions" is the load-bearing capacity decision.
 
 **Why it matters:** Streaming sits on the critical path of event-driven systems — payments, order pipelines, CDC, metrics. When Kafka stalls, *everything downstream stalls silently*; producers may keep accepting writes while consumers fall hours behind, and you only notice when a customer-facing freshness SLA breaks. Lag is the early-warning system.
 
@@ -196,14 +196,14 @@ LAG = `log-end-offset − committed-offset`, summed across all partitions; flat 
 
   a consumer that stops entirely (consume rate = 0):
     lag grows at the full produce rate, 50,000 msg/s
-    time to hit the edge = 604,800 s / 1 = 7 days   <- exactly the retention window
+    time to hit the edge = (30,240,000,000 - 15,000) / 50,000 = 604,799.7 s
 
   a consumer running at 90% of produce rate (45,000 msg/s):
     lag grows at 50,000 - 45,000 = 5,000 msg/s
-    time to the edge = 30,240,000,000 / 5,000 = 6,048,000 s = 70 days
+    time to the edge = (30,240,000,000 - 15,000) / 5,000 = 6,047,997 s (about 70 days)
 ```
 
-**The bound worth memorizing.** A completely dead consumer reaches the retention edge in exactly `retention.ms`, never sooner — retention is your hard deadline to notice and fix a stall. A partially-slow consumer gets proportionally longer, which is why a lag graph that is *rising slowly* is a ticket while one *rising at the full produce rate* is a page: the second one means nobody is consuming at all, and the clock is the retention window itself.
+**The bound worth memorizing.** In this constant-rate model, a stopped consumer has the retention window minus its starting lag in seconds. A consumer that keeps processing some messages reaches the edge later at the same starting lag.
 
 ---
 
@@ -828,7 +828,7 @@ flowchart LR
     subgraph AFTER["AFTER (fixed)"]
         direction TB
         A1("orders: 36 partitions<br/>autoscaled consumers") --> A2("full parallelism")
-        A2 --> A3("lag under 30s<br/>at 3x load")
+        A2 --> A3("more consumer<br/>capacity at peak")
         A4("Strimzi rolling upgrade<br/>1 broker at a time") --> A5("writes never blocked")
         A6("lag alert at 500k<br/>+ tiered storage")
     end
@@ -882,7 +882,7 @@ kubectl delete pod prod-broker-0 prod-broker-1   # never do this
 kubectl annotate pod prod-broker-0 strimzi.io/manual-rolling-update=true
 ```
 
-**Result:** With 36 partitions and KEDA lag-based autoscaling, the `orders` group held lag under 30 seconds even at 3× peak (vs 4 hours before), and the freshness SLA held through Black Friday. Switching to Strimzi's rolling upgrade eliminated the self-inflicted write outage — the next upgrade had zero downtime. Tiered storage was added afterward to extend retention from 3 to 30 days without growing broker disks, giving consumers a much larger replay buffer if they ever fall behind again.
+**Result:** With 36 partitions and KEDA lag-based autoscaling, the `orders` group could run up to 36 consumers at the original 600 MB/s design rate. The 1,800 MB/s spike still needs at least 90 partitions at 20 MB/s per partition. Switching to Strimzi's rolling upgrade eliminated the self-inflicted write outage — the next upgrade had zero downtime. Tiered storage was added afterward to extend retention from 3 to 30 days without growing broker disks, giving consumers a much larger replay buffer if they ever fall behind again.
 
 **Discussion questions:**
 1. Repartitioning changed key→partition mapping. Which consumers would this break, and how would you migrate a topic that needs strict per-key ordering?

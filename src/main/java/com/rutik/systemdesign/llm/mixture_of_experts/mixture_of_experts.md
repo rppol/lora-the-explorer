@@ -65,7 +65,7 @@ See also: [Latent and Looped Reasoning](../reasoning_models/latent_and_looped_re
 
 **Expert capacity.** Each expert has a maximum token budget per batch (capacity factor). Tokens routed to an over-subscribed expert are either dropped or sent to a fallback path. This is a critical production concern.
 
-**Training efficiency.** All experts receive gradients during training but only for the tokens routed to them. Experts that rarely get routed receive sparse gradient updates, which is why load balancing is critical for quality.
+**Training efficiency.** Each expert receives token-loss gradients only for tokens routed to it. An expert with no assigned tokens receives no token-loss gradient for that batch.
 
 ---
 
@@ -414,7 +414,7 @@ The word doing the work is *ideal*. Capacity is budgeted against the uniform ass
 | `/ N` | Split the demand evenly across the N experts |
 | `tokens_per_expert_ideal` | What each expert gets if routing were perfectly uniform |
 | `capacity_factor` | Buffer multiplier over fair share. 1.25 = 25% headroom |
-| `capacity` | Hard slot count. Token `k+1` past this is dropped, no error raised |
+| `capacity` | Slots per expert. An assignment above this count is dropped in this example |
 
 **Walk one example.** Batch of 512 tokens, k=2, N=8 experts — the production case study's batch size:
 
@@ -477,7 +477,7 @@ With EP=8 (8 GPUs, 8 experts), each GPU holds 1 expert. During a forward pass:
 2. Each GPU runs the router locally to determine which expert each of its tokens needs.
 3. All-to-All collective: each GPU sends token subsets to the GPU holding the needed expert.
 4. Each GPU runs its local expert on the received tokens.
-5. All-to-All back: each GPU receives computed expert outputs and reconstructs the full batch.
+5. All-to-All back: each GPU receives expert outputs for its own token shard and combines them.
 
 Communication volume per all-to-all = batch_tokens * d_model * k * dtype_bytes. For Mixtral with batch=2048, d_model=4096, k=2, bfloat16: 2048 * 4096 * 2 * 2 = 33.5MB per all-to-all, twice per layer = 67MB per MoE layer. Interconnect bandwidth is the bottleneck, and the tiers are an order of magnitude apart: NVLink 3/4 gives 600-900 GB/s per GPU, while InfiniBand NDR is 400 Gb/s = 50 GB/s per NIC (HDR: 200 Gb/s = 25 GB/s). Quote InfiniBand in Gb/s and NVLink in GB/s or you will be off by 8x.
 
@@ -693,7 +693,7 @@ Meta's current open-weight flagship, and both variants are MoE with alternating 
 
 ### Expert Collapse
 
-The most common training failure. The router learns to send all tokens to 1-2 experts, which receive all gradients and improve, reinforcing the routing decision. Remaining experts receive no gradients and never improve. Result: effectively a dense model with 1 expert and wasted parameters.
+The most common training failure. The router learns to send all tokens to 1-2 experts, which receive all the expert token-loss gradients and improve, reinforcing the routing decision. Remaining experts receive no token-loss gradients and never improve. Result: effectively a dense model with 1 expert and wasted parameters.
 
 Fix: Load balancing auxiliary loss with alpha >= 0.01. Monitor per-expert token distribution during training. If any expert receives >30% of tokens consistently, increase alpha or use expert choice routing.
 
@@ -930,11 +930,11 @@ Expert distribution per replica (4 GPUs):
 (`--enable-expert-parallel` switches only the MoE layers to EP; attention still follows
 the TP sharding, so each GPU holds 8 of the 32 query heads and 2 of the 8 KV heads.)
 
-Each token: router selects top-2 experts. All-to-All: tokens go to the GPU holding their expert. Processing: each GPU runs its expert on the received tokens. All-to-All back: combined outputs return to the origin GPU.
+Each token: router selects top-2 experts. All-to-All: tokens go to the GPU holding their expert. Processing: each GPU runs its expert on the received tokens. All-to-All back: expert outputs return to the origin GPU, which combines them.
 
 #### Key Design Decisions
 
-**GPU selection: A100 80GB over A100 40GB.** The 80GB variant fits all 8 experts + KV cache in a single-replica 4-GPU NVLink domain. The 40GB variant needs 8 GPUs to hold the same ~93GB of weights; that still fits inside one NVSwitch-connected 8-GPU node, so the all-to-all stays on NVLink, but it doubles GPUs per replica and leaves far less headroom per GPU for KV cache.
+**GPU selection: A100 80GB over A100 40GB.** The 80GB variant fits all 8 experts + KV cache in a single-replica 4-GPU NVLink domain. Four 40 GB cards have 160 GB of total memory, enough for about 93 GB of sharded weights. Size KV cache and runtime buffers per GPU before choosing the replica shape.
 
 **Expert parallelism = 4 with NVLink, not tensor parallelism.** Tensor parallelism on Mixtral expert FFNs introduces all-reduce on every expert's output. Expert parallelism aligns naturally with the expert boundary and requires only two all-to-all calls per MoE layer (dispatch + gather). The wire cost is small: a batch of 512 tokens at d_model 4096, k=2, bfloat16 is 8.4MB per all-to-all, about 2.1MB out of each of the 4 GPUs, which is ~4us at 600GB/s — in practice tens of microseconds once collective launch overhead is included, so budget well under 0.1ms per collective and alert above 2ms.
 
@@ -1051,7 +1051,7 @@ never divide a mixed input+output token rate by a decode-only rate.
 
 **Alternative: llama.cpp with expert offloading (low-QPS case).** For <10 req/s, llama.cpp can keep expert tensors in CPU RAM (`--n-cpu-moe` / `--override-tensor`) while the shared attention stack stays on GPU. VRAM requirement drops toward the size of the shared stack plus KV cache; the exact VRAM saving and the latency penalty are setup-specific (they depend on how many expert tensors you offload and on PCIe bandwidth), so measure rather than quote a figure. Note that with top-2-of-8 routing the active expert set changes every token, so there is no stable "hot expert" working set to cache. Not viable for 1000 req/s.
 
-**Alternative: vLLM prefix caching.** For workloads with shared system prompts (e.g., customer support with a fixed 1000-token system prompt), vLLM's prefix caching eliminates reprocessing the shared prefix. The gain is bounded by the share of prefill in your request mix: at 200 input / 300 output tokens prefill is only ~12% of per-request GPU time here, so caching the prompt cannot deliver more than that — measure before promising a number.
+**Alternative: vLLM prefix caching.** For workloads with shared system prompts (e.g., customer support with a fixed 1000-token system prompt), vLLM's prefix caching skips reprocessing the full cached blocks of the shared prefix. The gain is bounded by the share of prefill in your request mix: at 200 input / 300 output tokens prefill is only ~12% of per-request GPU time here, so caching the prompt cannot deliver more than that — measure before promising a number.
 
 **Monitoring in production:**
 - Dropped token rate (alert if > 0.5%) — only meaningful on a capacity-limited stack; on vLLM this metric is structurally zero
@@ -1135,7 +1135,7 @@ def moe_loss_with_monitoring(
 
 **How does expert parallelism interact with tensor parallelism in a large MoE deployment, and which should you use for a 236B model?** Tensor parallelism (TP) splits each expert's weight matrix across GPUs (e.g., 8-way TP splits a 4096×4096 matrix to 4096×512 per GPU); all GPUs participate in every expert computation with all-reduce communications per layer. Expert parallelism (EP) assigns different experts to different GPUs; each GPU runs only its assigned experts and uses all-to-all communication for routing. For 236B MoE with 64 experts: TP across 8 GPUs per expert group + EP across 8 expert groups = 64 GPUs total. EP moves less data than TP for the expert layers (two all-to-alls carrying only routed tokens, versus an all-reduce of full activations per expert matmul) but requires careful load balancing to avoid some GPUs being idle. There is no universal EP/TP ratio: the constraint is that the all-to-all must stay inside the NVLink domain, so you pick the largest EP that fits one node and use TP only if a single expert shard still does not fit. In vLLM the EP size is not set directly at all — `EP_SIZE = TP_SIZE x DP_SIZE` once `--enable-expert-parallel` is passed.
 
-**Does MoE routing complicate prefix caching, and what actually gets cached?** No — prefix caching works exactly as it does for a dense model, because what is cached is the attention KV state, and experts live in the FFN after attention. In a causal decoder a prefix token's hidden state, and therefore its routing decision, depends only on tokens before it, so an identical prefix produces identical KV entries regardless of what follows. Expert outputs are never cached in the first place; they are recomputed each pass from the cached KV path's activations. The practical consequences are the same as for dense models: vLLM's automatic prefix caching and SGLang's RadixAttention both apply unchanged, and the TTFT saving is bounded by the share of your request that is shared prefix — large for a long fixed system prompt, negligible for short varied prompts. Measure it rather than quoting a percentage.
+**Does MoE routing complicate prefix caching, and what actually gets cached?** No — prefix caching works exactly as it does for a dense model, because what is cached is the attention KV state, and experts live in the FFN after attention. In a causal decoder a prefix token's hidden state, and therefore its routing decision, depends on that token and earlier tokens, so an identical prefix gives identical KV entries regardless of what follows. Reusing cached KV skips expert computation for the cached positions. The model runs the experts for positions it still processes. The practical consequences are the same as for dense models: vLLM's automatic prefix caching and SGLang's RadixAttention both apply unchanged, and the TTFT saving is bounded by the share of your request that is shared prefix — large for a long fixed system prompt, negligible for short varied prompts. Measure it rather than quoting a percentage.
 
 **Quick-reference table:**
 

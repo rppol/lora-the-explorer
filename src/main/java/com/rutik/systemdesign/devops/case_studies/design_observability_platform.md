@@ -38,7 +38,7 @@ This platform exists because at 2000 engineers and ~4000 microservices, no singl
 | Ingest availability | 99.9% (cannot lose telemetry during a partial AZ outage) |
 | Query availability | 99.5% (read path may degrade before write path) |
 | Metric retention | 15 days raw at full resolution; **13 months** of recording-rule aggregates for SLO/capacity (Mimir has no downsampling — see §5.1) |
-| Log retention | 30 days hot-queryable; 90 days cold in object store |
+| Log retention | 30 days hot plus 60 days in the cold tier, for 90 days total |
 | Trace retention | 7 days |
 | Ingest-to-queryable lag | < 30s for metrics, < 60s for logs/traces |
 | Per-tenant blast radius | one tenant's cardinality bomb must not degrade another tenant's queries |
@@ -117,7 +117,7 @@ Raw log volume:           20 TB/day
 Loki compression (gzip/snappy, ~10x on structured logs): 2 TB/day stored chunks
 Replication in S3:         S3 already 11-nines durable; Loki keeps 1 copy + S3 RF
 30-day hot:                2 TB/day × 30          = 60 TB
-90-day cold (same bucket, lifecycle to IA):       2 TB/day × 60 extra = 120 TB
+60 extra cold days (lifecycle to IA):       2 TB/day × 60 extra = 120 TB
 Total log object storage:  ~180 TB
 S3 cost (60 TB Standard + 120 TB IA):
    60 TB × $0.023  = $1,380
@@ -125,7 +125,7 @@ S3 cost (60 TB Standard + 120 TB IA):
    ≈ $2,880/month
 ```
 
-Logs are two orders of magnitude more expensive to store than metrics ($2,880 vs $26). Index is tiny because Loki indexes only labels, not log lines (~1-2% of chunk size → ~2-4 GB/day index in object store).
+Logs are two orders of magnitude more expensive to store than metrics ($2,880 vs $26). Index is tiny because Loki indexes only labels, not log lines (~1-2% of chunk size → 20 to 40 GB/day of index data in object storage).
 
 ### Traces: sampling is everything
 

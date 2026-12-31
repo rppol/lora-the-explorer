@@ -64,7 +64,7 @@ Coverage and rank trade against each other at a fixed parameter budget, and the 
 
 | Variant | Scale | Behavior across a rank sweep | Reach for it when |
 |---------|-------|------------------------------|-------------------|
-| Classic LoRA | `alpha / r` | Loudness constant, gradients divided down as r grows | r <= 16, where a tuned LR absorbs the difference |
+| Classic LoRA | `alpha / r` | Loudness constant, gradients divided down as r grows | r <= 16, where an LR sweep can often offset the difference |
 | rsLoRA (`use_rslora=True`) | `alpha / sqrt(r)` | Activations and gradients stable across ranks | r=64-256, where you spend rank deliberately to buy quality |
 
 Both fold into the merge identically, so the choice costs nothing at inference — it only changes how fast the adapter learns.
@@ -254,7 +254,7 @@ The whole method is one addition. Nothing inside `W` moves; the only thing train
   That bottleneck is the entire compression story -- not the matrix sizes.
 ```
 
-Note the order: the adapter never forms `B × A` as a 4096×4096 matrix during training. It applies `A` then `B` to the *vector*, costing `2*16*4096 = 131,072` FLOPs each way instead of the `2*4096*16*4096 = 536,870,912` FLOPs it would take to build `ΔW` explicitly — a 4096× difference.
+Note the order: the adapter never forms `B × A` as a 4096×4096 matrix during training. It applies `A` then `B` to the *vector*, using 131,072 FLOPs for each multiply, or 262,144 total. Forming `ΔW` explicitly uses 536,870,912 FLOPs, which is 2,048 times as much.
 
 **Why B starts at zero and A does not.** With `B = 0`, the product `B × A` is the zero matrix, so `h = Wx + 0 = Wx` exactly. The wrapped model is byte-for-byte the base model on step 0 — no warmup damage, no loss spike. `A` must still be random: if both were zero, `∂L/∂A ∝ Bᵀ(...) = 0` and `∂L/∂B ∝ (Ax)ᵀ = 0`, so both gradients vanish and the adapter never leaves the origin. Random `A` plus zero `B` gives a no-op forward pass with a live gradient into `B`.
 
@@ -270,7 +270,7 @@ If instead you initialize *both* from `N(0, 0.02²)` at `r=16, alpha=32`, each e
 
   CAUTION: on a GQA model (Llama-3-8B, Mistral-7B) k_proj and v_proj are
   4096 × 1024, not 4096 × 4096, so their adapters cost 16 × (1024 + 4096),
-  not 16 × 8192. Assuming square k/v overstates the trainable count by ~2.5×.
+  not 16 x 8,192. Using square K and V shapes inflates each adapter’s count by 1.60 times.
 
 LoRA at rank r=16, targeting Q and V projections in 32 layers:
   Per projection, per layer:
@@ -477,15 +477,15 @@ ranks is `alpha/sqrt(r)` — rank-stabilized LoRA, rsLoRA.
    128      0.250            2.83            11.31x
    256      0.125            2.00            16.00x
 
-  The gap is exactly sqrt(r). At r=256 the classic scaling damps the adapter 16x
-  harder than the rank-stabilized one, so the same LR trains it 16x more slowly.
+  The ratio is sqrt(r). At r=256, the classic factor is one sixteenth of the
+  rank-stabilized factor.
 ```
 
 **What this says about the ladder above.** Reread the `r=64` line — "approaching full
 fine-tune quality; diminishing returns" — and `r=128`, "almost never justified." Under
 `alpha/r` those are partly an artifact of the scaling rather than a statement about capacity:
 the high-rank adapter has the extra directions, but its effective step size has been divided
-down until it learns too slowly to use them within the usual 1-3 epochs. rsLoRA's framing is
+down, which can slow its learning. rsLoRA's framing is
 blunt — the reason LoRA "has generally been limited to very low ranks" in practice is the
 scaling factor, not the low-rank hypothesis.
 
@@ -496,8 +496,8 @@ into the merge either way:
 LoraConfig(r=64, lora_alpha=32, use_rslora=True, ...)   # scale = 32/sqrt(64) = 4.0
 ```
 
-**When to reach for it.** At `r <= 16` the two scalings differ by under 4x and a tuned
-learning rate absorbs the difference — which is why the `r=16, alpha=32` default is
+**When to reach for it.** At `r <= 16` the two scaling factors differ by up to four times and a
+learning-rate sweep can often offset the difference — which is why the `r=16, alpha=32` default is
 well-behaved and why most recipes never noticed the problem. It matters when you deliberately
 spend rank to buy quality (r=64 through 256 on hard tasks with large datasets), exactly the
 regime the ladder calls "rare in practice." With `use_rslora=True` a rank sweep is a real
@@ -804,7 +804,7 @@ A: LoRA's frozen base weights are the primary defense against forgetting — gen
 
 **Q: What is rsLoRA, and when does the standard alpha/r scaling actively hurt you?**
 **Short:** rsLoRA scales the adapter by alpha/sqrt(r) instead of alpha/r, fixing gradient collapse at high rank so ranks above 64 actually train usefully.
-A: rsLoRA replaces LoRA's `alpha/r` scaling with `alpha/sqrt(r)`, which stops the adapter's gradients and activations from collapsing as the rank grows. Kalajdzievski (arXiv:2312.03732) proves that `sqrt(r)` is the divisor that keeps the adapter's output and gradient magnitudes scale-invariant in the rank, so `1/r` over-damps by a further factor of sqrt(r) at every rank increase. The consequence is that the familiar "rank 64 gives diminishing returns, rank 128 is never justified" folklore is partly a scaling artifact — the capacity is there, but at r=256 the classic scaling damps the adapter 16× harder than the stabilized one, so it learns too slowly to use the extra directions in the usual 1-3 epochs. Below r=16 the difference is under 4× and a tuned learning rate hides it, which is why the r=16/alpha=32 default never exposed the problem. Set `use_rslora=True` in `LoraConfig` whenever you are deliberately spending rank to buy quality (r=64 to 256 on hard tasks with large datasets); inference cost is identical because the scale folds into the merge either way.
+A: rsLoRA replaces LoRA's `alpha/r` scaling with `alpha/sqrt(r)`, which stops the adapter's gradients and activations from collapsing as the rank grows. Kalajdzievski (arXiv:2312.03732) proves that `sqrt(r)` is the divisor that keeps the adapter's output and gradient magnitudes scale-invariant in the rank, so `1/r` over-damps by a further factor of sqrt(r) at every rank increase. The consequence is that the familiar "rank 64 gives diminishing returns, rank 128 is never justified" folklore is partly a scaling artifact — the capacity is there, but at r=256 the classic scaling damps the adapter 16× harder than the stabilized one, which can slow its learning. At r <= 16 the difference is at most 4× and a learning-rate sweep can often offset it, which is why the r=16/alpha=32 default never exposed the problem. Set `use_rslora=True` in `LoraConfig` whenever you are deliberately spending rank to buy quality (r=64 to 256 on hard tasks with large datasets); inference cost is identical because the scale folds into the merge either way.
 
 ---
 
@@ -869,7 +869,7 @@ flowchart TD
 
 **Key Design Decisions**:
 1. Attention-only target modules (q_proj, k_proj, v_proj, o_proj) because the task requires behavior change (format adherence, response style) not new knowledge — MLP layers not needed.
-2. Rank r=16 chosen after evaluating r=8 (86% format adherence) and r=16 (93% format adherence) on a 200-example holdout set; r=32 added only 0.5% improvement, not worth doubling parameters.
+2. Rank r=16 chosen after evaluating r=8 (86% format adherence) and r=16 (91.0% format adherence) on a 200-example holdout set. Rank 32 reached 91.5% and used twice as many adapter parameters.
 3. 10% general instruction data mixed in (500 examples from ShareGPT) to prevent the adapter from degrading general QA capability.
 4. Deployed as a separate adapter rather than a merged model — the company runs three other LoRA adapters from the same LLaMA 3 8B base (billing, technical docs, returns), all served from a single vLLM instance.
 
@@ -897,9 +897,7 @@ lora_config = LoraConfig(
 
 model = get_peft_model(base_model, lora_config)
 # Trainable: 13,631,488 / 8,030,261,248 = 0.17%
-# (Llama-3-8B uses GQA: k_proj and v_proj are 4096x1024, so their adapters cost
-#  16 x (1024 + 4096) each, not 16 x 8192. Assuming square k/v would give the
-#  wrong answer, 33,554,432 — a 2.5x overcount.)
+# GQA gives K and V adapters 81,920 parameters each. Four square adapters per layer would total 16,777,216.
 
 training_args = SFTConfig(
     output_dir="./support_lora",
@@ -940,6 +938,6 @@ model.save_pretrained("./support_lora_adapter")
 
 **Tradeoffs and Alternatives**:
 - Full fine-tuning was evaluated: achieved 94% format adherence (vs. 91% with LoRA r=16), not worth the 56GB memory requirement and inability to share the GPU across four adapter variants.
-- LoRA r=32 was evaluated: 91.5% format adherence vs. 91.0% for r=16; the 0.5% gain did not justify doubling trainable parameters and adapter file size.
+- LoRA r=32 was evaluated: 91.5% format adherence vs. 91.0% for r=16; the 0.5-percentage-point gain did not justify doubling trainable parameters and adapter file size.
 - Prompt engineering alone (no fine-tuning): 61% format adherence — the structured JSON output requirement was too strict for prompt-only approaches to reliably satisfy across ticket types.
 - [QLoRA](qlora.md) was considered: A100 40GB had sufficient memory for standard LoRA; QLoRA would have added per-step overhead (NF4 dequantization on every forward pass) with no memory benefit on this hardware.

@@ -489,10 +489,7 @@ spec:
         - lifecycle:
             preStop:
               sleep:
-                seconds: 5  # kubelet-run sleep before SIGTERM; works on distroless images
-                # Kubernetes stops sending traffic immediately when pod is terminating
-                # but iptables rules may take a few seconds to propagate
-                # The preStop sleep ensures no in-flight requests are dropped
+                seconds: 5  # Wait before SIGTERM while endpoint updates propagate.
 ```
 
 **Read it like this.** "`terminationGracePeriodSeconds` is not a timeout for one thing — it is
@@ -654,9 +651,9 @@ HTTP: implement `OncePerRequestFilter` that reads `X-Correlation-ID` from incomi
 Both patterns deploy a helper container alongside the main application, but they serve different purposes. The sidecar extends or enhances the main application's capabilities: log shipping, config sync, distributed tracing agent, service mesh proxy. The sidecar is specific to this application's infrastructure needs. The ambassador acts as a proxy for outbound connections from the main application: it handles retry logic, circuit breaking, and service discovery on behalf of the main container. Ambassador is useful when the main container is a legacy application that cannot be modified — the ambassador adds modern networking capabilities transparently. In practice, Envoy in a service mesh acts as both sidecar (receives inbound) and ambassador (handles outbound).
 
 **Q: What is graceful shutdown and why is the preStop hook important in Kubernetes?**
-**Short:** A preStop sleep bridges the gap while endpoint removal propagates, so a pod stops receiving new traffic before it drains in-flight requests.
+**Short:** A preStop sleep gives endpoint removal time to propagate and uses part of the pod’s termination budget.
 
-Graceful shutdown ensures that when a pod is terminated, it completes in-flight requests before shutting down. In Spring Boot 4.x this is the default for every embedded server — the acceptor stops taking new connections and active requests are given until `spring.lifecycle.timeout-per-shutdown-phase` to complete; `server.shutdown=immediate` opts back out. The Kubernetes preStop hook is important because Kubernetes starts the pod shutdown and removes the pod from Service endpoints at the same time, and it sends SIGTERM only after the hook completes. iptables rules take 1-5 seconds to propagate across all nodes. Without a preStop sleep (typically 5-10 seconds), traffic continues arriving at the pod from load balancers that haven't yet received the endpoint update, resulting in connection reset errors for in-flight requests.
+Graceful shutdown gives in-flight requests time to complete within the remaining termination budget. In Spring Boot 4.x this is the default for every embedded server — the acceptor stops taking new connections and active requests are given until `spring.lifecycle.timeout-per-shutdown-phase` to complete; `server.shutdown=immediate` opts back out. The Kubernetes preStop hook is important because Kubernetes starts the pod shutdown and removes the pod from Service endpoints at the same time, and it sends SIGTERM only after the hook completes. iptables rules take 1-5 seconds to propagate across all nodes. Without a preStop sleep (typically 5-10 seconds), traffic continues arriving at the pod from load balancers that haven't yet received the endpoint update, resulting in connection reset errors for in-flight requests.
 
 **Q: How do you implement feature flags safely at scale?**
 **Short:** Evaluate flags client-side against downloaded rules from a dedicated flag service, and give every flag an owner and a removal date.

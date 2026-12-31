@@ -77,8 +77,8 @@ fabric is the road network: lane count, junctions and traffic control decide tha
 **Mental model.** Write three numbers next to every training job: bytes per collective, per-GPU
 link bandwidth and the slowest hop on the path. An all-reduce of S bytes over N GPUs in a ring sends
 `2 x (N-1)/N x S` bytes per GPU. With 14 GB of BF16 gradients (a 7B model under plain data
-parallelism) and 50 GB/s per GPU, that is about 0.56 s per step at line rate. If one link runs at
-half speed, the whole step takes 1.1 s. If NCCL silently falls back to TCP sockets on the frontend
+parallelism) and 50 GB/s per GPU, that is about 0.56 s for the collective at line rate. If the slowest link
+runs at half speed, the collective takes about 1.1 s. If NCCL silently falls back to TCP sockets on the frontend
 network, it takes tens of seconds.
 
 **Why it matters.** At 1,024 H100s, one percent of step time is about 250 GPU-hours a day. A fabric
@@ -321,8 +321,7 @@ when present, which is how cloud VMs expose their real layout). It then:
 4. Builds rings and trees, and enables NVLS (NVLink SHARP inside NVSwitch) and CollNet (SHARP in
    InfiniBand switches) when available.
 
-`NCCL_DEBUG=INFO` prints the network that NCCL chose and each channel. Add
-`NCCL_DEBUG_SUBSYS=INIT,NET,GRAPH,TUNING` to see the NIC and algorithm choices too. A healthy multi-node H100 run on
+Set `NCCL_DEBUG=INFO` and `NCCL_DEBUG_SUBSYS=INIT,NET,GRAPH,TUNING` to see the transport, channels, NICs, and algorithm choices. A healthy multi-node H100 run on
 InfiniBand prints lines of this shape:
 
 ```text
@@ -683,7 +682,7 @@ job, the job should fail at init, not run at a few percent of its speed.
 **Socket fallback for three weeks.** A fine-tuning platform moved to new nodes whose base image
 lacked the RDMA user-space libraries. NCCL chose `NET/Socket` on every job. Jobs ran 6 to 8 times
 slower, and users blamed the new model sizes. Fix: an init check that fails the job if the NCCL log
-contains `NET/Socket` while RDMA devices are expected, plus `NCCL_DEBUG=INFO` on the first step.
+contains `NET/Socket` while RDMA devices are expected, plus `NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT,NET,GRAPH` on the first step.
 
 **Wrong GID index on RoCE.** On a RoCE cluster with an older NCCL, the default GID index selected
 an address that was not RoCEv2. Collectives worked inside a rack and failed with timeouts across the
@@ -838,15 +837,13 @@ files without append, set a layout on the checkpoint directory before writing
 `lfs getstripe`.
 
 **Q: What changes for parallelism placement when the NVLink domain grows from 8 GPUs to 72?**
-**Short:** Tensor and expert parallel groups can span a whole NVL72 rack at 900 GB/s per GPU per direction, so MoE all-to-all no longer crosses the scale-out fabric.
+**Short:** NVL72 can keep expert all-to-all on NVLink when the expert group fits within one rack.
 
 On HGX H100, NVLink covers 8 GPUs at 450 GB/s each per direction (900 GB/s in NVIDIA's
 bidirectional figure) and everything else crosses 50 GB/s NICs, 9 times slower, so TP
 stops at 8 and expert all-to-all across nodes is a known bottleneck. GB200 NVL72 puts 72 GPUs on
 NVLink 5 at 900 GB/s per direction, about 65 TB/s per direction across the domain (130 TB/s
-bidirectional). The scale-out fabric then carries only data-parallel and
-pipeline traffic, and the scheduler must place a job's pods within one rack, which makes rack
-fragmentation a capacity problem.
+bidirectional). When tensor and expert groups stay inside the rack, the scale-out fabric carries their data-parallel and pipeline traffic. The scheduler must place each rack-local group together, so rack fragmentation limits capacity.
 
 **Q: What is a rail-optimized topology and why do GPU clusters use it?**
 **Short:** GPU i on every node connects to leaf switch i, so collectives between same-index GPUs cross one switch and cross-rail traffic moves over NVLink first.
@@ -945,7 +942,7 @@ back to plain sockets.
 
 - Map parallelism to links: TP and EP inside the NVLink domain, DP and PP across the NICs.
 - Give each GPU its own backend NIC on the same PCIe switch; verify with `nvidia-smi topo -m`.
-- Run `NCCL_DEBUG=INFO` on the first run of every image, node type and fabric change, and fail the
+- Set `NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=INIT,NET,GRAPH` on the first run of every image, node type and fabric change, and fail the
   job on `NET/Socket` where RDMA is expected.
 - Pin NCCL, the net plugin, the NIC driver container and the NCCL environment in the job runtime
   image, versioned like any other release input.

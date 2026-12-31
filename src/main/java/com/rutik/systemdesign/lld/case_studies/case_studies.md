@@ -200,8 +200,7 @@ flowchart TD
 
 **Why this order**: Vending Machine's clean 5-state FSM is the template you'll reuse in every
 other state-machine problem. ATM adds the transaction integrity concern. Parking Lot adds Factory
-and Strategy. Elevator extends the FSM complexity, and Ride Sharing reuses the same Strategy +
-Observer + State combination on a trip lifecycle. Chess, Library, and Splitwise are standalone
+and Strategy. Elevator extends the FSM complexity, and Ride Sharing combines Strategy and Observer with a trip lifecycle checked by an enum. Chess, Library, and Splitwise are standalone
 domain-modeling problems but assume you can already identify patterns quickly. The Algorithms &
 Data Structures group (LRU Cache, Rate Limiter, Tic-Tac-Toe) is independent of the rest — these
 lean more on data-structure correctness than on OOP class design, so study them whenever a

@@ -47,7 +47,7 @@ The big shift over the last decade: CM moved from "carefully tend pet servers" t
 
 **Why it matters**: Hand-tended servers drift into snowflakes — each subtly different, none reproducible, debuggable only by the one engineer who built it. CM makes host state declarative, reviewable, and reproducible. Immutable infra goes further: it makes drift *impossible* during the server's life and turns rollback into "launch the previous image."
 
-**Key insight**: **Idempotency is what makes automation safe to re-run, and immutability is what makes drift impossible.** A non-idempotent script appends a line every run until the file is corrupt; an idempotent task ensures the line exists exactly once. The strongest position is to use idempotent CM tooling to *build immutable images*, getting both properties at once.
+**Key insight**: **Idempotency is what makes automation safe to re-run, and immutability is what makes drift impossible.** A non-idempotent script appends a line every run until the file is corrupt; an idempotent task adds the line only if it is absent. The strongest position is to use idempotent CM tooling to *build immutable images*, getting both properties at once.
 
 ---
 
@@ -516,14 +516,16 @@ molecule test                                           # test an Ansible role i
 ```
 
 ```yaml
-# FIX: use an idempotent module that ensures the line exists exactly once.
+# Ensure the line exists without adding a duplicate.
 - name: Add app to PATH
   ansible.builtin.lineinfile:
     path: /etc/profile.d/app.sh
     line: 'export PATH=$PATH:/opt/app/bin'
     create: true
-    state: present        # converges to exactly one matching line; re-runs report changed=0
+    state: present
 ```
+
+The task adds one line to a clean file, and re-runs report changed=0. `lineinfile` leaves existing duplicate lines in place. To remove them, use an idempotent module that ensures the line exists exactly once by setting the full file, such as `copy` or `template`.
 
 **Pitfall 2 — Mutable servers drift into snowflakes.** Years of one-off SSH fixes leave each host subtly unique; nobody can reproduce a server, and an outage is undebuggable. FIX: move to immutable infrastructure — bake the host with Packer (provisioned by your playbook), deploy via an auto-scaling group, and forbid SSH-and-edit; "fixes" become new images.
 
@@ -578,7 +580,7 @@ ansible_winrm_message_encryption: always
 
 **Q: What is idempotency in configuration management and why does it matter?**
 **Short:** Idempotency means re-running the same configuration produces the same end state with zero changes after the first run, achieved by declaring desired state instead of imperative commands.
-Idempotency means applying the same configuration repeatedly produces the same end state, with runs after the first reporting zero changes. It matters because CM tools re-run constantly (on a schedule or every deploy), and a non-idempotent task — like `echo line >> file` — would corrupt state by appending every run. You achieve it by declaring desired state ("ensure the package is present," "ensure the line exists once") instead of issuing imperative commands, which is exactly what modules like `apt`, `template`, and `lineinfile` provide.
+Idempotency means applying the same configuration repeatedly produces the same end state, with runs after the first reporting zero changes. It matters because CM tools re-run constantly (on a schedule or every deploy), and a non-idempotent task — like `echo line >> file` — would corrupt state by appending every run. You achieve it by declaring desired state ("ensure the package is present," "ensure the line exists") instead of issuing imperative commands, which is exactly what modules like `apt`, `template`, and `lineinfile` provide.
 
 **Q: Push vs pull configuration management: explain the difference and a use case for each.**
 **Short:** Push tools like Ansible connect out on demand over SSH with no agent, ideal for orchestration and bootstrap, while pull tools like Puppet poll from an agent for continuous drift correction.

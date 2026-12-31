@@ -122,7 +122,7 @@ pretraining run that loses an hour of progress, or an inference endpoint whose u
 2. **Gang or nothing for distributed training.** A 64-pod job that gets 60 pods holds 60 GPUs
    and produces nothing. Admission must be all-or-none per workload.
 3. **Nominal quota is a promise, borrowed quota is a loan.** Nominal capacity is returned to its
-   owner on demand by preemption. Borrowed capacity must be preemptible by design.
+   owner by preemption when the reclaim policy allows it. Borrowed capacity must be preemptible by design.
 4. **Price preemption in GPU-hours lost, not in pods evicted.** Evicting a 512-GPU job 50
    minutes after its last checkpoint, with a 10-minute restart, loses about 512 GPU-hours. Evicting eight 1-GPU notebooks
    loses nothing that matters.
@@ -172,7 +172,7 @@ RayJob. A Slurm allocation is atomic by construction.
 | Model | Rule | What it gets right | What it gets wrong |
 |---|---|---|---|
 | Static partition | Each team owns node pools | Simple, zero preemption | Idle GPUs in one pool while another queues |
-| Nominal plus borrowing | Teams own nominal quota; idle quota is lent inside a cohort and reclaimed by preemption | Idle quota does work while nominal guarantees stay intact | Reclaim cost lands on borrowers; needs checkpointing |
+| Nominal plus borrowing | Teams own nominal quota; idle quota is lent inside a cohort and can be reclaimed by preemption when policy permits | Idle quota does work while nominal guarantees stay intact | Reclaim cost lands on borrowers; needs checkpointing |
 | Fair share | Entitlement is a weight; usage history decays with a half-life | Long-run fairness among peers | No hard floor; bad for inference |
 | Priority only | Higher priority preempts lower | Easy to explain | Starvation, priority inflation |
 | Hybrid (common in production) | Nominal floors for production, fair share above the floor, priority inside a queue | Each class gets the rule it needs | More objects to keep in step with supply |

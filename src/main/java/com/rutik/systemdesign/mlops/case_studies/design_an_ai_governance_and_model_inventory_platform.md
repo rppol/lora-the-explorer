@@ -326,7 +326,7 @@ and egress rules drop their traffic after a 14-day notice.
 The inventory holds two kinds of fields. Identity fields (components, digests, endpoints) are
 written by the release pipeline and the reconciler. Judgment fields (purpose, tier answers,
 owner, accountable executive) are declared by owners and reviewed. Both change, and audits ask
-about the past, so every change writes a new version row with two time ranges:
+about the past. The sample below stores a validity range and the time the platform recorded it.
 
 | Column | Meaning |
 |---|---|
@@ -398,8 +398,7 @@ A tier raised on 2026-06-01 but recorded on 2026-06-03 means two days in which t
 enforced the old tier. Exam reports ask for both views, so the audit API takes `as_of_valid` and
 `as_of_recorded` and defaults both to the decision time.
 
-PostgreSQL enforces no overlap with `EXCLUDE USING gist (inventory_id WITH =, tstzrange(valid_from,
-valid_to) WITH &&)`, which needs the `btree_gist` extension; a change closes the open row first.
+For the full audit API, store a system-time range as well. Close the old system-time range when you record a correction and add the corrected row. In PostgreSQL, enable `btree_gist` for equality on the text inventory ID. Use a GiST exclusion constraint on inventory ID equality and overlap of both ranges. This permits a correction to the same valid period at a different system time.
 
 ### 4.2 Discovery Reconciler: Identity by Key
 
@@ -487,8 +486,7 @@ if __name__ == "__main__":
 Name matching fails in both directions at once. The EU copy of the fraud scorer, deployed by a
 regional team with a different version, matches the US record by name and is counted as governed.
 A second team that called its own use `claims_triage` inherits a record it does not own. And the
-real claims-triage key, renamed `claims-triage-v2` in the gateway UI, shows up as shadow AI. Every
-one of these errors moves the coverage number in the wrong direction while it looks better.
+real claims-triage key, renamed `claims-triage-v2` in the gateway UI, shows up as shadow AI. False matches inflate coverage. Missed matches lower it.
 
 The fix depends on the release pipeline writing keys. When a bundle is promoted, the pipeline
 binds the Kubernetes object path, the gateway virtual key and the registry version to the
@@ -742,8 +740,7 @@ the same fields as attributes (see
 [OpenTelemetry for LLM Apps](../../llm/case_studies/cross_cutting/opentelemetry_for_llm_apps.md)),
 and a collector pipeline copies the governance fields into the same table.
 
-A case lookup with a decision date prunes to one day's partition of one system: about 6,000 to
-90,000 rows for most systems, 35M for card fraud. The bloom filter skips most files, and the
+A lookup with the decision date and inventory ID prunes to one system's daily partition, about 6,000 to 90,000 rows for most systems and 35M for card fraud. A lookup with only the date searches that day's partitions across systems. The bloom filter skips most files, and the
 result joins to inventory versions, approvals and gate results in PostgreSQL. The planned p95 is
 about 1.3 s against the 2 s target. A lookup without a date would scan up to seven years, so the
 API refuses it; callers supply the date from the case system.
@@ -771,7 +768,7 @@ credit products is validated once as a component and tiered by its highest-tier 
 | Event sourcing | Full history, replayable | Every reader rebuilds state; ad hoc audit SQL is hard |
 | Bitemporal version rows | As-of joins are plain SQL; both "true then" and "known then" | Two ranges per row; writers must close and open in one transaction |
 
-Chosen: bitemporal rows. Auditors write SQL, and the as-of join in §4.1 is the query they need.
+Chosen: bitemporal rows. The §4.1 sample shows the valid-time join. The audit API also filters by system time.
 
 ### Governance platform: build, buy or hybrid
 

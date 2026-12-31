@@ -36,7 +36,7 @@ Key insight: the mechanism of improvement is not that agents vote and the majori
 
 **Principle 3 — Explicit reasoning, not just final answers.** Agents must include their chain-of-thought in every round, not just their conclusion. Without reasoning, peer agents have nothing to critique or agree with — they see only claims, not arguments.
 
-**Principle 4 — Convergence detection.** When all agents agree on the same final answer for two consecutive rounds, debate terminates early. Running unnecessary rounds after convergence wastes tokens and adds no accuracy benefit.
+**Principle 4 — Convergence detection.** Stop early when all agents give the same final answer in the current round.
 
 **Principle 5 — Separation of debaters and judges.** In judge-arbitrator patterns, the agent that renders the final verdict should not have participated in debate rounds. A participating agent carries positional bias from arguments it made earlier.
 
@@ -48,9 +48,9 @@ Key insight: the mechanism of improvement is not that agents vote and the majori
 
 ### 4.1 Round-Robin Debate (Du et al. 2023)
 
-N agents each produce an answer in round 0. In round k, each agent reads all round k-1 answers and produces a revised answer. Repeat for R rounds or until convergence. Extract final answer by majority vote or last-round consensus.
+N agents each produce an answer in round 0. In each communication round, an agent reads peers and revises its answer. Section 5 prices full peer history, and section 6 shows a previous-round-only prompt. R counts communication rounds after round 0. Extract final answer by majority vote or last-round consensus.
 
-Parameters: N=3, R=2 is the sweet spot from empirical results. N>5 or R>3 yields diminishing returns and superlinear token cost growth.
+The examples compare three agents with one and two communication rounds after round 0.
 
 ### 4.2 Judge Agent Pattern
 
@@ -74,9 +74,7 @@ per-agent accuracy `p`, the vote is correct whenever *more than half* the sample
   P(majority correct) = SUM over k > N/2 of  C(N,k) x p^k x (1-p)^(N-k)
 ```
 
-**What this actually says.** "Voting does not need every sample to be right — it only needs the
-right answer to be the plurality, so it converts a coin that lands heads 70% of the time into a
-committee that lands heads 78% of the time."
+**What this actually says.** "Voting does not need every sample to be right — it only needs more than half the votes to be correct for this calculation. Three independent agents at 70% accuracy give a correct strict majority 78.4% of the time."
 
 That framing matters because it tells you exactly when voting is worthless: the formula only
 climbs above `p` when `p > 0.5`. Below the coin-flip line, the majority is *more* likely wrong
@@ -84,7 +82,7 @@ than a single sample — voting amplifies whichever way the model already leans.
 
 | Symbol | What it is |
 |--------|------------|
-| `N` | Number of independent samples (agents). Odd, so a majority always exists |
+| `N` | Number of independent agents. An odd count avoids a tie between two choices, but multiple choices can leave no majority |
 | `p` | Probability one agent gets this question right, on its own |
 | `k` | How many of the `N` samples happened to be correct |
 | `C(N,k)` | Number of distinct ways `k` of the `N` samples can be the correct ones |
@@ -233,20 +231,15 @@ flowchart LR
 
 ```mermaid
 xychart-beta
-    title "Approx token multiplier vs single call"
+    title "Full-history token multiplier vs single call"
     x-axis ["1 agent, 1 rd", "3 agents, 1 rd", "3 agents, 2 rds", "3 agents, 3 rds", "5 agents, 2 rds"]
     y-axis "token multiplier (x)" 0 --> 22
-    bar [1, 3, 9, 18, 20]
+    bar [1, 3, 9.6, 19.8, 22]
 ```
 
-Cost climbs superlinearly with rounds because every agent re-reads all peers from the previous
-round: 1x baseline, 3x for majority vote (3 agents, no communication), 9x for 3-agent round-robin
-at 2 rounds, 18x at 3 rounds (where accuracy returns are already diminishing), and 20x for a
-5-agent 2-round setup that is rarely justified.
+With full peer history, total tokens grow quadratically in the number of rounds. With only the previous round, token cost grows linearly in rounds.
 
-**The idea behind it.** "Every agent pays to re-read every other agent's last answer, so the
-bill is not `agents x rounds` — it is `agents x rounds x how much has been said so far`, and the
-third term is the one that runs away."
+**The idea behind it.** With full history, each agent reads more peer answers in each successive round.
 
 The multiplier is worth writing out because the superlinearity is easy to miss when budgeting.
 Total tokens for `N` agents over `R` communication rounds after round 0, with a `Q`-token
@@ -280,26 +273,24 @@ question and `A`-token answers:
               in  3 x (200 + 600)         = 2,400     out 3 x 300 = 900
     totals  : in 3,000   out 1,800   sum 4,800
     single call = 200 + 300 = 500
-    multiplier  = 4,800 / 500 = 9.6x           <- the chart's 9x
+    multiplier  = 4,800 / 500 = 9.6x
 
   N = 3, R = 2   (three total rounds)
     round 2 : peer = 2 x 300 x 2 = 1,200
               in  3 x (200 + 1,200)       = 4,200     out 3 x 300 = 900
     totals  : in 7,200   out 2,700   sum 9,900
-    multiplier  = 9,900 / 500 = 19.8x          <- the chart's 18x
+    multiplier  = 9,900 / 500 = 19.8x
 
   N = 5, R = 1
     peer = 4 x 300 x 1 = 1,200
     in 5 x 200 + 5 x (200 + 1,200) = 1,000 + 7,000 = 8,000   out 5 x 300 x 2 = 3,000
-    multiplier = 11,000 / 500 = 22.0x          <- the chart's 20x
+    multiplier = 11,000 / 500 = 22.0x
 ```
 
 Read the split, not just the total: at `N=3, R=2` the output side grew a tame 3x
 (900 to 2,700) while the input side grew 12x (600 to 7,200). Debate is an *input-token*
 problem. Every round adds `N x (N-1) x A` fresh input tokens, so cost is quadratic in agents
-and quadratic in rounds — going from `R=1` to `R=2` roughly doubles the bill for an accuracy
-gain the literature reports as marginal. That single fact is why `N=3, R=2` is the stated sweet
-spot and why the convergence check in Section 10 pays for itself.
+and quadratic in rounds with full history. Moving from one communication round to two roughly doubles the token count in this example.
 
 ---
 
@@ -480,7 +471,8 @@ async def run_debate(
 
     # Majority vote
     vote_counter = Counter(final_answers.values())
-    consensus = vote_counter.most_common(1)[0][0]
+    answer, votes = vote_counter.most_common(1)[0]
+    consensus = answer if votes > len(final_answers) / 2 else None  # None: no majority
 
     await client.close()
 
@@ -575,7 +567,7 @@ def estimate_debate_tokens(
 ) -> dict[str, int]:
     """
     Rough token budget for a debate session.
-    Context grows each round because each agent reads all peers from the previous round.
+    Estimate the full-peer-history variant. Each round includes all earlier peer answers.
     """
     total_input = 0
     total_output = 0
@@ -626,7 +618,7 @@ budget = estimate_debate_tokens(200, 300, 3, 2)
 
 | Dimension | Single Agent | Majority Vote | Round-Robin Debate | Judge Pattern |
 |---|---|---|---|---|
-| Token cost multiplier | 1x | 3–5x | 9–18x | 12–22x |
+| Token cost multiplier | 1x | 3-5x | 9.6-19.8x | 12-22x |
 | Latency | 1x | 1x (parallel) | R rounds serial per step | R+1 rounds |
 | Factual accuracy gain | baseline | +3–8% | +5–15% | +6–15% |
 | Math accuracy gain | baseline | +5–15% | +7–15% | similar |
@@ -653,8 +645,7 @@ Classification (clear labels)     2–5%             rarely
 
 Every gain figure above is quoted against a **single call**. That is the wrong denominator for a
 production decision, and it is the most common way a debate proposal gets approved. If you are
-willing to spend 9–18x on debate, the honest baseline is not one call — it is *the best thing you
-can buy with 9–18x*: self-consistency at N=9, a stronger model, or a reasoning model given a
+willing to spend 9.6-19.8x on debate, benchmark against a comparable budget: self-consistency at N=9, a stronger model, or a reasoning model given a
 larger thinking budget. The replication literature evaluates exactly that framing, and the result
 is not flattering:
 
@@ -665,7 +656,7 @@ is not flattering:
 
 Three consequences for how you read the rest of this file:
 
-- **The 3x column is the real competitor to the 9–18x column.** Majority voting (§4.3) is the
+- **Three-agent vote and debate.** Majority voting (§4.3) is the
   cheap, one-round, embarrassingly-parallel arm, and much of what debate gets credited with is
   recoverable by voting alone. Run voting as an arm in every evaluation, at the same N.
 - **Homogeneity is the confound.** Both papers land on the point §4.3's independence assumption
@@ -931,7 +922,7 @@ The judge agent is specifically well-suited for non-convergence: it renders a ve
 
 **Q: Does multi-agent debate still win once you match the compute budget instead of comparing to a single call?**
 **Short:** Under compute-matched evaluation debate frequently loses to self-consistency at the same token spend, since cloned agents are correlated.
-Frequently not — under compute-matched evaluation, debate often fails to beat plain self-consistency or chain-of-thought spending the same tokens. Two systematic studies report this: Smit et al. (arXiv 2311.17371) find debate does not reliably outperform self-consistency and ensembling, and Zhang et al. (arXiv 2502.08788), sweeping 5 debate methods across 4 foundation models and 9 benchmarks, find debate "often fail[s] to outperform simple single-agent baselines such as Chain-of-Thought and Self-Consistency, even when consuming significantly more inference-time computation." The mechanism is the one §4.3 already names: N clones of one checkpoint are correlated, so most of the vote's apparent independence is fictional and the extra rounds only re-litigate a shared prior. The practical consequence is that the correct control arm is self-consistency at the same N, never a single call — and if debate cannot clear that bar on your own labeled set, the 9–18x is buying you nothing. Smit et al. add the useful caveat that debate is *tunable* rather than doomed: it is more hyperparameter-sensitive than voting, and adjusting how readily agents concede can recover the gap.
+Frequently not — under compute-matched evaluation, debate often fails to beat plain self-consistency or chain-of-thought spending the same tokens. Two systematic studies report this: Smit et al. (arXiv 2311.17371) find debate does not reliably outperform self-consistency and ensembling, and Zhang et al. (arXiv 2502.08788), sweeping 5 debate methods across 4 foundation models and 9 benchmarks, find debate "often fail[s] to outperform simple single-agent baselines such as Chain-of-Thought and Self-Consistency, even when consuming significantly more inference-time computation." The mechanism is the one §4.3 already names: N clones of one checkpoint are correlated, so most of the vote's apparent independence is fictional and the extra rounds only re-litigate a shared prior. The practical consequence is that the correct control arm is self-consistency at the same N, never a single call — and if debate cannot clear that bar on your own labeled set, the extra debate cost has no measured gain. Smit et al. add the useful caveat that debate is *tunable* rather than doomed: it is more hyperparameter-sensitive than voting, and adjusting how readily agents concede can recover the gap.
 
 **Q: Why do Du et al.'s 2023 debate gains not transfer cleanly to a modern reasoning model?**
 **Short:** Reasoning models already self-critique internally, so 2023's debate gains on gpt-3.5 mostly don't transfer and need re-measuring.
@@ -1019,7 +1010,7 @@ Two debate rounds. Round 1 resolves most disagreements. Round 2 handles cases wh
 
 Judge agent activation. When agents do not reach unanimous agreement after 2 rounds, a judge agent is invoked. The judge reads the full transcript and renders a verdict with LOW / MEDIUM / HIGH confidence. LOW-confidence verdicts are routed to a human compliance officer rather than automatically accepted or rejected.
 
-Token budget. Average claim: 400-token source excerpt + 80-token claim = 480 input tokens. With 3 agents, 2 rounds, temperature diversity: approximately 4,800 total tokens per claim (10x multiplier). At a blended $3 per MTok (Claude Sonnet 5 list input price), cost was $0.014 per claim versus $0.0014 for single-agent — a 10x cost increase that was accepted because the downstream cost of a published hallucinated figure was orders of magnitude higher.
+Token budget. Average claim: 400-token source excerpt + 80-token claim = 480 input tokens. With 3 agents and temperature diversity, a claim uses about 4,800 total tokens with one communication round after round 0 and 9,900 with two. With 71% stopping after one, the average is about 6,300 (13x multiplier). At a blended $3 per MTok (Claude Sonnet 5 at $2 input and $10 output, about 88% input), cost was $0.019 per claim versus $0.0014 for single-agent — a 13x cost increase that was accepted because the downstream cost of a published hallucinated figure was orders of magnitude higher.
 
 **Results.**
 
@@ -1027,7 +1018,7 @@ Hallucination rate dropped from 11% to 2.1% across 1,200 claims in a 3-month pro
 
 Latency: median 14 seconds, 95th percentile 28 seconds (within the 30-second SLA). Round-0 parallel execution was essential — sequential round 0 would have pushed median latency to 28 seconds.
 
-Cost: $0.014 per claim. For 500 claims per day, monthly cost was approximately $210 in LLM API spend, which was deemed acceptable relative to compliance risk.
+Cost: $0.019 per claim. For 500 claims per day, monthly cost was approximately $280 in LLM API spend, which was deemed acceptable relative to compliance risk.
 
 **Lessons.**
 

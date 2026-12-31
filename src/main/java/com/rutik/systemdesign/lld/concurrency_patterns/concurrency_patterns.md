@@ -27,7 +27,7 @@ Concurrency patterns solve the coordination problem: multiple threads competing 
 
 1. **Name the hazard first.** Most bugs in shared data are one of three kinds. An atomicity bug splits a check-then-act or a read-modify-write across threads. A visibility bug lets one thread never see another thread's write. An ordering bug lets the JIT or the CPU reorder writes, as in DCL without `volatile`. Each pattern on this page fixes one of them. A deadlock is none of the three: the data is right, but the threads wait for each other for ever.
 2. **Share less before you lock more.** Thread confinement and immutable objects need no synchronization. Use a lock second. Use CAS third, and only after a profiler shows that the lock is the bottleneck.
-3. **Bound every buffer and every pool.** An unbounded queue or an unbounded thread count turns overload into an `OutOfMemoryError`. A bound turns it into a rejection that the caller can handle.
+3. **Bound every buffer and every pool.** An unbounded queue or an unbounded thread count turns overload into an `OutOfMemoryError`. When the bound fills, the configured policy can block, reject, or run the work in the caller.
 4. **Recheck guards in a loop.** `wait()` and `Condition.await()` can return while the condition is still false, so the check is `while`, never `if`.
 5. **Hold a lock for the shortest time.** Never hold it across I/O, a callback, or a call into code you do not own.
 6. **Choose by failure mode.** Start from the symptom (duplicate init, heap growth, read contention, thread exhaustion). The second diagram in §5 maps each symptom to a pattern.

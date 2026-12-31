@@ -106,7 +106,7 @@ on a cache miss. Measure all six stages separately, then fix the largest one fir
    keeps serving yesterday's bytes after someone overwrites the prefix. Key every cache on an
    immutable version or content digest.
 5. **Fan-out must not hit the origin N times.** 64 nodes pulling 140 GB each is 9 TB of origin
-   reads. Peer-to-peer distribution or a pre-seeded cache turns that into roughly one origin read.
+   reads. Peer-to-peer distribution can cut this to about one origin read. Direct pre-seeding moves one origin read per node before scale-out.
 6. **Fixed costs are cacheable too.** Compiled graphs and Triton kernels are artifacts. Persist
    them with the model and they stop costing time on every start.
 7. **Warm capacity is a cost line, not a free fix.** A warm pool trades idle GPU-hours for
@@ -234,9 +234,8 @@ after   node     (warm pool: 0 s)
                           total 54 s
 ```
 
-The two largest stages before the fix, node boot and compile, are not weight problems. A streaming
-loader alone would have cut the 95 s weight fetch to about 25 s and the total only from 540 s to
-about 470 s. The warm node pool and the compile cache take most of the rest out.
+Node boot is the largest stage. Weight fetch is second, followed by image pull and compile. A streaming
+loader alone would have cut the 95 s weight fetch to about 25 s and the total from 540 s to about 445 s with the 30 s GPU load overlapped. The warm node pool and the compile cache take most of the rest out.
 
 ### Time to move 140 GB at each tier's bandwidth
 
@@ -397,8 +396,7 @@ containers:
 The only other key vLLM accepts in that JSON for this loader is `distributed`; anything else is
 rejected (the same three keys at v0.32.0 and v0.34.0). The `vllm[runai]` extra requires
 `runai-model-streamer` 0.17.1 or newer at v0.34.0 (0.15.7 or newer at v0.32.0); from 0.17.0 a
-ring buffer bounds host RAM by storage bandwidth instead of model size. The path in the
-example ends in a digest-named prefix, so a re-upload cannot change what the pod loads.
+ring buffer bounds host RAM by storage bandwidth instead of model size. The example uses a digest-named prefix. Protect that prefix against overwrites or verify the files against trusted digests before loading.
 
 ### 6.4 mmap on network file systems and `--safetensors-load-strategy`
 

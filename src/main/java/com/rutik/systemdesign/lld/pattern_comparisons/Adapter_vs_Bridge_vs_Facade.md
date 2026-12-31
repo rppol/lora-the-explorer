@@ -494,4 +494,4 @@ flowchart LR
     class R1,R2,R3 train
 ```
 
-Each problem statement maps to exactly one pattern. If a real design seems to need more than one of these three for the very same problem, revisit the Key Differences table above — genuine three-way overlap is rare.
+These patterns solve different problems. A design can use a Facade for one entry point and Adapters for incompatible subsystem interfaces.

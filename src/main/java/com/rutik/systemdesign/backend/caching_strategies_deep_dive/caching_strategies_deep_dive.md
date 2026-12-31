@@ -70,7 +70,7 @@ much bigger than it sounds.
 Both jumps are worth roughly the same latency, but the second one is what actually saves the
 database: DB load scales with the *miss* rate, so the last few points of hit rate are where a
 cache stops being a latency trick and starts being a capacity strategy. This is also why
-"hit rate dropped from 97% to 90%" is a page-worthy alert — DB QPS just tripled.
+A drop from 97% to 90% raises database load from 30 to 100 queries per second.
 
 ---
 
@@ -262,7 +262,7 @@ voluntary refreshes spread over the seconds before it.
 |--------|------------|
 | `delta` (`δ`) | How long the value takes to recompute. Expensive values get a wider window |
 | `beta` (`β`) | Aggressiveness knob, default `1`. Higher = refresh earlier and more often |
-| `U` | A fresh uniform random draw in `[0,1)`, one per reader |
+| `U` | A fresh uniform random draw in `(0,1)`, one per reader |
 | `ln(U)` | Always negative, so `-ln(U)` is positive. Usually small, occasionally large |
 | `delta x beta x -ln(U)` | The lookahead: how far into the future this reader pretends it is |
 
@@ -281,10 +281,9 @@ occasional reader pretends it is far in the future and rebuilds.
      0.01     4.6052              0.9210 s                      921 ms  (the lottery winner)
 
   A reader with remaining TTL r seconds refreshes with probability e^(-r / 0.2):
-  1.1% at r = 0.9s, 5.0% at r = 0.6s, 37% at r = 0.2s. At 1,000 reads/s the first
-  winner therefore shows up around 0.9s before expiry — it rebuilds, the write
-  resets the TTL, and every reader after it sees a fresh key again.
-  Without XFetch, all 1,000 readers in the second AFTER expiry miss at once.
+  1.1% at r = 0.9s, 5.0% at r = 0.6s, 37% at r = 0.2s. At a steady 1,000 reads/s the median first
+  winner starts about 1.13s before expiry. Its write resets the TTL after the rebuild.
+  Without XFetch, about 200 readers miss before the first refill completes.
 ```
 
 **Why `delta` is in there and what breaks without it.** The window scales with recompute cost,
@@ -680,7 +679,7 @@ Write-behind: the application writes to the cache, and the cache writes to the d
 **Q: How does the XFetch algorithm prevent cache stampedes?**
 **Short:** XFetch has each cache reader probabilistically trigger an early refresh before expiry, so no request ever blocks.
 
-XFetch (probabilistic early expiry) triggers cache refresh before the item expires. Each reader that gets a hit draws a fresh uniform random U in [0,1) and refreshes early if `now - β * δ * ln(U) >= expiry_time`, where β is the tuning factor (default 1) and δ is the measured time it took to recompute the value. Note that `-β * δ * ln(U)` is a *time window*, not a probability — it is an exponentially distributed "lookahead" that the reader pretends to jump forward by. As the remaining TTL shrinks, a smaller lookahead suffices, so a U closer to 1 is enough to win and early refresh becomes steadily more likely. The first winner rebuilds the value and rewrites the key, resetting the TTL, so later readers see a fresh key rather than a miss — the paper (Vattani et al., PVLDB 2015) shows this shrinks the stampede to a small residual size, not that it is provably exactly one refresher. No lock is needed and no request ever blocks.
+XFetch (probabilistic early expiry) triggers cache refresh before the item expires. Each reader that gets a hit draws a fresh uniform random U in (0,1) and refreshes early if `now - β * δ * ln(U) >= expiry_time`, where β is the tuning factor (default 1) and δ is the measured time it took to recompute the value. Note that `-β * δ * ln(U)` is a *time window*, not a probability — it is an exponentially distributed "lookahead" that the reader pretends to jump forward by. As the remaining TTL shrinks, a smaller lookahead suffices, so a U closer to 1 is enough to win and early refresh becomes steadily more likely. The first winner rebuilds the value and rewrites the key, resetting the TTL, so later readers see a fresh key rather than a miss — the paper (Vattani et al., PVLDB 2015) shows this shrinks the stampede to a small residual size, not that it is provably exactly one refresher. No lock is needed and no request ever blocks.
 
 **Q: How would you design cache invalidation for a payments API?**
 **Short:** A payments cache should use event-driven invalidation with a short TTL backstop, and never write-behind for unacknowledged writes.
@@ -743,7 +742,7 @@ Essentially nothing at the application layer, and that is the point. Valkey is t
 **Solutions applied**:
 1. Cache warming: before taking traffic, pre-warm cache for top-1000 most active users.
 2. Stampede protection: mutex lock on cache miss. One request per cache key rebuilds while the rest wait and re-read, with a bounded fallback (see 6.3) so no request blocks indefinitely — the retry budget must exceed the p99 rebuild time or the fallback lets the herd through anyway.
-3. Stale-while-revalidate: TTL raised from 60 seconds to 5 minutes, and a stale entry is served while a background thread refreshes it. Users see slightly stale recommendations vs zero recommendations. (The 5-minute TTL is what the refresh-ahead job below is timed against.)
+3. Refresh-ahead: raise the TTL from 60 seconds to 5 minutes and refresh hot entries on a schedule. Requests can read the cached value until it expires.
 
 ```java
 @Cacheable(
@@ -757,7 +756,7 @@ public List<Product> getRecommendations(String userId) {
 }
 
 // Separate: refresh-ahead job
-@Scheduled(fixedDelay = 240_000) // every 4 minutes (TTL is 5 min)
+@Scheduled(fixedDelay = 240_000)
 public void refreshHotUserRecommendations() {
     activeUserService.getTopActiveUsers(1000)
         .forEach(userId -> {
@@ -773,9 +772,9 @@ public void refreshHotUserRecommendations() {
 ```mermaid
 xychart-beta
     title "Case Study: Database CPU Across the Incident"
-    x-axis ["No cache", "Cache-aside, 60s TTL", "Cold-deploy stampede", "Warming + lock + SWR"]
+    x-axis ["No cache", "Cache-aside, 60s TTL", "Cold-deploy stampede", "Warming + lock + refresh-ahead"]
     y-axis "DB CPU %" 0 --> 100
     bar [95, 10, 100, 8]
 ```
 
-The cache-aside rollout alone cut DB CPU from 95% to 10%, but a cold deploy with no stampede protection spiked it right back to 100% — only after adding cache warming, the mutex lock, and stale-while-revalidate did the fix hold at 8% through every subsequent deployment.
+The cache-aside rollout alone cut DB CPU from 95% to 10%, but a cold deploy with no stampede protection spiked it right back to 100% — only after adding cache warming, the mutex lock, and refresh-ahead did the fix hold at 8% through every subsequent deployment.

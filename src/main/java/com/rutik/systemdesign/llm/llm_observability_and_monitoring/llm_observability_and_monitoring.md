@@ -34,7 +34,7 @@ For turning this telemetry into quality and drift alerts in production, see [Pro
 
 - **Cost attribution must be built in from day one**: Token-based pricing means every LLM call has a direct dollar cost. Without per-user, per-team, per-feature cost attribution, organizations discover budget overruns only at the monthly invoice. A production platform should track cost per conversation, cost per user, and cost per feature in real time.
 
-- **Observability overhead must be under 5% of inference latency**: Synchronous instrumentation (span creation, token counting, metadata attachment) must add less than 5ms to a typical 500ms LLM call. Quality evaluation runs asynchronously. If your observability stack adds 50ms+ to every request, you have an architecture problem.
+- **Synchronous instrumentation budget.** Allow less than 5 ms for span creation, token counting, and metadata. For a 500 ms call, this is 1%. Run quality evaluation asynchronously.
 
 - **Alerts should be actionable, not noisy**: Alerting on "latency > 3s" generates noise when the LLM provider has transient slowdowns. Instead, alert on sustained quality degradation (hallucination rate > 10% over a 1-hour window), cost anomalies (daily spend > 150% of 7-day moving average), and safety filter trigger spikes (> 5x baseline rate in 15 minutes).
 
@@ -383,7 +383,7 @@ The LLM proxy/gateway layer is the ideal instrumentation point because every req
 class LLMGateway:
     """
     Intercepts all LLM calls, instruments telemetry, enforces budgets.
-    Adds ~2-4ms overhead per request (well under the 5% target).
+    Adds about 2-4 ms of overhead per request, under the 5 ms budget.
     """
 
     def __init__(self):
@@ -475,9 +475,8 @@ class QueryDriftDetector:
     def __init__(self, reference_embeddings):
         # Reference: embeddings of queries from validation/test set
         self.reference_centroid = np.mean(reference_embeddings, axis=0)
-        self.reference_std = np.std(
-            [cosine_distance(e, self.reference_centroid) for e in reference_embeddings]
-        )
+        distances = [cosine_distance(e, self.reference_centroid) for e in reference_embeddings]
+        self.threshold = np.mean(distances) + 2 * np.std(distances)
         self.window = deque(maxlen=1000)  # rolling window of production distances
 
     def check_query(self, query_embedding):
@@ -486,12 +485,11 @@ class QueryDriftDetector:
 
         if len(self.window) >= 100:
             rolling_mean = np.mean(self.window)
-            # Alert if rolling mean distance > 2 std devs from reference
-            if rolling_mean > self.reference_std * 2:
+            if rolling_mean > self.threshold:
                 alert("Query distribution drift detected",
                       severity="warning",
                       rolling_mean_distance=rolling_mean,
-                      threshold=self.reference_std * 2)
+                      threshold=self.threshold)
 ```
 
 Drift detection catches scenarios such as:
@@ -538,7 +536,7 @@ become trustworthy, which is far worse when you are trying to catch a regression
 | `p` | Sampling rate for the tier. 1.0, 0.10, 0.01, 0.001 for tiers 1-4 |
 | cohort share | Fraction of traffic belonging to the slice you care about — one feature, one model, one language |
 | `n` | Samples actually collected for that cohort. `N x cohort share x p` |
-| margin of error | `1.96 x sqrt(p(1-p)/n)` — the +/- band on a measured rate at 95% confidence |
+| margin of error | `1.96 × sqrt(q(1-q)/n)` for measured proportion q, using a normal approximation |
 | ~1K samples | The tradeoff table's "statistically valid" floor. Below it, cohort conclusions are noise |
 
 **Walk one example.** A feature carrying 2% of traffic, at 100K calls/day, under each tier:
@@ -552,7 +550,7 @@ become trustworthy, which is far worse when you are trying to catch a regression
       3      1%          20             50
       4    0.1%           2            500
 
-  WHAT n BUYS YOU -- 95% margin of error on a measured rate
+  Approximate 95% margin of error at q = 0.5, in percentage points
     n =     20   ->  +/- 21.9%     useless: "failure rate is 5% or 40%"
     n =    200   ->  +/-  6.9%     directional only
     n =  1,000   ->  +/-  3.1%     the "statistically valid" floor
@@ -572,8 +570,7 @@ detection, which moves on a scale of weeks. Tier 4 at 0.1% is not trying to be s
 at all — 2 samples/day is a curation stream for humans, not a measurement.
 
 **Why errors and safety triggers are exempt from sampling.** They are rare by construction, so
-sampling them at 10% means a 1-in-10,000 failure mode produces one log per million requests — you
-will never accumulate enough to characterize it. Sampling is safe only for events that are common
+at a 10% sample rate, a 1-in-10,000 failure yields about ten logs per million requests. Sampling is safe only for events that are common
 enough that a fraction still adds up; for rare events, the fraction *is* the whole signal.
 
 **Tail-based sampling solves this exemption structurally instead of by hand.** The tiers above are
@@ -885,7 +882,7 @@ flowchart TD
 
 1. **Self-hosted Langfuse** for tracing and prompt management. The company handles sensitive customer billing data, so prompts and responses cannot leave their AWS account. Langfuse runs on a t3.xlarge EC2 instance with a managed PostgreSQL backend. Total infra cost: ~$250/month.
 
-2. **Gateway-level instrumentation.** All LLM calls route through a thin Python gateway that adds trace context, counts tokens, calculates cost, and enforces a $12K/month hard budget cap. Gateway overhead: 3ms per request (well under the 5% target on a typical 1.2s response).
+2. **Gateway-level instrumentation.** All LLM calls route through a thin Python gateway that adds trace context, counts tokens, calculates cost, and enforces a $12K/month hard budget cap. Gateway overhead: 3 ms per request, under the 5 ms budget.
 
 3. **Tiered quality evaluation:**
    - 100% of responses: safety classifier (self-hosted Llama Guard 4 on a g5.xlarge GPU, $0.00003/eval, ~80ms)

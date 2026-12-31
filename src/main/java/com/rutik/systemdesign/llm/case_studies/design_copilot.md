@@ -253,14 +253,14 @@ Solution: Speculative decoding
          Verifies all 8 tokens in single forward pass (parallel attention)
                          |
                          v
-         Accept: all 8 correct → 8 tokens for price of 1 verification
-         Reject at position k: discard tokens k+, regenerate from k
+         Accept all 8 drafts and add 1 target token: 9 tokens
+         Reject at position k: discard drafts from k and emit a target correction
 
 Math — and note the formula, because the intuitive one is wrong:
 
-  Expected accepted tokens per cycle is NOT p × gamma. Acceptance is sequential:
-  the first rejection ends the cycle, so the run length is geometric, and with a
-  bonus token sampled from the target on rejection the expectation is
+  Count emitted tokens as the accepted draft prefix plus one target token.
+  The target supplies a correction on the first rejection or a bonus when all drafts pass.
+  With conditional acceptance rate p at each draft position, the expectation is
 
       E[tokens per cycle] = (1 - p^(gamma+1)) / (1 - p)
 
@@ -394,7 +394,7 @@ Priority 4: Repository-level context (agent mode only — excluded from the inli
 **Latency Budget Breakdown (P50 at GitHub scale):**
 
 ```
-IDE trigger (user stops typing 400ms)         :   0ms (client-side debounce)
+IDE trigger                                  : after 75 ms of inactivity
 Tokenization of context window               :   2ms
 Network RTT (user → CDN → inference cluster) :  18ms
 Queue wait (continuous batching scheduler)   :   8ms
@@ -407,8 +407,7 @@ Network response streaming (first token)     :  12ms
 ─────────────────────────────────────────────────────
 Total P50 TTFT                               : 150ms
 ─────────────────────────────────────────────────────
-Ghost text visible to user                   : 150ms + keystroke delay
-User-perceived latency (with ghost text UX)  : ~300ms (acceptable: <400ms)
+Modeled time from last keystroke to ghost text: 75 + 150 = 225 ms
 ```
 
 #### FIM Context Assembler — Production Python
@@ -540,8 +539,9 @@ class DraftModel(Protocol):
     def generate_tokens(self, prompt: str, n: int) -> list[str]: ...
 
 class TargetModel(Protocol):
-    def verify_tokens(self, prompt: str, candidates: list[str]) -> list[float]: ...
-    def generate_one(self, prompt: str) -> str: ...
+    def verify_tokens(
+        self, prompt: str, candidates: list[str]
+    ) -> tuple[list[float], list[str]]: ...  # per-draft scores, then len+1 target tokens
 
 @dataclass
 class DecodingStats:
@@ -580,16 +580,20 @@ class SpeculativeDecoder:
             draft_generated += len(draft_tokens)
 
             # Step 2: target verifies all N tokens in ONE forward pass (parallel attention)
-            probs = self._target.verify_tokens(current_prompt, draft_tokens)
+            probs, target_tokens = self._target.verify_tokens(current_prompt, draft_tokens)
 
-            # Step 3: accept prefix up to first mismatch; regenerate from target on miss
+            # Step 3: accept the prefix up to the first mismatch
+            n = 0
             for token, prob in zip(draft_tokens, probs):
-                if prob >= self.ACCEPTANCE_THRESHOLD:
-                    output_tokens.append(token); accepted_total += 1
-                else:
-                    fallback = self._target.generate_one(current_prompt + "".join(output_tokens))
-                    output_tokens.append(fallback); fallback_total += 1
+                if prob < self.ACCEPTANCE_THRESHOLD:
                     break
+                output_tokens.append(token)
+                n += 1
+            accepted_total += n
+
+            # Step 4: the same pass supplies the correction, or the bonus if all passed
+            output_tokens.append(target_tokens[n])
+            fallback_total += n < len(draft_tokens)
 
             current_prompt = prompt + "".join(output_tokens)
             if output_tokens and output_tokens[-1] in ("\n\n", "<EOT>", "```"):
@@ -609,16 +613,16 @@ class SpeculativeDecoder:
 ### 4.11 Prefix Cache Hit Ratio
 
 vLLM Automatic Prefix Caching (APC) avoids recomputing the KV cache for the language instruction and
-file-type header, which is identical across completions for the same file type. Of a 2,800-token
-prompt, ~2,380 tokens are this cacheable prefix; the FIM prefix and suffix change per request and are
-never cached.
+file-type header when those tokens form an identical leading prefix. In the 2,800-token example,
+1,680 tokens are changing FIM context. At most 1,120 tokens can belong to the stable prefix,
+and the cache can reuse only full matching blocks.
 
 ```python
 import time
 from collections import deque
 from dataclasses import dataclass, field
 
-PREFIX_TOKENS, TOTAL_TOKENS = 2_380, 2_800
+PREFIX_TOKENS, TOTAL_TOKENS = 1_120, 2_800
 
 @dataclass
 class PrefixCacheTracker:
@@ -640,11 +644,9 @@ class PrefixCacheTracker:
         return self.hit_rate * PREFIX_TOKENS / TOTAL_TOKENS * 100
 ```
 
-At an 85% hit rate on a 20M-request/day shard, 20M x 0.85 x 2,380 = **40.5B prefill tokens/day are
-avoided**. Copilot self-hosts this model, so there is no per-token invoice: convert the saving with
-your own measured cost per prefill token (GPU-seconds per token x instance rate). At an assumed $1
-per million prefill tokens that is ~$40,500/day; the token figure is measured, the dollar figure is
-an assumption. See [Token Economics and Cost Optimization](../token_economics_and_cost_optimization/token_economics_and_cost_optimization.md).
+At 20M requests per day and an 85% hit rate, 20M x 0.85 x 1,120 gives an upper bound of
+19.04B prefill tokens saved per day. At an assumed $1 per million prefill tokens, that is
+up to $19,040 per day in compute. See [Token Economics and Cost Optimization](../token_economics_and_cost_optimization/token_economics_and_cost_optimization.md).
 
 ### 4.12 IDE Extension Architecture
 
@@ -918,7 +920,7 @@ The fix is a second inference region with latency-aware failover, so a single-re
 never pushes TTFT past 300ms. For multi-region active-active inference, see
 [Multi-Region LLM Topology](./cross_cutting/multi_region_llm_topology.md).
 
-**Failure 1 — Repository-Level Context Retrieval Adding 800ms Latency to All Completions**
+**Failure 1: Repository retrieval takes 450 ms at P95**
 
 A Copilot feature experiment added repository-level context retrieval (embedding-based search over the full codebase) to every inline completion request. In local testing, retrieval added 80ms. In production with a codebase of 2M files, the retrieval index returned results in 450ms at P95, pushing total TTFT to 650ms — well above the 400ms threshold where acceptance rate drops sharply.
 
@@ -978,7 +980,7 @@ Completion request rate:
 
 Serving (13B-class FIM model, FP8, ~1,500 input + 65 output tokens):
   Planning throughput: ~800 completions/s per H100 at p99 < 200ms, with
-    prefix caching making ~85% of input tokens free (benchmark it)
+    prefix caching on matching blocks (benchmark the throughput)
   Peak GPUs: 194,444 / 800 = 243 H100s; with 40% headroom = ~405 H100s
   Cost at $2.50/GPU-hour: 405 x $2.50 x 8,760 h = ~$8.9M/year
   60 s completion dedup cache (15% hit rate): ~$7.5M/year

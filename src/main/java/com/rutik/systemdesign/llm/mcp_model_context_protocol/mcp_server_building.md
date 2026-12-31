@@ -15,7 +15,7 @@ See also: [Generative UI and Agent UI Protocols](../agents_and_tool_use/generati
 
 **One-line analogy**: An MCP server is to LLMs what a USB-C device is to a laptop — a standardized way to plug in capability without writing custom drivers per client.
 
-**Mental model**: Your MCP server is a long-running process (subprocess for local, HTTP service for remote) that listens for JSON-RPC requests. The client sends `list_tools`, `call_tool`, `list_resources`, `read_resource` requests; your server handles them and returns JSON-RPC responses. The SDK handles the protocol plumbing; you implement the business logic.
+**Mental model**: Your MCP server is a long-running process (subprocess for local, HTTP service for remote) that listens for JSON-RPC requests. The client sends `tools/list`, `tools/call`, `resources/list`, `resources/read` requests; your server handles them and returns JSON-RPC responses. The SDK handles the protocol plumbing; you implement the business logic.
 
 **Why it matters**: Without MCP, every new tool requires writing per-client integration code — for Claude Desktop, for Cursor, for your custom agent. With MCP, one server works with all clients. The ecosystem effect is large: a Slack MCP server, written once, instantly usable by every MCP client.
 
@@ -84,13 +84,13 @@ sequenceDiagram
     C->>S: initialized notification
 
     Note over C,S: normal operation phase
-    C->>S: list_tools
+    C->>S: tools/list
     S-->>C: tools list
-    C->>S: call_tool(name, args)
+    C->>S: tools/call(name, arguments)
     S-->>C: tool_result or tool_error
-    C->>S: list_resources
+    C->>S: resources/list
     S-->>C: resources list
-    C->>S: read_resource(uri)
+    C->>S: resources/read(uri)
     S-->>C: resource content
 
     Note over C,S: server may emit notifications
@@ -100,7 +100,7 @@ sequenceDiagram
     C->>S: close transport (stdio: EOF on stdin · HTTP: close conn)
 ```
 
-The lifecycle is initialize (capability negotiation) → operate (list/call tools, read resources, server-emitted notifications) → transport close; every message on the wire is JSON-RPC 2.0. Unlike LSP there is no `shutdown` request and no `exit` notification — a stdio server must exit cleanly on stdin EOF, and an HTTP server must reclaim session state on idle timeout because it may never be told goodbye.
+The diagram shows MCP revision 2025-11-25. The client initializes, operates, and closes the transport. For 2026-07-28, version and capabilities travel on each request and there is no protocol session. Both revisions use JSON-RPC 2.0.
 
 ### Server Composition
 
@@ -118,12 +118,12 @@ flowchart TD
     RES["Resources\nread_file · read_db_row"]
     TL["Tools\ncreate_pr · query_db"]
     PR["Prompts\npr_review · sql_gen"]
-    SMP["Sampling\nserver asks client\nto call its LLM"]
+    SMP["MCP Client\nSampling in 2025-11-25"]
 
     SRV --> RES
     SRV --> TL
     SRV --> PR
-    SRV --> SMP
+    SRV -. requests sampling .-> SMP
 
     class SRV base
     class RES io
@@ -132,7 +132,7 @@ flowchart TD
     class SMP mathOp
 ```
 
-One server can expose all four primitives: Resources for read-only data, Tools for side-effecting actions, Prompts for reusable templates, and Sampling for server-initiated LLM calls routed through the client.
+A server exposes resources, tools, and prompts. In 2025-11-25, a server can request sampling when the client supports it.
 
 ---
 
@@ -306,7 +306,7 @@ if __name__ == "__main__":
 
 ### Calling Back Into the Client — Roots and Elicitation
 
-Sampling gets a diagram in §5, but the other two client features a server may call are where servers actually go wrong. Both are **capability-gated**: a client that never declared `roots` answers `roots/list` with `-32601` Method not found, and a client that declared only form-mode elicitation answers a URL-mode request with `-32602` Invalid params. Check `ctx.session.check_client_capability(...)` or degrade gracefully — never assume. This describes the still-widely-deployed `2025-11-25` mechanics; under the current `2026-07-28` revision the same three server-initiated calls (`roots/list`, `sampling/createMessage`, `elicitation/create`) are sent via Multi Round-Trip Requests instead — the server returns an `InputRequiredResult` and the call ends rather than staying open — see [MCP Transports & JSON-RPC](mcp_transports_and_jsonrpc.md#what-the-2026-07-28-revision-changes) for the worked example.
+Alongside sampling, the 2025-11-25 revision includes roots and elicitation as client features. Both are **capability-gated**: a client that never declared `roots` answers `roots/list` with `-32601` Method not found, and a client that declared only form-mode elicitation answers a URL-mode request with `-32602` Invalid params. Check `ctx.session.check_client_capability(...)` or degrade gracefully — never assume. This describes the still-widely-deployed `2025-11-25` mechanics; under the current `2026-07-28` revision the same three server-initiated calls (`roots/list`, `sampling/createMessage`, `elicitation/create`) are sent via Multi Round-Trip Requests instead — the server returns an `InputRequiredResult` and the call ends rather than staying open — see [MCP Transports & JSON-RPC](mcp_transports_and_jsonrpc.md#what-the-2026-07-28-revision-changes) for the worked example.
 
 **Roots** are the client's answer to "which directories am I allowed to touch". Each root is `{uri, name}`, the `uri` MUST be a `file://` URI in the current revision, and `name` is display-only. A client that declared `roots.listChanged: true` MUST send `notifications/roots/list_changed` when the set changes, so cache the list and re-fetch on that notification rather than calling `roots/list` per tool invocation. Note the direction of travel before you build on it: the current `2026-07-28` revision deprecates Roots (and Sampling) on a 12-month window in favour of ordinary tool parameters, resource URIs or server configuration — see [MCP Transports & JSON-RPC](mcp_transports_and_jsonrpc.md).
 
@@ -438,12 +438,14 @@ async def get_user(user_id: str) -> str:
 ```
 
 ```python
-# FIXED: explicit error in return
+from mcp.server.fastmcp.exceptions import ToolError
+
 @mcp.tool()
 async def get_user(user_id: str) -> str:
     user = db.get(user_id)
-    if not user:
-        return f"User {user_id} not found in database"  # LLM understands error
+    if user is None:
+        raise ToolError(f"User {user_id} not found")
+    return str(user)
 ```
 
 **War story** (illustrative composite, not a published incident): A team built an internal Snowflake MCP server. Worked great until LLMs started "creatively" interpreting cryptic error messages. After expanding error messages to include context ("Query failed: SQL compilation error: Object 'SALSE' does not exist or not authorized — did you mean 'SALES'?"), agent success rate jumped from 60% to 88%.
@@ -532,8 +534,8 @@ Stdio: client launches server as subprocess; communicates via stdin/stdout. Simp
 Description should answer: what does this tool do? When should the LLM use it? What does it return? Include example use cases. The LLM reads the description to decide when to call — vague descriptions cause missed or wrong calls. Augment with type hints + Pydantic Field descriptions for parameters.
 
 **Q: How do you handle errors in tools?**
-**Short:** Return the failure as the tool's result text with enough context to retry or explain, rather than raising a protocol-level exception.
-Return the error as the tool's result text (so the LLM sees and can react), not as a protocol-level exception. Include enough context for the LLM to either retry with different arguments or report failure to the user. Example: "Query failed: column 'usr_id' not found. Available columns: id, user_id, name."
+**Short:** Return a tool failure with isError true and enough detail for the client to retry or report it.
+Put the error text in the tool result and set isError to true. FastMCP converts ToolError raised in the tool to that result. Include enough context for the LLM to either retry with different arguments or report failure to the user. Example: "Query failed: column 'usr_id' not found. Available columns: id, user_id, name."
 
 **Q: What's the role of the MCP Inspector?**
 **Short:** A browser-based UI for launching a server, calling its tools, inspecting resources, and viewing raw JSON-RPC traffic during development.
@@ -615,7 +617,7 @@ MCP supports binary content via base64-encoded resources or tool results. For la
 
 **Implementation highlights**:
 - `execute_query` enforces read-only (rejects DML/DDL via SQL parser pre-check)
-- Query timeout: 60 seconds; LIMIT clause auto-injected if missing (max 1000 rows)
+- Query timeout of 60 seconds. Add LIMIT 1000 when the query has no LIMIT clause.
 - Results returned as Markdown table (LLM-friendly format)
 - Schema info cached for 5 minutes to reduce Snowflake catalog queries
 
@@ -668,8 +670,7 @@ which is why the lessons list leads with read-only enforcement rather than with 
 **Watch the +50% query line, because it is the one that could have gone wrong.** Analysts did not
 run the same 8 queries more cheaply; they ran 12, because asking got easier. Lowering the friction
 on a metered resource reliably increases consumption, and the guardrails in the implementation are
-what kept that increase bounded: `LIMIT 1000` caps the rows any single query can drag back, the
-60-second timeout caps how long a runaway scan bills for, and the 5-minute schema cache removes
+what kept that increase bounded: `LIMIT 1000` limits rows for queries without an explicit limit, the 60-second timeout limits how long a scan can run, and the 5-minute schema cache removes
 catalog queries entirely from the repeated path. Without those three, a 50% jump in query volume
 against an unbounded warehouse is exactly how a $200/month line item becomes a $2,000 one.
 

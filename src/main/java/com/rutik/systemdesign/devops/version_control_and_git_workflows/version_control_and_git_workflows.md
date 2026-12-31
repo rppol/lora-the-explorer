@@ -119,7 +119,7 @@ flowchart LR
     class MAIN base
 ```
 
-A merge to `main` is the only deploy trigger: ArgoCD/Flux continuously compares the cluster with Git and applies each new commit. Flux also reverts a change made by hand; ArgoCD does so only with `selfHeal: true`.
+Argo CD with automated sync, or an active Flux Kustomization, reconciles the cluster to the desired state it observes in Git. If several commits arrive between checks, the controller can skip intermediate states. Flux corrects drift in managed fields during reconciliation. Argo CD needs automated sync with `selfHeal: true` to correct live drift automatically.
 
 ---
 
@@ -139,7 +139,7 @@ git cat-file -p HEAD
 git cat-file -p a1b2c3    # the tree: blob SHAs + filenames + modes
 ```
 
-The deployable artifact is built from a specific SHA, so a deploy is fully reproducible: same SHA → same build → same image.
+The deployable artifact is built from a specific commit SHA. Reproducing the image also requires fixed build inputs, including base images and dependencies.
 
 ### Signing commits: GPG, SSH and gitsign
 
@@ -322,7 +322,7 @@ git push --force-with-lease --force-if-includes origin my-own-branch
 
 <!-- clip background-fetch-lets-the-lease-pass -->
 
-**Pitfall 2 — Committing secrets.** An API key lands in a commit; even after deletion it lives in history forever and must be treated as compromised.
+**Pitfall 2 — Committing secrets.** An API key lands in a commit; deleting it from the working tree leaves it in earlier commits. Treat the key as compromised because clones can keep it after a history rewrite.
 
 ```bash
 # FIX: pre-commit secret scanning (detect-secrets/gitleaks), and if leaked:
@@ -488,7 +488,7 @@ You lose the intermediate commits' granularity, so `git bisect` can only localiz
 - Write small, atomic commits; use Conventional Commits to drive automated versioning.
 - Never force-push shared branches; rebase only local/private work; force-push with `--force-with-lease --force-if-includes` (or set `push.useForceIfIncludes` globally).
 - Scan for secrets in pre-commit and CI; rotate immediately if one leaks.
-- Tag releases with semantic versions; build artifacts from the tag's SHA for reproducible provenance.
+- Tag releases with semantic versions; record the source commit and the build inputs for each artifact.
 - Use CODEOWNERS + protected branches to enforce review on infra/IaC paths.
 - Sign commits and tags (SSH signing is the lowest-cost option), turn on vigilant mode, and require signed commits on `main` of infra and GitOps repositories.
 - Move very large monorepos to the `reftable` backend only after confirming every Git client in CI (JGit, libgit2) reads it; hold SHA-256 until the forge and tooling support it.

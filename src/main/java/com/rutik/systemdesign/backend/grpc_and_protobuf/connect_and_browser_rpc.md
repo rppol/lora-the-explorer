@@ -8,7 +8,7 @@ The parent module names the browser problem — HTTP/2 trailers, a mandatory tra
 
 Connect is a protocol and a set of libraries (`connect-go`, `connect-es`, `connect-kotlin`, `connect-swift`) built on top of Protobuf service definitions that speak three wire protocols from one handler: its own Connect protocol, standard gRPC, and gRPC-Web — all on the same port, with no separate proxy process. A unary Connect request is plain HTTP POST with a JSON or binary-protobuf body and the status in the HTTP status code and response body, not a trailer, which is why it is `curl`-able and readable in a browser network tab. Buf is the tool that generates the code for all of this, lints the `.proto` source, and blocks a schema change that would break an existing consumer, in CI, before merge.
 
-The parent module's gRPC-Web section (§10, "gRPC-Web vs gRPC") describes the disease: browsers cannot read HTTP/2 trailing HEADERS, so gRPC-Web reroutes `grpc-status` into a data frame and needs Envoy or an nginx gRPC-Web module to translate it back into real gRPC on the other side. Connect is the cure that removes the translation step entirely by not depending on trailers in the first place.
+The parent module's gRPC-Web section (§10, "gRPC-Web vs gRPC") describes the disease: browsers cannot read HTTP/2 trailing HEADERS, so gRPC-Web reroutes `grpc-status` into a data frame and uses a translating proxy when the origin serves only native gRPC. A server with gRPC-Web support can handle it directly, as the Connect handler does.
 
 ---
 

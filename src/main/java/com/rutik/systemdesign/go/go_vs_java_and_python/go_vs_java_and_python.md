@@ -84,7 +84,7 @@ unnecessary instead."
   virtual threads       100,000 x 4 KB          = 391 MiB
   platform threads      100,000 x 1 MB          = 97.7 GiB   -> impossible
   asyncio tasks         100,000 x ~1 KB frame   = ~98 MiB    -> also fine
-  OS threads in Python  100,000 x 8 MB default  = 782 GiB    -> absurd
+  OS threads with an 8 MiB stack reservation: 100,000 × 8 MiB ≈ 781 GiB
 
   the real comparison is therefore three-way, not two-way:
     Go            195 MiB, blocking-style code, real parallelism across cores
@@ -186,7 +186,7 @@ preference, and it is very expensive to reverse.
 | Property | Go | Java | Python |
 |----------|-----|------|--------|
 | Interface satisfaction | **Structural** — no `implements` clause | **Nominal** — must declare `implements` | Duck typing — no declaration at all |
-| Generics representation | GC-shape stenciling: one body per pointer-shape, runtime dictionary for type-specific operations | Erasure: one body, `Object` at runtime, boxing for primitives | None at runtime; `list[int]` is documentation |
+| Generics representation | One body per shape with a dictionary for type-specific operations. A basic interface constraint can group pointer types | Erasure: one body, `Object` at runtime, boxing for primitives | None at runtime. `list[int]` provides a type hint |
 | Cost of a generic over pointers | A dictionary indirection, sometimes slower than an interface | A cast plus, for primitives, an allocation per boxed value | Zero, because it does nothing |
 | Static checking | Compiler | Compiler | Optional: `mypy`, `pyright`, unenforced at runtime |
 | Variance | None | Wildcards (`? extends`, `? super`) | Structural via `Protocol` |
@@ -600,16 +600,16 @@ Generics representation is where all three differ most:
 
 | | Go: GC-shape stenciling | Java: erasure | Python: nothing |
 |---|---|---|---|
-| `List[int]` at runtime | One body per GC shape; `int` and `int64` share, all pointers share one | `Object`, with a boxed `Integer` per element | A `list`, hints discarded |
+| `List[int]` at runtime | One body per GC shape. `int` and `int64` get one each. A basic interface constraint can group pointer types | `Object`, with a boxed `Integer` per element | A `list`, hints discarded |
 | Cost of a generic over pointer types | A runtime dictionary lookup per type-specific operation | A checkcast | Zero |
-| Can be slower than the alternative | **Yes** — a `[T any]` over pointers can be slower than an `interface` method call | Boxing a primitive allocates | N/A |
+| Can be slower than the alternative | **Yes** — a method call on `T` can be slower than an `interface` method call | Boxing a primitive allocates | N/A |
 | Primitive specialization | Yes for distinct shapes | No — `List<int>` is illegal | N/A |
 
-The Go point deserves emphasis because it surprises people: generics are not automatically faster
-than interfaces. The compiler generates one function body per *GC shape*, and every pointer type
-shares a single shape, so a `[T any]` instantiated over a hundred struct pointers produces one body
-that consults a runtime dictionary. That indirection can cost more than the interface dispatch it
-replaced. See [Generics and Type Parameters](../generics_and_type_parameters/generics_and_type_parameters.md).
+Go uses one body per shape. The default shape is the underlying type. A basic interface
+constraint lets the compiler group pointers to heap-allocatable types. For example,
+instantiations at ordinary struct pointers with `[T any]` share a body. A method call on
+`T` uses a dictionary when the constraint declares that method. See
+[Generics and Type Parameters](../generics_and_type_parameters/generics_and_type_parameters.md).
 
 ### 6.6 Startup, warm-up and footprint
 
@@ -878,14 +878,14 @@ CPU-bound path to a fixed platform-thread pool sized to the core count restored 
 
 A hot-path refactor replaced an `interface{ Process(Event) error }` dispatch with a
 `[T Processor]` generic, expecting monomorphization. Benchmarks got **6% slower**. Go uses GC-shape
-stenciling: all pointer types share one instantiation, so the generic body consults a runtime
+stenciling: types that share a body can have different methods, so the generic body consults a runtime
 dictionary for type-specific operations instead of calling through an itab — one indirection traded
 for another, plus dictionary loads. Generics are a *type-safety* and *code-duplication* tool in Go;
 treat any performance claim as something to measure.
 
 ```go
-// BROKEN: assumed to be monomorphized and inlined. It is not -- every pointer
-// type shares one GC shape, so this body does dictionary lookups at runtime.
+// With the basic Processor constraint, ordinary pointer types share a body.
+// Each instantiation supplies its own Process method through the dictionary.
 func ProcessAll[T Processor](items []T) error {
     for _, it := range items {
         if err := it.Process(); err != nil {   // dictionary-mediated call
@@ -1005,7 +1005,7 @@ A Go binary is fully compiled machine code with a runtime that initializes in a 
 **Q: Go generics versus Java generics versus Python typing — what is actually different at runtime?**
 **Short:** Go emits one body per GC shape with a runtime dictionary, Java erases to `Object` and boxes primitives, and Python discards the hints entirely.
 
-Go's gcshape stenciling groups types by memory shape, so every pointer type shares a single instantiation that consults a dictionary for type-specific operations — which is why a `[T any]` over pointers can be *slower* than the interface call it replaced, a result that surprises most people. Java's erasure means `List<String>` is a `List` of `Object` at runtime with a synthetic cast, and `List<Integer>` allocates a boxed object per element, which is why primitive specialization has been a decade-long JEP effort. Python's `list[int]` is documentation: `mypy` or `pyright` check it statically and the interpreter never looks at it. The practical consequence is that only Go can specialize on primitive shapes, only Java has variance, and only Python lets a type hint be wrong at runtime with no consequence.
+Go usually uses the underlying type as the shape. A basic interface constraint can group pointers to heap-allocatable types. A dictionary supplies type-specific information, such as the method pointer for a call on `T`. Java's erasure means `List<String>` is a `List` of `Object` at runtime with a synthetic cast, and `List<Integer>` allocates a boxed object per element, which is why primitive specialization has been a decade-long JEP effort. Python's `list[int]` is documentation: `mypy` or `pyright` check it statically and the interpreter never looks at it. The practical consequence is that only Go can specialize on primitive shapes, only Java has variance, and only Python lets a type hint be wrong at runtime with no consequence.
 
 **Q: When does the JVM beat Go on throughput?**
 **Short:** When C2 can devirtualize and inline a hot call site using a runtime profile that no ahead-of-time compiler could have seen.
@@ -1100,7 +1100,7 @@ proposed consolidating everything onto Go.
 **The review's proposal, and why it was wrong.** The proposal cited Go's 12 ms start against the
 monolith's 4-second boot and its 18 MB RSS against the monolith's 3.2 GB heap. Both numbers were
 accurate and neither was relevant: the monolith ran on 24 long-lived instances that restarted twice
-a month, so startup cost roughly 96 seconds of downtime per month across the fleet, and the 3.2 GB
+a month, so startup cost 192 instance-seconds per month across the fleet, 8 per instance, and the 3.2 GB
 was mostly the ledger's in-memory index, which Go would also have to hold. The proposal also
 omitted that the domain model used sealed interfaces and exhaustive pattern matching across 40
 transaction types — a shape Go cannot express, whose Go translation is an interface plus a type

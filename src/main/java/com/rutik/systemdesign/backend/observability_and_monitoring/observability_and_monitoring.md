@@ -351,18 +351,14 @@ SLA (Service Level Agreement): contractual commitment with penalties
   Example: if success_rate < 99.5% in any month, customer gets service credit
 
 Error Budget:
-  SLO = 99.9% → error budget = 0.1% of time
-  30 days * 24h * 60m * 0.001 = 43.2 minutes/month of allowed downtime/errors
+  SLO = 99.9% successful requests -> up to 0.1% failed requests
+  10,000,000 requests x 0.001 = 10,000 allowed failures
 
   If error budget is consumed → freeze feature releases, focus on reliability
   If error budget is healthy → deploy more aggressively
 ```
 
-**Stated plainly.** "Perfect reliability is not the goal — 99.9% means you have explicitly
-bought yourself 43.2 minutes a month to be broken in, and the only question is whether you
-spend it on incidents or on shipping." The error budget turns an abstract percentage into a
-concrete, spendable quantity, which is what makes it an engineering decision instead of an
-argument.
+For a time-based SLI, 99.9% availability allows 43.2 minutes of downtime in 30 days. For a request-based SLI, a busy minute can consume the entire budget at once.
 
 | Symbol | What it is |
 |--------|------------|
@@ -414,7 +410,7 @@ flowchart LR
 
     SLI("SLI<br/>measured metric") --> SLO("SLO<br/>target 99.9%")
     SLO --> SLA("SLA<br/>contractual 99.5%")
-    SLO --> Budget("Error budget<br/>0.1% = 43.2 min/month")
+    SLO --> Budget("Request error budget<br/>0.1% = 10,000 per 10 million requests")
     Budget --> Check{"budget<br/>status?"}
     Check -->|"consumed"| Freeze("Freeze releases<br/>focus on reliability")
     Check -->|"healthy"| Deploy("Deploy<br/>more aggressively")
@@ -427,7 +423,7 @@ flowchart LR
     class Deploy train
 ```
 
-*The 99.9% SLO leaves a 0.1% error budget, which converts to a hard number — 43.2 minutes per month — and that number drives a binary release decision: freeze when the budget is spent, ship aggressively while it is healthy.*
+*The 99.9% request success SLO leaves a 0.1% error budget, or 10,000 failed requests per 10 million. Freeze feature releases when the budget runs out.*
 
 ### Prometheus Alerting Rules
 

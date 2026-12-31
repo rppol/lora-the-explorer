@@ -387,8 +387,7 @@ The first three results are the important ones:
 - A cache with a database sized for the misses: **$2,136** per month.
 - A cache with a database sized to survive losing the cache: **$4,575** per month, which is more than replicas alone.
 
-The cache starts to beat replicas once it absorbs about 7,000 QPS, because `$510 / $72.6 per 1,000 QPS = 7.0`. At 40,000
-QPS that is an 18% hit rate. The saving then arrives in steps, because you can only remove a whole replica.
+The cache first saves money at a 16% hit rate. At a 16% hit rate, 33,600 QPS fit on the primary and two replicas in this model. Removing one $813 replica saves $303 per month after paying $510 for the cache.
 
 ### 6.4 Does one item deserve cache memory?
 

@@ -595,15 +595,15 @@ A platform team ships an agent that watches alerts, correlates them against rece
 
 Then a node-level network partition produces a burst of `Unavailable` alerts across nine unrelated Deployments.
 
-**What the agent did.** It correlated the alerts to the most recent deploy — which was unrelated, but was the only recent change — and rolled it back. The alerts continued, because the cause was the partition. So it reasoned again, concluded the rollback had not taken effect, and rolled back further. Then it restarted Pods. Then, as the partition healed and the alerts persisted briefly from stale probes, it scaled Deployments up to push through what it read as capacity pressure.
+**What the agent did.** It correlated the alerts to the most recent deploy — which was unrelated, but was the only recent change — and rolled it back. The alerts continued, because the cause was the partition. So it reasoned again, concluded the rollback had not taken effect, and rolled back further. Then it restarted workloads by patching Deployments. Then, as the partition healed and the alerts persisted briefly from stale probes, it scaled Deployments up to push through what it read as capacity pressure.
 
 **In 41 minutes it performed 412 mutating API calls** across nine namespaces. The partition resolved itself in six.
 
-The audit trail read as follows:
+The audit trail included successful patches and updates:
 
 ```
   user:  system:serviceaccount:agents:aiops-remediator
-  verb:  patch, delete, update
+  verb:  patch, update
   count: 412 across 9 namespaces
   window: 41 minutes
 ```
@@ -666,7 +666,7 @@ Two of these bounds would have stopped this incident: `distinctNamespacesPerInci
   ------------------------------  ----------------------------------------
   mutate across 9 namespaces      read everywhere, mutate in ONE (staging)
   no rate limit                   4 mutations/min, 12/incident, 2 namespaces
-  no loop detection               alert at step 25
+  no loop detection               alert after 2 min above step 25
   kill switch = 3 improvised      one gateway deny, tested monthly
     actions
   correlate on "most recent       require a causal signal, or escalate --
@@ -682,4 +682,4 @@ The last row is the interesting one and it is not a platform control at all. The
 1. The agent's own identity was the one control that worked. What would this incident's postmortem have looked like if it had run under an engineer's kubeconfig?
 2. `distinctNamespacesPerIncident: 2` bounds blast radius; `mutatingCallsPerMinute: 4` bounds rate. Which would you implement first with limited time, and why?
 3. The team moved production to propose-and-approve and accepted four minutes of added latency. What would have to change for direct remediation to be worth revisiting?
-4. Loop detection alerted at step 25. How would you choose that number for an agent whose normal workflow legitimately runs 40 steps?
+4. Loop detection required a step index above 25 for two minutes. How would you choose that number for an agent whose normal workflow legitimately runs 40 steps?

@@ -474,7 +474,7 @@ Netflix operates on the premise: **"Everything will fail — build systems that 
 - Example: inject 500ms latency into recommendation service call from homepage
 - Ensures the homepage degrades gracefully (shows generic rows) instead of failing entirely
 
-Netflix's three fault-injection tools occupy different points on a blast-radius x trigger-mode map — Chaos Monkey attacks single instances continuously and randomly, FIT targets one dependency deliberately, and Chaos Kong simulates a full-region loss on a monthly schedule, never randomly, given the stakes:
+Chaos Monkey exercises instance failure, FIT targets a dependency, Chaos Gorilla simulates availability-zone loss, and Chaos Kong simulates regional loss.
 
 ```mermaid
 quadrantChart
@@ -487,6 +487,7 @@ quadrantChart
     quadrant-4 Targeted dependency injection
     "Chaos Monkey": [0.15, 0.2]
     "FIT": [0.6, 0.3]
+    "Chaos Gorilla": [0.75, 0.6]
     "Chaos Kong": [0.85, 0.85]
 ```
 

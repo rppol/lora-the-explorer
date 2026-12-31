@@ -20,8 +20,9 @@ fs.mkdirs("/home/alice/docs");
 fs.write("/home/alice/docs/notes.txt", "hello", false);
 fs.write("/home/alice/docs/notes.txt", " world", true);       // append
 fs.cat("/home/alice/docs/notes.txt");                          // "hello world"
-fs.ls("/home/alice");                                          // [docs/, todo.md]
+fs.ls("/home/alice");                                          // [docs/]
 fs.du("/home");                                                // total size, recursive
+fs.mkdirs("/home/bob");
 fs.mv("/home/alice/docs", "/home/bob/docs");
 fs.rm("/home/bob", true);
 fs.find("/", n -> n.name.endsWith(".txt"));
@@ -47,7 +48,7 @@ LeetCode 588 ("Design In-Memory File System") asks for `ls`, `mkdir`, `addConten
 9. `find(path, predicate)` returns matching paths in depth-first name order.
 
 ### Non-Functional
-1. Path lookup O(depth) with O(log k) per level for k children (sorted map).
+1. Path lookup costs O(log(k + 1)) per level with k children in the sorted map.
 2. Thread-safe: concurrent readers, exclusive writers.
 3. Clear error messages naming the offending path, like a shell.
 
@@ -237,7 +238,7 @@ public void mv(String from, String to) {
 }
 ```
 
-`mv` is O(depth): it re-links one node and never copies the subtree, which is why a rename on a real file system is instant regardless of directory size (within one file system).
+`mv` resolves both paths, checks the destination's ancestors, and updates the parent maps. The map work costs O(log(k + 1)) at a level with k children. The move relinks one node without visiting its descendants.
 
 ---
 

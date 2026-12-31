@@ -186,7 +186,7 @@ flowchart LR
     class MEM,SQL out
 ```
 
-*One rule tree, two interpretations. The pattern pays off when both come from the same leaves.*
+*The JPA example translates three rules. Add an `inEu()` predicate to match the four-rule `CustomerSpecs.winBack()` tree.*
 
 ### Keeping the two forms in step
 
@@ -363,7 +363,7 @@ Exposing raw field names lets callers filter on columns they should never see an
 | **Composite** | `And`/`Or`/`Not` nodes form a Composite tree of rules; see [Composite](../../structural/composite/composite.md) |
 | **Interpreter** | Evaluating or translating the tree is an Interpreter over a boolean grammar; see [Interpreter](../interpreter/interpreter.md) |
 | **Strategy** | A specification is a strategy whose one job is a yes/no decision; Strategy covers any algorithm; see [Strategy](../strategy/strategy.md) |
-| **Chain of Responsibility** | A validation chain runs rules in order and may stop early; a specification tree has no order and no handler hand-off; see [Chain of Responsibility](../chain_of_responsibility/chain_of_responsibility.md) |
+| **Chain of Responsibility** | A validation chain runs rules in order and may stop early; a Java specification evaluates its left operand first and may skip its right operand, with no handler hand-off; see [Chain of Responsibility](../chain_of_responsibility/chain_of_responsibility.md) |
 | **Visitor** | A translator from spec tree to SQL or JSON is a Visitor (or a pattern-matching `switch`) over node types; see [Visitor](../visitor/visitor.md) |
 | **Repository** | Specifications are the argument type that keeps a repository interface small |
 

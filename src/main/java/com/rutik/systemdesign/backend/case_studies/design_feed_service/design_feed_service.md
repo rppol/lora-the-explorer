@@ -84,22 +84,24 @@ is where the design decisions come from.
 
 ```
 Daily active users                                    500,000,000
-Feed loads per user per day                                     3
+Feed sessions per user per day                                  3
                                                    ---------------
-Feed read requests per day                          1,500,000,000
-  / 86,400 s                                    =      17,361 rps  (average)
+Feed sessions per day                               1,500,000,000
+  / 86,400 s                                    =      17,361 sessions/s  (average)
   peak multiplier ~3x (evening in the largest timezone)
-                                                =      52,000 rps  (peak)
+                                                =      52,000 sessions/s  (peak)
 
 Pages per feed session (infinite scroll, ~2.5 pages)          2.5
+Feed page reads per day                              3,750,000,000
+Peak page read rate at 3x                            ~130,208/s
 Redis read operations per page:
   1 x ZRANGE on feed:{uid}                                      1
 + up to 50 x ZRANGE on celebrity_timeline:{cid}         (capped) 50
-+ 1 pipelined MGET of 20 post hashes                            1
++ 1 pipelined MGET of 20 post values                            1
 ```
 
-At peak, the feed ZSet read alone is 52,000 ops/s. The celebrity merge is the term that can explode:
-if the average user follows 8 celebrities, that is `52,000 x 8 = 416,000 ops/s` of additional Redis
+At peak, the feed ZSet read alone is about 130,208 ops/s. The celebrity merge is the term that can explode:
+if the average user follows 8 celebrities, that is `130,208 x 8 = 1,041,664 ops/s` of additional Redis
 reads, which is why `MAX_CELEBRITY_TIMELINES` is a hard cap and not a suggestion.
 
 ### Write volume and fan-out amplification
@@ -146,16 +148,16 @@ hybrid is not an optimisation; without it requirement N2 is unsatisfiable.
 Feed ZSet entry: 8-byte score + ~18-byte postId member
   Redis skiplist + hashtable overhead per entry   ~     60 bytes (measured for Redis up to 8.10)
 Entries capped per user                                    1,000
-Bytes per full feed                              60 x 1,000 = 60 KB
+Bytes per full feed                              86 x 1,000 = 86 KB
 
 Active users with a materialised feed (30-day)       350,000,000
 Feed store, if every one were full:
-  350,000,000 x 60 KB                           =        21 TB
+  350,000,000 x 86 KB                           =      30.1 TB
 
-Real occupancy: median feed holds ~180 entries, not 1,000
-  350,000,000 x 180 x 60 bytes                  =       3.8 TB   <- provision for this
+Assumed occupancy: 180 entries per active feed on average
+  350,000,000 x 180 x 86 bytes                  =      5.42 TB   <- provision for this
   + 40% headroom for the p99 user and fragmentation
-                                                =       5.3 TB
+                                                =       7.59 TB
 ```
 
 Post-detail cache is separate and much smaller, because it is keyed by post rather than by
@@ -163,7 +165,7 @@ Post-detail cache is separate and much smaller, because it is keyed by post rath
 
 ```
 Hot post window: 48 hours of posts                   100,000,000
-Cached post hash, average                            ~   800 bytes
+Cached post value, average                            ~   800 bytes
                                                 =        80 GB
 ```
 
@@ -300,7 +302,7 @@ not a topology diagram):
   Redis:
     feed:{userId}              — ZSet: score=epoch_ms, member=postId (last 1000 items)
     celebrity_timeline:{uid}  — ZSet: celebrity's own posts (last 1000 items)
-    post:{postId}              — Hash: cached post details (text, author, media)
+    post:{postId}              — String: serialized post details (text, author, media)
     user:{userId}:following:celebrities — Set: celebrity IDs this user follows
 ```
 
@@ -320,8 +322,7 @@ built to:
 | Serialization + response | 10 ms | |
 | **Slack for the DB fallback path** | **115 ms** | A hydration cache miss costs a Postgres round trip; the budget must absorb it or the p99 is a lie |
 
-The slack line is the one candidates forget. A 95% hydration hit rate means 1 in 20 pages takes a
-database hop — which lands squarely in the p99, not the p50.
+The slack line is the one candidates forget. With independent 95% hits per post, about 64% of 20-post pages need a database hop.
 
 ---
 
@@ -399,7 +400,7 @@ and it costs a read-side merge that §4.4 has to pay for.
 
 ### 4.2 Hybrid Fan-out Strategy
 
-The system classifies accounts as "celebrities" when their follower count exceeds a configurable
+The system classifies accounts as "celebrities" when their follower count meets or exceeds a configurable
 threshold (default 10,000). The threshold is checked at post-publish time.
 
 Regular users (< 10,000 followers): fan-out-on-write. The fan-out worker reads the author's
@@ -450,14 +451,12 @@ depth and stable across concurrent inserts.
 
 **The tie-break nobody handles until it bites.** Millisecond timestamps collide: two posts published
 in the same millisecond both have score `1755000000123`, and an exclusive `cursor - 1` bound will
-skip one of them silently. Make the score strictly monotonic per feed — use a Snowflake-style ID
-whose high bits are the timestamp and whose low bits are a per-shard sequence, and store *that* as
-the score. It is the same sort order and removes the collision entirely.
+skip one of them silently. Use a cursor with both the timestamp and member ID, and resume within ties in the sorted set member order. A full Snowflake-style ID can lose precision as a Redis score.
 
 ### 4.5 Post Detail Hydration
 
 The feed ZSet stores only post IDs. The feed service hydrates post details (text, author, media) in
-a separate step. Post details are cached in Redis Hash structures (`post:{postId}`) with a 24-hour
+a separate step. Post details are cached in serialized strings at `post:{postId}` with a 24-hour
 TTL. A cache miss fetches from the Post service database. Hydration is batched: the service fetches
 all 20 post IDs in the page in one round trip — either `MGET`, or the pipelined `GET`s the code below
 uses (Spring Data Redis' `executePipelined`) — keeping the total hydration latency under 10ms.
@@ -465,7 +464,7 @@ uses (Spring Data Redis' `executePipelined`) — keeping the total hydration lat
 **Why this is the right place to spend a cache.** Post details are keyed by post, so the cache is
 shared across every follower who sees that post. A celebrity post with 40 million viewers is cached
 *once*. That asymmetry — feed entries scale with (post x follower), post details scale with post — is
-why the feed store is 5.3 TB and the detail cache is 80 GB.
+why the feed store is 7.59 TB and the detail cache is 80 GB.
 
 ### 4.6 Feed Cache Eviction
 
@@ -507,7 +506,7 @@ stateDiagram-v2
 Set `maxmemory-policy` to `volatile-lru` rather than `allkeys-lru` on the feed cluster. The feed
 ZSets carry a TTL and are safe to evict; the `user:*:following:celebrities` sets are also TTL'd; but
 evicting an in-flight warm-up target under memory pressure produces an empty feed for a user who is
-actively looking at it. Scoping eviction to keys that have a TTL makes the policy match the intent.
+actively looking at it. A warmed feed can still be evicted after it receives a TTL.
 
 ### 4.7 Domain Model
 
@@ -630,6 +629,8 @@ it to a keyset scan on `(followee_id, follower_id)`.
 
 ### 4.9 Feed Service (Read Path)
 
+This sample uses a timestamp-only cursor and can skip ties. In production, page by score and member ID (§4.4).
+
 ```java
 @Service
 @Slf4j
@@ -744,10 +745,6 @@ public class FeedService {
         return allCelebrityPosts;
     }
 
-    /**
-     * N-way merge: combines two pre-sorted (descending by score) lists.
-     * Uses a PriorityQueue for general N-way merge across all sources.
-     */
     private List<ScoredPost> mergeSortedLists(List<ScoredPost> a, List<ScoredPost> b) {
         List<ScoredPost> combined = new ArrayList<>(a.size() + b.size());
         combined.addAll(a);
@@ -1016,17 +1013,17 @@ approach stores a single log of all activities and fans out at read time via a q
 streams are simpler to write but harder to read at scale. Materialized timelines trade write cost
 for read speed, which is the right tradeoff for any feed where reads heavily outnumber writes — the
 condition, not a specific published ratio, is what makes the choice. For this design the requirements
-above pin it down concretely: 1.5 billion feed reads/day against a far smaller post-publish volume.
+above pin it down concretely: 3.75 billion feed page reads/day against a far smaller post-publish volume.
 
 ### Decisions summary
 
 | Decision | Chosen | Rejected | Why |
 |---|---|---|---|
 | Delivery | Hybrid push/pull at 10,000 followers | Pure push; pure pull | Pure push cannot meet N2 for a 40M-follower author (80s vs 5s); pure pull cannot meet N1 for a 5,000-following reader |
-| Feed store | Redis/Valkey ZSet, capped at 1,000 | Cassandra wide row | Sub-ms single-key reads matter more than per-GB cost at 5.3 TB; revisit if the store passes ~50 TB |
+| Feed store | Redis/Valkey ZSet, capped at 1,000 | Cassandra wide row | Sub-ms single-key reads matter more than per-GB cost at 7.59 TB; revisit if the store passes ~50 TB |
 | Sort key | Timestamp (Snowflake-style ID in production) | Auto-increment; UUID | Must be sortable, monotonic and usable directly as a cursor |
 | Pagination | Cursor on the sort key | Offset | Offset cost grows with depth and is unstable under concurrent inserts |
-| Detail cache | Keyed by post, 24h TTL | Denormalise post body into the feed | Feed entries scale with (post x follower); post bodies scale with post — 5.3 TB vs 80 GB |
+| Detail cache | Keyed by post, 24h TTL | Denormalise post body into the feed | Feed entries scale with (post x follower); post bodies scale with post — 7.59 TB vs 80 GB |
 | Consistency | Eventual, 5s target | Read-your-writes across the whole feed | Your own post is inserted client-side optimistically; everyone else's can lag |
 
 ---
@@ -1115,11 +1112,9 @@ followed accounts, unranked" rather than returning a 500.
 
 ### Deploying a threshold change
 
-Changing `CELEBRITY_THRESHOLD` is a data-shape change, not a config tweak. Lowering it strands
-already-pushed posts in follower feeds (handled by the merge dedup, §4.2). **Raising** it is the
+Changing `CELEBRITY_THRESHOLD` is a data-shape change, not a config tweak. Lowering it leaves existing pushed posts in follower feeds. The merge removes duplicates when the same post appears in both sources (§4.2). **Raising** it is the
 dangerous direction: accounts that were pull suddenly become push, and the first post after the
-change fans out to their entire follower list at once. Roll a raise out per-account over hours, not
-globally.
+change fans out to their followers. Keep reading their timelines until older pull-only posts expire or enter the pushed feeds. Roll out the raise per account.
 
 ### Backfill and replay
 
@@ -1150,26 +1145,19 @@ sample real follow-graph shapes, or they measure the wrong system entirely. Pipe
 brought it to 120ms.
 
 **Eviction that ate the warm-up.** With `maxmemory-policy allkeys-lru` and the cluster at 92%
-memory, a warm-up job would populate a returning user's 200-entry feed and Redis would evict half of
-it before the user's first read completed — because a freshly-written key with no accesses is exactly
-what LRU evicts first. Users saw a feed that got *shorter* as they scrolled. Switching to
-`volatile-lru`, so eviction only touches keys carrying a TTL, and warming under a memory-pressure
-circuit breaker, fixed it. Roughly **1.3% of returning-user sessions** were affected before it was
+memory, a warm-up job could populate a returning user's 200-entry feed and lose the whole key before the next read. Users could see an empty feed while scrolling. The warm-up circuit breaker stops rebuilds under memory pressure. With `volatile-lru`, the warmed feed becomes eligible for eviction once it gets a TTL. Roughly **1.3% of returning-user sessions** were affected before it was
 found, and it took three weeks to find because no error was ever logged.
 
 **Millisecond ties silently skipping posts.** A scheduled-post feature published batches on the
 minute, so dozens of posts shared a millisecond timestamp. The exclusive `cursor - 1` bound meant
 that when a page boundary landed inside such a batch, every remaining post in that millisecond was
 skipped — invisibly, with no error, at a rate that looked like normal feed churn. Roughly **0.4% of
-scheduled posts** were never seen by anyone. The fix is a strictly monotonic sort key (a
-Snowflake-style ID), not a wider cursor.
+scheduled posts** were never seen by anyone. The fix is to include the member ID in the cursor and resume after it within the tied score.
 
-**Fan-out retry that duplicated nothing, and that was the problem.** The team knew ZADD was
+**Fan-out retry cost.** The team knew ZADD was
 idempotent and relied on whole-batch redelivery for correctness. It works — but a partial failure
 halfway through a 5,000-follower fan-out redelivers from the top, so the first 2,500 followers get
-their ZADD reapplied. That is free. What was not free was the `ZREMRANGEBYRANK` trim issued
-alongside each ZADD: reapplying it on a feed that had received other posts in the interim trimmed
-*correct* entries. Move the trim to a periodic sweeper rather than coupling it to each insert.
+their ZADD and trim repeated. Repeating the writes costs Redis work. The trim still keeps the newest 1,000 entries present.
 
 ---
 
@@ -1178,21 +1166,21 @@ alongside each ZADD: reapplying it on a feed that had received other posts in th
 ### Redis / Valkey cluster
 
 ```
-Feed store working set (from §2)                        5.3 TB
+Feed store working set (from §2)                        7.59 TB
 Post-detail cache                                        80 GB
-Celebrity timelines: 500,000 celebrities x 1,000 x 60 B  30 GB
+Celebrity timelines: 500,000 celebrities x 1,000 x 86 B  43 GB
 Celebrity-set cache: 350M users x ~8 ids x 40 B         112 GB
                                                      ----------
-Total                                                  ~5.5 TB
+Total                                                  ~7.83 TB
 
 Node size: r7g.4xlarge = 128 GB, usable at 75% =         96 GB
-Shards required: 5.5 TB / 96 GB                     =    58 shards
-  round up for slot balance                         =    64 shards
-  x 1 replica each                                  =   128 nodes
+Shards required: 7.83 TB / 96 GB                    =    82 shards
+  round up for slot balance                         =    84 shards
+  x 1 replica each                                  =   168 nodes
 ```
 
-64 shards is also comfortable on throughput: peak demand is roughly `52,000 feed reads + 416,000
-celebrity reads + 225,000 fan-out ZADDs = 693,000 ops/s`, or **~11,000 ops/s per shard**, which is
+Across 84 shards, peak demand is roughly `130,208 feed reads + 1,041,664
+celebrity reads + 225,000 fan-out ZADDs = 1.40M ops/s`, or **~17,000 ops/s per shard**, which is
 well inside a single-threaded engine's capability. **Memory, not throughput, is what sizes this
 cluster** — a useful thing to say out loud, because interviewers expect the opposite answer.
 
@@ -1228,34 +1216,34 @@ rate:
 
 ```
 Hydration cache miss rate                                   5%
-Peak feed pages/s                                       52,000
-DB-backed hydrations                                 =   2,600 q/s
-Follower-list reads for fan-out (keyset, 500/page)   =     450 q/s
+Peak feed pages/s                                      ~130,208
+Fraction with at least one miss: 1 - 0.95^20           ~ 0.642
+DB-backed hydrations (one query per missed page)      ~ 83,530 q/s
+Follower-list reads (at least one per ordinary post)  >=  1,734 q/s
 Warm-up queries (returning users)                    =      80 q/s
                                                      -----------
-                                                        ~3,130 q/s
+                                                        at least ~85,340 q/s
 ```
 
-That is a primary plus 3 read replicas at a comfortable utilisation. Note the sensitivity: a
-hydration hit rate falling from 95% to 80% quadruples DB load to ~10,400 q/s. **Cache hit rate is a
+Size the replicas with a load test of batched hydration. Under the same independence assumption, an 80% post hit rate sends about 129,000 pages per second to PostgreSQL. **Cache hit rate is a
 capacity input, not just a performance metric** — alert on it as such.
 
 ### Cost sketch
 
 ```
-Redis/Valkey: 128 x r7g.4xlarge                    ~ $118,000 / month
+Redis/Valkey: 168 x r7g.4xlarge                    ~ $155,000 / month
 Kafka (managed, 126 GB retention, modest traffic)  ~   $4,000 / month
 Fan-out workers: 6 pods                            ~     $900 / month
-Feed service: ~120 pods for 52,000 rps             ~  $18,000 / month
-PostgreSQL: primary + 3 replicas                   ~  $12,000 / month
+Feed service: ~300 pods for 130,208 pages/s        ~  $45,000 / month
+PostgreSQL: provisional budget pending load test    ~  $12,000 / month
                                                    -------------------
-                                                   ~ $153,000 / month
+                                                   ~ $217,000 / month
 ```
 
-The shape of this is the point: **77% of the cost is the feed cache**, which is why the 1,000-entry
+The shape of this is the point: **About 71% of the cost is the feed cache**, which is why the 1,000-entry
 cap, the 30-day eviction and the decision *not* to denormalise post bodies into the feed all earn
 their complexity. Denormalising a 800-byte post body into feed entries would take the feed store
-from 5.3 TB to roughly 75 TB and the bill past $1.5M/month for no latency gain.
+from 7.59 TB to roughly 75 TB and the bill past $1.5M/month for no latency gain.
 
 ---
 
@@ -1283,14 +1271,12 @@ track seen post IDs (preserving order). Missed posts are a harder guarantee. Fan
 miss followers if the fan-out worker fails mid-batch. The Kafka consumer does not acknowledge until
 the entire fan-out batch completes; a failure causes redelivery and the fan-out is retried from the
 beginning (idempotent because ZADD is idempotent — re-adding the same member with the same score is
-a no-op). The subtlety is that idempotency covers the ZADD but not the `ZREMRANGEBYRANK` trim issued
-alongside it, which is why the trim belongs in a periodic sweeper rather than coupled to each
-insert. The only true gap is if the Kafka topic has a very short retention and the consumer is
+a no-op). Repeating the rank trim still keeps the newest 1,000 entries present. The only true gap is if the Kafka topic has a very short retention and the consumer is
 far behind — an operational concern, and the reason retention is set to 7 days as a recovery window
 rather than by storage volume.
 
 **Q: Explain cursor-based pagination vs offset-based. Why does offset fail for social feeds?**
-**Short:** Offset cost grows with depth and shifts when new posts arrive; a timestamp cursor is O(log N) and stable under inserts.
+**Short:** Offset cost grows with depth and shifts when new posts arrive; a cursor with the timestamp and member ID resumes at a fixed position.
 
 Offset pagination (`LIMIT 20 OFFSET 40`) works by skipping 40 rows and returning 20. Redis can
 express this — `LIMIT offset count` skips `offset` matching members — but skipping is work: the
@@ -1301,8 +1287,7 @@ causing duplicates or skips. Cursor-based pagination uses the score (timestamp) 
 post as the next query's upper bound. Regardless of new posts arriving, the cursor points to a
 fixed position in the timeline and the next page starts cleanly after the last post seen. The trap
 inside the trap is ties: two posts sharing a millisecond will silently lose one at a page boundary
-under an exclusive `cursor - 1` bound, so make the sort key strictly monotonic (a Snowflake-style
-ID) rather than widening the cursor.
+under an exclusive `cursor - 1` bound, so use the member ID as the tie-break within each score.
 
 **Q: How would you add ranking/relevance scoring instead of pure reverse-chronological order?**
 **Short:** Replace the timestamp score with a computed relevance score, written at fan-out and refreshed by a background ranker with ZADD.
@@ -1395,9 +1380,7 @@ following 40 accounts and zero celebrities measures a completely different syste
 user following 3,000 accounts including 38 celebrities. Instrument the real distribution: emit the
 latency histogram with a low-cardinality bucket label for the follow-graph shape (`celebrities:0`,
 `1-5`, `6-20`, `20+`), and alert per bucket. Then measure at the gateway, not in the service, so TLS
-and queueing are inside the number. And check the hydration hit rate at the same time, because a
-95%-to-80% drop moves a Postgres round trip into one page in five, which lands entirely in the p99
-and not at all in the p50.
+and queueing are inside the number. Check the hydration hit rate too. With 20 independent lookups and an 80% post hit rate, about 99% of pages have a miss.
 
 **Q: When would you not build this at all?**
 **Short:** When the follow graph is small or the timeline is shared; an indexed query on a read replica then serves the feed with nothing extra to run.

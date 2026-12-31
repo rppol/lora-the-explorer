@@ -1,11 +1,11 @@
 # Design a Distributed Job Scheduler
-A cron-as-a-service platform that fires 10 million scheduled jobs exactly once, even when two of its own scheduler nodes both wake up believing they own the same job.
+A cron-as-a-service platform for 10 million scheduled jobs. A fence and a unique execution record limit duplicate dispatch. Handlers need to tolerate retries.
 
 ## Intuition
 
 > **Design intuition**: A job scheduler looks, at first glance, like a solved problem — cron has existed since 1975, and "run this command at this time" is a one-line config entry on a single machine. The distributed version inherits none of cron's safety, because cron's safety comes entirely from there being exactly one process reading exactly one crontab on exactly one clock. The moment you need more scheduler capacity than one box, or more availability than "if this box dies, nothing fires until someone notices," you have **multiple independent processes that can each independently decide "this job is due, I should run it"** — and nothing about a `next_run_at` timestamp in a shared database stops two of them from reaching that decision at the same instant. **If Scheduler A and Scheduler B both detect a job due at 9:00 AM, what stops both from executing it?** That single question is the spine of this design: leader election and partition ownership decide who is *allowed* to look at a job, a lease with a TTL decides how long that permission lasts, and a fencing token — a number that only ever goes up — is the mechanism that survives the case a lease alone cannot: a scheduler node that still *believes* it owns a partition after a GC pause has already handed that partition to someone else.
 
-**Key insight**: A distributed scheduler has to solve the reverse of the usual distributed-systems problem. Most systems fight to make sure a write **happens** despite failures (that's what replication and consensus are for). A scheduler has to make sure an *action with a side effect* — hit this HTTP endpoint, run this Spark job, charge this invoice — happens **exactly once** despite failures, retries, and multiple schedulers racing to be the one that fires it. At-least-once delivery is easy (just fire it from everywhere that thinks it's due); the hard part is bounding the "at-least" to almost always be exactly one, and making the rest of the system (idempotent job handlers, a dead-letter queue, an execution log with a uniqueness constraint) absorb the rare cases where it isn't.
+**Key insight**: A schedule can produce one execution record while the work queue delivers the job more than once. Use the firing ID to make repeated handler calls safe.
 
 ---
 
@@ -14,21 +14,21 @@ A cron-as-a-service platform that fires 10 million scheduled jobs exactly once, 
 ### Functional Requirements
 - **Cron-style recurring schedules**: accept a standard cron expression (`0 9 * * MON-FRI`) plus an IANA time zone, and fire the associated job at every matching wall-clock time in that zone.
 - **One-shot, at-time jobs**: schedule a job to run exactly once at a specific future instant (`run at 2026-09-01T14:00:00Z`) — the degenerate case of a recurring schedule with one firing.
-- **Job dependencies / DAGs**: a job may declare upstream dependencies within the same logical run (e.g., `daily_report` depends on `extract_sales` and `extract_inventory` for the *same* run date) and must not fire until every upstream dependency has succeeded for that run.
-- **Retries with backoff**: a failed execution is retried according to a per-job policy (max attempts, backoff strategy) before being moved to a dead-letter queue for manual triage.
+- **Job dependencies / DAGs**: A job can wait for upstream firings in the same logical run. The daily example joins by UTC date. With multiple firings per day, use the exact expected upstream firing ID (§4.4).
+- **Retries with backoff**: Retry a failed execution up to the configured attempt limit, then move it to a dead-letter queue. The sample uses one retry policy for all jobs.
 - **Backfill**: re-run a job for a range of past logical dates it either missed (scheduler was down) or that a human explicitly requests (e.g., "re-run the last 7 days of `daily_report` with a corrected extraction query").
 - **Pause / resume**: a tenant or operator can pause a job (skip future firings without deleting the schedule) and resume it later, optionally catching up on missed firings or explicitly skipping them.
 - **Per-tenant isolation**: many independent tenants (teams, customers) submit jobs to the same shared platform; one tenant's burst of job submissions or a runaway job must not starve or delay another tenant's scheduled firings.
 
 ### Non-Functional Requirements
-- **At-least-once delivery, exactly-once *effect* via idempotency — not true exactly-once execution by default**: the system guarantees a due job is dispatched at least once and, under normal operation (no coordinator failure), exactly once; a job handler is still required to be idempotent, because a rare double-dispatch (§4.2) is a designed-for edge case, not an impossibility. §5 discusses when to pay for stronger guarantees.
+- **At-least-once delivery**: The delivery path can retry a firing. The handler must use the firing ID to prevent a repeated side effect (§4.2 and §5).
 - **Missed-execution SLO**: a job due at time T must be claimed and dispatched within a bounded window (e.g., p99 under 5 seconds under normal load) — and if the scheduler itself was down when T passed, the missed firing must be detected and either backfilled or explicitly marked missed, never silently dropped.
 - **Clock skew tolerance**: correctness (never double-firing, never silently missing a firing) must not depend on any two machines' wall clocks agreeing — safety-critical comparisons (§4.5) are evaluated by a single clock, not reconciled across many.
 - **Multi-tenant fairness**: no single tenant's job volume can delay another tenant's due jobs past the missed-execution SLO — a large batch tenant submitting 100,000 one-shot jobs for the same minute must not starve a small tenant's single job due in that same minute.
 
 ### Out of Scope
 - **General-purpose stream/batch data processing** — the scheduler decides *when* and *whether* to fire a job; what the job actually computes (a Spark ETL run, a report render) is an opaque handler this design invokes and monitors, not something it executes internally.
-- **A workflow-authoring SDK or DAG-definition language** — Airflow's Python-DAG-as-code model, Temporal's workflow-as-code model (§6), and similar authoring experiences are product surfaces built *on top of* a scheduler like this one; this design covers the scheduling and exactly-once-dispatch primitives underneath them, not the authoring layer.
+- **A workflow-authoring SDK or DAG-definition language** — Airflow's Python-DAG-as-code model, Temporal's workflow-as-code model (§6), and similar authoring experiences are product surfaces built *on top of* a scheduler like this one; this design covers the scheduling and dispatch primitives underneath them, not the authoring layer.
 - **Arbitrary user-code sandboxing/security** — job handlers run in a worker fleet whose isolation model (containers, VMs, gVisor) is a deployment concern of the worker fleet (cross-ref [`../../devops/README.md`](../../devops/README.md)), not designed here.
 
 ---
@@ -53,7 +53,7 @@ A cron-as-a-service platform that fires 10 million scheduled jobs exactly once, 
   - Hourly jobs at `:00`: 400,000 x 0.80 = **320,000**
   - Quarter-hour jobs at `:00`: 90,000 x 0.25 = **22,500**
   - Every-minute jobs (always due): **10,000**
-  - **~352,500 jobs converge on the same 60-second window at the top of every hour** — versus an evenly-distributed minute's expectation of roughly 490 x 60 ~= 29,400, a **>10x spike** concentrated in one minute. §4.1 and §9 return to this number directly.
+  - **~352,500 jobs become due at the top of every hour** — versus an evenly-distributed minute's expectation of roughly 490 x 60 ~= 29,400, more than 10 times the average minute, due at one instant. §4.1 and §9 return to this number directly.
 - A second, larger spike compounds it once a day: a large fraction of the "daily or less frequent" bucket is scheduled at UTC midnight (`0 0 * * *`) by the same convention, adding low millions of due jobs to that single minute — the mitigation (§4.1's partitioned `SKIP LOCKED` scan) is the same one that absorbs the hourly spike, just at a larger multiple.
 
 ### Storage Footprint
@@ -62,7 +62,7 @@ A cron-as-a-service platform that fires 10 million scheduled jobs exactly once, 
 
 ### Due-Job Scan QPS
 - The schedule table is partitioned into, illustratively, **256 partitions** (hash of `job_id`), each polled by its current owner (§4.6) on a fixed interval. At a **2-second poll interval**, steady state issues 256 / 2 ~= **~128 scan queries/sec system-wide**, almost all returning zero or a handful of rows — cheap, index-only scans (§4.1).
-- Under the top-of-hour spike (352,500 due jobs / 256 partitions ~= ~1,377 jobs/partition, arriving over roughly a 60-second window ~= **~23 jobs/partition/sec**), a `LIMIT 500` batch per 2-second poll (§4.1) comfortably drains the backlog within a couple of poll cycles without any special-case handling — the partitioning scheme absorbs the thundering herd by construction, which is the payoff quantified in §9's second war story.
+- The top-of-hour spike averages about 1,377 due jobs per partition (352,500 / 256). At `LIMIT 500`, a partition with that load needs at least three scans. The minute average of about 23 jobs per partition per second describes offered load over the minute.
 
 ---
 
@@ -108,9 +108,9 @@ Submitters create or update job schedules through the **Submission API**, which 
 
 ### Request Flow
 1. **Submit**: a tenant calls the Submission API with a cron expression (or a one-shot instant), a handler reference, a retry policy, and optional DAG dependencies; the API validates the cron expression, computes the initial `next_run_at` in the job's declared time zone, and writes the row to its assigned partition of the Schedule Store.
-2. **Scan and claim**: the Due-Job Scanner instance that currently owns a partition polls it every 1-2 seconds with an atomic `SELECT ... WHERE next_run_at <= now() ... FOR UPDATE SKIP LOCKED` (§4.1), advancing `next_run_at` to the job's next firing in the same transaction that claims it.
+2. **Scan and claim**: the Due-Job Scanner instance that currently owns a partition polls it every 1-2 seconds with an atomic `SELECT ... WHERE next_run_at <= now() ... FOR UPDATE SKIP LOCKED` (§4.1), then advances `next_run_at` and saves the pending firing in one transaction.
 3. **Check readiness**: for a DAG job, the claimed firing is checked against its dependencies' execution status for the same logical run date (§4.4) before being forwarded — a job whose dependencies haven't finished is left pending and re-evaluated on a later poll rather than firing on incomplete upstream data.
-4. **Dispatch and fence**: immediately before enqueuing, the scanner's owning node records the dispatch in the Execution History using its current fencing token (§4.2) — a stale node whose lease has since moved to another owner is rejected here even if it still believes it owns the partition.
+4. **Dispatch and fence**: Check the partition token and save the firing in the same transaction as its outbox entry. An outbox relay sends that entry to the work queue and retries failures (§4.2).
 5. **Execute, retry, or dead-letter**: the Worker Fleet executes the handler and reports success or failure; a failure schedules a backoff-and-jittered retry (§4.3) up to a configured attempt limit, past which the execution is dead-lettered for alerting rather than retried forever.
 
 ---
@@ -188,7 +188,7 @@ public class DueJobScanner {
 }
 ```
 
-### 4.2 Exactly-Once Dispatch: The Double-Fire Race
+### 4.2 Dispatch: The Double-Fire Race
 
 **This is the component the entire case study's spine question is about.**
 
@@ -329,7 +329,7 @@ public class ExecutionService {
                 """, jobId, scheduledFor, fencingToken);
             return true;
         } catch (DuplicateKeyException alreadyRecorded) {
-            return false;   // this exact firing was already dispatched -- not an error
+            return false;   // the execution record already exists
         }
     }
 }
@@ -364,8 +364,10 @@ Every firing enters at `CLAIMED` (§4.1's atomic claim, which already advanced `
 Three correctness properties worth stating explicitly:
 
 1. **The lease and the fencing token protect different failure modes.** The lease's TTL bounds how long a *silent* failure (crash, network partition — indistinguishable from the outside) can hold a partition hostage before another node takes over. The fencing token protects against the case the lease alone cannot: a node that is *not* dead, just slow, acting on stale knowledge of its own ownership.
-2. **`recordExecutionStart` is the single choke point, not the scan.** The scan (§4.1) can be duplicated harmlessly — two nodes both reading the same due row costs nothing by itself. The fencing check and the `UNIQUE` constraint sit at the one statement that has an external side effect once it succeeds (enqueuing to the Work Queue), which is where exactly-once actually has to be enforced.
+2. **`recordExecutionStart` limits execution records to one per firing.** The fence rejects stale scheduler tokens. Queue sends and handler calls have their own failure and retry paths.
 3. **A live lease is necessary but not sufficient for correctness** — it is sufficient for *liveness* (some node is always trying to own every partition) but the fencing token, not the lease, is what makes correctness independent of timing assumptions about GC pauses, scheduler jitter, or clock drift.
+
+**Dispatch recovery.** The claim sample in §4.1 shows row locking and schedule advancement. In production, save the pending firing in the same transaction that advances the schedule. The dispatch sample records the firing before it sends to the queue. If a crash occurs between those operations, another call to `recordExecutionStart` returns false because the record exists. For at-least-once dispatch, put an outbox entry in the same transaction as the firing record. The relay retries unacknowledged sends with the same firing ID. Persist the pending firing when advancing `next_run_at` so a crash before dispatch also leaves work to recover.
 
 ### 4.3 Retry Policy and the Dead-Letter Queue
 
@@ -438,20 +440,11 @@ public class DagResolver {
     private final JdbcTemplate jdbc;
     private static final Duration DEPENDENCY_WAIT_TIMEOUT = Duration.ofHours(2);
 
-    /**
-     * A DAG job does not fire off its own cron expression alone -- it
-     * fires once every upstream dependency has SUCCEEDED for the SAME
-     * logical run date. Returns SKIP_UPSTREAM_FAILED if a dependency
-     * permanently failed (propagate the failure downward rather than run
-     * on incomplete data), WAIT if dependencies are still in flight,
-     * READY if all have succeeded, and TIMEOUT_ALERT if a dependency has
-     * neither succeeded nor failed within the configured window -- the
-     * "upstream is silently stuck" case a naive implementation leaves the
-     * downstream job waiting on forever with no visibility.
-     */
-    public DagReadiness checkReadiness(Job job, LocalDate logicalRunDate) {
-        Instant dayStart = logicalRunDate.atStartOfDay(ZoneOffset.UTC).toInstant();
-        // scheduled_for is a timestamp, so match the whole logical day, not one instant
+    public DagReadiness checkReadiness(Job job, Instant scheduledFor) {
+        Instant dayStart = scheduledFor.atZone(ZoneOffset.UTC).toLocalDate()
+            .atStartOfDay(ZoneOffset.UTC).toInstant();
+        boolean timedOut = Duration.between(scheduledFor, Instant.now())
+            .compareTo(DEPENDENCY_WAIT_TIMEOUT) >= 0;
         List<DependencyStatus> deps = jdbc.query("""
             SELECT d.upstream_job_id, e.status
             FROM job_dependency d
@@ -461,32 +454,28 @@ public class DagResolver {
             WHERE d.downstream_job_id = ?
             """, this::mapDependencyRow, dayStart, dayStart.plus(Duration.ofDays(1)), job.jobId());
 
+        boolean waiting = false;
         for (DependencyStatus dep : deps) {
-            if (dep.status() == null) {
-                Duration waited = Duration.between(dayStart, Instant.now());
-                return waited.compareTo(DEPENDENCY_WAIT_TIMEOUT) > 0
-                    ? DagReadiness.TIMEOUT_ALERT      // upstream never even started
-                    : DagReadiness.WAIT;
-            }
             if (dep.status() == ExecutionStatus.DEAD_LETTERED || dep.status() == ExecutionStatus.FAILED) {
                 return DagReadiness.SKIP_UPSTREAM_FAILED;
             }
-            if (dep.status() != ExecutionStatus.SUCCEEDED) {
-                return DagReadiness.WAIT;             // still RUNNING or RETRY_SCHEDULED
-            }
+            waiting |= dep.status() != ExecutionStatus.SUCCEEDED;
+        }
+        if (waiting) {
+            return timedOut ? DagReadiness.TIMEOUT_ALERT : DagReadiness.WAIT;
         }
         return DagReadiness.READY;
     }
 }
 ```
 
-`TIMEOUT_ALERT` is the case worth dwelling on: without it, a downstream job whose upstream silently never ran (a submission bug, a paused schedule nobody remembered to resume) waits indefinitely with no signal to anyone that anything is wrong — the DAG Resolver correctly reports `WAIT` on every poll forever, and "correctly reports WAIT forever" is itself the bug from an operator's perspective. The 2-hour timeout used for this alerting decision is computed against Java's own clock deliberately — unlike §4.2's fencing comparisons, being off by the few hundred milliseconds of ordinary clock drift changes nothing about whether a 2-hour wait is worth alerting on.
+This sample assumes at most one firing per upstream job per UTC day. For more frequent jobs, match each expected upstream firing by its scheduled time. The resolver measures the two-hour wait from the downstream firing time. A missing or still-running dependency can trigger `TIMEOUT_ALERT`. A terminal upstream failure takes precedence.
 
 ### 4.5 Clock Skew: Why Workers Are Never Trusted With Wall-Clock Decisions
 
 NTP-synced machines in the same data center still drift by tens of milliseconds routinely and, during an NTP outage or a misconfigured client, by seconds to minutes — and a machine that has just come back from a suspend/hibernate or a container that's been paused by its host can be wildly wrong until the next sync. A design that lets any individual scheduler node's or worker's local clock decide a safety-critical question — "has my lease expired," "is this the newest fencing token," "did this job already fire this minute" — inherits that node's clock error directly into its correctness guarantee.
 
-The fix threading through §4.1-4.2 is to make **exactly one clock** the source of truth for every comparison that affects exactly-once dispatch, and to make that clock the database's, not any individual node's:
+The fix threading through §4.1-4.2 is to make **exactly one clock** the source of truth for every comparison that affects partition ownership, and to make that clock the database's, not any individual node's:
 
 - `LeaseManager.acquireLease()` (§4.2) computes `expires_at = now() + interval '15 seconds'` and compares `expires_at < now()` **entirely inside the SQL statement** — no Java-computed `Instant` is ever passed in for either side of that comparison. It does not matter whether Scheduler A's clock is 400ms ahead of Scheduler B's; both nodes' lease-expiry decisions are evaluated by the one clock that matters.
 - `DueJobScanner.claimDueJobs()` (§4.1) compares `next_run_at <= now()` the same way, for the same reason — "is this job due" is decided by the database, not by whichever scanner node happens to poll it.
@@ -514,19 +503,14 @@ public class PartitionRebalancer {
      */
     public void rebalance(String selfNodeId, List<String> liveNodeIds) {
         List<Integer> orphaned = jdbc.queryForList("""
-            SELECT partition_id FROM partition_fencing WHERE expires_at < now()
+            SELECT partition_id FROM partition_fencing WHERE expires_at < now() ORDER BY partition_id
             """, Integer.class);
 
         if (orphaned.isEmpty()) {
             return;
         }
-        // Deterministic, coordination-free split: every live node sorts
-        // the SAME liveNodeIds list and computes the SAME assignment
-        // (orphan[i] -> sortedNodes[i % sortedNodes.size()]) independently
-        // -- no extra round trip is needed to agree who claims what. If
-        // two nodes briefly disagree (a stale membership view on one
-        // side), the worst case is a harmless double-attempt at
-        // acquireLease(), which is already safe by construction.
+        // Different snapshots can leave a partition unclaimed until a later pass.
+        // The lease prevents two live owners.
         List<String> sortedNodes = liveNodeIds.stream().sorted().toList();
         for (int i = 0; i < orphaned.size(); i++) {
             String assignee = sortedNodes.get(i % sortedNodes.size());
@@ -538,7 +522,7 @@ public class PartitionRebalancer {
 }
 ```
 
-Membership (`liveNodeIds`) itself comes from each node's own heartbeat row (a `scheduler_nodes` table with a TTL, the same lease shape as `partition_fencing`) — a node is "live" if it heartbeat within the last few seconds, and a node that stops heartbeating drops out of every other node's `liveNodeIds` view within one rebalance cycle, at which point its owned partitions age past their `expires_at` and become claimable by the surviving fleet. No cluster-wide consensus round is required for rebalancing itself — only the per-partition lease acquisition (§4.2) needs to be safe under concurrent attempts, and it already is.
+Membership (`liveNodeIds`) itself comes from each node's own heartbeat row (a `scheduler_nodes` table with a TTL, the same lease shape as `partition_fencing`) — a node is "live" if it heartbeat within the last few seconds, and a later membership read omits the node after its heartbeat expires. Its partitions become claimable after their leases expire. No cluster-wide consensus round is required for rebalancing itself — only the per-partition lease acquisition (§4.2) needs to be safe under concurrent attempts, and it already is.
 
 ### 4.7 Pause, Resume, and What "Missed While Paused" Means
 
@@ -553,8 +537,6 @@ public class PauseResumeService {
 
     @Transactional
     public void pause(UUID jobId) {
-        // next_run_at is deliberately left untouched -- it's the anchor a
-        // CATCH_UP resume (below) uses to compute exactly what was missed.
         jdbc.update("""
             UPDATE job_schedule SET status = 'PAUSED', paused_at = now() WHERE job_id = ?
             """, jobId);
@@ -636,7 +618,7 @@ This design's default (§1) is at-least-once dispatch with a fencing token that 
 | Time to first working version | Weeks-to-months (this entire case study) | Hours — API calls, no infrastructure to stand up | Days — deploying and configuring an existing orchestrator, not designing one |
 | When it's the right call | The platform's job-scheduling needs ARE the product (a SaaS offering cron-as-a-feature to its own customers, or a company platform team building shared infrastructure for many internal tenants) | Simple, mostly-independent recurring triggers with no cross-job dependency graph | Complex, stateful, DAG-shaped workflows where the authoring/observability tooling (§1's explicit out-of-scope) matters as much as the dispatch guarantee itself |
 
-The default answer for a real system is **buy, not build** — this case study exists because the underlying mechanism (§4.2's lease-plus-fencing pattern) generalizes to leader election and exactly-once dispatch problems far beyond job scheduling, and because interviewers ask candidates to design the primitive a managed service or an orchestrator hides, not because building one from scratch is usually the right operational decision.
+The default answer for a real system is **buy, not build** — this case study exists because the underlying mechanism (§4.2's lease-plus-fencing pattern) generalizes to leader election and duplicate-dispatch prevention far beyond job scheduling, and because interviewers ask candidates to design the primitive a managed service or an orchestrator hides, not because building one from scratch is usually the right operational decision.
 
 ---
 
@@ -692,7 +674,7 @@ The default answer for a real system is **buy, not build** — this case study e
 ### Runbook: Safely Backfilling Missed Executions
 
 1. Confirm the gap first — query `job_execution` for the affected job(s) and date range to establish exactly which logical firings are missing, never assume the scheduler's outage window maps 1:1 to missed firings (some may have been caught by the top-of-hour absorption in §2/§9).
-2. Backfill through the **same atomic path** as a normal firing, not a bulk direct-insert into `job_execution` — each backfilled firing goes through `recordExecutionStart()` (§4.2) with the partition's current lease token (the backfill runs on the node that owns the partition), so the same `UNIQUE (job_id, scheduled_for)` constraint protects against backfilling a firing that, it turns out, actually did fire during the outage window.
+2. Backfill through the same fenced path as a normal firing (§4.2). For an existing firing with no acknowledged send, recover its outbox entry with the same firing ID. For a missing firing, save the firing and outbox entry in one transaction.
 3. Rate-limit the backfill's enqueue rate deliberately — a naive "replay everything missed at once" is itself a self-inflicted thundering herd (§9 War Story 2's mechanism, self-triggered) against the Worker Fleet and any downstream the jobs call.
 4. For DAG jobs, backfill upstream-to-downstream in dependency order, re-running the DAG Resolver's readiness check (§4.4) rather than force-firing downstream jobs — a downstream job backfilled before its upstream is exactly the "ran on incomplete data" failure mode §1 exists to prevent.
 
@@ -718,7 +700,7 @@ The default answer for a real system is **buy, not build** — this case study e
 Instant nextRunAt = currentRunAt.plus(Duration.ofHours(24));
 ```
 
-**Impact**: on the "spring forward" transition (a wall-clock hour is skipped), a job scheduled for `0 2 * * *` (2:00 AM local) computed a `nextRunAt` that landed at 3:00 AM local instead of the intended 2:00 AM, one hour late every day until the next DST boundary silently "fixed" it again. On the "fall back" transition (a wall-clock hour repeats), the same fixed-offset arithmetic landed inside the *ambiguous* hour, and depending on which of the two 1:00-2:00 AM occurrences the underlying time-zone library resolved it to, some jobs in that window fired **twice** for the same logical day while others in the same window were silently pushed to the wrong occurrence entirely. Roughly 40 daily-report jobs scheduled in the 1:00-2:59 AM window were affected across a single DST transition — a mix of duplicate reports sent to subscribers (from the double-fire cases) and a day's report silently missing entirely (from the skipped-hour cases) — caught only the following morning by a support escalation, because the scheduler itself raised no error in either direction; from its own perspective, "24 hours later" is exactly what it had been asked to compute.
+**Impact**: At spring forward, 24 elapsed hours can move a 02:00 job to 03:00 local time. At fall back, it can move that job to 01:00. In this example the 01:00 hour repeats and 02:00 occurs once. Adding 24 hours produces one instant and can shift later runs away from the intended local time.
 
 **Fix**: re-derive `next_run_at` from the cron expression against the job's `ZonedDateTime`, never from an elapsed-duration offset — exactly what §4.1's `DueJobScanner.claimDueJobs()` does:
 
@@ -752,7 +734,7 @@ public void pollAllDueJobs() {
 }
 ```
 
-At §2's computed **~352,500 jobs converging on the same 60-second window** every hour, this single query's result set — and the subsequent 352,500 sequential per-row `UPDATE`s advancing `next_run_at` — took long enough to process that the *next* 2-second poll cycle started before the previous one finished, and overlapping polls began double-claiming rows.
+At the top of the hour, the unpartitioned scan and its updates took long enough to overlap with polls on other nodes. On each node, the next poll started two seconds after the previous poll completed.
 
 **Impact**: for roughly the first 90 seconds of every hour, the double-claim rate spiked from an effectively-zero background rate to **low single-digit percent** of that minute's dispatched jobs — of 352,500 jobs, that is on the order of 3,500-7,000 duplicate dispatches every single hour, all clustered into the same 90-second window, every hour, forever, until fixed.
 
@@ -770,7 +752,7 @@ public void pollOwnedPartitions() {
 }
 ```
 
-Post-fix, the same top-of-hour spike measured **23 jobs/partition/second** against a `LIMIT 500` batch per 2-second poll (§2) — comfortably inside one poll cycle, with zero measured double-claims across the fencing boundary over a subsequent 90-day observation window. **The lesson**: partitioning didn't just add capacity, it changed the *shape* of the spike from "one query handling 352,500 rows in one lock-free pass" to "256 queries each handling ~1,377 rows under `SKIP LOCKED`," which is what kept any single query fast enough that overlapping polls stopped happening at all.
+The partitioned scan handles at most 500 rows per query under `SKIP LOCKED`. At the top of the hour, a partition with about 1,377 due jobs needs at least three queries. The partition leases and fence prevent a stale scheduler from recording a firing after takeover.
 
 ### War Story 3: The Retry Storm That Took Down a Downstream
 
@@ -822,13 +804,13 @@ void runExport(Job job, long dispatchFencingToken) {
 ### Schedule Store Sizing
 
 - **~5GB** for 10M job definitions (§2), **~250GB** hot execution history (§2, 30-day retention) — both comfortably within a single well-indexed relational cluster; the operational pressure is on write/lock throughput (below), not raw storage.
-- At **256 partitions** and ~490 executions/sec average (§2), each partition averages under 2 claimed jobs/sec in steady state — but the top-of-hour spike (§2's 352,500 jobs/minute) concentrates to **~23 jobs/partition/sec** for roughly 60-90 seconds every hour, which is the number the partition count and `LIMIT 500`/2s poll interval (§4.1) must be sized against, not the smoother daily average.
+- At **256 partitions** and about 490 executions/sec, each partition averages under 2 claims/sec. At the top of the hour, size the scan and queue for about 1,377 due jobs per partition before skew.
 - A 30-day execution-history retention window at ~8.4GB/day (§2) implies **~250GB** hot storage; a monthly rollover job archives older rows to columnar/cold storage, keeping the hot table's index working set bounded regardless of the platform's total historical job-execution volume — the same "TTL bounds the hot dataset" shape as a payment idempotency cache.
 
 ### Worker Fleet Sizing
 
 - Average concurrency need: ~490 executions/sec (§2) x an illustrative 2-second average handler runtime ~= **~980 concurrent execution slots** at steady state.
-- Top-of-hour peak: the 352,500-job spike, spread across the roughly 60-90 seconds it takes the partitioned scan to fully drain it (§9 War Story 2's post-fix measurement) implies a dispatch rate on the order of **~4,000-6,000 jobs/sec** briefly entering the Work Queue, translating to **~8,000-12,000 concurrent execution slots** at the same 2-second average runtime assumption.
+- Top-of-hour peak: the 352,500-job spike, spread across an assumed 60-90 second drain window implies a dispatch rate on the order of **~4,000-6,000 jobs/sec** briefly entering the Work Queue, translating to **~8,000-12,000 concurrent execution slots** at the same 2-second average runtime assumption.
 - At roughly 50 concurrent slots per worker instance (assuming I/O-bound handlers, not CPU-bound batch jobs, which would need a much lower ratio), steady state needs **~20 worker instances**, peak needs **~160-240** — a >10x elasticity requirement directly inherited from §2's top-of-hour spike, making autoscaling on Work Queue depth (§8) a requirement, not an optimization.
 
 ### Lease/Fencing Table and Scheduler-Node Fleet
@@ -842,7 +824,7 @@ void runExport(Job job, long dispatchFencingToken) {
 |---|---|---|
 | Schedule store (job definitions) | 10M jobs x ~500 bytes | ~5GB |
 | Execution history (hot, 30-day) | ~8.4GB/day x 30 days | ~250GB |
-| Schedule-store scan load | 256 partitions, 2s poll, ~23 jobs/partition/sec at peak | ~128 queries/sec steady state |
+| Schedule-store scan load | 256 partitions, 2s poll, up to 500 rows per scan | ~128 queries/sec steady state |
 | Worker fleet | ~980 concurrent slots average, ~8-12K at top-of-hour peak | ~20 instances average, ~160-240 at peak |
 | Scheduler-node fleet | 256 partitions / 40-65 partitions per node with failover headroom | 4-6 instances |
 | Lease/fencing table | 256 rows, renewal-rate-bound not row-count-bound | Renewal every 5-10s per owned partition |
@@ -851,12 +833,12 @@ void runExport(Job job, long dispatchFencingToken) {
 
 | Failure | Detection | Mitigation | Degraded Behavior |
 |---|---|---|---|
-| One scheduler-node instance crashes | Missed heartbeat (§4.6) | Its owned partitions age past `expires_at` and are reclaimed by the rebalancer (§4.6) within one cycle | A brief per-partition dispatch gap, bounded by the lease TTL (15s) plus one rebalance interval — well inside the missed-execution SLO (§1) for a single-node loss |
+| One scheduler-node instance crashes | Missed heartbeat (§4.6) | The lease can take up to 15 seconds to expire (§4.6) | A successful next rebalance adds up to about 5 seconds. Contention or a missed cycle can extend the gap |
 | An entire AZ's scheduler-node instances die simultaneously | Multiple simultaneous missed heartbeats, correlated by AZ | Surviving-AZ nodes absorb the orphaned partitions via the same rebalancer path — no special-case logic needed, because §4.6's rebalance is already designed for "some partitions are orphaned," not "exactly one node died" | Dispatch lag spikes briefly across a larger fraction of partitions than a single-node loss, proportional to the fraction of fleet capacity the AZ held — recovers automatically once rebalancing completes, no manual intervention required |
 | The relational schedule store's primary fails | Replication-lag / health-check alert | Promote a synchronous standby (cross-ref [`../../database/consistency_models_and_consensus/consistency_models_and_consensus.md`](../../database/consistency_models_and_consensus/consistency_models_and_consensus.md)) | All dispatch halts for the promotion window (typically seconds) — this is the one component with no redundant-path fallback, because the schedule store is the single source of truth every safety guarantee in §4.2/§4.5 depends on |
-| The Work Queue is unavailable | Enqueue failures from `recordExecutionStart`'s callers | `recordExecutionStart` has already recorded the dispatch durably (§4.2) before the enqueue is attempted; a failed enqueue is retried against the durable record rather than silently dropped, and the fencing/uniqueness guarantee still holds on retry | Dispatch latency rises by the queue's outage duration; no double-dispatch risk, because the execution record — not the queue — is the point where "did this already happen" is decided |
+| The Work Queue is unavailable | Outbox sends fail | The relay retries the saved event with the same firing ID | Dispatch is delayed and a retry can deliver a duplicate |
 
-The key design point for an interview: **the fencing token and the durable execution record (§4.2), not the Work Queue or any individual scheduler node, are what exactly-once actually depends on** — every other component in this table can fail and recover without violating the spine guarantee, because none of them are where that guarantee is enforced.
+The partition fence protects the execution record. The outbox relay and idempotent handlers protect delivery and retries.
 
 ---
 
@@ -872,19 +854,19 @@ A: A lease bounds how long a *silently failed* node (crashed, network-partitione
 A: A bare distributed lock has the exact same "GC pause after acquiring" problem — a paused process can hold the lock past its TTL and resume believing it's still safe, which is precisely the scenario Martin Kleppmann's well-known critique of naive Redis locking describes. A lock alone gives you exclusion assuming perfect timing; it does not give you a way to detect and reject a stale holder's actions after the fact. The fencing token is the fix for *any* lease-based exclusion scheme, not specific to this design — the lease decides who is probably safe to act, and the token is what lets a downstream component verify that after the fact, cheaply, without trusting the lease-holder's own judgment about its lease.
 
 **Q: How would you detect that this system had silently double-executed a job in production, before a customer complained?**
-A: The execution history's `UNIQUE (job_id, scheduled_for)` constraint (§4.2) makes a true double-INSERT structurally impossible at the database level, so the interesting failure mode to monitor for is the fencing-rejection rate itself (§8) — a non-zero but low background rate of rejected stale dispatches is healthy evidence the mechanism is *working* (catching real races before they land), while a rate of zero forever across a large enough fleet is itself slightly suspicious and worth spot-checking that fencing is actually wired up correctly rather than silently bypassed. Separately, a reconciliation job comparing `COUNT(DISTINCT scheduled_for)` per job against the cron expression's expected firing count for a date range would catch any execution-history row inserted outside the normal dispatch path entirely (e.g., a manual script bypassing `recordExecutionStart`).
+A: The execution history's `UNIQUE (job_id, scheduled_for)` constraint (§4.2) makes a true double-INSERT structurally impossible at the database level, so the interesting failure mode to monitor for is the fencing-rejection rate itself (§8) — a non-zero but low background rate of rejected stale dispatches is healthy evidence the mechanism is *working* (catching real races before they land), while a rate of zero forever across a large enough fleet is itself slightly suspicious and worth spot-checking that fencing is actually wired up correctly rather than silently bypassed. Compare expected firing times with saved firing times to detect missing or extra firings. Use an audit trail to check who wrote an execution record.
 
 **Q: Why partition the schedule store instead of running one scanner against the whole table?**
-A: Two independent reasons, both from §9 War Story 2. First, throughput: a single un-partitioned scan query has to process the entire top-of-hour spike (~352,500 rows, §2) in one query, which can be slow enough that the next poll cycle starts before the previous one finishes — the exact precondition for overlapping, double-claiming polls. Partitioning into 256 shards turns one 352,500-row query into 256 queries of ~1,377 rows each, each comfortably fast. Second, and more subtly, partitioning is what makes the *lease* concept in §4.2 meaningful at all — "ownership" only makes sense over a bounded unit of work; you cannot cheaply lease "the entire table" the way you can lease one partition of it.
+A: Partitioning splits the top-of-hour spike into about 1,377 jobs per partition. Each average-sized backlog takes at least three scans at `LIMIT 500`. It also gives each scheduler a bounded set of rows to lease.
 
 **Q: A job's cron expression is `0 2 * * *` — what happens to it across a daylight-saving-time transition, and how do you make sure it's handled correctly?**
-A: This is §9 War Story 1's exact scenario. The unsafe implementation advances `next_run_at` by a fixed 24-hour duration in UTC, which is wrong whenever the job's declared time zone's UTC offset changes across the transition — it either skips a firing (spring forward, the 2:00 AM instant doesn't exist that day) or risks a double firing or a wrong-occurrence firing (fall back, 2:00 AM happens twice). The correct implementation always re-derives the next firing from the cron expression evaluated against the job's `ZonedDateTime`, using a timezone-aware cron library with an explicit, documented policy for the skipped-hour and repeated-hour cases — never duration arithmetic on an `Instant`.
+A: Adding 24 elapsed hours can shift a firing by one local hour across a time zone offset change. In War Story 1, 02:00 occurs once at fall back. Evaluate the cron expression in the job’s time zone and specify a policy for skipped and repeated local times.
 
-**Q: How does DAG dependency resolution interact with the exactly-once dispatch guarantee — could a downstream job double-fire because its upstream's completion was checked twice?**
-A: No — the DAG Resolver (§4.4) only decides *whether* to forward a claimed firing to dispatch; it does not itself claim or dispatch anything, so re-checking readiness on a later poll (because dependencies weren't ready yet) is free of the exactly-once concern entirely. The row was already claimed exactly once by `claimDueJobs()` (§4.1, `next_run_at` already advanced), so a re-check that finds `WAIT` again simply does nothing and waits for the next poll of the *next* firing's row, or (implementation detail not shown in §4.4's code) the downstream job re-enters a `PENDING_DEPENDENCY` holding state rather than being re-claimed from the schedule store repeatedly.
+**Q: How does DAG dependency resolution interact with dispatch deduplication — could a downstream job double-fire because its upstream's completion was checked twice?**
+A: The DAG Resolver only checks readiness (§4.4). For each firing, pending dependency checks reuse its scheduled time. Workers still need to deduplicate delivery by firing ID.
 
 **Q: What's the difference between what this design guarantees and what Temporal's durable execution guarantees?**
-A: This design guarantees exactly-once *dispatch* of an opaque, external job handler, with idempotency as the handler's own responsibility for the rare fenced-but-still-duplicate edge case. Temporal guarantees exactly-once execution of the *workflow's own orchestration logic* — the sequence of steps, branches, and state transitions the workflow code itself expresses — by durably logging every step and replaying deterministically on recovery, while still leaving individual Activities (the actual side-effecting calls a workflow makes) at-least-once. The practical distinction (§5): choose this design's model for triggering mostly-stateless external handlers; choose Temporal-style durable execution when the *business logic itself*, not just its trigger, is long-running and needs to survive a mid-execution crash and resume exactly where it left off.
+A: This design guards the execution record and uses at-least-once delivery. The handler uses the firing ID to deduplicate its effects. Temporal guarantees exactly-once execution of the *workflow's own orchestration logic* — the sequence of steps, branches, and state transitions the workflow code itself expresses — by durably logging every step and replaying deterministically on recovery, while still leaving individual Activities (the actual side-effecting calls a workflow makes) at-least-once. The practical distinction (§5): choose this design's model for triggering mostly-stateless external handlers; choose Temporal-style durable execution when the *business logic itself*, not just its trigger, is long-running and needs to survive a mid-execution crash and resume exactly where it left off.
 
 **Q: A tenant submits 100,000 one-shot jobs all scheduled for the same minute. How does the system keep this from starving another tenant's job due in that same minute?**
 A: Two mechanisms working together. First, partitioning (§4.1) means the 100,000 jobs are spread across whichever of the 256 partitions their `job_id` hashes land on — not concentrated on one partition unless the hash function itself is broken — so no single scanner instance is overwhelmed by one tenant's burst. Second, this is fundamentally the same hotspot problem sharding schemes face generally (cross-ref [`../consistent_hashing/consistent_hashing.md`](../consistent_hashing/consistent_hashing.md)): if a single tenant's burst is large enough to still dominate several partitions, per-tenant rate limiting at the Submission API (cross-ref [`../rate_limiting/rate_limiting.md`](../rate_limiting/rate_limiting.md)) is the correct fix at the point of *submission*, not at the point of dispatch — bounding how much of any one partition's due-job volume a single tenant can occupy at once, rather than trying to fix fairness after 100,000 jobs are already claimable in the same minute.
@@ -902,10 +884,10 @@ A: A lease's TTL must be scoped to exactly the resource lifetime it protects. Th
 A: They compound if not handled together — a shared downstream outage affecting one tenant's job family (§9 War Story 3) can, with synchronized retries, degrade *that downstream* for every tenant calling it, even tenants whose own jobs never failed. Full-jitter backoff (§4.3) is necessary but not sufficient at the platform level; a per-downstream circuit breaker (cross-ref [`../resilience_patterns/resilience_patterns.md`](../resilience_patterns/resilience_patterns.md)) that trips after a threshold of failures for calls to the *same* external dependency, independent of which tenant or job triggered them, stops a retry storm from re-triggering the outage even after jitter has spread the retries out in time — jitter fixes synchrony, a circuit breaker fixes volume.
 
 **Q: How do you pause a job without losing track of what it missed, and why is `SKIP` the safer default on resume rather than `CATCH_UP`?**
-A: `pause()` (§4.7) leaves `next_run_at` untouched as the anchor for computing missed firings, and simply excludes the job from §4.1's active-job scan by flipping its status. On resume, `SKIP` recomputes `next_run_at` from the current moment and lets the job continue on its normal cadence, discarding whatever it missed — the right default for jobs like health checks or "last 24 hours" reports, where a missed firing from weeks ago is stale, not useful. `CATCH_UP` replays every missed logical firing, rate-limited through the same throttled backfill path as §8's runbook — it exists for jobs (billing, DAG stages) where every run date genuinely must eventually execute, and it must be an explicit opt-in precisely because the alternative default would surprise an operator with a self-inflicted thundering herd (§9 War Story 2) the moment they click "resume" on a long-paused job.
+A: `pause()` saves `paused_at` and marks the job paused. `CATCH_UP` uses `paused_at` as the start of the missed-run window. On resume, `SKIP` recomputes `next_run_at` from the current moment and lets the job continue on its normal cadence, discarding whatever it missed — the right default for jobs like health checks or "last 24 hours" reports, where a missed firing from weeks ago is stale, not useful. `CATCH_UP` replays every missed logical firing, rate-limited through the same throttled backfill path as §8's runbook — it exists for jobs (billing, DAG stages) where every run date genuinely must eventually execute, and it must be an explicit opt-in precisely because the alternative default would surprise an operator with a self-inflicted thundering herd (§9 War Story 2) the moment they click "resume" on a long-paused job.
 
 **Q: How would you test that the fencing-token mechanism actually prevents double-dispatch, rather than trusting the design on paper?**
-A: Fault-inject the exact failure §4.2's Broken/Fixed pair describes: pause a scheduler node's thread mid-lease (simulating a GC pause) after it has read its fencing token but before it calls `recordExecutionStart`, let the lease expire and get reassigned to a second node, then resume the first node and let both attempt to record the same execution. The assertion is that exactly one `INSERT` succeeds and the other's fencing check fails — chaos-testing this the way a Jepsen-style test suite would, by deliberately reordering and delaying operations rather than relying on the happy-path timing that almost always holds in a real deployment. The same harness should also kill a scheduler-node process outright mid-partition-ownership and verify the rebalancer (§4.6) reassigns the orphaned partition within one rebalance interval with zero duplicate claims recorded.
+A: Fault-inject the exact failure §4.2's Broken/Fixed pair describes: pause a scheduler node's thread mid-lease (simulating a GC pause) after it has read its fencing token but before it calls `recordExecutionStart`, let the lease expire and get reassigned to a second node, then resume the first node and let both attempt to record the same execution. The assertion is that exactly one `INSERT` succeeds and the other's fencing check fails — chaos-testing this the way a Jepsen-style test suite would, by deliberately reordering and delaying operations rather than relying on the happy-path timing that almost always holds in a real deployment. The same harness should also kill a scheduler-node process outright mid-partition-ownership and verify the rebalancer (§4.6) reassigns expired partitions. Check that each partition has one live lease even if scanners attempt the same claim.
 
 **Q: What's the difference between a "missed execution" this system should backfill and one it should just skip — how do you decide?**
 A: It depends on whether the job's *logical run date* carries meaning independent of when it actually executes. A DAG stage that extracts "yesterday's sales data" for downstream reports must eventually run for every date, even a date the scheduler was down for — skipping it silently corrupts every date-partitioned report built on top of it, which is why §4.4's DAG jobs and §1's backfill requirement exist together. A health-check ping or a cache-refresh job has no such obligation — its only job is "run reasonably often," and a missed firing from an outage window is simply irrelevant once the outage is over. The `SKIP`/`CATCH_UP` choice in §4.7 is this same distinction applied to the pause/resume case specifically.

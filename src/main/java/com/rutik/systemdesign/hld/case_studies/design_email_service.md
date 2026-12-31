@@ -14,7 +14,7 @@
 - **Receive and deliver mail**: accept inbound SMTP connections from the wider internet, evaluate the sender's authenticity (§4.f), classify for spam (§4.g), and place the message into the recipient's mailbox.
 - **Retrieve and sync mail from any device**: the primary path is a proprietary API with an incremental change-log cursor (§4.e); IMAP and POP3 remain first-class for any client that only speaks the open protocols.
 - **Organize mail**: labels/folders, and a **conversation/thread view** grouping related messages (§4.c) rather than a flat list.
-- **Search the entire mailbox**, including years of history, with structured operators (`from:`, `has:attachment`, `before:`) layered over full-text search (§4.d).
+- **Search the entire mailbox**, including years of history, with structured operators (`from:`, `has:attachment`, `before:`) layered over full-text search (§4.d). The sample indexes subjects and previews. A full implementation also indexes body text and filters by date.
 - **Filters and rules**: auto-label, auto-forward, auto-archive/delete based on sender, subject, or content match, evaluated at delivery time.
 - **Attachments**, up to a stated per-message size cap, stored and retrievable independently of the message body.
 - **Spam and phishing detection**, applied before a message ever reaches the inbox view (§4.g).
@@ -23,12 +23,12 @@
 
 ### Non-Functional Requirements
 - **Durability is a hard invariant, not a target**: once a message is accepted at the SMTP envelope's final `.` (RFC 5321 §4.1.1.4), losing it is a correctness failure on par with double-charging a payment ([`./design_payment_system.md`](./design_payment_system.md)) — there is no "eventually consistent" framing that makes a silently vanished email acceptable.
-- **Availability**: a mailbox must be reachable from any client, in any region, with no dependency on a single node — but see §3's asymmetry note: this does not mean the *mailbox's data* must be multi-region-writable, only that *some* replica must always be reachable.
+- **Availability**: Clients in any region can reach an available mailbox replica. A home-region storage outage can interrupt access until recovery or replica promotion (§8).
 - **Delivery latency**: seconds, not minutes, for the common inbound-to-inbox path; anything routinely taking longer is treated as a queue-backup incident (§8), not normal operation.
 - **Search latency**: sub-second p99, even against a mailbox holding a decade of history — the search architecture (§4.d) is chosen specifically to keep this true without the index growing unboundedly expensive per query.
 - **Storage economics at planetary scale**: a free tier (Google's is currently **15 GB shared across Gmail, Drive, and Photos** — source: [Google Account storage help, checked 2026-08-27](https://support.google.com/mail/answer/9312312)) offered to on the order of a billion mailboxes must not be a subsidized loss leader; §4.b's metadata/blob split and §10's dedup numbers are what make the economics work.
 - **Deliverability**: outbound mail must reliably land in the recipient's inbox, not their spam folder or a silent drop — this is the one non-functional requirement whose grader is an external party (§4.f), not this system's own SLOs.
-- **Multi-tenant isolation**: one mailbox's load — a user with 40 years of retained mail running a huge search, or a shared mailbox under heavy concurrent write load (§4.b) — must never degrade another user's mailbox, which is exactly what the per-user shard model (§3) is built to guarantee.
+- **Multi-tenant isolation**: Per-mailbox shards limit interference. Shared workers and connection pools can still saturate, so monitor and throttle per-mailbox load (§8).
 
 ### Out of Scope
 - **Implementing the SMTP/IMAP wire-protocol parsers from scratch, line by line** — this design treats the protocol layer as a well-understood, already-solved surface (§7's Postfix/Dovecot-class software exists precisely so nobody re-derives RFC 5321 state machines per project) and focuses on what sits behind it.
@@ -72,22 +72,22 @@ Unlike [`./design_twitter.md`](./design_twitter.md)'s fan-out-dominated read:wri
 | Message open (body fetch) | A fraction of delivered messages are ever opened | Blob store GET, cacheable at the edge for recently-synced content |
 
 ### Bandwidth
-At an average message-plus-metadata size of ~75 KB (skewed heavily by the minority carrying attachments) and 1.5M messages/sec peak, delivery alone is **~112 GB/sec** of write bandwidth into the blob+metadata tier at peak — a number that makes the case for the metadata/blob split (§4.b) on its own: no single store should be asked to absorb that rate for both a 300-byte header row and a 5 MB attachment with the same write path.
+At an average message-plus-metadata size of ~225 KB (using the low end of the sizes below) and 1.5M messages/sec peak, delivery alone is **~337 GB/sec** of write bandwidth into the blob+metadata tier at peak — a number that makes the case for the metadata/blob split (§4.b) on its own: no single store should be asked to absorb that rate for both a 300-byte header row and a 5 MB attachment with the same write path.
 
 ### Message Size Distribution — Why the Split Pays Off Disproportionately
-The 75 KB blended average above hides a distribution shape that matters for §4.b's design: most messages are small, and a minority of attachment-bearing messages carry almost all the bytes.
+Most messages are small. The byte shares below use one message size at the low end of each range. Message counts include each delivery.
 
 | Message class | Assumed share of message count | Typical size | Share of total bytes |
 |---|---|---|---|
-| Plain text/HTML, no attachment | ~70% | 5-20 KB | ~3% |
-| Small attachment (a signature image, a short PDF) | ~20% | 200 KB-2 MB | ~25% |
-| Large attachment (a presentation, a media file) | ~9% | 2-25 MB | ~60% |
-| Newsletter/marketing with embedded images | ~1% | 100-500 KB, but sent to very large lists | ~12% (via fan-out volume, not per-message size) |
+| Plain text/HTML, no attachment | ~70% | 5-20 KB | ~1.6% |
+| Small attachment (a signature image, a short PDF) | ~20% | 200 KB-2 MB | ~17.8% |
+| Large attachment (a presentation, a media file) | ~9% | 2-25 MB | ~80.2% |
+| Newsletter/marketing with embedded images | ~1% | 100-500 KB, but sent to very large lists | ~0.4% |
 
 Reading this table against §4.b's split: the ~70% of messages carrying almost no bytes are exactly the case where a metadata-only sync poll never touches the blob store at all — a client can render an entire inbox list, apply labels, and thread conversations (§4.c) from metadata rows alone, only reaching into blob storage for the minority of messages a user actually opens with an attachment worth downloading. A design that stored bodies inline in the metadata row would pay blob-tier I/O costs on every one of those 70%-share cheap reads for no benefit.
 
 ### Storage Growth Over a Mailbox's Lifetime
-Because durability (§1) means a message is retained indefinitely by default, a mailbox's logical footprint is a monotonically increasing function of account age, not a steady-state number — which is a different growth shape from most systems in this section, where an active user's data volume tends to plateau ([`./design_twitter.md`](./design_twitter.md)'s timeline, for instance, is naturally bounded by what a user scrolls back to, not by everything they ever posted). At the §2 blended assumption of ~30 messages/day and ~75 KB average, one mailbox accumulates roughly **~2.25 MB/day**, or **~800 MB/year**, of new logical data before any dedup savings (§4.b) are applied — meaning a mailbox active for a decade carries an order of magnitude more data than one active for a year, and the ~6 GB blended average (§2) already has to account for a population mixed across every account-age from brand-new to decades-old. This is the concrete reason §10's capacity planning treats storage growth as an ongoing, compounding line item rather than a number that can be provisioned once and left alone — unlike [`./design_flash_sale_ticketing.md`](./design_flash_sale_ticketing.md)'s infrastructure, which is sized for a known event and torn down, a mailbox's storage tier has to be sized for a curve that keeps climbing for as long as the account exists.
+A mailbox grows while the user keeps incoming messages. Purging messages can reduce its size. At 30 messages/day and about 225 KB each, one mailbox receives about 6.7 MB/day or 2.46 GB/year before dedup (§4.b). Net growth depends on retention and deletes.
 
 ---
 
@@ -188,6 +188,7 @@ sequenceDiagram
     participant Spam as Spam filter
     participant MDA as MDA
     participant Store as Metadata + blob store
+    participant IndexQueue as Index queue
 
     Sender->>MSA: Authenticated submit
     MSA->>MSA: Verify credentials, rate limit
@@ -207,7 +208,9 @@ sequenceDiagram
         else Score clean
             Spam->>MDA: Deliver to inbox
         end
-        MDA->>Store: Write metadata row plus blob, index on arrival
+        MDA->>Store: Write metadata and blob
+        Store-->>MDA: Delivery committed
+        MDA->>IndexQueue: Queue message for indexing
     end
 ```
 
@@ -319,28 +322,21 @@ Thread root <b1@co> -> 2 messages:
   <b2@co> from dave@co
 ```
 
-(Full source and actual `javac`/`java` output above, run as `ThreadingDemo.java` in this deliverable's verification pass — not simulated.) **The subject-based rule is not deleted, it's demoted to a fallback**: a message with no `References`/`In-Reply-To` at all (an MUA that strips them, or truly the first message referencing nothing) still needs *some* grouping heuristic, and normalized-subject-plus-a-time-window is the accepted fallback for that narrow case — Gmail's own dual-condition rule (References valid **and** Subject matches) is effectively "trust the graph, use Subject as a sanity check that also happens to catch the no-References edge case."
+This sample groups messages by reply headers. A separate subject-based heuristic could group messages without reply headers. The Gmail API requires both compliant reply headers and matching subjects when adding a message to an existing thread.
 
 ### (d) Search — Per-User Inverted Index, Not a Global Cluster
 
 The instinct from [`./design_search_autocomplete.md`](./design_search_autocomplete.md) — "stand up an Elasticsearch cluster" — is the wrong shape here, and it's worth being explicit about why. Autocomplete searches a **shared corpus** (every user's queries feed the same trie); mailbox search is the opposite — **every query is already scoped to exactly one user's data**, and no query ever needs to rank a match in user A's mailbox against one in user B's. A single sharded-by-content-hash Elasticsearch cluster optimizes for a workload this system never has, while paying real costs a per-user design avoids: a global index co-locates unrelated users' postings on the same shard (a security-review headache — one compromised query path could, in principle, touch every user's data), and a global cluster's rebalancing/resharding operations (per [`../database_sharding/database_sharding.md`](../database_sharding/database_sharding.md)) are unnecessary complexity for data that was already perfectly partitioned by `user_id` before search ever entered the picture.
 
-The design instead builds **one small inverted index per user**, co-located with that user's metadata shard (§4.b), updated **incrementally at delivery time** rather than by a separate batch indexing job:
+The design instead builds **one small inverted index per user**, co-located with that user's metadata shard (§4.b), updated **incrementally after delivery**. The delivery path queues each new message for indexing:
 
 ```java
 public final class IncrementalIndexer {
-    /** Called synchronously in the MDA's delivery path (see §3's diagram) --
-     *  by the time a client's next sync poll (§4.e) sees the new message,
-     *  it is already searchable. No separate batch/cron indexing pass. */
     public void indexOnArrival(String userId, Message msg) {
         Set<String> tokens = tokenize(msg.subject() + " " + msg.bodyPreview());
         for (String token : tokens) {
             perUserIndex(userId).appendPosting(token, msg.messageId());
         }
-        // Structured fields (from:, has:attachment, before:) are indexed as
-        // separate exact-match postings, not tokenized text -- a `from:`
-        // query is a metadata-row filter joined against the text postings,
-        // not a full-text search over the sender address.
         perUserIndex(userId).indexStructuredField("from", msg.senderAddress(), msg.messageId());
         if (msg.hasAttachments()) {
             perUserIndex(userId).indexStructuredField("has_attachment", "true", msg.messageId());
@@ -350,6 +346,8 @@ public final class IncrementalIndexer {
 ```
 
 Because each index is scoped to one mailbox, its size is bounded by that one user's mail volume — a heavy user with a decade of history has a proportionally larger index, but it never grows because of *other* users' activity, which is exactly the property that keeps §1's sub-second p99 search latency achievable without the index-growth problem a shared corpus would have.
+
+The sample indexes exact sender and attachment fields. Apply `before:` as a date range filter on message metadata before ranking.
 
 **Ranking is recency-weighted, not relevance-only** — a distinction worth naming explicitly, because it's the opposite default from general web search. A query like `project update` should surface the most recent matching message near the top even if an older message matches the tokens slightly more densely, because a mailbox search is almost always "find the thing I just got," not "find the definitive document on this topic." A structured query combines the text postings with the exact-match structured fields and a recency boost in a single pass:
 
@@ -390,7 +388,7 @@ public final class MailSearchService {
 }
 ```
 
-Intersecting structured-field postings before text postings (rather than the reverse) is a small but real optimization: `from:` and `has:attachment` filters are typically far more selective than a common free-text token, so narrowing the candidate set with the cheap structured filter first keeps the more expensive text-relevance scoring pass working over a much smaller set.
+Intersecting selective structured fields first can shrink the intermediate candidate sets. The scorer receives the same final intersection in either order.
 
 ### (e) Sync Protocol — The `historyId`/`modseq` Cursor Model
 
@@ -558,11 +556,11 @@ A DMARC `p=reject` failure is deliberately **not** folded into the weighted scor
 | Search architecture | One global, sharded-by-content cluster (Elasticsearch-style) | One small inverted index per user, co-located with that user's metadata shard | **Per-user index (§4.d).** Every query is already scoped to one mailbox; a global cluster optimizes for a cross-corpus workload this system never has, at the cost of unnecessary blast-radius and rebalancing complexity. |
 | Threading algorithm | Normalized-subject grouping | References/In-Reply-To graph (RFC 5322 §3.6.4), subject as a secondary check | **References-first (§4.c).** Subject-only threading merges unrelated conversations that happen to share a subject line; the header graph is authoritative, and Gmail's own documented rule requires both, treating Subject as a sanity filter rather than the primary signal. |
 | Attachment storage | Inline in the metadata row | Content-addressed blob, referenced by hash, deduplicated across messages and accounts | **Content-addressed blob (§4.b), reusing [`./design_google_drive.md`](./design_google_drive.md)'s dedup principle.** A metadata row stays small and cheap to read on every sync poll; the same attachment forwarded to 50 people or sent to a large mailing list is stored once. |
-| Indexing timing | Batch/cron reindex on a schedule | Incremental index-on-arrival, synchronous with delivery | **Incremental (§4.d).** A message is searchable by the time the next sync poll would even see it; a batch job introduces a search-lag window that a user (who just received and can already read the message) would find confusing. |
+| Indexing timing | Batch/cron reindex on a schedule | Incremental index-on-arrival | **Incremental (§4.d).** Queue each delivered message for indexing. A sync poll can see the message before the index catches up. |
 | Shared-mailbox model | A separate storage/consistency model built for multi-writer mailboxes | Treat a shared mailbox as its own `user_id` with an ACL, keep last-write-wins on flags | **ACL over a normal shard (§4.b).** Real contention on a shared support inbox is low relative to [`./design_google_docs.md`](./design_google_docs.md)'s concurrent-editing rate; building CRDT-grade convergence for occasional flag races is solving a problem this workload doesn't actually have. |
 | Spam-filtering timing | Deliver first, filter/reclassify asynchronously after | Filter synchronously, on the inbound path, before durable storage (§4.a's sequence diagram) | **Synchronous, pre-storage (§4.g).** Reject/quarantine decisions made before a message is durably stored avoid ever indexing (§4.d) or syncing (§4.e) content that will be deleted moments later — the small latency cost of inline scoring is cheaper than storing-then-unwinding. |
 | Mailbox data placement | Multi-region active-active per mailbox | Single home region per mailbox, chosen at account creation (§3) | **Single home region (§3).** A mailbox has exactly one owner and no cross-mailbox transaction, so there is no correctness reason to pay multi-region write coordination cost; a distant user pays a longer round-trip, not a consistency risk. |
-| DMARC policy rollout speed | Publish `p=reject` immediately on a new domain | Staged rollout: `p=none` -> `p=quarantine` -> `p=reject`, monitored via aggregate reports at each step | **Staged (§9's Further Pitfalls).** An immediate `p=reject` silently drops any legitimate mail from a sending path not yet covered by DKIM/SPF, with no visibility into what broke; the staged rollout trades a slower path to full enforcement for the ability to see failures via aggregate reports (§4.f, §8) before they become silent drops. |
+| DMARC policy rollout speed | Publish `p=reject` immediately on a new domain | Staged rollout: `p=none` -> `p=quarantine` -> `p=reject`, monitored via aggregate reports at each step | **Staged (§9's Further Pitfalls).** An immediate `p=reject` can cause SMTP rejection of legitimate mail that fails DMARC. The staged rollout lets you see failures in aggregate reports before enforcing rejection (§4.f, §8). |
 
 ---
 
@@ -638,7 +636,7 @@ A ramp that hits a gate failure at any week does not simply pause — it **rolls
 | Search index lag (time from delivery to searchable) | p99 above target (§1's sub-second target refers to query latency, not indexing lag) | Incremental indexer (§4.d) falling behind, or a backlog on the delivery path itself | Check indexer queue depth before assuming the delivery pipeline itself is slow |
 
 ### Runbook: DKIM Key Rotation
-DKIM keys should rotate periodically (a compromised private key otherwise signs indefinitely), but rotating naively — publishing a new public key and immediately switching all outbound signing to it — breaks verification for any message signed with the *old* key that is still in flight or sitting in a receiver's queue at rotation time. The safe sequence: publish the new public key under a new DKIM **selector** while the old selector's key is still published and still signing; only remove the old selector's DNS record after a dwell period (typically several days) long enough that no legitimately-signed, still-unverified message could still be in transit.
+DKIM keys should rotate periodically (a compromised private key otherwise signs indefinitely), but removing the old selector’s DNS record too early can break verification for messages already signed with that key. To rotate, publish the new public key under a new DKIM **selector** while the old selector's key is still published and still signing. Switch signing after the new key is visible in DNS, and only remove the old selector's DNS record after a dwell period (typically several days) long enough that no legitimately-signed, still-unverified message could still be in transit.
 
 <!-- clip two-keys-until-the-mail-is-through -->
 
@@ -675,7 +673,7 @@ The four war stories below are **composite, illustrative incidents** — recurri
 | DKIM key rotation with no overlap window | In-flight, already-signed mail fails verification the moment the old key's DNS record is removed | Publish the new key under a new selector; retire the old selector only after a dwell period |
 | Trusting an open-protocol client population | A single buggy third-party IMAP client's reconnect bug can generate a connection/query storm against shared infrastructure | Per-client-IP and per-account connection-rate limiting scoped specifically to reconnect bursts |
 | Blob GC without a cross-account reference count | Deleting one mailbox's message can delete an attachment another mailbox still legitimately references | Reference-count the blob itself (§4.b), never delete on a single mailbox's delete alone |
-| `p=reject` DMARC adopted before authentication coverage is complete | Legitimate mail from an uncovered sending path (a third-party tool, a forgotten subdomain) is silently dropped | Roll out `p=none` -> `p=quarantine` -> `p=reject`, monitored via aggregate reports at each step |
+| `p=reject` DMARC adopted before authentication coverage is complete | The receiver can reject legitimate mail with a permanent SMTP error. The sending MTA reports the failure when applicable | Roll out `p=none` -> `p=quarantine` -> `p=reject`, monitored via aggregate reports at each step |
 | Treating "SPF failed" as an automatic reject | Legitimate mailing-list and forwarding traffic, which routinely breaks SPF, gets rejected even though it passes DMARC via DKIM alignment | Check the DMARC verdict (either-aligned), never a single sub-mechanism in isolation |
 
 ### War Story 1: Subject-Only Threading Merged Two Customers' Support Tickets
@@ -713,7 +711,7 @@ The four war stories below are **composite, illustrative incidents** — recurri
 ### Further Pitfalls (Briefly)
 - **Cross-account attachment dedup without a reference count is a silent-deletion bug waiting to happen.** If attachment garbage collection deletes a blob because *one* mailbox deleted the message referencing it, without checking whether another mailbox's message still references the same content-hash, a forwarded attachment can vanish out from under an unrelated recipient — the exact failure mode [`./design_google_drive.md`](./design_google_drive.md) §4.7's dual-counter accounting exists to prevent, reused here unmodified.
 - **A shared mailbox's ACL check belongs on every read and write path, not just the UI.** Treating access control as a client-side concern (the app hides mailboxes a user shouldn't see) rather than enforcing it at the metadata-store query layer means any client bypassing the official app — a raw IMAP client, a script using leaked credentials — gets full access with no server-side gate; see [`../security_and_auth/security_and_auth.md`](../security_and_auth/security_and_auth.md).
-- **A `p=reject` DMARC policy adopted before SPF/DKIM coverage is complete silently drops legitimate mail.** Any outbound path not yet covered by DKIM signing (a third-party sending tool, a misconfigured subdomain) starts failing DMARC alignment the moment the policy tightens from `p=none` to `p=reject` — the safe rollout order is `p=none` (monitor via aggregate reports) -> `p=quarantine` -> `p=reject`, never straight to reject.
+- **A `p=reject` DMARC policy can cause SMTP rejection of legitimate mail before sender authentication covers all sending paths.** An outbound path without either aligned SPF or aligned DKIM can already fail DMARC under `p=none`. Under `p=reject`, a receiver can return a permanent SMTP error, which the sending MTA reports to the envelope sender when applicable — the safe rollout order is `p=none` (monitor via aggregate reports) -> `p=quarantine` -> `p=reject`, never straight to reject.
 - **POP3's "leave a copy on server" setting is a duplicate-delivery trap disguised as a client preference.** A POP3 client configured to leave mail on the server, connecting from two different devices with an overlapping poll window, can both fetch the same messages and each locally mark them read/deleted independently — POP3 (RFC 1939) has no concept of multi-client state synchronization at all, which is precisely why it is treated in this design as a legacy compatibility surface (§3) rather than a first-class sync mechanism.
 - **A message that fails SPF but passes DKIM (or vice versa) is not automatically spam** — DMARC alignment (§4.f) only requires *one* of the two to pass and align, by design, because legitimate scenarios (a message relayed through a mailing list, which typically breaks SPF while leaving DKIM intact) fail one check routinely. Treating "SPF failed" alone as a hard reject, without checking DMARC's actual pass/fail verdict, silently drops legitimate mailing-list traffic.
 
@@ -722,7 +720,7 @@ The four war stories below are **composite, illustrative incidents** — recurri
 ## 10. Capacity Planning
 
 ### Metadata Store Sizing
-At §2's ~9 exabytes of raw logical storage, metadata rows (headers, threading, flags — not bodies, per §4.b's split) are a small fraction of that: assuming an average metadata row of ~500 bytes per message and 45 billion messages/day (§2) accumulating over years, the metadata store's growth is dominated by **row count**, not byte volume — billions of small rows per large mailbox over a decade, which is precisely the access pattern a wide-column store (§7) is built to serve efficiently (sorted scans within a user's row range), not a byte-throughput problem. At 45B new rows/day and ~500 bytes/row, the metadata tier's own daily *write* footprint is roughly 22.5 TB/day — trivial next to the blob tier's ~3.4 PB/day (§2's bandwidth section), reinforcing why the metadata store is provisioned for row-count and read-QPS headroom rather than write-bandwidth headroom.
+At §2's ~9 exabytes of raw logical storage, metadata rows (headers, threading, flags — not bodies, per §4.b's split) are a small fraction of that: assuming an average metadata row of ~500 bytes per message and 45 billion messages/day (§2) accumulating over years, the metadata store's growth is dominated by **row count**, not byte volume — about 109,500 rows over a decade at 30 messages per day, which is precisely the access pattern a wide-column store (§7) is built to serve efficiently (sorted scans within a user's row range), not a byte-throughput problem. At 45B new rows/day and ~500 bytes/row, the metadata tier's own daily *write* footprint is roughly 22.5 TB/day — trivial next to the blob tier's ~10.1 PB/day (§2's bandwidth section), reinforcing why the metadata store is provisioned for row-count and read-QPS headroom rather than write-bandwidth headroom.
 
 ### Blob Store Sizing
 The bulk of §2's ~9 exabytes is attachment and body bytes, where §4.b's cross-account content-addressed dedup (identical mechanism to [`./design_google_drive.md`](./design_google_drive.md) §4.1) meaningfully reduces the physical footprint — a popular forwarded attachment or a mailing-list post reaching thousands of recipients is stored once, not once per recipient. Layering §2's ~30-40% dedup-savings assumption onto the erasure-coding overhead from [`./design_object_storage_s3.md`](./design_object_storage_s3.md) (~1.5x for 6+3 Reed-Solomon) gives a **net physical-storage multiplier of roughly 1.0x** on logical bytes — dedup savings and durability overhead roughly cancel, which is the actual number a capacity plan should carry forward, not either figure in isolation.
@@ -744,26 +742,26 @@ With ~3-5 connected devices per active mailbox (§2) across 1.5B mailboxes, the 
 
 | Tier | Sizing basis | Provisioned capacity (order of magnitude) |
 |---|---|---|
-| Metadata store | Row count over years of retention, not byte volume | Billions of small rows/mailbox at the high end; sharded by `user_id` |
+| Metadata store | Row count over years of retention, not byte volume | About 109,500 rows/mailbox over 10 years at the reference rate; sharded by `user_id` |
 | Blob store | Logical bytes minus dedup savings, plus erasure-coding overhead (~net 1.0x) | Multi-exabyte fleet, same durability target as [`./design_object_storage_s3.md`](./design_object_storage_s3.md) |
 | Search index | Total token-posting volume, bounded per user | Many small shards, fleet sized by aggregate write volume |
 | MTA/delivery fleet | SMTP sessions/sec including auth checks | Hundreds-to-low-thousands of instances, regionally sharded |
 | Sync fleet | Concurrent/periodic client connections | Billions of stateless-per-connection sessions, sharded by user |
 
 ### Sizing the Sync Retention Window — the Headroom Multiple, Made Explicit
-§4.e names retention window size as the single tuning knob trading storage cost against full-resync frequency, and §9 War Story 2 shows what an undersized window costs; it is worth pinning a number the way [`./design_flash_sale_ticketing.md`](./design_flash_sale_ticketing.md) §10 pins its admission-rate headroom multiple. If the overwhelming majority of client sessions reconnect within a few hours (normal sleep/wake, brief connectivity loss), a **72-hour retention window** (§9's post-incident fix) covers roughly two full offline-weekend cycles with margin, while a **7-day window** — closer to what Gmail's own documentation states history records are "typically" retained for (§4.e) — covers an extended trip or a longer outage at a proportionally higher storage cost. The tradeoff is linear and explicit: doubling the window roughly doubles the change-log storage footprint for a proportionally smaller reduction in full-resync frequency once the window already covers the realistic tail, which is why neither vendor commits to an unbounded retention guarantee.
+§4.e names retention window size as the single tuning knob trading storage cost against full-resync frequency, and §9 War Story 2 shows what an undersized window costs; it is worth pinning a number the way [`./design_flash_sale_ticketing.md`](./design_flash_sale_ticketing.md) §10 pins its admission-rate headroom multiple. If the overwhelming majority of client sessions reconnect within a few hours (normal sleep/wake, brief connectivity loss), a **72-hour retention window** (§9's post-incident fix) covers one 48-hour offline weekend with 24 hours of margin, while a **7-day window** — closer to what Gmail's own documentation states history records are "typically" retained for (§4.e) — covers an extended trip or a longer outage at a proportionally higher storage cost. The tradeoff is linear and explicit: doubling the window roughly doubles the change-log storage footprint for a proportionally smaller reduction in full-resync frequency once the window already covers the realistic tail, which is why neither vendor commits to an unbounded retention guarantee.
 
 ### Sizing for the Free-Tier Floor
-Because §10's Cost Shape observation below treats storage as a standing liability rather than a one-time cost, it is worth sizing the floor explicitly: at the blended ~6 GB/mailbox assumption (§2) and roughly net-1.0x physical overhead (dedup savings offsetting erasure-coding cost, above), **each free-tier mailbox represents an ongoing multi-dollar-per-year physical storage cost** even before compute, at cloud-storage list-price-per-GB economics — small per account, but multiplied across thereabouts a billion accounts (§2's anchor), a percentage-point shift in either the dedup-savings assumption or the average-usage assumption moves the aggregate figure by an amount easily comparable to the entire delivery-pipeline compute budget (§10, MTA fleet sizing). This is the concrete version of why §5 treats dedup as a first-order design decision rather than an optimization applied after the fact.
+Because §10's Cost Shape observation below treats storage as a standing liability rather than a one-time cost, it is worth sizing the floor explicitly: at the blended ~6 GB/mailbox assumption (§2) and roughly net-1.0x physical overhead (dedup savings offsetting erasure-coding cost, above), **storage costs about $1.66 per mailbox per year** before compute at the illustrative price of $0.023/GB-month — small per account, but multiplied across thereabouts a billion accounts (§2's anchor), a percentage-point shift in either the dedup-savings assumption or the average-usage assumption moves the aggregate figure by an amount easily comparable to the entire delivery-pipeline compute budget (§10, MTA fleet sizing). This is the concrete version of why §5 treats dedup as a first-order design decision rather than an optimization applied after the fact.
 
 ### Cost Estimate (Order-of-Magnitude)
 Illustrative arithmetic at commodity public-cloud list prices (the same $0.023/GB-month storage and ~$0.02/GB blended-egress figures used elsewhere in this section's cost estimates) — a real operator running its own datacenters pays substantially less than list price, so treat this as a shape, not a forecast:
 - **Blob + metadata storage**: §2's ~9 exabytes of net physical storage (dedup savings roughly offsetting erasure-coding overhead, above) at $0.023/GB-month = 9x10^9 GB x $0.276/GB-year ≈ **~$2.5B/year** at list price — by far the dominant line item.
-- **Metadata-store compute**: a fleet sized for billions of small rows per heavy mailbox (§10, Metadata Store Sizing), order-of-magnitude several thousand nodes at ~$30k/year fully loaded ≈ **~$150M/year**.
+- **Metadata-store compute**: a fleet sized for about 45 billion new rows per day (§10, Metadata Store Sizing), order-of-magnitude several thousand nodes at ~$30k/year fully loaded ≈ **~$150M/year**.
 - **MTA/delivery fleet compute**: §10's low-thousands-of-instances estimate at ~$30k/year ≈ **~$60M/year**.
 - **Sync/IMAP gateway fleet compute**: a comparable stateless fleet ≈ **~$45M/year**.
-- **Bandwidth**: at §2's ~45B messages/day and ~75KB average, annual delivery volume is roughly 1.2 exabytes/year; at $0.02/GB blended ≈ **~$25M/year** — small relative to storage, because most of a mailbox's bytes are written once and read rarely, not re-transmitted.
-- **Total illustrative envelope**: **~$2.8B/year**, roughly **90% storage**.
+- **Bandwidth**: at §2's ~45B messages/day and ~225 KB average, annual delivery volume is about 3.7 exabytes. At $0.02/GB blended, that is **about $74M/year** — small relative to storage, because most of a mailbox's bytes are written once and read rarely, not re-transmitted.
+- **Total illustrative envelope**: **~$2.8B/year**, roughly **88% storage**.
 
 **This cost shape is the mirror image of [`./design_whatsapp.md`](./design_whatsapp.md) §10's own cost breakdown**, and the contrast is worth stating explicitly in an interview: WhatsApp's messages are transient (deleted after delivery, §1's Out-of-Scope note on that design) and its cost is dominated by compute — holding hundreds of millions of idle-but-open connections. Email retains every message indefinitely by default, so its cost is dominated by storage instead — the architectural decision that "email is a permanent record, chat is not" is not just a product philosophy, it is the single biggest lever on which line item a capacity plan needs to optimize hardest.
 
@@ -819,12 +817,12 @@ DMARC's aggregate reporting (§4.f, RFC 9990) is sent by receiving providers bac
 Retaining the change log indefinitely is a real storage cost multiplied across every mailbox's own log; §9 War Story 2 shows what happens when the window is sized too short (a mass full-resync thundering herd after an outage that outlasted it). The right number is whatever covers the realistic tail of client-offline durations (an extended outage, a phone off for a long weekend) with margin, not an unbounded retention that pays storage cost for scenarios that essentially never occur.
 
 **Q: What's the difference between an SMTP envelope and a message header, and why does an interviewer care?**
-**Short:** The envelope (`MAIL FROM`) drives routing and SPF; the header (`From:`) is what a human reads — they can legally differ.
-The envelope is negotiated during the SMTP session itself (RFC 5321 §3.3) and is what routing decisions and SPF checks (§4.f) actually evaluate; the header (RFC 5322 §3.6.2) is embedded in the message content and is what a mail client displays. They are allowed to differ by design — a mailing list's envelope-from is a bounce-handling address while the header-from preserves the original author — and understanding that gap is what makes SPF's and DMARC's respective roles (§4.f) make sense rather than seeming redundant.
+**Short:** SMTP uses `RCPT TO` for routing and `MAIL FROM` for bounces and sender SPF, while the mail client displays the `From:` header.
+SMTP uses `RCPT TO` to name the recipient and route mail (RFC 5321 §3.3). `MAIL FROM` supplies the bounce address and the sender identity for SPF (RFC 7208 §2.4). The client displays the message header `From:`. They are allowed to differ by design — a mailing list's envelope-from is a bounce-handling address while the header-from preserves the original author — and understanding that gap is what makes SPF's and DMARC's respective roles (§4.f) make sense rather than seeming redundant.
 
 **Q: Why does incremental, on-arrival indexing matter more here than it might in a general search system?**
-**Short:** A user can already read a message the moment it's delivered, so a search-lag window would look like a visible bug.
-Because the message is already visible in a plain list/sync view (§4.e) the instant it's delivered, any gap between "delivered" and "searchable" is a user-facing inconsistency a batch-indexing design would introduce for no good reason — the incremental indexer (§4.d) runs synchronously in the delivery path specifically so search is never observably behind what the user can already see by other means.
+**Short:** Incremental indexing shortens the time between a message appearing in the inbox and appearing in search.
+A message appears in sync when delivery commits. Search displays it after the incremental indexer processes it (§4.d). Measure the delay to detect an indexing backlog (§8).
 
 **Q: How does this design's treatment of storage economics differ from a system like [`./design_object_storage_s3.md`](./design_object_storage_s3.md)?**
 **Short:** Object storage sells capacity per byte; here storage is a standing cost under a free-tier promise, so dedup is the lever.

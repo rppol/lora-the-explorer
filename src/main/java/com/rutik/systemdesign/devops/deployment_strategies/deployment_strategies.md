@@ -237,7 +237,7 @@ The clip shows the same rule with other numbers: a 95% limit, and a first check 
 
 Four values in that manifest — `setWeight: 5`, `interval: 30s`, `failureLimit: 2`, and the
 `successCondition` ratio — are usually copied without anyone computing what they buy. They
-combine into two quantities: how fast you abort, and how many users pay for the bad version.
+set the abort time and the fraction of requests routed to the canary until abort.
 
 ```
 time_to_abort  = pause_duration + (failureLimit x interval)
@@ -266,8 +266,7 @@ not equally safe if one takes 30 seconds to abort and the other takes 20 minutes
   this manifest         5%     2 min     2 x 30s = 1 min      3 min        15 %-min
 ```
 
-53x less exposure, which is exactly the "~5% for a few minutes instead of 30% errors for
-everyone for 8 minutes" outcome §14 reports. The template in §14 waits 5 minutes and allows one
+The rollout in this table has 15 %-minutes of request exposure, compared with 800 %-minutes for the full rollout. The template in §14 waits 5 minutes and allows one
 failed check, so it aborts at `5m + 1 x 30s` = 5.5 minutes and exposes 27.5 %-min.
 
 **Put simply.** The weight also has to be large enough for the metric to *mean* anything. At
@@ -787,9 +786,9 @@ spec:
       provider: {prometheus: {address: ..., query: 'histogram_quantile(0.95, ...)'}}  # same service label
 ```
 
-With real metric analysis, the failed checkouts pull the success ratio of the canary from 100% down to 70%, far under 99.5%. The second bad check fails the analysis, and Argo Rollouts **automatically shifts traffic back to stable**. That caps exposure at ~5% of users for a few minutes instead of 30% errors for everyone for 8 minutes. The longer pauses cover another case: a rare cart type needs time to reach a 5% slice at all.
+With real metric analysis, the failed checkouts pull the success ratio of the canary from 100% down to 70%, far under 99.5%. The second bad check fails the analysis, and Argo Rollouts **automatically shifts traffic back to stable**. That sends about 5% of requests to the canary until abort. Users who make several requests can see the canary more often. The longer pauses cover another case: a rare cart type needs time to reach a 5% slice at all.
 
-**Outcome:** the next latent bug was caught at the 5% step with automatic rollback after about 5.5 minutes and ~5% blast radius, versus the prior 100%/8-minute incident. The lesson: a canary without metric analysis is just a slow full rollout.
+**Outcome:** the next latent bug was caught at the 5% step with automatic rollback after about 5.5 minutes while the canary had 5% of request traffic. The lesson: a canary without metric analysis is just a slow full rollout.
 
 ```mermaid
 xychart-beta
@@ -799,7 +798,7 @@ xychart-beta
     bar [100, 5]
 ```
 
-*The time-based canary exposed 100% of users for 8 minutes before a manual rollback; the metric-gated fix caps exposure at about 5% and rolls back by itself after about 5.5 minutes.*
+*The time-based canary routed 100% of requests to the bad release for 8 minutes before manual rollback. The metric-gated fix sends 5% of requests to the canary and rolls back after about 5.5 minutes.*
 
 **Discussion questions:**
 1. Why did a 5% time-based canary fail to catch a bug that a metric-gated one would?

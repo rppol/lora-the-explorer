@@ -345,7 +345,7 @@ flowchart LR
     class D lossN
     class S1,S2,S3 train
 ```
-*A partial failure between the order commit and the payment call leaves the system inconsistent; Saga (choreography or orchestration) and the outbox pattern are the three standard fixes. Saga compensation undoes a step semantically — it restores an acceptable approximation of the prior state (Garcia-Molina & Salem, 1987), not an exact rollback — while the outbox gives at-least-once event delivery without a distributed transaction.*
+*A saga coordinates the order and payment steps through choreography or orchestration. An outbox commits the local change and its event together so the relay can publish after commit. Saga compensation undoes a step semantically — it restores an acceptable approximation of the prior state (Garcia-Molina & Salem, 1987), not an exact rollback — while the outbox gives at-least-once event delivery without a distributed transaction.*
 
 ### Outbox Pattern (Prevents Lost Events)
 
@@ -505,7 +505,7 @@ Those are two different arithmetic operations on the same decomposition, and the
 |--------|------------|
 | hop | One synchronous service-to-service call in the chain |
 | per-hop latency | 5-20 ms of network and serialization cost, before any business logic. A planning band, not a measurement — replace it with your own |
-| chain latency | `hops × per-hop latency` when sequential; `max(hops)` when parallel |
+| chain latency | `sum(hop latencies)` when sequential. `max(hop latencies)` when parallel. |
 | per-service availability | Probability one service answers correctly, e.g. `0.999` |
 | chain availability | `per-service ^ hops`. Every dependency is a multiplication |
 

@@ -106,15 +106,15 @@ That distinction is the whole reason fan-out disappoints in production. `sum` is
 **Walk one example.** Six subagents, `t_disp = 1s`, `t_synth = 10s`, varying only the slowest one:
 
 ```
-  slowest sub    wall-clock             speedup vs 180s
-    30s          1 + 30 + 10 = 41s          4.39x
-    45s          1 + 45 + 10 = 56s          3.21x
-    75s          1 + 75 + 10 = 86s          2.09x
+  slowest sub    parallel with synthesis    sequential workers    ratio
+    30s          1 + 30 + 10 = 41s               180s             4.39x
+    45s          1 + 45 + 10 = 56s               195s             3.48x
+    75s          1 + 75 + 10 = 86s               225s             2.62x
 
   ideal (N = 6, no synthesis, no dispatch)                6.00x
 ```
 
-The nominal win is `6x`; the realized win at even timings is `4.39x`, and one straggler at `75s` — while the other five still finish in `30s` — cuts it to `2.09x`. Note that `t_synth = 10s` is a fixed serial tax: it is Amdahl's law with `max(t_i)` as the parallel portion, which is why doubling `N` from 6 to 12 helps far less than making the slowest subagent faster. Anthropic reports research time cut by "up to 90%" on complex queries — a `10x` ceiling, above the `4.39x` here — but note that its ceiling comes from stacking two levels of parallelism (parallel subagents, and 3+ parallel tool calls *inside* each subagent), not from fan-out width alone.
+The ratio compares sequential worker time with parallel time including dispatch and synthesis. The 75s worker raises parallel wall time from 41s to 86s.
 
 ```
 Context Comparison
@@ -235,7 +235,7 @@ async def run_subagent(
     tokens_used = 0
     
     for i in range(max_iterations):
-        if tokens_used > token_budget:
+        if tokens_used >= token_budget:
             return {
                 "result": "Budget exceeded — partial result",
                 "confidence": 0.3,
@@ -325,30 +325,26 @@ if __name__ == "__main__":
     print(result["summary"])
 ```
 
-**What it means.** The pair of caps in `run_subagent` — `max_iterations: int = 8` and `token_budget: int = 30_000` — says: "no single subagent can cost more than a known ceiling, therefore the whole fan-out has a ceiling too, and it is just `N` times that."
-
-This is the property that makes parallel dispatch safe to expose to users. Without per-subagent caps, `N` unbounded loops run *concurrently*, so a runaway costs `N` times as much and fails `N` times as fast.
+The worker can make up to eight model calls. It checks the token total before each call. One call can take it past 30,000 tokens.
 
 | Symbol | What it is |
 |--------|------------|
 | `max_iterations` | Hard loop bound per subagent. `8` — caps the *number* of LLM calls |
-| `token_budget` | Hard token bound per subagent. `30_000` — caps the *size* of those calls |
+| `token_budget` | Token threshold per subagent, `30_000` |
 | `tokens_used` | Running sum of `input_tokens + output_tokens`, checked at the top of each turn |
 | `N` | Fan-out width — subagents in the `asyncio.gather()` |
-| worst case | `N x token_budget` tokens, `N x max_iterations` LLM calls |
+| Worker call cap | `N x max_iterations` model calls |
 | `confidence: 0.3` | The degraded signal returned on budget exhaustion, so the parent can discount it |
 
 **Walk one example.** The `topics` list at the bottom of the code has 5 entries, so `N = 5`:
 
 ```
-  per subagent      8 iterations       30,000 tokens
-  fan-out of 5   =  40 LLM calls  =   150,000 tokens
-
-  at Sonnet input $3.00/M           ->      $0.45 worst case
-  plus one Opus synthesis call      ->      extra, but bounded by max_tokens=4096
+  worker call cap:      5 x 8 = 40 calls
+  token estimate:       5 x 30,000 = 150,000 tokens
+  input-only estimate:  150,000 x $3 / 1,000,000 = $0.45
 ```
 
-`$0.45` is a number you can put in a budget spreadsheet before writing a line of orchestration, which is the point. Two subtleties the code gets right: the budget is checked *before* the call rather than after, so the cap is never overshot by a full iteration; and exhaustion returns a well-formed dict with `confidence: 0.3` instead of raising, so `asyncio.gather` still resolves and the parent can weigh a partial answer rather than losing the entire fan-out to one exhausted worker.
+Output tokens use their own rate. The parent adds one synthesis call with a 4,096-token output limit. A worker that sees its token threshold at the start of a turn returns a partial result.
 
 ---
 
@@ -430,7 +426,7 @@ result = json.loads(sub_output)  # Reliable
 
 **War story**: A team built a market research agent dispatching 8 subagents per query. Initial implementation passed parent context to subagents "to give them background." Cost ballooned to $0.60/query (vs $0.04 budgeted). After switching to isolated subagent contexts: dropped to $0.07/query and improved quality — subagents stopped getting confused by irrelevant parent reasoning about prior tasks.
 
-**Stated plainly.** Those three dollar figures are not arbitrary — they say: "shared context is billed once, but *duplicated* context is billed `N` times, so the fan-out width is the multiplier on your mistake."
+**Stated plainly.** A cost model for this case says: "parent history copied into `N` subagents is billed `N` times, so the fan-out width is the multiplier on your mistake." The three dollar figures are query averages and do not show how much of the drop that history caused.
 
 | Symbol | What it is |
 |--------|------------|
@@ -446,16 +442,16 @@ result = json.loads(sub_output)  # Reliable
 ```
   broken       $0.60 / query
   fixed        $0.07 / query
-  ratio        0.60 / 0.07  =  8.57x        <- and N = 8
+  ratio        0.60 / 0.07  =  8.57x
 
   per subagent, broken   0.60 / 8  =  $0.0750
   per subagent, fixed    0.07 / 8  =  $0.0088
-  the copied history     0.0750 - 0.0088 =  $0.0662  per subagent, x8 = $0.53
+  reduction per subagent = $0.53 / 8 = $0.06625
 
   overshoot vs the $0.04 budget:  0.60 / 0.04  =  15x
 ```
 
-The `8.57x` blowup matching `N = 8` is the tell, and it is worth recognizing on sight: when a fan-out costs almost exactly `N` times its target, the cause is duplicated context, not slow subagents or bad prompts. Roughly `$0.53` of the `$0.60` — 88% — was eight copies of text no subagent needed. Note also that the fixed `$0.07` still sits 75% above the `$0.04` budget: isolation removed the duplication but not the irreducible per-subagent system prompt and tool schemas, which is the fixed overhead Section 9 warns makes subagents a bad trade for trivial subtasks.
+Removing the copied context coincided with a $0.53 drop per query. The original cost was 15 times the $0.04 budget. The revised cost still exceeded the budget by 75%. Use token counts per worker to measure the share spent on copied context.
 
 ---
 

@@ -182,7 +182,7 @@ store                   | copies | per-record delete | default retention | erasu
 ------------------------+--------+-------------------+-------------------+-------------------------
 users (Postgres)        |   1    | yes               | account life      | hard delete
 users WAL archive       |  many  | no                | 14 days           | expiry
-nightly backups         |  35    | no                | 35 days           | crypto-shred or expiry
+nightly backups         | <=31   | no                | 35 days           | crypto-shred or expiry
 search index            |   1    | yes               | account life      | delete by id
 Redis session cache     |   1    | yes               | 30 min TTL        | expiry
 Kafka user-events       | ~400   | no (time topic)   | 7 days            | expiry, or encrypt field
@@ -815,6 +815,6 @@ final class CrmHandler implements StoreHandler {
 }
 ```
 
-**Result.** Median completion dropped from 47 days to 3 days, and p99 to 11 days (the CRM vendor's own batch deletion window). A repeat audit of 50 requests found zero residual copies in the 12 stores; the Kafka topic now holds only ciphertext for erased users. Support engineering time on privacy requests fell from about 1.5 full-time engineers to roughly 2 hours a week of escalation handling. The first restore drill after the change brought back a 30-day-old database and the ledger replay removed 1,130 previously erased subjects before traffic was enabled. The same pipeline, run in read mode, produces access exports in under 10 minutes. (Figures in this case study are illustrative.)
+**Result.** Median completion dropped from 47 days to 3 days, and p99 to 11 days (the CRM vendor's own batch deletion window). A repeat audit of 50 requests found zero readable residual copies in the 12 stores; the Kafka topic now holds only ciphertext for erased users. Support engineering time on privacy requests fell from about 1.5 full-time engineers to roughly 2 hours a week of escalation handling. The first restore drill after the change brought back a 30-day-old database and the ledger replay removed 1,130 previously erased subjects before traffic was enabled. The same pipeline, run in read mode, produces access exports in under 10 minutes. (Figures in this case study are illustrative.)
 
 For the database-level mechanics of one store (row-level security, `pgAudit`, the SQL of a single-database erasure), see [Database Security & Compliance](../../database/database_security_and_compliance/database_security_and_compliance.md). For tenant-level offboarding, where a whole customer's data must go, see [Design a Multi-Tenant SaaS Backend](../case_studies/design_multi_tenant_saas_backend/design_multi_tenant_saas_backend.md).

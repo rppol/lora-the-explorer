@@ -226,7 +226,7 @@ class NaiveModelRouter:
 # Llama 3.3 70B KV cost per token: 80 layers x 2 (K,V) x 8 KV heads x 128 head_dim
 #   x 2 bytes (FP16) = 327,680 bytes/token (~320 KB).
 # At 500 tenants x 2K-token system prompt, every pod that sees a tenant must
-# re-prefill 500 x 2,048 x 327,680 bytes = 328 GB of KV state.
+# Re-prefilling 500 sessions at 2,048 tokens rebuilds about 335.5 GB of KV.
 ```
 
 ```python
@@ -416,25 +416,26 @@ Adapter hot-swap is non-disruptive because vLLM processes requests in batches: w
 
 ### 4.3 Cold Start Optimization
 
-A 70B FP16 model weighs 140 GB. Naive single-stream download from S3 at 5 Gbps = 224 seconds — far outside the 300-second SLA and catastrophic for TTFT-sensitive tenants.
+A 70B FP16 model weighs 140 GB. A single 5 Gbps stream takes 224 seconds to download the weights. With 15 seconds to load them, startup takes 239 seconds against a 300-second SLA.
 
 ```
 Cold start latency breakdown (naive vs. optimized):
 
 Naive:
   S3 → single stream → GPU HBM:
-  140 GB / (5 Gbps / 8 bytes) = 224s download + 15s load = 239s  [FAILS SLA]
+  5 Gbps / (8 bits/byte) = 0.625 GB/s. 140 GB / 0.625 GB/s = 224s download.
+  Download plus load: 224s + 15s = 239s [within 300s SLA]
 
 Optimized (parallel + NVMe staging):
   1. Model sharded into 8 x 17.5 GB shards in S3
-  2. 8 parallel download streams: 224s / 8 = 28s download to NVMe
+  2. Eight 5 Gbps streams with 40 Gbps aggregate bandwidth: 28s to NVMe
   3. NVMe → HBM DMA (PCIe Gen5, 64 GB/s): 140 GB / 64 GB/s = 2.2s
-  4. Total: 30s (7B) or 30s download + 2.2s load = 32s (within 60s SLA)
-     70B: 28s download + 2.2s load = 30s NVMe→HBM = 32s [within 300s SLA]
+  4. Total, 7B (14 GB): 2.8s download + 0.2s load = 3.0s [within 60s SLA]
+     70B: 28s download + 2.2s NVMe-to-HBM load = 30.2s [within 300s SLA]
 
 NVMe pre-staging:
   Top-10 models by request frequency pre-staged on each node's NVMe.
-  Cache hit (NVMe → HBM only): 2.2s for 70B.  [10x faster cold start]
+  Cache hit (NVMe → HBM only): 2.2s for 70B, about 14 times faster than the parallel download path.
 ```
 
 ```python
@@ -935,7 +936,7 @@ Resolution:
 
 **H100 Pod OOM Mid-Stream** (impact: ~30 streams dropped per crash, 25 s pod restart, every retry re-prefills its full 32K-token prompt)
 
-Scenario: a tenant sends a 32,000-token context (legal document analysis) with `max_tokens=4096`. The total KV reservation (32K + 4K = 36K tokens × 327,680 bytes/token for Llama 3.3 70B FP16 = 11.8 GB, sharded across the TP=4 pod at ~3 GB/GPU) exceeds the available KV-cache pages on a pod already at 78% MBU. PagedAttention's pre-admission check should have rejected this request, but a race condition allowed it through when a concurrent request finished and freed pages between the check and the KV allocation. The pod allocates aggressively, hits 100% HBM, and the CUDA allocator throws OOM. The pod crashes; the client receives HTTP 500 mid-stream.
+Scenario: a tenant sends a 32,000-token context (legal document analysis) with `max_tokens=4096`. The total KV reservation (32K + 4K = 36K tokens × 327,680 bytes/token for Llama 3.3 70B FP16 = 11.8 GB, sharded across the TP=4 pod at ~3 GB/GPU) exceeds the available KV-cache pages on a pod already at 78% MBU. PagedAttention's pre-admission check should have rejected this request, but a race condition allowed it through when a concurrent request finished and freed pages between the check and the KV allocation. The pod allocates aggressively, hits 100% HBM, and the CUDA allocator throws OOM. The pod crashes. The gateway sends an SSE error event on the open stream and closes the connection.
 
 Detection: `vllm_pod_oom_total` counter fires PagerDuty alert within 30 seconds.
 

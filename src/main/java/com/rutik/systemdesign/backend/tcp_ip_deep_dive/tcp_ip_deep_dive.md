@@ -244,11 +244,11 @@ The asymmetry is deliberate: growth is multiplicative going up (doubling) but th
 | MSS | Maximum segment size — the largest payload one TCP segment carries, typically 1460 bytes on Ethernet |
 | `cwnd` | Current congestion window, counted in MSS units |
 | `ssthresh` | Slow-start threshold. Above it, switch from doubling to congestion avoidance |
-| `cwnd += MSS·(MSS/cwnd)` per ACK | Congestion avoidance under Reno. Summed over one full window of ACKs this adds exactly 1 MSS per RTT |
+| `cwnd += MSS·(MSS/cwnd)` per ACK | Congestion avoidance under Reno. With one ACK per segment, this adds about 1 MSS per RTT |
 | `cwnd = ssthresh` | Fast recovery after triple dup-ACK. Loss was mild, so continue from the reduced window |
 | `cwnd = 1 MSS` | Timeout. No ACKs came back at all, so assume the worst and restart from scratch |
 
-**Walk one example.** How many round trips a connection needs to reach 64 KB, with MSS = 1460 bytes and the Linux initial window of 10 MSS (RFC 6928, the default since kernel 2.6.39). The example assumes ssthresh = 64 KB. A fresh connection starts with ssthresh set very high (RFC 5681 section 3.1), so it doubles until the first loss. Under Linux CUBIC, HyStart can end slow start before that:
+**Walk one example.** How many round trips a connection needs to reach 64 KB, with MSS = 1460 bytes and the Linux initial window of 10 MSS (RFC 6928, the default since kernel 2.6.39). The example assumes ssthresh = 64 KB. The Reno example assumes one ACK per segment. A fresh connection starts with ssthresh set very high (RFC 5681 section 3.1), so it doubles until the first loss. Under Linux CUBIC, HyStart can end slow start before that:
 
 ```
   RTT 0    cwnd = 10 MSS  =  14,600 bytes
@@ -267,11 +267,7 @@ every new TCP connection pays the ramp again, which is why the Nginx `keepalive 
 pool in Section 7 and HikariCP's long-lived connections matter more than any congestion-control
 tuning flag.
 
-**Why Reno's linear phase looks so strange.** `cwnd += MSS·(MSS/cwnd)` per ACK is written per-ACK
-but is designed to be read per-RTT. One full window generates `cwnd/MSS` ACKs, and each adds
-`MSS²/cwnd` bytes, so the round-trip total is `(cwnd/MSS) × (MSS²/cwnd) = MSS` — one segment
-per RTT, exactly. Without the `/cwnd` divisor a large window would grow proportionally to its
-own size and the ramp would never flatten.
+**Why Reno's linear phase looks so strange.** With one ACK per full-sized segment, a full window generates about `cwnd/MSS` ACKs. Each adds `MSS²/cwnd` bytes, for a total of about one MSS per RTT. An ACK per two segments cuts that estimate in half for this formula. Counting newly acknowledged bytes can still add one MSS per window with delayed ACKs.
 
 ---
 
@@ -311,15 +307,14 @@ This is Little's Law wearing a networking costume: sockets in TIME_WAIT are the 
 
   How many ports will I burn?    ports = rate x TIME_WAIT
 
-      500 conn/s  x 60 s  =  30,000 sockets     survivable
+      500 conn/s  x 60 s  =  30,000 sockets     EADDRNOTAVAIL
     1,000 conn/s  x 60 s  =  60,000 sockets     EADDRNOTAVAIL
 
   After widening the range to 1024-65000:
     63,977 / 60 s   =  1,066 conn/s       roughly 2.3x headroom
 ```
 
-The 60,000 figure above is not arbitrary — it is exactly what 1,000 connections/second
-sustains for 60 seconds. Note how modest 470 conn/s is: a reverse proxy that opens a fresh
+Both rates need more than 28,232 ports if each connection spends 60 seconds in TIME_WAIT. Note how modest 470 conn/s is: a reverse proxy that opens a fresh
 upstream connection per request hits the wall at traffic levels a single core handles
 comfortably. Widening the port range buys about 2.3x, and `tcp_tw_reuse` buys more, but both
 are second-best. Keep-alive is the real fix because it changes the *rate* term to near zero
@@ -591,9 +586,9 @@ High-throughput servers making many short-lived outbound connections accumulate 
 Nagle's algorithm holds small TCP writes in a buffer until a full MSS is available or all outstanding data is ACKed, reducing small-packet overhead. It is specified in RFC 896 (1984), not in the base TCP spec. Disable it (TCP_NODELAY=true) for request-response protocols like Redis, JDBC, or gRPC, where a single small request must be sent immediately. The 40ms penalty is not caused by Nagle alone — it needs a peer running delayed ACK (RFC 813) so that the ACK Nagle is waiting for is itself deliberately delayed, and 40ms specifically is Linux's minimum delayed-ACK timeout (`TCP_DELACK_MIN`); the timer can stretch to 200ms (`TCP_DELACK_MAX`).
 
 **Q: Explain TCP slow start and congestion avoidance.**
-**Short:** Slow start doubles cwnd each RTT until ssthresh, then congestion avoidance grows it more slowly: one MSS per RTT under Reno, a cubic curve under CUBIC.
+**Short:** After slow start, Reno aims for about one MSS of growth per RTT, while CUBIC follows a cubic curve.
 
-Slow start begins each new connection with an initial window of 10 MSS on Linux (RFC 6928; RFC 5681 allows up to 4) and doubles cwnd per RTT until reaching the slow start threshold (ssthresh). This avoids overwhelming the network immediately. Once ssthresh is reached, congestion avoidance takes over: Reno increases cwnd by 1 MSS per RTT (linear), and CUBIC, the Linux default, follows a cubic curve of the time since the last cut. On packet loss (triple duplicate ACK), ssthresh is set to half of the unacknowledged data in flight under Reno (0.7 times under CUBIC), but at least 2 MSS, and cwnd is reduced to it; on timeout, ssthresh is set the same way and cwnd is reset to 1 MSS (full slow start restart).
+Slow start begins each new connection with an initial window of 10 MSS on Linux (RFC 6928; RFC 5681 allows up to 4) and doubles cwnd per RTT until reaching the slow start threshold (ssthresh). This avoids overwhelming the network immediately. Once ssthresh is reached, congestion avoidance takes over: Reno aims to increase cwnd by one MSS per RTT. The simple per-ACK formula grows more slowly with delayed ACKs. CUBIC, the Linux default, follows a cubic curve of the time since the last cut. On packet loss (triple duplicate ACK), ssthresh is set to half of the unacknowledged data in flight under Reno (0.7 times under CUBIC), but at least 2 MSS, and cwnd is reduced to it; on timeout, ssthresh is set the same way and cwnd is reset to 1 MSS (full slow start restart).
 
 **Q: What is the difference between FIN and RST?**
 **Short:** FIN starts a graceful close where data can still flow one way; RST aborts the connection immediately.

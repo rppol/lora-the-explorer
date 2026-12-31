@@ -67,7 +67,7 @@ worth the extra care only when you have labeled queries to tune `alpha` against.
   results when the filter is aggressive.
 - **Diversity-aware selection (MMR)** re-picks the final `k` from a larger fetched pool,
   penalizing each candidate by its similarity to what is already selected. It fixes the case
-  where five slots are filled by five near-copies of one paragraph — recall@5 looks perfect
+  where five slots are filled by five near-copies of one paragraph — all five slots are full
   while the prompt carries a single fact.
 
 ### Choosing a combination
@@ -419,7 +419,7 @@ that tops a single list: `doc_B` (3rd + 2nd) edges out `doc_A` (1st + 5th).
   The whole margin is 0.00022, and it comes from agreement, not from rank.
 ```
 
-**Why `k` is added at all.** Without it the formula is `1/rank`, where rank 1 scores 1.0 and rank 2 scores 0.5 — a single retriever's top hit would outweigh any amount of agreement further down, and fusion would degenerate into "trust whoever is most confident." Adding 60 compresses the whole usable range into `[0.00625, 0.01639]`, a 2.6x spread instead of a 100x one, which is what makes cross-retriever agreement the dominant signal.
+**Why `k` is added at all.** Without it the formula is `1/rank`, where rank 1 scores 1.0 and rank 2 scores 0.5. Three second-place votes still beat one first-place vote, 1.5 to 1.0. Adding 60 compresses the whole usable range into `[0.00625, 0.01639]`, a 2.6x spread instead of a 100x one, which is what makes cross-retriever agreement the dominant signal.
 
 ```python
 def reciprocal_rank_fusion(
@@ -641,13 +641,13 @@ Now compute both systems:
   Recall@10      1.0000     1.0000    tie
 ```
 
-Three metrics, three different verdicts on the same pair of lists. Recall@10 calls them identical because both eventually surface everything. Recall@5 prefers A because A packs two hits into the window a RAG prompt actually reads. MRR prefers B because B's very first result is correct. NDCG@10 also prefers B, because its 1.0000 discount at position 1 outweighs A's three mid-list hits.
+Three metrics, three different verdicts on the same pair of lists. Recall@10 calls them identical because both eventually surface everything. Recall@5 prefers A because A packs two hits into the window a RAG prompt actually reads. MRR prefers B because B's very first result is correct. NDCG@10 also prefers B, because B's three discounted gains sum to 1.6045 while A's sum to 1.3188.
 
 For RAG the tie-break is structural: the LLM sees only the top-K chunks you paste into the prompt, and it sees them all at once — it does not care which was ranked first. That makes **Recall@5 the metric that predicts answer quality**, and it is why Section 12 tells you to fix retrieval before touching the generator when Recall@5 is under 80%. Use MRR when a human scans results top-down (search UI), and NDCG when graded relevance levels exist and ordering genuinely matters.
 
 ### 6.7 Diversity-Aware Selection (MMR)
 
-Everything above ranks candidates independently, so nothing stops the top-5 from being five copies of one paragraph — the same passage duplicated by chunk overlap, boilerplate repeated across document versions, or one popular section that dominates its neighbourhood in embedding space. Recall@5 still reports five slots filled; the prompt actually carries one fact.
+Everything above ranks candidates independently, so nothing stops the top-5 from being five copies of one paragraph — the same passage duplicated by chunk overlap, boilerplate repeated across document versions, or one popular section that dominates its neighbourhood in embedding space. Five filled slots give no recall value on their own. If all five repeat one fact, the prompt still covers just that fact.
 
 Maximal Marginal Relevance (Carbonell and Goldstein, SIGIR 1998) fixes this by scoring each candidate against what has already been picked, not against the query alone. Selection is greedy: having chosen set `S`, take the remaining candidate `d` that maximizes
 
@@ -677,7 +677,7 @@ Maximal Marginal Relevance (Carbonell and Goldstein, SIGIR 1998) fixes this by s
   d2 adds almost nothing d1 did not already say.
 ```
 
-In LangChain this is `vectorstore.max_marginal_relevance_search(query, k=4, fetch_k=20, lambda_mult=0.5)` — note that `lambda_mult` follows the formula's `lambda`, so `0` is maximum diversity and `1` is minimum. The cost is negligible next to the ANN query: the pairwise matrix for `fetch_k = 50` is 1,225 dot products of 768 dimensions, under a million multiply-adds against roughly 30 ms of graph traversal. MMR is a selection policy, not a relevance model — it never promotes a chunk the retriever scored badly, so it complements a [reranker](reranking.md) (run MMR over the reranked pool) rather than replacing one. The recommender-systems treatment of the same formula, where diversity is an end in itself rather than a redundancy guard, is in [retrieval and ranking](../../ml/recommender_systems/retrieval_and_ranking.md).
+In LangChain this is `vectorstore.max_marginal_relevance_search(query, k=4, fetch_k=20, lambda_mult=0.5)` — note that `lambda_mult` follows the formula's `lambda`, so `0` is maximum diversity and `1` is minimum. The cost is negligible next to the ANN query: the pairwise matrix for `fetch_k = 50` is 1,225 dot products of 768 dimensions, under a million multiply-adds against roughly 30 ms of graph traversal. MMR selects from the candidate pool. At `lambda = 0`, after the first selection it can choose the least redundant remaining chunk even if that chunk has the lowest relevance score. Apply it to a relevant pool from retrieval or [reranking](reranking.md). The recommender-systems treatment of the same formula, where diversity is an end in itself rather than a redundancy guard, is in [retrieval and ranking](../../ml/recommender_systems/retrieval_and_ranking.md).
 
 ---
 
@@ -886,7 +886,7 @@ A: Build a retrieval-only evaluation set: 200-500 (query, relevant_document_ids)
 
 **Q: Your top-5 retrieved chunks are near-duplicates of each other. How do you fix it?**
 **Short:** Apply Maximal Marginal Relevance to pick each next chunk by relevance minus its similarity to chunks already selected, since independent ranking never penalizes near-duplicate results.
-A: Apply Maximal Marginal Relevance, which picks each next chunk by relevance minus its similarity to the chunks already selected. Ranking scores every candidate independently against the query, so nothing penalizes a chunk for repeating one already chosen — with 15% chunk overlap, boilerplate repeated across document versions, or one dense section that dominates its region of embedding space, the top-5 can be five renderings of a single fact while Recall@5 still reports five filled slots. MMR (Carbonell and Goldstein, SIGIR 1998) selects greedily by `lambda * sim(q, d) - (1 - lambda) * max sim(d, d_selected)`: at lambda=0.5, a candidate scoring 0.81 against the query but 0.97 against an already-selected chunk nets -0.08 and loses to one scoring 0.75 with 0.30 overlap, which nets +0.225. In LangChain it is `max_marginal_relevance_search(query, k=4, fetch_k=20, lambda_mult=0.5)`, where `lambda_mult=0` is maximum diversity and `1` is minimum. Two caveats: MMR cannot promote a chunk the retriever ranked badly, so it fixes redundancy and not recall; and exact duplicates are better removed by content hashing at index time than penalized at query time.
+A: Apply Maximal Marginal Relevance, which picks each next chunk by relevance minus its similarity to the chunks already selected. Ranking scores every candidate independently against the query, so nothing penalizes a chunk for repeating one already chosen — with 15% chunk overlap, boilerplate repeated across document versions, or one dense section that dominates its region of embedding space, the top-5 can be five renderings of a single fact so five filled slots carry one fact. MMR (Carbonell and Goldstein, SIGIR 1998) selects greedily by `lambda * sim(q, d) - (1 - lambda) * max sim(d, d_selected)`: at lambda=0.5, a candidate scoring 0.81 against the query but 0.97 against an already-selected chunk nets -0.08 and loses to one scoring 0.75 with 0.30 overlap, which nets +0.225. In LangChain it is `max_marginal_relevance_search(query, k=4, fetch_k=20, lambda_mult=0.5)`, where `lambda_mult=0` is maximum diversity and `1` is minimum. Two caveats: MMR cannot promote a chunk the retriever ranked badly, so it fixes redundancy and not recall; and exact duplicates are better removed by content hashing at index time than penalized at query time.
 
 **Q: What problem does RAPTOR solve that flat chunk retrieval cannot?**
 **Short:** RAPTOR indexes an LLM-built hierarchy of cluster summaries alongside the leaf chunks, so a thematic or multi-hop query can retrieve a synthesis no single chunk contains.
@@ -1058,4 +1058,4 @@ The hybrid + reranker pipeline (158ms P95 retrieval latency) fits within the sys
 
 - Why does BM25 outperform dense on exact-match queries? Dense retrieval learns semantic proximity from training data — arbitrary alphanumeric codes like "ERR_4203" appear rarely or never in training data, so the model produces a generic embedding with little discriminative power. BM25 treats "ERR_4203" as a single high-IDF term (rare in the corpus = high discriminative power) and scores it heavily when it appears.
 - How do you handle documentation updates? Incremental indexing: on documentation commit, extract changed chunks (diff-based), delete old versions from both indices by chunk_id, and insert new chunks. Both Qdrant and Elasticsearch support upsert by ID. A nightly full consistency check verifies both indices are in sync.
-- How would you scale this to 10M chunks? The dual-index architecture scales independently: Qdrant clusters horizontally for dense retrieval; Elasticsearch scales with standard shard configuration. The RRF merge step is O(n) in the candidate set size — it does not become a bottleneck. The query classifier remains a single stateless service that scales with horizontal pod replication.
+- How would you scale this to 10M chunks? The dual-index architecture scales independently: Qdrant clusters horizontally for dense retrieval; Elasticsearch scales with standard shard configuration. RRF vote accumulation is O(n) in the number of candidate votes. Sorting the merged set takes up to O(n log n). The query classifier remains a single stateless service that scales with horizontal pod replication.

@@ -300,7 +300,7 @@ c.send(msg);
 | LCOM (lack of cohesion of methods) | Chidamber and Kemerer, 1994 | Methods that share no fields signal low cohesion |
 | Change coupling | Version-control history (CodeScene, `git log` mining) | Files that change together are connascent even without a compile-time link |
 
-Change coupling is the practical detector for dynamic connascence: two files in different modules that change in the same commit 80% of the time share meaning or algorithm even if neither imports the other.
+Change coupling flags files that change together. If two files often change in the same commit, inspect them to find whether they share a rule, meaning, or runtime dependency.
 
 ---
 
@@ -479,7 +479,7 @@ A: Walk the main use case and, for each operation, name who receives it (Control
 
 **Step 1: Information Expert.** `Ticket.duration(Clock)` and `RateCard.priceFor(VehicleType, Duration)` moved onto the classes holding that data. `ParkingService` now called `ticket.fee(rateCard, clock)`.
 
-**Step 2: Polymorphism.** The vehicle-type `if` chain became a `sealed interface Vehicle permits Car, Motorcycle, Truck` with a `multiplier()` per type; adding `ElectricCar` was one new record and a compile error in each exhaustive `switch`.
+**Step 2: Polymorphism.** The vehicle-type `if` chain became a `sealed interface Vehicle permits Car, Motorcycle, Truck` with a `multiplier()` per type; adding `ElectricCar` required a new record and an entry in `permits`. An exhaustive `switch` that listed only the old variants then needed a new case.
 
 **Step 3: Pure Fabrication and Protected Variations.** JDBC moved into `TicketRepository`; the third-party payment terminal SDK moved behind `PaymentTerminal` with one adapter per vendor, because the operator had already switched vendors once.
 

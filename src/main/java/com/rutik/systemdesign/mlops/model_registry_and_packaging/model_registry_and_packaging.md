@@ -226,7 +226,7 @@ day 1      champion     challenger
 day 3      previous     champion
 day 9      previous     champion     challenger
 day 10                  previous     champion*
-day 10+                 champion     previous     rejected
+day 10+                 champion     rejected
 ```
 
 The cell marked `*` is the bad promotion: v42 lost a slice on day 10, and rollback is one alias
@@ -343,6 +343,8 @@ Fixed: aliases move only from a CI job that holds the write permission, and the 
 versions without evidence.
 
 ```python
+from mlflow.models import Model
+
 REQUIRED = {"eval_set", "eval_report", "training_data", "license", "intended_use"}
 
 def promote(name: str, version: str, alias: str, approver: str) -> None:
@@ -352,6 +354,9 @@ def promote(name: str, version: str, alias: str, approver: str) -> None:
         raise SystemExit(f"{name} v{version} missing tags: {sorted(missing)}")
     if mv.tags.get("gate_result") != "pass":
         raise SystemExit(f"{name} v{version} has no passing eval gate")
+    signature = Model.load(f"models:/{name}/{version}").signature
+    if signature is None or signature.inputs is None or signature.outputs is None:
+        raise SystemExit(f"{name} v{version} needs an input and output signature")
     try:
         current = client.get_model_version_by_alias(name, alias)
         client.set_registered_model_alias(name, "previous", current.version)
@@ -896,8 +901,7 @@ or store bytes in an OCI registry with retention keyed to tags.
 - Record the resolved version and digest at model load; alert when one alias resolves to more
   than one digest across the fleet.
 - Grant alias-write only to the CI promotion job; humans request promotions through it.
-- Make signature, eval-set version, eval report, lineage pointer, license and intended use
-  required tags, checked before any alias move.
+- Check the model artifact’s input and output signature before promotion. Require tags for the eval-set version, eval report, lineage pointer, license, and intended use.
 - Set `@previous` on every promotion so rollback is one alias move with no lookup.
 - Use safetensors for neural weights, native or ONNX formats for classical models, and refuse
   pickle uploads; convert legacy checkpoints in an isolated job.

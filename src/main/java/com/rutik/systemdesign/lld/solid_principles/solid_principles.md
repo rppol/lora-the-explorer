@@ -243,7 +243,7 @@ InvoiceService service = new InvoiceService(
 | ISP | `Notifier` split into `InvoiceNotifier` and `ScheduledNotifier` | A fake notifier implements one method, not three | SMS never has to stub scheduling |
 | DIP | `InvoiceService` takes `InvoiceRepository` in its constructor | Tests pass an in-memory repository and run in milliseconds | Moving from MySQL to PostgreSQL edits the composition root only |
 
-The cost is real and should be said out loud in an interview: one class became seven types (`InvoiceService`, `TaxPolicy`, three interfaces, and at least two implementations). That is worth it here because tax, storage and channels each change on a different schedule. For a 50-line internal script it would not be.
+The cost is real and should be said out loud in an interview: one class became eight types (`InvoiceService`, `TaxPolicy`, three interfaces, and three implementations). That is worth it here because tax, storage and channels each change on a different schedule. For a 50-line internal script it would not be.
 
 ### 6.3 Runnable examples
 

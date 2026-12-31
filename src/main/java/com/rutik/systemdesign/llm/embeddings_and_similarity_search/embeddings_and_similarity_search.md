@@ -44,14 +44,14 @@ For re-embedding and rebuilding a production index when the embedding model chan
 
 ### 4.1 Sentence Embeddings
 
-> **Dated snapshot (August 2026) — re-check the live leaderboard before quoting a rank.**
+> **Model snapshot (October 6, 2026)**
 > MTEB is not one static benchmark: it runs multiple boards (English v2, the multilingual
 > MMTEB/Multilingual leaderboard), and **v2 (2026) scores are not comparable to v1 scores** —
 > the retrieval task set and scoring changed. An "MTEB score" quoted without its board name
 > and version is close to meaningless, and the top of every board shifts month to month. The
-> models below are the current leaders as of this snapshot, not a permanent ranking.
+> models below illustrate different deployment and benchmark tradeoffs.
 
-**Current leaders (August 2026):**
+**Embedding models:**
 - **`gemini-embedding-2`** (Google, GA 2026-04-22): the Gemini API's embedding model; one
   model embeds text, image, audio and video, priced at $0.20/1M text tokens.
 - **Cohere `embed-v4`**: 65.2 on the original MTEB **English (v1)** board, ahead of OpenAI
@@ -101,7 +101,7 @@ Anchor text:   "The capital of France"
 Positive:      "Paris is the capital"   → PULL together
 Negative:      "Berlin is a great city" → PUSH apart
 
-Loss = -log[ exp(sim(anchor, pos)/τ) / Σ exp(sim(anchor, neg_i)/τ) ]
+Loss = -log[ exp(sim(anchor, pos)/τ) / (exp(sim(anchor, pos)/τ) + Σ_i exp(sim(anchor, neg_i)/τ)) ]
        (InfoNCE / NT-Xent loss, τ = temperature)
 ```
 
@@ -168,7 +168,7 @@ Train embeddings so that the first K dimensions already encode a good representa
 ```
 Full embedding: [d1, d2, ..., d1536]  (1536 dim, best quality)
 Truncated 512:  [d1, d2, ..., d512]   (512 dim, faster, ~2% quality drop)
-Truncated 64:   [d1, d2, ..., d64]    (64 dim, much faster, ~5% quality drop)
+Truncated 64:   [d1, d2, ..., d64]    (64 dim, about 90% of baseline quality)
 ```
 
 **Reading truncation in plain English.** "The model was trained so the important information lands in the earliest dimensions. That means you can chop the tail off a vector and still have a working embedding — no retraining, no second model."
@@ -200,7 +200,7 @@ Ordinary embeddings do not survive this. In a normal model, dimension 1400 is no
   (1536 -> 768) costs about 1 point, while the last (128 -> 64) costs several.
 ```
 
-**The decision this table drives.** 61 GB does not fit on a commodity 32 GB box; 10 GB does. Truncating 1536 -> 256 turns a multi-node sharded deployment into a single-server one and makes every distance computation 6x cheaper, for roughly 5% recall. That is why the standard production pattern is **two-stage**: search the 256-dim index for a top-100 shortlist, then rerank those 100 with the full 1536-dim vectors (or a cross-encoder). You pay small-index cost on the 10M-vector scan and full-precision quality on the 100 that matter.
+**The decision this table drives.** 61 GB does not fit on a commodity 32 GB box; 10 GB does. Truncating 1536 -> 256 turns a multi-node sharded deployment into a single-server one for the raw vectors (add index and process memory before you size it) and uses one sixth as many components per distance computation. The example retains about 95% of baseline quality. That is why the standard production pattern is **two-stage**: search the 256-dim index for a top-100 shortlist, then rerank those 100 with the full 1536-dim vectors (or a cross-encoder). You pay small-index cost on the 10M-vector scan and full-precision quality on the 100 that matter.
 
 **The trap.** Truncation is only safe *within a single model version*. Dimension ordering is a property of one training run — a new checkpoint's first 256 dimensions carry different information than the old one's, even at identical `D`. Truncating new vectors into an index built from old ones produces no error and no warning, just collapsed relevance. This is precisely the 31%-quality-drop war story in Section 14.
 
@@ -575,30 +575,30 @@ That last clause is where the recall loss lives. IVF is not approximating distan
 | `nprobe` | How many of those clusters to actually search. The recall dial |
 | `N / nlist` | Average vectors per cluster |
 | `nlist` (first term) | Every query must compare against all centroids first — a fixed floor cost |
-| `sqrt(N)` | The rule of thumb for choosing `nlist`. Balances the two terms |
+| `sqrt(N x nprobe)` | Value of `nlist` that balances the two terms at fixed `nprobe` |
 
 **Walk one example.** 1,000,000 vectors, `nlist = 1000` (= `sqrt(1,000,000)`), so ~1,000 vectors per cluster:
 
 ```
   brute force baseline: 1,000,000 distance computations per query
 
-  nprobe   centroid scan   cluster scan        total       fraction    speedup   recall*
+  nprobe   centroid scan   cluster scan        total       fraction      ratio   recall*
   ------   -------------   -----------------   ---------   --------    -------   -------
      1         1,000        1 x 1,000 = 1,000      2,000      0.20%       500x    ~70%
      5         1,000        5 x 1,000 = 5,000      6,000      0.60%       167x    ~88%
     10         1,000       10 x 1,000 = 10,000    11,000      1.10%        91x    ~95%
     50         1,000       50 x 1,000 = 50,000    51,000      5.10%        20x    ~99%
-  1000         1,000     1000 x 1,000 = 1,000,000  1,001,000  100%       1.0x     100%
+  1000         1,000     1000 x 1,000 = 1,000,000  1,001,000  100.1%     1.0x     100%
   ------   -------------   -----------------   ---------   --------    -------   -------
 
-  * The scan-cost columns are exact arithmetic. The recall column is an ILLUSTRATIVE
+  * The ratio column divides distance counts, not measured time.
+    Scan work estimates use the mean cluster size. The recall column is an illustrative
     shape only -- IVF recall is a property of the dataset and of how balanced k-means
     left the clusters, so no fixed recall belongs to a given nprobe. Measured anchor
     below.
 
   At a common production setting (nprobe=10 -- FAISS's own default is nprobe=1)
-  you touch 11,000 of 1,000,000 vectors
-  -- 1.1% of the corpus -- and still recover most of the true neighbors.
+  you scan about 10,000 corpus vectors and compare 1,000 centroids.
 ```
 
 **The measured anchor.** FAISS's SIFT1M benchmark (`benchs/bench_hnsw.py`, `IndexIVFFlat`
@@ -609,9 +609,9 @@ exactly what `nlist` changes: `nprobe=16` there touches ~0.1% of the corpus for 
 and `nprobe=256` touches ~1.6% for 98.6%. Same steep-then-flat curve, different `nprobe`
 axis — which is the whole reason `nprobe` must be quoted as a fraction of `nlist`.
 
-**Why recall climbs so steeply then flattens.** The true nearest neighbor is overwhelmingly likely to be in the single closest cluster, so a single probe already recovers most queries. Each extra cluster catches progressively rarer boundary cases, and both curves above show it: in the illustrative table 1 -> 10 buys 25 recall points for 5.5x the work while 10 -> 50 buys only 4 more for another 4.6x, and in FAISS's measurement nprobe 1 -> 16 buys 42 points while 64 -> 256 buys 4. That knee is why `nprobe = 1-10% of nlist` is the standard recommendation — past it you are paying linearly for diminishing returns and would be better served by HNSW.
+**Why recall climbs so steeply then flattens.** In the SIFT1M result, the first cluster contains the true nearest neighbor in about 41% of queries. More probes cover neighbors in other clusters. Each extra cluster catches progressively rarer boundary cases, and both curves above show it: in the illustrative table 1 -> 10 buys 25 recall points for 5.5x the work while 10 -> 50 buys only 4 more for another 4.6x, and in FAISS's measurement nprobe 1 -> 16 buys 42 points while 64 -> 256 buys 4. That knee is why `nprobe = 1-10% of nlist` is the standard recommendation — past it you are paying linearly for diminishing returns and would be better served by HNSW.
 
-**Why `nlist = sqrt(N)` is the sweet spot.** The two terms in the formula pull against each other. Large `nlist` means tiny clusters (cheap to scan) but a huge centroid scan on every query. Small `nlist` means a trivial centroid scan but enormous clusters. Setting `nlist = sqrt(N)` makes both terms equal to `sqrt(N)`, minimizing the total:
+**How to balance centroid and cluster work.** The two terms in the formula pull against each other. Large `nlist` means tiny clusters (cheap to scan) but a huge centroid scan on every query. Small `nlist` means a trivial centroid scan but enormous clusters. At fixed `nprobe`, both terms are equal at `nlist = sqrt(N x nprobe)`. For one probe, the minimum is at `sqrt(N)`.
 
 ```
   N = 1,000,000, nprobe = 1
@@ -625,7 +625,7 @@ Note the symmetry: overshooting and undershooting by 10x cost exactly the same. 
 
 ### Product Quantization (PQ)
 
-Compresses vectors from ~3KB (768 × float32) to ~96 bytes (24 × uint8):
+The example compresses a 3,072-byte vector to a 24-byte code before record IDs and index overhead.
 1. Split 768-dim vector into 24 subspaces of 32 dims each
 2. K-means cluster each subspace into 256 clusters
 3. Store only the cluster ID (1 byte) per subspace
@@ -944,7 +944,7 @@ flowchart LR
 ```
 
 **Infrastructure:**
-- 50M × 1024 × 4 bytes = 200GB RAM for flat index → too large
+- 50M x 1,024 x 4 bytes = 204.8 GB for flat vectors before index overhead
 - Used HNSW-PQ with 256-byte compressed vectors: 50M × 256 = 12.8GB
 - 4 Milvus nodes, 32GB RAM each, replicated
 - Query latency: HNSW 3ms + BM25 5ms + reranker 80ms = ~90ms end-to-end P99

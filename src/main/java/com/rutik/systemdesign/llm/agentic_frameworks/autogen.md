@@ -31,7 +31,7 @@ AutoGen 0.2 established the conversation-based paradigm and shipped as the `pyau
 
 **Conversable agents**: Every agent is a `ConversableAgent` — it can send and receive messages. The message is the universal interface: text, code, tool results, errors all flow as messages. This uniformity makes it easy to add new agent types without changing the framework.
 
-**UserProxyAgent as executor**: `UserProxyAgent` represents the "human" in the loop. With `human_input_mode="NEVER"`, it automatically executes code blocks in the assistant's messages and returns results. With `human_input_mode="ALWAYS"`, it prompts a real human. With `human_input_mode="TERMINATE"`, it prompts humans only when the assistant says "TERMINATE."
+**UserProxyAgent as executor**: `UserProxyAgent` represents the "human" in the loop. With `human_input_mode="NEVER"`, it automatically executes code blocks in the assistant's messages and returns results. With `human_input_mode="ALWAYS"`, it prompts a real human. In AutoGen 0.2, `human_input_mode="TERMINATE"` prompts a human when a message matches `is_termination_msg` or the agent reaches the auto-reply limit.
 
 **Termination conditions**: Without explicit termination, agents can loop forever. Termination mechanisms: (1) `max_consecutive_auto_reply` — stop after N auto-replies from UserProxyAgent; (2) `is_termination_msg` function — return True when a message matches a condition (e.g., contains "TASK_COMPLETE"); (3) `max_turns` — limit total conversation turns.
 
@@ -58,7 +58,7 @@ AutoGen 0.2 established the conversation-based paradigm and shipped as the `pyau
 |------|---------|---------|
 | `NEVER` | Full automation, no human input | Batch processing |
 | `ALWAYS` | Human approves every message | High-stakes decisions |
-| `TERMINATE` | Human consulted only when agent says "TERMINATE" | Interactive with safety check |
+| `TERMINATE` | Prompts a human on a termination match or at the auto-reply limit | Interactive with safety check |
 
 ### Code Execution Options
 
@@ -215,7 +215,6 @@ print(f"Turns: {len(chat_result.chat_history)}")
 
 ```python
 def is_done(message):
-    """Stop when assistant says DONE or provides a final answer."""
     content = message.get("content", "").lower()
     return (
         "terminate" in content or
@@ -225,7 +224,7 @@ def is_done(message):
 
 user_proxy = autogen.UserProxyAgent(
     name="user_proxy",
-    human_input_mode="TERMINATE",  # ask human only when agent says TERMINATE
+    human_input_mode="TERMINATE",
     is_termination_msg=is_done,
     max_consecutive_auto_reply=15,
     code_execution_config={"work_dir": "output", "use_docker": True}
@@ -428,11 +427,9 @@ Production incident: AutoGen agent with `use_docker=False` and `human_input_mode
 Without `max_consecutive_auto_reply` and `is_termination_msg`, agents can loop until API limits or context window is hit. Set both: `max_consecutive_auto_reply=10` as a hard cap, `is_termination_msg` for graceful termination. Default max_consecutive_auto_reply in AutoGen is also 10 but confirm this for your version.
 
 **Pitfall 3: Context window exhaustion in long conversations**
-Each message is appended to history. After 20 rounds of 500-token messages: 10K tokens of history in every LLM call. After 50 rounds: 25K tokens. With a 1M-token context window (gpt-6.2-sol: 1.05M): effectively unlimited, but costs grow linearly. Set `max_turns` or `max_consecutive_auto_reply` to cap this. For long-running automation: summarize conversation history at checkpoints.
+Each message adds to the history. After 20 rounds of 500-token messages, the history is 10K tokens. After 50 rounds, it is 25K tokens. A larger context window delays exhaustion. With full history on every call and uncached prices, cumulative history cost grows quadratically. Set `max_turns` or `max_consecutive_auto_reply` to limit the run. For long-running automation, summarize history at checkpoints.
 
 **What this actually says.** "History size grows linearly with rounds, but the money you spend on it grows quadratically, because every round re-sends every earlier round."
-
-That distinction is the one the sentence above glosses. "Costs grow linearly" is true of the cost *of round `r`*; it is not true of the conversation total, which is a sum of a growing series.
 
 | Symbol | What it is |
 |--------|------------|
@@ -440,7 +437,7 @@ That distinction is the one the sentence above glosses. "Costs grow linearly" is
 | `t` | Tokens per message, 500 here |
 | `r x t` | History resent as input on the next call — linear in `r` |
 | `sum r x t` | Tokens paid across the whole conversation, roughly `t x r^2 / 2` |
-| `max_consecutive_auto_reply` | The cap that bounds `r`, and therefore bounds the square |
+| `max_consecutive_auto_reply` | Cap on consecutive automatic replies. A human reply resets the count |
 
 **Walk one example.** Per-call history against cumulative spend, at gpt-6.2-sol's $2/M input:
 
@@ -451,8 +448,8 @@ That distinction is the one the sentence above glosses. "Costs grow linearly" is
      50          25,000 tok         $0.050                 $1.28
 
   ratio 50 rounds vs 20 rounds
-    per-call    0.050 / 0.020   =  2.5x     (linear, as the text says)
-    cumulative  1.28  / 0.21    =  6.1x     (quadratic, what you are billed)
+    per-call    0.050 / 0.020   =  2.5x     (linear)
+    cumulative  1.28  / 0.21    =  6.1x     (quadratic)
 ```
 
 Going from 20 rounds to 50 is 2.5× the messages but 6× the money. This is why
@@ -477,7 +474,7 @@ is_termination_msg=lambda msg: msg.get("content", "").rstrip().endswith(SENTINEL
 ```
 
 **Pitfall 5: Non-deterministic speaker selection**
-`speaker_selection_method="auto"` uses an LLM to decide who speaks next. This can produce unexpected routing: the manager picks the wrong specialist, causing repeated back-and-forth. For predictable workflows: use `speaker_selection_method="round_robin"` or `"random"`.
+`speaker_selection_method="auto"` uses an LLM to decide who speaks next. This can produce unexpected routing: the manager picks the wrong specialist, causing repeated back-and-forth. For predictable workflows: use `speaker_selection_method="round_robin"`.
 
 **Pitfall 6: Missing error handling in code execution**
 Code that raises uncaught exceptions returns a stack trace to the LLM. Most models handle this well and retry. But if the error is in a dependency (network timeout, file not found), the agent may retry the wrong part. Add explicit error handling in tool implementations and test code execution independently.
@@ -515,8 +512,8 @@ AutoGen is a multi-agent framework from Microsoft Research where agents coordina
 `ConversableAgent` is the base class — any agent that can send and receive messages. `AssistantAgent` is a `ConversableAgent` with an LLM backend; it generates responses using an LLM. `UserProxyAgent` is a `ConversableAgent` that represents a human or automated executor — it can execute code, prompt real humans, or auto-reply based on configuration. The two-agent pattern (AssistantAgent + UserProxyAgent) is AutoGen's fundamental building block: assistant generates code, user_proxy executes it and returns results.
 
 **Q: What are the human_input_mode options and when do you use each?**
-**Short:** `NEVER` fully automates, `ALWAYS` requires approval on every message, and `TERMINATE` asks a human only after the assistant signals done.
-Three modes: `NEVER` — fully automated, user_proxy never prompts a human; suitable for batch processing or fully trusted tasks; `ALWAYS` — requires human approval for every message; suitable for high-stakes decisions (deploying code, sending emails); `TERMINATE` — automated until the assistant says a termination phrase (e.g., "TERMINATE"), then prompts a human to review the result; suitable for interactive tasks where you want human sign-off on the final output. For production automation: `NEVER` with Docker code execution and a well-defined termination condition.
+**Short:** `NEVER` skips human input, `ALWAYS` prompts on every message, and `TERMINATE` prompts on a termination match or at the auto-reply limit.
+Three modes: `NEVER` — fully automated, user_proxy never prompts a human; suitable for batch processing or fully trusted tasks; `ALWAYS` — requires human approval for every message; suitable for high-stakes decisions (deploying code, sending emails); `TERMINATE` — prompts a human when a message matches `is_termination_msg` or the agent reaches the auto-reply limit; suitable for interactive tasks where you want human sign-off on the final output. For production automation: `NEVER` with Docker code execution and a well-defined termination condition.
 
 **Q: How do you implement a GroupChat and what is the speaker_selection_method?**
 **Short:** `GroupChatManager` picks the next speaker via `round_robin`, `random`, or an LLM-driven `auto` selection.
@@ -532,7 +529,7 @@ When `UserProxyAgent` executes code that raises an exception, it captures the fu
 
 **Q: How do you control conversation costs in AutoGen?**
 **Short:** Cap `max_consecutive_auto_reply` and `GroupChat` turns, add a custom termination check, and stop the run when tracked token spend hits a dollar budget.
-Four levers: (1) `max_consecutive_auto_reply` — hard cap on auto-replies; set to 10-15 for most tasks; (2) `max_turns` in GroupChat — total turns across all agents; (3) Custom `is_termination_msg` — stop immediately when task is complete; (4) Token counting: track `llm_output["usage"]` from each LLM call; terminate when budget exceeded. Concrete: at gpt-6.2-sol's $2/1M input and $10/1M output, a 20-turn code generation conversation with 1K tokens/turn costs about $0.60 — $0.20 of output plus about $0.42 for the ~210K tokens of history re-sent as input. Set a $1 per run hard limit via budget tracking.
+Four levers: (1) `max_consecutive_auto_reply` — hard cap on auto-replies; set to 10-15 for most tasks; (2) `max_round` in GroupChat — total turns across all agents; (3) Custom `is_termination_msg` — stop immediately when task is complete; (4) Token counting: track `llm_output["usage"]` from each LLM call; terminate when budget exceeded. Concrete: at gpt-6.2-sol's $2/1M input and $10/1M output, a 20-turn code generation conversation with 1K tokens/turn costs about $0.60 — $0.20 of output plus about $0.42 for the ~210K tokens of history re-sent as input. Set a $1 per run hard limit via budget tracking.
 
 **Q: What are nested chats and when do you use them?**
 **Short:** A nested chat lets one agent spawn an encapsulated sub-conversation between another agent pair to handle a complex sub-task.
@@ -571,7 +568,7 @@ Common failures: (1) Early termination — agent says "TERMINATE" before task is
 
 **Q: How do you handle conversation divergence in multi-agent AutoGen systems?**
 **Short:** Bound rounds with termination callbacks and `max_consecutive_auto_reply`, then inject a summarize-and-conclude message at token thresholds.
-Set explicit termination conditions using is_termination_msg callbacks, maximum round limits (max_consecutive_auto_reply), and conversation summarization at checkpoints. Without these, agents can loop indefinitely in polite disagreements or tangential discussions. Monitor token consumption per round and inject a "summarize and conclude" message when budget thresholds are hit.
+Set explicit termination conditions using is_termination_msg callbacks, total round limits and limits on consecutive automatic replies, and conversation summarization at checkpoints. Without these, agents can loop indefinitely in polite disagreements or tangential discussions. Monitor token consumption per round and inject a "summarize and conclude" message when budget thresholds are hit.
 
 **Q: How does AutoGen's code execution sandbox work and what are its security implications?**
 **Short:** Docker isolates execution by default; harden it with read-only mounts, resource limits, and no network, and never use the local executor in production.
@@ -595,7 +592,7 @@ Microsoft's own migration guide frames it in two tiers: single-agent migration i
 4. **Use specific system messages** — "You are a Python security engineer specializing in input validation" outperforms "You are helpful."
 5. **Test with `human_input_mode="ALWAYS"` first** — watch the conversation before automating.
 6. **Log conversation history** — store `chat_result.chat_history` to a database for debugging and cost tracking.
-7. **Use `max_turns` in GroupChat** — prevents runaway conversations.
+7. **Use `max_round` in GroupChat** — prevents runaway conversations.
 8. **Separate code generation from code validation** — a Coder agent writes, a QA agent tests; specialization improves quality.
 9. **Mount data as read-only volumes** — Docker containers should have read-only access to input data.
 10. **Track cost per conversation** — sum token counts from `chat_result.cost` or implement custom tracking.
@@ -696,9 +693,9 @@ Key finding: 73% of code generations have at least one error (import errors, SQL
 | Symbol | What it is |
 |--------|------------|
 | `f` | Fraction of generations with at least one error on the first run, 0.73 |
-| `c` | Fraction of those errors the execute-and-feedback loop repairs, 0.87 |
-| `f x (1 - c)` | Residual failure rate — errors that survive the loop and reach a human |
-| `1 - f x (1 - c)` | Effective success rate the analyst experiences |
+| `c` | Fraction of first-run failures repaired within three turns, 0.87 |
+| `f x (1 - c)` | Fraction still failing after three turns |
+| `1 - f x (1 - c)` | Fraction successful by turn three |
 
 **Walk one example.** Follow 100 generated scripts through the loop:
 
@@ -709,16 +706,16 @@ Key finding: 73% of code generations have at least one error (import errors, SQL
 
   of the 73 that errored
     self-corrected within 3 turns   73 x 0.87         =  63.5
-    still broken after the loop     73 x 0.13         =   9.5
+    still broken after 3 turns     73 x 0.13         =   9.5
 
-  effective success   27 + 63.5                       =  90.5 per 100
+  success by turn 3   27 + 63.5                       =  90.5 per 100
   residual failure    f x (1 - c) = 0.73 x 0.13       =   9.5%
 ```
 
 The table's 94% completion sits a little above this 90.5%, because some of the remaining
 9.5 recover on turns beyond the third rather than stopping dead. Either way the headline
 holds: a 73% first-run error rate — which sounds like an unusable system — becomes a ~90%
-success rate purely because the agent can execute and read its own traceback.
+success rate by turn three in this example.
 
 **Why `1 - c` is the term to attack.** Improving the model so `f` drops from 0.73 to 0.60
 moves residual failure from 9.5% to 7.8%. Improving the feedback loop so `c` rises from 0.87

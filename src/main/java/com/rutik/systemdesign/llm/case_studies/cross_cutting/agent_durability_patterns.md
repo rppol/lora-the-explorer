@@ -20,7 +20,7 @@ Durability is especially critical — and qualitatively different from ordinary 
 
 **Mental model**: Think of a checkpoint store as a flight data recorder for agent execution. After every tool call, the agent's full state — messages, tool call history, accumulated outputs — is written to durable storage. On restart, the agent reads the recorder, fast-forwards through already-committed steps (skipping the actual tool execution for write steps that carry cached results), and picks up exactly where it left off.
 
-**Why it matters**: A 2-hour SWE agent run on a mid-tier frontier model costs roughly $4–8 in LLM tokens plus any tool API costs — at Claude Sonnet 5's July 2026 list price of $3/M input and $15/M output, that is on the order of a million cached-and-reread input tokens plus a few hundred thousand output tokens across 50 turns. A non-durable agent that fails at step 48 of 50 throws away nearly all of that and starts over. With durability, the same failure costs one checkpoint-save latency (5ms) and resumes in under 1 second.
+**Why it matters**: A 2-hour SWE agent run on a mid-tier frontier model costs roughly $4–8 in LLM tokens plus any tool API costs — at Claude Sonnet 5's list price of $2/M input and $10/M output, that is on the order of a million cached-and-reread input tokens plus a few hundred thousand output tokens across 50 turns. A non-durable agent that fails at step 48 of 50 throws away nearly all of that and starts over. With durability, the same failure costs one checkpoint-save latency (5ms) and resumes in under 1 second.
 
 **Key insight**: Checkpoint granularity and idempotency are separable concerns. Checkpoint granularity controls recovery point precision (every step vs every N steps). Idempotency controls whether replayed write operations cause duplicate side effects. You can have fine-grained checkpoints with no idempotency (reads-only agent, safe to re-execute) or coarse-grained checkpoints with full idempotency (write-heavy agent where re-execution is too expensive). A production SWE agent needs both.
 
@@ -28,9 +28,9 @@ Durability is especially critical — and qualitatively different from ordinary 
 
 ## 3. Core Principles
 
-**Checkpoint at every tool call boundary**: Save agent state to durable storage after every successful tool call completion, before issuing the next LLM inference. The tool call boundary is the natural unit of atomic progress — a tool call either completes and its result is recorded, or it does not complete and the next run will re-execute it.
+**Checkpoint at every tool call boundary.** Save progress after the tool returns and before the next inference call. A crash after a write but before its result is saved can leave an external effect without a saved record.
 
-**Idempotency keys prevent duplicate side effects on replay**: Every write-side-effect tool call must carry an idempotency key — a deterministic, content-addressable identifier (typically SHA-256 of the logical operation parameters). On replay, the idempotency key lookup returns the cached result instead of re-executing the operation. The caller assigns the key, not the tool — the caller knows the semantic identity of the operation.
+**Idempotency keys.** Send a stable operation key to the service that performs a write. The service must deduplicate the operation. The local cache can reuse recorded results, but a crash between the write and the cache update can leave it empty.
 
 **Distinguish read-only tools from write tools**: Read-only tools (grep, file read, web fetch, code search) are always safe to replay without an idempotency key. Write tools (file edit, git commit, email send, API POST) require idempotency keys. In a typical 50-tool-call SWE agent, approximately 47 calls are read-only and 3 are write operations — only those 3 need idempotency tracking.
 
@@ -404,6 +404,9 @@ class DurableAgentRunner:
                 idempotency_key=idempotency_key,
             )
 
+            if result.error is not None:
+                raise RuntimeError(f"Tool {tool_call.name} failed: {result.error}")
+
             state.tool_calls_made.append(
                 ToolCall(
                     tool_name=tool_call.name,
@@ -419,7 +422,6 @@ class DurableAgentRunner:
             )
             state.current_step += 1
 
-            # Checkpoint after every successful tool call — cost: ~5ms
             await self._store.save(self._thread_id, state)
 
 
@@ -459,9 +461,11 @@ class IdempotentToolExecutor:
                 # Cache hit: return stored result, do NOT re-execute the tool
                 return ToolResult(value=json.loads(cached))
 
-        # Cache miss or read-only tool: execute normally
+        # Cache miss or read-only tool: execute normally.
+        # Write tools must accept idempotency_key and pass it to a service that deduplicates on it.
+        extra = {} if idempotency_key is None else {"idempotency_key": idempotency_key}
         try:
-            value = await self._tools[tool_name](**args)
+            value = await self._tools[tool_name](**args, **extra)
             result = ToolResult(value=value)
         except Exception as exc:
             result = ToolResult(value=None, error=str(exc))
@@ -522,7 +526,7 @@ class IdempotentToolExecutor:
 | Checkpoint Every Step | Checkpoint Every N Steps |
 |-----------------------|--------------------------|
 | Recovery starts at last step | Recovery loses up to N-1 steps |
-| 5ms overhead per tool call | N * 5ms amortized (lower overhead) |
+| 5ms overhead per tool call | 5 ms / N amortized per tool call |
 | 50 checkpoints for 50 tool calls | 5–10 checkpoints for 50 tool calls |
 | Safe for write-heavy agents | Risky: may re-execute write tools |
 | Recommended for production | Acceptable only for read-only agents |
@@ -570,7 +574,7 @@ A code analysis agent stored the full content of every file it read in the messa
 
 **Pitfall 3 — Non-deterministic replay causing Temporal NondeterminismError**
 
-A Temporal-based research agent used `datetime.now()` inside the workflow function to timestamp each tool call result. On worker restart, Temporal replayed the workflow history, but `datetime.now()` returned the current time rather than the original timestamp, producing a different event sequence. Temporal detected the mismatch between replayed events and the stored history and raised `NondeterminismError`, permanently blocking the workflow. The fix is fundamental: never call side-effectful functions (`datetime.now()`, `uuid.uuid4()`, `random.random()`) directly inside Temporal workflow functions. Pass timestamps as explicit activity parameters, or use Temporal's `workflow.now()` which is deterministic in replay. The same principle applies to any nondeterminism: network calls, file reads, and random number generation must all happen inside activities, not the workflow function.
+Suppose a workflow checks `datetime.now()` against a deadline and schedules an activity only before that deadline. A replay after the deadline skips the activity that the history records, so Temporal detects a command mismatch. Use `workflow.now()` for a replay-safe clock.
 
 **Pitfall 4 — Double-side-effects from missing idempotency keys on email send**
 
@@ -622,7 +626,7 @@ Poll for an interrupt flag between every tool call — not between LLM inference
 Define a static registry (`WRITE_SIDE_EFFECT_TOOLS = frozenset({"git_commit", "file_write", "send_email", ...})`) and check membership at the `DurableAgentRunner` level before executing the tool. Alternatively, annotate tools with a metadata field: `tool.metadata["idempotent"] = False`. The framework checks this annotation and automatically generates an idempotency key for any non-idempotent tool. Read-only tools (grep, file read, web fetch, code search, git log) are always safe to re-execute and do not need idempotency keys — re-executing a grep has no side effect. The classification should be conservative: when in doubt, treat a tool as write-side-effect and assign an idempotency key.
 
 **Q: What causes Temporal NondeterminismError and how do you prevent it?**
-Temporal NondeterminismError occurs when the workflow function produces a different sequence of commands during replay than it did during original execution. This happens when workflow code directly calls side-effectful functions: `datetime.now()`, `uuid.uuid4()`, `random.random()`, or any I/O operation. During replay, Temporal executes the workflow function again but the timestamps differ, the UUIDs differ, or the I/O returns different values — so the command sequence diverges from stored history. Prevention: all nondeterminism must live inside activities (decorated with `@activity.defn`), not inside the `@workflow.run` function. For timestamps: pass `workflow.now()` (deterministic). For random values: generate in an activity and pass as a result. For external reads: wrap in an activity even if the read is cheap.
+Temporal raises a nondeterminism error when replay produces a different command sequence from the stored history. For example, if a local timestamp selects whether to schedule an activity, a changed timestamp can skip a command recorded earlier. Use `workflow.now()` inside the workflow, and put external I/O in activities.
 
 **Q: How do you manage checkpoint state schema evolution when the agent code changes between runs?**
 Use a `schema_version` field in the checkpoint JSON. On load, check the version and apply migration logic if needed: `if state.schema_version < CURRENT_VERSION: state = migrate(state)`. For backward compatibility: add new fields with default values in `from_json` using `d.get("new_field", default)` — this handles checkpoints written before the field existed. For breaking changes (field renamed, type changed): increment `schema_version` and write a migration function. In Temporal, guard the changed branch with the patch API — `if workflow.patched("add-retry-budget"): ... else: ...` in the Python SDK, or `Workflow.getVersion()` in Java and Go — which lets in-flight workflows continue on the old code path while new workflows take the new one, with the decision recorded in the event history for deterministic replay. Once no old-version workflows remain, swap `patched` for `deprecate_patch` and then delete the branch.
@@ -640,7 +644,7 @@ Test three layers: the checkpoint store's save/load roundtrip, a simulated mid-r
 After a high-stakes tool call (e.g., `create_pull_request`, `deploy_to_production`), transition the agent to `status="awaiting_approval"` and save the checkpoint. The agent halts. An external system (webhook, email, Slack) notifies the human reviewer with the proposed action. The human approves or rejects via a UI that calls a resume endpoint. The resume endpoint loads the checkpoint, sets an `approval_granted` flag in state, and re-instantiates the `DurableAgentRunner` which continues past the approval gate. In Temporal, this is a workflow signal: the workflow waits on `await workflow.wait_condition(lambda: self._approved)`, and the human approval system sends a `approve` signal to the workflow ID. The Temporal approach is more reliable because the signal delivery is guaranteed even if the worker restarts while waiting.
 
 **Q: What happens to the idempotency key cache if the agent task is retried after the 24-hour TTL expires?**
-After 24 hours, the Redis idempotency cache entries expire. If the same `thread_id` is resumed after 24 hours, the write-side-effect tools will re-execute because the idempotency cache is empty. Whether this is correct depends on the task: for a git commit, re-executing after 24 hours may create a duplicate commit (if the first commit is already in the remote). The mitigation: store idempotency keys persistently in the checkpoint state itself (the `state.idempotency_keys` dict), not only in Redis. On resume, pre-populate the Redis cache from `state.idempotency_keys` before executing any tool calls. This makes the idempotency cache durable across both process restarts and Redis evictions, with Redis serving only as a fast lookup layer.
+After 24 hours, the Redis entries expire. Saved steps still do not run again, because `run()` skips any `step_key` found in `state.idempotency_keys`, which lives in the checkpoint. A write that ran before its result was saved has no record in either place. Only the service that performed the write can stop a duplicate, so send it the idempotency key and check that its deduplication window covers your longest resume delay.
 
 **Q: How do you handle partial tool call failures — e.g., a tool that writes 10 files but fails on file 7?**
 Design write tools to be atomic or to report partial completion. For file-writing tools: either write all files in a single transaction (atomic) or write files one at a time and return a `PartialResult` that lists successfully written files. The `DurableAgentRunner` records the `PartialResult` in the checkpoint. On retry (manual or automatic), the agent issues the tool call again with the same idempotency key, but the idempotency cache returns the `PartialResult` — the agent can inspect which files were written and issue targeted retry calls for the remaining files. The key principle: partial results are better than treating a partial failure as a total failure. Record what succeeded so retry logic can be incremental.
