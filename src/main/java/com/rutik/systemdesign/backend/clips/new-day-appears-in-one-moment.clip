@@ -1,0 +1,67 @@
+# Batch job output: how do readers never see half a day?
+writer backend-z2
+page backend/batch_processing_and_scheduling/batch_processing_and_scheduling.md
+stage 36 40 10
+R user 18,32.5 blue h=30
+rt text 18,35.5 "report"
+J gear 32,4 blue h=30
+jt text 25,3 "nightly job"
+L cells 18,22 grey "old old old" side=70 tall=24 "live table: day 24"
+S cells 18,10 grey hidden "_ _ _" side=70 tall=24 below "staging table"
+seen text 18,37.3 ""
+s text 18,39 ""
+example 24 the day that the job rebuilds
+
+> A report reads the live table. The job must write day 24 again.
+quote Readers see the old day or the new day, never a half-written one.
+send R L "read" blue
+then set seen "sees: 3 old"
+
+> Wrong: the job deletes and refills in place, with no transaction.
+quote in one transaction
+example 1 2 3 the three parts of the day
+set seen ""
+send J L "delete" red
+then set L[0..2] ""
+then send J L "write" blue
+then set L[0] "new"
+paint L[0] green
+
+> The report reads now and gets a third of the day. No error tells it.
+quote never a half-written one
+send R L "read" blue
+then set seen "sees: 1 of 3 parts"
+then paint R red
+
+> Start again. Now the job writes into a second table, called staging.
+quote write to `table_staging`, then rename or swap a partition
+paint R blue
+set seen ""
+set L[0..2] "old"
+paint L[0..2] grey
+show S
+then send J S "write" blue
+then set S[0..2] "new"
+paint S[0..2] green
+
+> While the job works, the report still reads the complete old day.
+quote readers never see partial data
+send R L "read" blue
+then set seen "sees: 3 old"
+
+> One commit swaps the day in. All three parts change at the same moment.
+quote then rename or swap a partition
+set seen ""
+send S L "commit" green
+then set L[0..2] "new"
+paint L[0..2] green
+set S[0..2] ""
+paint S[0..2] grey
+dim S
+then set s "one commit: swap"
+
+> The next read gets the whole new day. Old or new, never half.
+quote Readers see the old day or the new day, never a half-written one.
+send R L "read" blue
+then set seen "sees: 3 new"
+set s "one commit: old day, then new day. never half"

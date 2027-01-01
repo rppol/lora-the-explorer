@@ -1,0 +1,78 @@
+# Why does a DEGRADED gateway still report the app as UP?
+writer spring-z3
+page spring/spring_boot_actuator/spring_boot_actuator.md
+stage 36 40 10
+h1 text 6,2.4 "parts"
+h2 text 22,2.4 "known words"
+J cells 22,14 grey "_|_|_|_" side=130 tall=28
+N cells 22,14 grey hidden "_|_|_|_|_" side=130 tall=28
+a value 5,8 green "UP"
+b value 5,13 green "UP"
+c value 6,21 orange "DEGRADED"
+r value 22,28 green hidden "UP"
+r2 value 22,28 orange hidden "DEGRADED"
+U user 32,28 blue h=34
+UL text 32,31.4 "monitor"
+n text 10,28 ""
+example 1 2 parts of this app report UP
+o1 text 1.2,35 left ""
+lg text 1.2,36.8 left "green: UP, orange: DEGRADED"
+lg2 text 1.2,38.6 left "worst first: the top word wins"
+set J[0] "DOWN"
+set J[1] "OUT_OF_SERVICE"
+set J[2] "UP"
+set J[3] "UNKNOWN"
+set N[0] "DOWN"
+set N[1] "OUT_OF_SERVICE"
+set N[2] "DEGRADED"
+set N[3] "UP"
+set N[4] "UNKNOWN"
+
+> 2 parts say UP, and the payment gateway says DEGRADED.
+quote a degraded gateway aggregates as UP
+expect 2 a+b green
+
+> The roll-up looks for each word in its list of known words.
+quote the aggregator FILTERS OUT the custom DEGRADED status entirely
+move a 8,15.6
+move b 32,15.6
+then paint J[2] green
+
+> DEGRADED has no place in the list, so it is thrown away.
+quote FILTERS OUT the custom DEGRADED status
+move c 8,25
+then dim c
+set n "not in the list"
+
+> The worst of what is left is UP, and that goes to the monitor.
+quote a degraded gateway aggregates as UP
+set n ""
+show r
+then move r 25,28
+then set o1 "default list: the app reports UP"
+expect 1 r green
+
+> Start again with DEGRADED in the list, between OUT_OF_SERVICE and UP.
+quote management.endpoint.health.status.order=DOWN,OUT_OF_SERVICE,DEGRADED,UP,UNKNOWN
+hide r+J+a+b+c
+set o1 ""
+move a 5,8
+move b 5,13
+move c 6,21
+move r 22,28
+show N
+then show a+b+c
+
+> Now each word finds its place, and DEGRADED ranks above UP.
+quote management.endpoint.health.status.order=DOWN,OUT_OF_SERVICE,DEGRADED,UP,UNKNOWN
+move a 8,17.2
+move b 32,17.2
+move c 8,14
+then paint N[2] orange
+
+> The app reports DEGRADED, and the gateway problem is visible.
+quote while staying visible in the payload
+show r2
+then move r2 23.5,28
+then set o1 "with DEGRADED listed: DEGRADED. Before: UP"
+expect 1 r2 orange

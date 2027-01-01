@@ -95,6 +95,8 @@ happened.
 mobile network will fail. Large transfers are split into independently retryable parts so a
 dropped connection costs one part, not the whole file.
 
+<!-- clip big-file-in-parts -->
+
 **Keys are server-generated and immutable.** The server chooses the object key (usually from
 an asset ID or a content hash), and the bytes under a key never change. A retried processing step
 may write the same bytes to the same key again. New content gets a new key. Immutability makes CDN caching trivially correct and makes "which version is this?"

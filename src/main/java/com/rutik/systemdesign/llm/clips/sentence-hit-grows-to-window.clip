@@ -1,0 +1,58 @@
+# Sentence window: why read more than the search matched?
+writer llm-z1
+page llm/advanced_rag/advanced_rag.md
+stage 1 9 50
+s cells 1,1.35 grey "1 2 3 4 5 6 7 8 9" side=34 "sentences of one document"
+i cells 1,2.6 grey hidden "_ _ _ _ _ _ _ _ _" side=34 tall=14 "index: one vector per sentence"
+q dot 1,4.2 gold hidden "question"
+hit cells 1,1.35 gold hidden "5" side=34
+w cells 1,1.35 purple hidden "3 4 5 6 7" side=34
+m robot 1,6.9 purple h=34 "model"
+t1 text 1.1,8.6 ""
+u user 0.65,8.6 blue h=34 "user"
+
+> Each sentence of a document has its own entry in the search index.
+quote Index: sentence-level embeddings
+example 1 2 3 4 5 6 7 8 9 sentence numbers in this example
+show i from s
+then paint i[0..8] blue
+
+> The question is compared with the entries and lands on sentence 5.
+quote ANN search returns top-K sentences
+show q from u
+then link q i[0..8] "" plain
+then paint i[4] gold
+paint s[4] gold
+
+> Alone, sentence 5 says "It resets hourly". The model cannot tell what resets.
+quote precision of sentence-level retrieval
+example 5 the hit sentence in this example
+unlink q i[0..8]
+hide q
+then show hit from i[4]
+then move hit 1,4.6
+then send hit m "it?" gold
+then set t1 "'It resets hourly.' What resets?"
+
+> Go back. The window takes two sentences on the left and two on the right.
+quote fetch surrounding ±2 sentences (window)
+math 2 + 1 + 2 = 5
+hide hit
+set t1 ""
+paint s[2..3] purple
+paint s[5..6] purple
+expect 4 s[2..3]+s[5..6] purple
+
+> The model gets all 5. Sentence 3 names the thing: the API quota.
+quote Use expanded window as LLM context
+example 3 the sentence that names the subject
+show w from i[4]
+then move w 1,4.8
+then send w m "5 sentences" purple
+then set t1 "sentence 3: 'The API has a quota.'"
+
+> The search stayed exact, and the model had the text around the hit.
+quote precision of sentence-level retrieval + context of paragraph-level chunks
+send m u "answer" green
+then set t1 "searched: 1 sentence. Read: 5 sentences."
+math 1 + 2 + 2 = 5

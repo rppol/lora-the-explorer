@@ -588,6 +588,8 @@ Choosing between them is a syscall-interception-vs-virtualization tradeoff, not 
 
 The practical guidance for a platform team: gVisor first, because its overhead is closer to native and it covers the overwhelming majority of "I don't trust this container's code" cases; escalate to Kata only for the workloads whose compliance or threat model requires a real hypervisor boundary, the same "escalate on justified request" pattern as the rung ladder itself.
 
+<!-- clip syscall-stops-at-the-sentry -->
+
 ### 4.8 Migrating a tenant between rungs
 
 Rung placement is not permanent — a namespace tenant that starts shipping their own operator, or a node-pool tenant whose workload turns out to need cluster-admin semantics, escalates without a service rewrite. The migration path differs by direction because the rungs are not nested supersets of each other in every dimension (§2's isolation-gap table: vCluster and node-pool close *different* gaps, so "upgrading" from one to the other is not strictly linear).

@@ -1,0 +1,73 @@
+# G-Counter: why may messages come in any order, even twice?
+writer database-z2
+page database/consistency_models_and_consensus/consistency_models_and_consensus.md
+stage 36 33 10
+example 6 the second node adds one too
+math 5 + 4 + 2 = 11
+math 6 + 4 + 2 = 12
+A server 8,4 blue h=30 "" ""
+An text 8,6.8 "node A"
+B server 28,4 purple h=30 "" ""
+Bn text 28,6.8 "node B"
+ha text 8,8.6 "A     B     C"
+hb text 28,8.6 "A     B     C"
+a cells 8,11.5 grey "5 3 2" side=30 tall=24
+b cells 28,11.5 grey "5 3 2" side=30 tall=24
+ma cells 8,11.5 blue hidden "6 3 2" side=30 tall=24
+mb cells 28,11.5 purple hidden "5 4 2" side=30 tall=24
+sa text 8,26 ""
+sb text 28,26 ""
+n text 18,29 "one box for each node: its own count"
+g text 18,31.6 "green: the larger number, kept"
+
+> 3 nodes count together. A and B each keep all 3 boxes: A, B and C.
+quote Each node maintains a vector where index i = count incremented on node i
+expect 1 a grey "5"
+
+> B counts one more. It raises only its own box, from 3 to 4.
+quote Node B vector: [5, 4, 2]  (node B incremented once more)
+paint b[1] orange
+then set b[1] "4"
+
+> A counts one more at the same time, in its own box: 5 becomes 6.
+quote Node A vector: [5, 3, 2]
+paint a[0] orange
+then set a[0] "6"
+
+> Each sends its boxes to the other. The two messages cross on the way.
+quote concurrent updates from multiple replicas can always be merged without conflict
+paint a[0] grey
+paint b[1] grey
+show ma
+show mb
+then move ma 28,18
+then move mb 8,18
+
+> Each compares box by box and keeps the larger number: 6, 4, 2.
+quote Merge (element-wise max)
+paint mb[1] green
+then set a[1] "4"
+paint a[1] green
+then paint ma[0] green
+then set b[0] "6"
+paint b[0] green
+expect 1 a green "4"
+expect 1 b green "6"
+
+> A's message comes to B a second time. The larger numbers do not change.
+quote idempotent (A merge A = A)
+hide ma+mb
+paint ma[0] blue
+paint a[1] grey
+paint b[0] grey
+move ma 8,18
+then show ma
+then move ma 28,18
+then paint b[0..2] green
+
+> Both add their boxes: 12 on each side. Any order, any repeats, one result.
+quote merge is commutative (A merge B = B merge A)
+hide ma
+set sa "6 + 4 + 2 = 12"
+set sb "6 + 4 + 2 = 12"
+paint a[0..2] green

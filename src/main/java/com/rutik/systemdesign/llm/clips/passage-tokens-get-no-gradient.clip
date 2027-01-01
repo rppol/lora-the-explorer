@@ -1,0 +1,68 @@
+# Search agents: which tokens may learn from the reward?
+writer llm-z1
+page llm/advanced_rag/agentic_rag.md
+stage 1 8 50
+m robot 0.667,1.4 purple h=34 "model"
+r books 1.31,1.4 h=34 "retriever"
+a cells 0.6,2.5 blue hidden "think" side=47
+b cells 0.7333,2.5 blue hidden "search" side=47
+p cells 1,2.5 orange hidden "Wikipedia" side=141
+c cells 1.2667,2.5 blue hidden "answer" side=47
+e cells 1.4,2.5 blue hidden "Paris" side=47
+tp text 1,3.15 ""
+k cells 1,4 grey hidden "1 1 0 0 0 1 1" side=47 tall=22
+tk text 1,3.45 ""
+rw value 1,5.9 gold hidden "reward"
+em1 text 1,6.9 ""
+em2 text 1,7.4 ""
+
+> The model writes its tokens into one row: first it thinks, then it searches.
+quote <think> need birthplace </think> <search> X founder </search>
+show a from m
+then show b from m
+
+> At the end of the search tag it pauses, and the query goes to the retriever.
+quote Generation pauses at `</search>`
+send b r "query" blue
+
+> The passage slides into the same row. The search wrote it, not the model.
+quote The passages inside `<information>` are written by the environment, not the policy
+quote Wikipedia passage text, 300 tokens
+show p from r
+then set tp "orange: passage, 300 tokens"
+
+> The model writes on and answers. The answer is right, so a reward arrives.
+quote Reward is exact match on the extracted answer only
+show c from m
+then show e from m
+then show rw from e
+
+> With no mask, the reward trains every token: the model learns to copy Wikipedia.
+quote the gradient pushes it to imitate Wikipedia
+set tp ""
+send rw a+b+c+e "+" gold
+send rw p "+" gold
+then paint p[0] red
+
+> Start again with a mask: 1 for each token of the model, 0 for the passage.
+quote mask = 1: policy wrote it, gets the advantage     mask = 0: environment wrote it, no gradient
+paint p[0] orange
+then show k
+then paint k[0..1] green
+paint k[5..6] green
+paint k[2..4] red
+set tk "loss mask"
+
+> The reward passes a 1 and stops at a 0. Only the model's own words learn.
+quote they must not enter the policy-gradient loss
+send rw k[0..1] "+" gold
+send rw k[5..6] "+" gold
+send rw k[2..4] "+" gold
+then send k[0] a "+" gold
+send k[1] b "+" gold
+send k[5] c "+" gold
+send k[6] e "+" gold
+then paint a[0]+b[0]+c[0]+e[0] green
+then set em1 "Search-R1, 7B base, average exact match:"
+set em2 "0.343 without the mask, 0.431 with it"
+quote In Search-R1 masking raised the 7B base model's average EM from 0.343 to 0.431

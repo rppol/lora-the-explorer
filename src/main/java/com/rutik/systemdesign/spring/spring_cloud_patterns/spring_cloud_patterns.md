@@ -920,6 +920,8 @@ eureka:
 # and stops routing to the bad instance. The two mechanisms complement each other.
 ```
 
+<!-- clip registry-keeps-the-dead-half -->
+
 ### Pitfall 6: Missing trace propagation in async/parallel code
 
 ```java

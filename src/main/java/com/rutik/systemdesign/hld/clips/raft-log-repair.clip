@@ -1,0 +1,52 @@
+# Raft log repair: step back until two logs agree, then write over
+writer hld-z1
+page hld/consensus_algorithms/consensus_algorithms.md
+stage 4 27 10
+i cells 2.9,2.6 grey "1 2 3 4 5" side=36 tall=20
+L server 0.8,7 gold h=36 "leader" ""
+F server 0.8,19 blue h=36 "follower" ""
+a cells 2.9,7 blue "t1 t1 t2 t3 t3" side=36 tall=30 below "leader's log"
+b cells 2.9,19 blue "t1 t1 t2 t2 _" side=36 tall=30 below "follower's log"
+l text 2.5,24.6 "each box: one entry and its term"
+m text 2.5,26.4 "gold: compared, red: differ, green: same"
+example 1 2 3 4 5 the positions in the log
+
+> The leader and a follower keep logs. At position 4 the terms differ.
+quote Leader log: [t1] [t1] [t2] [t3] [t3] indices 1..5
+quote Follower log: [t1] [t1] [t2] [t2] index 4 diverges (t2 vs t3)
+paint a[3]+b[3] red
+expect 2 a+b red
+
+> To add entry 5, the leader first asks: is your position 4 a t3?
+quote Leader sends AppendEntries(prevLogIndex=4, prevLogTerm=3)
+paint a[3]+b[3] gold
+send L F "4 is t3?"
+
+> The follower has a t2 at position 4, so it refuses.
+quote Follower rejects (its index-4 term is t2, not t3).
+paint a[3]+b[3] red
+then send F L "no" red
+
+> The leader steps back one position: at position 3 is there a t2?
+quote Leader decrements nextIndex to 4, retries prevLogIndex=3, prevLogTerm=2 -> match!
+paint a[3]+b[3] blue
+paint a[2]+b[2] gold
+send L F "3 is t2?"
+
+> Both have a t2 at position 3. From here back, the two logs are the same.
+quote if two log entries on different nodes share the same index and term, they are identical and so is every preceding entry
+then paint a[0..2]+b[0..2] green
+send F L "yes" green
+expect 6 a+b green
+
+> So the follower drops its entry 4 and takes the leader's two t3 entries.
+quote Leader overwrites index 4 onward with [t3] [t3]. Logs now identical.
+set b[3] ""
+paint b[3] grey
+then send L F "t3 t3"
+then set b[3] "t3"
+set b[4] "t3"
+paint a[3..4]+b[3..4] green
+set m "now equal: the old t2 at 4 is gone"
+quote Logs now identical.
+expect 10 a+b green

@@ -1,0 +1,77 @@
+# ColPali: how does a question find a spot on a page?
+writer llm-z2
+page llm/advanced_rag/multimodal_rag.md
+stage 1 9.9 50
+pt text 1,0.7 "page 1 of a PDF, as a picture"
+sheet cells 1,3 grey "_" side=270 tall=170
+chart value 0.83,2.4 blue "chart"
+table value 1.17,3.6 orange "table"
+g cells 1,3 grey hidden "_ _ _ _|_ _ _ _|_ _ _ _|_ _ _ _" side=62 tall=34 "patches: 16 here stand for 1,024"
+q1 value 0.72,5.9 gold hidden "revenue"
+q2 value 1.28,5.9 gold hidden "Q3"
+s1 text 0.69,6.5 ""
+s2 text 1.31,6.5 ""
+sum text 1,7.4 ""
+b1 bar 1,8.2 green w=170 0 "page 1" "--" hidden
+b2 bar 1,8.8 blue w=170 0 "page 2" "--" hidden
+rank text 1,9.5 ""
+
+> ColPali reads no text out of the page. It keeps the page as a picture.
+example 1 2 the two pages in this example
+quote no layout detection, no OCR, no captioning pass
+show chart+table
+
+> The page is cut into a grid of patches, and each patch gets its own vector.
+quote indexes the resulting **patch** embeddings directly
+quote 1024 patch vectors x 128 dim
+example 16 patches in the small grid of this example
+hide sheet+chart+table
+then show g
+then paint g[0..1] blue
+paint g[4..5] blue
+paint g[10..11] orange
+paint g[14..15] orange
+
+> The question stays as separate words. Each word has its own vector.
+quote MaxSim against query tokens
+example 3 the quarter asked about in this example
+show q1+q2
+
+> "revenue" is compared with all patches and keeps its best: 0.9, on the chart.
+quote a query token can match the one region of the page that answers it
+example 0.9 score of the best patch in this example
+move q1 0.914,1.92
+then move q1 1.258,2.64
+then move q1 0.742,2.64
+then paint g[4] green
+set s1 "revenue: 0.9"
+
+> "Q3" does the same and lands on another patch, in the table: 0.8.
+quote a query token can match the one region of the page that answers it
+example 0.8 score of the best patch in this example
+move q2 1.086,1.92
+then move q2 0.914,4.08
+then move q2 1.086,4.08
+then paint g[14] green
+set s2 "Q3: 0.8"
+
+> The best scores add up to the score of the page: 1.7.
+quote scored by MaxSim
+math 0.9 + 0.8 = 1.7
+move q1 0.86,7.4
+move q2 1.14,7.4
+then hide q1+q2
+set s1+s2 ""
+set sum "page 1: 0.9 + 0.8 = 1.7"
+
+> Page 2 has weaker best patches, 0.3 and 0.4, so page 1 goes on top.
+quote scored by MaxSim
+example 0.3 0.4 weaker best scores of the second page
+math 0.3 + 0.4 = 0.7
+set sum ""
+show b1+b2
+fill b1 1.7/2
+fill b2 0.7/2
+then set b1 "1.7"
+set b2 "0.7"
+then set rank "0.9 + 0.8 = 1.7 and 0.3 + 0.4 = 0.7"

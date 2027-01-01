@@ -1,0 +1,72 @@
+# Why not clean all three etcd members at once?
+writer devops-z3
+page devops/case_studies/design_kubernetes_platform.md
+stage 3.6 42 10
+w user 1.2,4 blue h=30 "writer"
+e user 2.3,36 purple h=30 "engineer"
+L database 2.3,16 green h=34 "leader"
+A database 1.2,27 green h=34 "follower 1"
+B database 3.4,27 green h=34 "follower 2"
+c text 2.3,3 ""
+o text 2.3,7 ""
+lg text 0.6,41 left "green: answers, orange: busy, red: failed"
+math 9 * 1 = 9
+example 1 2 3 the members of the cluster
+example 0 nobody answers while all are blocked
+
+> A write goes to the leader. It needs a yes from 2 of the 3 members.
+quote doing all three at once lost quorum
+send w L "write" blue
+then send L A+B "ok?" blue
+then send A+B L "yes" green
+then set c "3 of 3 say yes"
+
+> An engineer starts the cleanup (defrag) on all three. Each one is blocked.
+quote Defrag blocks the member
+set c ""
+send e L+A+B orange
+then paint L+A+B orange
+set c "0 of 3 can answer"
+expect 3 L+A+B orange
+
+> A write comes and nobody answers. The control plane is down for 9 minutes.
+quote the control plane was down 9 minutes
+send w L "write" blue lost
+then paint w red
+set c "no majority: down 9 minutes"
+
+> Start again. Only one follower cleans. The other two stay free.
+quote defrag one member at a time
+paint w blue
+paint L+A+B green
+set c ""
+then send e A orange
+then paint A orange
+
+> A write comes. Two members say yes, and that is enough.
+quote a blocked member never costs you quorum
+send w L "write" blue
+then send L B "ok?" blue
+then send B L "yes" green
+then set c "2 of 3 say yes"
+
+> The first follower is back. Now the other one cleans, and writes still pass.
+quote defrag one member at a time
+paint A green
+set c ""
+send e B orange
+then paint B orange
+then send w L "write" blue
+then send L A "ok?" blue
+then send A L "yes" green
+then set c "2 of 3 say yes"
+
+> The leader cleans last, so there is at most one change of leader.
+quote leave the leader for last
+quote you do not trigger a chain of leader elections
+paint B green
+set c ""
+send e L orange
+then paint L orange
+set o "one at a time, leader last"
+expect 2 A+B green

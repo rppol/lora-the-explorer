@@ -1,0 +1,101 @@
+# Worker ID: two nodes get the same number
+writer hld-z5
+page hld/case_studies/design_distributed_unique_id.md
+stage 36 32 10
+G server 18,4 purple h=28
+Gn text 18,6.3 "register"
+e cells 29,4 purple "412:A" side=60 tall=28
+f cells 29,8 purple hidden "413:A" side=60 tall=28
+A server 6,17 blue h=30
+An text 6,19.4 "node A"
+av text 6,23 blue "412"
+B server 30,17 green hidden h=30
+Bn text 30,19.4 hidden "node B"
+bv text 30,23 green hidden "412"
+D database 18,26 grey h=26
+Dn text 18,28.2 "database"
+x text 7,9 ""
+k text 29,1.4 ""
+z text 18,31.4 ""
+math 1436 - 1024 = 412
+math 1437 - 1024 = 413
+math 412 + 1 = 413
+
+> Node A makes IDs with worker number 412. A register notes: 412 is A's.
+quote its ephemeral znode (`seq-0000000412`)
+link A G
+send A D "ID" blue
+
+> The line to the register is cut. A does not notice and goes on.
+quote continued running, continued serving traffic, and continued calling
+unlink A G
+set x "line cut"
+paint x red
+then send A D "ID" blue
+
+> After 30 seconds without A, the register frees number 412.
+quote longer than the configured 30-second session timeout
+quote ZooKeeper deleted its ephemeral znode
+set e[0] "free"
+set k "after 30 s"
+
+> The line is back. A new node B draws ticket 1436: 1436 mod 1024 is 412.
+quote drew ticket `seq-0000001436`
+quote which the allocator folded to `1436 % 1024` = **412**
+set x ""
+set k "ticket 1436"
+link A G
+show B+Bn
+then send B G "number?" green
+then send G B "412" green
+set e[0] "412:B"
+then show bv
+
+> Both use 412. In the same millisecond and count, their two IDs are equal.
+quote they produced **identical 64-bit IDs**
+send A D "ID" red
+send B D "ID" red
+then paint D red
+paint av+bv red
+set z "duplicate ID"
+paint z red
+
+> Start again. One fix: A stops making IDs as soon as its line is cut.
+quote Stop generation when the allocator loses its connection.
+hide B+Bn+bv
+paint D grey
+paint av grey
+paint bv grey
+set z ""
+set k ""
+set e[0] "412:A"
+unlink A G
+set x "line cut"
+then paint A grey
+set An "A: stopped"
+
+> B takes 412. A is back after 45 s, finds no entry and gets 413.
+quote or acquire a fresh one after expiry
+quote lasting about 45 seconds
+set e[0] "free"
+set k "after 30 s"
+show B+Bn
+then send G B "412" green
+set e[0] "412:B"
+then show bv
+then set x ""
+set k "after 45 s"
+link A G
+then send G A "413" blue
+then show f
+set av "413"
+paint A blue
+set An "node A"
+
+> Now each node has its own number, so their IDs cannot be equal.
+quote no two nodes share a worker ID
+send A D "ID" blue
+send B D "ID" green
+set k ""
+then set z "A has 413, B has 412"
+paint z green

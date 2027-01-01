@@ -313,6 +313,8 @@ Rows after:      premium 120   [2026-01-01 -- 2026-04-01)
 the overlap; a portion delete inside a row splits it in two. MariaDB implements both
 natively. In PostgreSQL 18 and 19 the same effect is written by hand (section 6.3).*
 
+<!-- clip one-period-cut-in-two -->
+
 ---
 
 ## 6. How It Works — Detailed Mechanics

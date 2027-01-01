@@ -1,0 +1,118 @@
+# One feed in cents: why did a $19.99 kettle get cheaper?
+writer ml-z3
+page ml/case_studies/design_dynamic_pricing.md
+stage 36 38 10
+example 14 25 30 a price floor, a ceiling and a date window chosen for this drawing
+F server 4,3.8 grey h=28
+fn text 4,6.6 "rival feed"
+C server 19,3.8 orange hidden h=28
+cn text 19,6.6 ""
+O robot 29,28 purple h=28
+on text 29,31 "optimizer"
+rg cells 16,13 blue "rivals±20%" side=96 tall=20
+fl cells 7,17 grey "_" side=2 tall=60
+ft text 7,21.5 "floor $14"
+cl cells 22,17 orange "_" side=2 tall=60
+ct text 27,19.4 "ceiling $25"
+p dot 16,18.6 gold
+pt text 16,16.4 "$19.99"
+G server 17,28 teal h=28
+gn text 17,33 "guard: at most 8% a step"
+B bell 6,28 grey h=28
+bn text 8,24.5 "alert"
+nf value 8,3.8 red hidden "1999"
+d dot 17,28 teal hidden
+d2 dot 17,28 teal hidden
+d3 dot 17,28 teal hidden
+gk text 24,22.8 ""
+l1 text 18,34.6 ""
+l2 text 18,36 ""
+
+> A kettle costs $19.99. Its price must lie near the rivals and below a ceiling.
+quote The competitor band (±20% of the median competitor price, §1)
+quote $19.99 kettle
+math 19.99 * 0.8 = 15.99
+math 19.99 * 1.2 = 23.99
+set l1 "rivals near $19.99: range $15.99 to $23.99"
+send F rg "19.99" blue
+
+> The feed turns to cents. 1,999 comes in, and the range jumps over the ceiling.
+quote suddenly centred on $1,999 for a $19.99 kettle, so its lower bound ($1,599) sat above the brand ceiling
+math 1999 * 1.2 = 2398.8
+set l1 ""
+show nf
+then move nf 16,13
+then hide nf
+move rg 31,13
+then paint rg[0] red
+set l1 "range now: $1,599 to $2,398.80"
+set l2 "the price line is not to scale on the right"
+
+> No price fits both. The optimizer takes its fallback: the floor price.
+quote treats `lower > upper` as infeasible and returns the floor price
+send O G "floor" purple
+set l1 "no price is in the range and under $25"
+set l2 "fallback: propose the floor, $14"
+
+> The guard allows 8% for each step. Step one: $18.39.
+quote The guard's step cap held each change to 8% and 3 changes a day
+math 19.99 * 0.92 = 18.39
+set l1 ""
+set l2 "change 1 of 3 today"
+show d
+then move d 16,18.6
+set gk "down 8%"
+then hide d
+move p 14.1,18.6
+move pt 14.1,16.4
+then set pt "$18.39"
+
+> Steps two and three follow. The price is now about 22% lower, in one day.
+quote so prices fell about 22%
+math 18.39 * 0.92 = 16.92
+math 16.92 * 0.92 = 15.57
+show d2
+then move d2 14.1,18.6
+math 1 + 1 = 2
+then hide d2
+move p 12.3,18.6
+move pt 12.3,16.4
+then set pt "$16.92"
+set l2 "change 2 of 3 today"
+then show d3
+then move d3 12.3,18.6
+then hide d3
+move p 10.7,18.6
+move pt 10.7,16.4
+then set pt "$15.57"
+set l2 "change 3 of 3 today"
+
+> Only then the alert rings: too many prices have moved.
+quote before the "more than 10% of SKUs moved by over 5%" alert (§8) paged on-call 40 minutes in
+set gk ""
+send G B "!" red
+then paint B red
+set bn "alert: over 10% moved"
+
+> Start again with a check at the door. 1,999 is over 5 times the usual value.
+quote validate every competitor price against the SKU's trailing 30-day median and reject values more than 5x away
+math 19.99 * 5 = 99.95
+move rg 16,13
+move p 16,18.6
+move pt 16,16.4
+then paint rg[0] blue
+set pt "$19.99"
+paint B grey
+set bn "alert"
+set l1 ""
+set l2 ""
+show C
+then set cn "over 5x the 30-day value?"
+then send F C "1999" red
+then paint C red
+set l1 "1999 is refused: it is over 5x of $19.99"
+
+> The bad number never reaches the range. The kettle stays at $19.99.
+quote keep the current price and alert
+set l2 "before: 3 cuts, $19.99 fell to $15.57"
+

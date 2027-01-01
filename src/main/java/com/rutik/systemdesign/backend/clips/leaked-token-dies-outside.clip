@@ -1,0 +1,79 @@
+# Token in a log: can a thief use it from outside?
+writer backend-z1
+page backend/auth_and_authorization_systems/authorization_frontier.md
+stage 36 30 10
+U user 5,4 blue h=30
+ut text 5,7 "user"
+G gear 18,4 blue h=30
+gt text 20,7 "public API"
+K key 31,4 gold h=30
+kt text 31,7 "token service"
+S cells 31,18 grey "_|_|_|_|_|_|_|_|_" side=44 tall=15 below "9 services"
+L file-text 19,19 grey h=30
+lt text 19,22 "shared log"
+A detective 5,19 red h=30
+at text 5,22 "thief"
+a cells 5,25 grey hidden "_" side=70 tall=20
+b cells 19,25 grey hidden "_" side=96 tall=20
+s text 18,27.4 ""
+s2 text 18,29 ""
+example 200 the status of a call that works
+example 401 the status of a refused call
+
+> A user sends an access token, valid 60 minutes. The gateway passes it inward.
+quote A retail platform's gateway validated a 60-minute user access token
+quote header to 9 internal services, so each one could read
+send U G "60 min token" blue
+then send G S[0] "" blue
+then paint S[0..8] blue
+
+> All 9 services get that same token. One of them writes it into a shared log.
+quote One of those services logged full request headers to a shared log index
+send S[8] L "" blue
+then show b
+set b[0] "token:60min"
+paint b[0] blue
+
+> A thief copies it and calls the public API from outside. It works.
+quote A contractor copied a token from the logs and replayed it against the public API from outside the network
+send L A "copy" red
+then show a
+set a[0] "60min"
+paint a[0] red
+then send A G "replay" red
+then send G A "200" red
+then set s "user token: works from outside"
+
+> Start again. The gateway trades the user token for an inner token.
+quote presents the external access token to a **Transaction Token Service (TTS)**
+hide a+b
+paint S[0..8] grey
+set s ""
+then send U G "60 min token" blue
+then send G K "trade" blue
+then send K G "inner" gold
+
+> Only the inner token goes through the services. Here it lives 5 minutes.
+quote The external access token stops at the gateway.
+quote illustrative values, 300-second lifetime
+math 300 / 60 = 5
+send G S[0] "" gold
+then paint S[0..8] gold
+
+> It lands in the log too, and the thief copies it.
+quote A leaked Txn-Token is rejected by the public API
+send S[8] L "" gold
+then show b
+set b[0] "inner:5min"
+paint b[0] gold
+then send L A "copy" red
+then show a
+set a[0] "inner"
+paint a[0] gold
+
+> The public API refuses it: that token is only valid inside the company zone.
+quote The trust domain where the token is valid, not a single service
+send A G "replay" red
+then send G A "401" green
+then set s "user token: works from outside"
+then set s2 "inner token: refused outside"

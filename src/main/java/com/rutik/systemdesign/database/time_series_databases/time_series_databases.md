@@ -192,12 +192,14 @@ SELECT time_bucket('1 hour', time) AS hour,
        MIN(temperature) AS min_temp
 FROM sensor_readings
 GROUP BY hour, device_id;
--- Refreshes automatically when new data arrives (or on schedule)
+-- Refreshed by a refresh policy or by hand, not when data arrives
 
 -- Data retention (drop old chunks):
 SELECT add_retention_policy('sensor_readings', INTERVAL '90 days');
 -- Drops entire 7-day chunks older than 90 days — instant (DROP TABLE, not DELETE)
 ```
+
+<!-- clip late-reading-redoes-one-hour -->
 
 **Tiger Data, Tiger Cloud, and Hypercore.** The extension above is still called
 `TimescaleDB` and every SQL snippet on this page runs unchanged — nothing about
@@ -491,6 +493,8 @@ recent quote *before* it in ordinary SQL means a correlated subquery with
 the engine can execute with a single ordered merge pass instead of a
 per-row subquery.
 
+<!-- clip last-quote-before-the-trade -->
+
 ---
 
 ## 5. Architecture Diagrams
@@ -678,6 +682,8 @@ the SQL comment above (1-min for 7 days, 1-hour for 90 days, 1-day forever):
 Three orders of magnitude, and the top band still answers "what happened in the last week" at
 minute resolution. The retention clauses fire in age order precisely so a row can pass through every
 band before deletion rather than being dropped from the top.
+
+<!-- clip old-points-become-averages -->
 
 **Why the DROP has to be a partition drop.** Pitfall 5 makes this concrete: expiring the raw band
 with `DELETE` on a 1B-row table rewrites MVCC tombstones for hours. `drop_chunks` /

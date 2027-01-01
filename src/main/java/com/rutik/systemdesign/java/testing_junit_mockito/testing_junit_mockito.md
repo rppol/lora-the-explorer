@@ -540,11 +540,11 @@ These change JVM-wide state, so JUnit holds a resource lock and never runs two s
 @Test
 void exportsReportToDisk() throws IOException {
     File tmp = File.createTempFile("report", ".csv");
-    tmp.deleteOnExit();                       // only runs on a NORMAL JVM exit
+    tmp.deleteOnExit();                       // runs only when the JVM shuts down
     reportExporter.export(tmp);
     assertTrue(tmp.length() > 0);
-    // if the test is killed by a CI timeout, the JVM crashes, or another test
-    // calls System.exit(), deleteOnExit() never fires and the file leaks forever
+    // if the JVM is killed with SIGKILL, crashes, or calls Runtime.halt(),
+    // deleteOnExit() never fires and the file stays on disk
 }
 
 // FIXED: JUnit Jupiter owns the whole lifecycle
@@ -571,7 +571,7 @@ static Path perClassDir;
 Path debuggableDir;
 ```
 
-`@TempDir` removes two hand-rolled bugs, not one. `File.deleteOnExit()` registers a shutdown hook that only fires on *normal* JVM termination, so a killed CI job, a crashed JVM, or an unrelated `System.exit()` elsewhere in the run leaves the file on disk — thousands of orphaned files across CI history is a real "runner disk full" incident, not a hypothetical one. And a fixed, hand-picked path (`new File("/tmp/report.csv")`) shared across parallel test runs makes tests order- and concurrency-dependent, since two tests racing to write the same path corrupt each other; `@TempDir` allocates a fresh, uniquely-named directory per injection point, so parallel execution is safe by construction rather than by discipline.
+`@TempDir` removes two hand-rolled bugs, not one. `File.deleteOnExit()` deletes only in the JVM shutdown sequence (`System.exit()` and SIGTERM start it), so a SIGKILLed CI job, a crashed JVM, or `Runtime.halt()` leaves the file on disk — thousands of orphaned files across CI history is a real "runner disk full" incident, not a hypothetical one. And a fixed, hand-picked path (`new File("/tmp/report.csv")`) shared across parallel test runs makes tests order- and concurrency-dependent, since two tests racing to write the same path corrupt each other; `@TempDir` allocates a fresh, uniquely-named directory per injection point, so parallel execution is safe by construction rather than by discipline.
 
 ### Strict Stubbing — What `MockitoExtension` Enforces
 
@@ -766,6 +766,8 @@ A developer wrote a test that verified `verify(cache).put(any(), any())` to chec
 ### War Story 3: `when(spy.method())` causes NPE
 A developer used `@Spy List<String> spy = new ArrayList<>()` and wrote `when(spy.size()).thenReturn(99)`. The `when(spy.size())` call invokes the REAL `size()` method on the spy first — which returned 0 (fine in this case). But for a spy wrapping a service that calls a database in its real method: `when(spy.realMethod()).thenReturn(...)` would invoke the real method, causing a database call or NPE in the test. **Fix**: Always use `doReturn(99).when(spy).size()` for spies — this does NOT invoke the real method.
 
+Mockito does not pass calls on to the object that you give to `spy()`: the spy is a copy of the real instance, so a later change to the original does not show in the spy.
+
 ### War Story 4: Concurrent test with data race between test threads
 A team tested a concurrent queue by creating threads in `@Test`, having them `add` to the queue, and asserting size at the end. They forgot to `join()` the threads before asserting. The assertion ran before all threads finished. Intermittently failing test. **Fix**: Use `CountDownLatch` to synchronize test threads; always `latch.await()` before asserting on shared state.
 
@@ -910,8 +912,8 @@ All three work with plain `mockito-core` 5.x, because the inline mock maker beca
 Line coverage only proves a line executed during the suite; it says nothing about whether any assertion checked the result that line produced. A test can call a method, run every branch inside it, and assert something trivial or unrelated — coverage still reports 100% on code nothing meaningfully checks. Mutation testing (PIT) measures the gap directly: it changes compiled bytecode and runs selected tests that cover the change. If the selected tests all pass, that covered mutant survived. A high line-coverage number paired with a low mutation score is the signature of a suite that runs code without testing it — the fix is adding assertions on the actual computed values, not adding more calls that merely invoke the method.
 
 **Q21: Why is `@TempDir` better than `File.createTempFile()` plus `deleteOnExit()`?**
-**Short:** deleteOnExit only fires on a normal JVM exit, so a killed test run leaks the file forever.
-`File.deleteOnExit()` registers a JVM shutdown hook that only runs on *normal* termination — a test killed by a CI timeout, a crashed JVM, or a `System.exit()` elsewhere in the run leaves the file on disk permanently, and thousands of orphaned files across CI history is a real "runner disk full" incident, not a hypothetical one. `@TempDir` hands JUnit Jupiter ownership of the entire lifecycle instead: it allocates a fresh, uniquely-named directory per injection point and deletes it recursively after the test method returns, whether it passed, failed, or threw, with no shutdown-hook race. It also removes a second hand-rolled bug: a fixed, shared temp path makes tests order- and concurrency-dependent, while `@TempDir`'s per-invocation uniqueness makes parallel test execution safe by construction rather than by discipline.
+**Short:** deleteOnExit waits for JVM shutdown and is skipped on a crash or SIGKILL, so a killed test run leaks the file.
+`File.deleteOnExit()` deletes only in the JVM shutdown sequence, which `System.exit()` and SIGTERM start — a test JVM killed with SIGKILL, a crashed JVM, or a `Runtime.halt()` call leaves the file on disk permanently, and thousands of orphaned files across CI history is a real "runner disk full" incident, not a hypothetical one. `@TempDir` hands JUnit Jupiter ownership of the entire lifecycle instead: it allocates a fresh, uniquely-named directory per injection point and deletes it recursively after the test method returns, whether it passed, failed, or threw, with no shutdown-hook race. It also removes a second hand-rolled bug: a fixed, shared temp path makes tests order- and concurrency-dependent, while `@TempDir`'s per-invocation uniqueness makes parallel test execution safe by construction rather than by discipline.
 
 **Q22: What class of bug does ArchUnit catch that no ordinary unit test can?**
 **Short:** ArchUnit catches structural violations — a domain class importing infrastructure — unit tests can't see.

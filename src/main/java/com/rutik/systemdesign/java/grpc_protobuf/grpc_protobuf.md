@@ -313,9 +313,11 @@ flowchart LR
     class park req
 ```
 `onNext` never blocks. It appends to the call's send buffer, and `isReady()` turns
-false once more than 32 KiB (`DEFAULT_ONREADY_THRESHOLD` in grpc-java) is queued
+false once 32 KiB (`DEFAULT_ONREADY_THRESHOLD` in grpc-java) or more is queued
 because the client has not opened the HTTP/2 window. A loop that ignores the gate
 keeps appending to heap until the JVM runs out of memory.
+
+<!-- clip sender-never-waits-heap-does -->
 
 ---
 
@@ -872,7 +874,7 @@ application; create one per target service and reuse it.
 
 `StreamObserver.onNext` appends the message to the call's send buffer and returns.
 When the client reads slowly, the HTTP/2 stream window (1 MiB by default in Netty
-grpc-java) fills, the buffer grows past the 32 KiB on-ready threshold, and
+grpc-java) fills, the buffer reaches the 32 KiB on-ready threshold, and
 `isReady()` turns false, but nothing stops the loop from calling `onNext` again.
 Cast the observer to `ServerCallStreamObserver`, register `setOnReadyHandler`, and
 emit only `while (obs.isReady())`; gRPC calls the handler again when the buffer

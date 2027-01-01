@@ -1073,6 +1073,8 @@ def view_listing(listing_id, session):
 
 `invalidate_listing` atomically keeps the greater guard LSN, advances the generation, and deletes the cached row. Retain the highest LSN in the listing's cache metadata so a delayed writer cannot lower it. `read_listing` reads the generation, guard, and cached row together. `store_listing_if_current` checks the generation and writes in one atomic operation. Use a generation that cannot repeat while a refill is in flight. Reads between the database commit and invalidation can still see the old row. The seller's session token covers reads that bypass the cache.
 
+<!-- clip cache-refilled-from-old-replica -->
+
 ### Write Path: Four Rungs
 
 **W3 for view counts.** Views are emitted to a Kafka topic partitioned by `listing_id`. A consumer

@@ -1,0 +1,82 @@
+# Why does == fail after a trip through Redis?
+writer spring-z6
+page spring/spring_session/spring_session.md
+stage 3.6 44 10
+K cells 1.1,8 gold "REQUIRED" side=100 tall=32 "the constant"
+S cells 3.4,8 blue "_" side=80 tall=32 "session"
+N cells 3.4,19 gold hidden "REQUIRED" side=100 tall=32 below "a new object"
+R logos:redis 2.8,30 h=36 "Redis"
+k text 1.15,17 "the == test"
+n text 0.57,25 left ""
+P cells 2.2,36 grey "_" side=90 tall=34 "ask PIN"
+Z cells 3.5,36 grey "_" side=80 tall=34 "logged in"
+y value 3.4,8 orange hidden "bytes"
+a value 0.8,21 purple "const"
+b value 1.5,21 blue "sess"
+g value 0.8,36 blue "login"
+
+> The constant REQUIRED is one object. The session points to it.
+quote An in-JVM `HttpSession` hands back the same object you put in
+link S K
+
+> == looks where both sides point: the same object. So the PIN is asked.
+quote so `==` against a constant
+move a 0.8,12.5
+move b 1.5,12.5
+then set n "same object: yes"
+then move g 2.2,36
+
+> Now the session is stored in Redis, and the object is turned into bytes.
+quote A session restored from Redis or JDBC holds a freshly deserialized copy
+set n ""
+move a 0.8,21
+move b 1.5,21
+move g 0.8,36
+unlink S K
+then show y
+then move y 2.8,26
+
+> The next request builds a new object from the bytes, with the same word.
+quote freshly deserialized copy
+move y 3.4,19
+then hide y
+show N
+then link S N
+
+> == looks again: two different objects, so the answer is no.
+quote identity check against a singleton or constant turns false
+move a 0.8,12.5
+move b 2.4,19
+then set n "two objects: no"
+
+> So no PIN is asked, and the login goes on past it.
+quote User verification was skipped
+move g 2.2,41
+then move g 3.5,36
+then paint g red
+set n "PIN skipped"
+expect 1 g red "login"
+
+> Start again with an enum: the bytes lead back to the one constant.
+quote use an enum (deserialized to the same constant)
+set n "now an enum"
+unlink S N
+hide N
+move a 0.8,21
+move b 1.5,21
+move g 0.8,36
+paint g blue
+then show y
+then move y 2.8,26
+then move y 1.1,12
+then hide y
+link S K
+
+> == finds the same object again, and the PIN is asked.
+quote deserialized to the same constant
+move a 0.8,12.5
+move b 1.5,12.5
+then set n "same object: yes (before: no)"
+then move g 2.2,36
+then paint g green
+expect 1 g green "login"

@@ -541,6 +541,8 @@ sites are designed to [withdraw their BGP routes when they cannot reach a data c
 All of them lost contact at the same time, so all of them withdrew. The DNS servers were running, and nobody could reach them. The rule
 was right for one bad site and wrong for all sites at once.
 
+<!-- clip anycast-site-fails -->
+
 **Google Cloud: one route change, all regions.** On April 11, 2016, Compute Engine lost external connectivity
 [in all regions for 18 minutes](https://status.cloud.google.com/incident/compute/16007). A configuration bug removed the instance IP blocks from
 the route announcements. The rollout was progressive, and a canary step detected the fault. A second bug stopped that result from

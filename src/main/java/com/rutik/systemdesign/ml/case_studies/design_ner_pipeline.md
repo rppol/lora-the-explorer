@@ -688,6 +688,8 @@ if __name__ == "__main__":
 
 The order reference `1234 5678 9012 3456` matches the pattern but fails the checksum, so only the card number is redacted. The price of recall targets is precision: at a 0.99 recall target the SSN threshold falls low enough that more non-SSN spans are redacted, which for redaction is the right side to err on and for a search facet would not be. Each type's threshold is refitted when the model changes and monitored per type, never as one aggregate; the method is in [Model Calibration and Thresholding](cross_cutting/model_calibration_and_thresholding.md), and the reason to treat PII misses as a governance issue, not a metric, is in [Responsible AI, Fairness and Explainability](cross_cutting/responsible_ai_fairness_and_explainability.md). Presidio (§6) packages the same two-detector shape as an open-source library.
 
+<!-- clip checksum-throws-out-the-order-number -->
+
 The clip shows what one bar over the scores costs, with anomalies as its example. In this pipeline each entity type gets a bar of its own.
 
 <!-- clip alert-bar-moves-precision-recall -->

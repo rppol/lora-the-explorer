@@ -1,0 +1,133 @@
+# Why do 200 uploads of 25 MB not fill the heap with a 2 MB limit?
+writer spring-z2
+page spring/request_handling/request_handling.md
+stage 36 39 10
+C user 4,4 blue h=28
+CL text 4,5.1 "clients"
+J server 31,4 blue h=30
+JL text 31,5.2 "app"
+ht text 2,10 left "heap places of 4 groups (50 uploads each)"
+u1 bar 18,13 gold w=150 0 "group 1" "0 MB"
+u2 bar 18,15.4 gold w=150 0 "group 2" "0 MB"
+u3 bar 18,17.8 gold w=150 0 "group 3" "0 MB"
+u4 bar 18,20.2 gold w=150 0 "group 4" "0 MB"
+H bar 18,23.4 gold w=150 0 "heap" "0 MB"
+D bar 18,29 purple w=150 0 "disk" "0 MB"
+d1 dot 4,8 gold hidden
+d2 dot 4,8 gold hidden
+d3 dot 4,8 gold hidden
+d4 dot 4,8 gold hidden
+n text 18,26 ""
+o1 text 1.2,33 left ""
+lg text 1.2,34.8 left "one bar of a group: 25 MB for each upload"
+lg2 text 1.2,36.6 left "gold: in heap, purple: on disk"
+lg3 text 1.2,38.4 left "heap bar: 2,000 MB, disk bar: 5,000 MB"
+example 0 nothing in the heap and the disk at the start
+example 1 2 3 4 the numbers of the four groups
+math 200 / 4 = 50
+math 50 * 10 = 500
+math 4 * 500 = 2000
+math 200 * 25 = 5000
+math 200 * 2 = 400
+math 50 * 2 = 100
+math 50 * 25 = 1250
+math 4 * 1250 = 5000
+example 2000 5000 a heap of 2,000 MB for this drawing, and 5,000 MB of disk
+example 10 500 the moment when the drawn heap is full
+
+> 200 uploads of 25 MB arrive. Draw them as 4 groups of 50.
+quote 200 concurrent uploads x 25 MB
+show d1+d2+d3+d4
+then move d1 18,13
+move d2 18,15.4
+move d3 18,17.8
+move d4 18,20.2
+
+> With a limit of 25 MB, every piece stays in heap. At 10 MB each, heap is full.
+quote file-size-threshold: 25MB   # 200 concurrent uploads x 25MB = 5GB of heap -> OOM
+hide d1+d2+d3+d4
+fill u1+u2+u3+u4 10/25
+set u1 "10 MB"
+set u2 "10 MB"
+set u3 "10 MB"
+set u4 "10 MB"
+fill H 1
+set H "2,000 MB"
+
+> All 200 would need 5,000 MB. The app runs out of memory and dies.
+quote 5,000 MB ~ 4.9 GB   <- OOM
+paint H red
+fail J
+set n "all in heap: 5,000 MB needed"
+
+> Start again with a limit of 2 MB for each upload.
+quote file-size-threshold: 2MB
+heal J blue
+fill u1+u2+u3+u4 0
+set u1 "0 MB"
+set u2 "0 MB"
+set u3 "0 MB"
+set u4 "0 MB"
+fill H 0
+set H "0 MB"
+paint H gold
+set n "limit: 2 MB for each upload"
+move d1 4,8
+move d2 4,8
+move d3 4,8
+move d4 4,8
+
+> Each upload fills its heap place up to 2 MB. In total 400 MB at most.
+quote 200 concurrent uploads x 2 MB in heap     = 400 MB
+set n ""
+show d1+d2+d3+d4
+then move d1 18,13
+move d2 18,15.4
+move d3 18,17.8
+move d4 18,20.2
+then fill u1+u2+u3+u4 2/25
+set u1 "2 MB"
+set u2 "2 MB"
+set u3 "2 MB"
+set u4 "2 MB"
+fill H 400/2000
+set H "400 MB"
+
+> The next piece passes 2 MB: each part moves, whole, to a file on disk.
+quote a part that grows past 2 MB moves, whole, to a temp file on disk
+hide d1+d2+d3+d4
+move d1 18,13
+move d2 18,15.4
+move d3 18,17.8
+move d4 18,20.2
+then show d1+d2+d3+d4
+then move d1 18,29
+move d2 18,29
+move d3 18,29
+move d4 18,29
+fill u1+u2+u3+u4 0
+set u1 "0 MB"
+set u2 "0 MB"
+set u3 "0 MB"
+set u4 "0 MB"
+fill H 0
+set H "0 MB"
+fill D 400/5000
+set D "400 MB"
+then hide d1+d2+d3+d4
+
+> The other pieces go straight to disk. All 25 MB of all 200 end up there.
+quote a part that grows past 2 MB moves, whole, to a temp file on disk
+move d1 4,8
+move d2 4,8
+move d3 4,8
+move d4 4,8
+then show d1+d2+d3+d4
+then move d1 18,29
+move d2 18,29
+move d3 18,29
+move d4 18,29
+fill D 1
+set D "5,000 MB"
+then hide d1+d2+d3+d4
+then set o1 "limit 2 MB: heap never above 400 MB, not 5,000 MB"

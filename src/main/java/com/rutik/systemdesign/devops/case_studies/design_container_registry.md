@@ -667,6 +667,8 @@ Two non-negotiables: (1) GC is **two-phase** — mark everything across all tags
 
 <!-- clip sweep-races-a-push -->
 
+<!-- clip sweep-deletes-the-signature -->
+
 ---
 
 ## 5. Design Decisions & Tradeoffs

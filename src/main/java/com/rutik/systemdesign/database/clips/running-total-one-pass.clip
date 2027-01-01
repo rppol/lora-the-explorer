@@ -1,0 +1,108 @@
+# Running total: how often is each row read?
+writer database-z1
+page database/sql_query_optimization/sql_query_optimization.md
+stage 36 33 10
+example 7 8 9 the counts of reads as they grow
+example 10 20 5 15 the four order totals of this example
+math 10 + 20 = 30
+math 30 + 5 = 35
+math 35 + 15 = 50
+math 1 + 2 = 3
+math 3 + 3 = 6
+math 6 + 4 = 10
+ot text 2,2.4 left "orders of one customer:"
+O cells 18,6.5 blue "10 20 5 15" side=56 tall=30
+m mark O[0] orange hidden "read"
+st text 2,14.4 left "running total per order:"
+T cells 18,17.5 grey "_ _ _ _" side=56 tall=30
+t1 cells O[0] green hidden "10" side=44 tall=22
+t2 cells O[1] green hidden "30" side=44 tall=22
+t3 cells O[2] green hidden "35" side=44 tall=22
+t4 cells O[3] green hidden "50" side=44 tall=22
+c text 18,23 ""
+keep text 18,27 ""
+u text 2,30.6 left ""
+
+> Each order needs the sum of itself and all earlier ones.
+quote SELECT SUM(total) FROM orders o2 WHERE o2.customer_id = o.customer_id
+expect 4 O blue
+
+> The subquery runs once per row. For order 1 it reads 1 row.
+quote A correlated subquery with N rows executes N subqueries
+show m
+then show t1
+then move t1 T[0]
+set c "reads: 1"
+
+> For order 2 it starts over: it reads order 1 again, then order 2.
+quote A correlated subquery with N rows executes N subqueries
+set c "reads: 1"
+move m O[0]
+then set c "reads: 2"
+move m O[1]
+then set c "reads: 3"
+show t2
+then move t2 T[1]
+
+> For order 3 it starts over again: 3 more reads.
+quote A correlated subquery with N rows executes N subqueries
+move m O[0]
+then set c "reads: 4"
+move m O[1]
+then set c "reads: 5"
+move m O[2]
+then set c "reads: 6"
+show t3
+then move t3 T[2]
+
+> For order 4: 4 more reads, 10 in all, and many rows are read again and again.
+quote A correlated subquery with N rows executes N subqueries
+move m O[0]
+then set c "reads: 7"
+move m O[1]
+then set c "reads: 8"
+move m O[2]
+then set c "reads: 9"
+move m O[3]
+then set c "reads: 10"
+show t4
+then move t4 T[3]
+expect 4 t1+t2+t3+t4 green
+
+> Start again with SUM() OVER: one pass that keeps the sum. Order 1: sum 10.
+quote With window function: single pass
+set c ""
+hide t1+t2+t3+t4
+then move t1 O[0]
+move t2 O[1]
+move t3 O[2]
+move t4 O[3]
+move m O[0]
+then set c "reads: 1"
+set keep "kept sum: 10"
+show t1
+then move t1 T[0]
+
+> Each next order adds just its own value to the kept sum.
+quote SUM(total) OVER (PARTITION BY customer_id ORDER BY created_at ROWS UNBOUNDED PRECEDING) AS running_total
+move m O[1]
+then set c "reads: 2"
+set keep "kept sum: 30"
+show t2
+then move t2 T[1]
+then move m O[2]
+then set c "reads: 3"
+set keep "kept sum: 35"
+show t3
+then move t3 T[2]
+then move m O[3]
+then set c "reads: 4"
+set keep "kept sum: 50"
+show t4
+then move t4 T[3]
+
+> 4 reads, not 10. The window function reads each row once.
+quote executes one pass
+hide m
+set u "window: 4 reads. subquery: 10 reads"
+expect 4 t1+t2+t3+t4 green

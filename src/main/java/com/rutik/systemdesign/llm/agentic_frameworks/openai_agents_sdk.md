@@ -446,6 +446,8 @@ quality_checker = Agent(
 
 **War story**: An e-commerce team deployed an Agents SDK customer service bot. Within 6 hours, a flood of users got "I'm having trouble" responses. Investigation: the triage agent kept handing off to the billing agent, which would research the issue, decide it was technical, hand off back to triage, which would re-route to billing. The model couldn't make a decision because both agents had ambiguous handoff descriptions. Fix: rewrote handoff descriptions to be exclusive ("for billing ONLY"; "for technical ONLY, NEVER for billing") and reduced max_turns to 8 with explicit fallback messaging on exceedance.
 
+<!-- clip handoff-ping-pong-hits-the-turn-cap -->
+
 ---
 
 ## 11. Technologies & Tools

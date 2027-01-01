@@ -760,6 +760,8 @@ fail-fast `pg_try_advisory_xact_lock` variant from §4.9 instead of the blocking
 §6); second, a per-client rate limit ahead of the payment endpoint so one client's retry storm
 cannot exhaust the shared connection pool that every other client depends on.
 
+<!-- clip try-lock-turns-the-second-caller-away -->
+
 ---
 
 ## 10. Capacity Planning

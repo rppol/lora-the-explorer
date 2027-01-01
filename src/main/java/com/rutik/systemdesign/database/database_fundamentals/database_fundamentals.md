@@ -293,11 +293,13 @@ PostgreSQL Row Header:
   version   xmin   xmax     xmin <= 500 ?        xmax = 0 or > 500 ?      visible?
   v1         100    250     yes                  no  (250 <= 500)         no  - superseded
   v2         250    480     yes                  no  (480 <= 500)         no  - superseded
-  v3         480      0     yes                  yes (still live)         YES - this one
+  v3         480    620     yes                  yes (620 > 500)          YES - this one
   v4         620      0     no  (620 > 500)      yes                      no  - from the future
 ```
 
 Exactly one version passes both tests, and it does so without consulting any other transaction. That is the whole trick: the reader never blocks, because visibility is decided by integer comparison against a snapshot rather than by waiting for a lock to clear. The price appears in the first two rows — `v1` and `v2` are dead to every current reader but still occupy heap space until VACUUM removes them, which is why MVCC buys concurrency with storage and a background cleanup job.
+
+<!-- clip mvcc-which-version -->
 
 ### Durability Is a Dial, Not a Boolean
 

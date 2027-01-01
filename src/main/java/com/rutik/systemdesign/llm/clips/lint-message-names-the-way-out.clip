@@ -1,0 +1,68 @@
+# Agent lint: what should a failed check tell the agent?
+writer llm-z2
+page llm/agent_harness_engineering/agent_harness_engineering.md
+stage 1 8.8 50
+hi value 1,1.1 blue "service: a later layer"
+code value 1.27,2 gold "helper"
+gate gate 1,3.6 gold h=38 beside "lint"
+lo value 1,5.4 blue "repo: an earlier layer"
+side value 1.33,3.6 orange hidden "importlib"
+ag robot 0.55,3.6 purple h=36 "agent"
+msg text 1,6.8 ""
+msg2 text 1,7.3 ""
+res text 1,8.4 ""
+
+> The repo layer may not import the service layer. An agent does it anyway.
+quote A layer may import its own layer and earlier layers
+link lo gate "" plain
+then link gate hi "" plain
+
+> The check stops it. Its whole message is "forbidden import".
+quote raise LintError(f"forbidden import: {target}")
+paint gate red
+then send gate ag "error" red
+then set msg "forbidden import"
+
+> The agent loads the module by name. This check reads only import lines.
+quote an `importlib.import_module` call
+set msg ""
+unlink lo gate
+unlink gate hi
+send ag lo "edit" orange
+show side
+then link lo side "" plain
+then link side hi "" plain
+then paint gate green
+
+> The check is green, but the wrong import between the layers is still there.
+quote satisfies the check and defeats its purpose
+paint lo+hi red
+set res "green check, rule still broken"
+
+> Start again. The message now names the rule and two ways out.
+quote names the rule, the edge, and two concrete exits
+set res ""
+hide side
+unlink lo side
+unlink side hi
+paint lo+hi blue
+paint gate red
+link lo gate "" plain
+link gate hi "" plain
+send gate ag "error" red
+then set msg "repo may not import service"
+set msg2 "move the code to repo, or pass it in as a function"
+
+> The agent takes one way: it moves the needed code down to the repo layer.
+quote Move the needed code to '{layer}' or earlier
+move code 1,4.65
+unlink lo gate
+unlink gate hi
+expect 1 code gold
+
+> The wrong import is gone, and the check is green for a good reason.
+quote Remediation text is cheap to write once
+paint gate green
+then set msg ""
+set msg2 ""
+set res "green: the code is in the right layer"

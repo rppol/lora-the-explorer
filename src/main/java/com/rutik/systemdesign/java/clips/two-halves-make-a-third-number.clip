@@ -1,0 +1,115 @@
+# A balance that no thread wrote. Where does it come from?
+writer java-z4
+page java/java_memory_model/java_memory_model.md
+stage 3.6 41 10
+A gear 1.1,5.6 blue h=34
+at text 1.1,1.8 "thread A"
+B gear 2.3,26 purple h=34
+bt text 2.3,28.8 "thread B"
+h value 1.1,5.6 orange hidden "0x00000001"
+l value 1.1,5.6 orange hidden "0x2A05F200"
+H cells 1.5,16 grey "_" side=110 tall=34 "high_half"
+L cells 3.1,16 grey "_" side=110 tall=34 "low_half"
+n text 2.3,20.5 ""
+oh value 1.5,10 blue hidden "0x00000000"
+ol value 3.1,10 blue hidden "0x3B9ACA00"
+rh value 1.5,16 purple hidden "0x00000001"
+rl value 3.1,16 purple hidden "0x3B9ACA00"
+r text 2.3,33 ""
+s1 text 2.3,36.5 ""
+s2 text 2.3,39.5 ""
+
+> A 32-bit JVM keeps a long in two halves. The balance is 1,000,000,000.
+math 32 + 32 = 64
+quote old value 1,000,000,000 = 0x00000000_3B9ACA00
+show oh+ol
+then move oh H[0]
+move ol L[0]
+then hide oh+ol
+set H[0] "0x00000000"
+set L[0] "0x3B9ACA00"
+set n "= 1,000,000,000"
+set s1 "a long: 64 bits = 32 + 32"
+
+> Thread A wants 5,000,000,000. It has two new halves to write.
+quote new value 5,000,000,000 = 0x00000001_2A05F200
+set s1 ""
+show h from A
+show l from A
+then move h 1.5,10
+move l 3.1,10
+then set s1 "A will write 5,000,000,000"
+
+> It writes the high half first.
+quote Thread A writes high, gets preempted, then writes low.
+move h H[0]
+then hide h
+set H[0] "0x00000001"
+paint H[0] orange
+set n "half written"
+
+> Here A is paused, between its two writes.
+quote Thread A writes high, gets preempted, then writes low.
+paint A grey
+set at "A paused"
+expect 1 H orange
+
+> Thread B reads both halves: the new high one and the old low one.
+quote Thread B reads in that window: new high word + old low word
+show rh+rl
+then move rh 1.5,26
+move rl 3.1,26
+then set r "B sees 5,294,967,296"
+
+> A goes on and writes the low half. Now the number is right.
+quote Neither thread ever wrote 5,294,967,296.
+paint A blue
+set at "thread A"
+set s1 ""
+then move l L[0]
+then hide l
+set L[0] "0x2A05F200"
+paint L[0] orange
+set n "= 5,000,000,000"
+
+> Start again with volatile: a reader before the write sees the old number.
+quote volatile long is guaranteed atomic even on 32-bit JVM
+set s1 "volatile long balance"
+set H[0] "0x00000000"
+set L[0] "0x3B9ACA00"
+paint H[0]+L[0] grey
+set n "= 1,000,000,000"
+hide rh+rl
+set r ""
+move rh 1.5,16
+set rh "0x00000000"
+move rl 3.1,16
+then show rh+rl
+then move rh 1.5,26
+move rl 3.1,26
+then set r "B sees 1,000,000,000"
+
+> Both halves then land as one, and a later read sees the new number.
+quote The JMM requires volatile long/double reads and writes to be atomic.
+hide rh+rl
+set r ""
+move h 1.5,10
+move l 3.1,10
+then show h+l
+then move h H[0]
+move l L[0]
+then hide h+l
+set H[0] "0x00000001"
+set L[0] "0x2A05F200"
+paint H[0]+L[0] orange
+set n "= 5,000,000,000"
+set rh "0x00000001"
+set rl "0x2A05F200"
+move rh 1.5,16
+move rl 3.1,16
+then show rh+rl
+then move rh 1.5,26
+move rl 3.1,26
+then set r "B sees 5,000,000,000"
+set s1 "volatile: old or new, never a mix"
+set s2 "without volatile, B saw 5,294,967,296"

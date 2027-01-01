@@ -275,6 +275,8 @@ HTTP Response: HTTP/1.1 302 Found
 
 A 302 is not cacheable by default under RFC 9110, so the response must opt in explicitly. `s-maxage` lets the shared CDN cache hold it (the edge-caching path in §8 and War Story 4, and [CDN](../cdn/cdn.md) for how edge caches read these headers) while `max-age=0` keeps the *browser* coming back. The edge still answers for up to an hour without calling the API, so count those clicks from the CDN logs; an expired or blocked link also lives up to an hour longer there unless you purge it. For link owners who prefer performance over analytics, offer an option to use 301 (common in enterprise plans).
 
+<!-- clip second-click-skips-the-server -->
+
 ### Redirect Flow
 ```mermaid
 sequenceDiagram

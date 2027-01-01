@@ -1,0 +1,77 @@
+# Swap set: which applicants decide what a new model is worth?
+writer ml-z2
+page ml/case_studies/design_credit_risk_scoring.md
+stage 36 31.5 10
+example 35 29 6 1000 one square of this drawing is about a thousand people
+h1 text 11,2.6 "says yes"
+h2 text 28,2.6 "says no (a few)"
+k cells 11,10 blue "_ _ _ _ _ _ _|_ _ _ _ _ _ _|_ _ _ _ _ _ _|_ _ _ _ _ _ _|_" side=20 tall=20
+o0 dot 6.2,14.8 blue
+o1 dot 8.6,14.8 blue
+o2 dot 11.0,14.8 blue
+o3 dot 13.4,14.8 blue
+o4 dot 15.8,14.8 blue
+o5 dot 18.2,14.8 blue
+n0 dot 25.5,7.6 grey
+n1 dot 27.9,7.6 grey
+n2 dot 30.3,7.6 grey
+n3 dot 25.5,10.0 grey
+n4 dot 27.9,10.0 grey
+n5 dot 30.3,10.0 grey
+om text 28,13.4 ""
+t1 text 11,17.4 "old model: 35,000 yes"
+bar bar 18,21.5 red w=100 0 "loss, old model" ""
+r1 text 1.1,25 left ""
+r2 text 1.1,27 left ""
+r3 text 1.1,29 left "each square or dot: about 1,000 of 100,000 people"
+
+> Of 100,000 people, the old model says yes to 35,000. Each square is about 1,000.
+quote approvals=35,000 expected loss=$6.4M
+quote At the same 35% approval rate
+quote x_new, pd_new = book(100_000, rng)
+example 100000 the simulated applicants of the page
+then fill bar 0.64
+set bar "$6.4M"
+
+> The new model says yes to 35,000 too. The approval rate is held fixed.
+quote Hold the approval rate fixed, compare which applicants each model approves
+set r1 "new model: also 35,000 yes"
+
+> 29,001 people get a yes from both. For them nothing changes, so they fade.
+quote kept by both: n=29,001 true bad rate=2.7%
+dim k
+set r1 "kept by both: 29,001. 2.7% of them do not pay"
+
+> The other 5,999 lose their yes, and 5,999 new people get one.
+quote swap-in (new approves): n= 5,999
+quote (5,999 of 35,000 swap each way)
+paint o0+o1+o2+o3+o4+o5 red
+move o0 25.5,13.4
+move o1 27.9,13.4
+move o2 30.3,13.4
+move o3 25.5,15.8
+move o4 27.9,15.8
+move o5 30.3,15.8
+paint n0+n1+n2+n3+n4+n5 green
+move n0 6.2,14.8
+move n1 8.6,14.8
+move n2 11.0,14.8
+move n3 13.4,14.8
+move n4 15.8,14.8
+move n5 18.2,14.8
+set om ""
+set t1 "new model: also 35,000 yes"
+
+> Of those who leave, 8.3% do not pay. Of those who come, only 4.3%.
+quote The challenger's swap-ins default at 4.3%, its swap-outs at 8.3%
+set r1 "red, leaving: 5,999 people, 8.3% do not pay"
+set r2 "green, coming: 5,999 people, 4.3% do not pay"
+
+> So the loss falls from $6.4M to $5.2M, and only the swap did it.
+quote expected loss on the book falls ~19% ($6.4M to $5.2M
+then fill bar 0.52
+name bar "loss, new model"
+set bar "$5.2M"
+paint bar green
+set r2 "before: $6.4M. The faded 29,001 are in both"
+set r1 "red: 8.3% do not pay, green: 4.3%"

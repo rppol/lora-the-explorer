@@ -1,0 +1,66 @@
+# Label propagation: how do two labels reach the other points?
+writer ml-z1
+page ml/active_learning_and_weak_supervision/semi_supervised_learning.md
+stage 36 27 10
+P dot 3,12 green "+"
+u1 dot 9,12 grey "u1"
+u2 dot 15,12 grey "u2"
+u3 dot 23,12 grey "u3"
+u4 dot 29,12 grey "u4"
+N dot 34,12 red "-"
+sp text 1.1,6 left "seed label +"
+sn text 35.2,6 right "seed label -"
+gap text 19,16.4 "low-density gap"
+bd cells 20.5,12 gold hidden "_" side=3 tall=44
+ba bar 22,19.5 red hidden w=130 0 "u3: weight to -" ""
+bb bar 22,22 green hidden w=130 0 "weight to +" ""
+lg text 1.1,25.5 left "number on a link: sim, how alike two points are"
+
+> Six points with links. Only the two ends have a label, one plus and one minus.
+quote P([seed label +]) -->|"sim 0.9"| u1["u1"]
+quote N([seed label -]) -->|"sim 0.9"| u4["u4"]
+quote u1 -->|"sim 0.8"| u2["u2"]
+quote u4 -->|"sim 0.7"| u3["u3"]
+link P u1 "0.9" plain
+link u1 u2 "0.8" plain
+link u2 u3 "0.1" plain
+link u3 u4 "0.7" plain
+link u4 N "0.9" plain
+
+> Each label walks over its strong link: plus to u1, and minus to u4.
+quote Labels diffuse along high-similarity edges
+send P u1 green
+send N u4 red
+then paint u1 green
+paint u4 red
+
+> The next round: plus goes on to u2, and minus goes on to u3.
+quote `u1,u2` absorb positive (green), `u3,u4` absorb negative (red)
+send u1 u2 green
+send u4 u3 red
+then paint u2 green
+paint u3 red
+
+> Plus also crosses the weak link, but u3 hears 0.7 of minus and only 0.1 of plus.
+quote u4 -->|"sim 0.7"| u3["u3"]
+quote u2 -.->|"sim 0.1 low-density gap"| u3
+show ba+bb
+send u2 u3 green
+then fill ba 7/8
+fill bb 1/8
+set ba "0.7"
+set bb "0.1"
+example 7 1 8 bar lengths in the ratio of the weights 0.7 and 0.1
+
+> So u3 stays minus. The same holds for u2: 0.8 of plus beats 0.1 of minus.
+quote u1 -->|"sim 0.8"| u2["u2"]
+quote `u1,u2` absorb positive (green), `u3,u4` absorb negative (red)
+send u3 u2 red
+expect 3 P+u1+u2 green
+expect 3 u3+u4+N red
+
+> All points have a label, and the border lies at the weak link.
+quote The dotted low-weight edge marks the sparse region where the boundary lands
+name ba "u3: weight to -"
+set gap "the border: the weak link"
+show bd

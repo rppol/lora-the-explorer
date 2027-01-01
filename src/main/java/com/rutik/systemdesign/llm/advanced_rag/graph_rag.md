@@ -364,6 +364,8 @@ Section 3's fifth principle — "pre-computation is the price" — is the assump
   on comprehensiveness and empowerment, at ~34% higher total cost
 ```
 
+<!-- clip prune-the-whole-subtree -->
+
 **Index side: LazyGraphRAG.** It removes the LLM from indexing entirely — classical NLP noun-phrase extraction plus co-occurrence gives the graph, and every LLM call is deferred to query time, where a best-first plus breadth-first iterative-deepening search spends a **relevance test budget** (100, 500 and 1,500 tests are the evaluated settings) as its single cost-quality knob. Microsoft reports indexing cost identical to vector RAG and **0.1% of full GraphRAG's**, and for global-query quality comparable to GraphRAG global search, more than **700x lower query cost**; at 4% of GraphRAG global search's cost it outperformed every compared method on both local and global queries.
 
 Read those against 6.3's `$850` for 100M tokens. Full extraction buys a reusable asset and only pays back on a stable corpus that is queried heavily and thematically; on streaming data, one-off analysis or exploratory work, paying per query is strictly cheaper. The library's **DRIFT search** sits between the two paths — local search that folds community information in and generates follow-up questions — and is the built-in version of the hand-rolled hybrid described in Section 12.
@@ -373,6 +375,8 @@ Read those against 6.3's `$850` for 100M tokens. Full extraction buys a reusable
 Both papers attack the two costs that make full GraphRAG hard to run: community summaries
 that must be regenerated when the graph changes, and global search that reads hundreds of
 reports per question. Neither builds communities at all.
+
+<!-- clip new-document-union-or-rebuild -->
 
 **HippoRAG** (Gutierrez et al., NeurIPS 2024, arXiv:2405.14831) models the graph as
 hippocampal memory. Offline, an LLM runs open information extraction on each passage
@@ -542,6 +546,8 @@ Fix: Tune the Leiden resolution parameter. Evaluate community quality by inspect
 "Microsoft Corporation," "Microsoft Corp," "MSFT" are the same entity but may be treated as separate nodes.
 Fix: Apply entity normalization before graph construction. Use a combination of string matching, [embedding similarity](../embeddings_and_similarity_search/embeddings_and_similarity_search.md), and LLM-assisted deduplication. Poor deduplication fragments the graph and degrades community detection.
 
+<!-- clip three-names-one-node -->
+
 **4. Applying global retrieval to local queries**
 Routing a local query ("What is OpenAI's GPT-4o pricing?") to the global community summary path retrieves irrelevant thematic summaries.
 Fix: Build a query router that classifies queries as global vs. local. Simple heuristics: presence of entity names → local; thematic/analytical language → global.
@@ -605,6 +611,8 @@ def path_summary(nodes: list[str], rels: list[str]) -> str:
 ```
 
 Every path summary now includes its destination node, which for an entity-chain query is frequently the entity the answer hinges on.
+
+<!-- clip zip-drops-the-last-node -->
 
 ---
 

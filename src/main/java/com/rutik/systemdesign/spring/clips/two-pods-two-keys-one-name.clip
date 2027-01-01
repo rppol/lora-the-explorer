@@ -1,0 +1,80 @@
+# Why do two login pods sign tokens that fail at random?
+writer spring-z2
+page spring/case_studies/design_oauth2_authorization_server.md
+stage 36 38 10
+U user 4,17 blue h=30
+UL text 4,20 "user"
+P1 pod 14,4 blue h=32
+P1L text 14,5.3 "pod 1"
+P2 pod 30,4 blue h=32
+P2L text 30,5.3 "pod 2"
+V database 22,4 grey h=34 hidden
+VL text 22,7.5 hidden "key store"
+L cells 22,18.5 grey "_" side=90 tall=26 below "load balancer"
+S server 11,27 blue h=34
+SL text 11,29.6 "service"
+SL1 text 11,31.2 "checks tokens"
+k1 value 14,9 purple hidden "key-1"
+k2 value 30,9 orange hidden "key-1"
+m1 value 14,9 purple hidden "key-1"
+m2 value 30,9 orange hidden "key-1"
+t value 14,9 purple hidden "token"
+n text 28,26 ""
+o1 text 1.2,33 left ""
+lg text 1.2,34.8 left "same colour: the same key. A token has its key's colour"
+lg2 text 1.2,36.6 left "red: the check failed, green: it passed"
+example 401 200 the HTTP answers for a refused and an accepted token
+set L[0] "GET /jwks"
+example 1 2 the names of the pods and of the key in this drawing
+
+> 2 pods start. Each one makes its own key, and both call it key-1.
+quote with 2 pods, each pod makes a different key under the same `kid`
+show k1+k2
+
+> The user logs in at pod 1. Pod 1 signs the token with its own key.
+quote a token signed on pod-1
+send U P1 "log in"
+then show t
+then move t 4,23
+
+> The service gets the token. It needs the key with the name key-1.
+quote pick one by the kid header
+move t 19,24
+then send S L "key-1?"
+
+> The question lands on pod 2, which gives out its own key-1.
+quote fails against a JWKS fetched from pod-2
+send L k2 "?"
+then show m2
+then move m2 19,28.5
+
+> The signature does not fit this key. The service answers 401.
+quote a token signed on pod-1 fails against a JWKS fetched from pod-2
+paint t+m2 red
+then send S U "401" red
+then set o1 "two keys, one name: 401"
+
+> Start again: both pods load one and the same key from one store.
+quote load the key pairs from Vault or a keystore that every pod reads
+hide t+m2
+set o1 ""
+show V+VL
+then send V k1 "load" purple
+send V k2 "load" purple
+then paint k2 purple
+expect 2 k1+k2 purple
+
+> Now pod 2 signs, pod 1 answers the key question, and the check passes.
+quote every pod reads
+paint t purple
+move t 30,9
+then show t
+then move t 4,23
+then move t 19,24
+then send S L "key-1?"
+then send L k1 "?"
+then show m1
+then move m1 19,28.5
+then paint t+m1 green
+then send S U "200 ok" green
+then set o1 "one shared key: any pod signs, any pod answers"

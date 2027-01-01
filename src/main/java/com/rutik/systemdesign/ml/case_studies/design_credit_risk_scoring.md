@@ -245,6 +245,8 @@ def scorecard_points(
 
 ### 4.2 LightGBM with Monotonic Constraints — Broken Then Fixed
 
+<!-- clip wrong-way-split-is-refused -->
+
 ```python
 import lightgbm as lgb
 import numpy as np
@@ -460,6 +462,8 @@ unconstrained: AUC=0.674  rows with a wrong-way move: income_k=100% (worst 18.5p
 Three lessons, in the order a regulator would raise them. First, the unconstrained model is wrong-way somewhere for *every* sampled applicant, with single steps of up to 18-32 PD points; any of those applicants could receive "insufficient income" as a reason code in one band and be scored as *less* risky for lower income in another. Second, the constraint did not cost accuracy here; it *gained* 1.2 AUC points on held-out data, because on 20,000 rows with small leaves it acts as a regulariser against noise. The usual 0.5-2pp cost quoted in §11 shows up when the true relationship is genuinely non-monotone, so measure it on your data rather than assume it. Third, the check is cheap (300 applicants × 25 grid points × 4 features = 30,000 predictions) and belongs in CI as a hard gate: a sign typo in `DIRECTION` produces 100% violations on that feature immediately, which is the eight-month bug in §9 caught in one build.
 
 ### 4.6 Swap-Set Analysis: Turning AUC Into Dollars (runnable)
+
+<!-- clip only-the-swapped-move-the-loss -->
 
 A credit committee does not approve an AUC; it approves a change in who gets credit. Hold the approval rate fixed, compare which applicants each model approves, and price only the difference. The simulation knows every applicant's true PD, which production never does (see the note below the output).
 

@@ -1,0 +1,70 @@
+# The nearest driver often says no. Who gets the offer?
+writer ml-z3
+page ml/case_studies/design_marketplace_matching.md
+stage 36 42 10
+example 1 2 3 4 5 6 9 10 the drivers and offers of this drawing
+R users 4,6 teal h=28
+rn text 4,9 "rider"
+A car 14,8.6 blue h=28
+an text 14,11.4 "A: 1 min"
+B car 27,4 purple h=28
+bn text 27,7 "B: 2 min"
+al text 14,13.4 "says yes: 4 of 10"
+bl text 27,9 "says yes: 9 of 10"
+clk text 28,13.4 ""
+ha text 4,18 "A"
+oa cells 20,18 grey "_ _ _ _ _ _ _ _ _ _" side=24 tall=22
+hb text 4,24 "B"
+ob cells 20,24 grey "_ _ _ _ _ _ _ _ _ _" side=24 tall=22
+sa text 18,28 ""
+ma text 18,31 ""
+sb text 18,34 ""
+mb text 18,37 ""
+lg text 18,40 "green: yes, red: no or no answer"
+
+> A rider waits. Driver A is 1 minute away, driver B is 2 minutes away.
+quote near but picky:  eta = 1.0 min, p = 0.40
+quote far but steady:  eta = 2.0 min, p = 0.90
+send R A "?" teal
+
+> The nearest driver gets the offer, and says no or does not answer.
+quote The driver can decline or let the offer time out
+send R A "offer" teal
+then send A R "no" red
+then paint A red
+
+> After a 0.25 min timeout, a new driver costs 3 min more: 3.25 min lost.
+quote OFFER_TIMEOUT_MIN = 0.25
+quote REDISPATCH_MIN = 3.0
+math 0.25 + 3.0 = 3.25
+set clk "lost: 3.25 min"
+send R B "new offer" teal
+
+> Play 10 offers to each. A says yes 4 times, B 9 times.
+quote near but picky:  eta = 1.0 min, p = 0.40
+set clk ""
+paint A blue
+paint oa[0..3] green
+paint ob[0..8] green
+then paint oa[4..9] red
+paint ob[9] red
+
+> A yes costs the drive. A no costs 0.25 + 3 minutes on top of it.
+quote 0.40 x 1.0 + 0.60 x (0.25 + 3.0 + 1.0) = 2.95 min
+math 0.25 + 3.0 + 1.0 = 4.25
+set sa "A: 4 x 1 min + 6 x 4.25 min = 29.5 min"
+math 4 * 1.0 + 6 * 4.25 = 29.5
+then set ma "A: 2.95 min per offer"
+
+> B drives longer but rarely fails, so B costs less.
+quote 0.90 x 2.0 + 0.10 x (0.25 + 3.0 + 2.0) = 2.33 min
+math 0.25 + 3.0 + 2.0 = 5.25
+math 9 * 2.0 + 1 * 5.25 = 23.25
+set sb "B: 9 x 2 min + 1 x 5.25 min = 23.25 min"
+then set mb "B: 2.33 min per offer"
+
+> So the offer goes to B first, although A is nearer.
+quote the expected-time solver picks the second
+send R B "offer" teal
+then send B R "yes" green
+then paint B green

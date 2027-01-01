@@ -498,6 +498,8 @@ Without a shutdown hook, JVM exit does not trigger `@PreDestroy` methods, `Dispo
 
 A BFPP must exist before any normal bean, so Spring calls its factory method during `invokeBeanFactoryPostProcessors()`. If the `@Bean` method is an instance method, Spring has to instantiate the enclosing `@Configuration` class first, at a point where `AutowiredAnnotationBeanPostProcessor` is not registered yet. The result: `@Autowired` and `@Value` fields in that configuration class stay `null`, and the log prints a warning that the `@Bean` method is non-static and returns a BFPP. Declaring it `public static PropertySourcesPlaceholderConfigurer pspc()` lets Spring call it without creating the configuration class. Apply the same rule to `BeanDefinitionRegistryPostProcessor` and to most `BeanPostProcessor` `@Bean` methods.
 
+<!-- clip config-class-built-to-reach-one-method -->
+
 **Q: How does Spring detect circular dependencies at startup?**
 **Short:** Spring tracks beans currently being created and throws BeanCurrentlyInCreationException when a constructor cycle is found.
 

@@ -293,6 +293,8 @@ discovered. You do not need to redo completed steps."""
     return parse_plan(planner_llm.invoke(prompt).content)
 ```
 
+<!-- clip replan-keeps-done-steps-and-rewrites-the-rest -->
+
 ### Full Plan-and-Execute Loop
 
 ```python
@@ -476,6 +478,8 @@ The trade is brittleness: a plan authored before any observation cannot adapt to
 one, so ReWOO depends on the replanning machinery above more heavily than plain
 Plan-and-Execute does, not less.
 
+<!-- clip rewoo-results-never-go-back-to-the-planner -->
+
 **LLMCompiler** keeps observations but changes the plan's data structure from a
 list to a DAG. The Planner emits tasks carrying explicit dependency edges, a Task
 Fetching Unit dispatches every task whose dependencies are already satisfied, and
@@ -485,6 +489,8 @@ steps — which is where the "dependency blindness" failure mode comes from —
 parallelism falls out of the graph, and wall-clock latency tracks the DAG's
 *depth* rather than its node count. The DAG formulation and its failure modes are
 worked through in [Agentic RAG](../advanced_rag/agentic_rag.md).
+
+<!-- clip fan-out-runs-by-depth -->
 
 Read against the arithmetic already on this page: ReWOO attacks the re-sent
 context term by removing observations from the reasoning prompt; LLMCompiler

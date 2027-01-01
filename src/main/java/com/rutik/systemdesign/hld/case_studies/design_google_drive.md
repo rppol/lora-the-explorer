@@ -373,6 +373,8 @@ Each device tracks, per file, the **manifest version it last synced** (`baseVers
 - **Fast-forward (no conflict)**: if the server's current manifest version for the file is still `baseVersion` (nobody else changed it while this device was offline), the device's new manifest becomes the next version — a simple linear append, no conflict.
 - **Divergence (conflict)**: if the server's current manifest version is *newer* than `baseVersion` — meaning another device (or the same user from a different device) already pushed a new version while this device was offline — the device's locally-edited version cannot simply become "the next version," because that would silently discard the intervening edit. Drive's resolution: **both versions are kept**. The server's current version remains the file's "real" version under its original name; the reconnecting device's version is uploaded as a **new file** with a name like `report (conflicted copy 2026-06-12).docx`, placed in the same folder.
 
+<!-- clip two-offline-edits-two-files -->
+
 ```mermaid
 flowchart LR
     classDef io      fill:#61afef,stroke:#2e86c1,color:#1a1a1a,font-weight:bold
@@ -606,6 +608,8 @@ Deduplication (§4.1) means the *physical* bytes Blob Storage stores for a popul
 #### Trash and Garbage Collection
 
 Deleting a file is a **two-phase, soft-then-hard delete**, mirroring the reference-counting lifecycle from §4.1. Phase 1 ("move to Trash") sets a `trashedAt` timestamp on the metadata-tree node and excludes it from normal directory listings via a query filter — the node, its ACLs (§4.6), and its manifest chain (§4.5) are all left intact, so "Restore from Trash" is a single metadata write (clear `trashedAt`) with no Blob Storage interaction. Phase 2 (permanent deletion) runs as a background job ~30 days later: it decrements the reference count on every chunk in the node's manifest chain, and **only chunks whose reference count reaches zero** are queued for physical deletion from Blob Storage — a chunk shared with another user's file, or referenced by an older version still in this file's own version history (§4.5), survives. This is the same reference-counted garbage-collection model §4.1 uses for ordinary chunk cleanup; Trash is simply a 30-day delay inserted before the decrement happens, giving users a recovery window without holding every deleted byte forever.
+
+<!-- clip last-owner-frees-the-piece -->
 
 ---
 

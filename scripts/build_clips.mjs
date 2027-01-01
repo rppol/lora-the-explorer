@@ -15,6 +15,7 @@ import { judge, readReviews } from "./clips/reviews.mjs";
 const OUT = join(ROOT, GAME, "clips");
 const PHONE = 320 / 360, READABLE = 11;   // the text column of a small phone against the stage, and the smallest text in px
 const MOST_TRACKS = 100;
+const PER_BROWSER = 100;   // a browser keeps memory for each clip, so a new one takes over
 const IN_PAGE = [...["lines", "stage", "kinds", "verbs", "compile", "frames"].map((f) => join(CLIPS, `${f}.js`)), join(ROOT, GAME, "clip.js")];
 
 const hash = (...parts) => { const h = createHash("sha256"); parts.forEach((p) => h.update(p)); return h.digest("hex").slice(0, 12); };
@@ -68,9 +69,9 @@ export async function clipPage() {
 
 async function buildAll(clips, jobs, { faults, sheets }) {
   let next = 0;
-  await Promise.all(Array.from({ length: jobs }, async () => {
+  await Promise.all(Array.from({ length: jobs }, async () => { while (next < clips.length) {
     const { page, close } = await clipPage();
-    try { while (next < clips.length) {
+    try { for (let n = 0; n < PER_BROWSER && next < clips.length; n++) {
       const c = clips[next++], built = await buildClip(page, c.src);
       faults.push(...built.faults.map((f) => ({ file: short(c.file), ...f })));
       c.asset = built.clip && { key: c.key, ...built.clip };
@@ -78,7 +79,7 @@ async function buildAll(clips, jobs, { faults, sheets }) {
       c.sound = !built.faults.length && !c.facts.faults.length;
       if (sheets && built.clip) await drawSheet(page, built.clip, join(sheets, `${c.name}.png`));
     } } finally { await close(); }
-  }));
+  } }));
 }
 
 // Compiles one script and checks its picture. Returns { clip?, faults: [{ line, why }] }.

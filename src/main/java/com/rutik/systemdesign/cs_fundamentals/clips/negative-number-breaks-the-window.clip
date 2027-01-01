@@ -1,0 +1,127 @@
+# Which stretches of 3, -2, 1 add up to 1? The window misses both
+writer nz-01
+page cs_fundamentals/dsa_patterns/sliding_window.md
+stage 36 39 10
+example 0..3 the totals and counts of this trace
+math 3 - 2 = 1
+math -2 + 1 = -1
+n text 18,2 "orange: in the window, green: a stretch of sum 1"
+A cells 18,8 blue "3 -2 1" side=70 tall=40
+R mark A[0] purple hidden "right end"
+d cells A[0] orange hidden "3" side=40 tall=22
+dl text 3.8,11 hidden "dropped"
+q0 cells 15.5,26.2 purple hidden "2" side=30 tall=20
+q1 cells 20.5,26.2 purple hidden "0" side=30 tall=20
+q2 cells 25.5,26.2 purple hidden "1" side=30 tall=20
+sm text 20,14.4 ""
+fd text 22,16.2 ""
+tt text 18,19.6 hidden "totals so far, with 0 before the first card"
+T cells 18,23 grey hidden "_ _ _ _" side=50 tall=28
+v0 cells T[0] gold hidden "0" side=40 tall=22
+v1 cells A[0] gold hidden "3" side=40 tall=22
+v2 cells A[1] gold hidden "1" side=40 tall=22
+v3 cells A[2] gold hidden "2" side=40 tall=22
+r text 18,29 ""
+g1 cells A[0] green hidden "3" side=40 tall=22
+g2 cells A[1] green hidden "-2" side=40 tall=22
+g3 cells A[2] green hidden "1" side=40 tall=22
+l1 text 8,33 hidden "stretch 1:"
+l2 text 8,36 hidden "stretch 2:"
+
+> Find the stretches that add up to 1. A window grows right and shrinks left.
+quote nums = [3, -2, 1]
+show R
+then set sm "target: 1"
+
+> The window takes 3. The sum 3 is too big, so it drops 3 from the left.
+quote at `right=0` the sum is 3, which exceeds `k=1`, so the shrink fires and throws away the `3` (`left=1`, sum 0)
+paint A[0] orange
+set sm "sum 3 > 1: drop the 3"
+show d
+then move d 3.8,8
+show dl
+then paint d[0] grey
+paint A[0] grey
+then dim A[0]
+set sm "sum 0, the 3 is gone"
+expect 2 A blue
+
+> It takes -2, then 1. The sum is -2, then -1. It never reaches 1.
+quote From then on the running sum is `-2`, then `-1`, and `window_sum == k` never holds again
+move R A[1]
+then paint A[1] orange
+then set sm "sum -2"
+then move R A[2]
+then paint A[2] orange
+then set sm "sum -1"
+then set fd "window found: 0 stretches"
+
+> But there are 2. The 3 was needed: 3 and -2 give 1, and the card 1 alone is 1.
+quote Two subarrays sum to 1
+quote discarding the very element that the valid subarray `[3,-2]` needed
+hide R+d+dl
+show A[0]
+paint A[0..2] blue
+then show l1+g1+g2
+then move g1 14,33
+move g2 19,33
+set sm "3 + (-2) = 1"
+then show l2+g3
+then move g3 14,36
+set sm "3 + (-2) = 1, and 1 = 1"
+then set fd "right answer: 2. the window found: 0"
+expect 2 g1+g2 green
+expect 1 g3 green
+
+> Start again. Note the total after each card: 0, 3, 1, 2.
+quote FIXED — use prefix sum + hashmap
+math 3 - 2 = 1
+math 1 + 1 = 2
+paint A[0..2] blue
+set sm ""
+set fd ""
+hide g1+g2+g3+l1+l2
+then move g1 10.5,8
+move g2 18,8
+move g3 25.5,8
+show tt+T+v0
+then show v1
+then move v1 T[1]
+then show v2
+then move v2 T[2]
+then show v3
+then move v3 T[3]
+expect 4 v0+v1+v2+v3 gold
+
+> At each total, ask: is the total minus 1 noted before? Then that stretch is 1.
+quote is checked via seen[prefix[right] - k], which works regardless of sign
+math 1 - 1 = 0
+math 3 - 1 = 2
+set r "at total 3 look for 2: not yet"
+paint v1[0] purple
+show q0
+then move q0 10.5,26.2
+then hide q0
+paint v1[0] gold
+then set r "at total 1 look for 0: noted"
+paint v2[0] purple
+show q1
+then move q1 10.5,26.2
+then paint v0[0] green
+then show l1+g1+g2
+then move g1 14,33
+move g2 19,33
+then hide q1
+paint v0[0]+v2[0] gold
+then set r "at total 2 look for 1: noted"
+paint v3[0] purple
+show q2
+then move q2 20.5,26.2
+then paint v2[0] green
+then show l2+g3
+then move g3 14,36
+then hide q2
+paint v0[0]+v1[0]+v2[0]+v3[0] gold
+set r "both found: 2. the window found: 0"
+expect 2 g1+g2 green
+expect 1 g3 green

@@ -1,0 +1,90 @@
+# Delivery zone: shrink at 40 minutes, grow at 30
+writer hld-z6
+page hld/case_studies/design_local_delivery_service.md
+stage 36 40 10
+o ring 18,17 r=130
+i ring 18,17 r=70
+S server 18,17 purple h=30
+sn text 18,21 "store"
+p text 18,2 "promise: 25 min"
+pk text 7,34 "6 pickers"
+lim text 27,34 ""
+h text 18,37 ""
+d1 dot 18,6 blue hidden
+d2 dot 29,17 blue hidden
+d3 dot 18,28 blue hidden
+d4 dot 7,17 blue hidden
+a1 dot 22,14 blue hidden
+a2 dot 22,17 blue hidden
+a3 dot 22,20 blue hidden
+example 25 33 34 36 promise times of the example
+math 40 - 30 = 10
+example 6 3 six pickers and three minutes for an order
+
+> A store with 6 pickers serves the streets around it. It promises 25 min.
+quote With six pickers and three minutes per order
+expect 1 S
+
+> Orders pile up in the store, and the promise climbs to 36 minutes.
+quote the promise widens
+show d1+d2+d3
+then move d1 22,14
+move d2 22,17
+move d3 22,20
+set p "promise: 36 min"
+paint p gold
+
+> One limit of 35: over it, the outer streets are cut off.
+quote shrank at promise > 35 minutes
+set lim "one limit: 35"
+dim o
+set h "outer ring: off"
+
+> An order leaves: 34, ring back. A new one comes in: 36, off. So it blinks.
+quote a DC's zone shrank and grew **every 60 seconds** for an hour
+hide d3
+then set p "promise: 34 min"
+then show o
+set h "outer ring: on"
+then show d4
+then move d4 22,20
+then set p "promise: 36 min"
+then dim o
+set h "outer ring: off"
+
+> Go back. Use two limits: shrink at 40 minutes, grow back at 30.
+quote shrink at 40 minutes, grow back at 30
+set lim "off at 40, on at 30"
+set h ""
+hide d4
+then move d3 22,20
+move d4 7,17
+show d3
+show o
+then set p "promise: 36 min"
+
+> One more order makes it 40 minutes, and the outer ring goes off.
+quote it removes the outermost ring of cells
+show d4
+then move d4 22,23
+then set p "promise: 40 min"
+paint p red
+then dim o
+set h "outer ring: off"
+
+> Orders get done and no outer ones come in. At 34 the ring stays off.
+quote Fewer new orders arrive, the queue drains
+hide d4
+then hide d3
+then set p "promise: 34 min"
+paint p gold
+
+> At 30 minutes the ring comes back, and it does not blink.
+quote the zone grows back
+hide d2
+then set p "promise: 30 min"
+paint p green
+then show o
+set h "outer ring: on"
+then set h "two limits: no blinking. One limit: blinks"
+paint h green

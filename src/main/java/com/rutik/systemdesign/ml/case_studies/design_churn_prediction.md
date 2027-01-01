@@ -418,6 +418,8 @@ Read the three lines slowly, because each one is an interview answer:
 
 The fix only works because the historical campaign was randomized. Train the same T-learner on a history where offers went only to high-risk customers and the treated and control arms differ in risk as well as treatment, so the "uplift" it learns is mostly selection bias. That is why the 5% randomized holdout (§5 Decision 6) is a permanent part of the system, not an experiment that ends. The full CUPED-and-holdout methodology lives in [Experimentation and Online Evaluation](./cross_cutting/experimentation_and_online_evaluation.md).
 
+<!-- clip contact-until-value-runs-out -->
+
 **Choosing the budget, not just the ranking.** Sort by predicted uplift, then walk down the list while `uplift × LTV − offer_cost × redemption_rate − contact_cost > 0`. With LTV $150, a $5 offer redeemed by 40% of contacts and $0.05 per contact, the break-even uplift is `(5 × 0.4 + 0.05) / 150 ≈ 1.4` percentage points. Every customer below that line costs more to contact than they return, however risky they look.
 
 ### 4.6 Point-in-Time Training Rows — Broken Then Fixed (runnable)
@@ -549,6 +551,8 @@ engagement=+1.5: P(still subscribed) wk4=0.97 wk13=0.91 wk26=0.82
 The simulated true weekly hazard at engagement 0 is `1 / (1 + e^3.5) ≈ 0.029`, so the true 26-week survival is `0.971^26 ≈ 0.46`; the model recovers 0.47 even though no subscriber was observed for all 26 weeks with certainty. Cost: the person-period table is ~13x the subscriber count at a 26-week horizon (5M subscribers become ~65M rows), which is why production systems keep the GBDT binary model for the daily ranking and run the hazard model weekly for *timing* decisions (when to send the save offer, not whether).
 
 ### 4.8 Scoring an Uplift Model Without Ground Truth: the Qini Curve (runnable)
+
+<!-- clip qini-curve-rises-by-cut -->
 
 §4.5 cheated: it scored targeting against the true `p0 − p1`, which production never has. What production has is a *randomized* test set: some customers got the offer, some did not, assigned by coin flip. The Qini curve ranks that test set by a model's score and, at each cut, estimates incremental saves as "control churners scaled to the treated count, minus treated churners". Save the §4.5 block as `churn_uplift.py`; this reuses its `simulate`, `run_randomized_campaign` and `_gbdt`.
 

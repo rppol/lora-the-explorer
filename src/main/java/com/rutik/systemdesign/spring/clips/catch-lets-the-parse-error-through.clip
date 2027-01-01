@@ -1,0 +1,99 @@
+# Why does one bad file now stop the whole import?
+writer spring-z1
+page spring/case_studies/design_boot4_fleet_upgrade.md
+stage 36 32 10
+example 1 2 3 4 5 five files, chosen for this clip
+ct text 5,2 "files to read"
+rt text 20.4,2 "reader"
+dt text 30,2 "imported"
+R cells 20.4,6 grey "_" side=60 tall=40
+D cells 30,7.8 grey "_" side=100 tall=80
+f1 value 2.2,6 blue "1"
+f2 value 5.4,6 blue "2"
+f3 value 8.6,6 blue "3"
+f4 value 11.8,6 blue "4"
+f5 value 15,6 blue "5"
+kt text 20.4,13 "catch (IOException e)"
+K cells 20.4,17 purple "_" side=170 tall=34
+e value 20.4,10 red hidden "IOException (Jackson 2)"
+e2 value 20.4,10 red hidden "JacksonException"
+lg text 1.2,23 left "blue: a file, red: the broken file or its error"
+lg2 text 1.2,25 left "green: imported, purple: the catch block"
+r text 1.2,27.6 left ""
+r2 text 1.2,29.8 left ""
+
+> On Spring Boot 3.5, files go to the reader one by one. File 3 is broken.
+quote On 3.5, a malformed file is logged and skipped.
+paint f3 red
+then move f1 20.4,6
+then move f1 27.4,6
+then paint f1 green
+then move f2 20.4,6
+then move f2 32.4,6
+then paint f2 green
+expect 2 f1+f2 green
+
+> The catch takes the error of file 3, logs it, and the loop goes on.
+quote On 3.5, a malformed file is logged and skipped.
+move f3 20.4,6
+then show e
+then move e 20.4,17
+then move f3 4,13
+then set r "logged and skipped: file 3"
+then move f4 20.4,6
+then move f4 27.4,9.8
+then paint f4 green
+then move f5 20.4,6
+then move f5 32.4,9.8
+then paint f5 green
+expect 4 f1+f2+f4+f5 green
+
+> Upgrade to Spring Boot 4.2. The same five files come again.
+quote On 4.2, the parse exception passes the catch block and leaves the method.
+hide f1+f2+f3+f4+f5+e
+set r ""
+move f1 2.2,6
+move f2 5.4,6
+move f3 8.6,6
+move f4 11.8,6
+move f5 15,6
+paint f1+f2+f4+f5 blue
+then show f1+f2+f3+f4+f5
+expect 4 f1+f2+f4+f5 blue
+
+> Files 1 and 2 are read as before. Then file 3 throws a JacksonException.
+quote `JacksonException` extends `RuntimeException`, and no longer `IOException`.
+move f1 20.4,6
+then move f1 27.4,6
+then paint f1 green
+then move f2 20.4,6
+then move f2 32.4,6
+then paint f2 green
+then move f3 20.4,6
+then show e2
+expect 1 e2 red
+
+> It is not an IOException, so it goes past the catch and out of the loop.
+quote the parse exception passes the catch block and leaves the method
+move e2 29,17
+then move e2 29,20.7
+then set r "import stopped: files 4 and 5 are never read"
+expect 2 f4+f5 blue
+
+> One fix: name both types in the catch. The error is caught again.
+quote catch (IOException | JacksonException e)
+set kt "catch (IOException | JacksonException e)"
+move e2 20.4,17
+then move f3 4,13
+then set r "logged and skipped: file 3"
+
+> The loop reaches its end: 4 files are imported, and one is skipped.
+quote a malformed file is logged and skipped
+move f4 20.4,6
+then move f4 27.4,9.8
+then paint f4 green
+then move f5 20.4,6
+then move f5 32.4,9.8
+then paint f5 green
+set r2 "before: import stopped at file 3"
+expect 4 f1+f2+f4+f5 green

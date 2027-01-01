@@ -1,0 +1,63 @@
+# A2UI forms: edits cost no model call
+writer llm-z5
+page llm/agents_and_tool_use/generative_ui_and_agent_ui_protocols.md
+stage 3.6 3.85 100
+U user 0.9,3.95 blue h=40 "user" ""
+h text 2.05,0.8 "phone: booking card"
+lb text 2.05,1.2 "local data"
+d cells 2.05,1.6 grey "_" side=130 tall=30
+pl cells 1.65,2.7 grey "+" side=44 tall=30
+mi cells 2.45,2.7 grey "−" side=44 tall=30
+ok cells 2.05,3.62 grey "Confirm" side=90 tall=30
+G robot 3.6,2.25 purple h=40 "agent" ""
+S server 3.6,3.65 grey h=40 "booking" ""
+c text 2.2,4.2 "messages from the phone: 0"
+
+> An agent sends a booking card to the phone: a form with passengers at 1.
+example 0 -1 message count and the minus button
+quote Suppose that the card also has a passenger stepper bound to `/outbound/pax`.
+quote "outbound": {"pax": 1, "price": 455}
+send G d[0] "card + data" purple
+then set d[0] "passengers: 1"
+paint d[0] blue
+
+> The user presses plus. The local number goes to 2, and the card follows.
+example 0 -1 message count and the minus button
+quote Its `+` button writes that path locally and sends nothing.
+example 2 one press above the start value
+send U pl[0] "tap"
+then send pl[0] d[0] "+1"
+then set d[0] "passengers: 2"
+
+> The user presses plus again, then minus once. The model hears nothing.
+example 0 -1 message count and the minus button
+quote writes that path locally and sends nothing
+example 2 3 one press up and one press down
+send U pl[0] "tap"
+then send pl[0] d[0] "+1"
+then set d[0] "passengers: 3"
+then send U mi[0] "tap"
+then send mi[0] d[0] "−1"
+then set d[0] "passengers: 2"
+quote edits cost zero model calls
+set c "messages from the phone: 0"
+set G "no new call"
+
+> Confirm sends one message, with the number as it is at this moment.
+example 0 -1 message count and the minus button
+quote Only `confirm_booking` produces an `action` message, with its `context` paths resolved against the current data model.
+send U ok[0] "tap"
+send d[0] ok[0] "2"
+then send ok[0] G "confirm: 2" green
+then set c "messages from the phone: 1"
+set G "got confirm: 2"
+
+> The agent gets that one message and books 2 passengers.
+example 0 -1 message count and the minus button
+quote the property that makes generative forms cheap
+send G S "book 2" green
+then set G "books 2"
+then paint S green
+set S "2 booked"
+set c "3 edits, 1 message"
+expect 1 d blue "passengers: 2"

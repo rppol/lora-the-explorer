@@ -1099,6 +1099,8 @@ class HumanApprovalGate:
         })
 ```
 
+<!-- clip restarting-the-slow-service-not-the-cause -->
+
 Block 3 — BROKEN -> FIX: acting before diagnosing and missing dependency check:
 
 ```python
@@ -1187,3 +1189,4 @@ def check_monthly_budget(spent: float, cap: float = 500.0) -> str:
 
 
 async def kubectl_restart(service: str) -> None: ...
+```

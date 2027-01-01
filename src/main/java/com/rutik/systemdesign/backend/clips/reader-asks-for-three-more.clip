@@ -1,0 +1,92 @@
+# Backpressure: how does a slow reader stop a fast sender?
+writer backend-z1
+page backend/async_and_concurrency_patterns/async_and_concurrency_patterns.md
+stage 36 20 10
+P server 5,5 blue h=30
+pt text 5,10 "sender: fast"
+S user 31,5 blue h=30
+st text 31,10 "reader: slow"
+B cells 18,7.4 grey "_ _ _ _ _ _ _ _" side=22 tall=24 below "buffer"
+s text 18,12 ""
+s2 text 18,14 ""
+s3 text 18,18 ""
+d1 dot 5,5 blue hidden
+d2 dot 5,5 blue hidden
+d3 dot 5,5 blue hidden
+d4 dot 5,5 blue hidden
+d5 dot 5,5 blue hidden
+d6 dot 5,5 blue hidden
+d7 dot 5,5 blue hidden
+d8 dot 5,5 blue hidden
+d9 dot 5,5 blue hidden
+example 3 2 the values of N in this example
+example 5 the items used in the second run
+math 3 + 2 = 5
+
+> A fast sender feeds a slow reader. Items wait in a buffer in between.
+quote this is what makes backpressure possible without an explicit acknowledgment per item
+show d1
+then move d1 B[7]
+then move d1 31,5
+then hide d1
+
+> With no limit, the sender keeps pushing. The buffer grows: one day memory ends.
+quote a fast consumer never stalls waiting for a round trip
+show d2+d3+d4+d5
+then move d2 B[7]
+move d3 B[6]
+then move d4 B[5]
+move d5 B[4]
+then show d6+d7+d8+d9
+then move d6 B[3]
+move d7 B[2]
+then move d8 B[1]
+move d9 B[0]
+then paint B[0..7] red
+set s "no limit: the buffer keeps growing"
+
+> Start again. Now the reader first says how many it can take: request(3).
+quote the Subscriber tells the Publisher exactly how many items it can absorb via `request(N)`
+hide d2+d3+d4+d5+d6+d7+d8+d9
+paint B[0..7] grey
+set s ""
+then hide B[0..4]
+move d1+d2+d3+d4+d5 5,5
+then send S P "request(3)" gold
+
+> The sender sends 3 items and then stops. It may not send a fourth.
+quote Publisher then pushes at most that many `onNext` calls
+show d1
+then move d1 B[7]
+show d2
+then move d2 B[6]
+show d3
+then move d3 B[5]
+then paint P gold
+set pt "sender: waits"
+set s "asked 3, sent 3"
+
+> The reader takes 2, then asks for 2 more before the buffer is empty.
+quote The Subscriber may signal further demand at any time, including before the current batch is exhausted
+move d1 31,5
+then hide d1
+then move d2 31,5
+then hide d2
+then move d3 B[7]
+then send S P "request(2)" gold
+then set s "asked 3 + 2 = 5, sent 3"
+
+> 2 more come. The buffer never holds more than 3: the reader sets the pace.
+quote the pull half, an upper bound on outstanding demand
+paint P blue
+set pt "sender: fast"
+then show d4
+then move d4 B[6]
+show d5
+then move d5 B[5]
+then paint P gold
+set pt "sender: waits"
+set s "asked 3 + 2 = 5, sent 5"
+set s2 "in the buffer: at most 3"
+set s3 "never more than requested"
+math 3 + 2 = 5

@@ -1,0 +1,92 @@
+# Space-Saving: a new key takes over the smallest count
+writer hld-z7
+page hld/case_studies/design_top_k_heavy_hitters.md
+stage 3.6 34 10
+in text 0.62,3 left "arrives:"
+h text 2.3,8.5 "table with 4 seats"
+K cells 2.3,13 blue "A B C D" side=70 tall=28
+C cells 2.3,16.4 grey "90 40 12 7" side=70 tall=28 below "counts"
+kb value 2,3 blue hidden "B"
+ke value 2,3 gold hidden "E"
+kd value 2,3 purple hidden "D"
+r text 2.3,26 ""
+r2 text 2.3,30 ""
+example 1 4 90 40 12 seats and counts of this drawing
+example 41 8 9 counts after the steps of this drawing, from the rule
+
+> A table with 4 seats holds a key and its count in each one.
+quote maintains a fixed-size table of `m` `(key, count)` pairs
+expect 4 K blue
+
+> B has a seat. It arrives, and its count goes up by 1.
+quote on a new key, if it's already tracked, increment its counter
+show kb
+then move kb K[1]
+then set C[1] "41"
+hide kb
+
+> E is new, and no seat is free.
+quote If the table is full and the key is *not* tracked
+show ke
+set r "E has no seat"
+
+> One wrong way: D leaves, and E starts at 1. Then D comes back and starts at 1.
+quote not 1 — this is the detail that makes the guarantee work
+set r ""
+move ke K[3]
+then set K[3] "E"
+paint K[3] gold
+set C[3] "1"
+hide ke
+then show kd
+then move kd K[3]
+then set K[3] "D"
+paint K[3] purple
+set C[3] "1"
+hide kd
+set r "D was seen 8 times, the table says 1"
+paint r red
+
+> Go back. The smallest key is D with 7. That one has to leave.
+quote **evict the entry with the minimum count**
+set r ""
+paint r grey
+set K[3] "D"
+paint K[3] blue
+set C[3] "7"
+move kb 2,3
+move ke 2,3
+move kd 2,3
+then paint C[3] red
+then dim K[3]
+
+> E takes the seat with 7 plus 1: a count of 8, up to 7 too high.
+quote insert the new key with count `evicted_min_count + 1`
+math 7 + 1 = 8
+show ke
+then move ke K[3]
+then show K[3]
+set K[3] "E"
+paint K[3] gold
+set C[3] "8"
+paint C[3] gold
+hide ke
+set r "E: seen 1 time, shown 8, error up to 7"
+
+> D comes back and takes E's seat with 9. It was seen 8 times: not too low.
+quote so it never reports *less* than what it might actually have
+math 8 + 1 = 9
+show kd
+then move kd K[3]
+then set K[3] "D"
+paint K[3] purple
+set C[3] "9"
+paint C[3] grey
+hide kd
+set r "D: seen 8 times, shown 9"
+
+> A and B are never the smallest, so they stay. No count here is too low.
+quote every reported count is within `N/m` of the truth
+paint K[0..1] green
+set r2 "big keys stay, counts are never too low"
+paint r2 green

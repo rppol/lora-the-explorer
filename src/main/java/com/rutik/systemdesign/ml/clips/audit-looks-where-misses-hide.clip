@@ -1,0 +1,138 @@
+# Audit of allowed posts: where should the checks go?
+writer ml-z3
+page ml/case_studies/design_harmful_content_detection.md
+stage 36 44 10
+example 0 1 2 3 4 5 6 9 10 20 150 30 45 60 dots, shares and axis marks of this drawing, each check dot = 150 checks
+Q robot 4,3.6 purple h=28
+mt text 4,6.6 "model"
+R users 17,3.6 teal h=28
+rt text 12,3.6 "people"
+E server 27,6.4 orange hidden h=28
+en text 31.8,6.4 "estimate"
+et text 27,1.8 ""
+b0 cells 5.5,11 grey "lowest" side=56 tall=20
+b1 cells 11.75,11 grey "low" side=56 tall=20
+b2 cells 18,11 grey "mid" side=56 tall=20
+b3 cells 24.25,11 grey "high" side=56 tall=20
+b4 cells 30.5,11 grey "top" side=56 tall=20
+pl text 18,13.6 ""
+m0 dot 11.75,15.8 red hidden
+m1 dot 17.3,15.8 red hidden
+m2 dot 18.7,15.8 red hidden
+m3 dot 22.15,15.8 red hidden
+m4 dot 23.549999999999997,15.8 red hidden
+m5 dot 24.95,15.8 red hidden
+m6 dot 26.349999999999998,15.8 red hidden
+m7 dot 29.1,15.8 red hidden
+m8 dot 30.5,15.8 red hidden
+m9 dot 31.9,15.8 red hidden
+ml text 18,18 ""
+c0 dot 4.0,21.0 blue hidden
+c1 dot 5.5,21.0 blue hidden
+c2 dot 7.0,21.0 blue hidden
+c3 dot 4.0,22.7 blue hidden
+c4 dot 5.5,22.7 blue hidden
+c5 dot 7.0,22.7 blue hidden
+c6 dot 4.0,24.4 blue hidden
+c7 dot 5.5,24.4 blue hidden
+c8 dot 7.0,24.4 blue hidden
+c9 dot 10.25,21.0 blue hidden
+c10 dot 11.75,21.0 blue hidden
+c11 dot 13.25,21.0 blue hidden
+c12 dot 10.25,22.7 blue hidden
+c13 dot 11.75,22.7 blue hidden
+c14 dot 16.5,21.0 blue hidden
+c15 dot 18.0,21.0 blue hidden
+c16 dot 19.5,21.0 blue hidden
+c17 dot 22.75,21.0 blue hidden
+c18 dot 24.25,21.0 blue hidden
+c19 dot 29.0,21.0 blue hidden
+cl text 18,26.8 ""
+P plot 20,33.5 w=300 h=30 x=30..60 y=0..4 "" ""
+x30 text P:30,-1 "30k"
+x45 text P:45,-1 "45k"
+x60 text P:60,-1 "60k"
+T curve P gold hidden "43.6,0 43.6,4"
+U curve P red hidden "31.6,3 58.3,3"
+S curve P green hidden "34.2,1.3 50.8,1.3"
+est text 18,29.4 "estimates of the misses, many days"
+ul text 18,38.2 ""
+sl text 18,40.4 ""
+tl text 18,42.6 ""
+
+> People check a sample of what the model let pass. Few bad posts hide there.
+quote humans label a random sample of what the system *allowed*
+quote def allowed_pool
+example 5000000 posts in the pool of the page code
+quote truth = int(y.sum())
+example 43 24 18 12 3 share of posts per band in a run of the page code
+set pl "posts per band: 43, 24, 18, 12, 3%"
+then send b2 R "sample" teal
+
+> The misses lie near the limit: most are in the two highest bands.
+quote Violations in the allowed pool are rare and cluster just under the action threshold
+show m0+m1+m2+m3+m4+m5+m6+m7+m8+m9
+then set ml "red: misses, one dot = a tenth of them"
+expect 10 m0+m1+m2+m3+m4+m5+m6+m7+m8+m9 red
+
+> A uniform sample spreads 3,000 checks like the posts: most on low scores.
+quote a uniform sample spends most of its labels on obviously benign items
+math 9 * 150 = 1350
+math 20 * 150 = 3000
+show c0+c1+c2+c3+c4+c5+c6+c7+c8+c9+c10+c11+c12+c13+c14+c15+c16+c17+c18+c19 from R
+then set cl "blue: checks, one dot = 150"
+expect 20 c0+c1+c2+c3+c4+c5+c6+c7+c8+c9+c10+c11+c12+c13+c14+c15+c16+c17+c18+c19 blue
+
+> So few checks find a miss that the estimate swings widely from day to day.
+quote uniform: true misses=43,632  mean est=44,317  90% of audits within [31,583, 58,333]
+math 43632 / 1000 = 43.6
+math 31583 / 1000 = 31.6
+math 58333 / 1000 = 58.3
+trace T
+set tl "gold: the true count, 43,632"
+then trace U
+set ul "uniform: 31,583 to 58,333"
+
+> Start again. Move more of the same 3,000 checks to the high score bands.
+quote spend more labels where misses live
+math 6 * 150 = 900
+math 0.15 * 100 = 15
+math 0.25 * 100 = 25
+math 0.10 * 100 = 10
+quote share: tuple[float, ...] = (0.10, 0.15, 0.20, 0.25, 0.30)
+set sl ""
+then move c0 4.0,21.0
+move c1 5.5,21.0
+move c2 10.25,21.0
+move c3 11.75,21.0
+move c4 13.25,21.0
+move c5 16.5,21.0
+move c6 18.0,21.0
+move c7 19.5,21.0
+move c8 16.5,22.7
+move c9 22.75,21.0
+move c10 24.25,21.0
+move c11 25.75,21.0
+move c12 22.75,22.7
+move c13 24.25,22.7
+move c14 29.0,21.0
+move c15 30.5,21.0
+move c16 32.0,21.0
+move c17 29.0,22.7
+move c18 30.5,22.7
+move c19 32.0,22.7
+set cl "now 10, 15, 20, 25, 30% per band"
+
+> Each band then counts by its real size, so the total stays fair.
+quote reweighting each stratum by its size keeps it unbiased
+show E
+then send b0+b1+b2+b3+b4 E grey
+then set et "per band: miss rate × share"
+
+> Same number of checks, and the daily estimates lie much closer together.
+quote stratified: true misses=43,632  mean est=42,629  90% of audits within [34,211, 50,842]
+math 34211 / 1000 = 34.2
+math 50842 / 1000 = 50.8
+quote with the same 3,000 labels
+trace S
+set sl "by band: 34,211 to 50,842"

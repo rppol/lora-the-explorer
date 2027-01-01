@@ -1,0 +1,67 @@
+# Lucene: how can a search skip most of a long list?
+writer database-z4
+page database/elasticsearch_internals/elasticsearch_internals.md
+stage 3.6 3.0 100
+example 9000 12000 two more ids of the short list
+example 1 2 3 5 block counts of the five blocks drawn
+example 17 907 2 9 block limits as in the page drawing
+sh text 2.3,0.7 "ids of the rare word"
+S cells 2.3,1.05 blue "5300 9000 12000" side=58 tall=26
+hh text 2.3,1.65 "common word: block headers, first..last id"
+H cells 2.3,2 grey "17..903 907..2K1 2K4..5K0 5K2..9K8 9K9..14K" side=64 tall=24
+B cells 2.3,2.4 grey "closed closed closed closed closed" side=64 tall=24
+m dot 0.94,2.67 orange hidden
+r text 2.3,2.95 ""
+lg text 2.3,3.25 "each block: 256 ids. gold: block opened"
+
+> One search needs both words. One has a long list, one a short one.
+quote drives the leapfrog from the *rare* side
+quote docs     | docs     | docs     | docs     | docs
+quote 17..903  | 907..2K1 | 2K4..5K0 | 5K2..9K8 | 9K9..14K
+set r "the long list is in blocks of 256"
+expect 5 B "closed"
+
+> The short list leads. Its first id is 5300.
+quote advance(target = 5300):
+set r ""
+paint S[0] gold
+show m
+
+> The headers alone say where 5300 can be: jump over 3 blocks.
+quote read the 5 block headers, land on blk 3
+move m 1.62,2.67
+then move m 2.3,2.67
+then move m 2.98,2.67
+expect 5 B "closed"
+
+> Only this block is opened and read. In it the search finds 5300, a match.
+quote within blk 3 ->  decode 256 gaps, linear scan
+set B[3] "open"
+paint B[3] gold
+then paint S[0] green
+set r "5300: in both lists"
+expect 1 B "open"
+
+> Next id, 9000. It fits the open block, and it is not in it.
+quote drives the leapfrog from the *rare* side
+set r ""
+paint S[1] gold
+then paint S[1] grey
+set r "9000: no match, same block"
+expect 1 B "open"
+
+> The last id, 12000, is past this block. Jump to the next header.
+quote the common side never decodes more than 900 blocks
+set r ""
+paint S[2] gold
+then move m 3.66,2.67
+then set B[4] "open"
+paint B[4] gold
+then paint S[2] green
+set r "12000: in both lists"
+expect 2 B "open"
+
+> 2 of 5 blocks were opened. The other 3 were never read.
+quote O(1) pointer hops + ONE 256-doc block decode
+set r "2 opened, 3 never read"
+expect 3 B "closed"

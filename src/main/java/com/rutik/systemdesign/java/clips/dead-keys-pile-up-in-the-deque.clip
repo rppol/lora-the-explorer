@@ -1,0 +1,105 @@
+# LRU with a deque: how does a removed key get back into the list?
+writer java-z2
+page java/collections_internals/collections_internals.md
+stage 36 43 10
+example 3 5 room for three entries, and a list of at most five keys here
+R gear 5,4.5 blue h=30 beside "reader"
+W gear 24,4.5 purple h=30 beside "writer"
+mt text 2,20.7 left "map (room for 3)"
+M cells 18,17 teal "A B C" side=52 tall=34
+vD value 18,12.5 gold hidden "D"
+vE value 18,12.5 gold hidden "E"
+gA value M[0] grey hidden "A"
+gB value M[1] grey hidden "B"
+lt text 2,23.5 left "list of use, oldest on the left"
+L cells 18,27.5 grey "A B C ... ..." side=52 tall=34
+tk value 5,11.5 gold hidden "A"
+tk2 value 5,11.5 gold hidden "B"
+t1 text 2,34 left ""
+t2 text 2,36.5 left ""
+t3 text 2,39.5 left ""
+paint L[3..4] grey
+
+> The map holds three entries. A list beside it keeps the keys by last use.
+quote private final ConcurrentLinkedDeque<K> recency = new ConcurrentLinkedDeque<>();
+paint L[0..2] blue
+
+> A reader finds A in the map, and pauses before it marks A as used.
+quote if (v != null) { recency.remove(key); recency.addLast(key); }
+send R M[0] "A?"
+then send M[0] R "found" green
+then paint R orange
+name R "reader: paused"
+
+> A writer puts D. The map is full, so A leaves the list and the map.
+quote K eldest = recency.pollFirst();
+show vD from W
+then show gA
+set M[0] "..."
+paint M[0] grey
+then move gA 31,17
+then dim gA
+then move vD M[0]
+then hide vD
+set M[0] "D"
+paint M[0] teal
+set L[3] "D"
+paint L[3] blue
+then set L[0] "B"
+set L[1] "C"
+set L[2] "D"
+set L[3] "..."
+paint L[3] grey
+
+> The reader goes on and adds A to the list. The map no longer has A.
+quote a `get()` can add back a key that an eviction just removed
+paint R blue
+name R "reader"
+hide gA
+show tk from R
+then move tk 23.3,27.5
+then hide tk
+set L[3] "A"
+paint L[3] red
+expect 1 L red "A"
+
+> The same happens with B: a reader finds B in the map and pauses.
+quote a `get()` can add back a key that an eviction just removed
+send R M[1] "B?"
+then send M[1] R "found" green
+then paint R orange
+name R "reader: paused"
+
+> A writer puts E and B leaves. Then the reader goes on and adds B again.
+quote that key stays in the deque without a map entry
+show vE from W
+then show gB
+set M[1] "..."
+paint M[1] grey
+then move gB 31,17
+then dim gB
+then move vE M[1]
+then hide vE
+set M[1] "E"
+paint M[1] teal
+then set L[0] "C"
+set L[1] "D"
+set L[2] "A"
+paint L[2] red
+set L[3] "E"
+paint L[3] blue
+then paint R blue
+name R "reader"
+show tk2 from R
+then move tk2 29.1,27.5
+then hide tk2
+set L[4] "B"
+paint L[4] red
+
+> List: 5 keys. Map: 3. A dead key goes only when it reaches the front.
+quote until an eviction reaches it
+hide gB
+set t1 "list: 5 keys, map: 3 entries"
+set t2 "red: in the list, not in the map"
+expect 2 L red
+expect 3 M teal

@@ -1,0 +1,66 @@
+# What the first gate drops is gone
+writer ml-z4
+page ml/case_studies/design_question_answering_system.md
+stage 36 44 10
+example 12 20 100 120 1 21 ranks of the right passage and gate sizes of this drawing
+q text 18,1.4 "a question, and many passages"
+G1 server 6,10 blue h=30
+g1 text 6,4.6 "search: top 100"
+G2 robot 18,10 purple h=30
+g2 text 18,4.6 "reader: top 20"
+G3 server 30,10 gold h=30
+g3 text 30,4.6 "show it?"
+z cells 14,21 grey "1-20 21-100" side=90 tall=30
+o cells 30,21 grey "past-100" side=90 tall=30
+p dot 30,24.5 gold hidden
+pn text 30,26.8 ""
+a1 text 18,32 ""
+a2 text 18,35 ""
+a3 text 18,38 ""
+lg text 18,42 "gold: the one passage with the answer"
+
+> One passage among many holds the answer. A question comes in.
+quote recall at the retrieval stage is the dominant failure mode
+show p
+set pn "rank 120"
+send G1 z[0] "search" blue
+
+> Gate 1, the search, lets 100 through. The one at 120 stays out.
+quote must put the right passage in the top 100
+send G1 z[1] "100" blue
+then paint z[0] blue
+paint z[1] blue
+set a1 "the answer is outside the 100"
+
+> The reader reads with care and picks a text, but the answer is not there.
+quote must find the right span in the top 20
+send z[0] G2 "top 20" purple
+then set a2 "reader picks a wrong span"
+paint G2 red
+
+> A better reader reads again. The result is still wrong.
+quote no reader model can answer from a passage it was never shown
+set g2 "better reader"
+send z[0] G2 "top 20" teal
+then paint G2 teal
+then paint G2 red
+set a2 "still a wrong span"
+
+> Go back to gate 1 and improve the search. The answer moves up the list.
+quote must put the right passage in the top 100
+set a1 ""
+set a2 ""
+paint G2 purple
+set g2 "reader: top 20"
+set pn "rank 12"
+move pn 7,26.8
+move p 10,24.5
+then set a1 "better search: now in the top 20"
+
+> Now the reader finds it, and the last gate checks that it is sure.
+quote must decide whether the span is trustworthy enough to show
+send z[0] G2 "top 20" purple
+then send G2 G3 "span" green
+then paint G3 green
+set a2 "sure enough: show the answer"
+set a3 "before: at 120, no reader ever saw it"

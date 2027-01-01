@@ -1,0 +1,168 @@
+# Adversarial examples: how can a change too small to see flip a model?
+writer ml-z1
+page ml/adversarial_ml_and_robustness/adversarial_ml_and_robustness.md
+stage 36 33 10
+example 8 the pixels that the first rows of this drawing show
+wt cells 18,5.4 grey "+ - + + - - + -" side=40 tall=22 "sign of each weight"
+ch cells 18,10.6 grey "_ _ _ _ _ _ _ _" side=40 tall=22 "change of each pixel, on a 0 to 1 scale"
+push cells 18,15.8 grey "_ _ _ _ _ _ _ _" side=40 tall=22 "push on the score: change times weight"
+px text 18,18.6 "8 boxes: 8 pixels of 784"
+push2 cells 18,23.8 red hidden "+0.98 +0.98 +0.98 +0.98 +0.98 +0.98 +0.98 +0.98" side=40 tall=22 "8 boxes more: 784 more pixels"
+k dot 2.6,15.8 red hidden
+sc bar 19,27.5 red w=150 0 "score shift" "0"
+lg text 1.1,31.6 left "red: pushes to the wrong answer, green: back"
+
+> A model adds up weight times pixel. Each weight has a sign, plus or minus.
+quote MNIST-sized input, d = 784, ε = 0.1 (on a 0-1 pixel scale), m = 0.1 (illustrative)
+math 2 * 0 = 0
+example -0.1 -0.01 a push or a change in the other direction
+
+> Noise moves each pixel by 0.1, up or down at random. The pushes cancel.
+quote no single pixel moved more than 0.1
+set ch[0..7] "0.1"
+set ch[0] "+0.1"
+set ch[1] "+0.1"
+set ch[2] "+0.1"
+set ch[3] "-0.1"
+set ch[4] "-0.1"
+set ch[5] "+0.1"
+set ch[6] "+0.1"
+set ch[7] "+0.1"
+then set push[0] "+0.01"
+paint push[0] red
+set sc "+0.01"
+then set push[1] "-0.01"
+paint push[1] green
+set sc "0"
+then set push[2] "+0.01"
+paint push[2] red
+set sc "+0.01"
+then set push[3] "-0.01"
+paint push[3] green
+set sc "0"
+then set push[4] "+0.01"
+paint push[4] red
+set sc "+0.01"
+then set push[5] "-0.01"
+paint push[5] green
+set sc "0"
+then set push[6] "+0.01"
+paint push[6] red
+set sc "+0.01"
+then set push[7] "-0.01"
+paint push[7] green
+set sc "0"
+math 0.1 * 0.1 = 0.01
+example 0.02 0.03 0.04 the running total of the drawn noise
+
+> An attacker reads each weight's sign and moves the pixel the same way.
+quote FGSM, which takes exactly the step `ε · sign(∇x L)`
+set sc "0"
+set push[0..7] ""
+paint push[0..7] grey
+set ch[0] "+0.1"
+set ch[1] "-0.1"
+set ch[2] "+0.1"
+set ch[3] "+0.1"
+set ch[4] "-0.1"
+set ch[5] "-0.1"
+set ch[6] "+0.1"
+set ch[7] "-0.1"
+paint ch[0..7] orange
+then set push[0..7] "+0.01"
+paint push[0..7] red
+set sc "+0.08"
+math 8 * 0.01 = 0.08
+
+> Now let each box stand for 98 pixels. The pushes pile up, and none goes back.
+quote the effects add instead of cancelling
+math 98 * 8 = 784
+math 98 * 0.01 = 0.98
+math 2 * 0.98 = 1.96
+math 3 * 0.98 = 2.94
+math 4 * 0.98 = 3.92
+math 5 * 0.98 = 4.90
+math 6 * 0.98 = 5.88
+math 7 * 0.98 = 6.86
+math 8 * 0.98 = 7.84
+set px "now each box: 98 pixels, 784 in all"
+set sc "0"
+set push[0..7] ""
+paint push[0..7] grey
+then set push[0] "+0.98"
+paint push[0] red
+then move k 2.6,15.8
+then show k
+then move k 19,27.5
+fill sc 0.0612
+set sc "0.98"
+hide k
+then set push[1] "+0.98"
+paint push[1] red
+then move k 7.0,15.8
+then show k
+then move k 19,27.5
+fill sc 0.1225
+set sc "1.96"
+hide k
+then set push[2] "+0.98"
+paint push[2] red
+then move k 11.4,15.8
+then show k
+then move k 19,27.5
+fill sc 0.1837
+set sc "2.94"
+hide k
+then set push[3] "+0.98"
+paint push[3] red
+then move k 15.8,15.8
+then show k
+then move k 19,27.5
+fill sc 0.2450
+set sc "3.92"
+hide k
+then set push[4] "+0.98"
+paint push[4] red
+then move k 20.2,15.8
+then show k
+then move k 19,27.5
+fill sc 0.3063
+set sc "4.90"
+hide k
+then set push[5] "+0.98"
+paint push[5] red
+then move k 24.6,15.8
+then show k
+then move k 19,27.5
+fill sc 0.3675
+set sc "5.88"
+hide k
+then set push[6] "+0.98"
+paint push[6] red
+then move k 29.0,15.8
+then show k
+then move k 19,27.5
+fill sc 0.4288
+set sc "6.86"
+hide k
+then set push[7] "+0.98"
+paint push[7] red
+then move k 33.4,15.8
+then show k
+then move k 19,27.5
+fill sc 0.4900
+set sc "7.84"
+hide k
+
+> All 784 pixels pushed: the score moved 7.84, and no pixel moved more than 0.1.
+quote shift = 0.1 x 0.1 x 784 = 7.84 logits, while no single pixel moved more than 0.1
+set sc "7.84"
+
+> More pixels with the same small step push the score even further.
+quote why high-dimensional inputs (images, audio) are the easiest to attack at a fixed ε
+show push2
+then fill sc 0.98
+set sc "15.68"
+math 2 * 7.84 = 15.68
+math 2 * 784 = 1568
+set px "1568 pixels, each moved by 0.1"

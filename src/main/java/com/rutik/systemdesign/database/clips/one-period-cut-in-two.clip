@@ -1,0 +1,61 @@
+# FOR PORTION OF: how does a change cut one row into several?
+writer database-z5
+page database/temporal_and_bitemporal_data/temporal_and_bitemporal_data.md
+stage 3.6 2.9 100
+example 26 27 the years 2026 and 2027, written short
+example 1 2 3 4 how many rows the drawing has
+h text 2.3,0.75 "policy 1: one bar for each row, premium inside"
+ap text 1.64,1.22 "April"
+a text 0.75,2.05 "Jan 26"
+b text 1.51,2.05 "Apr"
+c text 1.79,2.32 "May"
+d text 2.28,2.05 "Jul"
+e text 3.81,2.05 "Jan 27"
+F cells 2.28,1.62 blue "120" side=304 tall=30
+L cells 1.515,1.62 blue hidden "120" side=150 tall=30
+R cells 3.045,1.62 blue hidden "120" side=150 tall=30
+P1 cells 1.133,1.62 blue hidden "120" side=73 tall=30
+P2 cells 1.643,1.62 blue hidden "_" side=22 tall=30
+P3 cells 2.025,1.62 blue hidden "120" side=48 tall=30
+r text 2.3,2.8 "1 row"
+r2 text 2.3,3.1 ""
+
+> One row: premium 120 for the whole of 2026.
+quote premium 120   [2026-01-01
+expect 1 F blue "120"
+
+> A change for July to December: the row is cut at 1 July.
+quote UPDATE ... FOR PORTION OF valid FROM '2026-07-01' TO '2027-01-01' SET premium = 150
+set r ""
+hide F
+show L+R
+set r "2 rows"
+expect 2 L+R blue
+
+> Only the part inside that period gets 150. The rest stays as it was.
+quote keeps the parts of the row outside the portion unchanged
+set R[0] "150"
+paint R[0] gold
+expect 1 L "120"
+
+> A delete for April falls inside the first row, so that row is cut around it.
+quote DELETE ... FOR PORTION OF valid FROM '2026-04-01' TO '2026-05-01'
+hide L
+show P1+P2+P3
+then paint P2[0] red
+set r2 "red: the part to delete"
+
+> The April part goes. April now has no cover.
+quote a portion delete inside a row splits it in two
+set r ""
+move P2 1.643,2.5
+then hide P2
+set r "3 rows"
+set r2 ""
+
+> 3 rows are left, and no two of them cover the same day.
+quote premium 120   [2026-01-01 -- 2026-04-01)
+quote premium 120                               [2026-05-01 -- 2026-07-01)
+quote premium 150                                                [2026-07-01 -- ...)
+set r2 "April: not covered"
+expect 3 P1+P3+R

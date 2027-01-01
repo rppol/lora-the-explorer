@@ -517,6 +517,8 @@ class WebSocketSecurityConfig {
   frame denied -> AccessDeniedException -> ERROR frame, session closed
 ```
 
+<!-- clip check-runs-before-the-token-is-read -->
+
 Matchers are evaluated top to bottom and the first match wins, so specific patterns go
 before broad ones and `anyMessage().denyAll()` goes last. `simpDestMatchers` covers both
 SEND and SUBSCRIBE, while `simpSubscribeDestMatchers` covers SUBSCRIBE only, which is how a

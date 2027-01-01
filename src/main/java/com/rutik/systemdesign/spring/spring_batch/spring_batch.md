@@ -467,6 +467,8 @@ finishes only when the slowest partition does. Partitioning by row count (or ove
 partitioning to `gridSize` well above the thread count so slow partitions interleave)
 is the fix when key density is uneven.
 
+<!-- clip sparse-ids-leave-one-worker-running -->
+
 ---
 
 ## 7. Real-World Examples

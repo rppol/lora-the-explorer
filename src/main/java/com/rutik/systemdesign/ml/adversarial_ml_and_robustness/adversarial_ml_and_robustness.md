@@ -55,6 +55,8 @@ shift = 0.1 x 0.1 x 784 = 7.84 logits, while no single pixel moved more than 0.1
 
 The per-feature change is invisible, but it is aligned with the weights in every one of 784 dimensions, so the effects add instead of cancelling. This is why FGSM, which takes exactly the step `ε · sign(∇x L)`, works on deep networks that behave close to linearly around an input, and why high-dimensional inputs (images, audio) are the easiest to attack at a fixed ε.
 
+<!-- clip tiny-changes-add-up -->
+
 ---
 
 ## 4. Types / Architectures / Strategies

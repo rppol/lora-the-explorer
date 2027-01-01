@@ -1,0 +1,103 @@
+# Deadline: one time budget that shrinks at each hop
+writer hld-z3
+page hld/resilience_patterns/resilience_patterns.md
+stage 36 31 10
+C browser 5,3.5 blue h=30
+ct text 10.5,3.5 "client"
+G server 5,11 purple h=30
+gt text 9.8,11 "gateway"
+S server 5,18.5 purple h=30
+st text 10.5,17 "search"
+A1 server 5,27 purple hidden h=24
+A2 server 16,27 purple hidden h=24
+A3 server 27,27 purple hidden h=24
+a1 text 5,29.6 hidden "airline 1"
+a2 text 16,29.6 hidden "airline 2"
+a3 text 27,29.6 hidden "airline 3"
+T cells 24.5,11 grey "2s 2s 2s 2s" side=52 tall=26 "4 hops, each waits up to 2 s"
+k mark T[0] red hidden "gone at 1 s"
+tot text 24,16 ""
+b1 bar 22,3.5 green hidden w=150 1 "" "1,000 ms"
+b2 bar 22,11 green hidden w=147 1 "" "980 ms"
+b3 bar 22,18.5 green hidden w=135 1 "" "900 ms"
+r text 24,15 ""
+z text 18,25 ""
+example 1 2 3 4 four hops of the page's table
+math 4 * 2 = 8
+math 1000 - 10 - 10 = 980
+math 980 - 20 - 60 = 900
+
+> A client waits 1 s. Each service behind it waits up to 2 s for the next.
+quote a fixed 2s timeout<br/>per hop
+example 6 the sum after three of the hops
+example 150 300 the airline times of the page
+quote 4 x 2,000 = 8,000 ms
+link C G
+link G S
+send C G
+then send G S
+
+> After 1 s the client gives up and leaves. The services do not hear of it.
+quote a client that quit after 1 second
+show k
+unlink C G
+paint ct red
+set ct "client left"
+dim C
+
+> If each hop needs nearly 2 s, they do 8 s of work for a client that is gone.
+quote 8 seconds of backend work
+paint T[0] gold
+set tot "2 s"
+then paint T[1] gold
+set tot "4 s"
+then paint T[2] gold
+set tot "6 s"
+then paint T[3] gold
+set tot "8 s of work"
+paint tot red
+
+> Start again: the client sends its limit, 1,000 ms, along with the request.
+quote search flights (deadline 1000ms)
+hide T+k+tot
+set tot ""
+show C
+set ct "client"
+paint ct grey
+link C G
+then show b1
+then send C G "1,000 ms" green
+
+> The gateway uses 10 ms, keeps 10 ms back and passes 980 ms down.
+quote passes downstream deadline               =   980 ms
+then show b2
+then send G S "980 ms" green
+
+> Search takes 20 ms and keeps 60 ms back. Each airline call gets 900 ms.
+quote remaining = 980 - 20 - 60                =   900 ms  per parallel call
+show b3
+then show A1+A2+A3+a1+a2+a3
+link S A1
+link S A2
+link S A3
+then send S A1
+send S A2
+send S A3
+
+> Two airlines answer. The third does not, so its call is cut at 900 ms.
+quote A3-->>AG: times out at 900ms, no response
+send A1 S green
+then set a1 "150 ms"
+then send A2 S green
+then set a2 "300 ms"
+then unlink S A3
+fail A3
+set a3 "cut at 900 ms"
+paint a3 red
+
+> The client gets the answer at 995 ms, before its limit of 1,000 ms.
+quote response (t=995ms, under 1000ms budget)
+send S G
+then send G C green
+then set r "answer at 995 ms of 1,000"
+paint r green

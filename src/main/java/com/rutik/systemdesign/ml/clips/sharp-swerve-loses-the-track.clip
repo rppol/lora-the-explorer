@@ -1,0 +1,68 @@
+# Tracking: why does a hard swerve turn one car into two?
+writer ml-z2
+page ml/case_studies/design_autonomous_driving_perception.md
+stage 36 30 10
+example 7 8 the track numbers of this drawing
+G plot 18,15 hidden w=360 h=300 x=0..360 y=0..300 "" ""
+r1c curve G gold hidden "190.0,160.0 189.5,165.2 188.2,170.3 186.0,175.0 183.0,179.3 179.3,183.0 175.0,186.0 170.3,188.2 165.2,189.5 160.0,190.0 154.8,189.5 149.7,188.2 145.0,186.0 140.7,183.0 137.0,179.3 134.0,175.0 131.8,170.3 130.5,165.2 130.0,160.0 130.5,154.8 131.8,149.7 134.0,145.0 137.0,140.7 140.7,137.0 145.0,134.0 149.7,131.8 154.8,130.5 160.0,130.0 165.2,130.5 170.3,131.8 175.0,134.0 179.3,137.0 183.0,140.7 186.0,145.0 188.2,149.7 189.5,154.8 190.0,160.0"
+r2c curve G gold hidden "260.0,160.0 259.5,165.2 258.2,170.3 256.0,175.0 253.0,179.3 249.3,183.0 245.0,186.0 240.3,188.2 235.2,189.5 230.0,190.0 224.8,189.5 219.7,188.2 215.0,186.0 210.7,183.0 207.0,179.3 204.0,175.0 201.8,170.3 200.5,165.2 200.0,160.0 200.5,154.8 201.8,149.7 204.0,145.0 207.0,140.7 210.7,137.0 215.0,134.0 219.7,131.8 224.8,130.5 230.0,130.0 235.2,130.5 240.3,131.8 245.0,134.0 249.3,137.0 253.0,140.7 256.0,145.0 258.2,149.7 259.5,154.8 260.0,160.0"
+k1 curve G gold hidden "260.0,160.0 259.5,165.2 258.2,170.3 256.0,175.0 253.0,179.3 249.3,183.0 245.0,186.0 240.3,188.2 235.2,189.5 230.0,190.0 224.8,189.5 219.7,188.2 215.0,186.0 210.7,183.0 207.0,179.3 204.0,175.0 201.8,170.3 200.5,165.2 200.0,160.0 200.5,154.8 201.8,149.7 204.0,145.0 207.0,140.7 210.7,137.0 215.0,134.0 219.7,131.8 224.8,130.5 230.0,130.0 235.2,130.5 240.3,131.8 245.0,134.0 249.3,137.0 253.0,140.7 256.0,145.0 258.2,149.7 259.5,154.8 260.0,160.0"
+k2 curve G purple hidden "340.0,160.0 339.5,165.2 338.2,170.3 336.0,175.0 333.0,179.3 329.3,183.0 325.0,186.0 320.3,188.2 315.2,189.5 310.0,190.0 304.8,189.5 299.7,188.2 295.0,186.0 290.7,183.0 287.0,179.3 284.0,175.0 281.8,170.3 280.5,165.2 280.0,160.0 280.5,154.8 281.8,149.7 284.0,145.0 287.0,140.7 290.7,137.0 295.0,134.0 299.7,131.8 304.8,130.5 310.0,130.0 315.2,130.5 320.3,131.8 325.0,134.0 329.3,137.0 333.0,140.7 336.0,145.0 338.2,149.7 339.5,154.8 340.0,160.0"
+k3 curve G teal hidden "260.0,230.0 259.5,235.2 258.2,240.3 256.0,245.0 253.0,249.3 249.3,253.0 245.0,256.0 240.3,258.2 235.2,259.5 230.0,260.0 224.8,259.5 219.7,258.2 215.0,256.0 210.7,253.0 207.0,249.3 204.0,245.0 201.8,240.3 200.5,235.2 200.0,230.0 200.5,224.8 201.8,219.7 204.0,215.0 207.0,210.7 210.7,207.0 215.0,204.0 219.7,201.8 224.8,200.5 230.0,200.0 235.2,200.5 240.3,201.8 245.0,204.0 249.3,207.0 253.0,210.7 256.0,215.0 258.2,219.7 259.5,224.8 260.0,230.0"
+road cells 18,18 grey "_" side=340 tall=2
+car car 9,15.5 h=34
+tk value 9,19.8 blue "track 7"
+tk2 value 16.8,8.5 blue hidden "track 8"
+l1 text 18,19.8 left hidden ""
+k1t text 23,19.8 hidden "same speed"
+k2t text 31,19.8 hidden "speeds up"
+k3t text 23,2.8 hidden "turning"
+wb bar 20,23 teal hidden w=120 0 "weight of turning" "high"
+pl text 1.1,26.5 left "planner: knows the speed of track 7"
+lg text 1.1,29 left "gold ring: where the tracker expects the car"
+
+> A car drives straight. The tracker draws a ring where it expects the car next.
+quote The Kalman filter was initialized with a constant velocity model
+trace r1c
+then move car 16,15.5
+move tk 16,19.8
+
+> The car swerves hard at 80 km/h. The ring goes straight on, and the car is out.
+quote emergency swerve from 80 km/h in a straight lane
+hide r1c
+then trace r2c
+then move car 23,8.5
+move tk 23,19.8
+
+> Too far from the ring, so the tracker calls track 7 lost.
+quote exceeded the Mahalanobis distance threshold, causing the tracker to classify the existing track as "lost"
+paint tk red
+set pl "track 7: lost"
+
+> It starts a new track for the same car. For 0.8 s the planner has no speed.
+quote and create a new track for the same vehicle
+quote During the 0.8 seconds of track loss, the planning module lost the preceding vehicle's state.
+show tk2
+set pl "planner: no speed for this car for 0.8 s"
+
+> Start again with 3 guesses side by side: same speed, speeding up, turning.
+quote run 3 parallel Kalman filters per track (constant velocity, constant acceleration, coordinated turn)
+hide r2c+tk2
+paint tk blue
+move car 16,15.5
+move tk 9.8,15.5
+set pl "planner: knows the speed of track 7"
+set lg "one ring for each guess"
+then trace k1+k2+k3
+then show k1t+k2t+k3t
+expect 3 k1+k2+k3
+
+> The car swerves into the turning ring. That guess gains weight, and 7 stays.
+quote weight their outputs by likelihood, blending predictions
+example 7 the same track as before
+show wb
+move car 23,8.5
+move tk 16.3,8.5
+then fill wb 0.8
+set lg "the turning guess fits best, so it counts the most"
+set pl "planner: keeps the speed of track 7"

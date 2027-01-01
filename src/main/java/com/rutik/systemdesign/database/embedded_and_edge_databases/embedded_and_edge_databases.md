@@ -150,6 +150,8 @@ does not eliminate contention, it converts an immediate hard failure into a boun
 application still must handle `SQLITE_BUSY` as a real, expected outcome under load; see the
 broken→fixed pair in §10.
 
+<!-- clip second-writer-gets-busy -->
+
 **`synchronous` — which crash each level survives.**
 
 | `PRAGMA synchronous` | Guarantee | Survives app crash | Survives OS crash / power loss |

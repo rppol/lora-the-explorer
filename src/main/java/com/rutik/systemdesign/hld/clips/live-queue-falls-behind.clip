@@ -1,0 +1,187 @@
+# Live encoding: a queue with no limit falls behind
+writer hld-z6
+page hld/case_studies/design_live_streaming.md
+stage 36 35 10
+K camera 4,6 blue h=28
+kn text 4,2 "camera"
+E server 31,6 purple h=28
+en text 31,2 "encoder"
+q cells 18,15 grey "_ _ _ _ _ _" side=34 tall=30
+ql text 18,17.8 "queue"
+r cells 18,21 grey hidden "_ _ _ _ _ _" side=34 tall=30
+s text 18,24.6 ""
+p cells 18,28 purple hidden "1080p 720p 480p" side=60 tall=28
+pl text 18,31.4 hidden "picture sizes"
+z text 18,33.4 ""
+fr dot 4,10 blue hidden
+busy dot 31,10 gold hidden
+out dot 27.5,15 blue hidden
+wt bar 18,11.5 red hidden w=140 0 "oldest waited" "0 s"
+example 0 0.8 1 2 3 6 60 one box stands for ten frames
+math 60 / 6 = 10
+math 1500 / 1000 = 1.5
+example 1080 720 480 the three picture sizes of the ladder
+
+> Frames arrive at a steady pace, and the encoder takes them one by one.
+quote an unbounded work queue between frame capture and the encoder
+then show fr
+then move fr q[5]
+then hide fr
+paint q[5] blue
+move fr 4,10
+show out
+then paint q[5] grey
+move out 31,10
+then hide out
+move out 27.5,15
+then show fr
+then move fr q[5]
+then hide fr
+paint q[5] blue
+move fr 4,10
+show out
+then paint q[5] grey
+move out 31,10
+then hide out
+move out 27.5,15
+then show fr
+then move fr q[5]
+then hide fr
+paint q[5] blue
+move fr 4,10
+show out
+then paint q[5] grey
+move out 31,10
+then hide out
+move out 27.5,15
+
+> A hard scene keeps the encoder busy with one frame, so the queue grows.
+quote if this call falls behind real time, the queue just grows
+set s "hard scene"
+show busy
+then show fr
+then move fr q[5]
+then hide fr
+paint q[5] gold
+move fr 4,10
+then show fr
+then move fr q[4]
+then hide fr
+paint q[4] gold
+move fr 4,10
+then show fr
+then move fr q[3]
+then hide fr
+paint q[3] gold
+move fr 4,10
+then show fr
+then move fr q[2]
+then hide fr
+paint q[2] gold
+move fr 4,10
+then show fr
+then move fr q[1]
+then hide fr
+paint q[1] gold
+move fr 4,10
+then show fr
+then move fr q[0]
+then hide fr
+paint q[0] gold
+move fr 4,10
+
+> The scene ends. This encoder only just keeps pace, so the queue stays long.
+quote it's a **latency drift with no ceiling**
+set s "behind live"
+paint s red
+hide busy
+then paint q[5] grey
+show busy
+then hide busy
+then paint q[0] grey
+paint q[1..5] gold
+then show fr
+then move fr q[0]
+then hide fr
+paint q[0] gold
+move fr 4,10
+
+> The next hard scene adds more, and nothing limits the queue.
+quote Nothing in this code path limits it.
+show r+busy
+then show fr
+then move fr r[5]
+then hide fr
+paint r[5] gold
+move fr 4,10
+then show fr
+then move fr r[4]
+then hide fr
+paint r[4] gold
+move fr 4,10
+then show fr
+then move fr r[3]
+then hide fr
+paint r[3] gold
+move fr 4,10
+then set s "further behind live"
+
+> Start again with a queue that holds 60 frames, one box for 10.
+quote // ~1s of buffer at 60fps
+hide r+busy
+paint q[0..5] grey
+set s ""
+set ql "queue: 60 frames"
+
+> It is full: a new frame is lost, and the costliest picture size is dropped.
+quote this frame is lost for every rendition
+quote renditionShedder.dropMostExpensiveRendition();
+show busy
+paint q[0..5] gold
+then show fr
+then move fr 4,15
+then paint fr red
+then show p+pl
+then paint p[0] red
+set s "dropped: 1080p"
+
+> A frame that waited over 1.5 seconds is skipped, not encoded.
+quote an old frame encoded late is worse live than a frame skipped outright
+quote Duration.ofMillis(1500)
+hide fr
+show wt
+then fill wt 1/2
+set wt "0.8 s"
+then fill wt 1
+set wt "over 1.5 s"
+move out 27.5,15
+then paint q[5] red
+then show out
+paint out red
+then paint q[5] grey
+move out 33,19
+set s "old frame: skipped"
+
+> The limit keeps the queue short: the encoder works it off, close to live.
+quote sheds load instead of drifting
+hide out+wt+busy
+paint out blue
+then paint q[4] grey
+then show busy
+then hide busy
+then paint q[3] grey
+then show busy
+then hide busy
+then paint q[2] grey
+then show busy
+then hide busy
+then paint q[1] grey
+then show busy
+then hide busy
+then paint q[0] grey
+then show busy
+then hide busy
+then set s "close to live, before: further behind"
+paint s green
+set z "drop old frames, keep up with live"
+paint z green

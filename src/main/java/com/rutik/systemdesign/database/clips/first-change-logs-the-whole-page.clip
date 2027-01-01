@@ -1,0 +1,85 @@
+# Checkpoints: why does the log grow when they come often?
+writer nz-01
+page database/logging_recovery_and_checkpointing/logging_recovery_and_checkpointing.md
+stage 36 37 10
+C clock 26,4 purple h=30 beside "checkpoint"
+P cells 7,4 blue "page" side=70 tall=34 below "one page, 8 KB"
+L cells 18,13 grey "_ _ _ _ _ _" side=50 tall=30 below "the log on disk"
+k1 cells 26,8 purple hidden "ckpt" side=42 tall=24
+i1 cells 7,4 orange hidden "8KB" side=42 tall=24
+r1 cells 7,4 blue hidden "_" side=10 tall=24
+r2 cells 7,4 blue hidden "_" side=10 tall=24
+k2 cells 26,8 purple hidden "ckpt" side=42 tall=24
+i2 cells 7,4 orange hidden "8KB" side=42 tall=24
+n text 18,18.5 ""
+g cells 7,22 orange hidden "312" side=48 tall=24 below "MB of pages"
+b1 bar 20,22.5 orange hidden w=130 0 "1 GB, 18 s" ""
+b2 bar 20,26 orange hidden w=130 0 "20 GB, 300 s" ""
+u1 text 20,19.8 hidden "extra log, on 30 MB/s of log"
+u2 text 20,29.5 hidden "replay after a crash"
+s1 bar 20,32 gold hidden w=130 0 "1 GB, 18 s" ""
+s2 bar 20,35.5 gold hidden w=130 0 "20 GB, 300 s" ""
+
+> PostgreSQL keeps a log of changes. A checkpoint mark goes in now and then.
+quote With `full_page_writes = on` (the default), the first modification of each page after a checkpoint logs the entire page image
+show k1
+then move k1 L[0]
+expect 1 k1 purple
+
+> The first change after a checkpoint puts the whole 8 KB page into the log.
+quote the first modification of each page after a checkpoint logs the entire page image
+show i1
+then move i1 L[1]
+then set n "orange: a whole page"
+
+> Two more changes to the page: now small records are enough.
+quote redo restores that image, then applies later records on top
+set n "blue sliver: a small record"
+show r1
+then move r1 L[2]
+then show r2
+then move r2 L[3]
+expect 2 r1+r2 blue
+
+> The next checkpoint comes. The same page changes: the whole page goes in again.
+quote the first modification of each page after a checkpoint logs the entire page image
+show k2
+then move k2 L[4]
+then show i2
+then move i2 L[5]
+then set n "this page cost 8 KB twice"
+expect 2 i1+i2 orange
+
+> 40,000 busy pages do this: 312 MB of page images after every checkpoint.
+quote 40,000 distinct hot pages, each first touched after a checkpoint
+quote 40,000 x 8 KB = 312 MB of page images per checkpoint
+set n "40,000 pages x 8 KB"
+show g
+then move g 18,22
+expect 1 g orange
+
+> With a 1 GB log limit a checkpoint comes every 18 s: 17.3 MB of extra a second.
+quote every 18 s          ->  312 MB / 18 s  = 17.3 MB/s extra WAL  (58% of the 30 MB/s)
+quote max_wal_size = 1 GB      -> a WAL-triggered checkpoint
+quote 30 MB/s of WAL at peak
+set n ""
+show u1+b1
+hide g
+then fill b1 58/100
+set b1 "17.3 MB/s"
+
+> With a 20 GB log limit, checkpoints come every 300 s: 1.0 MB of extra a second.
+quote every 300 s         ->  312 MB / 300 s = 1.0 MB/s extra WAL  (3.5%)
+quote Raising `max_wal_size` from 1 GB to 20 GB cuts the full-page-image overhead by about 17x
+show b2
+then fill b2 35/1000
+set b2 "1.0 MB/s"
+
+> The price: a crash may replay more log, at most about 100 s and not about 5 s.
+quote max_wal_size 1 GB   ->  at most about 1 GB to replay
+quote at 200 MB/s replay  ->  about 5 s  vs  about 100 s
+show u2+s1+s2
+then fill s1 5/100
+set s1 "about 5 s"
+then fill s2 1
+set s2 "about 100 s"

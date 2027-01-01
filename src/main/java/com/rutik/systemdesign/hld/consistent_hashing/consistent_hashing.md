@@ -875,6 +875,8 @@ This is not theoretical. Both major L7 proxies ship it against the same paper:
 
 The tuning intuition is that `c` is a dial between the two failure modes. `c` near 1 forces near-perfect balance but spills keys off their natural node constantly, destroying the cache locality the ring existed to provide. Large `c` restores locality and lets hotspots re-form. Start around 1.25-1.5, which is where both proxies point you.
 
+<!-- clip full-server-passes-key-on -->
+
 Note what it does *not* fix: a single key hotter than one node's entire capacity. Bounded load spreads *distinct* keys off an overloaded node; one key is indivisible, so that case still needs salting or a replicated local cache from the hot-key toolkit.
 
 ---

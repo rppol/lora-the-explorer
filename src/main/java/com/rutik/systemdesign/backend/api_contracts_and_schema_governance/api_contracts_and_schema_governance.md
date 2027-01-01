@@ -129,6 +129,8 @@ applies to any versioned contract — REST request bodies, event payloads, RPC m
   a row can still leave version 4 incompatible with version 1 — a consumer pinned on an
   old version silently breaks even though no single step looked breaking.
 
+<!-- clip each-step-safe-the-sum-is-not -->
+
 [Kafka Deep Dive](../kafka_deep_dive/kafka_deep_dive.md) covers Confluent Schema Registry
 mechanics — schema IDs, subject naming, the REST compatibility check — in full; this
 module is about the governance *pipeline* these modes plug into, not the registry's wire

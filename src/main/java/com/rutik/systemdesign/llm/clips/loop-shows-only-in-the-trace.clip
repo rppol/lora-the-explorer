@@ -1,0 +1,77 @@
+# Agent loop: an empty tool reply, and only the trace shows it
+writer llm-z3
+page llm/agentic_frameworks/framework_observability.md
+stage 4 34 10
+U user 1,4 orange h=32 "user" ""
+ag robot 1,14 purple "agent"
+G cells 2.7778,19.5 green hidden "check" side=54 tall=30
+T gear 4,14 blue "tool"
+tr cells 2.4444,25 grey hidden "_ _ _ _ _ _ _ _" side=40 tall=28
+tl text 2.4444,28 hidden "trace: one box for 5 calls"
+s text 2.4444,31 ""
+example 1 5 one box stands for 5 calls, and 1 call is the end case
+
+> A user asks, and the agent calls a tool.
+quote a tool returned an empty response
+send U ag "ask"
+then send ag T "search"
+
+> The reply is empty. The agent reads it as "try again" and sends the same call.
+quote the agent interpreted as "try again."
+send T ag "empty" red
+then send ag T "search"
+
+> Round and round it goes. The user only sees a slow answer.
+quote symptoms were: slow responses, high cost
+set U "waits"
+send T ag "empty" red
+then send ag T "search"
+then send T ag "empty" red
+then send ag T "search"
+
+> The trace shows 40 equal calls: a loop that you can see at once.
+quote immediately visible — 40 identical tool call spans per trace
+math 8 * 5 = 40
+show tr+tl
+then set tr[0] "same"
+paint tr[0] orange
+then set tr[1] "same"
+paint tr[1] orange
+then set tr[2] "same"
+paint tr[2] orange
+then set tr[3] "same"
+paint tr[3] orange
+then set tr[4] "same"
+paint tr[4] orange
+then set tr[5] "same"
+paint tr[5] orange
+then set tr[6] "same"
+paint tr[6] orange
+then set tr[7] "same"
+paint tr[7] orange
+then set s "40 calls, all the same"
+expect 8 tr orange
+
+> Start again, with a check of the tool output before the agent gets it.
+quote Fix: validate tool output before passing back to agent
+set s ""
+set tl "trace"
+set tr[0..7] ""
+paint tr[0..7] grey
+set U ""
+show G
+
+> The check stops the empty reply and tells the agent clearly: nothing found.
+quote validate tool output before passing back to agent
+send U ag "ask"
+then send ag T "search"
+then set tr[0] "1 call"
+paint tr[0] blue
+send T G "empty" red
+then send G ag "nothing found" green
+
+> The agent leaves the loop and answers. The trace holds one call.
+quote Root cause: a tool returned an empty response
+send ag U "answer" green
+then set s "with the check: 1 call. Before: 40"
+expect 1 tr blue "1 call"

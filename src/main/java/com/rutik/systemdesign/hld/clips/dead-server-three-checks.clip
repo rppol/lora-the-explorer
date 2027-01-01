@@ -1,0 +1,103 @@
+# Health checks: how long a dead server still gets requests
+writer hld-z3
+page hld/load_balancing/load_balancing.md
+stage 36 32 10
+U users 18,3.4 blue h=30
+L arrows-split 18,12 purple h=34
+lt text 25.5,12 "balancer"
+p cells 7,12 green "A B C" side=34 tall=28 "servers it uses"
+A server 6,21 green h=34
+B server 18,21 green h=34
+C server 30,21 green h=34
+at text 6,23.6 "server A"
+bt text 18,23.6 "server B"
+ct text 30,23.6 "server C"
+k cells 18,28.4 grey hidden "_ _ _" side=28 tall=22 "checks of B"
+t text 31,28.4 ""
+x text 18,31.4 ""
+example 1 2 3 4 5 6 7 8 9 10 11 12 the numbers of the requests in this drawing
+
+> The balancer sends each new request to the next server in turn.
+quote Round-robin is the simplest strategy
+send U L
+then send L A "1" blue
+then send L B "2" blue
+then send L C "3" blue
+
+> B dies. Its requests fail, and the balancer does not know that yet.
+quote S2 accumulates 3 consecutive timeouts before being pulled from rotation
+fail B
+paint bt red
+then send L A "4" blue
+then send L B "5" red lost
+then set x "request 5 failed"
+paint x red
+
+> Every 10 s the balancer checks B. One failed check can be chance, so B stays.
+quote interval = 10s
+quote A backend is marked unhealthy after N consecutive failures
+set x ""
+show k
+then send L B "check" gold lost
+then set k[0] "✗"
+paint k[0] red
+set t "first failed check"
+then send L C "6" blue
+then send L A "7" blue
+then send L B "8" red lost
+then set x "request 8 failed"
+paint x red
+expect 3 p green
+
+> 10 s and 20 s later two more checks fail. Only now B leaves the pool.
+quote Fail2 --> Unhealthy: timeout<br/>(3/3, removed)
+quote unhealthy_threshold = 3
+set x ""
+set t "10 s later"
+then send L B "check" gold lost
+then set k[1] "✗"
+paint k[1] red
+then set t "20 s later"
+then send L B "check" gold lost
+then set k[2] "✗"
+paint k[2] red
+then paint p[1] grey
+set t "B is out"
+expect 2 p green
+
+> B got requests for 20 to 30 s, plus the last probe. Now only A and C do.
+quote detection time = 20 to 30 s, plus up to 3 s for the last probe
+set t ""
+set x "B took requests for 20-30 s"
+paint x gold
+then send L A "9" blue
+then send L C "10" blue
+
+> B is back. One good check is not enough to trust it again.
+quote M (healthy threshold)
+quote healthy_threshold = 2
+set x ""
+heal B green
+paint bt green
+set k[0] ""
+set k[1] ""
+set k[2] ""
+paint k[0..2] grey
+then send L B "check" gold
+then set k[0] "✓"
+paint k[0] green
+send L A "11" blue
+expect 2 p green
+
+> 10 s later a second good check passes. B gets requests again.
+quote Recover1 --> Healthy: 200 OK<br/>(2/2, back in rotation)
+set t "10 s later"
+then send L B "check" gold
+then set k[1] "✓"
+paint k[1] green
+then paint p[1] green
+set t "B is back"
+then send L B "12" blue
+set x "out after 3 fails, back after 2 good"
+paint x green
+expect 3 p green

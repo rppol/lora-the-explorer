@@ -350,6 +350,8 @@ Decompose the query into a DAG instead of a list: nodes are sub-questions, edges
 
 [LLMCompiler](https://arxiv.org/abs/2312.04511) is the reference implementation of this idea: a Planner emits the task DAG, a Task Fetching Unit dispatches every task whose dependencies are met, and an Executor runs them in parallel — the paper reports up to 3.7x latency speedup, up to 6.7x cost savings and ~9% accuracy improvement against ReAct. The cost saving is not a rounding effect: serial ReAct-style loops re-send the growing scratchpad on every step, which is the same quadratic term computed in 6.2. Anthropic's multi-agent research system reports the same lever at agent granularity — a lead agent spinning up 3-5 subagents in parallel, each using 3+ tools in parallel, "cut research time by up to 90% for complex queries" — with the caveat that the win is specific to breadth-first queries with genuinely independent directions.
 
+<!-- clip fan-out-runs-by-depth -->
+
 Four things break when you parallelize the loop, and all four are silent:
 
 - **Sufficiency must be checked at the join, not per branch.** One check per branch reads the whole accumulated context `N` times, multiplying the quadratic term instead of reducing it.
@@ -391,6 +393,8 @@ The one mechanism every recipe shares is **retrieved-token masking**. The passag
 policy-gradient loss; otherwise the model is rewarded or punished for text it never chose,
 and the gradient pushes it to imitate Wikipedia. In Search-R1 masking raised the 7B base
 model's average EM from 0.343 to 0.431.
+
+<!-- clip passage-tokens-get-no-gradient -->
 
 ```
 rollout tokens  <think> need birthplace </think> <search> X founder </search> <information>
@@ -528,6 +532,8 @@ if not {d.id for d in docs} - seen_ids:
     break  # no new information — terminate instead of burning another iteration
 seen_ids.update(d.id for d in docs)
 ```
+
+<!-- clip same-docs-come-back -->
 
 **5. No timeout at the system level**
 The agentic loop is bounded by max_iterations but each iteration can be slow. A 5-iteration loop with 3-second iterations = 15 seconds, which may exceed upstream timeout.

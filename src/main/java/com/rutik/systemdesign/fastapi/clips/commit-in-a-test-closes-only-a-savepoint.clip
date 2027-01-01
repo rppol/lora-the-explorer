@@ -1,0 +1,67 @@
+# The handler under test calls commit(). Why is the row gone afterwards?
+writer nz-02
+page fastapi/testing_fastapi/testing_fastapi.md
+stage 36 34 10
+ht text 5,1.4 "handler"
+tt text 29.5,1.4 "test and fixture"
+O cells 18,14.6 grey hidden "_" side=260 tall=150
+ol text 18,8.2 hidden "outer transaction"
+S cells 18,18 purple hidden "_" side=160 tall=62
+sl text 13.2,16 hidden "savepoint"
+D cells 18,26.4 grey "_" side=200 tall=30
+dl text 18,24 "database: no new rows"
+row value 5,4 blue hidden "row"
+cm value 5,4 orange hidden "commit()"
+ask value 31,4 blue hidden "SELECT"
+f value 31,4 green hidden "found"
+rb value 31,4 red hidden "rollback"
+lg text 1.2,29.4 left "purple: the savepoint, blue: the new row"
+r1 text 1.2,31.4 left ""
+r2 text 1.2,33.2 left ""
+
+> The test fixture opens a transaction: changes in it can still be undone.
+quote await conn.begin()                         # outer transaction
+show O+ol
+expect 1 O grey
+
+> Inside it the session works in a savepoint: a mark that it can end on its own.
+quote await conn.begin_nested()                  # SAVEPOINT sp1
+show S+sl
+expect 1 S purple
+
+> The handler under test adds a row. The row lands inside both boxes.
+quote the handler's `db.commit()` only closes the inner SAVEPOINT
+show row
+then move row 18,18
+expect 1 row blue
+
+> The handler calls commit(). It ends the savepoint only, not the transaction.
+quote the handler's `db.commit()` only closes the inner SAVEPOINT
+show cm
+then move cm 18,18
+then hide cm
+dim S+sl
+set r1 "no COMMIT reaches the database"
+expect 1 row blue
+
+> The row stays in the outer transaction, so the test can still read it.
+quote the outer transaction (and the real database) is never touched.
+move row 18,10.8
+then show ask
+then move ask 23.5,10.8
+then hide ask
+show f from row
+then move f 31,4
+expect 1 f green
+
+> After the test the fixture rolls back the outer transaction. The row goes.
+quote await conn.rollback()                      # roll back outer transaction
+hide f
+then show rb
+then move rb 23.5,10.8
+then hide rb
+dim O+ol
+hide row+S+sl
+set lg ""
+set r2 "commit() ran, yet nothing was saved for the next test"
+expect 0 row blue

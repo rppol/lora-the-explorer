@@ -228,6 +228,8 @@ IntStream.range(0, 100).parallel()
 // subtraction is not: (a - b) - c != a - (b - c)  -> parallel wrong
 ```
 
+<!-- clip split-changes-the-subtraction -->
+
 ### Spliterator and Parallel Streams
 
 ```java

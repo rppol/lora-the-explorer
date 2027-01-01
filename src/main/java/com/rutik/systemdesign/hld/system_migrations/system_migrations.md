@@ -101,6 +101,8 @@ stand alone. The pattern needs a **seam**: a place where you can intercept a cal
 
 The last row is where most surprises are. A nightly report with its own database login appears in no route table.
 
+<!-- clip old-system-loses-one-route-at-a-time -->
+
 The code that lets both systems coexist is **transitional architecture**. It will be thrown away, and that makes teams reluctant
 to build it well. Fowler argues that the lower risk and earlier value outweigh its cost.
 

@@ -1,0 +1,68 @@
+# JWT alg none: who chooses how a token is checked?
+writer backend-z1
+page backend/auth_and_authorization_systems/auth_and_authorization_systems.md
+stage 36 25 10
+A detective 6,4 red h=30
+at text 6,7.2 "attacker"
+S server 30,4 blue h=30
+st text 30,7.2 "server"
+T cells 14,13.6 blue "alg:RS256 role:user sig:abc" side=84 tall=26 below "one token: header, payload, signature"
+r text 18,17 ""
+rule text 18,19 ""
+v cells 18,21.4 grey hidden "_" side=170 tall=22
+lg text 18,24 "red: changed by the attacker"
+example 1 2 3 parts of a token
+example 401 the status the server sends for a refused token
+
+> A token has 3 parts. The header names the check: here RS256, a signature.
+quote JWT<br/>header.payload.signature
+send T S "token" blue
+then show v
+then set v[0] "signature ok: user"
+paint v[0] green
+
+> The attacker writes role admin. The old signature no longer fits: refused.
+quote An attacker crafts
+hide v
+set T[1] "role:admin"
+paint T[1] red
+then move T 22,9.6
+then show v
+set v[0] "signature wrong: 401"
+paint v[0] green
+
+> So he also writes alg none in the header, and removes the signature.
+quote header={"alg":"none"}, removes signature
+hide v
+move T 14,13.6
+then set T[0] "alg:none"
+paint T[0] red
+then set T[2] "no sig"
+paint T[2] red
+
+> A server that obeys the header skips the check. The attacker is admin.
+quote parser sees alg=none, skips signature verification
+set rule "this server obeys the header"
+then move T 22,9.6
+then show v
+set v[0] "no check: admin"
+paint v[0] red
+then paint S red
+
+> Start again. This server has its own rule: accept RS256, and nothing else.
+quote the algorithm is pinned by the resource server and never trusted from the token's own header.
+hide v
+move T 14,13.6
+paint S blue
+set rule "this server's rule: RS256 only"
+
+> The same token says none. That is not RS256, so the server answers 401.
+quote alg -->|"no"| reject(["401 Reject"])
+move T 22,9.6
+then show v
+set v[0] "not RS256: 401"
+paint v[0] green
+
+> The server picks the algorithm. The token never does.
+quote always specify expected algorithms explicitly
+set r "header obeyed: admin. rule fixed: 401"

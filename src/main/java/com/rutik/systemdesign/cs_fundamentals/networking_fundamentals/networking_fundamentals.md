@@ -1141,6 +1141,8 @@ In HTTP/1.1, a connection processes one request-response pair at a time; if the 
 **Short:** The backlog caps the kernel's queue of completed but not-yet-accepted connections; once full, new SYNs are silently dropped and the client sees a timeout, not a refusal.
 The backlog argument to `listen(N)` sets the maximum size of the kernel's queue of completed (but not yet `accept()`-ed) connections. When the queue is full, new incoming SYNs are dropped (the kernel does not send SYN-ACK). This causes the client to experience a connection timeout rather than a connection refused, which is confusing to diagnose. Fix: increase the backlog (`listen(1024)`) and ensure the application calls `accept()` quickly (non-blocking I/O or a dedicated accept thread).
 
+<!-- clip full-queue-drops-the-call-without-a-word -->
+
 **Q: What is the MSS (Maximum Segment Size) and how does it relate to MTU?**
 **Short:** MSS is the largest payload a single TCP segment carries, computed as MTU minus the IP and TCP headers — typically 1460 bytes on a 1500-byte Ethernet MTU.
 MSS is the maximum amount of data in a single TCP segment, negotiated during the handshake. It is typically MTU - IP header (20 B) - TCP header (20 B) = 1500 - 40 = 1460 bytes on Ethernet. Sending more than the MSS causes IP fragmentation, which is expensive and fragile (firewalls drop fragments). TCP uses MSS to avoid fragmentation by design. PMTUD (Path MTU Discovery) finds the minimum MTU along a path for VPNs or tunnels with smaller MTUs.

@@ -1,0 +1,76 @@
+# A cache hides the real load until the cache fails
+writer hld-z2
+page hld/cost_aware_architecture/cost_aware_architecture.md
+stage 4 34 10
+U server 2.5,3.6 blue h=34 "app" "40,000 reads/s"
+K server 1,12 purple hidden h=34 "cache" ""
+A database 1,21 blue h=34 "primary" ""
+B database 2,21 blue h=34 "copy 1" ""
+C database 3,21 blue h=34 "copy 2" ""
+D database 4,21 blue h=34 "copy 3" ""
+l bar 2.5,27 gold w=180 40000/44800 "to database" "40,000/s"
+c bar 2.5,29.8 green w=180 1 "can do" "44,800/s"
+n text 2.5,32.6 ""
+example 1 2 3 the names of the three copies
+
+> 40,000 reads per second spread over 4 databases. Each one can do 11,200.
+quote The load is 40,000 read QPS at peak
+quote one node serves `8 x 2,000 x 0.7 = 11,200` QPS
+math 4 * 11200 = 44800
+send U A+B+C+D
+expect 4 A+B+C+D blue
+
+> A cache answers 90% of the reads, so only 4,000 per second reach the database.
+quote after a cache reached a 90% hit rate
+math 40000 * 0.1 = 4000
+show K
+then send U K "40,000"
+then send K A "4,000" gold
+then fill l 4000/44800
+set l "4,000/s"
+
+> The 3 copies now look idle, so the team removes them and saves $2,439 a month.
+quote A team removed three replicas after a cache reached a 90% hit rate, and saved $2,439 per month.
+hide B+C+D
+fill c 11200/44800
+set c "11,200/s"
+set n "saved: $2,439 a month"
+expect 1 A blue
+
+> Then the cache fails.
+quote A cache failover then sent 40,000 QPS to a database sized for 11,200
+fail K
+set n ""
+
+> All 40,000 reads hit 1 database built for 11,200. The site is down 35 minutes.
+quote A cache failover then sent 40,000 QPS to a database sized for 11,200, and the site was down for 35 minutes.
+send U A "40,000" red
+then fill l 40000/44800
+set l "40,000/s"
+paint l red
+then fail A
+set n "down for 35 minutes"
+expect 0 A blue
+
+> Go back. One fix: keep the 3 copies, and count the cache only as speed.
+quote book the cache as a latency cost and keep the replicas
+heal K purple
+heal A blue
+show B+C+D
+fill c 1
+set c "44,800/s"
+fill l 4000/44800
+set l "4,000/s"
+paint l gold
+set n "the cache buys speed, not size"
+expect 4 A+B+C+D blue
+
+> The cache fails again. 4 databases take about 10,000 each, and all reads pass.
+quote book the cache as a latency cost and keep the replicas
+math 40000 / 4 = 10000
+fail K
+then send U A+B+C+D "10,000" gold
+then fill l 40000/44800
+set l "40,000/s"
+set n "other fix: coalesce requests, shed load"
+expect 4 A+B+C+D blue

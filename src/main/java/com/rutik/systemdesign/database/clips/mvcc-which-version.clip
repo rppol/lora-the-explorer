@@ -1,0 +1,64 @@
+# One row, four versions: which one does a reader see?
+writer database-z1
+page database/database_fundamentals/database_fundamentals.md
+stage 36 30 10
+ax text 2,2.2 left "transaction numbers:"
+t1 text 6.6,4.4 "100"
+t2 text 13.5,4.4 "250"
+t4 text 23,4.4 "480"
+t6 text 30.5,4.4 "620"
+v1 cells 10,8 blue hidden "v1" side=68 tall=22
+v2 cells 18.8,11.2 blue hidden "v2" side=104 tall=22
+v3 cells 27.3,14.4 blue hidden "v3" side=64 tall=22
+v4 cells 32.3,17.6 blue hidden "v4" side=34 tall=22
+T mark 24.9,20.2 orange hidden "snapshot 500"
+g gear 7,24 purple hidden h=30 beside "VACUUM"
+r text 2,27.4 left ""
+
+> One row has four versions. Each lives from its maker to its replacement.
+quote Four versions of the same logical row
+quote v1         100    250     yes
+quote v2         250    480     yes
+quote v3         480    620     yes
+quote v4         620      0     no  (620 > 500)
+show v1
+then show v2
+then show v3
+then show v4
+expect 4 v1+v2+v3+v4 blue
+
+> A reader holds snapshot 500: it sees what was born by then and not yet dead.
+quote A read at snapshot time T sees rows where `xmin <= T`
+quote read at snapshot `T = 500`
+show T
+set r "born by 500, and not dead at 500"
+
+> v4 was born at 620, after the snapshot. The reader cannot see it.
+quote from the future
+paint v4[0] red
+set r "v4: born 620, after 500"
+
+> v1 died at 250 and v2 at 480. Both were gone before the snapshot.
+quote no  (250 <= 500)
+quote no  (480 <= 500)
+paint v1[0] red
+then paint v2[0] red
+set r "v1, v2: dead before 500"
+
+> v3: born at 480, replaced at 620. The only one visible, and no lock needed.
+quote Exactly one version passes both tests
+quote v3         480    620     yes                  yes (620 > 500)          YES - this one
+link T v3[0] "" plain
+then paint v3[0] green
+set r "visible: v3, and only v3"
+expect 1 v3 green
+
+> v1 and v2 still take space until VACUUM removes them. Readers never wait.
+quote `v1` and `v2` are dead to every current reader but still occupy heap space until VACUUM removes them
+set r ""
+show g
+then move v1 7,24
+move v2 7,24
+then hide v1+v2
+set r "kept: v3 and v4. removed by VACUUM: v1, v2"
+expect 1 v3 green

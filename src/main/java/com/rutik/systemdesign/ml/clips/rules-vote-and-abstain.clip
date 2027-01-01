@@ -1,0 +1,94 @@
+# Weak labels: rules that vote or stay silent
+writer ml-z4
+page ml/case_studies/design_nlp_classification_pipeline.md
+stage 36 44 10
+example 1 2 3 4 tickets and rules of this drawing
+h1 text 14.6,2 "refund"
+h2 text 19.6,2 "invoice"
+h3 text 24.6,2 "error"
+h4 text 29.6,2 "locked"
+hv text 34,2 "label"
+hr text 4,2 "ticket"
+t0 cells 6,6 grey hidden "twice+refund" side=108 tall=24
+v0 cells 22.1,6 grey "_ _ _ _" side=46 tall=24
+l0 cells 34,6 grey "_" side=36 tall=24
+t1 cells 6,11 grey hidden "error-503+invoice" side=108 tall=24
+v1 cells 22.1,11 grey "_ _ _ _" side=46 tall=24
+l1 cells 34,11 grey "_" side=36 tall=24
+t2 cells 6,16 grey hidden "locked-out" side=108 tall=24
+v2 cells 22.1,16 grey "_ _ _ _" side=46 tall=24
+l2 cells 34,16 grey "_" side=36 tall=24
+t3 cells 6,21 grey hidden "profile-photo" side=108 tall=24
+v3 cells 22.1,21 grey "_ _ _ _" side=46 tall=24
+l3 cells 34,21 grey "_" side=36 tall=24
+g0 cells 10,26.5 blue hidden "twice+refund:bill" side=124 tall=24
+g2 cells 25,26.5 purple hidden "locked-out:acct" side=124 tall=24
+M robot 25,31 purple h=30
+mt text 25,34.6 "the model"
+nt cells 8,31 teal hidden "paid-two-times" side=140 tall=24
+r1 text 18,38 ""
+r2 text 18,41 "bill: billing, tech: technical, acct: account, -: silent"
+
+> Four tickets have no labels. Four word rules each give a vote or stay silent.
+quote Weak supervision turns each into a **labeling function** that votes or abstains
+show t0+t1+t2+t3
+
+> "Charged twice": one rule fits and votes billing. The others stay silent.
+quote "I was charged twice, please refund",
+set v0[0] "bill"
+set v0[1] "-"
+set v0[2] "-"
+set v0[3] "-"
+paint v0[0] blue
+then set l0[0] "bill"
+paint l0[0] blue
+
+> "Error 503 in the invoice": billing against technical. A tie gives no label.
+quote "App shows error 503 when I upload the invoice",
+quote if (counts == counts.max()).sum() == 1:      # ties abstain
+set v1[0] "-"
+set v1[1] "bill"
+set v1[2] "tech"
+set v1[3] "-"
+paint v1[1] blue
+paint v1[2] teal
+then set l1[0] "tie"
+paint l1[0] orange
+
+> "Locked out" gets account. The photo question gets no vote at all.
+quote "Locked out after password reset",
+quote "How do I change my profile photo?",
+set v2[0] "-"
+set v2[1] "-"
+set v2[2] "-"
+set v2[3] "acct"
+paint v2[3] purple
+then set l2[0] "acct"
+paint l2[0] purple
+then set v3[0] "-"
+set v3[1] "-"
+set v3[2] "-"
+set v3[3] "-"
+then set l3[0] "none"
+paint l3[0] orange
+
+> Only the 2 tickets with a label go into the model and train it.
+quote The weak labels then train DistilBERT
+quote print("coverage:", float((majority_vote(L) != ABSTAIN).mean()))
+math 2 / 4 * 100 = 50
+show g0 from t0
+show g2 from t2
+then set r1 "labelled: 2 of 4, coverage 50%"
+dim t1+v1+l1+t3+v3+l3
+then move g0 25,31
+move g2 25,31
+then hide g0+g2
+
+> Trained on many such labels, the model can sort tickets with no rule word.
+quote which generalises beyond the keywords
+show nt
+then move nt 10,31
+then send nt M "?" teal
+then send M nt "bill" purple
+then set nt[0] "paid-two-times:bill"
+set r1 "rules give cheap labels, the model goes further"

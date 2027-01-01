@@ -1,0 +1,104 @@
+# Nested sets: why is one insert so expensive?
+writer database-z3
+page database/schema_design_and_normalization/schema_design_and_normalization.md
+stage 36 36 10
+example 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 the numbers of a tree of seven nodes
+A cells 18,6 blue "_ _" side=22 tall=22
+An text 14.6,6 "A"
+B cells 10,14 blue "_ _" side=22 tall=22
+Bn text 6.6,14 "B"
+C cells 28,14 blue "_ _" side=22 tall=22
+Cn text 24.6,14 "C"
+D cells 5,23 blue "_ _" side=22 tall=22
+Dn text 1.4,23 "D"
+E cells 12,23 blue "_ _" side=22 tall=22
+En text 8.6,23 "E"
+F cells 25.8,23 blue "_ _" side=22 tall=22
+Fn text 22.4,23 "F"
+G cells 32.8,23 blue "_ _" side=22 tall=22
+Gn text 29.4,23 "G"
+H cells 19,23 green hidden "_ _" side=22 tall=22
+Hn text 15.6,23 hidden "H"
+link A B ""
+link A C ""
+link B D ""
+link B E ""
+link C F ""
+link C G ""
+m dot 18,2 orange hidden
+n text 18,29 ""
+b text 18,32.4 ""
+lg text 18,34.6 "each pair: lft on the left, rgt on the right"
+
+> A tree of 7 rows. Nested sets give each row 2 numbers, lft and rgt.
+quote `lft` and `rgt` integers encoding DFS order
+expect 7 An+Bn+Cn+Dn+En+Fn+Gn
+
+> Walk round the tree and count: left side on the way in, right on the way out.
+quote encoding DFS order
+show m
+then move m A[0]
+then set A[0] "1"
+then move m B[0]
+then set B[0] "2"
+then move m D[0]
+then set D[0] "3"
+then move m D[1]
+then set D[1] "4"
+then move m E[0]
+then set E[0] "5"
+then move m E[1]
+then set E[1] "6"
+then move m B[1]
+then set B[1] "7"
+then move m C[0]
+then set C[0] "8"
+then move m F[0]
+then set F[0] "9"
+then move m F[1]
+then set F[1] "10"
+then move m G[0]
+then set G[0] "11"
+then move m G[1]
+then set G[1] "12"
+then move m C[1]
+then set C[1] "13"
+then move m A[1]
+then set A[1] "14"
+then hide m
+
+> All of B's tree lies from 2 to 7. One range read gets it, with no recursion.
+quote extremely fast reads
+paint B[0]+B[1]+D[0]+D[1]+E[0]+E[1] gold
+set n "rows with lft from 2 to 7: B, D, E"
+
+> A new leaf H arrives under B. It needs the numbers 7 and 8.
+quote must update all rgt/lft values on insert
+paint B[0]+B[1]+D[0]+D[1]+E[0]+E[1] blue
+set n ""
+show H+Hn
+then set H[0] "7"
+set H[1] "8"
+then link B H ""
+
+> So every number from 7 up moves by 2, all the way to the root.
+quote must update all rgt/lft values on insert
+set B[1] "9"
+paint B[0]+B[1] orange
+then set C[0] "10"
+set C[1] "15"
+paint C[0]+C[1] orange
+then set F[0] "11"
+set F[1] "12"
+paint F[0]+F[1] orange
+then set G[0] "13"
+set G[1] "14"
+paint G[0]+G[1] orange
+then set A[1] "16"
+paint A[0]+A[1] orange
+
+> One new row, and 5 of the 7 old rows were rewritten.
+quote slow writes (must update all rgt/lft values on insert)
+set n "rewritten: A, B, C, F, G"
+set b "1 insert, 5 updates"
+expect 5 A[1]+B[1]+C[1]+F[1]+G[1] orange

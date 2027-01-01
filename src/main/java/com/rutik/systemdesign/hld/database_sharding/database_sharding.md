@@ -694,6 +694,8 @@ sequenceDiagram
 
 **Cost**: Latency is max(shard latencies), not sum. But all shards are loaded simultaneously.
 
+<!-- clip slowest-shard-decides -->
+
 ### Aggregation Challenges
 
 ```sql

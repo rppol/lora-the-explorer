@@ -1,0 +1,80 @@
+# Metrics query: why is there a hole 10 to 12 hours ago?
+writer nz-01
+page database/case_studies/design_metrics_platform/design_metrics_platform.md
+stage 36 32 10
+example 0 8 10 the ages on the line of this drawing, in hours
+Q server 18,2.4 purple h=28 beside "querier"
+I server 7,9 blue h=28 beside "ingester"
+S server 27,9 blue h=28 beside "store side"
+ic cells 17.5,9 orange "copy" side=40 tall=18
+sc cells 32,2.4 orange "copy" side=40 tall=18
+sl text 32,4.8 "in storage"
+t0 text 3,13.4 "0 h"
+t10 text 23,13.4 "10 h"
+t12 text 27,13.4 "12 h"
+t13 text 29.6,15.4 hidden "13 h"
+al text 3,15.6 left "age of the data"
+B cells 21,18 orange "block" side=40 tall=18
+g cells 25,18 red hidden "hole" side=38 tall=18
+W cells 13,21.5 blue "_" side=198 tall=14 below "ingester keeps: 0 to 10 h"
+W2 cells 16,21.5 blue hidden "_" side=258 tall=14 below "ingester keeps: 0 to 13 h"
+V cells 30.8,25.5 green "_" side=76 tall=14 below "store: past 12 h"
+r text 2,29 left ""
+r2 text 2,31 left ""
+
+> The querier asks the ingester for fresh data, the store side only past 12 h.
+quote queriers asked the store-gateways only for data older than 12 hours
+quote ingesters kept uploaded blocks locally for 10 hours
+send Q I "?" purple
+send Q S "?" purple
+then set r "ingester: keeps a block 10 hours"
+
+> This block of 2 hours is 8 to 10 hours old. The ingester answers with it.
+quote so queriers can ask ingesters for anything not yet compacted and discovered by store-gateways.
+send Q I "?" purple
+then send I Q "block" green
+then set r2 "the query sees the block"
+
+> At 10 hours the ingester drops its copy. Object storage still holds one.
+quote ingesters kept uploaded blocks locally for 10 hours
+set r2 ""
+move B 25,18
+then hide ic
+
+> Now it is 10 to 12 hours old. The querier asks the ingester: nothing there.
+quote so a 2-hour band was visible to neither side
+send Q I "?" purple
+then send I Q "nothing" red
+then show g
+hide B
+set r2 "a 2-hour hole in every chart that far back"
+expect 1 g red
+
+> Past 12 hours the querier asks the store side, and the block shows again.
+quote queriers asked the store-gateways only for data older than 12 hours
+set r2 ""
+show B
+hide g
+then move B 29,18
+then send Q S "?" purple
+then send S Q "block" green
+set r2 "the block shows again"
+
+> Start again. One fix: the ingester keeps its blocks for 13 hours.
+quote keep blocks on ingesters longer than that 12-hour limit
+quote 13 hours in this design
+set r2 ""
+move B 21,18
+show ic
+hide W
+show W2
+show t13
+set r "ingester: keeps a block 13 hours"
+
+> At 10 to 12 hours the ingester still has it. The two windows now overlap.
+quote keep blocks on ingesters longer than that 12-hour limit
+move B 25,18
+then send Q I "?" purple
+then send I Q "block" green
+then set r2 "no hole. before, with 10 hours: a 2-hour hole"
+expect 0 g red

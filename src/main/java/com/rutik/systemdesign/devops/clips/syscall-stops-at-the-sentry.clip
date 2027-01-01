@@ -1,0 +1,55 @@
+# Which kernel does a hostile call reach?
+writer devops-z3
+page devops/case_studies/design_multi_tenant_platform.md
+stage 3.6 40 10
+A pod 1.2,5 blue h=34 "pod A, runc"
+B pod 3.4,5 blue h=34 "pod B, runc"
+S cells 1.2,18 grey hidden "Sentry" side=110 tall=32 below "kernel of pod A"
+H cells 2.3,30 grey "_" side=300 tall=36 below "host kernel, one per node"
+c text 2.3,36 ""
+lg text 0.6,39 left "red: attacker or broken by the attack"
+example 2 pods drawn on one node
+
+> 2 pods on one node with plain runc. Both call the same host kernel.
+quote container process talks DIRECTLY to host
+send A+B H "syscall" blue
+expect 2 A+B blue
+
+> Pod A is taken over. Its bad call goes straight into the host kernel.
+quote a kernel exploit reaches every co-located pod's kernel instantly
+paint A red
+then send A H "bad call" red
+then paint H red
+
+> Through the broken kernel, the attacker reaches pod B.
+quote a kernel exploit reaches every co-located pod's kernel instantly
+send H B "attack" red
+then paint B red
+
+> Start again, pod A with gVisor. Its calls go to Sentry, a kernel of its own.
+quote container syscalls hit Sentry, a userspace
+paint B blue
+paint H grey
+name A "pod A, gVisor"
+show S
+then send A S "bad call" red
+
+> Sentry takes the hit. The host kernel and pod B work on.
+quote most syscalls never
+paint S red
+then send B H "syscall" blue
+then send H B "ok" green
+
+> Start again, pod A in Kata: a small VM with a kernel for this pod alone.
+quote container runs inside its OWN lightweight
+paint S grey
+name A "pod A, Kata"
+set S[0] "guest kernel"
+then send A S "bad call" red
+
+> That guest kernel is hit. The host kernel and pod B work on.
+quote syscalls hit a real, but disposable and hardware-isolated, guest kernel
+paint S red
+then send B H "syscall" blue
+then send H B "ok" green
+set c "a sandbox: the bad call stops before the host"

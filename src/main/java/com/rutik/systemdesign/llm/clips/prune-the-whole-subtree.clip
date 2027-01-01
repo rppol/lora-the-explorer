@@ -1,0 +1,69 @@
+# GraphRAG: how does one "no" skip a whole branch?
+writer llm-z1
+page llm/advanced_rag/graph_rag.md
+stage 1 9.4 50
+big brain 0.9,7.0 gold h=36 beside "big model"
+mini robot 0.66,1.9 purple h=34 "mini"
+root value 1,2.2 blue "root"
+A value 0.75,3.9 blue "topic A"
+B value 1.25,3.9 blue "topic B"
+a1 value 0.611,5.6 blue "a1"
+a2 value 0.75,5.6 blue "a2"
+a3 value 0.889,5.6 blue "a3"
+b1 value 1.111,5.6 blue "b1"
+b2 value 1.25,5.6 blue "b2"
+b3 value 1.389,5.6 blue "b3"
+got text 1,7.75 ""
+n1 bar 1,8.25 orange w=160 0 "level 1" "--" hidden
+n2 bar 1,8.75 green w=160 0 "dynamic" "--" hidden
+r1 text 1,9.25 ""
+
+> GraphRAG has a tree of reports: each one sums up a community of the graph.
+quote start at the graph root
+link root A+B ""
+link A a1+a2+a3 ""
+link B b1+b2+b3 ""
+
+> The fixed way: every report of one level goes to the big model. Here all 6.
+example 6 leaf reports in this small tree
+quote sends *every* community report at a chosen level through the map step
+send a1+a2+a3+b1+b2+b3 big "+" orange
+then set got "read by the big model: 6 reports"
+
+> Start again. A cheap mini model rates the reports one level below the root.
+quote have a cheap model rate each community report's relevance to the question
+set got ""
+then send mini A "?" purple
+send mini B "?" purple
+
+> Topic A has nothing to do with the question. A falls, and all below it too.
+quote prune an irrelevant report together with its entire subtree
+paint A red
+then paint a1+a2+a3 red
+then dim A+a1+a2+a3
+
+> It steps down into topic B, the one that is left, and rates its reports.
+quote and recurse into the relevant ones
+paint B green
+move mini 1.4,3.9
+then send mini b1+b2+b3 "?" purple
+then paint b1+b3 green
+paint b2 red
+then dim b2
+
+> Only the reports that passed go to the big model: 2 in place of 6.
+quote Only the surviving reports reach map-reduce
+example 2 6 reports that pass and all reports here
+send b1+b3 big "+" green
+then set got "read by the big model: 2 reports, not 6"
+
+> On AP News it was about 470 reports, not about 1,500: 77% lower cost.
+quote ~470 reports on average -> map-reduce
+quote static, level 1   : ~1,500 community reports -> map-reduce
+quote average cost reduction 77%
+show n1+n2
+fill n1 1
+set n1 "~1,500"
+then fill n2 470/1500
+set n2 "~470"
+set r1 "AP News: average cost 77% lower"

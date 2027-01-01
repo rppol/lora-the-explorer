@@ -1,0 +1,104 @@
+# One user with 40 views: how does a test see a winner that is not there?
+writer ml-z3
+page ml/case_studies/design_experimentation_platform.md
+stage 36 44 10
+example 0 1 2 3 4 5 6 7 10 12 14 16 18 20 30 36 40 42 70 the clicks and users of this drawing, 5 to 40 views as on the page
+ha text 8,2 "group A"
+hb text 27,2 "group B"
+a1 cells 8,4.6 grey "_ _ _ _ _" side=12 tall=12
+a2 cells 8,7.4 grey "_ _ _ _ _" side=12 tall=12
+a3 cells 8,10.2 grey "_ _ _ _ _" side=12 tall=12
+a4 cells 8,13 grey "_ _ _ _ _" side=12 tall=12
+a5 cells 8,15.8 grey "_ _ _ _ _" side=12 tall=12
+a6 cells 8,18.6 grey "_ _ _ _ _" side=12 tall=12
+b1 cells 27,4.6 grey "_ _ _ _ _" side=12 tall=12
+b2 cells 27,7.4 grey "_ _ _ _ _" side=12 tall=12
+b3 cells 27,10.2 grey "_ _ _ _ _" side=12 tall=12
+b4 cells 27,13 grey "_ _ _ _ _" side=12 tall=12
+b5 cells 27,15.8 grey "_ _ _ _ _" side=12 tall=12
+b6 cells 27,18.6 grey "_ _ _ _ _" side=12 tall=12
+H cells 17.5,23 grey hidden "_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _" side=9 tall=9
+ht text 17.5,27.4 ""
+va cells 8,4.6 blue hidden "1/5" side=40 tall=18
+va2 cells 8,7.4 blue hidden "0/5" side=40 tall=18
+va3 cells 8,10.2 blue hidden "2/5" side=40 tall=18
+va4 cells 8,13 blue hidden "1/5" side=40 tall=18
+va5 cells 8,15.8 blue hidden "2/5" side=40 tall=18
+va6 cells 8,18.6 blue hidden "0/5" side=40 tall=18
+vb cells 27,4.6 blue hidden "0/5" side=40 tall=18
+vb2 cells 27,7.4 blue hidden "2/5" side=40 tall=18
+vb3 cells 27,10.2 blue hidden "1/5" side=40 tall=18
+vb4 cells 27,13 blue hidden "1/5" side=40 tall=18
+vb5 cells 27,15.8 blue hidden "0/5" side=40 tall=18
+vb6 cells 27,18.6 blue hidden "2/5" side=40 tall=18
+vh cells 27,22 orange hidden "30/40" side=48 tall=18
+ra text 8,29.8 "A: 6 of 30 = 20%"
+rb text 27,29.8 "B: 6 of 30 = 20%"
+T robot 7,35 purple h=30
+tt text 7,38.4 "the test"
+v text 22,39.6 ""
+l1 text 17.5,42 "gold: a view with a click, grey: no click"
+paint a1[0] gold
+paint a3[0..1] gold
+paint a4[0] gold
+paint a5[0..1] gold
+paint b2[0..1] gold
+paint b3[0] gold
+paint b4[0] gold
+paint b6[0..1] gold
+
+> Two groups see the same page. Nothing differs, and both get 20% clicks.
+quote a null-true experiment
+math 6 / 30 * 100 = 20
+set v "no winner"
+
+> A coin puts one user with 40 views into B. B jumps to 36 of 70, which is 51%.
+quote 5–40 impressions/user
+quote one user contributes a variable number of impressions with correlated click behavior within that user
+math 6 + 30 = 36
+math 30 + 40 = 70
+math 36 / 70 * 100 = 51
+set v ""
+show H
+then paint H[0..29] gold
+set ht "40 views, 30 clicks"
+then move H 27,23.6
+move ht 27,27.4
+then set rb "B: 36 of 70 = 51%"
+
+> The test counts 70 views as 70 separate tries, and names B the winner.
+quote dividing the noise by the wrong n (impressions instead of users)
+send rb T "70 tries" red
+then paint T red
+set v "counting views: B wins"
+
+> Go back. Bundle the views of each user into one value for that user.
+quote The **delta-method test on per-user aggregates**
+set v ""
+paint T purple
+hide a1+a2+a3+a4+a5+a6+b1+b2+b3+b4+b5+b6+H
+set ht ""
+show va from a1
+show va2 from a2
+show va3 from a3
+show va4 from a4
+show va5 from a5
+show va6 from a6
+show vb from b1
+show vb2 from b2
+show vb3 from b3
+show vb4 from b4
+show vb5 from b5
+show vb6 from b6
+show vh from H
+set l1 "one box per user: clicks / views"
+
+> Now B has 7 tries, one of them unusual. The gap to A may well be chance.
+quote with n correctly equal to the 3,000 users per arm
+quote came back **12.6%** against a nominal 5%
+quote came back **4.6%**
+send rb T "7 users" blue
+then set v "by user: cannot tell (by view: B wins)"
+set l1 "false alarms in runs: 12.6% by view, 4.6% by user"
+expect 6 vb+vb2+vb3+vb4+vb5+vb6 blue
+

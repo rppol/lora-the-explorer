@@ -1,0 +1,58 @@
+# Names from H to N: how does the index give them in order?
+writer database-z1
+page database/indexing_deep_dive/indexing_deep_dive.md
+stage 36 30 10
+example 3 the pages that this walk reads
+rt text 18,2 "root"
+R cells 18,5 blue "G M T" side=34 tall=24
+L1 cells 4.5,14 grey "A-F" side=64 tall=28
+L2 cells 13.5,14 grey "G-L" side=64 tall=28
+L3 cells 22.5,14 grey "M-S" side=64 tall=28
+L4 cells 31.5,14 grey "T-Z" side=64 tall=28
+x1 cells 9,14 purple "_" side=20 tall=6
+x2 cells 18,14 purple "_" side=20 tall=6
+x3 cells 27,14 purple "_" side=20 tall=6
+lf text 18,17.6 "leaf pages, linked in key order"
+d dot 18,8.5 gold hidden
+o1 cells 13.5,14 green hidden "H-L" side=64 tall=24
+o2 cells 22.5,14 green hidden "M-N" side=64 tall=24
+ot text 2,21.4 left hidden "rows out:"
+r text 2,27.6 left ""
+
+> The query wants names from H to N. The index is a tree with names in order.
+quote Supports equality, range, prefix, and ORDER BY queries.
+quote Internal: [G | M | T]
+expect 4 L1+L2+L3+L4 grey
+
+> The root sends the search to the second leaf: H lies between G and M.
+quote [A-F] [G-L] [M-S] [T-Z]
+show d
+then move d 13.5,11
+then paint L2[0] blue
+math 1 + 1 = 2
+set r "pages read: 2"
+expect 1 L2 blue
+
+> From H, the leaf gives its rows in order.
+quote B+tree leaf nodes are kept in the order of the indexed column(s)
+show ot
+show o1
+then move o1 13.5,23.6
+
+> It follows the link to the next leaf. It does not go back to the root.
+quote linked in a doubly-linked list
+move d 22.5,11
+then paint L3[0] blue
+then set r "pages read: 3"
+math 2 + 1 = 3
+
+> It stops at N: every later name lies after the range.
+quote A query `ORDER BY last_name` traverses the leaf pages in order, fetching rows already sorted
+show o2
+then move o2 22.5,23.6
+
+> 3 pages read, rows already in order, so no sort step is needed.
+quote EXPLAIN shows "Index Scan" with no "Sort" node
+hide d
+set r "3 pages: root + 2 leaves. rows sorted, no sort"
+expect 2 o1+o2 green

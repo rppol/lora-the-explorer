@@ -441,6 +441,8 @@ while (true) {
 // blocks ALL connections. Never block in a Selector event loop.
 ```
 
+<!-- clip write-interest-spins-the-loop -->
+
 ### NIO2 — Asynchronous Channels with CompletionHandler
 
 ```java

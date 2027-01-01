@@ -547,6 +547,8 @@ A homegrown `.class` reader iterated the constant pool as a simple loop `for (i=
 
 The reason this bug is so durable is that it is silent. The loop does not crash on the wide entry; it crashes one, two, or ten entries later, when a stale index makes a `Methodref` point at a `Utf8` and the parser reports a corrupt class that is in fact perfectly valid.
 
+<!-- clip wide-constant-shifts-every-index -->
+
 | Symbol | What it is |
 |--------|------------|
 | `constant_pool_count` | The declared `u2`; highest valid index plus 1 |

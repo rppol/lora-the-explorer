@@ -1,0 +1,71 @@
+# The server has the answer. Why does the client time out?
+writer spring-z5
+page spring/spring_grpc/spring_grpc.md
+stage 3.6 30 10
+C server 0.9,6 blue h=36 "client"
+S server 3.5,6 purple h=36 "server"
+H cells 3.3,14 grey "_" side=100 tall=34 "held at the server"
+Y cells 1.15,14 grey "_" side=90 tall=34 "your code"
+a value 3.5,6 green hidden "data"
+B bar 2.2,21 orange w=130 0 "deadline" ""
+n text 0.57,25 left ""
+m text 0.57,27.5 left ""
+
+> The client calls, and the clock of its deadline starts.
+quote it blocks until ITS deadline fires
+send C S "call"
+fill B 1/6
+
+> With one answer, grpc-java holds what onNext() gets until the call is closed.
+quote obs.onNext(buildResponse(req));
+set n "server: onNext()"
+show a
+then move a 3.3,14
+fill B 2/6
+
+> The client has nothing yet, and it waits.
+quote The client's stream never closes
+set n "client: waiting, nothing came"
+paint C orange
+fill B 3/6
+
+> The method ends without onCompleted(), so nothing leaves. The clock runs on.
+quote missing obs.onCompleted();
+set n "server method ended, no onCompleted()"
+fill B 4/6
+then fill B 5/6
+
+> The deadline fires: the client drops the call and reports DEADLINE_EXCEEDED.
+quote then reports DEADLINE_EXCEEDED
+fill B 1
+then set B "fired"
+paint B red
+paint C red
+set n "DEADLINE_EXCEEDED: looks like a slow server"
+expect 1 C red
+
+> Start again with onCompleted(). The answer is held first, as before.
+quote always terminate the observer exactly once
+set n ""
+fill B 0
+set B ""
+paint B orange
+paint C blue
+hide a
+move a 3.5,6
+then send C S "call"
+fill B 1/6
+then show a
+then move a 3.3,14
+fill B 2/6
+set n "server: onNext()"
+
+> onCompleted() sends the answer and the status, long before the deadline.
+quote obs.onCompleted();
+set n "server: onNext(), onCompleted()"
+send S C "OK" green
+move a 1.15,14
+fill B 3/6
+then paint C green
+set m "data returned (before: nothing, then error)"
+expect 1 a green "data"

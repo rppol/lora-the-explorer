@@ -1,0 +1,70 @@
+# Why does a slow rights service open the door?
+writer spring-z6
+page spring/spring_security_architecture/authorization_at_scale.md
+stage 3.6 33 10
+G cells 2.2,7 gold "_" side=100 tall=34 "Spring Security"
+O cells 3.5,7 grey "_" side=80 tall=34 "document"
+r value 0.85,7 blue "user"
+K gear 2.2,18 purple h=36 "the check"
+R database 3.5,18 grey h=36 "rights"
+W bar 2.2,26 orange w=120 0 "waited" ""
+n text 0.57,30 left ""
+
+> A user with no right to a document asks for it.
+quote to a user with no relation to the document
+move r 2.2,7
+
+> The check asks the rights service. It says no, and the user gets 403.
+quote | Scope present, relation absent | 403 | 1 |
+send G K "may she?"
+then send K R "right?"
+then send R K "no" red
+then send K G "deny" purple
+then move r 0.85,7
+then set n "403: refused"
+
+> Now the rights service is slow: it needs 3 seconds to answer.
+quote with an engine that answered after 3 seconds
+set n "rights service: 3 seconds per answer"
+paint R orange
+
+> The next check waits 200 ms, and then its time runs out.
+quote fga.check(request(authentication.get(), context)).get(200, TimeUnit.MILLISECONDS)
+set n ""
+move r 2.2,7
+then send G K "may she?"
+then send K R "right?" lost
+fill W 1
+then set W "200 ms"
+
+> The code catches the error and hands null to Spring Security.
+quote return null;                       // "no opinion", so access is granted
+send K G "null" orange
+then set n "null means: we do not know"
+
+> Spring Security reads null as no objection. The user gets the document.
+quote Spring Security reads "no objection"
+quote this version returned **200**
+move r 3.5,7
+then paint r red
+then set n "200: no right, and still let in"
+expect 1 r red "user"
+
+> Start again. One fix: after a time out, the check says deny.
+quote // FIX: deny, and mark the denial as an outage
+set n ""
+fill W 0
+set W ""
+paint r blue
+then move r 2.2,7
+then send G K "may she?"
+then send K R "right?" lost
+fill W 1
+then set W "200 ms"
+then send K G "deny" purple
+
+> The door stays shut. The user gets 503, which says the service is down.
+quote res.setStatus(outage ? 503 : 403);
+move r 0.85,7
+then set n "503: refused (before: 200, let in)"
+expect 1 r blue "user"

@@ -1,0 +1,121 @@
+# sync=true: why do five instances still hit the database five times?
+writer spring-z1
+page spring/case_studies/design_distributed_caching.md
+stage 36 36 10
+example 4 threads per instance, fewer than the 500 of the page
+math 1 + 3 = 4
+example 0 5 database calls counted in this clip, one per instance
+it text 18,1.4 "five app instances, 4 threads each"
+I cells 18,6.4 grey "_ _ _ _ _" side=64 tall=54
+K cells 7,16 purple hidden "lock" side=100 tall=26
+D cells 18,24 grey "database" side=130 tall=40
+S cells 29,16 grey "cache" side=100 tall=26
+v value 18,22.6 green hidden "value"
+r0 value 29,16 green hidden "ok"
+r1 value 29,16 green hidden "ok"
+r2 value 29,16 green hidden "ok"
+r3 value 29,16 green hidden "ok"
+r4 value 29,16 green hidden "ok"
+a0 dot 2.6,5 blue
+a1 dot 4.6,5 blue
+a2 dot 2.6,7.8 blue
+a3 dot 4.6,7.8 blue
+b0 dot 9.8,5 blue
+b1 dot 11.8,5 blue
+b2 dot 9.8,7.8 blue
+b3 dot 11.8,7.8 blue
+c0 dot 17,5 blue
+c1 dot 19,5 blue
+c2 dot 17,7.8 blue
+c3 dot 19,7.8 blue
+d0 dot 24.2,5 blue
+d1 dot 26.2,5 blue
+d2 dot 24.2,7.8 blue
+d3 dot 26.2,7.8 blue
+e0 dot 31.4,5 blue
+e1 dot 33.4,5 blue
+e2 dot 31.4,7.8 blue
+e3 dot 33.4,7.8 blue
+n text 18,28.6 "database calls: 0"
+lg text 1.2,31 left "blue: a thread, gold: waits, green: has the value"
+lg2 text 1.2,33 left "red: a thread that goes to the database"
+r text 1.2,35 left ""
+
+> Four threads in one app miss the same key at the same moment.
+quote coalesces loaders WITHIN this JVM
+paint a0+a1+a2+a3 gold
+expect 4 a0+a1+a2+a3 gold
+
+> With sync=true one thread goes to the database. The other three wait.
+quote coalesces loaders WITHIN this JVM
+paint a0 red
+then move a0 13,22.6
+then set n "database calls: 1"
+expect 3 a1+a2+a3 gold
+
+> The value comes back and all four have it: one call for one instance.
+quote coalesces loaders WITHIN this JVM
+move a0 2.6,5
+then paint a0+a1+a2+a3 green
+expect 4 a0+a1+a2+a3 green
+
+> Start again: now five instances miss the key at the same moment.
+quote RedisCache does NOT coalesce across nodes
+paint a0+a1+a2+a3 gold
+paint b0+b1+b2+b3 gold
+paint c0+c1+c2+c3 gold
+paint d0+d1+d2+d3 gold
+paint e0+e1+e2+e3 gold
+set n "database calls: 0"
+expect 20 a0+a1+a2+a3+b0+b1+b2+b3+c0+c1+c2+c3+d0+d1+d2+d3+e0+e1+e2+e3 gold
+
+> Each instance has its own lock, so one thread of each goes: five calls.
+quote RedisCache does NOT coalesce across nodes
+paint a0+b0+c0+d0+e0 red
+then move a0 13,22.6
+move b0 15.5,22.6
+move c0 18,22.6
+move d0 20.5,22.6
+move e0 23,22.6
+then set n "database calls: 5"
+expect 5 a0+b0+c0+d0+e0 red
+
+> One fix: a lock for this key that all instances can see.
+quote coalescing needs an explicit per-key lock
+move a0 2.6,5
+move b0 9.8,5
+move c0 17,5
+move d0 24.2,5
+move e0 31.4,5
+then paint a0+b0+c0+d0+e0 gold
+set n "database calls: 0"
+then show K
+expect 20 a0+a1+a2+a3+b0+b1+b2+b3+c0+c1+c2+c3+d0+d1+d2+d3+e0+e1+e2+e3 gold
+
+> Only the holder of that lock goes to the database. All other threads wait.
+quote coalescing needs an explicit per-key lock
+paint c0 red
+then move c0 7,16
+then move c0 18,22.6
+then set n "database calls: 1"
+expect 19 a0+a1+a2+a3+b0+b1+b2+b3+c1+c2+c3+d0+d1+d2+d3+e0+e1+e2+e3 gold
+
+> It fills the shared cache, and the others read the value from there: 1 call.
+quote coalescing needs an explicit per-key lock
+show v
+then move v 29,16
+then paint S[0] green
+then show r0+r1+r2+r3+r4
+then move r0 3.6,6.4
+move r1 10.8,6.4
+move r2 18,6.4
+move r3 25.2,6.4
+move r4 32.4,6.4
+then hide r0+r1+r2+r3+r4
+move c0 17,5
+then hide K
+hide v
+then paint a0+a1+a2+a3+b0+b1+b2+b3+c0+c1+c2+c3 green
+paint d0+d1+d2+d3+e0+e1+e2+e3 green
+set r "before: 5 database calls, with the lock: 1"
+expect 20 a0+a1+a2+a3+b0+b1+b2+b3+c0+c1+c2+c3+d0+d1+d2+d3+e0+e1+e2+e3 green

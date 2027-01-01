@@ -687,6 +687,8 @@ String zip = Optional.ofNullable(profile)
         .orElse("UNKNOWN");           // never throws, never returns null
 ```
 
+<!-- clip empty-passes-down-the-optional-chain -->
+
 #### Grouping 10M records by country in one pass
 
 ```java

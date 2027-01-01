@@ -405,8 +405,8 @@ but they are running 187 to 214 ms: around the 200 ms `MaxGCPauseMillis` target,
 as a goal and not a limit, and well over the service's own 150 ms SLO. Even a G1 that hits its
 goal breaches the SLO, so the goal itself is the wrong number. The third entry names the trigger:
 `G1 Humongous Allocation` — the reconciliation job builds a batch response object larger
-than 50% of the region size, which forces a Young GC as a side effect of the humongous
-allocation path. `jstat -gcutil <pid> 1000` during the batch window confirms Eden filling
+than 50% of the region size. G1 checks its marking threshold (IHOP) at each humongous
+allocation and, above it, starts a Young GC at once. `jstat -gcutil <pid> 1000` during the batch window confirms Eden filling
 and being reclaimed roughly every 11–12 seconds, matching the log cadence.
 
 **Step 3 — change the flag(s):**
@@ -427,8 +427,8 @@ SLO breaches during batch: 22/night -> 0/night
 ```
 
 The fix was never "the heap is too small" — the heap had 5 GB of slack throughout. It was
-a region-size mismatch turning ordinary large allocations into humongous ones, each dragging
-in a Young GC pause at exactly the moment the SLO could least afford it.
+a region-size mismatch turning ordinary large allocations into humongous ones, which dragged
+in Young GC pauses at exactly the moment the SLO could least afford it.
 
 ---
 
@@ -609,11 +609,11 @@ usually pays it back.
 
 **Q: What is a "humongous allocation" and why is it a GC problem?**
 
-In G1GC, a humongous allocation is an object larger than 50% of the region size. Since a
-humongous object cannot fit in a single Eden region, it is allocated directly in one or
+In G1GC, a humongous allocation is an object larger than 50% of the region size. G1 does not
+put a humongous object in Eden: it allocates it directly in one or
 more contiguous Old Gen regions. This bypasses Young GC, inflating Old Gen immediately.
-Humongous regions cannot be compacted during Young GC, only reclaimed during Mixed or Full
-GC. A service that frequently allocates large buffers (> 2–4 MB) will see its Old Gen grow
+G1 does not move these regions in normal collections; it frees them after concurrent marking
+or in a Full GC, and unreferenced primitive arrays also at any young pause. A service that frequently allocates large buffers (> 2–4 MB) will see its Old Gen grow
 faster than concurrent marking can reclaim it. Fix: increase region size
 (`-XX:G1HeapRegionSize=8m` or `16m`) so objects are below the 50% threshold.
 

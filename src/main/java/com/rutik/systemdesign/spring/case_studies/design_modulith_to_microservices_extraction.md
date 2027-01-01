@@ -584,6 +584,8 @@ SELECT pg_current_wal_lsn() AS fence_lsn;
 
 `SHARE` mode conflicts with every writer and with no reader. The lock therefore waits until open write transactions finish, and no new one starts. After the commit, `shop_app` can still read. If the lock is not granted within 2 seconds, the transaction fails, nothing has changed, and you try again.
 
+<!-- clip fence-waits-for-the-open-writer -->
+
 The permission is the real guard. The ownership row exists so that the monolith can answer politely:
 
 ```java

@@ -174,6 +174,8 @@ tool-call-vs-handoff distinction mirrors
 [OpenAI Agents SDK's tools-as-agents vs. handoffs](openai_agents_sdk.md) and
 [Strands' `agent_as_tool`](strands_aws.md).
 
+<!-- clip handoff-keeps-control-tool-returns-it -->
+
 ### 4.6 Deployment Targets
 
 - **Local dev**: `adk web` (browser dev UI with event trace), `adk run` (CLI), `adk api_server`
@@ -592,6 +594,8 @@ downstream `SequentialAgent` step reading `{result}` gets only one branch's outp
 error raised**. **Fix**: give every `output_key` a unique, descriptive name (`market_findings`,
 `technical_findings` as in §6.2) and treat State keys like a shared API contract across the agent
 tree — document them.
+
+<!-- clip same-key-branches-overwrite -->
 
 **10.2 Forgetting Workflow Agents Don't Reason**
 

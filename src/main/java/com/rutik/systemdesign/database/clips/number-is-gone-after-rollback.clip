@@ -1,0 +1,62 @@
+# Sequences: why do ids have holes?
+writer database-z3
+page database/schema_design_and_normalization/surrogate_vs_natural_keys.md
+stage 36 36 10
+example 1 2 3 38 39 40 41 42 43 the ids of this example
+math 40 + 2 = 42
+c cells 18,4 purple "40" side=44 tall=26
+ct text 9,4 "sequence"
+p1 server 6,15 blue h=28 "" ""
+n1 text 6,18 "T1"
+p2 server 18,15 blue h=28 "" ""
+n2 text 18,18 "T2"
+p3 server 30,15 blue h=28 hidden "" ""
+n3 text 30,18 hidden "T3"
+a cells 6,10.4 orange hidden "41" side=30 tall=22
+b cells 18,10.4 orange hidden "42" side=30 tall=22
+d cells 30,10.4 orange hidden "43" side=30 tall=22
+T cells 18,28 grey "38 39 40 _ _ _" side=40 tall=24
+tt text 18,31 "saved rows, by id"
+k text 18,34.4 ""
+
+> A sequence hands out ids. The last one it gave is 40.
+quote A sequence allocates outside the enclosing transaction
+expect 1 c purple "40"
+
+> T1 takes 41 and T2 takes 42, both before either one commits.
+quote A sequence allocates outside the enclosing transaction
+show a from c
+then set c[0] "41"
+then show b from c
+then set c[0] "42"
+
+> T2 commits first: row 42 is saved while 41 is still open.
+quote A sequence allocates outside the enclosing transaction
+move b 21,24.5
+then hide b
+set T[4] "42"
+paint T[4] green
+paint p2 green
+
+> T1 rolls back. Its 41 stays used up: the sequence does not go back.
+quote A value allocated from the sequence is still 'used up'
+paint p1 red
+paint a red
+set n1 "T1 rolled back"
+then dim a
+
+> T3 gets 43, not 41. The hole stays for good.
+quote A rolled-back transaction, a crashed backend
+show p3+n3
+then show d from c
+set c[0] "43"
+then move d 25.1,24.5
+then hide d
+set T[5] "43"
+paint T[5] green
+paint p3 green
+
+> So the highest id is 43, but the table has only 42 rows.
+quote `MAX(id)` is not a row count
+paint T[3] red
+set k "highest id 43, rows 42: 1 to 40, 42, 43"

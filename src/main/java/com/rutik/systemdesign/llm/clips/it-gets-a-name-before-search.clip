@@ -1,0 +1,57 @@
+# Chat search: what does "it" find on its own?
+writer llm-z2
+page llm/advanced_rag/query_transformation.md
+stage 1 9 50
+d1 value 0.76,1.1 blue "about Atlas"
+d2 value 1.08,1.1 blue "Atlas price"
+d3 value 0.68,2.15 grey "office costs"
+d4 value 1.35,1.9 grey "cloud costs"
+s books 1,3.4 h=36 "search"
+m robot 1.36,5.3 purple h=36 "model"
+t1 value 0.75,6.5 blue hidden "What is Atlas?"
+a value 0.65,7.4 gold hidden "How much did"
+it value 0.94,7.4 red hidden "it"
+b value 1.14,7.4 gold hidden "cost?"
+nm value 1.25,6.2 green hidden "Atlas"
+f text 1,8 ""
+u user 0.65,8.6 blue h=36 "user"
+
+> Turn 1 names a thing. The question goes to search and finds the right text.
+quote turn 1 (chat_history empty): input goes STRAIGHT to the retriever, no LLM call
+example 1 2 the turns of the chat in this example
+show t1 from u
+then send t1 s "question" blue
+then send s d1 "match" green
+then paint d1 green
+
+> Turn 2, "How much did it cost?", goes to the search just as it is.
+quote "How much did it cost?"
+paint d1 blue
+show a+it+b from u
+then send it s "question" gold
+
+> It finds texts about any kind of cost. The Atlas price is not touched.
+quote retrieves whatever the corpus says about cost in general
+send s d3+d4 "match" red
+then paint d3+d4 red
+expect 2 d3+d4 red
+
+> Start turn 2 again. First the question and the last turn go to a model.
+quote The transformation therefore takes two inputs, not one: the conversation history and the latest turn
+paint d3+d4 grey
+send t1 m "turn 1" blue
+then send b m "turn 2" gold
+
+> The model takes the name from turn 1 and puts it in the place of "it".
+quote producing a **standalone question** that is meaningful with the history thrown away
+show nm from m
+then move nm 0.94,7.4
+then hide it
+then set f "How much did Atlas cost?"
+
+> The full question goes to the search and lands on the Atlas price.
+quote "How much did it cost?" contains no information about what `it` is
+send nm s "question" green
+then send s d2 "match" green
+then paint d2 green
+expect 1 d2 green

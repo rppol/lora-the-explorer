@@ -1,0 +1,79 @@
+# Stale refill: how a late replica pins an old price in the cache
+writer hld-z4
+page hld/scaling_reads_and_writes/scaling_reads_and_writes.md
+stage 36 33 10
+P database 6,6 purple h=32
+pt text 6,2.4 "primary: 10"
+R database 30,6 grey h=32
+rt text 30,2.4 "replica: 10"
+C server 18,24 green h=32
+ct text 18,27.4 "cache: 10"
+S laptop 6,24 blue h=32
+st text 6,27.4 "seller"
+U browser 30,24 blue h=32
+ut text 30,27.4 "reader"
+g value 18,30.4 gold hidden "needs pos 748"
+z text 26,14 ""
+example 10 12 the old and the new price in this drawing
+example 748 a position in the log of the primary
+example 731 an older position, where the replica is
+
+> The price is 10 everywhere: in the primary, the replica and the cache.
+quote BROKEN — seller edits, then the cache is refilled from a lagging replica
+send P R "10" grey
+
+> The seller sets 12. The primary has it, and the cache entry is deleted.
+quote primary.update("listings", listing_id, fields)
+quote cache.delete(f"listing:{listing_id}")
+send S P "12" blue
+then set pt "primary: 12"
+then send P C "delete" red
+then set ct "cache: empty"
+
+> A reader misses the cache and asks the replica, which is late. It says 10.
+quote row = replica.get("listings", listing_id)
+send U C "price?" blue
+then send C U "miss" grey
+then send U R "price?" blue
+then send R U "10" red
+
+> The 10 goes into the cache for 300 s. That is the old price.
+quote cache.set(f"listing:{listing_id}", row, ttl=300)
+send U C "10" red
+then set ct "cache: 10"
+paint ct red
+set z "kept for 300 s"
+
+> The replica gets 12 a moment later. The cache still says 10, to every reader.
+quote the stale row is then pinned for the full TTL for every viewer
+send P R "12" green
+then set rt "replica: 12"
+set z "cache: old for 300 s"
+then send U C "price?" blue
+then send C U "10" red
+
+> Start again: the delete also leaves a note, the position of the edit, 748.
+quote `invalidate_listing` atomically keeps the greater guard LSN
+set rt "replica: 10"
+set ct "cache: 10"
+paint ct grey
+set z ""
+then send P C "delete" red
+then set ct "cache: empty"
+show g
+
+> The replica is not yet at 748, so the reader asks the primary and gets 12.
+quote replica whose pg_last_wal_replay_lsn() >= need, else the primary
+set z "replica is at 731"
+then send U C "price?" blue
+then send C U "need 748" gold
+then send U P "price?" blue
+then send P U "12" green
+
+> Only a row that is new enough goes into the cache: 12.
+quote cache.store_listing_if_current(listing_id, generation, row, ttl=300)
+send U C "12" green
+then set ct "cache: 12"
+paint ct green
+set z "a position stops the old refill"
+paint z green

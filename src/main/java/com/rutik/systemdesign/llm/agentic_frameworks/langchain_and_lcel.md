@@ -575,6 +575,8 @@ This approach is thread-safe (LangSmith handles concurrency), captures full inpu
 **Pitfall 7: Memory in production**
 `ConversationBufferMemory` stores entire conversation history in RAM. A chat session with 100 messages and 500 tokens each = 50K tokens of history passed on every call. Cost: $0.25/call on a $5/1M-input model such as GPT-5.5. Fix: use `ConversationSummaryMemory` with a 2K token budget, or `ConversationBufferWindowMemory(k=5)` to keep last 5 turns only.
 
+<!-- clip buffer-grows-window-stays-flat -->
+
 **What the formula is telling you.** "An unbounded buffer makes the cost of turn number `n` proportional to `n`, so the conversation's total cost grows with the *square* of its length."
 
 | Symbol | What it is |

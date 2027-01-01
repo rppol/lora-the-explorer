@@ -1,0 +1,88 @@
+# A quiet server burns 100% of a CPU core. What was left switched on?
+writer java-z5
+page java/networking_and_http_client/networking_and_http_client.md
+stage 3.6 36 10
+example 0 the load of a loop that sleeps
+L gear 1.1,4 blue h=32 "event loop" ""
+S server 3.5,4 blue h=32 "selector" ""
+F cells 3.5,11 grey "READ _" side=52 tall=26 "asks for"
+B cells 2.3,20 grey "_ _ _" side=44 tall=28 "socket send buffer"
+C bar 2.3,29 green w=170 0 "CPU" "0%"
+st text 1.1,9.5 "asleep"
+d cells 0.7,23 blue hidden "d" side=30 tall=24
+e cells 1.1,23 blue hidden "e" side=30 tall=24
+w1 cells 0.9,20 blue hidden "a" side=30 tall=24
+w2 cells 0.9,20 blue hidden "b" side=30 tall=24
+w3 cells 0.9,20 blue hidden "c" side=30 tall=24
+net cells 3.8,20 grey "_" side=38 tall=28 "net"
+s1 text 2.3,33 ""
+s2 text 2.3,35 ""
+
+> The loop asks the selector to wake it for data to read, and sleeps.
+quote register for `OP_READ`
+send L S "select()" blue
+
+> Data comes in. The selector wakes the loop, which reads and answers.
+quote On `OP_READ`: read into `ByteBuffer`, flip, process data, write response
+send S L "data" green
+then set st "awake"
+
+> The send buffer is full, so a rest of the answer stays with the loop.
+quote may not write all bytes if buffer full
+show w1
+then move w1 B[0]
+show w2
+then move w2 B[1]
+show w3
+then move w3 B[2]
+then show d+e
+
+> Then the loop adds WRITE: tell me when the buffer has room again.
+quote register for `OP_WRITE` if write buffer full
+send L S "add WRITE" blue
+then set F[1] "WRITE"
+then set st "asleep"
+
+> The buffer drains, the selector says "room", and the loop writes the rest.
+quote On `OP_WRITE`: write remaining data
+move w1 net[0]
+move w2 net[0]
+move w3 net[0]
+then hide w1+w2+w3
+send S L "room" green
+then set st "awake"
+then move d B[0]
+move e B[1]
+
+> WRITE stays on. The buffer has room, so select() returns at once.
+quote `OP_WRITE` fires whenever the socket's outbound buffer has space
+hide d+e
+send L S "select()" blue
+then send S L "room" green
+
+> Nothing is left to write, yet it goes round and round: the CPU core is full.
+quote burning 100 % CPU in a tight loop
+example 25 50 75 the bar rises as the rounds follow each other
+send L S "select()" blue
+then send S L "room" green
+fill C 1/2
+set C "50%"
+then send L S "select()" blue
+then send S L "room" green
+fill C 1
+set C "100%"
+paint C red
+set s1 "nothing to send, never asleep"
+
+> Fix: after the last byte the loop removes WRITE, and it sleeps again.
+quote FIXED: register OP_WRITE only when there is data to write; remove it when done
+set s1 ""
+send L S "no WRITE" blue
+then set F[1] ""
+then send L S "select()" blue
+then set st "asleep"
+fill C 0
+set C "0%"
+paint C green
+then set s1 "with WRITE left on: 100% CPU and no work"
+set s2 "switch it on only while bytes wait"

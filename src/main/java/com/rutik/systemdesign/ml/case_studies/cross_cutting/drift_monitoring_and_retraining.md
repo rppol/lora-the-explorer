@@ -143,6 +143,8 @@ Delay from event to production = label lag + train time + shadow period; for fra
 
 ### 6.1 PSI Computation (Primary Drift Metric)
 
+<!-- clip psi-grows-bin-by-bin -->
+
 ```python
 import numpy as np
 import pandas as pd

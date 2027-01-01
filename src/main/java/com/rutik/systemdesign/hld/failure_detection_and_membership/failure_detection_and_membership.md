@@ -151,6 +151,8 @@ timestamp set at startup, the version a logical clock — so stale gossip is ign
 node then runs its **own** failure detector over the heartbeats it sees; `UP` and `DOWN`
 are local decisions and are not gossiped.
 
+<!-- clip gossip-reaches-all -->
+
 ### 4.5 Phi Accrual Detection
 
 Hayashibara, Défago, Yared and Katayama (SRDS 2004) replaced the binary alive/dead output
@@ -481,6 +483,8 @@ Hinted handoff narrows the window but does not close it: Cassandra only writes h
 replica that has been down less than `max_hint_window` (default 3 h). A node that is down for
 four hours, or a hint lost with the coordinator, must be covered by Merkle repair — and every
 range must be repaired at least once per `gc_grace_seconds`.
+
+<!-- clip hint-waits-three-hours-for-the-down-node -->
 
 ### 6.7 The Flagship Broken to Fixed Pair: Automatic Failover on One Observer's Timeout
 

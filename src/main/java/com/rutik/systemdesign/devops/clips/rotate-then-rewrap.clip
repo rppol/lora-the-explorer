@@ -1,0 +1,68 @@
+# The key was rotated. Can the old key go?
+writer devops-z3
+page devops/case_studies/design_secrets_management_platform.md
+stage 3.6 42 10
+V server 1.2,5 purple h=34 "Vault"
+K cells 2.8,5 gold "key3 _" side=60 tall=30 below "keys in Vault"
+T cells 2.3,30 blue "v3 v3 v3 _" side=60 tall=32 below "texts in the database"
+j gear 0.9,18 orange hidden h=30 "rewrap job"
+c text 2.3,37 ""
+lg text 0.6,40 left "blue: locked with key 3, green: with key 4"
+example 3 the old key version of the page
+example 4 the new key version of the page
+example 2 more texts to rewrap
+
+> Vault holds key 3. 3 texts in the database carry the mark v3.
+quote ciphertext: vault:v3:abc123
+paint T[3] grey
+link V K
+
+> The key is rotated: key 4 comes. A new text gets the mark v4.
+quote rotate the key; new writes use v4, old ciphertext still decrypts
+set K[1] "key4"
+then send V T[3] "new text" green
+then set T[3] "v4"
+paint T[3] green
+
+> To read an old text, Vault sees v3 and uses key 3. It still opens.
+quote old ciphertext still decrypts
+send T[0] V "v3" blue
+then send K[0] V gold
+then send V T[0] "opens" green
+
+> So key 3 cannot go: 3 texts still need it.
+quote so you can eventually retire old key versions
+set c "3 texts need key 3"
+
+> A rewrap job takes an old text to Vault. It comes back as v4.
+quote a rewrap operation migrates old ciphertext to the new key without ever exposing plaintext
+set c ""
+show j
+then send T[0] j "v3" blue
+then send j V blue
+then send V j "v4" green
+then send j T[0] green
+then set T[0] "v4"
+paint T[0] green
+
+> The other 2 follow. The clear text never leaves Vault.
+quote without ever exposing plaintext
+send T[1] j blue
+then send j V blue
+then send V j green
+then send j T[1] green
+then set T[1] "v4"
+paint T[1] green
+then send T[2] j blue
+then send j V blue
+then send V j green
+then send j T[2] green
+then set T[2] "v4"
+paint T[2] green
+expect 4 T green
+
+> No text needs key 3 now, so it can be retired. Rotate, then rewrap.
+quote run a rewrap job to migrate old ciphertext forward so you can eventually retire old key versions
+dim K[0]
+then set c "key 3 retired, 4 texts on v4"
+expect 4 T green

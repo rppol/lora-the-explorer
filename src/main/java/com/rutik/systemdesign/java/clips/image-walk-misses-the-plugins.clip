@@ -1,0 +1,69 @@
+# The image starts fine. Where are the plugins?
+writer java-z4
+page java/java_platform_module_system/java_platform_module_system.md
+stage 3.6 41 10
+example 0 no plugin is in the first image
+example 1 2 3 three plugins of the case study: csv, json and pdf
+app cells 2.3,3 blue "app" side=90 tall=28
+api cells 2.3,12 blue "plugin_api" side=100 tall=28
+csv cells 0.95,21 purple "csv" side=64 tall=28
+json cells 2.3,21 purple "json" side=64 tall=28
+pdf cells 3.65,21 purple "pdf" side=64 tall=28
+it text 2.3,27 "image that jlink builds"
+I cells 2.3,34 grey "_" side=340 tall=80
+g dot 1.7,3 gold hidden
+ia cells 0.9,32 blue hidden "app" side=54 tall=26
+ib cells 1.65,32 blue hidden "plugin_api" side=86 tall=26
+c1 cells 2.25,36 purple hidden "csv" side=54 tall=26
+j1 cells 2.9,36 purple hidden "json" side=54 tall=26
+p1 cells 3.55,36 purple hidden "pdf" side=54 tall=26
+s1 text 2.3,39.8 ""
+q value 0.9,36 gold hidden "pdf?"
+
+> The app and three plugins all need the module with the plugin interface.
+quote discovered via `ServiceLoader`
+link app api "requires"
+then link csv api
+link json api
+link pdf api
+
+> jlink starts at the app and walks along "requires", in that direction only.
+quote default module resolution follows `requires` edges only, never `uses`/`provides` edges
+show g
+then move g 1.6,12
+
+> The app and the interface move into the image.
+quote copies only those modules
+move g 1.6,3
+then show ia from app
+show ib from api
+then hide g
+expect 2 ia+ib blue
+
+> The plugins' arrows point to the interface, so the walk never reaches them.
+quote default module resolution follows `requires` edges only
+paint csv[0]+json[0]+pdf[0] red
+expect 1 csv red
+
+> The image starts, looks for a PDF plugin, and finds none.
+quote `ServiceLoader.load(RendererPlugin.class)` returned zero providers in production
+show q
+then move q 1.65,36
+then set q "none"
+paint q red
+then set s1 "0 plugins found"
+
+> Start again with --bind-services: the walk also asks who provides it.
+quote `--bind-services` additionally includes any module that only appears via a `provides`/`uses` edge
+hide q
+set s1 "--bind-services: who provides it?"
+paint csv[0]+json[0]+pdf[0] purple
+then send api csv+json+pdf gold
+
+> All three answer, and they move into the image too.
+quote `--bind-services` additionally includes any module
+show c1 from csv
+show j1 from json
+show p1 from pdf
+set s1 "3 plugins in the image. Without the flag: 0"
+expect 3 c1+j1+p1 purple

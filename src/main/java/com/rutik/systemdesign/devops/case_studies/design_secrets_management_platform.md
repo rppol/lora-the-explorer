@@ -657,6 +657,8 @@ vault write pki_int/issue/svc-mtls common_name="payments.svc.internal" ttl=48h
 
 The transit pattern means a database breach yields only ciphertext: the attacker has `vault:v3:abc123...` and no way to decrypt without authenticating to Vault, which is audited and revocable.
 
+<!-- clip rotate-then-rewrap -->
+
 ---
 
 ## 5. Design Decisions & Tradeoffs

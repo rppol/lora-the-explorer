@@ -1,0 +1,97 @@
+# Token budget: why does memory get only the leftovers?
+writer llm-z4
+page llm/agents_and_tool_use/agent_memory.md
+stage 1 8.4 50
+t text 1,0.6 "budget: 50,000 tokens. 1 box = 1,000"
+r0 cells 1,1.30 grey "_ _ _ _ _ _ _ _ _ _" side=22 tall=16
+r1 cells 1,1.75 grey "_ _ _ _ _ _ _ _ _ _" side=22 tall=16
+r2 cells 1,2.20 grey "_ _ _ _ _ _ _ _ _ _" side=22 tall=16
+r3 cells 1,2.65 grey "_ _ _ _ _ _ _ _ _ _" side=22 tall=16
+r4 cells 1,3.10 grey "_ _ _ _ _ _ _ _ _ _" side=22 tall=16
+l1 text 1,3.75 "purple: system. Blue: turns"
+l2 text 1,4.2 "teal: answer. Gold: memory"
+n text 1,4.85 ""
+mem cells 1,6 gold hidden "_ _ _ _ _" side=26 tall=26 "memories: 5,000"
+mv cells 0.94,5.4 gold hidden "_" side=22 tall=16
+mw cells 1.06,5.4 gold hidden "_" side=22 tall=16
+x text 1,7.4 ""
+was text 1,8 ""
+
+> The budget is 50,000 tokens. The system prompt goes in first: 1,000.
+quote token_budget: int = 50000
+quote System prompt: ~1K tokens
+paint r0[0] purple
+set n "used: 1,000"
+
+> Past turns go in next, newest first, 2,000 each. 21 of them fit.
+quote Recent history: ~2K tokens per turn
+quote for msg in reversed(recent_history):
+math 21 * 2000 = 42000
+example 4 8 12 17 turns counted on the way
+math 1000 + 42000 = 43000
+paint r0[1..8] blue
+set n "turns: 4"
+then paint r0[9]+r1[0..6] blue
+set n "turns: 8"
+then paint r1[7..9]+r2[0..4] blue
+set n "turns: 12"
+then paint r2[5..9]+r3[0..4] blue
+set n "turns: 17"
+then paint r3[5..9]+r4[0..2] blue
+set n "turns: 21"
+
+> 5,000 must stay free for the answer, so only 2,000 are left.
+quote reserve 5K for generation
+math 50000 - 43000 - 5000 = 2000
+paint r4[5..9] teal
+set n "turns: 21. Left: 2,000"
+
+> 5,000 tokens of memories arrive. Only 2,000 get in.
+quote memory_budget = min(5000, budget_remaining - 5000)
+math 5000 - 2000 = 3000
+show mem
+then show mv+mw
+then move mv r4[3]
+move mw r4[4]
+then hide mv+mw
+paint r4[3..4] gold
+paint mem[0..1] grey
+set n "turns: 21. Left: 0"
+math 2000 - 2000 = 0
+then set x "3,000 stay outside"
+
+> Start again. Fence off 5,000 for memory before any turn goes in.
+quote inject up to 5K tokens
+set was "turns first: 2,000 for memory"
+hide mem
+set x ""
+paint r0[1..9]+r1[0..9]+r2[0..4] grey
+paint r2[5..9]+r3[0..9]+r4[0..4] grey
+set n "used: 1,000"
+then paint r4[0..4] orange
+set n "orange: 5,000 kept for memory"
+
+> The turns go in again, and they stop earlier: 19 fit.
+quote Recent history: ~2K tokens per turn
+math 50000 - 1000 - 5000 = 44000
+math 19 * 2000 = 38000
+paint r0[1..8] blue
+set n "turns: 4"
+then paint r0[9]+r1[0..6] blue
+set n "turns: 8"
+then paint r1[7..9]+r2[0..4] blue
+set n "turns: 12"
+then paint r2[5..9]+r3[0..8] blue
+set n "turns: 19"
+
+> The memories arrive and find their full place: all 5,000.
+quote inject up to 5K tokens
+show mem
+paint mem[0..4] gold
+set x "1,000 left: too small for a turn"
+then move mem 0.82,3.1
+set n ""
+then hide mem
+paint r4[0..4] gold
+set n "turns: 19. Memory: 5,000 of 5,000"
+expect 5 r4[0..4] gold

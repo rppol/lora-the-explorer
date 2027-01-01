@@ -389,6 +389,8 @@ With independent failures, the three dependencies have about 99.75% joint availa
 | Hard freeze policy | Forces reliability investment | Blocks business if mis-tuned | Budget genuinely exhausted |
 | Rolling window (28d) | Smooths spikes, no calendar cliff | Slightly harder to reason about | Most production SLOs |
 
+<!-- clip old-errors-leave-the-rolling-window -->
+
 ---
 
 ## 9. When to Use / When NOT to Use

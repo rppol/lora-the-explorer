@@ -1,0 +1,77 @@
+# Timer wheel: jobs wait in slots and a hand moves
+writer hld-z5
+page hld/case_studies/design_distributed_job_scheduler.md
+stage 36 40 10
+example 0 the first slot of the ring
+R ring 18,17 r=90
+h dot R:0 gold
+n0 text 18,9.6 "0"
+n1 text 21.7,10.6 "1"
+n2 text 24.4,13.3 "2"
+n3 text 25.4,17 "3"
+n4 text 24.4,20.7 "4"
+n5 text 21.7,23.4 "5"
+n6 text 18,24.4 "6"
+n7 text 14.3,23.4 "7"
+n8 text 11.6,20.7 "8"
+n9 text 10.6,17 "9"
+n10 text 11.6,13.3 "10"
+n11 text 14.3,10.6 "11"
+A value 31,4 blue hidden "job A"
+B value 24,36 blue hidden "job B"
+C value 5,4 blue hidden "job C"
+E value 31,36 purple hidden "job D"
+r text 8,28.5 ""
+W server 6,33 green h=24
+Wn text 6,35.1 "worker"
+z text 18,38 ""
+example 1 2 4 5 6 7 8 9 10 11 12 the ring of 12 slots and the due times are examples
+math 3 + 14 = 17
+math 17 - 12 = 5
+
+> A ring of 12 slots. A gold hand shows the slot for the present tick.
+quote due times are bucketed into a circular array of "wheels" indexed by time offset
+expect 1 h gold
+
+> Job A is due in 3 ticks. It goes straight into slot 3, in one step.
+quote This is extremely cheap — O(1) insert
+show A
+then move A 31,17
+
+> Job B is due in 5 ticks and job C in 9. No sorted list, no search.
+quote This is extremely cheap — O(1) insert
+show B
+show C
+then move B 24,29
+move C 5,17
+
+> Each tick moves the hand one slot. Slots 1 and 2 are empty.
+quote a background thread advances a pointer once per tick, firing whatever lands in the current bucket
+move h R:30
+then
+then move h R:60
+
+> Slot 3: job A is there, so it starts.
+quote firing whatever lands in the current bucket
+move h R:90
+then move A 13,33
+paint A green
+
+> Job D is due in 14 ticks. That is slot 5, but one round later.
+quote indexed by time offset
+set n3 "3"
+show E
+then move E 31,29
+then set r "job D: 1 more round"
+
+> At slot 5, job B starts. Job D waits until the hand comes by again.
+quote firing whatever lands in the current bucket
+hide A
+move h R:120
+then
+then move h R:150
+then move B 13,33
+paint B green
+set r "job D: next round"
+then set z "one step puts a job in, the hand starts it"
+paint z green

@@ -1,0 +1,52 @@
+# Agent tests: what if the user does the step wrong?
+writer llm-z4
+page llm/agents_and_tool_use/agent_evaluation_and_benchmarking.md
+stage 1 8.2 50
+ag robot 0.72,1.15 purple h=34 "agent"
+bel cells 0.72,3.1 blue "off" side=100 tall=30 "agent believes: data"
+real cells 1.28,3.1 blue "off" side=100 tall=30 "phone: data"
+oth cells 0.72,4.4 grey "off" side=100 tall=30 "phone: other switch"
+us user 1.28,6.2 h=34 "user"
+note text 1,7.6 ""
+
+> The agent believes mobile data is off, and on the phone it is off.
+quote They can toggle a device setting
+send ag bel "" blue
+
+> The agent cannot touch the phone. It tells the user: switch data on.
+quote The USER also holds tools.
+send ag us "data on" purple
+
+> The user presses another switch, and reports: done.
+quote the user executes it wrong or reports back inaccurately
+send us oth "press" orange
+then set oth[0] "on"
+paint oth[0] orange
+then send us ag "done" orange
+
+> The agent marks data as on. The phone did not change, so the two differ.
+quote the shared state diverges from what the agent believes
+set bel[0] "on"
+paint bel[0] red
+then set note "belief: on. Phone: off."
+
+> The agent builds its next step on the false belief, and that step fails.
+quote the shared state diverges from what the agent believes
+send ag us "open a page" purple
+then send real us "no data" red
+then set note "the step fails"
+
+> Go back to "done". This time the agent asks the user to read the screen.
+quote ask the user to read the screen back
+set note ""
+send ag us "read it out" purple
+then send us real "look" blue
+
+> The real state reaches the agent. It fixes its belief and repeats the step.
+quote re-check the account state
+send us ag "data: off" blue
+then set bel[0] "off"
+paint bel[0] green
+paint real[0] green
+then send ag us "data on" purple
+then set note "belief and phone agree again"

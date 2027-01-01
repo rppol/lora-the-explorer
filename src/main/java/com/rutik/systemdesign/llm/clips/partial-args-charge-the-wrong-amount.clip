@@ -1,0 +1,80 @@
+# Streaming tool calls: never act on half a number
+writer llm-z5
+page llm/agents_and_tool_use/generative_ui_and_agent_ui_protocols.md
+stage 3.6 3.7 100
+M robot 1.05,1 purple h=40 "model" ""
+C server 3.55,1 grey h=44 "app code" ""
+h text 0.92,2.05 "buffer"
+bf cells 2.3,2.05 grey "_" side=160 tall=30
+V desktop-tower 1.05,3.15 grey h=40 "screen" ""
+K credit-card 3.55,3.15 teal h=40 "payment" ""
+c text 3.2,3.85 "charged: nothing"
+r text 1.4,3.85 ""
+
+> A model writes a tool call, and it streams into a buffer piece by piece.
+example 0 10 100 the number grows one digit at a time
+quote fragments of JSON, not valid JSON yet
+send M bf[0] "piece"
+then set bf[0] "{amount:"
+paint bf[0] blue
+
+> The buffer now reads amount 1. The code can already parse it.
+example 0 10 100 the number grows one digit at a time
+quote buffer was '{"amount": 1' and the final value is 1000
+send M bf[0] "1"
+then set bf[0] "{amount:1"
+send bf[0] C "1"
+
+> Broken code acts at once: a charge of 1 goes out.
+example 0 10 100 the number grows one digit at a time
+quote executes as soon as the first parse succeeds
+send C K "charge 1" red
+then set c "charged: 1"
+paint K red
+
+> The rest arrives: the amount is 1000. The charge of 1 has already left.
+example 0 10 100 the number grows one digit at a time
+quote the final value is 1000
+example 10 100 the number grows one digit at a time
+send M bf[0] "0"
+then set bf[0] "{amount:10"
+then send M bf[0] "0"
+then set bf[0] "{amount:100"
+then send M bf[0] "0}"
+then set bf[0] "{amount:1000}"
+set r "1 is not 1000"
+
+> Start again. An unfinished number may only show on the screen.
+example 0 10 100 the number grows one digit at a time
+quote partial args drive display only
+set r ""
+set c "charged: nothing"
+paint K teal
+set bf[0] "{amount:"
+then send M bf[0] "1"
+then set bf[0] "{amount:1"
+then send bf[0] V "show"
+then set V "1"
+
+> More pieces come in, and the screen counts along. Nothing is charged.
+example 0 10 100 the number grows one digit at a time
+quote To draw a skeleton or progressively fill a card
+example 10 100 the number grows one digit at a time
+send M bf[0] "0"
+then set bf[0] "{amount:10"
+set V "10"
+then send M bf[0] "0"
+then set bf[0] "{amount:100"
+set V "100"
+then send M bf[0] "0}"
+then set bf[0] "{amount:1000}"
+set V "1000"
+
+> TOOL_CALL_END arrives. The full text is checked, then 1000 is charged once.
+example 0 10 100 the number grows one digit at a time
+quote execute on TOOL_CALL_END after full validation
+send M C "TOOL_CALL_END" gold
+then send bf[0] C "check all"
+then send C K "charge 1000" green
+then set c "charged: 1000, once"
+set r "before: 1"

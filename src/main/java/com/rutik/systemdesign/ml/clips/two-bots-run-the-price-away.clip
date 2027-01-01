@@ -1,0 +1,123 @@
+# Dynamic pricing: how can two price programs push a book to $56,000?
+writer ml-z2
+page ml/case_studies/design_dynamic_pricing.md
+stage 36 32 10
+A server 7,6 h=34
+B server 29,6 h=34
+ga text 7.8,1.5 "program A: seller A"
+gb text 28.2,1.5 "program B: seller B"
+G value 29,12 purple hidden "guard"
+pa value 7,19 blue "$35.00"
+pb value 29,19 orange "$45.00"
+bb bar 18,23 orange w=180 0.375 "B" ""
+cap text 18,25.4 "bar: full at $120"
+day text 18,27 "day 0"
+r1 text 1.1,29.5 left ""
+r2 text 1.1,31.5 left ""
+math 45 / 120 = 0.375
+
+> Two programs each set the price of one book. Seller B asks $45.
+quote price_a, price_b = 35.0, 45.0
+quote Two sellers: A undercuts B
+set r1 "A goes just under B. B goes well above A"
+send A pa
+send B pb
+
+> Program A looks at B's price and goes just below it: times 0.9983.
+quote price_a = 0.9983 * price_b
+math 45 * 0.9983 = 44.92
+send pb A
+then set pa "$44.92"
+set day "day 1"
+
+> Program B looks at A and goes 27% above. Its own price has grown.
+quote B prices 27% above A
+math 45 * 0.9983 * 1.270589 = 57.08
+example 0 1 2 the days that this clip counts
+send pa B
+then set pb "$57.08"
+fill bb 0.476
+
+> They take turns, and each round multiplies the price of B by 1.2684.
+quote Each daily round multiplies seller B's price by `0.9983 x 1.270589 = 1.2684`
+math 57.08 * 0.9983 = 56.98
+math 56.98 * 1.270589 = 72.40
+set day "day 2"
+send pb A
+then set pa "$56.98"
+then send pa B
+then set pb "$72.40"
+fill bb 0.603
+
+> After 30 days, B asks about $56,000. No one is there to say stop.
+quote so after 30 days the unguarded price is `45 x 1.2684^30 = ~$56,000`
+set day "day 30"
+set pb "$56,000"
+set pa "$44,000"
+fill bb 1
+paint pb red
+set r1 "the bar is full: the price left the chart"
+math 56000 / 1.270589 = 44074
+example 44000 seller A, 27 percent below seller B
+
+> Start again with a guard before B: at most 8% a day, never above $120.
+quote max_step_pct: float = 0.08
+quote With the guard, the price can rise at most 8% a day and stops at the $120 ceiling.
+set day "day 0"
+set pa "$35.00"
+set pb "$45.00"
+paint pb orange
+fill bb 0.375
+set r1 "the guard stands between program B and its price"
+then show G
+example 35 the start price of seller A
+
+> B wants $57.08, but the guard lets only $48.60 pass.
+quote lo, hi = current * (1 - self.max_step_pct), current * (1 + self.max_step_pct)
+math 45 * 1.08 = 48.60
+set day "day 1"
+set pa "$44.92"
+send B G "$57.08"
+then send G pb "$48.60"
+then set pb "$48.60"
+fill bb 0.405
+
+> Each day the guard lets only 8% through, though program B wants more.
+quote With the guard, the price can rise at most 8% a day and stops at the $120 ceiling.
+math 48.60 * 1.08 = 52.49
+math 48.52 * 1.270589 = 61.65
+math 52.49 * 0.9983 * 1.270589 = 66.58
+math 0.9983 * 48.60 = 48.52
+set day "day 2"
+set pa "$48.52"
+send B G "$61.65"
+then send G pb "$52.49"
+then set pb "$52.49"
+fill bb 0.437
+
+> Day after day the same happens. By day 12 B stands at $113.32.
+quote stops at the $120 ceiling.
+example 12 13 14 days that this clip counts
+math 48.60 * 2.3316 = 113.32
+math 113.13 * 1.270589 = 143.74
+math 48.60 * 2.158925 * 0.9983 = 104.75
+math 113.32 * 0.9983 = 113.13
+set day "day 12"
+set pa "$104.75"
+set pb "$113.32"
+fill bb 0.944
+
+> Next it wants $143.74. The guard cuts that to $120, and there the price stops.
+quote stops at the $120 ceiling.
+math 120 * 0.9983 = 119.80
+set day "day 13"
+set pa "$113.13"
+send B G "$143.74"
+then send G pb "$120"
+then set pb "$120.00"
+fill bb 1
+paint pb green
+then set day "day 14"
+set pa "$119.80"
+set r1 "with the guard: stops at $120"
+set r2 "without it: about $56,000 after 30 days"

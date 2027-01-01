@@ -317,6 +317,8 @@ All five checks are a single AND gate, not five independent options — skipping
 
 With stateless validation and unchanged signing-key trust, disabling the account at t+1m leaves an otherwise valid JWT with `exp: t+15m` usable for 14 more minutes. Removing the signing key from the verifier’s trusted set can invalidate it sooner.
 
+<!-- clip blocked-user-still-gets-in -->
+
 ```mermaid
 stateDiagram-v2
     [*] --> Valid: login (t=0)<br/>exp = t+15m

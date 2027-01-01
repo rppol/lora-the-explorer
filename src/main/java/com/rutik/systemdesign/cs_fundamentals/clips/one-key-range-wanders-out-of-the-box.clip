@@ -1,0 +1,104 @@
+# Map keys on one line: why does a range read too much?
+writer nz-01
+page cs_fundamentals/spatial_and_persistent_data_structures/spatial_and_persistent_data_structures.md
+stage 36 31 10
+example 0..15 the keys of the 4 by 4 grid of the page, and a box that this clip chose
+G cells 18,13 blue "10 11 14 15|8 9 12 13|2 3 6 7|0 1 4 5" side=56 tall=44
+d dot 9.6,21.5 purple hidden
+q text 18,25 ""
+n text 18,28 ""
+lg text 18,30.3 "gold: wanted, green: wanted and read, red: wasted"
+l text 18,1.4 "a 4 by 4 map: the number in each cell is its key"
+
+> The map is stored in one line, sorted by key. Keys run in a zigzag path.
+quote Z-order (Morton): key = interleave(x, y)
+show d
+then move d 15.2,21.5
+then move d 9.6,17.1
+then move d 15.2,17.1
+expect 16 G blue
+
+> You want the box in the middle: 4 cells, with keys 3, 6, 9 and 12.
+quote Translating a query rectangle into one range
+hide d
+paint G[2,1]+G[2,2]+G[1,1]+G[1,2] gold
+set q "the box you want"
+expect 4 G gold
+
+> The easy query is one key range: from the low corner 3 to the high corner 12.
+quote returns everything along the curve between the corners
+set q "one range: keys 3 to 12"
+move d 15.2,17.1
+then show d
+then set n "0 cells read"
+
+> The range reads every key from 3 to 12. The path leaves the box and comes back.
+quote which on a Z-curve can include large regions far outside the rectangle
+math 12 - 3 + 1 = 10
+move d 15.2,17.1
+then paint G[2,1] green
+set n "1 read"
+then move d 20.8,21.5
+then paint G[3,2] red
+set n "2 read"
+then move d 26.4,21.5
+then paint G[3,3] red
+set n "3 read"
+then move d 20.8,17.1
+then paint G[2,2] green
+set n "4 read"
+then move d 26.4,17.1
+then paint G[2,3] red
+set n "5 read"
+then move d 9.6,12.7
+then paint G[1,0] red
+set n "6 read"
+then move d 15.2,12.7
+then paint G[1,1] green
+set n "7 read"
+then move d 9.6,8.3
+then paint G[0,0] red
+set n "8 read"
+then move d 15.2,8.3
+then paint G[0,1] red
+set n "9 read"
+then move d 20.8,12.7
+then paint G[1,2] green
+set n "10 read"
+expect 4 G green
+expect 6 G red
+
+> 10 cells were read for 4 wanted ones. The 6 red ones are thrown away.
+quote can include large regions far outside the rectangle
+math 10 - 4 = 6
+hide d
+set n "10 read, 4 wanted"
+expect 6 G red
+
+> Start again. One fix: ask for each cell of the box as its own small range.
+quote Decompose the rectangle into aligned cells and query each cell's range
+paint G[2,1]+G[2,2]+G[1,1]+G[1,2] gold
+paint G[3,2]+G[3,3]+G[2,3]+G[1,0]+G[0,0]+G[0,1] blue
+set q "four ranges: 3, 6, 9, 12"
+set n "0 read"
+expect 4 G gold
+
+> Each range reads one cell, and the keys between them are never touched.
+quote Decompose the rectangle into aligned cells and query each cell's range
+move d 15.2,17.1
+then show d
+then paint G[2,1] green
+set n "1 read"
+then move d 20.8,17.1
+then paint G[2,2] green
+set n "2 read"
+then move d 15.2,12.7
+then paint G[1,1] green
+set n "3 read"
+then move d 20.8,12.7
+then paint G[1,2] green
+set n "4 read"
+then hide d
+set n "4 read. before, with one range: 10"
+expect 4 G green
+expect 12 G blue

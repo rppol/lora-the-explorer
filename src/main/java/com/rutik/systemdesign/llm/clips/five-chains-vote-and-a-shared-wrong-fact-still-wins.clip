@@ -1,0 +1,103 @@
+# Self-consistency: what a vote can and cannot fix
+writer llm-z6
+page llm/agents_and_tool_use/react_and_reasoning_patterns.md
+stage 3.6 3.6 100
+q value 2.3,1.38 blue "question 1"
+M robot 1.05,0.9 purple h=40 "one model" ""
+c cells 2.3,1.9 grey "_ _ _ _ _" side=64 tall=34
+k0 dot 1.05,0.9 purple hidden
+k1 dot 1.05,0.9 purple hidden
+k2 dot 1.05,0.9 purple hidden
+k3 dot 1.05,0.9 purple hidden
+k4 dot 1.05,0.9 purple hidden
+o0 text 1.02,2.12
+o1 text 1.66,2.12
+o2 text 2.3,2.12
+o3 text 2.94,2.12
+o4 text 3.58,2.12
+y value 1.55,2.95 green "Paris: 0"
+n value 3.05,2.95 red "Lyon: 0"
+w text 2.3,3.4 ""
+S database 3.55,0.9 teal h=36 hidden "a source" ""
+
+> One question goes into the same model five times: five chains of thought.
+example 0 1 2 3 4 5 votes counted one by one
+quote sample N independent reasoning chains; take the majority answer
+quote N=5 example:
+send q M "ask"
+then show k0+k1+k2+k3+k4 from M
+then move k0 1.02,1.62
+move k1 1.66,1.62
+move k2 2.3,1.62
+move k3 2.94,1.62
+move k4 3.58,1.62
+set c[0..4] "think"
+paint c[0..4] purple
+
+> Chain 3 slips on its way and ends at Lyon. The other four end at Paris.
+example 0 1 2 3 4 5 votes counted one by one
+quote Chain 3: [reasoning] → Lyon (error)
+hide k0+k1+k2+k3+k4
+set c[0] "Paris"
+set c[1] "Paris"
+set c[2] "Lyon"
+set c[3] "Paris"
+set c[4] "Paris"
+paint c[0..1] green
+paint c[2] red
+paint c[3..4] green
+
+> The answers move to the vote. Paris has 4, Lyon has 1, so Paris wins.
+example 0 1 2 3 4 5 votes counted one by one
+quote Vote: Paris (4/5) ← correct
+send o0 y green
+then set y "Paris: 1"
+then send o1 y green
+then set y "Paris: 2"
+then send o2 n red
+then set n "Lyon: 1"
+then send o3 y green
+then set y "Paris: 3"
+then send o4 y green
+then set y "Paris: 4"
+set w "Paris wins, and it is right"
+
+> Next question, on a fact that the model learned wrong.
+example 0 1 2 3 4 5 votes counted one by one
+quote On a fact the model does not know
+set q "question 2"
+set c[0..4] ""
+paint c[0..4] grey
+set w ""
+set y "right: 0"
+set n "wrong: 0"
+send q M "ask"
+
+> All five chains start from the same wrong fact.
+example 0 1 2 3 4 5 votes counted one by one
+quote all `N` chains reproduce the same wrong fact
+set c[0..4] "wrong"
+paint c[0..4] red
+
+> Five equal wrong answers move to the vote: 5 to 0 for the wrong one.
+example 0 1 2 3 4 5 votes counted one by one
+quote the errors are perfectly correlated
+example 0 no chain gives the right answer
+send o0 n red
+then set n "wrong: 1"
+then send o1 n red
+then set n "wrong: 2"
+then send o2 n red
+then set n "wrong: 3"
+then send o3 n red
+then set n "wrong: 4"
+then send o4 n red
+then set n "wrong: 5"
+
+> More chains would only repeat it. Here you need a source, not a vote.
+example 0 1 2 3 4 5 votes counted one by one
+quote Voting cannot manufacture information; it only suppresses uncorrelated noise.
+show S
+then set S "has the fact"
+then send S M "fact" teal
+set w "5 to 0, and still wrong"

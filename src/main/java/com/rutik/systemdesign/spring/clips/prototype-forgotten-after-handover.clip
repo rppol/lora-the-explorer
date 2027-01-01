@@ -1,0 +1,75 @@
+# Prototype beans: who closes their files when the app stops?
+writer spring-z1
+page spring/bean_lifecycle/bean_lifecycle.md
+stage 36 30 10
+example 1 2 3 two singletons and three callers, chosen for this clip
+ft text 24,1.4 "container"
+F cells 24,4 grey "_" side=100 tall=28
+lt text 6,5 "its list"
+L cells 6,9.6 grey "_|_" side=80 tall=30
+ct text 18,23.6 "three callers"
+C cells 18,20 grey "_ _ _" side=100 tall=36
+s1 value 24,4 purple hidden "db"
+s2 value 24,4 purple hidden "cache"
+b1 value 24,4 blue hidden "file open"
+b2 value 24,4 blue hidden "file open"
+b3 value 24,4 blue hidden "file open"
+x value 24,9.6 orange hidden "close"
+lg text 1.2,26.4 left "purple: singleton bean, blue: prototype bean"
+lg2 text 1.2,28.2 left "orange: close call, green: closed, red: left open"
+r text 14,9.6 left ""
+
+> The container makes two singleton beans and writes each one on its list.
+quote Only singleton beans go through the destroy phase.
+show s1
+then move s1 6,7.9
+then show s2
+then move s2 6,11.3
+expect 2 s1+s2 purple
+
+> Three callers ask for a prototype bean. Each gets a new one with an open file.
+quote The container creates prototype beans but does not track them
+show b1
+then move b1 7.8,20
+then show b2
+then move b2 18,20
+then show b3
+then move b3 28.2,20
+expect 3 b1+b2+b3 blue
+
+> Nothing goes on the list for them. The container forgets each prototype.
+quote does not retain a reference to them after delivery
+set r "not on the list: 3 beans"
+expect 2 s1+s2 purple
+
+> The app stops. The container walks its list from the end and closes both beans.
+quote Only singleton beans (and other container-managed scoped beans
+set r ""
+show x
+then move x 13,11.3
+then move x 9.6,11.3
+then paint s2 green
+move x 13,7.9
+then move x 8.6,7.9
+then paint s1 green
+then hide x
+expect 2 s1+s2 green
+
+> The list is done. The three files are still open: @PreDestroy never ran.
+quote `@PreDestroy` never fires for prototypes
+paint b1+b2+b3 red
+set r "3 files left open"
+expect 3 b1+b2+b3 red
+
+> Start again. One fix: each caller closes the file of its own bean when done.
+quote If your prototype bean holds resources (connections, file handles), the caller is responsible for cleanup.
+set r ""
+paint b1+b2+b3 blue
+then set b1 "closed"
+paint b1 green
+then set b2 "closed"
+paint b2 green
+then set b3 "closed"
+paint b3 green
+set r "before: 3 files open"
+expect 3 b1+b2+b3 green

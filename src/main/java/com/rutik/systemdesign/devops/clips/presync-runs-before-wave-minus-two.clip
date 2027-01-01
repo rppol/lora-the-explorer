@@ -1,0 +1,64 @@
+# Which runs first: wave -2 or a PreSync job?
+writer devops-z2
+page devops/case_studies/design_gitops_delivery_pipeline.md
+stage 3.6 36 10
+g gear 2.3,4 purple h=30 "Argo CD"
+P cells 1.4,22 grey "_" side=150 tall=44 "1. PreSync"
+S cells 3.2,22 grey "_" side=150 tall=44 "2. Sync"
+c value 1,12 blue "CRD -2"
+j value 2.3,12 blue "job -1"
+a value 3.6,12 blue "app 0"
+n text 2.3,29 ""
+o text 2.3,32 ""
+lg text 0.6,35 left "gold: runs now, green: done"
+example 1 2 the order of the two phases
+example 0 the count at the start of the drawing
+
+> Three resources have wave numbers. By number alone, -2 would run first.
+quote Negative waves run before positive ones
+set n "expected: -2, then -1, then 0"
+expect 3 c+j+a blue
+
+> Argo CD first sorts by phase. The job is marked PreSync: first box.
+quote Waves order resources within a phase, not across phases
+set n ""
+move j 1.4,22
+
+> The type definition (CRD) and the app have no mark: second box, Sync.
+quote Wave -2: CRDs must exist before anything references them
+move c 2.75,22
+move a 3.65,22
+
+> The first box runs: the job with -1, while the CRD with -2 still waits.
+quote the wave -1 migration Job above actually executes before the wave -2 CRD
+send g P "run" blue
+then paint j gold
+then paint j green
+expect 1 c blue
+
+> Then the second box. Only here do the numbers count: -2, then 0.
+quote ArgoCD blocks wave N+1 until every resource in wave N is Healthy
+send g S "run" blue
+then paint c gold
+then paint c green
+then paint a gold
+then paint a green
+set n "order was: job -1, CRD -2, app 0"
+
+> If the job needs the CRD, make the CRD PreSync too. Then -2 goes first.
+quote make the CRD a PreSync hook too and order the two with waves inside that phase
+set n "Start again"
+paint c+j+a blue
+move j 1.85,22
+then move c 0.95,22
+then send g P "run" blue
+then paint c gold
+then paint c green
+then paint j gold
+then paint j green
+then send g S "run" blue
+then paint a gold
+then paint a green
+set n "order now: CRD -2, job -1, app 0"
+set o "phase first, wave number second"
+expect 3 c+j+a green

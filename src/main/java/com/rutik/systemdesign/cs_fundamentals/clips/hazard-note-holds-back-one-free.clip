@@ -1,0 +1,106 @@
+# Lock-free list: when may a removed node be freed?
+writer nz-01
+page cs_fundamentals/memory_models_and_concurrency_theory/memory_models_and_concurrency_theory.md
+example 0..3 the counts of the nodes that wait in this drawing
+stage 36 34 10
+R user 4,4 blue h=28 beside "reader"
+M gear 27,4 purple h=28 beside "remover"
+bt text 15.8,13.6 "hazard notes"
+B cells 15.8,10.8 grey "_" side=70 tall=24
+hd text 5,17 "head"
+N cells 18,17 blue "A B C" side=50 tall=28
+nA cells 6,7 gold hidden "A" side=44 tall=20
+rA cells 13,17 orange hidden "A" side=44 tall=24
+rB cells 18,17 orange hidden "B" side=44 tall=24
+rC cells 23,17 orange hidden "C" side=44 tall=24
+wt text 18,28.4 "removed, waiting to be freed"
+z clock 4,10 gold hidden h=24
+s text 12,31 left ""
+f text 18,33 left ""
+
+> A list holds three nodes. A reader wants to use the first one, A.
+quote `protect()` must publish the hazard and order it before re-reading the source pointer
+send R N[0] "read" blue
+expect 3 N blue
+
+> First the reader writes "A" on a board that all threads can read: a hazard note.
+quote a stalled hazard-pointer holder pins only the one node it protects
+show nA
+then move nA 15.8,10.8
+expect 1 nA gold
+
+> Then it reads the head again. Still A, so the note came before any removal.
+quote publishes the hazard, re-reads head until they agree
+send R N[0] "still A?" blue
+then send N[0] R "yes" green
+
+> The remover takes A, B and C out of the list. None of them is freed yet.
+quote In pop(): after the CAS that unlinks n succeeds, call n->retire().
+send M N[2] "remove" purple
+then show rA+rB+rC
+then dim N
+set hd "head: empty"
+move rA 13,25
+move rB 18,25
+move rC 23,25
+
+> Before it frees anything, the remover reads the board. Only A is noted.
+quote Hazard pointers: protect one node at a time, the reclaimer skips anything still protected.
+hide N
+then send M B "read" purple
+then send B M "A" gold
+
+> So B and C are freed at once. A waits as long as the note is there.
+quote a stalled hazard-pointer holder pins only the one node it protects
+paint rB[0]+rC[0] red
+then hide rB+rC
+set f "freed: B and C"
+set s "1 node waits"
+expect 1 rA orange
+
+> The reader now stalls for a long time. Still only A waits.
+quote a stalled hazard-pointer holder pins only the one node it protects
+show z
+then send M B "read" purple
+then send B M "A" gold
+expect 1 rA orange
+
+> The reader finishes and clears its note. Now the remover frees A too.
+quote hp's destructor clears the hazard
+hide z
+then hide nA
+then send M B "read" purple
+then send B M "empty" gold
+then paint rA[0] red
+then hide rA
+set s "0 nodes wait"
+set f "freed: A, B and C"
+
+> Start again with RCU: a reader only marks that it is reading, not which node.
+quote one stalled RCU reader delays reclamation of *every* object retired after it began
+set s ""
+set f ""
+set hd "head"
+set bt "RCU marks"
+show N
+then show nA
+set nA[0] "reads"
+then move nA 15.8,10.8
+expect 3 N blue
+
+> It stalls. A, B and C are removed, and the remover may not free any of them.
+quote one stalled RCU reader delays reclamation of *every* object retired after it began, so unreclaimed memory is unbounded
+show z
+then show rA+rB+rC
+paint rA[0]+rB[0]+rC[0] orange
+then hide N
+set hd "head: empty"
+move rA 13,25
+move rB 18,25
+move rC 23,25
+then send M B "read" purple
+then send B M "reader" gold
+set s "RCU: 3 nodes wait, not 1"
+expect 1 rA orange
+expect 1 rB orange
+expect 1 rC orange

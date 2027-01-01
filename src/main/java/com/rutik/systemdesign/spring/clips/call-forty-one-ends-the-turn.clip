@@ -1,0 +1,133 @@
+# Why does an agent with 60 records get no answer after call 40?
+writer spring-z3
+page spring/spring_ai/spring_ai.md
+stage 36 40 10
+A server 4,10 purple h=34
+AL text 4,13.4 "agent"
+G cells 18,10 grey "_" side=110 tall=30 "limit gate"
+D database 32,10 blue h=34
+DL text 32,13.4 "records"
+P cells 18,21 grey "_ _ _ _ _ _" side=42 tall=28 "records read, 1 box = 10" below
+U user 4,28 blue h=34
+UL text 4,31.4 "user"
+n text 18,4 "calls: 0"
+msg value 18,10 red hidden "limit text"
+ans value 4,10 green hidden "answer"
+k1 dot 4,10 blue hidden
+k2 dot 4,10 blue hidden
+k3 dot 4,10 blue hidden
+k4 dot 4,10 blue hidden
+k5 dot 4,10 blue hidden
+r1 dot 32,10 green hidden
+r2 dot 32,10 green hidden
+r3 dot 32,10 green hidden
+r4 dot 32,10 green hidden
+r5 dot 32,10 green hidden
+r6 dot 32,10 green hidden
+o1 text 1.2,35 left ""
+lg text 1.2,36.8 left "green: records read or an answer"
+lg2 text 1.2,38.6 left "red: the limit of 40 calls per tool"
+example 0 no call made yet
+math 40 + 1 = 41
+math 4 * 10 = 40
+math 6 * 10 = 60
+example 10 20 30 the calls are drawn ten at a time
+set G[0] "max 40"
+
+> An agent must check 60 records. It reads one with each tool call.
+quote A batch agent that walks 60 records by calling `getRecord` once per record
+send A G "get 1"
+set n "calls: 1"
+then show r1
+then move r1 4,10
+then hide r1
+
+> Ten calls at a time: each box of 10 records lands on the pile.
+quote counted from the last `UserMessage`
+show k1
+then move k1 32,10
+set n "calls: 10"
+then hide k1
+move r1 32,10
+then show r1
+then move r1 P[0]
+then paint P[0] green
+hide r1
+then show k2
+then move k2 32,10
+set n "calls: 20"
+then hide k2
+move r2 32,10
+then show r2
+then move r2 P[1]
+then paint P[1] green
+hide r2
+then show k3
+then move k3 32,10
+set n "calls: 30"
+then hide k3
+move r3 32,10
+then show r3
+then move r3 P[2]
+then paint P[2] green
+hide r3
+then show k4
+then move k4 32,10
+set n "calls: 40"
+then hide k4
+move r4 32,10
+then show r4
+then move r4 P[3]
+then paint P[3] green
+hide r4
+expect 4 P green
+
+> Call 41 would cross the limit, so the gate does not let it through.
+quote hits the per-tool cap at the 41st call
+send A G "call 41" red
+then paint G[0] red
+
+> The turn ends with no error. The user gets the limit text, not an answer.
+quote returns a normal response whose text is the limit message
+quote so the caller sees no stack trace and gets no answer
+show msg
+then move msg 4,21
+then move msg 10,28
+then dim P
+then set o1 "40 records read, and the answer is a limit text"
+
+> Start again with a tool that takes a list of ids.
+quote giving the model a bulk tool that takes a list of ids
+hide msg
+set o1 ""
+paint G[0] grey
+paint P[0..5] grey
+show P
+set n "calls: 0"
+then send A G "60 ids"
+set n "calls: 1"
+then show k5
+then move k5 32,10
+then hide k5
+move r1 32,10
+move r2 32,10
+move r3 32,10
+move r4 32,10
+then show r1+r2+r3+r4+r5+r6
+then move r1 P[0]
+move r2 P[1]
+move r3 P[2]
+move r4 P[3]
+move r5 P[4]
+move r6 P[5]
+then paint P[0..5] green
+hide r1+r2+r3+r4+r5+r6
+expect 6 P green
+
+> All 60 records are read in one call, and the user gets a real answer.
+quote giving the model a bulk tool that takes a list of ids
+show ans
+then move ans 4,21
+then move ans 10,28
+then set o1 "1 call, 60 records. One by one: stopped after 40"
+expect 1 ans green

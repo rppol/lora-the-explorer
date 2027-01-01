@@ -1,0 +1,80 @@
+# Rate limit: why can two pods answer the same instant differently?
+writer nz-02
+page fastapi/case_studies/design_rate_limited_api_fastapi.md
+stage 3.6 3.35 100
+example 12 00 59 01 02 clock times made up for this clip, the second pod is 3 seconds ahead
+math 59 + 3 = 62
+math 99 + 1 = 100
+example 200 429 the HTTP codes for allowed and for too many requests
+C value 2.25,0.71 blue "client"
+tA value 1.05,1.09 grey "12:00:59"
+tB value 3.45,1.09 grey "12:01:02"
+A server 1.05,1.59 blue h=34 "pod A"
+B server 3.45,1.59 blue h=34 "pod B"
+rt text 2.25,3.24 "Redis: one counter for each minute window"
+k0 cells 1.45,2.69 grey "100" side=100 tall=30 below "window 12:00"
+k1 cells 3.05,2.69 grey "0" side=100 tall=30 below "window 12:01"
+qa value 1.85,0.85 blue hidden "req"
+qb value 2.65,0.85 blue hidden "req"
+ra value 1.47,1.59 red hidden "429"
+rb value 3.86,1.59 green hidden "200"
+ua value 1.45,1.85 blue hidden "+1"
+ub value 3.05,1.85 blue hidden "+1"
+lg text 0.57,3.46 left "blue: request, red: refused, green: ok, gold: fast clock"
+r text 0.57,3.68 left ""
+
+> A client may send 100 requests a minute. Redis counts them per minute window.
+quote floor(now/60)*60
+expect 2 k0+k1 grey
+
+> Window 12:00 is full. Pod B's clock runs 3 seconds ahead of pod A's.
+quote drifts 2-3 seconds ahead of another
+paint k0[0] red
+paint tB gold
+expect 1 tB gold
+
+> At one instant, the client sends one request to each pod.
+quote for requests a human would call simultaneous
+show qa from C
+show qb from C
+then move qa 1.05,1.35
+move qb 3.45,1.35
+then hide qa+qb
+expect 2 A+B blue
+
+> Pod A's clock says 12:00, so it asks the full window. It answers 429.
+quote Clients see inconsistent 429s
+send A k0 "asks" blue
+then send k0 A "full" red
+then show ra from A
+expect 1 ra red
+
+> Pod B's clock says 12:01 already. That window is empty, so B lets it in: 200.
+quote allowed on one pod, rejected on another
+send B k1 "asks" blue
+then set k1[0] "1"
+then send k1 B "ok" green
+then show rb from B
+expect 1 rb green
+
+> One fix: keep the clocks in sync with NTP. Pod B now reads the true time.
+quote NTP sync with sub-100ms drift tolerance is a hard prerequisite
+hide ra+rb
+set tB "12:00:59"
+paint tB grey
+set r "Redis TIME could serve as the one clock, at a round trip"
+expect 2 tA+tB grey
+
+> The same instant again: both ask window 12:00, and both refuse.
+quote pods disagree near a boundary about
+show qa+qb
+then hide qa+qb
+send A k0 "asks" blue
+send B k0 "asks" blue
+then send k0 A "full" red
+send k0 B "full" red
+then show ra from A
+set rb "429"
+show rb from B
+paint rb red
+expect 2 ra+rb red

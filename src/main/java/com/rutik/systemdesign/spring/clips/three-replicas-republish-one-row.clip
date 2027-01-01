@@ -1,0 +1,83 @@
+# Why do three replicas send the same mail three times?
+writer spring-z5
+page spring/spring_modulith/spring_modulith.md
+stage 3.6 38 10
+p text 0.57,2 left "republish on restart: on"
+T cells 2,7 orange "open" side=110 tall=34 "event row"
+A server 0.9,19 blue h=36 "app 1"
+B server 2,19 blue hidden h=36 "app 2"
+C server 3.1,19 blue hidden h=36 "app 3"
+I cells 2,28 grey "_ _ _" side=60 tall=34 below "mails to the customer"
+a value 0.9,19 green hidden "mail"
+b value 2,19 green hidden "mail"
+c value 3.1,19 green hidden "mail"
+n text 0.57,32.5 left ""
+m text 0.57,35 left ""
+example 1 2 3 app numbers, one for each replica
+
+> A pod died before it sent a mail. The event row is still open.
+quote Incomplete publications stay in the
+set n "row not completed"
+dim A
+
+> The app starts, finds the row, sends the mail, and closes the row.
+quote or all of them on restart with
+show A
+set n ""
+send T A "open"
+then show a
+then move a I[0]
+then send A T "done" green
+then set T[0] "done"
+paint T[0] green
+expect 1 a green "mail"
+
+> Start again with three replicas that start at the same time.
+quote so with three replicas the same row can be
+hide a
+move a 0.9,19
+set T[0] "open"
+paint T[0] orange
+show B+C
+
+> All three read the open row before any of them closes it.
+quote republishes every incomplete row on each instance at startup
+send T A+B+C "open"
+
+> Each one sends the mail: the customer gets three.
+quote picked up three times
+show a+b+c
+then move a I[0]
+move b I[1]
+move c I[2]
+set n "3 mails for 1 event"
+expect 3 a+b+c green "mail"
+
+> Each closes the row, but the mails are out already.
+quote so with three replicas the same row can be
+send A+B+C T "done"
+then set T[0] "done"
+paint T[0] green
+
+> Start again: republish is off, and the row was marked failed.
+quote republish-outstanding-events-on-restart` (default `false`)
+quote moves it to `FAILED`
+hide a+b+c
+move a 0.9,19
+move b 2,19
+set n ""
+set p "republish on restart: off"
+set T[0] "failed"
+paint T[0] red
+
+> One fix: one scheduled job resubmits it, and one mail goes out.
+quote resubmit `FAILED` rows from one scheduled job
+set n "one job, on app 2"
+send T B "failed row"
+then show b
+then move b I[0]
+then send B T "done" green
+then set T[0] "done"
+paint T[0] green
+set m "1 mail (before: 3)"
+expect 1 b green "mail"

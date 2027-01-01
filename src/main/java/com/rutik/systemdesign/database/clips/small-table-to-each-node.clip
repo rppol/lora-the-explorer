@@ -1,0 +1,91 @@
+# Distributed join: when can a table be copied to every node?
+writer database-z5
+page database/analytical_databases_and_olap/analytical_databases_and_olap.md
+stage 3.6 3.35 100
+example 1 2 3 three nodes and three keys in this drawing
+N1 server 1.1,1.55 blue h=28 "node 1"
+N2 server 2.3,1.55 blue h=28 "node 2"
+N3 server 3.5,1.55 blue h=28 "node 3"
+D cells 2.3,0.82 green "1 2 3" side=26 tall=22
+dl text 0.65,0.82 left "small table"
+al text 0.65,2.1 left "large table A, split over the 3 nodes"
+a11 cells 0.82,2.4 blue "1" side=24 tall=22
+a12 cells 1.1,2.4 blue "2" side=24 tall=22
+a13 cells 1.38,2.4 blue "3" side=24 tall=22
+a21 cells 2.02,2.4 blue "1" side=24 tall=22
+a22 cells 2.3,2.4 blue "2" side=24 tall=22
+a23 cells 2.58,2.4 blue "3" side=24 tall=22
+a31 cells 3.22,2.4 blue "1" side=24 tall=22
+a32 cells 3.5,2.4 blue "2" side=24 tall=22
+a33 cells 3.78,2.4 blue "3" side=24 tall=22
+d1 cells D green hidden "1 2 3" side=26 tall=22
+d2 cells D green hidden "1 2 3" side=26 tall=22
+d3 cells D green hidden "1 2 3" side=26 tall=22
+b11 cells 0.82,2.85 purple hidden "1" side=24 tall=22
+b12 cells 1.1,2.85 purple hidden "2" side=24 tall=22
+b13 cells 1.38,2.85 purple hidden "3" side=24 tall=22
+b21 cells 2.02,2.85 purple hidden "1" side=24 tall=22
+b22 cells 2.3,2.85 purple hidden "2" side=24 tall=22
+b23 cells 2.58,2.85 purple hidden "3" side=24 tall=22
+b31 cells 3.22,2.85 purple hidden "1" side=24 tall=22
+b32 cells 3.5,2.85 purple hidden "2" side=24 tall=22
+b33 cells 3.78,2.85 purple hidden "3" side=24 tall=22
+w1 value 1.1,3.3 red hidden "all 100 GB"
+w2 value 2.3,3.3 red hidden "all 100 GB"
+w3 value 3.5,3.3 red hidden "all 100 GB"
+n text 2.3,3.65 ""
+
+> A large table is split over 3 nodes. A small table must be joined to it.
+quote the right-hand table is
+math 2 * 1 = 2
+set n "the numbers are join keys"
+
+> The small table, 2 MB, is copied whole to every node.
+quote dim materialized in RAM on each of 8 nodes: 1e4 x ~200 B = 2 MB. Fine.
+set n ""
+show d1+d2+d3
+then move d1 1.1,2.85
+move d2 2.3,2.85
+move d3 3.5,2.85
+then hide D+dl
+set n "2 MB on each node: fine"
+
+> Now each node can join its own rows. No row of the large table moves.
+quote gathered into memory on every node, then the left side streams past it
+set n ""
+paint a11[0]+a12[0]+a13[0]+a21[0]+a22[0]+a23[0]+a31[0]+a32[0]+a33[0] green
+set n "3 joins side by side"
+
+> Now the other table is large too: 100 GB. A full copy per node is too much.
+quote 100 GB hash table per node. OOM, or a spill that runs for an hour.
+set n ""
+hide d1+d2+d3
+set al "large tables A and B, split over the nodes"
+paint a11[0]+a12[0]+a13[0]+a21[0]+a22[0]+a23[0]+a31[0]+a32[0]+a33[0] blue
+then show b11+b12+b13+b21+b22+b23+b31+b32+b33
+then show w1+w2+w3
+set n "100 GB of memory on each node"
+
+> So both tables are split again by key, and each row moves to its key's node.
+quote repartition BOTH sides by the join key
+quote network cost ~ (100 GB + 400 GB) across the fabric
+set n ""
+hide w1+w2+w3
+then move a12 2.02,2.4
+move a21 1.1,2.4
+move a13 3.22,2.4
+move a31 1.38,2.4
+move a23 3.5,2.4
+move a32 2.58,2.4
+move b12 2.02,2.85
+move b21 1.1,2.85
+move b13 3.22,2.85
+move b31 1.38,2.85
+move b23 3.5,2.85
+move b32 2.58,2.85
+then set n "both tables crossed the network"
+
+> Now node 1 has all of key 1, node 2 all of key 2, and each joins its own.
+quote Shuffle/distributed hash join
+paint a11[0]+a21[0]+a31[0]+b11[0]+b21[0]+b31[0]+a12[0]+a22[0]+a32[0]+b12[0]+b22[0]+b32[0]+a13[0]+a23[0]+a33[0]+b13[0]+b23[0]+b33[0] green
+set n "2 MB: copy to each node. 100 GB: split both"

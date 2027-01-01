@@ -1,0 +1,64 @@
+# Stateless servers: why a login gets lost on another server
+writer hld-z4
+page hld/scalability/scalability.md
+stage 36 30 10
+U browser 18,3.5 blue h=32
+ut text 25,3.5 "user Ann"
+A server 5,13 green h=32
+B server 18,13 green h=32
+D server 31,13 green hidden h=32
+at text 11.6,13 "server A"
+bt text 23.5,13 "server B"
+dt text 31,16.2 hidden "server D"
+m value 5,18 gold hidden "Ann: in"
+S database 18,24 purple hidden h=32
+st text 18,27.4 hidden "shared session store"
+k value 26,24 gold hidden "Ann: in"
+z text 18,29.4 ""
+
+> Ann logs in on server A. A keeps the session in its own memory.
+quote User logs in on Server A, session stored in memory
+send U A "log in" blue
+then show m from A
+
+> Her next click lands on server B. B knows nothing and asks: who are you?
+quote Next request goes to Server B (different server) — session not found
+send U B "click" blue
+then send B U "who?" red
+then set ut "logged out"
+paint ut red
+
+> Start again: server A now writes each session into a store that all share.
+quote Sessions go into Redis (shared across all servers)
+hide m
+set ut "user Ann"
+paint ut grey
+then show S+st
+send U A "log in" blue
+then send A S "Ann: in" gold
+then show k
+
+> Ann clicks, and B gets it. B reads the session from the store and answers.
+quote Any server in the pool can pick up any request
+send U B "click" blue
+then send B S "Ann?" blue
+then send S B "in" gold
+then send B U "ok" green
+
+> Server A dies. Ann stays logged in, because the session was not inside A.
+quote Externalize all state.
+fail A
+then send U B "click" blue
+then send B S "Ann?" blue
+then send S B "in" gold
+then send B U "ok" green
+
+> A new server D joins. It can serve Ann at once: it reads the same store.
+quote Any server in the pool can pick up any request
+show D+dt
+then send U D "click" blue
+then send D S "Ann?" blue
+then send S D "in" gold
+then send D U "ok" green
+set z "keep no session inside a server"
+paint z green

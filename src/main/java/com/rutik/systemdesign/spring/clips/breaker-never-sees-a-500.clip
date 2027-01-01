@@ -1,0 +1,131 @@
+# The service answers 500 to all calls. Why does the breaker stay closed?
+writer spring-z1
+page spring/case_studies/design_api_gateway.md
+stage 36 30 10
+example 1 2 3 a breaker window of 3 results, chosen for this clip
+ct text 4,2 "client"
+bt text 17,2 "gateway breaker"
+st text 31,2 "broken service"
+A cells 4,6 grey "_" side=56 tall=40
+B cells 17,6 grey "_" side=110 tall=40
+S cells 31,6 red "_" side=60 tall=40
+w cells 17,11.6 grey "_ _ _" side=28 tall=22
+wt text 17,14.6 "last 3 results"
+bs text 17,16.8 "closed"
+lt text 17,19.6 "statusCodes: none"
+q value 4,6 blue hidden "GET"
+a value 31,6 red hidden "500"
+f value 17,6 purple hidden "fallback"
+lg text 1.2,23 left "blue: a request, red: 500 or failure"
+lg2 text 1.2,25 left "green: counted as success, purple: fallback"
+r text 1.2,27.6 left ""
+
+> A request goes through the breaker to a broken service. The answer is a 500.
+quote a backend returning 500 to every request never opens the breaker
+show q
+then move q 31,6
+then hide q
+show a
+then move a 17,6
+expect 1 a red
+
+> A 500 is an answer, not an exception, so the breaker counts a success.
+quote 5xx responses are *also* not exceptions
+paint w[0] green
+then move a 4,6
+then hide a
+expect 1 w green
+
+> More requests, more 500s. Each mark is green, so the breaker stays closed.
+quote a backend returning 500 to every request never opens the breaker
+move q 4,6
+then show q
+then move q 31,6
+then hide q
+show a
+move a 31,6
+then move a 17,6
+then paint w[1] green
+then move a 4,6
+then hide a
+move q 4,6
+then show q
+then move q 31,6
+then hide q
+show a
+move a 31,6
+then move a 17,6
+then paint w[2] green
+then move a 4,6
+then hide a
+set r "every answer was 500, marks: 3 green"
+expect 3 w green
+
+> Start again: the filter lists statuses 500 and 503 in statusCodes.
+quote .addStatusCode("500").addStatusCode("503")
+paint w[0..2] grey
+set r ""
+set lt "statusCodes: 500, 503"
+expect 3 w grey
+
+> Now the filter throws for a 500: a failure, and the client gets the fallback.
+quote makes the filter raise an exception for those status
+quote .setFallbackUri("forward:/fallback/orders"))
+move q 4,6
+then show q
+then move q 31,6
+then hide q
+show a
+move a 31,6
+move f 17,6
+then move a 17,6
+then paint w[0] red
+hide a
+show f
+then move f 4,6
+expect 1 w red
+
+> Two more failures fill the window: the breaker opens.
+quote makes the filter raise an exception for those status
+hide f
+move q 4,6
+then show q
+then move q 31,6
+then hide q
+show a
+move a 31,6
+move f 17,6
+then move a 17,6
+then paint w[1] red
+hide a
+show f
+then move f 4,6
+then hide f
+then move q 4,6
+then show q
+then move q 31,6
+then hide q
+show a
+move a 31,6
+move f 17,6
+then move a 17,6
+then paint w[2] red
+hide a
+show f
+then move f 4,6
+then paint B[0] red
+set bs "open"
+expect 3 w red
+
+> Open: the fallback now comes at once, without a call to the service.
+quote so the breaker sees them
+hide f
+move q 4,6
+then show q
+then move q 17,6
+then hide q
+move f 17,6
+then show f
+then move f 4,6
+set r "before: 500 counted as success, now as failure"
+expect 1 f purple

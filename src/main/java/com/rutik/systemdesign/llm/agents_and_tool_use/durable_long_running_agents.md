@@ -530,6 +530,8 @@ The Temporal activity above caches with `ttl=86400`. That number has to be compa
 
 The failure this produces is subtle because it is invisible in testing: short runs pass, and only the long-tail workflow retries a step whose cache entry has since expired, re-sending an email that went out three weeks ago. The rule is `ttl > max expected T_wf`, with margin — for the 30-day onboarding agent that means a 60-day TTL or, better, durable persistence of the dedup record in the workflow's own state rather than an expiring cache. Note that the human-in-the-loop pause is what makes this bite: `T_wf` is dominated by waiting, not computing, so the workflow is cheap and long-lived at the same time.
 
+<!-- clip dedup-key-expires-before-the-workflow-ends -->
+
 ### Pitfall 3: The event history outgrows the workflow
 
 Event sourcing is what makes replay work, and it is also what kills an agent loop that
@@ -569,6 +571,8 @@ Pitfall 2, never the raw history you are trying to shed. The same discipline app
 LangGraph — an append-only checkpoint thread grows without bound too — but there the
 consequence is a slow `get_state` and a fat table rather than a terminated workflow, which is
 why the failure surfaces later and hurts less.
+
+<!-- clip history-fills-until-the-workflow-wedges -->
 
 **War story** (anonymized, illustrative — not a verified public record): A B2B onboarding agent built without checkpointing crashed during a routine deployment. 47 in-flight workflows lost their state. Customers received partially completed onboarding (some emails sent, some not). 11 hours of engineering to manually reconcile. Migrated to Temporal: zero re-occurrences in 8 months across hundreds of deployments.
 

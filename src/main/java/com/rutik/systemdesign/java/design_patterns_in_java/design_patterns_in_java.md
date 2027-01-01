@@ -508,6 +508,8 @@ shares it, Active Object says exactly one thread forever. Pattern mechanics and 
 [LLD: Concurrency Patterns](../../lld/concurrency_patterns/concurrency_patterns.md); the primitives behind
 them are in [Concurrency](../concurrency/concurrency.md).
 
+<!-- clip one-owner-thread-takes-the-requests-in-turn -->
+
 ---
 
 ## 7. Real-World Examples

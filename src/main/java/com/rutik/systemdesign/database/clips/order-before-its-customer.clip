@@ -1,0 +1,69 @@
+# Star schema: what if an order arrives before its customer?
+writer database-z5
+page database/data_warehouse_modeling/data_warehouse_modeling.md
+stage 3.6 3.9 100
+example 150.00 450.00 400.00 totals with customer 77 in the SMB segment, which is invented
+O value 2.3,0.85 blue hidden "order C: customer 77, 50.00"
+ft text 2.3,1.35 "fact table"
+dt text 1.15,2.4 "customer table"
+K value 2.3,2.8 grey hidden "77: Unknown"
+no value 2.3,2.8 red hidden "no row for 77"
+rt text 2.3,3.45 "report: revenue by segment"
+h cells 2.3,3.75 grey "Enterprise SMB Unknown" side=100 tall=22
+R cells 2.3,4.03 green "300.00 100.00 _" side=100 tall=24
+c77 value 3.25,2.4 green hidden "77: SMB"
+m cells 3.3,1.68 gold hidden "50.00" side=64 tall=20
+n text 2.3,4.3 ""
+
+> Order C is loaded, for customer 77. That customer is not loaded yet.
+quote -- customer 77 not loaded yet
+show O
+then move O 2.3,1.68
+expect 1 O
+
+> The load asks the customer table for 77 and finds no row.
+quote LEFT JOIN dim_customer c
+send O dt "77?" gold
+then show no
+
+> With no key at all, an inner join in the report would drop order C.
+quote instead of a null foreign key that disappears in an inner join
+set n "the report would total 400.00, not 450.00"
+math 300 + 100 = 400
+math 400 + 50 = 450
+
+> One fix: make a row for 77 with Unknown now, and point order C at it.
+quote insert a placeholder dimension row for `customer_id = '77'` with
+set n ""
+hide no
+then show K
+then link O K
+expect 1 K
+
+> The order stays in the report: 50.00 under Unknown.
+quote -- Enterprise 300.00, SMB 100.00, Unknown 50.00
+show m
+then move m R[2]
+then hide m
+set R[2] "50.00"
+paint R[2] gold
+
+> Later customer 77 arrives. The same row is overwritten with the real segment.
+quote let the next dimension load overwrite the
+show c77
+then move c77 2.3,2.8
+then hide c77
+set K "77: SMB"
+paint K green
+
+> The report now shows the 50.00 under SMB. Order C itself did not change.
+quote placeholder's attributes as type 1
+math 100 + 50 = 150
+move m R[2]
+then show m
+set R[2] ""
+paint R[2] green
+then move m R[1]
+then hide m
+set R[1] "150.00"
+set n "order C still points at the same row"

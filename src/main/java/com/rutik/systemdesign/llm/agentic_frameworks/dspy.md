@@ -364,6 +364,8 @@ class MultiHopRAG(dspy.Module):
 
 `dspy.Assert` and `dspy.Suggest` are deprecated (since DSPy 2.6) and no longer supported; use `dspy.Refine` and `dspy.BestOfN` instead. Both wrap a module and re-run it up to `N` times against a `reward_fn`/`threshold`; `Refine` additionally feeds an LM-generated critique of the failed attempt back in as a hint for the next try, while `BestOfN` just keeps the highest-scoring attempt with no feedback loop.
 
+<!-- clip refine-retries-with-a-critique -->
+
 ```python
 # Refine enforces constraints via a scored retry loop, not a raised exception
 def confidence_and_length_reward(args, pred: dspy.Prediction) -> float:

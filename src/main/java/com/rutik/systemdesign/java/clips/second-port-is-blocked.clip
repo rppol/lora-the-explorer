@@ -1,0 +1,80 @@
+# The port is open, so why does JConsole hang?
+writer java-z5
+page java/performance_and_tuning/jmx_and_management.md
+stage 3.6 35 10
+example 41235 a random port that the JVM picked in this drawing
+A app-window 1,4 blue h=30 "JConsole" ""
+S server 3.6,4 blue h=30 "JVM" ""
+W cells 2.3,18 grey "closed|9010|closed" side=54 tall=28 "firewall"
+J cells 3.6,19.7 grey "9010|41235" side=54 tall=28 "ports"
+a cells 1,18 blue hidden "lookup" side=54 tall=24
+r cells 2.95,18 purple hidden "at:41235" side=62 tall=24
+b cells 1,21.4 blue hidden "call" side=54 tall=24
+r2 cells 2.95,18 purple hidden "at:9010" side=62 tall=24
+d cells 2.95,18 green hidden "data" side=54 tall=24
+st text 1,25 ""
+s1 text 2.3,29 ""
+s2 text 2.3,32 ""
+
+> The firewall has one open door, port 9010. JConsole's first call passes.
+quote the registry port you specify (9010)
+paint W[1,0] green
+show a
+then move a W[1,0]
+then move a 2.95,18
+
+> The JVM answers: fetch the data at port 41235, a random one.
+quote *separate* export port for the actual JMX data channel, which defaults to a
+hide a
+then show r
+then move r W[1,0]
+then move r 1,18
+
+> JConsole calls that port, and the firewall stops the call.
+quote Firewalls and container network policies open only the
+show b
+then move b 1.6,21.4
+then paint b[0] red
+paint W[2,0] red
+
+> No answer comes. JConsole waits until the time is over: it seems to hang.
+quote the initial handshake succeeds but the data connection times out
+set st "waiting..."
+paint A orange
+then
+then set st "timed out"
+paint A red
+
+> Start again with rmi.port set to 9010 too. The first call passes as before.
+quote **Pin `rmi.port` = `port`**
+quote so both channels use one known
+hide r+b
+paint b[0] blue
+paint A blue
+paint W[2,0] grey
+set st ""
+paint J[1,0] grey
+set J[1,0] "-"
+move a 1,18
+then show a
+then move a W[1,0]
+then move a 2.95,18
+
+> Now the answer names 9010, a port that the firewall lets through.
+quote both channels use one known
+hide a
+then show r2
+then move r2 W[1,0]
+then move r2 1,18
+
+> The second call uses the same open door, and the data comes back.
+quote port, and set `-Djava.rmi.server.hostname` to the address clients dial
+show b
+then move b W[1,0]
+then move b 2.95,18
+then hide b
+then show d
+then move d W[1,0]
+then move d 1,21.4
+then set s1 "rmi.port = 9010: one door is enough, data arrives"
+set s2 "rmi.port unset: random port, JConsole hangs"

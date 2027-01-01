@@ -1,0 +1,66 @@
+# Context compression: which part of a long chat can fold?
+writer llm-z4
+page llm/agents_and_tool_use/agent_memory.md
+stage 1 8.6 50
+n text 1,0.6 "chat: 100,000 tokens"
+s cells 0.62,2 blue "1k" side=40 tall=34 "system"
+mid cells 0.981,2 blue "79k" side=180 tall=34 "middle"
+tail cells 1.34,2 blue "20k" side=70 tall=34 "last 10"
+err value 0.981,2.9 gold "error_text"
+m robot 1,6.3 purple h=34 "model"
+sum cells 0.7,5.4 purple hidden "1k" side=40 tall=34 "summary"
+u user 0.65,7.3 h=34 "user"
+x text 1.1,7.3 ""
+y text 1,8.1 ""
+
+> The chat reaches the trigger line of 100,000 tokens, so it must shrink.
+quote def compress_context(messages: list[dict], threshold_tokens: int = 100000)
+math 1000 + 79000 + 20000 = 100000
+example 1 79 20 22 thousands of tokens in the walked example
+quote keep 10 most recent
+paint n orange
+
+> Dropping the oldest part is easy, but the task itself stands there.
+quote Losing it means losing the task itself
+paint s[0] red
+move s 0.62,3.4
+set y "drop the oldest: the task is lost"
+
+> So pin two parts word for word: the system prompt and the last 10 turns.
+quote The recent tail, pinned verbatim
+quote The system prompt. Pinned verbatim, always.
+paint n grey
+set y ""
+move s 0.62,2
+paint s[0] green
+paint tail[0] green
+expect 1 s green
+
+> The middle, 79,000 tokens, leaves the row and goes to a model.
+quote The only region eligible for summarization
+move mid 0.981,4.1
+move err 0.981,2.95
+then send mid m "79k" blue
+then dim mid+err
+
+> A summary of 1,000 tokens comes back and takes its place. The ends move up.
+quote summarize the middle: 79,000 -> 1,000 tokens
+hide mid+err
+show sum from m
+then move sum 0.8,2
+move tail 0.99,2
+then set n "chat: 22,000 tokens"
+
+> The next call sends 22,000 tokens, not 100,000.
+quote pin both ends and replace the boring middle with a paragraph
+math 1000 + 1000 + 20000 = 22000
+send s m "1k" green
+send sum m "1k" green
+send tail m "20k" green
+
+> The price: an exact error text from the middle is gone.
+quote buy context-window space with fidelity
+send u m "the error?" blue
+then send m u "not kept" red
+then set x "the summary lost the exact words"
+set n "chat: 22,000 tokens, before: 100,000"

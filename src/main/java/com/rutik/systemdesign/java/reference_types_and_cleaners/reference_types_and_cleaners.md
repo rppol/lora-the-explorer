@@ -273,6 +273,8 @@ public final class ConnectionHandle implements AutoCloseable {
 
 The registration itself is now a strong path back to the object: the `Cleaner` holds the action, the action holds `ConnectionHandle.this`, so the handle can never become phantom-reachable and the backstop can never fire. Every caller that forgets `close()` leaks its socket permanently, and nothing in the JVM reports it — the object simply stays alive indefinitely, retained by the very mechanism meant to clean it up. The compiler cannot help here: `this.socket` reads like it captures only a `Socket`, but any instance-field read inside a lambda captures the enclosing instance.
 
+<!-- clip cleanup-holds-what-it-must-free -->
+
 ```java
 // FIXED: explicit lifecycle (try-with-resources) + Cleaner as a safety net only.
 public final class ConnectionHandle implements AutoCloseable {

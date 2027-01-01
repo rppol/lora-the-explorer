@@ -58,7 +58,7 @@ The lifecycle of the data, models, prompts, and eval sets that run on this platf
 
 **Why it matters:** GPU spend is often the single largest line item in an ML org's cloud bill — frequently 60–80% of it. A platform that runs GPUs at 35% utilization instead of 70% is, in dollar terms, paying double for the same throughput. Utilization is the product.
 
-**Key insight:** The two levers — **isolation** and **utilization** — pull against each other. MIG gives hardware-enforced isolation but fixed-size partitions and wasted fragments; time-slicing gives flexible packing but zero memory isolation (one Pod's OOM can crash a co-tenant). Choosing between them per workload class *is* the core platform design decision.
+**Key insight:** The two levers — **isolation** and **utilization** — pull against each other. MIG gives hardware-enforced isolation but fixed-size partitions and wasted fragments; time-slicing gives flexible packing but zero memory isolation (one Pod's memory use can make a co-tenant's allocation fail, and a crash is shared). Choosing between them per workload class *is* the core platform design decision.
 
 ---
 
@@ -155,7 +155,7 @@ MIG vs time-slicing on a single A100:
   │ 1g.10gb │ 1g.10gb │ 1g.10gb │ ...   │       │   one context, time-multiplexed      │
   │  10 GB  │  10 GB  │  10 GB  │ (7 max)│       │  advertised as nvidia.com/gpu: 4    │
   │ SMs walled off, separate mem buses  │       │  4 Pods share ALL 80GB + ALL SMs     │
-  │ Pod A cannot touch Pod B's memory   │       │  Pod A OOM can evict/crash Pod B     │
+  │ Pod A cannot touch Pod B's memory   │       │  Pod A can fail Pod B's alloc        │
   └─────────────────────────────────────┘       └─────────────────────────────────────┘
   Isolation: STRONG   Utilization: medium        Isolation: NONE   Utilization: HIGH
   (fragments wasted if slice sizes mismatch)      (best for bursty, trusted workloads)
@@ -494,7 +494,7 @@ flowchart LR
 |------------------|-----------------|-----------|------------------------------|
 | Exclusive | ~30–50% (typical) | Total | None (1 tenant per card) |
 | MIG | ~50–70% | Hardware | Contained to the slice |
-| Time-slicing | ~70–90% | None | Co-tenants crash/OOM together |
+| Time-slicing | ~70–90% | None | Shared memory, shared crashes |
 
 The same tension plotted on two axes: only MIG stands in the top-right quarter and it does not reach the corner, exclusive cards sit half idle, and time-slicing buys its ~70–90% utilization by giving up isolation entirely.
 

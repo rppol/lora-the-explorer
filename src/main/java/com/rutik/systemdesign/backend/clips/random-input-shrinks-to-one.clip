@@ -1,0 +1,72 @@
+# Property tests: how does a long ugly failure get small?
+writer backend-z2
+page backend/backend_testing_strategies/backend_testing_strategies.md
+stage 36 31 10
+rule text 18,2 "rule: the final price is never above the price"
+T gear 5,6 blue h=30
+tt text 5,9 "test tool"
+F file-code 31,6 blue h=30
+ft text 31,9 "code under test"
+a cells 18,14 grey "_ _ _ _" side=70 tall=22 below "random prices"
+b cells 18,21 grey "_ _ _ _ _" side=58 tall=22 below "smaller tries"
+rp cells 18,28 grey hidden "_" side=190 tall=24 "report"
+s text 18,25.5 ""
+example 7 42 63 9734 random prices of the example
+example 4867 152 76 100 99 smaller prices tried in the example
+math 9734 / 2 = 4867
+
+> A rule must hold for every price. Here the code has a bug from 100 upward.
+quote verifies that invariants hold for all of them
+example 100 the place where the example bug starts
+set s "the bug is hidden: nobody knows it yet"
+
+> The tool throws random prices at the code. Three pass: green.
+quote generates hundreds of random inputs satisfying defined constraints
+set s ""
+send T F "prices" blue
+then set a[0] "7"
+set a[1] "42"
+set a[2] "63"
+then paint a[0..2] green
+
+> One fails: 9734. That long number does not say what is wrong.
+quote hundreds of random inputs
+send T F "9734" blue
+then send F T "fails" red
+then set a[3] "9734"
+paint a[3] red
+
+> The tool shrinks it: half of 9734 is 4867. Still fails.
+quote automatically shrink failing examples to the minimal case
+send T F "4867" blue
+then send F T "fails" red
+then set b[0] "4867"
+paint b[0] red
+
+> It goes smaller. 152 still fails, but 76 passes: too far, go back up.
+quote shrink failing examples
+send T F "152" blue
+then send F T "fails" red
+then set b[1] "152"
+paint b[1] red
+then send T F "76" blue
+then send F T "passes" green
+then set b[2] "76"
+paint b[2] green
+
+> Between them: 100 fails, 99 passes. It cannot get any smaller.
+quote to the minimal case
+send T F "100" blue
+then send F T "fails" red
+then set b[3] "100"
+paint b[3] red
+then send T F "99" blue
+then send F T "passes" green
+then set b[4] "99"
+paint b[4] green
+
+> The report shows 100: now the limit in the code is easy to find.
+quote automatically shrink failing examples to the minimal case
+show rp from b[3]
+then set rp[0] "smallest failing price: 100"
+paint rp[0] red

@@ -1,0 +1,80 @@
+# new Point() inside a method: why can the heap get nothing?
+writer java-z5
+page java/jvm_internals/jvm_internals.md
+stage 3.6 35 10
+example 1 2 3 the coordinates and their sum from the code
+example 4 6 the calls drawn here stand for many calls
+M text 1.4,2 "process()"
+G gear 3.5,4.4 purple h=30 "JIT" ""
+S cells 1.4,10 grey "_ _" side=44 tall=30 "slots: px, py"
+r value 1.4,15 "sum: ? + ? = ?"
+H cells 2.3,25 grey "_ _ _|_ _ _" side=62 tall=30 "heap"
+p0 cells 2.7,5 blue hidden "x=1,y=2" side=64 tall=26
+p1 cells 2.7,5 blue hidden "x=1,y=2" side=64 tall=26
+p2 cells 2.7,5 blue hidden "x=1,y=2" side=64 tall=26
+p3 cells 2.7,5 blue hidden "x=1,y=2" side=64 tall=26
+p4 cells 2.7,5 blue hidden "x=1,y=2" side=64 tall=26
+u cells H[0,0] blue hidden "1" side=24 tall=20
+v cells H[0,0] blue hidden "2" side=24 tall=20
+a cells 2.7,5 blue hidden "1" side=30 tall=24
+b cells 2.7,5 blue hidden "2" side=30 tall=24
+p5 cells 3.5,9 blue hidden "x=1,y=2" side=64 tall=26
+mk text 3.5,12.5 ""
+s1 text 2.3,32 ""
+s2 text 2.3,34.5 ""
+
+> Before compilation, new Point(1, 2) puts an object on the heap.
+quote escape analysis only fires after JIT compilation (interpreted/cold code still allocates)
+show p0
+then move p0 H[0,0]
+
+> The method adds x and y and returns. The dead object stays until a GC.
+quote int result = p.x + p.y;     // p never escapes; no reference stored outside
+show u+v
+then move u 1.2,15
+move v 1.6,15
+then hide u+v
+set r "sum: 1 + 2 = 3"
+then paint p0[0] grey
+
+> More calls, and the heap fills with dead points.
+quote interpreted/cold code still allocates
+set r "sum: ? + ? = ?"
+show p1
+then move p1 H[0,1]
+then paint p1[0] grey
+show p2
+then move p2 H[0,2]
+then paint p2[0] grey
+show p3
+then move p3 H[1,0]
+then paint p3[0] grey
+expect 4 p0+p1+p2+p3 grey
+
+> The method gets hot. The JIT compiles it and asks: does the point leave?
+quote If an object provably does not escape, the JIT can apply scalar replacement
+send G M "leaves?" purple
+then send M G "no" blue
+
+> So no object is made. Only 1 and 2 go into two slots of the method.
+quote decomposes the object into its individual fields and keeps them in registers/stack slots
+show p4
+then hide p4
+then show a+b
+then move a S[0]
+move b S[1]
+
+> The sum is made from the slots, and the heap got nothing.
+quote so *no heap allocation happens at all*
+set r "sum: 1 + 2 = 3"
+then hide a+b
+set s1 "points on the heap: 4, none from the compiled code"
+
+> A method that hands its point out: here the object is still made.
+quote storing the reference in a field, returning it
+set s1 ""
+set mk "make(): return p"
+then show p5
+then move p5 H[1,1]
+then set s1 "point stays inside: no object. point leaves: object"
+expect 1 p5 blue

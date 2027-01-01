@@ -1,0 +1,84 @@
+# Feed ranking: when does a post that got no click count as a no?
+writer ml-z2
+page ml/case_studies/design_content_feed_ranking.md
+stage 36 35 10
+example 1..5 the five posts of this drawing
+example 0 24 hours on the waiting bar at start and midway
+ph text 7,2.6 "the user's feed"
+edge cells 7,14.5 grey "_" side=120 tall=2
+p1 value 7,8.8 blue "post 1"
+p2 value 7,12.6 blue "post 2"
+p3 value 7,16.4 blue "post 3"
+p4 value 7,20.2 blue "post 4"
+p5 value 7,24.0 blue "post 5"
+th text 28,2.6 "training labels"
+wh text 18,2.6 hidden "waiting, 48 h"
+wt bar 12,29.2 gold hidden w=70 0 "waited" "0 h"
+us user 26,20.2 hidden h=30
+md text 29,31.4 ""
+r1 text 1.1,31.4 left "above the line: on the screen"
+r2 text 1.1,33.5 left ""
+
+> A feed holds 5 posts. The user sees only 2 of them and clicks post 1.
+quote a user may not have scrolled to that post yet
+paint p1+p2 teal
+then set r2 "teal: seen. Post 1 was clicked"
+
+> Naive training takes every post with no click as a no, all at once.
+quote Naive training labels: shown post that was not clicked = negative example.
+move p1 28,8.8
+then paint p1 green
+then move p2 28,12.6
+move p3 28,16.4
+move p4 28,20.2
+move p5 28,24.0
+then paint p2+p3+p4+p5 red
+set md "red: labelled no"
+
+> Posts 3, 4 and 5 were never seen. The model learns that low posts are bad.
+quote Training on these false negatives produces a model that penalizes content in the lower feed.
+set md "3, 4 and 5: a wrong no"
+set r2 "result: low posts get pushed down"
+
+> Start again. Each post without a click first waits, up to 48 hours.
+quote Wait 48 hours before labeling a shown post as negative.
+set md ""
+set r2 ""
+move p1 7,8.8
+move p2 7,12.6
+move p3 7,16.4
+move p4 7,20.2
+move p5 7,24.0
+paint p1+p2 teal
+paint p3+p4+p5 blue
+then show wh+wt
+then move p1 28,8.8
+then paint p1 green
+move p2 18,12.6
+move p3 18,16.4
+move p4 18,20.2
+move p5 18,24.0
+
+> Later the user returns, scrolls past all 5 and clicks post 4: a yes.
+quote If the user re-opens the app and clicks the post within 48 hours, it becomes a positive label.
+fill wt 0.5
+set wt "24 h"
+paint p3+p5 teal
+set r2 "the user is back after 24 h"
+show us
+then send us p4 "click"
+then paint p4 green
+
+> The clock ends for the others. Only now do they get a no.
+quote Wait 48 hours before labeling a shown post as negative.
+set wh "48 h are over"
+set r2 ""
+hide us
+fill wt 1
+set wt "48 h"
+then move p2 28,12.6
+move p3 28,16.4
+move p4 28,20.2
+move p5 28,24.0
+then paint p2+p3+p5 red
+set md "green: yes, red: no"

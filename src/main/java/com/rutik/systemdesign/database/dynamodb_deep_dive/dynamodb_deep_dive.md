@@ -149,6 +149,8 @@ divided evenly between partitions.
 - Write-ahead logs are archived to S3; the paper says the unarchived tail on each replica is
   typically a few hundred megabytes. Point-in-time recovery is built on this archive.
 
+<!-- clip log-copy-first-tree-later -->
+
 ### 4.3 Capacity modes and table classes
 
 | Option | How you pay | Who should use it |
@@ -572,6 +574,8 @@ GSIs, Streams, backups and exports see the transaction's writes **gradually**: s
 from one transaction can arrive at different times, interleaved with other transactions. A
 consumer that needs the whole transaction must read with `TransactGetItems` or carry a
 transaction id in each item and reassemble.
+
+<!-- clip query-sees-half-a-transaction -->
 
 ### 6.7 Streams and Kinesis Data Streams
 

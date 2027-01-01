@@ -1,0 +1,119 @@
+# CRAG: why a small change makes 4x more web searches
+writer llm-z1
+page llm/advanced_rag/corrective_rag.md
+stage 1 8.8 50
+t1 text 1,0.65 "5 documents for one query"
+d1 cells 0.667,1.25 grey "1" side=34
+d2 cells 0.833,1.25 grey "2" side=34
+d3 cells 1,1.25 grey "3" side=34
+d4 cells 1.167,1.25 grey "4" side=34
+d5 cells 1.333,1.25 grey "5" side=34
+g gate 1,4.45 gold h=38 "gate"
+wall cells 1.13,4.45 red "_" side=10 tall=48
+w globe 1.4,4.45 h=34 "web"
+st text 1,5.6 "closed: no web search"
+lx text 1,4.75 ""
+ly text 1,6.3 ""
+x bar 1,5.2 blue w=180 1 "p=60%" "100%" hidden
+xn text 1,5.65 ""
+yn text 1,7.2 ""
+y bar 1,6.75 purple w=180 1 "p=78.6%" "100%" hidden
+r1 text 1,7.85 ""
+r2 text 1,8.4 ""
+
+> CRAG scores each of 5 documents. Four are bad, but the fifth is not.
+quote Because the fallback needs *all K* documents to fail
+example 1 2 3 4 5 names of the five documents
+move d1 0.667,2.35
+then paint d1[0] red
+then move d2 0.833,2.35
+then paint d2[0] red
+then move d3 1,2.35
+then paint d3[0] red
+then move d4 1.167,2.35
+then paint d4[0] red
+then move d5 1.333,2.35
+then paint d5[0] green
+
+> One document that is not bad keeps the way to the web closed.
+quote P(trigger) = P(one doc is incorrect)^K = p^5
+send d5 g "not bad" green
+expect 1 d5 green
+
+> Another query: all 5 are bad. Now the gate opens and a web search leaves.
+quote the fallback needs *all K* documents to fail
+paint d5[0] red
+then send d3 g "5 bad" red
+hide wall
+set st "open"
+then send g w "search" blue
+expect 5 d1+d2+d3+d4+d5 red
+
+> Now take all queries. Document 1 is bad in 60% of them, so 60% go on.
+quote p = 0.60 -> trigger = 0.60^5 = 0.0778
+quote treating the per-document verdicts as independent
+math 100 * 0.6 = 60
+hide d1+d2+d3+d4+d5+g+w
+set st ""
+set t1 "queries where every document so far is bad"
+set lx "p: a document is bad in 60% of queries"
+then show x
+then fill x 0.6
+set x "60%"
+set xn "after document 1"
+
+> Each further document cuts it by the same share. After 5, only 7.8% are left.
+quote p = 0.60 -> trigger = 0.60^5 = 0.0778  (7.8%, healthy)
+math 0.6 * 0.6 = 0.36
+math 0.36 * 0.6 = 0.216
+math 0.216 * 0.6 = 0.1296
+math 0.1296 * 0.6 = 0.07776
+math 100 * 0.36 = 36
+math 100 * 0.216 = 21.6
+math 100 * 0.13 = 13
+fill x 0.36
+set x "36%"
+set xn "after document 2"
+then fill x 0.216
+set x "21.6%"
+set xn "after document 3"
+then fill x 0.13
+set x "13%"
+set xn "after document 4"
+then fill x 0.078
+set x "7.8%"
+set xn "after document 5"
+
+> Now p is 78.6%, not 60%. 5 cuts leave 30%: web searches go up 3.9 times.
+quote 30%             0.30^(0.2) = 0.7860
+math 100 * 0.786 = 78.6
+math 100 * 0.618 = 61.8
+math 100 * 0.486 = 48.6
+math 100 * 0.382 = 38.2
+math 100 * 0.3 = 30
+math 0.786 * 0.786 = 0.618
+math 0.618 * 0.786 = 0.486
+math 0.486 * 0.786 = 0.382
+math 0.382 * 0.786 = 0.3
+set ly "now p is 78.6%"
+show y
+fill y 0.786
+set y "78.6%"
+set yn "after document 1"
+then fill y 0.618
+set y "61.8%"
+set yn "after document 2"
+then fill y 0.486
+set y "48.6%"
+set yn "after document 3"
+then fill y 0.382
+set y "38.2%"
+set yn "after document 4"
+then fill y 0.3
+set y "30%"
+set yn "after document 5"
+then set r1 "web searches: 7.8% of queries, then 30%"
+set r2 "3.9 times as many"
+math 100 * 0.6 = 60
+quote multiplies web-search volume by `0.30/0.0778 = 3.9x`
+math 0.30 / 0.0778 = 3.9

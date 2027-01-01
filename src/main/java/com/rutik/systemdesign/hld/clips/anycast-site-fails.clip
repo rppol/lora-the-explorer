@@ -1,0 +1,69 @@
+# One address at many sites: a good rule that removes all of them
+writer hld-z2
+page hld/global_traffic_management/global_traffic_management.md
+stage 4 33 10
+B gear 2.5,3.6 gold h=36 beside "backbone" ""
+A server 1,14 blue h=34 "site 1" "announces"
+C server 2,14 blue h=34 "site 2" "announces"
+D server 3,14 blue h=34 "site 3" "announces"
+E server 4,14 blue h=34 "site 4" "announces"
+u user 1,26 green h=30 "users" ""
+v user 2,26 green h=30 "users" ""
+w user 3,26 green h=30 "users" ""
+x user 4,26 green h=30 "users" ""
+l text 2.5,31 ""
+example 1 2 3 4 the four sites of this example
+
+> 4 sites announce the same address. Each user goes to a near site.
+quote Anycast** announces one address from many places
+quote internet routing picks the place
+link B A
+link B C
+link B D
+link B E
+then send u A
+send v C
+send w D
+send x E
+expect 4 A+C+D+E blue
+
+> Site 2 cannot reach its data center, so it stops announcing the address.
+quote withdraw their BGP routes when they cannot reach a data center
+unlink B C
+then set C "withdrawn"
+paint C grey
+
+> Its users go to the next site. Nobody notices.
+quote internet routing picks the place
+send v D
+send u A
+send w D
+send x E
+expect 3 A+D+E blue
+
+> On October 4, 2021, a command cut Facebook's backbone, the network behind all.
+quote On October 4, 2021, a maintenance command disconnected Facebook's backbone.
+fail B
+then unlink B A
+unlink B D
+unlink B E
+
+> Each site follows the same rule and stops announcing. No route is left.
+quote All of them lost contact at the same time, so all of them withdrew.
+set A+D+E "withdrawn"
+paint A+D+E grey
+expect 0 A+C+D+E blue
+
+> The servers run, but no road leads to them, so every user is lost.
+quote The DNS servers were running, and nobody could reach them.
+send u A lost
+send v D lost
+send w D lost
+send x E lost
+paint u+v+w+x red
+set l "servers: running, users: no way in"
+expect 4 u+v+w+x red
+
+> The rule was right for one bad site, and wrong for all sites at once.
+quote The rule was right for one bad site and wrong for all sites at once.
+set l "one site: fine. all sites: an outage"

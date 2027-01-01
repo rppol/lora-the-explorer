@@ -1,0 +1,91 @@
+# QUIC: why the balancer must route on the connection ID
+writer hld-z3
+page hld/load_balancing/load_balancing.md
+stage 36 31 10
+P device-mobile 5,6 blue h=36
+nt text 6,9.6 "Wi-Fi, address 1"
+L arrows-split 18,14 purple h=34
+lt text 18,18 "balancer"
+A server 31,6 grey h=30
+B server 31,15 green h=30
+C server 31,24 grey h=30
+at text 31,8.8 "server A"
+bt text 31,17.8 "server B"
+ct text 31,26.8 "server C"
+have text 31,19.6 "has link"
+h text 18,21 "picks by address"
+m value 6,27 gold hidden "ID B·17"
+m2 value 14,27 gold hidden "ID B·42"
+z text 18,29 ""
+example 1 2 the two addresses of the phone in this drawing
+example 17 42 two connection IDs, each one starts with the mark of server B
+
+> The balancer picks a server from the phone's address. Here it picks B.
+quote Every L4 load balancer above routes on the TCP 4-tuple
+link P L
+send P L "address 1" blue
+then send L B "address 1" blue
+then send B L "ok" green
+then send L P "ok" green
+
+> The user walks outside. The phone changes to 5G and gets a new address.
+quote a phone moving from Wi-Fi to 5G keeps the same QUIC connection alive
+unlink P L
+then move P 5,22
+move nt 6,25.6
+then set nt "5G, address 2"
+then link P L
+
+> The balancer picks again from the new address, and now it gets C.
+quote after migration, the same connection hashes to a different backend
+send P L "address 2" blue
+then set h "new address: C"
+then send L C "address 2" blue
+
+> C has never seen this link, so it cannot answer. The connection breaks.
+quote which has none of its state
+send C L "unknown" red
+then send L P "unknown" red
+then paint P red
+set z "broken"
+paint z red
+paint C red
+
+> Start again. B gives the phone IDs to use, and each one carries the mark B.
+quote QUIC lets the *server* choose the connection IDs it wants clients to use
+set z ""
+paint C grey
+paint P blue
+unlink P L
+set h ""
+move P 5,6
+move nt 6,9.6
+set nt "Wi-Fi, address 1"
+then link P L
+then show m from B
+show m2 from B
+then move m 4,14
+move m2 4,18
+expect 1 m gold
+expect 1 m2 gold
+
+> On 5G the address changes and the phone takes its next ID. The mark stays.
+quote a migrating client switches to a fresh ID (RFC 9000 §9.5)
+unlink P L
+hide m
+then move P 5,22
+move nt 6,25.6
+move m2 4,28.8
+then set nt "5G, address 2"
+then link P L
+expect 1 m2 gold
+
+> The balancer reads the mark B in the ID and sends the packet to B.
+quote The load balancer then parses the connection ID from the QUIC header and forwards on that
+send P L "B·42" gold
+then set h "ID says B"
+then send L B "B·42" gold
+then send B L "ok" green
+then send L P "ok" green
+set z "the route travels with the phone"
+paint z green

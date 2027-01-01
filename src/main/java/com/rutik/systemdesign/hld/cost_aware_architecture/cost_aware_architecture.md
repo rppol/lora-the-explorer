@@ -605,6 +605,8 @@ and saved $2,439 per month. A cache failover then sent 40,000 QPS to a database 
 35 minutes. *Fix:* decide in the design document whether the database must survive a cold cache. If it must, book the
 cache as a latency cost and keep the replicas. Otherwise add request coalescing and load shedding, and test the failure.
 
+<!-- clip cache-gone-small-database -->
+
 **5. An average that hides one expensive tenant (illustrative).** The average cost was $0.90 per account per month, against a price
 of $5. One integration customer polled a 2 MB export every 10 seconds. That is `262,800 calls x 2 MB = 526 GB`, or about $47
 per month in egress for one $5 account. *Fix:* track unit cost at the 99th percentile of customers as well as the mean, and

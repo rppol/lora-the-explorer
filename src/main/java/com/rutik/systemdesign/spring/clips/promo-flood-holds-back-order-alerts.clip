@@ -1,0 +1,130 @@
+# Why do order alerts arrive minutes late during a promo batch?
+writer spring-z2
+page spring/case_studies/design_realtime_notification_service.md
+stage 36 40 10
+A server 4,4 blue h=30
+AL text 4,5.2 "orders"
+B gear 4,23 purple h=30
+BL text 4,24.2 "promo job"
+C server 31,4 blue h=30
+CL text 31,5.2 "reader"
+H phone 31,23 blue h=34
+HL text 31,24.4 "phone"
+Q cells 18,11 grey "_ _ _ _ _ _" side=40 tall=34 "one topic, in line order"
+C2 server 32,28.5 blue h=30 hidden
+C2L text 32,31.6 hidden "promo reader"
+Q2 cells 15,29 grey hidden "_ _ _ _ _ _" side=40 tall=34 "promo topic"
+o value 4,9 green hidden "ord"
+a1 value 4,19 orange hidden "ad1"
+a2 value 4,19 orange hidden "ad2"
+a3 value 4,19 orange hidden "ad3"
+a4 value 4,19 orange hidden "ad4"
+a5 value 4,19 orange hidden "ad1"
+p value 4,9 green hidden "ord"
+n text 18,16 ""
+o1 text 1.2,36.4 left ""
+lg text 1.2,38 left "green: order alert, orange: advert, red: failed or late"
+lg2 text 1.2,39.6 left "ord: an order alert"
+example 1 2 3 4 the adverts are numbered in the order the job sends them
+
+> An order alert goes along one line to a reader, and on to the phone.
+quote real-time order and payment notifications
+show o
+then move o Q[0]
+then move o Q[5]
+then move o 31,10
+then move o 31,17
+
+> A batch job drops its adverts on the same line.
+quote A batch job re-sending a promotional notification
+hide o
+move o 4,9
+show a1
+then move a1 Q[5]
+then show a2
+then move a2 Q[4]
+then show a3
+then move a3 Q[3]
+then show a4
+then move a4 Q[2]
+
+> It fails half way and starts again from the first advert: more of the same.
+quote retried its entire run after a partial failure, without checking which users had already received it
+paint B red
+set n "job failed, runs again from ad1"
+then show a5
+then move a5 Q[1]
+
+> An order alert comes now. It joins at the very end of the line.
+quote queued behind the promotional flood
+paint B purple
+set n ""
+show p
+then move p Q[0]
+
+> The reader takes one at a time. The alert moves up only one place each time.
+quote queued behind the promotional flood
+move a1 31,10
+then hide a1
+move a2 Q[5]
+move a3 Q[4]
+move a4 Q[3]
+move a5 Q[2]
+move p Q[1]
+then move a2 31,10
+then hide a2
+move a3 Q[5]
+move a4 Q[4]
+move a5 Q[3]
+move p Q[2]
+then move a3 31,10
+then hide a3
+move a4 Q[5]
+move a5 Q[4]
+move p Q[3]
+then move a4 31,10
+then hide a4
+move a5 Q[5]
+move p Q[4]
+then move a5 31,10
+then hide a5
+move p Q[5]
+
+> Only after all the adverts it goes out: up to 6 minutes late in the real case.
+quote were delayed up to 6 minutes
+move p 31,10
+then move p 31,17
+then paint p red
+then set o1 "one line: order alert up to 6 minutes late"
+
+> Start again: the adverts get a topic and a reader of their own.
+quote give bulk/batch notification producers a separate Kafka topic and consumer group
+hide p
+set o1 ""
+move a1 4,19
+move a2 4,19
+move a3 4,19
+move a4 4,19
+move p 4,9
+paint p green
+show Q2+C2+C2L
+then show a1
+then move a1 Q2[5]
+then show a2
+then move a2 Q2[4]
+then show a3
+then move a3 Q2[3]
+then show a4
+then move a4 Q2[2]
+
+> The order alert goes straight through. The adverts take their own time.
+quote so a marketing flood cannot starve the partitions real orders depend on
+show p
+then move p Q[5]
+then move p 31,10
+then move p 31,17
+move a1 31,29
+then hide a1
+move a2 Q2[5]
+then set o1 "own topic: on time. One topic: up to 6 minutes late"
+expect 1 p green

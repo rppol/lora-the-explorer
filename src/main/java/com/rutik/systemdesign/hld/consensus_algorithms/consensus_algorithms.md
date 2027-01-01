@@ -106,6 +106,8 @@ The original consensus algorithm (Leslie Lamport, 1989). Single-decree Paxos agr
 - **Dueling proposers (livelock):** two proposers can keep pre-empting each other's proposal numbers, each forcing the other to restart Phase 1, so no value is ever chosen — a liveness failure (consistent with FLP). The practical fix is the same as Raft's: elect one stable leader (with randomized backoff) so only one proposer is active.
 - **Variants:** Fast Paxos (one round-trip in the no-conflict case, larger quorum), Cheap Paxos (fewer active acceptors, auxiliary acceptors on standby), Flexible Paxos (decoupled Phase 1 / Phase 2 quorums — see §12), EPaxos (leaderless, commands ordered only when they conflict).
 
+<!-- clip paxos-duel -->
+
 ### 4.2 Raft
 
 <!-- clip raft-election -->
@@ -418,6 +420,8 @@ Leader decrements nextIndex to 4, retries prevLogIndex=3, prevLogTerm=2 -> match
 Leader overwrites index 4 onward with [t3] [t3]. Logs now identical.
 ```
 
+<!-- clip raft-log-repair -->
+
 **Snapshot and compaction:** When the log grows large, the Leader serializes the state machine at `commitIndex=K`, ships it to lagging Followers via the `InstallSnapshot` RPC, and discards log entries up to `K`. This bounds log growth without losing committed state — a Follower far behind is caught up in one snapshot transfer rather than thousands of `AppendEntries`.
 
 **Follower-side `AppendEntries` handler (pseudocode):**
@@ -455,6 +459,8 @@ on AppendEntries(term, leaderId, prevLogIndex, prevLogTerm, entries, leaderCommi
 The five rules above are the entire safety core of Raft replication. Note that the election timer is reset on *any* valid leader contact — this is why a healthy leader's heartbeat, sent many times per election timeout, keeps Followers quiet.
 
 **Linearizable reads (ReadIndex):** A naive "read from the leader's local state" can return stale data if the leader was just deposed but does not yet know it. Raft's linearizable read protocol: (1) the leader records the current `commitIndex` as `readIndex`; (2) it sends a round of heartbeats and waits for a quorum to confirm it is still leader; (3) it waits until its state machine has applied up to `readIndex`; (4) only then does it serve the read. This costs one heartbeat round-trip (~1ms same-AZ). Leader leases (see §12) optimize this away when clock skew is bounded.
+
+<!-- clip stale-read-from-old-leader -->
 
 **Membership changes (joint consensus):** Changing the voting set (e.g., 3 → 5 nodes) is dangerous — if old and new configurations were active at once, two disjoint majorities could elect two leaders. Raft uses *joint consensus*: a transitional configuration `C_old,new` requires quorums from *both* the old and the new set for every decision. Once `C_old,new` is committed, the leader switches to `C_new`. etcd does not expose joint consensus: it allows one single-member add or remove at a time, which is safe without a joint configuration because any majority of the old set and any majority of the new set must overlap.
 

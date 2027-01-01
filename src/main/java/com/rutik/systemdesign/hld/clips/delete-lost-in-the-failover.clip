@@ -1,0 +1,75 @@
+# Failover: the copy that never heard of the delete
+writer hld-z5
+page hld/case_studies/design_distributed_cache.md
+stage 36 32 10
+S server 5,7 blue h=28
+Sn text 5,2 "price service"
+D database 18,7 purple h=28
+Dn text 18,1.6 "database"
+dv text 18,3.4 "49"
+L server 31,7 hidden h=26
+Ln text 31,2 hidden "log reader"
+M server 8,19 gold h=30
+Mn text 8,23 "main copy"
+mv text 8,25 "49"
+R server 24,19 green h=30
+Rn text 24,23 "second copy"
+rv text 24,25 "49"
+U users 33,19 blue hidden h=24
+z text 16,29 ""
+
+> A price of 49 is in the database and in both cache copies.
+quote the pricing service committed the lower price (for example 39.00 in place of 49.00)
+expect 1 rv "49"
+
+> The price changes to 39. The service saves it in the database.
+quote the pricing service committed the lower price (for example 39.00 in place of 49.00)
+send S D "39" blue
+then set dv "39"
+
+> It then deletes the cached price. The main copy answers "done".
+quote One shard's primary acknowledged its deletes
+send S M "delete" red
+then set mv "-- "
+then send M S "done" green
+
+> The main copy dies before it passes the delete on to the second copy.
+quote failed before it replicated those of the last 300 ms
+fail M
+paint mv grey
+then set z "the delete never left it"
+
+> The second copy takes over. It still holds 49.
+quote The promoted replica still held the old prices with a 6-hour TTL.
+set Rn "new main"
+paint R gold
+set z ""
+
+> Readers see 49, although the price is 39. This can last for 6 hours.
+quote for up to 6 hours, each product on that shard whose delete fell into those 300 ms showed a price that no longer matched the checkout price
+show U
+then send U R "price?" blue
+then send R U "49" red
+paint rv red
+set z "wrong for up to 6 hours"
+
+> Now a second path: after a failover, replay the database log from 60 s before.
+quote a CDC invalidator on the pricing database, which re-sends the delete
+quote replay the CDC stream from 60 s before the failover
+set z ""
+show L+Ln
+then send D L "39 saved" purple
+then send L R "delete" purple
+then set rv "-- "
+paint rv grey
+
+> The next reader finds nothing, loads 39 from the database and caches it.
+quote the next read fills from the database
+send U R "price?" blue
+then send R D "price?" blue
+then send D R "39" green
+then set rv "39"
+paint rv green
+then send R U "39" green
+set z "the log repairs a lost delete"
+paint z green

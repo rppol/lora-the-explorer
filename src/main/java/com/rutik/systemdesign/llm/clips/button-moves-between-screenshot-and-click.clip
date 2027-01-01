@@ -1,0 +1,69 @@
+# Browser agents: why a click by position can miss
+writer llm-z5
+page llm/agents_and_tool_use/computer_use_and_browser_agents.md
+stage 3.6 3.95 100
+M robot 1.1,1 purple h=40 "model" ""
+B desktop-tower 1.05,3.9 grey h=40 "browser" ""
+h text 2.3,1.62 "the page"
+old text 1.55,2.8 "old spot →"
+bn value 2.9,2 gold hidden "banner"
+del value 2.9,2.3 red "Delete draft"
+sub value 2.9,2.8 blue "Submit button"
+sh value 3.5,1.7 grey hidden "picture"
+k dot 1.1,1.4 purple hidden
+r text 2.85,4.22 ""
+
+> An agent takes a picture of a page. It notes the spot of the Submit button.
+quote find "Submit button" not "button at x=450"
+show sh from B
+then move sh 1.8,1
+set M "notes the spot"
+
+> The model looks at the picture and thinks. This takes time.
+quote The LLM call is 51-69% of every step
+move sh 1.1,1.65
+set M "thinking"
+
+> Meanwhile a banner loads, and the buttons slide down.
+quote element clicked, then DOM re-renders, element moves
+show bn
+then move del 2.9,2.8
+move sub 2.9,3.3
+move bn 2.9,2.3
+
+> The click flies to the old spot and hits another button.
+quote semantic grounding
+hide sh
+set M "click there"
+then show k
+then move k 3.35,2.8
+then set r "the draft is deleted"
+
+> Start again. The model names its target: the button "Submit".
+quote find "Submit button" not "button at x=450"
+hide k
+hide bn
+move del 2.9,2.3
+move sub 2.9,2.8
+set r ""
+set M ""
+then show sh from B
+then move sh 1.8,1
+then send M B "button Submit" green
+
+> The banner loads as before, and the button moves down again.
+quote re-resolve the locator each attempt
+hide sh
+show bn
+then move del 2.9,2.8
+move sub 2.9,3.3
+move bn 2.9,2.3
+
+> At click time the browser looks up the name and finds the new place.
+quote locators auto-wait and re-query the DOM
+send B sub "where is Submit?" gold
+then move k 1.1,3.58
+then show k
+then move k 3.42,3.3
+then paint sub green
+set r "clicked: Submit (before: Delete draft)"

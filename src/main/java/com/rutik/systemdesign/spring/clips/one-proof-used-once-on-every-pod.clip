@@ -1,0 +1,93 @@
+# Why can a used DPoP proof work again on another pod?
+writer spring-z6
+page spring/spring_security_jwt_oauth/spring_security_jwt_oauth.md
+stage 3.6 33 10
+C server 0.9,4 blue h=30 "client"
+p value 2.2,3 blue hidden "proof"
+c1 value 2.2,3 orange hidden "copy"
+c2 value 2.2,3 orange hidden "copy"
+c3 value 2.2,3 orange hidden "copy"
+A pod 0.9,16 purple h=36 "pod 1"
+B pod 2.2,16 purple h=36 "pod 2"
+D pod 3.5,16 purple h=36 "pod 3"
+L1 cells 0.9,24 grey "_" side=80 tall=30 below "seen by 1"
+L2 cells 2.2,24 grey "_" side=80 tall=30 below "seen by 2"
+L3 cells 3.5,24 grey "_" side=80 tall=30 below "seen by 3"
+R cells 2.2,24 grey hidden "_" side=100 tall=30 below "one shared list (Redis)"
+n text 0.57,30 left ""
+example 1 2 3 the three pods of this example
+example 41 the number of the proof, its jti
+
+> A client sends a request with a fresh proof. It reaches pod 1.
+quote signs a short-lived **DPoP proof** JWT for every request
+show p
+then move p 0.9,10
+
+> Pod 1 writes the proof's number in its own list and lets the request in.
+quote stores a SHA-256 of `jti` in a cache
+send A L1 "jti 41"
+then set L1[0] "41"
+then paint p green
+expect 1 p green "proof"
+
+> A copy of the proof comes to pod 1: the number is there, so it is refused.
+quote `jti` makes the proof replayable at most once
+hide p
+show c1
+then move c1 0.9,10
+then send A L1 "41?"
+then send L1 A "yes" grey
+then move c1 2.2,3
+then set n "pod 1: refused"
+
+> The next copy lands on pod 2, and the list of pod 2 is empty.
+quote The in-memory cache works on one node only
+hide c1
+set n ""
+show c2
+then move c2 2.2,10
+then send B L2 "41?"
+then send L2 B "no" grey
+
+> So pod 2 lets it in, and pod 3 does the same.
+quote or a proof can be replayed once per pod
+set L2[0] "41"
+paint c2 red
+then show c3
+then move c3 3.5,10
+then send D L3 "41?"
+then send L3 D "no" grey
+then set L3[0] "41"
+paint c3 red
+then set n "one proof, let in 3 times"
+expect 2 c2+c3 red "copy"
+
+> Start again: all pods share one list, in Redis.
+quote needs a shared `Cache` (Redis, Hazelcast)
+hide c2+c3+L1+L2+L3
+set n ""
+show R
+then show p
+then move p 0.9,10
+then send A R "jti 41"
+then set R[0] "41"
+then paint p green
+
+> Now each pod finds the number, so a copy is refused wherever it lands.
+quote stores a SHA-256 of `jti` in a cache until `iat + 30s`
+hide p
+move c2 2.2,3
+move c3 2.2,3
+then paint c2+c3 orange
+then show c2
+then move c2 2.2,10
+then send B R "41?"
+then send R B "yes" grey
+then move c2 1.9,3
+then show c3
+then move c3 3.5,10
+then send D R "41?"
+then send R D "yes" grey
+then move c3 2.9,3
+then set n "let in once (before: 3 times)"
+expect 2 c2+c3 orange "copy"

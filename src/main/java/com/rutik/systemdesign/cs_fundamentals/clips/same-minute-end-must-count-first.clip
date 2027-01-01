@@ -1,0 +1,146 @@
+# Meeting rooms: why does the input order change the answer?
+writer nz-01
+page cs_fundamentals/dsa_patterns/sweep_line.md
+stage 36 34 10
+example 0..3 the count of meetings that are open as the walk goes
+tl text 3,2.2 "time"
+t0 text 6,2.2 "0"
+t1 text 19,2.2 "10"
+t2 text 32,2.2 "20"
+la text 2,5 "A"
+lb text 2,9 "B"
+A cells 12.5,5 blue hidden "_" side=126 tall=24
+B cells 25.5,9 blue hidden "_" side=126 tall=24
+it text 18,13 hidden "notes in the order they were written"
+S cells 18,23 grey hidden "_ _ _ _" side=64 tall=30
+a1 cells 6,5 green hidden "0:+1" side=60 tall=26
+a2 cells 19,5 purple hidden "10:-1" side=60 tall=26
+b1 cells 19,9 green hidden "10:+1" side=60 tall=26
+b2 cells 32,9 purple hidden "20:-1" side=60 tall=26
+st text 18,20 hidden "sorted"
+M mark S[0] orange hidden "line"
+o text 10,29 ""
+m text 26,29 ""
+r text 18,32 ""
+
+> Two meetings touch: A ends at 10, and B starts at 10. How many rooms?
+quote one meeting from 0 to 10, the next from 10 to 20
+quote Correct answer is **1** room
+show A
+then show B
+expect 2 A+B blue
+
+> Each meeting gives two notes: +1 at its start, -1 at its end. B is first here.
+quote events.append((start, +1))
+quote events.append((end, -1))
+show b1+b2
+then move b1 6,16
+move b2 14,16
+then show a1+a2
+then move a1 22,16
+move a2 30,16
+then show it
+expect 2 a1+b1 green
+expect 2 a2+b2 purple
+
+> Broken code sorts by time only. Notes of the same time keep their old order.
+quote events.sort(key=lambda e: e[0])
+quote events at the same coordinate keep
+show st+S
+then move a1 S[0]
+then move b1 S[1]
+then move a2 S[2]
+then move b2 S[3]
+then hide it
+expect 2 a1+b1 green
+
+> A line walks the notes. At 10 the +1 comes first, so 2 look open. Wrong.
+quote `alive` climbs to 2 before falling back, and it returns **2**
+then show M
+then move M S[0]
+then set o "open: 1"
+set m "most: 1"
+then move M S[1]
+then set o "open: 2"
+set m "most: 2"
+then move M S[2]
+then set o "open: 1"
+set m "most: 2"
+then move M S[3]
+then set o "open: 0"
+set m "most: 2"
+paint o red
+paint m red
+set r "the answer is 2, but 1 room is enough"
+
+> Give A first: now the end at 10 is written before the start. The answer is 1.
+quote Feed it the same two meetings in the other order and it returns 1
+set r ""
+set o ""
+set m ""
+paint o grey
+paint m grey
+hide M
+show it
+move a1 6,16
+move a2 14,16
+move b1 22,16
+move b2 30,16
+then move a1 S[0]
+then move a2 S[1]
+then move b1 S[2]
+then move b2 S[3]
+then hide it
+then show M
+then move M S[0]
+then set o "open: 1"
+set m "most: 1"
+then move M S[1]
+then set o "open: 0"
+set m "most: 1"
+then move M S[2]
+then set o "open: 1"
+set m "most: 1"
+then move M S[3]
+then set o "open: 0"
+set m "most: 1"
+set r "same meetings, other order: 1"
+
+> One fix: sort by time, then by the change, so -1 goes before +1.
+quote events.sort()                          # FIX: (coord, delta)
+quote At a shared coordinate, -1 < +1, so the
+set r ""
+set o ""
+set m ""
+hide M
+move b1 6,16
+move b2 14,16
+move a1 22,16
+move a2 30,16
+then move a1 S[0]
+then move a2 S[1]
+then move b1 S[2]
+then move b2 S[3]
+then hide it
+then show M
+then move M S[0]
+then set o "open: 1"
+set m "most: 1"
+then move M S[1]
+then set o "open: 0"
+set m "most: 1"
+then move M S[2]
+then set o "open: 1"
+set m "most: 1"
+then move M S[3]
+then set o "open: 0"
+set m "most: 1"
+set r "sorted by (time, change): 1 room for any order"
+expect 2 a1+b1 green
+
+> So both input orders give 1. Before, the answer was 2 or 1.
+quote The fixed version returns 1 for both orderings
+paint o green
+paint m green
+set r "now: 1. before: 2 or 1, by input order"
+expect 2 a2+b2 purple

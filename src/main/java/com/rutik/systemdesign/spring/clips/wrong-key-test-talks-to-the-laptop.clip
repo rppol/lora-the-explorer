@@ -1,0 +1,94 @@
+# A test is green, yet its container got no call. Why?
+writer spring-z1
+page spring/case_studies/cross_cutting/testcontainers_and_test_strategy.md
+stage 36 36 10
+example 0 no calls reach the container
+example 49153 a mapped port of the container, chosen for this clip
+tt text 7,1.4 "the test"
+ct text 29,1.4 "container: Redis"
+T cells 7,5 grey "_" side=100 tall=30
+C cells 29,5 grey "_" side=100 tall=30
+h1 text 1.2,11 left "spring.redis.* (old keys)"
+O cells 29,11 grey "_" side=100 tall=24
+h2 text 1.2,15.4 left "spring.data.redis.* (new)"
+N cells 29,15.4 grey "empty" side=100 tall=24
+h3 text 1.2,20 left "the app calls"
+D cells 29,20 grey "?" side=100 tall=24
+lt text 29,24 "laptop Redis, 6379"
+P cells 29,27 grey "_" side=100 tall=28
+a value 29,5 purple hidden "localhost:49153"
+q value 21,20 blue hidden "ping"
+g value 7,5 green hidden "green"
+x value 7,5 red hidden "fails"
+lg text 1.2,31 left "purple: the container's address, blue: a call"
+lg2 text 1.2,33 left "green: answered, red: no answer"
+r text 1.2,35 left ""
+
+> A container with Redis starts on a random port and reports that address.
+quote Assert against the container's mapped port, not the default.
+show a
+then move a 7,5
+expect 1 a purple
+
+> The test writes host and port under the old keys, spring.redis.*.
+quote the old spring.redis.* prefix
+move a 29,11
+then paint O[0] purple
+expect 1 a purple
+
+> The app reads spring.data.redis.*: empty. A key nobody reads is no error.
+quote an unknown property is not an error
+paint N[0] gold
+expect 1 N gold
+
+> So it takes the default address and calls localhost, port 6379.
+quote localhost:6379 instead of the container, and it passes on any dev machine
+set D[0] "localhost:6379"
+then show q
+then move q 29,27
+expect 1 q blue
+
+> A Redis runs on this laptop, so the test is green. The container got no call.
+quote localhost:6379 instead of the container, and it passes on any dev machine
+paint P[0] green
+then hide q
+then show g from P
+set r "container calls: 0"
+expect 1 g green
+
+> The same test on a build server: nothing listens on 6379, so it fails.
+quote localhost:6379 instead of the container, and it passes on any dev machine
+hide g
+paint P[0] grey
+set lt "build server: no Redis"
+dim P
+move q 21,20
+then show q
+then move q 29,27
+then paint q red
+then hide q
+show x from P
+set r "laptop: green, build server: fails"
+expect 1 x red
+
+> With the right keys, spring.data.redis.*, the call goes to the container.
+quote If you do hand-wire it, the properties are spring.data.redis.*.
+hide x
+set r ""
+paint O[0] grey
+hide a
+set N[0] ""
+move a 7,5
+then show a
+then move a 29,15.4
+then paint N[0] purple
+then set D[0] "container"
+move q 21,20
+paint q blue
+then show q
+then move q 29,5
+then paint C[0] green
+then hide q
+show g from C
+set r "same result on laptop and build server"
+expect 1 g green

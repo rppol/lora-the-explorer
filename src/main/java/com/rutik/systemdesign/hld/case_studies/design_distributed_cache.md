@@ -287,7 +287,7 @@ Two memory facts surprise teams. First, `maxmemory` is **0 (unlimited) by defaul
 
 **How it works.** Each primary streams writes to one replica asynchronously. Redis Cluster's specification is explicit about the consequences: replication is asynchronous with a "last failover wins" merge, so a write acknowledged by a primary that dies before replicating it is lost, and a primary that cannot reach the majority of primaries for `NODE_TIMEOUT` stops accepting writes. Failover itself is usually executed in 1 to 2 seconds after the timeout.
 
-**The cache-specific danger is a lost delete, not a lost set.** A lost `set` costs one future miss, which is harmless. A lost `delete` is a correctness bug: the old value survives on the promoted replica, and nothing will remove it until its TTL expires. This is the strongest reason the design has three invalidation layers (§3): the CDC invalidator re-sends deletes from the database's log, so a delete lost in a failover window is re-applied within the CDC lag; and the TTL bounds the damage if both are lost.
+**The cache-specific danger is a lost delete, not a lost set.** A lost `set` costs one future miss, which is harmless. A lost `delete` is a correctness bug: the old value survives on the promoted replica, and nothing will remove it until its TTL expires. This is the strongest reason the design has three invalidation layers (§3): the CDC invalidator re-sends deletes from the database's log. That second delete can also be lost with the old primary, so after a failover the log is replayed from 60 s before it (§8). The TTL bounds the damage if all of this fails.
 
 **Reading from replicas.** Redis Cluster replicas redirect clients to the primary by default; a client opts into possibly-stale replica reads with the `READONLY` command. This design keeps reads on primaries for ordinary pools, because replica reads double the window in which a just-deleted value is visible, and uses replica reads only for explicitly stale-tolerant, read-heavy pools.
 
@@ -681,7 +681,7 @@ A managed service (Amazon ElastiCache, Google Cloud Memorystore) removes patchin
 ### Runbook: Primary Lost
 
 1. Confirm the replica was promoted and routers received the new topology (redirect rate falls back to ~0 within seconds).
-2. Check CDC invalidator lag; if it is behind, deletes lost in the failover window are not yet re-applied. For high-risk pools (prices, permissions), replay the CDC stream from 60 s before the failover.
+2. After every failover, replay the CDC stream from 60 s before the failover, high-risk pools (prices, permissions) first. A delete that the invalidator re-sent can be lost with the old primary too, even when its lag is zero.
 3. Bring the failed host back as a replica only; never as a primary with an empty dataset.
 
 ### Runbook: Planned Resharding
@@ -700,7 +700,7 @@ The war stories below are **composite, illustrative incidents** that combine com
 |---|---|---|
 | Modulo hashing in a client | One node added, hit ratio collapses to ~1% | Ring or slots (§4.1) |
 | TTL without jitter | Hit ratio cliff at a fixed time each day | `ttl x (1 +/- 10%)` |
-| Lost delete on failover | One stale value served for a full TTL | CDC invalidator plus short TTLs for critical data (§4.7) |
+| Lost delete on failover | One stale value served for a full TTL | CDC invalidator, replayed after a failover, plus short TTLs for critical data (§4.7) |
 | Hash tag as namespace | One shard at 20x pool load | Tags only for small co-read groups |
 | `noeviction` or unset `maxmemory` | Write errors or OOM kill | `allkeys-lru` and `maxmemory` at ~75% of RAM |
 | `KEYS *` or a huge value in production | One shard stalls for seconds | Disable dangerous commands; cap value size |
@@ -720,7 +720,9 @@ The war stories below are **composite, illustrative incidents** that combine com
 
 **Impact**: for up to 6 hours, each product on that shard whose delete fell into those 300 ms showed a price that no longer matched the checkout price. All other prices were right. About 3,100 orders hit a checkout-time price mismatch; support handled about 400 tickets; the price promotion's measured conversion uplift for that window had to be discarded.
 
-**Fixed**: (1) a CDC invalidator on the pricing database, which re-sends the delete within about 200 ms of the commit regardless of what happens to the first delete; (2) price TTLs cut from 6 hours to 5 minutes, with fill tokens to absorb the extra misses; (3) checkout reads price from the database, never from the cache, so the cache can only ever make a page display wrong, never an order.
+**Fixed**: (1) a CDC invalidator on the pricing database, which re-sends the delete within about 200 ms of the commit, and which replays its log from 60 s before a failover, because the old primary can lose the re-sent delete too; (2) price TTLs cut from 6 hours to 5 minutes, with fill tokens to absorb the extra misses; (3) checkout reads price from the database, never from the cache, so the cache can only ever make a page display wrong, never an order.
+
+<!-- clip delete-lost-in-the-failover -->
 
 ### War Story 3: The Viral Post and the Saturated NIC
 
@@ -828,9 +830,9 @@ Adding nodes does nothing, since the key lives on one owner. A 1 s near cache ca
 Two writers committing v2 then v3 can have their cache sets arrive as v3 then v2. Any sequence of deletes leaves the same state. The cost is one miss per write, which fill tokens make cheap. Keep update-on-write for a few hot counters, and then use a version and compare-and-set.
 
 **Q: A delete can be lost. How do you bound staleness anyway?**
-**Short:** Send deletes twice, once from the service after commit and once from a CDC consumer of the database log, and keep a TTL as the final bound.
+**Short:** Delete after commit and again from a CDC consumer of the database log, replay that log after a failover, and keep a TTL as the final bound.
 
-The service delete is fast but can be lost on a crash or timeout; the CDC delete is slower but driven by the committed log, so it covers scripts and failover-lost deletes too. Deletes to an unreachable shard are logged and replayed (mcrouter's reliable delete stream). The TTL is the worst case, so choose it as a product decision.
+The service delete is fast but can be lost on a crash or timeout; the CDC delete is slower but driven by the committed log, so it covers scripts too. A failover can lose both deletes with the old primary, so after one, replay the CDC log from 60 s before it. Deletes to an unreachable shard are logged and replayed (mcrouter's reliable delete stream). The TTL is the worst case, so choose it as a product decision.
 
 **Q: What is a cache stampede and how is XFetch different from a lock?**
 **Short:** A stampede is many concurrent misses recomputing one key; a lock serializes the refill after expiry, while XFetch refreshes probabilistically before expiry.

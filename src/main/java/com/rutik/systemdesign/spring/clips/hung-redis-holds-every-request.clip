@@ -1,0 +1,124 @@
+# Redis hangs. Why do requests stall although the limiter fails open?
+writer spring-z1
+page spring/case_studies/design_api_gateway.md
+stage 36 34 10
+example 1 2 3 three requests, chosen for this clip
+example 0 15 30 45 points of the 60 s wait on the clock
+example 1 one request counted as failed open
+ct text 4,2 "clients"
+lt text 17,2 "rate limiter"
+st text 31,2 "service"
+A cells 4,9 grey "_" side=60 tall=100
+B cells 17,9 grey "_" side=100 tall=110
+S cells 31,9 grey "_" side=60 tall=100
+R cells 17,22 grey "Redis" side=196 tall=90
+cl text 4,16.2 "wait: 0 s"
+m text 31,16.2 hidden "failopen: 0"
+a value 4,5.4 blue hidden "req 1"
+b value 4,9 blue hidden "req 2"
+c value 4,12.6 blue hidden "req 3"
+q value 19,16.4 orange hidden "permit?"
+q2 value 19,16.4 orange hidden "permit?"
+q3 value 19,16.4 orange hidden "permit?"
+lg text 1.2,27.8 left "blue: a request, orange: a question to Redis"
+lg2 text 1.2,29.6 left "red: stuck, green: passed, purple: silent"
+r text 1.2,31.4 left ""
+r2 text 1.2,33.6 left ""
+
+> Each request asks Redis for a permit, and then goes on to the service.
+quote `RedisRateLimiter` already fails open
+show a
+then move a 15.5,5.4
+then show q
+then move q 12,22
+paint R[0] green
+then move q 19,16.4
+then hide q
+then move a 31,5.4
+then paint a green
+expect 1 a green
+
+> If Redis returns an error right away, the request passes without a permit.
+quote its own `onErrorResume` returns "allowed"
+hide a
+paint R[0] red
+set R[0] "error"
+show b
+then move b 15.5,5.4
+then show q
+then move q 12,22
+then move q 19,16.4
+then paint q red
+then hide q
+then move b 31,5.4
+then paint b green
+expect 1 b green
+
+> Now Redis hangs: the question goes out, and nothing comes back.
+quote A hung Redis (packets dropped, no RST)
+hide b
+set R[0] "hung"
+paint R[0] purple
+move a 4,5.4
+paint a blue
+then show a
+then move a 15.5,5.4
+then show q
+then move q 10.5,19.5
+then paint a red
+expect 1 a red
+
+> Every next request asks too, and they all stand still in the limiter.
+quote every rate-limited request waits up to 60s first
+move b 4,9
+paint b blue
+then show b
+show c
+then move b 15.5,9
+move c 15.5,12.6
+then paint b red
+paint c red
+show q2+q3
+then move q2 17,19.5
+move q3 23.5,19.5
+set cl "wait: 15 s"
+then set cl "wait: 30 s"
+then set cl "wait: 45 s"
+expect 3 a+b+c red
+
+> Only after 60 s, the default command timeout, do they pass.
+quote errors only after the Lettuce command
+set cl "wait: 60 s"
+then hide q+q2+q3
+move a 31,5.4
+move b 31,9
+move c 31,12.6
+then paint a+b+c green
+expect 3 a+b+c green
+
+> Start again. One fix: give the question a limit of 50 ms.
+quote a hung Redis costs 50 ms, not 60 s
+hide a+b+c
+set R[0] "hung"
+set cl "max 50 ms"
+show m
+move a 4,5.4
+move b 4,9
+move c 4,12.6
+paint a+b+c blue
+move q 19,16.4
+paint q orange
+expect 1 R purple
+
+> It waits 50 ms, passes, and adds one to a counter that you can alert on.
+quote count every fail-open, then allow
+show a
+then move a 15.5,5.4
+then show q
+then move q 12,22
+then hide q
+then move a 31,5.4
+then paint a green
+set m "failopen: 1"
+set r "before: 60 s stuck, now: 50 ms"
+expect 1 a green

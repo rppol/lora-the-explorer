@@ -93,6 +93,8 @@ Note the two independent branches: `PagingAndSortingRepository` does **not** ext
 
 Use `getReferenceById` for a lazy proxy reference and `deleteAllInBatch` for a single bulk delete. Their `@Deprecated` predecessors — `getOne`, `getById`, `deleteInBatch` — are still on the interface and still show up in IDE autocomplete, which is the only reason to be able to name them. `getById` is the dangerous one: it reads like a sibling of `findById` but returns a proxy that throws `EntityNotFoundException` on first access rather than an `Optional`, so an autocompleted call site silently changes the not-found contract.
 
+<!-- clip proxy-fails-far-from-the-call -->
+
 ### Query Strategies
 
 | Strategy | How | Best For |
@@ -1021,6 +1023,8 @@ OSIV keeps the EntityManager (Session) open for the entire HTTP request lifecycl
 
 Hibernate cannot translate the limit to SQL once a collection fetch is in play, so it silently paginates in memory instead. A join to a one-to-many multiplies rows, and a SQL `LIMIT` would cut off rows mid-collection and return incomplete entities. Hibernate's defense is to fetch *all* matching rows and paginate *in memory* (logging `HHH90003004: firstResult/maxResults specified with collection fetch; applying in memory`), which can load an enormous result set and OOM. An `@EntityGraph` that names a collection does the same thing, because it is rendered as the same join. The fix is to paginate in two steps: first query the *root* ids with the limit (no fetch), then fetch the full graph for those ids with `JOIN FETCH ... WHERE id IN :ids`; or page the roots alone and load the collection with batch fetching (`@BatchSize` or `default_batch_fetch_size`). Set `hibernate.query.fail_on_pagination_over_collection_fetch=true` so the warning becomes an exception in tests. Treat it as a latent OOM, not noise.
 
+<!-- clip limit-cuts-a-parent-in-half -->
+
 **Q: What is the difference between `getReferenceById` and `findById`, and when does it bite you?**
 **Short:** getReferenceById returns a lazy proxy with no SELECT, deferring EntityNotFoundException until the proxy is first accessed.
 
@@ -1242,6 +1246,8 @@ public void markShipped(Long id) {
     o.setStatus(OrderStatus.SHIPPED);   // flushed and committed
 }
 ```
+
+<!-- clip change-is-dropped-at-commit -->
 
 A related trap is `LazyInitializationException`: accessing `order.getItems()` in the controller after the service transaction closed. Fix by fetching the association inside the transaction (`JOIN FETCH`/`@EntityGraph`) or mapping to a DTO before returning.
 

@@ -183,6 +183,8 @@ flowchart LR
 
 Middleware, routing, and dependency resolution all run for real; only the two overridden dependencies (`get_db`, `get_current_user`) are swapped, and the handler's `db.commit()` only closes the inner SAVEPOINT — the outer transaction (and the real database) is never touched.
 
+<!-- clip commit-in-a-test-closes-only-a-savepoint -->
+
 ---
 
 ## 6. How It Works — Detailed Mechanics

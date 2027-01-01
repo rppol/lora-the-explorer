@@ -1,0 +1,61 @@
+# Index on (a, b), query only on b: how can the index still help?
+writer database-z1
+page database/indexing_deep_dive/indexing_deep_dive.md
+stage 36 30 10
+example 1 2 3 9 the values of a and b, and the jumps of this drawing
+q text 18,2.4 "index on (a, b), sorted. query: WHERE b = 2"
+g1 cells 6,8 blue "1 2 3" side=34 tall=26
+g2 cells 18,8 blue "1 2 3" side=34 tall=26
+g3 cells 30,8 blue "1 2 3" side=34 tall=26
+l1 text 6,5 "a = x"
+l2 text 18,5 "a = y"
+l3 text 30,5 "a = z"
+m mark g1[0] orange hidden "jump"
+j text 18,17 ""
+h cells 18,22 blue hidden "2 1 3 2 1 3 2 1 3" side=34 tall=26 below "now each row has its own a"
+k mark h[0] purple hidden "jump"
+r text 18,27.6 ""
+
+> The index sorts by a, then by b. The query gives only b, so a is unknown.
+quote If a query omits the leading column (`WHERE b = 2`), there is no prefix to seek on.
+expect 9 g1+g2+g3 blue
+
+> MySQL can skip: jump into the group a = x and look for b = 2.
+quote it seeks once per distinct value of `a`, then range-scans `b` inside each group
+show m
+then move m g1[1]
+then paint g1[1] green
+set j "jumps: 1"
+
+> Jump to the next group and look for b = 2 again.
+quote it seeks once per distinct value of `a`
+move m g2[1]
+then paint g2[1] green
+set j "jumps: 2"
+
+> And the last group. 3 values of a cost 3 jumps, far less than reading all rows.
+quote it pays off only when `a` has few distinct values
+move m g3[1]
+then paint g3[1] green
+set j "jumps: 3 for 3 groups"
+expect 3 g1+g2+g3 green
+
+> If a is new in every row, it needs one jump per row, so reading all is cheaper.
+quote with a million distinct values of `a` it is a million seeks and the optimizer picks a full scan
+show h+k
+then move k h[1]
+then move k h[2]
+then move k h[3]
+then move k h[4]
+then move k h[5]
+then move k h[6]
+then move k h[7]
+then move k h[8]
+set r "9 groups, 9 jumps: the planner reads all rows"
+
+> So a skip scan is cheap only when the first column has few values.
+quote It applies only to a single-table query that reads nothing outside the index
+quote it pays off only when `a` has few distinct values
+paint h[0..8] grey
+then set r "few values of a: skip. many: read all"
+expect 3 g1+g2+g3 green

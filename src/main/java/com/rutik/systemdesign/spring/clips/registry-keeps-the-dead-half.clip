@@ -1,0 +1,83 @@
+# Why do half the calls fail while Eureka still lists all 10?
+writer spring-z3
+page spring/spring_cloud_patterns/spring_cloud_patterns.md
+stage 36 42 10
+h1 text 31,22.5 "instances"
+S cells 18,18 green "1 2 3 4 5 6 7 8 9 10" side=30 tall=30
+h2 text 18,2 "Eureka registry: its list"
+R cells 18,6 green "1 2 3 4 5 6 7 8 9 10" side=30 tall=30
+U user 21,31 blue h=34
+UL text 21,34.4 "caller"
+n text 18,10.4 ""
+o1 text 1.2,36.4 left ""
+lg text 1.2,38 left "green: heartbeats arrive, grey: silent or removed"
+lg2 text 1.2,39.6 left "orange: listed but silent, red: the call failed"
+math 10 - 1 = 9
+math 10 - 5 = 5
+example 1 2 3 4 5 6 7 8 9 10 the instances are numbered
+
+> 10 instances send heartbeats, and all 10 are on the list.
+quote 5 out of 10 service instances
+send S[0] R[0] "" green
+send S[1] R[1] "" green
+send S[2] R[2] "" green
+send S[3] R[3] "" green
+send S[4] R[4] "" green
+send S[5] R[5] "" green
+send S[6] R[6] "" green
+send S[7] R[7] "" green
+send S[8] R[8] "" green
+send S[9] R[9] "" green
+expect 10 R green
+
+> One instance dies. Its heartbeats stop, and Eureka takes it off the list.
+quote Self-preservation mode activates
+paint S[9] grey
+then paint R[9] grey
+then set R[9] ""
+set n "9 on the list"
+expect 9 R green
+
+> Go back. Now the network breaks, and 5 heartbeats are lost at the same time.
+quote Eureka server stops receiving heartbeats from 5 instances.
+set R[9] "10"
+paint R[9] green
+paint S[9] green
+set n ""
+then paint S[5..9] grey
+then send S[5] R[5] "" lost
+send S[6] R[6] "" lost
+send S[7] R[7] "" lost
+send S[8] R[8] "" lost
+send S[9] R[9] "" lost
+
+> So many at once looks like Eureka's own fault, so it removes nobody.
+quote Eureka refuses to evict instances even without heartbeats
+paint R[5..9] orange
+set n "self-preservation: keeps all 10"
+expect 5 R orange
+
+> A caller picks a listed instance that is silent. No answer comes.
+quote clients in the healthy partition continue receiving stale instance entries
+send U S[5] "call" lost
+then paint S[5] red
+
+> The next call works, the one after it fails. About half of them fail.
+quote causing ~50% of requests to fail
+send U S[4] "call" green
+then send U S[6] "call" lost
+then paint S[6] red
+then set o1 "5 of 10 listed are silent: about 50% fail"
+
+> A breaker in the caller skips the silent ones. The list stays as it was.
+quote Resilience4j circuit breaker detects the actual failure
+paint S[5..6] grey
+set o1 ""
+set UL "caller with a breaker"
+move U 10.5,31
+move UL 10.5,34.4
+then send U S[1] "call" green
+then send U S[2] "" green
+then send U S[3] "" green
+then set o1 "list: 10. Breaker: calls go to the 5 that answer"
+expect 10 R

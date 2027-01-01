@@ -1,0 +1,55 @@
+# getReferenceById: where does a missing ID fail?
+writer spring-z4
+page spring/spring_data_jpa/spring_data_jpa.md
+stage 3.6 35 10
+al text 1.4,2 "look it up"
+A cells 1.4,5.5 grey "_" side=110 tall=32
+bl text 1.4,11 "pass it on"
+B cells 1.4,14.5 grey "_" side=110 tall=32
+cl text 1.4,27 "build the answer"
+C cells 1.4,23.5 grey "_" side=110 tall=32
+D database 3.4,5.5 grey h=36 "database" "no row 7"
+p value 1.4,5.5 gold hidden "stand-in 7"
+n text 0.57,30 left ""
+m text 0.57,32.5 left ""
+example 7 an id that no row has
+
+> findById(7) asks the database at once. No row 7: you learn it right here.
+quote `findById` issues a SELECT immediately and returns `Optional<T>` (empty if absent).
+send A D "id 7?"
+then send D A "empty" orange
+then set A[0] "empty"
+paint A[0] orange
+
+> Start again with getReferenceById(7). No query: a stand-in comes back.
+quote returns a lazy *proxy* without hitting the database
+set A[0] ""
+paint A[0] grey
+then show p
+set n "getReferenceById(7): no SELECT"
+expect 1 p gold "stand-in 7"
+
+> The stand-in travels on to the next methods, and all seems well.
+quote if the id does not exist, you get no error at call time
+move p 1.4,14.5
+then move p 1.4,23.5
+
+> Far from there, the code for the answer reads the name.
+quote deferring the SELECT until you first access a non-id property
+paint p blue
+set n "the answer code calls getName()"
+
+> Only now the question goes to the database: there is no such row.
+quote deferring the SELECT until you first access a non-id property
+send C D "id 7?"
+then send D C "no row" red
+
+> EntityNotFoundException is thrown here, far from the line with the mistake.
+quote a `EntityNotFoundException` is thrown later
+paint p red
+paint C[0] red
+paint A[0] orange
+set A[0] "mistake"
+set n "the exception: here, in the answer"
+set m "the mistake: at the first step"
+expect 1 C red

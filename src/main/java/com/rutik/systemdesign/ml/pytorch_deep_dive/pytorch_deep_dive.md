@@ -1839,34 +1839,35 @@ modes on this page are exactly what they save you from.
 
 ## 10. Common Pitfalls
 
-**Pitfall 1 — accumulating loss tensors into a Python list, and OOMing at step 900.** A team's
-fine-tune ran fine for roughly 900 steps and then died with a CUDA OOM whose numbers made no
+**Pitfall 1 — keeping loss tensors from a loop that never calls `backward()`, and OOMing at batch 900.** A team's
+evaluation pass ran fine for roughly 900 batches and then died with a CUDA OOM whose numbers made no
 sense: the model plus batch was 22 GB on an 80 GB card. The snapshot showed thousands of live
-blocks allocated in step 1 through step 900 and never freed.
+blocks allocated from batch 1 through batch 900 and never freed.
 
 ```python
 # BROKEN
 losses = []
-for x, y in loader:
+for x, y in val_loader:                    # no torch.no_grad(), no backward()
     loss = criterion(model(x), y)
-    loss.backward(); opt.step(); opt.zero_grad()
     losses.append(loss)                    # loss still carries grad_fn
 print(sum(losses) / len(losses))
 ```
 
-`loss` is a tensor with a `grad_fn`, and that node holds references to every activation saved
-for backward. Appending it pins the *entire computation graph of that step* — hundreds of
-megabytes — and doing it for 900 steps pins hundreds of gigabytes' worth until the allocator
-runs out. **Fix:**
+`loss` is a tensor with a `grad_fn`, and that graph holds the tensors saved for backward. Only
+`backward()` or the death of the graph frees them. Appending the loss keeps the graph of that batch
+alive, activations included, until the allocator runs out. **Fix:**
 
 ```python
-losses.append(loss.item())        # a Python float. Or loss.detach() if you need a tensor.
+with torch.no_grad():
+    for x, y in val_loader:
+        losses.append(criterion(model(x), y).item())   # a Python float, no graph
 ```
 
+In a training loop, `loss.backward()` frees the saved tensors, so a stored `loss` then keeps only the
+graph's node objects. Still store `loss.item()` or `loss.detach()`: the nodes pile up step after step.
 `.item()` also synchronizes, so in a very tight loop prefer accumulating into a device-side
-running total and reading it once per epoch. The same bug wears three other costumes: a forward
-hook storing undetached activations, a metric class doing `self.total += loss`, and a progress
-bar formatting `f"{loss}"` into a retained string list.
+running total and reading it once per epoch. A forward hook that stores outputs is a related leak:
+each stored tensor keeps its own memory, with or without `backward()`.
 
 **Pitfall 2 — a benchmark that measured Python.** An engineer reported that replacing a fused
 attention kernel with a hand-written one made the model 40x faster. The benchmark had no
@@ -1897,6 +1898,8 @@ callables. Also: run `fullgraph=True` in CI, which raises an error at the recomp
 65536x too large, so almost every step is clipped to a tiny fraction of its size and the model
 hardly learns. When the scale changes, the strength of the clipping changes with it. **Fix:** `scaler.unscale_(opt)` first,
 then clip, then `scaler.step(opt)`. Or move to bf16 and delete the scaler.
+
+<!-- clip clip-runs-before-the-unscale -->
 
 **Pitfall 6 — `self.layers = [block1, block2]`.** A model with a plain Python list of modules
 trained for a week. The list's parameters were never in `model.parameters()`, so the optimizer
@@ -1986,9 +1989,9 @@ A view must be describable as a `(sizes, strides, offset)` triple over the *exis
 Both disable gradient recording. `inference_mode` goes further: it turns off the version counter and view metadata that `no_grad` still maintains in case you later want to record, which makes it measurably faster. The price is that its outputs are marked `is_inference() == True` forever, and 2.14 enforces that with hard errors — `Inference tensors cannot be saved for backward`, `Inplace update to inference tensor outside InferenceMode is not allowed`, and `Setting requires_grad=True on inference tensor outside InferenceMode is not allowed`. The escape hatch is `.clone()`, which produces a normal tensor. Use `inference_mode` in a serving process; use `no_grad` in a validation loop inside a training script, where an output might legitimately flow into an EMA update, a distillation target or a metric that calls backward.
 
 **Q: Your training OOMs at step 900 after running fine. What is the most likely cause?**
-**Short:** Something is holding tensors that still carry a `grad_fn`, so every retained loss pins that step's entire activation graph.
+**Short:** Something keeps tensors from every step alive: stored outputs, or losses that still hold a graph that no backward() has freed.
 
-A steady-state training loop has a flat memory profile — if it grows, something accumulates. The canonical version is `losses.append(loss)` in a Python list: the loss tensor holds a `grad_fn`, that node holds references to every activation saved for backward, and hundreds of megabytes per step never get freed. The same bug appears as a forward hook storing undetached outputs, a metric object doing `self.total += loss`, or `create_graph=True` left in from a gradient-penalty experiment. Diagnose with `torch.cuda.memory._record_memory_history()` plus `_dump_snapshot()` and sort live blocks by age — anything allocated at step 1 and alive at step 900 is your leak, and the snapshot carries the allocating Python stack. Fix with `.item()` or `.detach()`.
+A steady-state training loop has a flat memory profile — if it grows, something accumulates. Look for a list, dictionary or metric object that gains an entry each step. A forward hook storing outputs keeps those tensors themselves. A loss or output that never goes through `backward()`, such as one from an evaluation step without `no_grad`, keeps its graph and every activation saved in it. A loss that did go through `backward()` has already released its saved tensors, so storing it costs only the graph's node objects, which is slow growth and still worth removing. `create_graph=True` left in from a gradient-penalty experiment is another source. Diagnose with `torch.cuda.memory._record_memory_history()` plus `_dump_snapshot()` and sort live blocks by age — anything allocated at step 1 and alive at step 900 is your leak, and the snapshot carries the allocating Python stack. Fix with `.item()`, `.detach()` or `no_grad`.
 
 **Q: Why does `nvidia-smi` show 40 GB when `torch.cuda.memory_allocated()` says 12 GB?**
 **Short:** Those are three different numbers: live tensors, the caching allocator's total reservation, and the whole process including the CUDA context and library workspaces.

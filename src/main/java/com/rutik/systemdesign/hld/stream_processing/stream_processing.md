@@ -79,6 +79,8 @@ A window is how an unbounded stream gets carved into finite pieces small enough 
 
 This merge requirement is why session-window state per key is not just "a running aggregate" the way a tumbling window's is — it must track the full set of that key's currently open, not-yet-merged provisional sessions, merging them as new or late events arrive. That extra bookkeeping is also why session windows are the shape most exposed to the unbounded-growth pitfall in §10: every provisional session is live state until its own gap elapses, and a key that never stops generating events inside the gap never closes any of them.
 
+<!-- clip late-event-joins-two-visits -->
+
 ### 4.2 Watermarks and Allowed Lateness
 
 A **watermark** is a moving marker on the event-time axis representing the engine's claim: *"I do not expect to see an event with an event-time earlier than this, from here on."* The common formula: `watermark = max(event-time seen so far) − out-of-orderness bound`. A window `[t, t+size)` is considered **closed** once the watermark passes `t+size`. The bound is the deliberate slack built into that claim — the longer it is, the more out-of-order arrival and delivery delay the window tolerates before closing, at the direct cost of the window taking that much longer to produce any answer at all.

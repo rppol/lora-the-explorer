@@ -395,6 +395,8 @@ resubmission scan reads past them. Either schedule
 every incomplete row on each instance at startup, so with three replicas the same row can be
 picked up three times; the reference docs advise against it for multi-instance deployments.
 
+<!-- clip three-replicas-republish-one-row -->
+
 **Completion timing** (`spring.modulith.events.completion`, since 2.2). The mode sets what
 happens to the row. This property sets when it happens for a transactional listener:
 

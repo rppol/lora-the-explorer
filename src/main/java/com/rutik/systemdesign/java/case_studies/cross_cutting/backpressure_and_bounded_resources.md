@@ -467,10 +467,10 @@ manifests as a *consumer group* problem. Suppose each consumer instance handles 
 msgs/s and each message triggers a 50 ms DB write. Little's Law: L = 2000 × 0.050 = 100
 concurrent writes. Run that against HikariCP's default `maximumPoolSize` of 10 and 90
 records' worth of work is queued at the pool at any instant. With the default
-`connectionTimeout` of 30 s, that queueing is invisible as an error — it just inflates
-per-record latency until the processing loop stops calling `poll()` inside
-`max.poll.interval.ms`, at which point the broker declares the consumer dead and rebalances
-the group. The rebalance then redistributes the same load onto fewer working consumers and
+`connectionTimeout` of 30 s, that queueing is invisible as an error — it inflates
+per-record latency and consumer lag grows. If latency grows until one batch of
+`max.poll.records` (500) is not done inside `max.poll.interval.ms` (5 minutes), the consumer
+leaves the group and the group rebalances. The rebalance then redistributes the same load onto fewer working consumers and
 the failure accelerates. Two independent fixes are needed: size the pool from Little's Law,
 and drop `connectionTimeout` to a value (250 ms is HikariCP's floor; 1-2 s is typical) that
 turns pool exhaustion into a visible exception rather than latency.
@@ -491,8 +491,8 @@ Pitfall 6.
 ### Apache Kafka — consumer-side backpressure via `poll()` delay
 
 Kafka implements backpressure by having consumers control their own fetch rate: if the consumer
-does not call `poll()` within `max.poll.interval.ms` (default 5 minutes), the broker considers
-it dead and triggers a rebalance. Application-level backpressure: if the processing queue is
+does not call `poll()` within `max.poll.interval.ms` (default 5 minutes), it leaves the group
+and the group rebalances. Application-level backpressure: if the processing queue is
 full, delay calling `poll()` — this stops fetching new batches while the existing ones are
 processed. The broker retains uncommitted messages and serves them on the next `poll()`.
 This is how Kafka implements cooperative pull-based backpressure without any protocol-level
@@ -761,8 +761,8 @@ is bounded and errors are preferable to indefinite waits.
 
 **Q7. How does Kafka implement consumer-side backpressure without a protocol-level flow control?**
 Kafka uses a pull-based model: consumers call `poll(timeout)` to fetch records. If the consumer
-does not call `poll()` within `max.poll.interval.ms`, the broker marks it dead and triggers
-rebalance. Application-level backpressure is implemented by delaying the next `poll()` call:
+does not call `poll()` within `max.poll.interval.ms`, it leaves the group and the group
+rebalances. Application-level backpressure is implemented by delaying the next `poll()` call:
 if the processing buffer is full, the consumer simply waits before calling `poll()` — no new
 records are fetched, and the broker retains them (up to `retention.ms`). This is preferable to
 a push model for high-throughput topics because the consumer controls its own rate. The

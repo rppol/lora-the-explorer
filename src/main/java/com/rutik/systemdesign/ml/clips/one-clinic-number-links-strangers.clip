@@ -1,0 +1,75 @@
+# A shared phone number: why suggest nothing?
+writer ml-z4
+page ml/case_studies/design_people_you_may_know.md
+stage 36 46 10
+example 1 2 6 the people of this drawing, and a friend number held by 2 phones
+a users 6,4 blue h=28
+an text 6,7.2 "Ann"
+b users 30,4 blue h=28
+bn text 30,7.2 "Bo"
+f cells 18,9 teal "friend" side=70 tall=24
+fn text 18,12 "in 2 phones"
+c cells 18,18 red "clinic" side=70 tall=24
+cn text 18,15.2 "a number in 340 phones"
+p0 users 4,23 purple h=22
+p1 users 10,27 purple h=22
+p2 users 10,33 purple h=22
+p3 users 26,33 purple h=22
+p4 users 26,27 purple h=22
+p5 users 32,23 purple h=22
+p1n text 5.5,27 "patient"
+p4n text 30.5,27 "patient"
+G server 18,27 gold hidden h=28
+gt text 18,37 ""
+r1 text 18,40.4 ""
+r2 text 18,43.6 ""
+link a f
+link f b
+
+> Ann and Bo both have a friend's number. "You may know each other." Fine.
+quote shared phone contact
+link a b "suggest"
+set r1 "a friend in common: fine"
+
+> Another number sits in the phones of 340 people. It is a clinic.
+quote clinic = [Signal("contact", "phone:9f2c", via_fan_in=340
+set r1 ""
+link p0 c
+link p1 c
+link p2 c
+link p3 c
+link p4 c
+link p5 c
+set r1 "6 of the 340 are drawn"
+
+> So any two of these strangers look linked, such as these two patients.
+quote links strangers who share nothing else
+link p1 p4
+set r2 "patient and patient look linked"
+
+> Without a gate, one patient is suggested to another. Both learn a secret.
+quote the suggestion itself reveals that link
+send p4 p1 "know?" red
+then paint p1 red
+then send p1 p4 "know?" red
+then paint p4 red
+set r2 "each now knows: the other is a patient"
+
+> Start again with a gate. It finds 340 holders and no other link.
+quote def gate(signals: list[Signal], hub_fan_in: int = 50) -> bool:
+quote A candidate needs at least one signal
+unlink p1 p4
+paint p1 purple
+paint p4 purple
+set r2 ""
+show G
+set gt "gate"
+send c G "!" red
+then set gt "gate: 340 is over the limit of 50"
+
+> The patient suggestion is dropped. Ann and Bo, by a friend, still pass.
+quote assert not gate(clinic)                                  # suppressed
+quote signal that is not a high-fan-in contact or location
+send p1 G "?" gold
+then set gt "gate: stopped here"
+then set r2 "dropped: patients. kept: Ann and Bo"

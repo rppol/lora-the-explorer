@@ -115,6 +115,16 @@ test("words above a sloping line stand clear of it, also in a taller font box", 
   assert.ok(Math.min(line(x - 18), line(x + 18)) - y > 3, "the line runs through the foot of the word");
 });
 
+test("paint on a whole row reaches every cell", async () => {
+  assert.equal(await faults(GOOD.replace("paint k[2] gold\nexpect 1", "paint k gold\nexpect 3")), "");
+});
+
+test("paint changes the colour of a text, and a text that is not painted stays as it was", async () => {
+  const add = GOOD.replace('a server 1,2 "A"', 'a server 1,2 "A"\nn text 2,1.8 "new"'), at = (clip) => clip.svg.match(/<text[^>]*>new</)[0];
+  assert.match(at((await buildClip(app.page, add.replace("paint k[2] gold", "paint k[2] gold\npaint n gold"))).clip), /fill="currentColor"/);
+  assert.doesNotMatch(at((await buildClip(app.page, add)).clip), /currentColor/);
+});
+
 test("a plot has a tick at 0 when it starts below 0", async () => {
   const { clip } = await buildClip(app.page, GOOD.replace('a server 1,2 "A"', 'a server 1,2 "A"\nP plot 2,1.8 w=90 h=40 x=-1.5..1.5 y=0..1 tick=1'));
   assert.equal(clip.svg.match(/v5/g).length, 3);

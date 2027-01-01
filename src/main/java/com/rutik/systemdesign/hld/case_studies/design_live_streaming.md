@@ -214,7 +214,7 @@ public final class IngestFailoverMonitor {
 
 ### (b) Real-Time Transcode Ladder Under a Live Clock — Broken, Then Fixed
 
-[`./design_netflix.md`](./design_netflix.md) §4 encodes a title once, offline, with as much compute as the quality target demands — a 2-hour movie can spend hours in the encoding farm because nobody is waiting on any specific frame. A live transcode job has **no such luxury**: frame N must be encoded, packaged, and published before frame N's position in the live clock passes, or the stream's advertised latency drifts upward with no way to catch back up short of restarting the encode.
+[`./design_netflix.md`](./design_netflix.md) §4 encodes a title once, offline, with as much compute as the quality target demands — a 2-hour movie can spend hours in the encoding farm because nobody is waiting on any specific frame. A live transcode job has **no such luxury**: frame N must be encoded, packaged, and published before frame N's position in the live clock passes, or the stream's advertised latency drifts upward and it comes back only if the encoder then runs faster than the frames arrive.
 
 ***Broken:*** an unbounded work queue between frame capture and the encoder looks correct under normal load and fails silently under a codec-heavy scene or a transient CPU contention spike:
 
@@ -236,7 +236,9 @@ public final class LiveTranscodeWorkerBroken {
 }
 ```
 
-The failure mode is silent because every frame still gets encoded, correctly, in order — the bug is not a crash or a dropped frame, it's a **latency drift with no ceiling**. A scene that briefly needs more encode time than a frame interval allows pushes the queue's tail further behind the live clock; unlike a VOD job where "it took 10% longer" is invisible to anyone, here every frame that leaves the queue late makes the *entire downstream pipeline* — packaging, CDN publish, viewer playback — that much further behind the actual live moment, and the gap only grows, because nothing in this code path ever catches up on its own.
+The failure mode is silent because every frame still gets encoded, correctly, in order — the bug is not a crash or a dropped frame, it's a **latency drift with no ceiling**. A scene that briefly needs more encode time than a frame interval allows pushes the queue's tail further behind the live clock; unlike a VOD job where "it took 10% longer" is invisible to anyone, here every frame that leaves the queue late makes the *entire downstream pipeline* — packaging, CDN publish, viewer playback — that much further behind the actual live moment, and the gap shrinks only while the encoder runs faster than frames arrive. Nothing in this code path limits it.
+
+<!-- clip live-queue-falls-behind -->
 
 ***Fixed:*** bound the queue and make staleness an explicit, checked condition, so the system sheds load instead of drifting:
 

@@ -253,6 +253,8 @@ assert time.monotonic() - start >= 0.9           # the page waited for d
 
 `tmax` is the time the exchange allows "including Internet latency". Send the bidder the time that *remains*, and keep a few milliseconds to run the auction. If the exchange spent 30 ms before the fan-out, `tmax` is smaller for this request.
 
+<!-- clip auction-ends-without-the-slow-one -->
+
 Cancelling the wait protects this auction. Three more limits protect the next ones:
 
 - **A limit on open requests per bidder.** At 200,000 requests per second, a bidder that is asked every time and hangs for 120 ms holds 24,000 open requests. When its limit is full, skip it at once. This is the bulkhead of [Resilience Patterns](../resilience_patterns/resilience_patterns.md).

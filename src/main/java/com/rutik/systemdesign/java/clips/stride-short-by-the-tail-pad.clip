@@ -1,0 +1,97 @@
+# The first struct reads right. Why not the next ones?
+writer java-z3
+page java/foreign_function_and_memory_api/foreign_function_and_memory_api.md
+stage 3.6 33 10
+example 12 16 a struct of a double and an int: 12 bytes of fields, 16 bytes in C
+example 0 1 2 3 three records and the first byte
+example 24 32 the third element at a step of 12 and of 16
+example 0 8 16 24 32 the byte numbers under the memory boxes
+math 16 - 12 = 4
+math 32 - 24 = 8
+x value 3.7,24 red hidden "error"
+y value 3.7,28 orange hidden "junk"
+a text 1.12,3 "record 0"
+b text 2.24,3 "record 1"
+c text 3.36,3 "record 2"
+M cells 2.3,6 grey hidden "dbl dbl int _ dbl dbl int _ dbl dbl int _" side=25 tall=30
+mt text 2.3,11 "1 box = 4 bytes, a dbl takes 2, empty = padding"
+p0 text 0.7,8.7 "0"
+p1 text 1.28,8.7 "8"
+p2 text 1.86,8.7 "16"
+p3 text 2.44,8.7 "24"
+p4 text 3.02,8.7 "32"
+J cells 1,14 blue hidden "dbl dbl int" side=25 tall=30
+P cells 1.58,14 grey hidden "_" side=25 tall=30
+jt text 2.3,18 ""
+s1 text 2.3,21.5 ""
+s2 text 2.3,24 ""
+s3 text 2.3,28 ""
+
+> C writes 3 records of a double and an int. Each ends with 4 bytes of padding.
+quote the stride is `sizeof`, not the sum of the field sizes
+show M
+then paint M[0..2] purple
+paint M[4..6] purple
+paint M[8..10] purple
+expect 9 M purple
+
+> Java lays a 12-byte frame on record 0, without the padding. All fields fit.
+quote while element 0 reads perfectly
+show J
+set jt "Java frame at byte 0"
+then paint J[0..2] green
+set s1 "record 0: right"
+expect 3 J green
+
+> The frame moves 12 bytes. Record 1 starts at byte 16: it lands 4 bytes early.
+quote a stride added up by hand without it places later elements too early
+paint J[0..2] blue
+set jt "Java frame at byte 12"
+move J 1.87,14
+then paint J[0..2] orange
+set s2 "record 1: 4 bytes early"
+
+> A double must start at a multiple of 8, and 12 is not one: Java throws.
+quote a misaligned read throws
+example 8 the alignment of a double
+paint J[0..2] red
+show x
+then set s2 "record 1: 4 bytes early, read throws"
+expect 3 J red
+
+> Ask for record 2, at byte 24. It is aligned, so wrong bytes come back.
+quote a read that happens to be aligned returns wrong bytes
+paint J[0..2] blue
+set jt "Java frame at byte 24"
+move J 2.74,14
+then paint J[0..2] orange
+show y
+then set s3 "record 2: 8 bytes early, no error"
+expect 3 J orange
+
+> Start again with the padding in the layout: one element is now 16 bytes.
+quote the stride is `sizeof`, not the sum of the field sizes
+set s1 ""
+set s2 ""
+set s3 ""
+hide x+y
+paint J[0..2] blue
+move J 1,14
+set jt "Java frame at byte 0"
+then show P
+then set s1 "layout with paddingLayout(4): 16 bytes"
+
+> The frame steps 16 bytes and lands on each record.
+quote the Java side must add `MemoryLayout.paddingLayout(4)` at the end
+paint J[0..2] green
+then set s2 "byte 0: right"
+then move J 2.16,14
+move P 2.74,14
+set jt "Java frame at byte 16"
+then set s2 "bytes 0 and 16: right"
+then move J 3.32,14
+move P 3.9,14
+set jt "Java frame at byte 32"
+then set s2 "bytes 0, 16 and 32: all right"
+set s3 "without it: error at 12, junk at 24"
+expect 3 J green

@@ -1,0 +1,110 @@
+# Schema versions: can three safe changes break an old reader?
+writer backend-z1
+page backend/api_contracts_and_schema_governance/api_contracts_and_schema_governance.md
+stage 36 24.2 10
+V1 cells 4.5,4 blue below "city|_" side=70 tall=22 "version 1"
+V2 cells 13.5,4 blue hidden below "city|zip" side=70 tall=22 "version 2"
+V3 cells 22.5,4 blue hidden below "city*|zip" side=70 tall=22 "version 3"
+V4 cells 31.5,4 blue hidden below "_|zip" side=70 tall=22 "version 4"
+lg text 18,21.8 "* has a default. Below a version: what its reader reads"
+k1 cells 4.5,10 grey hidden "_" side=70 tall=20
+k2 cells 13.5,10 grey hidden "_" side=70 tall=20
+k3 cells 22.5,10 grey hidden "_" side=70 tall=20
+k4 cells 31.5,10 grey hidden "_" side=70 tall=20
+q text 13.5,12.6 blue hidden "data"
+R server 8,16 blue h=30
+rt text 8,18.4 "reader, still on v1"
+rn text 8,20 "city: needed, no default"
+G gear 28,16 blue h=30
+gt text 28,18.4 "schema check"
+gm text 28,20 "mode: FORWARD"
+st text 18,23.4 ""
+example 1 2 3 4 version numbers of the example
+
+> A schema changes. One slow reader still uses version 1, which needs city.
+quote a consumer pinned on an
+send V1 R "city" green
+
+> Version 2 adds zip. The check asks: can a v1 reader read v2 data? Yes.
+quote **FORWARD**: a client using the *previous* schema can read data produced under the *new*
+show V2
+then show q
+then move q 4.5,12.6
+then hide q
+show k1
+set k1[0] "v2: ok"
+paint k1[0] green
+
+> Version 3 gives city a default. Can a v2 reader read v3 data? Yes.
+quote Safe changes: add a field, remove a field that had a default.
+show V3
+then move q 22.5,12.6
+then show q
+then move q 13.5,12.6
+then hide q
+show k2
+set k2[0] "v3: ok"
+paint k2[0] green
+
+> Version 4 removes city. The v3 reader has a default for it. Check passed.
+quote remove a field that had a default
+show V4
+then move q 31.5,12.6
+then show q
+then move q 22.5,12.6
+then hide q
+show k3
+set k3[0] "v4: ok"
+paint k3[0] green
+
+> Now v4 data reaches the v1 reader: no city, and no default. It fails.
+quote three small pairwise-compatible changes in
+set q "zip, no city"
+paint q red
+move q 31.5,12.6
+then show q
+then move q 10,12.6
+then fail R
+hide q
+set rn "no city: it fails"
+paint rn red
+
+> Start again. FORWARD_TRANSITIVE checks v4 data against every old version.
+quote check the new schema against *every* previously registered version
+heal R
+set rn "city: needed, no default"
+paint rn blue
+hide k1+k2+k3
+set gm "FORWARD_TRANSITIVE"
+then set q "v4 data"
+paint q blue
+move q 28,14
+then show q
+then move q 22.5,12.6
+then hide q
+show k3
+set k3[0] "v4: ok"
+paint k3[0] green
+
+> The v2 and v1 readers need city and have no default. So v4 is refused.
+quote Without transitivity
+move q 31.5,12.6
+then show q
+then move q 13.5,12.6
+then show k2
+set k2[0] "v4: no"
+paint k2[0] red
+then move q 4.5,12.6
+then show k1
+set k1[0] "v4: no"
+paint k1[0] red
+then hide q
+dim V4
+show k4
+set k4[0] "refused"
+paint k4[0] red
+
+> So check a new version against all old ones, not only the one before it.
+quote against *every* previously registered version, not just the
+set st "one step back: passes. all versions: refused"
+expect 1 k4 red

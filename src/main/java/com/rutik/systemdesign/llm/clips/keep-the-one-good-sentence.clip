@@ -1,0 +1,109 @@
+# CRAG refinement: what if a document is only partly useful?
+writer llm-z1
+page llm/advanced_rag/corrective_rag.md
+stage 1 8.6 50
+pr cells 1,6.9 grey "_" side=320 tall=40 "prompt"
+sc value 0.667,1.05 gold hidden "score 0.68"
+bd text 1.22,1.05 ""
+ev robot 1,1.85 purple h=34 "evaluator"
+x1 cells 0.756,3.6 grey "s1" side=44 tall=26
+x2 cells 0.878,3.6 grey "s2" side=44 tall=26
+x3 cells 1,3.6 grey "s3" side=44 tall=26
+x4 cells 1.122,3.6 grey "s4" side=44 tall=26
+x5 cells 1.244,3.6 grey "s5" side=44 tall=26
+va text 0.667,4.35 ""
+vb text 0.833,4.35 ""
+vc text 1,4.35 ""
+vd text 1.167,4.35 ""
+ve text 1.333,4.35 ""
+bin trash 0.62,5.45 h=34 hidden "thrown away"
+o1 cells 0.689,6.9 green hidden "part" side=44 tall=26
+o2 cells 0.811,6.9 green hidden "part" side=44 tall=26
+note text 1,8.2 ""
+cut text 1,2.75 ""
+od files 0.64,5.7 h=30 hidden "other docs"
+
+> A document scores 0.68: between 0.3 and 0.7, which CRAG calls ambiguous.
+quote 0.68 in (0.30, 0.70]   -> ambiguous   -> sentence-level refine
+example 1 2 3 4 5 the sentences of this document
+show sc from ev
+then set bd "ambiguous: 0.3 to 0.7"
+paint x1[0]+x2[0]+x3[0]+x4[0]+x5[0] gold
+
+> Used whole, all 5 sentences reach the prompt, and 4 of them only distract.
+quote irrelevant two-thirds becomes distractor tokens in the prompt
+example 4 of the five sentences do not help
+move x1 0.756,6.9
+move x2 0.878,6.9
+move x3 1,6.9
+move x4 1.122,6.9
+move x5 1.244,6.9
+then paint x3[0] green
+paint x1[0]+x2[0]+x4[0]+x5[0] red
+
+> Go back. Thrown away instead, the one sentence with the answer is lost too.
+quote throw it away (you lose the one paragraph that answered the question)
+move x1 0.756,3.6
+move x2 0.878,3.6
+move x3 1,3.6
+move x4 1.122,3.6
+move x5 1.244,3.6
+show bin
+then move x1 0.62,5.45
+move x2 0.62,5.45
+move x3 0.62,5.45
+move x4 0.62,5.45
+move x5 0.62,5.45
+then hide x1+x2+x3+x4+x5
+
+> Start again. The document is split into its sentences, and they move apart.
+quote on sentence-level chunks of the document
+hide bin
+move x1 0.756,3.6
+move x2 0.878,3.6
+move x3 1,3.6
+move x4 1.122,3.6
+move x5 1.244,3.6
+paint x1[0]+x2[0]+x3[0]+x4[0]+x5[0] grey
+then show x1+x2+x3+x4+x5
+then move x1 0.667,3.6
+move x2 0.833,3.6
+move x3 1,3.6
+move x4 1.167,3.6
+move x5 1.333,3.6
+
+> The same evaluator scores each sentence on its own.
+quote Use the relevance evaluator on sentence-level chunks of the document
+example 0.1 0.2 0.9 scores of the sentences in this example
+send x1+x2+x3+x4+x5 ev "?" blue
+link ev x1+x2+x3+x4+x5 "" plain
+then send ev x1+x2+x3+x4+x5
+then set va "0.1"
+set vb "0.2"
+set vc "0.9"
+set vd "0.2"
+set ve "0.1"
+
+> In this example the cut is 0.5. Lower sentences drop out, and one is left.
+quote Keep only sentences with score > threshold
+example 0.5 the sentence cut in this example
+unlink ev x1+x2+x3+x4+x5
+move x1 0.667,4.9
+move x2 0.833,4.9
+move x4 1.167,4.9
+move x5 1.333,4.9
+paint x3[0] green
+set va+vb+vd+ve ""
+set cut "cut: 0.5"
+then dim x1+x2+x4+x5
+expect 1 x3 green
+
+> It joins the good parts of other documents, and only those reach the prompt.
+quote Combine selected sentences into refined context
+set vc ""
+set cut ""
+show od
+then show o1+o2 from od
+hide x1+x2+x4+x5
+then move x3 1.3,6.9
+then set note "from this document: 1 of 5 sentences"

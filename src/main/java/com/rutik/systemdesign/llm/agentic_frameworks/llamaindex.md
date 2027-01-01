@@ -309,9 +309,11 @@ retriever = AutoMergingRetriever(
     base_retriever,
     storage_context,
     verbose=True,
-    simple_ratio_thresh=0.4  # merge if 40% of parent's children are retrieved
+    simple_ratio_thresh=0.4  # merge if more than 40% of parent's children are retrieved
 )
 ```
+
+<!-- clip leaf-hits-collapse-into-the-parent -->
 
 ### Sub-Question Query Engine
 

@@ -602,6 +602,8 @@ challenge," so previously granted permissions survive. A client that requests on
 challenged scope thrashes between two operations, each stripping the other's grant. On the
 status codes and why 401 here is a slow loop that looks like a broken login, see §11.
 
+<!-- clip each-step-up-drops-the-last-grant -->
+
 ### 4.7 There Is No Session: Stateful Tools Need Handles
 
 MCP has no protocol-level session — "a server cannot rely on implicit per-connection state to

@@ -547,6 +547,8 @@ Mispricing at $30 instead of $22.50 keeps 95.3% of profit (`1.6 x (30 / 22.5)^-1
 
 ### 4.7 The Price Safety Layer — step caps, rate limits, kill switch
 
+<!-- clip two-bots-run-the-price-away -->
+
 The optimizer proposes; a separate, deliberately simple layer disposes. The layer never calls a model, so a model bug cannot disable it.
 
 ```python
@@ -778,6 +780,8 @@ stateDiagram-v2
 **Pitfall 5: Not accounting for inventory dynamics.** A fashion retailer deployed a revenue-maximizing pricing model without inventory awareness. The model priced slow-moving inventory at high prices (it predicted high demand because similar items had sold well at those prices). By end of season, 40% of slow-moving inventory remained unsold and had to be liquidated at 30% of cost. The fix: add days-of-supply as a feature and shift the objective to "sell-through prioritization" when days_of_supply < 30 and season_days_remaining < 45. This automatic markdown trigger eliminated 60% of end-of-season liquidation.
 
 **Pitfall 6: A competitor feed that reported prices in cents.** A home-goods retailer's competitor-price vendor changed one marketplace's feed from dollars to cents without notice. The competitor band (±20% of the median competitor price, §1) suddenly centred on $1,999 for a $19.99 kettle, so its lower bound ($1,599) sat above the brand ceiling. §4.2's `optimize_price` treats `lower > upper` as infeasible and returns the floor price, so the optimizer proposed cost-plus-minimum-margin prices for 4,200 SKUs in one cycle. The guard's step cap held each change to 8% and 3 changes a day, so prices fell about 22% (`1 - 0.92^3 = 0.22`) before the "more than 10% of SKUs moved by over 5%" alert (§8) paged on-call 40 minutes in. Impact (illustrative): about $140k of gross margin given away over 6 hours, plus two SKUs that sold out at near-cost prices. Without the step cap the same feed error would have moved every affected price to its floor in one cycle. Fix: validate every competitor price against the SKU's trailing 30-day median and reject values more than 5x away; freeze the competitor feature, not the optimizer, when more than 2% of a feed fails validation; and change the infeasible-bounds fallback from "floor price" to "keep the current price and alert", because an infeasible constraint set is a data problem, not a pricing decision.
+
+<!-- clip bad-feed-walks-price-to-floor -->
 
 **Pitfall 7: Optimizing on a naive elasticity.** A grocery-delivery company fit elasticities by regressing weekly sales on weekly price across 18 months of history. Promotions had been scheduled into high-demand weeks, so the estimated elasticity for 30% of SKUs was between -0.4 and -0.9 (the §4.5 bias). The optimizer, seeing inelastic demand, pushed those SKUs to their ceilings; basket size fell because shoppers left for a competitor for the whole order, not just the repriced items. Impact (illustrative): a 2.1% drop in orders over 3 weeks before the switchback test read out, on a business doing $40M of orders a month, about $0.6M of order value (`$40M x 21/30 x 2.1%`). Fix: exploration-based elasticities (Decision 6), the `e > -1.1` exclusion rule (§4.6), and order count as a guardrail metric in every pricing test.
 

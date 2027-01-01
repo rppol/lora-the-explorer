@@ -273,6 +273,8 @@ shortcut: with 2 pods, each pod makes a different key under the same `kid`, and 
 signed on pod-1 fails against a JWKS fetched from pod-2. In production, load the key pairs
 from Vault or a keystore that every pod reads.
 
+<!-- clip two-pods-two-keys-one-name -->
+
 ### 4.4 Broken Pattern: Storing Authorization Codes In-Memory
 
 ```java

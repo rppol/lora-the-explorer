@@ -289,6 +289,8 @@ Two constants in this snippet interact, and the interaction is where the bugs li
 
 **Why fail-closed is still right.** The default could have been `True`, which would keep the agent moving, and it would be wrong: an unattended agent would then execute `charge_card` and `delete_file` with nobody watching, which is the exact scenario approval gates exist to prevent. The correct fix is not to flip the default but to distinguish the two cases in the return value — a denial and a timeout should reach the agent as different tool results, so it can re-plan around a real "no" but retry or escalate on silence. As written, the agent cannot tell them apart, and the Approval Gate Flow diagram's "agent re-plans" branch fires on both.
 
+<!-- clip gate-timeouts-become-refusals -->
+
 ### Detached Runs: the Same Patterns With Nobody Watching
 
 Every pattern above assumes a user is looking at the screen. Production agents increasingly
@@ -456,6 +458,8 @@ elif block.type == "text":
 ```
 
 The model ID swap passes every functional test because no request errors and the final answer is unchanged. Only the user sees the difference: a spinner with no narration for the whole tool loop. Test that the UI renders a supplied progress event and continues when a tool call has no progress event. Check the migration guide for changes to the response format.
+
+<!-- clip progress-goes-silent-after-model-swap -->
 
 ---
 

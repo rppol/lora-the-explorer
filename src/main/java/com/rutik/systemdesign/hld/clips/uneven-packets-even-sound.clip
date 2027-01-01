@@ -1,0 +1,128 @@
+# Jitter buffer: a short wait makes uneven sound packets even
+writer hld-z8
+page hld/case_studies/design_video_conferencing.md
+stage 3.6 40 10
+h text 2.3,2 "1 box = 20 ms of time, the number is the packet"
+sl text 0.62,6.5 left "sent, one each 20 ms"
+S cells 2.3,9.5 grey "_ _ _ _ _ _ _ _ _ _" side=30 tall=24
+al text 0.62,22 left "arrived at the receiver"
+A cells 2.3,18.5 grey "_ _ _ _ _ _ _ _ _ _" side=30 tall=24
+pl text 0.62,25 left "played"
+P cells 2.3,27.5 grey "_ _ _ _ _ _ _ _ _ _" side=30 tall=24
+wv value 2.3,34 gold "wait: 0 ms"
+r text 2.3,38.5 ""
+example 0 1 2 3 4 5 6 7 8 9 10 numbers of the packets and boxes in this drawing
+example 20 40 60 waits inside the 20 to 60 ms of the page
+
+> The sender sends a packet of sound each 20 ms, at an even pace.
+quote one 20 ms audio frame
+set S[0] "1"
+paint S[0] blue
+then set S[1] "2"
+paint S[1] blue
+then set S[2] "3"
+paint S[2] blue
+then set S[3] "4"
+paint S[3] blue
+then set S[4] "5"
+paint S[4] blue
+
+> The network holds some longer than others: 3 comes one box late.
+quote it grows when packet arrival times vary
+send S[0] A[0] "" blue
+then set A[0] "1"
+paint A[0] blue
+then send S[1] A[1] "" blue
+then set A[1] "2"
+paint A[1] blue
+then send S[2] A[3] "" blue
+then set A[3] "3"
+paint A[3] blue
+then send S[3] A[4] "" blue
+then set A[4] "4"
+paint A[4] blue
+then send S[4] A[5] "" blue
+then set A[5] "5"
+paint A[5] blue
+expect 5 A blue
+
+> Played at once, the sound has a gap where 3 was due.
+quote Receiver jitter buffer (adaptive)
+set P[0] "1"
+paint P[0] green
+then set P[1] "2"
+paint P[1] green
+then paint P[2] red
+then set P[3] "3"
+paint P[3] green
+then set P[4] "4"
+paint P[4] green
+then set P[5] "5"
+paint P[5] green
+expect 1 P red
+
+> Start again. The receiver holds each packet: play 40 ms after it was sent.
+quote | Receiver jitter buffer (adaptive) | 20-60 ms |
+set P[0..5] ""
+paint P[0..5] grey
+set wv "wait: 40 ms"
+then set P[2] "1"
+paint P[2] green
+then set P[3] "2"
+paint P[3] green
+
+> The late packet 3 is still here before its turn. The sound has no gap.
+quote The jitter buffer is the one stage the system tunes at run time
+set P[4] "3"
+paint P[4] green
+then set P[5] "4"
+paint P[5] green
+then set P[6] "5"
+paint P[6] green
+expect 5 P green
+
+> Restless line: 7 comes 3 boxes late, misses its turn, and the wait grows.
+quote it grows when packet arrival times vary
+set S[5] "6"
+paint S[5] blue
+set S[6] "7"
+paint S[6] blue
+then send S[5] A[6] "" blue
+then set A[6] "6"
+paint A[6] blue
+set P[7] "6"
+paint P[7] green
+then send S[6] A[9] "" blue
+set P[8] ""
+paint P[8] red
+then set A[9] "7"
+paint A[9] blue
+then set wv "wait: 60 ms"
+paint wv orange
+then set P[9] "7"
+paint P[9] green
+expect 1 P red
+
+> Later the line is calm. The wait shrinks, and people hear each other sooner.
+quote shrinks when they settle
+set S[0..9] ""
+paint S[0..9] grey
+set A[0..9] ""
+paint A[0..9] grey
+set P[0..9] ""
+paint P[0..9] grey
+set wv "wait: 20 ms"
+paint wv green
+then set S[0] "8"
+paint S[0] blue
+set A[0] "8"
+paint A[0] blue
+then set P[1] "8"
+paint P[1] green
+set S[1] "9"
+paint S[1] blue
+set A[1] "9"
+paint A[1] blue
+then set P[2] "9"
+paint P[2] green
+set r "the wait follows the line: here 20 to 60 ms"

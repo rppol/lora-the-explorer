@@ -1,0 +1,84 @@
+# Human approval: a saved workflow survives a restart
+writer llm-z3
+page llm/agentic_frameworks/microsoft_agent_framework.md
+stage 4 36 10
+W cells 2.4444,6 grey "read check approve notify" side=78 tall=28
+P server 1.1111,15 blue "process" ""
+mem cells 2.2222,15 grey "_" side=86 tall=30 "its memory"
+S cells 3.7778,15 grey hidden "_" side=96 tall=30 "saved state"
+H user 2.4444,28 orange h=32 "person" ""
+doc value 1.14,2.4 orange "document"
+example 1 2 3 4 the numbers of the steps of the workflow
+l text 2.4444,34 ""
+
+> A document moves through the steps and stops at approval: a person must say yes.
+quote roughly 9% of documents required human sign-off
+move doc 2.01,2.4
+paint W[0] green
+then move doc 2.88,2.4
+paint W[1] green
+then paint W[2] gold
+
+> The process holds the document in its memory and waits for the answer.
+quote a blocking wait inside a long-running process
+move doc 2.2222,15
+then send mem H "approve?" gold
+
+> A new version is deployed. The process restarts, and the document is gone.
+quote a deployment restart during a pending approval silently dropped that document's progress
+fail P
+set P "restart"
+hide doc
+set mem[0] "gone"
+paint mem[0] red
+
+> The yes comes later, and nobody is waiting for it.
+quote requiring manual reprocessing
+heal P
+set P ""
+send H mem "yes" orange
+then set l "dropped: a person must redo it"
+
+> Start again. Now the workflow saves its state after each step.
+quote With `checkpoint_storage=` on the `Workflow`
+set l ""
+set mem[0] ""
+paint mem[0] grey
+paint W[0..2] grey
+move doc 1.14,2.4
+show S
+then show doc
+then move doc 2.01,2.4
+paint W[0] green
+then send W[0] S "save"
+then set S[0] "step 1 done"
+paint S[0] green
+then move doc 2.88,2.4
+paint W[1] green
+then send W[1] S "save"
+then set S[0] "step 2 done"
+then paint W[2] gold
+
+> The process restarts during the wait. The saved state stays.
+quote an in-flight approval now survives a restart
+send S H "approve?" gold
+then fail P
+set P "restart"
+hide doc
+expect 1 S green "step 2 done"
+
+> The yes comes. The workflow goes on from the saved state. No step runs twice.
+quote the workflow resumes from the persisted superstep
+heal P
+set P ""
+send H S "yes" green
+then show doc
+paint W[2] green
+then send W[2] S "save"
+then set S[0] "step 3 done"
+then move doc 3.74,2.4
+then paint W[3] green
+then send W[3] S "save"
+then set S[0] "step 4 done"
+then set l "saved: no step twice. not saved: redo by hand"
+expect 4 W green

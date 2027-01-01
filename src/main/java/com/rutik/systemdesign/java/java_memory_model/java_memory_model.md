@@ -234,6 +234,8 @@ volatile long balance = 1_000_000_000L;
 // Never rely on platform-specific behavior; use volatile.
 ```
 
+<!-- clip two-halves-make-a-third-number -->
+
 **Stated plainly.** "A 64-bit value written as two 32-bit halves can be read half-old and half-new, producing a number that neither thread ever wrote — and unlike most race outcomes, the corrupted value can be enormous rather than merely stale."
 
 This is worth walking numerically because it is the one JMM hazard whose damage is visible in the wrong direction: a torn read does not give you a slightly out-of-date balance, it gives you a balance off by billions.

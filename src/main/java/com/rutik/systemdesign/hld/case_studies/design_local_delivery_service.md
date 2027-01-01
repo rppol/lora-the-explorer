@@ -515,6 +515,8 @@ The zone builder adds the DC’s prep time to road travel time and stores the re
 
 When prep time rises, the promise widens; when it crosses the product limit (for example 40 minutes), the **zone controller** shrinks the DC's zone: it removes the outermost ring of cells (the longest travel times) from the published table. Fewer new orders arrive, the queue drains, and the zone grows back. The controller runs every 60 s with hysteresis (shrink at 40 minutes, grow back at 30) so the zone does not flap.
 
+<!-- clip zone-shrinks-when-orders-pile-up -->
+
 ```mermaid
 flowchart LR
     classDef sig  fill:#56b6c2,stroke:#0097a7,color:#1a1a1a

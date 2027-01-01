@@ -133,6 +133,8 @@ flowchart LR
 
 The two rejection points are different species. The quota `403` happens before the pod exists, so no scheduler or autoscaler event ever mentions it; look at the ReplicaSet events. The cloud quota failure happens last, after Karpenter or Cluster Autoscaler has already decided to scale.
 
+<!-- clip quota-refusal-leaves-no-pod -->
+
 ### 5.2 The ceilings, in the order they must be planned
 
 ```mermaid
@@ -471,6 +473,8 @@ How it touches capacity controls:
 
 **Worked example.** A namespace has `requests.cpu: 10` and 9 in use. Pod A's desired CPU goes 2 to 3: the charge becomes max(3 desired, 2 actual, 2 allocated) = 3, usage 10, admitted. Going to 4 would make usage 11 and the resize is rejected. Scaling A back from 3 to 1 does **not** free quota instantly: the charge stays max(1, 3, 3) = 3 until the kubelet actuates the shrink and updates status. Automation that shrinks one pod and grows another in the same breath can be refused on the grow.
 
+<!-- clip shrink-frees-quota-only-when-applied -->
+
 Limits: only CPU and memory; no resize of ephemeral containers or Windows pods; static CPU or memory manager policy pods cannot be resized; a memory decrease is best-effort against OOM kills; resource requests cannot be removed once set. VPA's `InPlaceOrRecreate` mode builds on this and falls back to eviction when the change cannot be applied live.
 
 ### 6.7 Headroom: placeholder pods, Cluster Autoscaler and Karpenter
@@ -804,6 +808,8 @@ spec:
 aws service-quotas request-service-quota-increase --service-code ec2 \
   --quota-code L-1216C47A --desired-value 2400 --region us-east-1
 ```
+
+<!-- clip launch-stops-at-account-quota -->
 
 **Pitfall 6 — Quota set once, never revisited.** A quota is absolute: after the fleet doubles, the tenant's quota is the same, and the per-tenant ceiling is now far below what the cluster can give. Equally, after the fleet shrinks, the sum of quotas exceeds capacity and contention returns. Review the sum of quotas against AZ-safe allocatable every time the node count changes materially.
 

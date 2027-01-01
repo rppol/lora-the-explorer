@@ -180,6 +180,8 @@ fans out widely runs out of pool long before it runs out of depth. The AMR
 code in Section 6.1 walks this same parent-to-child-to-grandchild path one
 refinement level at a time.
 
+<!-- clip pending-launches-fill-the-pool-before-the-depth-limit -->
+
 Best-fit use cases: **AMR** — a coarse grid evaluates a local
 error/refinement criterion per cell and launches a child grid only for cells
 needing finer resolution; **recursive algorithms** — GPU quicksort launches

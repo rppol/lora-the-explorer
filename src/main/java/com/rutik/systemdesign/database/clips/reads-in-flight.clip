@@ -1,0 +1,112 @@
+# Async I/O: why should the CPU not wait for each page?
+writer database-z2
+page database/postgresql_internals/planner_and_parallel_execution.md
+stage 36 32 10
+example 0 1 2 3 4 four pages and the count of waits in this small example
+C server 18,4 blue h=30 beside "backend" "CPU"
+S cells 8,10 grey "_" side=34 tall=30
+D cells 31,10 grey "_ _ _ _" side=22 tall=20
+dt text 31,12.4 "done"
+x1 cells 9,26 grey "_" side=30 tall=24
+x2 cells 15,26 grey "_" side=30 tall=24
+x3 cells 21,26 grey "_" side=30 tall=24
+x4 cells 27,26 grey "_" side=30 tall=24
+p1 cells 9,26 grey "1" side=30 tall=24
+p2 cells 15,26 grey "2" side=30 tall=24
+p3 cells 21,26 grey "3" side=30 tall=24
+p4 cells 27,26 grey "4" side=30 tall=24
+kt text 18,28.8 "disk"
+K server 12,17 purple hidden h=28 "" ""
+Kn text 6,17 hidden "I/O workers"
+wk text 8,12.4 "in work"
+w text 31,21 "waits: 0"
+g text 18,31 "orange: the CPU waits, green: page done"
+
+> A scan reads 4 pages. The CPU can only work on a page that is in memory.
+quote a backend performing a sequential scan
+expect 4 p1+p2+p3+p4 grey
+
+> One read at a time: ask for page 1, then wait. The CPU has nothing to do.
+quote issues one blocking read, waits for it, processes the page, then issues the next
+send C x1 "read 1"
+then paint C orange
+set w "waits: 1"
+then move p1 8,10
+then paint C blue
+then paint p1[0] green
+then move p1 D[0]
+
+> Only now it asks for page 2, and waits again.
+quote issues one blocking read, waits for it, processes the page, then issues the next
+send C x2 "read 2"
+then paint C orange
+set w "waits: 2"
+then move p2 8,10
+then paint C blue
+then paint p2[0] green
+then move p2 D[1]
+
+> Page 3 is the same: ask, wait, work.
+quote I/O and CPU never overlap within that backend
+send C x3 "read 3"
+then paint C orange
+set w "waits: 3"
+then move p3 8,10
+then paint C blue
+paint p3[0] green
+then move p3 D[2]
+
+> Page 4 too. 4 pages, and the CPU waited 4 times.
+quote I/O and CPU never overlap within that backend
+send C x4 "read 4"
+then paint C orange
+set w "waits: 4"
+then move p4 8,10
+then paint C blue
+paint p4[0] green
+then move p4 D[3]
+expect 4 p1+p2+p3+p4 green
+
+> Start again with I/O workers. The backend asks for all 4 pages at once.
+quote the backend can queue several page-read requests at once and hand them to a pool of background I/O workers
+set w "waits: 0"
+paint p1[0]+p2[0]+p3[0]+p4[0] grey
+move p1 9,26
+move p2 15,26
+move p3 21,26
+move p4 27,26
+then show K+Kn
+send C K "1 2 3 4"
+then send K x1+x2+x3+x4
+
+> The first wait is for page 1. Pages 2, 3 and 4 are already on the way.
+quote the kernel can service multiple reads concurrently while the backend keeps processing pages it already has
+paint C orange
+set w "waits: 1"
+then move p1 8,10
+move p2 18,18
+move p3 22,18
+move p4 26,18
+then paint C blue
+
+> While the CPU works on page 1, the other pages arrive below it.
+quote while the backend keeps processing pages it already has
+paint p1[0] green
+move p2 18,15
+move p3 22,15
+move p4 26,15
+then move p1 D[0]
+
+> Page 2 is there, then 3, then 4. The CPU takes each one and does not wait.
+quote while the backend keeps processing pages it already has
+move p2 8,10
+then paint p2[0] green
+then move p2 D[1]
+then move p3 8,10
+then paint p3[0] green
+then move p3 D[2]
+then move p4 8,10
+then paint p4[0] green
+then move p4 D[3]
+set w "waits: 1, before: 4"
+expect 4 p1+p2+p3+p4 green

@@ -393,6 +393,8 @@ public class ReportService {
 
 ### Pitfall 2: @PreDestroy Not Called for Prototype Beans
 
+<!-- clip prototype-forgotten-after-handover -->
+
 ```java
 // BROKEN ASSUMPTION: expecting @PreDestroy to close resources for prototype beans
 @Component

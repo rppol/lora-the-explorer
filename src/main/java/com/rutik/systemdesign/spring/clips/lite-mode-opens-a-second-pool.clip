@@ -1,0 +1,77 @@
+# Why does @Component give one bean method two pools?
+writer spring-z4
+page spring/spring_configuration/spring_configuration.md
+stage 3.6 47 10
+c text 1.05,2 "container"
+k text 2.5,2 "@Configuration"
+T cells 1.1,13 blue "_" side=90 tall=34 "txManager()"
+x cells 3.35,13 gold "_" side=116 tall=76 "proxy"
+F cells 3.35,13 blue "_" side=90 tall=26 "dataSource()"
+S cells 3.35,26 grey "_" side=90 tall=34 "in the context"
+p1 value 3.35,13 green hidden "pool 1"
+p2 value 3.35,13 red hidden "pool 2"
+D cells 2.3,38 grey "_" side=104 tall=34 "database table"
+r value 2.3,38 orange hidden "a row"
+n text 0.57,43 left ""
+m text 0.57,45.5 left ""
+example 1 2 the two pool numbers, as the ids in the page code
+
+> The container calls dataSource(). A pool is built and put into the context.
+quote return new HikariDataSource();  // created once, stored in context
+send c F "call"
+then show p1
+then move p1 3.35,26
+
+> It calls txManager(), and that method calls dataSource() again.
+quote DataSource ds = dataSource();
+send c T "call"
+then send T x "call"
+
+> A @Configuration class has a proxy here. It answers with the pool that is there.
+quote proxy returns SAME DataSource from context, not new instance
+send x S "get"
+then send S x "pool 1" green
+then send x T "pool 1" green
+expect 1 p1 green "pool 1"
+
+> So both beans use one pool.
+quote dataSource bean (id=1) <--- txManager uses this exact instance
+link T S
+then set n "@Configuration: one pool, used by both"
+
+> Start again with @Component, the lite mode: there is no proxy.
+quote @Component (lite mode — NOT proxied):
+unlink T S
+hide x+p1
+set n ""
+set k "@Component"
+send c F "call"
+then show p1
+move p1 3.35,13
+then move p1 3.35,26
+
+> Now the call runs the method again, and pool 2 opens 10 more connections.
+quote creates a NEW HikariDataSource (id=2, not the bean)
+quote return new HikariDataSource(config);  // opens 10 connections
+send c T "call"
+then send T F "call" red
+then show p2
+then move p2 1.1,26
+then link T p2
+then set n "pool 2: 10 more connections, not a bean"
+expect 1 p2 red "pool 2"
+
+> A transaction starts on pool 2. The code writes a row through pool 1.
+quote writes through pool 1 are not part of the transaction
+send T p2 "begin"
+set m "transaction open on pool 2"
+send S D "write" orange
+then show r
+
+> The rollback goes to pool 2, which never had the write. The row stays.
+quote a rollback does not undo them
+send T p2 "rollback" red
+then paint r red
+set m "red row: written, and not rolled back"
+set n "@Component: 2 pools, @Configuration: 1"
+expect 1 r red "a row"

@@ -512,12 +512,13 @@ inflate the count. Set them with `spring.ai.tools.limits.*` (`max-calls-per-tool
 unlimited) or on `DefaultToolCallingManager.Builder` (`maxCallsPerTool(n)`,
 `maxCallsPerTool(name, n)`, `excludeToolFromLimit(name)`, `maxTotalToolCalls(n)`). An
 excluded tool still counts toward the total. On a breach the manager throws
-`ToolCallLimitExceededException` carrying the partial result already executed, and
-`ToolCallingAdvisor` returns that partial result as the final response. With
+`ToolCallLimitExceededException`, and `ToolCallingAdvisor` turns it into a normal response:
+the text is the limit message and the finish reason is `toolCallLimitExceeded`. With
 `onLimitExceeded(ToolCallLimitBehavior.RETURN_ERROR_RESPONSE)` the manager skips the call
 and returns an error tool response instead, which suits a hand-rolled loop that calls
 `executeToolCalls` directly. An agent that legitimately calls one tool more than 40 times in
-a turn returns a truncated answer after the 2.0.1 upgrade, so raise its limit first.
+a turn gets the limit message instead of an answer after the 2.0.1 upgrade, so raise its
+limit first.
 
 2.0.1 also defaults OpenAI tool `strict` mode to `false`. The schema generator leaves
 optional parameters out of `required`, a shape OpenAI's strict mode rejects with HTTP 400,
@@ -534,6 +535,8 @@ String answer = r.getResult().getOutput().getText();
 // FIXED: go through ChatClient, which carries the ToolCallingAdvisor.
 String answer = chatClient.prompt().user(userMessage).tools(new WeatherTools()).call().content();
 ```
+
+<!-- clip tool-call-comes-back-unrun -->
 
 Two more advisors ship for tool-heavy applications. `ToolSearchToolCallingAdvisor`
 handles the **too many tools** problem: rather than putting every tool schema in the
@@ -891,10 +894,12 @@ LLM calls are slow (hundreds of ms to seconds), non-deterministic, costly per to
 
 Because the loop moved. In Spring AI 1.x, every `ChatModel` implementation — OpenAI, Anthropic, Ollama, DeepSeek, Bedrock, Mistral and the rest — carried its own internal tool-execution loop that spotted a tool call in the response, invoked the tool, and fed the result back to the model. That was eight subtly different implementations of one behaviour, which is why 2.0 deleted all of them and lifted the loop into the advisor chain as `ToolCallingAdvisor`. `ChatModel.call(prompt)` now returns exactly what the model said, tool call included and unexecuted, so code that dropped down to `ChatModel` for "a bit more control" gets an empty or nonsensical answer rather than an error. The fix is to go through `ChatClient`, which auto-registers the advisor unless `spring.ai.chat.client.tool-calling.enabled=false`. The payoff for the disruption is that tool behaviour is now identical across providers, and `DefaultChatClient` enforces exactly one `ToolAdvisor` per chain so you cannot accidentally stack two loops.
 
-**Q: After an upgrade to Spring AI 2.0.1, an agent returns a partial answer instead of an exception. What changed?**
-**Short:** 2.0.1 caps tool calls at 40 per tool and 150 per turn; on a breach `ToolCallingAdvisor` returns the partial result as the final answer.
+**Q: After an upgrade to Spring AI 2.0.1, an agent returns a tool call limit message instead of an answer. What changed?**
+**Short:** 2.0.1 caps tool calls at 40 per tool and 150 per turn; on a breach `ToolCallingAdvisor` returns the limit message as the response and throws nothing.
 
-2.0.1 added default tool call limits to `DefaultToolCallingManager`: 40 calls per tool and 150 in total, counted from the last `UserMessage`, so history replayed by a memory advisor does not count. When a call would cross a limit, the manager throws `ToolCallLimitExceededException` with the partial result already executed, and `ToolCallingAdvisor` catches it and returns that partial result as the response, so the caller sees a short answer rather than a stack trace. A batch agent that walks 60 records by calling `getRecord` once per record hits the per-tool cap at the 41st call. Fix it by raising that tool's limit (`spring.ai.tools.limits.max-calls-per-tool.getRecord=100`), by excluding it with `excluded-tools` (it still counts toward the total), or by giving the model a bulk tool that takes a list of ids. Do not set both limits to `-1` to make the symptom go away: the caps are the only bound on what a looping model spends in one turn.
+2.0.1 added default tool call limits to `DefaultToolCallingManager`: 40 calls per tool and 150 in total, counted from the last `UserMessage`, so history replayed by a memory advisor does not count. When a call would cross a limit, the manager throws `ToolCallLimitExceededException`, and `ToolCallingAdvisor` catches it and returns a normal response whose text is the limit message, with finish reason `toolCallLimitExceeded`, so the caller sees no stack trace and gets no answer. A batch agent that walks 60 records by calling `getRecord` once per record hits the per-tool cap at the 41st call. Fix it by raising that tool's limit (`spring.ai.tools.limits.max-calls-per-tool.getRecord=100`), by excluding it with `excluded-tools` (it still counts toward the total), or by giving the model a bulk tool that takes a list of ids. Do not set both limits to `-1` to make the symptom go away: the caps are the only bound on what a looping model spends in one turn.
+
+<!-- clip call-forty-one-ends-the-turn -->
 
 **Q: How do you expose hundreds of tools to a model without destroying the context window?**
 **Short:** Use ToolSearchToolCallingAdvisor: it indexes the tools once per session and injects a single search tool the model queries by natural language.

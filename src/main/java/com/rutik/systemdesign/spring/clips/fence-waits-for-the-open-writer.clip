@@ -1,0 +1,100 @@
+# How does a table change its owner without losing an open write?
+writer spring-z2
+page spring/case_studies/design_modulith_to_microservices_extraction.md
+stage 36 38 10
+O server 5,5 blue h=34
+OL text 5,6.4 "old app"
+N server 31,5 blue h=34
+NL text 31,6.4 "new service"
+k value 5,12.4 gold "permission"
+ow value 18,11 purple "owner: old app"
+T cells 17,19 grey "_" side=100 tall=44 below "shop table"
+D cells 29.5,19 grey "_" side=100 tall=44 below "copy in shipping DB"
+J gear 5,30 purple h=30
+JL text 5,31.2 "cutover job"
+Q user 17,30 blue h=30
+QL text 17,31.2 "reader"
+F value 5,26 orange hidden "fence"
+a value 5,8 blue hidden "write 1"
+b value 5,8 blue hidden "write 2"
+c value 31,8 blue hidden "write 3"
+r0 value 17,19 green hidden "row 1"
+r value 17,19 green hidden "row 1"
+k2 value 31,11 gold hidden "may write"
+n text 17,24.6 ""
+o1 text 1.2,33.6 left ""
+lg text 1.2,35.6 left "blue: a write or a read, orange: waiting"
+lg2 text 1.2,37.4 left "green: committed, red: refused, purple: holds the lock"
+example 1 2 3 the writes are numbered in order of arrival
+
+> The old app writes to the table. Write 1 is not committed yet: it stays open.
+quote One table row says who owns shipping writes.
+show a
+then move a 17,19
+then send Q T "read"
+then send T Q "rows" green
+
+> The fence asks for a SHARE lock. Write 1 is open, so the fence must wait.
+quote The lock therefore waits until open write transactions finish
+quote SET LOCAL lock_timeout = '2s'
+show F
+then move F 9.2,19
+set n "the fence waits at most 2 s"
+
+> A new write must stand behind the fence. Readers still go past.
+quote no new one starts
+quote conflicts with every writer and with no reader
+set n ""
+show b
+then move b 3.5,19
+then paint b orange
+then send Q T "read"
+then send T Q "rows" green
+
+> Write 1 commits and leaves. No write is open any more.
+quote waits until open write transactions finish
+paint a green
+then move a 26,27
+
+> The fence gets its lock. In one transaction: new owner, old permission gone.
+quote removes the write permission, all in one transaction
+quote REVOKE INSERT, UPDATE, DELETE
+hide a
+move F 17,19
+then paint F purple
+then set ow "owner: service"
+dim k
+set n "old app: no write permission"
+
+> COMMIT releases the lock, and the fence is gone.
+quote After the commit, `shop_app` can still read
+set n ""
+move F 5,26
+then hide F
+then send Q T "read"
+then send T Q "rows" green
+
+> Write 2 goes on now, and is refused: the old app may not write any more.
+quote The permission is the real guard
+move b 17,19
+then paint b red
+then move b 5,9
+set o1 "write 2: refused"
+
+> The service's own table gets the row too. Only then may the service write.
+quote grant writes to shipping_app
+set o1 ""
+hide b
+show r0+r
+then move r 26.8,19
+then show k2
+
+> The new service writes to its own table. The reader was never stopped.
+quote Reads continue through the whole sequence
+show c
+then move c 32.2,19
+then paint c green
+then send Q T "read"
+then send T Q "rows" green
+then set o1 "write 1 committed, 2 refused, 3 by the new owner"
+expect 1 c green

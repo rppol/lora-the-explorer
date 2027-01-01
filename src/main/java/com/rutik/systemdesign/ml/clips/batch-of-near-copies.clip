@@ -1,0 +1,99 @@
+# Batch active learning: why not label the most unsure examples?
+writer ml-z1
+page ml/active_learning_and_weak_supervision/active_learning_and_weak_supervision.md
+stage 36 33.5 10
+example 20 3 the dots and the label budget of this drawing
+G plot 18,13.5 hidden w=340 h=210 x=0..340 y=0..210 "" ""
+q0 cells G:163,90 gold hidden "_" side=18 tall=18
+q1 cells G:163,106 gold hidden "_" side=18 tall=18
+q2 cells G:164,122 gold hidden "_" side=18 tall=18
+qt cells G:188,184 gold hidden "_" side=18 tall=18
+qu cells G:152,30 gold hidden "_" side=18 tall=18
+L0 curve G purple hidden "170,0 170,210"
+L1 curve G purple hidden "172,0 173,210"
+L2 curve G purple hidden "130,0 215,210"
+d0 dot G:163,90 grey
+d1 dot G:177,98 grey
+d2 dot G:163,106 grey
+d3 dot G:177,114 grey
+d4 dot G:164,122 grey
+d5 dot G:177,82 grey
+t dot G:188,184 grey
+u dot G:152,30 grey
+v dot G:190,158 grey
+z dot G:150,56 grey
+o0 dot G:40,50 blue
+o1 dot G:70,130 blue
+o2 dot G:100,170 blue
+o3 dot G:90,80 blue
+o4 dot G:60,180 blue
+o5 dot G:260,60 orange
+o6 dot G:300,130 orange
+o7 dot G:250,170 orange
+o8 dot G:290,30 orange
+o9 dot G:320,90 orange
+k0 dot G:163,90 blue hidden
+k1 dot G:163,106 blue hidden
+k2 dot G:164,122 blue hidden
+kt dot G:188,184 blue hidden
+ku dot G:152,30 orange hidden
+H person 4,27 h=30 beside "a person answers" "budget: 3 labels"
+r1 text 1.1,30.3 left ""
+lg text 1.1,32.6 left "grey: no label, blue: kind A, orange: kind B"
+
+> Most unsure means nearest to the line. A tight group of near copies sits there.
+quote If the 100 most uncertain points are 100 near-identical images
+trace L0
+
+> With a budget of 3, the top 3 most unsure all come from that group.
+quote picking the top-k most uncertain points
+set lg "gold box: picked for a label"
+show q0+q1+q2
+expect 3 q0+q1+q2 gold
+
+> All three answers say A. Together they tell about as much as one.
+quote 100 labels but gain the information of ~1.
+show k0 from H
+then paint d0 blue
+hide k0
+then show k1 from H
+then paint d2 blue
+hide k1
+then show k2 from H
+then paint d4 blue
+hide k2
+set r1 "3 labels: A, A, A"
+set lg "blue: kind A, orange: kind B"
+
+> So the line hardly moves. The budget is spent.
+quote 100 labels but gain the information of
+hide q0+q1+q2+L0
+then trace L1
+set r1 "3 labels of one group: the line hardly moved"
+
+> Go back. The first pick is again the most unsure dot, in the tight group.
+quote FIX: combine uncertainty with diversity (core-set / BADGE)
+hide L1
+paint d0+d2+d4 grey
+set r1 ""
+then trace L0
+then show q0
+set lg "gold box: picked for a label"
+
+> The next pick is unsure but far from the first, and the third far from both.
+quote so the batch covers
+show qt
+then show qu
+expect 3 q0+qt+qu gold
+
+> Now the answers differ, and the line turns into its place with the same budget.
+quote distinct regions of the input space
+show k0+kt+ku from H
+then paint d0+t blue
+paint u orange
+hide k0+kt+ku
+hide q0+qt+qu
+then hide L0
+trace L2
+set lg "blue: kind A, orange: kind B"
+then set r1 "3 spread labels: A, A, B. Before: A, A, A"

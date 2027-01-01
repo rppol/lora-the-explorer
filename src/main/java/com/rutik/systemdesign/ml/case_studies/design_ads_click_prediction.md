@@ -912,6 +912,8 @@ Resolution: schedule the Adagrad accumulator reset (§9 Failure 3) at the next d
 
 **Prevention:** Monitor per-field effective learning rate weekly: effective_lr = initial_lr / (sqrt(accumulated_grad_sq) + eps). Alert if effective_lr for any top-50 field drops below 1e-6.
 
+<!-- clip squared-sum-only-grows-and-the-popular-id-freezes -->
+
 ---
 
 ## 10. Capacity Planning

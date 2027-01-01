@@ -432,6 +432,8 @@ graph.add_conditional_edges("plan", generate_research_topics)
 # All research_topic nodes run in parallel; results aggregated in next node
 ```
 
+<!-- clip send-fans-out-one-node-per-item -->
+
 ### Subgraph State Communication
 
 When composing a parent graph with a subgraph, states do not share the same TypedDict. Shared keys pass through, and a wrapper node function maps the other fields:

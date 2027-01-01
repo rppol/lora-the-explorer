@@ -533,6 +533,8 @@ The matrix multiplies on the right because the flip changes the camera's local a
 
 **Pitfall 6: time sync and calibration drift in sensor fusion.** A LiDAR sweep takes about 100 ms, and the car moves 3 m in that time at 108 km/h. Fusing it with a camera frame from a different moment shifts every LiDAR point. A bumped camera mount shifts its BEV features. Fix: motion-compensate LiDAR sweeps, timestamp every sensor against one clock, and monitor reprojection error online to catch calibration drift.
 
+<!-- clip car-moves-while-the-lidar-sweeps -->
+
 **Pitfall 7: an order-dependent layer in a point network.** An engineer added a positional embedding indexed by point position in the array to a PointNet variant, as a transformer would. Training accuracy rose and test accuracy on reshuffled scans fell. The array index of a LiDAR point carries scan-order information that differs between sensors. Fix: keep point networks permutation-invariant and test it (§6.3).
 
 ---

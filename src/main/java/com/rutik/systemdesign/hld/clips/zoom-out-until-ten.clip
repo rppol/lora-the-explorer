@@ -1,0 +1,100 @@
+# Nearest drivers with no radius: make the cells larger until enough
+writer hld-z2
+page hld/geospatial_indexing/geospatial_indexing.md
+stage 36 40 10
+g cells 17.5,15.4 grey "_ _ _|_ _ _|_ _ _" side=16 tall=16
+G cells 21.0,15.0 grey hidden "_ _ _|_ _ _|_ _ _" side=80 tall=80
+X cells 4.4,15.0 grey hidden "_|_|_" side=76 tall=80
+Z ring 17.5,15.4 hidden r=108
+c arc Z:0..359 orange hidden
+U dot 17.5,15.4 orange
+d1 dot 18.5,14.2 blue hidden
+d2 dot 16.0,16.5 blue hidden
+d3 dot 21.4,11.7 blue hidden
+d4 dot 14.3,10.8 blue hidden
+d5 dot 21.8,18.3 blue hidden
+d6 dot 12.7,17.5 blue hidden
+d7 dot 23.9,15.0 blue hidden
+d8 dot 16.8,22.5 blue hidden
+d9 dot 20.6,7.9 blue hidden
+d10 dot 28.3,16.2 blue hidden
+d11 dot 31.0,8.3 blue hidden
+d12 dot 31.8,23.3 blue hidden
+d13 dot 26.8,25.8 blue hidden
+d14 dot 11.0,25.8 blue hidden
+y dot 7.4,15.4 purple hidden
+r1 dot 1.5,33.1 blue hidden
+r2 dot 4.0,33.1 blue hidden
+r3 dot 6.5,33.1 blue hidden
+r4 dot 9.0,33.1 blue hidden
+r5 dot 11.5,33.1 blue hidden
+r6 dot 14.0,33.1 blue hidden
+r7 dot 16.5,33.1 blue hidden
+r8 dot 19.0,33.1 blue hidden
+r9 dot 21.5,33.1 blue hidden
+r10 dot 24.0,33.1 blue hidden
+r11 dot 26.5,33.1 blue hidden
+r12 dot 29.0,33.1 blue hidden
+r13 dot 31.5,33.1 blue hidden
+r14 dot 34.0,33.1 blue hidden
+k text 18,35 ""
+l text 18,38 "orange: you, blue: a driver found"
+example 1 2 3 4 5 6 7 8 9 11 12 13 14 the drivers of this example
+example 2 14 the number of drivers that this example finds in each round
+
+> Find the 10 nearest drivers. Nobody gives a radius, so start small.
+quote "Find the 10 closest drivers" has no radius given up front
+expect 9 g grey
+
+> Nine small cells around you hold only 2 drivers. That is too few.
+quote The sample starts small and widens the search when it finds too few candidates
+show d1+d2
+set k "found: 2 of 10"
+expect 2 d1+d2 blue
+
+> So use larger cells, nine again. Now 14 drivers are in them.
+quote precision -= 1 # coarser precision = bigger cells = wider ring, same 9-cell shape
+quote One precision step multiplies the searched area by about 32
+hide g
+show G
+then show d3+d4+d5+d6+d7+d8+d9+d10+d11+d12+d13+d14
+set k "found: 14"
+expect 14 d1+d2+d3+d4+d5+d6+d7+d8+d9+d10+d11+d12+d13+d14 blue
+
+> Measure each of the 14 distances, sort them, and keep the first 10.
+quote It sorts only the candidates it fetched.
+quote sorted(candidates, key=lambda c: haversine(lat, lng, c.lat, c.lng))
+show r1 from d1
+show r2 from d2
+show r3 from d5
+show r4 from d6
+show r5 from d3
+show r6 from d4
+show r7 from d7
+show r8 from d8
+show r9 from d9
+show r10 from d10
+show r11 from d14
+show r12 from d13
+show r13 from d11
+show r14 from d12
+then paint r1+r2+r3+r4+r5+r6+r7+r8+r9+r10 green
+paint r11+r12+r13+r14 grey
+set k "nearest first: 10 kept"
+expect 10 r1+r2+r3+r4+r5+r6+r7+r8+r9+r10 green
+
+> One more check: a circle through driver 10 reaches past the left edge.
+quote Widen the search until the fetched cells cover the circle that reaches the k-th candidate.
+paint d10 gold
+then trace c
+set k "gold: driver 10"
+expect 1 d10 gold
+
+> A nearer driver can sit out there, so the search takes more cells.
+quote Points outside the block may still be closer or may fill a short result.
+quote Widen the search until the fetched cells cover the circle that reaches the k-th candidate.
+show X
+then show y
+then paint r10 purple
+paint d10 blue
+set k "purple is nearer than driver 10"

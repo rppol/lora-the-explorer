@@ -451,6 +451,8 @@ The five components are strictly serial: nothing can be overlapped, because each
    Solution: human-like delays (200-500ms between actions), headless=False for sites using JS detection
 ```
 
+<!-- clip button-moves-between-screenshot-and-click -->
+
 The retry, verification, and step-budget patterns above are instances of the general agent reliability toolkit — see [agent_reliability.md](agent_reliability.md).
 
 ### The Screen Is Untrusted Input
@@ -473,6 +475,8 @@ credentials, because the agent already holds the session. This is the classic co
 deputy: the injected instruction executes with the human's authority. "Open the settings
 page and add this forwarding address" is one click for an agent that is already
 authenticated.
+
+<!-- clip page-text-takes-over-the-session -->
 
 Provider-side defense exists but is not the control. Anthropic trains the model to resist
 these injections and additionally runs classifiers over computer use requests; when a

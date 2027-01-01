@@ -1,0 +1,118 @@
+# AOT cache: why did the start get slow again, with no alarm?
+writer java-z1
+page java/aot_startup_and_class_data_sharing/aot_startup_and_class_data_sharing.md
+stage 36 41 10
+example 1 2 3 4 5 6 the boxes of the drawing, each one stands for a part of the classes
+N server 6,3.5 purple h=30
+nn text 6,7 "nightly job"
+B server 25,3.5 blue h=30
+bn text 25,7 "image build"
+C value 6,12.5 purple hidden "app.aot"
+cn text 6,9.6 hidden "cache file"
+jn text 22,9.6 hidden "jackson-databind"
+Jo value 22,12.5 blue hidden "2.17.2"
+Jn value 22,12.5 blue hidden "2.18.1"
+A value 31,12.5 blue hidden "app"
+G gear 18,21 blue h=30
+gt text 22,21.2 left "JVM at start"
+M cells 18,27 grey "... ... ... ... ... ..." side=44 tall=34 "classes loaded"
+example 0 the start time before a start
+s bar 13,32.7 blue w=180 0 "start" "0 s"
+h text 2,35.4 left "health check: fails only after 30 s"
+r text 2,37.9 left ""
+w text 2,40 left ""
+d dot 22,12.5 blue hidden
+
+> The build copies in a cache file of ready classes, made earlier by another job.
+quote The cache was generated in a nightly job and saved as one file that every image build copied.
+show C from N
+show cn
+show jn+Jo+A from B
+
+> At start the JVM compares the jars with the cache. They match.
+quote The classpath no longer matched what the cache was recorded against, so the cache was rejected.
+send Jo+A G
+send C G
+then set gt "jars match the cache"
+paint G green
+
+> So all classes come over from the cache in one piece. The app is ready in 2.6 s.
+quote Startup went from 2.6 s back to 6.1 s.
+send C M "all at once" green
+then set M[0..5] "class"
+paint M[0..5] green
+fill s 26/300
+set s "2.6 s"
+
+> Ten weeks later a bump brings jackson 2.18.1. The cache file stays as it was.
+quote Ten weeks later a routine dependency bump changed `jackson-databind` from 2.17.2 to 2.18.1.
+set M[0..5] "..."
+paint M[0..5] grey
+fill s 0
+set s "0 s"
+paint G blue
+set gt "JVM at start"
+move Jo 33,21
+then hide Jo
+show Jn from B
+
+> Now the jars do not match. The JVM drops the cache and only logs a warning.
+quote disabling AOT cache
+send Jn+A G
+send C G
+then paint G orange
+set gt "no match: cache off"
+then paint C red
+dim C
+set w "log: Continuing without it."
+quote Unable to use AOT cache. Continuing without it.
+
+> So each class comes out of the jars, one by one, and that takes longer.
+quote Nothing failed.
+example 10 20 30 41 51 61 equal parts of the 6.1 s, in tenths
+set s "loading"
+show d from Jn
+then move d M[0]
+then hide d
+set M[0] "class"
+paint M[0] blue
+fill s 10/300
+show d from Jn
+then move d M[1]
+then hide d
+set M[1] "class"
+paint M[1] blue
+fill s 20/300
+show d from Jn
+then move d M[2]
+then hide d
+set M[2] "class"
+paint M[2] blue
+fill s 30/300
+show d from A
+then move d M[3]
+then hide d
+set M[3] "class"
+paint M[3] blue
+fill s 41/300
+show d from A
+then move d M[4]
+then hide d
+set M[4] "class"
+paint M[4] blue
+fill s 51/300
+show d from A
+then move d M[5]
+then hide d
+set M[5] "class"
+paint M[5] blue
+fill s 61/300
+
+> Ready in 6.1 s, far below 30 s. The check passes, so no alert fires.
+quote No alert fired
+quote the liveness probe's threshold was 30 s, so 6.1 s was still comfortably healthy
+set s "6.1 s"
+paint s orange
+then set h "health check: 30 s limit, passes"
+paint h green
+set r "ready in 6.1 s, before: 2.6 s"

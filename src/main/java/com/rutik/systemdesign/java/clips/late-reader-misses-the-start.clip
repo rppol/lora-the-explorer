@@ -1,0 +1,99 @@
+# You subscribe late. Do you get the first items?
+writer java-z5
+page java/reactive_programming/reactive_programming.md
+stage 3.6 36 10
+example 1 2 3 the items of the source in the code
+S cells 2.3,4 grey "1 2 3" side=34 tall=26 "source"
+A cells 1.2,15 grey "_ _ _" side=34 tall=28 "reader A"
+B cells 3.4,15 grey "_ _ _" side=34 tall=28 "reader B"
+K cells 2.3,23.5 grey hidden "_ _" side=34 tall=28 "cache(2) keeps"
+mode text 2.3,29 "cold"
+s1 text 2.3,32 ""
+s2 text 2.3,34.5 ""
+a1 cells S[0] blue hidden "1" side=30 tall=24
+a2 cells S[1] blue hidden "2" side=30 tall=24
+a3 cells S[2] blue hidden "3" side=30 tall=24
+b1 cells S[0] purple hidden "1" side=30 tall=24
+b2 cells S[1] purple hidden "2" side=30 tall=24
+b3 cells S[2] purple hidden "3" side=30 tall=24
+k2 cells S[1] green hidden "2" side=30 tall=24
+k3 cells S[2] green hidden "3" side=30 tall=24
+c2 cells K[0] green hidden "2" side=30 tall=24
+c3 cells K[1] green hidden "3" side=30 tall=24
+
+> A cold stream: reader A subscribes, and the source runs for A: 1, 2, 3.
+quote COLD: each subscriber triggers an independent execution from the start
+send A S "subscribe" blue
+then show a1
+then move a1 A[0]
+then show a2
+then move a2 A[1]
+then show a3
+then move a3 A[2]
+
+> Reader B comes later, and the source runs again from 1, just for B.
+quote prints compute 1,2,3 AGAIN
+send B S "subscribe" purple
+then show b1
+then move b1 B[0]
+then show b2
+then move b2 B[1]
+then show b3
+then move b3 B[2]
+
+> Start again with share(): one run for all. A gets 1 and 2.
+quote share() turns a cold Flux into one that multicasts a single execution
+hide a1+a2+a3+b1+b2+b3
+set mode "share()"
+move a1 S[0]
+move a2 S[1]
+move a3 S[2]
+move b1 S[0]
+move b2 S[1]
+move b3 S[2]
+then send A S "subscribe" blue
+then show a1
+then move a1 A[0]
+then show a2
+then move a2 A[1]
+
+> B joins now, while the source is running. Nothing is repeated for B.
+quote A subscriber that joins while it runs misses the items already emitted.
+send B S "subscribe" purple
+
+> Item 3 goes to both. B never gets 1 and 2.
+quote misses the items already emitted
+show a3+b3
+then move a3 A[2]
+move b3 B[2]
+then set s1 "share(): B got only 3"
+
+> Start again with cache(2). A gets all three, and the last two are kept.
+quote replays the last n items to late subscribers
+hide a1+a2+a3+b3
+set s1 ""
+set mode "cache(2)"
+show K
+move a1 S[0]
+move a2 S[1]
+move a3 S[2]
+move b3 S[2]
+then send A S "subscribe" blue
+then show a1
+then move a1 A[0]
+then show a2+k2
+then move a2 A[1]
+move k2 K[0]
+then show a3+k3
+then move a3 A[2]
+move k3 K[1]
+
+> B comes late and gets the kept 2 and 3 at once. Item 1 is gone for B.
+quote new subscribers get last 2 emitted values
+send B S "subscribe" purple
+then show c2
+then move c2 B[0]
+then show c3
+then move c3 B[1]
+then set s1 "cold: all again. share(): only what is still to come"
+set s2 "cache(2): the last 2 first, then what comes"

@@ -1,0 +1,70 @@
+# LiDAR and camera: why do the points miss the object while you drive?
+writer nz-02
+page ml/computer_vision/three_d_vision_and_neural_rendering.md
+stage 36 30 10
+example 12 18 distances of two posts, chosen for this clip
+example 0 50 times inside the 100 ms sweep
+math 3 / 2 = 1.5
+math 18 - 1.5 = 16.5
+math 12 - 3 = 9
+math 18 - 3 = 15
+example 1 2 the names of the two posts and points
+ck text 18,1.6 "time in the sweep: 0 ms"
+p1t text 21,3.4 "post 1"
+p2t text 30,9.2 "post 2"
+p1 cells 21,6.4 grey "_" side=20 tall=34
+p2 cells 30,12.4 grey "_" side=20 tall=34
+car value 3.4,12.4 blue "car"
+m1 dot 21,6.4 orange hidden
+m2 dot 30,12.4 orange hidden
+cam value 7.9,16.2 purple hidden "click"
+r1 text 1.2,20 left ""
+r2 text 1.2,22 left ""
+r3 text 1.2,24 left ""
+lg text 1.2,26.4 left "orange dot: a stored LiDAR point"
+lg2 text 1.2,28.4 left "green: a point on its post, red: beside it"
+
+> A LiDAR sweep takes about 100 ms. At 108 km/h the car drives 3 m in that time.
+quote A LiDAR sweep takes about 100 ms, and the car moves 3 m in that time at 108 km/h
+expect 2 p1+p2 grey
+
+> At 0 ms the beam hits post 1. The car stores: 12 m ahead of me.
+quote A LiDAR sweep takes about 100 ms
+send car p1 "beam" orange
+then set r1 "point 1: 12 m ahead, at 0 ms"
+
+> The car drives on. At 50 ms the beam hits post 2, from a new place.
+quote the car moves 3 m in that time
+move car 5.65,12.4
+set ck "time in the sweep: 50 ms"
+then send car p2 "beam" orange
+then set r2 "point 2: 16.5 m ahead, at 50 ms"
+
+> At 100 ms the sweep ends and the camera takes its frame, 3 m from the start.
+quote Fusing it with a camera frame from a different moment shifts every LiDAR point.
+move car 7.9,12.4
+set ck "time in the sweep: 100 ms"
+then show cam
+expect 1 cam purple
+
+> Read all points as if measured from here, and they land past their posts.
+quote shifts every LiDAR point
+move m1 7.9,12.4
+move m2 7.9,12.4
+then show m1+m2
+then move m1 25.5,6.4
+move m2 32.25,12.4
+then paint m1+m2 red
+set r3 "3 m and 1.5 m too far"
+expect 2 m1+m2 red
+
+> One fix: subtract the car's motion since each point's own time.
+quote motion-compensate LiDAR sweeps
+set r1 "point 1: 12 - 3 = 9 m ahead"
+then move m1 21,6.4
+then paint m1 green
+then set r2 "point 2: 16.5 - 1.5 = 15 m ahead"
+then move m2 30,12.4
+then paint m2 green
+set r3 "all points now belong to one moment"
+expect 2 m1+m2 green

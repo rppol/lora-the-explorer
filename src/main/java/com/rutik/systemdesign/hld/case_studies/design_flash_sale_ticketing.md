@@ -218,6 +218,8 @@ public final class WaitingRoomService {
 
 A bucket is admitted only after it has closed, so the gate opens at T+5 s. Bucket 0 holds about 550,000 buyers (§2), and all of them have the same chance of one of the first 50,000 places. The draw comes from a secure random source and not from `visitorId`, because a buyer could search for an ID with a good draw. The ticket is signed, so the client cannot change its draw.
 
+<!-- clip first-come-or-by-lot -->
+
 **The admission token.** Once a buyer's turn arrives, the waiting room issues a short-lived, signed token — not a session cookie — because it must be independently verifiable by the purchase service without a round-trip back to the waiting room on every request:
 
 ```java

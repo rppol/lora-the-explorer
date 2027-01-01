@@ -1,0 +1,122 @@
+# Why can your own rate limit open the circuit breaker?
+writer spring-z1
+page spring/case_studies/cross_cutting/resilience4j_patterns.md
+stage 36 30 10
+example 1 2 3 4 a limiter of 2 permits and a breaker window of 4 calls, chosen for this clip
+example 50 the failure rate threshold chosen for this clip
+ct text 3.6,4 "caller"
+bt text 13,4 "breaker"
+lt text 22,4 "limiter"
+st text 31.5,4 "service"
+A cells 3.6,8 grey "_" side=56 tall=40
+B cells 13,8 grey "_" side=60 tall=40
+M cells 22,8 grey "_" side=60 tall=40
+S cells 31.5,8 grey "_" side=60 tall=40
+w cells 13,13.4 grey "_ _ _ _" side=16 tall=16
+wt text 13,16 "last 4 results"
+p cells 22,13.4 green "_ _" side=16 tall=16
+pt text 22,16 "permits"
+bs text 13,18 "closed"
+a value 3.6,8 blue hidden "call"
+b value 3.6,8 blue hidden "call"
+c value 3.6,8 blue hidden "call"
+d value 3.6,8 blue hidden "call"
+e value 3.6,8 blue hidden "call"
+sn text 31.5,12 "healthy"
+lg text 1.2,22 left "blue: a call, green: success or free permit"
+lg2 text 1.2,24 left "red: refused or failure, grey: used or empty"
+r text 1.2,26.6 left ""
+
+> Two calls pass the breaker and the limiter. The healthy service answers both.
+quote With the correct composition (CB outer, RateLimiter inner)
+show a
+then move a 31.5,8
+paint p[0] grey
+then paint a green
+then move a 13,8
+then paint w[0] green
+then move a 3.6,8
+then hide a
+show b
+then move b 31.5,8
+paint p[1] grey
+then paint b green
+then move b 13,8
+then paint w[1] green
+then move b 3.6,8
+then hide b
+expect 2 w green
+
+> A burst: two more calls come, and the limiter has no permit left. They go back.
+quote If the rate limit is exceeded, `RequestNotPermitted` is thrown
+show c
+show d
+then move c 22,7
+move d 22,9.6
+then paint c+d red
+
+> On the way out each refusal passes the breaker, and it counts as a failure.
+quote the CB counts this as a failure
+move c 13,7
+then paint w[2] red
+then move d 13,9.6
+then paint w[3] red
+then move c 3.6,7
+move d 3.6,9.6
+expect 2 w red
+
+> Two of the last four failed, 50 percent: the breaker opens.
+quote failure rate >= threshold
+math 2 / 4 = 0.5
+hide c+d
+paint B[0] red
+set bs "open"
+expect 1 B red
+
+> Now no call gets in, although the service has nothing wrong.
+quote causing the CB to open even though the dependency is healthy
+show e
+then move e 13,8
+then paint e red
+then move e 3.6,8
+set r "service healthy, yet no call reaches it"
+expect 1 e red
+
+> Start again. One fix: the breaker ignores RequestNotPermitted.
+quote set `ignoreExceptions` on the CB for `RequestNotPermitted`
+hide e
+set r ""
+paint B[0] grey
+set bs "closed, ignores the refusal"
+paint w[0..3] grey
+paint p[0..1] green
+then move c 22,7
+move d 22,9.6
+then paint c+d blue
+
+paint a+b blue
+
+> Two calls succeed and two are refused again. The refusals leave no mark.
+quote An ignored exception counts as neither success nor failure.
+show a
+then move a 31.5,8
+paint p[0] grey
+then paint a green
+then move a 13,8
+then paint w[0] green
+then move a 3.6,8
+then hide a
+show b
+then move b 31.5,8
+paint p[1] grey
+then paint b green
+then move b 13,8
+then paint w[1] green
+then move b 3.6,8
+then hide b
+show c+d
+then paint c+d red
+then move c 3.6,7
+move d 3.6,9.6
+set r "breaker stays closed, before: open"
+expect 2 w green

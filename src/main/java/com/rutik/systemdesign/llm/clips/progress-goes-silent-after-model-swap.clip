@@ -1,0 +1,101 @@
+# Agent progress notes go silent after a model change
+writer llm-z5
+page llm/agents_and_tool_use/agent_ux_patterns.md
+stage 3.6 3.6 100
+M robot 1.1,1 purple h=40 "model" "Claude Opus 5"
+T wrench 1,2.4 teal h=36 "tools" ""
+L value 2.85,1 grey "reads: text blocks"
+lh text 2.85,1.28 "screen code"
+P cells 3.2,2.25 grey "_|_|_" side=125 tall=26 below "progress pane"
+an cells 1.7,3.5 grey "_" side=130 tall=26 below "answer pane"
+e text 1.5,3.98 "failed requests: 0"
+b2 text 3.2,3.98 ""
+n value 2,1.65 blue hidden "text: note 1"
+x value 2,1.65 grey hidden "thinking: empty"
+q value 2,1.65 blue hidden "thinking: note 3"
+r value 2,1.65 blue hidden "thinking: note 4"
+
+> A model calls tools. Between two calls it sends a short note as a text block.
+example 0 1 2 3 4 5.5 note numbers and the model name
+quote the short notes a model writes between tool calls
+send M T "call"
+then send T M "result"
+then show n from M
+then move n 2.85,1
+then move n P[0]
+then hide n
+set P[0] "note 1"
+paint P[0] blue
+
+> The screen code reads text blocks, so each note moves to the progress pane.
+example 0 1 2 3 4 5.5 note numbers and the model name
+quote if block.type == "text":
+send M T "call"
+then send T M "result"
+then set n "text: note 2"
+move n 2,1.65
+then show n
+then move n 2.85,1
+then move n P[1]
+then hide n
+set P[1] "note 2"
+paint P[1] blue
+expect 2 P blue
+
+> The team changes the model to Claude Opus 5.5. The tools run as before.
+example 0 1 2 3 4 5.5 note numbers and the model name
+quote after moving to claude-opus-5-5
+set M "Claude Opus 5.5"
+then send M T "call"
+then send T M "result"
+
+> Now a note leaves as a thinking block with empty text. The screen skips it.
+example 0 1 2 3 4 5.5 note numbers and the model name
+quote the between-tool narration arrives as thinking blocks with empty text
+show x from M
+then move x 1.9,1.65
+then dim x
+
+> The pane stands still, but the answer arrives. No request fails.
+example 0 1 2 3 4 5.5 note numbers and the model name
+quote No request fails; the UI just goes quiet between tool calls.
+hide x
+then send M an[0] "answer" green
+then set an[0] "final answer"
+paint an[0] green
+expect 2 P blue
+
+> Start again and ask for "updates" (a beta). The thinking blocks now carry text.
+example 0 1 2 3 4 5.5 note numbers and the model name
+quote thinking = {"type": "adaptive", "display": "updates"}
+set P[0..1] ""
+paint P[0..1] grey
+set an[0] ""
+paint an[0] grey
+then send L M "display:updates" gold
+then send M T "call"
+then send T M "result"
+then show q from M
+then move q 2.5,1.62
+
+> The screen code reads thinking blocks with text too. The notes are back.
+example 0 1 2 3 4 5.5 note numbers and the model name
+quote if block.type == "thinking" and block.thinking:
+set L "reads: thinking too"
+then move q P[0]
+then hide q
+set P[0] "note 3"
+paint P[0] blue
+then send M T "call"
+then send T M "result"
+then show r from M
+then move r 2.5,1.62
+then move r P[1]
+then hide r
+set P[1] "note 4"
+paint P[1] blue
+expect 2 P blue
+set b2 "before: empty notes"
+then send M an[0] "answer" green
+then set an[0] "final answer"
+paint an[0] green

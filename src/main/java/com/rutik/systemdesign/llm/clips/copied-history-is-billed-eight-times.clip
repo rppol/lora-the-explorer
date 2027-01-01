@@ -1,0 +1,85 @@
+# Subagents: copied history is billed once per copy
+writer llm-z6
+page llm/agents_and_tool_use/subagents_and_delegation.md
+stage 3.6 3.6 100
+P robot 1.05,1 purple h=40 "parent" ""
+t cells 2.3,1.9 grey "_ _ _ _" side=82 tall=76 hidden
+u cells 2.3,2.76 grey "_ _ _ _" side=82 tall=76 hidden
+h value 2.3,1 grey "history 100K"
+h0 cells 1.04,2.02 red "100K" side=70 tall=46 hidden
+h1 cells 1.88,2.02 red "100K" side=70 tall=46 hidden
+h2 cells 2.72,2.02 red "100K" side=70 tall=46 hidden
+h3 cells 3.56,2.02 red "100K" side=70 tall=46 hidden
+h4 cells 1.04,2.88 red "100K" side=70 tall=46 hidden
+h5 cells 1.88,2.88 red "100K" side=70 tall=46 hidden
+h6 cells 2.72,2.88 red "100K" side=70 tall=46 hidden
+h7 cells 3.56,2.88 red "100K" side=70 tall=46 hidden
+lb text 2.3,3.26 "8 subagents" hidden
+k0 cells 1.04,1.62 blue "_" side=70 tall=8 hidden
+k1 cells 1.88,1.62 blue "_" side=70 tall=8 hidden
+k2 cells 2.72,1.62 blue "_" side=70 tall=8 hidden
+k3 cells 3.56,1.62 blue "_" side=70 tall=8 hidden
+k4 cells 1.04,2.48 blue "_" side=70 tall=8 hidden
+k5 cells 1.88,2.48 blue "_" side=70 tall=8 hidden
+k6 cells 2.72,2.48 blue "_" side=70 tall=8 hidden
+k7 cells 3.56,2.48 blue "_" side=70 tall=8 hidden
+b bar 2.35,3.55 red w=170 0 "history billed" "0K"
+c text 2.3,3.9 ""
+
+> A parent has 30 tool calls of past in its window: 100K tokens.
+example 0 the bill starts at nothing
+quote parent's 30 tool calls + subtask = 100K tokens
+show h from P
+
+> It starts 8 subagents and wants to give them some background.
+example 0 the bill starts at nothing
+quote parent history copied into `N` subagents
+example 8 the fan-out width of the war story
+show t+u+lb
+set c "8 empty windows"
+
+> The past splits off as 8 equal copies, and one lands in each window.
+example 0 the bill starts at nothing
+quote parent history copied into `N` subagents is billed `N` times
+set c ""
+show h0 from h
+show h1 from h
+show h2 from h
+show h3 from h
+then fill b 400/800
+set b "400K"
+math 4 * 100 = 400
+show h4 from h
+show h5 from h
+show h6 from h
+show h7 from h
+then fill b 800/800
+set b "800K"
+math 8 * 100 = 800
+
+> The task is only the thin blue strip. The bill counts all 8 copies.
+example 0 the bill starts at nothing
+quote so the fan-out width is the multiplier on your mistake
+show k0+k1+k2+k3+k4+k5+k6+k7 from P
+then set c "8 x 100K = 800K"
+
+> Each subagent also reads old thoughts that have nothing to do with its task.
+example 0 the bill starts at nothing
+quote Subagent reasoning polluted by irrelevant parent history
+paint h0[0]+h1[0]+h2[0]+h3[0]+h4[0]+h5[0]+h6[0]+h7[0] gold
+set c "gold: history read, but not needed"
+
+> Start again. Only the thin slices travel, and the past stays with the parent.
+example 0 the bill starts at nothing
+quote # Subagent context: just the subtask
+hide h0+h1+h2+h3+h4+h5+h6+h7
+hide k0+k1+k2+k3+k4+k5+k6+k7
+fill b 0
+set b "0K"
+set c ""
+then show k0+k1+k2+k3+k4+k5+k6+k7 from P
+
+> 8 small windows start fresh, each with only its task.
+example 0 the bill starts at nothing
+quote # FIXED: subagent starts fresh
+set c "before: 800K of history. now: 0K"

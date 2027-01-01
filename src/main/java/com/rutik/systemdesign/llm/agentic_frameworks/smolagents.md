@@ -110,6 +110,10 @@ One LLM response can chain several tool calls inside a single sandboxed code blo
     Total: 2-3 LLM calls
 ```
 
+The 56 holds for one tool call per model turn. `ToolCallingAgent` runs several calls from one model answer in parallel, which needs fewer model calls.
+
+<!-- clip one-code-block-replaces-many-tool-calls -->
+
 ---
 
 ## 6. How It Works — Detailed Mechanics
@@ -304,7 +308,7 @@ def lookup_customer(customer_id: str) -> dict:
 ## 12. Interview Questions with Answers
 
 **Q: What is the core idea behind CodeAgent vs ToolCallingAgent?**
-**Short:** CodeAgent has the LLM write Python code as its action, chaining multiple tool calls per response, unlike one-call-at-a-time ToolCallingAgent.
+**Short:** CodeAgent has the LLM write Python code as its action, with loops and chained calls, while ToolCallingAgent emits JSON tool calls.
 CodeAgent lets the LLM write actual Python code as actions (with tools available as functions); ToolCallingAgent uses traditional JSON tool calls. CodeAgent reduces total LLM calls per task because one code response can chain multiple tool calls, loops, and computations.
 
 **Q: Why does CodeAgent perform better on benchmarks like GAIA?**
@@ -439,7 +443,7 @@ a Haiku 5.5 token ($2/$10 against $0.10/$0.50), so escalate only when the better
 worth the extra cost.
 
 **Why CodeAgent's iteration count is lower than a tool-calling agent's to begin with.** A
-`ToolCallingAgent` needs one LLM round-trip per tool — search, then read, then summarize is
+`ToolCallingAgent` needs one LLM round-trip for each call that depends on the one before — search, then read, then summarize is
 three. A `CodeAgent` expresses all three as one Python block, so a task that costs three
 calls there costs one here. That is the concrete mechanism behind the "3-5× fewer LLM calls"
 claim in Section 2, and it compounds with the retry math above: fewer calls per iteration

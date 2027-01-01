@@ -252,6 +252,8 @@ ENTRYPOINT ["java", "-XX:AOTCache=/opt/app/app.aot", "-cp", "/opt/app/app.jar:/o
 
 The cache was generated in a nightly job and saved as one file that every image build copied. Ten weeks later a routine dependency bump changed `jackson-databind` from 2.17.2 to 2.18.1. The classpath no longer matched what the cache was recorded against, so the cache was rejected. Startup went from 2.6 s back to 6.1 s. Nothing failed. No alert fired — the liveness probe's threshold was 30 s, so 6.1 s was still comfortably healthy. The regression was found four months later, by someone reading a startup-duration graph for an unrelated reason.
 
+<!-- clip stale-cache-says-nothing -->
+
 **Diagnosis.** The evidence was always available and nobody had asked for it:
 
 ```bash
@@ -382,6 +384,8 @@ Covered in full in §6. A `jackson-databind` bump pushed a service's startup fro
 ### War Story 2: The training run against an empty database
 
 A payments service trained its cache in CI against a container with a freshly-migrated, empty schema. The training run started the Spring context, answered a health check, and exited. In production, the first real request loaded the Hibernate result-set mapping machinery, the connection pool's validation path, and roughly 400 classes the training run had never touched — because with zero rows, no result set was ever mapped. Time-to-first-request improved by only 11% against an expected ~45%. Fix: the training harness was changed to execute one representative read and one representative write against seeded data. The improvement went to 43%. **The cache contains what the training run touched, and a health check touches almost nothing.**
+
+<!-- clip cache-holds-only-what-training-touched -->
 
 ### War Story 3: The build agent with a different CPU
 

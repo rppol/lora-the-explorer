@@ -395,21 +395,23 @@ private static volatile Singleton instance;
 // volatile forbids reordering of write to instance across field initialization
 ```
 
-### Escape Analysis and Stack Allocation
+### Escape Analysis and Scalar Replacement
 
 ```java
-// JIT can allocate on STACK (not heap) if object doesn't escape method
+// If the object doesn't escape, the JIT need not allocate it (HotSpot does no stack allocation)
 void process() {
-    Point p = new Point(1, 2);  // JIT may stack-allocate
+    Point p = new Point(1, 2);  // JIT may remove this allocation
     int result = p.x + p.y;     // p never escapes; no reference stored outside
-}                                // p freed with stack frame — zero GC overhead
+}                                // nothing on the heap — zero GC overhead
 
-// Scalar replacement: JIT may further eliminate the object entirely
+// Scalar replacement: what the JIT does in effect
 void process() {
     int px = 1, py = 2;  // fields extracted to local variables
     int result = px + py;
 }
 ```
+
+<!-- clip object-falls-apart-into-fields -->
 
 ### Vector API — Explicit SIMD, Still Incubating
 
@@ -671,10 +673,10 @@ ZGC uses *colored pointers* (metadata bits in the 64-bit address) and *load barr
 
 The JVM executes static initializer blocks and static field assignments in textual order. It's guaranteed to run at most once (JVM serializes it). Triggered by: first instance creation, first static method call, first static field access (except constants). A class initialization cycle (A initializes B which initializes A) results in A seeing B partially initialized — a subtle ordering bug. Always prefer lazy-initialized holders or enum-based singletons to avoid class initialization ordering issues.
 
-**Q6: How does escape analysis enable stack allocation?**
-**Short:** Escape analysis lets the JIT stack-allocate or scalar-replace objects that never escape their method.
+**Q6: How does escape analysis let the JIT avoid a heap allocation?**
+**Short:** Escape analysis lets the JIT scalar-replace objects that never escape their method, so nothing goes to the heap.
 
-Escape analysis determines whether an object's reference escapes the current method (assigned to a static field, passed to a method, returned, etc.). If an object doesn't escape, the JIT can: (1) allocate it on the stack instead of the heap (no GC overhead); (2) apply scalar replacement — decompose the object into its constituent fields, which may be kept in registers. Enabled by default in HotSpot. To verify: use `-Xlog:gc+heap+exit` allocation totals, JFR's `jdk.ObjectAllocationSample`, or async-profiler allocation profiling — the escape-analysis trace flags are develop-only and exist solely in debug JVM builds.
+Escape analysis determines whether an object's reference escapes the current method (assigned to a static field, passed to a method, returned, etc.). If an object doesn't escape, the JIT can apply scalar replacement: it decomposes the object into its fields, which live in registers or stack slots, so there is no GC overhead. HotSpot does not allocate whole objects on the stack. Enabled by default in HotSpot. To verify: use `-Xlog:gc+heap+exit` allocation totals, JFR's `jdk.ObjectAllocationSample`, or async-profiler allocation profiling — the escape-analysis trace flags are develop-only and exist solely in debug JVM builds.
 
 **Q7: What is deoptimization and when does it happen?**
 **Short:** Deoptimization discards compiled code and falls back to interpretation when a JIT assumption is violated.

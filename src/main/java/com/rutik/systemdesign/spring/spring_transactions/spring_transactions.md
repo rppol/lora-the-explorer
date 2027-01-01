@@ -517,6 +517,8 @@ subscriber `Context`, which travels with the subscription instead of the thread:
                                               cancel     -> rollback (since 5.3)
 ```
 
+<!-- clip transaction-follows-the-subscription -->
+
 Boot auto-configures an `R2dbcTransactionManager` (`org.springframework.r2dbc.connection`)
 with `spring-boot-starter-data-r2dbc`, plus a `TransactionalOperator` bean when exactly one
 `ReactiveTransactionManager` exists. `@Transactional` on a method that returns `Mono`,
@@ -1174,6 +1176,8 @@ public void transfer(Long fromId, Long toId, BigDecimal amount) throws Insuffici
     accountService.credit(toId, amount);  // exception now propagates → rollback
 }
 ```
+
+<!-- clip caught-error-commits-half-the-work -->
 
 **Bug 3: Optimistic locking failures on concurrent balance reads**
 

@@ -1,0 +1,90 @@
+# DeferredResult: who waits while the answer waits?
+writer spring-z5
+page spring/spring_mvc_architecture/spring_mvc_architecture.md
+stage 3.6 36 10
+rl text 0.9,2 "requests"
+tl text 3.3,2 "servlet threads"
+sl text 2.1,2 "waiting slips"
+r1 value 0.9,6 blue hidden "req 1"
+r2 value 0.9,13 blue hidden "req 2"
+r3 value 0.9,20 blue hidden "req 3"
+t1 value 3.4,6 green "thr 1"
+t2 value 3.4,13 green "thr 2"
+s1 value 2.1,9 gold hidden "slip 1"
+s2 value 2.1,16 gold hidden "slip 2"
+s3 value 2.1,23 gold hidden "slip 3"
+o value 3.4,26 purple hidden "other"
+n text 0.57,30 left ""
+m text 0.57,32.5 left ""
+k text 0.57,34.5 left "orange thread: held. red: no thread for it"
+example 1 2 3 request, thread and slip numbers
+
+> Two threads, and each takes a request that must wait for news.
+quote Each HTTP request acquires a thread for its entire duration.
+show r1+r2
+then move t1 1.4,6
+move t2 1.4,13
+then paint t1+t2 orange
+set n "both threads wait"
+
+> A third request comes and finds no thread.
+quote When all 200 threads are busy, new requests wait for a thread
+show r3
+then paint r3 red
+set n "no free thread"
+expect 1 r3 red "req 3"
+
+> Start again with DeferredResult. A thread takes request 1.
+quote For `DeferredResult`, the Tomcat NIO connector holds the connection without occupying a thread.
+hide r1+r2+r3
+set n "DeferredResult"
+paint r3 blue
+paint t1+t2 green
+move t1 3.4,6
+move t2 3.4,13
+then show r1
+then move t1 1.4,6
+
+> It leaves a slip (a DeferredResult) and goes back. Request 1 stays open.
+quote releasing the servlet thread immediately
+move t1 2.7,9
+then show s1
+then move t1 3.4,6
+link r1 s1
+expect 1 t1 green "thr 1"
+
+> The same thread takes requests 2 and 3. All three connections stay open.
+quote This allows 200-thread Tomcat to handle thousands of concurrent long-polling connections.
+show r2
+then move t1 1.4,13
+then move t1 2.7,16
+then show s2
+link r2 s2
+then show r3
+then move t1 1.4,20
+then move t1 2.7,23
+then show s3
+link r3 s3
+then move t1 3.4,6
+set n "3 open, no thread held"
+
+> News for request 1 comes on another thread and is put on its slip.
+quote completed by any thread
+show o
+then move o 2.7,9
+then paint s1 purple
+then hide o
+set n "slip 1 has its result"
+
+> A servlet thread picks up the slip and sends the answer.
+quote dispatches the request back to a Tomcat thread, which writes the response
+move t2 2.7,9
+then paint s1 green
+then move t2 2.7,6
+then send t2 r1 "answer" green
+then paint r1 green
+unlink r1 s1
+hide s1
+set n ""
+set m "3 requests on 2 threads (before: only 2)"
+expect 1 r1 green "req 1"

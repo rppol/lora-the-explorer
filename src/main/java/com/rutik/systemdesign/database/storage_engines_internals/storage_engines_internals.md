@@ -293,6 +293,8 @@ The four production designs differ in where the log quorum lives and what holds 
 | Google AlloyDB (PostgreSQL) | WAL written to a regional, multi-zone storage layer | Storage layer replays WAL into blocks (Google's 2022 post calls this the log processing service) | Read pools up to 20 nodes; HA primary is an active and a standby node in two zones |
 | Azure SQL Hyperscale (SQL Server) | Separate log service; log pushed to Azure Storage, no log truncation needed | Page servers, each covering up to 128 GB, with SSD caches (RBPEX) and a redundant replica | Database up to 128 TB; up to 4 HA replicas and 30 named replicas |
 
+<!-- clip aurora-four-of-six -->
+
 Hyperscale descends from Microsoft's Socrates paper (SIGMOD 2019), which split the log, the pages, and the compute into separate services. Aurora's split is coarser: its storage nodes are both the log quorum and the page store.
 
 **Why it is fast to write.** A MySQL primary with a mirrored replica writes redo, binlog, the data page, the double-write copy, and metadata, and each of those crosses the network to the mirror. Aurora sends redo records only, and the paper reports 7.7x fewer I/Os per transaction than mirrored MySQL on the same benchmark. Checkpoints and the double-write buffer disappear from the compute node, because a torn page cannot happen when the compute node never writes pages.
@@ -300,6 +302,8 @@ Hyperscale descends from Microsoft's Socrates paper (SIGMOD 2019), which split t
 **Why it is fast to scale and recover.** A reader shares the volume, so adding one copies no data; it only applies the log stream to pages already in its own cache. Crash recovery no longer replays from the last checkpoint on the compute node, because storage applies redo continuously; a restarted writer opens with an empty cache and is accepting writes in seconds.
 
 **Branching and scale to zero.** Because the page store keeps every page version keyed by LSN, a point in history is just `(timeline, LSN)`. Neon creates a branch as a pointer to that point, copy-on-write, so a branch of a 500 GB database takes seconds, not a 500 GB copy, and the branch costs storage only for pages it later changes. The same property lets compute be stateless: it can be stopped when idle and started on the next connection, paying a cold cache instead of a restore.
+
+<!-- clip branch-is-a-pointer -->
 
 **What it costs.** Every buffer-pool miss is now a network round trip to a page server (hundreds of microseconds to a few milliseconds) instead of a local NVMe read (around 100 microseconds), so a working set that spills out of cache hurts more than on local disk. Commit latency includes a cross-AZ quorum write. And the storage tier is a managed service you cannot tune: no filesystem, no `fsync` knob, and per-I/O billing (Aurora Standard) that can exceed instance cost, which is why Aurora offers I/O-Optimized for clusters where I/O is 25% or more of spend.
 

@@ -1,0 +1,86 @@
+# Iceberg: can a new column show the values of a dropped one?
+writer database-z5
+page database/lakehouse_and_table_formats/lakehouse_and_table_formats.md
+stage 3.6 3.35 100
+example 7 9.50 one row of the old file, with the name Ann
+example 1 2 3 4 the column ids of the page
+th text 2.3,0.72 "table schema: column id, column name"
+T cells 2.3,1.22 blue "1 2 3|id name amount" side=82 tall=24
+fh text 2.3,1.78 "old file: column id, value"
+F cells 2.3,2.28 grey "1 2 3|7 Ann 9.50" side=82 tall=24
+rh text 2.3,2.84 "what a reader gets"
+R cells 2.3,3.18 grey "_ _ _" side=82 tall=26
+v cells F[1,2] gold hidden "9.50" side=60 tall=20
+k4 cells T[0,2] purple hidden "4?" side=36 tall=20
+w cells F[1,1] gold hidden "Ann" side=60 tall=20
+n text 2.3,3.62 ""
+
+> An old file holds 3 columns: 1 id, 2 name, 3 amount.
+quote -> parquet file A written with field-ids 1,2,3
+set n "the file keeps the ids with its values"
+
+> Drop amount. The file is not rewritten.
+quote DROP amount, then ADD a NEW column also called amount
+set n ""
+set T[0,2] ""
+set T[1,2] ""
+expect 1 F "9.50"
+
+> Add a new column, also called amount. It gets the id 4, never 3 again.
+quote id 3 is retired forever
+set T[0,2] "4"
+set T[1,2] "amount"
+paint T[0,2]+T[1,2] purple
+
+> A reader that matches by name gets the old 9.50 back under the new column.
+quote name resolution
+quote would have resurrected dropped data
+show v
+then move v R[2]
+then hide v
+set R[2] "9.50"
+paint R[2] red
+set n "by name: dropped data is back"
+
+> Start again: drop name. A reader that matches by place shows Ann as amount.
+quote Positional resolution would have re-read the wrong column after a `DROP`
+set n ""
+set R[2] ""
+paint R[2] grey
+set T[0,1] "3"
+set T[1,1] "amount"
+set T[0,2] ""
+set T[1,2] ""
+paint T[0,2]+T[1,2] blue
+then show w
+then move w R[1]
+then hide w
+set R[1] "Ann"
+paint R[1] red
+set n "by place: the wrong column"
+
+> Back to the new amount. By id the reader asks for 4. Not there: empty cell.
+quote Old file A's column 3 is simply not projected
+set n ""
+set R[1] ""
+paint R[1] grey
+set T[0,1] "2"
+set T[1,1] "name"
+set T[0,2] "4"
+set T[1,2] "amount"
+paint T[0,2]+T[1,2] purple
+then show k4
+then move k4 F[0,0]
+then move k4 F[0,1]
+then move k4 F[0,2]
+then hide k4
+then show w
+then move w R[1]
+then hide w
+set R[1] "Ann"
+paint R[1] green
+set R[0] "7"
+paint R[0] green
+set R[2] "empty"
+paint R[2] green
+set n "by id: correct"

@@ -1,0 +1,66 @@
+# How does a reactive chain keep its transaction?
+writer spring-z6
+page spring/spring_transactions/spring_transactions.md
+stage 3.6 39 10
+T cells 2.2,8 blue "conn" side=90 tall=32 "thread 1"
+L cells 1,8 blue hidden "_" side=90 tall=32 "loop-2"
+R cells 3.4,8 blue hidden "_" side=90 tall=32 "loop-5"
+x value 2.2,17 gold hidden "ctx: conn"
+D database 2.2,29 grey h=36 "database"
+n text 0.57,34 left ""
+m text 0.57,36.5 left ""
+example 1 2 5 thread names of the page diagram
+
+> Normal code: the transaction and its connection are tied to thread 1.
+quote thread T1: begin -> SQL -> SQL -> commit
+paint T[0] gold
+
+> Each SQL call runs on that thread and finds the connection there.
+quote (ThreadLocal on T1)
+send T D "SQL 1"
+then send T D "SQL 2"
+
+> A reactive chain runs step 1 on loop-2 and step 2 on loop-5.
+quote may run its operators on several Netty event-loop threads
+hide T
+show L+R
+set n "step 1: loop-2, step 2: loop-5"
+
+> If the connection were tied to loop-2, step 2 would find none on loop-5.
+quote A `ThreadLocal` cannot hold a reactive transaction
+set L[0] "conn"
+paint L[0] gold
+then paint R[0] red
+set R[0] "none"
+expect 1 R red "none"
+
+> Start again: Spring puts the connection in the Context of the subscription.
+quote binds the transaction to the Reactor subscriber `Context`
+set L[0] ""
+set R[0] ""
+paint L[0] blue
+paint R[0] blue
+set n "Context: travels with the chain"
+show x
+
+> Step 1 on loop-2 reads the connection from the Context.
+quote each reads tx from Context
+move x 1,2.5
+then set L[0] "conn"
+paint L[0] gold
+then send L D "SQL 1"
+
+> The chain moves to loop-5, and the Context comes along: same connection.
+quote travels with the subscription instead of the thread
+set L[0] ""
+paint L[0] blue
+move x 3.4,2.5
+then set R[0] "conn"
+paint R[0] gold
+then send R D "SQL 2"
+
+> The chain completes, and that one connection gets the commit.
+quote onComplete -> commit
+send R D "COMMIT" green
+then set m "committed on one connection, 2 threads"
+expect 1 x gold "ctx: conn"

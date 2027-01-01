@@ -1,0 +1,126 @@
+# New users have no friends: what must training hide?
+writer ml-z4
+page ml/case_studies/design_people_you_may_know.md
+stage 36 44 10
+example 1 2 3 7 10 users of this drawing
+M robot 18,6 purple h=30
+mt text 18,1.4 "the model places each user"
+zone cells 27,18 grey "_" side=140 tall=140
+zn text 27,26.6 "school mates"
+other cells 9,18 grey "_" side=140 tall=140
+on text 9,26.6 "other school"
+u0 dot 22,13 blue
+u1 dot 32,13 blue
+u2 dot 27,18 blue
+u3 dot 22,23 blue
+u4 dot 32,23 blue
+u5 dot 4,13 blue
+u6 dot 14,13 blue
+u7 dot 9,18 blue
+u8 dot 4,23 blue
+u9 dot 14,23 blue
+nu dot 18,29 gold hidden
+nn text 18,31.5 ""
+r1 text 18,34 ""
+r2 text 18,37 ""
+r3 text 18,40 ""
+r4 text 18,42.6 ""
+k dot 18,6 purple hidden
+f0 dot 22,13 blue hidden
+f3 dot 22,23 blue hidden
+g0 dot 22,13 gold hidden
+g3 dot 22,23 gold hidden
+g9 dot 14,23 gold hidden
+h4 dot 32,23 gold hidden
+h5 dot 4,13 gold hidden
+h8 dot 4,23 gold hidden
+pr dot 9,23 gold hidden
+pr2 dot 18,29 gold hidden
+link u0 u1
+link u1 u2
+link u2 u3
+link u2 u4
+link u5 u6
+link u6 u7
+link u7 u8
+link u7 u9
+
+> A model places users on a map from profile and friends. All have friends.
+quote computes an embedding from profile features plus whatever neighbors exist
+show k
+then move k 27,18
+then hide k
+set r1 "line: friends, dot: a user"
+
+> So it can lean on the friends and learn little from the profile.
+quote the model only ever sees nodes with neighbors
+show f0+f3
+then move f0 18,6
+move f3 18,6
+then hide f0+f3
+set r2 "blue going up: friends"
+
+> A new user arrives with a profile and no friends, and lands far away.
+quote a zero-degree node at serving time is out of distribution
+set r2 ""
+show nu
+set nn "new user, no friends"
+then show pr2
+then move pr2 18,6
+then hide pr2
+then move nu 9,23
+then paint nu red
+set r2 "lands away from the school mates"
+
+> Start again. In training, the links of some users are cut for a step.
+quote during training, a share of nodes has its neighbor list removed
+quote (10, 5), rng, drop=0.3)
+hide nu
+set nn ""
+then move nu 18,29
+set r2 ""
+paint nu gold
+unlink u0 u1
+unlink u2 u3
+unlink u7 u9
+set r3 "3 of 10 users cut: a share of 0.3"
+then show g0+g3+g9
+then move g0 18,6
+move g3 18,6
+move g9 18,6
+then hide g0+g3+g9
+set r4 "gold going up: the profile only"
+
+> Next step the links come back and others are cut. It learns both ways.
+quote removed, so the model learns to produce a useful embedding
+link u0 u1
+link u2 u3
+link u7 u9
+then unlink u2 u4
+unlink u5 u6
+unlink u7 u8
+then show h4+h5+h8
+then move h4 18,6
+move h5 18,6
+move h8 18,6
+then hide h4+h5+h8
+
+> Now the new user lands near the school mates, by profile alone.
+quote so a user who joined one minute ago still gets a vector
+quote GraphSAGE recall@50 for those users is 0.49
+quote The same model trained without dropout scores 0.06
+link u2 u4
+link u5 u6
+link u7 u8
+set r3 ""
+set nn "new user, no friends"
+show nu
+move pr 18,29
+then show pr
+then move pr 18,6
+then hide pr
+set r4 ""
+then move nu 27,23.5
+then paint nu green
+set r2 "lands near the school mates"
+set r4 "new users, recall@50: 0.49 with cuts, 0.06 without"

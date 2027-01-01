@@ -1,0 +1,87 @@
+# Local Outlier Factor: why is a dot near a crowd still odd?
+writer ml-z1
+page ml/anomaly_detection/anomaly_detection.md
+stage 36 38.5 10
+math 9 + 1 + 6 = 16
+math 1 + 6 = 7
+example 3 2.2 1.1 the neighbour count and the scores computed from the dots drawn here
+G plot 17,15.5 hidden w=336 h=200 x=0..336 y=0..200 "" ""
+x0 cells G:136,104 red hidden "_" side=20 tall=20
+x1 cells G:188,154 red hidden "_" side=20 tall=20
+x2 cells G:246,168 red hidden "_" side=20 tall=20
+x3 cells G:224,100 red hidden "_" side=20 tall=20
+x4 cells G:276,108 red hidden "_" side=20 tall=20
+x5 cells G:190,46 red hidden "_" side=20 tall=20
+x6 cells G:260,38 red hidden "_" side=20 tall=20
+cp curve G gold hidden "199.0,104.0 198.0,114.9 195.2,125.5 190.6,135.5 184.3,144.5 176.5,152.3 167.5,158.6 157.5,163.2 146.9,166.0 136.0,167.0 125.1,166.0 114.5,163.2 104.5,158.6 95.5,152.3 87.7,144.5 81.4,135.5 76.8,125.5 74.0,114.9 73.0,104.0 74.0,93.1 76.8,82.5 81.4,72.5 87.7,63.5 95.5,55.7 104.5,49.4 114.5,44.8 125.1,42.0 136.0,41.0 146.9,42.0 157.5,44.8 167.5,49.4 176.5,55.7 184.3,63.5 190.6,72.5 195.2,82.5 198.0,93.1 199.0,104.0"
+cn0 curve G teal hidden "113.4,92.0 113.1,96.1 112.0,100.0 110.3,103.7 107.9,107.0 105.0,109.9 101.7,112.3 98.0,114.0 94.1,115.1 90.0,115.4 85.9,115.1 82.0,114.0 78.3,112.3 75.0,109.9 72.1,107.0 69.7,103.7 68.0,100.0 66.9,96.1 66.6,92.0 66.9,87.9 68.0,84.0 69.7,80.3 72.1,77.0 75.0,74.1 78.3,71.7 82.0,70.0 85.9,68.9 90.0,68.6 94.1,68.9 98.0,70.0 101.7,71.7 105.0,74.1 107.9,77.0 110.3,80.3 112.0,84.0 113.1,87.9 113.4,92.0"
+cn1 curve G teal hidden "110.8,114.0 110.5,118.0 109.4,121.8 107.7,125.4 105.5,128.7 102.7,131.5 99.4,133.7 95.8,135.4 92.0,136.5 88.0,136.8 84.0,136.5 80.2,135.4 76.6,133.7 73.3,131.5 70.5,128.7 68.3,125.4 66.6,121.8 65.5,118.0 65.2,114.0 65.5,110.0 66.6,106.2 68.3,102.6 70.5,99.3 73.3,96.5 76.6,94.3 80.2,92.6 84.0,91.5 88.0,91.2 92.0,91.5 95.8,92.6 99.4,94.3 102.7,96.5 105.5,99.3 107.7,102.6 109.4,106.2 110.5,110.0 110.8,114.0"
+cn2 curve G teal hidden "100.6,102.0 100.3,105.6 99.3,109.0 97.8,112.3 95.8,115.2 93.2,117.8 90.3,119.8 87.0,121.3 83.6,122.3 80.0,122.6 76.4,122.3 73.0,121.3 69.7,119.8 66.8,117.8 64.2,115.2 62.2,112.3 60.7,109.0 59.7,105.6 59.4,102.0 59.7,98.4 60.7,95.0 62.2,91.7 64.2,88.8 66.8,86.2 69.7,84.2 73.0,82.7 76.4,81.7 80.0,81.4 83.6,81.7 87.0,82.7 90.3,84.2 93.2,86.2 95.8,88.8 97.8,91.7 99.3,95.0 100.3,98.4 100.6,102.0"
+cq curve G gold hidden "288.9,100.0 287.9,111.3 285.0,122.2 280.2,132.4 273.7,141.7 265.7,149.7 256.4,156.2 246.2,161.0 235.3,163.9 224.0,164.9 212.7,163.9 201.8,161.0 191.6,156.2 182.3,149.7 174.3,141.7 167.8,132.4 163.0,122.2 160.1,111.3 159.1,100.0 160.1,88.7 163.0,77.8 167.8,67.6 174.3,58.3 182.3,50.3 191.6,43.8 201.8,39.0 212.7,36.1 224.0,35.1 235.3,36.1 246.2,39.0 256.4,43.8 265.7,50.3 273.7,58.3 280.2,67.6 285.0,77.8 287.9,88.7 288.9,100.0"
+cm0 curve G teal hidden "269.2,46.0 268.0,59.8 264.5,73.1 258.6,85.6 250.7,96.9 240.9,106.7 229.6,114.6 217.1,120.5 203.8,124.0 190.0,125.2 176.2,124.0 162.9,120.5 150.4,114.6 139.1,106.7 129.3,96.9 121.4,85.6 115.5,73.1 112.0,59.8 110.8,46.0 112.0,32.2 115.5,18.9 121.4,6.4 129.3,-4.9 139.1,-14.7 150.4,-22.6 162.9,-28.5 176.2,-32.0 190.0,-33.2 203.8,-32.0 217.1,-28.5 229.6,-22.6 240.9,-14.7 250.7,-4.9 258.6,6.4 264.5,18.9 268.0,32.2 269.2,46.0"
+cm1 curve G teal hidden "347.8,108.0 346.7,120.5 343.5,132.6 338.2,143.9 331.0,154.2 322.2,163.0 311.9,170.2 300.6,175.5 288.5,178.7 276.0,179.8 263.5,178.7 251.4,175.5 240.1,170.2 229.8,163.0 221.0,154.2 213.8,143.9 208.5,132.6 205.3,120.5 204.2,108.0 205.3,95.5 208.5,83.4 213.8,72.1 221.0,61.8 229.8,53.0 240.1,45.8 251.4,40.5 263.5,37.3 276.0,36.2 288.5,37.3 300.6,40.5 311.9,45.8 322.2,53.0 331.0,61.8 338.2,72.1 343.5,83.4 346.7,95.5 347.8,108.0"
+cm2 curve G teal hidden "260.1,154.0 259.0,166.5 255.8,178.7 250.5,190.1 243.3,200.4 234.4,209.3 224.1,216.5 212.7,221.8 200.5,225.0 188.0,226.1 175.5,225.0 163.3,221.8 151.9,216.5 141.6,209.3 132.7,200.4 125.5,190.1 120.2,178.7 117.0,166.5 115.9,154.0 117.0,141.5 120.2,129.3 125.5,117.9 132.7,107.6 141.6,98.7 151.9,91.5 163.3,86.2 175.5,83.0 188.0,81.9 200.5,83.0 212.7,86.2 224.1,91.5 234.4,98.7 243.3,107.6 250.5,117.9 255.8,129.3 259.0,141.5 260.1,154.0"
+d0 dot G:44,88 blue
+d1 dot G:58,96 blue
+d2 dot G:46,106 blue
+d3 dot G:68,84 blue
+d4 dot G:62,112 blue
+d5 dot G:80,102 blue
+d6 dot G:90,92 blue
+d7 dot G:88,114 blue
+d8 dot G:70,128 blue
+u0 dot G:188,154 blue
+u1 dot G:246,168 blue
+u2 dot G:224,100 blue
+qt text G:232,80 "Q"
+u3 dot G:276,108 blue
+u4 dot G:190,46 blue
+u5 dot G:260,38 blue
+p dot G:136,104 blue "P"
+t1 text 1.1,1.6 left "dense crowd: left"
+t2 text 35.2,1.6 right "loose crowd: right"
+r1 text 1.1,33.6 left ""
+r2 text 1.1,35.6 left ""
+lg text 1.1,37.6 left "each dot is one data point"
+
+> A dense crowd, a loose crowd, and one dot P just outside the dense one.
+quote This is what lets LOF flag an outlier sitting *near* a dense cluster
+expect 1 p blue "P"
+
+> One limit for all on the gap to a neighbour must mark the loose crowd too.
+quote Instead of asking "is x far from the global center?"
+then show x0
+then show x1+x2+x3+x4+x5+x6
+set r1 "one limit that catches P: 7 of 16 dots marked"
+set lg "red box: marked as an outlier"
+expect 7 x0+x1+x2+x3+x4+x5+x6 red
+
+> Start again. Draw a circle around P until it holds 3 neighbours: it is wide.
+quote k-distance(p) = distance from p to its k-th nearest neighbor
+hide x0+x1+x2+x3+x4+x5+x6
+set r1 ""
+set lg "gold circle: P and its 3 nearest neighbours (in this example)"
+then trace cp
+then paint d5+d6+d7 teal
+
+> The same circle around each of these 3 neighbours is tiny: they are crowded.
+quote it asks "is x in a sparser pocket than its neighbors are?"
+trace cn0+cn1+cn2
+set lg "gold: around P, teal: around its neighbours"
+
+> P has far more empty space than its neighbours. That marks P.
+quote p is *much* sparser than its neighbors → outlier.
+show x0
+then set r1 "score of P, its neighbours' density over its own: 2.2"
+
+> Q is a loose dot: its circle is wide, like its neighbours' circles. Normal.
+quote p is as dense as its neighbors → normal.
+quote while treating a point in a naturally sparse cluster as normal
+hide cp+cn0+cn1+cn2
+paint d5+d6+d7 blue
+set lg "gold: around Q, teal: around its neighbours"
+then trace cq
+then paint u0+u3+u4 teal
+trace cm0+cm1+cm2
+then set r2 "score of Q: 1.1. About 1 is normal"
+expect 1 x0+x1+x2+x3+x4+x5+x6 red

@@ -1,0 +1,96 @@
+# Every replica has the same random salt. How?
+writer java-z4
+page java/graalvm_native_image/graalvm_native_image.md
+stage 3.6 39 10
+example 1 2 3 three replicas of about 40 are drawn
+ht text 2.3,2 ""
+M server 2.3,6 purple hidden h=36
+bm text 3.5,6 ""
+I cells 2.3,13 grey hidden "_" side=220 tall=30
+it text 0.8,13 ""
+R1 pod 1,23 blue h=34 "replica"
+R2 pod 2.3,23 blue h=34 "replica"
+R3 pod 3.6,23 blue h=34 "replica"
+a value 1,23 orange hidden "QK"
+b value 2.3,23 orange hidden "ZT"
+c value 3.6,23 orange hidden "MX"
+m value 1.6,6 red hidden "AB"
+x value 1.6,16 red hidden "AB"
+y value 2.3,16 red hidden "AB"
+z value 3,16 red hidden "AB"
+L cells 2.3,33 grey "_ _" side=90 tall=28 below "log: correlation ids"
+s1 text 2.3,38 ""
+
+> On a normal JVM, every start rolls its own random salt.
+quote intending one random value per process
+set ht "normal JVM"
+show a from R1
+show b from R2
+show c from R3
+then move a 1,28
+move b 2.3,28
+move c 3.6,28
+expect 3 a+b+c orange
+
+> Native image: here the static code runs once, on the build machine.
+quote Runs ONCE, on the BUILD MACHINE, because the package-wide flag covers
+hide a+b+c
+set ht "native image"
+then show M
+set bm "build machine"
+then show m from M
+
+> The salt is baked into the image.
+quote baked into the image heap
+show I
+set it "image"
+then move m I[0]
+then hide m
+set I[0] "AB"
+paint I[0] red
+
+> The image goes out to about 40 replicas. Here 3 are drawn.
+quote every one of ~40 replicas cut from that image shared the identical salt
+show x+y+z
+then move x 1,18
+move y 2.3,18
+move z 3.6,18
+
+> Each one starts with the salt it was given. All three are the same.
+quote Every pod built from this image prints the SAME salt
+move x 1,28
+move y 2.3,28
+move z 3.6,28
+expect 3 x+y+z red
+
+> If two replicas read the same clock value, two requests get one id.
+quote a log-anomaly detector flagged correlation ids colliding across unrelated requests
+send R1 L[0] ""
+send R2 L[1] ""
+then set L[0] "AB-time"
+set L[1] "AB-time"
+paint L[0]+L[1] red
+then set s1 "same salt + same time = same id"
+expect 2 L red "AB-time"
+
+> Start again. Now the class is initialized at run time, in each replica.
+quote --initialize-at-run-time=com.example.logredact.CorrelationIds
+hide x+y+z+M
+set bm ""
+set L[0..1] ""
+paint L[0]+L[1] grey
+set s1 ""
+set I[0] ""
+paint I[0] grey
+then set ht "--initialize-at-run-time"
+move a 1,23
+move b 2.3,23
+move c 3.6,23
+then show a from R1
+show b from R2
+show c from R3
+then move a 1,28
+move b 2.3,28
+move c 3.6,28
+set s1 "each replica rolls its own salt"
+expect 3 a+b+c orange

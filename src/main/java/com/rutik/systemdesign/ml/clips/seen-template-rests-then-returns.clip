@@ -1,0 +1,71 @@
+# Reminder texts: why does the best one rest?
+writer ml-z4
+page ml/case_studies/design_notification_ranking.md
+stage 36 38 10
+example 0 1 2 3 0.045 0.042 0.034 0.025 0.029 0.037 0.022 0.032 0.026 scores of texts B and C and of the days between, computed with the page formula
+day text 18,2.4 "day 0"
+U users 32,6 grey h=30
+un text 32,9.4 "user"
+na text 3,13 "text A"
+nb text 3,19 "text B"
+nc text 3,25 "text C"
+A bar 18,13 blue w=200 1 "" ""
+B bar 18,19 teal w=200 0.9 "" ""
+C bar 18,25 purple w=200 0.84 "" ""
+va text 32,13 "0.050"
+vb text 32,19 "0.045"
+vc text 32,25 "0.042"
+r1 text 18,30 "score of each text"
+r2 text 18,33 ""
+r3 text 18,36 ""
+
+> Three texts for a daily reminder. Each has a score, and A has the highest.
+quote Duolingo's reminder system
+quote recency_penalized(0.05, "streak_saver"
+set r2 "highest score is sent"
+
+> A is sent. Right after that its score drops below B and C.
+quote a template's score drops right after the user sees it
+quote template score goes from 0.030 right after a send
+send A U "A" blue
+then fill A 0.6
+set va "0.030"
+
+> The next day B is the highest, so B is sent, and B drops.
+quote recovers as the memory fades
+set day "day 1"
+fill A 0.68
+set va "0.034"
+then send B U "B" teal
+then fill B 0.5
+set vb "0.025"
+
+> Day 2: C is sent and drops. Meanwhile A and B grow back.
+quote so the system rotates to other templates in between
+set day "day 2"
+fill A 0.748
+set va "0.037"
+fill B 0.582
+set vb "0.029"
+then send C U "C" purple
+then fill C 0.44
+set vc "0.022"
+
+> Day 3: A has got half of its loss back and is on top again.
+quote to 0.040 after 3 days
+quote half_life_days: float = 3.0
+set day "day 3"
+fill A 0.8
+set va "0.040"
+fill B 0.648
+set vb "0.032"
+fill C 0.52
+set vc "0.026"
+then send A U "A" blue
+then fill A 0.6
+set va "0.030"
+
+> Without the drop A would go out each day. With it the texts take turns.
+quote new templates won A/B tests from novelty and then lost their effect
+set r2 "sent: A, B, C, A"
+set r3 "without the drop: A, A, A, A"

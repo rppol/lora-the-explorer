@@ -1,0 +1,90 @@
+# A hit was found. Why does findFirst() keep working?
+writer java-z4
+page java/java_streams/java_streams.md
+stage 3.6 36 10
+example 1 2 3 4 four parts and two threads in this drawing
+t1 text 0.95,4 "part 1"
+t2 text 1.85,4 "part 2"
+t3 text 2.75,4 "part 3"
+t4 text 3.65,4 "part 4"
+P cells 2.3,9 grey "_ _ _ _" side=86 tall=40
+a dot 0.6,10.4 blue hidden
+b dot 2.4,10.4 purple hidden
+s1 text 2.3,17 ""
+s2 text 2.3,20 ""
+ans cells 2.3,25 grey "_" side=160 tall=30 "the answer"
+f2 value 1.85,9 green hidden "part 2"
+f3 value 2.75,9 green hidden "part 3"
+lg text 2.3,30 "blue and purple dot: two threads. green: a hit"
+s3 text 2.3,33.5 ""
+
+> parallel() cuts the source in parts. Two threads start on parts 1 and 3.
+quote The sub-tasks still run in parallel
+show a+b
+then move a 0.75,10.4
+move b 2.7,10.4
+
+> The thread in part 3 finds a hit.
+quote a task that finds a hit cannot cancel the tasks to its left
+move a 0.9,10.4
+move b 3,10.4
+then paint P[2] green
+set P[2] "hit"
+
+> findFirst(): part 4 is dropped. Nothing there can be first.
+quote `findFirst` must return the *leftmost* match
+set s1 "findFirst()"
+paint P[3] grey
+set P[3] "dropped"
+
+> But parts 1 and 2 are to the left, so they must still be searched.
+quote they must all finish before the result is known
+hide b
+move b 1.55,10.4
+then show b
+then move b 2.1,10.4
+move a 1.1,10.4
+
+> Part 2 has a hit, further left. Yet part 1 could still hold an earlier one.
+quote they must all finish before the result is known
+paint P[1] green
+set P[1] "hit"
+then set s2 "answer waits for part 1"
+
+> Part 1 ends with none. Only now is the hit in part 2 the answer.
+quote they must all finish before the result is known
+move a 1.25,10.4
+then set P[0] "none"
+then show f2
+then move f2 2.3,25
+set s2 ""
+expect 1 f2 green
+
+> Start again with findAny(). The same thread finds the same hit.
+quote `findAny()` has no leftmost obligation
+set P[0..3] ""
+paint P[0]+P[1]+P[2]+P[3] grey
+hide f2+a+b
+set s1 "findAny()"
+move a 0.75,10.4
+move b 2.7,10.4
+then show a+b
+then move a 0.9,10.4
+move b 3,10.4
+then paint P[2] green
+set P[2] "hit"
+expect 1 P green
+
+> findAny(): any hit will do, so parts 2 and 4 are dropped before they start.
+quote so the first hit drops every task that has not started
+set P[1] "dropped"
+set P[3] "dropped"
+
+> Part 1 was already running, so the call returns only when it ends.
+quote the call returns when the running ones have ended
+move a 1.25,10.4
+then set P[0] "none"
+then show f3
+then move f3 2.3,25
+set s3 "findFirst() had to search part 2 as well"
+expect 1 f3 green

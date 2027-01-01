@@ -543,6 +543,8 @@ A native CLI passed every unit and integration test, then threw `ClassNotFoundEx
 ### War Story 2: Every replica emitting the same "unique" correlation-id salt for three weeks
 A `SecureRandom`-derived salt was computed in a static initializer, intending one random value per process. Because a package-wide `--initialize-at-build-time` flag covered the class, the value was computed once — on the build machine — and baked into the image heap; every one of ~40 replicas cut from that image shared the identical salt. It was caught only when a log-anomaly detector flagged correlation ids colliding across unrelated requests. **Fix**: `--initialize-at-run-time` for any class whose static state depends on the environment, the clock, or a random source.
 
+<!-- clip one-salt-baked-into-every-copy -->
+
 ### War Story 3: CI builds failing intermittently with out-of-memory during analysis
 A native build ran fine on a developer's 32GB laptop but failed roughly one build in three on a CI runner capped at 4GB, with the points-to analysis simply running out of heap partway through. The analysis's memory use scales with the size of the *entire reachable program graph*, including every transitive dependency, not with the size of your own code. **Fix**: raise the CI runner's memory (this build stabilized at `-J-Xmx6g`) and give native builds their own dedicated CI stage rather than sharing a pool sized for `javac`.
 

@@ -1,0 +1,133 @@
+# FixMatch: how do the lessons from unlabeled photos grow by themselves?
+writer ml-z1
+page ml/active_learning_and_weak_supervision/semi_supervised_learning.md
+stage 36 33 10
+example 0 6 the counts of the gate, started at nothing
+example 2 32 one dot stands for 2 of the 64 photos
+G cells 18,14.6 gold "_" side=3 tall=140
+tg text 18,5.4 "gate: 95% sure"
+tl text 1.1,3 left "64 photos, no label"
+tr text 35.2,3 right "lessons"
+d0 dot 2.0,9.0 blue
+d1 dot 3.6,9.0 blue
+d2 dot 5.2,9.0 blue
+d3 dot 6.8,9.0 blue
+d4 dot 8.4,9.0 blue
+d5 dot 10.0,9.0 blue
+d6 dot 11.6,9.0 blue
+d7 dot 13.2,9.0 blue
+d8 dot 2.0,11.8 blue
+d9 dot 3.6,11.8 blue
+d10 dot 5.2,11.8 blue
+d11 dot 6.8,11.8 blue
+d12 dot 8.4,11.8 blue
+d13 dot 10.0,11.8 blue
+d14 dot 11.6,11.8 blue
+d15 dot 13.2,11.8 blue
+d16 dot 2.0,14.6 blue
+d17 dot 3.6,14.6 blue
+d18 dot 5.2,14.6 blue
+d19 dot 6.8,14.6 blue
+d20 dot 8.4,14.6 blue
+d21 dot 10.0,14.6 blue
+d22 dot 11.6,14.6 blue
+d23 dot 13.2,14.6 blue
+d24 dot 2.0,17.4 blue
+d25 dot 3.6,17.4 blue
+d26 dot 5.2,17.4 blue
+d27 dot 6.8,17.4 blue
+d28 dot 8.4,17.4 blue
+d29 dot 10.0,17.4 blue
+d30 dot 11.6,17.4 blue
+d31 dot 13.2,17.4 blue
+M server 27,27.4 h=36 beside "the model"
+cl text 1.1,23.8 left "waiting or stopped: 64"
+cr text 35.2,23.8 right "passed: 0"
+ph text 1.1,27.5 left ""
+lg text 1.1,32 left "one dot is 2 photos without a label"
+
+> 64 photos have no label. One passes the gate only if the model is 95% sure.
+quote A 64-example unlabeled batch, early in training and then late
+quote keeps it *only if* the max softmax probability exceeds `tau = 0.95`
+math 0.95 * 100 = 95
+math 64 / 32 = 2
+set ph "early in training"
+
+> Early on, the model is 95% sure of only 6 photos. The other 58 stop.
+quote early 6 / 64
+math 64 - 6 = 58
+paint d3+d14+d25 teal
+set lg "teal dot: the model is 95% sure (2 photos)"
+then move d3 27.4,9.0
+move d14 32.2,11.8
+move d25 24.2,17.4
+then set cr "passed: 6"
+set cl "waiting or stopped: 58"
+
+> The 6 take the model's own answer as their label and go on as lessons.
+quote trains the model to predict that pseudo-label on a **strongly** augmented view
+paint d3+d14+d25 purple
+set lg "purple dot: has the model's own label"
+then move d3 27,27.4
+move d14 27,27.4
+move d25 27,27.4
+then hide d3+d14+d25
+set cr "lessons given: 6"
+
+> Training goes on, and a new batch of 64 photos comes in.
+quote as it improves, coverage climbs toward 1
+set ph "late in training"
+set cr "passed: 0"
+set cl "waiting or stopped: 0"
+hide d0+d1+d2+d4+d5+d6+d7+d8+d9+d10+d11+d12+d13+d15+d16+d17+d18+d19+d20+d21+d22+d23+d24+d26+d27+d28+d29+d30+d31
+set lg "one dot is 2 photos without a label"
+then paint d3+d14+d25 blue
+move d3 6.8,9.0
+move d14 11.6,11.8
+move d25 3.6,17.4
+then show d0+d1+d2+d3+d4+d5+d6+d7+d8+d9+d10+d11+d12+d13+d14+d15+d16+d17+d18+d19+d20+d21+d22+d23+d24+d25+d26+d27+d28+d29+d30+d31
+set cl "waiting or stopped: 64"
+
+> Now the model is sure of far more: only 6 of the 64 are still below 95%.
+quote late 58 / 64
+math 64 - 58 = 6
+paint d9+d18+d27 gold
+set lg "gold dot: still not 95% sure (2 photos)"
+
+> So 58 of the 64 pass and become lessons.
+quote late 58 / 64
+move d0 22.6,9.0
+move d1 24.2,9.0
+move d2 25.8,9.0
+move d3 27.4,9.0
+move d4 29.0,9.0
+move d5 30.6,9.0
+move d6 32.2,9.0
+move d7 33.8,9.0
+move d8 22.6,11.8
+move d10 25.8,11.8
+move d11 27.4,11.8
+move d12 29.0,11.8
+move d13 30.6,11.8
+move d14 32.2,11.8
+move d15 33.8,11.8
+move d16 22.6,14.6
+move d17 24.2,14.6
+move d19 27.4,14.6
+move d20 29.0,14.6
+move d21 30.6,14.6
+move d22 32.2,14.6
+move d23 33.8,14.6
+move d24 22.6,17.4
+move d25 24.2,17.4
+move d26 25.8,17.4
+move d28 29.0,17.4
+move d29 30.6,17.4
+move d30 32.2,17.4
+move d31 33.8,17.4
+then set cr "passed: 58"
+set cl "stopped: 6"
+
+> Nobody changed a setting: the gate stayed at 95%, and the model got better.
+quote FixMatch's mask *is* a ramp: coverage goes `0.09 -> 0.91` on its own
+set ph "early: 6 passed. late: 58 passed"

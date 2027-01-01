@@ -498,6 +498,8 @@ FROM orders o JOIN customers c ON c.id = o.customer_id;
 
 `loops=1000` on the index scan, not 100,000: only cache misses reach the index. Memoize pays off when the outer side repeats a small set of keys.
 
+<!-- clip memoize-repeated-keys -->
+
 **Incremental sort** `[PG13+]`:
 
 ```sql

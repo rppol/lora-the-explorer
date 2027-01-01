@@ -409,6 +409,8 @@ def detect_training_serving_skew(
 
 ## 10. Common Pitfalls
 
+<!-- clip two-pipelines-drift-apart -->
+
 **Duplicate feature logic across online and offline pipelines.** Team A writes a Spark job to compute "30-day purchase count" for training; Team B writes a Python script to compute the same at serving time. Six months later, they diverge: Spark job counts cancelled orders; Python script doesn't. Every model trained in the interim has training-serving skew. Fix: single feature definition with dual materialization (Chronon/Feathr pattern).
 
 **Stamping a daily value with the start of its day.** A job counts the purchases of March 15 after midnight and stamps the row `2024-03-15 00:00`. A label event at 14:32 on March 15 joins this row, because 00:00 is earlier, and gets purchases made until midnight. Fix: stamp each value with the *end* of the window that it covers, keep the write time in a second column, and join only values for which both times are before the label event.

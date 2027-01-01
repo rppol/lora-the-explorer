@@ -90,6 +90,8 @@ Secondary index lookup = two B+tree traversals:
 1. Secondary index → get PK value
 2. Clustered index → get full row (if not a covering index)
 
+<!-- clip secondary-index-two-trees -->
+
 Implications:
 - PRIMARY KEY should be small (INT vs UUID v4) — its size is duplicated in every secondary index leaf
 - Natural clustered order (sequential PKs) avoids random insert fragmentation

@@ -284,6 +284,8 @@ redis-cli config set notify-keyspace-events Egx
 
 The indexed repository runs this `CONFIG SET` itself at startup by default (`spring.session.data.redis.configure-action=notify-keyspace-events`). Managed services such as Amazon ElastiCache block the `CONFIG` command, so there you set `configure-action=none` and enable notifications in the provider's parameter group. A `CONFIG SET` is not persisted either: after a restart or a Sentinel failover, notifications are off again unless `redis.conf` carries them. Without them, sessions still expire (TTL removes the data) but your `@EventListener` for `SessionExpiredEvent` never fires. The 5-minute buffer on the main key ensures the session data is still retrievable when the expiration event arrives so the listener can inspect the expiring principal. `RedisSessionRepository` (the non-indexed default) sidesteps all of this — it relies purely on TTL and publishes no expiration events.
 
+<!-- clip events-go-quiet-after-failover -->
+
 ### Session-fixation protection
 
 ```java
@@ -624,6 +626,8 @@ an `enum`) with no `equals` and no `readResolve`, and after a round trip through
 Session the restored value no longer matched the constant. User verification was skipped
 silently, so a stolen authenticator signed in without its PIN or biometric.
 
+<!-- clip restored-copy-fails-the-identity-check -->
+
 ```java
 // BROKEN: a constant-holder class; deserialization creates a second instance
 public final class Level implements Serializable {
@@ -808,6 +812,8 @@ The `~1/12` looks reassuringly small, which is precisely the trap. A rolling dep
 ```
 
 Scaling from 2 to 12 instances did not reduce the deploy's damage — it spread the same 100% over six times as many smaller complaint spikes, which is why the incident presented as "intermittent cart loss" rather than an obvious outage. Externalizing session state to Redis is what takes the total from 100% to 0%, because instance identity stops mattering at all.
+
+<!-- clip rolling-deploy-empties-every-server -->
 
 **Why sticky sessions also break load balancing.** A pinned user stays pinned for the session's whole 30-minute lifetime, so the balancer is not distributing requests — it is distributing *logins*, once, and then living with whatever traffic those users generate. Heavy users landing on the same node cannot be rebalanced away, which is the hot-node skew above. Removing stickiness lets every request be routed independently, and that is only safe once no request depends on which node served the previous one.
 

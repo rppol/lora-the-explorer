@@ -1,0 +1,65 @@
+# Mean Teacher: why is a slow copy a steadier teacher?
+writer ml-z1
+page ml/active_learning_and_weak_supervision/semi_supervised_learning.md
+stage 36 32 10
+example 20 5 0 10 the drawn steps and the goal line of this drawing
+G plot 18,13.5 w=320 h=190 x=0..20 y=0..10 "training steps" "one weight of the model"
+goal curve G grey "0,5 20,5"
+s1 curve G orange hidden "0,8.50 1,6.50 2,8.00 3,4.50 4,6.00"
+s2 curve G orange hidden "4,6.00 5,7.80 6,2.60"
+s3 curve G orange hidden "6,2.60 7,6.60 8,3.80 9,6.40 10,4.00 11,6.20 12,4.20 13,5.80 14,4.40 15,5.60 16,4.50 17,5.60 18,4.40 19,5.50 20,4.60"
+t1 curve G teal hidden "0,8.50 1,8.14 2,8.11 3,7.46 4,7.20"
+t2 curve G teal hidden "4,7.20 5,7.31 6,6.46"
+t3 curve G teal hidden "6,6.46 7,6.49 8,6.00 9,6.07 10,5.70 11,5.79 12,5.50 13,5.56 14,5.35 15,5.39 16,5.23 17,5.30 18,5.14 19,5.20 20,5.09"
+fa curve G purple hidden "0,8.50 1,6.80 2,7.82 3,5.00 4,5.85 5,7.51 6,3.34 7,6.11 8,4.15 9,6.06 10,4.31 11,5.92 12,4.46 13,5.60 14,4.58 15,5.45 16,4.64 17,5.46 18,4.56 19,5.36 20,4.71"
+zz curve G gold hidden "0,8.50 1,8.48 2,8.47 3,8.42 4,8.39 5,8.39 6,8.32 7,8.30 8,8.24 9,8.22 10,8.17 11,8.15 12,8.10 13,8.07 14,8.03 15,8.00 16,7.96 17,7.93 18,7.89 19,7.86 20,7.82"
+sd dot G:0,8.5 orange
+td dot G:0,8.5 teal hidden
+l1 text 1.1,26.5 left "orange: student, grey line: its goal"
+l2 text 1.1,28.4 left ""
+l3 text 1.1,30.3 left ""
+
+> The student learns on batches. Each batch pushes its weight, so it jumps.
+quote SGD bounces around a minimum rather than sitting in it
+trace s1
+follow sd s1
+
+> The teacher is a copy that never learns. It only inches toward the student.
+quote The teacher is never trained by gradient descent — only by the EMA update.
+show td
+set l2 "teal: teacher, moves a part of the way each step"
+then trace t1
+follow td t1
+
+> The student jumps up, then down. The teacher moves only a little each time.
+quote it averages away the student's step-to-step jitter
+trace s2
+follow sd s2
+trace t2
+follow td t2
+
+> The student's path stays jagged. The teacher's path is smooth and gets close.
+quote averaging the trajectory lands nearer the center of the basin
+trace s3
+follow sd s3
+trace t3
+follow td t3
+set l3 "drawn with big steps. Real: 0.001 of the way"
+math 1 - 0.999 = 0.001
+
+> Take much more of the student each step, and the teacher jumps with it.
+quote too low and the teacher is just a laggy student with the same jitter
+quote compare decay = 0.99: half-life
+dim t1+t2+t3
+hide td
+set l2 "purple: a teacher that takes far more each step"
+set l3 "like decay 0.99 in place of 0.999"
+then trace fa
+
+> Take much less, and the teacher is still far back when the student has arrived.
+quote too high and the teacher is stale
+dim fa
+show t1+t2+t3
+set l2 "gold: takes far less each step. teal: as before"
+set l3 "decay near 0.999 sits between the two"
+then trace zz

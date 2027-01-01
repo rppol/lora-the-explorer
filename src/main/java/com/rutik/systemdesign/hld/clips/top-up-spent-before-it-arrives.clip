@@ -1,0 +1,78 @@
+# Top-up: money spent before the bank has sent it
+writer hld-z5
+page hld/case_studies/design_digital_wallet.md
+stage 36 30 10
+K bank 5,11 blue h=30
+Kn text 5,4 "bank"
+W wallet 18,11 blue h=30
+Wn text 18,4 "wallet"
+X wallet 31,11 blue h=30
+Xn text 31,4 "other wallet"
+kv text 5,6.4 "$40"
+wv text 18,6.4 "$0"
+xv text 31,6.4 "$0"
+P server 18,22 purple h=30
+Pn text 18,26 "wallet service"
+pv text 18,28 ""
+z text 18,1.8 ""
+example 0 the balance of a new wallet
+
+> A bank account holds $40. The new wallet holds nothing.
+quote initiate a $1,000 ACH top-up from a bank account with a $40 balance
+expect 1 K blue
+
+> "Add $1,000": the wallet shows it at once. The bank has not answered yet.
+quote see their wallet balance jump to $1,000 immediately
+send W K "debit $1,000" gold wait
+then set wv "$1,000"
+paint wv gold
+set z "no answer from the bank yet"
+
+> The owner sends the $1,000 on to another wallet.
+quote send that $1,000 to other users via P2P transfers
+send W X "$1,000" gold
+set wv "$0"
+paint wv blue
+then set xv "$1,000"
+paint xv gold
+
+> Days later the bank answers: not enough money.
+quote 2-3 days later
+quote every one of those ACH debits returned as `R01: Insufficient Funds`
+send K W "no money" red
+then paint kv red
+set z ""
+
+> The money has left the wallet. The loss stays with the platform.
+quote Funds had already left the platform when the returns exposed the shortfall.
+send W P "debt $1,000" red
+then set pv "loses $1,000"
+paint pv red
+
+> Start again. A new account gets only $100 before the bank answers.
+quote is capped at $100 until the account has at least one successfully
+paint kv grey
+set xv "$0"
+paint xv blue
+set pv ""
+send W K "debit $1,000" gold wait
+then send P W "show $100" blue
+then set wv "$100"
+paint wv gold
+set z "no answer from the bank yet"
+
+> A new receiver cannot get it until the bank has paid or 24 hours are over.
+quote but not for P2P transfer to a *new* (first-time) recipient
+quote either the top-up settles or 24 hours pass, whichever is sooner
+send W P "send $100?" blue
+then send P W "held" red
+set pv "new receiver: wait"
+
+> The bank says no. The service takes the $100 back. The cap limits the risk.
+quote The cap limits exposure
+send K W "no money" red
+then send W P "$100 back" red
+then set wv "$0"
+set pv "before: $1,000 lost"
+then set z "with the cap: at most $100 at risk"
+paint z green

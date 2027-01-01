@@ -572,8 +572,12 @@ public class Sub extends Base {
 ### War Story 1: equals without hashCode breaks HashMap
 A team added a custom `equals()` to a DTO class but forgot `hashCode()`. The DTO was used as a `HashMap` key. In production, `map.get(key)` always returned `null` even when the key was present — because HashMap computed the hash bucket first, and two logically-equal objects had different hashes, so they ended up in different buckets. **Fix**: Always override both, use IDE generation or `Objects.hash()`.
 
+<!-- clip equal-keys-land-in-two-buckets -->
+
 ### War Story 2: Non-static inner class memory leak
 A service created one handler object per request and used a non-static inner class of it as a callback for an async HTTP client. The inner class held a `this$0` reference to the handler. The handler was supposed to die with the request but was retained in memory for hours because the callback was queued. Heap dumps showed thousands of handler instances. **Fix**: Make callback classes `static` or standalone; pass only needed data, not `this`.
+
+<!-- clip queued-callback-keeps-the-outer-alive -->
 
 ### War Story 3: Comparable subtraction overflow
 A developer wrote `return this.id - other.id` in `compareTo()`. For very large positive `id` and very large negative `id`, integer subtraction overflows and returns the wrong sign — sorted collections silently produce wrong order. **Fix**: Always use `Integer.compare(this.id, other.id)`.

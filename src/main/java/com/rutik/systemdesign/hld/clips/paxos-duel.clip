@@ -1,0 +1,60 @@
+# Paxos: two proposers with higher and higher numbers block each other
+writer hld-z1
+page hld/consensus_algorithms/consensus_algorithms.md
+stage 3 29 10
+P user 1,4 orange h=34 "P1" ""
+Q user 3,4 purple h=34 "P2" ""
+A server 1,17 blue h=34 "server 1" ""
+B server 2,17 blue h=34 "server 2" ""
+C server 3,17 blue h=34 "server 3" ""
+w clock 3,11 gold hidden h=28
+l text 2,23 ""
+m text 2,26.4 "a promise: ignore every lower number"
+example 1 2 3 the proposal numbers of this example
+
+> P1 asks with number 1. Servers 1 and 2 promise to ignore lower numbers.
+quote Proposer picks a proposal number `n` and sends `Prepare(n)`.
+quote two proposers can keep pre-empting each other's proposal numbers
+send P A+B "1?"
+then set A+B "promised 1"
+send A+B P "yes" green
+expect 2 A+B blue
+
+> P2 asks with number 2, higher than 1. Servers 2 and 3 promise it.
+quote each forcing the other to restart Phase 1
+send Q B+C "2?"
+then set B+C "promised 2"
+send B+C Q "yes" green
+
+> P1 sends X with number 1. Server 2 refuses, so only 1 of 3 has X.
+quote An Acceptor accepts unless it has since promised to a higher `n`.
+send P A+B "X, 1"
+then set A "has X"
+then send B P "no" red
+
+> P1 starts over with number 3, and servers 1 and 2 promise.
+quote each forcing the other to restart Phase 1
+set P "restarts"
+then send P A+B "3?"
+then set A "X, promised 3"
+set B "promised 3"
+send A+B P "yes" green
+set P ""
+
+> Server 2 refuses Y too, so Y is on 1 of 3. This can go on for ever.
+quote so no value is ever chosen
+send Q B+C "Y, 2"
+then set C "has Y"
+then send B Q "no" red
+set l "no value has a majority"
+
+> One fix: a random wait. P2 waits, and so P1 can send X with number 3.
+quote The practical fix is the same as Raft's: elect one stable leader (with randomized backoff) so only one proposer is active.
+show w
+set Q "waits"
+paint Q grey
+then send P A+B "X, 3"
+then set A+B "has X"
+paint A+B green
+set l "2 of 3 have X: X is chosen"
+expect 2 A+B green

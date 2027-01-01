@@ -1,0 +1,103 @@
+# Two equal keys. Why does the map not find the value?
+writer java-z3
+page java/core_language/core_language.md
+stage 3.6 35.5 10
+example 0 1 2 3 4 5 6 7 the numbers of the 8 buckets in this drawing
+example 3 6 buckets for two identity hashes
+math 994 - 8 * 124 = 2
+H gear 2.3,11 purple h=34
+ht text 2.3,6.6 "hash: identity"
+K1 cells 1.14,3 blue "Point(1,2)" side=96 tall=28
+k1t text 1.14,5.6 "p1"
+K2 cells 3.46,3 blue hidden "Point(1,2)" side=96 tall=28
+k2t text 3.46,5.6 ""
+T cells 2.3,18 grey "_ _ _ _ _ _ _ _" side=40 tall=30
+n0 text 0.76,20.8 "0"
+n1 text 1.2,20.8 "1"
+n2 text 1.64,20.8 "2"
+n3 text 2.08,20.8 "3"
+n4 text 2.52,20.8 "4"
+n5 text 2.96,20.8 "5"
+n6 text 3.4,20.8 "6"
+n7 text 3.84,20.8 "7"
+tl text 2.3,23 "8 buckets: bucket = hash mod 8"
+e value 1.14,8.4 blue hidden "p1"
+v value 2.08,25.6 gold hidden "Bob"
+v2 value 1.64,25.6 gold hidden "Bob"
+q value 3.46,8.4 orange hidden "p2?"
+r1 text 2.3,29 ""
+r2 text 2.3,31.4 ""
+lg text 2.3,34 "orange: looking. Green: found. Red: empty"
+
+> p1 has no own hashCode(): the hash comes from its identity. Here: bucket 3.
+quote hashCode() NOT overridden -> uses Object.hashCode() (identity-based)
+show e
+then move e H
+then move e T[3]
+then hide e
+set T[3] "p1"
+paint T[3] blue
+then show v
+set r1 "p1 in bucket 3 holds the value Bob"
+expect 1 T blue "p1"
+
+> A second Point(1,2), equal to p1, asks for the value.
+quote Point p2 = new Point(1, 2);
+quote p1.equals(p2);                    // true
+show K2
+set k2t "p2, equals p1"
+then show q
+
+> p2 is another object, so its identity hash differs: bucket 6.
+quote FALSE - different objects, different hash
+move q H
+then move q T[6]
+
+> Bucket 6 is empty: null. equals() is never asked.
+quote HashMap computed the hash bucket first, and two logically-equal objects had different hashes, so they ended up in different buckets
+paint T[6] red
+paint q red
+then move q 3.46,8.4
+set r2 "null, although p1 is equal to p2"
+
+> Start again. Now hashCode() uses x and y: p1 gets 994, so bucket 2.
+quote Point(1, 2).hashCode() = 994
+quote return Objects.hash(x, y);    // consistent with equals
+hide q+v
+paint T[3]+T[6] grey
+set T[3] ""
+set r1 ""
+set r2 ""
+set ht "hash: x and y"
+move e 1.14,8.4
+then show e
+then move e H
+then move e T[2]
+then hide e
+set T[2] "p1"
+paint T[2] blue
+move v 1.64,25.6
+then show v
+set r1 "p1: hash 994, bucket 2, value Bob"
+expect 1 T blue "p1"
+
+> p2 has the same x and y: the same hash 994, so the same bucket.
+quote Point(1, 2).hashCode() = 994     <- BOTH p1 and p2 compute this, so same bucket
+move q 3.46,8.4
+paint q orange
+then show q
+then move q H
+then move q 1.64,14
+expect 1 T blue "p1"
+
+> There equals() compares x and y: yes. The value Bob goes back to p2.
+quote return x == p.x && y == p.y;
+move q 1.64,10
+then send q T[2] "equals?"
+then send T[2] q "yes" green
+then paint T[2] green
+paint q green
+then show v2
+then move v2 3.46,8.4
+then set r2 "same hash, then equals(): p2 finds Bob"
+expect 1 T green "p1"

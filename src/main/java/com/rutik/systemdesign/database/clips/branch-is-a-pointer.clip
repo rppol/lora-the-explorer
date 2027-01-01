@@ -1,0 +1,56 @@
+# Branch a 500 GB database: what gets copied?
+writer database-z1
+page database/storage_engines_internals/storage_engines_internals.md
+stage 36 32 10
+example 1 2 the versions of pages A and B in this drawing
+mt text 2,3.4 left "main: page versions in log order"
+A cells 8,7 blue "A1" side=44 tall=26
+B cells 14,7 blue "B1" side=44 tall=26
+C cells 20,7 blue "C1" side=44 tall=26
+A2 cells 26,7 blue hidden "A2" side=44 tall=26
+bp mark 23,9.4 orange hidden "branch point"
+bt text 13,25.4 left hidden "branch: its own pages"
+slot cells 18,22 grey hidden "_" side=50 tall=30
+B2 cells 18,22 orange hidden "B2" side=44 tall=26
+q server 4,22 purple hidden h=30 beside "query"
+r text 2,28.2 left ""
+r2 text 2,30 left ""
+
+> Main holds pages A, B and C. Old versions stay, each by its log position.
+quote the page store keeps every page version keyed by LSN
+expect 3 A+B+C blue
+
+> A branch is a pointer to one point in that history. No page is copied.
+quote Neon creates a branch as a pointer to that point, copy-on-write, so a branch of a 500 GB database takes seconds, not a 500 GB copy
+show bp
+then show bt+slot
+then link bp slot "" plain
+set r "500 GB stay where they are, no copy"
+
+> A query on the branch reads page A: it comes from main. No copy was made.
+quote a point in history is just `(timeline, LSN)`
+set r ""
+show q
+then send A[0] q "A1" blue
+set r2 "the branch reads A1 from main"
+
+> The branch changes page B. Only the new version is stored, on the branch.
+quote the branch costs storage only for pages it later changes
+set r2 ""
+send q slot "write B" orange
+then show B2
+set r "stored by the branch: 1 page"
+expect 1 B2 orange
+
+> Main changes page A. The branch still sees A1, the version at its point.
+quote Neon creates a branch as a pointer to that point, copy-on-write
+show A2
+then send A[0] q "A1" blue
+set r2 "main has A2, the branch still reads A1"
+expect 4 A+B+C+A2 blue
+
+> So the branch is ready in seconds and costs only the pages that it changes.
+quote a branch of a 500 GB database takes seconds, not a 500 GB copy, and the branch costs storage only for pages it later changes
+set r "branch: 1 page stored, not a 500 GB copy"
+set r2 ""
+expect 1 B2 orange

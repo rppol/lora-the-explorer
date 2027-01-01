@@ -6,7 +6,7 @@
     const travel = (far) => Math.round(Math.min(900, Math.max(500, far * 6)));
     const swap = (list, v, ms) => list.filter(Boolean).forEach((k) => s.go(k, s.now(), ms, v));
     const colour = (hue) => (COLOURS[hue] ? hue : fault(`no colour "${hue?.text ?? hue ?? ""}"`));
-    const paint = (o, hue) => { o.hue = colour(hue); s.go(o.color, s.now(), MS.state, COLOURS[hue]); };
+    const paint = (o, hue) => { o.hue = colour(hue); s.go(o.color, s.now(), MS.state, hue === "grey" && o.plain || COLOURS[hue]); };
     const fade = (v, ms) => (...refs) => refs.flatMap(s.many).forEach((o) => swap([o.fade, ...(o.trail || [])], v, ms));
 
     function show(...refs) {
@@ -195,7 +195,7 @@
 
     return {
       show, hide: fade(0, MS.leave), dim: fade(0.35, MS.state), move, link, unlink, send, arrive, trace, follow, count, fail, heal, expect,
-      paint: (ref, hue) => s.many(ref).forEach((o) => { if (o.hue !== hue) s.change(o, `the colour ${hue}`); paint(o, hue); }),
+      paint: (ref, hue) => s.many(ref).flatMap((o) => o.cells?.flat() ?? o).forEach((o) => { if (o.hue !== hue) s.change(o, `the colour ${hue}`); paint(o, hue); }),
       set: (ref, words) => s.many(ref).forEach((o) => s.say(o, "tag", words?.text)),
       name: (ref, words) => s.many(ref).forEach((o) => s.say(o, "name", words?.text)),
       fill: (ref, part) => s.many(ref).forEach((o) => {

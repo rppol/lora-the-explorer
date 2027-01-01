@@ -845,6 +845,8 @@ metric_relabel_configs:
 
 **4. etcd defrag without leader awareness.** On a self-managed cluster from before the fleet standardized on EKS-managed control planes, an engineer ran `etcdctl defrag` against all three etcd members in parallel during a maintenance window. Defrag blocks the member; doing all three at once **lost quorum** and the control plane was down **9 minutes** across one prod cluster. Lesson: defrag one member at a time and leave the leader for last, so a blocked member never costs you quorum and you do not trigger a chain of leader elections. Now automated and serialized.
 
+<!-- clip parallel-defrag-loses-quorum -->
+
 **5. Argo CD self-DDoS at fleet scale.** With 50 clusters and app-of-apps, a single root-app change triggered a simultaneous reconcile across all clusters and **~2,000 Applications**, saturating the Argo CD repo-server and Git API rate limits; syncs queued for **35 minutes**, delaying an urgent security patch. Lesson: shard Argo CD by region, tune `--repo-server-timeout-seconds` and sharding, and stagger ApplicationSet rollouts.
 
 **6. Cross-AZ data transfer bill surprise.** A service mesh was deployed without topology-aware routing; **100% of a 600k-RPS** internal call pattern bounced across AZs, generating a **~$120k/month** data-transfer line nobody attributed until FinOps flagged it. Enabling topology-aware routing (`trafficDistribution: PreferSameZone`) cut it ~70% to ~$36k/month. Lesson: cross-AZ/cross-cluster traffic is a first-class cost SLI; see [cross_cutting/multi_cluster_networking.md](cross_cutting/multi_cluster_networking.md).

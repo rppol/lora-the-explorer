@@ -414,7 +414,7 @@ private void refillBroken() {
 // A 1.2-second NTP step-back leaves lastRefillMillis 1.2s in the "future".
 // Every refill() call computes elapsed <= 0 and returns immediately until
 // wall-clock time catches back up — the bucket stops refilling for 1.2s
-// of real time, and every request in that window is wrongly rejected.
+// of real time, and a request that finds the bucket empty then is wrongly rejected.
 // A step FORWARD is worse: elapsed is inflated, tokensToAdd overshoots,
 // and the bucket over-grants — the opposite failure, silent over-limiting.
 ```

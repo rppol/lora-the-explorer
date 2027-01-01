@@ -1,0 +1,101 @@
+# Docker Hub limit: why does a CI fleet run out of pulls in 5 minutes?
+writer devops-z1
+page devops/artifact_and_registry_management/artifact_and_registry_management.md
+stage 36 45 10
+example 100 99 98 97 the pulls left of the limit, counted down
+example 75 50 25 points on the way down
+example 0 no pull is left
+math 12 - 1 = 11
+example 1 2 3 three runners and images drawn
+math 100 - 12 = 88
+math 100 - 1 = 99
+A server 5,6 blue h=32 beside "A"
+B server 18,6 blue h=32 beside "B"
+C server 30,6 blue h=32 beside "C"
+more text 18,1.2 "3 runners drawn: A, B, C. 400 jobs an hour"
+K database 18,15 purple h=34 hidden
+Kt text 27,15 hidden "own cache"
+G gate 18,23 grey h=36 beside "NAT: 1 IP"
+H database 18,32 blue h=34
+Ht text 27,32 "Docker Hub"
+b bar 20,37 green w=180 100/100 "pulls left" "100"
+t text 18,39.4 "time: 0"
+o1 text 18,41.4 ""
+lg text 1.2,43.6 left "blue: a pull, green: the image, red: refused"
+
+> All runners leave through one gateway. Docker Hub allows 100 pulls in 6 hours.
+quote Unauthenticated pulls are limited to 100 per 6 hours per IPv4 address
+quote 400 CI jobs/hour
+
+> Runner A pulls an image. The pull goes out through the gateway and costs 1.
+quote they all share its public IP
+send A G "pull" blue
+then send G H "pull" blue
+then fill b 99/100
+set b "99"
+
+> B and C pull too. Docker Hub sees the same address, so the same bar falls.
+quote all runners leave through 1 NAT gateway
+send B G "" blue
+then send G H "" blue
+then fill b 98/100
+set b "98"
+then send C G "" blue
+then send G H "" blue
+then fill b 97/100
+set b "97"
+
+> All 400 jobs pull 3 images each. After 5 minutes no pull is left.
+quote time to exhaust the limit      = 100 / 1,200 h  = 5 minutes
+send G H "many pulls" blue
+then fill b 75/100
+set b "75"
+then fill b 50/100
+set b "50"
+then fill b 25/100
+set b "25"
+then fill b 0
+set b "0"
+set t "time: 5 minutes"
+
+> The next pull comes back refused. It stays so for 5 h 55 min.
+quote blocked for the rest of the window: 5 h 55 min of "toomanyrequests"
+send A G "" blue
+then send G H "" blue
+then send H G "no" red
+then send G A "" red
+then paint A red
+set o1 "blocked for 5 h 55 min"
+
+> Start again with a cache inside. The first pull of an image goes to Docker Hub.
+quote A pull-through cache is a remote repository that fetches an image from the public registry on the first pull
+paint A blue
+set o1 ""
+set t "time: 0"
+fill b 100/100
+set b "100"
+then show K+Kt
+then send A K "" blue
+then send K G "" blue
+then send G H "" blue
+then fill b 99/100
+set b "99"
+then send H G "image" green
+then send G K "" green
+then send K A "" green
+
+> B and C ask for the same image. The cache answers them, and the bar stays.
+quote serves later pulls from its own storage
+send B K "" blue
+send C K "" blue
+then send K B "" green
+send K C "" green
+
+> 12 images cost about 12 pulls in all: the cache asks once for each.
+quote initial upstream image pulls   = about 12 (one per image in this model)
+send K G "11 more" blue
+then send G H "" blue
+then fill b 88/100
+set b "88"
+set t "with a cache: 12 images, about 12 pulls"
+set o1 "without: 0 left after 5 min. With: 88 left"

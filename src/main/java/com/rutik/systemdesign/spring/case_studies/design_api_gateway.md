@@ -388,6 +388,8 @@ public RateLimiter<RedisRateLimiter.Config> resilientRateLimiter(
 Also lower `spring.data.redis.timeout` for the limiter's connection, so the Lettuce command
 itself gives up quickly and does not hold a pending command for 60s after the 50ms timeout.
 
+<!-- clip hung-redis-holds-every-request -->
+
 ### 4.6 Circuit Breaker Configuration and Fallback
 
 ```yaml
@@ -871,6 +873,8 @@ A: `RedisRateLimiter` already fails open: its own `onErrorResume` allows the req
 **Short:** Nothing records a 4xx because it is not an exception; the real gap is 5xx, which needs statusCodes on the Gateway CircuitBreaker filter.
 
 A: You get this for free — Resilience4j counts only *exceptions* (network errors, timeouts) as failures, and a 4xx response is a perfectly successful HTTP exchange, so nothing records it. The trap is the reverse: 5xx responses are *also* not exceptions, so by default a backend returning 500 to every request never opens the breaker. The knob is on Gateway's filter, not on Resilience4j: `.circuitBreaker(c -> c.setName("order-service-cb").addStatusCode("500").addStatusCode("503"))` (`statusCodes` in YAML) makes the filter raise an exception for those statuses so the breaker sees them. On the Resilience4j side the properties are `record-exceptions`, `ignore-exceptions` and `record-failure-predicate` — there is no HTTP-status property, because Resilience4j has no idea it is wrapping HTTP.
+
+<!-- clip breaker-never-sees-a-500 -->
 
 **Q: Why does filter latency arithmetic understate the real risk in a reactive gateway?**
 **Short:** One blocking call holds an event-loop thread for its whole I/O time, and with only max(cores, 4) threads the gateway stalls on every route.

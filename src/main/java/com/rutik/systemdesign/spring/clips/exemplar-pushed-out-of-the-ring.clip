@@ -1,0 +1,98 @@
+# Why does a click on an old graph point find no trace?
+writer spring-z2
+page spring/observability_and_tracing/observability_and_tracing.md
+stage 36 41 10
+P plot 13,8 grey w=180 h=90 x=0..10 y=0..10 "time" "latency"
+p dot P:2,8 gold hidden "slow"
+K cells 18,22 grey "_ _ _ _ _ _" side=46 tall=28 
+kt text 22,30.5 "link ring: 6 slots"
+K2 cells 18,26 grey hidden "_ _ _ _ _ _" side=46 tall=28
+m mark K[0] orange "next write"
+s text 6.5,19.9 ""
+T server 32,15 purple h=30
+TL text 32,17.4 "trace A"
+a value 5,15 gold hidden "to A"
+b value 30,15 blue hidden "to B"
+c value 30,15 blue hidden "to C"
+d value 30,15 blue hidden "to D"
+e value 30,15 blue hidden "to E"
+f value 30,15 blue hidden "to F"
+g value 30,15 blue hidden "to G"
+n text 9,31 ""
+o1 text 1.2,37 left ""
+lg text 1.2,38.8 left "gold: the slow request and its link, blue: other links"
+lg2 text 1.2,40.4 left "orange: where the next link is written"
+example 6 twelve 6 slots stand for the large real buffer
+example 12 a ring twice as large for the second run
+example 1 2 numbers of the axis and of the slots
+
+> A slow request makes a point on the graph. Its link to trace A takes a slot.
+quote They appear only in the OpenMetrics format
+quote fixed-size, in-memory circular buffer
+show p
+then show a
+then move a K[0]
+then move m K[1]
+
+> A click on the point follows the link to the trace.
+quote jumps directly to the Jaeger/Tempo trace
+send p K[0] "click"
+then send s T "open A" green
+then paint T green
+
+> Requests from all services fill the ring. The write mark returns to slot 1.
+quote shared by all series
+quote So an exemplar lives until the buffer overwrites it
+paint T purple
+show b
+then move b K[1]
+then move m K[2]
+then show c
+then move c K[2]
+then move m K[3]
+then show d
+then move d K[3]
+then move m K[4]
+then show e
+then move e K[4]
+then move m K[5]
+then show f
+then move f K[5]
+expect 5 b+c+d+e+f blue
+
+then move m K[0]
+
+> The next link takes that slot. The link to trace A is gone.
+quote So an exemplar lives until the buffer overwrites it
+move a 5,30
+then hide a
+show g
+then move g K[0]
+then move m K[1]
+
+> The point stays on the graph for 15 days, but a click finds no link.
+quote The metric samples next to them are kept for the full retention, 15 days by default
+send p K[0] "A?" red
+then send K[0] p "no" red
+then set n "no link"
+then set o1 "ring of 6: the link to A was written over"
+
+> Start again with 12 slots. The new link takes an empty one, and A stays.
+quote Set the size with `storage.exemplars.max_exemplars`
+hide g+a
+set n ""
+set o1 ""
+move a K[0]
+move g 30,15
+move m K[1]
+then show K2+a
+set kt "link ring: 12 slots"
+then move m K2[0]
+then show g
+then move g K2[0]
+then move m K2[1]
+then send p K[0] "click"
+then send s T "open A" green
+then paint T green
+then set o1 "ring of 12: A is still there. Ring of 6: it was gone"
+expect 1 a gold

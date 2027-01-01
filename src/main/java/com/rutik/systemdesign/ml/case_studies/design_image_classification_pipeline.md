@@ -621,6 +621,8 @@ if __name__ == "__main__":
     print("batching contract OK")
 ```
 
+<!-- clip python-loop-unmakes-the-batch -->
+
 Three things in this model carry the latency SLA. (1) **One GPU call per `execute()`**, not per request: the Python backend receives the batcher's requests as a list and leaves concatenation to you. (2) **Preprocessing on CPU instances, inference on GPU instances**: JPEG decode is the CPU-bound step, so 4 CPU stub processes keep 2 GPU engine instances fed; putting decode on the GPU instance serializes it in front of the engine. (3) **A bounded queue with a timeout**: `max_queue_size` and `default_timeout_microseconds` turn an overload into fast `REJECT`s the API gateway can answer from the cache fallback, instead of an unbounded backlog (see Failure 1). The same two-model split also works without Python: a Triton **ensemble** with a DALI preprocessing model avoids the Python stub entirely at the cost of a less flexible preprocessing language. BentoML, KServe (with Triton as its predictor runtime) and Ray Serve are the managed-wrapper alternatives; see the tradeoff summary in §5.
 
 ### 4.3 Drift Detection

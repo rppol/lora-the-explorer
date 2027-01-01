@@ -678,15 +678,15 @@ function is short-lived and bursty — the worst case for JVM warmup.
 class WebhookHints {}
 ```
 
-3. **Tracing-agent run under full tests.** The suite (which exercises every event
-   type) runs under `native-image-agent` to capture any remaining reflection/resource
+3. **Tracing-agent run under full tests.** The suite
+   runs under `native-image-agent` to capture any remaining reflection/resource
    metadata; output committed under `META-INF/native-image`.
 
 4. **Runtime init for the signing key holder.** The HMAC verifier read an env-based
    secret in a static initializer; marked `--initialize-at-run-time` so each
    deployment reads its own runtime secret rather than a build-time value.
 
-**Broken → fixed (the production crash that native tests caught):**
+**Broken → fixed (the crash that native tests caught):**
 
 ```java
 // BROKEN: a rarely-used Dispute event was deserialized reflectively but never
@@ -699,6 +699,8 @@ class WebhookHints {}
 @RegisterReflectionForBinding(Dispute.class)
 // + DisputeWebhookNativeTest exercises the path under nativeTest
 ```
+
+<!-- clip rare-request-finds-the-missing-class -->
 
 **Outcomes (measured).**
 - Cold start: **~3.5 s → ~120 ms** — comfortably inside the 10 s webhook timeout

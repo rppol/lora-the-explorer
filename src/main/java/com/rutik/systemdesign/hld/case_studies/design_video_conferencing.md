@@ -128,6 +128,8 @@ xychart-beta
 
 The jitter buffer is the one stage the system tunes at run time: it grows when packet arrival times vary and shrinks when they settle. Everything else is set by distance and codec, which is why region placement (§4.b) matters more than server speed.
 
+<!-- clip uneven-packets-even-sound -->
+
 ---
 
 ## 3. High-Level Architecture

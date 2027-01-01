@@ -1,0 +1,139 @@
+# Universal Scalability Law: why more nodes can mean less work done
+writer hld-z4
+page hld/scalability/scalability.md
+stage 36 35 10
+n0 dot 18.0,1.5 blue
+n1 dot 27.4,3.5 blue hidden
+n2 dot 33.2,8.8 blue hidden
+n3 dot 33.2,15.2 blue hidden
+n4 dot 27.4,20.5 blue hidden
+n5 dot 18.0,22.5 blue hidden
+n6 dot 8.6,20.5 blue hidden
+n7 dot 2.8,15.2 blue hidden
+n8 dot 2.8,8.8 blue hidden
+n9 dot 8.6,3.5 blue hidden
+k text 18,24.2 "1 node"
+b1 bar 20,25.9 green hidden w=190 0 "10 nodes" ""
+b2 bar 20,27.9 green hidden w=190 0 "50 nodes" ""
+b3 bar 20,29.9 green hidden w=190 0 "100 nodes" ""
+b4 bar 20,31.9 green hidden w=190 0 "200 nodes" ""
+z text 18,33.8 ""
+math 5 * 4 / 2 = 10
+math 10 * 9 / 2 = 45
+math 2 * 10 = 20
+math 45 - 20 = 25
+
+> One node does all the work. It has nobody to talk to.
+quote throughput relative to one node
+show n0
+set k "1 node"
+
+> 5 nodes do more work. But each pair must stay in step: 10 lines of talk.
+quote node may have to talk to every other one
+set k "5 nodes"
+show n2+n4+n6+n8
+then link n0 n2
+link n0 n4
+link n0 n6
+link n0 n8
+link n2 n4
+link n2 n6
+link n2 n8
+link n4 n6
+link n4 n8
+link n6 n8
+set k "5 nodes: 10 lines"
+
+> In this example 10 nodes do 7.8x. Most is lost in waits for shared work.
+quote C(10)  =  10 / (1 + 0.03x9   + 0.0001x10x9)   =  10 / 1.279  =  7.8x
+show n1+n3+n5+n7+n9
+then link n0 n1
+link n0 n3
+link n0 n5
+link n0 n7
+link n0 n9
+link n1 n2
+link n1 n3
+link n1 n4
+link n1 n5
+link n1 n6
+link n1 n7
+link n1 n8
+link n1 n9
+link n2 n3
+link n2 n5
+link n2 n7
+link n2 n9
+link n3 n4
+link n3 n5
+link n3 n6
+link n3 n7
+link n3 n8
+link n3 n9
+link n4 n5
+link n4 n7
+link n4 n9
+link n5 n6
+link n5 n7
+link n5 n8
+link n5 n9
+link n6 n7
+link n6 n9
+link n7 n8
+link n7 n9
+link n8 n9
+set k "10 nodes: 45 lines"
+then show b1
+then fill b1 7.8/25
+then set b1 "7.8x"
+
+> 50 nodes: 18.4 times one node. Much less than 50.
+quote C(50)  =  50 / (1 + 0.03x49  + 0.0001x50x49)  =  50 / 2.715  = 18.4x
+show b2
+then fill b2 18.4/25
+then set b2 "18.4x"
+set k "drawn: 10 nodes"
+
+> 100 nodes: 20.2x. In this example this is about the top.
+quote C(100) = 100 / (1 + 0.03x99  + 0.0001x100x99) = 100 / 4.960  = 20.2x
+show b3
+then fill b3 20.2/25
+then set b3 "20.2x"
+
+> 200 nodes: 18.3x, less than 100 did. Here the talk costs more than they add.
+quote C(200) = 200 / (1 + 0.03x199 + 0.0001x200x199)= 200 / 10.95  = 18.3x   <- worse than 100
+show b4
+then fill b4 18.3/25
+then set b4 "18.3x"
+paint b4 red
+
+> One way back: two groups that do not talk to each other. 25 of 45 lines go.
+quote shrinking `b` (remove the chatter: partition so nodes
+set k "2 groups: 20 lines"
+unlink n0 n6
+unlink n0 n8
+unlink n2 n6
+unlink n2 n8
+unlink n4 n6
+unlink n4 n8
+unlink n0 n5
+unlink n0 n7
+unlink n0 n9
+unlink n1 n5
+unlink n1 n6
+unlink n1 n7
+unlink n1 n8
+unlink n1 n9
+unlink n2 n5
+unlink n2 n7
+unlink n2 n9
+unlink n3 n5
+unlink n3 n6
+unlink n3 n7
+unlink n3 n8
+unlink n3 n9
+unlink n4 n5
+unlink n4 n7
+unlink n4 n9
+then set z "more is not better: 200 nodes do less than 100"
+paint z gold

@@ -327,6 +327,8 @@ Rarely changes. Use `ConcurrentMapCacheManager` with `@CacheEvict(allEntries=tru
 
 Multiple instances share a Redis cluster. Keys are namespaced by cache name. TTL-based expiry ensures eventual consistency. `sync=true` does not coordinate across instances — `RedisCache.get(key, Callable)` delegates to the cache writer, and the default writer is non-locking, so every instance still loads independently. Build the manager with `RedisCacheManager.builder(RedisCacheWriter.lockingRedisCacheWriter(connectionFactory))` to get a cluster-wide `SET NX` lock, but note the lock key is per **cache**, not per key: while one instance rebuilds one entry, every other key in that cache blocks too. For a single hot key inside an otherwise busy cache, a per-key distributed lock (Redisson) remains the finer-grained tool.
 
+<!-- clip one-rebuild-locks-the-whole-cache -->
+
 ---
 
 ## 8. Tradeoffs
@@ -685,6 +687,8 @@ A `CaffeineCacheManager` keeps entries in the heap of one JVM. With four replica
 **Short:** ConcurrentMapCache and Caffeine store the object reference itself, so a caller that mutates the returned object changes the cached entry for every later caller.
 
 An in-heap cache stores the reference, not a copy. If a caller gets a `Product` from a `@Cacheable` method and then calls `product.setPrice(...)` for a quote calculation, every later cache hit returns the changed price, although nothing was written to the database. A Redis cache does not have this problem, because each hit deserializes a new object. Fixes: return immutable types (records, unmodifiable collections) from cached methods, copy the object before you change it, or set `ConcurrentMapCacheManager.setStoreByValue(true)`, which serializes on put and deserializes on get at a CPU cost. The bug is hard to find because tests that switch to `spring.cache.type=simple` and production on Redis then behave differently.
+
+<!-- clip caller-edits-the-cached-object -->
 
 **Q: How do you test `@Cacheable` behavior in a Spring Boot integration test?**
 **Short:** Testing @Cacheable means calling the method twice and asserting the mocked repository was invoked only once.

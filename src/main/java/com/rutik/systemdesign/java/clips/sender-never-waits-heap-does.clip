@@ -1,0 +1,133 @@
+# The client is slow. Why does the server run out of memory?
+writer java-z4
+page java/grpc_protobuf/grpc_protobuf.md
+stage 3.6 45 10
+example 1 one box of the buffer stands for 8 KiB
+example 8 16 24 40 48 56 64 each box is 8 KiB, so the boxes hold this many KiB
+math 4 * 8 = 32
+G gear 2.3,5 blue h=36
+gt text 2.9,5 left "server loop"
+Q cells 2.3,14 grey "_ _ _ _ _ _ _ _" side=34 tall=30 "send buffer, 1 box = 8 KiB"
+H bar 2.3,19.5 orange w=160 0 "heap" ""
+W bar 2.5,25 green w=120 0 "HTTP/2 window" ""
+K server 2.3,36 blue h=36 "client"
+m0 value 2.3,5 blue hidden "msg"
+m1 cells 2.3,5 blue hidden "8" side=30 tall=26
+m2 cells 2.3,5 blue hidden "8" side=30 tall=26
+m3 cells 2.3,5 blue hidden "8" side=30 tall=26
+m4 cells 2.3,5 blue hidden "8" side=30 tall=26
+m5 cells 2.3,5 blue hidden "8" side=30 tall=26
+m6 cells 2.3,5 blue hidden "8" side=30 tall=26
+m7 cells 2.3,5 blue hidden "8" side=30 tall=26
+m8 cells 2.3,5 blue hidden "8" side=30 tall=26
+s1 text 2.3,40.5 ""
+s2 text 2.3,43 ""
+
+> The server loop sends messages with onNext, through a buffer, to the client.
+quote `onNext` never blocks. It appends to the call's send buffer
+show m0
+then move m0 Q[0]
+then move m0 2.3,36
+then hide m0
+
+> The client gets slow and stops reading. The HTTP/2 window fills up.
+quote because the client has not opened the HTTP/2 window
+paint K orange
+then fill W 1
+paint W orange
+
+> onNext does not wait. Each message drops into the buffer.
+quote `onNext` never blocks.
+show m1
+then move m1 Q[0]
+fill H 8/80
+then show m2
+then move m2 Q[1]
+fill H 16/80
+then show m3
+then move m3 Q[2]
+fill H 24/80
+then show m4
+then move m4 Q[3]
+fill H 32/80
+
+> The loop goes on and on. The buffer grows until the heap is full.
+quote A loop that ignores the gate keeps appending to heap until the JVM runs out of memory.
+example 80 the heap of this drawing holds more than the buffer shows
+show m5
+then move m5 Q[4]
+fill H 40/80
+then show m6
+then move m6 Q[5]
+fill H 48/80
+then show m7
+then move m7 Q[6]
+fill H 56/80
+then show m8
+then move m8 Q[7]
+fill H 64/80
+then set s1 "... and many more messages"
+send G Q "more, more"
+then fill H 80/80
+paint H red
+then set s2 "OutOfMemoryError"
+
+> Start again, client still slow. The loop now asks isReady() before each message.
+quote A loop that ignores the gate
+hide m1+m2+m3+m4+m5+m6+m7+m8
+fill H 0
+paint H orange
+set s1 ""
+set s2 ""
+move m1 2.3,5
+then send G Q "isReady?"
+then send Q G "yes" green
+then show m1
+then move m1 Q[0]
+fill H 8/80
+
+> It goes on while the answer is yes. Four messages make 32 KiB.
+quote false once 32 KiB (`DEFAULT_ONREADY_THRESHOLD` in grpc-java) or more is queued
+move m2 2.3,5
+move m3 2.3,5
+move m4 2.3,5
+then send G Q "isReady?"
+then send Q G "yes" green
+then show m2
+then move m2 Q[1]
+fill H 16/80
+then send G Q "isReady?"
+then send Q G "yes" green
+then show m3
+then move m3 Q[2]
+fill H 24/80
+then send G Q "isReady?"
+then send Q G "yes" green
+then show m4
+then move m4 Q[3]
+fill H 32/80
+
+> At 32 KiB the answer is no, and the loop stops. The heap stays small.
+quote false once 32 KiB (`DEFAULT_ONREADY_THRESHOLD` in grpc-java) or more is queued
+send G Q "isReady?"
+then send Q G "no" red
+then paint G orange
+set s1 "32 KiB queued, loop waits"
+expect 4 m1+m2+m3+m4 blue
+
+> The client reads again and the buffer drains. The handler wakes the loop.
+quote setOnReadyHandler
+send K W "WINDOW_UPDATE" green
+then fill W 0
+paint W green
+paint K blue
+then move m1 2.3,36
+move m2 2.3,36
+move m3 2.3,36
+move m4 2.3,36
+fill H 0
+then hide m1+m2+m3+m4
+then send Q G "onReady" green
+then paint G blue
+set s1 "with isReady(): about 32 KiB queued at most"
+set s2 "without it: OutOfMemoryError"

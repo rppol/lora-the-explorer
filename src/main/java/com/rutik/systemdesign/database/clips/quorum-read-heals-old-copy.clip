@@ -1,0 +1,65 @@
+# Read repair: how does a read fix an old copy?
+writer database-z3
+page database/wide_column_databases/wide_column_databases.md
+stage 36 36 10
+example 1 2 3 three copies, and the times of the two writes
+A user 6,4 blue h=28 beside "app" ""
+C server 24,4 purple h=30 beside "coordinator" ""
+d1 database 6,20 blue h=30 "" ""
+d2 database 18,20 blue h=30 "" ""
+d3 database 30,20 blue h=30 "" ""
+v1 cells 6,25 green "new" side=60 tall=26
+v2 cells 18,25 grey "old" side=60 tall=26
+v3 cells 30,25 green "new" side=60 tall=26
+t1 text 6,28.4 "time 2"
+t2 text 18,28.4 "time 1"
+t3 text 30,28.4 "time 2"
+n text 18,32.4 ""
+g text 18,34.8 "green: latest value, grey: old"
+
+> 3 copies of one row. The middle one missed the last write.
+quote with RF=3, QUORUM+QUORUM clears
+expect 2 v1+v3 green "new"
+
+> A read needs 2 copies. One sends the data, the other only a hash of it.
+quote the coordinator asks one replica for the data and the others for a digest
+send A C "read"
+then send C d1 "data?"
+send C d2 "hash?"
+then send d1 C "new" green
+send d2 C "#old" orange
+
+> The hashes differ, so it asks the old copy for the full value too.
+quote a digest mismatch on a read at CL above ONE triggers it
+set n "hash of new is not #old"
+send C d2 "full?"
+then send d2 C "old, 1" orange
+
+> The write time decides: "new" from time 2 beats "old" from time 1.
+quote sends a repair write to the stale replica with the latest value
+set n "time 2 beats time 1"
+
+> It writes the new value to the old copy.
+quote sends a repair write to the stale replica with the latest value
+set n ""
+send C d2 "new" green
+then set v2[0] "new"
+set t2 "time 2"
+paint v2[0] green
+
+> It waits until that copy says yes.
+quote makes the read wait until the stale replicas acknowledge the repair writes
+paint A orange
+send d2 C "ok" green
+
+> Only now the app gets its answer.
+quote `BLOCKING` (default) makes the read wait
+send C A "new" green
+then paint A blue
+
+> A later read of any 2 copies cannot see the old value.
+quote so a later read cannot see older data than this one did
+send C d2+d3 "read"
+then send d2+d3 C "new" green
+then set n "3 of 3 copies are new"
+expect 3 v1+v2+v3 green "new"

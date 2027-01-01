@@ -347,6 +347,8 @@ Three correctness properties worth calling out explicitly:
 2. **Idempotency-key dedup**: `reserveRoom` replays a committed hold it finds by key. Concurrent retries can both miss that lookup. The unique constraint prevents a second committed hold, but a retry can see sold out or hit the constraint. To return one result, claim the key before the decrement, or handle a losing transaction by looking up the winner after rollback.
 3. **`confirmHold` re-checks `expires_at`**: even if the hold row is still `ACTIVE` in the database, a `confirmHold` call arriving *after* `expires_at` must fail — otherwise a slow payment confirmation could "resurrect" a hold whose inventory the expiry worker already gave back to someone else, producing exactly the double-sell this design exists to prevent. The `WHERE status = 'ACTIVE' AND expires_at > now()` guard closes this window. Zero updated rows alone cannot tell the caller whether a booking exists or whether expiry has already released inventory.
 
+<!-- clip three-nights-or-none -->
+
 #### Approach C: Distributed Lock per (hotel_id, room_type, date-range)
 
 A third option: before touching inventory at all, acquire a distributed lock (e.g., Redis `SETNX` with a TTL, or a ZooKeeper/etcd lease) keyed by `(hotel_id, room_type_id, date_range)`, do the read-check-decrement under the lock, then release it. Different ranges can overlap: Friday to Sunday and Saturday to Monday lock different keys and both touch Saturday. A date-range lock alone cannot protect that row.

@@ -552,6 +552,8 @@ Spring Security 7.1.1 (Boot 4.1.1) or 7.0.7 (Boot 4.0.8). The in-memory cache wo
 node only; a fleet behind a load balancer needs a shared `Cache` (Redis, Hazelcast) passed to
 `new DPoPProofReplayValidator(cache)`, or a proof can be replayed once per pod.
 
+<!-- clip one-proof-used-once-on-every-pod -->
+
 **Generating a proof on the client side** uses the ordinary Spring Security JWT
 encoder:
 

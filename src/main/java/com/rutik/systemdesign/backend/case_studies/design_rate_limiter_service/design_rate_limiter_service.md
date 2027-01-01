@@ -332,6 +332,8 @@ On a request at time now, given the stored tat (default = now if absent):
   with a 0.6s retry-after, and the client is back to steady-state one admit per T.
 ```
 
+<!-- clip one-time-stamp-counts-the-burst -->
+
 The mechanism is the same shape as the token bucket — burst tolerance plus a steady rate —
 but the storage is one timestamp instead of a token count that needs a separate refill
 computation, which is what makes it the natural fit for the hybrid design in §4.3: a pod can

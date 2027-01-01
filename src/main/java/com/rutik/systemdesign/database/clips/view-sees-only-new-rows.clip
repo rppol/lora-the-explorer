@@ -1,0 +1,89 @@
+# ClickHouse materialized view: which rows does it ever see?
+writer database-z5
+page database/analytical_databases_and_olap/analytical_databases_and_olap.md
+stage 3.6 2.9 100
+example 0 an empty view holds no rows
+example 1 2 3 4 5 6 7 seven rows in this drawing
+st text 2.3,0.75 "source table"
+S cells 2.3,1.12 blue "1 2 3 4 5 _ _" side=42 tall=26
+vt text 2.3,1.95 "materialized view: no view yet"
+V cells 2.3,2.32 grey hidden "_ _ _ _ _ _ _" side=42 tall=26
+a cells 2.3,1.62 blue hidden "6" side=30 tall=20
+b cells 2.3,1.62 blue hidden "7" side=30 tall=20
+c cells S[5] blue hidden "6" side=30 tall=20
+d cells S[6] blue hidden "7" side=30 tall=20
+k1 cells S[0] gold hidden "1" side=30 tall=20
+k2 cells S[1] gold hidden "2" side=30 tall=20
+k3 cells S[2] gold hidden "3" side=30 tall=20
+k4 cells S[3] gold hidden "4" side=30 tall=20
+k5 cells S[4] gold hidden "5" side=30 tall=20
+n1 text 2.3,2.8 "source: 5 rows"
+n2 text 2.3,3.1 ""
+
+> The source table already holds 5 rows.
+quote **not** backfill existing rows
+expect 5 S[0..4] blue
+
+> Now the view is made. It starts empty: old rows are not read.
+quote The view starts
+quote empty and only ever sees future inserts
+show V
+set vt "materialized view"
+then set n2 "view: 0 rows"
+
+> An insert of 2 rows. The view sees that block of 2, and only that.
+quote It sees only the block being inserted into the source table
+set n2 ""
+show a+b
+then move a S[5]
+move b S[6]
+then hide a+b
+set S[5] "6"
+set S[6] "7"
+set n1 "source: 7 rows"
+then show c+d
+then move c V[0]
+move d V[1]
+then hide c+d
+set V[0] "6"
+set V[1] "7"
+paint V[0..1] green
+set n2 "view: 2 rows"
+
+> So the view counts 2 rows while the source holds 7.
+quote **not** backfill existing rows
+set n2 "view: 2 rows, 5 are missing"
+expect 2 V green
+
+> One fix: insert the old 5 into the view by hand.
+quote Backfill explicitly with an
+quote so it neither double-counts nor gaps
+set n2 ""
+show k1+k2+k3+k4+k5
+then move k1 V[2]
+move k2 V[3]
+move k3 V[4]
+move k4 V[5]
+move k5 V[6]
+then hide k1+k2+k3+k4+k5
+set V[2] "1"
+set V[3] "2"
+set V[4] "3"
+set V[5] "4"
+set V[6] "5"
+paint V[2..6] green
+then set n2 "view: 7 rows"
+expect 7 V green
+
+> Delete 3 rows from the source. The view does not hear of it and keeps 7.
+quote a `DROP PARTITION` or an `ALTER ... DELETE` on the
+quote source leaves the view's aggregates permanently wrong
+paint S[0..2] red
+set n2 "view: 7 rows"
+then set S[0] ""
+set S[1] ""
+set S[2] ""
+paint S[0..2] grey
+set n1 "source: 4 rows"
+set n2 "view: still 7 rows, now wrong"
+expect 7 V green

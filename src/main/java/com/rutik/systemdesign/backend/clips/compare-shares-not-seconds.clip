@@ -1,0 +1,73 @@
+# Two profiles: which function really grew?
+writer backend-z2
+page backend/case_studies/design_continuous_performance_platform/design_continuous_performance_platform.md
+stage 36 31 10
+b bar 18,3 blue w=200 1000/1048 "before" "1000 ms"
+a bar 18,6 blue w=200 1 "after" "1048 ms"
+n cells 18,11 grey "f1 f2 f3 f4 f5" side=56 tall=22 "functions of the program"
+p cells 18,15.5 blue "200ms 200ms 200ms 200ms 200ms" side=56 tall=22 "before"
+q cells 18,20 blue "205ms 205ms 228ms 205ms 205ms" side=56 tall=22 "after"
+d cells 18,24.5 grey hidden "_ _ _ _ _" side=56 tall=22 "difference"
+s text 18,28 ""
+s2 text 18,29.8 ""
+example 200 five equal functions before the change
+example 205 228 the times after, 1048 ms in total
+math 200 * 5 = 1000
+math 205 * 4 + 228 = 1048
+
+> The new build takes 4.8% longer. Which function is to blame?
+quote If the "after" run took 4.8% longer
+math 1048 / 1000 = 1.048
+fill a 1
+set s "the after run: 1048 ms, 4.8% longer"
+
+> Subtract the times: every function grew. All five are red.
+quote a raw subtraction paints *every* frame red
+set s ""
+show d from q
+then set d[0] "+5"
+set d[1] "+5"
+set d[2] "+28"
+set d[3] "+5"
+set d[4] "+5"
+paint d[0..4] red
+math 228 - 200 = 28
+math 205 - 200 = 5
+set s "all red: where do you look?"
+
+> First make both runs the same length: each function gets a share of 100%.
+quote Normalize to fractions before subtracting.
+set s ""
+hide d
+set d[0..4] ""
+paint d[0..4] grey
+then fill b 1
+set b "100%"
+set a "100%"
+set p[0..4] "20%"
+then set q[0] "19.6%"
+set q[1] "19.6%"
+set q[2] "21.8%"
+set q[3] "19.6%"
+set q[4] "19.6%"
+math 205 / 1048 * 100 = 19.6
+math 228 / 1048 * 100 = 21.8
+math 200 / 1000 * 100 = 20
+
+> Subtract the shares. Four moved less than 0.5 points: the tool ignores that.
+quote min_delta_pct=0.5
+show d from q
+then set d[0] "-0.4"
+set d[1] "-0.4"
+set d[3] "-0.4"
+set d[4] "-0.4"
+math 19.6 - 20 = -0.4
+math 20 - 19.6 = 0.4
+
+> One function is left: f3 grew by 1.8 points of the whole run. Look there.
+quote Diffing fractions-of-total isolates the frames whose *share* moved.
+set d[2] "+1.8"
+paint d[2] red
+math 21.8 - 20 = 1.8
+set s "only f3 grew its share"
+set s2 "in ms all 5 were red, in shares only one is"

@@ -1,0 +1,57 @@
+# Why does a final method find its field empty?
+writer spring-z5
+page spring/spring_proxies/spring_proxies.md
+stage 3.6 37 10
+c text 0.9,2 "caller"
+P cells 2,12 gold "repo:null" side=110 tall=34 "stand-in (proxy)"
+R cells 2,23 blue "repo:set" side=110 tall=34 "your real bean"
+D database 3.4,23 grey h=36 "database"
+t text 0.57,29 left ""
+n text 0.57,31.5 left ""
+m text 0.57,34 left ""
+
+> Spring puts a stand-in in front of your bean. Its own repo field is empty.
+quote which Objenesis created without a constructor, so its injected fields are `null`
+link P R
+
+> A call to a normal method, save(), comes to the stand-in.
+quote Overrides non-final methods to add advice
+send c P "save()"
+then set t "transaction started"
+
+> The stand-in passes it on to the real bean, whose repo is there.
+quote the call does not reach the target bean
+send P R "save()" green
+then send R D "write"
+then paint R[0] green
+
+> Now a call to findById(), which is declared final.
+quote public final User findById(Long id)
+set t ""
+paint R[0] blue
+send c P "findById()"
+
+> The stand-in could not override it, so the method runs right there.
+quote CGLIB cannot override
+paint P[0] orange
+set t "no transaction"
+set n "runs on the stand-in"
+
+> It reads the repo of the stand-in: null. The call fails.
+quote so repo.findById() throws NPE
+paint P[0] red
+set n "NullPointerException"
+expect 1 P red "repo:null"
+
+> Take the word final away, and the call goes through to the real bean.
+quote remove final
+set n "findById() is not final now"
+paint P[0] gold
+set t ""
+then send c P "findById()"
+then set t "transaction started"
+then send P R "findById()" green
+then send R D "read"
+then paint R[0] green
+set m "reads the real repo (before: null)"
+expect 1 R green "repo:set"

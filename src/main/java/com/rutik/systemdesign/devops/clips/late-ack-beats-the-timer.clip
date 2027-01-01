@@ -1,0 +1,75 @@
+# Can a late "I have it" still stop the next page?
+writer devops-z2
+page devops/case_studies/design_incident_response_system.md
+stage 3.6 44 10
+k clock 1,5 gold h=30 "timer"
+kt text 1,11 "5 min"
+e gear 2.3,5 purple h=30 "engine"
+D database 3.6,5 blue h=30 "store"
+sn text 3.6,11 "no ack yet"
+A user 1,26 blue h=30 "person 1"
+B user 2.3,26 grey h=30 "person 2"
+C user 3.6,26 grey h=30 "person 3"
+n text 2.3,36 ""
+o text 2.3,39 ""
+lg text 0.6,43 left "gold: paged, green: has it, grey: asleep"
+example 1 2 3 the three people on the ladder
+
+> An alert pages person 1, and a timer of 5 minutes starts.
+quote page sent (t=0) arm timer 5m
+send e A "page" red
+then paint A gold
+set kt "5 min left"
+
+> Just before the end person 1 taps "I have it". The store records it.
+quote An ack that lands after this read
+set kt "near 0"
+send A D "ack" green
+then set sn "acked"
+paint A green
+
+> The timer rings. Without a check the engine would page person 2 now.
+quote Re-check the ack state just before the send.
+set kt "0: rings"
+send k e "ring" gold
+
+> So it first asks the store, and the answer is: acknowledged.
+quote Re-check the ack state just before the send.
+send e D "acked?" blue
+then send D e "yes" green
+
+> The engine stops. Person 2 sleeps on.
+quote someone picked it up; do not escalate
+set n "no page to person 2"
+hide k+kt
+expect 1 B grey
+
+> Go back. This time the check says no, and the page to person 2 leaves.
+quote An ack that lands after this read
+set n ""
+paint A gold
+set sn "no ack yet"
+show k+kt
+set kt "0: rings"
+send k e "ring" gold
+then send e D "acked?" blue
+then send D e "no" red
+then send e B red late
+
+> The tap lands just after the check. That page cannot be stopped.
+quote cannot stop this page any more, only the next level
+send A D green
+then set sn "acked"
+paint A green
+then arrive e B
+set kt "rang"
+then paint B gold
+
+> But the ack cancels the next timer, so person 3 is not woken.
+quote an ack at any level cancels every outstanding timer
+send D e "acked" green
+then set kt "cancelled"
+dim k
+then set n "person 2 woke, person 3 sleeps"
+set o "check just before you send"
+expect 1 C grey

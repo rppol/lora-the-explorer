@@ -819,6 +819,8 @@ A dashboard like this is the first thing an on-call engineer should check when *
 2. **Session timeout**: A shorter timeout lets the server reclaim a slot earlier. If the old owner waits to hear about expiry, it can keep using the slot for longer. In this 45-second split, the gap grows from 15 seconds to 35 seconds with a 10-second timeout.
 3. **Startup health check verifying sole ownership**: Verify that the claim exists and that no other live znode maps to the same slot. The check cannot detect an old worker after its znode disappears.
 
+<!-- clip two-nodes-one-number -->
+
 ### War Story 3: A Database-Segment ID Service Stalls Every `step` Requests Under Load — Broken, Then Fixed
 
 **Broken**: A team adopted the database-segment allocation approach (§4.6) for a Model (b) ID service, with `step = 1000` — each instance, on exhausting its current `[max_id - 999, max_id]` range, runs `UPDATE id_allocations SET max_id = max_id + 1000 WHERE biz_type = 'order_id' RETURNING max_id` to fetch its next range. The initial implementation performed this refill **synchronously, on the request that exhausts the range** — i.e., the 1000th request in each range took the database round-trip hit, while the other 999 were served from in-memory state.
@@ -828,6 +830,8 @@ A dashboard like this is the first thing an on-call engineer should check when *
 1. **Asynchronous, threshold-based pre-fetch**: Each instance starts a background refill before it exhausts its range. At 10,000 IDs/sec and a 15 ms refill, start with more than 150 IDs remaining.
 2. **Per-instance `step` jitter**: each instance's effective `step` was randomized within +/-20% of the nominal 1000 (e.g., 800-1200) at startup. This deliberately desynchronizes refill timing across instances — the "all instances refill at once" clustering became "instances refill at staggered times," smoothing the load on `id_allocations` into a roughly constant background rate instead of periodic bursts.
 3. **`step` increased for high-throughput biz types**: for `biz_type`s with sustained throughput above a threshold, `step` was increased to 10,000 — reducing refill frequency by 10x at the cost of "wasting" up to 10,000 IDs if an instance crashes mid-range (judged acceptable, since IDs need not be contiguous, only unique and roughly ordered, §4.6).
+
+<!-- clip next-block-before-the-first-is-empty -->
 
 ---
 

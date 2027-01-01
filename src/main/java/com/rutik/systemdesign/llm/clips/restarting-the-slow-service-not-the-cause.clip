@@ -1,0 +1,101 @@
+# A restart does not fix a slow database
+writer llm-z5
+page llm/agents_and_tool_use/agents_and_tool_use.md
+stage 3.6 3.6 100
+R robot 2.3,0.95 purple h=40 "agent" ""
+A server 1.2,2.25 blue h=44 "service A" ""
+D database 3.4,2.25 blue h=44 "database" ""
+cpu bar 3.12,3.12 red w=70 0.95 "CPU" "95%"
+w cells 1.2,3.15 grey "q q q _ _" side=24 tall=26 below "waiting in A"
+c text 2.3,3.85 ""
+e text 2.3,3.6 ""
+link A D ""
+
+> Service A asks a database that is at 95% CPU. The answers crawl back.
+example 0 1 20 40 restart count and seconds of the clock
+quote Service A is slow because DB CPU is 95%.
+send A D "query"
+then set w[3] "q"
+then send D A "slow answer"
+paint w[0..3] gold
+
+> An agent sees only that A is slow.
+example 0 1 20 40 restart count and seconds of the clock
+quote Agent sees slow A, restarts A.
+send A R "A is slow" red
+then paint A red
+set A "slow"
+
+> It restarts A. The waiting line is gone, and A looks fine.
+example 0 1 20 40 restart count and seconds of the clock
+quote Agent sees slow A, restarts A.
+send R A "restart" gold
+then set w[0..3] ""
+paint w[0..3] grey
+paint A green
+set A "looks fine"
+set c "restarts: 1"
+
+> New queries hit the same busy database. After 60 s, A is slow again.
+example 0 1 20 40 restart count and seconds of the clock
+quote After restart: A is fine for 60 sec, then slow again (DB still overloaded).
+set e "0 s after restart"
+then send A D "query"
+then set w[0] "q"
+paint w[0] gold
+set e "20 s after restart"
+then send A D "query"
+then set w[1] "q"
+paint w[1] gold
+set e "40 s after restart"
+then send A D "query"
+then set w[2] "q"
+paint w[2] gold
+set e "60 s after restart"
+paint A red
+set A "slow again"
+
+> Start again. The agent follows A's links and asks each part how it is.
+example 0 1 20 40 restart count and seconds of the clock
+quote Always check upstream dependencies before concluding root cause is the service.
+set e ""
+set c ""
+set A "slow"
+set w[3] "q"
+paint w[3] gold
+then send R A "status?"
+then send A R "waiting on DB" gold
+then send R D "status?"
+
+> The database answers: CPU at 95%. That is the cause.
+example 0 1 20 40 restart count and seconds of the clock
+quote Service A is slow because DB CPU is 95%.
+send D R "CPU 95%" red
+then paint D red
+set D "overloaded"
+
+> The fix stops the slow query. A's line empties with no restart.
+example 0 1 20 40 restart count and seconds of the clock
+quote FIX: Always check upstream dependencies
+send R D "stop slow query" green
+then fill cpu 0.3
+set cpu "normal"
+paint cpu green
+paint D green
+set D "healthy"
+then send D A "fast answer" green
+then set w[0] ""
+paint w[0] grey
+then send D A "fast answer" green
+then set w[1] ""
+paint w[1] grey
+then send D A "fast answer" green
+then set w[2] ""
+paint w[2] grey
+then send D A "fast answer" green
+then set w[3] ""
+paint w[3] grey
+paint A blue
+set A "fast"
+set c "restarts now: 0"
+set e "before: slow again after 60 s"

@@ -395,6 +395,8 @@ class ThresholdMonitor:
 
 **Confusing AUC with calibration quality.** Teams that monitor only AUC miss calibration degradation entirely. A concept drift that changes absolute event rates (e.g., seasonal churn spike) can leave AUC unchanged while ECE triples. Both metrics must be in the production dashboard.
 
+<!-- clip same-order-wrong-numbers -->
+
 **Applying calibration to a model that already uses Platt scaling internally.** Some sklearn classifiers (e.g., `SVC(probability=True)`) apply Platt scaling internally. Applying a second Platt scaling layer on top produces double-calibration, which may be worse than no calibration. Check the model's documentation before adding an external calibrator.
 
 **Using the wrong base rate for calibration.** If the calibration set has a different positive rate than production (common in undersampling strategies), calibrated probabilities will be biased relative to production. Apply a prior correction. For a *balanced* (50/50) calibration set the correction collapses to p_adj = (p_cal × prevalence_prod) / ((p_cal × prevalence_prod) + ((1 - p_cal) × (1 - prevalence_prod))); for an arbitrary sampling prevalence use the general form in §12, which divides each term by the sampling prevalence as well.
@@ -486,6 +488,8 @@ Calibration for regression is uncertainty quantification. A well-calibrated regr
 
 This cross-cutting file is referenced by the following case studies. The numbers below are
 illustrative worked examples, not measurements from a published system.
+
+<!-- clip bins-bend-back-to-the-line -->
 
 **[design_churn_prediction.md](../design_churn_prediction.md):** Churn probability drives intervention budget allocation — the marketing team assigns retention offers to customers above a probability threshold. In the worked example the initial LightGBM model has ECE 0.22 (severely miscalibrated); isotonic regression on a 90-day holdout drops it to 0.04 without moving AUC, and budget shifts toward the top-decile risk group. Measure the ROI change with a holdback rather than assuming a figure — §7 makes the same point.
 

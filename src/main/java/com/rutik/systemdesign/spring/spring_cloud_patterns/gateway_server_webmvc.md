@@ -258,7 +258,7 @@ class RouteConfiguration {
         return route("order-service-route")
             .route(path("/api/orders/**"), http())   // empty http(): target set by a filter
             .before(stripPrefix(1))                  // /api/orders/9 -> /orders/9
-            .filter(lb("order-service"))             // MUST follow stripPrefix — pitfall 3
+            .filter(lb("order-service"))
             .filter(circuitBreaker("orderServiceCB",
                     URI.create("forward:/fallback/orders")))
             .build();
@@ -529,24 +529,11 @@ class CorrelationIdFilter extends OncePerRequestFilter implements Ordered {
 // Gateway-scoped alternative: orderRoutes().and(userRoutes()).filter(correlationId());
 ```
 
-### Pitfall 3: `lb()` declared before a path-manipulating filter
+### Pitfall 3: Reading the `lb()` target as the final URL
 
-```java
-// BROKEN: lb() resolves and rewrites the URI, then stripPrefix mangles the resolved path.
-route("orders").route(path("/api/orders/**"), http())
-    .filter(lb("order-service"))
-    .before(stripPrefix(1))
-    .build();
-
-// FIXED: path-touching filters run first; lb() resolves the final URI last.
-route("orders").route(path("/api/orders/**"), http())
-    .before(stripPrefix(1))
-    .filter(lb("order-service"))
-    .build();
-```
-
-This trap is Java-DSL-only: the `lb:` **scheme** in YAML places the filter at highest
-precedence automatically, an argument for keeping routes in YAML and the DSL for filters.
+`lb()` writes the chosen instance into `MvcUtils.GATEWAY_REQUEST_URL_ATTR`. `http()` takes only
+the scheme, host and port from it. The path and query come from the request, so `stripPrefix()`
+and `setPath()` work before or after `lb()`. A filter that reads the attribute can see the old path.
 
 ### Pitfall 4: a `@LoadBalanced RestClient.Builder` in the same context
 
@@ -648,7 +635,7 @@ The servlet gateway's `ProxyExchangeHandlerFunction` delegates to `RestClientPro
 
 **Q: How do you make a WebMVC gateway route load-balance across service instances?**
 **Short:** Use `uri: lb://service-name` in YAML, or the `lb("service-name")` filter in the Java DSL with the no-argument `http()` handler.
-Add `spring-cloud-starter-loadbalancer`, then either set the route's `uri` to `lb://order-service` in YAML or apply `.filter(lb("order-service"))` in the DSL. Both resolve the service id through `LoadBalancerClient` and rewrite the target URI in the `MvcUtils.GATEWAY_REQUEST_URL_ATTR` attribute, which is exactly what the no-argument `HandlerFunctions.http()` reads — that indirection is why `http(String)` and `http(URI)` are deprecated. The ordering rule matters in the DSL: `lb()` must come after any filter that manipulates the path, such as `stripPrefix()` or `setPath()`, or the resolved URL is wrong. The `lb:` scheme in YAML sidesteps this by placing the filter at highest precedence automatically. When no instance can be found the gateway returns 503.
+Add `spring-cloud-starter-loadbalancer`, then either set the route's `uri` to `lb://order-service` in YAML or apply `.filter(lb("order-service"))` in the DSL. Both resolve the service id through `LoadBalancerClient` and rewrite the target URI in the `MvcUtils.GATEWAY_REQUEST_URL_ATTR` attribute, which is exactly what the no-argument `HandlerFunctions.http()` reads — that indirection is why `http(String)` and `http(URI)` are deprecated. `http()` takes only the scheme, host and port from that attribute and keeps the path of the request, so `stripPrefix()` or `setPath()` can come before or after `lb()`. When no instance can be found the gateway returns 503.
 
 **Q: What breaks if you declare a @LoadBalanced RestClient.Builder in a WebMVC gateway?**
 **Short:** Spring Cloud LoadBalancer intercepts the gateway's own proxy calls before `lb()` has resolved a target, failing with "Service Instance cannot be null".

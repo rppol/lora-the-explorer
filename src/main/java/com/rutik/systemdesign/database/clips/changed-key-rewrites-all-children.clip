@@ -1,0 +1,78 @@
+# Email as primary key: what does changing it cost?
+writer database-z3
+page database/schema_design_and_normalization/surrogate_vs_natural_keys.md
+stage 36 40 10
+example 0 1 3 6 42 a number as the key and the counts of this example
+U cells 18,4 purple "a@x.com" side=96 tall=24
+ut text 6,4 "users"
+c1 cells 3,14 blue "a@x" side=50 tall=22
+c2 cells 9,14 blue "a@x" side=50 tall=22
+c3 cells 15,14 blue "a@x" side=50 tall=22
+c4 cells 21,14 blue "a@x" side=50 tall=22
+c5 cells 27,14 blue "a@x" side=50 tall=22
+c6 cells 33,14 blue "a@x" side=50 tall=22
+L1 lock 3,17.5 gold h=18 hidden
+L2 lock 9,17.5 gold h=18 hidden
+L3 lock 15,17.5 gold h=18 hidden
+L4 lock 21,17.5 gold h=18 hidden
+L5 lock 27,17.5 gold h=18 hidden
+L6 lock 33,17.5 gold h=18 hidden
+ct text 18,20.8 "6 child tables hold a copy"
+H bar 21,24 gold w=130 0 "new space" "0 GB"
+o1 cells 6,29.5 grey "a@x" side=50 tall=22
+o2 cells 18,29.5 grey "a@x" side=50 tall=22
+o3 cells 30,29.5 grey "a@x" side=50 tall=22
+t1 text 6,32.4 "warehouse"
+t2 text 18,32.4 "audit table"
+t3 text 30,32.4 "billing"
+n text 18,35.6 ""
+g text 18,38.4 "orange: rewritten, red: stale"
+
+> The e-mail is the primary key, so 6 child tables each store a copy of it.
+quote `ON UPDATE CASCADE` fires against six child tables
+expect 6 c1+c2+c3+c4+c5+c6 blue "a@x"
+
+> The user changes the e-mail in one row of users.
+quote A user changes their email
+set U[0] "b@x.com"
+paint U[0] orange
+
+> The change cascades: each matching child row is written again as a new version.
+quote matching child row is rewritten as a **new tuple version**
+send U c1[0]+c2[0]+c3[0]+c4[0]+c5[0]+c6[0]
+then set c1[0]+c2[0]+c3[0]+c4[0]+c5[0]+c6[0] "b@x"
+paint c1[0]+c2[0]+c3[0]+c4[0]+c5[0]+c6[0] orange
+
+> With 400,000,000 child rows that is 80 GB of new space, all rows locked.
+quote across 400,000,000 child rows writes 400e6 x 200 = **80 GB of new heap**
+quote holds row locks on every one of them
+show L1+L2+L3+L4+L5+L6
+then fill H 1
+set H "80 GB"
+set ct "400,000,000 rows rewritten and locked"
+
+> Copies with no foreign key are never reached: they keep the old e-mail.
+quote the analytics warehouse loaded last night, the audit table
+hide L1+L2+L3+L4+L5+L6
+paint o1[0]+o2[0]+o3[0] red
+set n "3 stale copies"
+expect 3 o1+o2+o3 red "a@x"
+
+> Start again with a number as the key. Each copy stores 42, not the e-mail.
+quote user_email  TEXT NOT NULL REFERENCES users(email)
+set U[0] "42: a@x.com"
+paint U[0] purple
+set c1[0]+c2[0]+c3[0]+c4[0]+c5[0]+c6[0]+o1[0]+o2[0]+o3[0] "42"
+paint c1[0]+c2[0]+c3[0]+c4[0]+c5[0]+c6[0] blue
+paint o1[0]+o2[0]+o3[0] grey
+fill H 0
+set H "0 GB"
+set ct "6 child tables hold 42"
+set n ""
+
+> Now a new e-mail changes 1 row. The key stays, so no copy is wrong.
+quote The "one-row" change touches the entire subtree
+set U[0] "42: b@x.com"
+paint U[0] orange
+then set n "1 row changed, 0 stale copies"
+set g "orange: rewritten"

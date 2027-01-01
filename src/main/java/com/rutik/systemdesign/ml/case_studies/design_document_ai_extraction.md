@@ -623,6 +623,8 @@ Read the broken row honestly: thresholding at "confidence ≥ 0.90" implies roug
 
 ### 4.6 Business validation: line items summing to total
 
+<!-- clip misread-digit-breaks-the-sum -->
+
 The single cheapest, highest-signal check in the entire system needs no model, no training data, and no confidence score. A real invoice's arithmetic must close: line items sum to the subtotal, subtotal plus tax equals the total. Violating this is not a matter of interpretation.
 
 ```python

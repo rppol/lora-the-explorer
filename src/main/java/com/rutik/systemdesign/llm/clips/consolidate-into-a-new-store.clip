@@ -1,0 +1,69 @@
+# Agent memory: how is a store that only grows cleaned?
+writer llm-z4
+page llm/agents_and_tool_use/agent_memory.md
+stage 1 9 50
+old cells 0.75,1.8 grey "_|_|_" side=120 tall=28 "old store"
+new cells 1.28,1.8 grey hidden "_" side=120 tall=28 "new store"
+job server 1.1,4.6 gold h=34 "offline job"
+ag robot 0.75,5.8 purple h=34 "agent"
+who user 1.28,7 h=34 "reviewer"
+c1 value 0.75,1.26 grey hidden "likes_Python"
+c2 value 0.75,1.8 grey hidden "likes_Python"
+c3 value 0.75,2.34 blue hidden "now_TypeScript"
+x text 1,8.4 ""
+
+> Session after session adds a note, and no step reads the store as a whole.
+example 3 1 notes of the same preference
+quote Each session appends what it learned, and no step ever reads the store as a whole.
+set old[0,0] "likes_Python"
+then set old[1,0] "likes_Python"
+then set old[2,0] "now_TypeScript"
+link ag old "" plain
+
+> The agent asks for the preference and gets three notes that disagree.
+quote retrieval returns three versions of the same preference, two of which contradict the third
+send ag old "language?" purple
+then send old ag "3 notes" red
+then paint old[0,0]+old[1,0]+old[2,0] red
+
+> An offline job reads the whole old store, and leaves it as it was.
+quote Schedule offline consolidation
+quote modifies its inputs
+send old job "all" gold
+paint old[0,0]+old[1,0]+old[2,0] grey
+
+> Equal notes join, the newest value wins, and the result goes to a new store.
+quote duplicates merged,
+quote stale or contradicted entries replaced with the latest value
+show c1+c2+c3
+then move c1 0.68,3.6
+move c2 1.0,3.6
+move c3 1.34,3.6
+then move c1 1.0,3.6
+then hide c1
+set x "equal notes join"
+then move c3 1.0,3.6
+then hide c2
+set x "the newest wins"
+show new
+then send job new "write" gold
+then set new[0] "TypeScript"
+hide c3
+
+> A person reviews the new store before anything uses it.
+quote writes a cleaned store, review it
+send who new "review" blue
+set x ""
+then paint new[0] green
+
+> Then the agent is swapped from the old store to the new one.
+quote and then swap the agent onto it
+unlink ag old
+then link ag new "" plain
+dim old
+dim job
+
+> The agent asks again, and one note comes back.
+quote and then swap the agent onto it
+send ag new "language?" purple
+then send new ag "1 note" green

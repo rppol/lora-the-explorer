@@ -944,7 +944,7 @@ If the EU region is fully lost (rare — earthquake, cable cut, AWS-style region
 | Treating server-side message storage as a backup | Users assume messages are recoverable from "the cloud" after losing a phone, but WhatsApp deletes messages after delivery | Default to (and clearly explain) encrypted local backups (iCloud/Google Drive) as a separate trust boundary |
 | Naive write-time fanout to ALL group members, including offline ones | 1024x write amplification even for members who won't read for days, wasting Kafka/Cassandra capacity | Fan out only to online members; offline members pull from a group log on reconnect |
 | Treating Redis presence as authoritative | A single Redis shard failure makes every affected user appear "offline" even though their WebSocket is still connected | Treat presence as soft state derived from chat-server connection tables; resync from source of truth on failover |
-| Ignoring Cassandra hinted-handoff TTL | A node down for >3 hours misses writes permanently unless a manual repair runs | Alert on node-down duration approaching the 3-hour hint TTL and trigger `nodetool repair` proactively |
+| Ignoring the Cassandra hint window | A node down for >3 hours misses writes permanently unless a manual repair runs | Alert on node-down duration approaching the 3-hour hint window and trigger `nodetool repair` proactively |
 | Un-throttled push notification retries after a provider outage | When APNs/FCM recovers, a thundering herd of queued pushes can get the app's token rate-limited or blocklisted | Rate-limit push delivery on recovery (e.g., 10K/sec per app token) with exponential backoff |
 | Removing a member from a large group without batching | Sender-key rotation is O(N²) — every remaining member re-distributes a new key to every other member | Batch admin removals and rotate/redistribute keys asynchronously rather than synchronously per removal |
 | Verbose XML-based protocol on mobile networks | Repeated XML tag names dominate a small stanza's bytes — a real cost on 2G/Edge | Binary-encode the protocol with dictionary-based token compression |
@@ -965,7 +965,7 @@ If the EU region is fully lost (rare — earthquake, cable cut, AWS-style region
 
 **Behavior**:
 - The coordinator still receives 2 acks → the write succeeds.
-- Hinted handoff stores the missed write on a peer node; replayed when the failed node returns (default hint TTL: 3 hours).
+- Hinted handoff stores the missed write on a peer node; replayed when the failed node returns (by default new hints are written for only the first 3 hours that the node is down).
 - If the node is down > 3 hours: a repair (`nodetool repair`) is required to re-sync.
 - Reads at LOCAL_QUORUM continue succeeding from the 2 live replicas.
 

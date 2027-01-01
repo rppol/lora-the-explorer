@@ -214,6 +214,8 @@ two thirds.*
 *One integer per reader separates "there are no more posts" from "the inbox does not know". Without it, a trimmed feed ends
 early and nobody sees an error.*
 
+<!-- clip feed-ends-too-early -->
+
 ### 5.4 Follow during a fan-out
 
 ```mermaid

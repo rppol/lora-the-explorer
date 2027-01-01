@@ -440,6 +440,8 @@ contexts than it was costed for. And raising `max_parallel_workers_per_gather` p
 `max_parallel_workers` (or past `max_worker_processes`) is simply inert past that ceiling —
 the per-gather number can never exceed what the cluster-wide pool can supply.
 
+<!-- clip worker-pool-runs-out -->
+
 ### JIT: Where the Latency Actually Comes From
 
 A query's total planned cost decides which of the three JIT thresholds it crosses; nothing
@@ -478,6 +480,8 @@ build lacking that support is a startup-time configuration error, not a silent f
 verify the build was compiled with `liburing` support before relying on it in production.
 `[PG19]` `EXPLAIN (ANALYZE, IO)` reports the asynchronous I/O a query issued, so you can see
 whether reads were in flight together instead of guessing from timing.
+
+<!-- clip reads-in-flight -->
 
 ### PostgreSQL 19 Planner Changes `[PG19]`
 

@@ -716,17 +716,20 @@ needed for metrics. Key metrics: `resilience4j.circuitbreaker.calls` (tag `kind`
 with specific slow requests.
 
 **Q: What happens when both the circuit breaker and the rate limiter are applied? Which fires first?**
-**Short:** The outer breaker decides first, then the RateLimiter, whose RequestNotPermitted counts as a breaker failure unless the breaker is told to ignore it.
+**Short:** The outer breaker decides first, then the RateLimiter, whose RequestNotPermitted by default counts as a breaker failure unless the breaker ignores it.
 
 With the correct composition (CB outer, RateLimiter inner), the request reaches the breaker first.
-An open breaker rejects it, and a closed one passes it to the RateLimiter. If the rate limit is exceeded, `RequestNotPermitted` is thrown — the CB
-counts this as a failure (unless you configure `ignoreExceptions` to exclude it). If allowed
+An open breaker rejects it, and a closed one passes it to the RateLimiter. If the rate limit is exceeded, `RequestNotPermitted` is thrown — with default settings the CB
+counts this as a failure (unless you configure `ignoreExceptions` to exclude it, or a
+`recordExceptions` list that leaves it out, which records it as a success). If allowed
 by RateLimiter, the actual call is made; its outcome updates the CB's sliding window. The key
 consequence: if your service is calling a dependency faster than the rate limit allows, the
 resulting `RequestNotPermitted` exceptions may trip the circuit breaker, causing the CB to open
 even though the dependency is healthy. Fix: either set `ignoreExceptions` on the CB for
 `RequestNotPermitted`, or configure the RateLimiter to have a `timeoutDuration` long enough
 that callers queue and wait rather than fail immediately.
+
+<!-- clip own-limit-trips-the-breaker -->
 
 **Q: How would you test Resilience4j circuit breaker behaviour in a Spring Boot integration test?**
 **Short:** Make WireMock return errors, call the service until the breaker opens, then assert the breaker state, the fallback and the metrics.

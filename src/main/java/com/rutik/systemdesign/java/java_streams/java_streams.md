@@ -649,7 +649,7 @@ The two-argument form provides an *identity* value — an element that, combined
 **Q5: Explain `Spliterator` and its role in parallel streams.**
 **Short:** A Spliterator splits a stream's source into sub-ranges via trySplit for parallel processing.
 
-`Spliterator` (splittable iterator) is the source contract for streams. It has two key methods: `tryAdvance(Consumer)` processes one element; `trySplit()` attempts to divide the source into two halves for parallel processing. The JVM recursively calls `trySplit()` until sub-ranges are small enough to assign to worker threads. Characteristics flags (`SIZED`, `ORDERED`, `DISTINCT`, etc.) let the stream engine optimize: a `SIZED` source allows balanced splitting; an `ORDERED` source requires `findFirst()` to respect order. ArrayList provides `SIZED + SUBSIZED + ORDERED` — ideal for parallel. `LinkedList`'s spliterator does split, but only by copying successive fixed-size batches of elements into arrays (1024 elements, then 2048, and so on), so the prefixes are unbalanced, it must still walk the chain node by node, and the splits are neither `SIZED` at the source nor `SUBSIZED` — "limited parallelism" in the JDK's own words, not none.
+`Spliterator` (splittable iterator) is the source contract for streams. It has two key methods: `tryAdvance(Consumer)` processes one element; `trySplit()` attempts to divide the source into two halves for parallel processing. The JVM recursively calls `trySplit()` until sub-ranges are small enough to assign to worker threads. Characteristics flags (`SIZED`, `ORDERED`, `DISTINCT`, etc.) let the stream engine optimize: a `SIZED` source allows balanced splitting; an `ORDERED` source requires `findFirst()` to respect order. ArrayList provides `SIZED + SUBSIZED + ORDERED` — ideal for parallel. `LinkedList`'s spliterator does split, but only by copying successive fixed-size batches of elements into arrays (1024 elements, then 2048, and so on), so the prefixes are unbalanced and it must still walk the chain node by node — "limited parallelism" in the JDK's own words, not none.
 
 **Q6: What does `collect()` do that `reduce()` cannot?**
 **Short:** collect() safely accumulates into a mutable container per thread; reduce() only folds immutably.
@@ -657,9 +657,11 @@ The two-argument form provides an *identity* value — an element that, combined
 `collect()` can accumulate into a *mutable* container safely in parallel, which `reduce()` cannot do at all. Each worker thread gets its own container (via `Collector.supplier()`), accumulates into it (`Collector.accumulator()`), and partial containers are merged (`Collector.combiner()`). This is correct for parallel streams because no container is shared. `reduce()` is for *immutable accumulation* — the "identity" value is reused across the parallel computation. If the identity is a mutable object (like `ArrayList`), parallel workers all mutate the same instance — a race condition. Use `collect()` for building collections, strings, maps; use `reduce()` for numeric aggregation with an identity value.
 
 **Q7: What happens when you call `.parallel()` on a stream backed by a `LinkedList`?**
-**Short:** Parallelizing a LinkedList stream produces badly balanced splits that are usually slower than sequential.
+**Short:** Parallelizing a LinkedList stream pays a walk and an array copy for each split, which is often slower than sequential for cheap work.
 
-You get parallelism, but such badly balanced parallelism that it is usually slower than running sequentially. `LinkedList`'s `Spliterator` splits rather than refusing to: `trySplit()` walks the chain copying a *fixed-size batch* of elements into an array (1024, then 2048, growing to a 33,554,432 cap) and hands that prefix off, keeping the unbounded remainder for itself. So the halves are never balanced, every split costs a pointer-chasing traversal plus an array copy, and the prefixes lose the source's size information. The result: work is spread unevenly, one task keeps most of the list, and you pay all the overhead of thread scheduling, task stealing, and result merging for it. Performance is typically worse than sequential. **Rule**: only use `parallelStream()` on collections with efficient splitters: `ArrayList`, arrays, `HashSet`, `TreeSet`, `ConcurrentHashMap`.
+Parallelizing a `LinkedList` stream pays a walk and an array copy for each split, which is often slower than sequential for cheap work. `LinkedList`'s `Spliterator` splits rather than refusing to: `trySplit()` walks the chain copying a *fixed-size batch* of elements into an array (1024, then 2048, then 3072, up to a 33,554,432 cap) and hands that prefix off, keeping the remainder to split again. The batches differ in size, but the stream cuts them again and idle threads take the pieces, so the shares come out nearly even. The cost is the cut: each split walks the chain and copies its batch into an array, which cheap per-item work does not pay back. **Rule**: only use `parallelStream()` on collections with efficient splitters: `ArrayList`, arrays, `HashSet`, `TreeSet`, `ConcurrentHashMap`.
+
+<!-- clip linked-list-is-walked-and-copied-to-split -->
 
 **Q8: What is `mapMulti()` (Java 16) and when is it better than `flatMap()`?**
 **Short:** mapMulti pushes elements imperatively without allocating an intermediate Stream per element like flatMap.
@@ -727,7 +729,7 @@ Also useful for converting a collected `Map` to an `ImmutableMap`, or building a
 
 Parallel streams split work across the common `ForkJoinPool` (parallelism = CPU count − 1). They degrade when:
 1. **Small data** (< ~10,000 simple elements) — fork/join overhead (~microseconds per split/merge) dominates the work.
-2. **Non-splittable sources** — `LinkedList`, `Iterator`-backed streams, `BufferedReader.lines()` — the `Spliterator` cannot divide the source efficiently; the work stays on one thread anyway.
+2. **Non-splittable sources** — `LinkedList`, `Iterator`-backed streams, `BufferedReader.lines()` — the `Spliterator` must walk and copy elements before other threads can start, so the gain is small for cheap work.
 3. **Stateful intermediates** — `sorted()`, `distinct()`, `limit()` require global coordination (barriers, sorted merge phases) that can make parallel slower than sequential for moderate-sized data.
 4. **Blocking inside the lambda** — I/O, DB calls, `Thread.sleep()` starve the shared `ForkJoinPool` and harm all other tasks using it (e.g., `CompletableFuture` pipelines). Use `Executors.newVirtualThreadPerTaskExecutor()` for blocking fan-out instead.
 
@@ -876,11 +878,13 @@ Submitting the parallel pipeline through `pool.submit(...)` makes the ForkJoinTa
 
 **2. Stateful lambda in `filter()` broke parallel correctness.** Someone deduplicated with `Set<String> seen = ...; .filter(seen::add)`. Under `parallel()` the unsynchronized `HashSet` corrupted and the line count was non-deterministic across runs. Stream operations must be stateless; dedup belongs in `distinct()` or a concurrent set.
 
-**3. `findFirst()` on a parallel stream gave almost no speed-up.** A query used `parallel().filter(...).findFirst()` expecting one. The sub-tasks still run in parallel, but `findFirst` must return the *leftmost* match, so a task that finds a hit cannot cancel the tasks to its left — they must all finish before the result is known. When the first match sits near the start of the input, that is nearly all the work the sequential version would have done anyway. `findAny()` has no leftmost obligation, so the first hit cancels every other task.
+**3. `findFirst()` on a parallel stream gave almost no speed-up.** A query used `parallel().filter(...).findFirst()` expecting one. The sub-tasks still run in parallel, but `findFirst` must return the *leftmost* match, so a task that finds a hit cannot cancel the tasks to its left — they must all finish before the result is known. When the first match sits near the start of the input, that is nearly all the work the sequential version would have done anyway. `findAny()` has no leftmost obligation, so the first hit drops every task that has not started; the call returns when the running ones have ended.
+
+<!-- clip find-first-waits-for-the-left -->
 
 ```java
 parallel().filter(p).findFirst();    // SLOW: leftmost obligation blocks early cancellation
-parallel().filter(p).findAny();      // FIX: any match, cancels the remaining tasks
+parallel().filter(p).findAny();      // FIX: any match, drops the tasks not yet started
 ```
 
 **4. Stream over a file not closed.** `Files.lines(path)` was used without try-with-resources; each invocation leaked a file descriptor, and after ~1,000 runs the process hit `Too many open files`. `Stream` is `AutoCloseable` when backed by I/O — close it.

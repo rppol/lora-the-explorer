@@ -115,6 +115,10 @@ Think of configuration as blueprints for a construction project:
   txManager uses id=2     <-- different object! Not the Spring-managed bean
 ```
 
+With a `DataSourceTransactionManager` on pool 2, writes through pool 1 are not part of the transaction, and a rollback does not undo them.
+
+<!-- clip lite-mode-opens-a-second-pool -->
+
 ```mermaid
 flowchart TD
     classDef io      fill:#61afef,stroke:#2e86c1,color:#1a1a1a,font-weight:bold

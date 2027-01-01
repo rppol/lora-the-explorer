@@ -1,0 +1,75 @@
+# Why does an empty record not mean no callers?
+writer devops-z2
+page devops/case_studies/design_kubernetes_fleet_upgrade_program.md
+stage 3.6 42 10
+j gear 1,5 blue h=30 "rare job"
+s server 2.5,5 blue h=30 "API server"
+B cells 2.5,15 grey "_" side=120 tall=32 below "its record, in memory"
+P database 3.6,25 purple hidden h=30 "Prometheus"
+C cells 3.6,34 grey hidden "_" side=90 tall=32 below "copy"
+t user 1.2,25 gold h=30 "team"
+n text 1.7,34 ""
+o text 2.3,38 ""
+lg text 0.6,41 left "red: old API, or a failed call"
+
+> A job that runs seldom calls an old API. The server records the call.
+quote Built-in deprecated APIs requested since the API server started
+send j s "old API" red
+then send s B
+then set B[0] "old API used"
+paint B[0] red
+
+> The API server restarts, and its record is empty again.
+quote also resets on every API server restart
+fail s
+set B[0] ""
+paint B[0] grey
+then heal s blue
+
+> Before the upgrade the team looks, sees nothing, and goes on.
+quote it resets on every restart
+send t B "any calls?" blue
+then send B t "none" grey
+then set n "team: safe to upgrade"
+
+> The upgrade removes the old API. The job runs again, and its call fails.
+quote clients that were never in Git
+name s "upgraded"
+set n ""
+then send j s "old API" red
+then send s j "fails" red
+then paint j red
+expect 1 j red
+
+> Go back. Now Prometheus copies the record every short while.
+quote scraping it into a central store
+name s "API server"
+paint j blue
+show P+C
+then send j s "old API" red
+then send s B
+then set B[0] "old API used"
+paint B[0] red
+then send B P purple
+then set C[0] "old API used"
+paint C[0] red
+
+> The server restarts. Its record is empty, but the copy stays.
+quote also resets on every API server restart
+fail s
+set B[0] ""
+paint B[0] grey
+then heal s blue
+expect 1 C red
+
+> The team reads the copy, sees the old call, and fixes the job first.
+quote scraping it into a central store and taking max_over_time over 30 days fixes that
+send t C "any calls?" blue
+then send C t "old API seen" red
+then send t j "fix" gold
+then paint j green
+then name s "upgraded"
+then send j s "new API" green
+set n "upgrade is safe now"
+set o "the audit log tells who made the call"
+expect 1 j green

@@ -1,0 +1,85 @@
+# Agents SDK: why did two agents pass one ticket to and fro?
+writer llm-z4
+page llm/agentic_frameworks/openai_agents_sdk.md
+stage 1 8.2 50
+u user 1.35,1.2 h=34 "user"
+n text 0.75,0.65 "turns: 0"
+cap text 0.75,1.1 "cap: max_turns 10"
+ap server 1.36,3.6 grey h=34 hidden "app"
+tr robot 1,2.7 purple h=34 "triage"
+bi robot 0.72,5.6 purple h=34 "billing"
+te robot 1.28,5.6 purple h=34 "technical"
+t value 0.72,1.9 gold hidden "ticket"
+jb text 0.72,6.8 "job: vague"
+jt text 1.28,6.8 "job: vague"
+msg text 1,7.7 ""
+
+> A ticket arrives at the triage agent. Each model call is one turn.
+quote the triage agent kept handing off to the billing agent
+example 0 1 2 3 4 5 6 7 8 9 turns counted in this example
+show t from u
+then move t 0.72,2.7
+then set n "turns: 1"
+
+> Triage hands it to billing.
+quote the triage agent kept handing off to the billing agent
+move t 0.72,4.5
+then set n "turns: 2"
+
+> Billing reads it, calls it technical and hands it back.
+quote decide it was technical, hand off back to triage
+send bi tr "technical" orange
+then move t 0.72,2.7
+then set n "turns: 3"
+
+> Triage routes it to billing again, and the ticket goes to and fro.
+quote hand off back to triage, which would re-route to billing
+move t 0.72,4.5
+then set n "turns: 4"
+then move t 0.72,2.7
+set n "turns: 5"
+then move t 0.72,4.5
+set n "turns: 6"
+then move t 0.72,2.7
+set n "turns: 7"
+then move t 0.72,4.5
+set n "turns: 8"
+then move t 0.72,2.7
+set n "turns: 9"
+then move t 0.72,4.5
+set n "turns: 10"
+
+> At 10 turns the Runner raises an error. The app says "I'm having trouble".
+quote until the default `max_turns` (10) is reached
+quote I'm having trouble
+paint cap red
+paint t red
+show ap
+then send ap u "trouble" red
+then set msg "I'm having trouble. No answer for the user."
+
+> Start again, with exclusive job texts and a lower cap of 8.
+quote for billing ONLY
+quote reduced max_turns to 8
+set msg ""
+hide ap
+set n "turns: 0"
+set cap "cap: max_turns 8"
+paint cap grey
+hide t
+set jb "billing ONLY"
+set jt "technical ONLY"
+then show t from u
+paint t gold
+then move t 0.72,2.7
+then set n "turns: 1"
+
+> Triage picks the technical agent. It answers, and the run ends after 2 turns.
+quote for technical ONLY, NEVER for billing
+math 1 + 1 = 2
+move t 1.28,2.7
+then move t 1.28,4.5
+then set n "turns: 2"
+then paint t green
+then hide t
+then send te u "answer" green

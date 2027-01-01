@@ -673,7 +673,7 @@ A queue with `x-dead-letter-exchange` republishes messages to that exchange when
 | `maxlen` | Queue hit `x-max-length` or `x-max-length-bytes` with `x-overflow: drop-head` or `reject-publish-dlx` |
 | `delivery_limit` | `delivery-count` exceeded `x-delivery-limit` (quorum queues) |
 
-The routing key is preserved unless `x-dead-letter-routing-key` overrides it, which is what makes the DLX-loop mistake so easy: if your DLX is a fanout and your DLQ is also configured to dead-letter to that same exchange, a rejected message cycles forever. Give the DLQ no DLX of its own.
+The routing key is preserved unless `x-dead-letter-routing-key` overrides it, which is what makes the DLX-loop mistake so easy: if your DLX is a fanout and your DLQ is also configured to dead-letter to that same exchange, a message that the DLQ consumer rejects cycles forever, and one that only expires there is dropped as a cycle. Give the DLQ no DLX of its own.
 
 Dead-lettering is **at-most-once by default** — the republish to the DLX is not transactional with the removal from the source queue, so a node failure at the wrong moment loses the message. Quorum queues support `x-dead-letter-strategy: at-least-once`, which makes the hand-off durable at the cost of requiring `x-overflow: reject-publish` on the source queue.
 
@@ -1183,7 +1183,7 @@ A retry mechanism published messages into one `retry` queue with per-message `ex
 <!-- clip short-timer-behind-a-long-one -->
 
 **Pitfall 6 — The dead-letter loop.**
-A DLQ was itself configured with `x-dead-letter-exchange` pointing back at the same DLX used by the main queue. A rejected message dead-lettered into the DLQ, and because the DLQ's own policy applied, it dead-lettered again, forever. Broker CPU rose steadily, the `x-death` header grew to thousands of entries, and message size grew with it until the connection frame limit was hit. Fix: a DLQ has no DLX. Also cap it — `x-max-length` on the DLQ with `x-overflow: drop-head` — so a runaway producer cannot fill the disk with messages nobody is reading.
+A DLQ was itself configured with `x-dead-letter-exchange` pointing back at the same DLX used by the main queue. Its consumer rejected each failing message with `requeue=false`, and each rejection sent the message back to the same DLQ, without end. RabbitMQ drops a message in a dead-letter cycle only if there was no rejection in the entire cycle, so a cycle made only by TTL or a length limit ends with a silent drop. Broker CPU rose steadily, and the `count` in the one `x-death` entry for that queue and reason climbed into the thousands. Fix: a DLQ has no DLX. Also cap it — `x-max-length` on the DLQ with `x-overflow: drop-head` — so a runaway producer cannot fill the disk with messages nobody is reading.
 
 **Pitfall 7 — The unroutable-message black hole.**
 A routing key was changed from `order.created` to `orders.created` in a producer deploy. The exchange had no matching binding, so RabbitMQ discarded every message. Publisher confirms were enabled and every message was **acked**, because the broker successfully decided the message goes nowhere. No error was logged anywhere. The gap was discovered three hours later by a downstream team noticing zero throughput. Fix: publish with `mandatory=true` and log every `basic.return`, or configure an `alternate-exchange` so the payloads survive and alert on the depth of its queue. Confirms alone cannot detect this class of bug — that is the lesson.

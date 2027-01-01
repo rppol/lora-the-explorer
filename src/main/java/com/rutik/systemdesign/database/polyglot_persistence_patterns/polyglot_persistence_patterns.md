@@ -574,6 +574,8 @@ Use the outbox pattern + Debezium CDC: (1) Write business data and an outbox eve
 
 Dual-write (write to DB then write to Elasticsearch) has three failure modes: (1) DB succeeds, Elasticsearch write fails → DB and Elasticsearch diverge. (2) Elasticsearch succeeds, DB write fails (rollback) → stale data in Elasticsearch. (3) Both succeed but in different orders due to network retries → out-of-order updates. CDC (via Debezium) fixes all three by making Elasticsearch a downstream consumer of the database WAL, not a simultaneous write target. The WAL is authoritative and ordered. Elasticsearch only receives events after the DB transaction commits. If Elasticsearch is unavailable, events buffer in Kafka; when it recovers, it processes events in order. Failure modes are reduced to: message redelivery (handled by idempotent upsert) and replication lag (bounded by Kafka retention and Debezium throughput).
 
+<!-- clip two-writes-land-in-two-orders -->
+
 **Q: How does the outbox pattern solve the dual-write problem?**
 **Short:** The outbox pattern solves dual-write by committing the message and the business data in one database transaction, then relaying it durably.
 

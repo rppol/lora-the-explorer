@@ -1,0 +1,60 @@
+# Why can save() return fine and store nothing?
+writer spring-z4
+page spring/spring_data_jdbc_and_jdbcclient/spring_data_jdbc_and_jdbcclient.md
+stage 3.6 35 10
+y text 1.1,2 "your code"
+g gear 2.3,6 purple h=36 "save()"
+U cells 1.3,14 orange "_" side=100 tall=34 "has id: UPDATE"
+I cells 3.3,14 green "_" side=100 tall=34 "new: INSERT"
+U2 cells 1.3,14 orange hidden "_" side=100 tall=34 "version set: UPDATE"
+I2 cells 3.3,14 green hidden "_" side=100 tall=34 "version null: INSERT"
+T cells 2.3,27 grey "_" side=150 tall=34 "coupon table"
+v value 1.1,6 blue "X10"
+t value 2.3,27 grey "empty"
+n text 0.57,31.5 left ""
+m text 0.57,34 left ""
+example 10 the percent of the coupon in the page code
+
+> Your code gives save() a coupon with its own id, the code X10.
+quote couponRepository.save(new Coupon("X10", 10));
+move v 1.65,6
+expect 1 v blue "X10"
+
+> It has an id, so save() takes it for a stored one: UPDATE.
+quote The id is not null, so Spring Data JDBC decides that the coupon exists.
+move v 1.3,14
+then paint v orange
+
+> The UPDATE goes to the table and looks for the row X10.
+quote It runs `UPDATE coupon SET percent = ? WHERE code = ?`
+send U T "X10?" orange
+
+> No row fits. The answer is: zero rows changed.
+quote which matches zero rows
+math 5 - 5 = 0
+send T U "no rows" orange
+
+> save() returns the coupon, and no error. The table stays empty.
+quote The call returns the coupon, and the table stays empty.
+move v 1.1,6
+then paint v blue
+set n "no exception, and nothing stored"
+expect 1 t grey "empty"
+
+> Start again with a version field. It is empty: null.
+quote couponRepository.save(new Coupon("X10", 10, null));
+set n ""
+move v 1.65,6
+hide U+I
+show U2+I2
+then set m "now: version null"
+
+> null means new, so save() sends an INSERT, and the coupon is in the table.
+quote null means new, so save() runs an INSERT.
+move v 3.3,14
+then paint v green
+then hide t
+send I2 T "INSERT" green
+then move v 2.3,27
+then set n "stored (before: UPDATE, table empty)"
+expect 1 v green "X10"

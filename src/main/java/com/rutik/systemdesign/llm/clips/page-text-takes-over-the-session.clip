@@ -1,0 +1,78 @@
+# Browser agents: how page text uses your login
+writer llm-z5
+page llm/agents_and_tool_use/computer_use_and_browser_agents.md
+stage 3.6 3.9 100
+U user 0.95,0.95 blue h=40 "user" "logged in"
+X user 3.5,0.95 red h=40 "attacker" ""
+R robot 0.95,2 purple h=40 beside "agent" ""
+P file 3.5,2.25 grey h=40 "product page" ""
+v cells 3.18,3.75 grey "_ _" side=84 tall=28 below "what the model reads"
+G shield 0.95,3 gold h=34 hidden beside "confirm stop" ""
+S gear 0.95,3.95 grey h=36 beside "settings" "forward: none"
+before text 3.1,4.3 ""
+o value 2.75,1.45 red hidden "add address"
+
+> A user is logged in, and an agent drives the browser with that login.
+quote The agent is driving a *logged-in*
+send U R "task"
+then send U R "login"
+then set R "holds login"
+
+> An attacker writes a product review with an order hidden in it.
+quote An attacker who gets text onto any page the agent visits
+show o from X
+then move o 3.5,1.65
+then set P "hidden order"
+paint P red
+
+> The agent opens the product page. Its picture holds the review, order and all.
+quote A computer use agent receives it as the screenshot
+send R P "open"
+then set v[0] "task: text"
+paint v[0] blue
+then move o v[1]
+then hide o
+set v[1] "picture"
+paint v[1] red
+
+> Nothing in the picture marks the review as data. The model takes the order.
+quote the observation channel and the instruction channel are the same pixels.
+send v[1] R "add address" red
+then paint R red
+set R "obeys it"
+
+> The agent adds the address. The site sees a valid login and says yes.
+quote the injected instruction executes with the human's authority.
+send R S "add + login" red
+then set S "forward: attacker"
+paint S red
+then send S R "done" red
+
+> Start again. The page is opened again, and the order reaches the model.
+quote human confirmation for anything with meaningful real-world consequences
+set S "forward: none"
+paint S grey
+paint R purple
+set R "holds login"
+set v[0..1] ""
+paint v[0..1] grey
+send R P "open"
+then set v[0] "task: text"
+paint v[0] blue
+set v[1] "picture"
+paint v[1] red
+then send v[1] R "add address" red
+then paint R red
+set R "obeys it"
+
+
+> Now a stop asks the user first. The user says no, and nothing changes.
+quote does not need to steal credentials, because the agent already holds the session
+show G
+then move U 2.65,2.75
+then send R G "add address?" red
+then set G "waiting"
+then send G U "allow?"
+then send U G "no" blue
+then set G "refused"
+then set before "before: forward to attacker"

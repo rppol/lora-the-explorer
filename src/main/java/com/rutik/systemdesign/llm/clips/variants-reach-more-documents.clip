@@ -1,0 +1,91 @@
+# Multi-query search: what happens to the copies?
+writer llm-z2
+page llm/advanced_rag/query_transformation.md
+stage 1 10.8 50
+m robot 0.667,1.2 purple h=34 "model"
+q value 1.2,1.2 gold "question"
+doc cells 1,2.8 grey "1 2 3 4|5 6 7 8|9 10 11 12" side=40 tall=26 below "documents"
+cand cells 1,5.2 blue hidden "1 2 2 4 4 8 1 9 2 12" side=32 tall=22 "hits of 5 searches"
+gate gate 1,6.9 h=36 "id check"
+w2 value 1.4,2.05 gold hidden "w2"
+w3 value 1.4,2.8 gold hidden "w3"
+w4 value 0.6,3.4 gold hidden "w4"
+w5 value 1.4,3.55 gold hidden "w5"
+slots cells 1,8.8 grey "_ _ _ _ _ _" side=40 tall=26 "places in the reranker"
+x text 1,9.6 ""
+y text 1,10.3 ""
+
+> One question lands in one corner of the documents and finds 2 of them.
+quote Generate multiple alternative phrasings of the query, retrieve for each
+example 1 2 3 4 5 6 7 8 9 10 11 12 document ids in this example
+send q doc[0] "search" gold
+then paint doc[0] green
+paint doc[1] green
+expect 2 doc green
+
+> Start again. A model writes 4 other wordings, so 5 searches go out.
+quote Generate multiple alternative phrasings of the query
+math 1 + 4 = 5
+paint doc grey
+send q m "question" gold
+then show w2+w3+w4+w5 from m
+then send q doc[0] "+" gold
+send w2 doc[3] "+" gold
+send w3 doc[7] "+" gold
+send w4 doc[8] "+" gold
+send w5 doc[11] "+" gold
+then paint doc[0] green
+paint doc[1] green
+paint doc[3] green
+paint doc[7] green
+paint doc[8] green
+paint doc[11] green
+expect 6 doc green
+
+> Each search brings back 2 hits. Several documents come back more than once.
+quote The same document retrieved 3x by different query variants
+math 5 * 2 = 10
+show cand from doc
+then paint cand[2] red
+paint cand[4] red
+paint cand[6] red
+paint cand[8] red
+expect 4 cand red
+
+> With no check, copies take places, and documents 9 and 12 do not get in.
+quote inflating its apparent relevance
+set slots[0] "1"
+set slots[1] "2"
+set slots[2] "2"
+set slots[3] "4"
+set slots[4] "4"
+set slots[5] "8"
+then paint slots[2] red
+paint slots[4] red
+set x "left out: 9 and 12"
+
+> Start the merge again. An id that was seen already is turned away.
+quote if doc.id not in seen_ids
+set slots[0..5] ""
+paint slots[0..5] grey
+set x ""
+send cand gate "ids" blue
+then paint gate gold
+then set cand[2] ""
+set cand[4] ""
+set cand[6] ""
+set cand[8] ""
+
+> 6 different documents go on to the reranker, and every one has a place.
+quote should appear only once in the final candidate set
+math 10 - 4 = 6
+send gate slots "unique" green
+then set slots[0] "1"
+set slots[1] "2"
+set slots[2] "4"
+set slots[3] "8"
+set slots[4] "9"
+set slots[5] "12"
+then paint slots[0..5] green
+set y "the reranker passes the best ones to the model"
+expect 6 slots green

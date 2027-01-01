@@ -1,0 +1,86 @@
+# Why does IDENTITY stop insert batching?
+writer spring-z4
+page spring/spring_data_jpa/hibernate_performance.md
+stage 3.6 33 10
+H gear 1.2,5 purple h=36 "Hibernate"
+D database 3.4,5 grey h=36 "database"
+k text 2.3,1 "id: IDENTITY"
+r1 value 0.85,11 blue "row"
+r2 value 1.25,11 blue "row"
+r3 value 1.65,11 blue "row"
+B bar 1.9,18 green w=170 0 "batch" "empty"
+n text 0.57,23 left ""
+m text 0.57,25.5 left ""
+s1 text 0.57,29 left ""
+s2 text 0.57,31.5 left ""
+example 1 2 3 the first three rows and their trips
+
+> New rows wait at Hibernate, and none has a key yet.
+quote `IDENTITY` needs the row to exist before Hibernate knows the key.
+expect 3 r1+r2+r3 blue
+
+> Row 1 must go at once and alone: only the database can make its key.
+quote An `IDENTITY` key exists only after the INSERT runs, so Hibernate executes each one immediately.
+hide r1
+send H D "INSERT row"
+then send D H "key 1" green
+then set n "trips: 1"
+
+> Row 2 and row 3 go the same way, each with its own trip.
+quote Hibernate executes each one immediately
+hide r2
+send H D "INSERT row"
+then send D H "key 2" green
+then set n "trips: 2"
+then hide r3
+send H D "INSERT row"
+then send D H "key 3" green
+then set n "trips: 3"
+
+> The batch stays empty. 1,000 rows take 1,000 executions.
+quote A lab run with 1,000 rows gave 1,000 executions with `IDENTITY`
+set m "3 rows: 3 trips, batch unused"
+
+> Start again with a sequence: one call reserves 50 keys.
+quote a sequence and `allocationSize = 50`
+set n ""
+set m ""
+set k "id: sequence"
+show r1+r2+r3
+then send H D "keys?"
+then send D H "50 keys" green
+then set n "trips: 1"
+
+> Each row takes a key in Hibernate and drops into the batch. No trip.
+quote `IDENTITY` needs the row to exist before Hibernate knows the key.
+quote spring.jpa.properties.hibernate.jdbc.batch_size=50
+paint r1 green
+then move r1 1.9,18
+then hide r1
+fill B 1/50
+set B "1 row"
+then paint r2 green
+then move r2 1.9,18
+then hide r2
+fill B 2/50
+set B "2 rows"
+then paint r3 green
+then move r3 1.9,18
+then hide r3
+fill B 3/50
+set B "3 rows"
+
+> The other rows follow, and all 50 go to the database in one trip.
+quote spring.jpa.properties.hibernate.jdbc.batch_size=50
+fill B 1
+set B "50 rows"
+then send H D "50 rows" green
+then fill B 0
+set B "empty"
+set n "trips: 2"
+set m "one for 50 keys, one for 50 rows"
+
+> For 1,000 rows: 1,000 executions with IDENTITY, 41 with the sequence.
+quote A lab run with 1,000 rows gave 1,000 executions with `IDENTITY` and 41 with a sequence
+set s1 "IDENTITY: 1,000 executions"
+set s2 "sequence, batch of 50: 41 executions"

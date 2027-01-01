@@ -1,0 +1,78 @@
+# Redis pub/sub or stream: what survives a restart?
+writer spring-z5
+page spring/spring_data_nosql/spring_data_nosql.md
+stage 3.6 30 10
+a server 0.9,6 grey h=36 "app"
+R logos:redis 2.2,6 h=36 "Redis pub/sub"
+W server 3.5,6 blue h=36 "worker"
+T cells 2.2,16 grey hidden "_ _ _ _" side=44 tall=30 "the stream"
+g text 0.57,21 left "the worker has: nothing yet"
+n text 0.57,23.5 left ""
+m text 0.57,26 left ""
+example 1 2 3 4 message numbers for this example
+
+> With pub/sub, a message goes through Redis straight to the worker.
+quote Pub/sub is fire-and-forget with no persistence
+send a R "msg 1"
+then send R W "msg 1"
+then set g "the worker has: 1"
+
+> A deploy takes the worker away for a short time.
+quote a subscriber restart during a deploy
+fail W
+set n "the worker restarts"
+
+> Messages 2 and 3 find no listener. Redis keeps nothing, so they are gone.
+quote silently drops every message published during the gap
+send a R "msg 2"
+then send R W "msg 2" red lost
+then send a R "msg 3"
+then send R W "msg 3" red lost
+then set m "gone for good: 2 and 3"
+
+> The worker is back, and it gets only what comes from now on.
+quote pub/sub has no replay
+heal W blue
+set n ""
+then send a R "msg 4"
+then send R W "msg 4"
+then set g "the worker has: 1, 4"
+
+> Start again with a stream: each message is stored in a row, then handled.
+quote Streams give persistence, consumer groups, and acknowledgment
+set g "the worker has: nothing yet"
+set m ""
+name R "Redis stream"
+show T
+then send a R "msg 1"
+then set T[0] "1"
+then send R W "1"
+then send W R "done 1" green
+then paint T[0] green
+then set g "the worker has: 1"
+
+> The worker restarts. Messages 2 and 3 wait in the row.
+quote add an append-only log
+fail W
+set n "the worker restarts"
+then send a R "msg 2"
+then set T[1] "2"
+paint T[1] orange
+then send a R "msg 3"
+then set T[2] "3"
+paint T[2] orange
+
+> It comes back, reads on from its last place, and says done for each one.
+quote consumer: XREADGROUP-equivalent read, process, then explicitly acknowledge(...)
+heal W blue
+set n ""
+then send R W "2"
+then send W R "done 2" green
+then paint T[1] green
+then set g "the worker has: 1, 2"
+then send R W "3"
+then send W R "done 3" green
+then paint T[2] green
+then set g "the worker has: 1, 2, 3"
+then set m "nothing lost (pub/sub lost 2 and 3)"
+expect 3 T green

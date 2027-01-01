@@ -1,0 +1,95 @@
+# Consumer group: why extra readers do nothing
+writer hld-z3
+page hld/message_queues/message_queues.md
+stage 36 25 10
+p0 cells 6,5 gold "P0" side=34 tall=26
+p1 cells 14,5 gold "P1" side=34 tall=26
+p2 cells 22,5 gold "P2" side=34 tall=26
+p3 cells 30,5 gold "P3" side=34 tall=26
+q0 cells 2.5,5 gold hidden "P0" side=34 tall=26
+q1 cells 6.9,5 gold hidden "P1" side=34 tall=26
+q2 cells 11.3,5 gold hidden "P2" side=34 tall=26
+q3 cells 15.7,5 gold hidden "P3" side=34 tall=26
+q4 cells 20.1,5 gold hidden "P4" side=34 tall=26
+q5 cells 24.5,5 gold hidden "P5" side=34 tall=26
+q6 cells 28.9,5 gold hidden "P6" side=34 tall=26
+q7 cells 33.3,5 gold hidden "P7" side=34 tall=26
+h text 18,1.6 "4 partitions (lines of messages)"
+r1 cells 3,17 green hidden "A" side=34 tall=30
+r2 cells 9,17 green "B" side=34 tall=30
+r3 cells 15,17 green hidden "C" side=34 tall=30
+r4 cells 21,17 green "D" side=34 tall=30
+r5 cells 27,17 green hidden "E" side=34 tall=30
+r6 cells 33,17 green hidden "F" side=34 tall=30
+g text 18,20.4 "readers of one group: 2"
+z text 18,23.4 ""
+example 0 1 2 3 4 5 6 7 the numbers of the lines, and A to F name the readers
+math 6 - 2 = 4
+math 6 - 4 = 2
+
+> In one group each partition has one reader. Two readers take two lines each.
+quote each **partition** is assigned to exactly **one consumer**
+quote One consumer can handle multiple partitions.
+link p0 r2
+link p1 r2
+link p2 r4
+link p3 r4
+send p0+p1 r2
+send p2+p3 r4
+
+> Two more readers join. Now each reader takes one line.
+quote group order-processor   C = 3
+show r1+r5
+unlink p0 r2
+unlink p3 r4
+then link p0 r1
+link p3 r5
+set g "readers of one group: 4"
+expect 4 r1+r2+r4+r5 green
+
+> Two more readers join. No line is left, so they stand idle.
+quote A classic consumer group cannot have more active consumers than partitions (extras sit idle).
+show r3+r6
+then paint r3[0]+r6[0] grey
+set g "6 readers: 4 work, 2 idle"
+
+> Messages still leave on 4 lines only. The 2 idle readers get nothing.
+quote min(6,4) = 4 active, 2 idle.
+send p0 r1
+send p1 r2
+send p2 r4
+send p3 r5
+expect 4 r1+r2+r4+r5 green
+
+> Start again with 8 lines and the same 6 readers.
+quote P = C * 2 = 8 partitions
+unlink p0 r1
+unlink p1 r2
+unlink p2 r4
+unlink p3 r5
+hide p0+p1+p2+p3
+set h "8 partitions"
+then show q0+q1+q2+q3+q4+q5+q6+q7
+then paint r3[0]+r6[0] green
+set g "readers of one group: 6"
+expect 6 r1+r2+r3+r4+r5+r6 green
+
+> Each reader has a line, and two readers take a second one. All 6 work.
+quote room to double the group to 8
+link q0 r1
+link q1 r1
+link q2 r2
+link q3 r2
+link q4 r3
+link q5 r4
+link q6 r5
+link q7 r6
+then send q0+q1 r1
+send q2+q3 r2
+send q4 r3
+send q5 r4
+send q6 r5
+send q7 r6
+set z "useful readers: at most one per partition"
+paint z green
+expect 6 r1+r2+r3+r4+r5+r6 green

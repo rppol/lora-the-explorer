@@ -170,6 +170,8 @@ class OrderServiceIntegrationTest {
 }
 ```
 
+<!-- clip wrong-key-test-talks-to-the-laptop -->
+
 ### 4.3 `@DataJpaTest` with Testcontainers (replace H2 entirely)
 
 ```java

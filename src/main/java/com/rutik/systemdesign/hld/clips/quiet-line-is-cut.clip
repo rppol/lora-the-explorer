@@ -1,0 +1,83 @@
+# Idle timeout: a quiet line dies, and a small ping keeps it
+writer hld-z3
+page hld/realtime_updates/realtime_updates.md
+stage 36 27 10
+A device-mobile 5,8 blue h=34
+at text 5,11.6 "app"
+L arrows-split 18,8 purple h=34
+lt text 18,11.6 "balancer"
+S server 31,8 green h=32
+st text 31,11.6 "server"
+ac text 5,3.4 "connected"
+sc text 31,3.4 "connected"
+link A L
+link L S
+b bar 18,17 gold w=200 0 "quiet for" "0 s"
+bn text 18,14.6 "cuts at 60 s"
+z text 18,24.6 ""
+example 60 the timeout of this balancer, set to the 60 seconds of the page
+example 0 20 40 the seconds of quiet in this drawing
+
+> A line is open from app to server, and nobody speaks on it.
+quote A WebSocket or long-lived connection that has gone silent
+paint ac+sc green
+
+> The balancer counts the quiet seconds, up to its limit of 60 s.
+quote An AWS Application Load Balancer's default connection idle timeout is **60 seconds**
+fill b 1/3
+set b "20 s"
+then fill b 2/3
+set b "40 s"
+then fill b 1
+set b "60 s"
+paint b red
+
+> It forgets the line and tells nobody. Some balancers, AWS NLB, do this.
+quote An NLB forgets the flow without a word to either end
+unlink A L
+unlink L S
+set lt "forgot the line"
+paint lt red
+
+> Both ends still show "connected". They cannot see that the line is gone.
+quote so both ends look connected until one sends
+quote identical to a live-but-quiet one until something tries to use it
+paint ac+sc gold
+
+> The server sends a message. It goes nowhere, and only now it hears a reset.
+quote sends a TCP RST only on the next packet
+send S L "message" red lost
+then send L S "reset" red
+then set sc "closed"
+paint sc red
+
+> Start again: the app pings every 20 s, and each ping sets the clock to 0.
+quote a heartbeat sent every 20-25 seconds
+set lt "balancer"
+paint lt grey
+set sc "connected"
+paint ac+sc green
+link A L
+link L S
+paint b gold
+fill b 0
+set b "0 s"
+then fill b 1/3
+set b "20 s"
+then send A L "ping" green
+then send L S "ping" green
+then fill b 0
+set b "0 s"
+then fill b 1/3
+set b "20 s"
+then send A L "ping" green
+then send L S "ping" green
+then fill b 0
+set b "0 s"
+
+> The clock never gets near 60 s, so the line stays and the message arrives.
+quote pick a heartbeat interval comfortably shorter than every idle timeout in the path
+send S L "message" blue
+then send L A "message" blue
+then set z "ping well before the shortest timeout"
+paint z green

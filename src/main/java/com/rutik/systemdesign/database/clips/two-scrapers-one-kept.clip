@@ -1,0 +1,69 @@
+# Two scrapers, one series: why is the sum not doubled?
+writer database-z4
+page database/case_studies/design_metrics_platform/design_metrics_platform.md
+stage 3.6 4.05 100
+example 100 200 requests that the target counts in this drawing
+T pod 2.3,0.82 blue h=28 "target: 100"
+A server 1,1.7 blue h=30 "A"
+B server 3.6,1.7 blue h=30 "B"
+D gateway 2.3,2.5 gold h=30 "HA tracker"
+ld text 2.3,2.92 "leader: A"
+da text 1.05,2.55 ""
+db text 3.55,2.55 ""
+S cells 2.3,3.5 green "_ _ _ _" side=50 tall=24 "stored, one box per scrape"
+S2 cells 3.11,3.95 red hidden "_" side=50 tall=20
+s2n text 1.5,3.95 ""
+sm value 2.3,4.3 grey hidden "sum() = 100"
+
+> Two Prometheus servers read the same target, so one can fail.
+quote Two Prometheus servers scrape the same targets for
+send T A "100" blue
+send T B "100" blue
+
+> Both send it on. The tracker keeps the leader's sample and drops the other.
+quote are considered duplicated (and thus dropped)
+send A D "100" blue
+send B D "100" blue
+then set db "dropped"
+set S[0] "100"
+expect 1 S "100"
+
+> sum() reads the stored series and gets 100, which is right.
+quote they are received from any replica that is not
+set db ""
+show sm
+send S sm "100" green
+
+> A stops. B still sends, but B is not the leader yet.
+quote the currently elected leader within a cluster
+fail A
+hide sm
+then send B D "100" blue
+then set db "dropped"
+set S[1] "gap"
+paint S[1] red
+
+> About one scrape is lost. Then the time limit ends and B becomes the leader.
+quote With a 15-second scrape and default timeouts, a failover usually
+set db ""
+set ld "leader: B"
+
+> B's samples are kept now, under the same series name as before.
+quote This design also removes the replica label after the dedup decision
+send B D "100" blue
+then set S[2] "100"
+
+> Now A returns without its labels. Nothing drops it, and sum() reads 200.
+quote these samples are accepted by default and never deduplicated
+math 100 + 100 = 200
+heal A blue
+name A "A, no labels"
+then send A D "100" red
+send B D "100" blue
+then show S2
+set S2[0] "100"
+set s2n "A, as another series"
+set S[3] "100"
+then show sm
+set sm "sum() = 200"
+expect 1 S2 "100"

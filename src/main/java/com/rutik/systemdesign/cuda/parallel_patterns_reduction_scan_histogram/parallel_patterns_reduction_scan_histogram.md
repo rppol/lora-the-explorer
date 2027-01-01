@@ -559,6 +559,8 @@ __global__ void scanHillisSteele(float* g_data, int n) {
 over the same input — roughly 10x more total arithmetic to get every partial sum
 instead of just the final one.
 
+<!-- clip scan-reads-a-slot-already-overwritten -->
+
 **In plain terms.** "Every round, *every* thread redoes an addition — so the bill is
 one full pass over the array per round, and there are `log2(n)` rounds."
 
@@ -1003,7 +1005,7 @@ neither.
    race where some threads read stale data — the result is silently wrong, not a
    crash, which makes it a debugging trap. See
    [`../synchronization_and_atomics/`](../synchronization_and_atomics/synchronization_and_atomics.md).
-2. **Reading `sdata[tid + s]` after another thread has already overwritten it in the
+2. **Reading `temp[tid - d]` after another thread has already overwritten it in the
    Hillis-Steele scan.** Unlike reduction, scan's read set and write set overlap
    across the full active range (not a shrinking half), so the read must happen
    *before* any write in the same step — the double-buffering pattern (read into a

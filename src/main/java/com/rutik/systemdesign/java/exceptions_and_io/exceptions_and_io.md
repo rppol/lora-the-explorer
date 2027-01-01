@@ -177,6 +177,8 @@ try {
 }
 ```
 
+<!-- clip close-runs-backwards-and-errors-ride-along -->
+
 ---
 
 ## 6. How It Works — Detailed Mechanics
@@ -450,6 +452,8 @@ Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
 //                                 only Future.get() or an afterExecute override sees it
 ```
 
+<!-- clip thrown-in-submit-stays-in-the-future -->
+
 ### FileChannel — Memory-Mapped Files and Zero-Copy
 
 ```java
@@ -588,6 +592,8 @@ while (true) {
 // Production patterns: rate-limit processing, coalesce events (deduplicate same file),
 //                      handle OVERFLOW as "something changed, re-check everything"
 ```
+
+<!-- clip too-many-file-events-become-one-overflow -->
 
 ---
 

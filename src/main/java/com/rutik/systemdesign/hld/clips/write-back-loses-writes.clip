@@ -1,0 +1,88 @@
+# Write-back answers early, so a cache crash loses writes
+writer hld-z1
+page hld/caching/caching.md
+stage 3 30 10
+U user 1,4 blue h=34 beside "app" ""
+K server 1,13 purple h=36 "cache" ""
+D database 1,24 blue h=40 "database" ""
+u cells 2.4,4.2 grey "_ _ _ _ _ _" side=28 tall=24 "told ok"
+k cells 2.4,13 grey "_ _ _ _ _ _" side=28 tall=24 "cache holds"
+d cells 2.4,24 grey "_ _ _ _ _ _" side=28 tall=24 "database holds"
+l text 2,29 "gold: only in the cache, green: in the database"
+example 1 2 3 4 5 6 the letters a to f stand for six writes in this example
+
+> Write-through: the app hears ok only after cache and database both have write a.
+quote Return success only after DB confirms.
+send U K "a"
+then set k[0] "a"
+paint k[0] gold
+send K D "a"
+then set d[0] "a"
+paint d[0]+k[0] green
+send D K "ok" green
+then send K U "ok" green
+then set u[0] "a"
+paint u[0] blue
+expect 1 d green "a"
+
+> Write-back: the cache takes write b and says ok at once. The database waits.
+quote Return success immediately.
+send U K "b"
+then set k[1] "b"
+paint k[1] gold
+send K U "ok" green
+then set u[1] "b"
+paint u[1] blue
+expect 1 k gold
+
+> The app sends c and d. Each one gets its ok, and 3 writes now wait in the cache.
+quote The application gets an immediate ack from cache; the database write happens later in an asynchronous batch
+send U K "c"
+then set k[2] "c"
+paint k[2] gold
+send K U "ok" green
+then set u[2] "c"
+paint u[2] blue
+then send U K "d"
+then set k[3] "d"
+paint k[3] gold
+send K U "ok" green
+then set u[3] "d"
+paint u[3] blue
+expect 3 k gold
+
+> Later the cache sends all 3 in one batch. Now the database has them.
+quote Cache batches writes and flushes to DB asynchronously.
+send K D "b c d"
+then set d[1] "b"
+set d[2] "c"
+set d[3] "d"
+paint d[1..3]+k[1..3] green
+expect 4 d green
+
+> Two more writes, e and f, get their ok. The cache crashes before the next batch.
+quote a cache crash before flush loses data
+send U K "e"
+then set k[4] "e"
+paint k[4] gold
+send K U "ok" green
+then set u[4] "e"
+paint u[4] blue
+then send U K "f"
+then set k[5] "f"
+paint k[5] gold
+send K U "ok" green
+then set u[5] "f"
+paint u[5] blue
+then fail K
+paint k[4..5] red
+set l "red: lost with the cache"
+expect 2 k red
+
+> The app was told ok for 6 writes. The database has 4, and e and f are gone.
+quote a cache crash before flush loses data
+paint u[4..5] red
+set l "told ok: 6, in the database: 4"
+math 6 - 4 = 2
+expect 4 d green
+expect 2 u red

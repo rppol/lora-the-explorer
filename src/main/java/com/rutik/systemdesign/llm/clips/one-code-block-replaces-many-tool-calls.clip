@@ -1,0 +1,75 @@
+# CodeAgent: why is the model asked so much less often?
+writer llm-z4
+page llm/agentic_frameworks/smolagents.md
+stage 1 8.4 50
+c value 1,1.2 grey "27 EU countries"
+n text 1,2.2 "model calls: 0"
+u user 0.62,1.2 h=30 "user"
+m robot 0.62,3.2 purple h=34 "model"
+tl server 1.38,3.2 teal h=34 "tools"
+cb bar 1.08,6.8 blue w=120 0 "capitals" "0"
+pb bar 1.08,7.5 blue w=120 0 "populations" "0"
+sb cells 1,5.5 grey "_" side=300 tall=56
+sbn text 0.74,6.25 "sandbox"
+code value 0.62,3.2 gold hidden "code"
+was text 1,8.2 ""
+
+> The task: for each of 27 EU countries, find the capital and its population.
+quote Find the population of capital cities of EU countries
+quote list_eu_countries() -> 27 countries
+send u m "task" gold
+
+> With one tool per turn, the agent asks the model, runs it, and asks again.
+quote ToolCallingAgent (one tool per model turn)
+example 0 1 20 28 48 55 counter stops of this drawing
+set n "model calls: 1"
+then send m tl "list" blue
+then send tl m "27" teal
+
+> One model call for each capital and each population, then one to answer: 56.
+quote Calls 2-28: get_capital(country) × 27
+quote Calls 29-55: get_population(city) × 27
+quote Total: 56 LLM calls
+math 1 + 27 + 27 + 1 = 56
+send m tl "capital" blue
+then send tl m "" teal
+then fill cb 1
+set cb "27"
+set n "model calls: 28"
+then send m tl "people" blue
+then send tl m "" teal
+then fill pb 1
+set pb "27"
+set n "model calls: 55"
+then set n "model calls: 56"
+
+> Start again. A CodeAgent has the model write one block of code.
+quote Single response:
+fill cb 0
+fill pb 0
+set cb "0"
+set pb "0"
+set n "model calls: 0"
+set was "one tool per turn: 56 model calls"
+then show code from m
+set n "model calls: 1"
+then move code 0.74,5.5
+
+> The loop runs in the sandbox. Tools are called as often, and the model rests.
+quote for country in countries:
+send code tl "54 calls" gold
+math 27 + 27 = 54
+then fill cb 1
+set cb "27"
+fill pb 1
+set pb "27"
+
+> One table comes back, and the model is asked once more.
+quote Single response:
+send code m "table" teal
+then set n "model calls: 2"
+
+> The model answers. It was asked 2 or 3 times, not 56.
+quote Total: 2-3 LLM calls
+send m u "answer" green
+set n "model calls: 2 to 3"

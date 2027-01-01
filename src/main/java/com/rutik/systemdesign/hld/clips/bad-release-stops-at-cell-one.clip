@@ -1,0 +1,63 @@
+# Cells: a bad release shows its fault while only one cell has it
+writer hld-z1
+page hld/cell_based_architecture/cell_based_architecture.md
+stage 3 32.4 10
+R gear 2,3.6 gold h=36 "rollout" ""
+w clock 3,3.6 gold hidden h=30 "wait" ""
+S server 2,16 blue h=56 "one big system" "all users"
+C cells 2,16 blue hidden "1 2 3 4 5|6 7 8 9 10" side=54 tall=40 "ten cells"
+e bar 2,25 red w=170 0 "errors" ""
+l text 2,28.4 ""
+n text 2,31 ""
+example 1 2 3 4 5 6 7 8 9 10 the numbers of the ten cells in the drawing
+
+> One big system gets the bad build, so all users see errors.
+quote A monolith that goes fully down for 6 minutes during a bad deploy
+send R S "bad build" orange
+then fail S
+fill e 1
+set e "100%"
+
+> Start again with ten cells. Each cell serves 10% of the users.
+quote for the 10% of traffic that cell serves
+hide S
+show C
+fill e 0
+set e ""
+set l "blue: old build, orange: new build, red: errors"
+expect 10 C blue
+
+> The build goes to cell 1 only. Then the rollout waits and watches.
+quote one cell at a time with a bake period between waves
+send R C[0] "build" orange
+then paint C[0] orange
+show w
+expect 1 C orange
+
+> Errors rise in cell 1, so 10% of users see them, for about 6 minutes.
+quote only for the ~6 minutes the first cell was live with the bad build
+paint C[0] red
+fill e 10/100
+set e "10%"
+then send C[0] R "errors" red
+expect 1 C red
+
+> The rollout stops and cell 1 goes back. The other 9 cells never had the build.
+quote the bad build was caught during the first cell's bake time
+quote the remaining nine waves never ship
+hide w
+send R C[0] "go back" green
+then paint C[0] blue
+fill e 0
+set e "none"
+expect 10 C blue
+
+> Skip the wait, and all ten cells get the bad build and fail.
+quote catch it after 10%, not after 100%
+send R C "build to all" orange
+then paint C[0..9] orange
+then paint C[0..9] red
+fill e 1
+set e "100%"
+set n "with a wait: 10% hit, without: 100%"
+expect 10 C red

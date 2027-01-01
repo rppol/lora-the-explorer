@@ -1,0 +1,82 @@
+# Category graduation: when may the small model learn a new kind?
+writer ml-z3
+page ml/case_studies/design_llm_hybrid_support_triage.md
+stage 36 42 10
+example 0 3 4 5 100 200 400 40 sample counts and kinds of this drawing
+S robot 6,5 teal h=30
+sn text 6,1.3 "small model"
+G robot 31,5 purple h=30
+gn text 31,1.3 "large model"
+R users 18,15.5 orange h=28
+rn text 28,15.5 "people check 10%"
+an text 9,26 "kind A: confirmed"
+bn text 27,26 "kind B: confirmed"
+A bar 9,23.4 blue w=110 0 "" ""
+B bar 27,23.4 orange w=110 0 "" ""
+na text 9,28 "0 of 300"
+nb text 27,28 "0 of 300"
+ca text 9,30.2 ""
+cb text 27,30.2 ""
+g1 text 18,33 ""
+t cells 2,11 blue hidden "A" side=22 tall=20
+u cells 6,11 orange hidden "B" side=22 tall=20
+o cells 15,9 green hidden "answer" side=50 tall=20
+l1 text 18,36 ""
+l2 text 18,39 ""
+
+> Two rare kinds of ticket, A and B. The small model passes both to the large one.
+quote once a tail category has enough of them
+send S G "kind A, B" blue
+
+> People check a part of the large model's answers. Each yes lands in its box.
+math 0.10 * 100 = 10
+quote Ten percent of LLM-corrected tail tickets are sampled for human verification.
+send G R "answers" purple
+then send R A "A" blue
+send R B "B" orange
+then fill A 1/3
+fill B 1/3
+set na "100 of 300"
+set nb "100 of 300"
+then fill A 2/3
+fill B 2/3
+set na "200 of 300"
+set nb "200 of 300"
+
+> A box needs 300 confirmed answers, and at most 15% of checks may be corrections.
+quote GRADUATION_MIN_CONFIRMED = 300
+quote GRADUATION_MAX_OVERRIDE_RATE = 0.15
+math 0.15 * 100 = 15
+set g1 "gate: 300 confirmed and at most 15% corrected"
+
+> Both boxes reach 300. In A people corrected 5%, in B they corrected 40%.
+quote A category the teacher gets wrong 40% of the time has plenty of "confirmed" examples
+example 5 a low share of corrections for kind A, chosen here
+send R A "A" blue
+send R B "B" orange
+then fill A 1
+fill B 1
+set na "300 of 300"
+set nb "300 of 300"
+then set ca "5% corrected: pass"
+set cb "40% corrected: refused"
+paint A green
+paint B red
+
+> At night the small model is trained again, now with kind A.
+quote it graduates into the student's label space at the next retrain
+send A S "train A" green
+then set sn "small model + A"
+paint S green
+
+> The next ticket of kind A stays with the small model.
+quote once a tail category has enough of them, it graduates into the student's label space and stops generating fallback calls
+show t
+then move t 6,9
+then show o from S
+then set l1 "A: answered by the small model"
+
+> Kind B still goes to the large model, whose answers people often fix.
+quote is exactly the category you must not graduate
+send S G "kind B" orange
+then set l2 "B: still sent to the large model"

@@ -1,0 +1,81 @@
+# fork: why is one line in the log twice?
+writer nz-01
+page cs_fundamentals/processes_threads_and_context_switching/processes_threads_and_context_switching.md
+example 1 2 the times that the header line is in the file
+stage 36 35 10
+P server 5,3 blue h=30 beside "parent"
+C server 25,3 purple hidden h=30 beside "child"
+bp cells 9,9 grey "_ _" side=70 tall=26 below "parent's buffer"
+bc cells 27,9 grey hidden "_ _" side=70 tall=26 below "child's buffer"
+F cells 18,21 grey "_|_|_|_" side=96 tall=24 below "log.txt"
+h1 cells 9,3 orange hidden "header" side=62 tall=20
+h2 cells bp[0] orange hidden "header" side=62 tall=20
+cl cells 27,3 purple hidden "child" side=62 tall=20
+pl cells 9,3 blue hidden "parent" side=62 tall=20
+t text 18,30.4 ""
+r text 18,33 ""
+
+> A program writes "header". It stays in a memory buffer, not yet in the file.
+quote forking with text still in the file's userspace buffer
+show h1
+then move h1 bp[0]
+expect 1 h1 orange
+
+> Then it calls fork: the child is a copy of its memory, buffer and "header" too.
+quote fork() copies the
+quote BUG: the child gets its own copy of "header"
+show C+bc
+then show h2
+then move h2 bc[0]
+then set t "two buffers, each with a header"
+expect 2 h1+h2 orange
+
+> The child writes its line and ends normally. That flushes: "header" goes out.
+quote normal exit flushes: "header" is written here
+set t ""
+show cl
+then move cl bc[1]
+then move h2 F[0,0]
+move cl F[1,0]
+then dim C
+set C "ended"
+
+> Then the parent writes its line and closes the file. Its copy goes out too.
+quote ...and "header" is written again
+show pl
+then move pl bp[1]
+then move h1 F[2,0]
+move pl F[3,0]
+then paint h1[0]+h2[0] red
+set r "header is in the file 2 times"
+expect 2 h1+h2 red
+
+> Start again. One fix: flush before fork, so the buffer is empty when copied.
+quote FIX: flush before fork(), or open files after fork
+set r ""
+hide C+bc+cl+pl+h2+h1
+then move h1 9,3
+move cl 27,3
+move pl 9,3
+paint h1[0] orange
+set C "child"
+then show h1
+then move h1 bp[0]
+then move h1 F[0,0]
+set t "f.flush(): nothing left in the buffer"
+expect 1 h1 orange
+
+> Now fork copies an empty buffer. Each one writes only its own line.
+quote nothing left in the buffer to copy
+set t ""
+show C+bc
+then show cl
+then move cl bc[1]
+then move cl F[1,0]
+then dim C
+set C "ended"
+then show pl
+then move pl bp[1]
+then move pl F[2,0]
+set r "header 1 time. before: 2 times"
+expect 1 h1 orange

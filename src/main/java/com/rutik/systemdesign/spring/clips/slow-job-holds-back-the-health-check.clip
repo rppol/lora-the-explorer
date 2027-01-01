@@ -1,0 +1,98 @@
+# One scheduler thread: why is a quick job late?
+writer spring-z5
+page spring/spring_events_and_scheduling/spring_events_and_scheduling.md
+stage 3.6 33 10
+c text 1.8,2 "time: 0 s"
+k text 1.8,4.5 "B: due every 10 s, quick"
+H cells 1.3,10 grey "_" side=90 tall=34 "thread 1"
+H2 cells 1.3,16 grey hidden "_" side=90 tall=34 "thread 2"
+Q cells 3,10 grey "_ _ _" side=36 tall=30 "B runs waiting"
+D cells 2.2,23 grey "_ _ _ _ _" side=36 tall=30 "B runs done"
+A value 3,16 orange hidden "A"
+b1 value 3.36,16 blue hidden "B"
+b2 value 3.36,16 blue hidden "B"
+b3 value 2.64,10 blue hidden "B"
+b4 value 3,10 blue hidden "B"
+b5 value 3.36,10 blue hidden "B"
+n text 0.57,27.5 left ""
+m text 0.57,30 left ""
+example 0 12 20 30 40 42 times in seconds: A starts at 12 and runs 30 s
+example 1 2 5 thread numbers and the count of B runs shown
+
+> One thread runs all timed jobs. Job B is due every 10 s and is quick.
+quote all @Scheduled methods share one thread by default
+quote task B is fixed-rate 10s
+set n "default pool: 1 thread"
+
+> B runs at 0 s and at 10 s, and both runs end at once.
+quote task B is fixed-rate 10s
+show b1
+then move b1 1.3,10
+then move b1 D[0]
+then set c "time: 10 s"
+then show b2
+then move b2 1.3,10
+then move b2 D[1]
+
+> At 12 s job A starts. It holds the only thread for 30 s.
+quote If task A takes 30s
+set c "time: 12 s"
+show A
+then move A 1.3,10
+then paint H[0] orange
+
+> B is due at 20 s, at 30 s, and at 40 s. Each run stands in line.
+quote they are queued on the single scheduler thread
+set c "time: 20 s"
+show b3
+then set c "time: 30 s"
+show b4
+then set c "time: 40 s"
+show b5
+expect 3 b3+b4+b5 blue "B"
+
+> A ends at 42 s. Only now do the late runs of B go, one after another.
+quote task B will miss runs
+math 12 + 30 = 42
+set c "time: 42 s"
+hide A
+paint H[0] grey
+then move b3 1.3,10
+then move b3 D[2]
+then move b4 1.3,10
+then move b4 D[3]
+then move b5 1.3,10
+then move b5 D[4]
+then set m "the run due at 20 s went at 42 s"
+
+> Start again with a pool of 10: A takes one thread, and others are free.
+quote s.setPoolSize(10);
+hide b3+b4+b5
+set m ""
+set n "pool size 10 (2 threads drawn)"
+set c "time: 12 s"
+move b3 3,10
+move b4 3,10
+move b5 3,10
+move A 3,16
+show H2
+then show A
+then move A 1.3,10
+then paint H[0] orange
+
+> B runs on a second thread at 20 s, 30 s, and 40 s, on time.
+quote configure ThreadPoolTaskScheduler with multiple threads
+set c "time: 20 s"
+show b3
+then move b3 1.3,16
+then move b3 D[2]
+then set c "time: 30 s"
+show b4
+then move b4 1.3,16
+then move b4 D[3]
+then set c "time: 40 s"
+show b5
+then move b5 1.3,16
+then move b5 D[4]
+set m "on time (before: B stuck until 42 s)"
+expect 3 b3+b4+b5 blue "B"

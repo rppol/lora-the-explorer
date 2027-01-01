@@ -1,0 +1,69 @@
+# Identity columns: why does an insert fail after an import?
+writer database-z3
+page database/schema_design_and_normalization/surrogate_vs_natural_keys.md
+stage 36 36 10
+example 1 2 3 4 5 6 7 8 the ids of this example
+S server 5,5 purple h=28 "" ""
+Sn text 5,8 "import"
+A user 31,5 blue h=28 "" ""
+An text 31,8 "app"
+T cells 18,17 grey "1 2 3 _ _ _ _ _" side=34 tall=24
+tt text 18,20 "table, by id"
+c text 18,9 "counter: 3"
+n text 18,29 ""
+g text 18,33 "orange: own ids, red: refused"
+
+> The table holds rows 1 to 3, and the counter that hands out ids says 3.
+quote sequence is an intrinsic property of the column
+expect 3 T[0..2] grey
+
+> An import writes 5 rows with its own ids, 4 to 8. The counter does not move.
+quote explicit ids, leaving the sequence pointing below the highest existing value
+send S T[3] "4 to 8"
+then set T[3] "4"
+set T[4] "5"
+set T[5] "6"
+set T[6] "7"
+set T[7] "8"
+paint T[3..7] orange
+
+> A normal insert takes the next id, 4. A row 4 exists already: refused.
+quote insert fails on a duplicate key
+send A c "next?"
+then set c "counter: 4"
+then send c A "4"
+then send A T[3] "row 4"
+then send T[3] A "duplicate" red
+then paint A red
+
+> The next one takes 5 and fails too. This goes on until the counter passes 8.
+quote keeps failing until the sequence passes the highest id or someone runs `setval()`
+paint A blue
+send A c "next?"
+then set c "counter: 5"
+then send c A "5"
+then send A T[4] "row 5"
+then send T[4] A "duplicate" red
+then paint A red
+
+> Start again with GENERATED ALWAYS: an INSERT with its own ids is refused.
+quote `GENERATED ALWAYS`
+paint A blue
+set T[3..7] ""
+paint T[3..7] grey
+set c "counter: 3"
+then send S T[3] "4 to 8"
+then send T[3] S "error" red
+then paint S red
+set n "GENERATED ALWAYS"
+
+> The app's insert takes 4 and goes in. The counter and the table agree.
+quote refuses an `INSERT` with its own ids instead
+send A c "next?"
+then set c "counter: 4"
+then send c A "4"
+then send A T[3] "row 4"
+then set T[3] "4"
+paint T[3] green
+set g "green: saved, red: refused"
+expect 1 T green "4"

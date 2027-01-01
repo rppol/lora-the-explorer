@@ -1,0 +1,87 @@
+# Saga: how can a customer get a mail for an order that fails?
+writer database-z2
+page database/distributed_transactions/distributed_transactions.md
+stage 36 36 10
+math 1 + 1 = 2
+example 30 the seconds of the page, written there as thirty
+t1 text 7,2 "order"
+t2 text 18,2 "stock"
+t3 text 29,2 "payment"
+o cells 7,5 grey "_" side=84 tall=28
+s cells 18,5 grey "_" side=84 tall=28
+p cells 29,5 grey "_" side=84 tall=28
+M server 8,17 blue h=30 "" ""
+Mn text 8,19.8 "mail service"
+U user 29,17 blue h=28 "" ""
+Un text 29,19.7 "customer"
+m cells 29,24 grey "none" side=104 tall=28
+n text 18,29 ""
+k text 18,32 ""
+g text 18,34.4 "green: saved, orange: undone or waiting"
+
+> A saga saves each step at once. First the order, then the stock.
+quote each step commits locally
+set o[0] "created"
+paint o[0] green
+then set s[0] "reserved"
+paint s[0] green
+
+> The mail service reads the order before the last step. It looks complete.
+quote every *other* transaction in the system can see the half-finished saga
+send M o "order?"
+then send o M "created" green
+
+> So it mails the customer: order confirmed.
+quote a customer is emailed "order confirmed" off a state that is compensated thirty seconds later
+send M U "confirmed" green
+then set m[0] "order confirmed"
+paint m green
+
+> Then the payment fails.
+quote The dirty read is the expensive one
+set p[0] "failed"
+paint p[0] red
+
+> The saga undoes its steps, about 30 seconds after the mail went out.
+quote compensated thirty seconds later
+set s[0] "released"
+paint s[0] orange
+then set o[0] "cancelled"
+paint o[0] orange
+
+> The customer still holds a mail for an order that does not exist.
+quote because it can escape the system
+paint m red
+set n "without PENDING: 1 wrong mail"
+
+> Start again with a semantic lock: the order says PENDING until the saga ends.
+quote the saga sets an in-band flag (`order.status = PENDING`
+set m[0] "none"
+paint m grey
+set n "with PENDING:"
+set o[0] ""
+set s[0] ""
+set p[0] ""
+paint o[0]+s[0]+p[0] grey
+then set o[0] "PENDING"
+paint o[0] orange
+then set s[0] "reserved"
+paint s[0] green
+
+> The mail service reads PENDING, so it waits and sends nothing.
+quote Readers must then decide: block, fail, or show the pending state honestly
+send M o "order?"
+then send o M "PENDING" orange
+then paint M orange
+
+> The payment fails again. This time the customer never heard of the order.
+quote the saga sets an in-band flag
+set p[0] "failed"
+paint p[0] red
+then set s[0] "released"
+paint s[0] orange
+then set o[0] "cancelled"
+then send o M "cancelled" orange
+then paint M blue
+set n "with PENDING: no wrong mail"
+set k "without PENDING: 1 wrong mail"

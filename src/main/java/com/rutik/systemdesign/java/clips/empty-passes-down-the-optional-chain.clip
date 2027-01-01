@@ -1,0 +1,85 @@
+# One profile has no address. Why does the batch not stop?
+writer java-z4
+page java/java8_features/java8_features.md
+stage 3.6 39 10
+example 1 2 3 three profiles stand for the batch
+nt text 0.9,2 "batch"
+P cells 2.3,2 blue "p1 p2 p3" side=40 tall=26
+A cells 2.3,11 grey "address" side=110 tall=32
+Z cells 2.3,19 grey "zipCode" side=110 tall=32
+D cells 2.3,27 grey "orElse" side=110 tall=32
+O cells 2.3,34 grey "_" side=140 tall=28
+ot text 0.8,34 "result"
+old cells 3.5,11 red hidden "old_code" side=76 tall=30
+v value 2.3,6 blue hidden "addr"
+e value 3.4,11 orange hidden "empty"
+s1 text 2.3,37.5 ""
+
+> p1 has all its parts. It goes down: address, then zip code.
+quote .map(Profile::address)
+set v "p1"
+show v
+then move v 1.3,11
+then set v "addr"
+move v 1.3,19
+then set v "zip"
+
+> No step was empty, so the zip code comes out at the end.
+quote .orElse("UNKNOWN");
+move v 1.3,27
+then move v O[0]
+then hide v
+set O[0] "zip"
+paint O[0] green
+expect 1 O green "zip"
+
+> p2 has no address. Old code with one missed check reads from nothing.
+quote one missed branch = NPE that aborts batch
+set O[0] ""
+paint O[0] grey
+then show old
+then set v "p2"
+move v 2.3,6
+then show v
+then move v 3.5,6
+then move v 3.5,15
+then paint v red
+set v "NPE"
+
+> It throws, and the whole batch stops, with p3 still waiting.
+quote throws ~4,000 `NullPointerException`s/day (profiles with partial addresses) which abort whole batches
+paint P[2] orange
+set s1 "batch stopped"
+expect 1 P orange "p3"
+
+> Start again with the chain: the address step turns p2 into "empty".
+quote missing levels -> Optional.empty()
+hide v+old
+paint v blue
+set s1 ""
+paint P[2] blue
+move v 2.3,6
+set v "p2"
+then show v
+then move v 1.3,11
+then hide v
+show e
+
+> Empty passes the next step without running it.
+quote Any missing link short-circuits to the default.
+move e 3.4,19
+then move e 3.4,27
+then paint Z[0] grey
+set s1 "zipCode() is not called"
+
+> At the end the default UNKNOWN takes its place, and the batch goes on to p3.
+quote .orElse("UNKNOWN");
+move e 1.3,27
+then hide e
+then set O[0] "UNKNOWN"
+paint O[0] green
+set s1 "one record gets UNKNOWN, batch goes on"
+then set v "p3"
+move v 2.3,6
+then show v
+expect 1 O green "UNKNOWN"

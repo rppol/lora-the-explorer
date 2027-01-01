@@ -1,0 +1,95 @@
+# Retries: when the "already sent" note runs out
+writer llm-z5
+page llm/agents_and_tool_use/durable_long_running_agents.md
+stage 3.6 3.6 100
+W robot 1.05,1.1 purple h=40 "workflow" ""
+M envelope 2.3,1.1 grey h=34 "mail service" ""
+U user 3.55,1.1 blue h=40 "customer" "0 mails"
+d text 2.3,0.66 "day 0"
+C database 3.5,2.65 teal h=40 "cache" ""
+n cells 3.5,3.35 grey "_" side=100 tall=26 below "note, lives 24 h"
+b bar 2.3,3.85 gold w=160 0 "age of note" "0 h"
+own cells 1.2,2.65 grey "_" side=110 tall=26 hidden below "in workflow state"
+
+> A workflow sends a mail. A cache keeps the note "sent" for 24 hours.
+example 0 2 8 16 21 mail counts and days of this example
+quote The Temporal activity above caches with `ttl=86400`.
+quote `86400 / 3600 = 24` hours
+send W M "send"
+then send M U "mail"
+then set U "1 mail"
+send W C "note: sent"
+then set n[0] "sent"
+paint n[0] teal
+
+> An hour later the step runs again. It finds the note, so no mail goes out.
+example 0 2 8 16 21 mail counts and days of this example
+quote Already sent
+example 1 hour later the retry still finds the note
+set d "1 hour later"
+fill b 1/24
+set b "1 h"
+then send W C "sent?"
+then send n[0] W "yes" green
+expect 1 n teal "sent"
+
+> The workflow waits for people for days. The note runs out and is gone.
+example 0 2 8 16 21 mail counts and days of this example
+quote `T_wf` is dominated by waiting, not computing
+set d ""
+set W "waits"
+paint W gold
+fill b 1/3
+set b "8 h"
+then fill b 2/3
+set b "16 h"
+then fill b 1
+set b "24 h"
+then set n[0] ""
+paint n[0] grey
+then set d "days later"
+
+> Three weeks on, the step runs again. It looks for the note and finds nothing.
+example 0 2 8 16 21 mail counts and days of this example
+quote re-sending an email that went out three weeks ago
+set d "day 21"
+set W "retries"
+paint W purple
+then send W C "sent?"
+then send C W "nothing" gold
+
+> So a second mail goes out to the customer.
+example 0 2 8 16 21 mail counts and days of this example
+quote only the long-tail workflow retries a step whose cache entry has since expired
+send W M "send"
+then send M U "mail" red
+then set U "2 mails"
+paint U red
+
+> Start again. The note lives in the workflow's own state, which does not expire.
+example 0 2 8 16 21 mail counts and days of this example
+quote durable persistence of the dedup record in the workflow's own state
+set d "day 0"
+set W ""
+set U "0 mails"
+paint U blue
+set n[0] ""
+hide b
+dim C
+dim n
+then show own
+then send W M "send"
+then send M U "mail"
+then set U "1 mail"
+send W own[0] "note" teal
+then set own[0] "sent"
+paint own[0] teal
+
+> The retry on day 21 finds the note. The customer has one mail.
+example 0 2 8 16 21 mail counts and days of this example
+quote The rule is `ttl > max expected T_wf`, with margin
+set d "day 21"
+set W "retries"
+then send own[0] W "yes, sent" green
+then set W "skips the send"
+expect 1 own teal "sent"

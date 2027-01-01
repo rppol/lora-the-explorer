@@ -1,0 +1,69 @@
+# Signed token: a closed account still gets in until the token ends
+writer hld-z4
+page hld/security_and_auth/security_and_auth.md
+stage 36 30 10
+A device-mobile 5,11 blue h=34
+at text 5,14.8 "app"
+V server 31,11 green h=32
+vt text 31,14.4 "service"
+L server 18,24 purple h=32
+lt text 18,27.4 "login server"
+u value 31,24 grey "account: open"
+tk value 5,18.4 gold hidden "token"
+b bar 18,3.6 gold hidden w=180 0 "token" "0 min"
+z text 18,29.4 ""
+example 0 5 10 14 15 minutes after the login, inside the 15 minutes of the token
+
+> Ann logs in and gets a signed token that is good for 15 minutes.
+quote login (t=0)<br/>exp = t+15m
+send A L "login" blue
+then send L A "token" gold
+then show tk from L
+show b
+
+> The app calls a service. It checks only the signature and the time.
+quote With stateless validation and unchanged signing-key trust
+send A V "token" gold
+then send V A "ok" green
+
+> At minute 1 the account is closed in the user list. The token stays as it is.
+quote account disabled<br/>server-side (t+1m)
+fill b 1/15
+set b "1 min"
+then set u "account: shut"
+paint u red
+then send A V "token" gold
+then send V A "ok" green
+
+> Calls still pass, minute after minute. The service never asks the list.
+quote usable for 14 more minutes
+fill b 5/15
+set b "5 min"
+send A V "token" gold
+then send V A "ok" green
+then fill b 14/15
+set b "14 min"
+send A V "token" gold
+then send V A "ok" green
+then set z "14 minutes of access after the close"
+paint z red
+
+> At minute 15 the token is over, and the service refuses it.
+quote exp reached (t+15m)<br/>zombie window closes
+set z ""
+fill b 1
+set b "15 min"
+paint b red
+then send A V "token" gold
+then send V A "expired" red
+then paint tk red
+set tk "expired"
+
+> The app asks for a new one. Here the server looks at the account and says no.
+quote refresh token (lifetime: days/weeks) or API key
+send A L "new?" blue
+then send L u "open?" purple
+then send u L "shut" red
+then send L A "no" red
+then set z "a short token life bounds the damage"
+paint z green

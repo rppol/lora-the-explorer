@@ -1,0 +1,80 @@
+# Why does an @args pointcut slow calls that audit nothing?
+writer spring-z3
+page spring/spring_aop/pointcut_designators.md
+stage 36 42 10
+sl text 5,2.4 "beans"
+g text 18,2.4 "startup gate"
+F cells 18,15 grey "_" side=100 tall=220
+rl text 11,28.6 "rule: @args"
+W1 cells 30,6 orange hidden "_" side=80 tall=32
+W2 cells 30,10 orange hidden "_" side=80 tall=32
+W3 cells 30,14 orange hidden "_" side=80 tall=32
+W4 cells 30,18 orange hidden "_" side=80 tall=32
+W5 cells 30,22 orange hidden "_" side=80 tall=32
+W6 cells 30,26 orange hidden "_" side=80 tall=32
+s1 value 5,6 purple hidden "svc 1"
+s2 value 5,10 purple hidden "svc 2"
+m1 value 5,14 blue hidden "util 1"
+m2 value 5,18 blue hidden "util 2"
+m3 value 5,22 blue hidden "util 3"
+m4 value 5,26 blue hidden "util 4"
+C server 18,33 blue h=30
+CL text 18,36.2 "callers"
+n text 30,31 ""
+o1 text 1.2,38 left ""
+lg text 1.2,39.6 left "purple: service package, blue: other beans"
+lg2 text 1.2,41.2 left "orange box: a wrapper (proxy) that checks each call"
+example 1 2 3 4 5 6 six beans stand for about 1,100
+
+> At startup each bean passes a gate that decides who gets a wrapper.
+quote `AnnotationAwareAspectJAutoProxyCreator` created a CGLIB subclass
+show s1+s2+m1+m2+m3+m4
+
+> The rule asks for an argument type. No call exists yet, so all 6 pass.
+quote `@args` cannot be resolved by `ClassFilter`
+quote So `AopUtils.canApply` returned true for every bean
+move s1 30,6
+move s2 30,10
+move m1 30,14
+move m2 30,18
+move m3 30,22
+move m4 30,26
+then show W1+W2+W3+W4+W5+W6
+expect 6 W1+W2+W3+W4+W5+W6 orange
+
+> Now each call is checked at a wrapper, even on a bean with no such argument.
+quote every method call on every one of those beans took the `InterceptorAndDynamicMethodMatcher` path
+send C W5 "call"
+then set n "check: no"
+
+> Start again with within(service) first. The gate can now say no by class.
+quote ClassFilter now rejects everything
+hide W1+W2+W3+W4+W5+W6
+set n ""
+move s1 5,6
+move s2 5,10
+move m1 5,14
+move m2 5,18
+move m3 5,22
+move m4 5,26
+set rl "within(service)"
+
+> The 2 service beans get a wrapper. The other 4 pass without one.
+quote outside the service package before a single method is examined
+move s1 30,6
+move s2 30,10
+move m1 30,14
+move m2 30,18
+move m3 30,22
+move m4 30,26
+then show W1+W2
+expect 2 W1+W2 orange
+
+> A call to another bean now goes straight in, with no check.
+quote FIXED: a scoping designator first.
+quote Scoping cut the proxied set to 47 service beans
+quote ~1,100 beans proxied
+send C m3 "call" green
+then set o1 "no check. Real case: about 1,100 wrappers, now 47"
+expect 4 m1+m2+m3+m4 blue
+

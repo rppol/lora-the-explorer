@@ -1,0 +1,79 @@
+# windowFixed or windowSliding: which items share a window?
+writer java-z4
+page java/java22_to_26_features/java22_to_26_features.md
+stage 3.6 37 10
+example 1 2 3 4 5 6 six prices in this drawing and windows of width 3
+math 6 - 3 + 1 = 4
+math 6 / 3 = 2
+math 9 / 3 = 3
+math 12 / 3 = 4
+math 15 / 3 = 5
+nt text 2.3,2 "prices"
+N cells 2.3,6 blue "1 2 3 4 5 6" side=44 tall=30
+F cells 1.58,9.6 gold hidden "_ _ _" side=44 tall=12
+op text 2.3,13 ""
+L1 cells 1.5,18 gold hidden "1,2,3" side=76 tall=28
+L2 cells 1.5,22 gold hidden "2,3,4" side=76 tall=28
+L3 cells 1.5,26 gold hidden "3,4,5" side=76 tall=28
+L4 cells 1.5,30 gold hidden "4,5,6" side=76 tall=28
+g1 text 3.2,18 ""
+g2 text 3.2,22 ""
+g3 text 3.2,26 ""
+g4 text 3.2,30 ""
+s1 text 2.3,35 ""
+
+> windowFixed(3): a frame takes three items and passes them on as one list.
+quote Gatherers.windowFixed(3)
+set op "windowFixed(3)"
+show F
+then paint N[0..2] gold
+then show L1 from N[1]
+
+> The frame jumps past them to the next three. No item is in two lists.
+quote // [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10]]
+paint N[0..2] grey
+move F 3.02,9.6
+then paint N[3..5] gold
+then set L2[0] "4,5,6"
+show L2 from N[4]
+then set s1 "6 items give 2 lists"
+expect 2 L1+L2 gold
+
+> Start again with windowSliding(3): the same first three.
+quote .gather(Gatherers.windowSliding(5))
+hide L1+L2
+set s1 ""
+paint N[0..5] blue
+set L2[0] "2,3,4"
+move F 1.58,9.6
+set op "windowSliding(3)"
+then paint N[0..2] gold
+then show L1 from N[1]
+
+> It moves one step: 1 leaves the window and 4 comes in.
+quote // Sliding windows — a moving average over a price series.
+move F 2.06,9.6
+then paint N[0] grey
+paint N[3] gold
+then show L2 from N[2]
+
+> It moves step by step, to the last item.
+quote // Sliding windows — a moving average over a price series.
+move F 2.54,9.6
+then paint N[1] grey
+paint N[4] gold
+then show L3 from N[3]
+then move F 3.02,9.6
+then paint N[2] grey
+paint N[5] gold
+then show L4 from N[4]
+expect 4 L1+L2+L3+L4 gold
+
+> Four lists, and each has an average: a moving average for a chart.
+quote .map(w -> w.stream().mapToDouble(Double::doubleValue).average().orElse(0))
+set g1 "average 2"
+set g2 "average 3"
+set g3 "average 4"
+set g4 "average 5"
+set s1 "fixed: 2 lists. sliding: 4 lists"
+expect 4 L1+L2+L3+L4 gold

@@ -60,6 +60,8 @@ two LFs are copies:  the copies always agree, so they always form the majority
                      P(majority correct) = p = 0.70   (the third LF never changes the vote)
 ```
 
+<!-- clip copied-rule-votes-twice -->
+
 Majority vote gains 8.4 points when errors are independent and nothing at all when two sources are the same heuristic written twice, which is common (two regexes for the same phrase). A label model such as Snorkel's estimates each function's accuracy and the correlations between functions from their agreements and disagreements on unlabeled data, then down-weights the duplicates, which majority vote cannot do.
 
 ---
@@ -595,6 +597,8 @@ The loop has four checks, each with a number attached:
 
 ### Pitfall 2: Pure-uncertainty batches that are all near-duplicates
 
+<!-- clip batch-of-near-copies -->
+
 ```python
 # BROKEN: in batch active learning, picking the top-k most uncertain points
 batch = np.argsort(entropy)[-100:]
@@ -606,6 +610,8 @@ batch = np.argsort(entropy)[-100:]
 ```
 
 ### Pitfall 3: Feedback loops entrenching blind spots
+
+<!-- clip confident-blind-spot-never-asked -->
 
 A model that only ever queries near its current boundary never discovers a whole class or region it is systematically wrong about (because it is *confidently* wrong there, so uncertainty is low). Mitigate by always mixing in a fraction of random/diverse samples and by monitoring the labeled-data distribution against the unlabeled pool.
 

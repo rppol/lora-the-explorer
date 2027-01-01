@@ -600,6 +600,8 @@ The fix is the `last_batch` row. The retry carries the same batch number, and th
 
 Two weaker fixes are common. Comparing the server text with the local text fails here because she kept typing. A merge by character hides this case and does nothing for the title or the trash flag.
 
+<!-- clip conflict-with-my-own-upload -->
+
 ### 4.6 Attachments
 
 The body refers to an attachment by the hash of its content. The bytes go straight to object storage through a signed URL, as in [Large Blobs and Media Pipelines](../large_blobs_and_media_pipelines/large_blobs_and_media_pipelines.md).

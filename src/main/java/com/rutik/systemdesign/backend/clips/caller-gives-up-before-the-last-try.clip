@@ -1,0 +1,101 @@
+# Gateway retries: what if the client stops waiting first?
+writer backend-z1
+page backend/api_gateway_patterns/api_gateway_patterns.md
+stage 36 22 10
+C user 4,5 blue h=30
+G gear 18,5 blue h=30
+S server 32,5 blue h=30
+ct text 4,7.8 "client"
+gt text 18,7.8 "gateway"
+st text 32,7.8 "service"
+t bar 17,12 blue w=240 0 "time" "0 ms"
+m mark 25.9,11.4 red hidden ""
+mt text 25.9,9.4 red "client waits 1,000 ms"
+a cells 18,16 grey "_ _ _ _" side=70 tall=22 below "answers from the service"
+w text 18,20.2 ""
+n text 4,9.6 ""
+example 1,000 the client wait is an example; 950 is when try 4 leaves in this ladder
+example 0 the clock starts at nothing
+example 1 2 3 4 the numbers of the tries
+math 200 + 50 = 250
+math 450 + 100 = 550
+
+> A client asks a gateway and waits at most 1,000 ms. Then it gives up.
+quote a client timeout set below it will fire *while the gateway is still retrying*
+send C G "request" blue
+show m
+
+> Try 1: the service needs 200 ms and answers 503, "unavailable".
+quote Now the retry ladder on a failing GET to `order-service`, with a 200ms service call
+send G S "try 1" blue
+then fill t 200/1150
+set t "200 ms"
+then send S G "503" red
+then set a[0] "503"
+paint a[0] red
+
+> The gateway waits 50 ms and tries again. Then 100 ms, and again: 503, 503.
+quote attempt 2  -> 503        wait 100ms   (50 x 2)
+math 200 + 50 + 200 = 450
+math 450 + 100 + 200 = 750
+fill t 250/1150
+set t "250 ms"
+then send G S "try 2" blue
+then fill t 450/1150
+set t "450 ms"
+then send S G "503" red
+then set a[1] "503"
+paint a[1] red
+then fill t 550/1150
+set t "550 ms"
+then send G S "try 3" blue
+then fill t 750/1150
+set t "750 ms"
+then send S G "503" red
+then set a[2] "503"
+paint a[2] red
+
+> It waits 200 ms more. Try 4, the last one, leaves at 950 ms.
+quote attempt 4  -> final
+math 750 + 200 = 950
+fill t 950/1150
+set t "950 ms"
+then send G S "try 4" blue
+set a[3] "..."
+
+> At 1,000 ms the client gives up and leaves.
+quote the client gives up on a request the gateway was about to satisfy
+fill t 1000/1150
+set t "1000 ms"
+then dim C
+set n "left"
+paint n red
+
+> At 1,150 ms a good answer reaches the gateway. Nobody is waiting for it.
+quote worst-case call = (200 x 4 attempts) + 350 = 1150ms
+fill t 1
+set t "1150 ms"
+then send S G "200 ok" green
+then set a[3] "200"
+paint a[3] green
+then send G C "200 ok" green lost
+
+> Start again with 2 retries: the last answer, a 503 here, is back at 750 ms.
+quote Retry budgets must always be smaller than the caller's timeout.
+math 200 * 3 + 50 + 100 = 750
+fill t 0
+set t "0 ms"
+show C
+set n ""
+set a[0..3] ""
+paint a[0..3] grey
+hide a[3]
+then fill t 750/1150
+set t "750 ms"
+set a[0..2] "503"
+paint a[0..2] red
+then send G C "503" red
+
+> The client hears it. All tries and waits must fit inside the client wait.
+quote Retry budgets must always be smaller than the caller's timeout.
+set w "750 ms < 1,000 ms. With 3 retries: 1,150 ms, too long"

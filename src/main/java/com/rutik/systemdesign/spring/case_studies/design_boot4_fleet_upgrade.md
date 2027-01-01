@@ -525,6 +525,8 @@ rg -l --type java 'readValue|writeValue|readTree' src/main |
 
 The runner adds the matches to the pull request as review comments. A person decides each one.
 
+<!-- clip catch-lets-the-parse-error-through -->
+
 ### 4.8 CI gates
 
 | Gate | Catches | Blocks merge |
@@ -877,6 +879,8 @@ These scenarios use the numbers of this design.
 **Impact.** The queue grew for 50 minutes, to 90,000 messages.
 
 **Fix.** The recipe step in section 4.5 and the auto-configuration snapshot. The snapshot would have listed `RabbitAutoConfiguration` as missing in the pull request.
+
+<!-- clip same-starter-name-other-protocol -->
 
 ### Scenario 4: 180 pull requests on one Monday
 

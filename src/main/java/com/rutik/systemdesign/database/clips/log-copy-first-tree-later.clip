@@ -1,0 +1,140 @@
+# DynamoDB: how is a lost copy made safe in seconds?
+writer database-z4
+page database/dynamodb_deep_dive/dynamodb_deep_dive.md
+stage 3.6 3.35 100
+example 1 2 3 three writes in this drawing
+cl user 2.3,0.75 blue h=24 beside "app"
+A server 0.95,1.55 gold h=30 "A, leader"
+B server 1.85,1.55 blue h=30 "B"
+C server 2.75,1.55 blue h=30 "C"
+D server 3.65,1.55 blue hidden h=30 "D"
+E server 2.75,1.55 blue hidden h=30 "E"
+La cells 0.95,2.32 grey "_ _ _" side=20 tall=22
+Lb cells 1.85,2.32 grey "_ _ _" side=20 tall=22
+Lc cells 2.75,2.32 grey "_ _ _" side=20 tall=22
+Ld cells 3.65,2.32 grey hidden "_ _ _" side=20 tall=22
+Ta cells 0.95,2.8 purple "tree" side=66 tall=26
+Tb cells 1.85,2.8 purple "tree" side=66 tall=26
+Tc cells 2.75,2.8 purple "tree" side=66 tall=26
+Td value 3.65,2.8 grey hidden "no tree"
+Te cells 2.75,2.8 purple hidden "tree" side=66 tall=26
+tt text 2.3,3.25 ""
+n text 2.3,3.5 ""
+lg text 2.3,3.72 "boxes: log entries, below: the tree (B-tree)"
+x1 cells La[0] gold hidden "1" side=18 tall=18
+x2 cells La[1] gold hidden "2" side=18 tall=18
+x3 cells La[2] gold hidden "3" side=18 tall=18
+y1 cells La[0] gold hidden "1" side=18 tall=18
+y2 cells La[1] gold hidden "2" side=18 tall=18
+y3 cells La[2] gold hidden "3" side=18 tall=18
+z1 cells La[0] gold hidden "1" side=18 tall=18
+z2 cells La[1] gold hidden "2" side=18 tall=18
+z3 cells La[2] gold hidden "3" side=18 tall=18
+Le cells 2.75,2.32 gold hidden "1 2 3" side=20 tall=22
+Tm cells Ta[0] purple hidden "tree" side=54 tall=22
+
+> A partition has 3 copies. Each one has a log of writes and a tree of the data.
+quote Each partition holds a disjoint
+quote a write-ahead log plus a B-tree
+set n "3 copies"
+expect 3 Ta+Tb+Tc purple
+
+> A write is done when 2 of the 3 logs have it. C can come later.
+quote A write is acknowledged when a **quorum** of replicas has persisted the log record
+send cl A "write" gold
+then set La[0] "1"
+paint La[0] gold
+then show y1
+then move y1 0.65,2.07
+then move y1 1.55,2.07
+then move y1 Lb[0]
+then set Lb[0] "1"
+paint Lb[0] gold
+hide y1
+then send A cl "done" green
+then show z1
+then move z1 0.65,2.07
+then move z1 2.45,2.07
+then move z1 Lc[0]
+then set Lc[0] "1"
+paint Lc[0] gold
+hide z1
+set n "2 of 3 needed"
+
+> Copy C is lost.
+quote When a storage replica fails
+fail C
+dim Lc+Tc
+set n ""
+expect 2 Ta+Tb purple
+
+> Writes still work, but with no spare: one more loss would stop them.
+quote A write is acknowledged when a **quorum** of replicas has persisted the log record
+send cl A "write" gold
+then set La[1] "2"
+paint La[1] gold
+then show y2
+then move y2 0.95,2.07
+then move y2 1.85,2.07
+then move y2 Lb[1]
+then set Lb[1] "2"
+paint Lb[1] gold
+hide y2
+then send A cl "done" green
+set n "2 copies left, a write needs 2"
+
+> A new member D gets only the recent log, and no tree. That takes seconds.
+quote log replicas** that store only recent write-ahead log
+quote seconds rather than waiting minutes to copy a B-tree
+set n ""
+show D+Ld+Td
+then show x1+x2
+then move x1 0.65,2.07
+move x2 0.95,2.07
+then move x1 3.35,2.07
+move x2 3.65,2.07
+then move x1 Ld[0]
+move x2 Ld[1]
+then set Ld[0] "1"
+paint Ld[0] gold
+set Ld[1] "2"
+paint Ld[1] gold
+hide x1+x2
+set tt "D joined in seconds"
+
+> New writes have 3 logs again: A, B and D.
+quote so durability is restored fast
+set tt ""
+send cl A "write" gold
+then set La[2] "3"
+paint La[2] gold
+then show y3+z3
+then move y3 1.25,2.07
+move z3 1.25,2.07
+then move y3 2.15,2.07
+move z3 3.95,2.07
+then move y3 Lb[2]
+move z3 Ld[2]
+then set Lb[2] "3"
+paint Lb[2] gold
+set Ld[2] "3"
+paint Ld[2] gold
+hide y3+z3
+then send A cl "done" green
+set n "3 logs again"
+expect 3 La gold
+
+> Behind it a full copy, E, is built with its tree. That copy takes minutes.
+quote waiting minutes to copy a B-tree
+set n ""
+hide C+Lc+Tc
+then show E
+then show Tm
+then move Tm 0.95,3.2
+then move Tm 2.75,3.2
+then move Tm 2.75,2.8
+then hide Tm
+show Te
+show Le
+set tt "D: log in seconds. E: tree in minutes"
+expect 1 Te "tree"

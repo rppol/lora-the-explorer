@@ -1,0 +1,92 @@
+# Calibration: why can AUC miss scores that are all too high?
+writer ml-z1
+page ml/case_studies/cross_cutting/model_calibration_and_thresholding.md
+stage 36 30 10
+math 2 - 1 = 1
+math 3 - 1 = 2
+example 0 0.5 the ends and the mark of the score line
+example 10 3 1 20 21 7 4 the customers of this drawing, and the pairs the scores put in the right order
+P plot 18,9 w=312 h=80 x=0..1 y=0..1 "" ""
+bar cells P:0.5,0.6 gold "_" side=2 tall=70
+t0 text 2.4,14.4 "0"
+t5 text 18,14.4 "0.5"
+t9 text 34,14.4 "1"
+g0 cells P:0.4,0.5 gold hidden "_" side=16 tall=22
+g1 cells P:0.55,0.5 gold hidden "_" side=16 tall=22
+s0 dot P:0.05,0.5 blue
+s1 dot P:0.10,0.5 blue
+s2 dot P:0.15,0.5 blue
+s3 dot P:0.25,0.5 blue
+s4 dot P:0.30,0.5 blue
+s5 dot P:0.35,0.5 blue
+s6 dot P:0.55,0.5 blue
+v0 dot P:0.40,0.5 orange
+v1 dot P:0.60,0.5 orange
+v2 dot P:0.70,0.5 orange
+of text 35.2,2.4 right "right of the mark: gets an offer"
+ax text 18,16.6 "score: chance to leave"
+a value 10,19.9 purple "AUC 0.95"
+o value 26,19.9 teal "offers: 3"
+r1 text 1.1,23.4 left ""
+r2 text 1.1,25.6 left ""
+lg text 1.1,28.4 left "orange: will leave, blue: will stay"
+
+> 10 customers stand by their score. The mark at 0.5 decides who gets an offer.
+quote business decision depends on the absolute probability (threshold selection
+set r1 "offers: 2 leavers and 1 who would stay"
+expect 7 s0+s1+s2+s3+s4+s5+s6 blue
+expect 3 v0+v1+v2 orange
+
+> AUC only asks: does a leaver stand above a stayer? Here in 20 of 21 pairs.
+quote AUC-ROC measures only rank order
+math 3 * 7 = 21
+math 20 / 21 = 0.95
+show g0+g1
+set r2 "gold: the 1 pair in the wrong order"
+
+> All scores slide up by 0.3 together. Nobody overtakes anybody.
+quote A model with perfect calibration and a model with scores shifted by +0.3 have identical AUC.
+hide g0+g1
+set r2 ""
+move s0 P:0.35,0.5
+move s1 P:0.40,0.5
+move s2 P:0.45,0.5
+move s3 P:0.55,0.5
+move s4 P:0.60,0.5
+move s5 P:0.65,0.5
+move s6 P:0.85,0.5
+move v0 P:0.70,0.5
+move v1 P:0.90,0.5
+move v2 P:1.00,0.5
+set r1 "every score 0.3 too high"
+then set o "offers: 7"
+
+> So the AUC shows the very same value. It sees no fault.
+quote The AUC will not detect calibration degradation.
+set a "AUC 0.95"
+paint a gold
+then set r2 "AUC before: 0.95, after: 0.95"
+
+> But now 7 stand right of the mark, and 4 offers go to people who would stay.
+quote For systems where the business decision depends on the absolute probability
+math 3 + 4 = 7
+paint o red
+then set r1 "offers: 3 leavers and 4 who would stay"
+
+> Slide the scores back to the true rates, and the same mark works again.
+quote AUC must be supplemented with ECE, Brier score, or log-loss
+move s0 P:0.05,0.5
+move s1 P:0.10,0.5
+move s2 P:0.15,0.5
+move s3 P:0.25,0.5
+move s4 P:0.30,0.5
+move s5 P:0.35,0.5
+move s6 P:0.55,0.5
+move v0 P:0.40,0.5
+move v1 P:0.60,0.5
+move v2 P:0.70,0.5
+then set o "offers: 3"
+paint o teal
+paint a purple
+set r1 "offers: 2 leavers and 1 who would stay"
+set r2 "AUC cannot see the slide. ECE and Brier score can"

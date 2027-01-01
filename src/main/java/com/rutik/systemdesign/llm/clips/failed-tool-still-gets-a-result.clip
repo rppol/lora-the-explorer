@@ -1,0 +1,71 @@
+# Tool use: every call needs a result, a failed one too
+writer llm-z3
+page llm/agentic_frameworks/claude_agent_sdk.md
+stage 4 35 10
+m robot 1,5 purple "model API"
+app server 3.6667,5 blue "your app"
+A gear 2.8889,16 blue "tool A" ""
+B gear 4,16 blue "tool B" ""
+R cells 1.7778,27 grey "_ _" side=98 tall=34
+r text 2.4444,30.5 "one result for each call"
+l text 2.4444,33 ""
+example 1 2 3 the ids of the calls in this drawing
+
+> The model asks for two tools. Each call has its own id.
+quote for tu in tool_uses
+send m app "2 calls"
+then send app A "call 1"
+send app B "call 2"
+
+> Tool A returns a result. Tool B fails, and the code skips it.
+quote continue  # Silently skip
+send A R[0] "ok" green
+then set R[0] "result 1"
+paint R[0] green
+fail B
+set B "skipped"
+
+> So only one result goes back to the API. The place of call 2 stays empty.
+quote Some tool_use blocks have no matching tool_result
+paint R[1] red
+send R[0] m "1 of 2" red
+expect 1 R red
+
+> The API refuses the message with a 400 error. The model never sees result 1.
+quote Result: 400 error from API "tool_use_id not found"
+send m app "400" red
+then dim R
+
+> Start again. Now the code turns the failure of tool B into a result with an id.
+quote Always produce a tool_result for every tool_use, even on error
+heal B
+set B ""
+show R
+set R[0..1] ""
+paint R[0..1] grey
+then send app A "call 1"
+send app B "call 2"
+then send A R[0] "ok" green
+then set R[0] "result 1"
+paint R[0] green
+fail B
+set B "failed"
+then send B R[1] "error" orange
+then set R[1] "error, id 2"
+paint R[1] orange
+
+> Both results go back, one for each call.
+quote "is_error": True,  # Let Claude see error and retry
+send R[0] m "2 of 2" green
+expect 1 R green "result 1"
+expect 1 R orange "error, id 2"
+
+> The model reads the error and calls tool B again.
+quote Let Claude see error and retry
+send m app "again"
+then heal B
+set B ""
+then send app B "call 3"
+then set B "ok"
+paint B green
+then set l "no 400: the loop goes on"

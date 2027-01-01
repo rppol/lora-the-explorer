@@ -260,6 +260,8 @@ public class TwoLevelCache implements Cache {
 }
 ```
 
+<!-- clip one-loader-per-instance -->
+
 ### 4.3 Service Layer — @Cacheable with stampede prevention
 
 ```java
@@ -470,6 +472,8 @@ public Product getProduct(String productId) {
 // register "products" misses with a short entryTtl variant, or accept the 1h default --
 // a non-existent ID becoming a real product moments after being probed is rare
 ```
+
+<!-- clip missing-id-reaches-the-database-every-time -->
 
 ### 4.9 Bloom Filter for Enumerable IDs
 

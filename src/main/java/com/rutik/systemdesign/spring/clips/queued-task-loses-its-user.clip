@@ -1,0 +1,85 @@
+# Why can a queued task lose its user after a logout?
+writer spring-z4
+page spring/spring_concurrency_and_context_propagation/spring_concurrency_and_context_propagation.md
+stage 3.6 33.5 10
+R server 1.1,10.5 blue h=36 "request"
+K cells 2.6,10.5 blue "_" side=80 tall=30 "its context object"
+N cells 2.6,4.5 green hidden "_" side=80 tall=30 "new context"
+an value 2.6,10.5 green "Ana"
+Q cells 1.2,21 grey "_" side=80 tall=30 "queue"
+t value 1.2,21 blue hidden "task"
+W server 3.4,21 grey h=36 "worker"
+job value 3.4,26 orange "old job"
+x text 0.57,29.5 left ""
+y text 0.57,32 left ""
+
+> A request runs with a context object, and the user Ana is in it.
+quote The snapshot holds a reference to the `SecurityContext`
+link R K
+expect 1 an green "Ana"
+
+> It queues a task. The task gets a link to the object, not a copy of Ana.
+quote The copy happens when the task starts, not at submit.
+send R Q "submit"
+then show t
+then link t K
+
+> The worker is still busy, so the task waits in the queue.
+quote a queued task saw no user after the caller ran
+paint W orange
+set x "waiting: the worker has an old job"
+
+> The logout calls setAuthentication(null): Ana leaves this very object.
+quote a queued task saw no user after the caller ran `getContext().setAuthentication(null)`
+send R K "logout" red
+then move an 3.7,10.5
+then hide an
+
+> The worker takes the task, follows the link, and finds no user.
+quote the worker copies the `Authentication` from it when the task starts
+hide job
+paint W blue
+set x ""
+unlink t K
+then move t 2.6,21
+then link t K
+then send t K "user?"
+then send K t "nobody" red
+then paint t red
+set x "the task runs without a user"
+
+> Start again. The logout sets a new empty context and leaves the old one as is.
+quote So create an empty context and set it whenever you change the user.
+unlink t K
+unlink R K
+hide t
+paint t blue
+set x ""
+move t 1.2,21
+move an 2.6,10.5
+show job
+paint W grey
+paint W orange
+then show an
+then show t
+then link R K
+then link t K
+then unlink R K
+then show N
+then send R N "new"
+then link R N
+then set y "logout: the request now holds the new one"
+expect 1 an green "Ana"
+
+> The worker takes the task. The link leads to the old object, and Ana is there.
+quote safe if the code sets a new context or clears the holder
+hide job
+paint W blue
+unlink t K
+then move t 2.6,21
+then link t K
+then send t K "user?"
+then send K t "Ana" green
+then paint t green
+set x "the task runs as Ana (before: no user)"
+expect 1 an green "Ana"

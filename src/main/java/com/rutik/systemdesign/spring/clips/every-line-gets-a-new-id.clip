@@ -1,0 +1,79 @@
+# Why do order lines get new ids on each save?
+writer spring-z4
+page spring/spring_data_jdbc_and_jdbcclient/spring_data_jdbc_and_jdbcclient.md
+stage 3.6 31 10
+O cells 1.25,5 blue "old" side=76 tall=30 "address of order 1"
+g gear 3.35,5 purple h=36 "save()"
+T cells 3.35,18 grey "_|_" side=76 tall=30 "order_line ids"
+a value 3.35,16.5 green "id 1"
+b value 3.35,19.5 green "id 2"
+c value 3.35,16.5 orange hidden "id 3"
+d value 3.35,19.5 orange hidden "id 4"
+e value 3.35,16.5 orange hidden "id 5"
+f value 3.35,19.5 orange hidden "id 6"
+S cells 1.25,19.5 purple "line:2" side=76 tall=30 "shipment"
+n text 0.57,25.5 left ""
+m text 0.57,28 left "the record has no field for a line id"
+m2 text 0.57,30.5 left ""
+example 1 2 3 4 5 6 line ids that the database gives in this example
+
+> An order has lines 1 and 2, and a shipment stored the id of line 2.
+quote stored that id in a shipment table
+link S b
+expect 2 a+b green
+
+> Someone changes the address of the order and saves it.
+quote The save still wrote each root column and replaced both lines.
+set O[0] "new"
+paint O orange
+then send O g "save()"
+
+> save() deletes both lines. The shipment now points at no row.
+quote DELETE FROM order_line WHERE purchase_order = ?
+send g T "DELETE"
+then hide a+b
+unlink S b
+then set n "no line has id 2 any more"
+paint S[0] red
+
+> It writes them again. No old id goes along, so they get the ids 3 and 4.
+quote Each save of an order deleted and inserted its lines, so each line got a new id.
+quote batch INSERT INTO order_line (...) VALUES (?, ?, ?, ?, ?)
+send g T "INSERT"
+then show c+d
+expect 2 c+d orange
+
+> The next save does it again: 3 and 4 go, 5 and 6 come.
+quote Each save of an order deleted and inserted its lines, so each line got a new id.
+send O g "save()"
+then send g T "DELETE"
+then hide c+d
+then send g T "INSERT"
+then show e+f
+expect 2 e+f orange
+
+> Start again: the shipment stores the id of the order, the root, instead.
+quote Nothing outside the aggregate may refer to a non-root row.
+hide e+f
+set O[0] "old"
+paint O blue
+set n ""
+paint S[0] purple
+then show a+b
+set S[0] "order:1"
+then link S O
+expect 2 a+b green
+
+> A save gives the lines new ids. The order keeps its id, and so does the link.
+quote Nothing outside the aggregate may refer to a non-root row.
+set O[0] "new"
+paint O orange
+send O g "save()"
+then send g T "DELETE"
+then hide a+b
+then send g T "INSERT"
+then show c+d
+then paint S[0] green
+set n "the shipment still finds order 1"
+set m2 "point at the root, not at a line"
+expect 2 c+d orange

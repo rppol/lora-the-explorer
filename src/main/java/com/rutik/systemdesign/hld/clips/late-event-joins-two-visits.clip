@@ -1,0 +1,75 @@
+# Session windows: a late event makes one visit out of two
+writer hld-z4
+page hld/stream_processing/stream_processing.md
+stage 36 30 10
+h text 18,2 "a visit ends after 30 quiet minutes"
+A bar 9,10 blue hidden w=120 0 "" ""
+B bar 27,10 green hidden w=90 0 "" ""
+C bar 18.3,15 gold hidden w=90 0 "" ""
+M bar 17.25,10 purple hidden w=285 0 "" ""
+e1 dot 3,10 blue hidden
+e2 dot 6,10 blue hidden
+e4 dot 22.5,10 green hidden
+e3 dot 13.8,15 gold hidden
+t1 text 3,7 hidden "09:00"
+t2 text 8,7 hidden "09:10"
+t4 text 22.5,7 hidden "10:05"
+t3 text 13.8,12.4 hidden "09:36"
+ea text 15,7 hidden "09:40"
+eb text 31.5,7 hidden "10:35"
+la text 27,15 ""
+r text 18,23 ""
+r2 text 18,26 ""
+z text 18,29 ""
+math 2 + 1 + 1 = 4
+example 30 the gap of the page, in minutes
+example 6 10 the end of the late visit, 10:06
+
+> An event at 09:00 opens visit A. Its bar runs for 30 minutes.
+quote event at 09:00  ->  opens session A: [09:00, 09:00 + gap)
+show e1+t1
+then show A
+then fill A 3/4
+
+> An event at 09:10 falls inside, so A now runs until 09:40.
+quote A extends to [09:00, 09:40)
+show e2+t2
+then fill A 1
+show ea
+
+> Nothing comes, and 09:40 passes. A ends and gives its result: 2 events.
+quote session A CLOSES as [09:00, 09:40)
+paint A grey
+set r "result of A: 2 events"
+
+> An event at 10:05 opens a second visit, B, until 10:35.
+quote a NEW provisional session B opens: [10:05, 10:35)
+show e4+t4
+then show B
+then fill B 1
+show eb
+set r2 "B: open until 10:35"
+
+> A late event of 09:36 arrives. Its own 30 minutes run until 10:06.
+quote a LATE event at 09:36 then arrives
+show e3+t3
+then show C
+then fill C 1
+set la "to 10:06"
+
+> It overlaps both A and B. So the three bars merge into one.
+quote the engine MERGES A and B
+then show M
+fill M 1
+hide A+B+C
+then set r2 ""
+then move e3 13.8,10
+move t3 13.8,7
+hide la+ea+eb
+
+> One visit from 09:00 to 10:35 with 4 events. It replaces the old result of A.
+quote the sink must then replace the
+set r "result: 4 events, 09:00 to 10:35"
+show eb
+then set z "a late event can join two windows"
+paint z green

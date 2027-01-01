@@ -1,0 +1,109 @@
+# Why does the server keep a query only from its fifth run?
+writer java-z5
+page java/jdbc_and_database/jdbc_and_database.md
+stage 3.6 34 10
+example 1 2 3 4 6 the number of the run on one connection
+example 1 the name S_1 and connection numbers are examples
+example 2 the second connection that the pool opens
+example 0 the count before the first run
+example 5 the parses and plans after five runs
+A app-window 1.1,4 blue h=30 "app + driver" ""
+S database 3.7,4 blue h=30 "PostgreSQL" ""
+c value 2.4,7 "connection 1"
+n value 1.1,9.6 "runs: 0"
+P cells 3.7,11 grey "_" side=46 tall=28 "parse"
+L cells 3.7,17 grey "_" side=46 tall=28 "plan"
+x value 2.4,11 "parsed: 0"
+y value 2.4,17 "planned: 0"
+K cells 2.4,23.5 grey "_" side=60 tall=28 "statements kept on this connection"
+q cells 1.1,13 blue hidden "query" side=44 tall=24
+st cells 3.7,11 green hidden "S_1" side=44 tall=24
+s1 text 2.3,29 ""
+s2 text 2.3,32 ""
+
+> The driver sends a query. The server parses it, plans it, and runs it.
+quote PreparedStatement is NOT automatically a server-side prepared statement
+link A S
+show q
+then move q P[0]
+then set x "parsed: 1"
+then move q L[0]
+then set y "planned: 1"
+then move q 1.1,13
+set n "runs: 1"
+then hide q
+
+> Runs 2, 3 and 4 are the same: parse and plan each time.
+quote the identical SQL text must execute five times
+show q
+then move q P[0]
+then set x "parsed: 2"
+then move q L[0]
+then set y "planned: 2"
+then move q 1.1,13
+set n "runs: 2"
+then move q P[0]
+then set x "parsed: 3"
+then move q L[0]
+then set y "planned: 3"
+then move q 1.1,13
+set n "runs: 3"
+then move q P[0]
+then set x "parsed: 4"
+then move q L[0]
+then set y "planned: 4"
+then move q 1.1,13
+set n "runs: 4"
+then hide q
+
+> At run 5 pgjdbc gives the statement a name, and the server keeps it.
+quote prepareThreshold defaults to 5
+set n "runs: 5"
+show q
+then move q P[0]
+then set x "parsed: 5"
+then show st
+then move st K[0]
+then move q L[0]
+then set y "planned: 5"
+then move q 1.1,13
+then hide q
+
+> Run 6 sends the name and the values. The server does not parse it again.
+quote Once warm, 1000 calls/second reuse one parsed statement
+set n "runs: 6"
+show q
+then move q K[0]
+then move q L[0]
+then set y "planned: 6"
+then move q 1.1,13
+then hide q
+then set s1 "kept statement: no parse. A plan may still be made"
+
+> The pool closes connection 1. The kept statement goes away with it.
+quote a pool that recycles connections aggressively
+set s1 ""
+unlink A S
+set c "closed"
+then hide st
+set n "no count"
+set x "no count"
+set y "no count"
+
+> On connection 2 the count starts again, and the query is parsed again.
+quote keeps resetting the per-connection cache
+link A S
+set c "connection 2"
+set x "parsed: 0"
+set y "planned: 0"
+set n "runs: 0"
+then show q
+then move q P[0]
+then set x "parsed: 1"
+then move q L[0]
+then set y "planned: 1"
+then move q 1.1,13
+set n "runs: 1"
+then hide q
+then set s1 "kept from the 5th run, on one connection only"
+set s2 "a short maxLifetime starts the count again and again"

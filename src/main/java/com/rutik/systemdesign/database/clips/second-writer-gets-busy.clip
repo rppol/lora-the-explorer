@@ -1,0 +1,70 @@
+# SQLite: what does a second writer get while the lock is taken?
+writer database-z5
+page database/embedded_and_edge_databases/embedded_and_edge_databases.md
+stage 3.6 3.0 100
+example 1 2 3 a few tries in this drawing
+A server 1,1.4 blue h=30 "writer A"
+B server 3.6,1.4 orange h=30 "writer B"
+DB database 2.3,1.4 grey h=40 "SQLite file"
+L lock 2.3,0.78 gold hidden h=24
+bw text 2.3,2.25 "busy_timeout = 0, the default"
+T bar 2.5,2.65 orange hidden w=150 0 "B waits" "0 ms"
+r text 2.3,3.1 ""
+
+> Only one writer at a time. A takes the write lock on the file.
+quote When a second writer
+quote `busy_timeout` defaults to `0`
+send A DB "write" blue
+then show L
+set r "A holds the lock"
+
+> B comes. With no wait time it gets SQLITE_BUSY at once.
+quote SQLite returns `SQLITE_BUSY` immediately unless a busy handler
+set r ""
+send B DB "write" orange
+then send DB B "BUSY" red
+then set r "B failed after 0 ms"
+
+> Start again with a wait of 5000 ms. B is refused and tries again.
+quote `PRAGMA busy_timeout = 5000`
+set r ""
+set bw "busy_timeout = 5000"
+show T
+then send B DB "write" orange
+then send DB B "busy" red
+then fill T 1000/5000
+set T "1000 ms"
+then send B DB "write" orange
+then send DB B "busy" red
+then fill T 2000/5000
+set T "2000 ms"
+example 1000 2000 wait times in this drawing
+
+> A commits, and the lock is free.
+quote it converts an immediate hard failure into a bounded wait
+send A DB "COMMIT" blue
+then hide L
+
+> B's next try gets the lock. It waited, and it did not fail.
+quote with backoff for up to 5 seconds
+send B DB "write" orange
+then show L
+set r "B holds the lock"
+then hide T
+
+> Once more, and A now keeps the lock past 5000 ms: B still gets SQLITE_BUSY.
+quote before giving up and returning `SQLITE_BUSY` to the caller
+set r ""
+then send B DB "COMMIT" orange
+then hide L
+then send A DB "write" blue
+then show L
+set r "A holds the lock again"
+fill T 0
+set T "0 ms"
+show T
+then send B DB "write" orange
+then fill T 5000/5000
+set T "5000 ms"
+then send DB B "BUSY" red
+set r "B gave up after 5000 ms: handle it"

@@ -1,0 +1,86 @@
+# Sloppy quorum: a write to a helper can be missed
+writer hld-z6
+page hld/case_studies/design_key_value_store.md
+stage 36 31 10
+Q server 18,4 blue h=28 beside "coordinator" ""
+A server 5,18 green h=30
+B server 13,18 green h=30
+C server 23,18 green h=30
+D server 31,9 grey h=30
+an text 5,22 "A"
+bn text 13,22 "B"
+cn text 23,22 "C"
+dn text 31,12.6 "helper D"
+av text 5,24.4 "v0"
+bv text 13,24.4 "v0"
+cv text 23,24.4 "v0"
+dv text 31,14.8 ""
+z text 18,27.6 ""
+z2 text 18,29.8 ""
+example 0 1 the old and the new version
+
+> A key lives on A, B and C. Write and read each need 2 of these 3.
+quote `N=3, W=2, R=2`
+example 2 3 the quorum numbers of the example
+expect 4 A+B+C+D
+
+> A and B are cut off from the coordinator.
+quote walks *past* unreachable designated replicas on the ring
+paint A+B grey
+set an "A: cut off"
+set bn "B: cut off"
+
+> The write goes to C and to the helper D. Two say yes, so it is "done".
+quote uses the next healthy node(s) as substitutes
+send Q C "v1" blue
+send Q D "v1" blue
+then set cv "v1"
+set dv "v1, for A"
+paint D gold
+then send C Q "yes" green
+send D Q "yes" green
+
+> A and B come back. D still holds the note for A.
+quote paired with **hinted handoff**
+paint A+B green
+set an "A"
+set bn "B"
+
+> A read asks A and B. Both say v0: 2 + 2 is more than 3, yet it is missed.
+quote sloppy-quorum substitutes can break the overlap
+send Q A+B "read"
+then send A Q "v0" red
+send B Q "v0" red
+then set z "the read misses v1"
+paint z red
+
+> Later D hands its note to A.
+quote `D` streams its queued hints to `C`
+set z ""
+send D A "v1" gold
+then set av "v1"
+set dv ""
+paint D grey
+
+> The same read now gets v1 from A, the newer one.
+quote If the responses disagree, the coordinator reconciles them
+send Q A+B "read"
+then send A Q "v1" green
+send B Q "v0" grey
+then set z "read returns v1"
+paint z green
+
+> Go back. Strict way: only C of the three answers, so the write is refused.
+quote A **strict quorum** refuses the operation
+set z ""
+set av "v0"
+set cv "v0"
+paint A+B grey
+set an "A: cut off"
+set bn "B: cut off"
+then send Q C "v1" blue
+then set cv "v1"
+then send C Q "yes" green
+then set z "strict: only 1 of 2 needed, so refused"
+paint z red
+set z2 "with a helper: done, but a read can miss it"

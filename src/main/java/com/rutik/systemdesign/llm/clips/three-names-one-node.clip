@@ -1,0 +1,73 @@
+# GraphRAG: what do three names for one company break?
+writer llm-z1
+page llm/advanced_rag/graph_rag.md
+stage 1 8.3 50
+n1 value 0.76,1.4 blue hidden "Microsoft Corporation"
+n2 value 0.76,3.2 blue hidden "Microsoft Corp"
+n3 value 0.76,5 blue hidden "MSFT"
+f1 cells 1.38,1 grey hidden "fact1" side=46 tall=26
+f2 cells 1.38,1.8 grey hidden "fact2" side=46 tall=26
+f3 cells 1.38,2.8 grey hidden "fact3" side=46 tall=26
+f4 cells 1.38,3.6 grey hidden "fact4" side=46 tall=26
+f5 cells 1.38,4.6 grey hidden "fact5" side=46 tall=26
+f6 cells 1.38,5.4 grey hidden "fact6" side=46 tall=26
+new files 0.79,6.4 h=32 beside "chunks"
+u user 0.65,7.5 h=34 "user"
+note text 1.14,7.5 ""
+
+> Chunks arrive one by one. Each brings a company name and two facts about it.
+quote Entity extraction requires one LLM call per chunk
+example 1 2 3 4 5 6 six facts, two for each name in this example
+show n1 from new
+show f1+f2 from new
+then link n1 f1+f2 ""
+then show n2 from new
+show f3+f4 from new
+then link n2 f3+f4 ""
+then show n3 from new
+show f5+f6 from new
+then link n3 f5+f6 ""
+
+> The same company now stands in the graph as 3 nodes, with 2 facts on each.
+quote are the same entity but may be treated as separate nodes
+paint n1+n2+n3 orange
+expect 3 n1+n2+n3 orange
+
+> A question lands on MSFT and follows its links. It gets 2 facts of 6.
+quote Poor deduplication fragments the graph
+hide new
+send u n3 "about MSFT?" gold
+then send n3 f5+f6
+then paint f5[0]+f6[0] green
+then set note "reached: 2 of 6"
+expect 2 f5+f6 green
+
+> Start again, before the graph is built: compare the three names.
+quote Apply entity normalization before graph construction
+set note ""
+paint f5[0]+f6[0] grey
+unlink n1 f1+f2
+unlink n2 f3+f4
+unlink n3 f5+f6
+then send n1 n2 "same?" gold
+send n3 n2 "same?" gold
+
+> The three names mean one company, so they become one node before the links.
+quote are the same entity but may be treated as separate nodes
+move n1 0.76,3.2
+move n3 0.76,3.2
+then hide n1+n3
+set n2 "Microsoft"
+paint n2 green
+
+> All 6 facts now hang on one node.
+quote Use a combination of string matching
+link n2 f1+f2+f3+f4+f5+f6 ""
+
+> The same question now reaches all 6 facts from that one node.
+quote degrades community detection
+send u n2 "about MSFT?" gold
+then send n2 f1+f2+f3+f4+f5+f6
+then paint f1[0]+f2[0]+f3[0]+f4[0]+f5[0]+f6[0] green
+then set note "reached: 6 of 6, before: 2 of 6"
+expect 6 f1+f2+f3+f4+f5+f6 green

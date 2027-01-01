@@ -530,6 +530,8 @@ if (!JWSAlgorithm.RS256.equals(jwt.getHeader().getAlgorithm())) {
 boolean valid = jwt.verify(verifier); // checks actual cryptographic signature
 ```
 
+<!-- clip token-says-do-not-check -->
+
 ### Refresh Token Rotation with Redis Blocklist
 
 This example deletes existing refresh keys. In production, rotate and revoke the family atomically.
@@ -809,6 +811,8 @@ tends to skip.
 The blocklist itself stays small because of the TTL rule above. At 5,000 revocations per hour
 with a 15-minute token lifetime, the blocklist holds at most about `5000/60 × 15 = 1,250` keys at that
 steady rate. Tokens revoked later in their lifetime expire sooner. A fixed 24-hour TTL instead holds about 120,000 keys at the same rate.
+
+<!-- clip revoked-list-empties-itself -->
 
 ### Passkey Registration and Verification with WebAuthn4J
 

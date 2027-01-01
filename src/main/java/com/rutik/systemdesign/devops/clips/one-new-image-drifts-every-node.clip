@@ -1,0 +1,68 @@
+# One new vendor image. Why do 30 clusters change?
+writer devops-z2
+page devops/case_studies/design_kubernetes_fleet_upgrade_program.md
+stage 3.6 44 10
+V user 3.6,14 purple h=30 "vendor"
+I1 cells 2.3,5 grey "v1" side=50 tall=30 "images"
+I2 cells 3.1,5 grey hidden "v2" side=50 tall=30
+l value 2.3,11 gold "latest"
+G1 cells 2.3,20 blue "_ _ _ _ _ _ _ _ _ _" side=30 tall=22
+G2 cells 2.3,23.5 blue "_ _ _ _ _ _ _ _ _ _" side=30 tall=22
+G3 cells 2.3,27 blue "_ _ _ _ _ _ _ _ _ _" side=30 tall=22 below "30 clusters"
+p text 2.3,31 "they ask for: latest"
+b bar 2.3,36 orange w=220 0/1800 "replacing" "0"
+o text 2.3,40 ""
+lg text 0.6,43 left "blue: runs v1, orange: replacing, green: runs v2"
+math 1800 / 10 = 180
+example 1 2 names of the two images
+example 0 the count at the start of the drawing
+
+> All 30 clusters ask for "latest", which names image v1.
+quote 30 Karpenter clusters (1,800 nodes) reference al2023@latest
+send G1 l
+expect 30 G1+G2+G3 blue
+
+> The vendor adds a new image, and the label moves. Your team did nothing.
+quote A new AMI lands on a Tuesday
+show I2
+then send V I2 "new" purple
+then move l 3.1,11
+
+> Each cluster sees old nodes and starts to replace 10% of them.
+quote the default budget lets 10% of nodes go at a time
+send G1 l "latest?" blue
+then send l G1 "v2" gold
+then paint G1[0..9]+G2[0..9]+G3[0..9] orange
+fill b 180/1800
+set b "180"
+
+> All at once: 180 nodes, with no test first. A bad image reaches everyone.
+quote 180 nodes are replaced fleet-wide with no wave, no soak and no gate
+expect 30 G1+G2+G3 orange
+
+> Start again. Now each cluster names one fixed version, v1.
+quote pin the alias
+paint G1[0..9]+G2[0..9]+G3[0..9] blue
+hide b
+hide I2
+move l 2.3,11
+then set p "they ask for: v1 (pinned)"
+
+> The vendor adds v2 again. The label moves, and no cluster changes.
+quote the AMI moves when the vendor says so
+show I2
+then send V I2 "new" purple
+then move l 3.1,11
+then send G1 I1 "v1?" blue
+expect 30 G1+G2+G3 blue
+
+> The team moves one cluster first, looks, and then moves the others.
+quote move it in the wave PR
+paint G1[0] orange
+set p "one cluster now asks for: v2"
+then paint G1[0] green
+then set p "it is healthy: now the others"
+then paint G1[0..9]+G2[0..9]+G3[0..9] green
+then set p "all 30 ask for: v2 (pinned)"
+set o "with latest: the vendor picked the day"
+expect 30 G1+G2+G3 green

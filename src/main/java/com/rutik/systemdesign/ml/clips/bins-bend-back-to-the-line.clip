@@ -1,0 +1,74 @@
+# Calibration: how does isotonic regression make a score honest?
+writer ml-z2
+page ml/case_studies/cross_cutting/model_calibration_and_thresholding.md
+stage 36 33 10
+example 1..5 the numbers of the groups, from low score to high
+example 0.25 0.52 0.7 0.85 0.93 the share that left in each of 5 groups of this drawing
+example 0.6 the score of one group of this drawing
+P plot 18,13 w=250 h=210 x=0..1 y=0..1 "score of the model" "share that really left"
+dg curve P grey "0,0 1,1"
+st curve P purple hidden "0,.25 .175,.25 .175,.52 .325,.52 .325,.70 .5,.70 .5,.85 .7,.85 .7,.93 1,.93"
+g0 curve P red hidden "0.1,0.1 0.1,0.25"
+g1 curve P red hidden "0.25,0.25 0.25,0.52"
+g2 curve P red hidden "0.4,0.4 0.4,0.7"
+g3 curve P red hidden "0.6,0.6 0.6,0.85"
+g4 curve P red hidden "0.8,0.8 0.8,0.93"
+h0 curve P green hidden "0.29,0.29 0.29,0.25"
+h1 curve P green hidden "0.48,0.48 0.48,0.52"
+h2 curve P green hidden "0.74,0.74 0.74,0.7"
+h3 curve P green hidden "0.81,0.81 0.81,0.85"
+h4 curve P green hidden "0.97,0.97 0.97,0.93"
+d0 dot P:0.1,0.25 blue "1"
+d1 dot P:0.25,0.52 blue "2"
+d2 dot P:0.4,0.7 blue "3"
+d3 dot P:0.6,0.85 blue "4"
+d4 dot P:0.8,0.93 blue "5"
+er value 18,28.5 red hidden "error 0.22"
+lg text 1.1,31.7 left "grey line: an honest score. dot: a group of users"
+
+> An honest score lies on the grey line: a score of 0.5 means half of them leave.
+quote Calibration measures probability quality (does the predicted probability mean what it says?)
+example 0.5 the middle of the score line
+expect 5 d0+d1+d2+d3+d4 blue
+
+> This model is off the line: it says 0.60, and far more of that group leave.
+quote consistently predicting 0.55 for events that happen 90% of the time
+paint d3 gold
+then set lg "gold dot: scored 0.60, but 0.85 of them left"
+
+> The gap of each group to the line is a red bar. Their average is 0.22.
+quote the initial LightGBM model has ECE 0.22 (severely miscalibrated)
+paint d3 blue
+then trace g0+g1+g2+g3+g4
+then show er
+set lg "red bar: gap between what it says and what happened"
+math 1.10 / 5 = 0.22
+example 0.15 0.27 0.30 0.25 0.13 1.10 the five gaps of this drawing and their sum
+
+> A step curve is fitted on users new to the model. It never goes down.
+quote isotonic regression on a 90-day holdout drops it to 0.04
+trace st
+set lg "purple: score in, rate seen out. From a 90-day holdout"
+
+> Each group slides sideways to about the rate that was seen. The error: 0.04.
+quote drops it to 0.04 without moving AUC
+hide g0+g1+g2+g3+g4
+set d0 ""
+set d1 ""
+set d2 ""
+set d3 ""
+set d4 ""
+set er ""
+move d0 P:0.29,0.25
+move d1 P:0.48,0.52
+move d2 P:0.74,0.7
+move d3 P:0.81,0.85
+move d4 P:0.97,0.93
+then set er "error 0.04"
+paint er green
+set lg "the gap that is left is too small to draw"
+
+> No group passed another, so the order is as good as before: AUC does not move.
+quote drops it to 0.04 without moving AUC
+hide st
+set lg "error before: 0.22, after: 0.04. Same order"

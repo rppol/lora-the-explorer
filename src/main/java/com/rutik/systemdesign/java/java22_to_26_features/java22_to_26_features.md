@@ -341,6 +341,8 @@ List<Integer> runningTotal =
 
 The five built-in factories on `java.util.stream.Gatherers` are `windowFixed`, `windowSliding`, `fold`, `scan`, and `mapConcurrent`.
 
+<!-- clip window-slides-over-the-stream -->
+
 **`mapConcurrent` is the one with a trap attached.** It maps each element on its own **virtual thread**, bounded by a concurrency limit, preserving encounter order:
 
 ```java

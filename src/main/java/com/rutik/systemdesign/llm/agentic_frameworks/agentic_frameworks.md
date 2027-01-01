@@ -701,6 +701,8 @@ because appending rather than replacing makes growth **unbounded**, and no finit
 survives an unbounded process. A capacity plan that reasons in multiples ("we have 83.3× room")
 is answering the wrong question when the failure mode is a leak.
 
+<!-- clip retry-appends-until-out-of-memory -->
+
 **Why `C` is the term that turns a small leak into an outage.** A single claim that grows to 40 MB can fit. At the same size, 200 concurrent claims need 8 GB for their state alone.
 
 ```python

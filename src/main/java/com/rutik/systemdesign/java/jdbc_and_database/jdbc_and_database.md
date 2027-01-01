@@ -16,7 +16,7 @@ This module covers raw JDBC (no ORM), which is the foundation that every framewo
 
 **Why it matters**: Connection pool exhaustion is one of the most common production incidents in Java services — all threads block waiting for a connection, service goes dark. ResultSet OOM from streaming a 10M row table without cursor streaming is another. Both are diagnosable and preventable with correct JDBC configuration.
 
-**Key insight**: `PreparedStatement` is not just about SQL injection — the database server parses and optimizes the query once and caches the query plan. Subsequent executions with different parameter values reuse the plan. For a query executed thousands of times per second, this is a significant throughput improvement.
+**Key insight**: `PreparedStatement` is not just about SQL injection — the database server can parse the query once and keep it for later executions with other parameter values. PostgreSQL still plans the first five executions of that server-side statement with their values, then may keep one generic plan and skip planning too. For a query executed thousands of times per second, this is a significant throughput improvement.
 
 ---
 
@@ -210,7 +210,7 @@ ResultSet rs = ps.executeQuery();
 //     plus prepStmtCacheSize / prepStmtCacheSqlLimit.
 // HikariCP deliberately does no statement caching of its own -- it is a
 // driver-level concern, so these are DataSource properties you pass through.
-// Once warm, 1000 calls/second reuse one parsed plan instead of paying 1000
+// Once warm, 1000 calls/second reuse one parsed statement instead of paying 1000
 // parse cycles. Two gotchas: a pool that recycles connections aggressively
 // (short maxLifetime) keeps resetting the per-connection cache, and an IN-list
 // whose placeholder count varies per call is a different statement text every
@@ -341,6 +341,8 @@ insert work, which batching cannot remove — that residual is the "DB processin
 The commit-every-batch line is a separate lever: it caps how much work a rollback has to
 undo and how long locks are held, at the cost of losing all-or-nothing semantics across the
 full 1,000 rows.
+
+<!-- clip fifth-run-gets-a-server-plan -->
 
 ### ResultSet Streaming — OOM Prevention
 
@@ -636,6 +638,8 @@ conn.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
 ### War Story 1: Connection pool exhaustion from unclosed connections
 A service using `try { Connection conn = ds.getConnection(); ... }` without closing in a `finally` block or `try-with-resources`. On any exception, the connection was never returned to the pool. After 30 minutes of occasional errors, the pool was exhausted (all 10 connections leaked) and the entire service hung. **Fix**: Always use `try-with-resources`: `try (Connection conn = ds.getConnection(); PreparedStatement ps = conn.prepareStatement(...)) { ... }` — both connection and statement are closed automatically.
 
+<!-- clip each-failed-request-keeps-a-connection -->
+
 ### War Story 2: `ResultSet` OOM on large table scan
 An analytics endpoint queried a 20M row table without `setFetchSize`. The JDBC driver (MySQL default) loaded ALL rows into the client-side result set in memory. The JVM heap was exhausted at 4GB and the service OOM'd. The query itself was only used by 1 admin user per day. **Fix**: MySQL streaming: `TYPE_FORWARD_ONLY + CONCUR_READ_ONLY + setFetchSize(Integer.MIN_VALUE)`.
 
@@ -667,12 +671,12 @@ A team set `maximumPoolSize=100`, reasoning from their *application* server's co
 **Q1: Why use `PreparedStatement` over `Statement`?**
 **Short:** PreparedStatement prevents SQL injection, enables plan caching, and handles type conversion safely.
 
-Three reasons: (1) SQL injection prevention — parameters are bound separately and never interpreted as SQL, so `' OR 1=1 --` is treated as a literal string value. (2) Server-side query plan caching — the DB parses and optimizes the parameterized query once and reuses the plan for all subsequent executions with different parameter values. For a query executed 1000 times/second, this saves 1000 parse cycles/second. (3) Type safety — `setString()`, `setInt()`, `setBigDecimal()` handle proper type conversion and escaping; string concatenation in `Statement` is error-prone.
+Three reasons: (1) SQL injection prevention — parameters are bound separately and never interpreted as SQL, so `' OR 1=1 --` is treated as a literal string value. (2) Server-side query plan caching — the DB can parse the parameterized query once and keep it for later executions with other parameter values. PostgreSQL still plans the first five executions of that server-side statement with their values, then may keep one generic plan and skip planning too. For a query executed 1000 times/second, this saves 1000 parse cycles/second. (3) Type safety — `setString()`, `setInt()`, `setBigDecimal()` handle proper type conversion and escaping; string concatenation in `Statement` is error-prone.
 
 **Q2: Does using `PreparedStatement` automatically give you a server-side cached query plan?**
 **Short:** No, server-side plan caching is a driver-specific setting, not a guarantee of PreparedStatement itself.
 
-No — a `PreparedStatement` is a client-side API object, and whether it ever becomes a server-side prepared statement is a driver setting. PostgreSQL's pgjdbc defaults `prepareThreshold` to 5, so the identical SQL text must execute five times on the *same physical connection* before the driver issues a `PREPARE`; below that it sends the query with inline parameters each time (still injection-safe, but re-planned). MySQL's Connector/J does not use server-side prepares at all unless `useServerPrepStmts=true`, and its client-side statement cache needs `cachePrepStmts=true` with `prepStmtCacheSize`. HikariCP does no statement caching of its own by design, so these are driver properties you pass through the `DataSource`. Two things silently defeat the cache: a short `maxLifetime` that recycles connections before they warm up, and dynamically built SQL such as an `IN (?,?,?)` list whose placeholder count varies per call, which is a distinct statement text every time. The injection-safety benefit of `PreparedStatement` is unconditional; the performance benefit is not.
+No — a `PreparedStatement` is a client-side API object, and whether it ever becomes a server-side prepared statement is a driver setting. PostgreSQL's pgjdbc defaults `prepareThreshold` to 5, so the identical SQL text must execute five times on the *same physical connection* before the driver issues a `PREPARE`, and the server then plans the first five executions of that prepared statement with their values before it may keep one generic plan; below the driver's threshold it sends an unnamed statement with bound parameters, which the server parses and plans each time (still injection-safe). MySQL's Connector/J does not use server-side prepares at all unless `useServerPrepStmts=true`, and its client-side statement cache needs `cachePrepStmts=true` with `prepStmtCacheSize`. HikariCP does no statement caching of its own by design, so these are driver properties you pass through the `DataSource`. Two things silently defeat the cache: a short `maxLifetime` that recycles connections before they warm up, and dynamically built SQL such as an `IN (?,?,?)` list whose placeholder count varies per call, which is a distinct statement text every time. The injection-safety benefit of `PreparedStatement` is unconditional; the performance benefit is not.
 
 **Q3: What is connection pool exhaustion and how do you detect it?**
 **Short:** Pool exhaustion happens when every connection is checked out, so new borrowers block until timeout.

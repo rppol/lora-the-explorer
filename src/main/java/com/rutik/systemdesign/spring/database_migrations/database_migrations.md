@@ -715,6 +715,8 @@ A payments team shipped `ALTER TABLE orders RENAME COLUMN customer_phone TO cust
 
 A staging environment ran `ddl-auto=update` "temporarily" during a hotfix. A developer renamed the entity field `amount` to `totalAmount`. Hibernate's `update` never renames, alters or drops a column; it only adds what is missing, so it created an empty `total_amount` column next to `amount`, which kept every historical value. New code read `total_amount` and got `NULL` for every existing invoice. Nobody noticed until a monthly reconciliation report flagged 1,140 invoices with zero totals six weeks later, and root-causing it took two days because there was no log of what had changed the schema, only the current state with two columns.
 
+<!-- clip renamed-field-grows-an-empty-column -->
+
 ### Pitfall 3: Checksum Mismatch Blocks a Release
 
 A developer "quickly fixed a typo" by hand-editing an already-deployed `V14__add_index_orders_customer_id.sql` instead of writing a new migration. The next `migrate()` against the shared staging database failed instantly with `Migration checksum mismatch for migration version 14`, blocking the entire release train for 45 minutes until the on-call engineer traced it to the edited file and reverted it in favor of a fresh `V25__` migration (Section 6.7).

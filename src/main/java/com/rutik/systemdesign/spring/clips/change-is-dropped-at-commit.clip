@@ -1,0 +1,75 @@
+# Why is a change lost in a read-only transaction?
+writer spring-z4
+page spring/spring_data_jpa/spring_data_jpa.md
+stage 3.6 31 10
+y text 1.5,2 "your code"
+k text 3.25,2 "@Transactional"
+O cells 1.5,9.5 blue "_" side=110 tall=32 below "the order object"
+cl text 1.5,14.5 "the kept copy"
+K cells 1.5,18 grey "_" side=110 tall=32
+D database 3.4,7.5 grey h=36 "database"
+rl text 3.4,14.5 "row of the order"
+R cells 3.4,18 grey "_" side=100 tall=32
+c value 2.45,5 gold hidden "commit"
+n text 0.57,23 left ""
+m text 0.57,25.5 left ""
+m2 text 0.57,28 left ""
+set R[0] "NEW"
+
+> A read-write transaction loads an order. Hibernate also keeps a copy of it.
+quote o.setStatus(OrderStatus.SHIPPED);   // flushed and committed
+send D O "load"
+then set O[0] "NEW"
+set K[0] "NEW"
+
+> The code sets SHIPPED on the object.
+quote o.setStatus(OrderStatus.SHIPPED)
+send y O "set"
+then set O[0] "SHIPPED"
+paint O[0] gold
+
+> At commit Hibernate compares the two and finds the change.
+quote // FIX: writes must run in a read-write transaction
+show c
+then move c 2.45,14
+then set n "commit: SHIPPED differs from NEW"
+paint O[0] orange
+paint K[0] orange
+
+> So it sends an UPDATE, and the row says SHIPPED.
+quote flushed and committed
+send O D "UPDATE"
+then set R[0] "SHIPPED"
+paint R[0] green
+expect 1 R green "SHIPPED"
+
+> Start again with readOnly = true. The code loads the order and sets SHIPPED.
+quote @Transactional(readOnly = true)
+set n ""
+set k "readOnly = true"
+set O[0] ""
+hide c+K+cl
+move c 2.45,5
+set R[0] "NEW"
+paint O[0] blue
+paint R[0] grey
+then send D O "load"
+then set O[0] "NEW"
+then send y O "set"
+then set O[0] "SHIPPED"
+paint O[0] gold
+
+> The commit comes, but there is no flush: nothing is compared or sent.
+quote Hibernate sets FlushMode.MANUAL; the dirty update is silently never flushed
+show c
+then move c 2.45,14
+then move c 2.45,19
+then set n "commit: no flush, so no UPDATE"
+
+> The object is dropped with its change. The row says NEW, with no error.
+quote change is lost on commit
+hide O
+set n "object gone, its change with it"
+set m "no UPDATE and no exception"
+set m2 "the row still says NEW (before: SHIPPED)"
+expect 1 R grey "NEW"

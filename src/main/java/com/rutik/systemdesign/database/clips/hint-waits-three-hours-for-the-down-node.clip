@@ -1,0 +1,114 @@
+# A node is down: who keeps the writes that it misses?
+writer nz-01
+page database/wide_column_databases/wide_column_databases.md
+stage 36 33 10
+example 1 2 4 the hours that node C is down in this drawing, and w1 to w5 are the writes
+example 5 the bar for the outage runs from 0 to 5 hours
+U user 2.5,6 blue h=28 beside "client"
+K server 14.5,6 grey h=28 beside "coordinator"
+A server 27,3 blue h=28 beside "A"
+B server 27,12 blue h=28 beside "B"
+C server 27,21 blue h=28 beside "C"
+a cells 28,8.2 blue "_ _ _ _" side=28 tall=18
+b cells 28,17.2 blue "_ _ _ _" side=28 tall=18
+c cells 28,26.2 blue "_ _ _ _" side=28 tall=18
+nt text 13,11.4 "notes for C"
+N cells 13,13.6 grey "_ _" side=28 tall=18
+w1a cells 14.5,9 green hidden "w1" side=26 tall=16
+w1b cells 14.5,9 green hidden "w1" side=26 tall=16
+w1c cells 14.5,9 green hidden "w1" side=26 tall=16
+w2a cells 14.5,9 green hidden "w2" side=26 tall=16
+w2b cells 14.5,9 green hidden "w2" side=26 tall=16
+h2 cells 14.5,9 gold hidden "w2" side=26 tall=16
+w3a cells 14.5,9 green hidden "w3" side=26 tall=16
+w3b cells 14.5,9 green hidden "w3" side=26 tall=16
+h3 cells 14.5,9 gold hidden "w3" side=26 tall=16
+w4a cells 14.5,9 green hidden "w4" side=26 tall=16
+w4b cells 14.5,9 green hidden "w4" side=26 tall=16
+w4c cells a[3] purple hidden "w4" side=26 tall=16
+bar bar 17,29 orange w=150 0 "C down for" ""
+lim text 16,31.4 "up to 3 h down: new notes for C"
+r text 2,19 left ""
+r2 text 2,21.4 left ""
+lg text 2,23.8 left "gold: note, purple: repair"
+
+> Each row is kept on three nodes. The coordinator sends a write to all three.
+quote RF=3, CL=QUORUM: 2 of 3 replicas remain
+send U K "w1" green
+then show w1a+w1b+w1c
+then move w1a a[0]
+move w1b b[0]
+move w1c c[0]
+expect 3 w1a+w1b+w1c green
+
+> C goes down. The next write still reaches A and B: 2 of 3 is enough.
+quote Reads and writes are served by the remaining 2 replicas
+fail C
+set C "down"
+then send U K "w2" green
+then show w2a+w2b
+then move w2a a[1]
+move w2b b[1]
+expect 2 w2a+w2b green
+
+> The coordinator keeps a note for C: a hint. C returns after 1 hour.
+quote coordinator stores "hints" for writes intended for the failed node
+show h2
+then move h2 N[0]
+then fill bar 1/5
+set bar "1 h"
+then heal C
+set C "back"
+then move h2 c[1]
+set lim "the note is sent to C"
+expect 1 h2 gold
+
+> Later C goes down again and stays down. At 2 hours a write gets a note.
+quote up to `max_hint_window: 3h` by default
+set lim "up to 3 h down: new notes for C"
+fill bar 0
+set bar ""
+fail C
+set C "down"
+then fill bar 2/5
+set bar "2 h"
+then send U K "w3" green
+then show w3a+w3b+h3
+then move w3a a[2]
+move w3b b[2]
+move h3 N[0]
+expect 1 h3 gold
+
+> After 3 hours the coordinator writes no more notes. w4 reaches only A and B.
+quote up to `max_hint_window: 3h` by default
+quote For an outage longer than the window, no new hints are stored
+then fill bar 3/5
+set bar "3 h"
+set lim "past 3 h: no new notes"
+then send U K "w4" green
+then show w4a+w4b
+then move w4a a[3]
+move w4b b[3]
+then set r "no note for w4"
+expect 1 h3 gold
+
+> C returns after 4 hours. The note for w3 arrives. Nobody noted w4.
+quote For an outage longer than the window, no new hints are stored
+fill bar 4/5
+set bar "4 h"
+then heal C
+set C "back"
+then move h3 c[2]
+then paint c[3] red
+set r "C has a hole: w4"
+expect 1 c red
+
+> A repair compares the copies and sends C the row that it misses.
+quote so run `nodetool repair` to resync the recovered node from neighboring replicas
+set r ""
+then show w4c
+then move w4c c[3]
+then paint c[3] blue
+set r "repaired: C has w1 to w4"
+set r2 "before repair: w4 was missing"
+expect 1 w4c purple

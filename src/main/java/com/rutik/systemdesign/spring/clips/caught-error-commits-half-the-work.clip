@@ -1,0 +1,84 @@
+# Why is half a transfer committed after a catch?
+writer spring-z6
+page spring/spring_transactions/spring_transactions.md
+stage 3.6 39 10
+A cells 0.9,7 blue "500" side=80 tall=32 "account A"
+B cells 3.5,7 blue "500" side=80 tall=32 "account B"
+T cells 2.2,18 grey "_" side=110 tall=40 "transfer()"
+m value 0.9,7 orange hidden "100"
+e value 3.5,7 red hidden "error"
+o value 2.2,18 green hidden "return"
+S gear 0.9,30 purple h=36 "Spring"
+n text 0.57,34 left ""
+k text 0.57,36.5 left ""
+example 500 100 400 900 1000 two balances of 500 and a transfer of 100
+
+> A transfer begins, and 100 leaves account A. Nothing is committed yet.
+quote accountService.debit(fromId, amount);
+show m
+then move m 1.95,18
+set A[0] "400"
+paint A[0] orange
+set n "orange: changed, not committed"
+
+> The step for account B throws an error.
+quote accountService.credit(toId, amount);  // throws InsufficientFundsException (checked)
+send T B "credit"
+then show e
+then move e 2.45,18
+
+> The catch block takes the error and only writes a log line.
+quote log.warn("Transfer failed: {}", e.getMessage());
+hide e
+set k "log: Transfer failed"
+
+> So the method ends in the normal way.
+quote exception swallowed
+hide m
+show o
+then move o 1.7,24
+
+> Spring sees a normal return at the exit, so it commits.
+quote Spring sees clean return
+move o 1.6,28
+then hide o
+send S A "commit" red
+then paint A[0] red
+set n "committed"
+
+> A has 100 less, and B got nothing.
+quote debit persisted, credit not
+set n "400 + 500 = 900 (before: 1000)"
+math 400 + 500 = 900
+math 500 + 500 = 1000
+paint B[0] red
+expect 1 A red "400"
+
+> Start again. One fix: the error leaves the method, with rollbackFor set.
+quote @Transactional(rollbackFor = InsufficientFundsException.class)
+set n ""
+set k "rollbackFor set for this error"
+set A[0] "500"
+paint A[0] blue
+paint B[0] blue
+then show m
+then move m 1.95,18
+set A[0] "400"
+paint A[0] orange
+then send T B "credit"
+then show e
+then move e 2.45,18
+then move e 1.6,28
+
+> Spring sees the error at the exit and rolls back. A has its 100 again.
+quote // exception now propagates
+send S A "rollback" green
+hide e
+then move m 0.9,7
+then hide m
+set A[0] "500"
+paint A[0] green
+set n "500 + 500 = 1000 (before: 900)"
+math 500 + 500 = 1000
+math 400 + 500 = 900
+expect 1 A green "500"

@@ -1,0 +1,97 @@
+# Two price changes: why do the database and search disagree?
+writer nz-01
+page database/polyglot_persistence_patterns/polyglot_persistence_patterns.md
+stage 36 31 10
+example 10 12 the two prices of this example
+P server 3,11 purple h=30 beside "app"
+D server 24,3 blue h=30 beside "database"
+S server 24,18 blue h=30 beside "search index"
+dv cells 27,7.5 grey "_" side=44 tall=22
+sv cells 27,22.5 grey "_" side=44 tall=22
+a1 cells 6,14.6 orange hidden "10" side=30 tall=20
+a2 cells 9.5,14.6 orange hidden "10" side=30 tall=20
+b1 cells 6,14.6 gold hidden "12" side=30 tall=20
+b2 cells 9.5,14.6 gold hidden "12" side=30 tall=20
+w1 cells 11,22 grey hidden "_" side=30 tall=20
+wc clock 8.2,19 gold hidden h=24
+wt text 11,25.2 ""
+lt text 16,28.4 hidden "database log, in commit order"
+L cells 16,26 grey hidden "_ _" side=34 tall=20
+l1 cells 27,7.5 orange hidden "10" side=30 tall=20
+l2 cells 27,7.5 gold hidden "12" side=30 tall=20
+m1 cells L[0] orange hidden "10" side=30 tall=20
+m2 cells L[1] gold hidden "12" side=30 tall=20
+r text 2,30.2 left ""
+
+> The app writes each price to two stores: the database and the search index.
+quote Both succeed but in different orders due to network retries
+send P D "write" purple
+send P S "write" purple
+expect 1 dv grey
+
+> First the price becomes 10. The database takes it. The search call must retry.
+quote Both succeed but in different orders due to network retries
+show a1+a2
+then move a1 27,7.5
+then set dv[0] "10"
+paint dv[0] orange
+then hide a1
+move a2 11,22
+show wc
+then set wt "waits for a retry"
+expect 1 dv orange "10"
+
+> Now the price becomes 12. It reaches the database and the search index at once.
+quote Both succeed but in different orders due to network retries
+show b1+b2
+then move b1 27,7.5
+move b2 27,22.5
+then hide b1+b2
+set dv[0] "12"
+paint dv[0] gold
+set sv[0] "12"
+paint sv[0] gold
+expect 1 sv gold "12"
+
+> The retry of 10 now lands in the search index and writes over 12.
+quote Both succeed but in different orders due to network retries
+set wt ""
+hide wc
+move a2 27,22.5
+then hide a2
+set sv[0] "10"
+paint sv[0] orange
+expect 1 sv orange "10"
+
+> Every call said ok. The database has 12, the search index 10, with no error.
+quote out-of-order updates
+send D P "ok" green
+send S P "ok" green
+then set r "database 12, search 10: they stay different"
+expect 1 dv gold "12"
+expect 1 sv orange "10"
+
+> One fix: the index reads the database log, which holds the changes in order.
+quote CDC (via Debezium) fixes all three by making Elasticsearch a downstream consumer of the database WAL
+quote The WAL is authoritative and ordered
+set r ""
+show L+lt+l1+l2
+then move l1 L[0]
+then move l2 L[1]
+expect 1 l1 orange "10"
+expect 1 l2 gold "12"
+
+> The index applies 10, then 12. Both stores end at 12.
+quote Elasticsearch only receives events after the DB transaction commits
+show m1+m2
+then move m1 27,22.5
+then set sv[0] "10"
+paint sv[0] orange
+then hide m1
+then move m2 27,22.5
+then set sv[0] "12"
+paint sv[0] gold
+then hide m2
+set r "both 12. before: database 12, search 10"
+expect 1 sv gold "12"
+expect 1 dv gold "12"

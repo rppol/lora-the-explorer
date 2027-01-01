@@ -1,0 +1,76 @@
+# Leaky bucket: a burst goes in, a steady stream comes out
+writer hld-z3
+page hld/rate_limiting/rate_limiting.md
+stage 36 24 10
+C users 5,4 blue h=32
+ct text 5,7 "callers"
+Q cells 17,12 grey "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=12 tall=34 "queue: room for 20"
+W cells 17,12 blue hidden "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=12 tall=34
+e text 21,21 "out: 5 a second"
+S server 32,21 green h=30
+in value 17,7.6 blue hidden "20 requests"
+r21 value 12,6.4 blue hidden "number 21"
+t text 12,18 ""
+z text 18,22.8 ""
+example 0 1 2 3 the seconds of the drain
+example 21 the next request after the 20 that the queue holds
+math 20 / 5 = 4
+
+> A queue holds 20 requests and lets 5 out each second, never faster.
+quote Queue<br/>capacity 20
+quote Leak rate<br/>5 req/sec
+send Q S
+expect 20 Q grey
+
+> 20 requests come at once. The queue takes them all and is now full.
+quote Bursty input<br/>20 req at once
+show in
+then hide in
+show W
+set t "0 s"
+expect 20 W blue
+
+> Number 21 comes. There is no room, so it is refused.
+quote Dropped<br/>overflow
+show r21 from C
+then
+then paint r21 red
+set r21 "refused"
+
+> Each second 5 leave from the front. The others wait in line.
+quote Water (requests) drains at a constant rate regardless of input.
+hide r21
+then paint W[0] gold
+paint W[15..19] green
+then hide W[15..19]
+send Q S "5" green
+then set t "1 s"
+then hide W[10..14]
+send Q S "5" green
+then set t "2 s"
+then hide W[5..9]
+send Q S "5" green
+then set t "3 s"
+expect 5 W
+
+> The last 5 leave. The last one waited 4 seconds.
+quote 5 requests/sec
+hide W[0..4]
+send Q S "5" green
+then set t "4 s"
+set z "waited 4 s for its turn"
+paint z gold
+
+> A slow trickle passes at once. A burst still leaves at 5 a second.
+quote output rate is constant and smooth
+set t ""
+set z ""
+paint W[19] blue
+show W[19]
+then hide W[19]
+send Q S "1" green
+then show W[19]
+then hide W[19]
+send Q S "1" green
+then set z "burst in, 5 a second out, extras refused"
+paint z green

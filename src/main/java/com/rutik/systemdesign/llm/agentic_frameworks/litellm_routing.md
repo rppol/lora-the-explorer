@@ -453,6 +453,8 @@ Each request's prompt is embedded; LiteLLM looks for cached prompts with cosine 
 **Short:** Cooldowns pull a deployment out of rotation once it crosses an error threshold within a window, sparing traffic from repeated failures.
 Cooldowns: when a deployment exceeds `allowed_fails` errors within a window, the router removes it from rotation for `cooldown_time` seconds (60s is the typical setting) and spreads traffic across the remaining deployments. Without cooldown, shuffle or latency-based strategies keep sending a fraction of traffic into the known-bad deployment, adding a full retry-plus-timeout cycle (up to 60s with this file's `timeout: 60`) to every unlucky request. Verify the behavior in staging by revoking one deployment's key and watching the router mark it unhealthy in the Prometheus metrics.
 
+<!-- clip cooldown-takes-the-bad-deployment-out -->
+
 **Q: How is LiteLLM Proxy deployed at scale?**
 **Short:** Stateless, horizontally scaled containers with shared state in Redis and persistent spend/audit logs in Postgres.
 Horizontally scaled stateless containers behind a load balancer. Shared state (cache, budgets, rate limits) in Redis. Persistent state (spend logs, audit trail) in Postgres. Typical deployment: 3-5 proxy replicas with auto-scaling, Redis primary+replica, Postgres with backups.

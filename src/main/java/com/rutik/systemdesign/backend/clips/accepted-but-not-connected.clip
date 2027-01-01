@@ -1,0 +1,61 @@
+# Gateway API: why does an accepted route answer 500?
+writer backend-z1
+page backend/api_gateway_patterns/gateway_api_and_modern_proxies.md
+stage 36 27 10
+kt text 18,1.6 "cluster"
+K logos:kubernetes 18,5.4 blue h=30
+rt text 6,7.2 "shop: route"
+R file-text 6,11 blue h=30
+pt text 28.5,7.2 "payments: pay-api"
+P server 29,11 blue h=30
+g cells 30,16.2 green hidden "from:shop" side=84 tall=20 below "ReferenceGrant"
+C user 4,20.5 blue h=30
+ct text 4,23.5 "client"
+G gear 18,20.5 blue h=30
+gt text 18,23.5 "gateway"
+s2 text 1,2.2 left ""
+s3 text 1,4 left ""
+s4 text 18,26 ""
+example 1 2 numbers of the two calls
+
+> Team shop has a route. It points at a service of another team: payments.
+quote The grant lives in the *target* namespace (`payments`), not the source
+send R P "points at" grey
+expect 0 g green
+
+> shop applies the route. The cluster accepts it and shows no error.
+quote The `HTTPRoute` applies without error
+send R K "apply" blue
+then send K R "accepted" green
+then set s2 "status: accepted"
+
+> A client calls. The gateway has no link to pay-api, so the answer is 500.
+quote the client sees a `500` or a connection failure
+send C G "order" blue
+then send G C "500" red
+
+> The gateway writes the reason into the route status: RefNotPermitted.
+quote a `ResolvedRefs` condition of `False` with a reason like `RefNotPermitted`
+send G R "RefNotPermitted" red
+then set s3 "status: RefNotPermitted"
+
+> Team payments adds a grant: routes from shop may use this service.
+quote the team that owns the backend is the one who must opt in
+show g
+
+> The gateway reads the grant and connects the route to pay-api.
+quote a cross-namespace `backendRef` (dashed) is inert until the target namespace's `ReferenceGrant` explicitly permits it
+send g G "ok" green
+then link G P
+set s3 "status: resolved"
+
+> The next call reaches pay-api, and the client gets its answer.
+quote explicitly permits it
+send C G "order" blue
+then send G P
+then send P G "ok" green
+then send G C "ok" green
+
+> Accepted does not mean connected. The team that owns the target must agree.
+quote check status conditions, not just whether the object was accepted
+set s4 "before the grant: 500. after: ok"

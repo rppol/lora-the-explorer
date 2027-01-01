@@ -389,6 +389,8 @@ def run_worker_pool(items: list[Any], num_workers: int = 4) -> None:
 # queue.PriorityQueue() — min-heap; items must be comparable tuples (priority, item)
 ```
 
+<!-- clip join-counts-done-calls-not-an-empty-queue -->
+
 Without `maxsize`, a producer that is faster than the workers fills the memory. With it, `put()` makes
 the producer wait. The clip shows another way to slow the sender: it does the job itself.
 

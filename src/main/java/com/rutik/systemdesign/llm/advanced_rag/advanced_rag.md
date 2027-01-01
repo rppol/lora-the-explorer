@@ -558,6 +558,8 @@ Effect: precision of sentence-level retrieval + context of paragraph-level chunk
 Best for: long documents with diverse content (technical manuals, research papers)
 ```
 
+<!-- clip sentence-hit-grows-to-window -->
+
 ### Contextual Retrieval — Repairing Chunks at Index Time
 
 Sentence-window retrieval repairs missing context at *query* time. Contextual Retrieval (Anthropic,
@@ -598,6 +600,8 @@ preprocessing cost at $1.02 per million document tokens. Without caching you pay
 for the whole document once per chunk. This is an ingestion-time cost with zero query-time
 latency, which makes it the cheapest of the advanced techniques in this section to run in
 production — and it composes with, rather than replaces, reranking and hybrid search.
+
+<!-- clip chunk-gets-its-context -->
 
 ### Fusion Retrieval + FLARE
 

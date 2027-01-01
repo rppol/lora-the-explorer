@@ -1,0 +1,75 @@
+# Two readers that both want to write: how to avoid a deadlock
+writer database-z1
+page database/concurrency_control_and_locking/concurrency_control_and_locking.md
+stage 36 31 10
+T1 gear 3.5,10 blue h=34 beside "T1"
+T2 gear 30.5,10 purple h=34 beside "T2"
+rt text 18,6 "one row"
+Row cells 18,10 grey "_" side=100 tall=40
+s1 cells 3.5,10 green hidden "S" side=30 tall=24
+s2 cells 30.5,10 green hidden "S" side=30 tall=24
+x1 cells 3.5,19 orange hidden "X?" side=34 tall=24
+x2 cells 30.5,19 orange hidden "X?" side=34 tall=24
+w1 clock 7,19 gold hidden h=24
+w2 clock 28,19 gold hidden h=24
+u1 cells 3.5,10 gold hidden "U" side=30 tall=24
+u2 cells 30.5,19 gold hidden "U?" side=34 tall=24
+X1 cells 16,10 orange hidden "X" side=30 tall=24
+r text 18,25 ""
+r2 text 18,28 ""
+
+> S is a read lock. T1 and T2 both read the row, and both get S.
+quote two transactions both take `S` on a row
+show s1+s2
+then move s1 16,10
+move s2 20,10
+expect 2 s1+s2 green
+
+> T1 now wants to write and asks for X. It must wait until T2 drops its S.
+quote each waits for the other to release its `S`
+show x1
+then move x1 12,14.5
+then show w1
+set r "T1 waits for T2"
+
+> T2 wants to write too and waits for T1. Neither can go on: a deadlock.
+quote a cycle with no victim-free exit
+show x2
+then move x2 24,14.5
+then show w2
+set r "T1 waits for T2, T2 waits for T1"
+then paint x1[0]+x2[0] red
+set r2 "deadlock: one must be aborted"
+
+> Start again with U, "I read and will write". Only one can hold it. T1 takes it.
+quote The `U` lock breaks the symmetry up front by being incompatible with itself
+set r ""
+set r2 ""
+hide x1+x2+w1+w2+s1+s2
+then show u1
+then move u1 16,10
+expect 1 u1 gold
+
+> T2 asks for U too. It waits now, before it holds any lock.
+quote so the second transaction blocks *before* it has acquired anything, where blocking is harmless
+show u2
+then move u2 25,14.5
+then show w2
+set r "T2 waits, with no lock in its hand"
+expect 1 u2 gold
+
+> T1 turns its U into X and writes. Nobody waits for T2, so there is no cycle.
+quote Blocks other `U` holders so two readers cannot both decide to upgrade
+set r ""
+hide u1
+then show X1
+set r "T1 writes with X"
+
+> T1 commits and drops its lock. T2 gets U and goes on.
+quote so the second transaction blocks *before* it has acquired anything
+set r ""
+hide X1+w2
+then move u2 20,10
+then set u2[0] "U"
+then set r "T2 goes on. no deadlock"
+expect 1 u2 gold

@@ -1,0 +1,74 @@
+# The call asks for set(Object). How does set(String) run?
+writer java-z4
+page java/generics_and_type_system/generics_and_type_system.md
+stage 3.6 38 10
+C cells 0.95,7 blue "caller" side=70 tall=28
+bt text 3.2,3 "class Box"
+B cells 3.2,7 grey "set(Object)" side=100 tall=30
+st text 3.2,18 "class StringBox"
+Br cells 3.2,22 purple hidden "set(Object)" side=100 tall=30
+bl text 1.5,22 ""
+S cells 3.2,29 grey "set(String)" side=100 tall=30
+F cells 3.2,34 grey "_" side=100 tall=26
+ft text 1.4,34 "value"
+v value 0.95,7 orange hidden "hello"
+w value 2.55,29 orange hidden "HELLO"
+s1 text 2.3,37 ""
+
+> StringBox has set(String). At run time, Box only has set(Object).
+quote class StringBox extends Box<String> {
+paint S[0] blue
+then paint B[0] blue
+set s1 "type erasure: Box's T became Object"
+expect 1 S blue "set(String)"
+
+> A caller holds the StringBox as a Box and calls set with "hello".
+quote So: Box<String> box = new StringBox(); box.set("hello");
+set s1 ""
+show v
+then move v 2.3,7
+
+> With no other method, Box's code would run. StringBox's code would not.
+quote this.value = v.toUpperCase();
+move v B
+then paint B[0] red
+then move v 2.1,11
+then move v 2.1,34
+then hide v
+set F[0] "hello"
+paint F[0] red
+set s1 "stored as hello: not upper case"
+expect 1 F red "hello"
+
+> So the compiler puts a bridge method, set(Object), into StringBox.
+quote Compiler generates bridge methods in StringBox:
+set F[0] ""
+paint F[0] grey
+paint B[0] blue
+set s1 ""
+then show Br
+set bl "bridge"
+
+> The same call now lands on the bridge.
+quote Calls bridge set(Object) -> casts to String -> calls actual set(String)
+move v 0.95,7
+then show v
+then move v 2.55,22
+
+> The bridge casts the argument to String and passes it on.
+quote synthetic void set(Object v) { this.set((String)v); }
+paint Br[0] green
+then set bl "bridge: (String) ok"
+then send Br S "set(String)"
+move v 2.55,29
+
+> set(String) runs and stores HELLO, although the caller asked for set(Object).
+quote this.value = v.toUpperCase();
+hide v
+then show w
+then move w 2.55,34
+then hide w
+set F[0] "HELLO"
+paint F[0] green
+set s1 "the bridge leads to set(String)"
+expect 1 F green "HELLO"

@@ -1,0 +1,67 @@
+# Gateway headers: who may set X-User-Id?
+writer backend-z1
+page backend/api_gateway_patterns/api_gateway_patterns.md
+stage 36 22.5 10
+C user 7,5 blue h=30
+G gear 18,5 blue h=30
+S server 29,5 blue h=30
+ct text 7,7.8 "client, user 7"
+gt text 18,7.8 "gateway"
+st text 29,7.8 "service"
+tk cells 7,10 blue hidden "token:user7" side=82 tall=20
+h cells 7,12.6 red hidden "X-User-Id:1" side=82 tall=20
+n cells 18,12.6 green hidden "X-User-Id:7" side=82 tall=20
+bin trash 14.5,17 grey hidden h=30
+bt text 12,19.6 ""
+r cells 29,15.4 grey hidden "_" side=96 tall=20
+s text 18,21.4 "the service trusts X-User-Id"
+example 7 1 user numbers of the example
+
+> User 7 sends a good token, and also a header that claims to be user 1.
+quote Strip client-supplied identity headers first, or a caller can forge X-User-Id
+show tk+h
+
+> A gateway that only passes headers on hands the lie to the service.
+quote never trust X-User-Id from the incoming request
+move tk 18,10
+move h 18,12.6
+then move tk 29,10
+move h 29,12.6
+then show r
+set r[0] "serves:user1"
+paint r[0] red
+
+> Start again. This gateway first removes X-User-Id from every request.
+quote strip X-User-Id and X-User-Roles from incoming external requests before JWT validation
+hide r+tk+h
+move tk 7,10
+move h 7,12.6
+then show tk+h
+then move tk 18,10
+move h 18,12.6
+then show bin
+then move h 10,17
+then set bt "the client's header is dropped"
+dim h
+
+> Then it checks the token. The token is signed, and it says: user 7.
+quote validates the JWT signature against the authorization server's JWKS public key
+set gt "gateway: token ok"
+paint gt green
+
+> It writes its own header from the token: X-User-Id: 7.
+quote re-set them from validated JWT claims
+show n
+then move tk 18,10
+
+> The service gets the header that the gateway wrote, and serves user 7.
+quote Downstream services trust these headers because they are inside the network
+hide h
+move n 29,12.6
+then show r
+set r[0] "serves:user7"
+paint r[0] green
+
+> Remove identity headers from outside, then write them from the checked token.
+quote re-populate them only from validated JWT claims.
+set s "it trusts the header, so only the gateway may set it"

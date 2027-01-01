@@ -374,6 +374,8 @@ def reduce(v: ViewState, e: dict[str, Any]) -> ViewState:
     return v
 ```
 
+<!-- clip lost-delta-until-the-snapshot -->
+
 Streamed tool arguments are JSON fragments. To draw a skeleton or progressively fill a card, close the open structures best-effort (this is exactly what the MCP Apps host is allowed to do for `tool-input-partial`). The result is for **display only**.
 
 ```python
@@ -500,6 +502,8 @@ Streaming adds one wrinkle: a child id may arrive in a later `updateComponents` 
 ```
 
 Suppose that the card also has a passenger stepper bound to `/outbound/pax`. Its `+` button writes that path locally and sends nothing. Only `confirm_booking` produces an `action` message, with its `context` paths resolved against the current data model. That is the property that makes generative forms cheap: edits cost zero model calls.
+
+<!-- clip edits-stay-local-until-confirm -->
 
 ### 6.5 Streaming Order and First Paint
 
@@ -687,6 +691,8 @@ if args and "amount" in args:
 if event["type"] == "TOOL_CALL_END":
     charge(ChargeArgs.model_validate_json(buffer).amount)
 ```
+
+<!-- clip partial-args-charge-the-wrong-amount -->
 
 ### 10.4 Delta Without a Resync Path
 

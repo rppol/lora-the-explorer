@@ -1,0 +1,144 @@
+# Errors skip close(): why does the whole service hang?
+writer java-z5
+page java/jdbc_and_database/jdbc_and_database.md
+stage 3.6 36 10
+example 1 2 3 the order of the steps in this drawing
+A app-window 2.3,4.2 blue h=28 "request" ""
+W cells 1.3,9.4 grey "_" side=34 tall=28 "work"
+X cells 3.3,9.4 grey "_" side=34 tall=28 "close()"
+et text 2.3,9.4 ""
+ot text 2.3,15.6 grey "outside, no owner"
+O cells 2.3,19 grey "_ _ _ _ _ _ _ _ _ _" side=30 tall=26
+P cells 2.3,25 grey "_ _ _ _ _ _ _ _ _ _" side=30 tall=26 "pool: 10 connections"
+h dot 3.9,4 blue hidden
+s1 text 2.3,30.4 ""
+s2 text 2.3,33 ""
+lg text 2.3,35 "blue: in use or free. red: lost. orange: waits"
+k0 cells P[0] blue "c" side=24 tall=20
+k1 cells P[1] blue "c" side=24 tall=20
+k2 cells P[2] blue "c" side=24 tall=20
+k3 cells P[3] blue "c" side=24 tall=20
+k4 cells P[4] blue "c" side=24 tall=20
+k5 cells P[5] blue "c" side=24 tall=20
+k6 cells P[6] blue "c" side=24 tall=20
+k7 cells P[7] blue "c" side=24 tall=20
+k8 cells P[8] blue "c" side=24 tall=20
+k9 cells P[9] blue "c" side=24 tall=20
+
+> A request takes a connection, works, and close() brings it back.
+quote without closing in a `finally` block or `try-with-resources`
+move k0 W[0]
+then move k0 X[0]
+then move k0 P[0]
+
+> The next request throws during the work, so it jumps over close().
+quote On any exception, the connection was never returned to the pool.
+move k0 W[0]
+then set et "error!"
+paint W[0] red
+then move k0 O[0]
+paint k0[0] red
+expect 1 k0 red
+
+> Good requests go on as before, but the pool now has only nine.
+quote the connection was never returned to the pool
+math 10 - 1 = 9
+set et ""
+paint W[0] grey
+then move k1 W[0]
+then move k1 X[0]
+then move k1 P[1]
+set s1 "in the pool: 9. lost: 1"
+expect 1 k0 red
+
+> More errors, and each one leaves one more connection outside.
+quote After 30 minutes of occasional errors
+math 10 - 4 = 6
+set s1 ""
+paint W[0] red
+set et "error!"
+then
+move k1 W[0]
+then move k1 O[1]
+paint k1[0] red
+then move k2 W[0]
+then move k2 O[2]
+paint k2[0] red
+then move k3 W[0]
+then move k3 O[3]
+paint k3[0] red
+then set s1 "in the pool: 6. lost: 4"
+expect 4 k0+k1+k2+k3 red
+
+> After 30 minutes of such errors, the last one is gone too.
+quote the pool was exhausted (all 10 connections leaked)
+set s1 ""
+move k4 W[0]
+then move k4 O[4]
+paint k4[0] red
+then move k5 W[0]
+then move k5 O[5]
+paint k5[0] red
+then move k6 W[0]
+then move k6 O[6]
+paint k6[0] red
+then move k7 W[0]
+then move k7 O[7]
+paint k7[0] red
+then move k8 W[0]
+then move k8 O[8]
+paint k8[0] red
+then move k9 W[0]
+then move k9 O[9]
+paint k9[0] red
+then set s1 "in the pool: 0. lost: 10"
+set et ""
+paint W[0] grey
+expect 10 k0+k1+k2+k3+k4+k5+k6+k7+k8+k9 red
+
+> A healthy request now waits for a connection that never comes.
+quote the entire service hung
+show h from A
+then move h 3.9,25
+then paint h orange
+paint A orange
+set s2 "the service hangs"
+
+> Start again with try-with-resources: the same error comes in the work.
+quote **Fix**: Always use `try-with-resources`
+hide h
+paint A blue
+set s1 ""
+set s2 ""
+move k0 P[0]
+paint k0[0] blue
+move k1 P[1]
+paint k1[0] blue
+move k2 P[2]
+paint k2[0] blue
+move k3 P[3]
+paint k3[0] blue
+move k4 P[4]
+paint k4[0] blue
+move k5 P[5]
+paint k5[0] blue
+move k6 P[6]
+paint k6[0] blue
+move k7 P[7]
+paint k7[0] blue
+move k8 P[8]
+paint k8[0] blue
+move k9 P[9]
+paint k9[0] blue
+then move k0 W[0]
+then paint W[0] red
+set et "error!"
+
+> close() still runs, so the connection goes back to the pool.
+quote both connection and statement are closed automatically
+move k0 X[0]
+then move k0 P[0]
+then set s1 "with try-with-resources: in the pool: 10"
+set s2 "without it: 0, and the service hangs"
+example 0 the pool of the first run at its end
+expect 10 k0+k1+k2+k3+k4+k5+k6+k7+k8+k9 blue

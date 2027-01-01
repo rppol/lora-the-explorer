@@ -1,0 +1,89 @@
+# Three threads change one balance. Where is the lock?
+writer java-z3
+page java/design_patterns_in_java/design_patterns_in_java.md
+stage 3.6 35 10
+example 10 20 30 60 three deposits and the balances that follow from them
+math 10 + 20 = 30
+math 30 + 30 = 60
+Fa cells 1,2.5 grey hidden "_" side=50 tall=26
+Fb cells 2.3,2.5 grey hidden "_" side=50 tall=26
+Fc cells 3.6,2.5 grey hidden "_" side=50 tall=26
+ft text 1.65,2.5 ""
+A cells 1,11 blue "callerA" side=66 tall=24
+B cells 2.3,11 blue "callerB" side=66 tall=24
+C cells 3.6,11 blue "callerC" side=66 tall=24
+Q cells 2.3,15 grey "_ _ _" side=56 tall=30 below "line of the owner"
+G gear 2.3,23 purple h=34
+gt text 3.1,23 left "owner thread"
+bal cells 2.3,28.5 gold "0" side=60 tall=28 "balance"
+da value 1,11 orange hidden "+10"
+db value 2.3,11 orange hidden "+20"
+dc value 3.6,11 orange hidden "+30"
+xa value 2.3,23 green hidden "10"
+xb value 2.3,23 green hidden "30"
+xc value 2.3,23 green hidden "60"
+s1 text 2.3,33 ""
+
+> One owner thread holds the balance. Three callers send a deposit to its line.
+quote a single owning thread executes the requests in arrival order
+show da
+then move da Q[0]
+then show db
+then move db Q[1]
+then show dc
+then move dc Q[2]
+
+> Each caller gets a Future at once, a ticket for the result, and goes on.
+quote decouple method INVOCATION from method EXECUTION. The caller gets a
+show Fa from A
+show Fb from B
+show Fc from C
+set ft "Future"
+
+> The owner takes the first deposit: the balance goes from 0 to 10.
+quote return owner.submit(() -> balance += amount);
+example 0 the balance before the first deposit
+move da G
+then hide da
+set bal[0] "10"
+
+> The 10 goes into the Future of caller A.
+quote public Future<Integer> deposit(int amount) {
+show xa
+then move xa 1,23
+then move xa Fa[0]
+then hide xa
+set Fa[0] "10"
+paint Fa[0] green
+
+> Then the second one, and only after it the third, in the order they came.
+quote executes the requests in arrival order
+move db G
+then hide db
+set bal[0] "30"
+then show xb
+then move xb 3.25,23
+then move xb 3.25,3
+then move xb Fb[0]
+then hide xb
+set Fb[0] "30"
+paint Fb[0] green
+then move dc G
+then hide dc
+set bal[0] "60"
+then show xc
+then move xc 3.6,23
+then move xc Fc[0]
+then hide xc
+set Fc[0] "60"
+paint Fc[0] green
+expect 1 bal gold "60"
+
+> B opens its Future: 30, the balance right after its own deposit.
+quote which confines the mutable state to that thread and removes locking entirely
+send B Fb "get()"
+then move xb Fb[0]
+then show xb
+then move xb 2.9,11
+then set s1 "only the owner touched the balance: no lock"
+expect 1 bal gold "60"

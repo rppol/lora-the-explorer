@@ -1,0 +1,81 @@
+# Why do session-ended events stop after a failover?
+writer spring-z6
+page spring/spring_session/spring_session.md
+stage 3.6 47 10
+A server 0.9,8 blue h=36 "app"
+F cells 0.9,17 grey "A B" side=38 tall=30 below "files"
+M logos:redis 3.3,6 h=36 "main"
+w1 cells 3.3,13 grey "off" side=90 tall=28 "events"
+s1 cells 3.3,19 grey "A B" side=45 tall=28
+P logos:redis 3.3,29 h=36 "replica"
+w2 cells 3.3,36 grey "off" side=90 tall=28 "events"
+s2 cells 3.3,42 grey "A B" side=45 tall=28
+e1 value 2.3,19 orange hidden "note"
+e2 value 2.3,42 orange hidden "note"
+n text 0.57,34 left ""
+m text 0.57,45.5 left ""
+
+> At startup the app turns expiry events on, in the main Redis only.
+quote The indexed repository runs this `CONFIG SET` itself at startup by default
+send A M "events on"
+then set w1[0] "on"
+paint w1[0] green
+
+> Session A ends. The main Redis sends a note, and the app drops A's files.
+quote your `@EventListener` for `SessionExpiredEvent`
+set s1[0] ""
+set s2[0] ""
+then show e1
+then move e1 2.3,13
+then send M A "A ended" orange
+hide e1
+then set F[0] ""
+
+> The main Redis dies.
+quote after a restart or a Sentinel failover
+fail M
+dim w1+s1
+
+> The replica takes over with the sessions, but its events are still off.
+quote A `CONFIG SET` is not persisted either
+send A P "use replica"
+then paint w2[0] red
+set n "no new CONFIG SET"
+
+> Session B ends there. Its data is gone, and the note stops at the switch.
+quote sessions still expire (TTL removes the data)
+set s2[1] ""
+then show e2
+then move e2 2.3,36
+
+> The app hears nothing, so the files of B are left behind.
+quote for `SessionExpiredEvent` never fires
+paint F[1] red
+set m "no event: B's files stay"
+expect 1 F[1] red
+
+> Start again with the setting in redis.conf, on both Redis servers.
+quote unless `redis.conf` carries them
+set n "redis.conf: events on"
+set m ""
+hide e2
+heal M
+show w1+s1
+set s1[1] "B"
+set s2[1] "B"
+paint F[1] grey
+set w2[0] "on"
+paint w2[0] green
+
+> The main dies again. B ends, the note passes, and the app drops B's files.
+quote Required for RedisIndexedSessionRepository to publish expired/deleted session events
+fail M
+dim w1+s1
+then send A P "use replica"
+then set s2[1] ""
+then show e2
+then move e2 2.3,36
+then send P A "B ended" orange
+hide e2
+then set F[1] ""
+set m "files cleaned (before: left behind)"

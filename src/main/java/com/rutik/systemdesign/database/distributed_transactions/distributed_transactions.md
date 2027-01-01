@@ -359,6 +359,8 @@ ANSI ones, arriving from a direction SQL isolation levels cannot defend against:
 The dirty read is the expensive one, because it can escape the system: a customer is
 emailed "order confirmed" off a state that is compensated thirty seconds later.
 
+<!-- clip half-done-saga-is-seen -->
+
 Because no database can help here, the fixes are application-level **countermeasures**.
 Get the lineage right, because it is a common interview mis-citation: the saga itself is
 Hector Garcia-Molina and Kenneth Salem, "Sagas", SIGMOD 1987, and that paper does *not*
@@ -592,6 +594,8 @@ central **timestamp oracle (TSO)**. The weakness it removes is the coordinator a
 failure domain; the weakness it keeps is the TSO as a central dependency. TiDB's transaction
 model is directly Percolator-derived.
 
+<!-- clip primary-lock-decides -->
+
 **Spanner (Google, 2012)** keeps 2PC but makes each participant a **Paxos group** rather than a
 single node. One of these groups is also the coordinator. That is the whole trick: classic 2PC blocks when
 one machine dies between the votes and the decision, and a Paxos group elects a new leader and continues. On top of that, Spanner
@@ -610,6 +614,8 @@ needed to say so. A reader that encounters a `STAGING` record runs the recovery 
 each listed write, mark the transaction `COMMITTED` if all succeeded and `ABORTED` if any is
 missing. That slow path only runs when the original coordinator died, so the common case costs
 one consensus round trip instead of two.
+
+<!-- clip parallel-commit-one-round -->
 
 **Calvin (Yale, 2012)** removes 2PC entirely by making execution **deterministic**. A sequencing
 layer establishes a single global order of transactions *before* anything executes; every replica

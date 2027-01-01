@@ -271,6 +271,8 @@ sequenceDiagram
 
 The application gets an immediate ack from cache; the database write happens later in an asynchronous batch, so throughput is high but a cache crash before flush loses data.
 
+<!-- clip write-back-loses-writes -->
+
 ### Cache Stampede (Thundering Herd)
 
 ```mermaid
@@ -801,6 +803,8 @@ private boolean shouldEarlyRefresh(CachedFeed c) {
 ```
 
 **What the formula is telling you.** "Roll a random number on every read; the closer the entry is to expiring, the more likely that roll says refresh me now — so the key gets rebuilt by one early reader before it ever expires, and there is never a moment where everyone misses at once."
+
+<!-- clip early-refresh-by-chance -->
 
 The reason `-log(random())` appears rather than a plain threshold is that a fixed "refresh in the last 5 seconds" rule just moves the stampede 5 seconds earlier — every reader in that window still fires. Drawing from `-log(uniform)` gives an unbounded tail: most rolls are small, a few are large, so refreshes scatter across a widening window instead of clustering at one instant.
 

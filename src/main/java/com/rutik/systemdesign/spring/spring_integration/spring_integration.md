@@ -398,6 +398,8 @@ second instance take the lock while the first is still running; renew long work 
 failover for minutes. In SI 7.1, `RedisLockRegistry` uses native Redis CAS/CAD commands for
 renew and release on Redis 8.4+ and falls back to Lua scripts on older servers.
 
+<!-- clip copy-flagged-but-still-handled -->
+
 ### 6.6 Error handling
 
 Each flow has an error channel; failures are wrapped in a `MessagingException` (which

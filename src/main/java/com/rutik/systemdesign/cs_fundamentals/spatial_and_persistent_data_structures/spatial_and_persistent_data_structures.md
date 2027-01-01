@@ -809,6 +809,8 @@ A team indexes 768-dimensional embeddings in a k-d tree and finds queries no fas
 
 Translating a query rectangle into one range `[z(min corner), z(max corner)]` returns everything along the curve between the corners, which on a Z-curve can include large regions far outside the rectangle. Decompose the rectangle into aligned cells and query each cell's range (or use a covering library), then refine.
 
+<!-- clip one-key-range-wanders-out-of-the-box -->
+
 ---
 
 ## 11. Technologies & Tools

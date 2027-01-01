@@ -186,6 +186,8 @@ xychart-beta
 The independent model promises half a minute per year at three replicas. With a 5% shared cause, the floor is 263 minutes, and no number of
 replicas goes below it.
 
+<!-- clip shared-cause-stops-all-copies -->
+
 ### 5.3 Capacity that survives the loss of a zone
 
 ```

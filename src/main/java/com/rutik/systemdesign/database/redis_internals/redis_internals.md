@@ -249,6 +249,8 @@ encoding and payload, then a trailing `backlen` giving its *own* total size, so 
 subtracts a self-describing length instead of reading a neighbour-describing one. Changing one
 element can never force a neighbour to change size.
 
+<!-- clip one-long-entry-moves-all -->
+
 **Why linear scan wins under ~128 entries — cache lines, not big-O.** A listpack lookup is O(n) and
 a hashtable lookup is O(1), and the listpack is still faster for small n:
 

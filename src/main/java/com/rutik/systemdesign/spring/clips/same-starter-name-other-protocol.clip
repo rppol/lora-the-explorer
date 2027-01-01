@@ -1,0 +1,95 @@
+# The service is UP, but nobody reads its queue. How?
+writer spring-z1
+page spring/case_studies/design_boot4_fleet_upgrade.md
+stage 36 34 10
+example 1 2 3 4 message numbers, chosen for this clip
+ct text 18,1.4 "health check"
+H cells 18,4.6 grey "_" side=110 tall=28
+at text 25,7.4 "the service"
+A cells 25,16 grey "_" side=190 tall=150
+w cells 25,10.8 green "web:ok" side=150 tall=28
+qt text 6,7.4 "RabbitMQ queue"
+Q cells 6,16 grey "_" side=80 tall=140
+rd cells 25,14 green "reader" side=150 tall=28
+hp cells 25,18 green "rabbit-check" side=150 tall=28
+sn text 25,25 "starter-amqp"
+ask value 18,4.6 blue hidden "ask"
+ok value 25,11 green hidden "ok"
+m1 value 6,11.8 orange hidden "msg 1"
+m2 value 6,15 orange hidden "msg 2"
+m3 value 6,18.2 orange hidden "msg 3"
+m4 value 6,21.2 orange hidden "msg 4"
+n text 6,25 ""
+lg text 1.2,27.4 left "green: present and fine, orange: a message"
+lg2 text 1.2,29.4 left "red: missing, blue: a health question"
+r text 1.2,31.8 left ""
+
+> Before the upgrade a reader takes messages from the queue. Health: UP.
+quote The application started, its health check was `UP`
+show m1
+then move m1 25,14
+then hide m1
+set H[0] "UP"
+paint H[0] green
+expect 1 H green
+
+> The app is upgraded, and the dependency keeps its name, starter-amqp.
+quote A RabbitMQ service kept `spring-boot-starter-amqp`.
+set sn "starter-amqp, on 4.2"
+set H[0] "?"
+paint H[0] grey
+expect 1 rd green "reader"
+
+> On 4.2 that name means AMQP 1.0: the app starts without a RabbitMQ reader.
+quote On 4.2 that name belongs to generic AMQP 1.0.
+set rd[0] "reader: missing"
+set hp[0] "rabbit-check: missing"
+paint rd[0] red
+paint hp[0] red
+expect 2 rd+hp red
+
+> The health check asks only what is there. No RabbitMQ part answers: UP.
+quote no RabbitMQ health indicator existed to say otherwise
+show ask
+then move ask 25,11
+then hide ask
+show ok
+then move ok 18,4.6
+then hide ok
+then set H[0] "UP"
+paint H[0] green
+expect 1 H green
+
+> Messages keep coming. Nobody takes one, the queue grows, the light stays green.
+quote The queue grew for 50 minutes, to 90,000 messages.
+move m1 6,11.8
+then show m1
+then show m2
+then show m3
+then show m4
+set n "queue: growing"
+expect 4 m1+m2+m3+m4 orange
+
+> In the scenario this went on for 50 minutes, up to 90,000 messages.
+quote The queue grew for 50 minutes, to 90,000 messages.
+set n "90,000 (4 drawn)"
+expect 1 H green
+
+> One fix: use spring-boot-starter-rabbitmq. The reader is back, the queue drains.
+quote spring-boot-starter-rabbitmq
+set sn "starter-rabbitmq"
+set rd[0] "reader"
+set hp[0] "rabbit-check"
+then paint rd[0] green
+paint hp[0] green
+then move m1 25,14
+then hide m1
+then move m2 25,14
+then hide m2
+then move m3 25,14
+then hide m3
+then move m4 25,14
+then hide m4
+set n "queue: empty"
+set r "before: UP with 90,000 messages waiting"
+expect 2 rd+hp green

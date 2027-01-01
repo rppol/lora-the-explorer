@@ -103,6 +103,8 @@ flowchart LR
     hr -->|"weight: 5"| v2(["order-service-v2<br/>canary"]):::store
 ```
 
+<!-- clip copy-goes-to-the-new-version -->
+
 Raising the canary weight is one field edit to the `HTTPRoute` object; the implementation's control plane reconciles it into the dataplane's routing table without a pod restart or a new deployment, the same config-only mechanic as the mesh-layer canary in [`service_mesh_and_service_discovery`](../service_mesh_and_service_discovery/service_mesh_and_service_discovery.md).
 
 **Inference-gateway routing decision, at the resource level**
@@ -212,6 +214,8 @@ spec:
 ```
 
 The grant lives in the *target* namespace (`payments`), not the source — the team that owns the backend is the one who must opt in, which is the opposite trust direction from an Ingress that reaches another namespace through an `ExternalName` Service, with no receiving-side consent at all. Omitting `to.name` would broaden the grant to any Service in `payments`, scoped only by kind; naming `pay-api` explicitly narrows it to one Service.
+
+<!-- clip accepted-but-not-connected -->
 
 ### 6.3 The broken → fixed pair: nginx-ingress annotations vs HTTPRoute
 

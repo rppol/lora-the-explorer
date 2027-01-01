@@ -1,0 +1,85 @@
+# Fan-out bus: one topic for the event, one publish
+writer hld-z3
+page hld/realtime_updates/realtime_updates.md
+stage 36 30 10
+P chat-circle 5,5.6 blue h=30
+pt text 6,8.4 "comment service"
+B broadcast 18,5.6 purple h=30
+bt text 18,1.6 "bus"
+g1 server 6,16 green h=30
+g2 server 18,16 green h=30
+g3 server 30,16 green h=30
+v1 device-mobile 3,24 blue h=26
+v2 device-mobile 9,24 blue h=26
+v3 device-mobile 15,24 blue h=26
+v4 device-mobile 21,24 blue h=26
+v5 device-mobile 27,24 blue h=26
+v6 device-mobile 33,24 blue h=26
+vt text 18,27 "3 gateways, 6 of 1,000,000 viewers"
+n value 29,5.6 gold hidden "1,000,000 publishes"
+example 0 1 2 3 the publishes counted so far
+example 3 6 three gateways and six viewers drawn out of all of them
+z text 18,29 ""
+
+> One new comment must reach 1,000,000 viewers through the gateways.
+quote A single comment posted by one viewer has to reach roughly a million open connections
+link B g1
+link B g2
+link B g3
+link g1 v1
+link g1 v2
+link g2 v3
+link g2 v4
+link g3 v5
+link g3 v6
+
+> With one topic per viewer, the service sends the comment again for each one.
+quote would require the producer to publish the same comment 1,000,000 times
+set n "0 publishes"
+show n
+send P B "copy 1" blue
+then set n "1 publish"
+then send P B "copy 2" blue
+then set n "2 publishes"
+then send P B "copy 3" blue
+then set n "3 publishes"
+
+> And on and on: one publish per viewer, 1,000,000 publishes for one comment.
+quote turning a single event into a million redundant publishes
+send P B "copy" blue
+then set n "1,000,000 publishes"
+paint n red
+
+> Start again: one topic for the event. Every gateway listens to that topic.
+quote instead of one topic-per-entity publish that every subscribed gateway fans out locally
+set n "0 publishes"
+paint n gold
+set z "one topic: the event"
+paint z blue
+set bt "bus: event topic"
+then send g1 B gold
+send g2 B gold
+send g3 B gold
+
+> Now the service publishes the comment once.
+quote the producer publishes once to a topic on a shared bus
+send P B "comment" blue
+then set n "1 publish"
+paint n green
+
+> The bus gives each gateway that listens one copy.
+quote subscribes and locally fans out to only the sockets it holds
+send B g1
+send B g2
+send B g3
+
+> Each gateway passes it on to its own viewers. The service did 1 publish.
+quote subscribes and locally fans out to only the sockets it holds
+send g1 v1
+send g1 v2
+send g2 v3
+send g2 v4
+send g3 v5
+send g3 v6
+then set z "1 publish, not 1,000,000"
+paint z green

@@ -1,0 +1,63 @@
+# Agent rules: when is a sentence in AGENTS.md too weak?
+writer llm-z2
+page llm/agent_harness_engineering/agent_harness_engineering.md
+stage 1 9.6 50
+file files 0.65,1.2 h=36 beside "AGENTS.md"
+rule value 1.22,1.2 gold hidden "no late imports"
+o1 value 0.74,2.5 grey hidden "other rules"
+o2 value 1.26,2.5 grey hidden "task notes"
+o3 value 1,3.1 grey hidden "tool output"
+ag robot 0.65,4.6 purple h=36 "agent"
+gate gate 0.9,6.6 blue h=40 hidden "check"
+per user 1.36,4.6 orange h=36 "person"
+bad value 0.65,5.7 red hidden "mistake"
+repo database 1.36,7.9 h=38 "code"
+m text 1,8.9 ""
+n text 1,9.4 ""
+
+> The agent makes a mistake in code. A person sees it and writes one line.
+example 1 the first session after the rule
+quote write it as prose first
+send ag repo "mistake" red
+then send repo per "sees it" red
+then send per file "one line" gold
+then show rule from file
+
+> The next session reads the line, and this time it works.
+quote Line in `AGENTS.md`
+send rule ag "read" blue
+then send ag repo "good" green
+then set m "1st session with the rule: fine"
+
+> In a long session other text buries the line, and the mistake slips through.
+quote Advisory. Model can ignore under long context
+set m ""
+show o1+o2+o3 from file
+then show bad from ag
+then move bad 0.88,7.9
+then send bad repo "slips in" red
+expect 1 bad red
+
+> This is the second time. So the rule moves from a text to a check that blocks.
+quote the *second* time the same failure appears, move it one row down
+hide bad+o1+o2+o3
+then move rule 0.9,7.75
+move bad 0.65,5.7
+show gate
+expect 1 rule gold
+
+> The next wrong change meets the check and cannot pass.
+quote Deterministic, runs in CI and pre-commit
+show bad from ag
+then move bad 0.65,6.6
+then paint gate red
+expect 1 bad red
+
+> The check sends a message back, and the repaired change goes through.
+quote Custom lint with remediation text
+send gate ag "fix this" red
+then hide bad
+then paint gate green
+then send ag gate "fixed" green
+then send gate repo "passes" green
+then set m "the line asked, the check enforces"

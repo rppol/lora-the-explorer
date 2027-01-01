@@ -1,0 +1,106 @@
+# Flash sale: first come, or drawn by lot
+writer hld-z5
+page hld/case_studies/design_flash_sale_ticketing.md
+stage 36 34 10
+h text 18,2 "red: program, blue: person"
+G cells 18,15 grey hidden "_ _ _ _ _ _ _ _ _ _" side=30 tall=30 
+P cells 18,15 grey hidden "_" side=330 tall=74 
+W bar 18,21.3 gold hidden w=140 0 "window" "open"
+Q cells 18,27 purple "_ _ _ _" side=44 tall=30 "4 seats"
+p1 dot 4.5,7 red
+p2 dot 7.5,7 red
+p3 dot 10.5,7 red
+h1 dot 13.5,7 blue
+h2 dot 16.5,7 blue
+h3 dot 19.5,7 blue
+h4 dot 22.5,7 blue
+h5 dot 25.5,7 blue
+h6 dot 28.5,7 blue
+h7 dot 31.5,7 blue
+gn text 18,18.6 hidden "line at the gate"
+z text 18,32 ""
+example 1 2 3 4 10 ten buyers and four seats are an example
+
+> Ten buyers want 4 seats. Three of them are programs.
+quote this design works hard
+expect 3 p1+p2+p3 red
+
+> The sale opens. The programs are there in a few ms, people come later.
+quote bots (they can react in milliseconds)
+show G+gn
+then move p1 G[0]
+move p2 G[1]
+move p3 G[2]
+then move h1 G[3]
+move h2 G[4]
+move h3 G[5]
+move h4 G[6]
+then move h5 G[7]
+move h6 G[8]
+move h7 G[9]
+
+> By order of arrival, programs take 3 of the 4 seats.
+quote FIFO rewards raw speed
+move p1 Q[0]
+then move p2 Q[1]
+then move p3 Q[2]
+then move h1 Q[3]
+set z "3 programs, 1 person"
+paint z red
+
+> Go back. Start again with one open pot and a time window.
+quote everyone who joins within a window is shuffled, then admitted in that random order
+set z ""
+hide G+gn
+move p1 4.5,7
+move p2 7.5,7
+move p3 10.5,7
+move h1 13.5,7
+move h2 16.5,7
+move h3 19.5,7
+move h4 22.5,7
+move h5 25.5,7
+move h6 28.5,7
+move h7 31.5,7
+then show P+W
+
+> All who come while the window is open drop into the pot, early or late.
+quote arriving one second after T+0 is exactly as good as arriving one second before it
+then move p1 5,13
+move p2 13,16.5
+move p3 22,13.5
+fill W 1/3
+then move h1 30,16
+move h2 8,16
+move h3 17,13
+move h4 27,13
+fill W 2/3
+then move h5 11.5,13.5
+move h6 24.5,16.8
+move h7 18.5,16
+fill W 1
+
+> The window closes. Only now is the pot shuffled into a random order.
+quote everyone who joins within a window is shuffled
+set W "closed"
+paint W red
+then move h4 3.5,15
+move h1 6.72,15
+move p2 9.94,15
+move h6 13.16,15
+move p1 16.38,15
+move h2 19.6,15
+move h7 22.82,15
+move h3 26.04,15
+move p3 29.26,15
+move h5 32.48,15
+
+> The first 4 get the seats: 1 program, by luck. Its speed gave it nothing.
+quote arriving one second after T+0 is exactly as good as arriving one second before it
+quote admitted in that random order
+move h4 Q[0]
+then move h1 Q[1]
+then move p2 Q[2]
+then move h6 Q[3]
+set z "by lot: 1 program, by arrival: 3"
+paint z green

@@ -395,6 +395,8 @@ port, require both authentication and TLS with client-cert auth.
 
 #### The firewall / port pitfall
 
+<!-- clip second-port-is-blocked -->
+
 The RMI connector uses **two** ports: the registry port you specify (9010) and a
 *separate* export port for the actual JMX data channel, which defaults to a
 **random ephemeral port**. Firewalls and container network policies open only the

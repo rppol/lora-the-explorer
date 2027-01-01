@@ -1,0 +1,68 @@
+# InnoDB: why does a search by email walk two trees?
+writer database-z2
+page database/mysql_innodb_internals/mysql_innodb_internals.md
+example 1 2 10 15 20 30 40 50 the keys of the page and the count of trees walked
+stage 36 37 10
+q text 18,2 "find the row of G@x.com"
+lt text 9,5 "index on email"
+rt text 27,5 "primary key index"
+R1 cells 9,10 purple "F@x.com" side=66 tall=24
+R2 cells 27,10 blue "20" side=40 tall=24
+A cells 4.6,19 purple "A@x.com|pk=10" side=70 tall=22
+G cells 13.4,19 purple "G@x.com|pk=30" side=70 tall=22
+L cells 22.3,19 blue "10 15 20" side=22 tall=24
+H cells 31.5,19 blue "30 40 50" side=22 tall=24
+link R1 A ""
+link R1 G ""
+link R2 L ""
+link R2 H ""
+m dot 9,7 orange hidden
+k cells 13.4,24 orange hidden "30" side=28 tall=22
+row cells 27,27 green hidden "id=30|name=…|email=G@x.com" side=116 tall=22
+n1 text 9,33 ""
+n2 text 27,33 ""
+g text 18,35.6 "orange: what the search carries"
+
+> Two trees: one sorted by email, one by id, the primary key. Only one has rows.
+quote InnoDB organizes all data in a clustered index (B+tree keyed on primary key)
+expect 2 R1+R2
+
+> Look for G@x.com. At the root it is past F@x.com, so the search goes right.
+quote Secondary Index (on email column):
+show m from q
+then move m 13.4,15.4
+
+> The email leaf holds only the primary key, 30. The row is not here.
+quote Leaf nodes contain PK value (not the full row)
+paint G[0,0]+G[1,0] orange
+then hide m
+show k from G
+set n1 "leaf: pk=30, no row"
+
+> So the search carries 30 to the second tree: at the root, 30 is past 20.
+quote Clustered index → get full row
+move k 27,7
+then paint G[0,0]+G[1,0] purple
+then move k 31.5,16
+
+> This leaf holds the full row. It took two walks, one down each tree.
+quote Leaf nodes contain FULL ROW DATA
+paint G[0,0]+G[1,0] purple
+paint H[0] orange
+then hide k
+show row from H
+set n2 "full row: 2 trees"
+expect 3 row
+
+> A query for only email and id is done at the first leaf: one tree.
+quote if not a covering index
+hide row
+paint H[0] blue
+set q "SELECT id, email of G@x.com"
+set n2 "full row: 2 trees"
+then show m from q
+then move m 13.4,15.4
+then hide m
+paint G[0,0]+G[1,0] green
+set n1 "email and id: 1 tree"
+set g "green: the answer is here"

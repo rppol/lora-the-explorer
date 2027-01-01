@@ -1,0 +1,116 @@
+# Why is a page with JOIN FETCH cut in the app?
+writer spring-z4
+page spring/spring_data_jpa/spring_data_jpa.md
+stage 3.6 41 10
+k text 0.57,1.5 left "3 orders: A has 3 lines, B and C have 2"
+jl text 2.3,4.5 "rows of the join, in the database"
+J cells 2.3,8 grey "A A A B B C C" side=40 tall=28
+ml text 2.3,12 "rows loaded into the app"
+M cells 2.3,15.5 grey "_ _ _ _ _ _ _" side=40 tall=28
+ol text 2.3,18.8 ""
+O cells 2.3,22 grey hidden "A B C" side=40 tall=28
+W1 cells 2.3,8 red hidden "D D D D D D D" side=40 tall=20
+W2 cells 2.3,8 red hidden "E E E E E E E" side=40 tall=20
+W3 cells 2.3,8 red hidden "F F F F F F F" side=40 tall=20
+u1 value O[0] blue hidden "id A"
+u2 value O[1] green hidden "id B"
+v1 value J[0] blue hidden "A"
+v2 value J[1] blue hidden "A"
+v3 value J[2] blue hidden "A"
+v4 value J[3] green hidden "B"
+v5 value J[4] green hidden "B"
+v6 value J[5] orange hidden "C"
+v7 value J[6] orange hidden "C"
+B bar 2.3,32 red w=110 0 "app memory" ""
+n text 0.57,28 left ""
+m text 0.57,36 left ""
+m2 text 0.57,38.5 left ""
+example 3 2 the three orders and their line counts
+
+> The join makes one row for each line: 7 rows for 3 orders.
+quote A join to a one-to-many multiplies rows
+math 3 + 2 + 2 = 7
+paint J[0..2] blue
+paint J[3..4] green
+paint J[5..6] orange
+expect 3 J blue "A"
+
+> A page of 2 orders with LIMIT 2 would take 2 rows: one order, a line short.
+quote a SQL `LIMIT` would cut off rows mid-collection and return incomplete entities
+show v1+v2
+then move v1 M[0]
+move v2 M[1]
+set n "LIMIT 2: only A, and 2 of its 3 lines"
+paint J[2] red
+
+> So Hibernate sends no limit, and all 7 rows come into the app.
+quote Hibernate cannot translate the limit to SQL once a collection fetch is in play
+set n ""
+paint J[2] blue
+show v3+v4+v5+v6+v7
+then move v3 M[2]
+move v4 M[3]
+move v5 M[4]
+move v6 M[5]
+move v7 M[6]
+then fill B 1/8
+expect 2 v6+v7 orange "C"
+
+> There it builds the orders and keeps 2 of them. C was loaded for nothing.
+quote Hibernate's defense is to fetch *all* matching rows and paginate *in memory*
+dim v6+v7
+set n "the page: A with 3 lines, B with 2"
+expect 3 v1+v2+v3 blue "A"
+
+> With a large table, all its rows come this way, and the memory fills up.
+quote which can load an enormous result set and OOM
+example 1 2 3 growing loads, no measured sizes
+show W1
+then move W1 2.3,19
+fill B 1/3
+then show W2
+then move W2 2.3,21.5
+fill B 2/3
+then show W3
+then move W3 2.3,24
+fill B 1
+set B "full"
+set m "out of memory"
+
+> Start again. One fix: first ask for just 2 order IDs, with a limit.
+quote first query the *root* ids with the limit (no fetch)
+set n ""
+set m ""
+fill B 0
+set B ""
+hide W1+W2+W3+v1+v2+v3+v4+v5+v6+v7
+move v1 J[0]
+move v2 J[1]
+move v3 J[2]
+move v4 J[3]
+move v5 J[4]
+set ol "orders table"
+show O
+then show u1+u2
+then move u1 M[0]
+move u2 M[1]
+then set n "query 1: LIMIT 2 on orders gives A, B"
+
+> Then load the lines of just these 2 orders: 5 rows, and nothing is cut.
+quote then fetch the full graph for those ids with `JOIN FETCH ... WHERE id IN :ids`
+math 3 + 2 = 5
+paint J[0..2] blue
+paint J[3..4] green
+set n "query 2: WHERE id IN (A, B)"
+move u1 J[0]
+move u2 J[3]
+then hide u1+u2
+show v1+v2+v3+v4+v5
+then move v1 M[0]
+move v2 M[1]
+move v3 M[2]
+move v4 M[3]
+move v5 M[4]
+then fill B 5/56
+set m2 "2 whole orders in 5 rows (before: 7)"
+expect 3 v1+v2+v3 blue "A"

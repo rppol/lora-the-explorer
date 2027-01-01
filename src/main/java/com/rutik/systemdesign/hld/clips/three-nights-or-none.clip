@@ -1,0 +1,68 @@
+# Hotel booking: three nights, all or none
+writer hld-z6
+page hld/case_studies/design_hotel_reservation.md
+stage 36 30 10
+h text 18,3 "free rooms for each night"
+d1 text 8,8 "Fri"
+d2 text 18,8 "Sat"
+d3 text 28,8 "Sun"
+a cells 8,11 blue "4" side=60 tall=34
+b cells 18,11 blue "2" side=60 tall=34
+c cells 28,11 blue "0" side=60 tall=34
+g dot 4,20 gold hidden
+gt text 10,22 hidden "guest: 3 nights"
+s text 18,25 ""
+z text 18,28 ""
+example 0 2 4 the free rooms of the example
+example 1 3 the counts after one room is taken
+
+> Three nights, three counters. Sunday has no room left.
+quote the per-night loop in `reserveRoom`
+expect 1 c blue "0"
+
+> A guest wants all three nights.
+quote A multi-night booking's atomic decrement
+show g+gt
+
+> The booking takes a Friday room: 4 becomes 3.
+quote Atomic, all-or-nothing decrement across every night of the stay.
+move g 8,15.5
+then set a[0] "3"
+paint a[0] gold
+
+> Then a Saturday room: 2 becomes 1.
+quote Atomic, all-or-nothing decrement across every night of the stay.
+move g 18,15.5
+then set b[0] "1"
+paint b[0] gold
+
+> Sunday is 0, so the booking fails here.
+quote a `SoldOutException` on night 3
+move g 28,15.5
+then paint c[0] red
+paint g red
+set s "no room on Sunday"
+
+> Stopping here would be wrong: two rooms gone, and nobody sleeps in them.
+quote prevents the "2 of 3 nights" failure mode
+paint a[0]+b[0] red
+then set s "2 rooms held for nobody"
+paint s red
+
+> Go back. One transaction undoes it: Saturday back to 2, Friday to 4.
+quote rolls back the decrements already applied to nights 1 and 2
+set s ""
+move g 18,15.5
+then set b[0] "2"
+paint b[0] blue
+then move g 8,15.5
+then set a[0] "4"
+paint a[0] blue
+
+> The guest hears "sold out", and the counters are as before.
+quote all-or-nothing transaction
+move g 4,20
+paint c[0] blue
+then set s "sold out"
+then set z "all nights, or none"
+paint z green

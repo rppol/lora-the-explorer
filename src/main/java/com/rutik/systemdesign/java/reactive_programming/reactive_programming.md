@@ -98,6 +98,8 @@ thousands of connections.
 | `onBackpressureLatest` | Keep only most recent | Live dashboards, price ticks |
 | `onBackpressureError` | Signal `IllegalStateException` | Fail-fast contracts |
 
+<!-- clip keep-only-the-newest-price -->
+
 ### 4.4 Scheduler Types
 
 | Scheduler | Backing | Use for |
@@ -279,6 +281,8 @@ Flux<Integer> hot = cold.share();        // a Flux, same as cold.publish().refCo
 // HOT with replay: cache(n) replays the last n items to late subscribers
 Flux<Integer> cached = cold.cache(2);    // new subscribers get last 2 emitted values
 ```
+
+<!-- clip late-reader-misses-the-start -->
 
 ### 6.3 The Blocking-Call Trap (most common production bug)
 

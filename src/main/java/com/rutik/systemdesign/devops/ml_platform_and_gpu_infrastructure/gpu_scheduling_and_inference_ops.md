@@ -97,7 +97,7 @@ Mechanism detail lives in the parent module; what matters *for scheduling* is wh
 | **MPS** | None — shared address space | Weak | Yes |
 | **Time-slicing** | **None** | **None** | Yes |
 
-An A100-80GB partitions as 7x `1g.10gb`, 3x `2g.20gb`, 2x `3g.40gb`, or 1x `7g.80gb`. Time-slicing is the one people reach for by default and the one that should never carry a multi-tenant production SLO: it is temporal interleaving with no isolation of any kind, so one tenant's OOM is everyone's OOM.
+An A100-80GB partitions as 7x `1g.10gb`, 3x `2g.20gb`, 2x `3g.40gb`, or 1x `7g.80gb`. Time-slicing is the one people reach for by default and the one that should never carry a multi-tenant production SLO: it is temporal interleaving with no isolation of any kind, so one tenant's memory use can make another tenant's allocation fail, and one crash can take down all of them.
 
 ### How inference requests are routed
 
@@ -733,7 +733,7 @@ Scale-to-zero is genuinely attractive on GPUs because idle capacity is the most 
 There are two levels and they solve different halves. Within a node, a Pod that asks for all eight GPUs of an HGX node gets one NVLink domain with no constraint, because a Pod runs on one node. For a part of the node, DRA expresses it: a `ResourceClaim` with `constraints[].matchAttribute: gpu.nvidia.com/partition4`, which NVIDIA's driver publishes when its `FabricManagerPartitioning` gate is on, so the scheduler will not return devices from two NVLink partitions. See [device_scheduling_and_dra](../kubernetes_scheduling_and_autoscaling/device_scheduling_and_dra.md). Across nodes, EC2's Instance Topology API surfaces as `topology.k8s.aws/network-node-layer-1/2/3` labels, and Kueue's topology-aware scheduling with `kueue.x-k8s.io/podset-required-topology` holds the job Pending until every Pod fits inside one block. The critical caveat is that Kueue's TAS does not account for DRA-allocated devices in its capacity math, so combining both mechanisms for one workload can produce placements that satisfy neither — pick one per workload class.
 
 **Q: What does MIG give you that time-slicing does not, and when does the difference matter?**
-**Short:** MIG provides hardware memory and fault isolation; time-slicing provides none, so one tenant's OOM takes down every co-located tenant.
+**Short:** MIG isolates memory and faults in hardware; time-slicing does not, so one tenant can fail another's allocation and a crash is shared.
 
 MIG partitions the card in hardware — an A100-80GB into 7x `1g.10gb`, 3x `2g.20gb`, 2x `3g.40gb` or 1x `7g.80gb` — giving each slice its own memory and fault domain. Time-slicing is temporal interleaving of the same undivided card: no memory isolation, no fault isolation, and no admission control on total allocation, so tenants can collectively over-commit memory and discover it at load time. MPS sits between them with spatial partitioning but a shared address space, making it acceptable only for mutually trusted processes. The difference matters the moment more than one tenant shares a card under an SLO: use MIG for multi-tenant inference, MPS for trusted co-located processes, and confine time-slicing to development and notebooks where a noisy neighbour is an annoyance rather than an incident.
 

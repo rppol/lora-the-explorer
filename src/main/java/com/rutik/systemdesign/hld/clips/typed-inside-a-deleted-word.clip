@@ -1,0 +1,84 @@
+# Shared editing: typing inside a word that is deleted
+writer hld-z5
+page hld/case_studies/design_google_docs.md
+stage 36 31 10
+ah text 7,3 "Alice's screen"
+aq cells 7,8 grey "quick" side=60 tall=30
+ab cells 11.6,8 grey "br" side=28 tall=30
+ao cells 14.8,8 grey "own" side=36 tall=30
+an cells 14.2,8 blue hidden "NEWWORD" side=80 tall=30
+aj cells 20,8 grey "jumps" side=60 tall=30
+as text 27,12 ""
+bh text 7,16 "Bob's screen"
+bq cells 7,21 grey "quick" side=60 tall=30
+bb cells 11.6,21 grey "br" side=28 tall=30
+bo cells 14.8,21 grey "own" side=36 tall=30
+bn cells 17.2,21 blue hidden "NEWWORD" side=80 tall=30
+bj cells 20,21 grey "jumps" side=60 tall=30
+bs text 8,25 ""
+z text 18,29 ""
+math 2 + 7 + 3 = 12
+
+> Alice and Bob see the same line: "quick brown jumps".
+quote Alice selected the word `brown` (position 20, length 5)
+expect 1 bj grey
+
+> Alice deletes "brown". At the same moment Bob types NEWWORD inside it.
+quote Bob's cursor was sitting *inside* that word and he typed `NEWWORD` at position 22
+paint ab[0]+ao[0] red
+then hide ab+ao
+set as "deletes at place 20"
+set bs "types at place 22"
+move bo 26,21
+move bj 31.2,21
+then show bn
+then move aj 13.2,8
+
+> Bob's word reaches Alice. Her rule: keep it, at the start of the gap.
+quote clamped to position 20 and preserved
+set as ""
+set bs ""
+then send bn aj "insert" blue
+then move aj 21.4,8
+then show an
+move an 14.2,8
+set as "keeps it at 20"
+set bs ""
+
+> Bob widens the delete to 12 letters. The screens differ, and no error shows.
+quote widened from 5 characters to 12, deleting `brNEWWORDown` outright
+send an bh "delete" red
+then paint bb[0]+bn[0]+bo[0] red
+set bs "deletes 12 letters"
+paint bs red
+then hide bb+bn+bo
+then move bj 13.2,21
+quote No error was thrown anywhere
+then set as "NEWWORD stays"
+set bs "NEWWORD is gone"
+set z "the screens no longer match"
+paint z red
+
+> Go back. Bob splits the delete in two parts: "br" and "own".
+quote the delete therefore has to **split into two ranges**
+set z ""
+set bs "delete: two parts"
+paint bs grey
+set as ""
+move bj 31.2,21
+then show bb+bn+bo
+then send an bh "2 parts" red
+paint bb[0]+bo[0] grey
+paint bn[0] blue
+then paint bb[0]+bo[0] red
+
+> Only those parts go, and NEWWORD stays. Both screens show the same text.
+quote concurrently inserted text is never swallowed by a concurrent delete
+hide bb+bo
+then move bn 14.2,21
+then move bj 21.4,21
+then set bs "NEWWORD stays"
+set as "NEWWORD stays"
+paint an[0]+bn[0] green
+set z "one rule on both sides"
+paint z green

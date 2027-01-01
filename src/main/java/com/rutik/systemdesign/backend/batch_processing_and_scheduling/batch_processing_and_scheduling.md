@@ -155,6 +155,8 @@ flowchart LR
 ```
 *The scheduler only proposes "run interval X". The claim against the run ledger decides whether this worker may run it. The commit is the single point where output becomes visible, and it also marks the ledger row, so success and output appear together. The freshness check reads the ledger, which is how a job that never started gets noticed.*
 
+<!-- clip new-day-appears-in-one-moment -->
+
 ### 5.2 The three clocks (visual intuition)
 
 ```

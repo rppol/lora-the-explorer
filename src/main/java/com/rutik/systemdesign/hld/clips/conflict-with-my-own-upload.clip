@@ -1,0 +1,78 @@
+# Offline notes: a lost answer turns into a conflict with yourself
+writer hld-z7
+page hld/case_studies/design_offline_first_notes_sync.md
+stage 3.6 40 10
+P phone 1.2,4.5 blue h=40 "phone" ""
+S database 3.4,4.5 purple h=36 "server" ""
+p cells 1.2,11.5 blue "milk" side=104 tall=24 "her note"
+s cells 3.4,11.5 purple "milk" side=104 tall=24 "stored note"
+pv text 1.2,16.8 "base: version 1"
+sv text 3.4,16.8 "version 1"
+C cells 1.2,23 red hidden "milk,eggs!" side=104 tall=24 "conflict copy"
+K cells 3.4,23 gold hidden "ok,v2" side=104 tall=24 "kept answer, batch 7"
+r text 2.3,32 ""
+example 1 7 the start version and the batch number of this drawing
+
+> Her phone and the server have the same note, at version 1.
+quote A user has one phone and no other device
+send S P "sync" green
+
+> She adds eggs. The phone sends the text, based on version 1. It is stored as 2.
+quote the phone sent version 2 of the note, and the server stored it
+set p[0] "milk,eggs"
+then send P S "base 1"
+then set s[0] "milk,eggs"
+set sv "version 2"
+
+> The answer is lost in a tunnel. She types one more character.
+quote The train entered a tunnel, and the response was lost. She typed one more character
+send S P "ok, v2" green lost
+then set p[0] "milk,eggs!"
+
+> The phone sends again with old base 1. The server has 2 and says: stale.
+quote The phone sent the note again with the old base, and the server said "stale"
+send P S "base 1"
+then paint pv red
+then send S P "stale" red
+
+> The phone pulls version 2, does not know it, and makes a conflict copy.
+quote found a version that it did not recognize, and merged it with the local text
+quote The app had a conflict with its own earlier upload
+send S P "version 2" purple
+then show C from p
+set r "she fights with her own text"
+paint r red
+
+> Start again. Now the server keeps its answer to the last batch.
+quote The fix is the `last_batch` row
+hide C
+set r ""
+set p[0] "milk"
+set s[0] "milk"
+set sv "version 1"
+paint pv grey
+then set p[0] "milk,eggs"
+then send P S "batch 7"
+then set s[0] "milk,eggs"
+set sv "version 2"
+show K from S
+then send S P "ok, v2" green lost
+then set p[0] "milk,eggs!"
+
+> The phone sends batch 7 once more. The server gives the kept answer again.
+quote The retry carries the same batch number, and the server repeats its first answer
+send P S "batch 7"
+then paint K[0] green
+then send S P "ok, v2" green
+then set pv "base: version 2"
+
+> Now the extra character goes out as a normal edit. No conflict.
+quote The phone then knows that version 2 is its own, moves the base forward, and sends the extra character as a normal edit
+send P S "base 2"
+then set s[0] "milk,eggs!"
+set sv "version 3"
+then send S P "ok, v3" green
+then set pv "base: version 3"
+set r "kept answer: no copy, before: 1 copy"
+paint r green
+math 2 + 1 = 3

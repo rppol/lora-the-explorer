@@ -852,6 +852,8 @@ management.endpoint.health.show-components=when_authorized
 management.endpoint.health.status.order=DOWN,OUT_OF_SERVICE,DEGRADED,UP,UNKNOWN
 ```
 
+<!-- clip degraded-dropped-from-the-roll-up -->
+
 ```yaml
 # deployment.yaml
 readinessProbe:

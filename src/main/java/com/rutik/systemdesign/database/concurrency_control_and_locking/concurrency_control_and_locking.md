@@ -67,6 +67,8 @@ The matrix looks like nine independent facts, but it collapses to a single rule:
 
 **Why `U` exists at all.** Without it, the classic upgrade deadlock is unavoidable: two transactions both take `S` on a row (compatible, both succeed), then both try to upgrade to `X`, and each waits for the other to release its `S` — a cycle with no victim-free exit. The `U` lock breaks the symmetry up front by being incompatible with itself, so the second transaction blocks *before* it has acquired anything, where blocking is harmless.
 
+<!-- clip update-lock-stops-upgrade -->
+
 ### MVCC Overview (PostgreSQL)
 
 ```

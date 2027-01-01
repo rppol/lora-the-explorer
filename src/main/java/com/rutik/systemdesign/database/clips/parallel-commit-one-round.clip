@@ -1,0 +1,65 @@
+# Parallel Commits: how does a commit take 1 round and not 2?
+writer database-z2
+page database/distributed_transactions/distributed_transactions.md
+stage 36 34 10
+example 0 1 2 two writes in this transaction
+U user 7,4 blue h=28 beside "client" ""
+C server 18,13 purple h=30 beside "coordinator" ""
+w1 cells 6,24 grey "_" side=104 tall=28
+w2 cells 18,24 grey "_" side=104 tall=28
+rc cells 30,24 grey "_" side=104 tall=28
+t1 text 6,27 "write 1"
+t2 text 18,27 "write 2"
+t3 text 30,27 "commit record"
+n text 28,4 "rounds: 0"
+k text 18,30.4 "each is safe when most of its copies have it"
+g text 18,32.8 "orange: on the way, green: safe"
+
+> Plain two-phase commit first sends the writes and waits until they are safe.
+quote Standard 2PC waits for all writes to replicate
+send C w1+w2
+then set w1[0]+w2[0] "sent"
+paint w1[0]+w2[0] orange
+then set w1[0]+w2[0] "safe"
+paint w1[0]+w2[0] green
+then send w1+w2 C "ok" green
+then set n "rounds: 1"
+
+> Only then it writes the commit record, and waits a second time.
+quote only then writes the commit record — two round trips, one after the other
+send C rc
+then set rc[0] "sent"
+paint rc[0] orange
+then set rc[0] "COMMITTED"
+paint rc[0] green
+then send rc C "ok" green
+then set n "rounds: 2"
+then send C U "done" green
+
+> Start again. The writes and a STAGING record go out at the same time.
+quote writes the transaction record in a **`STAGING`** state that lists every in-flight write key
+set w1[0]+w2[0]+rc[0] ""
+paint w1[0]+w2[0]+rc[0] grey
+set n "rounds: 0"
+then send C w1+w2+rc
+then set w1[0]+w2[0] "sent"
+set rc[0] "STAGING: 1, 2"
+paint w1[0]+w2[0]+rc[0] orange
+
+> All three are safe after one round of waiting.
+quote every listed write has achieved consensus
+paint w1[0]+w2[0]+rc[0] green
+then set w1[0]+w2[0] "safe"
+then send w1+w2+rc C "ok" green
+then set n "rounds: 1"
+expect 3 w1+w2+rc green
+
+> That is already the commit. The client gets its answer now.
+quote The transaction is **implicitly committed** the instant its record is `STAGING`
+send C U "done" green
+set n "rounds: 1, before: 2"
+
+> Later the record is marked COMMITTED. Nobody waited for that.
+quote mark the transaction `COMMITTED` if all succeeded
+send C rc "mark"
+then set rc[0] "COMMITTED"

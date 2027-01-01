@@ -1,0 +1,89 @@
+# Adagrad: why does a popular user id stop learning?
+writer nz-02
+page ml/case_studies/design_ads_click_prediction.md
+stage 36 31 10
+example 0 the sum starts empty
+h1 text 1.2,1.8 left "popular user id"
+s1 text 6,4 "sports"
+f1 text 30,4 "finance"
+u dot 6,6 blue
+G1 bar 20,9 orange w=160 0 "sum G" "small"
+k1 text 20,11.4 "step: large"
+h2 text 1.2,15 left "rare user id"
+s2 text 6,17.2 "sports"
+f2 text 30,17.2 "finance"
+v dot 6,19.2 purple
+G2 bar 20,22.2 orange w=160 0 "sum G" "small"
+k2 text 20,24.6 "step: large"
+x value 20,6 orange hidden "g²"
+y value 20,19.2 orange hidden "g²"
+lg text 1.2,27 left "blue, purple: where each id's embedding is"
+lg2 text 1.2,29 left "orange: the sum of squared gradients"
+r text 1.2,30.6 left ""
+
+> An embedding learns which ads a user likes. Each update moves it by a step.
+quote model unable to update popular user embeddings
+move u 8,6
+move v 8,19.2
+expect 1 u blue
+
+> Adagrad adds each squared gradient to a sum G. The popular id gets many.
+quote Adagrad's accumulated squared gradient
+show x
+then move x 20,9
+then hide x
+fill G1 1/3
+move u 9.6,6
+move x 20,6
+then show x
+then move x 20,9
+then hide x
+fill G1 2/3
+set k1 "step: smaller"
+move u 8.6,6
+move x 20,6
+then show x
+then move x 20,9
+then hide x
+fill G1 1
+set G1 "huge"
+set k1 "step: tiny"
+move u 9,6
+show y
+then move y 20,22.2
+then hide y
+fill G2 1/8
+expect 1 G1 orange "huge"
+
+> The step is lr / √G, and G never falls. After 90 days the popular rate is 1e-8.
+quote the effective LR decays monotonically forever
+quote After 90 days of continuous daily incremental training
+quote The effective learning rate for these features dropped to 1e-8
+set k1 "step: rate 1e-8"
+set k2 "step: still large"
+expect 1 k1
+
+> Both users turn to finance. The rare one follows. The popular one barely moves.
+quote whose interests shifted from "sports" to "finance"
+quote continued to receive sports ad recommendations for 3 weeks
+move v 30,19.2
+move u 9.4,6
+then set r "popular user: sports ads for 3 more weeks"
+expect 1 u blue
+
+> One fix: every 30 days, reset G, to a value from a recent window, not to zero.
+quote Reset the Adagrad accumulator on a schedule (every 30 days)
+fill G1 1/8
+set G1 "small"
+then set k1 "step: large again"
+set r ""
+expect 1 G1 orange "small"
+
+> Now the popular id moves too, and follows the new taste.
+quote warm-start the reset value from a recent window
+move u 18,6
+fill G1 1/4
+then move u 30,6
+fill G1 3/8
+set r "before the reset: rate 1e-8, sports ads for 3 weeks"
+expect 1 u blue

@@ -1,0 +1,68 @@
+# Percolator: which one write commits all three rows?
+writer database-z2
+page database/distributed_transactions/distributed_transactions.md
+stage 36 36 10
+example 1 2 3 three rows on three servers
+C user 18,2.4 purple h=28 beside "client" ""
+R user 20,29 blue h=28 beside hidden "reader" ""
+D1 database 6,12.4 blue h=30 "" ""
+D2 database 18,12.4 blue h=30 "" ""
+D3 database 30,12.4 blue h=30 "" ""
+r1 cells 6,20.8 grey "old" side=70 tall=26
+r2 cells 18,20.8 grey "old" side=70 tall=26
+r3 cells 30,20.8 grey "old" side=70 tall=26
+l1 lock 1.4000000000000004,16.6 gold h=22 hidden
+l2 lock 13.4,16.6 gold h=22 hidden
+l3 lock 25.4,16.6 gold h=22 hidden
+t1 text 7,16.6 "row 1"
+t2 text 19,16.6 "row 2"
+t3 text 31,16.6 "row 3"
+n text 18,34 ""
+
+> One transaction changes 3 rows on 3 servers. No server coordinates it.
+quote with no dedicated coordinator process at all
+expect 3 r1+r2+r3 grey "old"
+
+> The client locks each row and writes the new value. Row 1 is the primary.
+quote The client picks one of its writes as the **primary**; prewrite places a lock on every row
+send C D1+D2+D3 "lock"
+then show l1+l2+l3
+set r1[0]+r2[0]+r3[0] "old + new"
+set t1 "row 1: primary"
+set t2 "points to row 1"
+set t3 "points to row 1"
+
+> The commit is one write, on row 1. From this moment all 3 rows count as done.
+quote the commit point is a single atomic write of the primary's commit record
+send C D1 "commit" green
+then set r1[0] "new"
+paint r1[0] green
+hide l1
+
+> Then the client dies. Rows 2 and 3 still have their locks.
+quote Every other row's lock is cleaned up lazily
+fail C
+set C "dead"
+expect 2 l2+l3 gold
+
+> A reader wants row 2 and finds a lock. Did that write commit?
+quote a later reader that finds a secondary lock
+show R
+then send R r2 "read"
+then paint R orange
+
+> The lock points to row 1. The reader asks there: committed.
+quote walks to the primary to learn whether the transaction committed
+send R r1 "done?"
+then send r1 R "yes" green
+
+> So it cleans up row 2 and reads the new value. Row 3 waits for its reader.
+quote cleaned up lazily
+send R r2 "clean" green
+then set r2[0] "new"
+paint r2[0] green
+hide l2
+then send r2 R "new" green
+then paint R blue
+set n "1 write on row 1 committed all 3"
+expect 2 r1+r2 green "new"

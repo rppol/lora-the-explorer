@@ -1,0 +1,88 @@
+# A library calls basicConfig first. Why is the app's setup ignored?
+writer nz-02
+page python/stdlib_datetime_and_logging/stdlib_datetime_and_logging.md
+stage 36 36 10
+lt text 6,1.4 "library"
+at text 30,1.4 "your app"
+rt text 17,15.2 "root logger"
+vl text 7,9.6 "level"
+V cells 17,9.6 grey "WARNING" side=110 tall=24
+hl text 7,12.8 "handler"
+H cells 17,12.8 grey "none" side=110 tall=24
+L value 6,3.8 orange hidden "basicConfig()"
+A value 30,3.8 blue hidden "basicConfig()"
+A2 value 30,3.8 blue hidden "INFO: ready"
+E value 30,3.8 blue hidden "ERROR: disk full"
+ot text 18,17 "output"
+O cells 18,23.9 grey "_" side=300 tall=100
+N value 18,3.8 blue hidden "dictConfig: root"
+P value 17,12.8 orange hidden "ERROR:root:disk full"
+Q value 17,12.8 green hidden "{ ERROR, disk full }"
+lg text 1.2,31 left "orange: set by the library, blue: asked by the app"
+lg2 text 1.2,32.8 left "red: ignored or dropped, green: as the app wants"
+r text 1.2,34.8 left ""
+
+> The app imports a library. The library calls basicConfig() while it loads.
+quote it silently installs a `StreamHandler` on the root logger
+show L
+then move L 17,12.8
+then set H[0] "plain"
+paint H[0] orange
+hide L
+expect 1 H orange
+
+> Now the app calls basicConfig() with JSON and INFO. Root has a handler already.
+quote that call does nothing, because the root logger
+show A
+then move A 30,12.8
+expect 1 H orange
+
+> So the call does nothing, and no error says so. Level and format stay as before.
+quote So the format and the level of the application are ignored.
+paint A red
+set A "ignored"
+move A 30,6
+expect 1 A red
+
+> An INFO record is below WARNING: dropped, though the app asked for INFO.
+quote So the format and the level of the application are ignored.
+hide A
+show A2
+then move A2 30,9.6
+then paint A2 red
+set A2 "dropped"
+expect 1 A2 red
+
+> An error passes the level and gets printed, but in the plain format, not JSON.
+quote silently installs a `StreamHandler`
+hide A2
+show E
+then move E 30,12.8
+then hide E
+show P
+then move P 18,21.6
+expect 1 P orange
+
+> One fix in the app: dictConfig() with a "root" key replaces the handlers.
+quote `dictConfig()` with a `"root"` key replaces the handlers of the root logger and works
+show N
+then move N 17,12.8
+then set H[0] "JSON"
+paint H[0] green
+set V[0] "INFO"
+paint V[0] green
+hide N
+expect 1 H green
+
+> Now the same error comes out in the format of the app.
+quote replaces the handlers of the root logger and works
+set E "ERROR: disk full"
+move E 30,3.8
+then show E
+then move E 30,12.8
+then hide E
+then show Q
+then move Q 18,26.2
+expect 1 P orange
+set r "a library should only call getLogger(__name__)"
+expect 1 Q green

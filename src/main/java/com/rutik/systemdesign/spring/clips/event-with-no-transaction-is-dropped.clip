@@ -1,0 +1,69 @@
+# Why does a transaction listener sometimes never run?
+writer spring-z5
+page spring/spring_events_and_scheduling/spring_events_and_scheduling.md
+stage 3.6 30 10
+s gear 0.9,6 blue h=36 "service"
+j gear 0.9,16 grey hidden h=36 "job"
+G cells 2.2,11 gold "_" side=90 tall=34 "waits for commit"
+L server 3.5,11 purple h=36 "listener"
+e value 1.6,11 blue hidden "event"
+l value 3.5,18 green hidden "mail"
+t text 1.8,2 ""
+x value 2.2,20 red hidden "event"
+xl text 2.2,23 ""
+n text 0.57,26 left ""
+m text 0.57,28.5 left ""
+
+> An order is saved in a transaction, and the code publishes an event.
+quote defaults to `AFTER_COMMIT`
+set t "transaction open"
+then show e
+then move e 2.2,11
+expect 1 e blue "event"
+
+> The listener does not run yet. The event is held until the commit.
+quote binds to transaction lifecycle
+set n "held: waiting for the commit"
+
+> The commit comes, the listener runs, and a mail goes out.
+quote defaults to `AFTER_COMMIT`
+set n ""
+set t "committed"
+send s G "commit" green
+then move e 3.5,11
+then hide e
+then show l
+expect 1 l green "mail"
+
+> Now a job publishes the same event, with no transaction around it.
+quote from a test, a scheduled job, or a non-@Transactional service method
+hide l
+set t "no transaction"
+dim s
+show j
+move e 1.6,16
+then show e
+then move e 2.2,11
+
+> There is no commit to wait for, so the event is thrown away.
+quote If no transaction is active, the event is discarded
+hide e
+then show x from e
+set xl "thrown away"
+
+> No mail and no error. The publisher is not told.
+quote The event is silently discarded by default.
+set n "no listener run, no exception"
+
+> With fallbackExecution = true the listener runs at once in this case.
+quote add fallbackExecution = true to fire even without a transaction
+hide x
+set xl ""
+set n "fallbackExecution = true"
+move e 1.6,16
+then show e
+then move e 3.5,11
+then hide e
+then show l
+set m "mail goes out (before: event dropped)"
+expect 1 l green "mail"

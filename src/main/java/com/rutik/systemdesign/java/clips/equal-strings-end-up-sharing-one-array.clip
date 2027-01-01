@@ -1,0 +1,58 @@
+# Two equal strings: how does the collector keep only one array?
+writer java-z6
+page java/strings_and_text/strings_and_text.md
+stage 3.6 37 10
+example 1 2 the two String objects
+s cells 0.9,5 blue "s1" side=56 tall=30
+t cells 3.7,5 purple "s2" side=56 tall=30
+a cells 1.05,16 grey "a b c" side=28 tall=28 "array 1"
+b cells 3.55,16 grey "a b c" side=28 tall=28 "array 2"
+G gear 2.3,16 gold h=30 "collector" ""
+x cells a[1] blue hidden "abc" side=40 tall=24
+y cells a[1] purple hidden "abc" side=40 tall=24
+r text 2.3,28 ""
+r2 text 2.3,30.5 ""
+s1 text 2.3,33 ""
+s2 text 2.3,35.5 ""
+
+> Two String objects hold equal text, and each has an array of its own.
+quote System.out.println(s1 == s2);           // false
+link s a
+link t b
+
+> With -XX:+UseStringDeduplication the collector reads the first array.
+quote the collector automatically deduplicates the `byte[]` backing arrays of equal `String`s
+send G a "read" gold
+then send a G "abc" gold
+
+> Then it reads the second one and finds the same letters.
+quote replaces all but one of those arrays with a shared reference
+send G b "read" gold
+then send b G "abc" gold
+then set s1 "same letters"
+
+> It swings the link of s2 over to the first array.
+quote the collector automatically deduplicates the `byte[]` backing arrays
+set s1 ""
+unlink t b
+then link t a
+
+> Nothing points to array 2 now, so its memory is freed.
+quote replaces all but one of those arrays with a shared reference
+then dim b
+
+> equals() says yes as before: both read the same letters.
+quote Transparent; no code change needed
+show x+y
+then move x 1.9,23
+move y 2.7,23
+then paint x[0]+y[0] green
+set r "s1.equals(s2): true"
+
+> == compares the two objects, not the arrays, and still says no.
+quote the `String` object references remain separate
+send s t "==" blue
+then set r2 "s1 == s2: false"
+then set s1 "two objects, one array"
+set s2 "only intern() would give one object"
+quote Deduplication shares the backing `byte[]` between equal strings; interning shares the `String` object itself.

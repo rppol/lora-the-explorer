@@ -1,0 +1,101 @@
+# ReWOO: plan once, keep results out of the planner
+writer llm-z6
+page llm/agents_and_tool_use/plan_and_execute.md
+stage 3.6 4.15 100
+M robot 1.05,1.25 purple h=40 "model" ""
+T wrench 3.55,1.25 teal h=40 "tools" ""
+b bar 2.4,2.15 blue w=170 0 "it reads" "task"
+W desktop-tower 3.55,2.25 grey h=40 hidden "worker" ""
+p cells 1.4,2.5 grey "_|_|_" side=150 tall=28 hidden
+e cells 3.05,3.5 grey "_ _" side=95 tall=28 hidden
+le text 3.05,3.95 "evidence" hidden
+o text 2.22,2.78
+v value 3.55,1.25 teal hidden "result"
+S robot 1,4.35 purple h=34 hidden beside "solver" ""
+a text 2.8,4.45 ""
+
+> The common way, ReAct: after each tool call the result goes back to the model.
+example 1 2 3 step and box numbers of the example
+quote instead of being re-sent with a growing transcript on every step
+send M T "call 1"
+then send T M "result 1"
+then fill b 1/4
+set b "1 result"
+
+> So the model reads a longer text again at each step.
+example 1 2 3 step and box numbers of the example
+quote being re-sent with a growing transcript on every step
+example 2 3 results in the transcript of this example
+send M T "call 2"
+then send T M "result 2"
+then fill b 2/4
+set b "2 results"
+then send b M "read it all"
+
+> Start again with ReWOO. The planner plans once, and step 3 names #E1.
+example 1 2 3 step and box numbers of the example
+quote step 3 cites step 1's output as `#E1` rather than waiting for it
+set M "planner"
+hide b
+hide T
+then show p
+then show T+W
+send M p[0] "write"
+then set p[0] "step 1: search"
+set p[1] "step 2: search"
+set p[2] "step 3: use #E1"
+
+> A worker runs step 1. The result goes into box E1, not back to the planner.
+example 1 2 3 step and box numbers of the example
+quote executes each step against its tool and collects evidence
+show e+le
+then send p[0] W "step 1"
+then send W T "search"
+then show v from W
+then move v e[0]
+then hide v
+set e[0] "E1: result"
+paint e[0] teal
+
+> Step 2 runs the same way, and its result goes into box E2.
+example 1 2 3 step and box numbers of the example
+quote executes each step against its tool and collects evidence
+send p[1] W "step 2"
+then send W T "search"
+then show v from W
+then move v e[1]
+then hide v
+set e[1] "E2: result"
+paint e[1] teal
+
+> At step 3 the content of box E1 takes the place of the name.
+example 1 2 3 step and box numbers of the example
+quote using variable substitution to refer to results it has not seen
+send e[0] p[2] "E1" teal
+then set p[2] "use: result"
+then send o W "step 3"
+then send W T "search"
+
+> A solver reads the plan and the boxes once and writes the answer.
+example 1 2 3 step and box numbers of the example
+quote the Solver reads the
+quote plan paired with that evidence and writes the answer.
+show S
+then send p[2] S "plan"
+send e[0] S "E1"
+send e[1] S "E2"
+then set a "answer written"
+
+> The price: even if step 1 brought a surprise, the plan could not change.
+example 1 2 3 step and box numbers of the example
+quote a plan authored before any observation cannot adapt to
+set e[0] ""
+paint e[0] grey
+then send W T "search"
+then show v from W
+then move v e[0]
+then hide v
+set e[0] "E1: surprise"
+paint e[0] gold
+then set a "same plan. ReAct: reread all"
+

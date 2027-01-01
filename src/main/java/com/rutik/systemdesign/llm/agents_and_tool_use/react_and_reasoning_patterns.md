@@ -382,6 +382,8 @@ Now watch the same machinery at a weaker `p`, and then at a stronger one:
 
 **Why "no gain on factual lookup" falls straight out of this.** Every line above assumes chain errors are *independent* — different chains slip in different places. On a fact the model does not know, the errors are perfectly correlated: all `N` chains reproduce the same wrong fact, so effectively `p = 0` for that item and the tail sum is 0 no matter how large `N` gets. Voting cannot manufacture information; it only suppresses uncorrelated noise.
 
+<!-- clip five-chains-vote-and-a-shared-wrong-fact-still-wins -->
+
 **Reading the 5-of-7 rule.** With two possible answers and independent votes at `p = 0.7`, about 64.7% of cases reach a correct supermajority, 2.9% reach a wrong supermajority, and 32.4% reach neither and go to review.
 
 ### Scratchpad Prompting
@@ -598,6 +600,8 @@ def react_step(llm, prompt: str, tools: dict[str, Callable[[str], str]]) -> str:
         observation = f"ERROR: {type(exc).__name__}: {exc}"
     return f"{text}\nObservation: {observation}\n"
 ```
+
+<!-- clip stop-before-the-model-writes-its-own-observation -->
 
 With native function calling the same rule holds: the tool result block is written by your code,
 and an unknown tool name or a raised exception becomes an explicit error result.

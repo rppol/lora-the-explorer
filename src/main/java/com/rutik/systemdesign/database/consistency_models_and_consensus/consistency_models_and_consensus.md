@@ -319,6 +319,8 @@ A node cut off from the leader times out, increments its term, and starts an ele
 
 etcd's raft library exposes both as configuration options. Enable them together: PreVote alone lets a minority-side leader linger, and CheckQuorum alone does not stop term inflation.
 
+<!-- clip old-term-node-comes-back -->
+
 ### Flexible Paxos and Leaderless Consensus
 
 **Flexible Paxos** (Howard, Malkhi and Spiegelman, 2016) showed that majorities are stronger than needed. Paxos and Raft have two phases: phase 1 elects a leader (quorum `Q1`) and phase 2 replicates each entry (quorum `Q2`). Only quorums from different phases must intersect, so the requirement is `|Q1| + |Q2| > N`, not `2 x quorum > N`.
@@ -359,6 +361,8 @@ Properties: monotonically increasing, merge is commutative (A merge B = B merge 
   associative ((A merge B) merge C = A merge (B merge C)),
   and idempotent (A merge A = A)
 ```
+
+<!-- clip counter-merge-in-any-order -->
 
 **PN-Counter (Increment/Decrement)**:
 ```

@@ -181,6 +181,8 @@ flowchart LR
 
 The queue absorbs the burst up to its 20-request capacity; anything past that is dropped, while the leak rate drains it at a fixed 5 requests/sec regardless of how bursty the input was.
 
+<!-- clip queue-with-a-steady-drain -->
+
 #### Pseudocode
 
 ```python

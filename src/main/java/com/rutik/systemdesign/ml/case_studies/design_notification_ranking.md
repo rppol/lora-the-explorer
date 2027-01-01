@@ -391,6 +391,8 @@ The scorer needs features that describe the user's recent notification history, 
 
 Exponential decay keeps each counter to one float and one timestamp per user, so the state store stays small and the update is O(1) per event. Duolingo's reminder system (Yancey and Settles, KDD 2020) adds a **recovering-arm penalty**: a template's score drops right after the user sees it and recovers as the memory fades, with the form `s* = s - gamma * 0.5 ** (d / h)`, where `d` is the time since the user last saw that template and `h` is a half-life. The motivation in the paper is that new templates won A/B tests from novelty and then lost their effect, so the system must keep the selection varied for each user.
 
+<!-- clip seen-template-rests-then-returns -->
+
 ```python
 from __future__ import annotations
 
@@ -472,6 +474,8 @@ if __name__ == "__main__":
 ```
 
 Three pushes in the first 5 hours read as 1.61 a day later. The template score goes from 0.030 right after a send to 0.040 after 3 days and 0.0475 after 9 days, so the system rotates to other templates in between. The quiet-hours check at 20:00 UTC shows the bug: the broken check allows a send to a user in Kolkata at 01:30 local time, and the fixed check blocks it. A bug of this kind passes every offline metric, because the model never sees the clock rule. The first signal is a rise in disables in one region.
+
+<!-- clip quiet-hours-on-the-wrong-clock -->
 
 All of these features must be read **as of the decision time** when the training set is built. A decayed counter read at training time from the live store includes the sends that happened after the decision, which leaks the outcome (a user who opened gets fewer follow-up sends). The as-of join pattern is in [Feature Store and Point-in-Time Correctness](cross_cutting/feature_store_and_point_in_time_correctness.md).
 

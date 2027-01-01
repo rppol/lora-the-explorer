@@ -1,0 +1,105 @@
+# Prompt cache: a slow user pays for a new write on each call
+writer llm-z3
+page llm/agentic_frameworks/claude_agent_sdk.md
+stage 4 28 10
+app server 1,5 blue "app"
+C cells 3.6667,5 grey "_" side=96 tall=38 "cache"
+t bar 2.5556,13 gold w=140 0 "time left" ""
+P cells 2.4444,19 grey "_ _ _ _" side=58 tall=30 "price of each call (without a cache: 1)"
+l text 2.4444,25 ""
+example 5.5 the Sonnet model whose read price the page gives
+example 1 2 3 4 the numbers of the calls in this drawing
+
+> Call 1 sends the system prompt and caches it at 1.25 times the price.
+quote Cache-write price, $2.50 / M
+quote | `1.25 P` | Cache-write price
+send app C "write"
+then set C[0] "prompt"
+paint C[0] gold
+fill t 1
+set t "5 min"
+set P[0] "1.25"
+paint P[0] orange
+expect 1 P orange
+
+> Call 2 finds it soon and pays 0.05 (Sonnet 5.5). A read restarts the 5 minutes.
+quote | `0.05 P` | Cache-read price
+quote without the 5-minute TTL
+fill t 3/5
+set t "3 min"
+then send app C "read"
+then send C app "hit" green
+fill t 1
+set t "5 min"
+set P[1] "0.05"
+paint P[1] green
+expect 1 P green
+
+> More quick calls only read. The one dear write has paid off.
+quote caching it costs one premium copy plus `N-1` copies at a twentieth of the price
+send app C "read"
+then set P[2] "0.05"
+paint P[2] green
+then send app C "read"
+then set P[3] "0.05"
+paint P[3] green
+then set l "4 calls: 1.40 with the cache, 4 without"
+math 1.25 + 3 * 0.05 = 1.40
+expect 3 P green
+
+> Start again with a slow user: 20 minutes between calls. Call 1 writes.
+quote If a user's messages are spread 20 minutes apart
+set l ""
+set P[0..3] ""
+paint P[0..3] grey
+set C[0] ""
+paint C[0] grey
+fill t 0
+set t ""
+then send app C "write"
+then set C[0] "prompt"
+paint C[0] gold
+fill t 1
+set t "5 min"
+set P[0] "1.25"
+paint P[0] orange
+
+> After 5 minutes with no call, the prompt leaves the cache.
+quote silently assumes the prefix is still resident when call 2 arrives
+fill t 0
+set t "0 min"
+then set C[0] ""
+paint C[0] grey
+
+> At minute 20 call 2 finds nothing and pays 1.25 to write again.
+quote every call is a fresh write at 1.25×
+send app C "read"
+then send C app "miss" red
+then send app C "write"
+then set C[0] "prompt"
+paint C[0] gold
+fill t 1
+set t "5 min"
+set P[1] "1.25"
+paint P[1] orange
+expect 2 P orange
+
+> Every slow call does the same, so here the cache costs more than no cache.
+quote caching becomes a 25% *surcharge*
+fill t 0
+set t "0 min"
+set C[0] ""
+paint C[0] grey
+then send app C "read"
+then send C app "miss" red
+then send app C "write"
+then set C[0] "prompt"
+paint C[0] gold
+set P[2] "1.25"
+paint P[2] orange
+fill t 1
+set t "5 min"
+then set l "3 slow calls: 3.75 with the cache, 3 without"
+math 1.25 + 1.25 + 1.25 = 3.75
+example 0 5 the minutes left at the start and at the end
+expect 3 P orange

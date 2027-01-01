@@ -847,7 +847,7 @@ Ramp: 20% → 50% → 100% at 3-day intervals after significance confirmed
 **Runbook 1 — Stale streaming features (Flink consumer lag over 2 minutes):**
 Symptom: the lag alert fires, and the share of scored transactions with `spend_velocity_1h = 0` rises.
 Mitigation: while lag is over 5 minutes, lower the auto-block threshold from 0.85 to 0.70 automatically (§9 Failure 1), and scale out the Flink velocity job.
-Resolution: confirm Redis TTLs are window + 60 minutes so keys outlive the lag; backfill the affected windows before the next retrain uses them.
+Resolution: confirm the lag is back under 2 minutes and the feature timestamps are fresh; backfill the affected windows before the next retrain uses them.
 
 **Runbook 2 — Review queue overflow (arrivals over 2x normal):**
 Symptom: queue age over 4 hours; `fraction_in_review` above its 5% guardrail.
@@ -870,9 +870,9 @@ Resolution: add features that describe the vector, retrain with the attack-windo
 
 *The incidents below are illustrative composites of recurring failure patterns, not accounts of specific public incidents. The mechanisms and the remediations are real; the transaction counts, loss totals and time-to-detect figures are representative numbers chosen to make the magnitude concrete, and should not be quoted as measured public record.*
 
-### Failure 1: Redis Key Expiry During Peak Transaction Window
+### Failure 1: Stale Velocity Features During Peak Transaction Window
 
-**What failed:** On Black Friday, transaction volume spiked to 45K TPS (4.5x normal 10K TPS). The Flink streaming feature computation fell behind by 8 minutes — spend velocity features in Redis were stale. More critically, some Redis keys expired before Flink could refresh them: a card that had spent $2,000 in the last hour showed spend_velocity_1h=0 because the key had expired and Flink's write was delayed. The fraud model saw no velocity signal and approved 312 fraudulent transactions totaling $187K in 45 minutes.
+**What failed:** On Black Friday, transaction volume spiked to 45K TPS (4.5x normal 10K TPS). The Flink streaming feature computation fell behind by 8 minutes, so the spend velocity features in Redis missed the newest payments. A card that had spent $2,000 in the last 8 minutes still showed spend_velocity_1h=0, because Flink had not processed any of those payments. Nothing in the feature said that it was late: the scorer could not tell "no spend" from "not processed yet". The fraud model saw no velocity signal and approved 312 fraudulent transactions totaling $187K in 45 minutes.
 
 **Detection:** Chargebacks arrived 3 days later from card network. Real-time detection failed because the model's fraud score was low (velocity feature was zero). Post-hoc analysis correlated the window to Flink consumer lag. Time-to-detect: 3 days (via chargeback data), 45 minutes for Flink lag alert (but that alert was not actionable to fraud team).
 
@@ -880,7 +880,7 @@ Resolution: add features that describe the vector, retrain with the attack-windo
 1. Emergency manual blocklist: analyst added 890 card IDs that were flagged in the affected 45-minute window to the blocklist.
 2. Chargeback disputes filed with card networks for $187K.
 3. Flink parallelism increased from 8 to 32 workers specifically for spend velocity jobs; autoscaling enabled on Flink task managers.
-4. Redis TTL extended from window_size+10min to window_size+60min to provide buffer during consumer lag.
+4. Flink now writes the event time it has reached next to the features, and the scorer treats a feature older than 2 minutes as unknown, not as zero.
 
 **Prevention:** Added Kafka consumer lag as a feature-quality signal: if Flink lag > 5 minutes, automatically lower the auto-block threshold from 0.85 to 0.70, which blocks more, to compensate for stale features. Alert on lag > 2 minutes.
 

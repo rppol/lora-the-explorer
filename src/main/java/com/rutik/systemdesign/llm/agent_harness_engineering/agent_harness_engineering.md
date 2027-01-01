@@ -668,6 +668,8 @@ By the spec site's own figures, AGENTS.md is used by over 60,000 open-source pro
 
 The promotion rule: write it as prose first, and the *second* time the same failure appears, move it one row down.
 
+<!-- clip rule-moves-up-a-rung -->
+
 ### 8.2 One big instruction file vs a map
 
 | | One big `AGENTS.md` | Short map + `docs/` |
@@ -787,7 +789,9 @@ raise LintError(
     f"Move the needed code to '{layer}' or earlier, or pass a callable in from '{t_layer}'.")
 ```
 
-A bare "forbidden import" invites a lateral workaround (a function-local import, a re-export) that satisfies the check and defeats its purpose. Remediation text is cheap to write once and is read on every violation. It is the "positive prompt injection" Böckeler describes.
+A bare "forbidden import" invites a lateral workaround (an `importlib.import_module` call, a re-export) that satisfies the check and defeats its purpose. Remediation text is cheap to write once and is read on every violation. It is the "positive prompt injection" Böckeler describes.
+
+<!-- clip lint-message-names-the-way-out -->
 
 ### Pitfall (c): the rule that exists only as prose
 
@@ -887,6 +891,8 @@ Nightly task: scan for deviations, update QUALITY_SCORE.md, open small refactor 
 ```
 
 OpenAI's two example golden principles are exactly these. Paying debt "continuously in small increments" beats the Friday-afternoon clean-up that "didn't scale."
+
+<!-- clip one-bad-helper-becomes-five -->
 
 ### Pitfall (h): never re-testing the harness when the model changes
 

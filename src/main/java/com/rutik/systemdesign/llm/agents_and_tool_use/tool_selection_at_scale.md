@@ -210,6 +210,8 @@ of definitions, cut by over 85% with search enabled, and places the selection
 accuracy cliff at 30–50 available tools. OpenAI's Responses API exposes the same
 idea as a hosted `tool_search` tool.
 
+<!-- clip deferred-tool-loads-only-when-searched -->
+
 The catalogue-quality work is unchanged either way: namespacing (Principle 3),
 description quality (Principle 2) and version pinning (Principle 4) decide whether
 a *server-side* search finds the right tool exactly as they decide whether your

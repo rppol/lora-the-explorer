@@ -1,0 +1,82 @@
+# DynamoDB: can a Query see half of a transaction?
+writer database-z4
+page database/dynamodb_deep_dive/dynamodb_deep_dive.md
+stage 3.6 3.6 100
+example 1 2 3 three items in this drawing
+tx server 2.3,0.78 purple h=26 beside "transaction"
+I cells 2.3,1.65 grey "old old old" side=72 tall=28
+il text 2.3,2.05 "3 items, one partition key"
+Q cells 2.3,2.7 grey "_ _ _" side=72 tall=28
+ql text 2.3,3.1 "what the reader got"
+rn text 2.3,3.38 ""
+w1 cells 1.58,1.22 gold hidden "new" side=40 tall=20
+w2 cells 2.3,1.22 gold hidden "new" side=40 tall=20
+w3 cells 3.02,1.22 gold hidden "new" side=40 tall=20
+c1 cells I[0] gold hidden "new" side=50 tall=22
+c2 cells I[1] gold hidden "new" side=50 tall=22
+c3 cells I[2] grey hidden "old" side=50 tall=22
+
+> Three items hold old values. One transaction will change all three.
+quote Up to 100 actions on 100 distinct items
+show w1+w2+w3
+expect 3 I "old"
+
+> The transaction is accepted. Its writes reach the items one after another.
+quote see the transaction's writes **gradually**
+move w1 I[0]
+then hide w1
+set I[0] "new"
+paint I[0] gold
+then move w2 I[1]
+then hide w2
+set I[1] "new"
+paint I[1] gold
+expect 2 I "new"
+
+> A Query reads now. It gets new, new, old: a part of the transaction.
+quote So a `Query` that runs during a transaction can return some of its writes and not others
+set rn "Query"
+show c1+c2+c3
+then move c1 Q[0]
+move c2 Q[1]
+move c3 Q[2]
+then hide c1+c2+c3
+set Q[0] "new"
+set Q[1] "new"
+set Q[2] "old"
+paint Q[0..1] gold
+expect 2 Q "new"
+
+> Then the third write lands, and the items are all new.
+quote see the transaction's writes **gradually**
+move w3 I[2]
+then hide w3
+set I[2] "new"
+paint I[2] gold
+expect 3 I "new"
+
+> TransactGetItems never mixes the two. Here it gets all 3 new.
+quote A consumer that needs the whole transaction must read with `TransactGetItems`
+quote Another `TransactWriteItems` or `TransactGetItems` | Serializable
+set ql "Query: can get new, new, old"
+set rn "TransactGetItems: all old, or all new"
+set Q[0] ""
+set Q[1] ""
+set Q[2] ""
+paint Q[0..2] grey
+move c1 I[0]
+move c2 I[1]
+move c3 I[2]
+then show c1+c2
+paint c3[0] gold
+set c3[0] "new"
+show c3
+then move c1 Q[0]
+move c2 Q[1]
+move c3 Q[2]
+then hide c1+c2+c3
+set Q[0] "new"
+set Q[1] "new"
+set Q[2] "new"
+paint Q[0..2] gold
+expect 3 Q "new"

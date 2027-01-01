@@ -1,0 +1,103 @@
+# CUDA recursion: why do launches fail long before 24 levels?
+writer nz-02
+page cuda/dynamic_parallelism_and_advanced_kernels/dynamic_parallelism_and_advanced_kernels.md
+stage 36 32 10
+example 8 64 512 4,096 in this example every grid launches 8 child grids
+math 8 * 8 = 64
+math 8 * 64 = 512
+math 8 * 512 = 4,096
+math 8 + 64 = 72
+math 72 + 512 = 584
+math 2,048 - 584 = 1,464
+math 4,096 - 1,464 = 2,632
+example 0 1 2 3 4 levels counted from 0, and empty counts at the start
+example 24 one box for each level of the depth limit of the page
+h0 text 1.2,3 left "host launch"
+n1 text 1.2,7.6 left hidden "level 1 grids"
+n2 text 1.2,12.2 left hidden "level 2 grids"
+n3 text 1.2,16.8 left hidden "level 3 grids"
+n4 text 1.2,21.4 left hidden "level 4 grids"
+P cells 16,3 blue "1" side=100 tall=22
+L1 cells 16,7.6 blue hidden "8" side=100 tall=22
+L2 cells 16,12.2 blue hidden "64" side=100 tall=22
+L3 cells 16,16.8 blue hidden "512" side=100 tall=22
+L4 cells 16,21.4 blue hidden "4,096" side=100 tall=22
+L5 cells 16,21.4 blue hidden "1,464 2,632" side=55 tall=22
+K bar 17.5,27 blue w=160 0 "depth" "0 of 24"
+s1 value 16,7.6 gold hidden "8"
+s2 value 16,12.2 gold hidden "64"
+s3 value 16,16.8 gold hidden "512"
+s4 value 16,21.4 gold hidden "1,464"
+T bar 17.5,24.6 gold w=160 0 "launch pool" "0 of 2,048"
+lg text 1.2,29.2 left "gold: holds a slot, red: refused"
+r text 1.2,31 left ""
+
+> A grid on the GPU launches child grids. Each child takes a slot in one pool.
+quote holds a slot in the device runtime's launch pool for as long as the child
+show n1
+show L1 from P
+then fill K 1/24
+set K "1 of 24"
+then show s1
+then move s1 17.5,24.6
+then hide s1
+fill T 8/2048
+set T "8 of 2,048"
+paint L1[0] gold
+expect 1 L1 gold
+
+> Each of the 8 launches 8 more. A parent in flight keeps its slot.
+quote every grid still in flight holds a slot in the device runtime's fixed-size
+show n2
+show L2 from L1
+then fill K 2/24
+set K "2 of 24"
+then show s2
+then move s2 17.5,24.6
+then hide s2
+fill T 72/2048
+set T "72 of 2,048"
+paint L2[0] gold
+expect 1 L1 gold
+
+> One level more: 512 new grids. The pool counts every grid of every level.
+quote the device runtime tracks every launched
+show n3
+show L3 from L2
+then fill K 3/24
+set K "3 of 24"
+then show s3
+then move s3 17.5,24.6
+then hide s3
+fill T 584/2048
+set T "584 of 2,048"
+paint L3[0] gold
+expect 1 T gold "584 of 2,048"
+
+> Level 4 wants 4,096. Only 1,464 slots are free, so the pool is full.
+quote holding 2048 pending launches by default
+show n4
+show L4 from L3
+then fill K 4/24
+set K "4 of 24"
+then show s4
+then move s4 17.5,24.6
+then hide s4
+fill T 2048/2048
+set T "2,048 of 2,048"
+hide L4
+show L5
+paint L5[0] gold
+expect 1 T gold "2,048 of 2,048"
+
+> The other 2,632 launches fail. Unchecked, the error shows up later, oddly.
+quote overflowing the pool fails further launches with
+paint L5[1] red
+set r "error: cudaErrorLaunchPendingCountExceeded"
+expect 1 L5 red
+
+> The depth limit is far away: level 4 of 24. Width fills the pool first.
+quote so a recursion that fans out widely runs out of pool long before it runs out of depth
+set K "4 of 24, stuck"
+set r "stop it yourself with a size threshold"
+expect 1 K blue "4 of 24, stuck"

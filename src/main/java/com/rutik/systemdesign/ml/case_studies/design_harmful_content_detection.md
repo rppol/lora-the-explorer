@@ -581,6 +581,8 @@ stratified: true misses=43,632  mean est=42,629  90% of audits within [34,211, 5
 
 Both estimators centre on the truth; the stratified one narrows the range of daily estimates from ~26.8k to ~16.6k misses with the same 3,000 labels, which is the gain you would otherwise buy by labelling ~2.6x as many items uniformly (interval width scales with 1/√n). The real broken version is the one in §9 Pitfall 6: no audit at all, reporting "removed 10M items" with no denominator. Two operational rules: refresh the stratum boundaries when the model changes (a new model moves where misses live), and keep the audit labels out of the training set's evaluation slice, or the audit stops being independent of the thing it measures. Recall then follows as `caught / (caught + estimated misses)`.
 
+<!-- clip audit-looks-where-misses-hide -->
+
 ### 4.8 Behavioural Features and Point-in-Time Correctness
 
 Content alone misses coordinated abuse; account age, posting velocity, prior strikes and graph features (shared devices, shared payment instruments) carry much of the signal for spam and scams. These features change by the minute and are the classic leakage source in integrity training data: a training row for a post made at 10:00 must use the account's strike count *as of 10:00*, not the count after this very post was actioned at 10:05. Join behavioural features to labels with an as-of join on the post timestamp, and log the served feature vector at decision time so the retrain uses exactly what the router saw. The mechanics are in [Feature Store and Point-in-Time Correctness](cross_cutting/feature_store_and_point_in_time_correctness.md); the integrity-specific trap is that the label itself (the enforcement action) writes back into the features (strike count, account status), so a leak here teaches the model "accounts with a strike from this post are violators", which is circular.
@@ -641,6 +643,8 @@ expected-harm: harm prevented = 95.9% of the day's total
 ```
 
 FIFO prevents exactly the share of harm you would expect from reviewing a random quarter of the queue; ordering by expected harm prevents 96% of it with the same 50,000 decisions, because severity × reach is so concentrated that a small fraction of items carries most of the harm. The toy overstates the real gain in one way and understates it in another. It uses *true* reach, while production predicts it (virality models are noisy, so the real gain is lower); and it ignores time, while in production an item reviewed late has already been seen (so delaying high-reach items under FIFO is worse than shown). Two production rules follow: never let a priority queue starve low-priority items forever (age the priority, or reserve a slice of capacity for the oldest items so appeals and low-reach reports still get answered), and keep child-safety in its own queue with its own capacity, outside any formula that trades it against reach.
+
+<!-- clip harm-sorted-queue-beats-arrival-order -->
 
 ---
 

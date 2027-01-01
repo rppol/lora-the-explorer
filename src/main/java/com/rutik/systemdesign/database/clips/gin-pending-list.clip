@@ -1,0 +1,101 @@
+# GIN index: why do new entries wait in a side list?
+writer database-z1
+page database/indexing_deep_dive/indexing_deep_dive.md
+stage 36 37 10
+example 1 2 3 the documents of this drawing and the words in them
+h1 text 18,2 "main GIN index: word, then its documents"
+k1 text 5,5.5 "cat"
+k2 text 5,9 "dog"
+k3 text 5,12.5 "sun"
+I cells 20,9 grey "_ _|_ _|_ _" side=46 tall=30
+dt text 2,17 left "new document"
+d1 cells 10,19.6 orange hidden "cat dog sun" side=40 tall=22
+a1 cells 10,19.6 orange hidden "d1" side=30 tall=22
+a2 cells 10,19.6 orange hidden "d1" side=30 tall=22
+a3 cells 10,19.6 orange hidden "d1" side=30 tall=22
+pt text 2,23.4 left hidden "pending list, not sorted"
+P cells 18,27 grey hidden "_ _ _" side=70 tall=26
+p1 cells 7,19.6 purple hidden "d1" side=46 tall=20
+p2 cells 7,19.6 purple hidden "d2" side=46 tall=20
+p3 cells 7,19.6 purple hidden "d3" side=46 tall=20
+b2 cells 10,19.6 orange hidden "d2" side=30 tall=22
+b3 cells 10,19.6 orange hidden "d3" side=30 tall=22
+s user 32,21 blue hidden h=28
+sz bar 20,31.4 orange hidden w=140 0 "list size" ""
+r text 2,35 left ""
+
+> A GIN index lists, for each word, the documents that hold it.
+quote each row that changes must update the posting list for every element it contains
+expect 6 I grey
+
+> Without the list, one document with 3 words needs 3 changes in the index.
+quote For a JSONB document with 50 keys, an INSERT requires 50 GIN posting list updates
+show d1
+then show a1
+then move a1 I[0,0]
+then show a2
+then move a2 I[1,0]
+then show a3
+then move a3 I[2,0]
+then set r "3 words, 3 writes"
+expect 3 a1+a2+a3 orange
+
+> With fastupdate, the document goes to the pending list with one write.
+quote new entries go to an unsorted pending list rather than directly into the GIN structure
+hide a1+a2+a3
+set r ""
+hide d1
+show pt+P
+then show p1
+then move p1 P[0]
+set r "d1: 1 write"
+expect 1 p1 purple
+
+> d2, with "cat", and d3, with "sun", wait there too. The list is not sorted.
+quote `fastupdate=on` (default)
+show p2
+then move p2 P[1]
+then show p3
+then move p3 P[2]
+set r "3 documents, 3 writes"
+
+> A search must look in both places: the index and the pending list.
+quote reads must check both the main GIN and the pending list
+show s
+then send s I[2,1] "sun?" blue
+then send s P[2] "sun?" blue
+set r "a search reads both"
+
+> The list grows past its limit of 4MB. Then it is merged into the index.
+quote The list is merged into the main structure when it exceeds `gin_pending_list_limit` (default 4MB)
+hide s
+show sz
+then fill sz 1
+set sz "4MB"
+then set r "limit reached"
+
+> The merge adds all entries of one word at once, word after word.
+quote This batches the expensive sorting/merging
+set r ""
+move a1 P[0]
+move a2 P[0]
+move a3 P[0]
+move b2 P[1]
+move b3 P[2]
+then show a1+a2+a3+b2+b3
+then move a1 I[0,0]
+move b2 I[0,1]
+set r "cat gets d1 and d2"
+then move a2 I[1,0]
+set r "dog gets d1"
+then move a3 I[2,0]
+move b3 I[2,1]
+set r "sun gets d1 and d3"
+then hide p1+p2+p3
+fill sz 0
+set sz "empty"
+
+> The list is empty again. Writes stayed quick, at the price of slower reads.
+quote trading slower reads for much faster bursty inserts
+set r "quick writes, reads look in two places"
+expect 5 a1+a2+a3+b2+b3 orange

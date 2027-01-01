@@ -1,0 +1,80 @@
+# XtraBackup: how can a copy of a running database be consistent?
+writer database-z5
+page database/backup_recovery_and_disaster_recovery/backup_recovery_and_disaster_recovery.md
+stage 3.6 3.3 100
+example 8 9 10 12 14 log positions in this drawing
+example 1 2 3 three pages in this drawing
+dh text 1.6,0.72 "database pages"
+P cells 1.6,1.15 blue "10 8 9" side=52 tall=28
+lh text 3.45,1.25 "log"
+G cells 3.45,1.85 gold "_|_" side=46 tall=24
+ch text 1.6,2.15 "the copy"
+C cells 1.6,2.6 grey "_ _ _" side=52 tall=28
+m1 cells P[0] blue hidden "10" side=40 tall=22
+m2 cells P[1] blue hidden "8" side=40 tall=22
+m3 cells P[2] blue hidden "14" side=40 tall=22
+g1 cells G[0] gold hidden "12" side=36 tall=20
+g3 cells G[1] gold hidden "14" side=36 tall=20
+n text 2.3,3.2 ""
+lg text 2.3,3.55 "page number: position of its last change"
+
+> A backup starts while the database runs. The log is at position 10.
+quote copies InnoDB data files directly from disk
+quote while MySQL is running, without taking table locks
+set n "copy starts at log position 10"
+
+> Page 1 is copied. It is at 10.
+quote it copies InnoDB data files directly from disk
+set n ""
+show m1
+then move m1 C[0]
+then set C[0] "10"
+paint C[0] blue
+hide m1
+
+> The program goes on writing: page 1 gets change 12, page 3 gets change 14.
+quote while MySQL is running
+set P[0] "12"
+paint P[0] gold
+then set G[0,0] "12"
+then set P[2] "14"
+paint P[2] gold
+then set G[1,0] "14"
+
+> Then pages 2 and 3 are copied, at 8 and at 14.
+quote copies InnoDB data files directly from disk
+show m2
+then move m2 C[1]
+then set C[1] "8"
+paint C[1] blue
+hide m2
+then show m3
+then move m3 C[2]
+then set C[2] "14"
+paint C[2] blue
+hide m3
+
+> The copy holds 10, 8 and 14. The database was never in that state.
+quote It applies the InnoDB redo log during a `--prepare` phase to make the backup consistent
+paint C[0..2] red
+set n "page 1 is old, page 3 is new"
+
+> Prepare plays the log. Page 1 gets change 12. Page 3 already has 14: skip.
+quote apply redo log — makes it consistent
+set n ""
+show g1
+then move g1 C[0]
+then set C[0] "12"
+paint C[0] green
+hide g1
+then show g3
+then move g3 C[2]
+then hide g3
+paint C[2] green
+set n "14 was there already"
+
+> Now the copy matches the database at position 14. Page 2 had no change.
+quote to make the backup consistent
+set n "same as the database at position 14"
+paint C[1] green
+expect 3 C green

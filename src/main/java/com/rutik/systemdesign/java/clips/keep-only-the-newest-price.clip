@@ -1,0 +1,109 @@
+# Prices come faster than the reader. Which price does it get next?
+writer java-z5
+page java/reactive_programming/reactive_programming.md
+stage 3.6 37 10
+example 10 11 12 13 14 five prices as an example
+A gear 0.9,4 blue h=28 "source" ""
+Z app-window 3.6,4 blue h=28 "reader" ""
+R cells 3.6,11 grey "_" side=40 tall=28 "busy with"
+Q cells 2.3,18 grey "_ _ _ _" side=34 tall=28
+ql text 2.3,15.3 "      buffer      "
+L cells 2.3,18 grey hidden "_" side=34 tall=28
+X cells 2.3,25 grey "_ _ _" side=34 tall=28 "dropped"
+p0 cells 0.9,11 blue hidden "10" side=34 tall=24
+p1 cells 0.9,11 blue hidden "11" side=34 tall=24
+p2 cells 0.9,11 blue hidden "12" side=34 tall=24
+p3 cells 0.9,11 blue hidden "13" side=34 tall=24
+p4 cells 0.9,11 blue hidden "14" side=34 tall=24
+s1 text 2.3,30 ""
+s2 text 2.3,32.5 ""
+s3 text 2.3,35 ""
+
+> The source sends price 10, and the reader starts to work on it.
+quote `onBackpressureBuffer` | Queue (bounded/unbounded)
+show p0
+then move p0 R[0]
+then paint Z orange
+
+> With a buffer, the next four prices stand in line behind the busy reader.
+quote Queue (bounded/unbounded)
+show p1
+then move p1 Q[0]
+then show p2
+then move p2 Q[1]
+then show p3
+then move p3 Q[2]
+then show p4
+then move p4 Q[3]
+
+> The reader is free and gets 11, although 14 is already there.
+quote Bursty producer, can absorb
+hide p0
+paint Z blue
+then move p1 R[0]
+then set s1 "buffer: next is 11, an old price"
+
+> Start again with drop: a price that finds the reader busy is thrown away.
+quote `onBackpressureDrop` | Discard newest
+hide p1+p2+p3+p4
+set ql "no buffer"
+hide Q
+move p0 0.9,11
+move p1 0.9,11
+move p2 0.9,11
+move p3 0.9,11
+move p4 0.9,11
+then show p0
+then move p0 R[0]
+then paint Z orange
+then show p1
+then move p1 X[0]
+then show p2
+then move p2 X[1]
+then show p3
+then move p3 X[2]
+paint p1[0]+p2[0]+p3[0] red
+
+> The reader is free, has nothing, and must wait for the next price, 14.
+quote Metrics, lossy telemetry
+hide p0
+paint Z blue
+then
+then show p4
+then move p4 R[0]
+then set s2 "drop: next is 14, after a wait"
+
+> Start again with latest: one place holds the newest price for the reader.
+quote `onBackpressureLatest` | Keep only most recent
+hide p1+p2+p3+p4
+set ql "latest: one place"
+show L
+move p1 0.9,11
+move p2 0.9,11
+move p3 0.9,11
+move p4 0.9,11
+paint p1[0]+p2[0]+p3[0] blue
+then show p0
+then move p0 R[0]
+then paint Z orange
+then show p1
+then move p1 L[0]
+
+> Each newer price takes that place, and the older one falls away.
+quote Keep only most recent
+show p2
+then move p1 X[0]
+move p2 L[0]
+then paint p1[0] red
+then show p3
+then move p2 X[1]
+move p3 L[0]
+then paint p2[0] red
+expect 2 p1+p2 red
+
+> The reader is free and gets 13, the newest price, at once.
+quote Live dashboards, price ticks
+hide p0
+paint Z blue
+then move p3 R[0]
+then set s3 "latest: next is 13, the newest"

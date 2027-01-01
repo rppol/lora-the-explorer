@@ -271,8 +271,8 @@ public class PaymentConfig {
 **`@RefreshScope` pitfalls:**
 - Beans in `@RefreshScope` are proxied; beans that inject them get a new instance on refresh.
   Any cached state in a `@RefreshScope` bean is lost on refresh.
-- `@Scheduled` methods in a `@RefreshScope` bean are not re-scheduled after refresh — the
-  scheduler holds a reference to the old bean.
+- A refresh destroys the old bean and cancels its `@Scheduled` tasks. The tasks start again only
+  when a method call on the proxy builds the new bean.
 - Use `@RefreshScope` for a bean that reads `@Value` fields or builds an object from config in
   its constructor; a `@ConfigurationProperties` bean is rebound on refresh without it.
 
@@ -829,7 +829,7 @@ changes, `POST /actuator/busrefresh` (or the Bus trigger from a Git webhook) bro
 re-fetches its config from the Config Server and re-creates all `@RefreshScope` beans. The
 refresh propagates in <10 seconds to 1,000+ instances. Key limitations: (1) `@RefreshScope`
 beans lose their internal state on refresh (caches, counters); (2) `@Scheduled` methods on
-`@RefreshScope` beans stop after refresh; (3) database URLs and connection pool settings should
+`@RefreshScope` beans stop after refresh until something calls the bean again; (3) database URLs and connection pool settings should
 NOT be `@RefreshScope` — changing them at runtime requires careful connection pool lifecycle
 management.
 
@@ -853,8 +853,8 @@ after SIGTERM. Without this, requests that arrive in that window get ECONNREFUSE
 the bean is re-instantiated. Risks: (1) State loss — any in-memory state (rate limiter counters,
 warm caches, circuit breaker state) is reset to initial values. A rate limiter that was tracking
 50 in-flight requests resets to 0 — temporarily allowing more than the configured limit.
-(2) `@Scheduled` loss — the `TaskScheduler` holds a reference to the old bean instance; after
-refresh, the scheduled method is no longer called until the next application restart. Fix: use
+(2) `@Scheduled` loss — destroying the old instance cancels its scheduled tasks, and the proxy
+builds the new instance only on the next method call, so the schedule stays off until then. Fix: use
 `@Scheduled` on a non-`@RefreshScope` bean that reads config from a `@RefreshScope` config
 object. (3) Circular proxy issues — if bean A (non-scope) injects bean B (`@RefreshScope`),
 bean A gets a proxy reference; calling B's methods always delegates to the current bean

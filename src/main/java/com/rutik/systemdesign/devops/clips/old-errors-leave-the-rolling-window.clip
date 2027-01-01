@@ -1,0 +1,78 @@
+# When does a spent error budget come back?
+writer devops-z2
+page devops/case_studies/cross_cutting/slo_error_budget_math.md
+stage 3.6 30 10
+h text 2.3,2 "calendar month"
+T cells 2.3,11 grey "_ _ _ _ _ _ _ _ _" side=34 tall=32 "weeks"
+I value 0.78,5 red hidden "30m"
+J value 2.68,5 red hidden "3m"
+m mark T[3] gold "today"
+b bar 2.3,20 green w=240 403/403 "budget" "40.3 left"
+lg text 0.6,26 left "blue: weeks the budget counts"
+lg2 text 0.6,28 left "grey: not counted, red: errors"
+example 30 3 an incident of 30 minutes and a small one of 3 minutes
+math 403 - 300 = 103
+math 103 - 30 = 73
+math 403 - 30 = 373
+math 10.3 - 3 = 7.3
+math 40.3 - 3 = 37.3
+math 7 * 4 = 28
+example 7 9 each box is one week and nine weeks are drawn
+paint T[0..3] blue
+
+> A big incident late in the month spends most of the 40.3 minute budget.
+quote a budget of about 40.3 minutes of total request-failure time
+show I
+then move I T[3]
+then fill b 103/403
+then set b "10.3 left"
+
+> The month ends. A new window starts, and the bar jumps back to full.
+quote the budget snaps back to full at midnight on the 1st regardless of recent reliability
+move m T[4]
+then paint T[0..3] grey
+paint T[4] blue
+then fill b 403/403
+then set b "40.3 left"
+
+> The incident is only days old, and the budget has already forgotten it.
+quote regardless of recent reliability
+set h "the month forgot the 30 minutes"
+then paint T[3] red
+
+> Go back. Now the window is the last 28 days, and it moves with today.
+quote A rolling 28-day window smooths this
+set h "rolling 28 day window"
+move m T[3]
+then paint T[4] grey
+paint T[0..3] blue
+then fill b 103/403
+then set b "10.3 left"
+
+> Two weeks later the incident is still inside, so the budget stays low.
+quote the budget reflects the trailing 28 days continuously
+move m T[4]
+then paint T[4] blue
+paint T[0] grey
+then move m T[5]
+then paint T[5] blue
+paint T[1] grey
+
+> A small error this week takes 3 minutes more.
+quote every failure is a withdrawal
+show J
+then move J T[5]
+then fill b 73/403
+then set b "7.3 left"
+
+> 28 days after the incident it leaves the window. Only now its 30 minutes return.
+quote In a rolling window, past errors stop counting as they age out.
+move m T[6]
+then paint T[6] blue
+paint T[2] grey
+then move m T[7]
+then paint T[7] blue
+paint T[3] grey
+then fill b 373/403
+then set b "37.3 left"
+then set h "rolling: back after 28 days. Month: at once"

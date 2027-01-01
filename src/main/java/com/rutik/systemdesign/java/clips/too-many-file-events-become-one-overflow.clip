@@ -1,0 +1,111 @@
+# Hundreds of files changed. Why do you get one event?
+writer java-z3
+page java/exceptions_and_io/exceptions_and_io.md
+stage 3.6 37 10
+math 512 / 8 = 64
+example 64 128 192 256 320 384 448 events in the list after each block of 64
+example 0 1 the list with no event and with one event
+D cells 2.3,5 blue "a b c d e" side=40 tall=26 "files in the folder"
+Q cells 2.3,13 grey "_" side=336 tall=36
+qt text 0.55,16.6 left "waiting events: 0"
+P gear 2.3,23 blue h=34
+pt text 2.75,23 left "program"
+X trash 0.9,23 grey h=30
+xt text 0.9,26.2 ""
+ev value 2.3,9 orange hidden "1 event"
+b1 cells 0.85,9 orange hidden "64" side=34 tall=26
+b2 cells 1.26,9 orange hidden "64" side=34 tall=26
+b3 cells 1.68,9 orange hidden "64" side=34 tall=26
+b4 cells 2.09,9 orange hidden "64" side=34 tall=26
+b5 cells 2.51,9 orange hidden "64" side=34 tall=26
+b6 cells 2.92,9 orange hidden "64" side=34 tall=26
+b7 cells 3.34,9 orange hidden "64" side=34 tall=26
+b8 cells 3.75,9 orange hidden "64" side=34 tall=26
+one value 3.8,8.4 orange hidden "+1"
+o value 2.3,13 red hidden "OVERFLOW"
+look dot 1.5,5.9 green hidden
+s1 text 2.3,30 ""
+lg text 2.3,34 "a box with 64 stands for 64 file events"
+
+> A file changes. Its event waits in a list, and the program takes it.
+quote WatchKey key = watcher.take();  // blocks until event
+paint D[0] orange
+show ev
+then move ev Q[0]
+set qt "waiting events: 1"
+then move ev 2.3,19.4
+set qt "waiting events: 0"
+
+> The program works on it. Meanwhile a build writes many files.
+quote High-frequency file writes (log rotation, build output)
+hide ev
+paint P orange
+set pt "program: busy"
+then paint D[0..4] orange
+then show b1
+then move b1 0.85,13
+set qt "waiting events: 64"
+then show b2
+then move b2 1.26,13
+set qt "waiting events: 128"
+then show b3
+then move b3 1.68,13
+set qt "waiting events: 192"
+then show b4
+then move b4 2.09,13
+set qt "waiting events: 256"
+
+> The list keeps filling up to its limit of 512 events.
+quote The JDK caps pending events per WatchKey at MAX_EVENT_LIST_SIZE (512 by default
+show b5
+then move b5 2.51,13
+set qt "waiting events: 320"
+then show b6
+then move b6 2.92,13
+set qt "waiting events: 384"
+then show b7
+then move b7 3.34,13
+set qt "waiting events: 448"
+then show b8
+then move b8 3.75,13
+set qt "waiting events: 512"
+expect 8 b1+b2+b3+b4+b5+b6+b7+b8 orange "64"
+
+> One more comes. All the waiting events are dropped, for one OVERFLOW.
+quote DROPS the pending events and queues a single OVERFLOW in their place
+show one
+then move one 3.8,10
+then move b1+b2+b3+b4+b5+b6+b7+b8 X
+move one X
+set qt "waiting events: 0"
+then hide b1+b2+b3+b4+b5+b6+b7+b8+one
+set xt "dropped"
+then show o
+set qt "waiting events: 1"
+
+> The program takes it. It does not say which files changed.
+quote You CANNOT know which files changed — do a full directory rescan.
+paint P blue
+set pt "program"
+then move o 2.3,19.4
+set qt "waiting events: 0"
+then set s1 "OVERFLOW: which files? unknown"
+paint D[0..4] grey
+
+> So the program reads the whole folder again and is up to date.
+quote handle OVERFLOW as "something changed, re-check everything"
+hide o
+show look
+then move look D[0]
+then paint D[0] green
+then move look D[1]
+then paint D[1] green
+then move look D[2]
+then paint D[2] green
+then move look D[3]
+then paint D[3] green
+then move look D[4]
+then paint D[4] green
+then hide look
+set s1 "after OVERFLOW: scan the whole folder"
+expect 5 D green

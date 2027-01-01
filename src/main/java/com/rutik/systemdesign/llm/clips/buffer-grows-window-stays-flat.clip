@@ -1,0 +1,81 @@
+# Chat memory: a full buffer grows, a window stays flat
+writer llm-z3
+page llm/agentic_frameworks/langchain_and_lcel.md
+stage 4 36 10
+h1 text 0.6667,3 left "keeps all messages"
+A cells 2.4444,6.5 grey "_ _ _ _ _ _ _ _ _ _" side=30 tall=26 
+a bar 2.3333,11.5 red w=190 0 "sends" ""
+h2 text 0.6667,17 left "keeps the last 5 turns"
+B cells 2.4444,20.5 grey "_ _ _ _ _ _ _ _ _ _" side=30 tall=26
+b bar 2.3333,28 green w=190 0 "sends" ""
+q value 1.1,24.6 gold hidden "message 1?"
+u text 2.4444,9.5 "one box = 10 messages"
+l text 2.4444,34 ""
+example 1 10 11 20 50 51 100 the places of the messages in the chat
+math 2 * 5 = 10
+math 20 * 500 = 10000
+math 50 * 500 = 25000
+
+> Two chats get the same messages. Below, only the last 5 turns stay: 10 messages.
+quote `ConversationBufferWindowMemory(k=5)` to keep last 5 turns only
+quote caps `m` at `2k` messages
+set l "each message: 500 tokens"
+
+> After 10 messages both send the same: 5,000 tokens with each call.
+quote 10 or more 10 x 500   = 5,000 tok
+set A[0] "10"
+paint A[0] blue
+set B[0] "10"
+paint B[0] blue
+fill a 1/10
+set a "5,000"
+fill b 1/10
+set b "5,000"
+
+> Ten more arrive. Above grows. Below, the window slides and the old 10 drop out.
+quote history tokens (m x 500)
+set A[1] "10"
+paint A[1] blue
+fill a 2/10
+set a "10,000"
+set B[1] "10"
+paint B[1] blue
+then set B[0] ""
+paint B[0] grey
+
+> More messages: the upper bar keeps growing, the lower one stays.
+quote An unbounded buffer makes the cost of turn number `n` proportional to `n`
+set A[2..4] "10"
+paint A[2..4] blue
+fill a 5/10
+set a "25,000"
+set B[4] "10"
+paint B[4] blue
+set B[1] ""
+paint B[1] grey
+then set A[5..9] "10"
+paint A[5..9] blue
+fill a 1
+set a "50,000"
+set B[9] "10"
+paint B[9] blue
+set B[4] ""
+paint B[4] grey
+expect 10 A blue
+expect 1 B blue
+
+> At message 100 one call sends 50,000 tokens above and 5,000 below.
+quote A chat session with 100 messages and 500 tokens each = 50K tokens of history
+set l "$0.25 a call against $0.025"
+quote 100               50,000                    $0.250
+quote 10 or more 10 x 500   = 5,000 tok           $0.025
+
+> The price of the window: message 1 is still above, but gone below.
+quote to keep last 5 turns only
+show q
+then paint A[0] green
+then move q 1.1,24
+then set B[0] "?"
+paint B[0] red
+expect 1 A green
+expect 1 B red

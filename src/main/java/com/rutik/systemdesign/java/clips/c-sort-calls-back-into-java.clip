@@ -1,0 +1,92 @@
+# A C function sorts. How can Java decide the order?
+writer java-z3
+page java/foreign_function_and_memory_api/foreign_function_and_memory_api.md
+stage 3.6 37 10
+example 1 2 3 4 four numbers stand for the 10 of the page
+jh text 1.15,2 "Java"
+ch text 3.45,2 "C"
+code cells 1.15,6 blue "main" side=90 tall=30
+J cells 1.15,18 blue "compareInts" side=90 tall=30
+S value 2.5,14 purple hidden "stub"
+Q gear 3.45,6 gold h=36
+qt text 3.45,9.6 "qsort"
+N cells 2.3,27 grey "_ _ _ _" side=46 tall=30 "numbers in native memory"
+v3 value 1.55,27 blue "3"
+v1 value 2.05,27 blue "1"
+v4 value 2.55,27 blue "4"
+v2 value 3.05,27 blue "2"
+s1 text 2.3,33 ""
+
+> For C's qsort, Java makes a stub: a C function pointer to a Java method.
+quote Used by: void qsort(void* base, size_t n, size_t size, Comparator cmp);
+quote Wrap the Java MethodHandle as a native function pointer.
+show S from code
+
+> It passes qsort the list and the stub.
+quote QSORT.invoke(array, 10L, 4L, comparatorStub);  // sorts using Java comparator
+send code Q "list, stub"
+
+> qsort takes two numbers, 3 and 1, and calls the stub.
+quote MethodHandle JAVA_COMPARATOR
+move v3 3,19
+move v1 3.7,19
+then send Q S "3, 1?"
+
+> The stub carries the call across, into the Java method.
+quote static int compareInts(MemorySegment a, MemorySegment b) {
+send S J "3, 1?"
+
+> Java answers "3 is larger", and the answer goes back to qsort.
+quote return Integer.compare(
+send J S "larger"
+then send S Q "larger"
+
+> So qsort swaps the two. In this example it goes on with the next pair.
+quote sorts using Java comparator
+move v1 N[0]
+move v3 N[1]
+then move v3 3,19
+move v4 3.7,19
+then send Q S "3, 4?"
+then send S J "3, 4?"
+then send J S "smaller"
+then send S Q "smaller"
+then move v3 N[1]
+move v4 N[2]
+
+> Each pair that qsort compares is one call into Java.
+quote Native Code Calls Back into Java
+move v4 3,19
+move v2 3.7,19
+then send Q S "4, 2?"
+then send S J "4, 2?"
+then send J S "larger"
+then send S Q "larger"
+then move v2 N[2]
+move v4 N[3]
+then move v3 3,19
+move v2 3.7,19
+then send Q S "3, 2?"
+then send S J "3, 2?"
+then send J S "larger"
+then send S Q "larger"
+then move v2 N[1]
+move v3 N[2]
+
+> qsort does not yet know whether 1 or 2 comes first, so it asks Java again.
+quote Native Code Calls Back into Java
+move v1 3,19
+move v2 3.7,19
+then send Q S "1, 2?"
+then send S J "1, 2?"
+then send J S "smaller"
+then send S Q "smaller"
+then move v1 N[0]
+move v2 N[1]
+
+> The list is in order, and qsort returns to Java.
+quote QSORT.invoke(array, 10L, 4L, comparatorStub);  // sorts using Java comparator
+send Q code "return"
+then paint v1+v2+v3+v4 green
+set s1 "C sorted, Java decided each comparison"
+expect 4 v1+v2+v3+v4 green

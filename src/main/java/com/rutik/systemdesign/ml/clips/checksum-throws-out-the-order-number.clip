@@ -1,0 +1,66 @@
+# Two 16-digit numbers: why is only one hidden?
+writer ml-z4
+page ml/case_studies/design_ner_pipeline.md
+stage 36 38 10
+example 1 2 3 4 5 6 7 8 9 0 10 16 digits and sums of this drawing
+t1 text 18,2.4 "text: two numbers of 16 digits"
+n1 text 18,6.4 "card"
+a cells 18,9 grey hidden "4 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1" side=18 tall=22
+da cells 18,12 grey hidden "8 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1" side=18 tall=20
+s1 value 29,15.4 blue hidden "??"
+n2 text 18,18 "order reference"
+b cells 18,20.6 grey hidden "1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6" side=18 tall=22
+db cells 18,23.6 grey hidden "2 2 6 4 1 6 5 8 9 0 2 2 6 4 1 6" side=18 tall=20
+s2 value 29,27 blue hidden "??"
+blk cells 18,9 grey hidden "blacked-out" side=288 tall=22
+r1 text 18,30 ""
+r2 text 18,33 ""
+r3 text 18,36 ""
+
+> A text has two numbers of 16 digits. A card number must be hidden.
+quote text = "Card 4111 1111 1111 1111 was charged; order ref 1234 5678 9012 3456."
+show a
+then show b
+then set r1 "is it a card?"
+
+> By their look both are card numbers. A pattern catches both.
+quote # 13-19 digits; spaces, dots or dashes allowed
+paint a[0..15] orange
+paint b[0..15] orange
+set r1 "orange: matches the card pattern"
+
+> The sum test starts at the right. Every second digit is doubled.
+quote if i % 2 == 1:
+set r1 "blue: doubled, over 9 means take 9 off"
+paint a[0..15] grey
+paint b[0..15] grey
+paint a[0]+a[2]+a[4]+a[6]+a[8]+a[10]+a[12]+a[14] blue
+paint b[0]+b[2]+b[4]+b[6]+b[8]+b[10]+b[12]+b[14] blue
+then show da from a
+show db from b
+then paint da[0]+da[2]+da[4]+da[6]+da[8]+da[10]+da[12]+da[14] blue
+paint db[0]+db[2]+db[4]+db[6]+db[8]+db[10]+db[12]+db[14] blue
+
+> The digits of the first number add up to 30. It ends in 0: it can be a card.
+quote return total % 10 == 0
+math 8 + 22 = 30
+show s1 from da
+then set s1 "30"
+then paint a[0..15] green
+set r2 "30: ends in 0"
+
+> The digits of the second add up to 64. It does not end in 0.
+quote return total % 10 == 0
+math 32 + 32 = 64
+show s2 from db
+then set s2 "64"
+then paint b[0..15] red
+set r3 "64: does not end in 0"
+
+> So only the card is blacked out. The order number stays in the text.
+quote so only the card number is redacted
+hide a+da+db
+show blk
+set r1 "card hidden, order number kept"
+set t1 "the text after redaction"
+paint b[0..15] grey

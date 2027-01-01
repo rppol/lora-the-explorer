@@ -1,0 +1,66 @@
+# Feed pages: how does a post vanish at a page border?
+writer backend-z2
+page backend/case_studies/design_feed_service/design_feed_service.md
+stage 36 30 10
+h text 18,2 "posts, newest first, as time:id"
+p cells 18,6 grey "9:F 7:E 5:D 5:C 5:B 2:A" side=46 tall=26 "feed"
+g1 cells 18,12 grey hidden "_ _ _" side=46 tall=26 below "page 1"
+g2 cells 18,18 grey hidden "_ _ _" side=46 tall=26 below "page 2"
+cur text 18,22.4 ""
+s text 18,24.4 ""
+lg text 18,26.6 "blue: shown. gold: same ms, not shown yet"
+l2 text 18,28.4 "red: never shown"
+example 9 7 5 2 post times of the example in ms
+example 4 the cursor value, one less than 5
+example 3 posts per page here, the page uses 20
+example 6 posts in the example feed
+
+> Six posts. Three of them, D, C and B, were posted in the same millisecond.
+quote Millisecond timestamps collide
+paint p[2..4] gold
+
+> A page holds 3 posts here. Page 1 ends in the middle of the three.
+quote two posts published
+show g1 from p[1]
+then set g1[0] "9:F"
+set g1[1] "7:E"
+set g1[2] "5:D"
+paint g1[0..2] blue
+paint p[0..2] blue
+
+> The cursor is the last time minus 1, so 4: "give me posts from 4 down".
+quote an exclusive `cursor - 1` bound will
+math 5 - 1 = 4
+set cur "cursor: 5 - 1 = 4"
+
+> Page 2 starts below the group. C and B are on no page, with no error.
+quote skip one of them silently
+show g2 from p[5]
+then set g2[0] "2:A"
+paint g2[0] blue
+paint p[5] blue
+then paint p[3..4] red
+set s "C and B are never shown"
+
+> Start again. The cursor is the time and the id of the last post: 5 and D.
+quote Use a cursor with both the timestamp and member ID
+hide g2
+set g2[0] ""
+paint g2[0] grey
+set s ""
+paint p[3..4] gold
+paint p[5] grey
+set cur "cursor: time 5, id D"
+
+> Page 2 starts right after that post: C, then B, then A.
+quote resume within ties in the sorted set member order
+show g2 from p[4]
+then set g2[0] "5:C"
+set g2[1] "5:B"
+set g2[2] "2:A"
+paint g2[0..2] blue
+paint p[3..5] blue
+
+> Time alone cannot split a tie. Time plus id marks one exact place.
+quote Use a cursor with both the timestamp and member ID
+set s "all 6 shown. with time only: 2 lost"

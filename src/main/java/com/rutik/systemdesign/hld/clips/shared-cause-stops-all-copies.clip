@@ -1,0 +1,64 @@
+# Three copies: one dead machine is nothing, one shared file stops all
+writer hld-z1
+page hld/availability_engineering/availability_engineering.md
+stage 4 33 10
+U user 2,3 blue h=34 beside "users" ""
+A server 1,13 blue h=36 "copy 1" ""
+B server 2,13 blue h=36 "copy 2" ""
+C server 3,13 blue h=36 "copy 3" ""
+D server 4,13 blue hidden h=36 "copy 4" ""
+F value 2,24.5 gold hidden "shared limits file"
+x value 3.5,24.5 red hidden "bad record"
+r0 text 2.5,27.6 ""
+r1 text 2.5,29.8 ""
+r2 text 2.5,31.6 ""
+example 1 2 3 4 the number of copies and their names are examples
+
+> Three copies serve the users. Each one can answer any request.
+quote The second rule holds only for the failures that parts do not share.
+send U A+B+C
+then send A+B+C U "ok" green
+expect 3 A+B+C blue
+
+> One machine dies. The other two take its requests, and the users notice nothing.
+quote The second rule holds only for the failures that parts do not share.
+fail B
+then send U A+C
+then send A+C U "ok" green
+expect 2 A+C blue
+
+> The machine comes back, so three copies serve again.
+quote The second rule holds only for the failures that parts do not share.
+heal B blue
+then send U A+B+C
+expect 3 A+B+C blue
+
+> But all three read one shared file. Now a bad record goes into that file.
+quote Shared causes set the limit.
+show F
+then send F A+B+C "read"
+then show x
+then move x 2,24.5
+then set F "shared file: bad"
+paint F red
+hide x
+
+> The bad record reaches every copy that reads the file, and all three crash.
+quote Shared causes set the limit.
+send F A+B+C "bad" red
+then fail A+B+C
+then send U B lost
+
+> Add a fourth copy? It reads the same file, so it crashes too.
+quote Shared causes set the limit.
+show D
+then send F D "bad" red
+then fail D
+expect 0 A+B+C+D blue
+
+> More copies help against one dead machine, not against a cause that they share.
+quote With a 5% shared cause, the floor is 263 minutes
+quote 99% replicas, 5% of downtime shared
+set r0 "one dead machine: users notice nothing"
+set r1 "copies up 99%, 5% of downtime shared:"
+set r2 "at least 263 minutes down a year"

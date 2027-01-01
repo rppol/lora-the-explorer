@@ -383,6 +383,8 @@ Built-in API removals are rare now (the guide lists none after v1.32), but the f
 | 4. Admission ratchet (`ValidatingAdmissionPolicy`) | Stops **new** writes to a deprecated version once you flip it to Deny | Existing stored objects and read-only clients |
 | 5. CRD stored-version check | Add-on CRDs whose old version is still persisted, which blocks the CRD upgrade | Built-in types |
 
+<!-- clip restart-wipes-the-caller-record -->
+
 ```bash
 # Layer 1: rendered manifests in Git and releases already installed
 pluto detect-files -d ./fleet/manifests --target-versions k8s=v1.37.0
@@ -911,6 +913,8 @@ amiSelectorTerms: [{alias: al2023@latest}]
 # FIX: pin the alias, move it in the wave PR, and keep a Drifted budget of 0 in business hours
 amiSelectorTerms: [{alias: al2023@v20261110}]
 ```
+
+<!-- clip one-new-image-drifts-every-node -->
 
 **4. An add-on outside its support range.** cert-manager 1.21 lists Kubernetes 1.33 to 1.36. If 62 clusters run it (assumption) and the control plane moves to 1.37 anyway, those clusters run an untested pairing until they move to 1.22. FIX: §4.3 blocks the cluster, the add-on owner gets a date, and the train slips by the add-on's release, not by a risk acceptance.
 

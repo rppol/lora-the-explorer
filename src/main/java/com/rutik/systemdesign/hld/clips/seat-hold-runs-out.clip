@@ -1,0 +1,69 @@
+# Seat hold with a clock: a late payment is refused
+writer hld-z1
+page hld/coordination_and_contention/coordination_and_contention.md
+stage 3 31 10
+A user 1,4 blue h=34 "buyer A" ""
+B user 3,4 purple h=34 "buyer B" ""
+S cells 2,14 grey "free" side=100 tall=44 below "one seat"
+G gear 3,23 gold h=36 "sweep" ""
+t bar 2,29.4 gold w=170 0 "hold" ""
+n text 2,19.8 ""
+l text 1.4,23 ""
+example 1 2 the hold numbers of the two buyers, each hold adds 1 to the number of the seat
+
+> A seat is free. Buyer A picks it, and the seat is held with number 1.
+quote SET status = 'held', held_by = :session_id, held_until = NOW() + INTERVAL '8 minutes'
+quote fencing_token = fencing_token + 1
+send A S "pick"
+then set S[0] "held"
+paint S[0] blue
+set n "by A, number 1"
+fill t 1
+set t "8 min"
+then send S A "no. 1"
+then set A "has no. 1"
+
+> The hold lasts 8 minutes. A does not pay, and the clock runs down.
+quote it claims an 8-minute hold
+fill t 0
+set t "over"
+
+> A sweep finds the ended hold and sets the seat free again.
+quote releases expired holds back to `available`
+send G S "free" gold
+then set S[0] "free"
+paint S[0] grey
+set n ""
+set t ""
+
+> Buyer B picks the seat: held with number 2, and a new 8 minutes start.
+quote fencing_token = fencing_token + 1
+quote it claims an 8-minute hold
+send B S "pick"
+then set S[0] "held"
+paint S[0] purple
+set n "by B, number 2"
+fill t 1
+set t "8 min"
+then send S B "no. 2"
+then set B "has no. 2"
+
+> Now A's payment arrives with number 1. The seat has 2, so it is refused.
+quote only when the hold still has the matching token and its deadline has not passed at the sale check.
+send A S "pay, 1"
+then set l "1 is not 2"
+send S A "refused" red
+then set A "lost it"
+expect 1 S purple
+
+> B pays with number 2, before the time ends. The seat is sold to B.
+quote the hold converts to a permanent allocation
+send B S "pay, 2"
+then set S[0] "sold"
+paint S[0] green
+set n "to B"
+set l "2 matches 2, in time"
+set t ""
+fill t 0
+then send S B "yours" green
+then set B "owns the seat"

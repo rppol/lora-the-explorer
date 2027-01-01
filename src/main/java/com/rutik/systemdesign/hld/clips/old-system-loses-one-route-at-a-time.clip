@@ -1,0 +1,75 @@
+# Strangler fig: move one route at a time behind a gate
+writer hld-z4
+page hld/system_migrations/system_migrations.md
+stage 36 30 10
+U users 4,14 blue h=32
+ut text 4,17 "callers"
+G signpost 16,14 purple hidden h=34
+gt text 16,18 hidden "gate"
+O server 31,6 grey h=34
+ot text 31,1.4 "old system"
+N server 31,22 green hidden h=34
+nt text 31,25.6 hidden "new system"
+r cells 16,27 grey hidden "1 2 3" side=34 tall=28 "routes: green is new"
+c clock 16,3.4 gold hidden h=28
+ct text 7,3.4 hidden "nightly report"
+z text 18,29.4 ""
+example 1 2 3 three routes of the old system
+
+> All requests go to the old system.
+quote moves one capability at a time
+send U O "1 2 3" blue
+
+> A gate goes in front of it. At first it sends every request to the old one.
+quote puts a proxy or interface in front of the old system
+show G+gt
+then send U G "1 2 3" blue
+send G O "1 2 3" blue
+show r
+link G O
+
+> Route 1 moves: the gate sends it to the new system.
+quote Each move is small and can be pointed back.
+show N+nt
+then paint r[0] green
+then send U G "1" blue
+then send G N "1" green
+link G N
+
+> The new one has a fault. The gate points route 1 back, and it works again.
+quote can be pointed back
+fail N
+then paint r[0] grey
+then send U G "1" blue
+then send G O "1" blue
+
+> The fault is fixed, so route 1 moves to the new system again.
+quote It needs a seam where every call can be intercepted.
+heal N green
+then paint r[0] green
+then send U G "1" blue
+then send G N "1" green
+
+> Routes 2 and 3 follow, one at a time.
+quote moves one capability at a time
+paint r[1] green
+then send G N "2" green
+then paint r[2] green
+then send G N "3" green
+
+> A nightly report logs in at the side. It is in no route list, so it stays.
+quote A nightly report with its own database login appears in no route table.
+show c+ct
+then send c O "reads" gold
+then set ot "old: 1 caller left"
+paint ot red
+
+> The report moves too. Nothing calls the old system any more, so it can go.
+quote batch jobs and shared session state are the usual obstacles
+send c N "reads" green
+then unlink G O
+then dim O
+set ot "old: deleted"
+paint ot grey
+then set z "each route could go back while the old one ran"
+paint z green

@@ -1,0 +1,108 @@
+# Same customer again: must the join go to the index again?
+writer database-z1
+page database/query_execution_and_join_algorithms/query_execution_and_join_algorithms.md
+stage 36 33 10
+example 0 1 2 the counts of trips and orders in this drawing
+example 7 9 3 4 5 the customer numbers of this drawing
+ot text 2,2.4 left "orders, by customer:"
+O cells 18,5.6 blue "7 9 7 7 9" side=40 tall=24
+mt text 28,12 "Memoize cache"
+C cells 18,15.4 grey "_ _ _ _ _" side=44 tall=28
+I server 18,24 purple h=30 beside "index"
+k cells O[0] orange hidden "7" side=30 tall=20
+k2 cells O[1] orange hidden "9" side=30 tall=20
+a1 cells 18,24 green hidden "7" side=30 tall=20
+a2 cells 18,24 green hidden "9" side=30 tall=20
+j text 33,24 "0"
+jt text 33,27 "trips"
+k3 cells O[3] orange hidden "7" side=30 tall=20
+k4 cells O[4] orange hidden "9" side=30 tall=20
+r text 2,29.4 left ""
+r2 text 2,32 left ""
+
+> A nested loop takes orders one by one. Each needs its customer.
+quote `loops=1000` on the index scan, not 100,000: only cache misses reach the index
+expect 5 O blue
+
+> Customer 7: not in the cache. Go to the index, and keep the answer.
+quote only cache misses reach the index
+show k
+then move k C[0]
+then send C[0] I "7?" orange
+then show a1
+then move a1 C[0]
+set j "1"
+hide k
+expect 1 a1 green
+
+> Customer 9 is new too: a second trip. Its answer is kept as well.
+quote only cache misses reach the index
+show k2
+then move k2 C[1]
+then send C[1] I "9?" orange
+then show a2
+then move a2 C[1]
+set j "2"
+hide k2
+expect 1 a2 green
+
+> Customer 7 comes again: it is in the cache. No trip to the index.
+quote Memoize pays off when the outer side repeats a small set of keys.
+paint O[2] green
+show k
+then move k C[0]
+then hide k
+set r "order 3: hit, trips stay at 2"
+expect 1 O green
+
+> The next orders, 7 and 9, are hits too. 5 orders cost only 2 trips.
+quote only cache misses reach the index
+math 5 - 2 = 3
+set r ""
+show k3
+move k3 C[0]
+then hide k3
+then paint O[3] green
+then show k4
+then move k4 C[1]
+then hide k4
+then paint O[4] green
+set r "5 orders, 2 trips, 3 hits"
+expect 3 O green
+
+> On the page: 100,000 orders with 1,000 customers cost only 1,000 trips.
+quote Hits: 99000  Misses: 1000
+quote `loops=1000` on the index scan, not 100,000
+set r "page example: 100,000 orders, 1,000 trips"
+
+> Start again with five different customers. Each one is new: a trip each.
+quote Memoize pays off when the outer side repeats a small set of keys.
+hide a1+a2
+set r ""
+set O[2] "3"
+set O[3] "4"
+set O[4] "5"
+paint O[0..4] orange
+set j "0"
+then send C[0] I "?" orange
+then set C[0] "7"
+paint C[0] green
+set j "1"
+then send C[1] I "?" orange
+then set C[1] "9"
+paint C[1] green
+set j "2"
+then send C[2] I "?" orange
+then set C[2] "3"
+paint C[2] green
+set j "3"
+then send C[3] I "?" orange
+then set C[3] "4"
+paint C[3] green
+set j "4"
+then send C[4] I "?" orange
+then set C[4] "5"
+paint C[4] green
+set j "5"
+then set r "keys repeat: 5 orders, 2 trips"
+set r2 "all keys new: 5 orders, 5 trips"

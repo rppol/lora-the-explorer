@@ -1,0 +1,110 @@
+# Why does one partition run long after the others are done?
+writer spring-z3
+page spring/spring_batch/spring_batch.md
+stage 36 40 10
+h text 18,2.2 "ids, cut in ranges of equal width"
+R cells 18,7 grey "_ _ _" side=114 tall=40
+S cells 18,7 grey hidden "_ _ _ _ _ _ _ _ _ _ _ _" side=25.5 tall=40
+a1 dot 7.5,7 gold hidden
+b1 dot 16.5,7 gold hidden
+b2 dot 19.5,7 gold hidden
+c1 dot 25.5,7 gold hidden
+c2 dot 28,7 gold hidden
+c3 dot 29,7 gold hidden
+c4 dot 31,7 gold hidden
+c5 dot 32,7 gold hidden
+c6 dot 34.5,7 gold hidden
+A server 6,22 blue h=34
+AL text 6,25.4 "worker 1"
+B server 18,22 blue h=34
+BL text 18,25.4 "worker 2"
+C server 30,22 blue h=34
+CL text 30,25.4 "worker 3"
+n text 18,29 "time: 0"
+o1 text 1.2,33.4 left ""
+lg text 1.2,35 left "gold: a row still to do, green: done"
+lg2 text 1.2,36.6 left "blue: a worker at work, grey: nothing left to do"
+lg3 text 1.2,38.2 left "1 time unit: 1 row for each worker"
+example 1 2 3 4 5 6 time units counted in this drawing
+example 0 the time starts at nothing
+example 9 nine rows stand for the sparse and dense ranges
+example 12 small ranges, 4 times as many as workers
+
+> The id range is cut in 3 equal parts, but the rows are not spread evenly.
+quote splits the *key range* evenly, not
+quote If IDs are sparse
+show a1+b1+b2+c1+c2+c3+c4+c5+c6
+expect 9 a1+b1+b2+c1+c2+c3+c4+c5+c6 gold
+
+> Each worker takes its own range and does one row at a time.
+quote hand block `i` to worker `i`
+move a1 6,18
+move b1 18,18
+move c1 30,18
+then paint a1+b1+c1 green
+set n "time: 1"
+
+> Worker 1 has no rows left and stands still. The others go on.
+quote one worker gets a near-empty range while another gets a dense one
+paint A grey
+move b2 18,18
+move c2 30,18
+then paint b2+c2 green
+set n "time: 2"
+
+> Workers 1 and 2 have nothing to do. Only worker 3 still has work.
+quote and the step
+paint B grey
+move c3 30,18
+then paint c3 green
+set n "time: 3"
+then move c4 30,18
+then paint c4 green
+set n "time: 4"
+
+> The step is done only when the slowest partition is done.
+quote finishes only when the slowest partition does
+move c5 30,18
+then paint c5 green
+set n "time: 5"
+then move c6 30,18
+then paint c6 green
+set n "time: 6"
+set o1 "3 big ranges: done after 6"
+
+> Start again with 12 small ranges, more than the workers.
+quote partitioning to `gridSize` well above the thread count
+hide R+a1+b1+b2+c1+c2+c3+c4+c5+c6
+set n "time: 0"
+set o1 ""
+paint A+B blue
+paint a1+b1+b2+c1+c2+c3+c4+c5+c6 gold
+move a1 7.5,7
+move b1 16.5,7
+move b2 19.5,7
+move c1 25.5,7
+move c2 28,7
+move c3 29,7
+move c4 31,7
+move c5 32,7
+move c6 34.5,7
+then show S+a1+b1+b2+c1+c2+c3+c4+c5+c6
+
+> A free worker takes the next range and does all its rows. All 3 stay busy.
+quote so slow partitions interleave
+move a1 6,18
+move b1 18,18
+move b2 30,18
+then paint a1+b1+b2 green
+set n "time: 1"
+then move c1 6,18
+move c2 18,18
+move c4 30,18
+then paint c1+c2+c4 green
+set n "time: 2"
+then move c6 6,18
+move c3 18,18
+move c5 30,18
+then paint c6+c3+c5 green
+set n "time: 3"
+then set o1 "12 small ranges: done after 3, not after 6"

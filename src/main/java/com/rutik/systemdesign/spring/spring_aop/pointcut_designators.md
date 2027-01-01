@@ -764,6 +764,8 @@ public Object audit(ProceedingJoinPoint pjp) throws Throwable { ... }
 public Object audit(ProceedingJoinPoint pjp) throws Throwable { ... }
 ```
 
+<!-- clip at-args-wraps-every-bean -->
+
 **Second-round refinement.** Scoping cut the proxied set to 47 service beans, but every call on those 47 still ran the dynamic check. The team then asked whether the runtime argument type was really the criterion, and it was not: in this codebase the PII-bearing entities were always declared parameter types, never `Object`. That made the whole thing expressible statically:
 
 ```java

@@ -483,6 +483,8 @@ def graduation_candidates(label_store) -> list[str]:
 
 The override-rate gate is the one people leave out. A category the teacher gets wrong 40% of the time has plenty of "confirmed" examples in absolute terms and is exactly the category you must not graduate — you would be promoting the teacher's confusion into the fast path, where nothing reviews it any more.
 
+<!-- clip category-graduates-out-of-the-llm -->
+
 ### 4.6 PII redaction on the ingest path
 
 §1 lists PII as a constraint. It is also a latency line item, and it sits *before* the classifier, so it eats the same 200ms budget.
@@ -553,6 +555,8 @@ def apply_correction(ticket_id: str, corrected: str, teacher_run_id: str,
 ```
 
 The third branch is the one worth arguing for in an interview. Agent overrides are free, high-quality, in-distribution labels arriving continuously — a strictly better signal than the 10% review sample, which costs money and lags. A system that silently overwrites them is discarding its best training data *and* teaching agents that the routing is unpredictable. Log every disagreement and feed it into the same label store as the reviewer sample, weighted higher.
+
+<!-- clip label-now-fix-later -->
 
 ---
 

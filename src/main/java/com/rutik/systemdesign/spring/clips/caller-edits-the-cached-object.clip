@@ -1,0 +1,62 @@
+# How can one caller change the price that another caller reads?
+writer spring-z3
+page spring/spring_caching/spring_caching.md
+stage 36 38 10
+A user 4,8 blue h=34
+AL text 4,11.4 "caller A"
+B user 4,26 blue h=34
+BL text 4,29.4 "caller B"
+K cells 18,16 grey "_" side=100 tall=40 "cache: the Product"
+D cells 30,16 grey "_" side=90 tall=40 "database"
+p value K[0] gold "100"
+q value 4,14 red hidden "80"
+c1 value K[0] gold hidden "100"
+c2 value K[0] gold hidden "100"
+o1 text 1.2,33 left ""
+lg text 1.2,34.8 left "gold: the stored price, red: changed by A"
+lg2 text 1.2,36.6 left "a line: the caller holds this very object"
+set D[0] "100"
+example 100 80 prices made up for this drawing
+
+> The heap cache holds the object itself. Caller A gets a link to it.
+quote An in-heap cache stores the reference, not a copy.
+link A K
+
+> A puts 80 in it for a price quote. The database still says 100.
+quote calls `product.setPrice(...)` for a quote calculation
+show q
+then move q 18,16
+then hide p
+set o1 "cache: 80, database: 100"
+
+> Caller B asks, gets the same object and reads 80.
+quote every later cache hit returns the changed price
+link B K
+then send K B "80" red
+then set o1 "B reads 80, the real price is 100"
+
+> Start again. Now each caller gets its own copy of the object.
+quote copy the object before you change it
+unlink A K
+unlink B K
+set o1 ""
+hide q
+move q 4,14
+show p
+then show c1
+then move c1 4,14
+
+> A changes only its copy to 80. The cache keeps 100.
+quote copy the object before you change it
+hide c1
+show q
+set o1 "A's copy: 80, cache: 100"
+
+> B gets a copy too and reads 100, the same as the database.
+quote each hit deserializes a new object
+set o1 ""
+show c2
+then move c2 4,21
+then set o1 "with copies: B reads 100. With one object: 80"
+expect 1 c2 gold "100"
+expect 1 p gold "100"

@@ -299,6 +299,8 @@ public class OrderService {
 }
 ```
 
+<!-- clip stock-says-no-before-the-money-arrives -->
+
 ### 4.2 BROKEN/FIX — Event Published Before Commit
 
 **Broken:** publishing directly to Kafka inside the service method but outside outbox:

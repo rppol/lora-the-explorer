@@ -441,7 +441,7 @@ Call site types:
     → Still fast, but 2x code
 
   Megamorphic: 3 or MORE concrete types seen at the call site
-    → JIT CANNOT inline: too many variants to enumerate
+    → HotSpot stops inlining, unless one type makes 90% of the calls
     → Falls back to vtable dispatch (virtual method table lookup)
     → Typically: ~10-15% slower than monomorphic inline
 
@@ -460,6 +460,8 @@ Production impact:
   each processor site was monomorphic → inlined → 25% throughput improvement.
 ```
 
+<!-- clip third-type-ends-the-inlining -->
+
 **What it means.** "Inlining is a budget the JIT spends on method bodies, and it will only spend it when it can name the single method it is pasting in — so every extra receiver type you route through one call site buys you a virtual dispatch and cancels every optimization that inlining would have unlocked downstream."
 
 The second half is the part people miss. The vtable lookup itself is a few cycles; the real
@@ -472,7 +474,7 @@ un-inlined call boundary, so the penalty compounds across the whole hot region.
 | `FreqInlineSize=325` | The larger budget a callee earns by being hot; ~9.3x the cold one |
 | Monomorphic | One receiver type observed; JIT pastes that one body in, no dispatch |
 | Bimorphic | Two types; JIT emits a type check plus both bodies — 2x code, still inlined |
-| Megamorphic | 3+ types; JIT gives up and emits a real vtable call |
+| Megamorphic | 3+ types, none with 90% of calls; JIT emits a real vtable call |
 | vtable dispatch | Load the object's class pointer, index its method table, jump; ~10-15% cost |
 
 **Walk one example.** The `Animal[]` loop above, then the payment service's throughput.
@@ -678,14 +680,14 @@ Shallow heap: memory consumed by the object itself — its fields' total size (e
 `ArrayList` stores elements in a contiguous `Object[]` array. Reading sequentially loads 64-byte cache lines, each containing ~16 object references (4B each with compressed oops). In this model, reading `ArrayList` references takes 4 to 16.25 cycles per reference, depending on prefetching. Following a scattered `LinkedList` node takes about 200 cycles if the load goes to RAM. Both lists still need to load the boxed values.
 
 **Q12: What is the JIT inline threshold and how does a megamorphic call site prevent optimization?**
-**Short:** The JIT can't inline a megamorphic call site because it would need every possible receiver implementation.
+**Short:** With 3+ receiver types and none dominant, HotSpot stops inlining and makes a table call at that site.
 
-The default JIT inline threshold is approximately 35 bytecodes (`-XX:MaxInlineSize=35`). Methods within this size are candidates for inlining — the JIT replaces the call instruction with the method body, enabling further optimizations like constant folding, escape analysis, and dead code elimination. A megamorphic call site has 3 or more concrete receiver types. The JIT cannot inline megamorphic virtual calls because it would need to enumerate all possible implementations (unlike monomorphic sites where one type is inlined, or bimorphic where two are if-else'd). Megamorphic sites fall back to vtable dispatch (~10-15% slower than inlined monomorphic). Diagnostic: `-XX:+UnlockDiagnosticVMOptions -XX:+PrintInlining` shows "not inlineable" for megamorphic sites. Fix: reduce type diversity at hot call sites, or use `final` methods where possible.
+The default JIT inline threshold is approximately 35 bytecodes (`-XX:MaxInlineSize=35`). Methods within this size are candidates for inlining — the JIT replaces the call instruction with the method body, enabling further optimizations like constant folding, escape analysis, and dead code elimination. A megamorphic call site has 3 or more concrete receiver types. The JIT cannot inline megamorphic virtual calls because it would need to enumerate all possible implementations (unlike monomorphic sites where one type is inlined, or bimorphic where two are if-else'd). The exception: when one type makes at least 90% of the calls (`TypeProfileMajorReceiverPercent`), HotSpot still inlines that one behind a type check. Megamorphic sites fall back to vtable dispatch (~10-15% slower than inlined monomorphic). Diagnostic: `-XX:+UnlockDiagnosticVMOptions -XX:+PrintInlining` shows "not inlineable" for megamorphic sites. Fix: reduce type diversity at hot call sites, or use `final` methods where possible.
 
 **Q13: What is JVM escape analysis and how can it eliminate heap allocations entirely?**
-**Short:** Escape analysis lets the JIT stack-allocate or scalar-replace an object that never escapes its method.
+**Short:** Escape analysis lets the JIT scalar-replace an object that never escapes its method, so nothing goes to the heap.
 
-Escape analysis (enabled by default since Java 6, `-XX:+DoEscapeAnalysis`) determines whether an object reference "escapes" its creating method/thread — stored in a field accessible to other threads, returned to the caller, or passed to a non-inlinable method. If the object does not escape: (1) **Stack allocation** — object lives on the thread stack, freed at method return, zero GC pressure. (2) **Scalar replacement** — the object is decomposed into its individual fields, which are kept in CPU registers or on the stack; the object allocation itself is eliminated entirely. Example: `new Point(x, y)` used only within one method for a calculation is scalar-replaced. Verification: run `java -XX:+PrintEscapeAnalysis` (requires debug JVM) or observe with JMH `@Benchmark` using a GC profiler (`-prof gc`) — allocation rate should be 0 B/op for a properly escaped-analysed result.
+Escape analysis (enabled by default since Java 6, `-XX:+DoEscapeAnalysis`) determines whether an object reference "escapes" its creating method/thread — stored in a field accessible to other threads, returned to the caller, or passed to a non-inlinable method. If the object does not escape, HotSpot can apply **scalar replacement**: the object is decomposed into its individual fields, which are kept in CPU registers or on the stack, and the object allocation itself is eliminated entirely, with zero GC pressure. HotSpot does not put whole objects on the stack. Example: `new Point(x, y)` used only within one method for a calculation is scalar-replaced. Verification: run `java -XX:+PrintEscapeAnalysis` (requires debug JVM) or observe with JMH `@Benchmark` using a GC profiler (`-prof gc`) — allocation rate should be 0 B/op for a properly escaped-analysed result.
 
 **Q14: What is false sharing and how does `@Contended` prevent it?**
 **Short:** @Contended pads a field to its own cache line, stopping independent writes from invalidating each other's cache.

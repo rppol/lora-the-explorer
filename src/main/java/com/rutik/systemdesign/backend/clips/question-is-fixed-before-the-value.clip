@@ -1,0 +1,61 @@
+# SQL injection: why can a ? placeholder stop it?
+writer backend-z2
+page backend/backend_security_owasp/backend_security_owasp.md
+stage 36 30 10
+U detective 5,4 red h=30
+ut text 5,7 "attacker"
+D database 31,5 blue h=30
+dt text 22,2.5 "database"
+in cells 12,14 red hidden "_" side=130 tall=22 below "the input"
+q cells 14,22 blue hidden "_" side=250 tall=24 below "the query the database gets"
+rows cells 31,19 grey "ann|bob|eve" side=44 tall=22 below "users"
+s text 18,26.4 ""
+s2 text 18,28.4 ""
+example 3 users in the table of the example
+
+> A login looks up a mail address. The attacker types SQL instead of a mail.
+quote email = ' OR '1'='1
+show in
+set in[0] "' OR '1'='1"
+paint in[0] red
+
+> Joined into the text, the input becomes part of the command.
+quote String sql = "SELECT * FROM users WHERE email = '" + email + "'";
+show q
+set q[0] "WHERE email = '___'"
+then move in 14,22
+then hide in
+set q[0] "WHERE email='' OR '1'='1'"
+paint q[0] red
+
+> The database reads an OR that is always true. Every row comes back.
+quote returns every row
+send D rows "OR is true" red
+then paint rows[0..2] red
+then set s "all rows leak"
+
+> Start again with a ? in the text. The database gets the command alone first.
+quote String sql = "SELECT * FROM users WHERE email = ?";
+paint rows[0..2] grey
+set s ""
+set q[0] "WHERE email = ?"
+paint q[0] blue
+move in 12,14
+then send q D "command" blue
+
+> The input is sent later, apart. It fills the ? as one plain value.
+quote ps.setString(1, email)
+quote treated as data
+show in
+then send in D "one value" gold
+then set s "the ? holds the whole input, as text"
+
+> No user has that strange text as a mail address: 0 rows.
+quote 0 rows returned
+set s ""
+send D rows "no match" blue
+then set s "0 rows"
+
+> The command was complete before the input arrived, so input cannot change it.
+quote the query structure itself never changes in the fixed path
+set s2 "joined: all rows. with ?: 0 rows"

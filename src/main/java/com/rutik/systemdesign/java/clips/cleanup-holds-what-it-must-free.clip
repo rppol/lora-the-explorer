@@ -1,0 +1,75 @@
+# A Cleaner should close a forgotten socket. Why does it never run?
+writer java-z6
+page java/reference_types_and_cleaners/reference_types_and_cleaners.md
+stage 3.6 35 10
+P app-window 1.1,4 blue h=30 "program" ""
+K gear 3.5,4 purple h=30 "Cleaner" ""
+H cells 1.1,15 blue "handle" side=70 tall=30
+A cells 3.5,15 purple "action" side=70 tall=30
+S cells 2.3,25 green "socket:open" side=108 tall=30
+g dot 3.5,11 gold hidden
+s1 text 2.3,29.5 ""
+s2 text 2.3,32 ""
+lg text 2.3,34.5 "gold dot: the garbage collector"
+
+> A handle owns a socket. It gives the Cleaner an action that closes it.
+quote this.cleanable = CLEANER.register(this, () -> closeQuietly(this.socket));
+link P H
+link H S
+link K A
+
+> The action reads this.socket, so it holds a hidden link to the whole handle.
+quote any instance-field read inside a lambda captures the enclosing instance
+link A H "this"
+
+> The program forgets the handle without calling close().
+quote Every caller that forgets `close()` leaks its socket permanently
+unlink P H
+
+> The collector goes Cleaner, action, handle. The handle is still reachable.
+quote the `Cleaner` holds the action, the action holds `ConnectionHandle.this`
+show g
+then move g 3.5,18
+then move g 1.1,18
+then paint H[0] orange
+expect 1 H orange
+
+> So the action never runs, and the socket stays open for good.
+quote can never become phantom-reachable and the backstop can never fire
+hide g
+paint S[0] red
+set s1 "handle kept, action never runs, socket leaks"
+
+> Start again. The action now holds only the socket, not the handle.
+quote Cleanup state MUST NOT hold a reference to ConnectionHandle itself
+set s1 ""
+unlink A H
+unlink H S
+paint H[0] blue
+paint S[0] green
+link P H
+then link H A "state"
+link A S
+
+> The program forgets the handle. Now no path leads to it from the Cleaner.
+quote A static nested class enforces this by construction.
+unlink P H
+then move g 3.5,11
+then show g
+then move g 3.5,18
+then move g 2.3,25
+then hide g
+then paint H[0] grey
+
+> The handle is freed, the Cleaner runs the action, and the socket closes.
+quote CLEANER.register(this, state);   // backstop only
+unlink H A
+dim H
+unlink K A
+unlink A S
+then send K A "run" purple
+then send A S "close" purple
+then set S[0] "closed"
+paint S[0] grey
+then set s1 "action holds only the socket: it closes"
+set s2 "action holds this: it never runs"

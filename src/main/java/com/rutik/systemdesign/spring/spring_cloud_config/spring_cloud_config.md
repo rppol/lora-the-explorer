@@ -546,6 +546,8 @@ public void rotate(HikariDataSource pool, String username, String password) {
 }
 ```
 
+<!-- clip refresh-pulls-the-pool-from-under-a-query -->
+
 ### Pitfall 2: bootstrap.yml vs spring.config.import confusion after migrating off Boot 2.x
 
 ```yaml

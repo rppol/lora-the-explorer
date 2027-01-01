@@ -1,0 +1,73 @@
+# Trash: a shared piece goes when no file uses it
+writer hld-z6
+page hld/case_studies/design_google_drive.md
+stage 36 33 10
+a cells 7,6 blue hidden "file" side=60 tall=30
+al text 7,3 hidden "your file"
+b cells 29,6 green hidden "file" side=60 tall=30
+bl text 29,3 hidden "other user"
+c cells 7,13 blue hidden "v2" side=60 tall=30
+cl text 4.6,16.6 hidden "new version"
+B cells 18,23 purple hidden "B" side=50 tall=36
+n text 18,27 ""
+t text 7,19.5 ""
+z text 18,31 ""
+example 0 1 2 3 the counts of the example
+
+> You store a file. Its piece B is saved once, with a count of 1.
+quote Because chunks are addressed purely by `sha256(bytes)`
+show a+al
+then show B
+link a B
+set n "count 1"
+
+> Another user stores the same bytes. No new copy: the count is 2.
+quote only a refcount increments
+show b+bl
+then send b B "same bytes" green
+then link b B
+set n "count 2"
+
+> You save a new version that keeps B. The count is 3.
+quote each chunk's reference count for the new manifest
+show c+cl
+link c B
+then set n "count 3"
+
+> You delete your file. It waits in the trash for 30 days, count still 3.
+quote runs as a background job ~30 days later
+dim a+c
+set t "in trash: 30 days"
+paint t gold
+
+> Then your two versions let go. The count is 1, so B stays.
+quote **only chunks whose reference count reaches zero** are queued for physical deletion
+unlink a B
+unlink c B
+then hide a+al+c+cl
+set t ""
+set n "count 1"
+
+> Had B gone with your file, the other user would have a hole.
+quote a chunk shared with another user's file
+paint B red
+dim B
+set n "B removed"
+then paint b[0] red
+set z "the other file is broken"
+paint z red
+
+> Go back. When the last file is gone too, the count is 0 and B is removed.
+quote a chunk is only deleted from Blob Storage when its global refcount
+set z ""
+show B
+paint B purple
+paint b[0] green
+set n "count 1"
+then unlink b B
+hide b+bl
+set n "count 0"
+then dim B
+set n "B removed: nobody needs it"
+set z "only the last owner frees a piece"
+paint z green

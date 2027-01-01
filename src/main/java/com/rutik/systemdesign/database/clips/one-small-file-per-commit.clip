@@ -1,0 +1,63 @@
+# Lakehouse: why do reads slow down while the data stays small?
+writer database-z5
+page database/lakehouse_and_table_formats/lakehouse_and_table_formats.md
+stage 3.6 2.8 100
+example 0 1 2 10 boxes and counts in this drawing
+h text 2.3,0.75 "one partition, each box = 1,000 files of 100 KB"
+F cells 2.3,1.25 orange "_ _ _ _ _ _ _ _ _ _" side=32 tall=30
+G cells 2.3,1.95 green hidden "512MB 512MB" side=96 tall=30
+q mark F[0] blue hidden "read"
+q2 mark G[0] blue hidden "read"
+H2 cells 1.4,1.25 orange hidden "_ _ _" side=32 tall=30
+r text 2.3,2.55 ""
+n text 2.3,2.9 ""
+
+> Each commit of a streaming job leaves one small file. Here 1,000 commits.
+quote Every write creates files
+dim F[1..9]
+set n "1,000 files"
+expect 1 F[0] orange
+
+> 10,000 commits: 10,000 files, but only about 1 GB of data.
+quote 1 partition holding 10,000 x 100 KB files  vs  2 x 512 MB files
+math 10000 * 100 / 1000000 = 1
+set n ""
+show F[1..9]
+set n "10,000 files, about 1 GB"
+expect 10 F orange
+
+> A read of the partition opens every file, 10,000 requests for 1 GB.
+quote GET requests:   10,000 x $0.0004/1000
+set n ""
+show q
+then move q F[9]
+count r 0..10 "# thousand files opened"
+
+> One rewrite job joins the 10,000 small files into 2 large ones.
+quote 2 x 512 MB files
+quote compaction (`rewrite_data_files`)
+set n ""
+set r ""
+hide q
+show G
+then hide F
+set h "one partition, now each green box is one file"
+set n "2 files, about 1 GB"
+expect 2 G green
+
+> The same read now opens 2 files.
+quote 2 x $0.0004/1000
+set n ""
+show q2
+then move q2 G[1]
+then set r "2 files opened, not 10,000"
+
+> New commits start a new tail of small files, so the rewrite must run again.
+quote it is a scheduled
+hide q2
+set r ""
+show H2
+set h "orange box: 1,000 small files, green: one file"
+set n "2 large files + 3,000 small ones"
+math 3 * 1000 = 3000
+expect 2 G green

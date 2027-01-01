@@ -1,0 +1,87 @@
+# Object storage: a repair storm slows reads of healthy files
+writer hld-z7
+page hld/case_studies/design_object_storage_s3.md
+stage 3.6 42 10
+U user 1,4 blue h=32 "reader" ""
+D server 3.5,4 blue h=36 "healthy disks" ""
+w text 2.25,4 "read time: 1x"
+lt text 0.62,10.5 left "shared network, 1 box = 5%"
+N cells 2.3,13.3 grey "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=13 tall=24
+l1 text 0.62,17 left "blue: reads, orange: repair"
+X server 1.1,23 grey h=36 "a rack" ""
+Y server 3.5,23 teal h=36 "new disks" ""
+qt text 0.62,30 left hidden "repair queue: parts left of 9"
+q1 value 1,33 orange hidden "8"
+q2 value 1.7,33 orange hidden "6"
+q3 value 2.4,33 orange hidden "8"
+q4 value 3.1,33 orange hidden "7"
+r text 2.3,37.5 ""
+r2 text 2.3,40 ""
+example 3 5 20 the share of the link that one box stands for, and the boxes
+example 1 the normal read time taken as the unit
+example 4 6 7 8 9 pieces drawn in the queue and their parts left of 9
+
+> Readers fetch files over the network inside a data center. There is room.
+quote the *same* network fabric that live `GET` requests use
+send U D "GET"
+then paint N[0..7] blue
+then send D U "file" green
+expect 8 N blue
+
+> A rack dies. Each file piece with a part there needs a repair at once.
+quote A single rack lost power
+quote became repair-eligible at the same instant
+fail X
+then show qt+q1+q2+q3+q4
+
+> The wrong way: no limit. Repair starts all at once and fills the link.
+quote processed the repair queue strictly **FIFO**, with **no bandwidth cap**
+send D Y "" orange
+paint N[8..19] orange
+expect 12 N orange
+
+> Reads of files far from that rack now wait: about 10 times as long.
+quote p99 read latency for objects with no connection whatsoever to the failed rack spiked roughly 10x
+send U D "GET"
+then send D U "file" late
+set w "read time: 10x"
+paint w red
+paint U red
+
+> Go back. One fix: repair gets a cap, here 15% of the link, 3 boxes.
+quote repair cap at 15% = **15 Gbps**
+arrive D U
+then paint N[8..19] grey
+paint U blue
+set w "read time: 1x"
+paint w blue
+then paint N[8..10] orange
+expect 3 N orange
+expect 8 N blue
+
+> The queue is sorted too: a piece with only 6 parts left goes first.
+quote sorted by **current surviving-shard count**
+quote a chunk now at 8/9
+move q2 1,33
+move q4 1.7,33
+move q1 2.4,33
+move q3 3.1,33
+then move q2 Y
+then hide q2
+send D Y "" orange
+set r "6 left has no spare, 8 left can wait"
+
+> Reads stay fast, and the queue gets shorter over hours.
+quote hours instead of tens of minutes
+quote unrelated read/write latency stays within SLA throughout
+send U D "GET"
+then send D U "file" green
+then move q4 Y
+then hide q4
+then move q1 Y
+then hide q1
+then move q3 Y
+then hide q3
+paint N[8..10] grey
+set r "cap and sort: reads fast, repair takes hours"
+set r2 "no cap: reads about 10 times slower"

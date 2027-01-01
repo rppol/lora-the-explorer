@@ -1,0 +1,102 @@
+# Fairness: why does removing the race column not remove the bias?
+writer ml-z2
+page ml/case_studies/cross_cutting/responsible_ai_fairness_and_explainability.md
+stage 36 36 10
+example 1 2 the two areas of this drawing
+example 20 dots the size of the sample drawn here
+ci value 7,2.5 teal "income"
+cz value 17.5,2.5 purple "zip code"
+cr value 28,2.5 red "race"
+M server 8,10 hidden beside "the model"
+h1 text 8,12.8 hidden "zip area 1"
+h2 text 28,12.8 hidden "zip area 2"
+xa3 cells 10.8,15.5 red hidden "_" side=20 tall=20
+xa9 cells 25.6,15.5 red hidden "_" side=20 tall=20
+xb3 cells 30.8,15.5 red hidden "_" side=20 tall=20
+xb4 cells 23.0,18.1 red hidden "_" side=20 tall=20
+xb5 cells 25.6,18.1 red hidden "_" side=20 tall=20
+xb6 cells 28.2,18.1 red hidden "_" side=20 tall=20
+xb7 cells 30.8,18.1 red hidden "_" side=20 tall=20
+xb9 cells 25.6,20.7 red hidden "_" side=20 tall=20
+a0 dot 2.0,8 blue
+a1 dot 5.6,8 blue
+a2 dot 9.2,8 blue
+a3 dot 12.8,8 blue
+a4 dot 16.4,8 blue
+a5 dot 20.0,8 blue
+a6 dot 23.6,8 blue
+a7 dot 27.2,8 blue
+a8 dot 30.8,8 blue
+a9 dot 34.4,8 blue
+b0 dot 2.0,10.4 orange
+b1 dot 5.6,10.4 orange
+b2 dot 9.2,10.4 orange
+b3 dot 12.8,10.4 orange
+b4 dot 16.4,10.4 orange
+b5 dot 20.0,10.4 orange
+b6 dot 23.6,10.4 orange
+b7 dot 27.2,10.4 orange
+b8 dot 30.8,10.4 orange
+b9 dot 34.4,10.4 orange
+sa bar 16,28 blue w=110 0 "group A" ""
+sb bar 16,31 orange w=110 0 "group B" ""
+st text 18,25.5 ""
+lg text 1.1,34.5 left "dots: a sample, blue group A, orange group B"
+
+> People of two groups apply for credit. Each card has income, zip code and race.
+quote features_with_proxy = ["income", "debt_to_income", "zip_code"
+quote Even without including "race" explicitly
+
+> The race column is cut from all cards. The model never sees it.
+quote Even without including "race" explicitly, the model learns to discriminate.
+move cr 33,2.5
+then hide cr
+
+> By zip code, the two groups mostly live in different areas.
+quote Zip code is a proxy for race/ethnicity in the US due to residential segregation.
+show h1+h2
+move a0 3.0,15.5
+move a1 5.6,15.5
+move a2 8.2,15.5
+move a3 10.8,15.5
+move a4 3.0,18.1
+move a5 5.6,18.1
+move a6 8.2,18.1
+move a7 10.8,18.1
+move a8 23.0,15.5
+move a9 25.6,15.5
+move b0 3.0,20.7
+move b1 5.6,20.7
+move b2 28.2,15.5
+move b3 30.8,15.5
+move b4 23.0,18.1
+move b5 25.6,18.1
+move b6 28.2,18.1
+move b7 30.8,18.1
+move b8 23.0,20.7
+move b9 25.6,20.7
+
+> The model learns from the past by zip code, and refuses most of area 2.
+quote the model learns to discriminate.
+show M
+send cz M
+then send M h2 "score"
+then show xa3+xa9+xb3+xb4+xb5+xb6+xb7+xb9
+set lg "red box: refused. 20 dots are only a sample"
+expect 8 xa3+xa9+xb3+xb4+xb5+xb6+xb7+xb9 red
+
+> Of all applicants, 0.72 of group A get a yes and 0.38 of group B: ratio 0.53.
+quote Selection rate white applicants: 0.72
+quote Disparity ratio: 0.38/0.72 = 0.53
+set st "share that gets a yes, all applicants"
+then fill sa 0.72
+fill sb 0.38
+set sa "0.72"
+set sb "0.38"
+
+> Below a ratio of 0.80, this counts as disparate impact. The column was gone.
+quote violates 4/5ths rule (< 0.80 = disparate impact)
+set st "ratio 0.53: the zip code brought it back"
+paint sb red
+set lg "red box: refused. red bar: the hurt group"
+

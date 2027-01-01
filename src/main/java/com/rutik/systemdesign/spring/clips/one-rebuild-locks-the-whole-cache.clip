@@ -1,0 +1,93 @@
+# Why does one missing product stall reads of all the others?
+writer spring-z3
+page spring/spring_caching/spring_caching.md
+stage 36 40 10
+K cells 20,9 grey "_ _ _" side=76 tall=28 "cache: products (Redis, locking writer)"
+L cells 20,22 grey "_" side=130 tall=28
+D database 18,31 blue h=34
+DL text 25,31 "database"
+a value 4,5 blue hidden "get A"
+b value 4,9 blue hidden "get B"
+c value 4,13 blue hidden "get C"
+LA cells 20,22 grey hidden "_ _ _" side=100 tall=28
+o1 text 1.2,36 left ""
+lg text 1.2,37.6 left "red: waiting at a lock, green: got its value"
+lg2 text 1.2,39.2 left "gold: a lock is held"
+set K[0] "A: missing"
+set K[1] "B: cached"
+set K[2] "C: cached"
+set L[0] "cache lock: open"
+set LA[0] "lock A: open"
+set LA[1] "lock B: open"
+set LA[2] "lock C: open"
+example 1 2 3 three keys stand for all products
+
+> 3 keys sit in 1 cache, and a request for a cached key passes at once.
+quote the lock key is per **cache**, not per key
+show b
+then move b 12,19
+then move b 20,3
+then paint b green
+expect 1 b green
+
+> With this writer, the loader of A shuts one lock for the whole cache.
+quote while one instance rebuilds one entry
+hide b
+move b 4,9
+paint b blue
+show a
+then move a 4,22
+then set L[0] "lock: held by A"
+paint L[0] gold
+
+> The loader asks the slow database.
+quote while one instance rebuilds one entry
+send L[0] D "load A"
+
+> B and C are cached, yet their requests must wait at the lock.
+quote every other key in that cache blocks too
+show b+c
+then move b 10,18
+move c 10,26
+then paint b+c red
+expect 2 b+c red
+
+> A is loaded, the lock opens, and only now B and C get their values.
+quote every other key in that cache blocks too
+send D L[0] "A" green
+then set K[0] "A: cached"
+then set L[0] "cache lock: open"
+paint L[0] grey
+then move a 12,3
+paint a green
+then move b 20,3
+move c 28,3
+then paint b+c green
+then set o1 "one lock per cache: B and C waited for A"
+
+> Start again with a lock for each key. Only the lock of A is shut.
+quote a per-key distributed lock (Redisson) remains the finer-grained tool
+hide a+b+c+L
+set o1 ""
+set K[0] "A: missing"
+move a 4,5
+move b 4,9
+move c 4,13
+paint a+b+c blue
+show LA
+then show a
+then move a 10,18
+then set LA[0] "lock A: held"
+paint LA[0] gold
+then send LA[0] D ""
+
+> B and C go straight to the cache while A is still loading.
+quote a per-key distributed lock
+show b+c
+then move b 20,19
+move c 30,19
+then move b 20,3
+move c 28,3
+then paint b+c green
+then set o1 "lock per key: only A waits for the load"
+expect 2 b+c green

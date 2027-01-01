@@ -1,0 +1,69 @@
+# ASOF JOIN: how is each trade matched to its quote in one pass?
+writer database-z4
+page database/time_series_databases/time_series_databases.md
+stage 3.6 2.9 100
+example 1 2 3 5 7 8 10 11 seconds of the trades and quotes in this drawing
+th text 0.7,0.74 left "trades, by time"
+qh text 0.7,2.72 left "quotes, by time"
+t1 cells 1.88,1.1 grey "5s" side=30 tall=26
+t2 cells 2.42,1.1 grey "7s" side=30 tall=26
+t3 cells 3.23,1.1 grey "10s" side=30 tall=26
+q1 cells 0.8,2.25 blue "1s" side=25 tall=26
+q2 cells 1.07,2.25 blue "2s" side=25 tall=26
+q3 cells 1.34,2.25 blue "3s" side=25 tall=26
+q4 cells 2.69,2.25 blue "8s" side=30 tall=26
+q5 cells 3.5,2.25 blue "11s" side=30 tall=26
+m dot 0.8,2.5 orange hidden
+n text 2.3,2.96 ""
+lg text 2.3,3.22 "orange dot: quote mark, red: later than the trade"
+
+> Each trade needs the quote that was in effect then: the last one not after it.
+quote most recent row on the right whose timestamp is at or before it
+set n "3 trades, 5 quotes, both sorted by time"
+
+> One mark goes on the first trade and one on the first quote.
+quote walk both tables once, each already sorted by time
+set n ""
+paint t1[0] gold
+show m
+
+> The quote mark moves on while the next quote is not later than the trade.
+quote advance the right-hand pointer only forward
+move m 1.07,2.5
+then move m 1.34,2.5
+
+> The next quote, 8s, is later than 5s. So 3s is the quote of this trade.
+quote most recent row on the right whose timestamp is at or before it
+paint q4[0] red
+then link t1 q3
+paint q3[0] green
+then set n "5s trade: quote of 3s"
+expect 1 q4 red
+
+> Next trade, 7s. The mark goes on from 3s, never back. 8s is still too late.
+quote advance the right-hand pointer only forward
+set n ""
+paint t1[0] grey
+paint t2[0] gold
+then link t2 q3
+then set n "7s trade: the quote of 3s too"
+expect 1 q3 green
+
+> At 10s the mark moves to 8s. The next quote, 11s, is later, so it stops there.
+quote advance the right-hand pointer only forward
+set n ""
+paint t2[0] grey
+paint t3[0] gold
+paint q4[0] blue
+then move m 2.69,2.5
+then paint q5[0] red
+then link t3 q4
+paint q4[0] green
+then set n "10s trade: quote of 8s"
+expect 2 q3+q4 green
+
+> 3 trades matched, and the mark passed the quotes one time, front to back.
+quote turning an O(n log n)-per-row correlated subquery pattern into a linear merge
+paint t3[0] grey
+set n "one pass over both lists, no search per trade"
+expect 2 q3+q4 green

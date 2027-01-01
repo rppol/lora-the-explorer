@@ -371,6 +371,8 @@ budget, so the throttle has to react to the thing it is actually protecting rath
 guessed constant — the same reason GitLab's batched-background-migration framework (§6)
 pauses on WAL-queue depth and Patroni's apdex signal rather than a fixed sleep.
 
+<!-- clip backfill-slows-when-replica-lags -->
+
 ### 4.5 Expand-Contract, Four Phases and Their Rollback Points
 
 ```mermaid

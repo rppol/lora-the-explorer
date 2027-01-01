@@ -115,6 +115,8 @@ class StringBox extends Box<String> {
 // Calls bridge set(Object) -> casts to String -> calls actual set(String)
 ```
 
+<!-- clip old-call-lands-on-the-bridge -->
+
 ### Dynamic Proxy Architecture
 
 ```mermaid

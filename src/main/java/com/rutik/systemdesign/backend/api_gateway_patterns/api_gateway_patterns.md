@@ -313,6 +313,8 @@ Now the retry ladder on a failing GET to `order-service`, with a 200ms service c
 
 That 1150ms is the number that matters: a client timeout set below it will fire *while the gateway is still retrying*, so the client gives up on a request the gateway was about to satisfy. Retry budgets must always be smaller than the caller's timeout.
 
+<!-- clip caller-gives-up-before-the-last-try -->
+
 ### JWT Authentication Global Filter
 
 ```java
@@ -372,6 +374,8 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
     }
 }
 ```
+
+<!-- clip forged-user-id-is-removed -->
 
 ### Rate Limiter Key Resolver
 

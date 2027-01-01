@@ -1,0 +1,78 @@
+# Agent UI state: repair a lost change with a full copy
+writer llm-z5
+page llm/agents_and_tool_use/generative_ui_and_agent_ui_protocols.md
+stage 3.6 3.4 100
+A robot 1.1,0.95 purple h=40 "agent" ""
+V desktop-tower 3.5,0.95 grey h=40 "screen" ""
+a cells 1.1,2.2 grey "_|_|_|_|_" side=90 tall=24
+s cells 3.5,2.2 grey "_|_|_|_|_" side=90 tall=24
+fl value 3.5,3.62 red hidden "need full copy"
+r text 1.75,3.68 ""
+
+> Agent and screen hold the same list. A full copy came first.
+example 1 2 3 4 5 item names in the example list
+quote elif t == "STATE_SNAPSHOT":
+set a[0] "item 1"
+set a[1] "item 2"
+paint a[0..1] blue
+then send A V "full copy" blue
+then set s[0] "item 1"
+set s[1] "item 2"
+paint s[0..1] blue
+expect 2 s blue
+
+> The agent adds item 3. Only this change travels, and the screen applies it.
+example 1 2 3 4 5 item names in the example list
+quote elif t == "STATE_DELTA":
+set a[2] "item 3"
+paint a[2] blue
+then send A V "add 3"
+then set s[2] "item 3"
+paint s[2] blue
+expect 3 s blue
+
+> The agent adds item 4, but this change gets lost on the way.
+example 1 2 3 4 5 item names in the example list
+quote jsonpatch.apply_patch(v.state, e["delta"])
+set a[3] "item 4"
+paint a[3] blue
+then send A V "add 4" lost
+
+> Next it edits item 4. This change arrives, but the screen has no item 4.
+example 1 2 3 4 5 item names in the example list
+quote except (jsonpatch.JsonPatchException, jsonpatch.JsonPointerException):
+set a[3] "item 4 new"
+then send A V "edit 4"
+then paint s[3] red
+set s[3] "no item 4"
+
+> The screen does not guess. It sets a flag: it needs a full copy.
+example 1 2 3 4 5 item names in the example list
+quote any divergence is repaired by a snapshot, never by guessing
+quote v.needs_snapshot = True
+show fl from V
+
+> The full copy arrives and replaces the whole list. The flag goes down.
+example 1 2 3 4 5 item names in the example list
+quote replace, never merge
+send fl A "need full copy" red
+then send A V "full copy" blue
+then set s[0] "item 1"
+set s[1] "item 2"
+set s[2] "item 3"
+set s[3] "item 4 new"
+paint s[3] blue
+dim fl
+expect 4 s blue
+
+> Both lists are equal again, and small changes go on.
+example 1 2 3 4 5 item names in the example list
+quote diverged: ask for a fresh STATE_SNAPSHOT
+set a[4] "item 5"
+paint a[4] blue
+then send A V "add 5"
+then set s[4] "item 5"
+paint s[4] blue
+set r "lost change repaired by one full copy"
+expect 5 s blue
+expect 5 a blue

@@ -249,6 +249,8 @@ System.out.println(s1.intern() == s2.intern()); // true — both return the tabl
 
 **String Deduplication** (`-XX:+UseStringDeduplication`): the collector automatically deduplicates the `byte[]` backing arrays of equal `String`s without programmer involvement. Introduced for G1 in Java 8u20 and extended to Serial, Parallel, ZGC and Shenandoah in Java 18, so it is no longer a G1-only lever. Different from interning (separate `String` references, one shared array).
 
+<!-- clip equal-strings-end-up-sharing-one-array -->
+
 ### 6.3 StringBuilder Performance
 
 ```java

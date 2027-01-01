@@ -1,0 +1,70 @@
+# Video transcoding: why a part has to start on a full picture
+writer hld-z8
+page hld/case_studies/design_youtube_upload_pipeline.md
+stage 3.6 38 10
+h text 2.3,2 "K: full picture, +: only the change"
+v cells 2.3,7.5 grey "K + + + + + + K + + +|+ + + + K + + + + + +" side=22 tall=22 "22 frames, in 2 rows"
+x text 2.3,13 ""
+w1 server 0.9,19 blue h=32 "worker 1" ""
+w2 server 0.9,28 purple h=32 "worker 2" ""
+p1 cells 2.7,19 blue hidden "K + + + + + + K + +" side=21 tall=24 "part 1: 10 frames"
+p2 cells 2.7,28 purple hidden "+ + + + + K + + + + + +" side=18 tall=24 "part 2: 12 frames"
+q1 cells 2.7,19 blue hidden "K + + + + + + K + + + + + + +" side=14 tall=24 "part 1: 15 frames"
+q2 cells 2.7,28 purple hidden "K + + + + + +" side=21 tall=24 "part 2: 7 frames"
+r text 2.3,35 ""
+example 22 12 7 1 2 frames of this drawing, shorter than the one on the page
+example 15 10 lengths from the drawing of the page
+
+> A video: a full picture now and then, and in between only what changed.
+quote other frames predict from it
+paint v[0]+v[7]+v[15] gold
+expect 3 v gold
+
+> So each frame is built on the one before it, from the K on.
+quote a decoder cannot produce correct frames starting mid-GOP (Group of Pictures) without the preceding keyframe
+paint v[0] green
+then paint v[1..3] green
+then paint v[4..6] green
+
+> Cut after 10 frames, in the middle of a group, and give 2 workers a part each.
+quote BROKEN: cut on a raw time offset, ignoring GOP structure
+quote ^ cut after 10 frames, three frames into GOP 2
+paint v[0..6] grey
+paint v[0]+v[7]+v[15] gold
+set x "cut after frame 10"
+then show p1 from v
+then show p2 from v
+then paint p1[0]+p1[7] gold
+paint p2[5] gold
+
+> Worker 1 starts on a K and builds its frames.
+quote Segment 1: [K . . . . . . K . .] <- fine, starts on K
+paint p1[0..9] green
+
+> Worker 2 starts on a change, with no picture to put it on. It fails.
+quote BROKEN: no leading K, a worker cannot decode it on its own
+paint p2[0] red
+then paint w2 red
+set r "part 2 cannot be opened alone"
+paint r red
+
+> Start again. The cut moves on to the next K, so part 1 has 15 frames.
+quote FIXED: cut snapped forward to the nearest keyframe at/after target
+quote segment 1 is now 15 frames long, the target was 10
+hide p1+p2
+paint w2 purple
+set r ""
+set x "cut moves to the next K"
+then show q1 from v
+then show q2 from v
+then paint q1[0]+q1[7] gold
+paint q2[0] gold
+
+> Now both parts start on a K, and both workers work at the same time.
+quote in exchange for every segment being independently decodable
+paint q1[0..6] green
+paint q2[0..2] green
+then paint q1[7..14] green
+paint q2[3..6] green
+set r "each part starts on K: it opens alone"
+paint r green

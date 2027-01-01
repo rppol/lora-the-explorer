@@ -1,0 +1,95 @@
+# Class files: why does one long break entries that come later?
+writer java-z1
+page java/bytecode_and_classfile/bytecode_and_classfile.md
+stage 36 42 10
+example 1 2 3 4 5 6 the index numbers of a small pool in this example
+h1 text 4.5,2 "true index"
+h2 text 16,2 "constant pool"
+h3 text 27.5,2 "parser counts"
+I cells 4.5,14 grey "#1|#2|#3|#4|#5|#6" side=44 tall=34
+E cells 16,14 blue "_|_|_|_|_|_" side=116 tall=34
+P cells 27.5,14 grey "_|_|_|_|_|_" side=44 tall=34
+m dot 23.3,5.5 orange hidden
+d dot 32,22.5 gold hidden
+t1 text 2,28.5 left ""
+t2 text 2,31 left ""
+t3 text 2,33.5 left ""
+l1 text 2,38 left "gold: the parser's number, red: a wrong one"
+l2 text 2,40 left "orange dot: the entry the parser reads"
+
+> A class file numbers its constants. A long takes two numbers, here #2 and #3.
+quote Those entries **occupy two slots**, so the loop must skip an index after each.
+set E[0] "Utf8"
+set E[1] "Long"
+set E[2] "(Long, no entry)"
+set E[3] "Class"
+set E[4] "Utf8"
+set E[5] "Methodref: #4"
+paint E[2] grey
+then paint E[1] purple
+
+> A simple parser reads one entry after the other and adds 1 to its count.
+quote A homegrown `.class` reader iterated the constant pool as a simple loop
+show m
+then set P[0] "1"
+paint P[0] gold
+then move m 23.3,8.9
+then set P[1] "2"
+paint P[1] gold
+
+> The file has no entry at #3. So the parser calls the next one 3, but it is #4.
+quote corrupting on the first `long`/`double`
+move m 23.3,15.7
+then set P[3] "3"
+paint P[3] red
+
+> Each later entry now gets a number that is one too low.
+quote The loop does not crash on the wide entry; it crashes one, two, or ten entries later
+move m 23.3,19.1
+then set P[4] "4"
+paint P[4] red
+then move m 23.3,22.5
+then set P[5] "5"
+paint P[5] red
+expect 3 P red
+
+> The Methodref asks for the Class at #4. The parser's number 4 is on a Utf8.
+quote a stale index makes a `Methodref` point at a `Utf8`
+show d from E[5]
+set t1 "Methodref: give me number 4"
+then move d 32,19.1
+then paint E[4]+d red
+set t2 "it gets a Utf8: the file looks corrupt"
+
+> Start again. After a long or a double, the count goes up by 2.
+quote increment the index by 2 for `CONSTANT_Long`/`CONSTANT_Double`
+set P[0..5] ""
+paint P[0..5] grey
+paint E[4] blue
+set t1 ""
+set t2 ""
+hide d
+move m 23.3,5.5
+then set P[0] "1"
+paint P[0] gold
+then move m 23.3,8.9
+then set P[1] "2"
+paint P[1] gold
+then move m 23.3,15.7
+then set P[3] "4"
+paint P[3] gold
+
+> Now all numbers match, and the Methodref finds its Class at #4.
+quote the loop must skip an index after each
+move m 23.3,19.1
+then set P[4] "5"
+paint P[4] gold
+then move m 23.3,22.5
+then set P[5] "6"
+paint P[5] gold
+then paint d gold
+show d from E[5]
+then move d 32,15.7
+then paint E[3]+d green
+set t1 "count +2 after a long or double"
+set t2 "number 4 is the Class, as the file means"

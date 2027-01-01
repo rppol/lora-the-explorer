@@ -160,6 +160,8 @@ Learns a boundary (in RBF-kernel feature space) enclosing the normal training da
 
 ### 4.6 Local Outlier Factor (LOF) — full treatment
 
+<!-- clip sparse-beside-a-dense-crowd -->
+
 LOF is a **local density-ratio** method. Instead of asking "is x far from the global center?", it asks "is x in a sparser pocket than its neighbors are?" This is what lets LOF flag an outlier sitting *near* a dense cluster while treating a point in a naturally sparse cluster as normal — the case where global methods (z-score, One-Class SVM, even Isolation Forest) fail. Four quantities, computed with `k` neighbors (default `k=20`):
 
 ```

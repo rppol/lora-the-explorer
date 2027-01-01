@@ -486,6 +486,8 @@ flowchart LR
 *The sparse indexes follow the state machine: an order is in GSI3 only while unpaid and in GSI2
 only while it waits for the warehouse. Each arrow is one conditional transaction.*
 
+<!-- clip order-moves-between-short-lists -->
+
 ```python
 ALLOWED = {
     "PLACED": {"PAID", "CANCELLED"},

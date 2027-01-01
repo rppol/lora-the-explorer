@@ -393,6 +393,8 @@ Two details matter:
 - A missing value does not clear the worker. If the caller has no tenant and the worker still has a stale one, the task sees the stale value. Build the factory with `clearMissing(true)` if that is possible in your code, or make sure that nobody sets raw `ThreadLocal`s on pool threads.
 - The security accessor makes a new `SecurityContext` on the worker and copies the `Authentication` into it. The copy happens when the task starts, not at submit. So never change the captured context object. To log out or switch user, set a new context: `SecurityContextHolder.setContext(...)` or `clearContext()`.
 
+<!-- clip queued-task-loses-its-user -->
+
 ### 6.7 Handoffs that Spring does not see
 
 Boot configures only its own builders. All other executors need a wrapper.

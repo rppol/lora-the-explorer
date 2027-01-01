@@ -1,0 +1,73 @@
+# Online judge: a fork bomb and a limit for the whole group
+writer hld-z7
+page hld/case_studies/design_online_judge.md
+stage 3.6 40 10
+h text 2.3,2 "one host: 5 of its 30 judge slots"
+J cells 2.3,5 green "1 2 3 4 5" side=52 tall=30
+tt text 0.62,26 left "process table of the host, 12 places here"
+T cells 2.3,22 grey "_ _ _ _ _ _ _ _ _ _ _ _" side=24 tall=24
+lg text 0.62,28.5 left "blue: others, red: the bad program"
+k clock 1.18,14.5 gold h=28 "time limit" ""
+F cells 1.25,15.5 orange hidden "_" side=116 tall=30
+r text 2.3,32.5 ""
+example 5 12 slots and table places drawn here, the page has 30 slots
+example 2 3 4 8 numbers of the slots and of the copies in this drawing
+
+> 5 programs run on one host. The one in slot 1 is hostile.
+quote one box per judge slot, so 30 boxes per host
+paint J[0] red
+paint T[1..4] blue
+then paint T[0] red
+expect 4 T blue
+
+> It copies itself: 1, then 2, 4, 8. Each copy takes a place in the table.
+quote `while(1) fork();` fills the host process table
+paint T[5] red
+then paint T[6..7] red
+then paint T[8..11] red
+expect 8 T red
+
+> The time limit kills the first program only.
+quote `destroyForcibly()` kills only the direct child
+send k J[0] "kill" gold
+then paint T[0] grey
+expect 7 T red
+
+> The copies live on and fill the table. The other slots cannot start a process.
+quote The grandchildren keep running and take down every other slot on the host
+paint T[0] red
+then send J[2] T[6] "start?"
+then send T[6] J[2] "full" red
+then paint J[1..4] orange
+set r "orange slots cannot start: the host is stuck"
+paint r red
+
+> Go back. Fence slot 1 in: at most 1 process, as for C++ here.
+quote `--processes=" + lim.maxProcesses(), // 1 for C++
+quote | C, C++, Rust | 1 | cgroup, problem limit | none |
+set r ""
+paint T[5..11] grey
+paint J[1..4] green
+paint T[0] grey
+move k 3.4,14
+then show F
+then paint F[0] red
+set F[0] "max 1 process"
+paint T[0] red
+
+> The program tries to copy itself. The kernel refuses the copy.
+quote past the limit, process creation fails with `EAGAIN`
+send J[0] F "copy?" red
+then send F J[0] "no" orange
+expect 1 T red
+
+> Time is over: all in the fence is killed. The other slots never noticed.
+quote Whole cgroup is capped
+quote The kernel enforces all of these, so a program cannot dodge them by forking
+send k F "kill all" gold
+then paint T[0] grey
+set F[0] "empty"
+paint F[0] grey
+paint J[0] grey
+set r "limit the group, not only the first one"
+paint r green

@@ -68,7 +68,10 @@
       if (keys.length > 1) { if (keys.at(-1)[0] < s.start) keys.push([s.start, last]); live.push([el, prop, keys, CURVES[prop]]); }
       if (!rest.has(`${prop}:${last}`)) (still[el] ||= []).push(`${prop.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}:${last}`);
     }
-    const said = (o) => Object.values(o.texts).flatMap((p) => p.all).join("");
+    const said = (o) => {
+      const all = Object.values(o.texts).flatMap((p) => p.all).join(""), painted = o.plain && (o.color.keys.length > 1 || s.last(o.color) !== o.plain);
+      return painted ? `<g id="${o.art}">${all.replaceAll(`fill="${o.plain}"`, 'fill="currentColor"')}</g>` : all;
+    };
     const body = [...s.objects.values()].map((o) => `${o.under || ""}<g id="${o.id}">${o.svg()}${o.over || ""}${o.words ? `<g id="${o.words}">${said(o)}</g>` : said(o)}</g>`).join("");
     const defs = [...s.heads].map((h) => arrow(`h-${h}`, h === "plain" || h === "grey" ? null : h)).join(""), moved = new Set(live.map(([el]) => el));
     const h = num(s.rows * s.tall), all = `<defs>${defs}</defs>${body}${s.wires.join("")}${s.dots.join("")}${s.labels.join("")}`;

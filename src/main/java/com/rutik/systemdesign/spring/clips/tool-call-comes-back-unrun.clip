@@ -1,0 +1,74 @@
+# Why does ChatModel return empty text when a tool is set?
+writer spring-z3
+page spring/spring_ai/spring_ai.md
+stage 36 38 10
+A user 4,9 blue h=34
+AL text 4,12.4 "app"
+M server 32,9 purple h=34
+ML text 32,12.4 "model"
+C cells 18,10 blue "_" side=110 tall=34 "caller"
+T gear 18,27 grey h=34
+TL text 18,30.4 "getWeather"
+TS text 18,32 "a tool: code in the app"
+q value 4,16 blue hidden "weather?"
+tc value 32,16 orange hidden "tool call"
+res value 27,27 green hidden "31 C"
+ans value 32,16 green hidden "answer"
+o1 text 1.2,34.6 left ""
+lg text 1.2,36.2 left "orange: the model asks for a tool, green: a result"
+lg2 text 1.2,37.8 left "grey: the tool has not run"
+set C[0] "ChatModel"
+example 31 a weather value made up for this drawing
+
+> The app asks for the weather through ChatModel, with a tool on offer.
+quote ChatResponse r = chatModel.call(new Prompt(userMessage, optionsWithTools));
+show q
+then move q 18,14.2
+then move q 32,16
+
+> The model cannot run code. It answers with a request: call getWeather.
+quote The response is a tool_call the model wanted executed; nothing ran it.
+hide q
+show tc
+then move tc 18,14.2
+
+> ChatModel hands that request to the app. There is no text, and no tool ran.
+quote `ChatModel.call(prompt)` now returns the raw response including any unresolved tool call
+quote -> often empty. The response is a tool_call
+move tc 4,16
+set o1 "ChatModel: a tool call, empty text, tool not run"
+
+> Start again with ChatClient. The same request for the tool comes back.
+quote FIXED: go through ChatClient, which carries the ToolCallingAdvisor.
+hide tc
+set o1 ""
+set C[0] "ChatClient"
+move q 4,16
+move tc 32,16
+then show q
+then move q 18,14.2
+then move q 32,16
+then hide q
+then show tc
+then move tc 18,14.2
+
+> Now the caller takes the request and runs the tool itself.
+quote `ToolCallingAdvisor` drives the round trip
+hide tc
+send C T "run" orange
+then paint T green
+then show res
+then move res 27,13
+
+> The result goes to the model, and only now the model writes text.
+quote ToolCallingAdvisor drives the round trip
+move res 32,16
+then hide res
+then show ans
+then move ans 18,14.2
+
+> The app gets the answer. The tool ran once, inside ChatClient.
+quote `ChatClient` auto-registers a `ToolCallingAdvisor`
+move ans 4,16
+then set o1 "ChatClient: runs the tool, returns text"
+expect 1 ans green

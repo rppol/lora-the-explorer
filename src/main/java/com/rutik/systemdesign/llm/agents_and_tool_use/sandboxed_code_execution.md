@@ -214,7 +214,7 @@ Choosing `300s` over `15s` because "some analyses are slow" is a 20× multiplier
 
 ```python
 import asyncio
-from e2b_code_interpreter import AsyncSandbox
+from e2b_code_interpreter import AsyncSandbox, TimeoutException
 import anthropic
 
 client = anthropic.Anthropic()
@@ -235,11 +235,14 @@ async def execute_agent_code(user_request: str) -> str:
     generated_code = response.content[0].text
     
     # Step 2: Execute in E2B sandbox with timeout
-    async with AsyncSandbox(timeout=60) as sandbox:  # auto-destroyed on exit
-        execution = await sandbox.run_code(
-            generated_code,
-            timeout=30,  # per-execution timeout (separate from sandbox lifetime)
-        )
+    async with await AsyncSandbox.create(timeout=60) as sandbox:  # auto-destroyed on exit
+        try:
+            execution = await sandbox.run_code(
+                generated_code,
+                timeout=30,  # per-execution timeout (separate from sandbox lifetime)
+            )
+        except TimeoutException as exc:
+            return f"Execution error: {exc}"
         
         output = execution.text or ""
         if execution.error:
@@ -262,14 +265,14 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-**What this actually says.** The two timeouts in that snippet — `AsyncSandbox(timeout=60)` and `run_code(timeout=30)` — are not a duplicate. Together they say: "any one piece of code gets 30 seconds, and the box it runs in stops existing after 60 seconds no matter how many pieces you feed it."
+**What this actually says.** The two timeouts in that snippet — `AsyncSandbox.create(timeout=60)` and `run_code(timeout=30)` — are not a duplicate. Together they say: "any one piece of code gets 30 seconds, and the box it runs in stops existing after 60 seconds no matter how many pieces you feed it."
 
 | Symbol | What it is |
 |--------|------------|
-| `AsyncSandbox(timeout=60)` | Lifetime of the VM itself. Billing clock and hard destroy |
+| `AsyncSandbox.create(timeout=60)` | Lifetime of the VM itself. Billing clock and hard destroy |
 | `run_code(timeout=30)` | Per-execution ceiling. Kills one call, leaves the sandbox alive |
 | `async with` | The destroy guarantee — the VM dies on exit even if the body raises |
-| `execution.error` | Stderr handed back to the agent so it can self-correct and retry |
+| `execution.error` | `ExecutionError` (name, value, traceback) handed back to the agent so it can retry. Stderr is in `execution.logs.stderr` |
 | `50_000` | UTF-8 byte limit on the full result returned to the agent |
 
 **Walk one example.** Bound the worst case for one `execute_agent_code` call at E2B's `$0.0000325` per second (2 vCPU + 1 GiB):
@@ -281,7 +284,9 @@ asyncio.run(main())
   1M agent calls, all hitting the ceiling    =  $1,950
 ```
 
-The per-execution timeout is what lets a retry loop inside the sandbox work (the function above calls `run_code` once): a `30s` kill returns a real error string the agent can reason about, whereas hitting the `60s` sandbox timeout destroys the VM and loses the session filesystem with it. Set them equal and one execution that hits its timeout uses the whole lifetime, so the retry pays a fresh sub-`200ms` sandbox start. A retry uses whatever lifetime remains after the first attempt and any overhead. Shorter calls can fit more than twice.
+The per-execution timeout is what lets a retry loop inside the sandbox work (the function above calls `run_code` once): a `30s` limit raises `TimeoutException`, whose message the agent can reason about, whereas hitting the `60s` sandbox timeout destroys the VM and loses the session filesystem with it. Set them equal and one execution that hits its timeout uses the whole lifetime, so the retry pays a fresh sub-`200ms` sandbox start. A retry uses whatever lifetime remains after the first attempt and any overhead. Shorter calls can fit more than twice.
+
+<!-- clip thirty-second-call-inside-a-sixty-second-box -->
 
 ### Riza: WebAssembly Execution (No Network)
 
@@ -531,16 +536,18 @@ At that estimate, the uncapped request exceeds a 1M-token context window. A mode
 
 ```python
 # BROKEN: Passing production secrets to sandbox
-sandbox = Sandbox(env_vars={"DATABASE_URL": prod_db_url})
+sandbox = Sandbox.create(envs={"DATABASE_URL": prod_db_url})
 # LLM code can read os.environ["DATABASE_URL"] and exfiltrate it
 
 # FIXED: Use read-only sample data, not production connections
-sandbox = Sandbox()
-sandbox.upload_file(sample_data_bytes, "/data/sample.csv")
+sandbox = Sandbox.create()
+sandbox.files.write("/data/sample.csv", sample_data_bytes)
 # Agent analyzes sample; production query runs separately with audited code
 ```
 
 **War story**: A financial data agent was given a read-only production database connection inside its sandbox. A prompt injection in a document caused the agent to generate code that read `SELECT * FROM users` and included 50,000 user records in its "analysis summary." The sandbox prevented file writes and outbound network calls, but the agent context itself became the exfiltration channel. Fix: never pass production database connections to sandboxed agents. Use pre-extracted samples.
+
+<!-- clip rows-leave-through-the-answer -->
 
 ---
 
@@ -589,8 +596,8 @@ Never pass production database connections into sandboxes. Instead: (1) pre-extr
 Firecracker is an open-source VMM (Virtual Machine Monitor) developed at AWS to back Lambda and Fargate. Its specification commits to two numbers: no more than 125ms from the `InstanceStart` API call to the guest's `/sbin/init`, and no more than 5 MiB of VMM memory overhead for a 1-vCPU, 128 MiB microVM — far leaner than a general-purpose VMM like QEMU. It provides hardware-level isolation (separate guest kernel, separate memory space), which is why sandbox providers like E2B use it to start many VMs per host economically. Snapshot resume is a separate, faster path than the 125ms cold-boot figure.
 
 **Q: How do you handle the case where LLM-generated code has an infinite loop?**
-**Short:** Enforce the timeout at the sandbox provider's VM level, since a Python-level signal handler can be bypassed.
-Set a hard execution timeout enforced by the sandbox provider — not a Python signal handler (which can be bypassed). E2B and Modal both enforce timeouts at the VM/container level (SIGKILL). The sandbox returns an error when timeout is exceeded; the agent receives this error and can either retry with fixed code or report failure. Never rely on `sys.setrecursionlimit` or Python-level guards alone.
+**Short:** Set a provider-enforced sandbox lifetime as the hard limit, plus a per-call timeout, not a Python signal handler.
+Use two timeouts enforced outside the code, not a Python signal handler (which can be bypassed). In E2B, the `run_code` timeout only interrupts the kernel: the call raises `TimeoutException`, the sandbox stays alive, and the agent can retry with fixed code. Code can catch an interrupt, so the hard limit is the sandbox lifetime, whose end kills the VM and its files. Never rely on `sys.setrecursionlimit` or Python-level guards alone.
 
 **Q: What is the cold start problem and how do sandbox providers solve it?**
 **Short:** Providers pre-warm Firecracker snapshots or use WASM's boot-free model to cut sandbox cold start to well under a second.

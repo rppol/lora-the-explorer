@@ -107,6 +107,8 @@ describing a video library once at index time and re-describing frames on
 every query.
 ```
 
+<!-- clip transcript-first-then-frames -->
+
 ---
 
 ## 5. Architecture Diagrams
@@ -472,6 +474,8 @@ The paper's own measurements on ViDoRe, its page-level retrieval benchmark, are 
 
 The bill is storage, exactly as with ColBERT. The 1,024 image patches use 256 KiB at 128 dimensions in float16. A pooled 1,024-dimension text vector uses 2 KiB. The ColPali paper reports 257.5 KB per page for the full embedding. Token pooling at factor 3 cuts the vector count by two-thirds while retaining 97.8% of the score, which is the first lever to reach for. Choose this strategy when the corpus is visually dense and layout carries meaning (slide decks, financial filings, scanned forms, infographics) and when your parsing pipeline is the thing that keeps breaking; stay with Strategy 1 when documents are text-dominant, when you need the extracted text for anything other than retrieval (citation snippets, keyword filters, compliance export), or when a 100x index-size increase is not affordable.
 
+<!-- clip query-word-lands-on-a-patch -->
+
 ---
 
 ## 7. Real-World Examples
@@ -784,6 +788,8 @@ The element classifier routes schematics to detail="high" and simple photos to d
 2. 300 DPI extraction for all diagrams — initial prototype at 150 DPI produced vision LLM descriptions that missed 30% of part numbers and torque specifications in dense engineering drawings. Upgrading to 300 DPI increased storage 4x but improved specification extraction accuracy from 68% to 94%.
 3. Dual retrieval paths with figure-reference linking — CLIP retrieval alone achieved only 52% recall on domain-specific engineering diagrams (hydraulic schematics are poorly represented in CLIP's web-trained embedding space). Vision LLM text descriptions embedded in the text index achieved 78% recall. Combining both paths with figure links reaches 87% recall. The listing puts figures linked from the top text hits first, subject to the three-image cap.
 4. Section-aware chunking preserving document structure — text chunks respect manual section boundaries (e.g., "3.2 Hydraulic Pump Disassembly" stays as one chunk even if slightly over 800 tokens) rather than splitting mid-procedure. Each chunk carries metadata linking to figures within that section.
+
+<!-- clip see-figure-12-pulls-figure-12 -->
 
 **Implementation**:
 ```python

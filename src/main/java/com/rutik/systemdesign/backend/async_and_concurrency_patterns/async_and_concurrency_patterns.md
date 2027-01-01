@@ -383,6 +383,8 @@ sequenceDiagram
 
 The Reactive Streams specification calls this a "dynamic push-pull" protocol, not a pure pull: the Subscriber tells the Publisher exactly how many items it can absorb via `request(N)` (the pull half, an upper bound on outstanding demand), and the Publisher then pushes at most that many `onNext` calls — this is what makes backpressure possible without an explicit acknowledgment per item. The Subscriber may signal further demand at any time, including before the current batch is exhausted, so a fast consumer never stalls waiting for a round trip.
 
+<!-- clip reader-asks-for-three-more -->
+
 ```java
 // Project Reactor backpressure strategies
 Flux<Event> eventStream = eventSource.subscribe()

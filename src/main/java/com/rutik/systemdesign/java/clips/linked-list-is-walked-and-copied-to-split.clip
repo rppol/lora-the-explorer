@@ -1,0 +1,80 @@
+# The same 10,000 items. Why is a linked list slower to cut?
+writer java-z4
+page java/java_streams/java_streams.md
+stage 3.6 33 10
+example 10000 2500 5000 a list of this length and four parts
+math 10000 / 2 = 5000
+math 5000 / 2 = 2500
+math 1024 + 2048 = 3072
+math 3072 + 3072 = 6144
+math 10000 - 6144 = 3856
+example 1 1000 each box of the chain stands for about a thousand items
+example 0 an array split by index copies no item
+at text 2.3,2 "array of 10,000 items"
+A cells 2.3,5.6 blue "10,000" side=300 tall=30
+B1 cells 1.5,5.6 blue hidden "5,000" side=140 tall=30
+B2 cells 3.1,5.6 blue hidden "5,000" side=140 tall=30
+R cells 2.3,5.6 blue hidden "2,500 2,500 2,500 2,500" side=74 tall=30
+s0 text 2.3,9.5 ""
+ct text 2.3,13.5 "linked list of 10,000, 1 box is about 1,000"
+C cells 2.3,17 grey "_ _ _ _ _ _ _ _ _ _" side=29 tall=24
+w dot 0.6,17 gold hidden
+d0 cells 0.815,17 blue hidden "_" side=29 tall=24
+d1 cells 1.31,17 blue hidden "_ _" side=29 tall=24
+d2 cells 2.135,17 blue hidden "_ _ _" side=29 tall=24
+d3 cells 3.29,17 blue hidden "_ _ _ _" side=29 tall=24
+t0 text 0.815,25 ""
+t1 text 1.31,25 ""
+t2 text 2.135,25 ""
+t3 text 3.29,25 ""
+n text 2.3,28 ""
+s2 text 2.3,31 ""
+
+> An array is cut in the middle at once, by index: no walk, no copy.
+quote ArrayList provides `SIZED + SUBSIZED + ORDERED`
+then
+then hide A
+then show B1+B2
+
+> Each half is cut again the same way: four parts, and nothing was copied.
+quote ArrayList provides `SIZED + SUBSIZED + ORDERED` — ideal for parallel.
+hide B1+B2
+then show R
+then set s0 "array: 0 items copied"
+
+> A linked list has only "next": there is no jump to the middle.
+quote it must still walk the chain node by node
+show w
+then move w 0.815,17
+then move w 0.6,17
+
+> To cut, the thread walks 1,024 items and copies them into an array.
+quote `trySplit()` walks the chain copying a *fixed-size batch* of elements into an array
+move w 0.815,17
+then show d0
+then move d0 0.815,22
+set n "list: 1,024 items copied"
+then set t0 "1,024"
+
+> The next cut walks and copies 2,048 items, the one after that 3,072.
+quote (1024, then 2048, then 3072, up to a 33,554,432 cap)
+move w 1.475,17
+then show d1
+then move d1 1.31,22
+set n "list: 3,072 items copied"
+then set t1 "2,048"
+then move w 2.465,17
+then show d2
+then move d2 2.135,22
+set n "list: 6,144 items copied"
+then set t2 "3,072"
+
+> The last 3,856 are walked and copied too. Each cut cost a walk and a copy.
+quote each split walks the chain and copies its batch into an array
+move w 3.785,17
+then show d3
+then move d3 3.29,22
+set n "list: 10,000 items copied"
+then set t3 "3,856"
+then set s2 "array: 0 copied. list: all 10,000"
+set s0 ""

@@ -684,6 +684,8 @@ Two extensions to the basic segment-file model (§4.1) matter for both cost and 
 
 **Log compaction's background "cleaner" mechanics**: §5 introduces compacted topics conceptually (latest-value-per-key retention); the mechanism is a background **cleaner thread** that periodically rewrites a partition's older segments into new, smaller segments containing only each key's most recent value as of that rewrite. Between cleaner passes, a partition can temporarily contain *multiple* values for the same key (the "dirty" portion — recently written, not yet compacted — plus the "clean" portion — already deduplicated). A consumer reading the clean portion sees one value per key; a consumer reading the dirty portion may see several. This is why compacted topics document a `min.cleanable.dirty.ratio` (the fraction of a partition's data that must be "dirty" before a compaction pass runs) — too aggressive a setting wastes CPU on frequent recompaction; too lax a setting lets the dirty portion (and therefore the topic's effective size) grow large between passes.
 
+<!-- clip log-keeps-the-last-value -->
+
 ---
 
 ## 5. Design Decisions & Tradeoffs

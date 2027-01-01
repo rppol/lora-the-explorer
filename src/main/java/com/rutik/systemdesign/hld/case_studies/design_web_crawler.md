@@ -883,6 +883,8 @@ stateDiagram-v2
 - **Per-host max-crawl-depth cutoff**: set to depth 20 for unfamiliar small hosts. The calendar chain exceeded this depth long before the query-parameter heuristic alone would have caught it, providing defense in depth.
 - **Result**: the crawler now spends at most a few hundred requests on this kind of pattern before the heuristics kick in, freeing the host's fetch slot for legitimate content (or simply moving on, since this host had little else worth crawling).
 
+<!-- clip calendar-without-a-last-month -->
+
 ### War Story 2: Synchronous DNS Lookups Starve the Fetcher Pool — Broken, Then Fixed
 
 **Broken**: Each fetcher worker performed a standard blocking DNS resolution (`InetAddress.getByName(host)`) immediately before issuing its HTTP request, with no caching. A typical DNS lookup against a public resolver takes **100ms or more** (often higher for less-common TLDs or under resolver load), while the actual HTTP fetch for a 100 KB page over a fast connection might take only 50-150ms.

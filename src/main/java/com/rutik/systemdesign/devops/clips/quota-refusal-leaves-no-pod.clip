@@ -1,0 +1,59 @@
+# Quota 403: why does the scheduler show nothing about the missing pod?
+writer devops-z1
+page devops/capacity_and_quota_management/capacity_and_quota_management.md
+stage 36 40 10
+example 1 2 3 three places in the quota, chosen for this clip
+example 0 no events arrive
+D files 5,4 blue h=32
+Dt text 12,4 "Deployment"
+R gear 5,16 blue h=34
+Rt text 5,19.4 "ReplicaSet"
+A server 18,16 purple h=34 beside "API"
+S gear 31,8 grey h=34
+St text 31,11.4 "scheduler"
+S0 text 31,13 "0 events"
+N gear 31,24 grey h=34
+Nt text 31,27.4 "autoscaler"
+N0 text 31,29 "0 events"
+Q cells 18,25 grey "pod pod _" side=40 tall=30 below "quota: 3 places"
+v value 18,16 blue hidden "pod"
+ev value 18,16 red hidden "403"
+fc value 5,16 red hidden "FailedCreate"
+o1 text 1.2,33 left ""
+lg text 1.2,35 left "blue: a request, gold: quota full, red: refused"
+
+> A Deployment asks its ReplicaSet for more pods.
+quote ReplicaSet<br/>creates Pods
+send D R "2 pods" blue
+
+> The quota still has room. The pod is made, and the scheduler gets it.
+quote within quota
+send R A "create" blue
+then show v
+then move v 18,25
+then set Q[2] "pod"
+paint Q[2] blue
+hide v
+then send A S "new pod" blue
+then set S0 "1 event"
+
+> The quota is full now. The next create request is sent back with 403.
+quote over hard limit
+paint Q[0..2] gold
+then send R A "create" blue
+then send A Q[2] "room?" blue
+then send Q[2] A "full" red
+then send A R "403" red
+expect 3 Q gold
+
+> No pod was made, so no new event reaches the scheduler or the autoscaler.
+quote The quota `403` happens before the pod exists, so no scheduler or autoscaler event ever mentions it
+paint S+N grey
+set S0 "nothing new"
+
+> The refusal went back to the ReplicaSet. There the event FailedCreate lies.
+quote look at the ReplicaSet events
+show fc
+then move fc 5,22.5
+then set o1 "look here: the events of the ReplicaSet"
+expect 1 fc red

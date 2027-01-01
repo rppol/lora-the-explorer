@@ -198,6 +198,8 @@ A versioned entity does batch. The lab run updated 1,000 `@Version` rows with 21
 
 **PostgreSQL driver.** pgJDBC still sends a batch as separate INSERT commands in one round trip. `reWriteBatchedInserts=true` in the JDBC URL merges them into multi-row INSERT statements. The driver documentation states a 2 to 3 times improvement for that rewrite. It was not measured here.
 
+<!-- clip identity-sends-rows-one-by-one -->
+
 [JDBC and Database](../../java/jdbc_and_database/jdbc_and_database.md) explains `addBatch` and `executeBatch` themselves.
 
 ### 6.2 StatelessSession for bulk inserts
@@ -325,6 +327,8 @@ em.createNativeQuery("update some_other set x = 1")
         .addSynchronizedQuerySpace("some_other")
         .executeUpdate();
 ```
+
+<!-- clip native-update-empties-every-region -->
 
 **External writes stay invisible.** In the lab run a plain JDBC update changed a name, and `find` still returned the old one with zero statements. The same happens between pods when each pod has a local cache. Set an expiry that the business accepts, or use a distributed provider. [Spring Caching](../spring_caching/spring_caching.md) covers caching of service results, which is often the simpler choice for DTOs.
 
@@ -579,6 +583,8 @@ Spring prepares the JDBC connection when the transaction begins, so validation o
 **Short:** Bulk statements bypass the persistence context, so managed entities keep their loaded state until you clear or refresh.
 
 The statement goes straight to the database. It evicts the second-level region but does not touch objects in the current session. A later flush can write the old value back if the entity is dirty. Use `@Modifying(clearAutomatically = true, flushAutomatically = true)` in Spring Data, or run the bulk update before you load entities.
+
+<!-- clip old-entity-writes-back-over-bulk-update -->
 
 **Q: What does reWriteBatchedInserts do on PostgreSQL, and does Hibernate batching replace it?**
 **Short:** It makes pgJDBC merge batched rows into multi-row INSERTs, and it works on top of Hibernate batching, not in place of it.

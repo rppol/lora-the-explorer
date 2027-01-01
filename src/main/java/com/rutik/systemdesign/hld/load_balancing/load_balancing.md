@@ -203,9 +203,12 @@ The fix is to route on the **connection ID** rather than the 4-tuple. QUIC lets 
 choose the connection IDs it wants clients to use, so a fleet encodes routing information —
 effectively a backend identifier — into the connection ID it issues. The load balancer then
 parses the connection ID from the QUIC header and forwards on that, and migration becomes a
-non-event because the ID travels with the client. The IETF QUIC-LB Internet-Draft
+non-event: a migrating client switches to a fresh ID (RFC 9000 §9.5), and every ID that server
+issued carries the same identifier. The IETF QUIC-LB Internet-Draft
 (`draft-ietf-quic-load-balancers`, still a draft at revision 22 in October 2026) specifies this
 encoding, and large CDNs already run their own versions of it.
+
+<!-- clip phone-changes-network -->
 
 Two further consequences worth naming: **0-RTT resumption** lets a returning client send
 application data in its very first flight, so a backend can receive real requests before any
@@ -359,6 +362,8 @@ stateDiagram-v2
 ```
 
 *S1 passes every 10s check and stays HEALTHY throughout. S2 accumulates 3 consecutive timeouts before being pulled from rotation, then needs 2 consecutive successes to rejoin — this hysteresis is what prevents a single blip from flapping a server in and out.*
+
+<!-- clip dead-server-three-checks -->
 
 ---
 
@@ -691,7 +696,7 @@ Passive health checking ejects a backend based on the real responses it is alrea
 **Q: HTTP/3 breaks 4-tuple L4 load balancing — what replaces it?**
 **Short:** Route HTTP/3 on the QUIC connection ID rather than the 4-tuple, because connection migration changes the client's IP and port mid-connection.
 
-Route on the **QUIC connection ID**, not the 4-tuple. Two properties of QUIC break the classic scheme at once. It runs over UDP, so there is no kernel connection state and no SYN marking the start of a flow — the balancer needs an explicit UDP listener, and a firewall rule permitting only TCP/443 blocks HTTP/3 while HTTP/2 keeps working, which is a nasty way to discover the difference. More fundamentally, QUIC supports **connection migration**: a phone moving from Wi-Fi to cellular keeps the same connection while its source IP and port change, so any hash of the 4-tuple sends the migrated packets to a backend holding none of that connection's state. QUIC solves this by letting the server choose the connection IDs clients present, so the fleet encodes backend routing information into the connection ID it issues, and the balancer parses and forwards on that — the identity now travels with the client, and migration becomes a non-event. The IETF QUIC-LB Internet-Draft specifies this encoding (it is still a draft, not an RFC), and large CDNs already run their own versions of it. Two follow-ups worth pre-empting: 0-RTT resumption means a backend can receive application data before any round trip completed, so replay protection for non-idempotent requests is the application's job; and because QUIC carries TLS internally, an L7 proxy must terminate QUIC to see HTTP at all.
+Route on the **QUIC connection ID**, not the 4-tuple. Two properties of QUIC break the classic scheme at once. It runs over UDP, so there is no kernel connection state and no SYN marking the start of a flow — the balancer needs an explicit UDP listener, and a firewall rule permitting only TCP/443 blocks HTTP/3 while HTTP/2 keeps working, which is a nasty way to discover the difference. More fundamentally, QUIC supports **connection migration**: a phone moving from Wi-Fi to cellular keeps the same connection while its source IP and port change, so any hash of the 4-tuple sends the migrated packets to a backend holding none of that connection's state. QUIC solves this by letting the server choose the connection IDs clients present, so the fleet encodes backend routing information into the connection ID it issues, and the balancer parses and forwards on that — a migrating client switches to a fresh ID (RFC 9000 §9.5), every ID carries the same backend identifier, and migration becomes a non-event. The IETF QUIC-LB Internet-Draft specifies this encoding (it is still a draft, not an RFC), and large CDNs already run their own versions of it. Two follow-ups worth pre-empting: 0-RTT resumption means a backend can receive application data before any round trip completed, so replay protection for non-idempotent requests is the application's job; and because QUIC carries TLS internally, an L7 proxy must terminate QUIC to see HTTP at all.
 
 **Q: Why would you run an eBPF/XDP load balancer instead of iptables or IPVS?**
 **Short:** eBPF does backend selection with an O(1) hash-map lookup in the NIC driver path, while iptables walks O(n) rules through the full network stack.

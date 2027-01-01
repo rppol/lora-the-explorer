@@ -311,6 +311,8 @@ Solution: Externalize all state.
 - Config comes from environment or a config service
 - Any server in the pool can pick up any request
 
+<!-- clip login-lost-on-other-server -->
+
 ### Database Scaling Mechanics
 
 **Read Replicas:**
@@ -376,6 +378,8 @@ primary, drop the distributed lock) and shrinking `b` (remove the chatter: parti
 need not agree, accept eventual consistency, stop broadcasting invalidations). Fit `a` and `b`
 from two or three real load tests before buying capacity, because the fit tells you whether you
 are short of nodes or short of independence.
+
+<!-- clip more-nodes-more-talk -->
 
 ---
 

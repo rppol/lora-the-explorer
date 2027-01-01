@@ -1,0 +1,72 @@
+# Downsampling: how can three years of data stay small?
+writer database-z4
+page database/time_series_databases/time_series_databases.md
+stage 3.6 3.75 100
+example 1 2 one series and two of its hours in this drawing
+l1 text 0.65,0.7 left "newest 7 days: 1 point a minute"
+l2 text 0.65,1.68 left "7 to 90 days: 1 point an hour"
+l3 text 0.65,2.38 left "after 90 days: 1 point a day"
+M cells 1.45,1.14 blue hidden "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=6 tall=10
+N cells 3.15,1.14 blue hidden "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=6 tall=10
+p cells 1.45,1.96 gold hidden "_" side=9 tall=16
+P cells 2.3,1.96 gold hidden "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=9 tall=16
+d cells 2.3,2.66 purple hidden "_" side=18 tall=16
+k text 2.3,2.95 ""
+b1 bar 2.4,3.3 red hidden w=130 0 "all raw" ""
+b2 bar 2.4,3.6 green hidden w=130 0 "ladder" ""
+u text 2.3,3.85 ""
+lg text 2.3,4.1 "one box: one point of one series"
+
+> A sensor writes one point a minute. Here is one hour of them: 60 points.
+quote Keep: 1-minute resolution for 7 days
+math 4 * 15 = 60
+example 13 94608 the two totals of the page in billions, rounded
+show M
+set k "60 points"
+
+> Time goes on and the line of points gets longer.
+quote keep resolution only where queries need it
+set k ""
+show N
+then set k "120 points"
+math 60 + 60 = 120
+
+> After 7 days, the 60 points of an hour become 1 average for that hour.
+quote Keep: 1-hour aggregates for 90 days
+set k ""
+show p from M
+then hide M
+set k "60 points became 1"
+expect 1 p gold
+
+> After 90 days, the 24 hourly points of a day become 1 point a day.
+quote Keep: 1-day aggregates forever
+quote 1e6 x    24 x 90
+set k ""
+hide p
+show P
+then
+then show d from P
+then hide P
+set k "24 points became 1"
+expect 1 d purple
+
+> The newest data keeps every minute, so a look at this week loses nothing.
+quote 1e6 x    24 x 90
+quote the top band still answers "what happened in the last week" at minute resolution
+set k "newest hour: still 60 points"
+expect 60 N
+
+> 1 million series, 3 years: 13 billion points, not 94,608 billion at 1 a second.
+quote flat: keep 1-second raw for 3 years
+quote 1e6 series x 86,400/day x 1,095 days      =  94,608,000,000,000 points
+quote total                                     =  13,335,000,000 points
+example 1 million series, as on the page
+set k ""
+show b1
+then fill b1 1
+set b1 "94,608 bn"
+then show b2
+then fill b2 13335/94608000
+set b2 "13 bn"
+set u "points kept, 1 million series, 3 years"

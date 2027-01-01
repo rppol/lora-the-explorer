@@ -357,6 +357,8 @@ xtrabackup \
     --incremental-basedir=/backups/full_2025-12-01_1400
 ```
 
+<!-- clip log-repairs-the-moving-copy -->
+
 ### RPO and RTO Definitions and Testing
 
 ```
@@ -783,6 +785,7 @@ Base backup frequency directly caps the WAL replay window in a PITR recovery, so
 ## 13. Best Practices
 
 - **Test restores automatically and regularly** — a backup that has never been tested is a backup you cannot trust.
+
 - **Archive WAL continuously** — archive_command must succeed on every segment or you will have gaps in PITR coverage.
 - **Keep backups in a separate cloud account** — if ransomware compromises your production account, it should not reach your backup account.
 - **Encrypt backups with externally stored keys** — keys in KMS or Vault; never alongside backups.

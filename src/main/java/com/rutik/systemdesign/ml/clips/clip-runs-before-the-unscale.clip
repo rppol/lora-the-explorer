@@ -1,0 +1,78 @@
+# fp16 training: why must you unscale before you clip gradients?
+writer nz-02
+page ml/pytorch_deep_dive/pytorch_deep_dive.md
+stage 36 35 10
+example 2 a true gradient norm of 2, chosen for this clip
+math 2 * 65,536 = 131,072
+math 1 / 65,536 = 0.000015
+at text 18,1.6 "size (norm) of the gradient, log scale"
+t1 text 6,5 "131,072"
+t2 text 6,16.9 "1.0: limit"
+t3 text 6,28 "0.000015"
+g value 18,16.2 blue "131,072"
+h value 27,28 red hidden "0.000015"
+m text 27,16.9 ""
+m2 text 27,5 ""
+lg text 1.2,30.6 left "blue: true size, gold: scaled, red: wrong order"
+lg2 text 1.2,32.4 left "green: right order"
+r text 1.2,34.2 left ""
+w text 27,25.4 ""
+
+> Backward gives a gradient of size 2. Your limit is 1.0: cut anything larger.
+quote torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+set g "2"
+expect 1 g blue "2"
+
+> With GradScaler the loss is multiplied by 65,536, so the gradient is too.
+quote gradients are now scale x larger
+move g 18,5
+then paint g gold
+set g "131,072"
+set m2 "65,536 x larger"
+expect 1 g gold "131,072"
+
+> Clip now, before unscaling: 131,072 is over the limit, so it is cut to 1.0.
+quote compares the threshold with a norm that is
+move g 18,16.9
+then paint g red
+set g "1.0"
+set m "cut to 1.0"
+set m2 ""
+expect 1 g red "1.0"
+
+> The optimizer step divides by 65,536. Almost nothing is left to learn from.
+quote clipped to a tiny fraction of its size
+set m ""
+then move g 18,28
+then set g "0.000015"
+set r "wrong order: the model hardly learns"
+expect 1 g red "0.000015"
+
+> Start again. One fix: call unscale_ first. It divides by 65,536: size 2.
+quote `scaler.unscale_(opt)` first,
+set r ""
+then show h
+set w "wrong order"
+then hide g
+move g 18,5
+then paint g gold
+set g "131,072"
+then show g
+then move g 18,16.2
+then paint g blue
+set g "2"
+expect 1 g blue "2"
+
+> Now clip: the true size 2 is cut to 1.0, the limit that you meant.
+quote then clip, then `scaler.step(opt)`
+move g 18,16.9
+then paint g green
+set g "1.0"
+expect 1 g green "1.0"
+
+> So the step gets size 1.0, not 0.000015. With bf16 you need no scaler at all.
+quote Or move to bf16 and delete the scaler.
+set m "right order: 1.0"
+set m2 ""
+set r "unscale, clip, step"
+expect 1 g green "1.0"

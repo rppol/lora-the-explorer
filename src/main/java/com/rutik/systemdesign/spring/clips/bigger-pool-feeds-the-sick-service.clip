@@ -1,0 +1,105 @@
+# Why can a bigger connection pool make it worse?
+writer spring-z5
+page spring/spring_http_clients/spring_http_clients.md
+stage 3.6 48 10
+wl text 1.9,2 "calls waiting at the caller"
+P cells 1.9,18 grey "_ _" side=40 tall=30 below "pool: 2 places"
+P6 cells 1.9,18 grey hidden "_ _ _ _ _ _" side=40 tall=30 below "pool: 6 places"
+K cells 1.9,11 gold hidden "open" side=60 tall=30 below "breaker"
+v1 value 0.9,5 blue "c1"
+v2 value 1.3,5 blue "c2"
+v3 value 1.7,5 blue "c3"
+v4 value 2.1,5 blue "c4"
+v5 value 2.5,5 blue "c5"
+v6 value 2.9,5 blue "c6"
+S server 1.9,30 green h=36 "service"
+B bar 1.9,37 green w=130 0 "load" ""
+n text 0.57,41 left ""
+m text 0.57,43.5 left ""
+m2 text 0.57,46 left ""
+example 1 2 3 4 5 6 six calls and a pool of 2 or 6 places
+
+> Only 2 calls get a place in the pool. The other 4 wait outside.
+quote The caller's pool limit was incidentally acting as a crude concurrency cap
+move v1 P[0]
+move v2 P[1]
+then link P S
+fill B 2/6
+expect 6 v1+v2+v3+v4+v5+v6 blue
+
+> The service gets slow. The 2 calls stay long, and the others keep waiting.
+quote an already-struggling downstream dependency
+paint S orange
+paint B orange
+fill B 3/6
+set n "service is slow, 4 calls wait"
+
+> Someone makes the pool bigger, and all waiting calls rush in.
+quote A larger pool lets more concurrent requests reach an already-struggling downstream dependency
+unlink P S
+hide P
+show P6
+then move v1 P6[0]
+move v2 P6[1]
+move v3 P6[2]
+move v4 P6[3]
+move v5 P6[4]
+move v6 P6[5]
+then link P6 S
+fill B 1
+set n "6 calls in the service at once"
+
+> Six calls at once are too much: the slow service can fail outright.
+quote can push its latency up further or tip it into outright failure
+fail S
+paint B red
+set B "full"
+then paint v1+v2+v3+v4+v5+v6 red
+set n "no call comes back"
+expect 6 v1+v2+v3+v4+v5+v6 red
+
+> Start again: the pool stays small, and the service is slow.
+quote removing that cap removes the protection
+unlink P6 S
+hide P6+v1+v2+v3+v4+v5+v6
+set n ""
+move v1 P[0]
+move v2 P[1]
+move v3 1.7,5
+move v4 2.1,5
+move v5 2.5,5
+move v6 2.9,5
+paint v1+v2+v3+v4+v5+v6 blue
+heal S orange
+paint B orange
+set B ""
+fill B 3/6
+show P
+then show v1+v2+v3+v4+v5+v6
+then link P S
+
+> A breaker opens. The 2 calls inside end late, the other 4 stop at it.
+quote a circuit breaker opening to shed load
+show K
+then unlink P S
+move v1 0.9,5
+move v2 1.3,5
+paint v1+v2 green
+then move v3 1.7,8.6
+move v4 2.1,8.6
+then paint v3+v4 red
+move v3 1.7,5
+move v4 2.1,5
+then move v5 1.7,8.6
+move v6 2.1,8.6
+then paint v5+v6 red
+move v5 2.5,5
+move v6 2.9,5
+then set wl "calls back at the caller"
+fill B 1/6
+then paint S green
+paint B green
+set n "breaker open: 4 calls refused"
+set m "pool of 6: the service failed"
+set m2 "pool of 2 and a breaker: it can recover"
+expect 4 v3+v4+v5+v6 red

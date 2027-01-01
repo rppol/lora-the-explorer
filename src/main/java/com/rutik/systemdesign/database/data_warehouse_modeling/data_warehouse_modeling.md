@@ -569,6 +569,8 @@ Order C points at the unknown member. Two ways to repair it once customer 77 arr
   `ON CONFLICT ... DO NOTHING` keeps the row that points at the unknown member. Simpler, but every
   downstream aggregate for that window must be rebuilt too.
 
+<!-- clip order-before-its-customer -->
+
 ### 6.4 Two consumer views from one type 2 dimension (type 7)
 
 ```sql

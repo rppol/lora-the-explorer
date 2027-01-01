@@ -1,0 +1,97 @@
+# Review queue: which posts should people check first?
+writer ml-z3
+page ml/case_studies/design_harmful_content_detection.md
+stage 36 36 10
+example 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 60 70 90 harm sizes and places of this drawing
+R users 4,5 teal h=28
+rn text 11,5 "reviewers"
+gt text 22,3.6 "they can check 4 of 16"
+ql text 18,11 "the queue, first place at the left"
+p0 cells 2.4,14 grey "2" side=21 tall=22
+p1 cells 4.6,14 grey "1" side=21 tall=22
+p2 cells 6.800000000000001,14 grey "3" side=21 tall=22
+p3 cells 9.0,14 grey "1" side=21 tall=22
+p4 cells 11.200000000000001,14 grey "2" side=21 tall=22
+p5 cells 13.4,14 red "90" side=21 tall=22
+p6 cells 15.600000000000001,14 grey "1" side=21 tall=22
+p7 cells 17.8,14 grey "4" side=21 tall=22
+p8 cells 20.0,14 grey "2" side=21 tall=22
+p9 cells 22.2,14 grey "2" side=21 tall=22
+p10 cells 24.4,14 red "70" side=21 tall=22
+p11 cells 26.6,14 grey "3" side=21 tall=22
+p12 cells 28.8,14 grey "1" side=21 tall=22
+p13 cells 31.0,14 grey "1" side=21 tall=22
+p14 cells 33.2,14 red "60" side=21 tall=22
+p15 cells 35.4,14 grey "2" side=21 tall=22
+G cells 10.100000000000001,14 gold "_" side=2 tall=40
+gl text 7,18 "checked today"
+r1 text 18,23 ""
+r2 text 18,26 ""
+r3 text 18,29 ""
+lg text 18,33 "number: expected harm, red: large, green: checked"
+
+> Posts wait. Each gets: how likely bad x how bad x how many see it.
+quote expected harm prevented = P(violating) x severity x predicted reach
+set ql "16 posts in order of arrival"
+
+> Taken in order of arrival, the day ends after the first 4.
+quote BROKEN: first in, first out. Capacity runs out on whatever arrived early.
+quote capacity = 50_000                                          # reviewers clear 25%
+math 4 / 16 * 100 = 25
+send R p0 teal
+then send R p1 teal
+then send R p2 teal
+then send R p3 teal
+then paint p0[0]+p1[0]+p2[0]+p3[0] green
+set r1 "4 small ones checked"
+
+> The large ones came late. They stay behind, and people see them.
+quote an item reviewed late has already been seen
+paint p5[0]+p10[0]+p14[0] orange
+set r2 "orange: large harm, not checked"
+
+> Start again. Sort by expected harm, and the large ones slide to the front.
+quote FIX: expected harm prevented
+paint p0[0]+p1[0]+p2[0]+p3[0] grey
+paint p5[0]+p10[0]+p14[0] red
+set r1 ""
+set r2 ""
+set ql "sorted by expected harm"
+then move p1 26.6,14
+move p5 2.4,14
+move p10 4.6,14
+move p14 6.8,14
+move p7 9.0,14
+move p2 11.2,14
+move p11 13.4,14
+move p0 15.6,14
+move p4 17.8,14
+move p15 24.4,14
+move p3 28.8,14
+move p6 31.0,14
+move p12 33.2,14
+move p13 35.4,14
+
+> The same 4 checks now cover almost all of the harm.
+quote One day's review queue holds 200,000 items
+quote expected-harm: harm prevented = 95.9% of the day's total
+quote fifo: harm prevented = 25.5% of the day's total
+send R p5 teal
+send R p10 teal
+send R p14 teal
+send R p7 teal
+then paint p5[0]+p10[0]+p14[0]+p7[0] green
+set r1 "page's run of 200,000: 95.9% against 25.5%"
+expect 4 p5[0]+p10[0]+p14[0]+p7[0] green
+
+> Small old ones could wait for ever. So one place goes to the oldest.
+quote age the priority, or reserve a slice of capacity for the oldest items
+paint p7[0] grey
+then move p0 9.0,14
+move p7 11.2,14
+move p2 13.4,14
+move p11 15.6,14
+then send R p0 teal
+then paint p0[0] green
+set r2 "3 large ones and the oldest are checked"
+expect 4 p5[0]+p10[0]+p14[0]+p0[0] green

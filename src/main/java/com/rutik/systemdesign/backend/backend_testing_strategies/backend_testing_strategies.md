@@ -373,6 +373,8 @@ class OrderPricingTest {
 }
 ```
 
+<!-- clip random-input-shrinks-to-one -->
+
 ---
 
 ## 7. Real-World Examples

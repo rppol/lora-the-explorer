@@ -1,0 +1,209 @@
+# Hot wallet: eight writers and three tries each
+writer hld-z5
+page hld/case_studies/design_digital_wallet.md
+stage 36 36 10
+h text 18,2 "payments from one wallet"
+d1 dot 4,6 blue
+d2 dot 8,6 blue
+d3 dot 12,6 blue
+d4 dot 16,6 blue
+d5 dot 20,6 blue
+d6 dot 24,6 blue
+d7 dot 28,6 blue
+d8 dot 32,6 blue
+n9 dot 4,6 blue hidden
+n10 dot 8,6 blue hidden
+n11 dot 12,6 blue hidden
+Q server 32,23 gold hidden h=30
+Qn text 32,26 hidden "one writer"
+dt text 14,30.5 hidden "done"
+vt text 18,18.4 "one wallet row"
+V cells 18,15 purple "v7" side=300 tall=30
+s text 18,32.4 ""
+n text 18,25 ""
+z text 18,34.6 ""
+math 7 + 1 + 1 + 1 = 10
+math 7 + 8 = 15
+example 8 125 330 eight payments stand for the crowd
+example 1 2 3 0 try numbers and the count of failed ones
+
+> Eight payments leave one wallet at once. All read row version 7.
+quote every one of those ~2,000 concurrent transactions/sec read some
+move d1 4,12.5
+move d2 8,12.5
+move d3 12,12.5
+move d4 16,12.5
+move d5 20,12.5
+move d6 24,12.5
+move d7 28,12.5
+move d8 32,12.5
+set s "all read v7"
+then move d1 4,6
+move d2 8,6
+move d3 12,6
+move d4 16,6
+move d5 20,6
+move d6 24,6
+move d7 28,6
+move d8 32,6
+expect 8 d1+d2+d3+d4+d5+d6+d7+d8 blue
+
+> Only one write finds version 7. The other seven must try again.
+quote it only succeeds if the row hasn't changed since it was read
+set s ""
+move d1 4,12.5
+move d2 8,12.5
+move d3 12,12.5
+move d4 16,12.5
+move d5 20,12.5
+move d6 24,12.5
+move d7 28,12.5
+move d8 32,12.5
+then set V[0] "v8"
+paint d1 green
+set n "try 1 of 3"
+move d1 4,22
+move d2 8,6
+move d3 12,6
+move d4 16,6
+move d5 20,6
+move d6 24,6
+move d7 28,6
+move d8 32,6
+
+> Seven read version 8 and write. One wins again, six try a third time.
+quote the losing transaction **retries** by re-reading the now-current balance and version
+move d2 8,12.5
+move d3 12,12.5
+move d4 16,12.5
+move d5 20,12.5
+move d6 24,12.5
+move d7 28,12.5
+move d8 32,12.5
+then set V[0] "v9"
+paint d2 green
+set n "try 2 of 3"
+move d2 8,22
+move d3 12,6
+move d4 16,6
+move d5 20,6
+move d6 24,6
+move d7 28,6
+move d8 32,6
+
+> The third try is the last. One wins, and five payments fail.
+quote a large fraction of requests **exhausted all retries and threw `TransferContentionException`**
+quote with `MAX_RETRIES = 3`
+move d3 12,12.5
+move d4 16,12.5
+move d5 20,12.5
+move d6 24,12.5
+move d7 28,12.5
+move d8 32,12.5
+then set V[0] "v10"
+paint d3 green
+set n "try 3 of 3"
+move d3 12,22
+move d4 16,6
+move d5 20,6
+move d6 24,6
+move d7 28,6
+move d8 32,6
+then paint d4+d5+d6+d7+d8 red
+set s "3 paid, 5 failed"
+expect 5 d4+d5+d6+d7+d8 red
+
+> The five press again and three new payments come: the row is crowded again.
+quote Users retried manually, multiplying the request rate further.
+example 5 3 five retries and three new payments
+set s ""
+set n ""
+hide d1+d2+d3
+then show n9+n10+n11
+paint d4+d5+d6+d7+d8 blue
+then move n9 4,12.5
+move n10 8,12.5
+move n11 12,12.5
+move d4 16,12.5
+move d5 20,12.5
+move d6 24,12.5
+move d7 28,12.5
+move d8 32,12.5
+expect 8 n9+n10+n11+d4+d5+d6+d7+d8 blue
+
+> Go back. One fix: the eight wait in a line in front of one writer.
+quote one consumer, strictly sequential processing
+hide n9+n10+n11
+set V[0] "v7"
+set h "a queue: one at a time"
+show Q+Qn
+move d4 16,6
+move d5 20,6
+move d6 24,6
+move d7 28,6
+move d8 32,6
+then show d1+d2+d3
+paint d1+d2+d3 blue
+move d1 4,6
+move d2 8,6
+move d3 12,6
+then move d1 25,23
+move d2 22,23
+move d3 19,23
+move d4 16,23
+move d5 13,23
+move d6 10,23
+move d7 7,23
+move d8 4,23
+
+> The writer takes one at a time, so no two writes meet and none fails.
+quote they simply queued and were processed in order
+then move d1 28.3,23
+then send Q V "" gold
+then set V[0] "v8"
+paint d1 green
+move d1 4,28
+show dt
+then move d2 28.3,23
+then send Q V "" gold
+then set V[0] "v9"
+paint d2 green
+move d2 7,28
+then move d3 28.3,23
+then send Q V "" gold
+then set V[0] "v10"
+paint d3 green
+move d3 10,28
+then move d4 28.3,23
+then send Q V "" gold
+then set V[0] "v11"
+paint d4 green
+move d4 13,28
+then move d5 28.3,23
+then send Q V "" gold
+then set V[0] "v12"
+paint d5 green
+move d5 16,28
+then move d6 28.3,23
+then send Q V "" gold
+then set V[0] "v13"
+paint d6 green
+move d6 19,28
+then move d7 28.3,23
+then send Q V "" gold
+then set V[0] "v14"
+paint d7 green
+move d7 22,28
+then move d8 28.3,23
+then send Q V "" gold
+then set V[0] "v15"
+paint d8 green
+move d8 25,28
+then set s "8 paid, 0 failed"
+set z "without a queue: 3 paid, 5 failed"
+paint s green
+expect 8 d1+d2+d3+d4+d5+d6+d7+d8 green
+
+> One queue of this kind handles 125 to 330 payments a second.
+quote a single-consumer queue sustains roughly **125-330 transfers/sec**
+set n "125 to 330 a second for one wallet"

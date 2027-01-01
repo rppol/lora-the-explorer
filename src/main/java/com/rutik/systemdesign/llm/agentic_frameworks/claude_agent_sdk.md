@@ -508,6 +508,8 @@ for tu in tool_uses:
         })
 ```
 
+<!-- clip failed-tool-still-gets-a-result -->
+
 ### Pitfall 3: Forgetting to cache the system prompt
 
 ```python
@@ -566,6 +568,8 @@ assumes the prefix is still resident when call 2 arrives. If a user's messages a
 20 minutes apart, every call is a fresh write at 1.25× and caching becomes a 25% *surcharge*
 rather than a 95% discount. Bursty traffic is not a nice-to-have for prompt caching — it is
 the precondition that makes the arithmetic work.
+
+<!-- clip prefix-written-once-then-read -->
 
 **Example**. At 100K conversations per day, one uncached 3,500-token prefix per conversation costs $21,000 over 30 days at $2/M. More calls add cost. To estimate the bill with caching, count prefix writes and hits, then add other input and output tokens.
 

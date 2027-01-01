@@ -124,6 +124,8 @@ Two mechanisms are worth knowing for "find every job that's due right now":
 - **In-memory timer wheel** (the mechanism inside Kafka's purgatory, Netty's `HashedWheelTimer`, and most single-process cron daemons): due times are bucketed into a circular array of "wheels" indexed by time offset, and a background thread advances a pointer once per tick, firing whatever lands in the current bucket. This is extremely cheap — O(1) insert, O(1) tick-advance — but it is **fundamentally a single-process, in-memory structure**: the durable source of truth for "what's scheduled" still has to live somewhere else, and making a timer wheel itself distributed and crash-safe (durable across a process restart, coordinated across replicas) reintroduces most of the coordination problem it was meant to avoid.
 - **Database poll with `SELECT ... FOR UPDATE SKIP LOCKED`** (this design's primary mechanism): the schedule store itself is the durable source of truth, and "find what's due" is an ordinary indexed range query — `WHERE next_run_at <= now()`. `SKIP LOCKED` is what makes this safe from **multiple concurrent scanners** without a global lock: a row already locked by another in-flight transaction is silently skipped rather than blocking the scanner or being double-claimed once the other transaction commits its own advance of `next_run_at`.
 
+<!-- clip timer-wheel-turns -->
+
 ```sql
 -- One partition's due-job claim. Runs on a fixed poll interval, only by
 -- the node that currently holds a live lease on this partition (§4.6).

@@ -1,0 +1,58 @@
+# Six copies in three zones: when do writes and reads stop?
+writer database-z1
+page database/storage_engines_internals/storage_engines_internals.md
+stage 36 30 10
+example 1 2 3 the zones and the copies of this drawing
+W server 18,4 purple h=30 beside "writer"
+z1 cells 6,17 blue "_ _" side=42 tall=30 below "zone 1"
+z2 cells 18,17 blue "_ _" side=42 tall=30 below "zone 2"
+z3 cells 30,17 blue "_ _" side=42 tall=30 below "zone 3"
+a text 18,24 ""
+b text 18,27 ""
+
+> Aurora keeps 6 copies of the log, 2 in each of 3 zones.
+quote 6 copies across 3 AZs
+quote write quorum 4 of 6, read quorum 3 of 6
+expect 6 z1+z2+z3 blue
+
+> The writer sends each log record to all 6 copies.
+quote The writer ships redo to six storage copies across three AZs and commits on 4 of 6
+send W z1+z2+z3 "log" purple
+
+> 4 answers are enough: the write is committed. Nobody waits for the other 2.
+quote A write is durable when 4 of 6 acknowledge
+math 6 - 4 = 2
+send z1+z2 W "2 ok" green
+then paint z1[0..1]+z2[0..1] green
+set a "4 of 6 answered: committed"
+expect 4 z1+z2 green
+
+> A whole zone fails: 4 copies are left. That is still enough for a write.
+quote and a whole AZ for writes
+math 6 - 2 = 4
+set a ""
+paint z1[0..1]+z2[0..1] blue
+paint z3[0..1] red
+then send W z1+z2 "log" purple
+then send z1+z2 W "2 ok" green
+then set a "write: 4 left, 4 needed: committed"
+expect 2 z3 red
+
+> One more copy fails: 3 left. A write needs 4, so writes stop.
+quote a whole AZ plus one more node for reads
+math 4 - 1 = 3
+set a ""
+paint z2[1] red
+then send W z1+z2[0] "log" purple
+then send z1+z2[0] W "ok" green
+then paint W red
+then set a "write: 3 left, 4 needed: refused"
+expect 3 z2+z3 red
+
+> A read needs only 3, so reads still work.
+quote read quorum 3 of 6
+paint W purple
+then send W z1+z2[0] "read" purple
+then send z1+z2[0] W "data" green
+then set b "read: 3 left, 3 needed: works"
+expect 3 z1+z2 blue

@@ -1,0 +1,87 @@
+# Invoice reading: how is a confident wrong digit caught?
+writer ml-z2
+page ml/case_studies/design_document_ai_extraction.md
+stage 36 34 10
+example 1 2 the two lines of this invoice
+h text 1.1,2.2 left "the invoice on paper"
+h3 text 20,2.2 hidden "qty x price"
+q1 value 5,5.5 blue "10"
+x1 text 10,5.5 "x 12.50"
+a1 value 20,5.5 blue "125"
+c1 text 31,5.5 hidden "sure"
+q2 value 5,10 blue "3"
+x2 text 10,10 "x 40.00"
+a2 value 20,10 blue "120"
+c2 text 31,10 hidden "sure"
+st text 12,14 "printed subtotal"
+sub value 25,14 teal "245"
+m1 value 20,5.5 purple hidden "125"
+m2 value 20,10 purple hidden "320"
+sum value 12,20.5 purple hidden "sum: 445"
+cmp text 24,20.5 ""
+g value 12,26 grey "gate"
+gl text 12,28.8 "auto-post gate"
+pr user 3,20 h=34 hidden
+pt text 4.5,23.5 ""
+r1 text 1.1,31 left ""
+r2 text 1.1,33 left ""
+
+> An invoice has two lines: a quantity, a price, and an amount on each.
+quote LineItem("Widget A", Decimal("10"), Decimal("12.50"), Decimal("125.00"))
+quote LineItem("Widget B", Decimal("3"), Decimal("40.00"), Decimal("120.00"))
+quote subtotal=Decimal("245.00")
+expect 2 q1+q2 blue
+
+> A 3 is printed badly. The model reads 8. Each field looks sure.
+quote The model misread "3" as "8" on Widget B's quantity
+quote an individual field can be locally high-confidence while the document is globally inconsistent
+set h "as the model read it"
+then set q2 "8"
+show c1+c2
+then set r1 "each field alone looks fine"
+
+> The check multiplies again: 8 x 40 = 320. Then 125 + 320 = 445.
+quote LineItem("Widget B", Decimal("8"), Decimal("40.00"), Decimal("320.00"))
+math 125 + 320 = 445
+math 8 * 40 = 320
+show h3
+then set a2 "320"
+then show m1+m2
+then move m1 12,20.5
+move m2 12,20.5
+then hide m1+m2
+show sum
+then set r1 "125 + 320 = 445"
+
+> The sum meets the subtotal printed on the page, 245. They differ by 200.
+quote misread_qty line_sum_delta=200.00 total_delta=0.00 passes=False
+math 445 - 245 = 200
+move sum 25,18.2
+then set cmp "off by 200"
+paint sum red
+
+> The gate stays closed, and the invoice goes to a person.
+quote either failing should veto auto-post
+paint g red
+set g "shut"
+then show pr
+set pt "a person"
+send g pr
+set r2 "no automatic posting"
+move sum 12,20.5
+set cmp ""
+
+> The person puts the 3 back: 125 + 120 = 245. It fits, and the gate opens.
+quote clean line_sum_delta=0.00 total_delta=0.00 passes=True
+math 125 + 120 = 245
+send pr q2
+then set q2 "3"
+then set a2 "120"
+set sum "sum: 245"
+then move sum 25,18.2
+then paint sum green
+paint g green
+set g "open"
+set cmp "fits"
+set r1 "125 + 120 = 245"
+set r2 "before the fix the sum was 445"

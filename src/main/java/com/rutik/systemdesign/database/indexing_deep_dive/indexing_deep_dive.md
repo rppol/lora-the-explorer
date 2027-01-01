@@ -841,6 +841,8 @@ ORDER BY pg_relation_size(indexrelid) DESC;
 
 A composite index (a, b, c) can be used for queries that reference a prefix of the columns in order: just (a), (a, b), or (a, b, c). If a query omits the leading column (`WHERE b = 2`), there is no prefix to seek on. MySQL 8.0.13+ can still use the index through Skip Scan range access (`Using index for skip scan` in EXPLAIN): it seeks once per distinct value of `a`, then range-scans `b` inside each group. It applies only to a single-table query that reads nothing outside the index and has no `GROUP BY` or `DISTINCT`, and it pays off only when `a` has few distinct values; with a million distinct values of `a` it is a million seeks and the optimizer picks a full scan. PostgreSQL 18 added the same B-tree skip scan. The second rule: if the leading column has an equality condition, subsequent columns can have range conditions, but once a range is hit, further columns are not usable for index navigation (though they may be used for in-index filtering). Example: `WHERE a = 1 AND b > 5 AND c = 3`: the index is used for a (equality) and b (range) but c is not used for index navigation (though it can be evaluated in the leaf nodes).
 
+<!-- clip index-skip-scan -->
+
 **Q: What is an expression index and when does the planner use it?**
 **Short:** An expression index only helps a query that uses the exact same expression text, such as lower(email), not an equivalent-looking one.
 
@@ -871,6 +873,8 @@ Fill factor (0-100, default 90 for indexes) specifies what percentage of each in
 
 GIN index updates are expensive: each row that changes must update the posting list for every element it contains. For a JSONB document with 50 keys, an INSERT requires 50 GIN posting list updates — serialized writes on a shared data structure. `fastupdate=on` (default): new entries go to an unsorted pending list rather than directly into the GIN structure. The list is merged into the main structure when it exceeds `gin_pending_list_limit` (default 4MB) — flushed by whichever backend trips the limit, or by autovacuum — rather than by a dedicated background process. This batches the expensive sorting/merging. Downside: reads must check both the main GIN and the pending list. For read-heavy workloads with bursts of GIN inserts, fastupdate reduces write latency significantly.
 
+<!-- clip gin-pending-list -->
+
 **Q: How do you handle an index on a UUID v4 primary key that causes cache thrashing?**
 **Short:** Random UUID v4 keys scatter inserts across the whole B+tree, causing constant cache misses that a time-ordered UUID v7 or ULID avoids.
 
@@ -884,9 +888,11 @@ UUID v4 is random — inserts go to random B+tree leaf pages, causing constant c
 `REINDEX INDEX idx_name`: Takes a SHARE lock on the table and an ACCESS EXCLUSIVE lock on the index for the entire rebuild. Writes to the table are blocked, and so is every query that plans to use that index; sequential-scan reads still run. Fast but causes downtime for anything that depends on the index. `REINDEX INDEX CONCURRENTLY idx_name` (PostgreSQL 12+): Uses the same algorithm as `CREATE INDEX CONCURRENTLY` — multiple passes, no exclusive lock, reads and writes continue. Takes significantly longer and requires temporary extra disk space (old + new index exist simultaneously). If REINDEX CONCURRENTLY fails, leaves an INVALID index — drop it and retry. Use CONCURRENTLY in production; use regular REINDEX only during maintenance windows.
 
 **Q: Explain how a B+tree index supports ORDER BY without a sort step.**
-**Short:** A B+tree's leaf pages are already stored in sorted order, so scanning them satisfies ORDER BY without a separate sort step.
+**Short:** A B+tree's leaf pages are linked in key order, so scanning along them satisfies ORDER BY without a separate sort step.
 
-B+tree leaf nodes are physically ordered by the indexed column(s) and linked in a doubly-linked list. A query `ORDER BY last_name` traverses the leaf pages in order, fetching rows already sorted. EXPLAIN shows "Index Scan" with no "Sort" node. This also enables "merge join" when joining two tables on their indexed columns — both index scans produce sorted output that can be merged in O(n+m). Descending ORDER BY: B+trees support backward traversal of the leaf list. `CREATE INDEX ON t (col DESC)` or the planner traverses an ascending index backward — both work but explicit DESC index can improve performance for mixed ASC/DESC compound sorts.
+B+tree leaf nodes are kept in the order of the indexed column(s) and linked in a doubly-linked list; their place on disk can be any. A query `ORDER BY last_name` traverses the leaf pages in order, fetching rows already sorted. EXPLAIN shows "Index Scan" with no "Sort" node. This also enables "merge join" when joining two tables on their indexed columns — both index scans produce sorted output that can be merged in O(n+m). Descending ORDER BY: B+trees support backward traversal of the leaf list. `CREATE INDEX ON t (col DESC)` or the planner traverses an ascending index backward — both work but explicit DESC index can improve performance for mixed ASC/DESC compound sorts.
+
+<!-- clip btree-range-walk -->
 
 **Q: When would you recommend multiple single-column indexes vs one composite index?**
 **Short:** A single composite index outperforms multiple single-column indexes for a fixed, frequent query pattern, while separate indexes suit unpredictable column combinations.

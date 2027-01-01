@@ -1,0 +1,60 @@
+# Parallel agents: one output key, and one result is lost
+writer llm-z3
+page llm/agentic_frameworks/google_adk.md
+stage 4 36 10
+P server 2.4444,4.5 grey "ParallelAgent"
+M robot 1,11 blue "market"
+T robot 3.8889,11 purple "technical"
+S cells 2.4444,20 grey "_" side=100 tall=34
+k text 0.95,20 "key: result"
+F cells 2.4444,20 grey hidden "market_findings technical_findings" side=108 tall=34
+old value 2.4444,20 blue hidden "market text"
+N robot 2.4444,31 green "next agent"
+l text 2.4444,35.4 ""
+
+> A parallel agent starts two branches that work at the same time.
+quote A `ParallelAgent` with two branches
+send P M "go"
+send P T "go"
+
+> The market branch ends first and writes under the key "result".
+quote both using `output_key="result"`
+send M S "write" blue
+then set S[0] "market text"
+paint S[0] blue
+expect 1 S blue
+
+> The technical branch writes under the same key. The first text is pushed out.
+quote the second branch's completion overwrite the first's
+send T S "write" purple
+then show old
+set S[0] "tech text"
+paint S[0] purple
+then move old 1,28
+then dim old
+then set l "market text: lost"
+expect 1 S purple
+
+> The next agent reads "result": one text of two, and no error is raised.
+quote gets only one branch's output with **no error raised**
+send S N "read"
+then set l "1 of 2 texts, no error"
+
+> Start again with one name for each branch.
+quote give every `output_key` a unique, descriptive name
+hide old+S+k
+set l ""
+show F
+
+> Each text has its own place, and the next agent reads both.
+quote `market_findings`, `technical_findings`
+example 1 2 the number of texts that the next agent gets, of two
+send M F[0] "write" blue
+send T F[1] "write" purple
+then paint F[0] blue
+paint F[1] purple
+then send F[0] N "read" blue
+send F[1] N "read" purple
+then set l "2 of 2 texts"
+expect 1 F blue
+expect 1 F purple

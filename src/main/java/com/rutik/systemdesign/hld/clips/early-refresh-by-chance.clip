@@ -1,0 +1,76 @@
+# Early refresh: one lucky reader rebuilds a key before it ends
+writer hld-z1
+page hld/caching/caching.md
+stage 3 31 10
+a user 1,3.6 blue h=32 "reader 1" ""
+b user 2,3.6 blue h=32 "reader 2" ""
+c user 3,3.6 blue h=32 "reader 3" ""
+K server 1.8,15 purple h=36 "cache" "old copy"
+D database 3,15 blue h=36 "database" ""
+t bar 2,23 gold w=220 25/100 "time left" "25 s"
+m bar 2,27 purple w=220 0 "limit" ""
+n text 2,30.4 "refresh when the limit is above the time left"
+example 25 100 the entry of the page with 25 s left, drawn on a scale of 100 s
+example 1 2 3 the names of the readers
+
+> A busy key has 25 s left. Each reader draws a random number and gets a limit.
+quote entry with remaining = 25s
+quote Roll a random number on every read
+send a+b+c K
+expect 1 t gold
+
+> Reader 1 draws 0.90, so its limit is 3.16 s. 25 s is more: it takes the copy.
+quote random() = 0.90 -> -30 x log(0.90) = 3.16 s
+quote 25 < 3.16 is false -> serve cached
+send a K "read"
+then set a "draws 0.90"
+then fill m 316/10000
+set m "3.16 s"
+then send K a "copy" green
+
+> Reader 2 draws 0.50, a limit of 20.79 s. Still below 25 s, so it takes the copy.
+quote random() = 0.50 -> -30 x log(0.50) = 20.79 s
+quote 25 < 20.79 is false -> serve cached
+set a ""
+set m ""
+fill m 0
+send b K "read"
+then set b "draws 0.50"
+then fill m 2079/10000
+set m "20.79 s"
+then send K b "copy" green
+
+> Reader 3 draws 0.10: limit 69.08 s, above 25 s. It asks for a new value.
+quote random() = 0.10 -> -30 x log(0.10) = 69.08 s
+quote 25 < 69.08 is TRUE -> one reader refreshes early
+set b ""
+set m ""
+fill m 0
+send c K "read"
+then set c "draws 0.10"
+then fill m 6908/10000
+set m "69.08 s"
+then send c D "get"
+
+> The other readers still get the old copy, because the key has not ended.
+quote so the key gets rebuilt by one early reader before it ever expires
+send a+b K "read"
+then send K a+b "old copy" green
+expect 1 t gold
+
+> The new value lands in the cache, and the key gets its full time again.
+quote rebuilds, 999 wait or serve stale
+quote so the key gets rebuilt by one early reader before it ever expires
+send D c "new" green
+then send c K "new" green
+then fill t 1
+set t "full again"
+set K "new copy"
+set c ""
+set m ""
+fill m 0
+
+> The key never ran out, and the database got 1 request, not a crowd.
+quote there is never a moment where everyone misses at once
+set n "database requests: 1, key never gone"
+expect 1 t gold

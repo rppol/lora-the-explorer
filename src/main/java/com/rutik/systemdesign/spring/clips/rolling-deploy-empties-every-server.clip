@@ -1,0 +1,83 @@
+# Why does a rolling deploy log out every user?
+writer spring-z6
+page spring/spring_session/spring_session.md
+stage 3.6 40 10
+u1 value 0.85,3 blue hidden "A"
+u2 value 1.25,3 blue hidden "B"
+a server 0.9,9 purple h=36 "server 1"
+b server 1.755,9 purple h=36 "server 2"
+c server 2.7,9 purple h=36 "server 3"
+d server 3.6,9 purple h=36 "server 4"
+T1 cells 0.85,16 blue "A B" side=34 tall=28
+T2 cells 1.8,16 blue "C D" side=34 tall=28
+T3 cells 2.7,16 blue "E F" side=34 tall=28
+T4 cells 3.6,16 blue "G H" side=34 tall=28
+R logos:redis 2.2,25 h=36 hidden "Redis"
+S cells 2.2,32 blue hidden "A B C D E F G H" side=38 tall=28
+n text 0.57,37 left "8 users logged in"
+example 1 2 3 4 6 8 four servers with two sessions each, 8 users
+
+> 4 servers, and each keeps the sessions of its own users in its memory.
+quote state lives only in that node's heap
+paint T1+T2+T3+T4 blue
+
+> A rolling deploy restarts server 1. Its sessions are gone with its memory.
+quote every rolling deploy restarted instances and dropped
+paint a orange
+then set T1[0] ""
+set T1[1] ""
+paint T1[0..1] red
+set n "6 users logged in"
+then paint a purple
+
+> Then server 2, and then server 3. Each step looks small.
+quote Restarts all `N` instances one at a time
+paint b orange
+then set T2[0] ""
+set T2[1] ""
+paint T2[0..1] red
+set n "4 users logged in"
+then paint b purple
+then paint c orange
+then set T3[0] ""
+set T3[1] ""
+paint T3[0..1] red
+set n "2 users logged in"
+then paint c purple
+
+> After server 4, not one old session is left. Every user is logged out.
+quote it logs out all of them
+paint d orange
+then set T4[0] ""
+set T4[1] ""
+paint T4[0..1] red
+set n "0 of 8 users still logged in"
+then paint d purple
+
+> Start again: the sessions lie in Redis, and the servers hold none.
+quote Externalizing session state to Redis
+hide T1+T2+T3+T4
+show R
+then show S
+set n "8 users logged in"
+
+> Server 1 restarts. A and B go to server 2, which reads them from Redis.
+quote lets every request be routed independently
+paint a orange
+show u1+u2
+then move u1 1.5,3
+move u2 1.9,3
+then send R b "A, B" green
+
+> The other servers restart one by one. No one is logged out.
+quote takes the total from 100% to 0%
+hide u1+u2
+paint a purple
+then paint b orange
+then paint b purple
+then paint c orange
+then paint c purple
+then paint d orange
+then paint d purple
+then set n "8 of 8 still logged in (before: 0 of 8)"
+expect 8 S blue

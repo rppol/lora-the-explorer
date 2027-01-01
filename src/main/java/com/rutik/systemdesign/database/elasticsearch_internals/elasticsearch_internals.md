@@ -303,6 +303,8 @@ Skip data is what makes `bool.filter` cheap. A filter on `status: published` (14
 intersected with a term query matching 900 documents drives the leapfrog from the *rare* side, and
 the common side never decodes more than 900 blocks.
 
+<!-- clip rare-word-leads-the-jump -->
+
 ### 4.4 The four places a field value can live
 
 This is the single most useful table on the page, because almost every mapping mistake is choosing
@@ -1254,6 +1256,8 @@ From those two, three watermarks:
 - **Global checkpoint** (owned by the primary, piggybacked to replicas): the minimum local
   checkpoint across all **in-sync** copies. Everything at or below it exists on every in-sync copy.
 - **Max seq no**: the highest sequence number the primary has issued.
+
+<!-- clip checkpoint-waits-at-the-gap -->
 
 **What the machinery buys, concretely:**
 

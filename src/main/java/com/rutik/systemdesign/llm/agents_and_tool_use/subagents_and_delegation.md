@@ -116,6 +116,8 @@ That distinction is the whole reason fan-out disappoints in production. `sum` is
 
 The ratio compares sequential worker time with parallel time including dispatch and synthesis. The 75s worker raises parallel wall time from 41s to 86s.
 
+<!-- clip one-straggler-sets-the-clock -->
+
 ```
 Context Comparison
 ===================
@@ -169,6 +171,8 @@ The ratio `w / r` is the compression factor of the return contract, and it is th
 ```
 
 And because the parent re-sends its context on every call, that 41.7× is not a one-time saving — it multiplies across every remaining parent turn. This is also the exact mechanism behind Pitfall 1: passing the parent's history *into* the subagent inverts the whole trade, paying the `100,000` tokens `N` times over instead of zero times.
+
+<!-- clip only-the-answer-comes-back-up -->
 
 ---
 
@@ -409,6 +413,8 @@ async def dispatch_good(subtask):
     return await run_subagent(subtask)
 # Subagent context: just the subtask
 ```
+
+<!-- clip copied-history-is-billed-eight-times -->
 
 ### Pitfall 2: Free-form return that parent can't reliably parse
 

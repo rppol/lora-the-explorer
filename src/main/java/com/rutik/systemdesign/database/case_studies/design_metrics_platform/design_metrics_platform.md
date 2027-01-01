@@ -730,6 +730,8 @@ loses about one scrape, which is why the documentation advises `rate()` windows 
 scrape intervals. This design also removes the replica label after the dedup decision, so the
 stored series stays identical across a failover.
 
+<!-- clip two-scrapers-one-kept -->
+
 The trap is in the same documentation: if samples carry "only one or none of the cluster and
 replica labels, these samples are accepted by default and never deduplicated". A replica deployed
 without its external labels silently doubles a cluster's series (§9).
@@ -932,6 +934,8 @@ asked the store-gateways only for data older than 12 hours, so a 2-hour band was
 side. *Fix:* keep blocks on ingesters longer than that 12-hour limit, plus the time that
 store-gateways need to discover a new block: 13 hours in this design. *Impact:* 2 hours of data were
 missing from each such query until the windows were aligned.
+
+<!-- clip block-falls-between-two-windows -->
 
 **A compactor out of disk for five days.** *Symptom:* query p99 rose from 1.2 s to 14 s over a week
 with no traffic change. *Root cause:* the largest tenant's 24-hour job needed 1.4 TB of scratch disk

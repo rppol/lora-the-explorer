@@ -625,6 +625,8 @@ print("coverage:", float((majority_vote(L) != ABSTAIN).mean()))
 
 The second ticket shows the core problem: `lf_invoice` votes BILLING and `lf_error_code` votes TECHNICAL, so majority vote abstains; the fourth ticket matches nothing. Snorkel replaces majority vote with a *label model* that estimates each function's accuracy from their agreements and conflicts, without any ground truth, and weights votes accordingly. The weak labels then train DistilBERT, which generalises beyond the keywords. Google reported, for three classification tasks, classifiers of comparable quality to ones trained on tens of thousands of hand labels (§6). Always keep a small hand-labelled test set: weak supervision makes training labels cheap, never evaluation labels.
 
+<!-- clip rules-vote-and-abstain -->
+
 ---
 
 ## 5. Design Decisions & Tradeoffs

@@ -176,6 +176,8 @@ public AuthorizationResult authorize(Supplier<? extends Authentication> authenti
 }
 ```
 
+<!-- clip timeout-read-as-no-objection -->
+
 The author wanted "we do not know". Spring Security reads "no objection". In the lab, with an engine that answered after 3 seconds, this version returned **200** to a user with no relation to the document.
 
 ```java

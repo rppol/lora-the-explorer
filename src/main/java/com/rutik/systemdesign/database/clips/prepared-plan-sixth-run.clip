@@ -1,0 +1,81 @@
+# Prepared query: why is the same query slow in the app?
+writer database-z1
+page database/sql_query_optimization/sql_query_optimization.md
+stage 36 33 10
+example 1 2 3 4 5 6 7 the run numbers of this example
+A server 4,4 blue h=28 beside "app"
+P gear 27,4 purple h=30 beside "planner"
+h text 18,11 "the plan that each run got:"
+n cells 18,13.6 grey "1 2 3 4 5 6 7" side=46 tall=22
+s cells 18,17.4 grey "_ _ _ _ _ _ _" side=46 tall=30
+p1 cells 27,4 green hidden "index" side=42 tall=24
+p2 cells 27,4 blue hidden "scan" side=42 tall=24
+p3 cells 27,4 blue hidden "scan" side=42 tall=24
+p4 cells 27,4 blue hidden "scan" side=42 tall=24
+p5 cells 27,4 blue hidden "scan" side=42 tall=24
+g cells 27,4 orange hidden "avg" side=42 tall=24
+g7 cells 27,4 orange hidden "avg" side=42 tall=24
+x7 cells 27,4 green hidden "index" side=42 tall=24
+b1 bar 24,23.5 blue hidden w=130 0 "five own plans, average" ""
+b2 bar 24,26.5 orange hidden w=130 0 "one general plan" ""
+r text 2,30.4 left ""
+r2 text 2,32.2 left ""
+
+> The app prepares one query once and then runs it with many values.
+quote A prepared statement (which every ORM and every driver-level parameterised query creates) is
+send A P "prepare" blue
+then set r "value RARE: few rows. common values: many rows"
+
+> Run 1 asks for RARE. The planner sees the value and picks the index: quick.
+quote re-plans with the actual parameter values visible, so a selective value gets an index scan
+send A P "RARE" blue
+then show p1
+then move p1 s[0]
+expect 1 p1 green
+
+> Runs 2 to 5 ask for common values. Each gets its own plan, here a scan.
+quote The first five executions get a **custom plan**
+math 2 + 3 = 5
+send A P "common" blue
+then show p2
+then move p2 s[1]
+then show p3
+then move p3 s[2]
+then show p4
+then move p4 s[3]
+then show p5
+then move p5 s[4]
+expect 4 p2+p3+p4+p5 blue
+
+> From run 6, PostgreSQL may use one plan made without the value: for the average.
+quote From the sixth execution it may switch to a **generic plan**, planned once with the parameters
+send A P "common" blue
+then show b1
+then fill b1 9/10
+then show b2
+then fill b2 6/10
+then set r "the general plan looks no more costly"
+then show g
+then move g s[5]
+expect 1 g orange
+
+> RARE comes again. It gets the average plan, not the index: slow.
+quote heuristic that fails exactly where it matters, on skewed columns
+set r ""
+send A P "RARE" blue
+then show g7
+then move g7 s[6]
+then paint g7[0] red
+set r "RARE got the plan for the average"
+expect 1 g7 red
+
+> One fix: force_custom_plan. Run 7 again: now RARE gets the index.
+quote SET plan_cache_mode = force_custom_plan
+set r ""
+hide g7
+set r2 "plan_cache_mode = force_custom_plan"
+send A P "RARE" blue
+then show x7
+then move x7 s[6]
+set r "the price: plan again on each run"
+expect 1 x7 green

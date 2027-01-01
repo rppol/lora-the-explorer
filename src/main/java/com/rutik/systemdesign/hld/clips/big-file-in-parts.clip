@@ -1,0 +1,88 @@
+# Upload in parts: what one lost connection costs
+writer hld-z3
+page hld/large_blobs_and_media_pipelines/large_blobs_and_media_pipelines.md
+stage 36 25 10
+P device-mobile 3,4.8 blue h=34
+pt text 6.5,4.8 "phone"
+S hard-drives 3,18.5 purple h=34
+st text 3,21.5 "storage"
+link P S
+F cells 21,4.8 blue "video" side=240 tall=30 "2 GB, sent in one piece"
+b bar 20,18.5 blue w=200 0 "arrived" "almost all"
+A cells 21,4.8 blue hidden "1 2 3 4 5 … 119 120" side=26 tall=30 "120 parts of 16 MiB"
+G cells 21,18.5 grey hidden "_ _ _ _ _ _ _ _" side=26 tall=30 "… stands for the parts not drawn"
+x text 12,11.2 ""
+d0 cells 10.5,18.5 green hidden "1" side=26 tall=30
+d1 cells 13.5,18.5 green hidden "2" side=26 tall=30
+d2 cells 16.5,18.5 green hidden "3" side=26 tall=30
+d3 cells 19.5,18.5 green hidden "4" side=26 tall=30
+w4 cells 22.5,11.2 red hidden "5" side=26 tall=30
+d4 cells 22.5,18.5 green hidden "5" side=26 tall=30
+d5 cells 25.5,18.5 green hidden "…" side=26 tall=30
+d6 cells 28.5,18.5 green hidden "119" side=26 tall=30
+d7 cells 31.5,18.5 green hidden "120" side=26 tall=30
+O cells 21,18.5 green hidden "video" side=240 tall=30 "one file of 2 GB"
+example 1 2 3 4 5 119 the first part numbers and one of the last of the 120 parts
+example 16 the part size of the page's diagram
+
+> A phone sends a 2 GB video in one piece. Almost all of it has arrived.
+quote A single request that carries 2 GB over a mobile network will fail.
+set b " "
+fill b 0.3
+then fill b 0.6
+then fill b 0.9
+then set b "almost all"
+
+> The line drops. A single request cannot go on, so nothing is kept.
+quote A single request that carries 2 GB over a mobile network will fail.
+unlink P S
+then paint b red
+then fill b 0
+set b "nothing"
+set x "connection lost"
+paint x red
+
+> Start again: cut the file into 120 parts. Each part can be sent on its own.
+quote presigned URLs for parts 1 to 120
+quote Large transfers are split into independently retryable parts
+link P S
+hide F+b
+set x ""
+set b ""
+then show A+G
+expect 8 A blue
+
+> Several parts go up at the same time. Each one that lands is kept.
+quote The client uploads parts in parallel, in any order, retries any part independently
+show d0 from A[0]
+show d1 from A[1]
+show d2 from A[2]
+expect 3 d0+d1+d2
+
+> The line drops again. Part 4 got through, part 5 is lost on the way.
+quote a dropped connection costs one part, not the whole file.
+show d3 from A[3]
+show w4 from A[4]
+then unlink P S
+set x "lost"
+paint x red
+expect 4 d0+d1+d2+d3
+
+> The line is back. Only part 5 is sent again, the others stay where they are.
+quote a dropped part is retried alone
+link P S
+hide w4
+set x ""
+then show d4 from A[4]
+expect 5 d0+d1+d2+d3+d4
+
+> The rest goes up. Then the storage joins all 120 parts into one file.
+quote A->>S: CompleteMultipartUpload
+show d5 from A[5]
+show d6 from A[6]
+show d7 from A[7]
+then hide d0+d1+d2+d3+d4+d5+d6+d7+G
+show O
+set x "a lost line costs only one part"
+paint x green
+expect 1 O green

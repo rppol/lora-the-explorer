@@ -1,0 +1,65 @@
+# Monotonic constraint: how can a tree be stopped from turning back?
+writer ml-z2
+page ml/case_studies/design_credit_risk_scoring.md
+stage 36 32 10
+example 0.3 0.22 0.16 0.21 0.12 0.1 the default risk of each income band in this drawing
+example 20 110 70 85 the income axis and the two incomes of one man
+P plot 18,13 w=300 h=190 x=20..110 y=0..0.35 "income, in thousand dollars" "risk of not paying"
+bd curve P grey hidden "80,0 80,0.34"
+bd2 curve P grey hidden "90,0 90,0.34"
+a curve P blue hidden "20,0.3 35,0.3 35,0.22 55,0.22 55,0.16 80,0.16"
+bad curve P red hidden "80,0.16 80,0.21 90,0.21 90,0.10 110,0.10"
+good curve P green hidden "80,0.16 80,0.12 90,0.12 90,0.10 110,0.10"
+cut curve P gold hidden "80,0 80,0.34"
+m dot P:70,0.16 gold hidden
+lv text 25,3 right ""
+rv text 35,3 right ""
+r1 text 1.1,28.5 left ""
+r2 text 1.1,30.5 left ""
+
+> A tree model predicts risk in steps. With more income the steps go down.
+quote income_annual", # ↑ income → ↓ risk = -1
+trace a
+then set r1 "each step: the risk the tree gives to that income band"
+
+> In one narrow band, by chance, more people did not pay. The curve jumps up.
+quote model may learn "higher income → higher default risk" in a narrow income band
+quote due to correlation with debt-to-income ratio or sparse data.
+quote Why does your model penalize applicants with income $80k-$90k?
+trace bd+bd2
+then trace bad
+set r2 "the band: 80 to 90 thousand"
+
+> A man with more money now gets a worse score. Nobody can explain it to him.
+quote This is legally indefensible and intuitively wrong.
+show m
+set r2 "gold dot: one man"
+then move m P:85,0.21
+then paint m red
+set r2 "red dot: the same man"
+set r1 "income 70 to 85 thousand: risk 0.16 to 0.21"
+
+> Start again with the rule: more income, never more risk. The tree tries the cut.
+quote -1 = monotone decreasing (feature ↑ → default risk ↓)
+hide m+bad+bd+bd2
+set r1 "rule: the right side may not be higher than the left"
+set r2 ""
+then trace cut
+
+> The right side would be higher than the left one, so this cut is thrown out.
+quote Splits that would make predicted risk move the wrong way in a constrained feature are rejected
+set lv "left: 0.16"
+set rv "right: 0.21"
+trace bad
+then paint cut red
+dim bad
+set r2 "refused: 0.21 is above 0.16"
+
+> It takes a cut that goes down. The finished curve never steps upward.
+quote rejecting any split that would violate the monotonicity constraint on the candidate feature
+hide cut+bad
+set lv ""
+set rv ""
+trace good
+then set r1 "with the rule: every step goes down"
+set r2 "refused before: a step up to 0.21"

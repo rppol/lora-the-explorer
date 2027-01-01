@@ -1,0 +1,68 @@
+# One friend with a huge list: how to search friends of friends
+writer ml-z4
+page ml/case_studies/design_people_you_may_know.md
+stage 36 43 10
+example 20 30 40 90 290 friend list sizes of Ann's four friends in this drawing
+A users 3,16 orange h=30
+an text 3,19.4 "Ann"
+f1 users 14,3 blue h=24
+n1 text 14,5.8 "30 friends"
+f2 users 14,12 blue h=24
+n2 text 14,14.8 "40 friends"
+f3 users 14,21 blue h=24
+n3 text 14,23.8 "20 friends"
+s users 14,31 red h=34
+ns text 14,35 "1,000,000 friends"
+box cells 30,14 grey "_" side=110 tall=100
+bn text 30,20.6 "people to check"
+cnt value 30,14 teal "000000000"
+r1 text 18,38 ""
+r2 text 18,40.6 ""
+
+> Ann has four friends. To find people she may know, look at their friends.
+quote friends of friends, because most new edges close a triangle
+quote expands every friend's full neighbor list
+math 0 + 0 = 0
+send A f1 "?" orange
+send A f2 "?" orange
+send A f3 "?" orange
+send A s "?" orange
+set cnt "0"
+
+> Three friends bring only a few people each: 90 in all.
+quote its cost is the sum of friend degrees
+math 30 + 40 + 20 = 90
+math 30 + 40 = 70
+send f1 box "30" blue
+then set cnt "30"
+send f2 box "40" blue
+then set cnt "70"
+send f3 box "20" blue
+then set cnt "90"
+
+> The fourth is a hub. A million people pour in for this one request.
+quote one hub friend with a million connections makes one user's request touch a million nodes
+math 1000000 + 90 = 1000090
+send s box "huge" red
+then set cnt "1,000,090"
+then paint box[0] red
+set r1 "one request touches over a million"
+
+> Start again with a cap: take at most 200 from each friend.
+quote cap: int = 200
+set cnt "0"
+paint box[0] grey
+set r1 ""
+
+> The small lists come whole. The hub sends a sample of 200 and stops.
+quote sample = rng.sample(sorted(nbrs), cap) if len(nbrs) > cap else nbrs
+math 90 + 200 = 290
+send f1 box "30" blue
+send f2 box "40" blue
+send f3 box "20" blue
+then set cnt "90"
+then send s box "200" purple
+then set cnt "290"
+then paint box[0] green
+set r1 "290 instead of 1,000,090"
+set r2 "cap: no friend adds more than 200"

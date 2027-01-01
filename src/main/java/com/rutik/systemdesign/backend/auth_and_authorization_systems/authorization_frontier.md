@@ -66,6 +66,8 @@ A generic OAuth grant (`grant_type=urn:ietf:params:oauth:grant-type:token-exchan
 
 An OIDC extension for authenticating a user on a device other than the one making the request. The client calls a `backchannel_authentication_endpoint` with a way to identify the user (`login_hint`, `login_hint_token`, or `id_token_hint` — exactly one required) and gets back an `auth_req_id` plus an `interval`. Three delivery modes decide how the client learns the outcome: **poll** — the client repeatedly `POST`s the `auth_req_id` to the token endpoint until it stops getting `authorization_pending`; **ping** — the authorization server calls a client-registered callback URL when the result is ready, and the client then makes one token request; **push** — the authorization server delivers the token directly to a client-registered endpoint, no token-endpoint round trip needed. Canonical use cases: a call-center agent triggering an authentication prompt on the caller's registered phone, a point-of-sale terminal triggering an approval push during checkout, a smart-speaker skill that can't render a QR code or accept a password.
 
+<!-- clip sign-in-on-the-other-device -->
+
 ### 4.5 SD-JWT and SD-JWT VC
 
 SD-JWT (RFC 9901, published November 2025 — no longer a draft) replaces plaintext claim values with **salted digests**: for each selectively-disclosable claim, the issuer computes `digest = hash(base64url(salt, claim_name, claim_value))`, puts the digest array in the signed JWT payload, and ships the salt+name+value triples separately as **Disclosures**. The holder decides, per presentation, which Disclosures to forward alongside the signed JWT; a verifier recomputes each forwarded Disclosure's digest and checks it appears in the signed payload — a claim that is not disclosed reaches the verifier only as a digest, without its name or value. An optional **Key Binding JWT (KB-JWT)**, signed by a key the holder proved possession of at issuance, is appended to stop replay of a captured SD-JWT+Disclosures by anyone other than the original holder. **SD-JWT VC** (`draft-ietf-oauth-sd-jwt-vc`, still an IETF Internet-Draft as of August 2026, not yet an RFC) layers a verifiable-credential data model on top of the base SD-JWT mechanism and is the format the **EU Digital Identity Wallet (EUDI Wallet)** program has adopted as one of its two credential formats, alongside ISO/IEC 18013-5 `mdoc`/`mDL`. Do not present SD-JWT VC as finalized — the base mechanism it depends on is now an RFC, the credential-format profile on top of it is not.
@@ -137,6 +139,8 @@ A workload may present a Txn-Token as a `subject_token` to get a **replacement**
 ```
 
 *ID-JAG gets the caller into the app, the TTS converts the external token into a Txn-Token at the edge, and pod certificates authenticate every hop on the wire; the external access token never travels past the gateway.*
+
+<!-- clip leaked-token-dies-outside -->
 
 ---
 

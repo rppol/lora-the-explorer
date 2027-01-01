@@ -235,6 +235,8 @@ its own merits, at the expense of evidence a single-query retrieval would have s
   (cache hits return in 0.2 s, which is what makes the 34% worth having)
 ```
 
+<!-- clip variants-reach-more-documents -->
+
 ### 6.4 Step-Back Prompting
 
 Generate a more general "step-back" question to retrieve background context that helps answer the specific question:
@@ -325,6 +327,8 @@ history_aware_retriever = create_history_aware_retriever(
 Three details carry the design. First, the empty-history short circuit: LangChain's helper branches on `not x.get("chat_history")` and skips the rewrite entirely on turn one, so the extra LLM call is paid only where it can help. Second, `"otherwise return it as is"` is the instruction that stops the rewriter from dragging a stale entity into a genuinely new question — the classic multi-turn failure is a user switching topics ("Now, what is the refund policy?") and the rewriter helpfully appending the previous product's name, which sends retrieval to the wrong document set. Third, window the history to the last 2-4 turns; feeding twenty turns raises both the rewrite cost and the odds that a long-dead entity resurfaces.
 
 A history-aware rewrite uses `(history, question)` as its cache key. Different histories can miss the cache even when the raw question repeats. Cache retrieval results by the rewritten standalone question to share hits across equivalent chats.
+
+<!-- clip it-gets-a-name-before-search -->
 
 ---
 

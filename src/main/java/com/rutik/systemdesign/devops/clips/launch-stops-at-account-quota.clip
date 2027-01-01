@@ -1,0 +1,70 @@
+# Why do pods stay Pending below the Karpenter limit?
+writer devops-z1
+page devops/capacity_and_quota_management/capacity_and_quota_management.md
+stage 36 42 10
+math 100 * 16 = 1600
+math 106 - 100 = 6
+math 106 * 16 = 1696
+math 112 * 16 = 1792
+math 113 * 16 = 1808
+example 1 2 one more node and its request
+C database 29,6 purple h=34
+Ct text 29,2.4 "cloud account"
+K gear 7,6 blue h=34
+Kt text 7,2.4 "Karpenter"
+p value 7,15 gold hidden "pods wait"
+b bar 16,25 green w=240 1600/2400 "" ""
+bt text 16,31 "100 nodes: 1,600 vCPU"
+m mark 22,25 purple "account: 1,800"
+kt text 27.5,22.5 "Karpenter limit: 2,400"
+o1 text 18,33 ""
+lg text 1.2,37 left "green: vCPU that is running, each node: 16"
+lg2 text 1.2,39 left "gold: waiting, red: refused"
+
+> Karpenter may go to 2,400 vCPU. The cloud account allows 1,800.
+quote the NodePool allows 2,400 vCPU but the account's On-Demand Standard quota is 1,800
+quote An e-commerce platform on EKS runs 100 nodes (16 vCPU / 64 GiB
+
+> Pods wait. Karpenter asks the cloud for nodes, and they come.
+quote Karpenter or Cluster Autoscaler has already decided to scale
+show p
+then send K C "6 nodes" blue
+then send C b "6 nodes" green
+then fill b 1696/2400
+set bt "106 nodes: 1,696 vCPU"
+hide p
+
+> More pods wait. The nodes reach 112, and the account is nearly used up.
+quote Karpenter keeps trying to launch past node 112
+show p
+then send K C "6 nodes" blue
+then send C b "6 nodes" green
+then fill b 1792/2400
+set bt "112 nodes: 1,792 vCPU"
+hide p
+
+> Pods wait again. Karpenter sees room up to its own limit, and asks.
+quote Karpenter keeps trying to launch past node 112 and the launch calls fail
+show p
+then send K C "1 node" blue
+
+> The cloud refuses: node 113 would pass 1,800. Karpenter asks again, in vain.
+quote pods stay Pending
+send C K "no" red
+then paint p red
+then send K C "1 node" blue
+then send C K "no" red
+set o1 "pods stay Pending"
+
+> One fix: before the launch, raise the account quota to 2,400. Now it grows.
+quote raise the cloud quota first
+set o1 ""
+paint p gold
+set m "account: 2,400"
+move m 27.5,25
+then send K C "1 node" blue
+then send C b "1 node" green
+then fill b 1808/2400
+set bt "113 nodes: 1,808 vCPU"
+hide p
+then set o1 "the lower limit wins: keep both in step"

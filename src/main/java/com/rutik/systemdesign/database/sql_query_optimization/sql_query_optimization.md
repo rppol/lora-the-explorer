@@ -490,6 +490,8 @@ SELECT * FROM (
 -- Returns top 3 products per category
 ```
 
+<!-- clip running-total-one-pass -->
+
 ### Batch Inserts
 
 ```sql
@@ -729,6 +731,8 @@ A literal in `Index Cond` means custom; a bare `$1` means generic. Diagnose by r
 per execution is trivial next to the wrong plan it prevents. Reach for it only for the specific
 skewed query; forcing custom plans globally gives up plan caching for every statement that was
 benefiting from it.
+
+<!-- clip prepared-plan-sixth-run -->
 
 ---
 

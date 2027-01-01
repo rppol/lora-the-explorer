@@ -1,0 +1,93 @@
+# Native image: why does a rare event fail?
+writer spring-z5
+page spring/spring_native_graalvm/spring_native_graalvm.md
+stage 3.6 39.5 10
+tl text 0.9,2 "test run"
+N cells 2,8 gold "_ _ _" side=72 tall=34 "notes for classes"
+G cells 2,19 purple "_ _ _" side=72 tall=34 "native program"
+a value 0.9,4.5 blue hidden "paid"
+b value 2,4.5 blue hidden "failed"
+d value 3.1,4.5 orange hidden "dispute"
+e value 0.9,28 green hidden "paid"
+f value 3.1,28 orange hidden "dispute"
+pl text 2,31 "events from the payment provider"
+n text 0.57,34.5 left ""
+m text 0.57,37 left ""
+
+> A test run sends two kinds of events, and each class gets a note.
+quote runs under `native-image-agent` to capture any remaining reflection/resource
+quote exercised by the tracing-agent run
+show a+b
+then move a N[0]
+move b N[1]
+then hide a+b
+set N[0] "paid"
+set N[1] "failed"
+
+> The native build keeps the class data that has a note, and no other.
+quote so no reflection hint was generated
+send N G "build"
+then set G[0] "paid"
+set G[1] "failed"
+paint G[0..1] purple
+then set n "dispute: no note, so not kept"
+
+> The program starts fast, and payment events pass.
+quote Cold start: **~3.5 s → ~120 ms**
+set n ""
+show e
+then move e 1.26,23.5
+then paint G[0] green
+set m "paid: handled"
+
+> Then the first dispute arrives.
+quote first real dispute webhook
+hide e
+set m ""
+paint G[0] purple
+show f
+then move f 3.1,23
+
+> The program has no class data for it, so the request fails.
+quote Cannot construct instance of Dispute (no metadata)
+move f 2.74,23.5
+then paint f red
+then set n "Cannot construct instance of Dispute"
+expect 1 f red "dispute"
+
+> Start again. Now a native test sends a dispute before the release.
+quote add a native test that
+hide f
+set n "native test"
+move f 3.1,28
+paint f orange
+show d
+then move d 2.74,23.5
+then paint d red
+set m "the build fails, not production"
+expect 1 d red "dispute"
+
+> The fix registers the class. Its note puts the class data into the program.
+quote register the DTO for reflective binding
+hide d
+set n "@RegisterReflectionForBinding(Dispute.class)"
+set m ""
+set N[2] "dispute"
+then send N G "build"
+then set G[2] "dispute"
+paint G[2] purple
+
+> Now the test passes, and so does the first real dispute.
+quote deserializes a real Dispute payload, so the gap fails the build, not prod.
+paint d orange
+move d 3.1,4.5
+then show d
+then move d 2.74,23.5
+then paint d green
+then hide d
+then show f
+then move f 2.74,23.5
+then paint f green
+set n ""
+set m "dispute: handled (before: failed)"
+expect 1 f green "dispute"

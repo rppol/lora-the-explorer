@@ -1,0 +1,98 @@
+# Server queue full: why do new calls just time out?
+writer nz-01
+page cs_fundamentals/networking_fundamentals/networking_fundamentals.md
+stage 36 31 10
+example 2 3 4 room for 2 calls in this example, and 3 clients that call
+A user 4,4 blue h=28 beside "A"
+B user 4,12 blue h=28 beside "B"
+C user 4,21 blue h=28 beside "C"
+P gear 31,12 purple h=34 beside "app"
+bz clock 31,6 gold hidden h=24
+Q cells 19,12 grey "_|_" side=46 tall=30 below "kernel queue"
+G cells 19,12 grey hidden "_|_|_|_" side=46 tall=30 below "1024 places, 4 drawn"
+a cells Q[0,0] blue hidden "A" side=36 tall=22
+b cells Q[1,0] blue hidden "B" side=36 tall=22
+c cells G[2,0] blue hidden "C" side=36 tall=22
+ct clock 11,23 gold hidden h=24
+cm text 4,25 ""
+dr text 25,14.5 hidden "dropped"
+bt text 31,8.4 hidden "busy"
+tk text 30,16.5 ""
+r text 18,29.8 ""
+
+> The app is busy and does not call accept(). The kernel queue has 2 places here.
+quote The backlog argument to `listen(N)` sets the maximum size of the kernel's queue of completed (but not yet `accept()`-ed) connections
+show bz+bt
+expect 0 a+b blue
+
+> A and B connect. Both finish the handshake and wait for accept() in the queue.
+quote completed (but not yet `accept()`-ed) connections
+send A Q[0,0] "SYN" blue
+then send Q[0,0] A "SYN-ACK" green
+then send A Q[0,0] "ACK" blue
+then show a
+then send B Q[1,0] "SYN" blue
+then send Q[1,0] B "SYN-ACK" green
+then send B Q[1,0] "ACK" blue
+then show b
+expect 1 a blue
+expect 1 b blue
+
+> The queue is full, so the first packet of C, the SYN, is dropped without a word.
+quote When the queue is full, new incoming SYNs are dropped (the kernel does not send SYN-ACK).
+send C Q[1,0] "SYN" blue
+then show dr
+then show ct
+then set cm "waits"
+
+> C sends it again: dropped again. Then it gives up with a timeout, not a refusal.
+quote This causes the client to experience a connection timeout rather than a connection refused
+hide dr
+then send C Q[1,0] "SYN" blue
+then show dr
+then paint C red
+set cm "timed out"
+hide ct
+
+> The app calls accept() and takes A. Only now is a place free for a new call.
+quote ensure the application calls `accept()` quickly
+hide bz+bt+dr
+then move a P
+then hide a
+set tk "taken: A"
+then move b Q[0,0]
+
+> Start again. One fix: a longer queue, listen(1024), so more calls can wait.
+quote Fix: increase the backlog (`listen(1024)`) and ensure the application calls `accept()` quickly
+hide Q+b
+set tk ""
+show G
+paint C blue
+set cm ""
+then move a G[0,0]
+move b G[1,0]
+then send A G[0,0] "SYN" blue
+then send G[0,0] A "SYN-ACK" green
+then send A G[0,0] "ACK" blue
+then show a
+then send B G[1,0] "SYN" blue
+then send G[1,0] B "SYN-ACK" green
+then send B G[1,0] "ACK" blue
+then show b
+
+> C has a place too. The app also accepts quickly and takes all three.
+quote ensure the application calls `accept()` quickly (non-blocking I/O or a dedicated accept thread)
+send C G[2,0] "SYN" blue
+then send G[2,0] C "SYN-ACK" green
+then send C G[2,0] "ACK" blue
+then show c
+then move a P
+then hide a
+set tk "taken: A"
+then move b P
+then hide b
+set tk "taken: A, B"
+then move c P
+then hide c
+set tk "taken: A, B, C"
+set r "no SYN dropped. before: C timed out"

@@ -1,0 +1,97 @@
+# Bootstrap: where do the ends of a margin of error come from?
+writer backend-z2
+page backend/benchmarking_methodology/benchmarking_methodology.md
+stage 36 38.5 10
+A cells 9,5 blue "100 102 98 101 105" side=30 tall=22 "bag A: old times, ms"
+B cells 9,11 orange "101 99 103 100 104" side=30 tall=22 "bag B: new times, ms"
+g cells 27,5 grey hidden "_ _ _ _ _" side=30 tall=22 "a draw from A"
+h cells 27,11 grey hidden "_ _ _ _ _" side=30 tall=22 "a draw from B"
+d text 18,15 ""
+P plot 18,24 w=300 h=120 x=-6..13 y=0..2600 tick=3 "change of the median, %" "draws"
+one curve P green hidden "-5,0 -5,12 -4,62 -3,194 -2,558 -1,1312 0,1948 1,2361 2,1966 3,999 4,395 5,157 6,26 7,5 7,0"
+two curve P green hidden "1,0 2,66 3,204 4,573 5,1249 6,1898 7,2484 8,1943 9,989 10,409 11,132 12,29 13,6"
+z mark P:0,0 gold hidden "0%"
+lo mark P:-3,0 red hidden "-3%"
+hi mark P:4,0 red hidden "+4%"
+s text 18,35.4 ""
+s2 text 18,37.2 ""
+example 15 values per bag in the script, 5 shown here
+example 100 102 98 101 105 99 103 97 120 104 96 99 140 times of bag A
+example 101 99 103 100 104 98 106 102 118 97 105 135 times of bag B
+example 101 99 103 100 104 101 102 100 98 105 values drawn by chance
+example -3 4 3 10 ends of the intervals, from running the page script on this data
+example 0 means no change at all
+example 10,000 the number of resamples in the script
+
+> You measured the old code and the new code. Is the new one really slower?
+quote it just resamples what you actually observed
+set s "each bag has 15 times, 5 are shown"
+
+> Draw a full set from bag A, putting each value back. Some come twice.
+quote b = statistics.median(random.choices(baseline,  k=len(baseline)))
+set s ""
+show g from A
+then set g[0] "101"
+set g[1] "98"
+set g[2] "101"
+set g[3] "105"
+set g[4] "100"
+paint g[0..4] blue
+
+> Do the same with B. The middle of B minus the middle of A gives one result.
+quote c = statistics.median(random.choices(candidate, k=len(candidate)))
+show h from B
+then set h[0] "104"
+set h[1] "101"
+set h[2] "103"
+set h[3] "99"
+set h[4] "103"
+paint h[0..4] orange
+math 103 - 101 = 2
+then set d "middles: 103 - 101 = 2 ms, about +2%"
+
+> Repeat 10,000 times. The results pile up into a hill.
+quote resamples=10_000
+set d "10,000 draws"
+trace one
+
+> Cut off 2.5% of the results on each side. What is left is the 95% interval.
+quote lo = deltas[int(alpha / 2 * resamples)]
+quote def median_delta_ci(baseline, candidate, resamples=10_000, alpha=0.05):
+math 100 - 95 = 5
+math 5 / 2 = 2.5
+show lo+hi
+then set s "the red marks: -3% and +4%"
+
+> Zero change lies inside: these two bags show no proof of a change.
+quote If the interval includes zero, the result does not establish a change.
+show z
+set s2 "gold mark: 0%, inside -3% to +4%"
+
+> Other data: every new time is 6 ms more. The hill moves to the right.
+quote median_delta_ci(baseline, candidate
+example 6 the extra milliseconds in the second data set
+set d "bag B plus 6 ms, 10,000 draws"
+set s ""
+set s2 ""
+set B[0] "107"
+set B[1] "105"
+set B[2] "109"
+set B[3] "106"
+set B[4] "110"
+set g[0..4] ""
+set h[0..4] ""
+paint g[0..4] grey
+paint h[0..4] grey
+hide one
+set lo "+3%"
+set hi "+10%"
+move lo P:3,0
+move hi P:10,0
+then trace two
+example 107 105 109 106 110 bag B with 6 added
+
+> Now zero is outside: +3% to +10%. This change is real.
+quote verdict = "REAL" if lo > 0 or hi < 0 else "INDISTINGUISHABLE FROM ZERO"
+set s "red marks: +3% and +10%"
+set s2 "0% is outside: a real change"

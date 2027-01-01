@@ -1,0 +1,158 @@
+# Parallel subagents: the slowest one sets the time
+writer llm-z6
+page llm/agents_and_tool_use/subagents_and_delegation.md
+stage 3.6 3.8 100
+seq bar 2.15,0.8 grey w=180 0 "in a row" "0 s"
+a bar 2.15,1.25 blue w=180 0 "sub 1" "0 s" hidden
+b bar 2.15,1.5 blue w=180 0 "sub 2" "0 s" hidden
+c bar 2.15,1.75 blue w=180 0 "sub 3" "0 s" hidden
+d bar 2.15,2 blue w=180 0 "sub 4" "0 s" hidden
+e bar 2.15,2.25 blue w=180 0 "sub 5" "0 s" hidden
+f bar 2.15,2.5 blue w=180 0 "sub 6" "0 s" hidden
+P robot 1,3.45 purple h=40 "parent" ""
+tot bar 2.15,4.05 green w=180 0 "together" "0 s" hidden
+m text 2.15,2.72
+w value 2.15,2.78 blue hidden "5 results" ""
+
+> Six tasks of 30 s, one after the other, take 180 s.
+example 0 1 2 3 4 5 6 subagent numbers and start of clocks
+quote wall-clock is max(sub_1..6) ≈ 30s instead of the 180s sequential equivalent.
+fill seq 1/3
+set seq "60 s"
+example 60 120 the end of the second and fourth task
+then fill seq 2/3
+set seq "120 s"
+then fill seq 1
+set seq "180 s"
+
+> Started together after 1 s, six bars fill side by side and end at 30 s.
+example 0 1 2 3 4 5 6 subagent numbers and start of clocks
+quote All six subagents run concurrently via `asyncio.gather()`
+show a+b+c+d+e+f+tot
+then fill a 15/180
+fill b 15/180
+fill c 15/180
+fill d 15/180
+fill e 15/180
+fill f 15/180
+set a "15 s"
+set b "15 s"
+set c "15 s"
+set d "15 s"
+set e "15 s"
+set f "15 s"
+fill tot 16/180
+set tot "16 s"
+then fill a 30/180
+fill b 30/180
+fill c 30/180
+fill d 30/180
+fill e 30/180
+fill f 30/180
+set a "30 s"
+set b "30 s"
+set c "30 s"
+set d "30 s"
+set e "30 s"
+set f "30 s"
+fill tot 31/180
+set tot "31 s"
+example 15 16 the half way point of the run
+math 1 + 30 = 31
+
+> The parent needs 10 s to join the results: 1 + 30 + 10 = 41 s.
+example 0 1 2 3 4 5 6 subagent numbers and start of clocks
+quote 30s          1 + 30 + 10 = 41s               180s             4.39x
+send m P "6 results"
+then set P "joins"
+fill tot 41/180
+set tot "41 s"
+
+> Start again. Five bars end at 30 s, but sub 6 goes on.
+example 0 1 2 3 4 5 6 subagent numbers and start of clocks
+quote 75s          1 + 75 + 10 = 86s               225s             2.62x
+hide seq
+set P ""
+fill a 0
+set a "0 s"
+fill b 0
+set b "0 s"
+fill c 0
+set c "0 s"
+fill d 0
+set d "0 s"
+fill e 0
+set e "0 s"
+fill f 0
+set f "0 s"
+fill tot 0
+set tot "0 s"
+then fill a 15/180
+fill b 15/180
+fill c 15/180
+fill d 15/180
+fill e 15/180
+fill f 15/180
+set a "15 s"
+set b "15 s"
+set c "15 s"
+set d "15 s"
+set e "15 s"
+set f "15 s"
+fill tot 16/180
+set tot "16 s"
+then fill a 30/180
+fill b 30/180
+fill c 30/180
+fill d 30/180
+fill e 30/180
+fill f 30/180
+set a "30 s"
+set b "30 s"
+set c "30 s"
+set d "30 s"
+set e "30 s"
+set f "30 s"
+fill tot 31/180
+set tot "31 s"
+then fill f 45/180
+set f "45 s"
+fill tot 46/180
+set tot "46 s"
+math 1 + 45 = 46
+example 45 60 the clock on the way to 75 seconds
+
+> Five results lie at the parent and wait while the clock goes on.
+example 0 1 2 3 4 5 6 subagent numbers and start of clocks
+quote it makes it take the *slowest* subagent's time
+example 45 60 the clock on the way to 75 seconds
+show w from c
+then move w 1.95,3.12
+then set P "5 of 6, waits"
+paint P gold
+then fill f 60/180
+set f "60 s"
+fill tot 61/180
+set tot "61 s"
+math 1 + 45 = 46
+math 1 + 60 = 61
+then fill f 75/180
+set f "75 s"
+fill tot 76/180
+set tot "76 s"
+math 1 + 75 = 76
+
+> The last one comes in. The parent joins the results and is done at 86 s.
+example 0 1 2 3 4 5 6 subagent numbers and start of clocks
+quote The 75s worker raises parallel wall time from 41s to 86s.
+hide w
+send f P "result 6"
+then paint P purple
+set P "joins"
+fill tot 86/180
+set tot "86 s"
+
+> One slow worker has about doubled the time of all.
+example 0 1 2 3 4 5 6 subagent numbers and start of clocks
+quote raises parallel wall time from 41s to 86s
+set P "86 s, not 41 s"

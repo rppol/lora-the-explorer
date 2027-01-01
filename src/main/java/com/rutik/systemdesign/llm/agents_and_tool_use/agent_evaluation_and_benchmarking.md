@@ -1003,6 +1003,8 @@ succeed**, averaged over tasks. Same run data, one combinatorial term flipped:
   pass@k climbs to 1; pass^k collapses to 0. They only ever agree at k = 1.
 ```
 
+<!-- clip draw-k-runs-any-against-all -->
+
 That divergence is the whole point: an agent can look strong on the metric everyone
 reports and still be unusable. τ-bench's headline finding is exactly this — the
 best gpt-4o function-calling agent scored roughly 61% `pass^1` on τ-retail (115 tasks) and
@@ -1057,6 +1059,8 @@ diverges from what the agent believes. Recovering requires the agent to *verify*
 assume — ask the user to read the screen back, re-check the account state, notice the
 contradiction. Every human-in-the-loop production agent has exactly this problem and almost no
 other public benchmark contains it.
+
+<!-- clip agent-belief-drifts-from-the-real-state -->
 
 **The scoreboard, and the reason to read it by domain.** As of 2026-07-29 the project's
 leaderboard put the top τ²-bench text result at 90.9% pass^1 (GLM-5.2), the top τ³-Banking

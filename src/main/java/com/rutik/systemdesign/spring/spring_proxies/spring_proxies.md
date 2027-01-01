@@ -318,6 +318,8 @@ public class UserService {
 }
 ```
 
+<!-- clip final-method-runs-on-the-empty-proxy -->
+
 ### proxyTargetClass Configuration
 
 ```java

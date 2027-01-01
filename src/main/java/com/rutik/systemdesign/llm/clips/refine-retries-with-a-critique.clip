@@ -1,0 +1,70 @@
+# DSPy: BestOfN tries blind, Refine passes a hint on
+writer llm-z3
+page llm/agentic_frameworks/dspy.md
+stage 4 38 10
+h1 text 0.6667,3 left "BestOfN"
+i1 cells 1.1111,8 grey "input" side=72 tall=28
+g1 gear 2.1667,8 blue h=32 "module"
+q1 text 3.17,8 ""
+s1 cells 3.7778,8 grey "_ _ _" side=32 tall=24 "scores"
+h2 text 0.6667,17 left "Refine"
+i2 cells 1.1111,22 grey "input" side=72 tall=28
+g2 gear 2.1667,22 blue h=32 "module"
+q2 text 3.17,22 ""
+s2 cells 3.7778,22 grey "_ _ _" side=32 tall=24 "scores"
+c robot 3.4444,32 purple "critic model"
+hint value 2,32 purple hidden "too long"
+l text 2.4444,37 "a score of 1.0 passes"
+example 0 1 2 3 the tries and their scores in this drawing, the outcomes are made up
+example 50 the limit of words in the reward function of the page
+
+> Two loops run the same module and scorer, up to 3 tries. 1.0 passes.
+quote N=3, reward_fn=confidence_and_length_reward
+quote threshold=1.0
+send i1 g1 "ask"
+send i2 g2 "ask"
+expect 2 i1+i2 grey
+
+> Try 1 in both loops: the answer is over 50 words and scores 0.
+quote concise = len(pred.answer.split()) <= 50
+send g1 q1 "long"
+send g2 q2 "long"
+then set s1[0] "0"
+paint s1[0] red
+set s2[0] "0"
+paint s2[0] red
+expect 1 s1 red
+expect 1 s2 red
+
+> BestOfN: try 2 gets the same input and knows nothing of the fault. It scores 0.
+quote `BestOfN` just keeps the highest-scoring attempt with no feedback loop
+send i1 g1 "same"
+then send g1 q1 "long"
+then set s1[1] "0"
+paint s1[1] red
+expect 2 s1 red
+
+> Refine: a model reads the failed try and writes a hint for the next one.
+quote `Refine` additionally feeds an LM-generated critique of the failed attempt back in as a hint
+send g2 c "failed"
+then show hint from c
+then move hint 1.1111,27
+then paint hint purple
+expect 1 hint purple
+
+> With the hint, try 2 is short enough and passes.
+quote back in as a hint for the next try
+send i2 g2 "+ hint"
+then send g2 q2 "short"
+then set s2[1] "1.0"
+paint s2[1] green
+expect 1 s2 green
+
+> Refine stops here. BestOfN needs a third blind try in this example.
+quote Both wrap a module and re-run it up to `N` times
+send i1 g1 "same"
+then send g1 q1 "short"
+then set s1[2] "1.0"
+paint s1[2] green
+then set l "tries used: BestOfN 3, Refine 2"
+expect 1 s1 green

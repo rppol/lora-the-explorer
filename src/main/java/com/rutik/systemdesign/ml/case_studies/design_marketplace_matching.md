@@ -506,6 +506,8 @@ expected cost(i, j) = p_ij x eta_ij  +  (1 - p_ij) x (timeout + redispatch + eta
 
 The ETA-only solver picks the first driver; the expected-time solver picks the second, because a 60% chance of losing 3.25 minutes outweighs one minute of extra driving. Needs `numpy` and `scipy`.
 
+<!-- clip near-but-picky-driver-costs-more -->
+
 ```python
 from __future__ import annotations
 

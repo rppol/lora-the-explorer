@@ -1,0 +1,77 @@
+# Short links: after a 301 the browser does not ask the server again
+writer hld-z8
+page hld/case_studies/design_url_shortener.md
+stage 3.6 42 10
+B browser 1.1,4.5 blue h=40 "browser" ""
+S server 3.4,4.5 purple h=36 "short link server" ""
+cnt value 3.4,11.5 gold "clicks: 0"
+T cells 3.4,16.5 purple "page-A" side=80 tall=24 "link points to"
+ml text 2.5,9 "browser remembers:"
+M cells 2.5,12 grey "_" side=80 tall=24
+a browser 1.4,30 teal h=36 "page-A" ""
+c browser 3.2,30 teal h=36 "page-B" ""
+r text 2.3,38 ""
+r2 text 2.3,41 ""
+example 0 1 2 3 301 302 click counts, chosen here
+
+> A click on the short link reaches the server. It counts: 1 click.
+quote The origin logs requests it receives
+send B S "GET link" blue
+then set cnt "clicks: 1"
+
+> The answer is 301, "moved for good". The browser writes the target down.
+quote | | 301 Permanent Redirect | 302 Temporary Redirect |
+quote Caches the redirect; future clicks go directly to long URL
+send S B "301 page-A" orange
+then set M[0] "page-A"
+paint M[0] orange
+then send B a "" blue
+
+> A second click goes to page-A at once. The server counts nothing: still 1.
+quote Breaks analytics after first click — browser never calls our server again
+send M a "" blue
+set r "the server never sees this click"
+expect 1 cnt gold
+
+> The owner points the link at page-B. This browser still opens page-A.
+quote future clicks go directly to long URL (bypasses short URL server)
+set r ""
+set T[0] "page-B"
+then send M a "" red
+then paint a red
+set r "old target, and the counter stays at 1"
+paint r red
+
+> Go back. This time the server answers 302, "for now": nothing is written down.
+quote A 302 is not cacheable by default under RFC 9110
+set T[0] "page-A"
+set M[0] ""
+paint M[0] grey
+paint a teal
+set r ""
+set cnt "clicks: 0"
+then send B S "GET link" blue
+then set cnt "clicks: 1"
+then send S B "302 page-A" green
+then send B a "" blue
+
+> The second click comes to the server again: 2 clicks.
+quote Always hits the short URL server
+send B S "GET link" blue
+then set cnt "clicks: 2"
+then send S B "302 page-A" green
+then send B a "" blue
+
+> With no CDN cache, as here, a new target works on the very next click.
+quote `s-maxage` lets the shared CDN cache hold it
+set T[0] "page-B"
+then send B S "GET link" blue
+then set cnt "clicks: 3"
+then send S B "302 page-B" green
+then send B c "" blue
+then paint c green
+
+> 302 costs one trip to the server for each click, and counts each one.
+quote Slight latency on every visit (server roundtrip)
+set r "301: faster, but clicks are lost"
+set r2 "302: each click counted"

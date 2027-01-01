@@ -1,0 +1,91 @@
+# Why is @Value null in a config class with a non-static BFPP method?
+writer spring-z2
+page spring/ioc_container/ioc_container.md
+stage 36 37 10
+Q cells 18,10 grey "_ _ _" side=104 tall=44 "order of creation: left is first"
+h value 6,3 purple hidden "early helper"
+f value 18,3 orange hidden "field filler"
+c value 30,3 blue hidden "config class"
+v value 30,19 grey hidden "url: null"
+n text 18,25.5 ""
+n2 text 18,27.5 ""
+o1 text 1.2,30 left ""
+lg text 1.2,32 left "purple: a BeanFactoryPostProcessor (early helper)"
+lg2 text 1.2,34 left "orange: fills @Value fields. Green: filled, red: null"
+lg3 text 1.2,36 left "url: a @Value field in the config class"
+example 1 one field stands for all injected fields
+set v "url: null"
+
+> Normal order: early helpers, then the field filler, then the config class.
+quote `AutowiredAnnotationBeanPostProcessor` is not registered yet
+show h
+then move h Q[0]
+then show f
+then move f Q[1]
+then show c
+then move c Q[2]
+show v
+
+> The class comes after the filler, so its field gets a value.
+quote Spring has to instantiate the enclosing `@Configuration` class first
+send f v "url"
+then set v "url: db"
+paint v green
+
+> Now the helper comes from a non-static @Bean method of that class.
+quote If the `@Bean` method is an instance method
+hide h+f+c+v
+move h 6,3
+move f 18,3
+move c 30,3
+set v "url: null"
+paint v grey
+move v 30,19
+then show h+c+v
+then send c h "makes"
+
+> Spring must build the whole class first. With no filler yet, url stays null.
+quote Spring has to instantiate the enclosing `@Configuration` class first
+quote at a point where `AutowiredAnnotationBeanPostProcessor` is not registered yet
+move c Q[0]
+move v 6,19
+then show v
+then move h Q[1]
+paint v red
+set n "the helper needs the class. No filler yet"
+
+> The filler comes later and does not go back to the class.
+quote `@Autowired` and `@Value` fields in that configuration class stay `null`
+set n ""
+show f
+then move f Q[2]
+then set o1 "non-static: url stays null"
+expect 1 v red
+
+> Start again with a static method: Spring calls it without building the class.
+quote lets Spring call it without creating the configuration class
+hide h+c+f+v
+set n ""
+set o1 ""
+set n2 "a static method needs no object"
+move h 6,3
+move c 30,3
+move f 18,3
+move v 30,19
+paint v grey
+then show h
+then move h Q[0]
+
+> The class keeps its place after the filler, and its field is filled.
+quote lets Spring call it without creating the configuration class
+set n2 ""
+show f
+then move f Q[1]
+then show c
+then move c Q[2]
+show v
+then send f v "url"
+then set v "url: db"
+paint v green
+then set o1 "static: url filled. Non-static: url null"
+expect 1 v green

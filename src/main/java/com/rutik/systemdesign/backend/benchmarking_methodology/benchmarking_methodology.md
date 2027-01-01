@@ -408,6 +408,8 @@ print(f"delta {point:+.2f}%  95% CI [{lo:+.2f}%, {hi:+.2f}%]  {verdict}")
 10,000 resamples is the conventional floor and costs milliseconds; the CI itself is stable
 to about a tenth of a percent by then. If the interval includes zero, the result does not establish a change.
 
+<!-- clip draw-again-from-what-you-measured -->
+
 **Mann-Whitney U for "did the distribution shift at all".** A rank-based test — it throws
 away the magnitudes and keeps only the ordering, which is exactly what makes outliers
 harmless.

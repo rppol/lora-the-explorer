@@ -1,0 +1,70 @@
+# Pod resize: why is the quota still full after you shrink a pod?
+writer devops-z1
+page devops/capacity_and_quota_management/capacity_and_quota_management.md
+stage 36 40 10
+example 1 2 3 5 7 10 CPU of the pods in this example
+math 10 - 3 = 7
+math 3 + 1 + 6 = 10
+math 1 + 2 + 6 = 9
+math 10 - 9 = 1
+U user 5,4 blue h=30
+Ut text 5,7.2 "you"
+w value 18,5 blue "A asks: 3"
+Q cells 18,14 grey "A A A B o o o o o o" side=29 tall=34 "quota: 10 CPU"
+ch text 18,18.4 "A is charged 3"
+K gear 7,25 purple h=34
+Kt text 7,28.4 "kubelet"
+A cells 22,25 blue "_" side=100 tall=34 below "what A really has"
+At value 22,25 blue "A: 3 CPU"
+vb value 31,6 gold hidden "B: +1"
+o1 text 18,33 ""
+lg text 1.2,35.6 left "blue: pod A, gold: pod B, grey: other pods"
+lg2 text 1.2,37.6 left "red: refused. Each box is 1 CPU"
+paint Q[0..2] blue
+paint Q[3] gold
+
+> The quota of 10 CPU is full. Pod A holds 3 of it, and pod B holds 1.
+quote A namespace has `requests.cpu: 10`
+quote Pod A's desired CPU goes 2 to 3
+expect 3 Q blue "A"
+
+> You ask to shrink A from 3 to 1. The wish changes, the charge stays 3.
+quote the charge stays max(1, 3, 3) = 3 until the kubelet actuates the shrink
+send U w "3 to 1" blue
+then set w "A asks: 1"
+set ch "charge: the max of 1 and 3 is 3"
+
+> At the same moment B asks to grow by 1. There is no room, so B is refused.
+quote Automation that shrinks one pod and grows another in the same breath can be refused on the grow.
+show vb
+then send vb Q "+1?" gold
+then send Q vb "no room" red
+then paint vb red
+set o1 "B: refused, 10 of 10 in use"
+expect 1 vb red
+
+> The kubelet makes A smaller on the node and reports it.
+quote until the kubelet actuates the shrink and updates status
+hide vb
+set o1 ""
+then send K At "shrink" purple
+then set At "A: 1 CPU"
+then send K ch "" purple
+
+> Only now the charge of A falls to 1, and 2 CPU are free.
+quote until the kubelet actuates the shrink and updates status
+set Q[1] ""
+set Q[2] ""
+paint Q[1..2] grey
+set ch "A is charged 1"
+
+> B asks again, and gets 1 of the free CPU.
+quote grows another
+paint vb gold
+show vb
+then move vb Q[2]
+then hide vb
+set Q[2] "B"
+paint Q[2] gold
+then set o1 "before the shrink is done: refused. After: yes"
+expect 2 Q gold "B"

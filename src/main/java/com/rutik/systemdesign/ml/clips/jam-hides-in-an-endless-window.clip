@@ -1,0 +1,99 @@
+# A jam starts. Why does the road still show 60 km/h?
+writer ml-z3
+page ml/case_studies/design_eta_prediction.md
+stage 36 31 10
+example 13 14 places in the row of blocks
+R server 4,3.5 blue h=28
+rn text 4,6.4 "road"
+clk text 18,3.5 "t = 0 s"
+out text 30,3.5 "speed: 60"
+hd text 18,9 "the list: one block = 15 readings (30 s)"
+a0 cells 2.4,12.5 blue hidden "60" side=21 tall=22
+a1 cells 4.8,12.5 blue hidden "60" side=21 tall=22
+a2 cells 7.2,12.5 blue hidden "60" side=21 tall=22
+a3 cells 9.6,12.5 blue hidden "60" side=21 tall=22
+k0 cells 12,12.5 blue hidden "60" side=21 tall=22
+k1 cells 14.4,12.5 blue hidden "60" side=21 tall=22
+k2 cells 16.8,12.5 blue hidden "60" side=21 tall=22
+k3 cells 19.2,12.5 blue hidden "60" side=21 tall=22
+k4 cells 21.6,12.5 blue hidden "60" side=21 tall=22
+k5 cells 24,12.5 blue hidden "60" side=21 tall=22
+k6 cells 26.4,12.5 blue hidden "60" side=21 tall=22
+k7 cells 28.8,12.5 blue hidden "60" side=21 tall=22
+k8 cells 31.2,12.5 blue hidden "60" side=21 tall=22
+k9 cells 33.6,12.5 blue hidden "60" side=21 tall=22
+j1 cells 9.6,12.5 red hidden "12" side=21 tall=22
+j2 cells 7.2,12.5 red hidden "12" side=21 tall=22
+j3 cells 4.8,12.5 red hidden "12" side=21 tall=22
+j4 cells 2.4,12.5 red hidden "12" side=21 tall=22
+M mark 22.8,14.6 gold hidden "middle"
+w cells 18,21 gold hidden "_" side=34 tall=30
+wt text 18,24.6 ""
+o60 cells 18,21 blue hidden "60" side=21 tall=22
+o12 cells 18,21 red hidden "12" side=21 tall=22
+l1 text 18,27 "blue: 60 km/h, red: 12 km/h (jam)"
+l2 text 18,29.5 ""
+
+> A road sends its speed every 2 seconds. The middle value is the road's speed.
+quote one probe every 2 s for 10 minutes
+quote a jam drops speed from 60 to 12 km/h at t=300 s
+show k9 from R
+then set clk "t = 30 s"
+
+> After 5 minutes the list holds 150 readings of 60. Then a jam starts.
+quote The broken version accumulates every probe a segment has ever seen
+math 300 / 2 = 150
+math 300 / 60 = 5
+math 10 * 15 = 150
+show k0+k1+k2+k3+k4+k5+k6+k7+k8 from R
+then set clk "t = 300 s"
+then show M
+set l2 "list never drops: 10 blocks, 150 readings"
+expect 10 k0+k1+k2+k3+k4+k5+k6+k7+k8+k9 blue
+
+> 30 seconds later: 15 readings of 12 against 150 of 60. The middle stays 60.
+quote broken: t=330s  60.0 km/h
+math 150 + 15 = 165
+show j1 from R
+then move M 21.6,14.6
+set clk "t = 330 s"
+set l2 "15 new, 150 old"
+
+> 2 minutes into the jam it still says 60. The arrival time is far too early.
+quote broken: t=330s  60.0 km/h  t=420s  60.0 km/h
+math 4 * 15 = 60
+show j2 from R
+then move M 20.4,14.6
+then show j3 from R
+then move M 19.2,14.6
+then show j4 from R
+then move M 18,14.6
+set clk "t = 420 s"
+set l2 "60 new, 150 old"
+then set out "speed: 60, wrong"
+expect 4 j1+j2+j3+j4 red
+
+> Start again. Now a reading leaves the list when it is 30 seconds old.
+quote FIX: evict by EVENT time, not by count, so the window is really 30 s wide.
+hide k0+k1+k2+k3+k4+k5+k6+k7+k8+k9+j1+j2+j3+j4+M
+set clk "t = 300 s"
+set out "speed: 60"
+set hd "the list now: only the last 30 s"
+set l2 ""
+then show w
+show o60 from R
+then set wt "15 readings"
+
+> The jam starts. 30 s of new 12s push the old 60s out of the window.
+quote while q and q[0].ts <= p.ts - window_s
+show o12 from R
+move o60 30,21
+then dim o60
+set clk "t = 330 s"
+set out "speed: 12"
+
+> After 30 s of jam only 12s are left, so the road says 12 km/h at once.
+quote fixed: t=330s  12.0 km/h
+set l2 "never drop: 60 for 2 minutes. 30 s window: 12"
+hide o60
+

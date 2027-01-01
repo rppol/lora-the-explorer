@@ -1,0 +1,78 @@
+# NOT VALID: how do you add a rule without an outage?
+writer database-z3
+page database/database_migrations_zero_downtime/database_migrations_zero_downtime.md
+stage 36 36 10
+example 1 2 3 4 5 6 each box stands for many old rows
+A user 24,5 blue h=28 beside "app" ""
+L lock 2,15 gold h=22 hidden
+r text 9,5 "rule: none"
+T cells 17,15 blue "_ _ _ _ _ _" side=34 tall=24
+tt text 17,11.5 "500M old rows"
+N cells 31.5,15 blue "_" side=34 tall=24
+nt text 31.5,18 "new"
+m mark T[0] orange hidden "read"
+b text 18,26 ""
+w text 18,29 ""
+g text 18,33 "green: checked, red: refused"
+
+> A plain ADD CONSTRAINT locks the table to read all rows. Writes wait.
+quote must scan every existing row to verify references while holding locks on BOTH tables
+quote on 500M rows
+set r "rule: being added"
+show L
+then send A N[0] "row" wait
+paint A orange
+then show m
+move m T[5]
+then hide m
+hide L
+then send N[0] A "ok" green
+then set N[0] "ok"
+paint A blue
+paint N[0] green
+
+> Start again: add the rule as NOT VALID. It returns at once and reads no row.
+quote the ALTER is a metadata-only change that returns instantly
+set N[0] ""
+paint N[0] blue
+send A r "NOT VALID"
+then set r "rule: NOT VALID"
+
+> The rule already holds for new rows: a bad one is refused.
+quote the constraint is enforced for all NEW inserts and updates immediately
+send A N[0] "bad row"
+then send N[0] A "no" red
+then paint A red
+
+> VALIDATE then reads the old rows, one after the other.
+quote `ALTER TABLE ... VALIDATE CONSTRAINT` then scans existing rows
+paint A blue
+set r "rule: validating"
+show m
+move m T[0]
+then paint T[0] green
+then move m T[1]
+then paint T[1] green
+then move m T[2]
+then paint T[2] green
+
+> It holds a light lock only, so a good row gets in while it still reads.
+quote holding only a SHARE UPDATE EXCLUSIVE lock, so reads and writes continue throughout
+send A N[0] "good row"
+then set N[0] "ok"
+paint N[0] green
+then send N[0] A "ok" green
+move m T[3]
+then paint T[3] green
+then move m T[4]
+then paint T[4] green
+then move m T[5]
+then paint T[5] green
+
+> All old rows pass. The rule is valid, after 30 minutes or more with no outage.
+quote on 500M rows the scan may run 30+ minutes with zero outage
+hide m
+set r "rule: valid"
+set b "read time: 30 min or more"
+set w "writes blocked: none"
+expect 6 T green

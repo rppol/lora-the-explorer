@@ -992,6 +992,8 @@ fixed-window or sliding-counter design, since the boundary is computed independe
 pod rather than from one authoritative clock (Redis's own `TIME` command could provide one,
 at the cost of an extra round-trip).
 
+<!-- clip two-pod-clocks-pick-two-windows -->
+
 **Thundering herd at a fixed window boundary.** The diagram in §5 made literal: a client
 throttled near the end of window N learns from `Retry-After` exactly when window N+1
 opens — and every throttled client retries at that same instant, turning a protective

@@ -1,0 +1,75 @@
+# Why does a @TestBean fake run with no transaction?
+writer spring-z6
+page spring/spring_testing/spring_testing.md
+stage 3.6 35 10
+W gear 2.1,8 purple h=36 "wrapping step"
+X cells 3.35,19 gold hidden "_" side=110 tall=56 "proxy"
+H cells 3.35,19 grey hidden "_" side=80 tall=40 "the bean"
+b value 0.8,8 blue "real"
+f value 0.8,8 orange hidden "fake"
+s value 0.8,12.5 blue hidden "spy"
+q value 0.8,19 green "call"
+T cells 3.35,30 grey "none" side=110 tall=30 below "transaction"
+n text 0.57,34 left ""
+
+> A real bean passes Spring's wrapping step and gets a proxy around it.
+quote the container's post-processing
+move b 1.7,6
+then show X
+then move b 3.35,19
+
+> A call goes through the proxy, which begins and commits a transaction.
+quote no `@Transactional`, `@Cacheable`, `@Retryable`, or method-security
+send q X "call"
+then send X T "BEGIN" green
+then set T[0] "open"
+then send X T "COMMIT" green
+then set T[0] "committed"
+paint T[0] green
+
+> In the test, @TestBean puts a hand-written fake in its place.
+quote overrides the Clock bean
+hide X+b
+show H
+set T[0] "none"
+paint T[0] grey
+show f
+
+> The fake is a finished object: it skips the step and takes the bean's place.
+quote override is a finished singleton
+move f 2.1,14
+then move f 3.35,19
+
+> The same call lands on the bare fake, and no transaction begins.
+quote does not run on it
+send q f "call" orange
+then paint T[0] red
+set n "no BEGIN, no COMMIT"
+expect 1 T red "none"
+
+> Start again with @MockitoSpyBean: the spy takes the real bean first.
+quote `@MockitoSpyBean` wraps the original
+set n ""
+hide f+H
+paint T[0] grey
+move b 0.8,8
+then show b
+then show s
+then move b 0.8,12.5
+then hide b
+then set n "inside the spy: the real bean"
+
+> The spy passes the step and gets a proxy, and the transaction is back.
+quote so its spy still sits behind the AOP proxy
+set n ""
+move s 1.7,6
+then show X
+then move s 3.35,19
+then send q X "call"
+then send X T "BEGIN" green
+then set T[0] "open"
+then send X T "COMMIT" green
+then set T[0] "committed"
+paint T[0] green
+then set n "spy: transaction (fake: none)"
+expect 1 T green "committed"

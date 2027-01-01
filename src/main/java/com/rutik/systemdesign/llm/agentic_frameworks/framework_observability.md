@@ -401,6 +401,8 @@ def calculate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
 
 **Production RAG incident**: Agent started looping (making 40+ tool calls per request). Without observability, symptoms were: slow responses, high cost. With Langfuse traces: immediately visible — 40 identical tool call spans per trace. Root cause: a tool returned an empty response that the agent interpreted as "try again." Fix: validate tool output before passing back to agent.
 
+<!-- clip loop-shows-only-in-the-trace -->
+
 ---
 
 ## 8. Tradeoffs

@@ -412,6 +412,8 @@ ArgoCD blocks wave N+1 until every resource in wave N is `Healthy`. A failed Pre
 
 Waves order resources *within* a phase, not across phases: ArgoCD runs all PreSync hooks to completion, then the Sync phase, then PostSync. So the wave `-1` migration Job above actually executes **before** the wave `-2` CRD, because a PreSync hook outranks any Sync-phase wave. If the CRD must exist before the migration runs, make the CRD a PreSync hook too and order the two with waves inside that phase.
 
+<!-- clip presync-runs-before-wave-minus-two -->
+
 ### 4.3 Argo Rollouts canary with AnalysisTemplate — BROKEN → FIX
 
 This is where most teams get burned. Here is a canary that **looks** safe but silently promotes broken releases.

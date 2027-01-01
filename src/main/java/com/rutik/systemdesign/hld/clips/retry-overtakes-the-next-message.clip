@@ -1,0 +1,82 @@
+# Producer retry: how one line of messages gets out of order
+writer hld-z3
+page hld/message_queues/message_queues.md
+stage 36 30 10
+P server 5,4 blue h=32
+pt text 5,7 "sender"
+B database 27,4 purple h=32
+btx text 27,7 "broker"
+L cells 28,11 grey "_" side=114 tall=26
+L2 cells 28,14.4 grey "_" side=114 tall=26
+m1 cells 7,11 blue "IN_PROGRESS" side=110 tall=26
+m2 cells 7,14.4 gold "COMPLETED" side=110 tall=26
+lt text 29,17.4 "one partition"
+x text 7,18 ""
+R browser 8,12.6 green hidden h=30
+rt text 8,15.6 hidden "reader"
+s text 14,22 ""
+n text 27,8.8 ""
+k1 cells 7,11 blue hidden "1:IN_PROGRESS" side=120 tall=26
+k2 cells 7,14.4 gold hidden "2:COMPLETED" side=120 tall=26
+z text 18,29 ""
+example 1 2 the numbers that the sender gives the two messages
+
+> A sender sends two ride messages and does not wait in between.
+quote a failed batch is retried while later batches are already in flight
+move m1 15,11
+then move m2 15,14.4
+
+> The first one fails on a short error. The second one is stored first.
+quote a transient broker error made the producer retry IN_PROGRESS
+paint m1[0] red
+set x "error"
+paint x red
+then move m1 7,11
+then move m2 28,11
+
+> The sender sends IN_PROGRESS again. It lands behind COMPLETED.
+quote the retried message landed behind COMPLETED
+set x ""
+paint m1[0] blue
+then move m1 28,14.4
+
+> The reader takes them in this order: the ride is done, then it runs again.
+quote Consumer saw out-of-order events
+show R+rt
+then send L R gold
+then set s "ride: done"
+then send L2 R blue
+then set s "ride: running again"
+paint s red
+
+> Start again, now each message has a number. The broker waits for number 1.
+quote assigns per-partition sequence numbers
+hide m1+m2+R+rt
+set s ""
+then show k1+k2
+set n "waits for 1"
+
+> Number 1 fails. Number 2 arrives, and the broker refuses it.
+quote the broker rejects out-of-sequence duplicates
+move k1 15,11
+then move k2 15,14.4
+then paint k1[0] red
+set x "error"
+paint x red
+then move k2 24,14.4
+then paint k2[0] red
+set n "got 2, needs 1"
+then move k1 7,11
+move k2 7,14.4
+
+> The sender sends 1 and then 2 again. Both are stored in the right order.
+quote preserves order across retries
+set x ""
+paint k1[0] blue
+paint k2[0] gold
+then move k1 28,11
+then set n "waits for 2"
+then move k2 28,14.4
+then set n ""
+set z "Kafka: enable.idempotence=true"
+paint z green

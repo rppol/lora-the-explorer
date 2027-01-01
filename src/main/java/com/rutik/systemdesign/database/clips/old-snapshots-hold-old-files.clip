@@ -1,0 +1,63 @@
+# Lakehouse: why do old files stay after a rewrite?
+writer database-z5
+page database/lakehouse_and_table_formats/lakehouse_and_table_formats.md
+stage 3.6 2.85 100
+example 1 2 3 4 6 file sizes in GB in this drawing
+s1 value 1.1,0.9 blue "snapshot 1"
+s2 value 2.3,0.9 blue hidden "snapshot 2"
+s3 value 3.45,0.9 blue hidden "snapshot 3"
+A cells 0.84,2.1 gold "A" side=42 tall=30
+B cells 1.34,2.1 gold "B" side=42 tall=30
+C cells 2.3,2.1 gold hidden "C" side=84 tall=30
+D cells 3.45,2.1 gold hidden "D" side=84 tall=30
+x cells 0.84,2.1 gold hidden "A" side=42 tall=30
+y cells 1.34,2.1 gold hidden "B" side=42 tall=30
+z cells 2.3,2.1 gold hidden "C" side=84 tall=30
+lg text 2.3,2.55 "A, B: 1 GB each. C, D: 2 GB each"
+n1 text 2.3,2.85 "files in use: 2 GB"
+n2 text 2.3,3.15 "files stored: 2 GB"
+
+> Snapshot 1 is the table's state: it names the files A and B.
+quote Every commit produces a new snapshot
+link s1 A
+link s1 B
+expect 2 A+B gold
+
+> A rewrite joins A and B into C. Snapshot 2 names C, but snapshot 1 is kept.
+quote retained snapshot pins the data files it references, so they cannot be deleted
+show x+y
+then move x 2.05,2.1
+move y 2.55,2.1
+then hide x+y
+show C
+then show s2
+then link s2 C
+set n2 "files stored: 4 GB"
+math 2 + 2 = 4
+
+> The next rewrite makes D. Now 2 GB are in use and 6 GB are stored.
+quote the most common source of a
+quote storage bill that is 4x the size of the live data
+math 4 + 2 = 6
+show z
+then move z 3.45,2.1
+then hide z
+show D
+then show s3
+then link s3 D
+set n2 "files stored: 6 GB"
+
+> Snapshots 1 and 2 expire. Now nothing names A, B or C.
+quote `history.expire.max-snapshot-age-ms` defaults to **432,000,000 ms = 5 days**
+unlink s1 A
+unlink s1 B
+unlink s2 C
+dim s1+s2
+then paint A[0]+B[0]+C[0] red
+
+> So they can be deleted. What is stored is again what is in use: 2 GB.
+quote retained snapshot pins the data files it references, so they cannot be deleted
+hide A+B+C
+then set n2 "files stored: 2 GB"
+hide s1+s2
+expect 1 D gold

@@ -697,6 +697,8 @@ Maximizing engagement alone produces filter bubbles and author monopolization (t
 
 ### 4. Delayed Negative Sampling
 
+<!-- clip unclicked-is-not-yet-no -->
+
 Naive training labels: shown post that was not clicked = negative example. But a user may not have scrolled to that post yet. Training on these false negatives produces a model that penalizes content in the lower feed. Solution: delayed negative sampling. Wait 48 hours before labeling a shown post as negative. If the user re-opens the app and clicks the post within 48 hours, it becomes a positive label.
 
 ### 5. Feedback Loop Mitigation

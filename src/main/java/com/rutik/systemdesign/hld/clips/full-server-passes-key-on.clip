@@ -1,0 +1,117 @@
+# Bounded loads: a full server passes the key on to the next one
+writer hld-z1
+page hld/consistent_hashing/consistent_hashing.md
+stage 1 35 10
+R ring 1,11.5 r=78
+A dot R:90 blue "A"
+B dot R:180 purple "B"
+C dot R:270 orange "C"
+D dot R:360 green "D"
+k1 dot R:10 grey hidden
+k2 dot R:25 grey hidden
+k3 dot R:40 grey hidden
+k4 dot R:55 grey hidden
+k5 dot R:70 grey hidden
+k6 dot R:130 grey hidden
+k7 dot R:220 grey hidden
+k8 dot R:320 grey hidden
+U user 0.65,11.5 red hidden h=24
+p1 arc R:55..90 purple hidden
+p2 arc R:70..90 purple hidden
+p3 arc R:40..90 red hidden
+w1 arc R:90..180 purple hidden
+w2 arc R:90..180 purple hidden
+h text 1,21.6 "keys on each server"
+a bar 1,24 blue w=160 0 "A" ""
+b bar 1,26.4 purple w=160 0 "B" ""
+c bar 1,28.8 orange w=160 0 "C" ""
+d bar 1,31.2 green w=160 0 "D" ""
+l text 1,34 ""
+example 1 2 3 4 5 6 7 8 the four servers, eight keys and their places on the ring are an example
+
+> Eight keys lie on a ring. Each goes to the first server clockwise from it.
+quote do the normal clockwise walk
+show k1+k2+k3+k4+k5+k6+k7+k8
+expect 8 k1+k2+k3+k4+k5+k6+k7+k8 grey
+
+> By chance 5 keys fall before A, and A alone gets all of them.
+quote Bounded-load consistent hashing does not: it caps how overloaded
+math 8 / 4 = 2
+paint k1+k2+k3+k4+k5 blue
+fill a 5/8
+set a "5 keys"
+paint k6 purple
+fill b 1/8
+set b "1"
+paint k7 orange
+fill c 1/8
+set c "1"
+paint k8 green
+fill d 1/8
+set d "1"
+set l "average load: 2 keys"
+
+> Start again with a cap of 1.5 times the average: 3 keys for each server.
+quote `150` caps any host at 1.5x the cluster's average load
+math 1.5 * 2 = 3
+paint k1+k2+k3+k4+k5+k6+k7+k8 grey
+fill a+b+c+d 0
+set a+b+c+d ""
+set l "cap: 3 keys for each server"
+
+> The keys arrive one by one and fill A up to the cap of 3.
+quote Compute the average load across the cluster, multiply by `c` to get a per-node ceiling
+paint k1 blue
+fill a 1/8
+set a "1"
+then paint k2 blue
+fill a 2/8
+set a "2"
+then paint k3 blue
+fill a 3/8
+set a "3: full"
+expect 3 k1+k2+k3 blue
+
+> The next key finds A full, so it walks on clockwise to B, which has room.
+quote if the node you land on is already at its ceiling, keep walking to the next node that is not
+trace p1
+then
+then trace w1
+then paint k4 purple
+fill b 1/8
+set b "1"
+
+> The key after it does the same, and B takes it too.
+quote if the node you land on is already at its ceiling, keep walking to the next node that is not
+hide p1+w1
+trace p2
+then
+then trace w2
+then paint k5 purple
+fill b 2/8
+set b "2"
+
+> One hot key is still one key: a cap cannot split it across servers.
+quote It does not help with a single key hotter than one node's whole capacity — one key is indivisible
+hide p2+w2
+paint k3 red
+show U
+then send U k3 "many" red
+then trace p3
+set l "every request for the red key goes to A"
+
+> The other keys stay where the ring puts them. No server has more than 3.
+quote Because every node applies the same deterministic rule to the same ring state
+hide U+p3
+paint k3 blue
+set l ""
+paint k6 purple
+fill b 3/8
+set b "3: full"
+then paint k7 orange
+fill c 1/8
+set c "1"
+then paint k8 green
+fill d 1/8
+set d "1"
+set l "cap 3: A has 3 keys. Without a cap: 5"

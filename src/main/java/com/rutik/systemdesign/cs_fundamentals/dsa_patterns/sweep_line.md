@@ -337,6 +337,8 @@ def max_concurrent(intervals: list[tuple[int, int]]) -> int:
 
 **Trigger**: `intervals = [(10, 20), (0, 10)]` — one meeting from 0 to 10, the next from 10 to 20. Correct answer is **1** room. The broken version appends `(10,+1), (20,-1), (0,+1), (10,-1)`; a stable sort on the coordinate alone yields `(0,+1), (10,+1), (10,-1), (20,-1)`, so `alive` climbs to 2 before falling back, and it returns **2**. Feed it the same two meetings in the other order and it returns 1 — the bug is input-order dependent, which is why it survives a casual test and dies in a hidden case. The fixed version returns 1 for both orderings.
 
+<!-- clip same-minute-end-must-count-first -->
+
 Two follow-ons from the same root cause:
 
 - **Closed intervals need the opposite tie-break.** If `[start, end]` means both endpoints are occupied (Divide Intervals Into Minimum Number of Groups), two intervals sharing coordinate 10 genuinely overlap. Emit the end event at `end + 1` on an integer axis, or sort `(coord, -delta)`. Do not silently keep the half-open template.

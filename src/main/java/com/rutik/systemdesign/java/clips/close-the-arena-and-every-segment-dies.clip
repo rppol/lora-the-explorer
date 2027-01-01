@@ -1,0 +1,83 @@
+# The arena is closed. What does a late read get?
+writer java-z3
+page java/foreign_function_and_memory_api/foreign_function_and_memory_api.md
+stage 3.6 35 10
+example 3 three segments of the drawing
+example 42 the int that the page writes
+A cells 2.8,5 blue hidden "open" "arena" side=130 tall=30
+J1 cells 1.25,11 blue hidden "segA" side=64 tall=28
+J2 cells 1.25,17 blue hidden "segB" side=64 tall=28
+J3 cells 1.25,23 blue hidden "segC" side=64 tall=28
+M1 cells 3.25,11 grey "_" side=110 tall=34
+M2 cells 3.25,17 grey "_" side=110 tall=34
+M3 cells 3.25,23 grey "_" side=110 tall=34
+mt text 3.25,26.4 "native memory"
+jt text 1.25,26.4 "Java"
+O server 2.1,20.4 purple h=32 hidden
+ot text 2.1,23.2 ""
+w value 1.25,17 orange hidden "42"
+k value 0.9,6.4 grey hidden "close()"
+s1 text 2,33.6 ""
+
+> Memory outside the Java heap is taken from an arena. Open one.
+quote try (Arena arena = Arena.ofConfined()) {
+show A
+then set s1 "3 segments will come from it"
+
+> Three segments are taken, each with its own place in native memory.
+quote MemorySegment seg = arena.allocate(1024);   // allocates 1024 bytes native
+set s1 ""
+show J1+J2+J3
+then set M1[0] "1024 bytes"
+set M2[0] "1024 bytes"
+set M3[0] "1024 bytes"
+paint M1[0]+M2[0]+M3[0] blue
+link J1 M1
+link J2 M2
+link J3 M3
+expect 3 M1+M2+M3 blue
+
+> Java writes 42 into segment B and reads it back.
+quote seg.setAtIndex(ValueLayout.JAVA_INT, 0, 42); // write int at offset 0
+quote int val = seg.getAtIndex(ValueLayout.JAVA_INT, 0); // read back
+show w
+then move w 2.2,17
+then move w M2[0]
+then hide w
+set M2[0] "42"
+then show w
+then move w J2
+then hide w
+
+> The block ends and closes the arena. All three places are freed in one go.
+quote ← Arena.close() → all segments freed; seg is now invalid
+show k
+then move k A[0]
+then hide k
+set A[0] "closed"
+paint A[0] grey
+unlink J1 M1
+unlink J2 M2
+unlink J3 M3
+set M1[0] "freed"
+set M2[0] "freed"
+set M3[0] "freed"
+paint M1[0]+M2[0]+M3[0] grey
+paint J1[0]+J2[0]+J3[0] grey
+expect 3 M1+M2+M3 grey "freed"
+
+> Later another part of the program gets one of these places and writes there.
+quote Accessing seg after close() throws IllegalStateException
+show O
+set ot "other code"
+then send O M2 "write" purple
+then set M2[0] "other data"
+paint M2[0] purple
+
+> Old code reads segment B. The closed arena stops it with an error.
+quote Accessing seg after close() throws IllegalStateException
+send J2 A "read?" orange
+then send A J2 "no" red
+then paint J2[0] red
+set s1 "IllegalStateException, not other data"
+expect 1 M2 purple "other data"

@@ -1,0 +1,123 @@
+# Uncertainty sampling: what does the model never ask about?
+writer ml-z1
+page ml/active_learning_and_weak_supervision/active_learning_and_weak_supervision.md
+stage 36 33.5 10
+example 22 2 3 5 the dots, questions and line places of this drawing
+G plot 18,13.5 hidden w=340 h=210 x=0..340 y=0..210 "" ""
+x0 cells G:42,168 red hidden "_" side=20 tall=20
+x1 cells G:66,182 red hidden "_" side=20 tall=20
+x2 cells G:62,150 red hidden "_" side=20 tall=20
+qn1 cells G:172,160 gold hidden "_" side=20 tall=20
+qn2 cells G:178,40 gold hidden "_" side=20 tall=20
+qn3 cells G:160,100 gold hidden "_" side=20 tall=20
+qn4 cells G:160,70 gold hidden "_" side=20 tall=20
+qn5 cells G:192,124 gold hidden "_" side=20 tall=20
+qf0 cells G:42,168 gold hidden "_" side=20 tall=20
+qf1 cells G:66,182 gold hidden "_" side=20 tall=20
+qf2 cells G:62,150 gold hidden "_" side=20 tall=20
+L0 curve G purple hidden "180,0 160,210"
+L1 curve G purple hidden "165,0 186,210"
+Lp curve G purple hidden "90.0,167.0 88.8,174.8 85.4,182.0 80.0,188.2 73.0,193.0 64.8,196.0 56.0,197.0 47.2,196.0 39.0,193.0 32.0,188.2 26.6,182.0 23.2,174.8 22.0,167.0 23.2,159.2 26.6,152.0 32.0,145.8 39.0,141.0 47.2,138.0 56.0,137.0 64.8,138.0 73.0,141.0 80.0,145.8 85.4,152.0 88.8,159.2 90.0,167.0"
+f0 dot G:42,168 grey
+f1 dot G:66,182 grey
+f2 dot G:62,150 grey
+a0 dot G:30,60 grey
+a1 dot G:72,30 grey
+a2 dot G:96,84 grey
+a3 dot G:52,100 grey
+a4 dot G:120,148 grey
+a5 dot G:108,40 grey
+b0 dot G:236,58 grey
+b1 dot G:262,120 grey
+b2 dot G:300,168 grey
+b3 dot G:240,160 grey
+b4 dot G:296,40 grey
+b5 dot G:320,100 grey
+n1 dot G:172,160 grey
+n2 dot G:178,40 grey
+n3 dot G:160,100 grey
+n4 dot G:160,70 grey
+n5 dot G:192,124 grey
+kn1 dot G:172,160 blue hidden
+kn2 dot G:178,40 orange hidden
+kn3 dot G:160,100 blue hidden
+kn4 dot G:160,70 blue hidden
+kn5 dot G:192,124 orange hidden
+kf0 dot G:42,168 orange hidden
+kf1 dot G:66,182 orange hidden
+kf2 dot G:62,150 orange hidden
+sa text 1.1,1.6 left hidden "model says A"
+sb text 34.9,1.6 right hidden "model says B"
+H person 4,27 h=30 beside "a person answers"
+r1 text 1.1,30.3 left ""
+lg text 1.1,32.6 left "grey: no label, blue: kind A, orange: kind B"
+
+> Each dot is an example. The model draws a line: left of it A, right of it B.
+quote A model that only ever queries near its current boundary
+trace L0
+then show sa+sb
+
+> Three dots are really B, but they sit on the A side. The model is sure: A.
+quote because it is *confidently* wrong there, so uncertainty is low
+then show x0+x1+x2
+set lg "red box: wrong, and the model cannot see it"
+expect 3 x0+x1+x2 red
+
+> It picks the dots next to the line, where it is least sure, for a person.
+quote A model that only ever queries near its current boundary
+set lg "grey: no label, gold box: asked"
+show qn1+qn2+qn3
+
+> The answers come back and the line turns a little. The far dots are still wrong.
+quote never discovers a whole class or region it is systematically wrong about
+show kn1+kn2+kn3 from H
+then paint n1+n3 blue
+paint n2 orange
+hide kn1+kn2+kn3+qn1+qn2+qn3
+then hide L0
+trace L1
+set lg "blue: A, orange: B, red box: still wrong"
+
+> The next round asks next to the line again. None goes to the far dots.
+quote never discovers a whole class or region it is systematically wrong about
+show qn4+qn5
+then show kn4+kn5 from H
+then paint n4 blue
+paint n5 orange
+hide kn4+kn5+qn4+qn5
+set r1 "questions about the far dots so far: 0 of 5"
+math 5 - 5 = 0
+expect 3 x0+x1+x2 red
+
+> Start again. Now one of each three questions goes to a random dot.
+quote Mitigate by always mixing in a fraction of random/diverse samples
+hide L1
+paint n1+n2+n3+n4+n5 grey
+set r1 ""
+set lg "grey: no label, gold box: asked, red box: wrong"
+then trace L0
+then show qn1+qn2
+then show qf1
+
+> The random one comes back as a surprise: B, deep on the A side.
+quote always mixing in a fraction of random/diverse samples
+hide kn1+kn2
+then show kn1+kn2+kf1 from H
+then paint n1 blue
+paint n2+f1 orange
+hide kn1+kn2+kf1+qn1+qn2+qf1+x1
+set lg "blue: A, orange: B, red box: wrong"
+expect 2 x0+x2 red
+
+> So more questions go there, and the line now wraps around the group.
+quote always mixing in a fraction of random/diverse samples
+show qf0+qf2
+then show kf0+kf2 from H
+then paint f0+f2 orange
+hide kf0+kf2+qf0+qf2+x0+x2
+then hide L0
+trace L1
+trace Lp
+then set lg "inside the loop or right of the line: B"
+set r1 "random picks found the far group, before: 0 of 5"
+expect 0 x0+x1+x2 red

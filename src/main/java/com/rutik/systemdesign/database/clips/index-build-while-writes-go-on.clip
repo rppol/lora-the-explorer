@@ -1,0 +1,120 @@
+# CREATE INDEX CONCURRENTLY: how can it not block writes?
+writer database-z3
+page database/database_migrations_zero_downtime/database_migrations_zero_downtime.md
+stage 36 36 10
+example 0 1 2 3 4 5 6 7 8 eight rows of the table in this small example
+math 20 * 3 = 60
+A user 23,4 blue h=28 beside "app" ""
+w7 cells 23,7 orange hidden "7" side=24 tall=20
+w8 cells 23,7 orange hidden "8" side=24 tall=20
+old server 7,4 grey hidden h=28 "" ""
+oldn text 7,7 hidden "old transaction"
+L lock 2,12 gold h=22 hidden
+T cells 18,12 blue "1 2 3 4 5 6 _ _" side=34 tall=24
+tt text 11,9 "table"
+I cells 18,20 grey "_ _ _ _ _ _ _ _" side=34 tall=24
+it text 18,23 "index"
+W bar 21,27 gold w=130 0 "build time" "0 min"
+b text 18,30.6 ""
+w text 18,33 ""
+
+> Plain CREATE INDEX makes one pass and blocks writes for the whole 20 minutes.
+quote A build that takes 20 minutes the blocking way
+show L+w7
+then move w7 26.5,8.4
+paint A orange
+then send T[0] I[0]
+then set I[0] "1"
+send T[1] I[1]
+then set I[1] "2"
+send T[2] I[2]
+then set I[2] "3"
+send T[3] I[3]
+then set I[3] "4"
+send T[4] I[4]
+then set I[4] "5"
+send T[5] I[5]
+then set I[5] "6"
+fill W 1/3
+set W "20 min"
+set b "writes waited: 20 min"
+hide L
+then move w7 26.5,9.6
+then hide w7
+set T[6] "7"
+paint A blue
+
+> Start again with CONCURRENTLY. First it waits for old transactions to end.
+quote Two passes, a wait before each one and a wait after the second
+set T[6] ""
+move w7 23,7
+set I[0..5] ""
+fill W 0
+set W "0 min"
+set b ""
+show old+oldn
+then
+then dim old+oldn
+
+> Pass 1 copies the rows. Writes go on: rows 7 and 8 come in meanwhile.
+quote `CONCURRENTLY` makes two full passes over the table
+hide old+oldn
+show w7
+then move w7 26.5,9.6
+then hide w7
+set T[6] "7"
+send T[0] I[0]
+then set I[0] "1"
+send T[1] I[1]
+then set I[1] "2"
+send T[2] I[2]
+then set I[2] "3"
+then show w8
+then move w8 29.9,9.6
+then hide w8
+set T[7] "8"
+send T[3] I[3]
+then set I[3] "4"
+send T[4] I[4]
+then set I[4] "5"
+send T[5] I[5]
+then set I[5] "6"
+fill W 1/3
+set W "20 min"
+
+> The index still misses rows 7 and 8, so queries cannot use it yet.
+quote CONCURRENTLY        20 x 3 = 60 min
+paint T[6..7] orange
+
+> It waits for old transactions again, before pass 2.
+quote a wait before each one
+show old+oldn
+then
+then dim old+oldn
+
+> Pass 2 reads the table again and adds the rows that are missing.
+quote `CONCURRENTLY` makes two full passes over the table
+hide old+oldn
+send T[6] I[6]
+then set I[6] "7"
+then send T[7] I[7]
+then set I[7] "8"
+paint T[6..7] blue
+fill W 2/3
+set W "40 min"
+
+> After pass 2 comes a third wait, for old transactions that could still read.
+quote a wait after the second
+show old+oldn
+then
+then dim old+oldn
+then fill W 1
+set W "60 min"
+
+> The index is valid: 60 minutes of build in place of 20, and no write waited.
+quote cost of the choice:  +40 min of build,  -20 min of outage
+hide old+oldn
+paint I[0..7] green
+set b "writes waited: 0 min, before: 20"
+set w "build: 60 min, before: 20"
+expect 8 I green

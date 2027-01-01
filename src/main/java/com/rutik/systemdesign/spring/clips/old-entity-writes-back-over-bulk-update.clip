@@ -1,0 +1,88 @@
+# How can a bulk update be undone by its own session?
+writer spring-z4
+page spring/spring_data_jpa/hibernate_performance.md
+stage 3.6 31 10
+y text 2.3,2 "your code"
+sl text 1.4,16 "copy in the session"
+dl text 3.25,16 "row in the database"
+S cells 1.4,12 blue "_ _" side=58 tall=30 "price stock"
+D cells 3.25,12 grey "_ _" side=58 tall=30 "price stock"
+v value 3.25,12 orange hidden "10 , 4"
+n text 0.57,21 left ""
+m text 0.57,23.5 left ""
+m2 text 0.57,26 left ""
+example 10 5 12 4 prices and stock counts chosen for this example
+set D[0] "10"
+set D[1] "5"
+
+> The session loads a product: price 10, stock 5.
+quote managed entities keep their loaded state
+send D S "load"
+then set S[0] "10"
+set S[1] "5"
+
+> A bulk update goes straight to the database and sets the price to 12.
+quote The statement goes straight to the database.
+send y D "price=12" orange
+then set D[0] "12"
+paint D[0] orange
+
+> The copy in the session does not hear of it: it still says 10.
+quote does not touch objects in the current session
+paint S[0] red
+set n "the copy is old: 10 against 12"
+expect 1 S red "10"
+
+> The code now changes the stock on that copy from 5 to 4.
+quote A later flush can write the old value back if the entity is dirty.
+send y S "stock=4"
+then set S[1] "4"
+paint S[1] gold
+
+> The flush writes every column of the copy, so the price goes back to 10.
+quote A later flush can write the old value back if the entity is dirty.
+quote The SQL depends on the changed columns.
+set n ""
+move v 1.4,12
+then show v
+then move v 3.25,12
+then hide v
+set D[0] "10"
+set D[1] "4"
+paint D[0] red
+set n "price 12 is lost"
+expect 1 D red "10"
+
+> Start again, and clear the session right after the bulk update.
+quote Use `@Modifying(clearAutomatically = true, flushAutomatically = true)`
+set n ""
+paint S[0..1] blue
+paint D[0..1] grey
+set D[0] "10"
+set D[1] "5"
+set S[0] "10"
+set S[1] "5"
+then send y D "price=12" orange
+then set D[0] "12"
+paint D[0] orange
+then set S[0] ""
+set S[1] ""
+set m "cleared: the old copy is gone"
+
+> The next load reads the new row. The flush now keeps the price 12.
+quote managed entities keep their loaded state until you clear or refresh
+send D S "load"
+then set S[0] "12"
+set S[1] "5"
+then send y S "stock=4"
+then set S[1] "4"
+then set v "12 , 4"
+move v 1.4,12
+then show v
+paint v green
+then move v 3.25,12
+then hide v
+set D[1] "4"
+paint D[0] green
+set m2 "price 12 stays (before: back to 10)"
+expect 1 D green "12"

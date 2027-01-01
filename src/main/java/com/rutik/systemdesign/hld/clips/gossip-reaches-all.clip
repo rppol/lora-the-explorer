@@ -1,0 +1,82 @@
+# Gossip: each server tells one other, and soon all of them know
+writer hld-z2
+page hld/failure_detection_and_membership/failure_detection_and_membership.md
+stage 4 30 10
+s0 dot 1,3 grey
+s1 dot 2,3 grey
+s2 dot 3,3 grey
+s3 dot 4,3 grey
+s4 dot 1,9 grey
+s5 dot 2,9 gold
+s6 dot 3,9 grey
+s7 dot 4,9 grey
+s8 dot 1,15 grey
+s9 dot 2,15 grey
+s10 dot 3,15 grey
+s11 dot 4,15 grey
+s12 dot 1,21 grey
+s13 dot 2,21 grey
+s14 dot 3,21 grey
+s15 dot 4,21 grey
+n text 2.5,25.4 "knows the news: 1 of 16"
+l text 2.5,28.6 "gold: knows, purple line: heard it already"
+example 16 2 4 7 12 sixteen servers and the random picks of this example
+example 1 3 5 the round numbers, and a round: each server that knows picks 1 other by chance
+
+> One of 16 servers has news. In round 1 it tells one other, picked by chance.
+quote Gossip and SWIM keep per-node load constant and let information spread in `O(log N)` rounds.
+send s5 s11
+then paint s11 gold
+set n "round 1: 2 of 16 know"
+expect 2 s0+s1+s2+s3+s4+s5+s6+s7+s8+s9+s10+s11+s12+s13+s14+s15 gold
+
+> Round 2: both tell one other each, so 4 servers know.
+quote Gossip and SWIM keep per-node load constant and let information spread in `O(log N)` rounds.
+send s5 s9
+send s11 s10
+then paint s9+s10 gold
+set n "round 2: 4 of 16 know"
+expect 4 s0+s1+s2+s3+s4+s5+s6+s7+s8+s9+s10+s11+s12+s13+s14+s15 gold
+
+> Round 3: a purple message hits a server that knows. No harm: 7 know.
+quote Gossip and SWIM keep per-node load constant and let information spread in `O(log N)` rounds.
+send s9 s14
+send s10 s3
+send s11 s10 purple
+send s5 s12
+then paint s3+s12+s14 gold
+set n "round 3: 7 of 16 know"
+expect 7 s0+s1+s2+s3+s4+s5+s6+s7+s8+s9+s10+s11+s12+s13+s14+s15 gold
+
+> Round 4: 7 messages, and 12 servers know.
+quote Gossip and SWIM keep per-node load constant and let information spread in `O(log N)` rounds.
+send s11 s7
+send s14 s5 purple
+send s3 s6
+send s10 s1
+send s9 s0
+send s5 s0 purple
+send s12 s8
+then paint s0+s1+s6+s7+s8 gold
+set n "round 4: 12 of 16 know"
+expect 12 s0+s1+s2+s3+s4+s5+s6+s7+s8+s9+s10+s11+s12+s13+s14+s15 gold
+
+> Round 5: all 16 know. No server sent more than 1 message in a round.
+quote Gossip and SWIM keep per-node load constant and let information spread in `O(log N)` rounds.
+send s6 s13
+send s10 s15
+send s5 s4
+send s14 s13 purple
+send s11 s6 purple
+send s3 s2
+send s1 s5 purple
+send s9 s12 purple
+send s0 s4 purple
+send s12 s13 purple
+send s7 s3 purple
+send s8 s5 purple
+then paint s2+s4+s13+s15 gold
+set n "16 of 16 know after 5 rounds"
+expect 16 s0+s1+s2+s3+s4+s5+s6+s7+s8+s9+s10+s11+s12+s13+s14+s15 gold
+
+example 5 the number of rounds that this example needed

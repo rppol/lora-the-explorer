@@ -1,0 +1,93 @@
+# The queue is empty. Why does q.join() keep waiting?
+writer nz-02
+page python/threading_and_multiprocessing/threading_and_multiprocessing.md
+stage 36 30 10
+example 0 1 2 3 three items and three workers, and the counts between 3 and 0
+qt text 13,1.4 "queue"
+Q cells 13,4 grey "_ _ _" side=60 tall=30
+ct text 30,1.4 "unfinished tasks"
+C value 30,4 blue "0"
+wt text 13,17.6 "3 workers"
+W1 cells 7,14.4 grey "_" side=54 tall=38
+W2 cells 13,14.4 grey "_" side=54 tall=38
+W3 cells 19,14.4 grey "_" side=54 tall=38
+i1 value 7,9 blue hidden "a"
+i2 value 13,9 blue hidden "b"
+i3 value 19,9 blue hidden "c"
+mt text 30,11.4 "main thread"
+J value 30,14.4 orange hidden "join()"
+G cells 30,17.6 orange hidden "waits" side=56 tall=22
+d1 value 7,14.4 green hidden "done"
+d2 value 13,14.4 green hidden "done"
+d3 value 19,14.4 green hidden "done"
+lg text 1.2,21.4 left "blue: an item or the counter, orange: join waits"
+lg2 text 1.2,23.4 left "green: a task_done() call"
+r text 1.2,26.2 left ""
+r2 text 1.2,28.4 left ""
+
+> A Queue holds work. It also keeps a counter of tasks that are not finished.
+quote a pending-tasks counter
+expect 1 C blue "0"
+
+> The main thread puts 3 items. Each put() adds one to the counter.
+quote q.put(item)         # blocks if maxsize reached
+show i1
+then move i1 Q[0]
+then set C "1"
+show i2
+then move i2 Q[1]
+then set C "2"
+show i3
+then move i3 Q[2]
+then set C "3"
+expect 1 C blue "3"
+
+> 3 workers take the 3 items. Now the queue is empty, but the counter is still 3.
+quote item = q.get(block=True, timeout=1.0)
+move i1 7,14.4
+move i2 13,14.4
+move i3 19,14.4
+then set r "queue: empty. counter: 3"
+expect 1 C blue "3"
+
+> The main thread calls q.join(). The counter is not 0, so join() does not return.
+quote blocks until all task_done() calls match put() calls
+show J
+then move J 30,14.4
+then show G
+expect 1 G orange "waits"
+
+> A worker finishes its item and calls task_done(). The counter drops to 2.
+quote q.task_done()      # signal that this item is processed
+hide i1
+show d1
+then move d1 30,4
+then hide d1
+set C "2"
+set r "queue: empty. counter: 2"
+expect 1 C blue "2"
+
+> The second worker finishes: 1. One item is still in work, so join() still waits.
+quote to block `join()` until all items are processed.
+hide i2
+show d2
+then move d2 30,4
+then hide d2
+set C "1"
+set r "queue: empty. counter: 1"
+expect 1 G orange "waits"
+
+> The last task_done() brings the counter to 0. Only now does join() return.
+quote to block `join()` until all items are processed.
+hide i3
+show d3
+then move d3 30,4
+then hide d3
+set C "0"
+paint C green
+set r "queue: empty. counter: 0"
+then hide G
+paint J green
+set J "return"
+set r2 "join() waits for task_done(), not for an empty queue"
+expect 1 J green

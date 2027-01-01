@@ -1,0 +1,115 @@
+# Prompt chaining: why does a reliable step make a weak chain?
+writer llm-z4
+page llm/agentic_workflow_patterns/agentic_workflow_patterns.md
+stage 1 8.8 50
+st cells 1,1.1 grey "1 2 3 4 5 6 7 8 9 10" side=27 tall=26 "10 steps"
+r0 cells 1,2.1 blue "_ _ _ _ _ _ _ _ _ _" side=18 tall=16
+r1 cells 1,2.5 blue "_ _ _ _ _ _ _ _ _ _" side=18 tall=16
+r2 cells 1,2.9 blue "_ _ _ _ _ _ _ _ _ _" side=18 tall=16
+r3 cells 1,3.3 blue "_ _ _ _ _ _ _ _ _ _" side=18 tall=16
+r4 cells 1,3.7 blue "_ _ _ _ _ _ _ _ _ _" side=18 tall=16
+r5 cells 1,4.1 blue "_ _ _ _ _ _ _ _ _ _" side=18 tall=16
+r6 cells 1,4.5 blue "_ _ _ _ _ _ _ _ _ _" side=18 tall=16
+r7 cells 1,4.9 blue "_ _ _ _ _ _ _ _ _ _" side=18 tall=16
+r8 cells 1,5.3 blue "_ _ _ _ _ _ _ _ _ _" side=18 tall=16
+r9 cells 1,5.7 blue "_ _ _ _ _ _ _ _ _ _" side=18 tall=16
+n text 1.22,6.6 "runs alive: 100"
+wv dot 0.611,1.6 gold hidden ""
+g gate 0.7,7.6 gold h=34 hidden "check"
+h text 1,8.0 ""
+was text 1,8.4 ""
+
+> 100 runs start into a chain of 10 steps. Each small box is one run.
+quote Assume each step succeeds on 95% of runs that reach it.
+example 1 2 3 4 5 6 7 8 9 numbers of the ten steps
+example 90 86 81 77 74 70 66 63 99 98 96 runs left at each step, rounded
+math 100 * 0.95^10 = 59.9
+show wv
+
+> Step 1 loses 5 of them: 5% of the runs that reach it fail.
+quote The five percent that each step throws away is simply charged ten times
+math 100 * 0.05 = 5
+paint r9[9]+r9[8]+r9[7]+r9[6]+r9[5] red
+set n "runs alive: 95"
+
+> Each further step loses 5% of those that are still left.
+quote ungated:  0.95^10  = 59.9%
+then move wv 0.697,1.6
+paint r9[4]+r9[3]+r9[2]+r9[1]+r9[0] red
+set n "runs alive: 90"
+then move wv 0.783,1.6
+paint r8[9]+r8[8]+r8[7]+r8[6] red
+set n "runs alive: 86"
+then move wv 0.869,1.6
+paint r8[5]+r8[4]+r8[3]+r8[2]+r8[1] red
+set n "runs alive: 81"
+then move wv 0.955,1.6
+paint r8[0]+r7[9]+r7[8]+r7[7] red
+set n "runs alive: 77"
+then move wv 1.042,1.6
+paint r7[6]+r7[5]+r7[4] red
+set n "runs alive: 74"
+then move wv 1.128,1.6
+paint r7[3]+r7[2]+r7[1]+r7[0] red
+set n "runs alive: 70"
+then move wv 1.214,1.6
+paint r6[9]+r6[8]+r6[7]+r6[6] red
+set n "runs alive: 66"
+then move wv 1.300,1.6
+paint r6[5]+r6[4]+r6[3] red
+set n "runs alive: 63"
+then move wv 1.386,1.6
+paint r6[2]+r6[1]+r6[0] red
+set n "runs alive: 60"
+
+> After step 10 about 60 runs arrive. Four runs in ten failed on the way.
+quote A "95% reliable" step becomes a 60% reliable 10-step chain.
+quote by the tenth hop four runs in ten have failed somewhere
+set n "arrived: about 60"
+then set h "no check: 59.9% arrive"
+
+> Start again with a check behind each step. 5 bad results reach the first one.
+quote Suppose a gate catches 80% of the 5% failures
+paint r9[9]+r9[8]+r9[7]+r9[6]+r9[5]+r9[4]+r9[3]+r9[2]+r9[1]+r9[0]+r8[9]+r8[8]+r8[7]+r8[6]+r8[5]+r8[4]+r8[3]+r8[2]+r8[1]+r8[0]+r7[9]+r7[8]+r7[7]+r7[6]+r7[5]+r7[4]+r7[3]+r7[2]+r7[1]+r7[0]+r6[9]+r6[8]+r6[7]+r6[6]+r6[5]+r6[4]+r6[3]+r6[2]+r6[1]+r6[0] blue
+move wv 0.611,1.6
+set n "runs alive: 100"
+set h ""
+set was "no check: about 60 of 100"
+show g
+then paint r9[9]+r9[8]+r9[7]+r9[6]+r9[5] gold
+then send r9[5] g "5 bad" gold
+
+> The check catches 4 of the 5 and sends them for a second try. Most pass.
+quote the retry itself succeeds 95% of the time
+math 5 * 0.8 = 4
+paint r9[9] red
+then send g r9[6] "retry 4" green
+then paint r9[8]+r9[7]+r9[6]+r9[5] blue
+set n "runs alive: 99"
+
+> Step 2 has its own check: 5 bad again, most saved. About 98 are left.
+quote gated:    0.988^10 = 88.6%
+move wv 0.697,1.6
+move g 0.697,7.6
+then paint r9[8]+r9[7]+r9[6]+r9[5]+r9[4] gold
+then paint r9[8] red
+paint r9[7]+r9[6]+r9[5]+r9[4] blue
+set n "runs alive: 98"
+
+> Step 3 does the same. About 96 are left.
+quote gated:    0.988^10 = 88.6%
+move wv 0.783,1.6
+move g 0.783,7.6
+then paint r9[7]+r9[6]+r9[5]+r9[4]+r9[3] gold
+then paint r9[7]+r9[6] red
+paint r9[5]+r9[4]+r9[3] blue
+set n "runs alive: 96"
+
+> And so on for all 10 steps: about 89 runs arrive.
+quote gated:    0.988^10 = 88.6%
+math 100 - 89 = 11
+move wv 1.386,1.6
+move g 1.386,7.6
+then paint r9[5]+r9[4]+r9[3]+r9[2]+r9[1]+r9[0]+r8[9] red
+set n "arrived: about 89"
+then set h "with checks: 88.6% arrive"

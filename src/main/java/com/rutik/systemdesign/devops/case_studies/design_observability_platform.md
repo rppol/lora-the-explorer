@@ -808,6 +808,8 @@ xychart-beta
 
 **5. Compactor fell behind → query path slowed for days.** The Mimir compactor (a singleton per tenant shard) was under-provisioned. Blocks accumulated un-compacted in S3; store-gateway queries had to open thousands of small blocks, pushing dashboard p99 from 1.2s to **9s for three days** until the compactor was scaled and split-and-merge enabled. Lesson: compactor lag (`cortex_compactor_last_successful_run_timestamp_seconds`) is a first-class alert.
 
+<!-- clip small-blocks-slow-the-query -->
+
 **6. Alertmanager dead-man's-switch never configured — 47 minutes undetected.** A misconfigured route silently sent a whole severity tier to a Slack channel nobody watched. A real DB outage went **47 minutes** before a human noticed via customer complaints, costing an estimated **~$140K** in failed transactions. Fix: a `Watchdog` heartbeat alert that *always* fires; an external system (Dead Man's Snitch) pages if the heartbeat stops, which catches a dead Alertmanager. The broken route needs its own check, because `Watchdog` has a route of its own: run `amtool config routes test` in CI for one sample alert per severity.
 
 <!-- clip silence-is-the-alarm -->

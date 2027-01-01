@@ -1,0 +1,70 @@
+# DynamoDB: how does a sweep find only the unpaid orders?
+writer database-z4
+page database/case_studies/design_dynamodb_single_table_order_service/design_dynamodb_single_table_order_service.md
+stage 3.6 3.3 100
+example 1 2 3 4 5 6 7 8 order numbers in this drawing
+example 5 4 3 units in stock in this drawing
+th text 2.3,0.72 "table: every order stays"
+T cells 2.3,1.1 grey "1 2 3 4 5 6 _ _" side=38 tall=26
+N cells 1.4,2.15 orange "_ _" side=42 tall=26 "not paid"
+S cells 3.2,2.15 blue "_ _" side=42 tall=26 "to ship"
+W server 1.4,3 gold h=30 "sweeper"
+st value 3.2,2.9 grey "stock: 5"
+n text 2.3,3.6 ""
+c7 cells T[6] orange hidden "7" side=30 tall=22
+c8 cells T[7] orange hidden "8" side=30 tall=22
+
+> The table holds all orders. Two short lists sit beside it, and they are empty.
+quote an order is in GSI3 only while unpaid and in GSI2
+set n "orders 1 to 6 are long shipped"
+
+> Order 7 is placed. It gets a row, and a key that puts it in the "not paid" list.
+quote An unpaid order carries `GSI3PK = PENDING#<placed minute>#<shard>`
+quote release inventory for orders not paid within 30 minutes
+set n ""
+set T[6] "7"
+paint T[6] green
+set st "stock: 4"
+then show c7
+then move c7 N[0]
+expect 1 c7 "7"
+
+> It is paid. It leaves "not paid" and joins "to ship".
+quote remove.append("GSI3PK")                                 # leave the expiry index
+quote set_expr += ", GSI2PK = :q, GSI2SK = :now"              # join the fulfilment queue
+move c7 S[0]
+then paint c7[0] blue
+expect 1 c7 blue
+
+> It ships and leaves "to ship". Its row stays in the table.
+quote # leave both queues
+hide c7
+then paint T[6] grey
+set n "order 7: still in the table"
+
+> Order 8 is placed and nobody pays. It waits in "not paid".
+quote An unpaid order carries `GSI3PK = PENDING#<placed minute>#<shard>`
+set n ""
+set T[7] "8"
+paint T[7] green
+set st "stock: 3"
+then show c8
+then move c8 N[0]
+expect 1 c8 "8"
+
+> 30 minutes later the sweeper asks the short list only, and finds order 8.
+quote queries the 8 shards of the minute that is now 30 minutes old
+send W N "30 min old?" gold
+then send N W "order 8" orange
+set n "the table is not read"
+
+> It cancels order 8. The key goes, so the list empties, and the stock returns.
+quote runs a `PLACED -> CANCELLED` transition (which also releases stock)
+set n ""
+send W N "cancel" red
+then hide c8
+paint T[7] red
+then send W st "+1" green
+then set st "stock: 4"
+set n "order 8: cancelled, red"
+expect 1 T red

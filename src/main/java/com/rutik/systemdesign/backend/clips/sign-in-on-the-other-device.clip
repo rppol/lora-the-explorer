@@ -1,0 +1,62 @@
+# CIBA: log in on the phone, receive on the terminal
+writer backend-z1
+page backend/auth_and_authorization_systems/authorization_frontier.md
+stage 36 25 10
+T desktop 5,5 blue h=30
+tt text 5,8 "agent terminal"
+S server 18,5 blue h=30
+st text 18,8 "login server"
+P device-mobile 31,5 blue h=30
+pt text 31,8 "caller's phone"
+k cells 5,11.4 grey hidden "_" side=70 tall=20 below "ticket"
+x cells 5,16.4 grey hidden "_" side=70 tall=20 below "result"
+s text 18,20.4 ""
+s2 text 18,22 ""
+m text 18,23.8 "poll mode: one of three CIBA modes"
+example 1 2 3 the three delivery modes counted
+
+> An agent on the phone with a caller must know that it is really them.
+quote a call-center agent triggering an authentication prompt on the caller's registered phone
+set s "who is calling?"
+
+> The terminal asks the login server to check the caller, named by a hint.
+quote The client calls a `backchannel_authentication_endpoint` with a way to identify the user
+set s ""
+send T S "check caller" blue
+
+> The server gives back a ticket at once. Nobody is logged in yet.
+quote gets back an `auth_req_id` plus an `interval`
+send S T "ticket" gold
+then show k
+then set k[0] "ticket"
+paint k[0] gold
+
+> Then the server sends a request to the phone of that user.
+quote authenticating a user on a device other than the one making the request
+send S P "approve?" blue
+then set pt "phone: asks you"
+
+> The terminal asks with its ticket: done yet? The server says: pending.
+quote the client repeatedly `POST`s the `auth_req_id` to the token endpoint until it stops getting `authorization_pending`
+send T S "done?" gold
+then send S T "pending" grey
+then show x
+then set x[0] "pending"
+
+> The user approves on the phone, not on the terminal.
+quote authenticating a user on a device other than the one making the request
+send P S "yes" green
+then set pt "phone: approved"
+paint P green
+
+> The terminal asks again with the same ticket, and now gets the token.
+quote until it stops getting `authorization_pending`
+send T S "done?" gold
+then send S T "token" green
+then set x[0] "token"
+paint x[0] green
+
+> One login, two devices: the terminal asks, the phone approves.
+quote poll** — the client repeatedly
+set s "the terminal never saw a password"
+set s2 "it only held a ticket and asked"

@@ -1,0 +1,69 @@
+# Backfill: how does it slow down when the replica is late?
+writer database-z3
+page database/case_studies/design_10tb_table_migration/design_10tb_table_migration.md
+stage 36 38 10
+example 1000 20000 the floor and the ceiling of the batch size
+example 5000 6000 3000 3600 the batch sizes of this example
+example 0.4 3 6 0.5 8 the lag values of this example
+math 5000 * 1.2 = 6000
+math 6000 / 2 = 3000
+math 3000 * 1.2 = 3600
+W server 18,4 purple h=30 beside "backfill worker" ""
+P database 6,14 blue h=30 "" ""
+Pn text 6,17 "primary"
+R database 30,14 blue h=30 "" ""
+Rn text 30,17 "replica"
+B bar 20,23 gold w=140 5000/20000 "batch" "5000 rows"
+Bn text 18,25.8 "limits: 1000 to 20000 rows"
+D bar 20,30 green w=140 0.4/8 "replica lag" "0.4 s"
+Dn text 18,32.8 "halve above 5 s, grow below 1 s"
+g text 18,36.4 "green: fine, orange: rising, red: too late"
+
+> A worker copies rows in batches. Before each one it reads the replica lag.
+quote a control loop that adapts the batch size to
+quote lag = query_primary(
+send W P "batch"
+then send P R "copy"
+then send R W "0.4 s" green
+
+> Lag under 1 s for a while: the next batch is a fifth bigger, 6000 rows.
+quote batch_size = min(20_000, batch_size * 1.2)
+quote elif lag < 1.0 seconds and consecutive_good_batches > 5
+fill B 6000/20000
+set B "6000 rows"
+then send W P "batch"
+
+> Checkout traffic rises and the lag climbs to 3 s. The size stays.
+quote a reporting replica and a fraud-detection consumer
+quote consecutive_good_batches += 1
+send P R "traffic" orange
+then fill D 3/8
+set D "3 s"
+paint D orange
+then send R W "3 s" orange
+
+> At 6 s it is past the 5 s limit: the batch is cut in half.
+quote if lag > 5.0 seconds:
+quote batch_size = max(1_000, batch_size / 2)
+fill D 6/8
+set D "6 s"
+paint D red
+then send R W "6 s" red
+then fill B 3000/20000
+set B "3000 rows"
+
+> With smaller batches the replica catches up, and the lag falls.
+quote sleep(2.0 seconds)
+send W P "batch"
+then send P R "copy"
+then fill D 0.5/8
+set D "0.5 s"
+paint D green
+then send R W "0.5 s" green
+
+> After more than 5 good batches it grows again, slowly: 3600 rows.
+quote consecutive_good_batches > 5
+quote batch_size = min(20_000, batch_size * 1.2)
+fill B 3600/20000
+set B "3600 rows"
+then send W P "batch"

@@ -1,0 +1,101 @@
+# E2B: one timeout for a call, one for the box
+writer llm-z6
+page llm/agents_and_tool_use/sandboxed_code_execution.md
+stage 3.6 3.6 100
+A robot 2.3,0.9 purple h=40 "agent" ""
+B cells 2.3,2.1 grey "_" side=320 tall=70 below "sandbox"
+box bar 2.4,3.1 blue w=150 0 "box clock" "0 of 60 s"
+box2 bar 2.03,3.1 blue w=75 0 "box clock" "0 of 30 s" hidden
+call bar 2.03,3.5 gold w=75 0 "call clock" "0 of 30 s"
+f value 3.35,2.1 teal hidden "data file"
+x value 1.25,0.9 purple hidden "code 1"
+r text 2.3,3.8 ""
+s text 2.3,4 ""
+
+> A sandbox starts with a 60 s clock, and a file is loaded into it.
+example 0 1 2 10 20 clock marks and code numbers
+quote `AsyncSandbox.create(timeout=60)` and `run_code(timeout=30)`
+send A B[0] "start"
+then show f from A
+then move f 3.35,2.1
+
+> The first code runs with its own 30 s clock, and it hangs in a loop.
+example 0 1 2 10 20 clock marks and code numbers
+quote any one piece of code gets 30 seconds
+show x from A
+then move x 1.4,1.97
+then fill box 10/60
+set box "10 of 60 s"
+fill call 10/30
+set call "10 of 30 s"
+then move x 1.4,2.25
+fill box 20/60
+set box "20 of 60 s"
+fill call 20/30
+set call "20 of 30 s"
+
+> At 30 s this code is stopped. The box lives, and the file is still there.
+example 0 1 2 10 20 clock marks and code numbers
+quote Per-execution ceiling. Kills one call, leaves the sandbox alive
+fill box 30/60
+set box "30 of 60 s"
+fill call 1
+set call "30 of 30 s"
+then paint call red
+hide x
+expect 1 f teal
+
+> The error goes back to the agent, and it sends better code into the same box.
+example 0 1 2 10 20 clock marks and code numbers
+quote whose message the agent can reason about
+send B[0] A "timed out" red
+then fill call 0
+set call "0 of 30 s"
+paint call gold
+set x "code 2"
+then show x from A
+then move x 1.4,1.97
+
+> The second code finds the file and ends after a few seconds.
+example 0 1 2 10 20 clock marks and code numbers
+quote A retry uses whatever lifetime remains after the first attempt
+example 5 35 the second run takes five seconds here
+send f x "read" teal
+then fill box 35/60
+set box "35 of 60 s"
+fill call 5/30
+set call "5 of 30 s"
+then send B[0] A "result" green
+dim x
+
+> At 60 s the box itself is destroyed, with all its files.
+hide x
+example 0 1 2 10 20 clock marks and code numbers
+quote hitting the `60s` sandbox timeout destroys the VM and loses the session filesystem with it.
+fill box 1
+set box "60 of 60 s"
+then hide B
+hide f
+
+> Start again with both at 30 s: one hang uses up the box, and the file is lost.
+example 0 1 2 10 20 clock marks and code numbers
+quote Set them equal and one execution that hits its timeout uses the whole lifetime
+show B
+hide box
+show box2
+fill call 0
+set call "0 of 30 s"
+set x "code 1"
+then show f
+show x from A
+then move x 1.4,1.97
+then fill box2 1
+set box2 "30 of 30 s"
+fill call 1
+set call "30 of 30 s"
+paint call red
+then hide B
+hide f
+hide x
+set r "a retry needs a new box"
+set s "before, 30 inside 60: same box, same file"

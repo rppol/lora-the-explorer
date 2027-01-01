@@ -334,6 +334,8 @@ couponRepository.count();     // 0. No exception.
 
 The id is not null, so Spring Data JDBC decides that the coupon exists. It runs `UPDATE coupon SET percent = ? WHERE code = ?`, which matches zero rows. Without a version column it does not treat that as an error. The call returns the coupon, and the table stays empty.
 
+<!-- clip save-updates-a-row-that-is-not-there -->
+
 ```java
 // FIX 1: a version column. null means new, so save() runs an INSERT.
 public record Coupon(@Id String code, int percent, @Version Long version) {}
@@ -562,7 +564,9 @@ A second `save(order)` in the same method is worse. It inserts a duplicate order
 
 ### Pitfall 2: child ids used as public keys
 
-A team gave `OrderLine` an identity column and stored that id in a shipment table. Each save of an order deleted and inserted its lines, so each line got a new id. The shipment rows pointed at ids that no longer existed. Where a foreign key was in place, the save failed instead. Nothing outside the aggregate may refer to a non-root row. If something must, the child is a root.
+A team gave `OrderLine` an identity column that the record did not map, and stored that id in a shipment table. Each save of an order deleted and inserted its lines, so each line got a new id. The shipment rows pointed at ids that no longer existed. Where a foreign key was in place, the save failed instead. Nothing outside the aggregate may refer to a non-root row. If something must, the child is a root.
+
+<!-- clip every-line-gets-a-new-id -->
 
 ### Pitfall 3: @Column names are quoted
 

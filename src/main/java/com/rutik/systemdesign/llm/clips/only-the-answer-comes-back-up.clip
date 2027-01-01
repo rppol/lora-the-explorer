@@ -1,0 +1,135 @@
+# Subagents: only the answer reaches the parent
+writer llm-z6
+page llm/agents_and_tool_use/subagents_and_delegation.md
+stage 3.6 4.25 100
+P robot 2.3,2.6 purple h=40 "parent" ""
+T wrench 3.6,2.6 teal h=40 "searches" ""
+h text 2.25,0.72 "parent's window"
+in bar 2.25,1 red w=130 0 "alone" "0 tokens"
+sb bar 2.25,1.4 green w=130 0 "with subagents" "" hidden
+s1 robot 0.8,3.85 blue h=30 hidden "sub 1" ""
+s2 robot 1.4,3.85 blue h=30 hidden "sub 2" ""
+s3 robot 2,3.85 blue h=30 hidden "sub 3" ""
+s4 robot 2.6,3.85 blue h=30 hidden "sub 4" ""
+s5 robot 3.2,3.85 blue h=30 hidden "sub 5" ""
+s6 robot 3.8,3.85 blue h=30 hidden "sub 6" ""
+g1 dot 3.6,2.6 teal hidden
+g2 dot 3.6,2.6 teal hidden
+g3 dot 3.6,2.6 teal hidden
+g4 dot 3.6,2.6 teal hidden
+g5 dot 3.6,2.6 teal hidden
+g6 dot 3.6,2.6 teal hidden
+v value 2.3,3.15 green hidden "400"
+w cells 2.3,4.25 grey "_ _ _ _ _ _" side=54 tall=20 hidden below "one window each"
+c text 2.3,1.8 "tool calls: 0"
+
+> One agent does all the work itself. Each search result lands in its window.
+example 0 1 2 3 4 5 6 subagent numbers and empty counters
+quote Parent context grows monotonically
+example 0 5 the calls counted so far
+send P T "5 searches"
+then send T P "5 pages"
+then fill in 25000/100000
+set in "25,000 tokens"
+example 25,000 a quarter of the window after five calls
+set c "tool calls: 5"
+
+> After 20 tool calls its window holds 100,000 tokens.
+example 0 1 2 3 4 5 6 subagent numbers and empty counters
+quote parent context, inline (20 tool calls)   100,000 tok
+example 10 15 50,000 75,000 equal parts of the walked example
+send T P "pages"
+then fill in 0.5
+set in "50,000 tokens"
+set c "tool calls: 10"
+then send T P "pages"
+then fill in 0.75
+set in "75,000 tokens"
+set c "tool calls: 15"
+then send T P "pages"
+then fill in 1
+set in "100,000 tokens"
+set c "tool calls: 20"
+
+> Start again. The parent splits the work and sends 6 short tasks down.
+example 0 1 2 3 4 5 6 subagent numbers and empty counters
+quote parent context, 6 subagents x 400 tok      2,400 tok
+set c ""
+show sb
+set sb "0 tokens"
+then show w
+show s1 from P
+then show s2 from P
+then show s3 from P
+then show s4 from P
+then show s5 from P
+then show s6 from P
+set c "6 tasks"
+
+> Each subagent fills its own empty window with searches and pages.
+example 0 1 2 3 4 5 6 subagent numbers and empty counters
+quote Subagent has its own isolated context
+paint s1+s2+s3+s4+s5+s6 gold
+then show g1+g2+g3+g4+g5+g6 from T
+then move g1 0.8,3.55
+move g2 1.4,3.55
+move g3 2,3.55
+move g4 2.6,3.55
+move g5 3.2,3.55
+move g6 3.8,3.55
+then hide g1+g2+g3+g4+g5+g6
+set w[0..5] "pages"
+paint w[0..5] gold
+
+> Each one ends, sends up one short answer, and its window is thrown away.
+example 0 1 2 3 4 5 6 subagent numbers and empty counters
+quote Parent sees: subagent's structured result only
+show v from s1
+then move v 2.3,2.6
+then hide v
+then dim s1
+hide w[0]
+fill sb 400/100000
+set sb "400 tokens"
+then show v from s2
+then move v 2.3,2.6
+then hide v
+then dim s2
+hide w[1]
+fill sb 800/100000
+set sb "800 tokens"
+example 800 1,200 1,600 2,000 sums of the 400 token answers
+then show v from s3
+then move v 2.3,2.6
+then hide v
+then dim s3
+hide w[2]
+fill sb 1200/100000
+set sb "1,200 tokens"
+then show v from s4
+then move v 2.3,2.6
+then hide v
+then dim s4
+hide w[3]
+fill sb 1600/100000
+set sb "1,600 tokens"
+then show v from s5
+then move v 2.3,2.6
+then hide v
+then dim s5
+hide w[4]
+fill sb 2000/100000
+set sb "2,000 tokens"
+then show v from s6
+then move v 2.3,2.6
+then hide v
+then dim s6
+hide w[5]
+fill sb 2400/100000
+set sb "2,400 tokens"
+
+> The parent's window: 100,000 tokens alone, 2,400 with six subagents.
+example 0 1 2 3 4 5 6 subagent numbers and empty counters
+quote ratio                                        41.7x smaller
+hide w
+set c "41.7x smaller"

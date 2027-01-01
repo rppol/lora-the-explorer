@@ -214,9 +214,11 @@ MemGPT's key innovation: the model itself decides when to archive
 (move from context to external storage) and when to retrieve
 (load from external storage into context). These are tool calls:
 
-memory_append(content) → writes to archival storage
-memory_search(query)   → retrieves relevant archival content into context
+archival_memory_insert(content) → writes to archival storage
+archival_memory_search(query)   → retrieves relevant archival content into context
 ```
+
+<!-- clip memgpt-pages-facts-out-and-back -->
 
 ### Context Compression Strategies
 
@@ -292,6 +294,8 @@ class HierarchicalMemory:
 ```
 
 **In plain terms.** "When the transcript gets too big, pin both ends and replace the boring middle with a paragraph."
+
+<!-- clip pin-both-ends-summarise-the-middle -->
 
 Every compression strategy above is the same trade in different clothing: buy context-window space with fidelity. What separates them is *which* tokens you agree to lose and how much you pay to lose them gracefully.
 
@@ -380,6 +384,8 @@ class BudgetedAgentMemory:
         self.cost_usd += (input_tokens * MODEL_INPUT_PRICE_PER_TOKEN +
                           output_tokens * MODEL_OUTPUT_PRICE_PER_TOKEN)
 ```
+
+<!-- clip history-first-starves-memory -->
 
 **What this actually says.** "Treat the context window like a fixed spending limit: pay the mandatory bills first, hold back a reserve for the answer, and let memory have whatever is left over."
 
@@ -587,6 +593,8 @@ Recency-Weighted:
 
 6. **Memory store that only grows**: Each session appends what it learned, and no step ever reads the store as a whole. After a few hundred sessions retrieval returns three versions of the same preference, two of which contradict the third. Write-time dedup only compares a new fact with its neighbours, so it misses these. Schedule offline consolidation (your own batch job, or a provider job such as Anthropic's Dreams) that writes a cleaned store, review it, and then swap the agent onto it.
 
+<!-- clip consolidate-into-a-new-store -->
+
 **Pitfall 2 in code — FIFO eviction versus pinned context:**
 
 ```python
@@ -633,7 +641,7 @@ A: Working memory: the current context window — everything the agent can see r
 
 **Q: What is the MemGPT architecture and how does it solve context overflow?**
 **Short:** MemGPT treats context like OS virtual memory, letting the model page facts between core, recall, and archival storage.
-A: MemGPT (Memory GPTs) treats the context window like OS RAM with virtual memory. The model maintains a fixed core memory (always in context: persona, user profile, current task). Recent conversation is in a FIFO queue in context (last N turns). The full message history is in recall storage and long-term facts are in archival storage, both outside the context. The novel part: the model itself manages paging — it calls `memory_append(content)` to archive information and `memory_search(query)` to retrieve relevant content from the archive. This enables effectively unlimited conversation length because the model actively manages what stays in "RAM" based on current relevance. Cost: additional tool call overhead per turn; retrieval latency 50-200ms per search.
+A: MemGPT (Memory GPTs) treats the context window like OS RAM with virtual memory. The model maintains a fixed core memory (always in context: persona, user profile, current task). Recent conversation is in a FIFO queue in context (last N turns). The full message history is in recall storage and long-term facts are in archival storage, both outside the context. The novel part: the model itself manages paging — it calls `archival_memory_insert(content)` to archive information and `archival_memory_search(query)` to retrieve relevant content from the archive. This enables effectively unlimited conversation length because the model actively manages what stays in "RAM" based on current relevance. Cost: additional tool call overhead per turn; retrieval latency 50-200ms per search.
 
 **Q: What is the difference between summarize-and-replace and sliding window for context compression?**
 **Short:** Sliding window drops old messages for speed; summarize-and-replace compresses them with an LLM call to preserve content.

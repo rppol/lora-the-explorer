@@ -808,6 +808,8 @@ grpc:
 }
 ```
 
+<!-- clip answer-sent-but-never-closed -->
+
 ### Pitfall 3: Leaking exceptions as UNKNOWN
 
 ```java

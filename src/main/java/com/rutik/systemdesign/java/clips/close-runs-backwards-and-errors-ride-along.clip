@@ -1,0 +1,58 @@
+# close() fails too. Which of the two errors reaches catch?
+writer java-z3
+page java/exceptions_and_io/exceptions_and_io.md
+stage 3.6 44 10
+T gear 2.3,5.5 purple h=30
+tt text 2.3,1.8 "the try statement"
+r1 cells 1.15,11 blue hidden "open" side=54 tall=28 "r1"
+r2 cells 3.45,11 blue hidden "open" side=90 tall=28 "r2"
+cat cells 2.3,32.5 grey "_" side=190 tall=130
+io value 2.3,15 red hidden "IOException"
+ce value 3.45,15 orange hidden "CloseException"
+ct text 2.3,40.6 "catch (IOException e)"
+s1 text 2.3,42.8 ""
+
+> The try statement opens r1 first, then r2.
+quote try (Resource r1 = new Resource1(); Resource r2 = new Resource2()) {
+show r1 from T
+then show r2 from T
+expect 2 r1+r2 blue "open"
+
+> The body uses r2, and that throws an IOException.
+quote r2.use();  // throws IOException
+send T r2 "use()"
+then show io from r2
+expect 1 io red
+
+> Before the error leaves the block, the statement closes r2, opened last.
+quote Close order: LIFO (r2 first, then r1)
+send T r2 "close()"
+
+> That close fails too: a CloseException comes up.
+quote r2.close() throws CloseException
+paint r2[0] orange
+set r2[0] "close failed"
+then show ce from r2
+expect 1 ce orange
+
+> It does not replace the IOException. It is hooked on as "suppressed".
+quote CloseException is added as suppressed: ex.getSuppressed()[0]
+move ce 2.3,22
+then link io ce "suppressed"
+
+> Then r1 is closed, in this example with no error.
+quote Close order: LIFO (r2 first, then r1)
+send T r1 "close()"
+then paint r1[0] grey
+set r1[0] "closed"
+expect 1 r1 grey "closed"
+expect 1 r2 orange "close failed"
+
+> The catch block gets the IOException, with the CloseException on its back.
+quote Result: IOException is the primary exception
+unlink io ce
+move io 2.3,28.6
+move ce 2.3,36.4
+then link io ce "suppressed"
+then set s1 "e.getSuppressed()[0] is the CloseException"
+expect 1 io red

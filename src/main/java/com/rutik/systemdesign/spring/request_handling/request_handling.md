@@ -711,7 +711,7 @@ spring:
 ```
   with file-size-threshold: 2MB
     200 concurrent uploads x 2 MB in heap     = 400 MB       <- bounded, survivable
-    anything past 2 MB per part goes to a temp file on disk
+    a part that grows past 2 MB moves, whole, to a temp file on disk
 
   with everything buffered in memory (no spill)
     200 concurrent uploads x 25 MB            = 5,000 MB ~ 4.9 GB   <- OOM
@@ -719,6 +719,8 @@ spring:
   headroom between the two ceilings
     max-request-size 30MB - max-file-size 25MB = 5 MB for form fields + part headers
 ```
+
+<!-- clip large-part-spills-to-disk -->
 
 The 5 MB gap between `max-file-size` and `max-request-size` is deliberate. Set them equal
 and a legitimate 25 MB file accompanied by any text form field fails the request-level

@@ -97,6 +97,8 @@ zip_codes (zip_code, city, state)
 
 The 75 MB is the least interesting number here. What the split actually buys is that `city` now exists in exactly one place: in the denormalized table, 5,000,000 rows each carry an independent copy of "94103 is in San Francisco," and any one of them can be updated wrong. In the 3NF version there is one row to update and no way for two employees in the same zip to disagree. That is why the rule of thumb is normalize first — you denormalize back only after measuring that the added join is genuinely the bottleneck.
 
+<!-- clip one-fact-one-place -->
+
 **Boyce-Codd Normal Form (BCNF)**:
 - Stronger than 3NF: every determinant must be a candidate key
 - Handles anomalies 3NF misses with overlapping composite candidate keys (rare in practice)
@@ -627,6 +629,8 @@ CHECK constraints are database-level validation that cannot be bypassed (unlike 
 **Short:** Adjacency lists, closure tables, materialized paths, and nested sets trade read speed against write cost differently.
 
 Multiple patterns: (1) Adjacency list: `parent_id BIGINT REFERENCES table(id)`. Simple, supports unlimited depth, but recursive queries (WITH RECURSIVE CTE) are needed for tree traversal. (2) Closure table: separate `ancestors(ancestor_id, descendant_id, depth)` table — fast queries for "all descendants" (`WHERE ancestor_id = X`), expensive insert/update (must update closure table). (3) Materialized path: `path TEXT` column (e.g., '/1/4/7/') — fast subtree queries (`WHERE path LIKE '/1/4/%'`), path updates cascade. (4) Nested sets: `lft` and `rgt` integers encoding DFS order — extremely fast reads, slow writes (must update all rgt/lft values on insert). PostgreSQL `ltree` extension: native hierarchical labels (`category_path LTREE`) with optimized operators and indexes.
+
+<!-- clip nested-sets-renumber-on-insert -->
 
 **Q: What is normalization vs denormalization and how do you decide the right balance?**
 **Short:** Start normalized for consistency, then denormalize only where a measured join is the proven bottleneck.

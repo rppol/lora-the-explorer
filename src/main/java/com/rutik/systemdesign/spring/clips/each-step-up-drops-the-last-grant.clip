@@ -1,0 +1,90 @@
+# Why does a step-up that asks for one right loop forever?
+writer spring-z2
+page spring/case_studies/design_mcp_tool_platform.md
+stage 36 37 10
+A server 18,4.5 purple h=30
+AL text 18,5.7 "auth server"
+C browser 6,13 blue h=32
+CL text 6,14.3 "client"
+R cells 29,13 grey "_" side=90 tall=30 "read tool"
+W cells 29,23 grey "_" side=90 tall=30 "write tool"
+T cells 8,23 grey "_ _" side=52 tall=30 below "rights in the token"
+rd value T[0] gold "read"
+wr value 18,8.5 gold hidden "write"
+n text 10,31 ""
+o1 text 1.2,33 left ""
+lg text 1.2,34.6 left "gold: a right, green: allowed, red: refused"
+lg2 text 1.2,36.2 left "403: the token lacks a right that the tool needs"
+example 403 the HTTP status FORBIDDEN of the code
+set R[0] "needs read"
+set W[0] "needs write"
+
+> The client holds a token with one right, read. The read tool answers.
+quote A client that requests only the challenged scope
+send C R "read"
+then paint R[0] green
+then send R C "data" green
+
+> Now it wants to write. The answer is 403: the right write is missing.
+quote res.setStatus(HttpStatus.FORBIDDEN.value())
+quote insufficient_scope
+paint R[0] grey
+send C W "write"
+then paint W[0] red
+then send W C "403" red
+
+> It asks for write only. The new token takes the place of the old one.
+quote A client that requests only the challenged scope thrashes between two operations
+paint W[0] grey
+send C A "write?"
+then show wr
+then move rd 8,28
+dim rd
+move wr T[0]
+
+> Now the write tool answers.
+quote each stripping the other's grant
+send C W "write"
+then paint W[0] green
+then send W C "done" green
+
+> It reads again: 403. The new token has no read right.
+quote each stripping the other's grant
+paint W[0] grey
+send C R "read"
+then paint R[0] red
+then send R C "403" red
+expect 1 R red
+
+> So it asks for read only, and loses write. It can go on like this forever.
+quote thrashes between two operations
+paint R[0] grey
+send C A "read?"
+then show rd
+then move wr 14,28
+dim wr
+move rd T[0]
+then send C W "write"
+then paint W[0] red
+then send W C "403" red
+then set o1 "one right at a time: 403 again and again"
+
+> Start again. The client asks for the old right and the new one together.
+quote the union of the client's previously requested scope set
+paint W[0] grey
+set o1 ""
+send C A "read write"
+then show wr
+move wr T[1]
+then set n "one token, both rights"
+expect 2 rd+wr gold
+
+> This token opens both tools, and the loop ends.
+quote so previously granted permissions survive
+send C R "read"
+send C W "write"
+then paint R[0]+W[0] green
+then send R C "data" green
+then send W C "done" green
+then set o1 "ask for both: no more 403"
+expect 2 R+W green

@@ -634,6 +634,8 @@ source leaves the view's aggregates permanently wrong. Backfill explicitly with 
 `INSERT INTO events_hourly SELECT ... FROM events WHERE ts < <cutover>` and pick the cutover
 so it neither double-counts nor gaps.
 
+<!-- clip view-sees-only-new-rows -->
+
 **Refreshable materialized views run on a schedule instead.** `CREATE MATERIALIZED VIEW ...
 REFRESH EVERY 1 HOUR TO target AS SELECT ...` re-runs the whole `SELECT` on the timer and by
 default swaps the target's contents atomically, so it sees every row, joins included, and is
@@ -710,6 +712,8 @@ Warehouses (Snowflake, BigQuery, Redshift) do proper distributed shuffle joins a
 this; ClickHouse historically defaulted to broadcast and its distributed join support is the
 weakest part of its SQL surface. Druid and Pinot are weaker still — both are fundamentally
 single-table-scan engines with limited join support bolted on later.
+
+<!-- clip small-table-to-each-node -->
 
 **The practical answers, in order of preference:** denormalize at ingest so the join never
 happens; use a `Dictionary` (ClickHouse) or lookup/broadcast hint for small dimensions; put

@@ -1,0 +1,81 @@
+# Quadtree: only a full box is cut, so a city gets small boxes
+writer hld-z2
+page hld/geospatial_indexing/geospatial_indexing.md
+stage 1 38 10
+P plot 1,17 hidden w=320 h=320 x=0..16 y=0..16
+bx curve P grey "0,0 0,16 16,16 16,0 0,0"
+x1 curve P orange hidden "8,0 8,16"
+y1 curve P orange hidden "0,8 16,8"
+x2 curve P orange hidden "12,8 12,16"
+y2 curve P orange hidden "8,12 16,12"
+x3 curve P orange hidden "14,12 14,16"
+y3 curve P orange hidden "12,14 16,14"
+a dot P:3,11 blue hidden
+b dot P:4,4 blue hidden
+c dot P:12,4 blue hidden
+d dot P:10,10 blue hidden
+e dot P:13.4,15.2 blue hidden
+f dot P:12.8,12.8 blue hidden
+g dot P:15.2,12.8 blue hidden
+h dot P:12.6,14.5 blue hidden
+i dot P:15.2,15.2 blue hidden
+o1 curve P gold hidden "12,12 12,14 14,14 14,12 12,12"
+o2 curve P gold hidden "14,12 14,14 16,14 16,12 14,12"
+w curve P purple hidden "12.4,12.4 12.4,13.4 14.6,13.4 14.6,12.4 12.4,12.4"
+l text 1,35 ""
+m text 1,37 "a box holds at most 4 points"
+example 0 8 16 12 14 the places of the split lines on a map 16 units wide
+example 13.4 15.2 12.6 14.5 12.8 10 11 3 4 12.4 13.4 14.6 the places of the points and of the search window
+
+> The map starts as one box. It holds up to 4 points.
+quote def __init__(self, bounds, capacity=4):
+show a
+then show b
+then show c
+then show d
+set l "4 points: the box is full"
+expect 4 a+b+c+d blue
+
+> A fifth point lands, so the box is cut into four smaller boxes.
+quote split it into four quadrants (NW, NE, SW, SE) and recurse
+show e
+then trace x1
+trace y1
+then set l "each small box holds its own points"
+
+> Two more points come, both in the top right.
+quote The result is a tree whose depth varies by local density
+show f
+then show g
+then set l "top right box: 4 points, full"
+
+> One more there, and only that box is cut again.
+quote If a node holds more than a threshold number of points, split it into four quadrants
+show h
+then trace x2
+trace y2
+then set l "its top right box: 4 points, full"
+
+> Another point in the crowd cuts that small box once more.
+quote split it into four quadrants (NW, NE, SW, SE) and recurse
+show i
+then trace x3
+trace y3
+set l ""
+
+> The other three big boxes stay large: they hold few points.
+quote an empty ocean quadrant costs one node
+set l "green: the only point of a big box"
+paint a+b+c green
+expect 3 a+b+c green
+
+> A search near one point opens only the boxes that its window touches.
+quote a query descends only as far as the data requires
+paint a+b+c blue
+trace w
+then trace o1
+trace o2
+set l "2 of 10 boxes opened (gold frame)"
+then paint f gold
+set m "purple: search window, gold point: found"
+example 1 2 10 the window of this example touches 2 of the 10 boxes

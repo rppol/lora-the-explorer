@@ -663,4 +663,6 @@ The range implies 0.57 to 0.64 extra actor calls and as many reflection calls pe
 
 Retry one adds 16 points and clears 50% of the remaining failures. Retries two and three add seven points together and clear 43.8% of the failures left by retry one. The table gives no separate rate for either later retry.
 
+<!-- clip each-retry-clears-a-share-of-what-is-left -->
+
 **Why a budget of 1 would capture most of the value here.** Each retry costs a roughly constant amount, while the points it can return are bounded above by the residual. Retry 1 runs for 32% of tasks and buys 16 points, 0.50 new passes per extra actor call. Retry 2 runs for 16% of tasks and retry 3 for 9% to 16%. Together they buy 7 points, 0.22 to 0.28 new passes per extra call, about half as good. When analyst time is the thing being bought back, that is the crossover, and it lands at a budget of 1 for this workload. The deployed budget of 3 pays for the last 7 points.

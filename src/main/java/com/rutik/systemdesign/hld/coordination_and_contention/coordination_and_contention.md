@@ -967,6 +967,8 @@ WHERE seat_id = :seat_id AND held_by = :session_id
   AND held_until > clock_timestamp();
 ```
 
+<!-- clip seat-hold-runs-out -->
+
 **4. Expiry sweep.** A background worker scans `WHERE status = 'held' AND held_until <
 NOW()`, backed by an index on `held_until`, and releases expired holds back to `available`
 — the same shape as

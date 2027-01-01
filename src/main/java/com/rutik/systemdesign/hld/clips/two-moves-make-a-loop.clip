@@ -1,0 +1,103 @@
+# Folder moves: two moves that are fine alone can make a loop
+writer hld-z4
+page hld/sync_and_conflict_resolution/sync_and_conflict_resolution.md
+stage 36 36 10
+V server 18,3.4 purple h=26
+vt text 18,6.2 "server"
+R cells 18,9 grey "root" side=60 tall=30
+A cells 9,18 blue "A" side=44 tall=30
+B cells 27,18 green "B" side=44 tall=30
+fa cells 9,26 grey "file1" side=54 tall=26
+fb cells 27,26 grey "file2" side=54 tall=26
+P laptop 4,5 blue h=30
+pt text 4,8 "laptop"
+Q device-mobile 32,5 green h=32
+qt text 32,8.4 "phone"
+a1 text 13,17 ""
+b1 text 23,17 ""
+a2 text 13,19.2 ""
+b2 text 23,19.2 ""
+m1 value 7,11.6 blue hidden "A into B"
+m2 value 29,11.6 green hidden "B into A"
+z text 18,34.5 ""
+example 1 2 the two files, one in each folder
+
+> The server holds a tree: folders A and B, each with a file.
+quote one device moved folder A into B and another moved B
+link R A
+link R B
+link A fa
+link B fb
+
+> The laptop is offline. It moves folder A into folder B.
+quote Offline, one device moved folder A into B
+set pt "offline"
+paint pt red
+then show m1
+
+> The phone is offline too. It moves folder B into folder A.
+quote another moved B
+set qt "offline"
+paint qt red
+then show m2
+
+> Both come back and sync, and the server applies both moves as they are.
+quote Both moves are valid alone.
+set pt "laptop"
+paint pt grey
+set qt "phone"
+paint qt grey
+then unlink R A
+unlink R B
+then send P V "A into B" blue
+then send Q V "B into A" green
+then hide m1+m2
+link a1 b1 "in each other"
+link b2 a2 ""
+
+> A is in B and B is in A. The pair hangs free, and both files are cut off.
+quote Together they form a loop that is connected to nothing.
+set z "no path from root"
+paint z red
+paint fa+fb red
+
+> Go back. Now each move goes to the server, which checks it against the tree.
+quote Let the server
+unlink a1 b1
+unlink b2 a2
+paint fa+fb grey
+set z ""
+then link R A
+link R B
+then show m1
+then send P V "A into B" blue
+
+> It walks up from B to the root. A is not on that way: ok, applied.
+quote check each move against the current tree
+paint B gold
+then paint R gold
+then send V P "ok" green
+then paint B green
+paint R grey
+hide m1
+unlink R A
+unlink A fa
+then move A 20,25
+move fa 9,31
+then link B A
+link A fa
+
+> B into A: the walk up from A meets B. Refused, and the phone gets the tree.
+quote and refuse the second one
+show m2
+then send Q V "B into A" green
+then paint A gold
+then paint B red
+then send V Q "refused" red
+then set m2 "refused"
+paint m2 red
+paint A blue
+paint B green
+then send V Q "tree" green
+then set z "files stay in the tree"
+paint z green

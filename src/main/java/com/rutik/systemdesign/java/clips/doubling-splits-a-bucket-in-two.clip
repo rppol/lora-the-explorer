@@ -1,0 +1,77 @@
+# HashMap resize: where can an entry go when the table doubles?
+writer java-z2
+page java/collections_internals/collections_internals.md
+stage 36 48 10
+math 16 * 2 = 32
+math 2 + 1 = 3
+example 0111 0001 the eight bits of 113
+example 0010 0001 the eight bits of 33
+example 110 1 the binary form of 97 has these groups
+example 33 113 two more keys whose hash falls in bucket 1
+tt text 18,1.6 "table of 16 buckets"
+T cells 18,4 grey "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=17 tall=18
+T2 cells 18,6.4 grey hidden "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=17 tall=18
+n text 18,9 "keys: 12"
+new dot 2,9 blue hidden
+b1 text 9,12 "bucket 1"
+b17 text 27,12 hidden "bucket 17 = 1 + 16"
+a value 9,15 blue "97"
+q value 9,22 blue "113"
+x value 9,29 blue "33"
+h1 text 2,33 left "marked: the bit worth 16"
+k1 text 2,36 left "97"
+B1 cells 13,36 grey "0 1 1 0 0 0 0 1" side=18 tall=20
+v1 text 28,36 ""
+k2 text 2,39 left "113"
+B2 cells 13,39 grey "0 1 1 1 0 0 0 1" side=18 tall=20
+v2 text 28,39 ""
+k3 text 2,42 left "33"
+B3 cells 13,42 grey "0 0 1 0 0 0 0 1" side=18 tall=20
+v3 text 28,42 ""
+t1 text 2,45 left ""
+t2 text 2,47 left ""
+paint T[1] blue
+paint B1[3]+B2[3]+B3[3] gold
+
+> Three keys share bucket 1 of a table with 16 buckets, as a short chain.
+quote table[1] -> Node{"a"} -> Node{"q"} -> null
+link a q
+link q x
+
+> The 13th key fills the map too much. The table doubles to 32 buckets.
+quote 16         12                            the 13th distinct key
+show new
+then move new T[9]
+then set n "keys: 13"
+paint T[9] blue
+then hide new
+then unlink a q
+unlink q x
+show T2
+set tt "table of 32 buckets"
+then show b17
+
+> Java tests one bit of each hash, the one worth 16. In 97 it is 0: it stays.
+quote hash & oldCap = 97 & 16  = 0000 0000 = 0
+paint a green
+set v1 "0: stays"
+
+> In 113 that bit is 1, so 113 moves 16 places on, to bucket 17.
+quote had that bit been 1      ->  new bucket = 1 + 16 = 17
+example 113 16 = 0111 0001 has the bit worth 16
+set v2 "1: moves"
+paint q orange
+then move q 27,22
+then paint T2[1] orange
+
+> 33 has a 0 there, so it stays with 97.
+quote (hash & oldCap) == 0  -->  same bucket index
+set v3 "0: stays"
+paint x green
+then move x 9,22
+
+> Each entry had two places to go: bucket 1, or bucket 1 + 16.
+quote two possible destinations
+link a x
+set t1 "one bit test per entry, no new hash"
+set t2 "one chain of 3 is now 2 (green) and 1 (orange)"

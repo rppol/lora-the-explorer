@@ -1,0 +1,74 @@
+# Agent state: why does a retry loop run out of memory?
+writer llm-z2
+page llm/agentic_frameworks/agentic_frameworks.md
+stage 1 10 50
+st cells 1,3.4 grey "_" side=200 tall=190 "state of one claim"
+r1 value 1,2.0 blue "result 1"
+r2 value 1,2.8 orange hidden "result 2"
+r3 value 1,3.6 orange hidden "result 3"
+r4 value 1,4.4 orange hidden "result 4"
+tool gear 0.66,6.6 h=36 "tool"
+p server 1.34,6.6 h=36 "process"
+mem bar 1,8.1 blue w=200 96/8000 "memory" "96 MB"
+cl text 1,9 "200 claims at 480 KB each"
+note text 1,9.6 ""
+
+> An agent keeps a state for each claim. Here one tool result lies in it.
+quote accumulated the full conversation history, all retrieved documents, all intermediate tool call results
+quote With 200 concurrent claims, the serialized state totals 96 MB.
+math 480 * 200 = 96000
+math 8000 / 200 = 40
+example 1 the first result in this example
+
+> A retry calls the tool again. A bug adds the new result below the old one.
+quote a bug caused the retry loop to append (not replace) tool results on each retry
+example 2 the second result in this example
+show r2 from tool
+then fill mem 0.2
+set mem "growing"
+set cl "200 claims, each growing"
+set note "each new block stands for many retries"
+
+> More retries come, and each adds a block. The memory bar fills.
+quote growing state unboundedly
+example 3 4 later results in this example
+show r3 from tool
+then fill mem 0.4
+then show r4 from tool
+then fill mem 0.6
+
+> After 3 hours the 200 claims reach 8 GB together, and the process dies.
+quote After 3 hours, the process OOMed at 8GB.
+fill mem 1
+set mem "8 GB"
+set cl "200 claims, 40 MB each"
+then paint mem red
+fail p
+set note "out of memory"
+
+> Start again. Give the state one place for each tool name.
+quote appending rather than replacing makes growth **unbounded**
+heal p blue
+set note ""
+hide r2+r3+r4
+then fill mem 96/8000
+paint mem blue
+then set mem "96 MB"
+set cl "200 claims at 480 KB each"
+then set note "one place per tool"
+
+> A retry puts its result in that place, and the old result leaves.
+quote append (not replace) tool results
+send tool r1 "retry" orange
+then move r1 1,4.4
+then hide r1
+show r2 from tool
+then move r2 1,2.0
+then set r2 "result 2"
+
+> After many retries the state is as large as before: 96 MB for 200 claims.
+quote the serialized state totals 96 MB
+send tool r2 "retry" orange
+then send tool r2 "retry" orange
+then set r2 "last one"
+set note "the size stays the same"

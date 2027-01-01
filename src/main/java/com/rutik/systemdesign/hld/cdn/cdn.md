@@ -270,6 +270,8 @@ flowchart LR
 
 *The first request in a region always misses and populates the cache; every request after that hits until TTL expiry restarts the cycle with a fresh miss.*
 
+<!-- clip edge-first-request -->
+
 #### When to Use
 - Websites with large catalogs (millions of URLs) where pre-push is impractical
 - Content with unpredictable popularity (you don't know what will be requested)

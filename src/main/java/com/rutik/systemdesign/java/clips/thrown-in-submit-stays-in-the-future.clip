@@ -1,0 +1,76 @@
+# The task threw an error. Why is the log empty?
+writer java-z3
+page java/exceptions_and_io/exceptions_and_io.md
+stage 3.6 35 10
+example 1 4 the pool of the page has 4 workers, one is drawn
+C cells 0.95,3 blue "caller" side=80 tall=28
+W gear 2.3,13 blue h=34
+wt text 2.3,16.8 "1 of 4 workers"
+H cells 3,13 grey "handler" side=60 tall=28
+L cells 3.7,13 grey "_" side=60 tall=28 "log"
+F cells 1.4,25 grey hidden "_" side=150 tall=32
+ft text 2.9,25 ""
+t1 value 0.95,3 blue hidden "task"
+t2 value 0.95,3 blue hidden "task"
+t3 value 0.95,3 blue hidden "next task"
+e1 value 2.3,13 red hidden "error"
+e2 value 2.3,13 red hidden "error"
+ee value 1.4,25 red hidden "ExecutionException"
+s1 text 2.3,30 ""
+s2 text 2.3,33 ""
+
+> execute() hands a task to a worker thread of the pool.
+quote this fires only for execute(Runnable)
+set s1 "with execute()"
+show t1
+then move t1 2.3,8.6
+
+> The error leaves the thread. The handler gets it and writes it to the log.
+quote this fires only for execute(Runnable)
+hide t1
+then show e1
+then move e1 H
+then move e1 L[0]
+then hide e1
+set L[0] "error"
+paint L[0] red
+expect 1 L red "error"
+
+> Start again with submit(). The caller gets a Future for the result.
+quote submit(Runnable) catches all exceptions, stores in the Future
+set L[0] ""
+paint L[0] grey
+set s1 "with submit()"
+then show F
+set ft "Future"
+show t2
+then move t2 2.3,8.6
+
+> The task throws. The error is caught and kept inside the Future.
+quote because FutureTask.run() catches the
+hide t2
+then show e2
+then move e2 F[0]
+then hide e2
+set F[0] "error"
+paint F[0] red
+expect 1 F red "error"
+
+> The worker takes the next task as if all were well. The log stays empty.
+quote The task terminates, no log, no alert, the thread is recycled
+show t3
+then move t3 2.6,8.6
+then set s2 "log empty: nobody knows of the error"
+expect 1 L grey
+
+> Later the caller asks the Future for the result with get().
+quote throws ExecutionException wrapping the original
+send C F "get()"
+
+> Only now does the error come out, wrapped in an ExecutionException.
+quote throws ExecutionException wrapping the original
+show ee
+then move ee 1.4,7
+then set s2 "submit(): log empty, heard only at get()"
+expect 1 ee red
+expect 1 F red "error"

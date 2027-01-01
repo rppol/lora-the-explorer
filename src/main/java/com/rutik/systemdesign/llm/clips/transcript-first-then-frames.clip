@@ -1,0 +1,74 @@
+# Video RAG: which frames should a vision model see?
+writer llm-z2
+page llm/advanced_rag/multimodal_rag.md
+stage 1 8.8 50
+vlm robot 1,1.2 purple h=36 "vision model"
+v cells 1,3.2 grey "_ _ _ _ _ _ _ _ _ _" side=30 tall=22 "a video of 1 hour"
+w cells 1,4 grey "w w w w w w w w w w" side=30 tall=20
+wt text 1,5.1 "its words, each at its time"
+a cells 0.65,3.2 blue hidden "f" side=30 tall=22
+b cells 0.9,3.2 blue hidden "f" side=30 tall=22
+c cells 1.15,3.2 blue hidden "f" side=30 tall=22
+d cells 1.35,3.2 blue hidden "f" side=30 tall=22
+e cells 0.783,3.2 gold hidden "f" side=30 tall=22
+f cells 1.217,3.2 gold hidden "f" side=30 tall=22
+calls bar 1.12,5.8 red w=150 0 "calls" "-----" hidden
+q dot 0.62,6.4 gold hidden
+u user 0.62,7.9 blue h=36 "user"
+ans text 1.15,7.9 ""
+
+> The direct way: one frame each second goes to the vision model.
+quote Naive keyframe extraction at 1 fps on a 1-hour video: 3,600 VLM calls.
+math 60 * 60 = 3600
+show a+b+c+d
+move a 0.85,1.2
+then move b 0.95,1.2
+then move c 1.05,1.2
+then move d 1.15,1.2
+then hide a+b+c+d
+
+> For 1 hour that makes 3,600 calls before anyone has asked a thing.
+quote 3,600 calls before a single query has been answered
+show calls
+then fill calls 1
+then set calls "3,600"
+
+> Start again. The question is searched in the words only, which is cheap.
+quote retrieve on the transcript first, since it is cheap, text-only, and already timestamp-aligned
+fill calls 0
+set calls "--"
+then show q
+then move q 0.783,4.55
+then paint w[2] gold
+then move q 1.217,4.55
+then paint w[7] gold
+expect 2 w gold
+
+> Two short time spans of the video light up. The count of 2 is an example.
+quote confirm the transcript's candidate spans
+example 2 spans found in this example
+hide q
+paint v[2] gold
+paint v[7] gold
+expect 2 v gold
+
+> Only the frames in these spans go to the vision model.
+quote one VLM call per frame near a transcript hit
+show e+f
+then move e 0.92,1.2
+then move f 1.08,1.2
+then hide e+f
+set calls "few"
+then fill calls 2/190
+
+> The model confirms the first span and turns the second one down.
+quote visual description only to RERANK or confirm the transcript's candidate spans
+send vlm v[2] "yes" green
+send vlm v[7] "no" red
+then paint v[2] green
+paint v[7] red
+
+> The answer goes back with the start time of the span: 14:32.
+quote starting at 14:32
+send v[2] u "14:32" green
+then set ans "the demo starts at 14:32"

@@ -1,0 +1,72 @@
+# Token blocklist: why does it not grow for ever?
+writer backend-z1
+page backend/auth_and_authorization_systems/auth_and_authorization_systems.md
+stage 36 25 10
+U user 4,4 blue h=30
+ut text 4,7 "user"
+S server 31,4 blue h=30
+st text 31,7 "server"
+L cells 18,12 grey "_ _ _ _ _" side=34 tall=26 "revoked list: minutes left per token ID"
+m text 18,15.4 ""
+a bar 18,19 green w=130 0 "until end" ""
+b bar 18,22 red w=130 0 "fixed 24 h" ""
+s text 18,24 ""
+example 9 6 5 3 14 minutes left in the entries of the example; no token lives longer than 15
+example 0 an entry with nothing left is gone
+example 401 the status for a refused token
+example 2 8 two more logouts, and 14 minutes minus 6
+
+> A user logs out. The access token is still valid for 9 more minutes.
+quote A revoked token only needs to be remembered until the moment it would have expired on its own
+send U S "log out" blue
+
+> The server puts the token ID on a list, to be kept for 9 minutes.
+quote TTL = remaining token lifetime; after that, the token is expired anyway
+send S L "ID" gold
+then set L[0] "9"
+paint L[0] gold
+
+> A thief sends that token. The server asks the list, finds the ID, and refuses.
+quote redis.hasKey("revoked:" + jti)
+set ut "thief"
+paint U red
+then send U S "same token" red
+then send S L "listed?" gold
+then send L S "yes" gold
+then send S U "401" red
+
+> 3 minutes later: 2 more logouts, with 15 and 14 minutes left.
+quote Tokens revoked later in their lifetime expire sooner
+set m "3 minutes later"
+set ut "user"
+paint U blue
+set L[0] "6"
+then send S L "IDs" gold
+then set L[1] "15"
+set L[2] "14"
+paint L[1..2] gold
+
+> 6 minutes after that, the first token has ended. Its entry leaves the list.
+quote no need to keep in blocklist
+set m "6 minutes after that"
+set L[0] "0"
+set L[1] "9"
+set L[2] "8"
+then set L[0] ""
+paint L[0] grey
+
+> 5,000 logouts an hour, 15-minute tokens: at most about 1,250 entries.
+quote with a 15-minute token lifetime, the blocklist holds at most about `5000/60 × 15 = 1,250` keys
+math 5000 / 60 * 15 = 1250
+set m ""
+fill a 1250/120000
+set a "1,250"
+
+> Keep each ID for a fixed 24 hours instead: about 120,000 entries.
+quote A fixed 24-hour TTL instead holds about 120,000 keys at the same rate.
+fill b 1
+set b "120,000"
+
+> Keep an ID only until its token ends: then the list keeps one small size.
+quote so the blocklist's size is set by your access-token lifetime
+set s "same 5,000 logouts an hour: 1,250 or 120,000"

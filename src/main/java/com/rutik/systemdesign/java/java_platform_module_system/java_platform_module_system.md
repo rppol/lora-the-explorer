@@ -479,6 +479,8 @@ Two internal libraries, `commons-string-utils` and `commons-lang-extra`, had bot
 ### War Story 3: A `jlink` image that silently shipped without its plugins
 A reporting service's PDF-export plugin was implemented as a separate module discovered via `ServiceLoader`. The first `jlink` build used `--add-modules com.acme.reportgen.app` without `--bind-services`; the resulting image booted fine, but `ServiceLoader.load(RendererPlugin.class)` returned zero providers in production because default module resolution follows `requires` edges only, never `uses`/`provides` edges. The gap wasn't caught in testing because local runs used the full JDK, where every module was simply present. The incident (PDF export silently disabled) ran for about three hours before the missing `--bind-services` flag was identified.
 
+<!-- clip image-walk-misses-the-plugins -->
+
 ### War Story 4: Automatic-module name churn broke eleven `requires` statements at once
 A team wrote `requires jackson.databind;` against Jackson's auto-derived automatic-module name (from `jackson-databind-2.9.x.jar`, before it shipped an `Automatic-Module-Name` header). When the team later upgraded to a Jackson release that shipped a real `module-info.java` naming itself `com.fasterxml.jackson.databind`, every `requires jackson.databind;` statement across 11 internal modules broke simultaneously with "module not found" at compile time. A one-line manifest attribute published a release earlier would have prevented the entire incident, because the interim automatic name would already have matched the destination name.
 

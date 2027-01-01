@@ -1,0 +1,80 @@
+# ECR token in a Secret: why do only new nodes fail the next day?
+writer devops-z1
+page devops/artifact_and_registry_management/artifact_and_registry_management.md
+stage 36 42 10
+example 0 no hours have passed yet
+example 1 2 node 1 and node 2 of this drawing
+E database 5,5 purple h=34 beside "ECR"
+K cells 28,5 grey "_" side=120 tall=34 "Secret"
+c text 17,5 "age: 0 h"
+n1 cells 9,24 grey "_" side=150 tall=130 below "node 1"
+n2 cells 27,24 grey hidden "_" side=150 tall=130 below "new node 2"
+tk value 5,5 gold hidden "token"
+p1 pod 5,23 blue h=28 hidden
+p1t text 5,26 hidden "pod"
+p2 pod 13,23 blue h=28 hidden
+p2t text 13,26 hidden "pod"
+q pod 23,23 blue h=28 hidden
+qt text 23,26 hidden "pod"
+g gear 31,23 grey h=30 hidden
+gt text 31,26 hidden "provider"
+i1 value 5,5 purple hidden "image"
+i2 value 5,5 purple hidden "image"
+o1 text 18,33.6 ""
+o2 text 18,35.6 ""
+lg text 1.2,38.2 left "gold: a live token, red: dead or refused"
+lg2 text 1.2,40.2 left "green: a pod that runs"
+
+> A token from ECR goes into a Secret. It is good for 12 hours.
+quote an ECR authorization token is valid for 12 hours
+show tk
+then move tk 28,5
+
+> Node 1 shows the token from the Secret to ECR, and the image comes down.
+quote every new Pod pulls fine
+show p1+p1t
+then send K p1 "token" gold
+then send p1 E "token" gold
+then show i1
+then move i1 9,28.4
+then paint p1 green
+
+> After 12 hours the token is dead. Nothing happens, as node 1 has the image.
+quote The ECR token expired after 12 hours
+set c "age: 12 h"
+then paint tk red
+
+> A second pod on node 1 uses the image that is there. Nothing asks ECR.
+quote Pods on old nodes keep running from the node cache
+show p2+p2t
+then send i1 p2 "" purple
+then paint p2 green
+expect 2 p1+p2 green
+
+> A new node is empty. It shows the same token from the Secret, and is refused.
+quote Pods on new nodes fail with `ImagePullBackOff` and `no basic auth credentials`
+show n2+q+qt
+then send K q "token" red
+then send q E "token" red
+then send E q "refused" red
+then paint q red
+set o1 "new pod: ImagePullBackOff"
+
+> Start again at node 2. A credential provider on the node gets a fresh token.
+quote The kubelet instead runs an exec plugin that returns fresh credentials
+paint q blue
+set o1 ""
+then show g+gt
+then send g E "new token?" blue
+then send E g "token" gold
+
+> The fresh token goes to ECR at the pull, and the image comes down.
+quote use the node's ECR credential provider
+send g q "token" gold
+then send q E "token" gold
+then show i2
+then move i2 27,28.4
+then paint q green
+set o1 "Secret: new nodes fail after 12 h"
+set o2 "provider: a fresh token for the pull"
+expect 1 q green

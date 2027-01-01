@@ -425,6 +425,8 @@ The pattern: managed runtimes need more processes (their own helper threads) and
 
 **Seccomp inside the namespace ring.** Isolate's manual notes that it does not, in general, limit which operations the program performs; it places the process in namespaces so the objects it can reach are restricted ("it is allowed to create network sockets, but there is nowhere else to connect them to"). A judge adds a seccomp-bpf profile per language on top, which removes kernel attack surface rather than reachable objects: a C++ solution that reads stdin and writes stdout needs a few dozen system calls, not several hundred. A violation kills the program and is reported as `Runtime Error (restricted system call)`, never silently ignored, so a legitimate solution that trips the filter is visible in metrics and the profile can be fixed.
 
+<!-- clip one-program-becomes-thousands -->
+
 ### (d) Measuring Time and Memory So Verdicts Repeat
 
 The verdict depends on two numbers, CPU time and peak memory, compared against limits. The engineering problem is that both numbers vary between runs of the same binary on the same input, and a variance of a few percent turns into flipped verdicts for any program close to the limit.

@@ -463,6 +463,8 @@ FIXED: cut snapped forward to the nearest keyframe at/after target
 ```
 The fix costs a small amount of segment-duration variance (segment 1 is now 15 frames long, the target was 10) in exchange for every segment being independently decodable — which is the trade §4.3's `nearestAtOrAfter` lookup makes deliberately, rather than a fixed-duration cut that happens to be simpler code.
 
+<!-- clip cut-lands-between-full-pictures -->
+
 ### 4.4 The Encoding Ladder and Per-Title Encoding
 
 A **fixed ladder** — the same 6-10 resolution/bitrate pairs applied to every upload regardless of content — is the simplest thing that works, and it is measurably wasteful: a static talking-head video and a fast-motion gameplay clip do not need the same bitrate to hit the same perceived quality, and a fixed ladder either overpays on the easy content or underpays (visibly worse quality) on the hard content.

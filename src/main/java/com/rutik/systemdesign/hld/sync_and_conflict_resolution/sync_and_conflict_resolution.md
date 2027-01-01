@@ -922,6 +922,8 @@ Drive client showed an "unknown error", and Dropbox duplicated the folders. Let 
 check each move against the current tree and refuse the second one, or use a tree CRDT with a
 move operation.
 
+<!-- clip two-moves-make-a-loop -->
+
 **Old app version erases a new field.** Version 9 of the app added `priority`. Version 8 read
 the record, dropped the unknown field, and uploaded the whole record. Every edit from an old
 device cleared the priority. Send patches, and make clients keep fields that they do not

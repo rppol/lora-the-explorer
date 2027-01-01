@@ -768,6 +768,8 @@ A non-zero `SUM(ledger_entries) - wallets.balance_minor` for any wallet means th
 1. **Tactical (immediate)**: the promo account was switched to the **per-wallet sharded queue fallback** described in §4.3 — all outbound transfers from `wallet_id = PROMO` were routed through a single ordered queue (one consumer, strictly sequential processing), eliminating concurrent writes to that row entirely. Throughput dropped to the queue's sequential processing rate — bounded by per-transfer latency, not by contention, so at §10's ~3-8ms per `transfer()` a single-consumer queue sustains roughly **125-330 transfers/sec** — but **zero requests failed** — they simply queued and were processed in order, each completing in well under the original system's worst-case retry-exhaustion latency.
 2. **Structural (post-incident)**: a new **"high fan-out sender" wallet flag** was added to the `wallets` schema (§4.1), settable by an internal admin tool. Any wallet flagged this way automatically routes through the per-wallet queue (§4.3's alternative) instead of optimistic locking, and the platform's promo/payroll/bulk-disbursement tooling **requires** this flag to be set before allowing a bulk-send operation to begin — turning "did anyone think about contention" from a per-promotion judgment call into a structural gate.
 
+<!-- clip many-senders-three-tries -->
+
 ### War Story 2: A Missing Idempotency Key Causes a Duplicate P2P Transfer on Client Retry — Broken, Then Fixed
 
 **Broken**: An early version of the mobile client's "Pay" button implementation did not persist a generated `Idempotency-Key` across app states — the key was generated fresh, in memory, each time the "Confirm Payment" screen was rendered. On a slow or flaky mobile network, the sequence was:
@@ -807,6 +809,8 @@ sequenceDiagram
 3. **Velocity correlation across the top-up -> transfer boundary**: the async fraud pipeline (§4.7) now specifically flags the sequence "top-up initiated" followed by "P2P transfer to a new recipient for >80% of the top-up amount" within a short window (e.g., 1 hour) as a high-priority review pattern — even for accounts whose individual top-up and transfer amounts each fall within normal per-action limits, the *sequence* is the signal.
 
 The broader lesson: **optimistic-credit windows (§4.4, §5) trade settlement risk for UX, and that risk must be bounded by the *recipient's track record*, not just the sender's KYC tier** — a brand-new account's first top-up is the highest-risk moment in its entire lifecycle, and the controls that are appropriate for an established account's hundredth top-up are insufficient for its first.
+
+<!-- clip top-up-spent-before-it-arrives -->
 
 ---
 

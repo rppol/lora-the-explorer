@@ -1,0 +1,64 @@
+# Agentic RAG: how does a search loop stop finding the same?
+writer llm-z1
+page llm/advanced_rag/agentic_rag.md
+stage 1 8.6 50
+m robot 0.667,1.4 purple h=34 "model"
+d books 1.31,1.4 h=34 "index"
+t1 text 1,2.05 "context"
+r1 cells 1,2.1 blue hidden "1 2 3 4 5" side=34
+r2 cells 1,2.1 blue hidden "1 2 3 4 5" side=34
+n2 cells 1,2.1 green hidden "6 7 8 9 10" side=34
+t2 text 1,5.15 ""
+s1 cells 0.74,5.95 purple hidden "1 2 3 4 5" side=30 tall=22
+s2 cells 1.26,5.95 purple hidden "6 7 8 9 10" side=30 tall=22
+note text 1,6.9 ""
+stop value 0.667,2.1 red hidden "stop"
+
+> Round 1: the model sends a query, and 5 documents come into the context.
+quote docs = retriever.retrieve(next_query, top_k=5)
+example 1 2 3 4 5 document ids in this example
+send m d "query 1" orange
+then show r1 from d
+then move r1 1,2.6
+expect 5 r1 blue
+
+> Round 2: other words, but the same 5 documents come back.
+quote the same top-scoring docs return every time
+send m d "query 2" orange
+then show r2 from d
+then move r2 1,3.4
+
+> They fill the context a second time, and nothing in it is new.
+quote Context grows but no new information is added.
+move r2 1,2.6
+then paint r2[0..4] red
+then move r2 1,3.4
+then set note "context: 10 documents, 5 of them different"
+math 5 + 5 = 10
+
+> Start again. Now the ids from round 1 also go into a "seen" list.
+quote seen_ids.update(d.id for d in docs)
+hide r2
+set note ""
+then set t2 "seen ids"
+show s1 from r1
+
+> Round 2 sends the list along. The index skips those ids and gives others.
+quote exclude previously retrieved documents from subsequent searches
+example 6 7 8 9 10 ids of other documents
+send m d "query 2, skip 1-5" purple
+then show n2 from d
+then move n2 1,3.4
+then show s2 from n2
+expect 5 n2 green
+
+> Round 3 finds no id that is new: the index has nothing left to give.
+quote if not {d.id for d in docs} - seen_ids
+example 3 the round in which the index runs out
+send m d "query 3, skip 1-10" purple
+then send d m "nothing" red
+
+> So the model stops the loop and does not pay for one more round.
+quote no new information — terminate instead of burning another iteration
+show stop from m
+then set note "context: 10 documents, all different"

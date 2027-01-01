@@ -359,6 +359,8 @@ catch possible belong to
 what matters here is that the cell boundary is what makes "catch it after 10%, not after 100%"
 possible in the first place.
 
+<!-- clip bad-release-stops-at-cell-one -->
+
 ### 6.3 Shuffle Sharding — Full Derivation
 
 **Setup.** `n` cells total, each tenant assigned a fixed, random combination of `k` cells (not a

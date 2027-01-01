@@ -1,0 +1,134 @@
+# Weak supervision: what if two labeling rules are copies?
+writer ml-z1
+page ml/active_learning_and_weak_supervision/active_learning_and_weak_supervision.md
+stage 36 33.5 10
+example 1 2 3 the rules and emails of this drawing
+h0 value 12,3.5 blue "rule 1"
+h1 value 19,3.5 blue "rule 2"
+h2 value 26,3.5 blue "rule 3"
+hv text 32.5,3.5 "vote says"
+acc text 19,6.4 "each is right 70% of the time"
+e0 text 1.1,10 left "email 1"
+v0 cells 32.5,10 grey "_" side=50 tall=24
+e1 text 1.1,14 left "email 2"
+v1 cells 32.5,14 grey "_" side=50 tall=24
+e2 text 1.1,18 left "email 3"
+v2 cells 32.5,18 grey "_" side=50 tall=24
+a00 dot 12,10 green hidden
+a01 dot 19,10 green hidden
+a02 dot 26,10 green hidden
+a10 dot 12,14 red hidden
+a11 dot 19,14 green hidden
+a12 dot 26,14 green hidden
+a20 dot 12,18 green hidden
+a21 dot 19,18 green hidden
+a22 dot 26,18 red hidden
+c00 dot 12,10 red hidden
+c01 dot 19,10 red hidden
+c02 dot 26,10 green hidden
+c10 dot 12,14 green hidden
+c11 dot 19,14 green hidden
+c12 dot 26,14 red hidden
+c20 dot 12,18 red hidden
+c21 dot 19,18 red hidden
+c22 dot 26,18 green hidden
+G cells 28.5,14 gold hidden "_" side=10 tall=110
+gt text 28.5,20.9 gold hidden "label model"
+b1 bar 19,23 blue w=150 0.70 "one rule" "70%"
+b3 bar 19,26 green w=150 0 "majority vote" ""
+tot text 1.1,29.5 left ""
+lg text 1.1,32.3 left "green dot: right vote, red dot: wrong vote"
+
+> Three rules label emails. Each sends one vote for each email.
+quote Take three labeling functions, each 70% accurate
+show a00 from h0
+show a01 from h1
+show a02 from h2
+then set v0[0] "right"
+paint v0[0] green
+
+> The rules differ, so two right votes beat one wrong one.
+quote independent errors: P(majority correct)
+show a10 from h0
+show a11 from h1
+show a12 from h2
+then set v1[0] "right"
+paint v1[0] green
+then show a20 from h0
+show a21 from h1
+show a22 from h2
+then set v2[0] "right"
+paint v2[0] green
+expect 3 v0+v1+v2 green
+
+> Over many emails, this vote is right 78% of the time, more than any one rule.
+quote = 0.343 + 3 x 0.49 x 0.3 = 0.343 + 0.441 = 0.784
+math 0.343 + 0.441 = 0.784
+math 0.784 * 100 = 78
+fill b3 0.784
+set b3 "78%"
+set tot "with 3 separate rules"
+
+> Start again. Now rule 2 is a copy of rule 1, so their votes always match.
+quote the copies always agree, so they always form the majority
+hide a00+a01+a02+a10+a11+a12+a20+a21+a22
+set v0[0] ""
+set v1[0] ""
+set v2[0] ""
+paint v0[0]+v1[0]+v2[0] grey
+set tot ""
+fill b3 0
+set b3 ""
+then set acc "rule 2 = a copy of rule 1"
+set h1 "copy"
+
+> Rule 1 is wrong and so is the copy. Rule 3 is right, but loses 2 to 1.
+quote so they always form the majority
+show c00 from h0
+show c01 from h1
+then show c02 from h2
+then set v0[0] "wrong"
+paint v0[0] red
+expect 1 v0+v1+v2 red
+
+> When rule 3 is wrong, the pair wins too. Rule 3 never changes a result.
+quote the third LF never changes the vote
+show c10 from h0
+show c11 from h1
+show c12 from h2
+then set v1[0] "right"
+paint v1[0] green
+then show c20 from h0
+show c21 from h1
+show c22 from h2
+then set v2[0] "wrong"
+paint v2[0] red
+
+> So the vote is right only 70% of the time, the same as one rule alone.
+quote P(majority correct) = p = 0.70
+math 0.70 * 100 = 70
+fill b3 0.70
+set b3 "70%"
+set tot "with a copy. Before, 3 separate rules: 78%"
+
+> A label model sees the two always agree and counts them once: a split is unsure.
+quote then down-weights the duplicates, which majority vote cannot do.
+show G+gt
+set v0[0] ""
+set v1[0] ""
+set v2[0] ""
+paint v0[0]+v1[0]+v2[0] grey
+set hv "model says"
+dim b3
+then move c01 14.2,10
+move c11 14.2,14
+move c21 14.2,18
+set h1 "≈ one"
+set acc "the pair counts as about 1 vote, like rule 3"
+then link c02 v0[0] plain
+link c12 v1[0] plain
+link c22 v2[0] plain
+then set v0[0] "unsure"
+set v1[0] "unsure"
+set v2[0] "unsure"
+set tot "copy and rule 3 split: about 1 against 1"

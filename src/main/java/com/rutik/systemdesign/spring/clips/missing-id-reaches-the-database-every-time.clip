@@ -1,0 +1,98 @@
+# Why does an ID that does not exist hit the database every time?
+writer spring-z1
+page spring/case_studies/design_distributed_caching.md
+stage 36 32 10
+example 0 1 2 3 4 counts of database queries in this clip
+example 7 9 a real ID 7 and a missing ID 9, chosen for this clip
+ct text 4,1.6 "caller"
+kt text 18,1.6 "cache"
+dt text 31,1.6 "database"
+C cells 18,8 grey "_" side=130 tall=90
+D cells 31,8 grey "_" side=70 tall=90
+r value 4,8 blue hidden "get 7"
+v value 31,8 green hidden "item 7"
+s value 18,4.8 green hidden "item 7"
+q value 4,8 blue hidden "get 9"
+e value 31,8 red hidden "error"
+m value 18,11.2 purple hidden "no 9"
+n text 31,14.4 "queries: 0"
+lg text 1.2,19 left "blue: a request, green: a real value"
+lg2 text 1.2,21 left "red: error, purple: marker for not there"
+r1 text 1.2,24 left ""
+r2 text 1.2,26.4 left ""
+
+> A request for ID 7 misses the cache and goes on to the database.
+quote @Cacheable(value = "products", key = "#productId", sync = true)
+show r
+then move r 18,8
+then move r 31,8
+then set n "queries: 1"
+
+> The value comes back and stays in the cache. The next request ends there.
+quote a repeated miss now costs one L1/L2 lookup instead
+hide r
+show v
+then move v 18,4.8
+then hide v
+show s
+move r 4,8
+then show r
+then move r 14,4.8
+then hide r
+expect 1 s green
+
+> ID 9 does not exist: the cache misses, and the database finds nothing.
+quote a request for an ID that does not exist bypasses the cache on EVERY call
+show q
+then move q 18,8
+then move q 31,8
+then set n "queries: 2"
+expect 1 q blue
+
+> An error goes back. An exception is never cached, so the cache stores nothing.
+quote @Cacheable never caches an exception
+hide q
+show e
+then move e 4,8
+expect 1 s green
+
+> So each repeat of ID 9 goes down to the database again.
+quote hits the DB every single time
+hide e
+move q 4,8
+then show q
+then move q 31,8
+then set n "queries: 3"
+hide q
+move q 4,8
+then show q
+then move q 31,8
+then set n "queries: 4"
+set r1 "3 requests for ID 9, 3 database queries"
+
+> Start again. One fix: store a marker that says ID 9 is not there.
+quote cache a sentinel for the miss case
+hide q+e
+set r1 ""
+set n "queries: 0"
+move q 4,8
+then show q
+then move q 31,8
+then set n "queries: 1"
+hide q
+show m
+move m 31,8
+then move m 18,11.2
+expect 1 m purple
+
+> The next request for ID 9 stops at the cache and gets its error there.
+quote callers see the same contract
+move q 4,8
+then show q
+then move q 14,11.2
+then hide q
+show e
+move e 14,11.2
+then move e 4,8
+set r2 "before: 3 of 3 asked the database, this one: none"
+expect 1 e red

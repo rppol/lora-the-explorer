@@ -1,0 +1,76 @@
+# LangGraph Send: one node, as many copies as topics
+writer llm-z3
+page llm/agentic_frameworks/langgraph.md
+stage 4 42 10
+p gear 1.2222,4 blue h=32 "plan" ""
+L cells 3.2222,4 gold hidden "t1 t2 t3" side=40 tall=26 "topics"
+r1 gear 1.1111,16 purple h=32 hidden "research" ""
+r2 gear 2.4444,16 purple h=32 "research" ""
+r3 gear 3.7778,16 purple h=32 hidden "research" ""
+v1 value 1.1111,20.5 purple hidden "result 1"
+v2 value 2.4444,20.5 purple hidden "result 2"
+v3 value 3.7778,20.5 purple hidden "result 3"
+S cells 2.4444,28 grey "_ _ _" side=70 tall=30
+st text 0.95,31.5 "shared state"
+rep gear 2.4444,38.5 green h=32 "report" ""
+example 1 2 3 the topics and results in this drawing
+
+> A graph has three nodes in a row: plan, research and report.
+quote graph.add_conditional_edges("plan", generate_research_topics)
+send p r2 "next"
+then send r2 S[1] "next"
+then send S[1] rep "next"
+
+> The plan node makes a list of 3 topics. The code did not fix that number.
+quote topics = state["topics"]
+show L from p
+expect 3 L gold
+
+> One Send for each topic, so the research node runs as 3 copies.
+quote return [Send("research_topic", {"topic": t, "results": []}) for t in topics]
+show r1+r3
+then send L[0] r1 "t1"
+send L[1] r2 "t2"
+send L[2] r3 "t3"
+expect 3 r1+r2+r3 purple
+
+> Each copy keeps its result while another still runs. The state stays empty.
+quote each topic processed independently
+show v1 from r1
+then show v3 from r3
+then set rep "waits"
+
+> When all 3 are done, the results go into the state together. Report runs once.
+quote results aggregated in next node
+show v2 from r2
+then send v1 S[0]
+send v2 S[1]
+send v3 S[2]
+then hide v1+v2+v3
+set S[0] "result 1"
+set S[1] "result 2"
+set S[2] "result 3"
+paint S[0..2] purple
+then send S[1] rep "all 3" green
+then set rep "runs once"
+expect 3 S purple
+
+> A next question gives 2 topics, and this time there are 2 copies.
+quote All research_topic nodes run in parallel
+set rep ""
+set S[0..2] ""
+paint S[0..2] grey
+set L[2] ""
+paint L[2] grey
+hide r3
+then send L[0] r1 "t1"
+send L[1] r2 "t2"
+then send r1 S[0] "a" purple
+send r2 S[1] "b" purple
+then set S[0] "result 1"
+paint S[0] purple
+set S[1] "result 2"
+paint S[1] purple
+then send S[1] rep "all 2" green
+then set rep "runs once"
+expect 2 r1+r2 purple

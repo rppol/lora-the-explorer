@@ -390,6 +390,8 @@ The trailing window is sized from the measured lateness of the source (here, 99.
 within 48 hours, an illustrative figure). Money is aggregated in integer minor units, never
 floats.
 
+<!-- clip retry-counts-day-twice -->
+
 ### 6.3 Applying CDC to a Lakehouse Table
 
 A CDC stream carries, per row change, the operation (`c`, `u`, `d`), the new row image, and
@@ -479,6 +481,8 @@ The catch-up arithmetic is why Kappa needs both retention and spare processing c
 replay at 2x live throughput would take 30 days to catch up on 30 days of history.
 Many platforms replay from the lakehouse Bronze layer instead of the broker, because object
 storage is cheaper per terabyte-month than broker disks.
+
+<!-- clip replay-until-caught-up -->
 
 ---
 

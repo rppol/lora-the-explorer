@@ -1,0 +1,84 @@
+# How does a registry cleanup delete a signature?
+writer devops-z2
+page devops/case_studies/design_container_registry.md
+stage 3.6 39 10
+t value 1,5 gold "tag"
+M cells 2.3,5 blue "image" side=70 tall=32
+S value 3.6,5 purple "sig"
+A cells 1.6,14 blue "layer" side=60 tall=30
+Bb cells 3,14 blue "layer" side=60 tall=30
+O value 0.8,19 grey "old"
+G gear 3.6,25 orange h=30 "cleanup"
+V shield 2.3,25 blue h=30 "gate"
+P pod 1,25 grey h=30 "pod"
+n text 2.3,33 ""
+lg text 0.6,36 left "green: marked by the cleanup"
+lg2 text 0.6,38 left "purple: signature, red: deleted or refused"
+
+> A tag points to the image, the image to its layers. A signature points back.
+quote the signature is stored as an OCI referrer
+link t M
+link M A
+link M Bb
+then link S M
+expect 1 S purple
+
+> The cleanup starts at the tag and marks the image and each layer.
+quote walk every tag → manifest → its referenced blobs
+send G t
+then send t M
+then paint M green
+then send M A
+send M Bb
+then paint A+Bb green
+
+> It deletes what has no mark: the old blob, and the signature too.
+quote ignores referrers — deletes the cosign signature blob
+send G O red
+then paint O red
+then dim O
+then send G S red
+then unlink S M
+paint S red
+then dim S
+
+> A pod starts. The gate asks for a signature, finds none, and refuses.
+quote Unsigned or wrong-signer images are rejected
+send P V "run?" blue
+then send V M "signature?" blue
+then send M V "none" red
+then send V P "refused" red
+then paint P red
+expect 1 P red
+
+> Go back. Now the cleanup also asks the image: who points to you?
+quote include referrers (signatures, SBOMs, attestations)
+show O+S
+paint O grey
+paint S purple
+paint P+M+A+Bb blue
+paint P grey
+then link S M
+then send G t
+then send t M
+then paint M green
+then send M A
+send M Bb
+then paint A+Bb green
+then set n "asks: who points to you?"
+then send M S blue
+then send S M purple
+then paint S green
+
+> It deletes the rest. The signature stays, the gate finds it, the pod starts.
+quote include referrers (signatures, SBOMs, attestations)
+send G O red
+then paint O red
+then dim O
+then send P V "run?" blue
+then send V M "signature?" blue
+then send M V "found" green
+then send V P "ok" green
+then paint P green
+then set n "referrers marked too: signed image runs"
+expect 1 S green

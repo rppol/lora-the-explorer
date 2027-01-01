@@ -731,7 +731,7 @@ partial outage; 15% of orders delayed.
 
 **Incident (2020, fintech):** A payment service had `Retry(maxAttempts=3)` wrapping a
 `CircuitBreaker`. When the CB opened, each caller got `CallNotPermittedException` from the CB —
-which the `Retry` treated as a failure and retried 3 times. Net effect: 3× rejected-call rate,
+which the `Retry` treated as a failure and tried 3 times in all. Net effect: 3× rejected-call rate,
 inflating the `rejectedCalls` counter and causing alerts to fire misleadingly. **Fix:** Correct
 composition: CB outer, Retry inner. `CallNotPermittedException` should not be retried.
 
@@ -860,8 +860,8 @@ If Retry wraps CircuitBreaker, when the CB is OPEN, each retry attempt gets an i
 as a retriable failure and fires again — N times, all instantly failing. This adds zero recovery
 benefit but creates N rejected calls per original request, inflating rejection counters and
 potentially making the CB's failure rate tracking misleading. With CB outside Retry, the CB
-catches the final outcome of all retry attempts as a single event: if all 3 retries fail,
-the CB records 1 failure (or counts each retry individually, depending on implementation).
+catches the final outcome of all retry attempts as a single event: if all 3 attempts fail
+(the first call and 2 retries), the CB records 1 failure.
 If the CB opens, the outer CB rejects the call before any retry even starts.
 
 **Q3. How does the sliding window work and why is `minimumNumberOfCalls` important?**

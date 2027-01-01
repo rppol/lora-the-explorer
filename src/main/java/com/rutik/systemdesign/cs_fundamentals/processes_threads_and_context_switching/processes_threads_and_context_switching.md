@@ -565,28 +565,33 @@ def fixed_iterative(n):
 ### Pitfall 5 — Sharing file descriptors unsafely across fork
 
 ```python
-# BROKEN: forking after opening a file -> parent and child share ONE open file
-# description, so they share the file offset and Python's userspace buffer too.
-# Buffered data written before the fork is duplicated and flushed twice, and a
-# large write can be split by the kernel and interleaved with the other process's.
+# BROKEN: forking with text still in the file's userspace buffer. fork() copies the
+# buffer, so parent and child each write that text out. They also share ONE open file
+# description (one offset), and a large write can be split and interleaved.
 # (The PIPE_BUF = 4096 atomicity guarantee applies to pipes, not to regular files.)
 f = open("log.txt", "a")
-pid = os.fork()
+f.write("header\n")          # stays in the buffer
+pid = os.fork()              # BUG: the child gets its own copy of "header"
 if pid == 0:
-    f.write("child log\n")   # BUG: interleaved with parent's writes
-    os._exit(0)
+    f.write("child log\n")
+    sys.exit(0)              # normal exit flushes: "header" is written here
+os.waitpid(pid, 0)
 f.write("parent log\n")
+f.close()                    # ...and "header" is written again
 ```
 
 ```python
-# FIX: open files after fork, or use file locks, or use a logging process
+# FIX: flush before fork(), or open files after fork (or use a logging process)
+f.flush()                    # nothing left in the buffer to copy
 pid = os.fork()
 if pid == 0:
     f_child = open("child_log.txt", "a")   # separate fd in child
     f_child.write("child log\n")
     f_child.close()
-    os._exit(0)
+    os._exit(0)              # skips flushing inherited buffers
 ```
+
+<!-- clip line-in-the-buffer-comes-out-twice -->
 
 ---
 

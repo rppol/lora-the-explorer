@@ -1,0 +1,144 @@
+# Approval gates: how silence turns into a no
+writer llm-z5
+page llm/agents_and_tool_use/agent_ux_patterns.md
+stage 3.6 3.5 100
+A robot 1.05,1.05 purple h=40 "agent" ""
+G server 2.3,1.05 grey h=40 "approval code" ""
+U user 3.55,1.05 blue h=40 "user" ""
+b bar 2.3,1.95 gold w=180 0 "60 s clock" "0 s"
+q dot 2.65,0.98 gold hidden
+k text 2.3,2.35 "questions that ran out"
+t cells 2.3,2.65 grey "_ _ _ _ _" side=42 tall=26
+p value 1.1,3.2 purple hidden "plan 1"
+c text 3,3.12 ""
+d text 3,3.34 ""
+S database 2.3,1.62 grey h=36 beside "system" ""
+
+> An agent wants to run a risky step. The code asks the user first.
+example 0 1 2 3 4 6 20 40 plan and question counts of the walked example
+quote For irreversible/expensive actions (send email, delete file, charge card, deploy), pause and request explicit user OK
+quote wait_for_user_response(timeout=60)
+send A G "run it?"
+then send G U "ok?"
+then paint A gold
+set A "waits"
+
+> The user is away. The 60 s clock runs out, and the code sends "denied".
+example 0 1 2 3 4 6 20 40 plan and question counts of the walked example
+quote a timeout is silently a denial
+dim U
+set U "away"
+fill b 1/3
+set b "20 s"
+then fill b 2/3
+set b "40 s"
+then fill b 1
+set b "60 s"
+then send G A "denied" red
+then paint A purple
+set A "got a no"
+set t[0] "no"
+paint t[0] red
+expect 1 t red
+
+> The agent reads it as the user's no. It drops that plan and takes another way.
+example 0 1 2 3 4 6 20 40 plan and question counts of the walked example
+quote The agent treats each timeout as a refusal.
+show p from A
+set A "re-plans"
+then move p 1.7,3.2
+set p "plan 2"
+
+> The next questions run out too. In 5 minutes away, five can fall.
+example 0 1 2 3 4 6 20 40 plan and question counts of the walked example
+quote Five 60s waits fit in a five-minute absence if the first starts
+math 5 * 60 = 300
+show q
+name b "time away"
+fill b 1/5
+set b "1 min"
+then move q 3.35,0.98
+then move q 2.65,0.98
+then fill b 2/5
+set b "2 min"
+set t[1] "no"
+paint t[1] red
+set p "plan 3"
+then move q 3.35,0.98
+then move q 2.65,0.98
+then fill b 3/5
+set b "3 min"
+set t[2] "no"
+paint t[2] red
+set p "plan 4"
+then move q 3.35,0.98
+then move q 2.65,0.98
+then fill b 4/5
+set b "4 min"
+set t[3] "no"
+paint t[3] red
+set p "plan 5"
+then move q 3.35,0.98
+then move q 2.65,0.98
+then fill b 5/5
+set b "5 min"
+set t[4] "no"
+paint t[4] red
+set p "plan 6"
+hide q
+expect 5 t red "no"
+
+> The user comes back. The plan changed five times, and the user never said no.
+example 0 1 2 3 4 6 20 40 plan and question counts of the walked example
+quote so an idle user does not pause the agent, they veto it
+show U
+set U "back"
+set d "user said no: 0 times"
+expect 5 t red "no"
+
+> Start again. Now a timeout reaches the agent as "no answer", not as "denied".
+example 0 1 2 3 4 6 20 40 plan and question counts of the walked example
+quote a denial and a timeout should reach the agent as different tool results
+set t[0..4] ""
+paint t[0..4] grey
+hide p
+set c ""
+set d ""
+set A ""
+name b "60 s clock"
+fill b 0
+set b "0 s"
+then send A G "run it?"
+then send G U "ok?"
+then paint A gold
+set A "waits"
+dim U
+set U "away"
+then fill b 1/3
+set b "20 s"
+then fill b 2/3
+set b "40 s"
+then fill b 1
+set b "60 s"
+then send G A "no answer" gold
+then set t[0] "?"
+paint t[0] gold
+
+> The agent holds the step and asks again later. The user says yes, and it runs.
+example 0 1 2 3 4 6 20 40 plan and question counts of the walked example
+quote so it can re-plan around a real "no" but retry or escalate on silence
+set A "holds the step"
+then show U
+set U "back"
+then send A G "ask again"
+fill b 0
+set b "0 s"
+then send G U "ok?"
+then send U G "yes" green
+then send G A "yes" green
+then paint A purple
+set A "runs it"
+then send A S "step" green
+then set S "step done"
+paint S green
+set c "before: 5 silences read as no"

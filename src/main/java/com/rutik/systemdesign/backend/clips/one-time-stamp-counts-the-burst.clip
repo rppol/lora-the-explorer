@@ -1,0 +1,94 @@
+# GCRA: how can one time stamp count a burst?
+writer backend-z2
+page backend/case_studies/design_rate_limiter_service/design_rate_limiter_service.md
+stage 36 29 10
+C user 5,4 blue h=30
+ct text 5,7 "client"
+L gear 31,4 blue h=30
+lt text 31,7 "limiter"
+t bar 18,13 blue w=240 0 "stamp" "0 s"
+m mark 28.15,15 red ""
+mt text 27,16.6 right "limit: 12 s ahead"
+z text 6,10.8 "now"
+r cells 18,22.5 grey "_" side=190 tall=24 "the last request"
+s text 18,26 ""
+s2 text 18,28 ""
+example 1 the first request of the burst
+example 0 the stamp starts at now
+example 2 6 11 requests counted along the burst
+example 13 the bar shows 13 s from now at its full length
+example 0 13 the ends of the bar in seconds
+
+> 100 requests a minute: each one costs 0.6 s. The limiter keeps one stamp.
+quote `limit = 100/min`, `B = 20`, so `T = 60s / 100 = 0.6s`
+set s "the stamp starts at now"
+
+> Request 1 moves the stamp 0.6 s into the future. It is allowed.
+quote new_tat = 0.0 + 0.6 = 0.6s
+set s ""
+send C L "req 1" blue
+then fill t 0.6/13
+set t "0.6 s"
+then set r[0] "1: allowed"
+paint r[0] green
+
+> More come in the same instant. Each moves the stamp 0.6 s further.
+quote 20 more requests arrive in the same instant
+math 0.6 * 20 = 12
+set r[0] ""
+paint r[0] grey
+send C L "more" blue
+then fill t 6/13
+set t "6 s"
+then send C L "more" blue
+then fill t 12/13
+set t "12 s"
+then set r[0] "20: allowed"
+paint r[0] green
+
+> Request 21 finds the stamp 12 s ahead, not more. Allowed, so it moves to 12.6 s.
+quote req 21: tat_now=12.0, allow_at=12.0-12.0=0.0
+math 12 + 0.6 = 12.6
+set r[0] ""
+paint r[0] grey
+send C L "req 21" blue
+then fill t 12.6/13
+set t "12.6 s"
+then set r[0] "21: allowed"
+paint r[0] green
+
+> Request 22 finds it more than 12 s ahead: refused. The stamp stays.
+quote req 22: tat_now=12.6, allow_at=12.6-12.0=0.6
+set r[0] ""
+paint r[0] grey
+send C L "req 22" blue
+then send L C "retry 0.6 s" red
+then set r[0] "22: refused"
+paint r[0] red
+
+> Time passes. "now" catches up, so after 0.6 s the stamp is 12 s ahead again.
+quote with a 0.6s retry-after
+math 12.6 - 0.6 = 12
+set r[0] ""
+paint r[0] grey
+fill t 12/13
+set t "12 s"
+then set s "0.6 s later"
+
+> So one more request fits. Then the next must wait again.
+quote the client is back to steady-state one admit per T
+set s ""
+send C L "one more" blue
+then fill t 12.6/13
+set t "12.6 s"
+then set r[0] "allowed"
+paint r[0] green
+
+> After a long rest the stamp is behind now: a full burst of 21 fits again.
+quote a burst of exactly B+1 = 21 requests clears instantly
+set s "after a long rest"
+set r[0] ""
+paint r[0] grey
+then fill t 0
+set t "0 s"
+then set s2 "one number stored: allows 21 at once, then 1 each 0.6 s"

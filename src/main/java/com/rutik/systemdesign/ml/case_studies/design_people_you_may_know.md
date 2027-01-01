@@ -178,7 +178,7 @@ Feedback path: graph changes and suggestion feedback flow through a log. The sna
 
 The first candidate source in every PYMK system is friends of friends, because most new edges close a triangle. The naive version expands every friend's full neighbor list. That has two defects: its cost is the sum of friend degrees, so one hub friend with a million connections makes one user's request touch a million nodes, and a plain expansion returns the viewer, existing friends and blocked users unless each is excluded.
 
-The fix samples at most a fixed number of neighbors per friend, rescales the sampled count so the expected score does not change, weights each path by **Adamic-Adar** (1 / log of the middle node's degree, so a path through a hub counts little), and excludes self, current friends, blocked users and pending invites.
+The fix samples at most a fixed number of neighbors per friend, weights each path by **Adamic-Adar** (1 / log of the middle node's degree, so a path through a hub counts little), and excludes self, current friends, blocked users and pending invites. The sampled score is not scaled back up by degree / cap. That factor would keep the expected score the same, but it would give the few sampled contacts of a hub a huge score: with a million connections and a cap of 200, one path would count 5,000 / ln(1,000,000) = 362, against 0.33 for a mutual friend with 20 friends.
 
 ```python
 from __future__ import annotations
@@ -227,10 +227,9 @@ def fof_candidates(g: Graph, u: int, blocked: set[int], cap: int = 200,
         nbrs = g[f]
         sample = rng.sample(sorted(nbrs), cap) if len(nbrs) > cap else nbrs
         weight = 1.0 / math.log(max(len(nbrs), 2))
-        scale = len(nbrs) / len(sample)                  # unbiased under sampling
         for c in sample:
             if c not in exclude:
-                score[c] += weight * scale
+                score[c] += weight
     return sorted(score.items(), key=lambda kv: -kv[1])[:k]
 
 
@@ -256,6 +255,8 @@ if __name__ == "__main__":
 ```
 
 Output: the broken version walks 17,627 paths for one user who follows 20 hubs, returns 16,303 candidates, and 21 of them are the user or existing friends. The fixed version walks 4,000 paths, returns the top 500, and leaks no excluded pair. On a real graph with million-follower hubs the gap is three orders of magnitude, and the broken version also produces "suggest yourself" and "suggest someone you blocked" bugs, the second of which is a safety incident.
+
+<!-- clip hub-friend-floods-the-walk -->
 
 Two production notes. The Adamic-Adar weight is the same idea as the fan-out cap applied to scoring: a shared hub (a celebrity, a large company page) says little about whether two people know each other. And the exclusion set must be read from the live edge store at serving time as well, because an edge or block created after the snapshot is not in the batch output.
 
@@ -438,6 +439,8 @@ if __name__ == "__main__":
 
 On a graph of 200 communities (schools and employers) with noisy profile features, 300 users have all their edges hidden to act as new signups. With neighbor dropout at 0.3, GraphSAGE recall@50 for those users is 0.49. The same model trained without dropout scores 0.06 on the same users, and friends of friends scores 0 because there is nothing to expand. Neighbor dropout costs a little accuracy on well-connected users, so production systems either keep the rate moderate or train a separate cold-start head.
 
+<!-- clip hide-the-neighbors-to-train-the-newcomer -->
+
 At scale the same structure holds with a framework (PyTorch Geometric, DGL) and distributed neighbor sampling. Pinterest's PinSage (Ying et al., KDD 2018) trained a GraphSAGE-style model on a graph of 3 billion nodes (pins and boards) and 18 billion edges by sampling neighborhoods with random walks instead of operating on the full graph. LinkedIn's LiGNN (KDD 2024) reports a 7x training speedup on LinkedIn graphs and handles cold start with graph densification. The module [Graph Neural Networks](../graph_neural_networks/graph_neural_networks.md) covers the layer types and sampling methods.
 
 ### 4.4 Training labels from a frozen snapshot
@@ -614,6 +617,8 @@ Useful ranker features, all read as of the snapshot: Adamic-Adar and common-neig
 A PYMK suggestion is evidence that the system knows something links two people. When that link is a shared phone contact or a shared location, the suggestion can reveal a fact neither person agreed to share. In 2016 Kashmir Hill, then at Fusion, reported that Facebook's PYMK suggested a psychiatrist's patients to one another; the psychiatrist suspected location data, Hill suspected the shared phone number in contact lists, and Facebook said the feature uses many factors including imported contacts and could not confirm the cause. The same reporting described a similar case among parents who attended a meeting for families of suicidal teenagers.
 
 The structural lesson: a contact or location node held by many otherwise unconnected people (a clinic, a counselor, a support group venue) links strangers who share nothing else. The gate below suppresses a candidate whose only evidence is such a high fan-in node, and the explanation builder shows only reasons the viewer could already see.
+
+<!-- clip one-clinic-number-links-strangers -->
 
 ```python
 from __future__ import annotations
@@ -876,8 +881,8 @@ Recent-edge cache:
 Mutual-friend count is a strong first signal because most new edges close triangles. Its defects: a shared celebrity or large company counts as much as a close friend, so weight by Adamic-Adar; expanding through hubs costs millions of path visits, so cap fan-out; a new user with no friends gets nothing, so add contacts, attributes and inductive embeddings; and it predicts only that the viewer might know the target, not that the target would accept, so the ranker needs a P(accept) head.
 
 **Q: How do you keep two-hop candidate generation from exploding on high-degree nodes?**
-**Short:** Sample at most a fixed number of neighbors per friend, rescale counts to stay unbiased, weight paths by 1 / log degree, and keep giant accounts out of the middle of paths.
-Cost is the sum of friend degrees, which a single hub can make millions. Cap the fan-out per friend (for example 200 sampled neighbors), rescale the sampled contribution so expected scores do not change, and weight each path by Adamic-Adar so hub paths count little anyway. Accounts above a degree threshold can be excluded as middle nodes entirely. With the cap, the per-user cost is bounded by friends x cap regardless of the graph's tail.
+**Short:** Sample at most a fixed number of neighbors per friend, weight paths by 1 / log degree, and keep giant accounts out of the middle of paths.
+Cost is the sum of friend degrees, which a single hub can make millions. Cap the fan-out per friend (for example 200 sampled neighbors), and weight each path by Adamic-Adar without scaling the sample back up, so hub paths count little. Accounts above a degree threshold can be excluded as middle nodes entirely. With the cap, the per-user cost is bounded by friends x cap regardless of the graph's tail.
 
 **Q: Why rank by P(send) x P(accept) instead of P(send)?**
 **Short:** Only accepted invites create connections; ranking by P(send) favors popular profiles who ignore strangers, lowering accept rates and flooding a few targets with invites.

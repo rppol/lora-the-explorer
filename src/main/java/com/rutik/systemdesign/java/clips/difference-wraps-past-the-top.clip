@@ -1,0 +1,80 @@
+# The larger number sorts first. Why?
+writer java-z4
+page java/java_interview_patterns/java_interview_patterns.md
+stage 3.6 40 10
+example 0 the zero point of the number line
+example 7 3 4 a small subtraction that stays in range
+mn value 0.9,14 grey "MIN"
+z value 2.3,14 grey "0"
+mx value 3.7,14 grey "MAX"
+mnt text 1.05,17.4 "-2,147,483,648"
+mxt text 3.55,17.4 "2,147,483,647"
+m dot 2.3,10 blue hidden
+ml text 2.3,6 ""
+op text 2.3,3 ""
+R cells 2.3,25 grey hidden "_ _" side=90 tall=30 "sorted order, first on the left"
+c cells 2.3,32 purple hidden "Integer.compare" side=150 tall=32
+a value 1,38 blue hidden "MAX"
+b value 3.6,38 blue hidden "-1"
+s1 text 2.3,35.5 ""
+
+> An int runs from MIN to MAX. There is nothing past either end.
+quote `int` range | `[-2^31, 2^31 - 1]` = `[-2,147,483,648, 2,147,483,647]`
+link mn z
+link z mx
+then show m
+then move m 0.9,10
+then move m 3.7,10
+then move m 2.3,10
+
+> 7 - 3 is 4, above zero. So the sort says: 7 is the larger one.
+quote `compareTo`'s contract | Only the *sign* is read
+set op "7 - 3"
+move m 2.6,10
+then set ml "+4: above 0"
+
+> Now MAX - (-1). The true result is one more than MAX.
+quote representable? : 2,147,483,648 > 2,147,483,647 -> NO, exactly one past the top
+set ml ""
+set op "MAX - (-1)"
+then move m 3.7,10
+set ml "at MAX"
+
+> That one step past the top comes back in at MIN.
+quote wraps by 2^32 : 2,147,483,648 - 4,294,967,296 = -2,147,483,648 (Integer.MIN_VALUE)
+set ml "one more step"
+move m 4.05,10
+then hide m
+then move m 0.55,10
+then show m
+then move m 0.9,10
+set ml "now at MIN"
+
+> The result is negative, so the sort puts MAX before -1. That is wrong.
+quote compareTo returns -2,147,483,648 -> sign is NEGATIVE -> "this comes FIRST"
+show R
+then set R[0] "MAX"
+set R[1] "-1"
+paint R[0]+R[1] red
+expect 1 R red "MAX"
+
+> Integer.compare takes no step on the line. It only asks which is smaller.
+quote `Integer.compare(a, b)` never computes the difference at all; it branches on `a < b`
+hide m
+set ml ""
+set op ""
+set R[0..1] ""
+paint R[0]+R[1] grey
+then show c
+then show a+b
+then move a 0.95,32
+move b 3.65,32
+
+> It answers +1: MAX is larger, so -1 comes first. The order is right.
+quote Integer.compare(2147483647, -1) -> branches, never subtracts -> +1 correct
+hide a+b
+set s1 "compare: +1. a - b had said MAX first"
+then set R[0] "-1"
+set R[1] "MAX"
+paint R[0]+R[1] green
+expect 1 R green "MAX"

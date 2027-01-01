@@ -198,6 +198,8 @@ def compute_fairness_metrics(
 
 ### 6.2 Broken Pattern — Disparate Impact from Proxy Features
 
+<!-- clip proxy-brings-the-attribute-back -->
+
 ```python
 # WRONG: including zip_code as a feature in a credit model
 # Zip code is a proxy for race/ethnicity in the US due to residential segregation.
@@ -474,6 +476,8 @@ A model card (Mitchell et al., 2019) is a structured document accompanying an ML
 
 **Q: How do you detect and mitigate model amplification of bias over time?**
 Model amplification occurs when a model's decisions affect the training data for future models, reinforcing and amplifying initial biases. Example: a job recommendation model that shows fewer software engineering jobs to women → women apply to fewer software engineering roles → fewer women in the training data for the next model version → model further reduces software engineering recommendations to women. Detection: track the rate of positive recommendations/decisions per demographic group over time (monthly cohort analysis). If the rate diverges over time (widening gap), amplification is occurring. Mitigation: (1) add counterfactual data (exploration budget — show recommendations outside the model's predictions for a fraction of users and collect feedback); (2) reweight training data to correct for feedback loop bias; (3) add an explicit fairness constraint that prevents the model from moving group rates further from parity than the prior model version.
+
+<!-- clip gap-widens-each-retrain -->
 
 **Q: What is the 4/5ths rule and what are its limitations?**
 The four-fifths rule (UGESP, 29 CFR 1607, 1978) states that a selection rate below 80% of the highest group's rate is generally treated by federal enforcement agencies as evidence of adverse impact. Limitations: (1) the 80% threshold is arbitrary — it was chosen for practicality, not statistical rigor; (2) it depends on the choice of which groups to compare and what counts as "selection"; (3) it is purely descriptive (says disparity exists) but not explanatory (doesn't say whether the disparity is due to legitimate predictors or bias); (4) it can be satisfied while still having large absolute disparity if the base selection rate is very low; (5) it was designed for employment, and courts have applied it inconsistently to algorithmic systems. A sixth limitation is now the enforcement posture itself: Executive Order 14281 (23 April 2025) directed federal agencies to deprioritize disparate-impact enforcement, and the EEOC has signalled an intent to rescind UGESP, so the federal-agency reading of the rule is in flux even though 29 CFR 1607 remains on the books and state law and private Title VII litigation are unaffected. Treat the four-fifths rule as a trigger for investigation, not as a complete fairness assessment or a stable compliance ceiling.

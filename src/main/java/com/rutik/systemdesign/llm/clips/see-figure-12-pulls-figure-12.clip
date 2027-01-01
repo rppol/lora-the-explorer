@@ -1,0 +1,62 @@
+# Multimodal RAG: how does a figure come with its text?
+writer llm-z2
+page llm/advanced_rag/multimodal_rag.md
+stage 1 9.4 50
+st text 1,0.65 "stored manual"
+pics cells 1,5.3 grey "_ _ _" side=86 tall=36 "places for 3 pictures"
+ch value 0.75,1.3 blue "see Figure 12"
+fig value 1.3,1.3 gold "Figure 12"
+fig2 value 1.3,1.3 gold hidden "Figure 12"
+ti books 0.72,2.7 h=34 "text index"
+pi files 1.28,2.7 h=34 "picture index"
+p1 value 1.2,3.9 grey hidden "other A"
+p2 value 1.4,3.9 grey hidden "other B"
+text value 0.68,6.35 blue hidden "see Figure 12"
+m robot 1,8.1 purple h=36 "model"
+u user 1,4 blue h=36 "technician"
+qs text 0.66,4 ""
+note text 1,9 ""
+r text 1,9.2 ""
+
+> While the manual is stored, the chunk "see Figure 12" gets a link to it.
+math 1 + 2 = 3
+quote figures linked from the top text hits
+example 1 2 the manual in this example
+link ch fig "" plain
+
+> A technician asks about a pump seal. The text index and picture index search.
+quote "hydraulic pump seal replacement procedure
+set qs "pump seal?"
+then send u ti+pi ""
+
+> The text index finds the chunk. The picture index misses Figure 12.
+quote CLIP retrieval alone achieved only 52% recall
+show text from ti
+then show p1+p2 from pi
+
+> With text alone the steps arrive, but the torque table in Figure 12 is missing.
+quote torque specification table embedded in Figure 12
+send text m "steps" red
+then set note "no torque table"
+
+> Start again. The chunk was found, so its link is followed to Figure 12.
+quote figures linked from the top text hits first
+set note ""
+send ch fig
+then show fig2 from fig
+paint fig2 green
+then move fig2 0.76,5.3
+expect 1 fig2 green
+
+> The linked figure takes a place first. Search pictures fill the rest.
+quote subject to the three-image cap
+move p1 1,5.3
+move p2 1.24,5.3
+expect 3 fig2+p1+p2
+
+> Text and figures reach the model together, with the torque table.
+quote See attached Figure 12 for seal orientation
+send text m "steps" green
+send pics m "3 images" green
+then set r "with figure links, image recall: 87% (CLIP: 52%)"
+quote reach 87% image recall in the case study, compared with 52% for CLIP alone

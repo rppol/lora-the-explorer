@@ -1,0 +1,88 @@
+# Map update: a new tile name, not a mass purge
+writer hld-z6
+page hld/case_studies/design_google_maps.md
+stage 36 47 10
+U users 18,19 blue h=28
+un text 22.5,19 "users"
+hn text 18,2 "cache: each box = 10 million tiles"
+a cells 18,8 green "v1234 v1234 v1234 v1234 v1234" side=60 tall=30
+n cells 18,30 gold hidden "_ _ _ _ _" side=60 tall=30
+O server 18,39 purple h=30
+on text 22.5,39 "origin"
+L bar 18,43.4 purple w=200 1/100 "asks" "2,000/s"
+z text 18,46 ""
+math 50 / 5 = 10
+math 200000 / 2000 = 100
+
+> The cache serves nearly all tiles. The origin gets about 2,000 asks a second.
+quote provisioned for the <1% miss traffic of roughly 2,000 requests/sec
+send U a[2] "tile?"
+then send a[2] U "tile" green
+expect 5 a green
+
+> New map data arrives: about 50 million tiles must change.
+quote affecting roughly 50 million tiles
+set hn "cache: 50 million tiles out of date"
+paint hn gold
+
+> One way is wrong: throw all old tiles out at once.
+quote triggered an explicit CDN cache-invalidation (purge) call for every affected tile URL
+paint a red
+then dim a
+set hn "cache: emptied"
+
+> Each ask now misses. About 200,000 a second hit the origin, and it falls.
+quote over 200,000 req/sec
+send U a[0] "tile?" red
+send U a[4] "tile?" red
+then send a[0] O red
+send a[4] O red
+then fill L 1
+set L "200,000/s"
+paint L red
+then fail O
+
+> Go back. The new tiles get a new name, v1235.
+quote increments the version segment for affected tiles
+heal O purple
+fill L 1/100
+set L "2,000/s"
+paint L purple
+show a
+paint a green
+set hn "cache: each box = 10 million tiles"
+paint hn grey
+then show n
+paint n grey
+set n[0] "v1235"
+set n[1] "v1235"
+set n[2] "v1235"
+set n[3] "v1235"
+set n[4] "v1235"
+then set hn "top: old v1234, below: new v1235"
+
+> The old tiles stay and still serve clients that have not moved on.
+quote Old-version URLs remain valid in the CDN cache
+send U a[1] "v1234?"
+then send a[1] U "tile" green
+
+> A client asks for a v1235 tile. That one ask brings it from the origin.
+quote populate gradually, one tile at a time, as individual clients request them
+send U n[0] "v1235?"
+then send n[0] O gold
+then send O n[0] "tile" gold
+then paint n[0] gold
+then send n[0] U "tile" green
+then send U n[3] "v1235?"
+then send n[3] O gold
+then send O n[3] "tile" gold
+then paint n[3] gold
+then send n[3] U "tile" green
+
+> The origin sees only a small rise, and the old tiles age out later.
+quote simply age out via normal TTL
+fill L 2/100
+set L "a bit more"
+then dim a
+set z "no purge, no flood"
+paint z green

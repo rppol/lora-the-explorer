@@ -923,6 +923,8 @@ stateDiagram-v2
 1. **Durability-floor-first triage**: the repair queue is sorted by **current surviving-shard count**, not arrival time. A chunk that dropped from 9/9 to 8/9 (still far from the loss threshold) waits behind chunks that dropped to 7/9 or 6/9. This ensures that *if* repair bandwidth is constrained, the chunks actually at risk of permanent loss are repaired first — durability is preserved even under a bandwidth cap.
 2. **Repair-bandwidth throttling**: aggregate repair traffic is capped at a fixed fraction of provisioned inter-rack/inter-AZ bandwidth (illustratively 10-20%), with the cap enforced *before* repair workers issue shard-read RPCs (not after-the-fact rate limiting that still lets a burst through). The repair storm now takes proportionally longer to fully drain — hours instead of tens of minutes — but unrelated read/write latency stays within SLA throughout, which is the actual NFR (§1) that matters. The repair-queue-depth and durability-floor metrics (§8) were also added to the primary on-call dashboard so a future repair storm is immediately recognizable as such, rather than misdiagnosed as a generic latency regression.
 
+<!-- clip repair-fills-the-road -->
+
 ### War Story 2: Sequential Object Keys Hotspot the Metadata Index — Broken, Then Fixed
 
 **Broken**: A customer ingesting time-series telemetry wrote one object per second per device, with keys of the form `telemetry/2026-06-12T00:00:01Z/{deviceId}.json`: a literal ISO-8601 timestamp in front of the device. The metadata index (§4.1) splits the keys into ranges in lexicographic order to support efficient prefix-based `LIST`.

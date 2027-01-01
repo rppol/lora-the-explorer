@@ -1,0 +1,74 @@
+# Why does one native UPDATE empty the whole cache?
+writer spring-z4
+page spring/spring_data_jpa/hibernate_performance.md
+stage 3.6 33 10
+H gear 0.9,18 purple h=36 "Hibernate"
+l text 2.3,3.5 "second-level cache"
+cl text 2.3,6.2 "Country"
+C bar 2.3,8 green w=80 1 "" "100"
+pl text 2.3,12.2 "Product"
+P bar 2.3,14 green w=80 1 "" "100"
+D database 3.8,18 grey h=36 "database"
+n text 0.57,23.5 left ""
+m text 0.57,26 left ""
+m2 text 0.57,28.5 left ""
+k text 0.57,31 left "a bar: how many entries a region holds"
+
+> The cache has two regions, each with 100 entries. Reads end there.
+quote The lab filled both regions with 100 entities
+send H C "read"
+then send C H "hit" green
+then send H P "read"
+then send P H "hit" green
+
+> A hand-written SQL UPDATE goes out, for a third table, some_other.
+quote update some_other set x = 1
+set n "native SQL: update some_other"
+then send H D "UPDATE" orange
+
+> Hibernate cannot tell which table this SQL touches.
+quote Hibernate cannot tell which table a native update touches
+set m "which table? Hibernate cannot see it"
+paint H orange
+
+> To be safe it empties every region, also Country and Product.
+quote so it clears every region
+send H C "clear" orange
+send H P "clear" orange
+then fill C 0
+fill P 0
+set C "empty"
+set P "empty"
+set m "safe choice: clear everything"
+expect 1 C green "empty"
+
+> A next read misses and goes to the database. So it goes for each entry.
+quote The safe assumption for unknown SQL is that it changed everything.
+example 1 one read brings one entry back
+paint H purple
+send H C "read"
+then send C H "miss" red
+then send H D "SELECT"
+then send D C "1 entry"
+then fill C 1/100
+set C "1"
+
+> Start again, and name the table: addSynchronizedQuerySpace("some_other").
+quote Native update with `addSynchronizedQuerySpace("some_other")`
+set m ""
+set n "native SQL with its table name"
+fill C 1
+fill P 1
+set C "100"
+set P "100"
+then send H D "UPDATE" green
+then set m "only some_other is touched"
+
+> Country and Product stay full, and the reads still end in the cache.
+quote | Native update with `addSynchronizedQuerySpace("some_other")` | 100 | 100 |
+send H C "read"
+then send C H "hit" green
+then send H P "read"
+then send P H "hit" green
+then set m2 "100 and 100 stay (before: empty)"
+expect 1 C green "100"

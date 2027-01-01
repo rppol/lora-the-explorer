@@ -153,7 +153,7 @@ The `3x` is not overhead in the usual sense. `CONCURRENTLY` makes two full passe
 | Symbol | What it is |
 |--------|------------|
 | standard `CREATE INDEX` | One pass, holds `ShareLock` — reads proceed, **writes block** for the whole build |
-| `CONCURRENTLY` | Two passes plus two waits for old transactions to drain. Takes `ShareUpdateExclusiveLock`, which blocks no DML |
+| `CONCURRENTLY` | Two passes, a wait before each one and a wait after the second. Takes `ShareUpdateExclusiveLock`, which blocks no DML |
 | `3x` | Rule-of-thumb multiplier on build time: two passes plus the transaction-drain waits |
 | INVALID index | What a failed `CONCURRENTLY` leaves behind. Not used for queries, but still maintained on every write |
 | blocked-write time | The number that matters. Zero for `CONCURRENTLY`, equal to full build time otherwise |
@@ -170,6 +170,8 @@ The `3x` is not overhead in the usual sense. `CONCURRENTLY` makes two full passe
 ```
 
 Trading 40 extra minutes of background work for 20 minutes of write availability is the entire argument, and it only gets more lopsided as the table grows — build time scales with table size, but so does the outage you avoid.
+
+<!-- clip index-build-while-writes-go-on -->
 
 **What the INVALID-index failure mode actually costs.** A half-finished `CONCURRENTLY` leaves an index that the planner ignores but the storage engine still updates on every `INSERT` and `UPDATE`. You get the full write amplification of the index with none of the read benefit, indefinitely, and nothing errors — which is why Pitfall 2 treats detection via `pg_index.indisvalid` as a routine check rather than an incident response step.
 
@@ -667,6 +669,8 @@ You build a green database with the new schema, keep it synchronized from the bl
 **Short:** Adding a constraint as NOT VALID then running VALIDATE CONSTRAINT separately moves the full-table scan off the blocking lock.
 
 Add the constraint as NOT VALID first, then run VALIDATE CONSTRAINT as a separate step — the two-step split moves the full-table scan off the blocking lock. A plain `ALTER TABLE orders ADD FOREIGN KEY (user_id) REFERENCES users(id)` must scan every existing row to verify references while holding locks on BOTH tables — minutes to hours of blocked writes on a large table. With `ADD CONSTRAINT ... NOT VALID`, the ALTER is a metadata-only change that returns instantly, and the constraint is enforced for all NEW inserts and updates immediately; `ALTER TABLE ... VALIDATE CONSTRAINT` then scans existing rows holding only a SHARE UPDATE EXCLUSIVE lock, so reads and writes continue throughout — on 500M rows the scan may run 30+ minutes with zero outage. The same pattern applies to CHECK constraints and (PG 12+) as the preparation step for `SET NOT NULL`. Always split constraint addition into NOT VALID plus an off-peak VALIDATE, and wrap both in the usual lock_timeout discipline.
+
+<!-- clip check-new-rows-first-old-rows-later -->
 
 ---
 

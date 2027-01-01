@@ -1,0 +1,92 @@
+# A third animal type arrives: why do the calls get slower?
+writer java-z5
+page java/performance_and_tuning/performance_and_tuning.md
+stage 3.6 37 10
+example 1 2 3 the three types that come by, in like shares
+L text 1.6,2 "loop: a.speak()"
+G gear 3.5,3.4 purple h=28 "JIT" ""
+P cells 1.6,14 grey "_ _" side=76 tall=30 "pasted into the loop"
+T cells 3.5,18 grey "Cat|Dog|Bird" side=50 tall=28 "method table"
+O text 1.6,24 "done"
+pc cells T[0,0] blue hidden "Cat.speak" side=70 tall=24
+pd cells T[1,0] purple hidden "Dog.speak" side=70 tall=24
+c1 cells 1.6,6 blue hidden "cat" side=34 tall=22
+c2 cells 1.6,6 blue hidden "cat" side=34 tall=22
+g1 cells 1.6,6 purple hidden "dog" side=34 tall=22
+c3 cells 1.6,6 blue hidden "cat" side=34 tall=22
+g2 cells 1.6,6 purple hidden "dog" side=34 tall=22
+b1 cells 1.6,6 gold hidden "bird" side=34 tall=22
+c4 cells 1.6,6 blue hidden "cat" side=34 tall=22
+g3 cells 1.6,6 purple hidden "dog" side=34 tall=22
+s1 text 2.3,29 ""
+s2 text 2.3,32 ""
+
+> Only cats come, so the JIT pastes the body of Cat.speak into the loop.
+quote Monomorphic: exactly ONE concrete type seen at this call site
+show c1
+then send G P "cats only" purple
+then show pc
+then move pc P[0]
+
+> Each cat runs straight through the loop, with no call out.
+quote cat.speak() is inlined as Cat.speak() directly
+move c1 P[0]
+then move c1 1.6,27
+then hide c1
+then show c2
+then move c2 P[0]
+then move c2 1.6,27
+then hide c2
+
+> A dog comes. Now two bodies sit there, with a type check in front.
+quote if (type == Cat) inlined Cat.speak else inlined Dog.speak
+show g1
+then send G P "cat or dog" purple
+then show pd
+then move pd P[1]
+then set s1 "check: Cat? else Dog"
+
+> Both still run straight through. Two types are still fast.
+quote Still fast, but 2x code
+move g1 P[1]
+then move g1 1.6,27
+then hide g1
+show c3
+then move c3 P[0]
+then move c3 1.6,27
+then hide c3
+show g2
+then move g2 P[1]
+then move g2 1.6,27
+then hide g2
+
+> A bird comes: a third type. In this mix, none makes most of the calls.
+quote Megamorphic: 3 or MORE concrete types seen at the call site
+set s1 ""
+show b1
+then move b1 1.6,9.5
+
+> So HotSpot compiles the loop again and takes both pasted bodies out.
+quote HotSpot stops inlining, unless one type makes 90% of the calls
+send G P "compile again" purple
+then move pc T[0,0]
+move pd T[1,0]
+then hide pc+pd
+move b1 1.6,6
+then set s1 "nothing pasted"
+
+> Now each animal goes to the table, finds its method, and then returns.
+quote Falls back to vtable dispatch (virtual method table lookup)
+move b1 T[2,0]
+then move b1 1.6,27
+then hide b1
+then show c4
+then move c4 T[0,0]
+then move c4 1.6,27
+then hide c4
+then show g3
+then move g3 T[1,0]
+then move g3 1.6,27
+then hide g3
+then set s1 "1 or 2 types: pasted in. 3 mixed types: table call"
+set s2 "a type with 90% of calls would still be pasted in"

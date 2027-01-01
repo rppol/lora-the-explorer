@@ -1,0 +1,119 @@
+# The request is over. Why does its handler stay in memory?
+writer java-z3
+page java/core_language/core_language.md
+stage 3.6 39 10
+example 1 2 3 4 four requests stand for the thousands of the heap dumps
+Q cells 2.3,5 grey "_ _ _ _" side=70 tall=32 "queue of the HTTP client"
+h1 cells 1.19,20 blue hidden "handler" side=64 tall=28
+h2 cells 1.93,20 blue hidden "handler" side=64 tall=28
+h3 cells 2.67,20 blue hidden "handler" side=64 tall=28
+h4 cells 3.41,20 blue hidden "handler" side=64 tall=28
+c1 cells 1.19,11 blue hidden "callback" side=62 tall=24
+c2 cells 1.93,5 blue hidden "callback" side=62 tall=24
+c3 cells 2.67,5 blue hidden "callback" side=62 tall=24
+c4 cells 3.41,5 blue hidden "callback" side=62 tall=24
+r1 cells 1.19,28 blue "request" side=64 tall=26
+r2 cells 1.93,28 blue hidden "request" side=64 tall=26
+r3 cells 2.67,28 blue hidden "request" side=64 tall=26
+r4 cells 3.41,28 blue hidden "request" side=64 tall=26
+g dot 0.6,5 purple hidden
+s1 text 2.3,32 ""
+lg text 2.3,35 "blue: in use. orange: kept, not needed"
+lg2 text 2.3,37.5 "purple dot: the garbage collector"
+
+> A request makes a handler. The handler makes a callback.
+quote A service created one handler object per request
+show h1 from r1
+link r1 h1
+then show c1 from h1
+
+> The callback reads fields of its handler, so it holds a hidden link to it.
+quote The inner class held a `this$0` reference to the handler.
+link c1 h1
+then set s1 "hidden link: this$0, not written in the code"
+
+> The callback waits in the queue for the HTTP answer.
+quote because the callback was queued
+unlink c1 h1
+move c1 1.19,5
+then link c1 h1
+expect 1 c1 blue
+
+> The request ends and drops its handler. The handler should die now.
+quote The handler was supposed to die with the request
+unlink r1 h1
+dim r1
+set s1 ""
+
+> The collector goes queue, callback, handler. All are reachable, so all stay.
+quote retained in memory for hours because the callback was queued
+show g
+then move g 0.78,5
+then move g 0.78,20
+then paint h1[0] orange
+expect 1 h1 orange
+
+> Each further request leaves one more handler behind in the same way.
+quote Heap dumps showed thousands of handler instances.
+hide g
+then move g 0.6,5
+then show r2+r3+r4
+then show h2+h3+h4
+link r2 h2
+link r3 h3
+link r4 h4
+then show c2 from h2
+show c3 from h3
+show c4 from h4
+then link c2 h2
+link c3 h3
+link c4 h4
+then unlink r2 h2
+unlink r3 h3
+unlink r4 h4
+dim r2+r3+r4
+paint h2[0]+h3[0]+h4[0] orange
+set s1 "4 handlers kept for 4 finished requests"
+expect 4 h1+h2+h3+h4 orange
+
+> Start again with a static class. The callback gets only data, no hidden link.
+quote **Fix**: Make callback classes `static` or standalone; pass only needed data, not `this`.
+unlink c1 h1
+unlink c2 h2
+unlink c3 h3
+unlink c4 h4
+hide c1+c2+c3+c4+h1+h2+h3+h4
+set s1 ""
+move c1 1.19,11
+move c2 1.93,11
+move c3 2.67,11
+move c4 3.41,11
+paint h1[0]+h2[0]+h3[0]+h4[0] blue
+then show r1+r2+r3+r4
+then show h1+h2+h3+h4
+link r1 h1
+link r2 h2
+link r3 h3
+link r4 h4
+then show c1+c2+c3+c4
+then move c1 1.19,5
+move c2 1.93,5
+move c3 2.67,5
+move c4 3.41,5
+expect 4 c1+c2+c3+c4 blue
+
+> The requests end. Nothing else points to a handler, so all four are freed.
+quote The handler was supposed to die with the request
+unlink r1 h1
+unlink r2 h2
+unlink r3 h3
+unlink r4 h4
+dim r1+r2+r3+r4
+then show g
+then move g 0.78,5
+then hide h1+h2+h3+h4
+then hide g
+then set s1 "static callback: 0 handlers kept. Before: 4"
+example 4 the four handlers of the first run
+example 0 no handler stays after the requests end
+expect 4 c1+c2+c3+c4 blue

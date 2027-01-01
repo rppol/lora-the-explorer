@@ -1,0 +1,75 @@
+# Daily job: a retry that adds doubles the day, a job that replaces does not
+writer hld-z2
+page hld/data_platform_architecture/data_platform_architecture.md
+stage 3 30 10
+J gear 1,4 gold h=36 "job" "02:00"
+O server 2.7,4 blue h=36 "orders" "table"
+T cells 2,15 grey "_ _ _" side=76 tall=40
+h cells 2,18.6 grey "23rd 24th 25th" side=76 tall=18
+v value 1.9,9.4 blue hidden "order 10"
+l text 2,22 ""
+m text 2,25 ""
+example 100 10 110 the revenue of the day and of the late order in this example
+example 23 25 the days before and after the 24th in the drawing
+
+> At 02:00 on the 25th the job writes the total of the 24th: 100.
+quote Runs daily at 02:00 for yesterday.
+send O J "orders"
+then send J T[1] "100"
+then set T[1] "100"
+paint T[1] blue
+expect 1 T blue
+
+> It stops before it can say done, so the scheduler thinks it failed.
+quote If the job fails after the insert commits but before the scheduler records success
+fail J
+set J "no done"
+
+> The retry adds the same rows again, and the day shows 200: double the truth.
+quote the retry inserts the same rows again and revenue doubles for that day
+math 100 + 100 = 200
+heal J gold
+set J "retry"
+send J T[1] "+100" red
+then set T[1] "200"
+paint T[1] red
+expect 1 T red
+
+> A late order of 10 for the 24th lands on the 25th and is never counted.
+quote Late-arriving orders for the 24th, which land on the 25th, are never counted
+show v
+then move v 2.7,10.4
+set l "the 24th is never computed again"
+
+> Start again. The fixed job replaces the day with its sum. It never adds.
+quote INSERT OVERWRITE TABLE daily_revenue
+quote Repeat for each date in the three-day window.
+hide v
+set l ""
+set T[1] ""
+paint T[1] grey
+set J "02:00"
+then send J T[1] "set 100" green
+then set T[1] "100"
+paint T[1] green
+set m "each night: a three-day window"
+
+> It fails and is retried. The same 100 replaces 100, so nothing doubles.
+quote Each run replaces the selected date partition, even when it has no output rows.
+fail J
+set J "no done"
+then heal J gold
+set J "retry"
+set l "a retry writes 100 over 100"
+then send J T[1] "set 100" green
+expect 1 T green
+
+> The 24th is in the three day window, so the next night it becomes 110.
+quote recompute a trailing window
+math 100 + 10 = 110
+show v
+then send O J "orders"
+then set J "next 02:00"
+then send J T[1] "set 110" green
+then set T[1] "110"
+set l "true total 110. adding: 200, replacing: 110"

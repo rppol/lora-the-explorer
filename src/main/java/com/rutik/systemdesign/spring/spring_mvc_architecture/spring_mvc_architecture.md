@@ -270,6 +270,10 @@ public class OrderController {
 }
 ```
 
+When a `DeferredResult` gets its value, Spring dispatches the request back to a Tomcat thread, which writes the response.
+
+<!-- clip servlet-thread-goes-back-while-the-answer-waits -->
+
 ---
 
 ## 7. Real-World Examples

@@ -1,0 +1,89 @@
+# A batch of 64 waits, then the code sends them one by one
+writer ml-z3
+page ml/case_studies/design_image_classification_pipeline.md
+stage 36 38 10
+example 1 2 3 61 parts of this drawing: one square is one photo
+U users 5,5 grey h=30
+un text 5,1.5 "64 requests"
+B cells 24,5 grey "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=9 tall=9
+bt text 24,1.6 "collector: waits up to 5 ms"
+b cells 24,5 blue hidden "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=9 tall=9
+C server 7,18 teal h=34
+cn text 7,21.6 "Python code"
+G graphics-card 29,18 purple h=34
+gn text 29,21.6 "GPU"
+use bar 29,25 purple w=100 0 "GPU busy" ""
+p1 dot 8,18 blue hidden
+p2 dot 8,18 blue hidden
+p3 dot 8,18 blue hidden
+blk cells 10,12 blue hidden "64" side=40 tall=24
+ans cells 29,12 green hidden "64" side=40 tall=24
+trips text 18,29 ""
+r1 text 18,32 ""
+r2 text 18,34.5 ""
+lg text 18,37 "one small square: one photo"
+
+> A GPU likes one large load. A collector waits up to 5 ms for 64 photos.
+quote hold a request at most 5 ms to fill a batch
+send U B "jpg" blue
+then show b
+expect 64 b blue
+
+> The group of 64 reaches the Python code as a list of 64 requests.
+quote Triton's dynamic batcher hands execute() a LIST of up to 64
+send B C "list" blue
+then dim b
+
+> The code takes one photo, calls the GPU and waits. The GPU is almost idle.
+quote Looping and calling the GPU once per request turns a batch of 64 into
+quote utilization falls back to the ~10% of the unbatched design
+show p1
+then move p1 28,18
+then fill use 0.1
+set trips "1 of 64 trips"
+set r1 "GPU about 10% busy"
+then hide p1
+then send G C "1 result" purple
+
+> Then the second, the third, and so on. The 5 ms of waiting bought nothing.
+quote the batcher waited 5 ms for nothing
+math 64 - 3 = 61
+show p2
+then move p2 28,18
+then hide p2
+set trips "2 of 64 trips"
+then show p3
+then move p3 28,18
+then hide p3
+set trips "3 of 64 trips"
+then set trips "64 of 64 trips, one photo each"
+set r2 "the other 61 go the same slow way"
+hide b
+
+> Start again. The code first stacks the 64 photos into one block.
+quote FIX: decode every image from every request, stack them into ONE tensor
+set trips ""
+set r1 ""
+set r2 ""
+fill use 0
+show b
+then show blk from b
+dim b
+
+> One trip to the GPU carries all 64.
+quote make ONE GPU call
+quote GPU utilization rises from 10% to 80%
+move blk 29,12
+then set trips "1 trip, 64 photos, GPU about 80% busy"
+set r1 "before: 64 trips, GPU about 10% busy"
+fill use 0.8
+hide b
+
+> The answers come back as one block and are split, one for each request.
+quote then split the rows back per request
+hide blk
+show ans
+then move ans 7,12
+then hide ans
+send C U "64 answers" green
+then set r2 "each request gets its own answer"

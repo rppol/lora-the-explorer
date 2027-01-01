@@ -333,6 +333,8 @@ overwrites it, and after a restart only the exemplars still in the WAL (about th
 3 hours) come back. The metric samples next to them are kept for the full retention, 15 days
 by default, so an exemplar link on a 3-day-old graph point is usually gone.
 
+<!-- clip exemplar-pushed-out-of-the-ring -->
+
 With Grafana: click on a histogram bucket data point → "Explore Trace" → jumps directly to the Jaeger/Tempo trace that contributed to that bucket. This is the exemplar-to-trace navigation.
 
 ### 6.7 BROKEN -> FIXED — Losing Trace Context in Async Operations

@@ -1,0 +1,65 @@
+# Third normal form: why store a city only once?
+writer database-z3
+page database/schema_design_and_normalization/schema_design_and_normalization.md
+stage 36 36 10
+example 1 2 3 4 5 five employees in this small example
+h text 9,2 "name, zip, city"
+e1 cells 9,5 blue "Ann 94103 SF" side=44 tall=22
+e2 cells 9,8.5 blue "Bo 94103 SF" side=44 tall=22
+e3 cells 9,12 blue "Cy 94103 SF" side=44 tall=22
+e4 cells 9,15.5 blue "Di 94103 SF" side=44 tall=22
+e5 cells 9,19 blue "Ed 94103 SF" side=44 tall=22
+U user 28,8.5 purple h=28 "" ""
+Un text 28,11.5 "admin"
+z cells 29,12 green hidden "94103 SF" side=44 tall=24
+zn text 29,9 hidden "zip table"
+b text 18,33 ""
+
+> 5 employees share the zip 94103. Each row also carries the city.
+quote Violates 3NF: zip_code → city
+quote 5,000,000 rows each carry an independent copy of "94103 is in San Francisco,"
+expect 5 e1[2]+e2[2]+e3[2]+e4[2]+e5[2] blue "SF"
+
+> The city gets a new name. The update reaches only 3 of the 5 rows.
+quote any one of them can be updated wrong
+send U e1[2] "Frisco"
+then set e1[2] "Frisco"
+paint e1[2] orange
+then send U e2[2] "Frisco"
+then set e2[2] "Frisco"
+paint e2[2] orange
+then send U e3[2] "Frisco"
+then set e3[2] "Frisco"
+paint e3[2] orange
+
+> The same zip now has two cities. The table does not agree with itself.
+quote a fact stored once cannot contradict itself
+paint e1[2]+e2[2]+e3[2]+e4[2]+e5[2] red
+set b "one zip, two cities"
+
+> Start again: the city moves to a zip table. Each row keeps only the zip.
+quote 3NF compliant
+set b ""
+set e1[2]+e2[2]+e3[2]+e4[2]+e5[2] "SF"
+paint e1[2]+e2[2]+e3[2]+e4[2]+e5[2] blue
+move U 28,27
+move Un 28,30
+then show z+zn
+then send e1[2]+e2[2]+e3[2]+e4[2]+e5[2] z[0]
+then dim e1[2]+e2[2]+e3[2]+e4[2]+e5[2]
+set h "name, zip"
+
+> Now the new name is written in one row.
+quote there is one row to update
+hide e1[2]+e2[2]+e3[2]+e4[2]+e5[2]
+send U z[1] "Frisco"
+then set z[1] "Frisco"
+paint z[1] orange
+expect 1 z orange "Frisco"
+
+> All 5 employees read the city from that row. None can differ.
+quote no way for two employees in the same zip to disagree
+send z[0] e1[1]+e2[1]+e3[1]+e4[1]+e5[1]
+then paint e1[1]+e2[1]+e3[1]+e4[1]+e5[1] green
+paint z[1] green
+set b "1 row changed, 5 employees right"

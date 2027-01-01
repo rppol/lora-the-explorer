@@ -652,6 +652,8 @@ Two details decide whether the output is useful:
 - **Normalize before subtracting.** If the "after" run took 4.8% longer, a raw subtraction paints *every* frame red at roughly 4.8%, which tells you nothing. Diffing fractions-of-total isolates the frames whose *share* moved.
 - **Capture both sides in the same environment.** The detection module says this for a manual diff; a platform has to enforce it, which is why the profiler prefers bisect-run profiles over production ones and explicitly warns when it falls back.
 
+<!-- clip compare-shares-not-seconds -->
+
 The result on a typical regression: a 3,000-frame flame graph collapses to 3-8 frames that moved, which is a five-minute read instead of a code review.
 
 ### 4.8 The CI gate and the ratchet

@@ -1,0 +1,92 @@
+# Offline sync: two edits of one file become two files
+writer hld-z6
+page hld/case_studies/design_google_drive.md
+stage 36 33 10
+sn text 7,3 "server"
+S server 7,7 purple h=30
+f cells 18,7 purple "v5" side=50 tall=30
+fl text 18,10 "report"
+g cells 30,7 gold hidden "v1" side=50 tall=30
+gl text 30,10 hidden "conflicted copy"
+x2 cells 24,13.5 red hidden "v1" side=40 tall=24
+x3 cells 30,13.5 red hidden "v1" side=40 tall=24
+xl text 12,13.5 ""
+L laptop 5,22 blue h=30
+ln text 5,25 "laptop"
+lv cells 5,28 blue "v5" side=50 tall=26
+lk text 5,31 "knows v5"
+P device-mobile 31,22 green h=34
+pn text 31,25.4 "phone"
+pv cells 31,28 green "v5" side=50 tall=26
+pk text 31,31 "knows v5"
+z text 18,19 ""
+example 1 2 3 the names of the first copies
+example 5 6 7 the versions of the example
+
+> Laptop and phone both hold version 5 of a report.
+quote if the server's current manifest version is *newer* than `baseVersion`
+quote Device A (reconnects first)
+link S L
+link S P
+expect 1 lv "v5"
+
+> Both go offline, and each one changes its own copy.
+quote two devices edit the *same file* while offline
+unlink S L
+unlink S P
+then set lk "offline, edited"
+set pk "offline, edited"
+set lv[0] "v5+edit"
+set pv[0] "v5+edit"
+paint lv gold
+paint pv gold
+
+> The laptop is back. It started at 5, the server is at 5, so 6 is accepted.
+quote finds `serverVersion == baseVersion` (no one else has pushed yet) and fast-forwards cleanly
+set lk "online, edited"
+then send L S "from v5" blue
+then set f[0] "v6"
+then send S L "ok, v6" purple
+then set lv[0] "v6"
+paint lv blue
+set lk "knows v6"
+
+> The phone is back. It started at 5, but the server is at 6 now.
+quote finds `serverVersion(v6) > baseVersion(v5)`
+set pk "online, edited"
+then send P S "from v5" green
+then set z "6 is newer than 5"
+paint z gold
+
+> Writing over it would be wrong: the laptop's work would vanish.
+quote because that would silently discard the intervening edit
+send P S "overwrite?" red
+then paint f[0] red
+set z "the laptop's edit is lost"
+paint z red
+
+> Go back. The phone's work goes up as a second file, and both are kept.
+quote both versions are kept
+set z ""
+paint f[0] purple
+send P S "new file" gold
+then show g+gl
+then set pk "copy sent"
+
+> The phone then notes that it is up to date with 6 of the first file.
+quote is updated to `baseVersion = serverVersion`
+send S P "report is v6" purple
+then set pv[0] "v6"
+paint pv green
+set pk "knows v6"
+
+> Had the phone kept 5, each later sync would add one more copy.
+quote so it created **another** conflicted copy
+set xl "if it had kept 5:"
+paint xl red
+send P S "sync" green
+then show x2
+then send P S "sync" green
+then show x3
+then set z "it noted 6: two files, no edit lost"
+paint z green

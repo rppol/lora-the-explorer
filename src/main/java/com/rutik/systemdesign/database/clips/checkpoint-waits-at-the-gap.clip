@@ -1,0 +1,131 @@
+# Elasticsearch: up to which write do all copies agree?
+writer database-z4
+page database/elasticsearch_internals/elasticsearch_internals.md
+stage 3.6 3.6 100
+example 5 6 7 8 9 10 sequence numbers in this drawing
+example 1 2 two replica copies in this drawing
+l1 text 0.6,0.8 left "primary"
+l2 text 0.6,1.65 left "copy 1"
+l3 text 0.6,2.5 left "copy 2"
+P cells 2.4,1.05 grey "_ _ _ _ _ _" side=30 tall=24
+C cells 2.4,1.9 grey "_ _ _ _ _ _" side=30 tall=24
+D cells 2.4,2.75 grey "_ _ _ _ _ _" side=30 tall=24
+mp value 3.75,1.05 grey "mark -"
+mc value 3.75,1.9 grey "mark -"
+md value 3.75,2.75 grey "mark -"
+G value 2.3,3.45 gold "common mark -"
+lg text 2.3,3.85 "mark: all numbers up to here have arrived"
+c5 cells P[0] blue hidden "5" side=26 tall=20
+c6 cells P[1] blue hidden "6" side=26 tall=20
+c7 cells P[2] blue hidden "7" side=26 tall=20
+d5 cells P[0] blue hidden "5" side=26 tall=20
+d6 cells P[1] blue hidden "6" side=26 tall=20
+d7 cells P[2] blue hidden "7" side=26 tall=20
+c8 cells P[3] blue hidden "8" side=26 tall=20
+c9 cells P[4] blue hidden "9" side=26 tall=20
+c10 cells P[5] blue hidden "10" side=26 tall=20
+d8 cells C[3] blue hidden "8" side=26 tall=20
+d9 cells C[4] blue hidden "9" side=26 tall=20
+d10 cells C[5] blue hidden "10" side=26 tall=20
+
+> The primary gives the numbers 5, 6 and 7 to three writes.
+quote `_seq_no` | Per shard | The primary, once per operation
+set P[0] "5"
+paint P[0] blue
+set P[1] "6"
+paint P[1] blue
+set P[2] "7"
+paint P[2] blue
+then set mp "mark 7"
+expect 3 P blue
+
+> Copy 1 gets all three, so its mark is 7.
+quote the highest `n` such that every operation with
+show c5+c6+c7
+then move c5 C[0]
+move c6 C[1]
+move c7 C[2]
+then set C[0] "5"
+paint C[0] blue
+set C[1] "6"
+paint C[1] blue
+set C[2] "7"
+paint C[2] blue
+hide c5+c6+c7
+then set mc "mark 7"
+expect 3 C blue
+
+> Copy 2 gets 5 and 7, but 6 is still on its way. Its mark stays at 5.
+quote It stalls at the first gap
+show d5+d6+d7
+then move d5 D[0]
+move d6 1.89,2.4
+move d7 D[2]
+then set D[0] "5"
+paint D[0] blue
+set D[2] "7"
+paint D[2] blue
+hide d5+d7
+then set md "mark 5"
+expect 2 D blue
+
+> The common mark is the lowest of the three: 5. All copies have up to there.
+quote the minimum local
+set G "common mark 5"
+
+> Number 6 arrives. Copy 2 now has no gap, and its mark jumps to 7.
+quote It stalls at the first gap
+move d6 D[1]
+then set D[1] "6"
+paint D[1] blue
+hide d6
+then set md "mark 7"
+expect 3 D blue
+
+> So the common mark moves to 7.
+quote the minimum local
+set G "common mark 7"
+
+> Copy 2 goes away and leaves the set. Writes 8 to 10 reach the other two.
+quote removes that copy from the in-sync allocation
+quote checkpoint across all **in-sync** copies
+dim D+md
+set md "gone"
+then set P[3] "8"
+paint P[3] blue
+set P[4] "9"
+paint P[4] blue
+set P[5] "10"
+paint P[5] blue
+set mp "mark 10"
+then show d8+d9+d10
+then move d8 C[3]
+move d9 C[4]
+move d10 C[5]
+then set C[3] "8"
+paint C[3] blue
+set C[4] "9"
+paint C[4] blue
+set C[5] "10"
+paint C[5] blue
+hide d8+d9+d10
+set mc "mark 10"
+then set G "common mark 10"
+
+> Copy 2 returns with mark 7. The primary sends it 8, 9 and 10 only.
+quote it replays exactly those operations
+show D+md
+set md "mark 7"
+then show c8+c9+c10
+then move c8 D[3]
+move c9 D[4]
+move c10 D[5]
+then set D[3] "8"
+paint D[3] blue
+set D[4] "9"
+paint D[4] blue
+set D[5] "10"
+paint D[5] blue
+hide c8+c9+c10
+then set md "mark 10"
+expect 6 D blue

@@ -341,6 +341,9 @@ broken: t=330s  60.0 km/h  t=420s  60.0 km/h  t=598s  36.0 km/h
 ```
 
 The broken aggregator reports free-flow speed for the first five minutes of a jam and only reaches the midpoint after the jam has lasted as long as all prior history; on a segment with a week of history it would never move. Every ETA routed through that segment during the jam is optimistic by a factor of five for that segment, which is the §9 Pitfall 2 failure from the other direction. Three production details the toy leaves out: windows run on *event* time with a watermark (a probe that arrives 20 s late still belongs to its own window), the output is written to Redis with a 2-minute TTL so a segment that stops receiving probes falls back to its historical p50 instead of serving a stale jam forever, and a confidence weight `min(1, n_probes / 10)` blends live and historical speed when probes are sparse. State size is bounded by design: 50M segments × at most ~15 probes in a 30 s window × ~24 bytes ≈ 18 GB across the job, spread over the TaskManagers' keyed state.
+
+<!-- clip jam-hides-in-an-endless-window -->
+
 ### 4.4 Pickup Wait Time Model
 
 ```python

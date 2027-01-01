@@ -1,0 +1,65 @@
+# Reflexion: why later retries add fewer points
+writer llm-z6
+page llm/agents_and_tool_use/reflexion_and_self_correction.md
+stage 3.6 3.75 100
+A robot 0.9,1.4 purple h=40 "agent" "100 scripts"
+fl bar 2.5,1.85 red w=110 0 "failing" "0"
+ok bar 2.5,0.95 green w=110 0 "passed" "0"
+H user 2.5,2.9 blue h=40 "person" ""
+a bar 2.4,3.45 blue w=130 0 "retry 1" ""
+b bar 2.4,3.75 blue w=130 0 "retries 2, 3" ""
+c text 2.3,4.07 ""
+
+> The agent writes 100 scripts. 68 pass the tests and 32 fail.
+example 0 100 9 7 16 script counts of the walked example
+quote Initial deployment showed 68% of scripts passing acceptance tests on first generation.
+quote manually fix the remaining 32%
+send A ok "68" green
+then fill ok 68/100
+set ok "68"
+then send A fl "32" red
+then fill fl 32/100
+set fl "32"
+
+> The 32 go round the loop again, each with a note on its fault.
+example 0 100 9 7 16 script counts of the walked example
+quote Grounded pytest failures drive the retry loop
+send fl A "32 notes" red
+
+> Retry 1: half of them pass. 16 move over, and 16 still fail.
+example 0 100 9 7 16 script counts of the walked example
+quote after retry 1    84%        16%         +16 pts          16 / 32 = 50.0%
+math 68 + 16 = 84
+send fl ok "16" green
+fill fl 16/100
+set fl "16"
+then fill ok 84/100
+set ok "84"
+
+> Retries 2 and 3 work on these 16 only. 7 more pass.
+example 0 100 9 7 16 script counts of the walked example
+quote 2 and 3          91%         9%          +7 pts          7 / 16  = 43.8%
+send fl A "16 notes" red
+then send fl ok "7" green
+fill fl 9/100
+set fl "9"
+then fill ok 91/100
+set ok "91"
+
+> The 9 that still fail go to a person.
+example 0 100 9 7 16 script counts of the walked example
+quote still failing after 3 retries
+send fl H "9" red
+then set H "has 9"
+dim fl
+
+> Retry 1 fixed 16 of 32. The next two together fixed only 7 of 16.
+example 0 100 9 7 16 script counts of the walked example
+quote Retry one adds 16 points and clears 50% of the remaining failures.
+math 16 / 32 = 0.5
+math 7 / 16 = 0.4375
+fill a 0.5
+set a "16 of 32"
+then fill b 7/16
+set b "7 of 16"
+set c "gain: 16 points, then 7"

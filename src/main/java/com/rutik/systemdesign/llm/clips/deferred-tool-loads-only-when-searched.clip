@@ -1,0 +1,76 @@
+# Deferred tools: loaded only after a search
+writer llm-z6
+page llm/agents_and_tool_use/tool_selection_at_scale.md
+stage 3.6 3.9 100
+M robot 1.4,0.95 purple h=40 "model" ""
+S magnifying-glass 3.8,1.7 gold h=34 hidden "search" ""
+X logos:github-icon 3,1.9 grey h=36 hidden "GitHub" ""
+wh text 1.4,1.4 "context window"
+w cells 1.4,2.5 grey "_|_|_|_|_" side=140 tall=36
+rh text 2.8,3.9 "waiting room" hidden
+a value 1.4,2.1 teal hidden "github_create_pr"
+b value 1.4,2.5 teal hidden "slack tools"
+c value 1.4,2.9 teal hidden "grafana tools"
+d text 1.7,3.62 ""
+g text 1.1,3.62 ""
+k text 2.3,4.15 ""
+
+> With every tool text in the window, 55K tokens go before the task starts.
+quote consuming ~55K tokens
+set w[0] "system prompt"
+paint w[0] blue
+then show a
+show b
+show c
+then set w[4] "task"
+paint w[4] blue
+quote five-server setup (GitHub, Slack, Sentry, Grafana, Splunk) consuming ~55K tokens
+example 5 the five servers of that setup
+set d "3 of 5 shown. All 5: 55K tokens"
+example 3 5 tool groups drawn of the five servers
+
+> Start again. The same tools are sent, but most are marked "deferred".
+quote ones that should not enter the context window
+set d ""
+set w[4] ""
+paint w[4] grey
+show rh
+move a 2.8,2.8
+move b 2.8,3.18
+move c 2.8,3.56
+
+> They wait outside the window. Only the search tool gets in, with the task.
+quote Deferred definitions are excluded from the system-prompt prefix.
+set w[1] "search tool"
+paint w[1] gold
+show S
+then set w[2] "task"
+paint w[2] blue
+
+> The model needs to open a pull request. It searches with a few words.
+quote `tool_search_tool_bm25_20251119`
+quote where it writes natural-language queries
+send M S "open a PR"
+
+> The search runs through the waiting room and points at the tool that fits.
+quote the API returns `tool_reference` blocks
+move S 3.8,3.5
+then move S 3.8,2.25
+then send S a "match" gold
+then paint a gold
+set S "found it"
+
+> Its full text moves into the chat, at the end. The start does not change.
+quote expands them into full definitions inline
+quote never the cached prefix
+move a 1.4,2.9
+then paint w[0..1] green
+set g "green: still cached"
+
+> Now the model calls the tool that it needed.
+quote When the model
+show X
+send M X "call" green
+then paint X green
+quote cut by over 85% with search enabled
+set k "typical setup: over 85% fewer tokens"

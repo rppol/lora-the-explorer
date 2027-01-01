@@ -1,0 +1,38 @@
+# AgentTool gives control back, a transfer moves it
+writer llm-z3
+page llm/agentic_frameworks/google_adk.md
+stage 4 30 10
+U user 0.8889,14 orange h=32 "user" ""
+C robot 2.4444,4.6 blue h=32 "coordinator"
+H robot 3.8889,14 purple "helper"
+tok value 2.4444,9.5 gold hidden "in control"
+l text 2.4444,24 ""
+m text 2.4444,27 ""
+
+> The user asks the coordinator. The gold tag shows who is in control.
+quote An `LlmAgent` with `sub_agents` set can **delegate** at runtime
+send U C "ask"
+then show tok
+
+> AgentTool: the coordinator sends the helper a task and stays in control.
+quote `AgentTool(agent=some_agent)` wraps an agent as a callable
+send C H "task"
+
+> The result comes back to the coordinator, and the coordinator answers.
+quote gets the sub-agent's final response back as a tool result and **retains control**
+send H C "result" green
+then send C U "answer" green
+then set l "AgentTool: control stayed"
+
+> Start again with transfer_to_agent: control itself moves to the helper.
+quote calling it hands control to that sub-agent for the rest of the turn
+set l ""
+send U C "ask"
+then send C H "transfer"
+move tok 3.8889,20
+
+> Now the helper answers the user. The coordinator does not get control back.
+quote (vs. `transfer_to_agent`, which is a one-way handoff)
+send H U "answer" green
+then set l "transfer: control moved, one way"
+set m "AgentTool: control stayed"

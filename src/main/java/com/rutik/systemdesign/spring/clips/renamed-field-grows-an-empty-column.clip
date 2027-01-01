@@ -1,0 +1,82 @@
+# Why does a renamed entity field read null for every old row?
+writer spring-z2
+page spring/database_migrations/database_migrations.md
+stage 36 37 10
+H gear 30,7.5 purple h=34
+HL text 30,2 "Hibernate"
+HL1 text 30,3.8 "ddl-auto=update"
+cf cells 7,6 grey "_" side=100 tall=30 "entity field"
+fa value 7,6 blue "amount"
+ft value 7,6 blue hidden "totalAmount"
+ha text 20,13.6 "amount"
+hb text 30,13.6 ""
+S cells 7,21 grey "_|_|_" side=60 tall=24 "the code sees"
+A cells 20,21 grey "120|80|55" side=60 tall=24
+B cells 30,21 grey hidden "_|_|_" side=60 tall=24
+v1 value A[0] gold hidden "120"
+v2 value A[1] gold hidden "80"
+v3 value A[2] gold hidden "55"
+z1 value B[0] red hidden "null"
+z2 value B[1] red hidden "null"
+z3 value B[2] red hidden "null"
+n text 14,28.6 ""
+o1 text 1.2,32 left ""
+lg text 1.2,33.8 left "gold: a stored value, red: null"
+lg2 text 1.2,35.6 left "3 rows stand for the 1140 invoices of the story"
+example 120 80 55 invoice amounts made up for this drawing
+example 1140 the invoices of the story
+example 3 three rows keep the picture small
+
+> The field amount reads the column amount, and the values come up.
+quote A developer renamed the entity field `amount` to `totalAmount`.
+show v1+v2+v3
+then move v1 S[0]
+move v2 S[1]
+move v3 S[2]
+expect 3 v1+v2+v3 gold
+
+> In the code, the field gets the new name totalAmount.
+quote renamed the entity field `amount` to `totalAmount`
+hide v1+v2+v3+fa
+move v1 A[0]
+move v2 A[1]
+move v3 A[2]
+then show ft
+
+> At startup, Hibernate looks for a column total_amount. There is none.
+quote Hibernate's `update` never renames, alters or drops a column
+send H ha "total_amount?"
+then set n "no column total_amount"
+
+> It adds an empty column beside the old one. It does not rename.
+quote it only adds what is missing, so it created an empty `total_amount` column next to `amount`
+set n ""
+send H hb "ADD"
+then show B
+set hb "total_amount"
+
+> The field reads the new column: null for each old invoice.
+quote New code read `total_amount` and got `NULL` for every existing invoice.
+show z1+z2+z3
+then move z1 S[0]
+move z2 S[1]
+move z3 S[2]
+then set o1 "the values stay in amount, and nobody reads it"
+expect 3 z1+z2+z3 red
+
+> Start again. One cure: keep the column, and tell the field its old name.
+quote which kept every historical value
+hide z1+z2+z3+B+H+HL+HL1
+set hb ""
+set o1 ""
+set n "@Column on the field: name = amount"
+then send cf ha "maps to"
+
+> Now the field finds its column, and every old value is there.
+quote which kept every historical value
+show v1+v2+v3
+then move v1 S[0]
+move v2 S[1]
+move v3 S[2]
+then set o1 "@Column: 3 values. ddl-auto=update: 3 nulls"
+expect 3 v1+v2+v3 gold

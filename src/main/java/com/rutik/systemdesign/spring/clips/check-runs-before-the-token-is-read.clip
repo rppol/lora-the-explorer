@@ -1,0 +1,60 @@
+# Why is a user with a good token refused?
+writer spring-z6
+page spring/spring_websocket_stomp/spring_websocket_stomp.md
+stage 3.6 46 10
+C server 0.9,4 blue h=36 "client"
+X cells 2.2,16 purple "_" side=150 tall=36 "security check"
+Y cells 2.2,28 gold "_" side=150 tall=36 "token step"
+Y2 cells 2.2,16 gold hidden "_" side=150 tall=36 "token step"
+X2 cells 2.2,28 purple hidden "_" side=150 tall=36 "security check"
+H cells 2.2,40 grey "_" side=150 tall=36 "broker"
+g value 2.2,4 blue "CONNECT+token"
+u value 3.4,16 green hidden "Ana"
+n text 0.57,44 left ""
+
+> CONNECT carries a good token. The security check stands before the token step.
+quote A token-auth
+move g 2.2,9
+
+> The check asks who sends this. No name is on the message yet.
+quote or the authorization manager sees an anonymous user
+move g 2.2,16
+then set n "who sends it? anonymous"
+
+> So it refuses. The token step never sees the message.
+quote frame denied -> AccessDeniedException -> ERROR frame, session closed
+send X C "ERROR" red
+then paint g red
+move g 2.2,4
+
+> The client connects again with the same good token, and is refused again.
+quote Authenticating CONNECT
+paint g blue
+then move g 2.2,16
+then send X C "ERROR" red
+then paint g red
+move g 2.2,4
+expect 1 g red "CONNECT+token"
+
+> Start again with the token step ordered in front.
+quote must be ordered ahead of Spring Security's interceptors
+set n ""
+paint g blue
+hide X+Y
+show Y2+X2
+
+> The token step reads the token and writes the user's name on the message.
+quote accessor.setUser(principal);
+move g 2.2,16
+then show u
+then set n "user written on it: Ana"
+
+> The check reads the name, and the message goes on to the broker.
+quote .nullDestMatcher().authenticated()
+move g 2.2,28
+move u 3.4,28
+then move g 2.2,40
+move u 3.4,40
+then paint g green
+set n "passes (before: refused)"
+expect 1 g green "CONNECT+token"

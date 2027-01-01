@@ -528,6 +528,8 @@ public class CacheWarmer {
 public void handleEvent(MyEvent event) { ... }
 ```
 
+<!-- clip event-with-no-transaction-is-dropped -->
+
 ### Pitfall 2: @Async listener swallows exceptions silently
 ```java
 // BROKEN: exception in async listener disappears; publisher never knows
@@ -562,6 +564,8 @@ public TaskScheduler taskScheduler() {
     return s;
 }
 ```
+
+<!-- clip slow-job-holds-back-the-health-check -->
 
 ### Pitfall 4: ShedLock lock held after pod crash
 If a pod crashes while holding a ShedLock lock, the `lock_until` column prevents other pods from running until the lock expires. Set `lockAtMostFor` to a safe upper bound (e.g., twice the expected task duration). Use `usingDbTime()` to avoid JVM clock drift causing premature lock release.

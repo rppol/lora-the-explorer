@@ -382,6 +382,8 @@ def subarray_sum_equals_k_fixed(nums: list[int], k: int) -> int:
 
 **Trigger**: `nums = [3, -2, 1]`, `k = 1`. Two subarrays sum to 1 — `[3,-2]` and `[1]` — so the correct answer is `2`; the broken version returns `0`. Walk it: at `right=0` the sum is 3, which exceeds `k=1`, so the shrink fires and throws away the `3` (`left=1`, sum 0) — discarding the very element that the valid subarray `[3,-2]` needed. From then on the running sum is `-2`, then `-1`, and `window_sum == k` never holds again. The shrink was not *wrong* about the sum being too big; it was wrong to assume a too-big sum can only be repaired from the left, which is exactly the monotonicity that a negative element destroys. The prefix-sum version returns `2` regardless of sign — see [prefix_sum.md](prefix_sum.md).
 
+<!-- clip negative-number-breaks-the-window -->
+
 ---
 
 ## 9. Related Patterns & When to Switch

@@ -77,6 +77,8 @@ Whichever client-facing transport is chosen, the **fan-out problem behind it is 
 
 The practical rule: **key the topic to the thing being watched, not to the watcher**, unless the watcher count per entity is small enough that a lookup-and-target router is cheaper than a broadcast.
 
+<!-- clip one-comment-one-publish -->
+
 The choice of bus technology changes what the gateway tier can promise the client, independent of topic shape. **Redis Pub/Sub** is fire-and-forget — a message published while a given gateway is briefly disconnected from Redis (a network blip, a Redis failover) is simply gone, never delivered, and never recoverable, which makes it a fine fit for presence pings or cursor positions but a poor fit for anything that must survive a gap. **Kafka** (or another log-structured broker) keeps published events on disk for a configured retention window, so a reconnecting gateway — or a reconnecting client, via the gap-fill pattern in §6.5 — can replay from an offset instead of losing anything that happened during a disconnect. The tradeoff is operational weight: a Kafka cluster is a heavier piece of infrastructure to run correctly than a Redis instance, and its per-message latency, while still low, is higher than Redis Pub/Sub's near-zero hop. Choose the bus by asking the same delivery-guarantee question as any message queue design (see [Message Queues §4](../message_queues/message_queues.md)): can this specific class of update simply be dropped on disconnect, or must it be recoverable?
 
 ### 4.4 Choosing among transports — a decision order, not a menu
@@ -315,6 +317,8 @@ function handleResume(conn, lastSeq) {
 
 A gateway process serves many connections concurrently out of one event loop (or a small pool of them), and a single slow client — a mobile device on a poor connection whose TCP receive window has collapsed — can back up the gateway's write buffer for that one socket. Naively blocking the event loop on that one slow write stalls every other connection sharing the loop, which turns one bad client's network into an outage for everyone else on that process. The fix is a bounded **per-connection send queue**: writes destined for a slow socket queue up to a cap, and once the cap is exceeded the gateway makes an explicit choice — drop the oldest queued messages for that one connection (fine for a live feed where staleness beats a stall), or close that one connection outright and let it reconnect and gap-fill (fine where every message matters) — but never blocks the shared event loop waiting on it. This is the same principle as [Resilience Patterns'](../resilience_patterns/resilience_patterns.md) bulkheads (§3 there), applied to per-socket write buffers instead of thread pools.
 
+<!-- clip slow-phone-blocks-all -->
+
 ### 6.7 Fan-out throughput math — what the bus actually has to carry
 
 The bus's own ingest rate is never the number that determines its cost — the **outbound fan-out work** is, and the two diverge by orders of magnitude the moment one event has many subscribers. The general formula: if events arrive at `ingest_rate` events/sec and the average event has `S` subscribers, the aggregate outbound delivery work across the whole gateway tier is `ingest_rate × S` messages/sec — the bus itself only ever handles `ingest_rate` publish operations, but every gateway combined must perform `ingest_rate × S` sends. A comment stream at 2,000 comments/sec broadcast to 100,000 actively-watching viewers (§14's active/passive split) is 2,000 publishes/sec into the bus and **200,000,000 sends/sec** out of the gateway tier — the ingest side looks trivial and the delivery side is where the real capacity planning happens.
@@ -424,7 +428,9 @@ async function reconnect(attempt = 0) {
 
 **2. A load balancer's idle timeout silently kills a connection nobody thought was idle.**
 
-An AWS Application Load Balancer's default connection idle timeout is **60 seconds** (configurable 1-4000s); a Network Load Balancer's TCP idle timeout defaults to **350 seconds** (configurable 60-6000s as of the September 2024 update). A WebSocket connection with no application-level heartbeat, or a heartbeat interval longer than the load balancer's timeout, gets silently closed by the LB the moment it decides the connection is idle — no close frame reaches the application cleanly, no error is logged anywhere obvious, and the client simply stops receiving messages until something (an app-level ping failure, a user action) notices. The fix is mechanical: pick a heartbeat interval comfortably shorter than every idle timeout in the path, LB included, not just shorter than what the application layer imposes.
+An AWS Application Load Balancer's default connection idle timeout is **60 seconds** (configurable 1-4000s); a Network Load Balancer's TCP idle timeout defaults to **350 seconds** (configurable 60-6000s as of the September 2024 update). A WebSocket connection with no application-level heartbeat, or a heartbeat interval longer than the load balancer's timeout, is cut by the LB the moment it decides the connection is idle. An NLB forgets the flow without a word to either end and sends a TCP RST only on the next packet, so both ends look connected until one sends. An ALB closes the TCP connection without a WebSocket close frame. The fix is mechanical: pick a heartbeat interval comfortably shorter than every idle timeout in the path, LB included, not just shorter than what the application layer imposes.
+
+<!-- clip quiet-line-is-cut -->
 
 **3. Per-connection memory is budgeted from application state only, ignoring OS buffers.**
 
@@ -479,7 +485,7 @@ A: A naive reconnect loop retries on a fixed delay (e.g. exactly 3 seconds) with
 **Q: Why do WebSocket connections sometimes drop with no error even though both the client and server code look correct?**
 **Short:** A load balancer's own idle timeout silently closes a connection whose heartbeat interval is longer than that timeout.
 
-A: An AWS ALB's default idle timeout is 60 seconds and an NLB's default TCP idle timeout is 350 seconds — if the application's heartbeat interval is longer than whichever of these sits in the path, the load balancer closes the connection on its own schedule, with no close frame reaching the application cleanly and nothing obvious logged on either side. The client simply stops receiving messages until something else notices. Pick a heartbeat interval comfortably shorter than every idle timeout between client and application, load balancer included, not just the application's own assumption.
+A: An AWS ALB's default idle timeout is 60 seconds and an NLB's default TCP idle timeout is 350 seconds — if the application's heartbeat interval is longer than whichever of these sits in the path, the load balancer drops the connection on its own schedule and sends no WebSocket close frame. An ALB closes the TCP connection. An NLB sends nothing until the next packet, so the client simply stops receiving messages until something else notices. Pick a heartbeat interval comfortably shorter than every idle timeout between client and application, load balancer included, not just the application's own assumption.
 
 **Q: Why can a plain round-robin load balancer break a WebSocket-based feature that otherwise works fine?**
 **Short:** An open WebSocket stays on one gateway, but round-robin can send a reconnect or a side request to a gateway without its state.

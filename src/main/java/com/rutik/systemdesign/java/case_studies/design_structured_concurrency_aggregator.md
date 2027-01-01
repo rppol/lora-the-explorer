@@ -596,12 +596,11 @@ in a servlet filter, then — three method calls later, inside the aggregator �
 because the binding was still active on the call stack at fork time. The actual bug appeared
 when a later refactor moved the fork calls onto a *separate* virtual thread submitted via a
 raw `Executors.newVirtualThreadPerTaskExecutor().submit(...)` for one "fire-and-forget" audit
-write — outside any scope, and critically outside the `ScopedValue.where(...).run(...)`
-call's dynamic extent, because the submission returned immediately and the binding had
-already unwound by the time the submitted task ran. `TENANT.get()` there threw
-`NoSuchElementException`. **Lesson:** `ScopedValue` bindings are scoped to the *call*, not to
-"the request" as a concept — anything that outlives the `run()` call, including a detached
-`submit()`, needs the binding re-established explicitly at its own entry point.
+write — outside any scope. A thread started that way inherits no `ScopedValue` binding, even
+while `run()` is still active: only `StructuredTaskScope.fork()` passes bindings on.
+`TENANT.get()` there threw `NoSuchElementException`. **Lesson:** `ScopedValue` bindings are
+scoped to the *call*, not to "the request" as a concept — a detached `submit()` needs the
+binding re-established explicitly at its own entry point.
 
 **War story 6 — a hedge that raced against itself instead of a real alternative.** A team
 implementing §4.3's hedged-read pattern pointed both forked `Callable`s at the same replica

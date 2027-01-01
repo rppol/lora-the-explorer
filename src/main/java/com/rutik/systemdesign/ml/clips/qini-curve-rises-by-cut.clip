@@ -1,0 +1,107 @@
+# Qini curve: how do you score an offer model without true answers?
+writer ml-z2
+page ml/case_studies/design_churn_prediction.md
+stage 36 40 10
+example 0 16 12 8 6 4 2 1 3 the customers of this small drawing and the ones who left
+h1 text 7.3,6.2 "got the offer"
+h2 text 25.3,6.2 "no offer"
+bx cells 7.3,9.6 grey "_" side=120 tall=48
+by cells 25.3,9.6 grey "_" side=120 tall=48
+c0 dot 2.6,3 gold
+c1 dot 4.7,3 grey
+c2 dot 6.7,3 gold
+c3 dot 8.8,3 grey
+c4 dot 10.8,3 gold
+c5 dot 12.8,3 grey
+c6 dot 14.9,3 gold
+c7 dot 16.9,3 grey
+c8 dot 19.0,3 gold
+c9 dot 21.1,3 grey
+c10 dot 23.1,3 gold
+c11 dot 25.1,3 grey
+c12 dot 27.2,3 gold
+c13 dot 29.2,3 grey
+c14 dot 31.3,3 gold
+c15 dot 33.3,3 grey
+l1 text 7.3,13.6 left ""
+l2 text 25.3,13.6 left ""
+P plot 18,25.5 w=300 h=150 x=0..1 y=0..2000 "share of the list, from the top" "saves"
+rl curve P grey hidden "0,0 1,1269"
+q1 curve P purple hidden "0,0 0.1,856"
+q2 curve P purple hidden "0.1,856 0.2,1230 0.3,1436"
+q3 curve P purple hidden "0.3,1436 0.4,1574 0.5,1609 0.6,1685 0.7,1693 0.8,1699 0.9,1671 1,1269"
+p1 dot P:.1,856 purple hidden "856"
+p2 dot P:.3,1436 purple hidden "1436"
+r1 text 1.1,36.6 left "customers in the model's order, a coin chose the offers"
+r2 text 1.1,38.6 left ""
+
+> The model sorts the customers. A coin gave half of them an offer: the gold ones.
+quote some customers got the offer, some did not, assigned by coin flip
+example 16 8 the customers of this drawing, half gold
+expect 8 c0+c2+c4+c6+c8+c10+c12+c14 gold
+
+> Cut off the top of the list, and split it: with an offer and without.
+quote The Qini curve ranks that test set by a model's score and, at each cut
+set r1 "the first 8 of the list, split into two boxes"
+move c0 4.0,8.6
+move c1 22.0,8.6
+move c2 6.2,8.6
+move c3 24.2,8.6
+move c4 8.4,8.6
+move c5 26.4,8.6
+move c6 10.6,8.6
+move c7 28.6,8.6
+
+> Count who left. Fewer left with the offer. The difference is the saves.
+quote control churners scaled to the treated count, minus treated churners
+paint c0 red
+paint c1+c3 red
+then set l1 "1 of 4 left"
+set l2 "2 of 4 left"
+set r2 "red: left. Saves in this toy: 2 - 1 = 1"
+
+> On the page's simulated test set, the top tenth gives 856 saves.
+quote uplift: saves@10%= 856 saves@30%= 1436 qini= 774.4
+trace q1
+then show p1
+
+> The cut moves down. 4 more drop into the boxes, and the saves go up.
+quote at each cut, estimates incremental saves
+math 4 - 2 = 2
+set r1 "the cut moved down: 12 of the 16 in the boxes"
+set l1 ""
+set l2 ""
+set r2 "red: left"
+move c8 4.0,10.6
+move c9 22.0,10.6
+move c10 6.2,10.6
+move c11 24.2,10.6
+then paint c8+c9+c11 red
+set l1 "2 of 6 left"
+set l2 "4 of 6 left"
+set r2 "red: left. Saves in this toy: 4 - 2 = 2"
+then trace q2
+then show p2
+
+> At the end are people whom the offer drives away: the curve falls.
+quote for whom the offer *raises* churn
+math 4 - 3 = 1
+set r1 "the whole list: all 16 in the boxes"
+set l1 ""
+set l2 ""
+set r2 "red: left"
+move c12 8.4,10.6
+move c13 26.4,10.6
+move c14 10.6,10.6
+move c15 28.6,10.6
+then paint c12 red
+set l1 "3 of 8 left"
+set l2 "4 of 8 left"
+set r2 "red: left. Saves in this toy: 4 - 3 = 1"
+then trace q3
+
+> A random order gives the straight line. The area between is the order's worth.
+quote The Qini curve ranks that test set by a model's score
+quote Area between the model's curve and the straight random-targeting line.
+trace rl
+set r2 "grey: random order. Area between: the Qini score"

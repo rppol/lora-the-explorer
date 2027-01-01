@@ -457,6 +457,8 @@ stateDiagram-v2
 
 Each level arms a durable timer before advancing; an ack at any level cancels every outstanding timer and moves straight to Acknowledged, while three straight misses over 15 minutes reach the manager and the incident-wide broadcast.
 
+<!-- clip late-ack-beats-the-timer -->
+
 ```go
 // Escalation step evaluation. Timers persisted in a durable store (e.g. Temporal
 // workflow or SQS delayed messages) so an engine restart never drops a timer.

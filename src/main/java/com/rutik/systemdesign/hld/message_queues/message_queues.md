@@ -559,6 +559,8 @@ That asymmetry is the whole reason for the `expected_consumers * 2` rule. Adding
 
 The uneven 2/1/1 split is the second lesson: pick `P` as a multiple of the consumer counts you expect, or one consumer permanently carries double the load and sets your lag.
 
+<!-- clip more-consumers-than-partitions -->
+
 ---
 
 ### Message Ordering
@@ -1331,6 +1333,8 @@ That last block is the useful habit: lag is an integral, so dividing observed la
 3. **5 KB events crushing the network** — Broken: producers embedded the full ride object (driver profile, route polyline, fare breakdown) in every event. At 5,000 events/sec x 5 KB the topic pushed 25 MB/s of produce traffic, tripled to 75 MB/s of writes by RF=3 and multiplied again by four consumer groups reading it — roughly 175 MB/s of cluster traffic for a payload almost no consumer needed. Fix: events now carry only deltas (~400 bytes); consumers fetch full state from the ride-service REST API when needed. Network use dropped 12x.
 
 4. **`acks=1` and a broker crash** — Broken: in early deployment, producers used `acks=1` (leader-only ack) for "performance." A broker crashed before replicating a batch of 800 payment events; those events were lost permanently. Fix: switched all payment-critical topics to `acks=all` + `min.insync.replicas=2`. p99 latency rose by 8 ms — acceptable for durability.
+
+<!-- clip retry-overtakes-the-next-message -->
 
 ### Interview Discussion Points
 

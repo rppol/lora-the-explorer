@@ -1,0 +1,141 @@
+# Feedback loops: how does a small gap in job ads grow?
+writer ml-z2
+page ml/case_studies/cross_cutting/responsible_ai_fairness_and_explainability.md
+stage 36 33.5 10
+example 0 1 2 3 the counts at start and the model versions here
+example 10 8 6 4 5 3 2 the ads shown and the applications of each round in this drawing
+M server 18,3.5 beside "model" "version 1"
+A user 5,11 h=34
+B user 31,11 orange h=34
+gA text 5,14.6 "men"
+gB text 31,14.6 "women"
+sa bar 10,16.5 blue w=90 0 "ads" ""
+sb bar 26,16.5 orange w=90 0 "ads" ""
+tr text 18,23 "training data: applications"
+a0 dot 5,11 blue hidden
+a1 dot 5,11 blue hidden
+a2 dot 5,11 blue hidden
+a3 dot 5,11 blue hidden
+a4 dot 5,11 blue hidden
+b0 dot 31,11 orange hidden
+b1 dot 31,11 orange hidden
+b2 dot 31,11 orange hidden
+b3 dot 31,11 orange hidden
+wo text 26,19.6 hidden "the round before: 6"
+ca value 7,28.5 blue "0"
+cb value 29,28.5 orange "0"
+r1 text 1.1,32.5 left "in this example, 10 ads is the full share"
+
+> A model shows job ads to two groups. Women get a few less.
+quote a job recommendation model that shows fewer software engineering jobs to women
+send M A+B "ads"
+then fill sa 1
+fill sb 8/10
+set sa "10"
+set sb "8"
+
+> Only a person who sees an ad can apply. Their applications become data.
+quote women apply to fewer software engineering roles
+show a0
+show a1
+show a2
+show a3
+show a4
+show b0
+show b1
+show b2
+show b3
+then
+move a0 3,26
+move a1 5,26
+move a2 7,26
+move a3 9,26
+move a4 11,26
+move b0 25,26
+move b1 27,26
+move b2 29,26
+move b3 31,26
+then set ca "5"
+set cb "4"
+expect 5 a0+a1+a2+a3+a4 blue
+expect 4 b0+b1+b2+b3 orange
+
+> The next model learns from this: less data from women, so fewer ads to them.
+quote fewer women in the training data for the next model version
+send tr M
+then set M "version 2"
+then send M A+B "ads"
+then fill sb 6/10
+set sb "6"
+
+> The gap is wider, and so fewer women can apply again.
+quote model further reduces software engineering recommendations to women
+hide a0+a1+a2+a3+a4+b0+b1+b2+b3
+set ca "0"
+set cb "0"
+move a0 5,11
+move a1 5,11
+move a2 5,11
+move a3 5,11
+move a4 5,11
+move b0 31,11
+move b1 31,11
+move b2 31,11
+then show a0+a1+a2+a3+a4+b0+b1+b2
+then
+move a0 3,26
+move a1 5,26
+move a2 7,26
+move a3 9,26
+move a4 11,26
+move b0 25,26
+move b1 27,26
+move b2 29,26
+then set ca "5"
+set cb "3"
+
+> One fix: show a small share of ads against the model's choice.
+quote add counterfactual data (exploration budget
+hide a0+a1+a2+a3+a4+b0+b1+b2
+set ca "0"
+set cb "0"
+set r1 "teal: 2 extra ads, outside the model's choice"
+then send M B teal
+then fill sb 8/10
+set sb "8"
+
+> More women apply. Version 3 learns from that, and the gap stops growing.
+quote collect feedback
+move a0 5,11
+move a1 5,11
+move a2 5,11
+move a3 5,11
+move a4 5,11
+move b0 31,11
+move b1 31,11
+move b2 31,11
+move b3 31,11
+then show a0+a1+a2+a3+a4+b0+b1+b2+b3
+then
+move a0 3,26
+move a1 5,26
+move a2 7,26
+move a3 9,26
+move a4 11,26
+move b0 25,26
+move b1 27,26
+move b2 29,26
+move b3 31,26
+then set ca "5"
+set cb "4"
+then send tr M
+set r1 ""
+fill sb 6/10
+set sb "6"
+then set M "version 3"
+then send M A+B "ads"
+then send M B teal
+then fill sb 8/10
+set sb "8"
+show wo
+set r1 "version 3: 6 ads of its own and 2 extra ones"

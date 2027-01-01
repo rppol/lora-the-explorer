@@ -1,0 +1,75 @@
+# Why do old dashboards turn slow over days?
+writer devops-z3
+page devops/case_studies/design_observability_platform.md
+stage 3.6 40 10
+i server 2.3,4 blue h=30 "ingest"
+k gear 1,20 purple h=30 "compactor"
+B cells 2.3,28 green "_ _" side=60 tall=34
+S cells 2.3,12 orange "_ _ _ _ _ _ _ _" side=34 tall=26
+q user 3.5,20 gold h=30 "query"
+t value 3.5,32 grey "1.2 s"
+c text 2.3,36 ""
+lg text 0.6,39 left "top small, bottom big. gold: opened, red: slow"
+example 8 eight drawn small blocks stand for thousands
+paint S[2..7] grey
+example 2 big blocks and two small ones
+example 4 blocks opened in this drawing
+example 5 a value on the way up
+example 10 eight small plus two big blocks
+
+> New small blocks arrive in storage. The compactor joins them into big ones.
+quote compactor merges and deduplicates blocks already sitting in S3
+send i S[0]+S[1]
+then send S[0]+S[1] k purple
+then send k B purple
+then paint S[0..1] grey
+then paint S[0..1] orange
+
+> A query opens the 2 big blocks and the 2 small ones: 1.2 s.
+quote dashboard p99 from 1.2s
+send q B+S
+then paint B+S[0..1] gold
+set c "4 blocks opened"
+
+> Now blocks arrive faster than the compactor joins them. They pile up.
+quote Blocks accumulated un-compacted in S3
+set c ""
+paint B green
+paint S[0..1] orange
+send i S[2]+S[3]+S[4]
+then paint S[2..4] orange
+then send i S[5]+S[6]+S[7]
+then paint S[5..7] orange
+expect 8 S orange
+
+> The same query has to open every one of them: 9 s, for three days.
+quote thousands of small blocks
+quote dashboard p99 from 1.2s to 9s for three days
+send q B
+then paint B gold
+set t "5 s"
+then send q S
+then paint S gold
+set t "9 s"
+paint t red
+then set c "10 blocks opened, three days long"
+
+> The compactor is scaled up. It joins the pile into a big block.
+quote until the compactor was scaled and split-and-merge enabled
+set c ""
+paint B green
+paint S orange
+name k "compactors"
+then send S[0]+S[1] k purple
+then send k B purple
+then paint S grey
+set S[0] ""
+
+> The query opens few blocks again and is fast. Watch the compactor's lag.
+quote is a first-class alert
+send q B
+then paint B gold
+set t "1.2 s"
+paint t green
+then set c "alert on compactor lag (before: 9 s)"
+expect 2 B gold

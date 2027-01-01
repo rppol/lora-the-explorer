@@ -141,6 +141,8 @@ flowchart LR
   // Accessing seg after close() throws IllegalStateException
 ```
 
+<!-- clip close-the-arena-and-every-segment-dies -->
+
 ---
 
 ## 6. How It Works — Detailed Mechanics
@@ -390,6 +392,8 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
+<!-- clip c-sort-calls-back-into-java -->
+
 ### 6.7 Replacing sun.misc.Unsafe
 
 ```java
@@ -570,9 +574,12 @@ The `3` in `paddingLayout(3)` is not a magic constant — it is `(-1) mod 4`. If
 
 Trailing padding is the term most often forgotten, because it changes nothing
 about where any single field lives. It only shows up when the struct is put in
-an array: the stride is `sizeof`, not the sum of the field sizes, so an omitted
-trailing pad makes element 1 onward land at the wrong address while element 0
-reads perfectly.
+an array: the stride is `sizeof`, not the sum of the field sizes, so a stride
+added up by hand without it places later elements too early while element 0
+reads perfectly. `sequenceLayout` refuses such an element, a misaligned read
+throws, and a read that happens to be aligned returns wrong bytes.
+
+<!-- clip stride-short-by-the-tail-pad -->
 
 ### Pitfall 4: Capturing JVM heap objects in a MemorySegment
 You cannot obtain a stable `MemorySegment` address for a heap object because the GC may move it. `MemorySegment.ofArray()` wraps a heap array but the address is only stable inside a native call with `Linker.Option.critical()` or `synchronized`-like pinning. For heap-to-native copies, always copy the data into an off-heap segment first.

@@ -1,0 +1,60 @@
+# Scatter-gather: the slowest shard sets the wait
+writer hld-z2
+page hld/database_sharding/database_sharding.md
+stage 4 32 10
+P user 1,11 orange h=30 beside "client" ""
+R cells 2.5,2.6 grey "_ _ _ _" side=46 tall=30 below "rows held in the app"
+H server 2.5,11 purple h=36 "app" ""
+A database 1,22 blue h=36 "shard 1" ""
+B database 2,22 blue h=36 "shard 2" ""
+C database 3,22 blue h=36 "shard 3" ""
+D database 4,22 blue h=36 "shard 4" ""
+l text 2.5,27.4 ""
+m text 2.5,30 ""
+example 10 12 80 15 the time of each shard in this example, in milliseconds
+example 7 the number of the user that is looked up
+example 1 2 3 4 the names of the shards
+
+> A query with the shard key, user 7, goes to one shard. One answer comes back.
+quote the application layer
+send H B "user 7"
+then send B H "rows" green
+
+> With no key, the app sends the query to all four shards at the same time.
+quote send the query to all relevant shards in parallel
+send H A+B+C+D ""
+expect 4 A+B+C+D blue
+
+> Three answers come back fast and wait in the app. Shard 3 is still busy.
+quote total latency is bounded by the slowest shard, not the sum of all four
+paint C orange
+set C "busy"
+send A H "rows" green
+then set R[0] "1"
+paint R[0] green
+send B H "rows" green
+then set R[1] "2"
+paint R[1] green
+send D H "rows" green
+then set R[3] "4"
+paint R[3] green
+set A "10 ms"
+set B "12 ms"
+set D "15 ms"
+set l "the app cannot sort yet"
+expect 3 R green
+
+> Shard 3 answers after 80 ms. The wait is the longest of the four, not their sum.
+quote flatten + sort by created_at
+quote Latency is max(shard latencies), not sum.
+quote But all shards are loaded simultaneously.
+math 10 + 12 + 80 + 15 = 117
+send C H "rows" green
+then set R[2] "3"
+paint R[2] green
+set C "80 ms"
+then send H P "sorted" green
+then set l "sum of all four would be 117 ms"
+set m "the query waited 80 ms, and all 4 shards worked"
+expect 4 R green
+expect 1 C orange

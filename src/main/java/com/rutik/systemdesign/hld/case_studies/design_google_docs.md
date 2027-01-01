@@ -814,6 +814,8 @@ Both branches fire on the same pair of concurrent operations — but they encode
 
 **Fix**: Pick one answer and implement both halves of it. The rule adopted was **"concurrently inserted text is never swallowed by a concurrent delete"** — the insert clamps to the start of the deleted range (which `transformInsertDelete` already did), and the delete therefore has to **split into two ranges**, one covering the characters before the insertion point and one covering the characters after it. That is why `transform()` in §4.1 returns a `List<Operation>` rather than a single operation: this one case genuinely produces two. With both halves in place, `apply(delete, then clamped insert)` and `apply(insert, then split delete)` produce the identical document `"...quick NEWWORD jumps..."`.
 
+<!-- clip typed-inside-a-deleted-word -->
+
 The lasting fix was organizational, not just code: a **regression-test suite of "operation pairs"** was built, exhaustively covering every `(insert/insert, insert/delete, delete/insert, delete/delete)` combination at every relevant position relationship (before, after, at-start, at-end, fully-overlapping, partially-overlapping), asserting that `apply(apply(base, opA), transform(opB, opA))` equals `apply(apply(base, opB), transform(opA, opB))` for every pair — i.e., **convergence is checked as a property, not just spot-tested with a few hand-picked examples**.
 
 ### War Story 2: WebSocket Reconnect Storm After Deploy (Broken -> Fixed)

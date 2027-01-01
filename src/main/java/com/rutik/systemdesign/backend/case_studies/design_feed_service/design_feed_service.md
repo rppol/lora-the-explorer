@@ -453,6 +453,8 @@ depth and stable across concurrent inserts.
 in the same millisecond both have score `1755000000123`, and an exclusive `cursor - 1` bound will
 skip one of them silently. Use a cursor with both the timestamp and member ID, and resume within ties in the sorted set member order. A full Snowflake-style ID can lose precision as a Redis score.
 
+<!-- clip same-moment-post-falls-off-the-page -->
+
 ### 4.5 Post Detail Hydration
 
 The feed ZSet stores only post IDs. The feed service hydrates post details (text, author, media) in

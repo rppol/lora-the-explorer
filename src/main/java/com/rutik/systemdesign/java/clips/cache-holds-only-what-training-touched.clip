@@ -1,0 +1,90 @@
+# AOT cache: why did a training run on an empty database gain so little?
+writer java-z1
+page java/aot_startup_and_class_data_sharing/aot_startup_and_class_data_sharing.md
+stage 36 42 10
+jt text 2,2 left "classes in the jars"
+J cells 18,5.5 blue "web rows" side=150 tall=32
+jb text 25.5,2 "about 400 classes"
+C cells 18,15.5 purple "... ..." side=150 tall=32
+ct text 10.5,18.8 "AOT cache"
+D database 6,23.5 grey h=34 beside "database" "0 rows"
+u users 31,23.5 blue h=28
+un text 31,26.3 "requests"
+ut text 31,19.8 ""
+mt text 2,28.5 left "classes loaded in the app"
+M cells 18,31.5 grey "... ..." side=150 tall=32
+q dot 31,28.8 blue hidden
+d dot 25.5,5.5 blue hidden
+t1 text 2,37 left ""
+t2 text 2,39.5 left ""
+example 0 an empty database has no rows
+
+> A training run starts the app. Each class it uses goes into the cache.
+quote The cache contains what the training run touched, and a health check touches almost nothing.
+send J[0] C[0] "used"
+then set C[0] "web"
+paint C[0] purple
+
+> The database is empty: no row comes back, so no row class is ever used.
+quote because with zero rows, no result set was ever mapped
+send u D "read?"
+then send D u "0 rows" grey
+then paint J[1] orange
+set t1 "orange: never used, so not in the cache"
+
+> In production the cache comes over in one piece, with no row classes in it.
+quote In production, the first real request loaded the Hibernate result-set mapping machinery
+set D "real rows"
+send C M "in one piece" green
+then set M[0] "web"
+paint M[0] green
+set t1 ""
+paint J[1] blue
+
+> The first real request needs rows. Their classes are not loaded, so it waits.
+quote the first real request loaded the Hibernate result-set mapping machinery
+show q from u
+then move q 25.5,35.4
+then paint q orange
+set ut "waits"
+
+> About 400 classes now come out of the jars. Gain: 11%, not the expected 45%.
+quote roughly 400 classes the training run had never touched
+quote Time-to-first-request improved by only 11% against an expected ~45%.
+show d from J[1]
+then move d M[1]
+then hide d
+set M[1] "rows"
+paint M[1] blue
+then paint q blue
+set ut ""
+then move q 31,28.8
+then hide q
+set t1 "first request: only 11% faster"
+
+> Train again, with seeded data: one read and one write. Row classes are used.
+quote the training harness was changed to execute one representative read and one representative write against seeded data
+set M[0..1] "..."
+paint M[0..1] grey
+set D "seeded rows"
+set t1 ""
+then send u D "read, write"
+then send D u "rows" green
+then send J[1] C[1] "used"
+then set C[1] "rows"
+paint C[1] purple
+
+> Now all comes in one piece, and the first request runs through: 43% faster.
+quote The improvement went to 43%.
+set D "real rows"
+send C M "in one piece" green
+then set M[0] "web"
+set M[1] "rows"
+paint M[0..1] green
+then show q from u
+then move q 25.5,35.4
+then paint q green
+then move q 31,28.8
+then hide q
+set t1 "first request: 43% faster"
+set t2 "empty database: 11% faster"

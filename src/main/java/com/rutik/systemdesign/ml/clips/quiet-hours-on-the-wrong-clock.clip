@@ -1,0 +1,79 @@
+# Quiet hours on the server clock: who gets woken?
+writer ml-z4
+page ml/case_studies/design_notification_ranking.md
+stage 36 40 10
+example 0 3.5 8 13.5 14 22 24 marks of the clock in hours
+P plot 18,15 w=300 h=210 x=0..24 y=0..6 "" ""
+u0 text P:0,-0.35 "0"
+u8 text P:8,-0.35 "8"
+u22 text P:22,-0.35 "22"
+s text P:12,5.8 "server clock (UTC)"
+sm text P:12,3.8 "Mumbai clock"
+sl text P:20,1.8 "Los Angeles clock"
+ma curve P grey "0,3.0 8,3.0"
+mb curve P grey "22,3.0 24,3.0"
+la curve P grey "0,1.0 8,1.0"
+lb curve P grey "22,1.0 24,1.0"
+us curve P red hidden "0,4.6 8,4.6"
+us2 curve P red hidden "22,4.6 24,4.6"
+mr curve P red hidden "3.5,2.6 13.5,2.6"
+lr curve P red hidden "14,0.6 24,0.6"
+f1 curve P red hidden "0,2.6 8,2.6"
+f2 curve P red hidden "22,2.6 24,2.6"
+g1 curve P red hidden "0,0.6 8,0.6"
+g2 curve P red hidden "22,0.6 24,0.6"
+ph bell 31,31 grey h=28
+pht text 31,34 ""
+d dot P:20,5.4 gold hidden
+d2 dot P:1.5,3.4 gold hidden
+r1 text 14,31 ""
+r2 text 14,34 ""
+l1 text 18,37 "grey: night 22-8 there, red: no sending"
+l2 text 18,39 ""
+
+> The server blocks messages from 22 to 8 on its own clock, UTC.
+quote quiet hours checked against the server clock
+quote A 22:00-08:00 window in
+then trace us+us2
+
+> In Mumbai the night is also 22 to 8, but the block lies on 3:30 to 13:30.
+quote UTC is 03:30-13:30 in Mumbai
+math 3 + 30 / 60 = 3.5
+math 13 + 30 / 60 = 13.5
+trace ma+mb
+then trace mr
+
+> In Los Angeles it lies on 14 to 0: the whole afternoon and evening.
+quote 14:00-00:00 in Los Angeles in December
+trace la+lb
+then trace lr
+
+> At 20:00 UTC a message goes out. In Mumbai it is 1:30, and the phone rings.
+quote allows a send to a user in Kolkata at 01:30 local time
+quote now = datetime(2026, 12, 6, 20, 0
+math 20 + 5.5 - 24 = 1.5
+show d
+then move d P:20,5.0
+then hide d
+show d2
+then send d2 ph "1:30" red
+then paint ph red
+set pht "rings at night"
+
+> Start again. Each city gets a block from 22 to 8 on its own clock.
+quote FIX: convert to the user's own zone first
+hide us+us2+mr+lr+d2
+paint ph grey
+set pht ""
+trace f1+f2+g1+g2
+set s "server clock (UTC): no block of its own"
+
+> The same message now runs into the Mumbai night and waits for the morning.
+quote the fixed check blocks it
+show d2
+then set r1 "1:30: held"
+then move d2 P:8,3.4
+then set r1 "8:00: sent"
+then send d2 ph "8:00" green
+then set pht "rings by day"
+set r2 "before: rang at 1:30"

@@ -1,0 +1,96 @@
+# Async commit: how can a paid transfer vanish?
+writer database-z2
+page database/logging_recovery_and_checkpointing/logging_recovery_and_checkpointing.md
+stage 36 36 10
+example 0 1 2 3 4 5 150 five transfers, and a crash 150 ms after a flush
+U user 4,3.5 blue h=28 "" ""
+Un text 4,6.2 "app"
+A cells 21,3.5 grey "_ _ _ _ _" side=38 tall=24
+at text 21,1.2 "answers the app got"
+P server 4,13 purple h=28 "" ""
+Pn text 4,15.7 "server"
+M cells 21,13 grey "_ _ _ _ _" side=38 tall=24
+mt text 23,15.9 "log in memory"
+D cells 21,24 grey "_ _ _ _ _" side=38 tall=24
+dt text 21,27 "log on disk"
+T bar 21,29.8 gold w=130 0 "since flush" "0 ms"
+n text 18,32.4 ""
+g text 18,34.6 "orange: ok, only in memory. green: on disk"
+
+> With async commit the server says ok while the log is still only in memory.
+quote PostgreSQL acknowledges a commit before its WAL is flushed
+send A[0] M[0]
+then set M[0] "1"
+paint M[0] orange
+then send M[0] A[0] "ok" green
+then set A[0] "ok"
+paint A[0] orange
+then send A[1] M[1]
+then set M[1] "2"
+paint M[1] orange
+then send M[1] A[1] "ok" green
+then set A[1] "ok"
+paint A[1] orange
+
+> A log writer flushes about each 200 ms. Now 1 and 2 are on disk.
+quote wal_writer_delay = 200ms
+fill T 1
+set T "200 ms"
+then send M[0] D[0]
+send M[1] D[1]
+then set D[0] "1"
+set D[1] "2"
+paint D[0..1] green
+paint M[0..1] green
+paint A[0..1] green
+fill T 0
+set T "0 ms"
+
+> Transfers 3, 4 and 5 get their ok at once. The next flush has not run.
+quote up to 3 x `wal_writer_delay` (600 ms by default) of acked commits
+send A[2] M[2]
+then set M[2] "3"
+paint M[2] orange
+then send M[2] A[2] "ok" green
+then set A[2] "ok"
+paint A[2] orange
+then send A[3] M[3]
+then set M[3] "4"
+paint M[3] orange
+then send M[3] A[3] "ok" green
+then set A[3] "ok"
+paint A[3] orange
+then send A[4] M[4]
+then set M[4] "5"
+paint M[4] orange
+then send M[4] A[4] "ok" green
+then set A[4] "ok"
+paint A[4] orange
+fill T 3/4
+set T "150 ms"
+expect 3 M orange
+
+> The server crashes before the next flush. All of its memory is gone.
+quote A kernel panic later drops 400 ms of acknowledged transfers
+fail P
+then set M[0..4] ""
+paint M[0..4] grey
+
+> After the restart the disk gives back 1 and 2. It has nothing of 3, 4 and 5.
+quote those transactions look as if they aborted
+heal P purple
+fill T 0
+set T "0 ms"
+then send D[0] M[0]
+send D[1] M[1]
+then set M[0] "1"
+set M[1] "2"
+paint M[0..1] green
+
+> The app had an ok for 3, 4 and 5. By default up to 600 ms can go this way.
+quote 600 ms by default
+paint A[2..4] red
+set n "lost: 3 transfers that had an ok"
+set g "red: ok was said, the data is gone"
+expect 3 A red "ok"
+expect 2 D green

@@ -1,0 +1,71 @@
+# Log compaction: keep the last value of each key
+writer hld-z5
+page hld/case_studies/design_distributed_message_queue.md
+stage 36 31 10
+a cells 3,8 blue "A1" side=44 tall=30
+b cells 8,8 green "B1" side=44 tall=30
+c cells 13,8 blue "A2" side=44 tall=30
+d cells 18,8 gold "C1" side=44 tall=30
+e cells 23,8 blue "A3" side=44 tall=30
+f cells 28,8 green "B2" side=44 tall=30
+g cells 33,8 gold hidden "C2" side=44 tall=30
+n0 text 3,5 "0"
+n1 text 8,5 "1"
+n2 text 13,5 "2"
+n3 text 18,5 "3"
+n4 text 23,5 "4"
+n5 text 28,5 "5"
+n6 text 33,5 hidden "6"
+o text 15.5,2.4 ""
+w text 33,2.4 ""
+m mark a[0] orange hidden "cleaner"
+R laptop 25.5,22 purple hidden h=28
+Rn text 25.5,24.3 hidden "reader"
+got text 18,27 ""
+z text 18,29.4 ""
+example 0 1 2 3 4 5 6 the records and their numbers are an example
+
+> A log holds records. A1 means key A, value 1. Each record has a number.
+quote Every record within a partition has a monotonically increasing **offset**
+quote each partition is an independent, **append-only, ordered log** of records
+expect 2 d+n3
+
+> A new record goes to the end of the log.
+quote appending to the tail of a file
+show g+n6
+set w "newest"
+
+> A cleaner works on the older part. It reads it from left to right.
+quote a background **cleaner thread** that periodically rewrites a partition's older segments
+set o "older part"
+show m
+then move m b[0]
+then move m c[0]
+then move m d[0]
+then move m e[0]
+then move m f[0]
+
+> A1, B1, A2 go: the older part has a newer value. C2 is not in it, so C1 stays.
+quote containing only each key's most recent value as of that rewrite
+hide m
+paint a+b+c red
+then move a 3,17
+move b 8,17
+move c 13,17
+then hide a+b+c
+hide n0+n1+n2
+quote retains only the **latest record per key**
+then set o "the log now starts at 3"
+expect 3 d+e+f
+
+> A reader starts at number 3. The last value it gets for each key is right.
+quote A consumer reading the clean portion sees one value per key
+set o ""
+show R+Rn
+then send d R "C1" gold
+then send e R "A3" blue
+then send f R "B2" green
+then send g R "C2" gold
+then set got "A is 3, B is 2, C is 2"
+then set z "the last value of each key survives"
+paint z green

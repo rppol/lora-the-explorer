@@ -445,6 +445,8 @@ does not run on it: no `@Transactional`, `@Cacheable`, `@Retryable`, or method-s
 proxy wraps a `@TestBean` or `@MockitoBean` replacement. `@MockitoSpyBean` wraps the original
 bean before proxy creation, so its spy still sits behind the AOP proxy.
 
+<!-- clip fake-bean-gets-no-proxy -->
+
 ### RestTestClient with RANDOM_PORT, end to end
 
 ```java

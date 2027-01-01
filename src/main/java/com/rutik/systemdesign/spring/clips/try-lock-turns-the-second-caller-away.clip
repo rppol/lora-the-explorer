@@ -1,0 +1,114 @@
+# Why does a retry storm on one key stall every other payment?
+writer spring-z2
+page spring/case_studies/design_idempotent_payment_api.md
+stage 36 37 10
+u user 4,5 blue h=28
+uL text 4,6.1 "client"
+v user 4,29 blue h=28
+vL text 4,30.1 "other buyer"
+S server 31,5 purple h=34
+SL text 31,6.4 "provider"
+SL1 text 31,8.0 "slow"
+K cells 14,8 grey "_ _" side=70 tall=26 "locks, one for each key"
+P cells 18,19 grey "_ _ _ _" side=50 tall=30 below "pool: 4 connections"
+a value 4,11 gold hidden "pay A"
+r1 value 4,11 gold hidden "retry"
+r2 value 4,11 gold hidden "retry"
+r3 value 4,11 gold hidden "retry"
+b value 13,29 blue hidden "pay B"
+n text 18,25 ""
+o1 text 1.2,32.6 left ""
+lg text 1.2,34.4 left "gold: holds the lock or works, red: stuck or refused"
+lg2 text 1.2,36.2 left "green: paid. A and B are idempotency keys"
+set K[0] "A: free"
+set K[1] "B: free"
+example 4 four connections keep the picture small
+example 1 2 3 the retries are counted one by one
+
+> A payment takes a connection and the lock for key A. Then it calls the provider.
+quote advisory lock on (client_id, key)
+quote waiting on a slow payment provider
+show a
+then move a P[0]
+then send P[0] K[0] "lock"
+then set K[0] "A: held"
+paint K[0] gold
+then send P[0] S "charge"
+
+> The provider is slow. 200 ms later the client sends the same payment again.
+quote the same idempotency key resubmitted every 200 ms
+quote provider P99 hit 1.4s
+set n "200 ms later"
+show r1
+
+> The retry takes a connection too. Then it waits for the lock: it is stuck.
+quote Each retry blocked on the advisory lock rather than failing fast
+set n ""
+move r1 P[1]
+then send P[1] K[0] "wait" red
+then paint r1 red
+
+> 2 more retries do the same. All 4 connections are taken, and 3 only wait.
+quote the connection pool filled with threads waiting on `pg_advisory_xact_lock`
+show r2
+then move r2 P[2]
+then send P[2] K[0] "wait" red
+then paint r2 red
+then show r3
+then move r3 P[3]
+then send P[3] K[0] "wait" red
+then paint r3 red
+expect 3 r1+r2+r3 red
+
+> Another buyer pays with key B. No connection is free, so the payment fails.
+quote unrelated payments (different clients, different keys) started failing
+show b
+then move b 18,29
+then paint b red
+set n "no free connection: timeout"
+then set o1 "blocking lock: payment B fails"
+
+> Start again with a try lock. The retry asks, hears no, gets 409 and leaves.
+quote returns immediately instead of blocking
+quote HttpStatus.CONFLICT
+hide r1+r2+r3+b
+set n ""
+move r1 4,11
+paint r1 gold
+move b 13,29
+paint b blue
+then show r1
+then move r1 P[1]
+then send P[1] K[0] "try?"
+then send K[0] P[1] "no" red
+then paint r1 red
+then move r1 4,11
+set n "409: retry later"
+
+> Payment B finds a free connection and its own free lock, and calls the provider.
+quote returning 409 immediately to a retry
+hide r1
+set n ""
+show b
+then move b P[1]
+then send P[1] K[1] "try?"
+then set K[1] "B: held"
+paint K[1] gold
+paint b gold
+then send P[1] S "charge"
+
+> The provider answers both payments, and both are paid.
+quote HikariCP timed out
+send S P[0] "ok" green
+send S P[1] "ok" green
+then paint a+b green
+
+> Both commit and give their connections back. No retry ever held one to wait.
+quote returns immediately instead of blocking
+move a 4,11
+move b 13,29
+set K[0] "A: free"
+set K[1] "B: free"
+paint K[0]+K[1] grey
+then set o1 "try lock: B pays. Blocking lock: B failed"
+expect 2 a+b green

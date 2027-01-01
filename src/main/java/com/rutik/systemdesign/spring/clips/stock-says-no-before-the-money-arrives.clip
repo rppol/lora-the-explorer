@@ -1,0 +1,74 @@
+# The order failed, and then the payment succeeds. Who returns the money?
+writer spring-z1
+page spring/case_studies/design_event_driven_microservice.md
+stage 36 32 10
+ot text 18,1.6 "order service"
+pt text 5,13.4 "payment"
+st text 31,14 "stock"
+O cells 18,6 grey "PENDING" side=120 tall=40
+P cells 5,18 grey "_" side=80 tall=72
+S cells 31,18 grey "_" side=80 tall=50
+C cells 16,18 grey "card" side=70 tall=30
+cd text 16,22.6 "card: not charged"
+a value 18,6 blue hidden "order"
+b value 18,6 blue hidden "order"
+x value 31,18 red hidden "no item"
+ok value 5,16.2 green hidden "paid"
+rf value 18,6 purple hidden "refund"
+m value 16,18 gold hidden "money"
+lg text 1.2,26 left "blue: a request, red: failed, gold: the money"
+lg2 text 1.2,28 left "green: payment done, purple: a refund request"
+r text 1.2,30.4 left ""
+
+> An order sends one message to payment and one to stock, at the same time.
+quote inventory.failed came first
+show a+b
+then move a 5,18
+move b 31,18
+expect 2 a+b blue
+
+> Stock is quick: no item is left. It reports the failure.
+quote inventory.failed
+hide b
+show x
+then move x 18,10
+expect 1 x red
+
+> The order is marked FAILED, while payment still works.
+quote order.getStatus() == OrderStatus.FAILED
+set O[0] "FAILED"
+paint O[0] red
+hide x
+expect 1 O red
+
+> Payment is slow: it charges the card and only now reports success.
+quote the customer is charged now, so give the money back
+hide a
+show m
+then move m 5,19.8
+then set cd "card: charged"
+then show ok
+then move ok 18,10
+expect 1 ok green
+
+> The order failed already. With no rule for this, the money would stay taken.
+quote if (order.getStatus() == OrderStatus.FAILED)
+paint O[0] red
+set r "card charged, order FAILED"
+expect 1 ok green
+
+> With the rule, the order service asks payment for a refund.
+quote sagaCompensationService.requestRefund(order, "order_already_failed");
+hide ok
+show rf
+then move rf 5,16.2
+expect 1 rf purple
+
+> Payment gives the money back. The order stays FAILED, and the customer has it.
+quote publishes payment.refunded
+hide rf
+then move m 16,18
+then hide m
+set cd "card: refunded"
+set r "no rule: money kept, with rule: returned"
+expect 1 O red

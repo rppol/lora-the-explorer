@@ -769,6 +769,8 @@ real-time events, so a marketing flood cannot starve the partitions real orders 
 add idempotency keys to the batch job so a retry skips already-sent users instead of resending
 the whole run.
 
+<!-- clip promo-flood-holds-back-order-alerts -->
+
 ---
 
 ## 10. Capacity Planning

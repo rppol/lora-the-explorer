@@ -266,6 +266,8 @@ This code has two faults, and both pass a single-tenant test.
 1. `VectorStoreDocumentRetriever` uses the filter from the request context instead of its own filter. It does not combine them. A request with the filter `collection == 'kb'` searches every tenant's `kb` collection.
 2. `RetrievalAugmentationAdvisor` calls the retriever on its own thread pool. A plain `ThreadLocal` set by a servlet filter is empty there. In the lab for this page the retriever ran on thread `ai-advisor-1` and read `null`.
 
+<!-- clip request-filter-throws-out-the-tenant -->
+
 **FIX: the tenant is an explicit value, and the server builds the whole filter**
 
 ```java

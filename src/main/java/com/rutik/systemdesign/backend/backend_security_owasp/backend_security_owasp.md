@@ -212,6 +212,8 @@ flowchart LR
 
 The same attacker-supplied string becomes executable query syntax when concatenated (broken) but stays inert bound data when passed as a parameter (fixed) — the query structure itself never changes in the fixed path.
 
+<!-- clip question-is-fixed-before-the-value -->
+
 ---
 
 ## 6. How It Works — Detailed Mechanics
@@ -233,7 +235,7 @@ public User findByEmail(String email, Connection conn) throws SQLException {
 public User findByEmail(String email, Connection conn) throws SQLException {
     String sql = "SELECT * FROM users WHERE email = ?";
     try (PreparedStatement ps = conn.prepareStatement(sql)) {
-        ps.setString(1, email); // driver escapes the value; DB treats it as data
+        ps.setString(1, email); // the value travels apart from the SQL text, so the DB treats it as data
         try (ResultSet rs = ps.executeQuery()) {
             if (rs.next()) {
                 return mapRow(rs);
@@ -660,7 +662,7 @@ Authentication verifies identity — who you are. Authorization verifies what yo
 **Q: Explain SQL injection with an example and give two prevention strategies.**
 **Short:** SQL injection lets user input alter query logic; prevent it with parameterized queries or an ORM, never string concatenation.
 
-SQL injection occurs when user-supplied input is concatenated into an SQL query, allowing the attacker to alter the query's logic. Example: `SELECT * FROM users WHERE name = '' OR '1'='1'` returns all rows when the attacker supplies `' OR '1'='1`. Prevention: (1) use PreparedStatement with parameter binding — the driver escapes input so it is treated as data, not syntax; (2) use an ORM like Hibernate that uses parameterized queries by default. Input validation as a secondary control (allowlist characters) but never as the primary defense.
+SQL injection occurs when user-supplied input is concatenated into an SQL query, allowing the attacker to alter the query's logic. Example: `SELECT * FROM users WHERE name = '' OR '1'='1'` returns all rows when the attacker supplies `' OR '1'='1`. Prevention: (1) use PreparedStatement with parameter binding — the value travels apart from the SQL text, so it is treated as data, not syntax; (2) use an ORM like Hibernate that uses parameterized queries by default. Input validation as a secondary control (allowlist characters) but never as the primary defense.
 
 **Q: What is SSRF and how do you prevent it?**
 **Short:** SSRF tricks a server into fetching attacker-chosen URLs; prevent it with host allowlists and validation of the resolved IP.

@@ -1,0 +1,70 @@
+# GraphRAG or LightRAG: what does one new document cost?
+writer llm-z1
+page llm/advanced_rag/graph_rag.md
+stage 1 9.3 50
+h1 text 1,0.65 "GraphRAG"
+a value 0.62,1.4 blue "A"
+b value 0.86,2.2 blue "B"
+c value 0.62,3 blue "C"
+rep cells 1.33,1.2 purple hidden "ABC" side=84 tall=26
+rl text 1.33,0.6 "old report"
+d value 1.17,3.85 green hidden "D"
+bb value 0.97,3.85 green hidden "B"
+doc files 0.65,4.6 h=32 hidden beside "new"
+m robot 1.36,4.6 purple h=34 "model"
+h2 text 0.62,5.75 "LightRAG"
+x value 0.62,6.6 blue "A"
+y value 0.86,7.4 blue "B"
+z value 0.62,8.2 blue "C"
+w value 1.17,5.35 green hidden "D"
+yy value 0.97,5.35 green hidden "B"
+n text 1,9 ""
+
+> Two equal graphs. Only GraphRAG also wrote a report on the group A, B, C.
+quote Neither builds communities at all.
+quote community summaries
+link a b ""
+link b c ""
+link a c ""
+link x y ""
+link y z ""
+link x z ""
+show rep from m
+then link b rep "" plain
+
+> A new document arrives. A model takes two nodes, B and D, and a link from it.
+quote New documents go through the same extraction
+show doc
+then send doc m "text" green
+then show bb+d from m
+show yy+w from m
+then link bb d ""
+link yy w ""
+
+> LightRAG: B is there already, so the two Bs become one. D joins. Done.
+quote merged by taking the union of node and edge sets, with no rebuild
+unlink yy w
+then move yy 0.86,7.4
+move w 1.14,7.4
+then hide yy
+then link y w ""
+
+> GraphRAG adds the same nodes, and now the group has changed.
+quote community summaries that must be regenerated when the graph changes
+unlink bb d
+then move bb 0.86,2.2
+move d 1.14,2.5
+then hide bb
+then link b d ""
+
+> The old report lacks D, so a model writes it again. LightRAG skips that cost.
+quote regenerate affected community summaries only
+quote with no rebuild
+paint rep[0] red
+then send b m "A B C D" orange
+then send m rep "write" orange
+then set rep[0] "ABCD"
+set rl "new report"
+paint rep[0] green
+
+set n "extra cost in GraphRAG: rewritten reports"

@@ -1,0 +1,86 @@
+# Crawler trap: a calendar with a next link never ends
+writer hld-z8
+page hld/case_studies/design_web_crawler.md
+stage 3.6 40 10
+W robot 1.1,5 blue h=40 "crawler" ""
+S server 3.4,5 teal h=36 "calendar site" ""
+ql text 0.62,23.5 left "links of this site still to load"
+Q cells 2.3,20 grey "_" side=200 tall=26
+g cells 2.3,12.5 grey hidden "_" side=200 tall=26 "depth check: at most 20"
+sl text 0.62,30.5 left "one of the fetch slots"
+F cells 2.3,33.5 blue "calendar" side=200 tall=26
+r text 2.3,38.5 ""
+example 1 2 3 4 13 200 5,000 months of the calendar, some shown
+example 19 20 21 depth limit of the page and the next depth
+
+> A small site has a calendar. The crawler has a link to month 1 to load.
+quote a small events website whose calendar page included a "next month" link
+set Q[0] "month 1"
+paint Q[0] blue
+
+> It loads month 1. The page holds a link to the next month, and it goes in.
+quote `/events?month=1`, linking to `/events?month=2`
+send W S "month 1" blue
+set Q[0] ""
+paint Q[0] grey
+then send S W "next link" gold
+then send W Q[0] "" gold
+then set Q[0] "month 2"
+paint Q[0] blue
+
+> Month 2, 3, 4: each page brings 1 new link.
+quote linking to `/events?month=3`, and so on
+send W S "month 2" blue
+then send S Q[0] "" gold
+then set Q[0] "month 3"
+then send W S "month 3" blue
+then send S Q[0] "" gold
+then set Q[0] "month 4"
+
+> Month 13, 200, 5,000: the line is never empty, and the slot stays taken.
+quote every one of those pages contained a "next month" link, so the frontier for that host never drained
+quote this single host occupied one fetch slot, continuously, for the entire period
+set Q[0] "month 13"
+then send S Q[0] "" gold
+then set Q[0] "month 200"
+then send S Q[0] "" gold
+then set Q[0] "month 5,000"
+then paint F[0] red
+paint Q[0] red
+set r "the crawl is stuck on this one site"
+paint r red
+
+> Go back. Each link now carries its depth: how many links from the start.
+quote track the "link depth" of each URL
+set r ""
+paint F[0] blue
+set Q[0] "month 1, depth 1"
+paint Q[0] blue
+show g
+
+> Up to depth 20 the crawler follows. Month 20 is the last one it loads here.
+quote set to depth 20 for unfamiliar small hosts
+set Q[0] "month 19, depth 19"
+then send W S "month 19" blue
+set Q[0] ""
+paint Q[0] grey
+then send S g "" gold
+then send g Q[0] "ok" green
+then set Q[0] "month 20, depth 20"
+paint Q[0] blue
+then send W S "month 20" blue
+set Q[0] ""
+paint Q[0] grey
+
+> The link to month 21 has depth 21. The check drops it: one fix for traps.
+quote The calendar chain exceeded this depth long before the query-parameter heuristic alone would have caught it
+send S g "" gold
+then paint g[0] red
+set g[0] "21: dropped"
+
+> No links are left for this site, so the slot is free for another one.
+quote freeing the host's fetch slot for legitimate content
+set F[0] "another site"
+paint F[0] green
+set r "a depth limit ends a site that has no end"
+paint r green

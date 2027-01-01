@@ -1,0 +1,89 @@
+# Raft PreVote: how can a cut-off node stop a healthy leader?
+writer database-z2
+page database/consistency_models_and_consensus/consistency_models_and_consensus.md
+stage 36 36 10
+example 2 3 4 5 6 7 three nodes and the terms of this example
+U user 4,9 grey h=26 hidden "" ""
+Un text 4,12 hidden "app"
+A server 18,9 gold h=30 "" ""
+An text 18,4 "A: leader, term 4"
+B server 7,23 blue h=30 "" ""
+Bn text 7,26 "B: term 4"
+E server 29,23 blue h=30 "" ""
+En text 29,26 "E: term 4"
+T bar 24,30 orange hidden w=100 0 "E timer" ""
+g text 18,34 "gold: leader, orange: cut off"
+
+> 3 nodes in term 4. A leads, and its heartbeats reach the other 2.
+quote it never receives heartbeats
+send A B+E
+expect 2 B+E blue
+
+> The network to E breaks. The heartbeats no longer reach it.
+quote A node cut off from the leader times out, increments its term
+send A B
+send A E lost
+paint E orange
+then show T
+
+> E's timer ends. It starts an election for term 5, and nobody hears it.
+quote starts an election it cannot win
+fill T 1
+then set En "E: term 5"
+fill T 0
+then send E B lost
+
+> It happens again: term 6, then term 7. E can never win alone.
+quote A follower cut off from the leader keeps timing out and incrementing its term
+fill T 1
+then set En "E: term 6"
+fill T 0
+then send E B lost
+then fill T 1
+then set En "E: term 7"
+fill T 0
+then send E A lost
+
+> The network is back. A hears term 7, higher than its 4, and steps down.
+quote When it reconnects, its higher term forces the healthy leader to step down
+hide T
+send E A "term 7"
+then paint A blue
+paint E blue
+set An "A: follower, term 7"
+
+> Now nobody leads, and writes stop until a new election ends.
+quote causing an election and a write stall for no reason
+show U+Un
+then send U A "write"
+then send A U "no" red
+then paint U red
+
+> Go back. With PreVote, E must first ask. Cut off, it gets no answer.
+quote Before incrementing its term, a would-be candidate asks peers whether they would vote for it
+hide U+Un
+paint U grey
+paint A gold
+set An "A: leader, term 4"
+set En "E: term 4"
+paint E orange
+then show T
+then fill T 1
+then send E B lost
+fill T 0
+
+> Back on the network, E asks A and B: would you vote for me?
+quote asks peers whether they would vote for it
+hide T
+paint E blue
+send E A+B "vote?"
+
+> They hear a live leader and say no. E stays in term 4 and follows A.
+quote peers that heard from a live leader within the minimum election timeout say no, so the term never increases
+send A+B E "no" red
+then send A B+E
+then show U+Un
+then send U A "write"
+then send A U "ok" green
+then paint U green
+expect 2 B+E blue

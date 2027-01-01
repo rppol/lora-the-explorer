@@ -1,0 +1,93 @@
+# Parallel workers: why can a query get none of them?
+writer database-z2
+page database/postgresql_internals/planner_and_parallel_execution.md
+stage 36 30 10
+example 1 2 3 the queries and their order in this example
+math 8 - 4 = 4
+math 4 - 4 = 0
+Q1 server 5,5.5 blue h=30 "" ""
+Q1n text 5,1.4 "query 1"
+Q2 server 13.7,5.5 blue h=30 "" ""
+Q2n text 13.7,1.4 "query 2"
+Q3 server 22.4,5.5 blue h=30 hidden "" ""
+Q3n text 22.4,1.4 hidden "query 3"
+Q4 server 31.1,5.5 blue h=30 hidden "" ""
+Q4n text 31.1,1.4 hidden "query 4"
+s1 cells 5,13 grey "_ _ _ _" side=18 tall=20
+s2 cells 13.7,13 grey "_ _ _ _" side=18 tall=20
+s3 cells 22.4,13 grey hidden "_ _ _ _" side=18 tall=20
+s4 cells 31.1,13 grey hidden "_ _ _ _" side=18 tall=20
+q cells 22.4,13 blue hidden "4?" side=28 tall=22
+n1 text 5,10.3 ""
+n2 text 13.7,10.3 ""
+n3 text 22.4,10.3 ""
+n4 text 31.1,10.3 ""
+w1 cells 7.5,23 green "w" side=18 tall=20
+w2 cells 10.5,23 green "w" side=18 tall=20
+w3 cells 13.5,23 green "w" side=18 tall=20
+w4 cells 16.5,23 green "w" side=18 tall=20
+w5 cells 19.5,23 green "w" side=18 tall=20
+w6 cells 22.5,23 green "w" side=18 tall=20
+w7 cells 25.5,23 green "w" side=18 tall=20
+w8 cells 28.5,23 green "w" side=18 tall=20
+f text 18,26 "free in the shared pool: 8"
+g text 18,28.6 "green: a worker, orange: fewer than planned"
+
+> All queries share one pool of parallel workers. By default it holds 8.
+quote cluster-wide cap on active parallel workers, default `8`
+expect 8 w1+w2+w3+w4+w5+w6+w7+w8 green "w"
+
+> Query 1 plans 4 workers and gets all 4. The pool has 4 left.
+quote `Workers Planned: 4`
+set n1 "plans 4"
+then move w1 s1[0]
+move w2 s1[1]
+move w3 s1[2]
+move w4 s1[3]
+set f "free in the shared pool: 4"
+then set n1 "got 4 of 4"
+
+> Query 2 plans 4 too and takes the last 4. The pool is empty.
+quote if several queries request workers concurrently, the shared `max_parallel_workers` pool runs out
+set n2 "plans 4"
+then move w5 s2[0]
+move w6 s2[1]
+move w7 s2[2]
+move w8 s2[3]
+set f "free in the shared pool: 0"
+then set n2 "got 4 of 4"
+
+> Query 3 plans 4 and gets 0. No error: its leader does all the work alone.
+quote later queries get fewer workers than planned
+show Q3+Q3n+s3
+then set n3 "plans 4"
+then show q
+then move q 22.4,19.6
+then set q[0] "0"
+paint q[0] orange
+then move q 22.4,13
+then hide q
+then set n3 "got 0 of 4"
+paint Q3 orange
+
+> Query 1 ends, and its 4 workers go back to the pool.
+quote the shared `max_parallel_workers` pool runs out
+dim Q1+Q1n
+set n1 "ended"
+move w1 7.5,23
+move w2 10.5,23
+move w3 13.5,23
+move w4 16.5,23
+set f "free in the shared pool: 4"
+
+> A new query 4 gets 4. Query 3 stays alone: workers are handed out at the start.
+quote the executor launches however many are actually available and proceeds with fewer
+show Q4+Q4n+s4
+then set n4 "plans 4"
+then move w1 s4[0]
+move w2 s4[1]
+move w3 s4[2]
+move w4 s4[3]
+set f "free in the shared pool: 0"
+then set n4 "got 4 of 4"
+expect 8 w1+w2+w3+w4+w5+w6+w7+w8 green "w"

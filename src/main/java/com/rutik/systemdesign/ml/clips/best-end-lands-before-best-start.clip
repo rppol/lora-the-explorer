@@ -1,0 +1,58 @@
+# An answer that ends before it starts
+writer ml-z4
+page ml/case_studies/design_question_answering_system.md
+stage 36 40 10
+example 0 1 3 8 9 12 17 scores of a six-word passage in this drawing
+q text 18,2.4 "Where was she born?"
+w cells 20,8 grey "born in Oslo moved to Rome" side=46 tall=24
+sl text 3,12 "starts"
+s cells 20,12 blue "1 0 8 0 0 9" side=46 tall=24
+el text 3,16 "ends"
+e cells 20,16 purple "0 0 9 0 0 3" side=46 tall=24
+S mark 32,20 blue hidden "start"
+E mark 32,23.5 purple hidden "end"
+r1 text 18,31 ""
+r2 text 18,34 ""
+r3 text 18,37 ""
+
+> For each word the model scores "the answer starts here" and "ends here".
+quote predicts start and end token positions of the answer span
+set r1 "higher number: more likely"
+
+> The start takes its highest score, and the end takes its own highest.
+quote start_idx = np.argmax(start_logits)
+quote end_idx = np.argmax(end_logits)
+set r1 ""
+show S
+then move S 32.0,20
+show E
+then move E 17.6,23.5
+then paint s[5] blue
+
+> The end stands left of the start. There is no text from Rome to Oslo.
+quote can produce end < start
+paint w[2] red
+paint w[5] red
+set r1 "start: Rome, end: Oslo, so no span"
+
+> Start again: the end must not come before the start. Rome: 9 + 3 = 12.
+quote end >= start
+math 9 + 3 = 12
+paint w[2] grey
+paint w[5] grey
+set r1 ""
+move E 32.0,23.5
+then set r2 "best so far: Rome, 12"
+
+> The start tries Oslo, and the end finds Oslo too: 8 + 9 = 17.
+quote for end in range(start, min(start + max_answer_len, passage_end)):
+math 8 + 9 = 17
+move S 17.6,20
+move E 17.6,23.5
+then set r2 "best so far: Oslo, 17"
+
+> The winner is a real answer: a weaker start, 8, with its own end.
+quote if score > best_score:
+paint w[2] green
+set r2 "answer: Oslo, 8 + 9 = 17"
+set r3 "before: start at Rome, end at Oslo"

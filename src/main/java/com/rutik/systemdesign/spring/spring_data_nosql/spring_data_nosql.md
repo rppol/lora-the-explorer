@@ -903,6 +903,8 @@ redisTemplate.opsForStream().add(StreamRecords.newRecord()
 during a single Redis failover because pub/sub has no replay — customers who should have
 been notified were not, discovered only through support tickets.
 
+<!-- clip message-gone-while-the-worker-restarts -->
+
 ### Pitfall 6: Unhandled `OptimisticLockingFailureException` on `@Version`
 
 ```java

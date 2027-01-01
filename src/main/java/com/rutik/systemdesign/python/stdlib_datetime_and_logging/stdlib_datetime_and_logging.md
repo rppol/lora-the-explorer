@@ -888,6 +888,8 @@ already has a handler. So the format and the level of the application are ignore
 printed by it too. Fix: libraries must call only `getLogger(__name__)` and never touch the root
 logger configuration.
 
+<!-- clip first-basicconfig-wins -->
+
 ---
 
 ### Pitfall 5 — subprocess deadlock with Popen and large output

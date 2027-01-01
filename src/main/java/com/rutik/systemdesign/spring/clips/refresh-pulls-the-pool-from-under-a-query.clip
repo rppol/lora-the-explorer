@@ -1,0 +1,76 @@
+# Why does a log setting change kill running database queries?
+writer spring-z3
+page spring/spring_cloud_config/spring_cloud_config.md
+stage 36 40 10
+Z gear 32,30 orange h=34
+ZL text 32,33.4 "refresh"
+D database 31,17 blue h=42
+DL text 31,21 "database"
+h text 13,21.4 "pool (@RefreshScope)"
+P cells 13,17 purple "_|_" side=100 tall=34
+q1 value P[0] blue "query 1"
+q2 value P[1] blue "query 2"
+Q cells 13,17 purple hidden "_|_" side=100 tall=34
+S cells 13,30 grey "_" side=120 tall=34
+n text 13,34.4 ""
+o1 text 1.2,35 left ""
+lg text 1.2,36.8 left "purple: marked @RefreshScope, blue: a running query"
+lg2 text 1.2,38.6 left "red: broken, green: done"
+set S[0] "log settings"
+example 1 2 two running queries stand for all of them
+
+> 2 queries run on connections of the pool. The pool has @RefreshScope.
+quote `@RefreshScope` re-creates the DataSource bean on every refresh event.
+link q1 D
+link q2 D
+expect 2 q1+q2 blue
+
+> Someone changes a log setting, and a refresh reaches the app.
+quote re-creates the DataSource bean on every refresh event
+send Z P "refresh"
+then paint P[0..1] red
+
+> The pool is thrown away with its connections, and both queries fail.
+quote All active connections in HikariCP are abandoned. Running transactions are killed.
+unlink q1 D
+unlink q2 D
+then paint q1+q2 red
+then set o1 "2 queries killed by a log setting"
+expect 2 q1+q2 red
+
+> A new pool comes up with the same password as before. Nothing was gained.
+quote DataSourceBuilder.create()
+hide P+q1+q2
+set h "new pool, same password"
+then show Q
+
+> Start again. Only a small settings bean has @RefreshScope.
+quote keep DataSource as a singleton; only refresh lightweight config beans
+hide Q
+set o1 ""
+set h "pool (no mark)"
+paint P[0..1] grey
+paint q1+q2 blue
+paint S[0] purple
+show P
+then show q1+q2
+then link q1 D
+link q2 D
+
+> The refresh replaces that small bean, and the pool stays as it is.
+quote only refresh lightweight config beans
+send Z S "refresh"
+then paint S[0] orange
+set n "new settings bean"
+
+> Both queries finish on their connections.
+quote keep DataSource as a singleton
+set n ""
+unlink q1 D
+unlink q2 D
+then send D q1 "rows" green
+then paint q1 green
+then send D q2 "rows" green
+then paint q2 green
+then set o1 "2 queries done. With the pool marked: both killed"
+expect 2 q1+q2 green

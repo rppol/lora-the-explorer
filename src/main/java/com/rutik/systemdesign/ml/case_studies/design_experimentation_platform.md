@@ -469,6 +469,8 @@ def delta_method_ratio_se(clicks: np.ndarray, impressions: np.ndarray) -> tuple[
 
 Simulated 500 replications of a null-true experiment (true CTR identical in both arms, 6,000 users, 5–40 impressions/user, per-user click propensity drawn from `Beta(2, 38)` so users genuinely differ in their baseline click rate — the realistic case): the **naive event-level t-test**, which flattens every impression into its own row and runs a two-sample t-test as if 67,000+ "observations" were independent, false-positive rate came back **12.6%** against a nominal 5% — it manufactures significance out of thin air because it is dividing the noise by the wrong n (impressions instead of users). The **delta-method test on per-user aggregates**, with n correctly equal to the 3,000 users per arm, came back **4.6%** — on target. On one representative draw, the naive test read `CTR_ctrl=4.8769% CTR_treat=5.0323% p=0.1879` (borderline) while the correct delta-method test on the identical data read `lift=0.1554pp z=1.052 p=0.2929` — different tests, same data, different verdicts, and only one of them is calibrated. This is exactly the class of bug the Microsoft "Applying the Delta Method in Metric Analytics" paper (Deng, Knoblich, Lu, KDD 2018) was written to stop practitioners from shipping: any ratio metric whose numerator and denominator are both counted at a finer grain than the randomization unit needs the delta method, not a plain t-test, and a shared platform that computes every team's ratio metrics through one library is the only way to guarantee nobody quietly ships the naive version.
 
+<!-- clip one-heavy-user-is-not-a-thousand-trials -->
+
 ```mermaid
 xychart-beta
     title "False-positive rate: naive event-level test vs delta method (500 null-true replications)"

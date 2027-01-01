@@ -1,0 +1,90 @@
+# Retention budget: when should you stop contacting customers?
+writer ml-z2
+page ml/case_studies/design_churn_prediction.md
+stage 36 33 10
+example 9 7 6 5 4 3 2.2 1.4 0.8 uplift in points of the 9 customers of this drawing
+math 9 * 1.5 = 13.5
+example 13.5 10.5 9 7.5 6 4.5 3.3 2.1 1.2 each uplift in points times 150 dollars over 100
+math 13.50 - 2.05 = 11.45
+math 10.50 - 2.05 = 8.45
+math 11.45 + 8.45 = 19.90
+math 9.00 - 2.05 = 6.95
+math 19.90 + 6.95 = 26.85
+math 7.50 - 2.05 = 5.45
+math 26.85 + 5.45 = 32.30
+math 6.00 - 2.05 = 3.95
+math 32.30 + 3.95 = 36.25
+math 4.50 - 2.05 = 2.45
+math 36.25 + 2.45 = 38.70
+math 3.30 - 2.05 = 1.25
+math 38.70 + 1.25 = 39.95
+math 2.10 - 2.05 = 0.05
+math 39.95 + 0.05 = 40.00
+math 1.20 - 2.05 = -0.85
+math 40.00 - 0.85 = 39.15
+P plot 18,12 w=320 h=180 x=0..10 y=-3..15 "" "what one offer brings, in dollars"
+cost curve P red hidden "0.4,2.05 9.6,2.05"
+ct text 35,14.6 right hidden "cost $2.05"
+b0 curve P blue "1,0 1,13.5"
+b1 curve P blue "2,0 2,10.5"
+b2 curve P blue "3,0 3,9.0"
+b3 curve P blue "4,0 4,7.5"
+b4 curve P blue "5,0 5,6.0"
+b5 curve P blue "6,0 6,4.5"
+b6 curve P blue "7,0 7,3.3"
+b7 curve P blue "8,0 8,2.1"
+b8 curve P blue "9,0 9,1.2"
+m dot P:0.3,-2 gold hidden
+u8 text 27.6,12.6 hidden "1.4 points"
+tot value 9,24 teal "sum: $0.00"
+st value 27,24 red hidden "stop"
+r1 text 1.1,27.5 left "customers, sorted: the most changed by an offer first"
+r2 text 1.1,29.5 left ""
+r3 text 1.1,31.5 left ""
+math 5 * 0.4 + 0.05 = 2.05
+math 0 * 1 = 0
+
+> Sort customers by how much an offer changes them. Each bar: what it brings.
+quote Sort by predicted uplift, then walk down the list
+quote With LTV $150, a $5 offer redeemed by 40% of contacts and $0.05 per contact
+expect 9 b0+b1+b2+b3+b4+b5+b6+b7+b8 blue
+
+> On average one contact costs 2.05 dollars. The red line shows it.
+quote the break-even uplift is
+trace cost
+show ct
+
+> Walk from the left. Each contact adds its bar and pays the cost. The sum grows.
+quote walk down the list while `uplift × LTV − offer_cost × redemption_rate − contact_cost > 0`
+show m
+then move m P:1,-2
+set tot "sum: $11.45"
+then move m P:2,-2
+set tot "sum: $19.90"
+then move m P:3,-2
+set tot "sum: $26.85"
+then move m P:4,-2
+set tot "sum: $32.30"
+
+> The bars get shorter, so each step adds less.
+quote Sort by predicted uplift, then walk down the list
+then move m P:5,-2
+set tot "sum: $36.25"
+then move m P:6,-2
+set tot "sum: $38.70"
+then move m P:7,-2
+set tot "sum: $39.95"
+
+> At 1.4 points the bar is about as high as the cost. Stop here.
+quote the break-even uplift is `(5 × 0.4 + 0.05) / 150 ≈ 1.4` percentage points.
+then move m P:8,-2
+set tot "sum: $40.00"
+then show u8+st
+set r2 "best sum: $40.00"
+
+> One step more and the sum falls, even if there is budget left.
+quote Every customer below that line costs more to contact than they return
+move m P:9,-2
+then set tot "sum: $39.15"
+paint b8 red
+set r3 "the next customer: $39.15, less than $40.00"

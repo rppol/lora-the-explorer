@@ -1,0 +1,68 @@
+# MemGPT: how does a fact leave the window and return?
+writer llm-z4
+page llm/agents_and_tool_use/agent_memory.md
+stage 1 9.4 50
+fr cells 1,2.5 grey "_" side=340 tall=136
+w text 1,0.95 "context window"
+core cells 1,2.0 purple "persona user" side=100 tall=28 "core memory: always in"
+sto cells 1,7.4 grey "_" side=240 tall=50 "recall and archive, outside the window"
+t1 cells 0.65,3.2 blue "turn1" side=56 tall=28
+t2 cells 0.88,3.2 blue "turn2" side=56 tall=28
+t3 cells 1.11,3.2 blue "turn3" side=56 tall=28
+t4 cells 1.34,3.2 blue "turn4" side=56 tall=28
+t5 cells 1.34,3.2 blue hidden "turn5" side=56 tall=28
+f value 0.65,3.75 gold hidden "fact"
+f2 value 1.23,7.4 gold hidden "fact"
+call text 1.29,5.3 ""
+m robot 1,5.3 purple h=34 "model"
+u user 0.65,5.3 h=34 "user"
+note text 1,8.9 ""
+
+> The window has a fixed part on top and a row of recent turns below it.
+quote CORE MEMORY (always in context)
+quote FIFO QUEUE (recent messages, most recent N)
+example 1 2 3 4 5 numbers of the turns
+send core m "" purple
+
+> A new turn comes in. The row is full, so the oldest turn leaves.
+quote FIFO QUEUE (recent messages, most recent N)
+move t1 0.78,7.4
+then move t2 0.65,2.8
+move t3 0.88,3.2
+move t4 1.11,3.2
+show t5
+
+> turn2 holds an important fact. Before it leaves, the model archives it.
+quote archival_memory_insert(content) → writes to archival storage
+paint t2[0] gold
+set call "archival_memory_insert"
+then send m t2 "" purple
+
+> The fact moves to the archive, a store outside the window.
+quote the model itself decides when to archive
+show f
+then move f 1.23,7.4
+
+> Many turns later the user asks for that fact. It is no longer in the window.
+quote not in context unless retrieved
+set call ""
+move t2 0.99,7.4
+then set t3[0] "turn40"
+set t4[0] "turn41"
+set t5[0] "turn42"
+move t3 0.65,3.2
+move t4 0.88,3.2
+move t5 1.11,3.2
+then send u m "fact?" blue
+
+> The model searches the archive. A copy of the fact enters the window.
+quote archival_memory_search(query)   → retrieves relevant archival content into context
+set call "archival_memory_search"
+send m sto "" purple
+then show f2
+then move f2 1.34,3.2
+
+> The model answers. The fixed part on top never moved.
+quote CORE MEMORY (always in context)
+send m u "answer" green
+expect 1 f2 gold

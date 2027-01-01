@@ -1,0 +1,65 @@
+# Agentic RAG: which sub-questions can run at once?
+writer llm-z1
+page llm/advanced_rag/agentic_rag.md
+stage 1 8.4 50
+a value 0.65,0.9 blue "Q1"
+b value 0.88,0.9 blue "Q2"
+c value 1.12,0.9 blue "Q3"
+d value 1.35,0.9 blue "Q4"
+e value 1,2.4 gold "Q5"
+b1 bar 1,3.45 blue w=200 0 "Q1" ""
+b2 bar 1,4.25 blue w=200 0 "Q2" ""
+b3 bar 1,5.05 blue w=200 0 "Q3" ""
+b4 bar 1,5.85 blue w=200 0 "Q4" ""
+b5 bar 1,6.65 gold w=200 0 "Q5" ""
+clk text 1,7.5 "clock: 0 s"
+was text 1,8.1 ""
+
+> An arrow carries an answer to the question that needs it. Only Q5 needs any.
+quote edges are "needs the answer of"
+quote 4 sub-questions, ~3 s each, one dependent follow-up
+example 1 2 3 4 5 names of the sub-questions
+example 0 9 12 seconds on the clock, 3 per sub-question
+paint e gold
+link a e ""
+link b e ""
+link c e ""
+link d e ""
+expect 4 a+b+c+d blue
+
+> One after another, each takes about 3 s. The clock reaches 15 s.
+quote sequential : Q1 -> Q2 -> Q3 -> Q4 -> Q5      = 15 s
+fill b1 1
+count clk 0..3 "clock: # s"
+then fill b2 1
+count clk 3..6 "clock: # s"
+then fill b3 1
+count clk 6..9 "clock: # s"
+then fill b4 1
+count clk 9..12 "clock: # s"
+then fill b5 1
+count clk 12..15 "clock: # s"
+
+> Start again. Q1 to Q4 need no answer, so they start together: all done in 3 s.
+quote Every node whose parents are resolved is dispatched concurrently
+fill b1+b2+b3+b4+b5 0
+set clk "clock: 0 s"
+set was "one after another: 15 s"
+then fill b1 1
+fill b2 1
+fill b3 1
+fill b4 1
+count clk 0..3 "clock: # s"
+then paint a+b+c+d green
+
+> The four answers travel to Q5 and meet there.
+quote DAG        : {Q1,Q2,Q3,Q4} -> Q5
+send a+b+c+d e "" green
+
+> Now Q5 runs. The time follows the 2 levels, not the 5 questions: 6 s.
+quote wall-clock latency tracks the DAG's depth, not its node count
+quote =  6 s   (2 levels deep)
+fill b5 1
+count clk 3..6 "clock: # s"
+then paint e green
+set was "one after another: 15 s. Together: 6 s"

@@ -337,6 +337,8 @@ private static final Comparator<Employee> COMPARATOR =
               .thenComparingInt(Employee::getId);
 ```
 
+<!-- clip difference-wraps-past-the-top -->
+
 **What the formula is telling you.** "`a - b` is not a comparison, it is a subtraction that you are *hoping* stays in range — and `int` arithmetic wraps silently instead of failing, so when it leaves the range you get a confidently wrong answer rather than an error."
 
 `Integer.compare(a, b)` never computes the difference at all; it branches on `a < b` and returns a hand-picked `-1`/`0`/`1`. That is the entire fix: remove the arithmetic, remove the overflow.

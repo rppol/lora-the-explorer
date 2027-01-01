@@ -135,6 +135,8 @@ That framing matters because both of HashMap's famous constants fall straight ou
 
 The bucket index is therefore the bottom 4 bits at capacity 16 and the bottom 5 bits at capacity 32. Doubling only ever adds one bit at the top of that window, which is why every entry in an old bucket has exactly two possible destinations — the same index, or that index plus the old capacity. Without the power-of-two invariant this trick collapses and resize would have to recompute `hash % n` for every entry.
 
+<!-- clip doubling-splits-a-bucket-in-two -->
+
 ### ArrayList Internal
 ```
 ArrayList:
@@ -917,7 +919,9 @@ public final class ConcurrentLruCache<K, V> {
 }
 ```
 
-Reads no longer contend on a single monitor, yet this version is far slower: `recency.remove(key)` walks up to 200,000 nodes on every hit, which made it **about 400 times slower** in the measurement below. It also has a race: a `get()` can add back a key that an eviction just removed, and that key stays in the deque without a map entry. (Production systems use Caffeine, which buffers the recency updates and reaches millions of ops/sec; this shows why.)
+Reads no longer contend on a single monitor, yet this version is far slower: `recency.remove(key)` walks up to 200,000 nodes on every hit, which made it **about 400 times slower** in the measurement below. It also has a race: a `get()` can add back a key that an eviction just removed, and that key stays in the deque without a map entry until an eviction reaches it. (Production systems use Caffeine, which buffers the recency updates and reaches millions of ops/sec; this shows why.)
+
+<!-- clip dead-keys-pile-up-in-the-deque -->
 
 #### Throughput across the three stages (8 threads, 200k-entry cache)
 

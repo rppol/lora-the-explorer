@@ -81,6 +81,8 @@
         s.say(o, "tag", w.texts[1] ?? "");
       },
       text(o, w) {
+        o.plain = INK.edgeLabel;
+        o.color.keys = [[0, o.plain]];
         const anchor = w.flag("right") ? "end" : w.flag("left") ? "start" : "middle";
         s.slot(o, "tag", 0, 0, { size: NAME, weight: 500, fill: INK.edgeLabel, anchor, room: { end: o.x - 2, start: W - o.x - 2, middle: inside(o.x) }[anchor] });
         s.say(o, "tag", w.texts[0] ?? "");

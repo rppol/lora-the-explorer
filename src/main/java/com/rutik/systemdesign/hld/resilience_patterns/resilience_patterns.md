@@ -521,7 +521,7 @@ sequenceDiagram
 
 **What this actually says.** "Each hop's timeout is `remaining deadline - (my own overhead + my reserved margin)` — a subtraction that runs fresh at every hop, not a constant copied into every config file."
 
-The critical property is that the budget only ever shrinks. A fixed per-hop timeout has no such guarantee, which is how "reasonable" 2-second timeouts compose into an 8-second response for a client that quit after 1 second.
+The critical property is that the budget only ever shrinks. A fixed per-hop timeout has no such guarantee, which is how "reasonable" 2-second timeouts compose into 8 seconds of backend work for a client that quit after 1 second.
 
 | Symbol | What it is |
 |--------|------------|
@@ -558,6 +558,8 @@ The critical property is that the budget only ever shrinks. A fixed per-hop time
 ```
 
 The parallel-versus-serial line is the part worth memorizing: fan-out is what makes deadline propagation cheap. Under fan-out the per-hop timeout equals the remaining budget, so no hop has to guess at a division; the moment calls become sequential, every hop's share must be divided down and the arithmetic gets genuinely hard.
+
+<!-- clip time-budget-shrinks -->
 
 ### 6.4 Bulkhead Sizing with Little's Law
 

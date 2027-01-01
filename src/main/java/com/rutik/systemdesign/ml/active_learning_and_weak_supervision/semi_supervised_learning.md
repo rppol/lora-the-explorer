@@ -184,6 +184,7 @@ flowchart TD
 
 ### 5.3 Label propagation over a similarity graph (transductive)
 
+<!-- clip labels-flow-along-the-graph instead -->
 ```mermaid
 flowchart LR
     classDef io      fill:#61afef,stroke:#2e86c1,color:#1a1a1a,font-weight:bold
@@ -281,6 +282,8 @@ Moving `tau` from `0.90` to `0.95` halves the injected noise, from 10,000 wrong 
 
 ### 6.2 FixMatch training step (the core recipe)
 
+<!-- clip confidence-gate-opens-as-model-learns -->
+
 ```python
 def fixmatch_step(
     model: nn.Module,
@@ -350,6 +353,8 @@ Read the early row carefully. Six examples produce an unsupervised loss of `0.18
 **What the hardening throws away, and why that is deliberate.** `probs_weak.max()` gives `0.97`, but `pseudo` keeps only the class index — the `0.97` is discarded and the target is treated as certain. That hard target is entropy minimization smuggled in (§4.7): training toward a one-hot target pushes the prediction toward that corner of the simplex, driving the boundary out of dense regions. MixMatch does the same thing explicitly with temperature sharpening; FixMatch gets it for free from the `argmax`.
 
 ### 6.3 Mean Teacher: EMA weights as a stable target
+
+<!-- clip teacher-trails-the-student -->
 
 ```python
 @torch.no_grad()

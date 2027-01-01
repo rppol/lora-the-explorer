@@ -97,6 +97,8 @@ The target reliability of a *step* is far higher than the target reliability of 
   gated:    0.988^10 = 88.6%      <- +28.7 points, from one cheap JSON parse per hop
 ```
 
+<!-- clip runs-drop-out-along-the-chain -->
+
 The gate never touched the model or the prompt; it only stopped bad output from entering the next step. Because the improvement enters an exponent, a small per-step gain becomes a large end-to-end one — the same leverage that made the ungated chain so bad now works in your favour. Remove the gates and a chain does not merely fail more often; it fails *silently*, with step 3's malformed output being confidently elaborated by steps 4 through 10 (see Pitfall 4, error amplification).
 
 ```python

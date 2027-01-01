@@ -154,6 +154,8 @@ retained snapshot pins the data files it references, so they cannot be deleted. 
 90 days means holding 90 days of superseded files. This is the most common source of a
 lakehouse storage bill that is 4x the size of the live data.
 
+<!-- clip old-snapshots-hold-old-files -->
+
 ### 3.4 Schema evolution by column ID
 
 The reason schema evolution is safe here and was catastrophic in Hive is one design decision:
@@ -178,6 +180,8 @@ Positional resolution would have re-read the wrong column after a `DROP`; name r
 would have resurrected dropped data after an add-with-the-same-name. Safe operations are
 therefore: add, drop, rename, reorder, and widening type promotions (`int`→`long`,
 `float`→`double`, decimal precision increase). Narrowing is not safe and is not allowed.
+
+<!-- clip same-name-new-column -->
 
 ### 3.5 Partition evolution and hidden partitioning
 
@@ -257,6 +261,8 @@ compaction (`rewrite_data_files`) is not an optimization you get to later — it
 job you run from day one, exactly like ClickHouse's background merges or an LSM-tree's
 compaction. Iceberg's `write.target-file-size-bytes` defaults to **512 MB
 (536,870,912 bytes)**, which is the size compaction aims at.
+
+<!-- clip one-small-file-per-commit -->
 
 ---
 

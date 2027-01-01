@@ -402,7 +402,7 @@ UPDATE user_activity SET events = events + [new_event] WHERE user_id = ?;
 - Default chunk interval: 7 days; each chunk is an independent table segment
 - Chunk exclusion: query planner automatically skips chunks outside the query's time range
 - Columnstore (hypercore): `add_columnstore_policy('metrics', after => INTERVAL '7 days')` converts chunks older than 7 days to columnar form; 90-95% compression typical
-- Continuous aggregates: PostgreSQL materialized views that auto-refresh from the hypertable
+- Continuous aggregates: materialized views over the hypertable; a refresh policy (`add_continuous_aggregate_policy`) updates only the changed time buckets on a schedule
 
 **Prometheus TSDB**:
 - Pull-based: Prometheus scrapes `/metrics` endpoints every `scrape_interval` (default 15s)

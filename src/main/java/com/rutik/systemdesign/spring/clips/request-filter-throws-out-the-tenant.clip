@@ -1,0 +1,85 @@
+# Why does a search filter from the request leak other tenants' rows?
+writer spring-z2
+page spring/case_studies/design_rag_service_spring_ai.md
+stage 36 39 10
+D cells 18,6.5 grey "_ _|_ _" side=74 tall=34 "one vector store"
+F cells 18,19 grey "_" side=190 tall=34 "the retriever's one filter"
+G cells 18,29 grey "_ _" side=74 tall=30 below "sent to tenant A"
+f1 value 18,19 green "tenant = A"
+f2 value 4,25 purple hidden "coll = kb"
+a1 value D[0,0] blue "A: kb"
+b1 value D[0,1] orange "B: kb"
+a2 value D[1,0] blue "A: hr"
+b2 value D[1,1] orange "B: hr"
+c1 value D[0,0] blue hidden "A: kb"
+d1 value D[0,1] orange hidden "B: kb"
+c2 value D[1,0] blue hidden "A: hr"
+d2 value D[1,1] orange hidden "B: hr"
+o1 text 1.2,35 left ""
+lg text 1.2,36.6 left "blue: tenant A, orange: tenant B, faded: filtered out"
+lg2 text 1.2,38.2 left "kb, hr: collections. Green, purple: server, request filter"
+example 2 4 two tenants with two rows each in this drawing
+set c1 "A: kb"
+
+> One store holds the rows of 2 tenants, each in 2 collections.
+quote searches every tenant's `kb` collection
+show a1+a2+b1+b2
+
+> The built-in filter is tenant = A. Of 4 rows, only the 2 rows of A come out.
+quote .filterExpression(() -> b.eq("tenant_id", TenantContext.current()).build())
+show c1+c2+d1+d2
+then move c1 G[0]
+move c2 G[1]
+move d1 5,13
+move d2 31,13
+then dim d1+d2
+expect 2 c1+c2 blue
+
+> The next question brings its own filter: collection = kb.
+quote A request with the filter `collection == 'kb'`
+hide c1+c2+d1+d2
+move c1 D[0,0]
+move c2 D[1,0]
+move d1 D[0,1]
+move d2 D[1,1]
+show f2
+
+> The request filter takes the place. The tenant filter is not added: it is gone.
+quote uses the filter from the request context instead of its own filter. It does not combine them.
+move f1 31,25
+then dim f1
+move f2 18,19
+
+> Now the kb rows of both tenants pass. A gets a row of tenant B.
+quote searches every tenant's `kb` collection
+show c1+c2+d1+d2
+then move c1 G[0]
+move d1 G[1]
+move c2 5,13
+move d2 31,13
+then dim c2+d2
+then set o1 "request filter alone: a row of B reaches A"
+expect 1 d1 orange
+
+> Start again. The fix: the server joins both filters with AND.
+quote filter = b.and(filter, b.eq("collection", collection))
+hide c1+c2+d1+d2
+set o1 ""
+move c1 D[0,0]
+move c2 D[1,0]
+move d1 D[0,1]
+move d2 D[1,1]
+show f1
+then move f1 13,19
+move f2 23,19
+
+> Only the row that is in tenant A and in kb passes both.
+quote the server builds the whole filter
+show c1+c2+d1+d2
+then move c1 G[0]
+move d1 5,13
+move c2 14,13
+move d2 31,13
+then dim c2+d1+d2
+then set o1 "both filters with AND: only A's kb row"
+expect 1 c1 blue

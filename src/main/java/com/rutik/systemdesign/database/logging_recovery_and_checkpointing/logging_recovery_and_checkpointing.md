@@ -517,6 +517,8 @@ All numbers illustrative; substitute measured rates.
 
 Raising `max_wal_size` from 1 GB to 20 GB cuts the full-page-image overhead by about 17x and lets `checkpoint_timeout` govern again, at the cost of a worst-case restart that is about 20 times longer. That is the checkpoint trade-off in one line: runtime write amplification against recovery time.
 
+<!-- clip first-change-logs-the-whole-page -->
+
 ### Group Commit Arithmetic
 
 ```
@@ -677,6 +679,8 @@ max_wal_size = 32GB           # fewer checkpoints and fewer full-page images dur
 ```
 
 **Pitfall 2: Asynchronous commit on the ledger.** A payments team sets `synchronous_commit = off` cluster-wide to cut p99 commit latency from 4 ms to 0.3 ms. A kernel panic later drops 400 ms of acknowledged transfers; clients had already shown "payment sent". The database is perfectly consistent — those transactions look as if they aborted — which is exactly the problem. Fix: leave the default `on`, and use `SET LOCAL synchronous_commit = off` only inside transactions whose loss is harmless.
+
+<!-- clip async-commit-loses-the-tail -->
 
 **Pitfall 3: Checkpoint storms from an undersized `max_wal_size`.** A write-heavy service generating 30 MB/s of WAL against the 1 GB default checkpoints every ~18 seconds. Each checkpoint restarts the full-page-image cycle, so WAL volume grows by more than half, replication lag grows, and latency spikes line up with checkpoint starts. `pg_stat_checkpointer` shows `num_requested` far above `num_timed`. Fix: raise `max_wal_size` until checkpoints are timed, keep `checkpoint_completion_target = 0.9`, and confirm the restart time is still within budget.
 

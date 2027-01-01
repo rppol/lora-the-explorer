@@ -8,6 +8,8 @@
 
 Mental model: three gates in series, each able to lose the answer for good. The **retriever** must put the right passage in the top 100 (recall), the **reader** must find the right span in the top 20 (precision), and the **abstention policy** must decide whether the span is trustworthy enough to show (calibration). The first two are well studied; the third is where production systems lose trust, because a wrong answer shown with "92% confidence" does more damage than "I don't know".
 
+<!-- clip answer-lost-at-an-early-gate -->
+
 Why this system exists: an enterprise with 10M documents cannot expect employees to know which wiki, ticket or policy holds an answer. An extractive answer with a source link is the cheapest form of grounded answer: every word is a quote, so it cannot invent a fact the corpus does not contain.
 
 This study owns the **extractive retriever-reader stack**: dense and sparse retrieval, span reading, null-answer abstention, calibration and index versioning. It does not repeat [Semantic Search Engine](design_semantic_search_engine.md), which owns ranked-document search without a reader, or [Design a RAG Pipeline](../../llm/case_studies/design_rag_pipeline.md), which owns generative answers with an LLM. The cross-cutting references it relies on are calibration ([Model Calibration and Thresholding](cross_cutting/model_calibration_and_thresholding.md)), index and encoder freshness ([Drift Monitoring and Retraining](cross_cutting/drift_monitoring_and_retraining.md)), document-level access control ([Responsible AI, Fairness and Explainability](cross_cutting/responsible_ai_fairness_and_explainability.md)) and online evaluation ([Experimentation and Online Evaluation](cross_cutting/experimentation_and_online_evaluation.md)).
@@ -341,6 +343,8 @@ for start in range(passage_start, passage_end):
 # Additionally: SQuAD 2.0 models must compare answer score vs null score
 # Models fine-tuned only on SQuAD 1.1 always produce an answer even when none exists
 ```
+
+<!-- clip best-end-lands-before-best-start -->
 
 ### 4.3 Hybrid Retrieval (Dense + Sparse + RRF)
 

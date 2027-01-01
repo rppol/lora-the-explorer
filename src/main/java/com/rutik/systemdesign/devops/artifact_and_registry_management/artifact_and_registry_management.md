@@ -252,6 +252,8 @@ The first pull creates the repository `docker-hub/library/node` in ECR and cache
 
 The arithmetic shows why the fix is a cache and not a paid account alone. A paid Docker Hub plan raises the limit. The cache cuts upstream pulls. Misses and tag refreshes can still contact Docker Hub.
 
+<!-- clip hundred-pulls-gone-in-five-minutes -->
+
 ### Provenance & SBOM attach (supply chain)
 
 ```bash
@@ -430,6 +432,8 @@ pip install --index-url https://pypi.internal.example.com/simple \
 Also register the internal names on the public registry, so the attack has nothing to publish into.
 
 **Pitfall 5: An `imagePullSecret` built from an ECR token.** A team copies the output of `aws ecr get-login-password` into a `docker-registry` Secret, and every new Pod pulls fine. The next day, Pods on new nodes fail with `ImagePullBackOff` and `no basic auth credentials`, while Pods on old nodes keep running from the node cache. The ECR token expired after 12 hours. FIX: delete the Secret and use the node's ECR credential provider (or, off AWS nodes, a controller that refreshes the Secret on a schedule), and give the node or workload role `ecr:GetAuthorizationToken` plus pull rights on the repository.
+
+<!-- clip token-expires-only-new-nodes-fail -->
 
 ---
 

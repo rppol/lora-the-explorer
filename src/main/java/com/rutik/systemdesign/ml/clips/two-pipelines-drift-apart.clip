@@ -1,0 +1,97 @@
+# Feature store: what happens when two programs count one thing?
+writer ml-z1
+page ml/case_studies/cross_cutting/feature_store_and_point_in_time_correctness.md
+stage 36 34 10
+example 0..4 the order counts of one user, chosen for this drawing
+ha text 1.1,2.2 left "orders of one user"
+A server 18.5,7 h=34 beside "training job" "Spark"
+B server 18.5,18 h=34 beside "live job" "Python"
+a0 dot 2,7 blue hidden
+a1 dot 2,7 blue hidden
+a2 dot 2,7 blue hidden
+ax dot 2,7 red hidden
+b0 dot 2,18 blue hidden
+b1 dot 2,18 blue hidden
+b2 dot 2,18 blue hidden
+bx dot 2,18 red hidden
+ca value 25,11 blue "count: 0"
+cb value 25,22 blue "count: 0"
+M server 33.5,16.5 h=30
+mt text 33,19.8 "model"
+q value 30,27 red hidden "answer: off"
+rule value 9,12.5 purple hidden "skip cancelled"
+tr1 text 32,12 orange hidden "training"
+tr2 text 32,22.5 hidden "live"
+r1 text 1.1,32.8 left "feature: 30-day purchase count"
+
+> Two programs count the same orders: one for training, one for live use.
+quote Team A writes a Spark job to compute "30-day purchase count" for training
+show a0+a1+a2+b0+b1+b2
+then move a0 13,7
+move a1 14.6,7
+move a2 16.2,7
+move b0 13,18
+move b1 14.6,18
+move b2 16.2,18
+then set ca "count: 3"
+set cb "count: 3"
+
+> One order is cancelled. It comes to both programs.
+quote Spark job counts cancelled orders; Python script doesn't.
+show ax+bx
+then move ax 11.4,7
+move bx 11.4,18
+set r1 "red dot: a cancelled order"
+
+> The training job counts it. The live job throws it out. The counts now differ.
+quote Spark job counts cancelled orders; Python script doesn't.
+move ax 17.8,7
+then set ca "count: 4"
+then move bx 11.4,23
+then dim bx
+
+> The model learned from the higher count. Live it gets the lower one. No error.
+quote Every model trained in the interim has training-serving skew.
+send ca M orange
+show tr1
+then set r1 "trained on 4, asked with 3"
+then send cb M
+show tr2
+then show q
+
+> Start again with one definition of the count, used by both programs.
+quote Fix: single feature definition with dual materialization (Chronon/Feathr pattern).
+hide tr1+tr2+q+a0+a1+a2+ax+b0+b1+b2+bx
+set ca "count: 0"
+set cb "count: 0"
+set r1 "one definition for both programs"
+then show rule
+then link rule A+B plain
+move a0 1.5,10.4
+move a1 1.5,12.5
+move a2 1.5,14.6
+move ax 1.5,16.7
+move b0 15.5,12.5
+move b1 15.5,12.5
+move b2 15.5,12.5
+
+> Every order meets one rule. The cancelled one stops there, for both programs.
+quote single feature definition with dual materialization
+show a0+a1+a2+ax
+then move a0 3.4,11.2
+move a1 3.4,12.5
+move a2 3.4,13.8
+move ax 3.7,12.5
+then move a0 15.5,12.5
+move a1 15.5,12.5
+move a2 15.5,12.5
+then show b0+b1+b2
+then move a0 13,7
+move a1 14.6,7
+move a2 16.2,7
+move b0 13,18
+move b1 14.6,18
+move b2 16.2,18
+then set ca "count: 3"
+set cb "count: 3"
+set r1 "now both: 3. Before: 4 in training, 3 live"

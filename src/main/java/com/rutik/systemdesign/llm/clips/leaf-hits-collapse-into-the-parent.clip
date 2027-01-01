@@ -1,0 +1,97 @@
+# Auto-merging: when do small hits become the whole section?
+writer llm-z4
+page llm/agentic_frameworks/llamaindex.md
+stage 1 8.6 50
+S value 0.75,1.2 blue "512 tokens"
+a1 cells 0.6,1.2 blue hidden "128" side=32 tall=28
+a2 cells 0.7,1.2 blue hidden "128" side=32 tall=28
+a3 cells 0.8,1.2 blue hidden "128" side=32 tall=28
+a4 cells 0.9,1.2 blue hidden "128" side=32 tall=28
+b1 cells 1.1,2.4 blue hidden "128" side=32 tall=28
+b2 cells 1.2,2.4 blue hidden "128" side=32 tall=28
+b3 cells 1.3,2.4 blue hidden "128" side=32 tall=28
+b4 cells 1.4,2.4 blue hidden "128" side=32 tall=28
+an text 0.75,1.7 "section A"
+bn text 1.25,1.7 hidden "section B"
+q1 dot 0.6,3.9 gold hidden
+q2 dot 0.8,3.9 gold hidden
+q3 dot 1.2,3.9 gold hidden
+qt text 1,3.9 hidden "question"
+ix text 1,3.1 ""
+pa bar 1,5 blue w=150 0 "A" "" hidden
+pb bar 1,5.8 blue w=150 0 "B" "" hidden
+th text 1,6.5 ""
+ka cells 0.958,5 gold hidden "_" side=3 tall=24
+kb cells 0.958,5.8 gold hidden "_" side=3 tall=24
+P value 0.75,2.4 gold hidden "section A"
+m robot 1,8 purple h=34 "model"
+
+> A section of 512 tokens is cut into 4 pieces of 128. Only pieces are searched.
+quote chunk_sizes=[2048, 512, 128]
+quote index = VectorStoreIndex(leaf_nodes, storage_context=storage_context)
+math 512 / 128 = 4
+show S
+then hide S
+show a1+a2+a3+a4
+set ix "search index: the small pieces"
+then move a1 0.6,2.4
+move a2 0.7,2.4
+move a3 0.8,2.4
+move a4 0.9,2.4
+expect 4 a1+a2+a3+a4 blue
+
+> A second section, B, is cut the same way.
+quote Creates multi-level chunks
+show bn
+show b1+b2+b3+b4 from bn
+expect 4 b1+b2+b3+b4 blue
+
+> A question hits some pieces: 2 of the 4 in A, but only 1 of the 4 in B.
+quote base_retriever = index.as_retriever(similarity_top_k=12)
+example 1 2 the hits in each section in this example
+set ix ""
+show q1+q2+q3+qt
+then send q1 a1 "" gold
+send q2 a3 "" gold
+send q3 b2 "" gold
+then paint a1[0]+a3[0]+b2[0] gold
+
+> The retriever takes each section's share of hits: A has 50%, B has 25%.
+quote merge if more than 40% of parent's children are retrieved
+math 2 / 4 * 100 = 50
+math 1 / 4 * 100 = 25
+hide q1+q2+q3+qt
+show pa
+show pb
+show ka+kb
+set th "merge above 40%"
+then fill pa 0.5
+set pa "50%"
+then fill pb 0.25
+set pb "25%"
+
+> A is above 40%: its pieces slide together, and the whole section replaces them.
+quote merge if more than 40% of parent's children are retrieved
+paint pa green
+then move a1 0.75,2.4
+move a2 0.75,2.4
+move a3 0.75,2.4
+move a4 0.75,2.4
+then hide a1+a2+a3+a4
+show P
+
+> B is below 40%, so its one hit stays a small piece.
+quote if many leaf nodes from same parent are retrieved, use parent instead
+dim b1+b3+b4
+dim pb
+
+> The model gets all of section A, not torn text, and one piece of B.
+quote use parent instead
+math 128 * 4 = 512
+hide pa+pb+ka+kb+b1+b3+b4+bn+an
+set th ""
+set ix "above 40%, so A merged. B did not"
+then move P 0.75,5.6
+move b2 1.25,5.6
+then send P m "512" gold
+send b2 m "128" gold

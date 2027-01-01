@@ -214,6 +214,8 @@ web-search cost, and should be calibrated on a labeled eval set, not guessed.
 
 The exponent is the important part. Because the fallback needs *all K* documents to fail, the trigger rate is a fifth power of the per-document failure rate — so it is extremely sensitive to `t_inc`. Nudging `t_inc` upward enough to push per-document failure from 0.60 to 0.79 barely changes any individual verdict, but multiplies web-search volume by `0.30/0.0778 = 3.9x`, with the latency and API bill that implies. This is why Section 10's first pitfall is threshold miscalibration and why Section 12 recommends shipping in monitoring mode before enabling correction.
 
+<!-- clip all-five-must-fail -->
+
 ### 6.2 Context Refinement
 
 When documents are partially relevant (Ambiguous), CRAG refines them rather than discarding:
@@ -231,6 +233,8 @@ Implementation:
   Keep only sentences with score > threshold
   Combine selected sentences into refined context
 ```
+
+<!-- clip keep-the-one-good-sentence -->
 
 ### 6.3 Web Search Fallback
 

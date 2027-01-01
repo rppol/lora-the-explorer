@@ -1,0 +1,114 @@
+# Same numbers in parallel. Why does the result change?
+writer java-z3
+page java/functional_programming/functional_programming.md
+stage 3.6 36 10
+math 8 + 4 + 2 + 1 = 15
+math 8 - 4 - 2 - 1 = 1
+math 8 + 4 = 12
+math 2 + 1 = 3
+math 8 - 4 = 4
+math 2 - 1 = 1
+math 4 - 1 = 3
+math 4 - 2 = 2
+N cells 2.3,4 blue "8 4 2 1" side=54 tall=30 "numbers"
+op text 2.3,8.4 ""
+a value 1.49,11 gold hidden "8"
+h1 value 1.49,11 purple hidden "12"
+h2 value 3.11,11 purple hidden "3"
+j value 2.3,18 gold hidden "15"
+t1 text 1.49,14 ""
+t2 text 3.11,14 ""
+h text 2.4,24 "add"
+h3 text 3.35,24 "subtract"
+r1 text 1.2,27 "one thread"
+r2 text 1.2,30.5 "two threads"
+R1 cells 2.4,27 grey "_" side=60 tall=28
+R2 cells 2.4,30.5 grey "_" side=60 tall=28
+S1 cells 3.35,27 grey "_" side=60 tall=28
+S2 cells 3.35,30.5 grey "_" side=60 tall=28
+s1 text 2.3,34 ""
+
+> One thread adds from the left: 12, then 14, then 15.
+quote sum is associative: (a + b) + c == a + (b + c)  -> parallel OK
+example 14 the running sum after three numbers
+set op "one thread, add"
+show a from N[0]
+then move a N[1]
+then set a "12"
+then move a N[2]
+then set a "14"
+then move a N[3]
+then set a "15"
+then move a R1[0]
+then hide a
+set R1[0] "15"
+
+> Cut in two halves, two threads add, then join: 15 again.
+quote sum is associative: (a + b) + c == a + (b + c)  -> parallel OK
+set op "two threads, add"
+show h1 from N[0]
+show h2 from N[2]
+set t1 "8 + 4"
+set t2 "2 + 1"
+then move h1 2.1,18
+move h2 2.5,18
+set t1 ""
+set t2 ""
+then hide h1+h2
+show j
+then move j R2[0]
+then hide j
+set R2[0] "15"
+expect 1 R2 grey "15"
+
+> Now subtract with one thread: 8 - 4, then - 2, then - 1. The result is 1.
+quote subtraction is not: (a - b) - c != a - (b - c)  -> parallel wrong
+set op "one thread, subtract"
+move a 1.49,11
+set a "8"
+then show a
+then move a N[1]
+then set a "4"
+then move a N[2]
+then set a "2"
+then move a N[3]
+then set a "1"
+then move a S1[0]
+then hide a
+set S1[0] "1"
+
+> Two halves: one thread gets 8 - 4 = 4, the other 2 - 1 = 1.
+quote subtraction is not: (a - b) - c != a - (b - c)  -> parallel wrong
+set op "two threads, subtract"
+move h1 1.49,11
+move h2 3.11,11
+set h1 "4"
+set h2 "1"
+then show h1 from N[0]
+show h2 from N[2]
+set t1 "8 - 4"
+set t2 "2 - 1"
+expect 1 h1 purple "4"
+
+> The join subtracts the two results: 4 - 1 is 3.
+quote subtraction is not: (a - b) - c != a - (b - c)  -> parallel wrong
+set j "3"
+move j 2.3,18
+then move h1 2.1,18
+move h2 2.5,18
+set t1 ""
+set t2 ""
+then hide h1+h2
+show j
+then move j S2[0]
+then hide j
+set S2[0] "3"
+
+> Same numbers: 1 with one thread, 3 with two. No error is thrown.
+quote the sequential and parallel answers diverge with no warning
+set op ""
+paint R1[0]+R2[0] green
+paint S1[0] green
+paint S2[0] red
+set s1 "subtraction must not be cut in two"
+expect 1 S2 red "3"

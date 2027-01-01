@@ -1,0 +1,74 @@
+# Why is a duplicate message handled a second time?
+writer spring-z5
+page spring/spring_integration/spring_integration.md
+stage 3.6 33 10
+il text 1.15,2 "orders in"
+F cells 1.15,12 gold "_" side=90 tall=34 "filter"
+T cells 1.15,21 grey "_" side=90 tall=34 "store of ids"
+H server 3.4,12 purple h=36 "handler"
+X cells 2.55,23 grey hidden "_" side=90 tall=34 "discard channel"
+m1 value 1.15,5 blue hidden "id 7"
+m2 value 1.15,5 blue hidden "id 7"
+m3 value 1.15,5 blue hidden "id 7"
+g value 1.15,9.3 orange hidden "dup"
+c text 2.6,18 "card charges: 0"
+n text 0.57,27.5 left ""
+m text 0.57,30 left ""
+example 7 0 1 2 a message id and the count of card charges
+
+> Message 7 comes in. The store gets its id, and the handler charges the card.
+quote new MetadataStoreSelector(m -> m.getHeaders().get("orderId", String.class)
+show m1
+then move m1 1.15,12
+then send F T "7 seen?"
+then send T F "no" grey
+then set T[0] "id:7"
+then move m1 3.4,12
+then hide m1
+then set c "card charges: 1"
+
+> The same message is sent again.
+quote so a redelivery that lands on another pod or after a deploy passes as new
+show m2
+then move m2 1.15,12
+
+> The filter asks the store and finds id 7 there. So this is a copy.
+quote When its `MessageSelector` rejects a message
+send F T "7 seen?"
+then send T F "yes" orange
+then paint m2 orange
+
+> By default it only hangs a mark on the copy and passes it on.
+quote the default is to add the `duplicateMessage=true` header and pass it on
+set n "header added: duplicateMessage=true"
+show g
+then move m2 2.35,12
+move g 2.35,9.3
+
+> This handler does not check the mark, and charges the card again.
+quote still calls the handler
+move m2 3.4,12
+move g 3.4,9.3
+then hide m2+g
+set c "card charges: 2"
+paint H red
+set n "charged twice"
+expect 1 H red
+
+> Start again with a discard channel named on the filter.
+quote set `discardChannel` (for example `nullChannel`) or `throwExceptionOnRejection=true`
+set n "discardChannel is set"
+set c "card charges: 1"
+paint H purple
+show X
+
+> Now the copy is turned away to the side, and the handler is not called.
+quote To keep duplicates away from the handler
+show m3
+then move m3 1.15,12
+then send F T "7 seen?"
+then send T F "yes" orange
+then paint m3 orange
+then move m3 2.55,23
+set m "1 charge (before: 2)"
+expect 1 m3 orange "id 7"

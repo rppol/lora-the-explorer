@@ -1,0 +1,69 @@
+# Router cooldown: a failing deployment leaves for a while
+writer llm-z3
+page llm/agentic_frameworks/litellm_routing.md
+stage 4 30 10
+R server 1,12 blue h=36 "router" ""
+D1 server 3.3333,4 green h=32 "deploy 1" ""
+D2 server 3.3333,12 green h=32 "deploy 2" ""
+D3 server 3.3333,20 green h=32 "deploy 3" ""
+n value 1.2222,21 red hidden "errors: 0"
+t bar 2.4444,27 gold hidden w=150 1 "cooldown" "60 s"
+o text 2.5,24 ""
+example 40 20 seconds left while the 60 s run in this drawing
+example 0 1 2 3 the deployments and the error count, with a limit of 2 errors in this drawing
+
+> A router spreads calls over three deployments of one model.
+quote spreads traffic across the remaining deployments
+send R D1 "call"
+send R D2 "call"
+send R D3 "call"
+
+> Deploy 2 breaks. The router does not know and still sends it calls.
+quote Without cooldown, shuffle or latency-based strategies keep sending a fraction of traffic into the known-bad deployment
+fail D2
+then send R D1 "call"
+send R D2 "call"
+send R D3 "call"
+
+> Each failed call is tried again elsewhere, and the router counts the errors.
+quote adding a full retry-plus-timeout cycle
+show n
+then send D2 R "error" red
+then set n "errors: 1"
+then send R D3 "retry"
+then send R D2 "call"
+then send D2 R "error" red
+then set n "errors: 2"
+then send R D1 "retry"
+
+> One error over the limit of 2, and deploy 2 leaves the rotation for 60 s.
+quote when a deployment exceeds `allowed_fails` errors within a window
+send R D2 "call"
+then send D2 R "error" red
+then set n "errors: 3"
+then send R D3 "retry"
+then dim D2
+then show t
+set o "3 errors, limit 2: deploy 2 is out"
+
+> Now all calls go to the other two and succeed at the first try.
+quote spreads traffic across the remaining deployments
+hide n
+send R D1 "call"
+send R D3 "call"
+then fill t 2/3
+set t "40 s"
+then send D1 R "ok" green
+send D3 R "ok" green
+then fill t 1/3
+set t "20 s"
+
+> The 60 s are over. Deploy 2 comes back and gets calls again.
+quote for `cooldown_time` seconds (60s is the typical setting)
+fill t 0
+set t "0 s"
+then show D2
+then heal D2
+paint D2 green
+set o "3 errors, limit 2: out for 60 s, then back"
+then send R D2 "call"

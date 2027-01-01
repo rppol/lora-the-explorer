@@ -1,0 +1,99 @@
+# Temporal: start fresh before the history is full
+writer llm-z5
+page llm/agents_and_tool_use/durable_long_running_agents.md
+stage 3.6 3.5 100
+T server 3.5,1.1 grey h=44 "Temporal server" ""
+R robot 1.1,1.1 purple h=40 "run 1" ""
+R2 robot 1.1,2.95 purple h=40 hidden "run 2" ""
+b bar 2.3,2 blue w=200 0 "history" "0 MB"
+w text 3,1.62 "warn at 10 MB, end at 50 MB"
+n text 3.45,2.35 "0 steps"
+id value 1.12,2.5 teal "ID: onboard-7"
+s value 1.9,2.95 teal hidden "summary"
+m value 3,2.95 teal hidden "sent mails"
+r text 2.3,3.7 ""
+
+> An agent runs as a Temporal workflow. Each step adds about 12 KB of history.
+example 0 1 5 7 run, step and size labels of this example
+quote payload: 8 KB tool result + 4 KB assistant message = ~12 KB per step
+send R b "12 KB"
+then set b "12 KB"
+set n "1 step"
+
+> The history grows step after step. At 10 MB the server warns.
+example 0 1 5 7 run, step and size labels of this example
+quote at **10,240 events and 10 MB**
+quote warning at 10MB:                =    853 steps
+fill b 2/10
+set b "10 MB"
+set n "853 steps"
+paint b gold
+then send T R "warning" gold
+
+> The agent goes on. At 50 MB the server ends the workflow in mid-task.
+example 0 1 5 7 run, step and size labels of this example
+quote Temporal enforces two ceilings
+quote size ceiling   : 50 MB / 12 KB  =  4,266 steps
+example 2 20 30 40 sizes on the way to the 50 MB of the page
+math 2 * 853 = 1,706
+math 3 * 853 = 2,559
+math 4 * 853 = 3,412
+fill b 4/10
+set b "20 MB"
+set n "1,706 steps"
+then fill b 6/10
+set b "30 MB"
+set n "2,559 steps"
+then fill b 8/10
+set b "40 MB"
+set n "3,412 steps"
+then fill b 1
+set b "50 MB"
+set n "4,266 steps"
+paint b red
+then send T R "terminate" red
+then fail R
+set R "ended mid-task"
+
+> Start again. Before the limit, the agent writes a short summary of its work.
+example 0 1 5 7 run, step and size labels of this example
+quote you summarize the conversation
+heal R purple
+set R ""
+fill b 2/10
+set b "10 MB"
+paint b gold
+set n "853 steps"
+then show s from R
+then move s 1.95,1.12
+
+> The old run closes, and a new run starts with the same workflow ID.
+example 0 1 5 7 run, step and size labels of this example
+quote atomically starts a
+quote fresh execution with the same workflow ID
+dim R
+set R "closed"
+then show R2
+then move id 2.15,3.35
+set R2 "same ID"
+
+> Only the summary and the list of sent mails move over. The history is new.
+example 0 1 5 7 run, step and size labels of this example
+quote carry forward only the compacted state plus the idempotency records
+show m from R
+then move s 1.9,2.95
+move m 3,2.95
+then fill b 1/200
+set b "under 1 MB"
+paint b blue
+set n "carried over"
+set w "new history, same limits"
+
+> The new run grows too. Near 10 MB it does the same again.
+example 0 1 5 7 run, step and size labels of this example
+quote the history resets
+send R2 b "12 KB"
+then fill b 1/50
+set b "1 MB"
+set n "carried + new"
+set r "each run starts fresh before 50 MB"

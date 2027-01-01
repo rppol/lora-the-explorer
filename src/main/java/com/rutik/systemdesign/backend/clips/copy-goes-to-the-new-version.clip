@@ -1,0 +1,90 @@
+# Gateway canary or mirror: who sees a bug in the new version?
+writer backend-z1
+page backend/api_gateway_patterns/gateway_api_and_modern_proxies.md
+stage 36 27 10
+U user 4,9 blue h=30
+ut text 4,11.8 "users"
+G gear 18,9 blue h=30
+gt text 18,11.8 "gateway"
+A server 31,4 blue h=30
+at text 31,6.8 "v1"
+B server 31,15 blue h=30
+bt text 31,17.8 "v2, has a bug"
+L file-text 18,16 blue hidden h=30
+lt text 18,18.8 hidden "your logs"
+r cells 18,23 grey "_ _" side=110 tall=22 "answers to 100 users"
+s text 18,26.2 ""
+n text 18,2 ""
+math 95 + 5 = 100
+example 0 no user sees an error under the mirror
+
+> Users call a gateway. Version 1 answers all of them.
+quote order-service-v1
+send U G "" blue
+then send G A "" blue
+then send A G "" green
+then send G U "" green
+then set r[0] "100:ok"
+paint r[0] green
+
+> Canary: 95 of 100 requests go to v1, and 5 go to the new v2.
+quote hr -->|"weight: 95"| v1(["order-service-v1"]):::store
+quote hr -->|"weight: 5"| v2(["order-service-v2<br/>canary"]):::store
+set r[0] ""
+paint r[0] grey
+set n "split: 95 and 5"
+set s ""
+then send G A "95" blue
+send G B "5" orange
+
+> v2 has a bug. Those 5 users get an error. The other 95 are fine.
+quote a bug in the new version genuinely affects some fraction of real users
+send A G "ok" green
+then send G U "ok" green
+then set r[0] "95:ok"
+paint r[0] green
+then send B G "error" red
+then send G U "error" red
+then set r[1] "5:error"
+paint r[1] red
+
+> Start again with a mirror: each request goes to v1, and a copy goes to v2.
+quote The `RequestMirror` filter on an `HTTPRoute` sends a duplicate of matching requests to a second backend
+set r[0..1] ""
+paint r[0..1] grey
+set n "mirror: v2 gets copies"
+then send U G "request" blue
+then send G A "request" blue
+send G B "copy" orange
+
+> v1 answers the users. v2 fails, but the gateway drops the answer of the copy.
+quote the mirrored copy's response is simply discarded
+send A G "ok" green
+send B G "error" red
+then send G U "ok" green
+then set r[0] "100:ok"
+paint r[0] green
+set s "the error of v2 never left the gateway"
+
+> You still see the failure, in the logs and metrics of v2.
+quote validate a new service version against real production traffic shape
+show L+lt
+then send B L "error" red
+then paint B red
+
+> Repair v2 while only copies reach it. Then give it 5 of 100 requests.
+quote safer first step before promoting a version to even a 1% weighted split
+paint B blue
+set bt "v2, repaired"
+set r[0] ""
+paint r[0] grey
+set s ""
+hide L+lt
+then set n "split: 95 and 5"
+send G A "95" blue
+send G B "5" blue
+
+> Mirror first: a bug shows up, and no user sees it. A split shows it to some.
+quote a mirror's failures are invisible to callers by construction
+set n "mirror first, then split"
+set s "bug under split: 5 of 100 users. under mirror: 0"
