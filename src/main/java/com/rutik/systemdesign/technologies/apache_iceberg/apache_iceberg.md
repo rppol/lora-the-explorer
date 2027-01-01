@@ -1443,6 +1443,8 @@ CALL rest.system.fast_forward('analytics.orders', 'main', 'backfill_2026');
 
 The order matters twice. `fast_forward` needs a `main` with no commits since the fork, and the sink had made none. The upserts of the sink also have to come after the history, because an equality delete only removes rows from older commits. Changes that are both in the replica copy and in Kafka are applied again by key and end in the same row. The four days of waiting events were worked off in a few hours, and the order-management application never stopped.
 
+<!-- clip old-history-lands-after-the-upsert -->
+
 ### Schema evolution mid-pipeline: adding a column with zero coordination
 
 Four months in, the order-management team added a `fulfillment_center_id` column to the `orders` table in PostgreSQL to support a new multi-warehouse rollout. Under the old nightly-batch ETL, a source schema change like this had historically meant a coordinated ticket to the data platform team, a manual mapping update, and a multi-day lag before the new column appeared anywhere downstream.

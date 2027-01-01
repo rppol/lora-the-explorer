@@ -1,0 +1,99 @@
+# One of two Go channels is closed. Why does the loop now eat a whole CPU core?
+writer ny-02
+page go/channels_and_select/channels_and_select.md
+stage 36 33 10
+example 100 percent of one core is on the page
+example 1 2 3 4 the values and the empty rounds of this drawing
+PA cells 3.6,5 blue "sender" side=50 tall=28
+PB cells 3.6,15 blue "sender" side=50 tall=28
+A cells 13.2,5 teal "open" side=58 tall=36 "channel a"
+B cells 13.2,15 teal "open" side=58 tall=36 "channel b"
+S cells 24.8,10 blue "select" side=58 tall=36 "the loop"
+O cells 33,10 grey "out" side=36 tall=36
+v1 value 3.6,8.6 gold hidden "1"
+v2 value 3.6,18.6 gold hidden "2"
+v3 value 3.6,18.6 gold hidden "3"
+k bar 16,21.6 blue w=160 0.03 "CPU core" "almost idle"
+e text 24.8,13.4 ""
+r1 text 1.2,25.2 left ""
+r2 text 1.2,27.2 left ""
+l1 text 1.2,30 left "teal: open. Red: closed, always ready. Orange: sleeps"
+l2 text 1.2,31.8 left "gold: a value. Grey: nil or done. Blue: runs"
+
+> A loop joins two channels. Each round, select takes a value that is ready.
+quote Merge two channels that close at different times, in ONE loop
+show v1 from PA
+then move v1 A[0]
+then move v1 S[0]
+then move v1 O[0]
+then hide v1
+show v2 from PB
+then move v2 B[0]
+then move v2 S[0]
+then move v2 O[0]
+then hide v2
+
+> The sender of a is done and closes it. A closed channel is always ready.
+quote a closed channel is always ready
+send PA A "close"
+then paint A[0] red
+set A[0] "closed"
+paint PA[0] grey
+expect 1 A red "closed"
+
+> So the loop takes from a again and again, and gets only empty values.
+quote the loop takes it immediately, over and over, forever
+send A S "empty" red
+then set e "1 empty round"
+fill k 1/3
+set k "busy"
+then send A S "empty" red
+then set e "2 empty rounds"
+fill k 2/3
+then send A S "empty" red
+then set e "3 empty rounds ..."
+fill k 1
+set k "100%, no work"
+then set r1 "a stays in the loop: 100% of a core for nothing"
+expect 1 A red
+
+> Start again at the close. This time the loop sets a to nil when it sees it.
+quote DISABLE this case; a closed channel is always ready
+set e ""
+fill k 0.03
+set k "almost idle"
+then send A S "closed" red
+then send S A "nil"
+then paint A[0] grey
+set A[0] "nil"
+expect 1 A grey "nil"
+
+> A nil channel is never ready. So the loop sleeps until b has a value.
+quote Assigning `nil` removes the case from `pollorder` entirely
+paint S[0] orange
+set S[0] "sleeps"
+then
+then show v3 from PB
+then move v3 B[0]
+then paint S[0] blue
+set S[0] "select"
+then move v3 S[0]
+then move v3 O[0]
+then hide v3
+
+> Then b closes and gets nil too. No channel is left, so the loop can end.
+quote the loop condition `a != nil || b != nil` gives you a clean exit when both inputs are done
+send PB B "close"
+then paint B[0] red
+set B[0] "closed"
+paint PB[0] grey
+then send B S "closed" red
+then send S B "nil"
+then paint B[0] grey
+set B[0] "nil"
+then paint S[0] grey
+set S[0] "ended"
+fill k 0
+set k "free"
+then set r2 "a set to nil: the loop sleeps, and ends at last"
+expect 2 A+B grey "nil"

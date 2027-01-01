@@ -541,6 +541,8 @@ This is the section interviewers probe hardest, because it is the constraint tha
 
 Say this plainly in an interview: **Go gives you the least protection and is the most common Temporal SDK**, which is why the Go ecosystem leans hardest on replay tests as a CI gate.
 
+<!-- clip replay-reads-a-later-clock -->
+
 ### 6.4 Activities in depth
 
 An activity is a plain function the worker executes at-least-once, whose *result* the Service records. It is the only place I/O may happen.
@@ -1165,6 +1167,8 @@ try {
 ```
 
 Three things to notice. **Each undo goes on the stack before its activity**, because an activity can time out after it did its work. So an undo takes the order, not the result of the step, and does nothing when it finds nothing. **Compensations are themselves activities**, so they get their own retries and their own idempotency requirements — a refund that fails must retry, not be swallowed. And **compensation only runs on cancel or failure, never on terminate** (§6.14), which is the operational reason `terminate` is dangerous.
+
+<!-- clip the-undo-goes-on-the-stack-first -->
 
 For the theory — why compensation is not rollback, what a semantic lock is, when to prefer orchestration over choreography — see [`backend/distributed_transactions_and_consistency`](../../backend/distributed_transactions_and_consistency/distributed_transactions_and_consistency.md) and [`hld/distributed_transactions`](../../hld/distributed_transactions/distributed_transactions.md). This page deliberately does not re-teach it.
 

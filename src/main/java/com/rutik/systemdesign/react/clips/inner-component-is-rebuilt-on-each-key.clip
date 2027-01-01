@@ -1,0 +1,92 @@
+# You type one letter, and the field loses the cursor. Why?
+writer ny-06
+page react/react_fundamentals_and_the_render_model/react_fundamentals_and_the_render_model.md
+stage 36 35.6 10
+K keyboard 4.5,5 grey h=30
+kt text 4.5,7 "keys"
+I1 cells 17.5,4.4 gold hidden "_" side=116 tall=30
+I2 cells 17.5,4.4 grey hidden "h" side=116 tall=30
+it text 17.5,1.4 "the field on the screen"
+T trash 31.5,7.2 grey h=30
+tt text 31.5,9.2 "removed"
+F gear 4.5,16 blue h=36
+ft text 4.5,18.4 "Form"
+S1 cells 18,16 grey "_" side=92 tall=46
+S2 cells 29.5,16 grey "_" side=92 tall=46
+s1 text 18,12.6 "last run"
+s2 text 29.5,12.6 "this run"
+eq text 23.75,20.4 ""
+A value 4.5,23.5 purple "Field 1"
+B value 4.5,23.5 purple hidden "Field 2"
+C value 18,8.9 purple hidden "Field"
+D value 18,8.9 purple hidden "Field"
+E value 18,8.9 purple hidden "Field"
+ot text 21.2,8.9 left ""
+r1 text 1.1,27.2 left ""
+r2 text 1.1,29.1 left ""
+lg text 1.1,32 left "gold: has the cursor, grey: no cursor"
+lg2 text 1.1,33.9 left "purple: a function, red: not the same, green: the same"
+example 1 2 the first and the second run of Form in this drawing
+
+> Form draws a field. The function Field is written inside the function Form.
+quote Defining a component inside another component.
+move A 18,16
+then show I1 from A
+expect 1 I1 gold
+
+> You type h. Form runs again to show it, and each run makes a new function Field.
+quote A new function identity every render
+send K I1 "h"
+then set I1[0] "h"
+then send I1 F
+then show B
+then move B 29.5,16
+
+> React compares both runs. Not the same function, so not the same part for React.
+quote means a new element `type` every render
+move A 18.7,23.5
+move B 28.8,23.5
+then paint A+B red
+set eq "not the same"
+
+> So React throws the old field away and builds a new one. The cursor is gone.
+quote the child is destroyed and remounted with fresh state on every keystroke
+move I1 30,4.4
+then hide I1
+show I2
+
+> The next key has no cursor to go to. The letter i is lost.
+quote the child is destroyed and remounted with fresh state on every keystroke
+send K I2 "i" lost
+then set r1 "Field inside Form: cursor lost after each letter"
+
+> Start again, with Field written outside Form. It is made once, before Form runs.
+quote Hoist it to module scope.
+hide A+B+I2
+set eq ""
+then show C
+set ot "made once"
+then show D from C
+then move D 18,16
+then move I1 17.5,4.4
+set I1[0] ""
+then show I1
+
+> You type h. Form runs again, but this time it uses the same function Field.
+quote Hoist it to module scope.
+send K I1 "h"
+then set I1[0] "h"
+then send I1 F
+then show E from C
+then move E 29.5,16
+
+> The same function, so React keeps the field and its cursor. The next key lands.
+quote the child is destroyed and remounted with fresh state on every keystroke
+move D 18.7,23.5
+move E 28.8,23.5
+then paint D+E green
+set eq "the same"
+then send K I1 "i"
+then set I1[0] "hi"
+then set r2 "Field outside Form: the cursor stays"
+expect 1 I1 gold "hi"

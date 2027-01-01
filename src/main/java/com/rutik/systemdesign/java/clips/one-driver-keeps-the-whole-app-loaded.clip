@@ -1,0 +1,125 @@
+# The old app is gone. Why does its memory never come back?
+writer ny-03
+page java/reference_types_and_cleaners/reference_types_and_cleaners.md
+stage 3.6 36.4 10
+L cells 2.7,4 gold "_ _ _ _" side=62 tall=26 "driver list of the JVM: lives as long as the JVM"
+S server 0.84,13 blue h=36 "app server"
+A cells 1.77,13 blue hidden "driver|loader|classes" side=56 tall=26
+B cells 2.39,13 blue hidden "driver|loader|classes" side=56 tall=26
+C cells 3.01,13 blue hidden "driver|loader|classes" side=56 tall=26
+D cells 3.63,13 red hidden "driver|loader|classes" side=56 tall=26
+a text 1.77,18.5 ""
+b text 2.39,18.5 ""
+c text 3.01,18.5 ""
+e text 3.63,18.5 ""
+v value 1.77,7.4 gold hidden "driver 1"
+g dot 1.79,7.4 purple hidden
+m bar 2.3,22 orange w=200 0 "old apps" "0 MB"
+mt text 2.3,24.2 "whole bar: 512 MB Metaspace. The rest: other classes"
+k1 text 0.57,27 left "blue: in use. orange: old, still held. red: no room"
+k2 text 0.57,28.9 left "purple dot: the collector, it starts at the list"
+r1 text 0.57,31.8 left ""
+r2 text 0.57,33.9 left ""
+math 42 - 1 = 41
+example 0 1 2 3 the first deploys of the 41, and an empty bar
+quote Metaspace, capped at 512MB
+
+> Deploy 1. The driver of the app writes itself into a list of the JVM.
+quote self-registering with `java.sql.DriverManager`
+show A from S
+set a "deploy 1"
+then link S A
+then show v
+then move v L[0]
+then set L[0] "driver 1"
+hide v
+link L[0] A[0,0]
+expect 3 A blue
+
+> The app is removed, and the server lets go of it. The list does not.
+quote the driver was never deregistered on undeploy
+unlink S A
+then paint A[0,0]+A[1,0]+A[2,0] orange
+set a "removed"
+fill m 11/512
+set m "11 MB"
+quote having leaked roughly 11MB of class metadata per redeploy
+expect 3 A orange
+
+> The collector starts at the list: driver, its loader, all classes. All stay.
+quote each keeping its entire `WebAppClassLoader` (and every class it loaded) strongly reachable
+show g
+then move g 1.38,10.4
+then move g 1.38,13
+then move g 1.38,15.6
+expect 3 A orange
+
+> Each new deploy does the same. After 41, the old apps hold about 451 MB.
+quote redeployed the same WAR 41 times over three weeks without a JVM restart
+quote having leaked roughly 11MB of class metadata per redeploy
+math 41 * 11 = 451
+math 2 * 11 = 22
+hide g
+paint B[0,0]+B[1,0]+B[2,0]+C[0,0]+C[1,0]+C[2,0] orange
+then show B
+set b "removed"
+set L[1] "driver 2"
+then link L[1] B[0,0]
+fill m 22/512
+set m "22 MB"
+then show C
+set c "39 old"
+set L[2] "39 more"
+then link L[2] C[0,0]
+fill m 451/512
+set m "451 MB"
+math 41 - 2 = 39
+expect 9 A+B+C orange
+
+> Deploy 42 finds no room for its classes: OutOfMemoryError: Metaspace.
+quote finally threw `OutOfMemoryError: Metaspace` on the 42nd deploy
+show D
+set e "deploy 42"
+then set r1 "driver stays in the list: full at deploy 42"
+expect 9 A+B+C orange
+
+> Start again. Now the app takes its driver off the list when it is removed.
+quote deregister drivers in a `ServletContextListener.contextDestroyed()`
+hide A+B+C+D
+unlink L[0] A[0,0]
+unlink L[1] B[0,0]
+unlink L[2] C[0,0]
+set L[0..2] ""
+set a+b+c+e ""
+fill m 0
+set m "0 MB"
+then paint A[0,0]+A[1,0]+A[2,0] blue
+then show A from S
+set a "deploy 1"
+then set L[0] "driver 1"
+link L[0] A[0,0]
+link S A
+move g 1.79,7.4
+then unlink S A
+then send A[0,0] L[0] "off the list"
+then set L[0] ""
+unlink L[0] A[0,0]
+paint A[0,0]+A[1,0]+A[2,0] grey
+set a "removed"
+expect 3 A grey
+
+> No line leads to the old app any more. The collector frees all of it.
+quote confirm with `-Xlog:class+unload=info` that classes actually unload after undeploy
+show g
+then move g 3.63,7.4
+then hide A
+set a "freed"
+hide g
+then paint B[0,0]+B[1,0]+B[2,0] blue
+then show B
+set b "deploy 2"
+then set L[1] "driver 2"
+link L[1] B[0,0]
+link S B
+then set r2 "driver taken off the list: old apps hold 0 MB"
+expect 3 B blue

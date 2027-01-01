@@ -579,6 +579,8 @@ the backlog. A stalled client fails the time limit. A client that reads slowly f
 write in time, so its backlog grows until it fails the size limit. Removing either one leaves a real failure mode
 unguarded.
 
+<!-- clip stalled-client-and-slow-client-hit-different-limits -->
+
 ---
 
 ## 7. Real-World Examples

@@ -1,0 +1,96 @@
+# The channel is never empty. Who stops the task that reads it?
+writer ny-05
+page rust/async_runtimes_and_executors/tokio_deep_dive.md
+stage 36 36.6 10
+example 0 32 64 96 60 120 the budget after each block of 32 messages, and thirds of the 180 ms
+math 4 * 32 = 128
+W cells 15.6,7.6 grey "_" side=84 tall=78 "worker thread"
+C cells 31.4,7.6 blue "32 32 32" side=24 tall=30 "channel, full"
+Q cells 5,7.6 grey "_" side=80 tall=78 "run queue"
+P cells 15.6,17.4 grey "_" side=84 tall=40 below "deferred list"
+A value 5,5.8 purple "task A"
+B value 5,9.6 teal "task B"
+m1 value 28.6,7.6 blue hidden "32"
+m2 value 28.6,7.6 blue hidden "32"
+m3 value 28.6,7.6 blue hidden "32"
+m4 value 28.6,7.6 blue hidden "32"
+n bar 15.6,23.6 gold w=150 0 "budget" "0"
+b bar 15.6,25.6 orange hidden w=150 0 "wait of B" "0 ms"
+o1 text 1.1,28.4 left ""
+o2 text 1.1,30.3 left ""
+l1 text 1.1,33 left "blue: a block of 32 messages in the channel"
+l2 text 1.1,34.9 left "budget: units left for the task in the worker"
+
+> The worker takes task A from the queue and gives it a budget of 128 units.
+quote Before the worker polls a task from a queue, it sets a budget of 128.
+move A 15.6,5.8
+then fill n 1
+set n "128"
+
+> A reads messages. Each costs one unit, so a block of 32 costs 32 units.
+quote which spends one unit
+quote a channel `recv`
+show m1
+then move m1 15.6,9.2
+then hide m1
+fill n 3/4
+set n "96"
+then show m2
+then move m2 15.6,9.2
+then hide m2
+fill n 1/2
+set n "64"
+
+> The channel is full again at once, so A never has to wait. B waits all the time.
+quote If messages arrive faster than this loop consumes them, recv() is always Ready.
+show m3
+then move m3 15.6,9.2
+then hide m3
+fill n 1/4
+set n "32"
+then show m4
+then move m4 15.6,9.2
+then hide m4
+fill n 0
+set n "0"
+
+> The budget is 0. Messages are there, but recv() answers Pending: not now.
+quote At zero, the resource returns `Pending`
+send W C "next?"
+then send C W "Pending" orange
+
+> A has to leave the worker and goes on a list. B runs, with its own 128 units.
+quote puts the waker on a deferred list
+quote so other ready tasks run first
+move A 15.6,17.4
+then move B 15.6,5.8
+then fill n 1
+set n "128"
+then set o1 "channel loop: after 128 messages B gets its turn"
+
+> B pauses. Later the worker wakes the list, and A comes back with 128 new units.
+quote The worker wakes that list after its next driver poll
+move B 5,9.6
+fill n 0
+set n "0"
+then move A 15.6,5.8
+then fill n 1
+set n "128"
+
+> Now A only computes, 180 ms long. It uses no channel, so it spends no unit.
+quote Pure CPU work spends no budget.
+quote Each tick held one worker for about 180 ms.
+dim C
+show b
+then fill b 1/3
+set b "60 ms"
+then fill b 2/3
+set b "120 ms"
+then fill b 1
+set b "180 ms"
+
+> Nothing stopped A. B gets the worker only when the loop is done.
+quote The budget never applied, because the loop touched no tokio resource.
+move A 5,5.8
+then move B 15.6,5.8
+then set o2 "CPU loop: budget untouched, B waits for 180 ms"

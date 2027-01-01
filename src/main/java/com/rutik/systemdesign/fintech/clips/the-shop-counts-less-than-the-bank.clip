@@ -1,0 +1,98 @@
+# The first small payment in a shop. Why does the bank want a code?
+writer ny-01
+page fintech/strong_customer_authentication_and_3ds/strong_customer_authentication_and_3ds.md
+stage 36 36 10
+example 0 30 60 90 120 the payments of this drawing are EUR 30 each, and these are their sums
+A storefront 3.4,3.6 blue h=24 beside "" ""
+B storefront 3.4,7.6 blue h=24 beside "" ""
+C storefront 3.4,11.6 blue h=24 beside "" ""
+D storefront 3.4,15.6 blue h=24 beside "" ""
+E storefront 3.4,21.2 purple h=24 beside "" ""
+at text 5.3,3.6 left "shop A"
+bt text 5.3,7.6 left "shop B"
+ct text 5.3,11.6 left "shop C"
+dt text 5.3,15.6 left "shop D"
+et text 5.3,21.2 left "shop E"
+U device-mobile 18.5,4.4 blue h=30 beside "" ""
+ut text 18.5,1.8 "customer"
+BK cells 29.2,13.4 grey "_" side=128 tall=214
+K bank 33.4,4.4 blue h=28 beside "" ""
+kt text 29.2,1.6 "bank of the card"
+M cells 29.2,12.4 grey "_|_|_|_" side=60 tall=22
+mt text 29.2,6.5 "since the last code"
+N cells 29.2,21.2 grey "_" side=60 tall=22
+nt text 29.2,23.2 "this payment"
+mv text 29.2,18.9 "sum: EUR 0"
+p1 cells 13.2,3.6 blue hidden "EUR30" side=52 tall=18
+p2 cells 13.2,7.6 blue hidden "EUR30" side=52 tall=18
+p3 cells 13.2,11.6 blue hidden "EUR30" side=52 tall=18
+p4 cells 13.2,15.6 blue hidden "EUR30" side=52 tall=18
+p5 cells 13.2,21.2 purple hidden "EUR30" side=52 tall=18
+dv text 1.1,25.8 left ""
+s text 1.1,28 left ""
+l1 text 1.1,30.4 left "EU rule: no code if the earlier sum is EUR 100 or less"
+l3 text 1.1,34.8 left "blue: paid with no code, purple: asks at shop E"
+l2 text 1.1,32.6 left "red: needs a code, green: paid with a code"
+
+> One card pays EUR 30 in three shops. So small a payment can skip the code.
+quote the transaction is EUR 30 or less
+quote The counter runs per payer across all payees
+show p1
+then move p1 15.4,8.5
+then move p1 29.2,8.5
+then set mv "sum: EUR 30"
+show p2
+then move p2 19.6,11.1
+then move p2 29.2,11.1
+then set mv "sum: EUR 60"
+show p3
+then move p3 19.6,13.7
+then move p3 29.2,13.7
+then set mv "sum: EUR 90"
+expect 3 p1+p2+p3 blue
+
+> At shop D the earlier ones make 90. That is not over 100, so no code again.
+quote add up to EUR 100 or less
+quote The payment that asks does not count itself.
+math 90 + 30 = 120
+show p4
+then move p4 19.6,16.3
+then move p4 29.2,16.3
+then set mv "sum: EUR 120"
+expect 4 p1+p2+p3+p4 blue
+
+> The card comes to shop E for the first time. E knows of no earlier payment.
+quote The merchant's counter could never see those other payments.
+show p5
+then set dv "earlier sum at shop E: EUR 0"
+expect 1 p5 purple
+
+> So shop E asks the bank to skip the code. For E all looks fine.
+quote A checkout applied the low-value exemption on any order of EUR 30 or less.
+move p5 29.2,21.2
+set s "shop E asks: no code, please"
+expect 1 p5 purple
+
+> The bank knows the earlier ones: 120 in all. That is over 100, so it says no.
+quote found the cumulative limit exceeded, and stepped up
+set s ""
+paint p5[0] red
+then send N et "first a code" red
+expect 1 p5 red
+expect 4 p1+p2+p3+p4 blue
+
+> The customer types the code. That sets the sum of the bank back to zero.
+quote previous remote payments since the last SCA
+send K U "code?"
+then send U K "code" green
+then hide p1+p2+p3+p4
+set mv "sum: EUR 0"
+then paint p5[0] green
+expect 1 p5 green
+
+> The payment goes through. Only the bank could see the sum of all shops.
+quote only the issuer can see it in full
+move p5 13.2,21.2
+set dv ""
+then set s "before the code: shop E saw EUR 0, the bank EUR 120"
+expect 1 p5 green

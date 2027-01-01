@@ -446,6 +446,8 @@ flowchart TD
 
 Read the dotted arrows: both are the same failure. On **separate SotW streams there is no ordering guarantee**, so a control plane that sends a new route table and a new cluster set in the same logical update can deliver them in either order, and the window between them is a blackhole. **ADS puts every type on one stream**, so the control plane can order CDS before EDS and LDS before RDS deterministically. Envoy's side of the contract is **cluster warming** (a new or updated cluster does not receive traffic until its endpoints and health checks are ready) and **make-before-break** for listeners.
 
+<!-- clip the-route-arrives-before-its-cluster -->
+
 ### 5.5 The seven timeout layers on one shared axis (ASCII — nested brackets)
 
 ```

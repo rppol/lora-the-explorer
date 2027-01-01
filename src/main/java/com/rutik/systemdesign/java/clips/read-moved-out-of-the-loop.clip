@@ -1,0 +1,103 @@
+# The flag running is false. Why does the loop go on?
+writer ny-03
+page java/java_memory_model/java_memory_model.md
+stage 3.6 37 10
+M cells 1.45,4.6 blue "true" side=90 tall=32 "running, in memory"
+J gear 2.85,5.4 purple h=32 "JIT compiler"
+L ring 1.45,19 blue r=62
+K cells L:0 grey "running?" side=72 tall=26
+G cells 1.45,20.4 blue hidden "true" side=56 tall=24 below "register"
+d dot L:50 gold
+B server 3.35,17 teal h=36 "thread B" "wants to stop A"
+an text 1.45,27.3 "thread A: while (running)"
+k1 text 0.57,30 left "gold dot: the work of A, one turn per round"
+k2 text 0.57,31.9 left "blue: true. orange: false"
+r1 text 0.57,34.2 left ""
+r2 text 0.57,36.2 left ""
+
+> Thread A reads the flag before each turn of its loop. It is true, so A goes on.
+quote while (running) { /* work */ }
+send K M
+then send M K "true" blue
+then move d L:120
+then move d L:240
+then move d L:310
+then send K M
+then send M K "true" blue
+then move d L:50
+expect 1 M blue "true"
+
+> The JIT makes the loop faster. It may read the flag once, into a register of A.
+quote The JIT is allowed to hoist the `running` read out of the loop into a register.
+send J M "read once" purple
+then show G from M
+expect 1 G blue "true"
+
+> From now on A asks only its own copy. No question goes to memory any more.
+quote JIT may cache 'running' in register
+send K G
+then send G K
+then move d L:120
+then move d L:240
+then move d L:310
+then send K G
+then send G K
+then move d L:50
+expect 1 G blue "true"
+
+> Thread B writes false to memory. The copy in the register does not change.
+quote running = false;
+send B M "false" orange
+then set M[0] "false"
+paint M[0] orange
+expect 1 M orange "false"
+expect 1 G blue "true"
+
+> A still reads true, turn after turn. The loop may never end.
+quote Thread A may NEVER see this change
+quote infinite loop
+send K G
+then send G K
+then move d L:120
+then move d L:240
+then move d L:310
+then send K G
+then send G K
+then move d L:50
+then set r1 "plain field: A can run for ever"
+expect 1 M orange "false"
+expect 1 G blue "true"
+
+> Start again with volatile. The JIT must leave the read in the loop.
+quote private volatile boolean running = true;
+hide G
+set M[0] "true"
+paint M[0] blue
+set J "no copy allowed"
+then send K M
+then send M K "true" blue
+then move d L:120
+then move d L:240
+then move d L:310
+then send K M
+then send M K "true" blue
+then move d L:50
+expect 1 M blue "true"
+
+> B writes false. The next read of A brings false, and the loop ends.
+quote private volatile boolean running = true;
+send B M "false" orange
+then set M[0] "false"
+paint M[0] orange
+then move d L:120
+then move d L:240
+then move d L:310
+then send K M
+then send M K "false" orange
+then paint K[0] orange
+paint d grey
+set an "thread A: loop ended"
+set B "A has stopped"
+then set r2 "volatile field: A sees false and stops"
+expect 1 M orange "false"
+expect 1 K orange

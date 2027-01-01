@@ -1,0 +1,121 @@
+# The team score is steady. Why does it fall in one sprint?
+writer ny-03
+page soft_skills/team_health_and_sustainable_pace/team_health_and_sustainable_pace.md
+stage 3.6 38 10
+A user 0.85,3.9 blue h=30 "A" "4 blocks"
+B user 1.57,3.9 blue h=30 "B" "4 blocks"
+C user 2.29,3.9 teal h=30 "C" "4 blocks"
+D user 3.01,3.9 teal h=30 "D" "4 blocks"
+E user 3.73,3.9 teal h=30 "E" "4 blocks"
+W1 cells 0.85,14.3 grey "_|_|_|_|_|_|_" side=34 tall=14
+W2 cells 1.57,14.3 grey "_|_|_|_|_|_|_" side=34 tall=14
+W3 cells 2.29,14.3 grey "_|_|_|_|_|_|_" side=34 tall=14
+W4 cells 3.01,14.3 grey "_|_|_|_|_|_|_" side=34 tall=14
+W5 cells 3.73,14.3 grey "_|_|_|_|_|_|_" side=34 tall=14
+m1 cells 2.29,14.3 orange hidden "_" side=34 tall=14
+m2 cells 2.29,16.1 orange hidden "_" side=34 tall=14
+m3 cells 3.01,14.3 orange hidden "_" side=34 tall=14
+m4 cells 3.01,16.1 orange hidden "_" side=34 tall=14
+m5 cells 3.73,14.3 orange hidden "_" side=34 tall=14
+m6 cells 3.73,16.1 orange hidden "_" side=34 tall=14
+v1 bar 2.45,23.6 green w=170 0 "at first" "0 points"
+v2 bar 2.45,25.8 green hidden w=170 0 "later" "0 points"
+v3 bar 2.45,28 red hidden w=170 0 "last sprint" "0 points"
+k1 text 0.57,30.7 left "bars: velocity, the work done in one sprint"
+k2 text 0.57,32.5 left "A and B are seniors. 1 block: 1 point. orange: taken over"
+r1 text 0.57,34.9 left ""
+r2 text 0.57,36.7 left ""
+example 0 1 4 5 6 8 12 16 20 blocks of work in this drawing, four for each of the five people
+math 5 * 4 = 20
+math 3 * 2 = 6
+math 4 + 3 = 7
+math 7 * 2 + 3 * 2 = 20
+math 7 + 7 = 14
+math 14 + 2 = 16
+math 16 + 2 = 18
+
+> Five people share the work. In this example each does 4 blocks: 20 points.
+quote | **Velocity / story points** | Managers, sprint over sprint | Throughput, not sustainability |
+paint W1[3..6] blue
+fill v1 4/20
+set v1 "4 points"
+then paint W2[3..6] blue
+fill v1 8/20
+set v1 "8 points"
+then paint W3[3..6] teal
+fill v1 12/20
+set v1 "12 points"
+then paint W4[3..6] teal
+fill v1 16/20
+set v1 "16 points"
+then paint W5[3..6] teal
+fill v1 20/20
+set v1 "20 points"
+expect 8 W1+W2 blue
+expect 12 W3+W4+W5 teal
+
+> C, D and E quietly do less. A and B take over what they leave, block by block.
+quote the team's two most senior engineers had quietly absorbed the slack from three quietly-checked-out teammates for months
+set C "2 blocks"
+paint W3[3..4] grey
+show m1+m2
+then move m1 1.57,12.5
+set B "5 blocks"
+then move m2 0.85,12.5
+set A "5 blocks"
+then set D "2 blocks"
+paint W4[3..4] grey
+show m3+m4
+then move m3 1.57,10.7
+set B "6 blocks"
+then move m4 0.85,10.7
+set A "6 blocks"
+then set E "2 blocks"
+paint W5[3..4] grey
+show m5+m6
+then move m5 1.57,8.9
+set B "7 blocks"
+then move m6 0.85,8.9
+set A "7 blocks"
+expect 6 m1+m2+m3+m4+m5+m6 orange
+
+> The score is still 20 points. So the dashboard shows no problem for months.
+quote which kept the number the dashboard showed unchanged
+show v2
+then fill v2 7/20
+set v2 "7 points"
+then fill v2 14/20
+set v2 "14 points"
+then fill v2 16/20
+set v2 "16 points"
+then fill v2 18/20
+set v2 "18 points"
+then fill v2 1
+set v2 "20 points"
+then set r1 "score: 20, still 20. Work of A and of B: 4, then 7"
+expect 6 m1+m2+m3+m4+m5+m6 orange
+
+> Then A and B leave. Their 14 blocks go with them, and only 6 are left.
+quote right up until the two absorbers left as well
+paint W1[3..6]+W2[3..6] grey
+hide m1+m2+m3+m4+m5+m6
+fail A
+set A "left"
+fail B
+set B "left"
+expect 6 W3+W4+W5 teal
+
+> The score does not sink slowly. It falls from 20 to 6 in one sprint.
+quote velocity did not decline gradually
+quote it collapsed in a single sprint
+math 20 - 14 = 6
+example 2 4 6 the blocks of C, D and E
+show v3
+then fill v3 2/20
+set v3 "2 points"
+then fill v3 4/20
+set v3 "4 points"
+then fill v3 6/20
+set v3 "6 points"
+then set r2 "the score hid it, the work per person showed it"
+expect 6 W3+W4+W5 teal

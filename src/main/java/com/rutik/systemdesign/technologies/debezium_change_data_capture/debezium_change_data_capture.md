@@ -739,6 +739,8 @@ Three ways to handle it, in order of preference:
 
 The failure this causes is nasty precisely because it is not an error: a sink that maps `after` straight into an upsert writes the literal string `__debezium_unavailable_value` into a customer-visible description field. It renders, it looks like a bug in the application, and nobody thinks of the CDC pipeline (§10.6). MongoDB has an analogous case in `capture.mode`: anything other than `change_streams_update_full` gives you a partial document rather than a whole one.
 
+<!-- clip the-unchanged-column-arrives-as-a-placeholder -->
+
 ### 6.7 The initial snapshot, phase by phase
 
 On PostgreSQL with `snapshot.mode: initial` and `snapshot.locking.mode: none`:

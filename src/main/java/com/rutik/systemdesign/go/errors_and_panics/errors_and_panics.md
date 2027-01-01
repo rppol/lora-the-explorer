@@ -530,6 +530,8 @@ else. A goroutine the handler starts is outside it, as is a panic in a backgroun
 one value the server treats specially: it aborts the response without logging, which is how
 `httputil.ReverseProxy` signals a deliberate abort.
 
+<!-- clip new-goroutine-panics-outside-the-recover -->
+
 ### 6.9 Errors in concurrent code
 
 ```go

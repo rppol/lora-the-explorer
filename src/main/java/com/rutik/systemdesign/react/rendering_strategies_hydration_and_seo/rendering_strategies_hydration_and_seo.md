@@ -770,6 +770,8 @@ export function Row({ order }: { order: Order }) {
 
 **Deciding a 404 inside a streamed boundary.** The shell has flushed, headers are gone, and the response is a 200 containing a "not found" message. Resolve anything that determines a status code before the shell.
 
+<!-- clip status-200-leaves-before-the-not-found -->
+
 **Building the canonical URL from the request host.** On a preview deployment every page then declares itself canonical at the preview domain, and search engines are told the production URLs are duplicates of a URL nobody should reach.
 
 **Assuming a crawler runs JavaScript because Google does.** Google's second pass is deferred and budgeted; unfurlers and most LLM crawlers have no pass at all. Test with `curl` and read the body — if the content is not there, it does not exist for a large fraction of your audience.

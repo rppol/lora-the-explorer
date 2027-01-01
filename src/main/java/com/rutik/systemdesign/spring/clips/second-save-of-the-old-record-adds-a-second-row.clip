@@ -1,0 +1,75 @@
+# One order, saved twice. Why are there two rows?
+writer ny-03
+page spring/spring_data_jdbc_and_jdbcclient/spring_data_jdbc_and_jdbcclient.md
+stage 3.6 30 10
+A cells 1.1,5 blue hidden "id:? pen" side=50 tall=28 "order"
+B cells 1.1,14 green hidden "id:1 pen" side=50 tall=28 "saved"
+R gear 2.35,8.5 purple h=36 "save()" "new or known?"
+T cells 3.55,9.5 grey "_ _|_ _" side=46 tall=28 "order table"
+a value 1.1,8.9 blue hidden "id:? pen"
+b value 1.1,17.4 green hidden "id:1 pen"
+w value 3.55,14.6 green hidden "id:1 pen"
+k1 text 0.57,20.8 left "blue: no id and no version, so it looks new"
+k2 text 0.57,22.7 left "green: the record with the id. red: one too many"
+r1 text 0.57,25.3 left ""
+r2 text 0.57,27.4 left ""
+example 1 2 the ids that the database gives in this example
+
+> Your code makes an order. It has no id yet: the database will give one.
+quote "order" still has id = null and version = null.
+show A
+expect 2 A blue
+
+> save(order) finds no id and no version. So it is new: INSERT, row 1.
+quote `save()` picks INSERT or UPDATE from the `@Version` value if there is one, else from the id.
+quote null means new, so save() runs an INSERT.
+show a
+then move a 1.6,8.9
+then set R "looks new"
+then move a 3.1,7.5
+then hide a
+set T[0,0] "id:1"
+set T[0,1] "pen"
+paint T[0,0]+T[0,1] green
+
+> The id comes back in a new record, saved. The old record does not change.
+quote For a record or another immutable type, the returned object holds the generated id and the next version. The argument is stale.
+set R "new or known?"
+then show w
+then move w 2.35,14.6
+then move w 2,14
+then hide w
+show B
+expect 2 B green
+expect 2 A blue
+
+> The code saves the old record again. It still looks new: a second row.
+quote It inserts a duplicate order, because the argument still looks new.
+move a 1.1,8.9
+then show a
+then move a 1.6,8.9
+then set R "looks new"
+then move a 3.1,11.5
+then hide a
+set T[1,0] "id:2"
+set T[1,1] "pen"
+paint T[1,0]+T[1,1] red
+then set r1 "save(order) again: two rows for one order"
+expect 2 T green
+expect 2 T red
+
+> Go back to one row. Now the code saves the new record, the one with the id.
+quote Assign the result of `save()`.
+set T[1,0] ""
+set T[1,1] ""
+paint T[1,0]+T[1,1] grey
+set R "new or known?"
+dim A
+then show b
+then move b 1.6,8.9
+then set R "known: UPDATE"
+then move b 3.1,7.5
+then hide b
+then set r2 "save(saved): still one row"
+expect 2 T green
+expect 2 B green

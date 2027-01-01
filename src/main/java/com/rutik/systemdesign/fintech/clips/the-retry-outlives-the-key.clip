@@ -1,0 +1,102 @@
+# A safe retry, a day too late. Why does the customer pay twice?
+writer ny-01
+page fintech/idempotency_and_exactly_once_money_movement/idempotency_and_exactly_once_money_movement.md
+stage 36 33.5 10
+example 5 the order of this drawing
+example 0 1 2 6 12 18 24 30 the clock of this drawing starts at 0 and the retry runs after 30 hours, as in the code of the page
+T wrench 3.4,7 blue h=30 beside "" ""
+tt text 3.4,9.8 "retry tool"
+P cells 27.4,10.2 grey "_" side=160 tall=154
+pt text 27.4,1.7 "Stripe"
+kt text 20.4,4.7 left "keys it remembers"
+K cells 27.4,7 grey "_" side=124 tall=22
+ct text 20.4,11 left "charges"
+C cells 27.4,13.3 grey "_ _" side=68 tall=22
+k7 cells 27.4,7 gold hidden "k7" side=44 tall=18
+c1 cells 23.8,13.3 green hidden "order5" side=60 tall=18
+c2 cells 31,13.3 red hidden "order5" side=60 tall=18
+r cells 4.9,13.3 blue hidden "k7:order5" side=72 tall=18
+ok value 20,13.3 green hidden "paid"
+q value 4.9,13.3 orange hidden "order5?"
+X trash 16,18.6 grey h=26 beside "" ""
+xt text 14.2,18.6 right "deleted keys"
+b bar 17,25 blue w=180 0 "hours" "0"
+m mark 22.4,25 gold "24 h"
+s text 1.1,31 left ""
+l1 text 1.1,33.1 left "green: charged, red: charged once too often"
+
+> A tool pays for order 5 with the key k7. Stripe charges it and remembers k7.
+quote Status code and body of the first request once execution begins
+show r
+then move r 15,13.3
+then move r 23.8,13.3
+then hide r
+show c1+k7
+expect 1 c1 green
+expect 1 k7 gold
+
+> The answer gets lost. The tool does not know that the payment is done.
+quote response lost, read timeout
+show ok
+then move ok 12,13.3
+then paint ok grey
+then hide ok
+set s "the tool has no answer"
+expect 1 c1 green
+
+> Stripe keeps a key for 24 hours or more. Then it may throw the key away.
+quote Keys can be pruned once at least 24 hours old.
+fill b 6/30
+set b "6"
+then fill b 12/30
+set b "12"
+then fill b 18/30
+set b "18"
+then fill b 24/30
+set b "24"
+then move k7 16,7
+then move k7 16,18.6
+then hide k7
+expect 1 c1 green
+
+> After 30 hours the tool tries all open payments again. It sends the same k7.
+quote an engineer runs "retry all stuck payments"
+set s ""
+move r 4.9,13.3
+then fill b 1
+set b "30"
+then show r
+then move r 15,7
+expect 1 r blue
+
+> Stripe does not know k7 any more. It takes this for a new payment: 2 charges.
+quote Stripe can treat a retry as a new request once it prunes the key.
+move r 27.4,7
+then move r 31,13.3
+then hide r
+show c2
+move k7 27.4,7
+then show k7
+then set s "2 charges for 1 payment"
+expect 1 c1 green
+expect 1 c2 red
+
+> Go back. 30 hours is more than 24. So now the tool only asks about order 5.
+quote Retry tools check the attempt's age and query once the documented minimum retention ends.
+hide c2+k7
+set s ""
+then set s "older than 24 h: do not pay, only ask"
+then show q
+then move q 15,13.3
+expect 1 c1 green
+
+> Stripe finds the charge of order 5. It answers "paid", and no money moves.
+quote Query by reference instead.
+move q 23.8,15.9
+then hide q
+then move ok 20,13.3
+paint ok green
+then show ok
+then move ok 4.4,13.3
+set s "ask after 24 h: 1 charge. Pay again: 2 charges"
+expect 1 c1 green

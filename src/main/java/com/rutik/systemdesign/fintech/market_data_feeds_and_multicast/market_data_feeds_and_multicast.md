@@ -659,6 +659,8 @@ offsets and big-endian or schema-defined reads are the format's whole point.
 A handler that joined late buffered incremental messages 101 to 103, loaded a snapshot that
 included everything through 102, and then applied all three buffered messages.
 
+<!-- clip snapshot-counts-the-buffered-message-twice -->
+
 ```java
 // BROKEN
 import java.util.List;

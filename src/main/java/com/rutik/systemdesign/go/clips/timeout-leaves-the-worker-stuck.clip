@@ -1,0 +1,104 @@
+# A Go call gives up after 2 seconds. Why does its worker stay for ever?
+writer ny-02
+page go/goroutines_and_the_scheduler/goroutines_and_the_scheduler.md
+stage 36 36.4 10
+example 0 1 3 5 seconds in this drawing: the slow answer needs 3 s, and the pile is shown for 3 seconds
+C cells 4.4,5 blue "caller" side=64 tall=30
+ct text 15.6,1.6 hidden "channel, 0 slots"
+G cells 15.6,5 grey hidden "_" side=8 tall=40
+X cells 15.6,5 grey hidden "_" side=52 tall=40
+W cells 24.4,5 blue hidden "worker" side=50 tall=30
+S server 33.6,6.6 grey h=30
+t bar 15,10.2 gold w=170 0 "call" "0 s"
+m mark 17.8,9.6 grey "limit: 2 s"
+sv text 33.6,7.6 "server"
+V value 18.7,5 purple hidden "data"
+pt text 1.2,16.6 left ""
+P1 cells 18.5,18.6 orange hidden "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=18 tall=12
+P2 cells 18.5,20.3 orange hidden "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=18 tall=12
+P3 cells 18.5,22 orange hidden "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=18 tall=12
+pc text 35.4,16.6 right ""
+r1 text 1.2,25.6 left ""
+r2 text 1.2,27.6 left ""
+l1 text 1.2,30.4 left "blue: runs. Orange: waits. Grey: has ended"
+l2 text 1.2,32.2 left "purple: the data. Red: gave up, left"
+l3 text 1.2,34 left "each small box: 1 stuck worker"
+
+> A caller starts a worker and waits for its data, but no longer than 2 seconds.
+quote case <-time.After(2 * time.Second):
+show W from C
+then show G+ct
+then send W S "get"
+then fill t 1/3
+set t "1 s"
+expect 1 W blue
+
+> The server is slow. After 2 s the caller gives up and leaves the channel.
+quote on timeout the caller returns, nothing ever receives from ch
+fill t 2/3
+set t "2 s"
+then paint C[0] red
+set C[0] "gave up"
+then dim C
+expect 1 W blue
+
+> A second later the data is there. Nobody takes it, so the worker waits.
+quote the worker goroutine blocks on the send forever
+fill t 1
+set t "3 s"
+then send S W "data"
+then show V from W
+then paint W[0] orange
+expect 1 W orange
+
+> 500 calls a second, and 3% are too slow: 15 more stuck workers each second.
+quote At 500 requests per second with a 3% timeout rate, that leaks 15 goroutines per second
+math 500 * 3 / 100 = 15
+math 15 + 15 = 30
+math 30 + 15 = 45
+set pt "stuck workers"
+show P1
+then set pc "after 1 s: 15"
+then
+then show P2
+then set pc "after 2 s: 30"
+then
+then show P3
+then set pc "after 3 s: 45"
+then set r1 "0 slots: 15 more stuck workers each second"
+expect 45 P1+P2+P3 orange
+
+> Start again with one free slot in the channel. The caller gives up as before.
+quote a buffer of 1 lets the sender complete and exit even with no receiver
+hide P1+P2+P3+V+G
+set pc ""
+set pt ""
+fill t 0
+set t "0 s"
+paint W[0] blue
+set ct "channel, 1 slot"
+paint C[0] blue
+set C[0] "caller"
+show C
+then show X
+then send W S "get"
+then fill t 1/3
+set t "1 s"
+then fill t 2/3
+set t "2 s"
+then paint C[0] red
+set C[0] "gave up"
+then dim C
+expect 1 W blue
+
+> The worker puts its data into the slot and does not have to wait. So it ends.
+quote buffered: the send never blocks
+fill t 1
+set t "3 s"
+then send S W "data"
+then show V from W
+then move V X[0]
+then paint W[0] grey
+set W[0] "ended"
+then set r2 "1 slot: 0 stuck workers"
+expect 1 W grey "ended"

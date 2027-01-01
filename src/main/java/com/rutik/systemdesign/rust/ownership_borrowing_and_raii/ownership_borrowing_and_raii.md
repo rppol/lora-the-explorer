@@ -655,6 +655,8 @@ fn write_entry() {
 The lint knows only std's lock guards. Your own RAII type, or a guard from a crate, gets no
 diagnostic for `let _ = make_guard();`. Name every guard `_guard` or `_span`, never `_`.
 
+<!-- clip underscore-lets-the-lock-go-at-once -->
+
 ### 10.2 Moving a field out of `&mut self`
 
 ```rust

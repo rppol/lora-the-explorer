@@ -1,0 +1,106 @@
+# Load the old rows after the new changes. Why is one order there twice?
+writer ny-04
+page technologies/apache_iceberg/apache_iceberg.md
+stage 36 33.4 10
+D database 4.5,5.7 blue h=32
+dt text 4.5,6.9 "database"
+Q logos:kafka-icon 4.5,12.5 h=26
+qt text 4.5,13.3 "Kafka"
+T cells 23.5,8.9 grey "_" side=248 tall=152
+x1 cells 20.5,6.8 grey "_" side=176 tall=2
+x2 cells 20.5,13.2 grey "_" side=176 tall=2
+n2 text 35,3.5 right "commit 2"
+n1 text 35,10.1 right "commit 1"
+n0 text 35,14.9 right "empty"
+ch cells 4.5,4.1 gold hidden "7:paid" side=58 tall=26
+h1 cells 4.5,4.1 blue hidden "7:open" side=58 tall=26
+k1 cells 14.5,10.1 purple hidden "key-7" side=52 tall=26
+p1 cells 25.5,10.1 gold hidden "7:paid" side=58 tall=26
+g1 cells 14.5,10.1 purple hidden "key-7" side=52 tall=26
+h2 cells 4.5,4.1 blue hidden "7:open" side=58 tall=26
+k2 cells 14.5,3.5 purple hidden "key-7" side=52 tall=26
+p2 cells 25.5,3.5 gold hidden "7:paid" side=58 tall=26
+g2 cells 14.5,3.5 purple hidden "key-7" side=52 tall=26
+tb text 35.5,17.5 right "Iceberg table"
+U user 4.5,20.7 grey h=28
+ut text 4.5,21.7 "reader"
+a1 cells 19.3,3.5 blue hidden "7:open" side=58 tall=26
+a2 cells 25.5,10.1 gold hidden "7:paid" side=58 tall=26
+a3 cells 25.5,3.5 gold hidden "7:paid" side=58 tall=26
+o1 text 1.1,24.3 left ""
+o2 text 1.1,26.2 left ""
+l1 text 1.1,29.1 left "blue: old row of order 7. Gold: its new row"
+l2 text 1.1,31 left "purple: a delete, it removes rows of key 7. Red: it cannot"
+example 1 2 7 0 numbers of the commits and of the order in this drawing
+
+> Order 7 was open for long. Now it is paid, and the change waits in Kafka.
+quote every change from that moment waited in Kafka
+show ch
+then move ch 4.5,15.9
+expect 1 ch gold "7:paid"
+
+> The wrong order: the change goes in first, as a delete and a new row.
+quote Each checkpoint writes equality deletes keyed on the source table's primary key
+move ch 14.5,10.1
+then hide ch
+show k1
+show p1 from k1
+expect 1 k1 purple
+expect 1 p1 gold
+
+> A delete only reaches rows from older commits. Here there are none.
+quote an equality delete only removes rows from older commits
+show g1
+then move g1 14.5,14.9
+then hide g1
+
+> Now the history comes in as commit 2. It brings the old row of order 7.
+quote loading three years of existing history
+show h1
+then move h1 19.3,3.5
+expect 1 h1 blue "7:open"
+
+> The delete does not reach up to a later commit. So a read gets both rows.
+quote an equality delete only removes rows from older commits
+move g1 14.5,10.1
+then show g1
+then move g1 14.5,8.3
+then paint g1[0] red
+then move g1 14.5,10.1
+then hide g1
+show a1+a2
+then move a1 19.3,19.1
+move a2 25.5,19.1
+then move a1 10.6,19.1
+move a2 16.8,19.1
+then set o1 "changes first: 2 rows for one order"
+expect 2 a1+a2
+
+> Start again. The history goes in first, and the change still waits in Kafka.
+quote The upserts of the sink also have to come after the history
+hide a1+a2+h1+k1+p1
+move ch 4.5,15.9
+then show ch
+then show h2
+then move h2 19.3,10.1
+expect 1 h2 blue "7:open"
+
+> Now the change is commit 2. Its delete finds the old row in an older commit.
+quote because an equality delete only removes rows from older commits
+move ch 14.5,3.5
+then hide ch
+show k2
+show p2 from k2
+then show g2
+then move g2 14.5,10.1
+then dim h2
+hide g2
+expect 1 p2 gold
+
+> A read gets one row for order 7, the paid one.
+quote are applied again by key and end in the same row
+show a3
+then move a3 25.5,19.1
+then move a3 10.6,19.1
+then set o2 "history first: 1 row, the new one"
+expect 1 a3 gold "7:paid"

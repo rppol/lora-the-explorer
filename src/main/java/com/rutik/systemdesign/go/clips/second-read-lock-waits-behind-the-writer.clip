@@ -1,0 +1,102 @@
+# A goroutine takes the same read lock twice. Why can it wait for ever?
+writer ny-02
+page go/sync_primitives_and_memory_model/sync_primitives_and_memory_model.md
+stage 36 31.4 10
+example 1 2 the two reads of G in this drawing
+gt text 5.2,3.2 "readers' gate"
+B cells 10.9,3.2 grey "_" side=9 tall=38
+L cells 18.2,8.4 grey "_" side=84 tall=44 "the lock"
+G cells 5.5,16.4 blue "G" side=54 tall=30
+W cells 30.7,16.4 blue "writer" side=62 tall=30
+T1 value 5.4,8.4 green hidden "read 1"
+T2 value 28,3.2 blue hidden "write"
+T3 value 5.4,8.4 blue hidden "read 2"
+D value 5.5,20.8 purple hidden "data"
+r1 text 1.2,24.2 left ""
+r2 text 1.2,26.2 left ""
+l1 text 1.2,28.8 left "blue: runs. Green: has the lock. Orange: waits"
+l2 text 1.2,30.6 left "red: the gate is shut. Purple: a copy of the data"
+
+> Goroutine G takes a lock to read. The gate for readers is up, so it gets in.
+quote Goroutine G holds `RLock` number one
+show T1 from G
+then move T1 L[0]
+expect 1 T1 green
+
+> A writer needs the lock alone. It first shuts the gate, then waits for read 1.
+quote calls `Lock` and shuts the reader gate
+quote the writer is waiting for G's first `RLock` to be released
+show T2 from W
+then link T2 B "shut"
+send T2 B
+then unlink T2 B
+then move B 10.9,8.4
+paint B[0] red
+then move T2 28.2,8.4
+then paint T2 orange
+paint W[0] orange
+expect 2 W+T2 orange
+
+> Later in the same work, G asks to read once more. The gate stops it.
+quote G calls `RLock` again, sees the negative `readerCount`, and parks
+show T3 from G
+then move T3 7,8.4
+then paint T3 orange
+paint G[0] orange
+expect 2 G+T3 orange
+
+> G waits for the writer, the writer for read 1, and only G can give that back.
+quote Neither can proceed.
+link G W "waits for"
+send G W
+then link W T1 "waits for"
+send W T1
+then link T1 G "held by"
+send T1 G
+then send G W
+then send W T1
+then send T1 G
+then set r1 "lock twice: both wait, and nothing can move"
+expect 4 G+T3+W+T2 orange
+
+> Start again. G reads once and makes a copy of the data for all its later work.
+quote acquire once at the top of the call chain and pass the already-read data down
+unlink G W
+unlink W T1
+unlink T1 G
+hide T1+T2+T3
+move B 10.9,3.2
+paint B[0] grey
+paint G[0] blue
+paint W[0] blue
+then move T1 5.4,8.4
+move T2 28,3.2
+paint T2 blue
+then show T1 from G
+then move T1 L[0]
+then show D from T1
+expect 1 D purple
+
+> The writer comes, shuts the gate and waits. G has its copy and asks for no lock.
+quote calls `Lock` and shuts the reader gate
+show T2 from W
+then link T2 B "shut"
+send T2 B
+then unlink T2 B
+then move B 10.9,8.4
+paint B[0] red
+then move T2 28.2,8.4
+then paint T2 orange
+paint W[0] orange
+expect 1 G blue
+
+> So G can finish and give back read 1. Now the writer gets the lock.
+quote acquire once at the top of the call chain and pass the already-read data down
+move T1 18.2,13.6
+then move T1 G[0]
+then hide T1
+then move T2 L[0]
+then paint T2 green
+paint W[0] blue
+then set r2 "lock once: G gives it back, the writer gets it"
+expect 1 T2 green

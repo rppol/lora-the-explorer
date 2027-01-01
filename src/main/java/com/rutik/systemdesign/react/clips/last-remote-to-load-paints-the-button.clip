@@ -1,0 +1,84 @@
+# The same button is blue for one user and teal for the next. Why?
+writer ny-06
+page react/case_studies/design_a_micro_frontend_platform.md
+stage 36 36.2 10
+L cells 18,7.6 grey "_" side=128 tall=106
+lt text 18,1.1 "color rules, top to bottom"
+A package 4.4,8 grey h=34
+at text 4.4,10.2 "part A"
+B package 31.6,8 grey h=34
+bt text 31.6,10.2 "part B"
+S house 4.4,21 grey h=32
+st text 4.4,23.2 "shell"
+X cells 18,20.4 grey "Pay" side=90 tall=34
+xt text 18,23.2 "the button"
+R1 value 4.4,7 blue hidden "main: blue"
+R2 value 31.6,7 teal hidden "main: teal"
+R3 value 4.4,19.4 blue hidden "main: blue"
+ua text 4.4,12 ""
+ub text 31.6,12 ""
+r1 text 1.1,26.2 left ""
+r2 text 1.1,28.1 left ""
+lg text 1.1,31 left "part: a piece of the site that one team ships"
+lg2 text 1.1,32.9 left "shell: the frame of the page that loads the parts"
+
+> A shop page has parts from two teams. Part A loads and brings its color rule.
+quote every remote emitted its own `:root` token block
+show R1
+then move R1 18,5
+then send R1 X
+then paint X[0] blue
+
+> You go on to part B. It brings a rule for the same color, and it lands below.
+quote CSS resolves same-specificity declarations by source order
+show R2
+then move R2 18,9
+expect 1 R1 blue
+expect 1 R2 teal
+
+> Of two equal rules, CSS takes the last one. So the button turns teal.
+quote the last remote to load won for the whole page
+send R2 X
+then paint X[0] teal
+then set r1 "A, then B: teal"
+expect 1 X teal
+
+> The next user opens part B first. Its rule is alone, so the button is teal.
+quote Which remote loaded last depended on which route the user landed on
+hide R1+R2
+paint X[0] grey
+then move R1 4.4,7
+move R2 31.6,7
+then show R2
+then move R2 18,5
+then send R2 X
+then paint X[0] teal
+expect 1 X teal
+
+> Then part A loads. Now the last rule is blue, and so is the button.
+quote the last remote to load won for the whole page
+show R1
+then move R1 18,9
+then send R1 X
+then paint X[0] blue
+then set r1 "A, then B: teal. B, then A: blue"
+expect 1 X blue
+
+> Start again. Now only the shell brings the color rule, once, before the parts.
+quote tokens became a shell-owned CSS artefact loaded once
+hide R1+R2
+paint X[0] grey
+then show R3
+then move R3 18,5
+then send R3 X
+then paint X[0] blue
+expect 1 X blue
+
+> The parts bring no color rule. They only point to the one on the page.
+quote Components reference `var(--color-action-primary)` and never a literal
+set ub "uses main"
+send B R3
+then set ua "uses main"
+send A R3
+then set r2 "one rule from the shell: same color in any order"
+expect 1 X blue

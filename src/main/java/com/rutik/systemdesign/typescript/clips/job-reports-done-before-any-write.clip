@@ -1,0 +1,146 @@
+# The job reports 12,000 orders. Why is that wrong?
+writer ny-03
+page typescript/asynchrony_in_the_type_system/asynchrony_in_the_type_system.md
+stage 3.6 37 10
+J server 0.85,5.5 blue h=36 "job" "runs"
+R cells 0.85,19.5 grey "_" side=62 tall=28 "report"
+D cells 3.57,8.4 purple "_|_|_|_" side=84 tall=34 below "orders table"
+P cells 2.19,19.5 grey hidden "_ _ _ _" side=42 tall=28 below "promises, kept"
+X cells 3.57,22.6 grey hidden "_" side=62 tall=28 below "set aside"
+a value 1.6,3 blue hidden "3,999"
+b value 1.6,6.6 blue hidden "3,999"
+c value 1.6,10.2 blue hidden "3,999"
+d value 1.6,13.8 blue hidden "3"
+p1 dot 1.74,16.7 gold hidden
+p2 dot 2.04,16.7 gold hidden
+p3 dot 2.34,16.7 gold hidden
+p4 dot 2.64,16.7 gold hidden
+x text 2.19,20.5 ""
+e value 1.75,13.8 red hidden "error"
+k1 text 0.57,27 left "1 gold dot: the promises of one group of rows"
+k2 text 0.57,28.9 left "blue: on the way. green: written, ok. red: refused, error"
+r1 text 0.57,31.7 left ""
+r2 text 0.57,33.8 left ""
+math 3 * 3999 = 11997
+math 11997 + 3 = 12000
+example 3999 three equal groups of the good rows, to draw few boxes
+
+> forEach starts all writes. Each gives a promise, and forEach drops them all.
+quote `forEach`'s callback is `(value: Row, index: number, array: Row[]) => void`, so the async function is assignable and its promise is discarded.
+show a+b+c+d
+then move a 2.45,3
+move b 2.45,6.6
+move c 2.45,10.2
+move d 2.45,13.8
+then show p1+p2+p3+p4
+then move p1 1.74,20.5
+move p2 2.04,20.5
+move p3 2.34,20.5
+move p4 2.64,20.5
+then hide p1+p2+p3+p4
+then set x "all promises dropped"
+expect 4 a+b+c+d blue
+
+> It returns at once. The job reports 12,000, but no row is in the table yet.
+quote runs immediately, reports 12,000
+quote The job reports success before any insert finishes
+send J R "done"
+then set R[0] "12,000"
+expect 4 a+b+c+d blue
+
+> Later the writes end. In this example 3 rows fail last: their key exists.
+quote 3 of 12,000 inserts fail on a constraint
+quote duplicate key value violates unique constraint
+move a D[0]
+then paint a green
+move b D[1]
+then paint b green
+move c D[2]
+then paint c green
+move d D[3]
+then paint d red
+then move d 2.45,13.8
+expect 3 a+b+c green
+expect 1 d red
+
+> The promise with the error is gone, so no code can catch it. Node ends the job.
+quote and the Node process exits with code 1, after markImported already ran
+show e
+then move e 1.9,17.2
+then move e 1.25,11.5
+then fail J
+set J "exit code 1"
+then paint R[0] red
+set r1 "forEach: report 12,000, table 11,997, job dead"
+expect 1 R red "12,000"
+
+> Start again. Now the job keeps all promises and waits until each one is settled.
+quote await Promise.allSettled(rows.map((row) => db.insert("orders", row)))
+hide a+b+c+d+e
+heal J
+set J "runs"
+set R[0] ""
+paint R[0] grey
+set x ""
+then move a 1.6,3
+move b 1.6,6.6
+move c 1.6,10.2
+move d 1.6,13.8
+paint a+b+c+d blue
+move p1 1.74,16.7
+move p2 2.04,16.7
+move p3 2.34,16.7
+move p4 2.64,16.7
+show P
+then show a+b+c+d
+then move a 2.45,3
+move b 2.45,6.6
+move c 2.45,10.2
+move d 2.45,13.8
+then show p1+p2+p3+p4
+then move p1 P[0]
+move p2 P[1]
+move p3 P[2]
+move p4 P[3]
+set J "waits"
+expect 4 p1+p2+p3+p4 gold
+
+> The writes end. The promises bring their results: 11,997 ok and 3 errors.
+quote r.status === "rejected"
+move a D[0]
+then paint a green
+hide p1
+set P[0] "3,999"
+paint P[0] green
+move b D[1]
+then paint b green
+hide p2
+set P[1] "3,999"
+paint P[1] green
+move c D[2]
+then paint c green
+hide p3
+set P[2] "3,999"
+paint P[2] green
+move d D[3]
+then paint d red
+then move d 2.45,13.8
+hide p4
+set P[3] "3"
+paint P[3] red
+expect 3 P green
+
+> Only then the job reports 11,997. It puts the 3 refused rows aside for later.
+quote await markImported(rows.length - failed.length);
+quote if (failed.length) await deadLetter(failed);
+set J "runs"
+send J R "done"
+then set R[0] "11,997"
+paint R[0] green
+show X
+then move d 2.66,16.5
+then move d 2.66,22.6
+then move d X[0]
+then set r2 "allSettled: report 11,997, and 3 rows set aside"
+set J "done"
+expect 1 R green "11,997"

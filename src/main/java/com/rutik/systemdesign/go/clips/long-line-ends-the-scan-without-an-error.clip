@@ -1,0 +1,107 @@
+# A Go job imports only a part of a file. Why does it report success?
+writer ny-02
+page go/time_io_and_stdlib_essentials/time_io_and_stdlib_essentials.md
+stage 3.6 3.64 100
+example 90,410 90,411 the rows just before the stop at 90,412
+ft text 1.04,0.99 "the file"
+a1 cells 1.04,1.25 blue "line" side=44 tall=20
+a2 cells 1.04,1.55 blue "line" side=44 tall=20
+X cells 1.04,1.85 blue "long" side=92 tall=20
+b1 cells 1.04,2.15 blue "line" side=44 tall=20
+b2 cells 1.04,2.45 blue "line" side=44 tall=20
+bm text 1.04,2.69 "and more"
+B cells 2.15,1.55 grey "_" side=60 tall=44 "64 KB"
+Y cells 2.15,1.55 grey hidden "_" side=104 tall=44 "4 MB"
+bt text 2.15,1.91 "scanner's buffer"
+J cells 3.4,1.55 blue "loop" side=56 tall=30
+U user 3.4,0.79 grey h=26 beside "team"
+D database 3.4,2.51 grey h=34 "rows" ""
+k bar 2.03,2.99 green w=130 90410/118000 "imported" "90,410 of 118,000"
+r1 text 0.57,3.33 left ""
+r2 text 0.57,3.53 left ""
+l1 text 0.57,3.81 left "blue: a line, or runs. Red: does not fit"
+l2 text 0.57,3.99 left "green: imported. Grey: the loop has ended"
+
+> A scanner reads a file line by line through a buffer. A loop stores each line.
+quote `Scan()` returns false, the loop ends
+move a1 B[0]
+then move a1 J[0]
+then move a1 3.4,2.35
+then hide a1
+fill k 90411/118000
+set k "90,411 of 118,000"
+then move a2 B[0]
+then move a2 J[0]
+then move a2 3.4,2.35
+then hide a2
+fill k 90412/118000
+set k "90,412 of 118,000"
+
+> The next line is longer than the buffer of 64 KB. It does not fit.
+quote A `Scanner` that meets a longer token stops
+move X 1.04,1.55
+then move X 1.37,1.55
+then paint X[0] red
+expect 1 X red
+
+> The scanner says just "false", as at the end of a file. So the loop ends.
+quote `Scan()` returns false, the loop ends
+send B J "false"
+then paint J[0] grey
+set J[0] "ended"
+expect 1 J grey "ended"
+
+> The job reports success. The long line and all lines after it never get in.
+quote ended the loop and the job logged success
+quote The scanner stopped at line 90,412 of 118,000
+quote line above 64 KB ended the loop
+math 118000 - 90412 = 27588
+send J U "success"
+then set bm "27,588 lines left"
+then set r1 "no check: success with 90,412 of 118,000 lines"
+expect 1 X red
+
+> Start again at the long line. This time the loop asks Err what went wrong.
+quote the error is available only from `scanner.Err()`
+set bm "and more"
+paint J[0] blue
+set J[0] "loop"
+then send B J "false"
+then send J B "Err?"
+then send B J "too long" red
+then send J U "failed" red
+expect 1 X red
+
+> Now the team knows, and it allows lines up to 4 MB. All 118,000 lines get in.
+math 90412 + 1 = 90413
+quote a `Buffer` call raising the cap to 4 MB
+move X 1.04,1.85
+paint X[0] blue
+send U B "allow 4 MB"
+then hide B
+set bt ""
+then show Y
+set bt "larger buffer"
+then move X 1.04,1.55
+then move X Y[0]
+then move X J[0]
+then move X 3.4,2.35
+then hide X
+fill k 90413/118000
+set k "90,413 of 118,000"
+then move b1 1.04,1.55
+then move b1 Y[0]
+then move b1 J[0]
+then move b1 3.4,2.35
+move b2 1.04,1.55
+then hide b1
+then move b2 Y[0]
+then move b2 J[0]
+then move b2 3.4,2.35
+then hide b2
+fill k 1
+set k "118,000 of 118,000"
+set bm "none left"
+then paint J[0] grey
+set J[0] "ended"
+then set r2 "Err and 4 MB: a fault shows, and all lines get in"

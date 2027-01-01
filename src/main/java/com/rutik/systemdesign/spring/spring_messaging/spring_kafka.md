@@ -252,6 +252,8 @@ public void onDlt(ConsumerRecord<String, String> record) { ... }
 
 A2 has the same key as A1-bad and ran 7 seconds before A1-bad reached its end state. That is the ordering cost. A2 may cancel an order that A1 has not created yet.
 
+<!-- clip retry-topic-lets-the-cancel-run-first -->
+
 A retry container pauses its partition until the head record is due. `numPartitions` defaults to 1 for the generated topics, which limits the drain rate after an outage. Production clusters often forbid topic creation from applications. In that case set `autoCreateTopics = "false"` and create the topics with your infrastructure code.
 
 Short transient faults do not need a trip through a topic. Combine both styles for one exception type:

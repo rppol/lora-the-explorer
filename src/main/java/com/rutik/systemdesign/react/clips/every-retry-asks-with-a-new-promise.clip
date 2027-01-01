@@ -1,0 +1,83 @@
+# The answer has come. Why does the page still show a grey skeleton?
+writer ny-06
+page react/suspense_and_error_boundaries/suspense_and_error_boundaries.md
+stage 36 35.8 10
+W cells 6.5,5 grey "skeleton" side=100 tall=36
+wt text 6.5,2 "screen"
+R gear 6.5,15 blue h=38
+rt text 6.5,17.4 "Profile"
+S server 31,15 grey h=36
+st text 31,17.4 "server"
+n text 31,19.3 ""
+K cells 23.5,5 grey hidden "_" side=100 tall=44
+kt text 23.5,1.7 hidden "cache"
+A value 6.5,22.3 gold hidden "ticket 1"
+B value 6.5,22.3 gold hidden "ticket 2"
+D value 6.5,22.3 gold hidden "ticket 3"
+T value 6.5,22.3 gold hidden "ticket 1"
+Y value 23.5,5 green hidden "ticket 1"
+r1 text 1.1,25.8 left ""
+r2 text 1.1,27.7 left ""
+lg text 1.1,30.6 left "ticket: a promise, it stands for an answer"
+lg2 text 1.1,32.5 left "gold: answer not there yet, green: answer there"
+lg3 text 1.1,34.4 left "skeleton: a grey shape while the page waits"
+example 1 2 3 the first three renders, questions and tickets of this drawing
+
+> Profile needs a user. Its render asks the server and gets a ticket, a promise.
+quote new promise per attempt
+send R S "user?"
+then show A from R
+set n "1 question"
+expect 1 A gold
+
+> The answer comes, so ticket 1 is ready. Now React can render Profile again.
+quote promise settled, retry scheduled
+send S R "Ada" green
+then paint A green
+expect 1 A green
+
+> This render asks again and gets a new ticket. Nobody reads the ready one.
+quote every render attempt calls getUser again, so use() gets a brand-new
+move A 24.5,22.3
+then send R S "user?"
+then show B from R
+set n "2 questions"
+expect 1 B gold
+
+> The next answer makes ticket 2 ready, but the next render waits for ticket 3.
+quote pending promise each time and the retry never finds a settled one. Infinite loop.
+send S R "Ada" green
+then paint B green
+then move B 15.5,22.3
+then send R S "user?"
+then show D from R
+set n "3 questions"
+then set r1 "new ticket in each render: no end"
+expect 2 A+B green
+expect 1 D gold
+
+> Go back. One fix is a cache: the first render puts its ticket in there.
+quote the promise is created once, outside the render that consumes it
+hide A+B+D
+set n ""
+then show K+kt
+then send R S "user?"
+then show T from R
+set n "1 question"
+then move T 23.5,5
+expect 1 T gold
+
+> The answer comes and makes ticket 1 ready, in the cache.
+quote promise settled, retry scheduled
+send S T "Ada" green
+then paint T green
+
+> The next render finds the same ticket, and it is ready. The page shows Ada.
+quote same promise every attempt
+send R T "ticket?"
+then show Y
+then move Y 6.5,22.3
+then set W[0] "Ada"
+paint W[0] green
+then set r2 "same ticket from the cache: 1 question, done"
+expect 1 W green "Ada"

@@ -1,0 +1,83 @@
+# Go's net/http survives a panic in a handler. Why does this one end the server?
+writer ny-02
+page go/errors_and_panics/errors_and_panics.md
+stage 36 30.4 10
+example 1 2 3 the requests of this drawing
+H1 cells 5,5 blue "_" side=72 tall=30
+H2 cells 13.4,5 blue "_" side=72 tall=30
+H3 cells 32,5 blue "_" side=72 tall=30
+A cells 22.9,5 blue hidden "_" side=72 tall=30
+N1 cells 5,13 green hidden "recover" side=72 tall=20
+N2 cells 13.4,13 green hidden "recover" side=72 tall=20
+N3 cells 32,13 green hidden "recover" side=72 tall=20
+NA cells 22.9,13 green hidden "recover" side=72 tall=20
+P cells 18.5,18 teal "server" side=344 tall=30
+b1 value 5,5 red hidden "panic"
+b2 value 22.9,5 red hidden "panic"
+b3 value 22.9,5 red hidden "panic"
+r1 text 1.2,22.6 left ""
+r2 text 1.2,24.6 left ""
+l1 text 1.2,27.4 left "blue: runs. Green: a net that catches a panic"
+l2 text 1.2,29.2 left "red: has failed"
+set H1[0] "request 1"
+set H2[0] "request 2"
+set H3[0] "request 3"
+set A[0] "audit log"
+
+> Go's net/http runs the handler of each request with a net below: recover.
+quote it wraps the handler call
+show N1 from H1
+show N2 from H2
+show N3 from H3
+expect 3 H1+H2+H3 blue
+
+> The code of request 1 panics. The net catches it, so only request 1 fails.
+quote logs `http: panic serving <addr>` with a stack and closes that one connection
+show b1
+then move b1 5,9
+then move b1 5,11
+then paint H1[0] red
+then hide b1
+expect 2 H1+H2+H3 blue
+
+> Request 2 starts one more goroutine, to write an audit log. It has no net.
+quote A goroutine the handler starts is outside it
+show A from H2
+expect 1 A blue
+
+> This goroutine panics. Nothing catches it, and it hits the whole server.
+quote a panic here kills the entire process
+show b2
+then move b2 22.9,9
+then move b2 22.9,13
+then move b2 22.9,14.8
+then paint P[0] red
+set P[0] "server: ended"
+paint A[0] red
+paint H2[0] red
+paint H3[0] red
+then set r1 "no net of its own: the whole server ends"
+expect 4 H1+H2+H3+A red
+
+> Start again. The new goroutine now gets a recover of its own.
+quote every goroutine you start owns its own recover boundary
+hide A+b2
+paint P[0] teal
+set P[0] "server"
+paint H1[0] blue
+paint H2[0] blue
+paint H3[0] blue
+paint A[0] blue
+then show A from H2
+then show NA from A
+expect 4 H1+H2+H3+A blue
+
+> It panics again. Its net holds: only the audit log fails, all requests go on.
+quote every goroutine you start owns its own recover boundary
+show b3
+then move b3 22.9,9
+then move b3 22.9,11
+then paint A[0] red
+then hide b3
+then set r2 "a net of its own: only the audit log fails"
+expect 3 H1+H2+H3 blue

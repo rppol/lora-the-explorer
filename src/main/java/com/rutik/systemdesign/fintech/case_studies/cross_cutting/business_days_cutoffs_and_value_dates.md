@@ -383,6 +383,8 @@ October 31, 2026 is a Saturday. In this example, a card settlement that the PSP 
 
 On 2026-11-01 New York has a 25-hour day. At 02:00 EDT the clocks go back to 01:00 EST, so the hour from 01:00 to 01:59 happens twice. A usage meter that buckets by local hour gets two buckets labelled 01:00. A meter that assumes 24 buckets per day drops one hour of usage. On 2026-03-08 the day has 23 hours, and the 02:00 bucket does not exist. Bucket by UTC hour, and convert to local time only for display and for the customer's invoice day.
 
+<!-- clip the-one-oclock-hour-runs-twice -->
+
 ---
 
 ## 7. Real-World Examples

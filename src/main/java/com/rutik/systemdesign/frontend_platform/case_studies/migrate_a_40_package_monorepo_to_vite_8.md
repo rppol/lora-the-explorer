@@ -768,6 +768,8 @@ The first Vite config used function-form `manualChunks`, which placed a frequent
 
 Lazy-route chunks in the Vite arm were served from a different path prefix than webpack's, and an old CDN rule cached 404 responses for that prefix for 10 minutes. A deploy that briefly served HTML before its assets finished uploading created cached 404s. **Impact:** 3.1 times the webpack arm's chunk-load failures at 10% share, about 400 users saw a failed route load, and the gate rolled back automatically within 30 minutes. **Fix:** remove 404 caching on the asset prefix, upload assets before HTML (the post-deploy chunk 404 pattern in [Frontend Delivery and Observability](../frontend_delivery_and_observability/frontend_delivery_and_observability.md)).
 
+<!-- clip the-cdn-keeps-the-early-404 -->
+
 ### 9.6 The `process.env` that became `undefined`
 
 The webpack config used `DefinePlugin` to replace `process.env.PUBLIC_API_URL`. In the Vite arm, three modules still read `process.env.PUBLIC_API_URL` directly, which Vite does not replace by default. Two of them failed loudly in the parity smoke test. The third was a feature-flag fallback that silently read `undefined` and turned a feature off. **Impact:** a promotion banner did not render for Vite-arm users for one day at 25%. **Fix:** move all reads to `import.meta.env.VITE_PUBLIC_API_URL`, and add a lint rule that forbids `process.env` in browser code.

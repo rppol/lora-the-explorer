@@ -1,0 +1,61 @@
+# The screen says "12 results". Why does the screen reader say nothing?
+writer ny-06
+page react/accessible_component_patterns/accessible_component_patterns.md
+stage 36 29.6 10
+P cells 10,11 grey "_" side=180 tall=170
+pt text 1.4,1.4 left "page"
+S text 10,4.2 "search: shoes"
+E gear 10,16.5 grey h=32
+et text 10,18.4 "code of the page"
+R ear 28.5,11.5 grey h=34
+rt text 28.5,14 "screen reader"
+B cells 10,9.5 grey hidden "_" side=136 tall=34
+T value 10,9.5 blue hidden "12 results"
+Q value 28.5,4 green hidden "12 results"
+N value 17.5,13.4 green hidden "change"
+qt text 28.5,16 ""
+r1 text 1.1,21.5 left ""
+r2 text 1.1,23.4 left ""
+lg text 1.1,26.4 left "box: a live region, for messages to the reader"
+lg2 text 1.1,28.3 left "gold: the reader watches it, green: a change, spoken"
+
+> The search is done. The code puts a new box on the page, with its text inside.
+quote A region that mounts already containing "12 results" has not changed
+show B+T from E
+
+> Only now the reader begins to watch the box. No change follows, so it is silent.
+quote Screen readers register live regions when they appear and then watch them for mutations.
+quote it has appeared, and appearing is not a mutation
+link R B
+paint B[0] gold
+then
+then set qt "silent"
+then set r1 "box with its text already inside: silent"
+expect 1 B gold
+
+> Go back. This time the code puts an empty box on the page, before any search.
+quote Mounted once at the app root, empty.
+unlink R B
+hide B+T
+set qt ""
+paint B[0] grey
+set S "search: _"
+then show B from E
+then link R B
+paint B[0] gold
+expect 1 B gold
+
+> The search is done. Now the code only writes the text into the box.
+quote Every announcement writes into it.
+set S "search: shoes"
+then show T from E
+
+> That is a change in a box the reader watches. The reader gets it and speaks.
+quote An `aria-live` region announces its *changed* text.
+show N from T
+then move N 24,9.5
+then hide N
+then show Q from R
+paint T green
+then set r2 "empty box first, text later: spoken"
+expect 1 Q green "12 results"

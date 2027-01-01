@@ -963,6 +963,8 @@ testing and appears in production the first time a config reload lands mid-reque
 is structural: acquire once at the top of the call chain and pass the already-read data down,
 or split into a public locking function and a private one that assumes the lock is held.
 
+<!-- clip second-read-lock-waits-behind-the-writer -->
+
 **Q: How do you find which lock in a large service is actually contended?**
 **Short:** Enable the mutex profile with `runtime.SetMutexProfileFraction` and read the cumulative blocked time per acquisition stack, not the lock's call count.
 

@@ -674,12 +674,12 @@ issue, which a reviewer or a DBA can diff between releases without starting the 
 ### Pitfall 1: LazyInitializationException Outside Transaction
 
 ```java
-// BROKEN — transaction closes after repository call; accessing lazy collection throws
+// BROKEN (without open-in-view): the session closes after the repository call
 @Service
 public class OrderService {
     public List<OrderItem> getItems(Long orderId) {
         Order order = orderRepository.findById(orderId).orElseThrow(); // tx ends here
-        return order.getItems(); // LazyInitializationException — session is closed
+        return order.getItems(); // not loaded: the caller's first read throws LazyInitializationException
     }
 }
 
@@ -689,7 +689,7 @@ public class OrderService {
     @Transactional(readOnly = true)
     public List<OrderItem> getItems(Long orderId) {
         Order order = orderRepository.findById(orderId).orElseThrow();
-        return order.getItems(); // session still open, lazy load works
+        return List.copyOf(order.getItems()); // the copy loads the items while the session is open
     }
 }
 
@@ -697,6 +697,8 @@ public class OrderService {
 @EntityGraph(attributePaths = "items")
 Optional<Order> findWithItemsById(Long id);
 ```
+
+<!-- clip lazy-list-is-opened-after-the-session-closed -->
 
 ### Pitfall 2: N+1 on @OneToMany
 

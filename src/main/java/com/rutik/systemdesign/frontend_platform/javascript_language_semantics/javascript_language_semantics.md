@@ -782,6 +782,8 @@ function safeMerge(target, src) {
 The browser-side attack surface belongs to
 [Browser Security and the Client Threat Model](../browser_security_and_the_client_threat_model/browser_security_and_the_client_threat_model.md).
 
+<!-- clip one-merge-gives-every-object-the-flag -->
+
 ### Pitfall 4: the extracted method (BROKEN → FIX)
 
 ```js

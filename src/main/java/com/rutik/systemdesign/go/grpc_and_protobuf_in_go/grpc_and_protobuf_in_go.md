@@ -1057,6 +1057,8 @@ idle client lost its connection after about 40 seconds, then 80, then 160**. To 
 frequent idle pings, set the server's `PermitWithoutStream` and match the client's
 interval to the server's `MinTime`.
 
+<!-- clip the-server-counts-each-early-ping -->
+
 ### A 6 MB response silently became `ResourceExhausted` in production only
 
 The default **maximum receive message size is 4 MiB**. A report endpoint tested against

@@ -1,0 +1,88 @@
+# let _ = lock(): why are two writers inside at once?
+writer ny-05
+page rust/ownership_borrowing_and_raii/ownership_borrowing_and_raii.md
+stage 36 36 10
+example 1 7 one payment with the number 7 that reaches both writers, and one lock in this drawing
+A cells 6.6,6.4 grey "_" side=112 tall=60 "writer A"
+ca text 6.6,10.7 "let _ = lock()"
+B cells 6.6,18 grey "_" side=112 tall=60 "writer B"
+cb text 6.6,22.3 "let _ = lock()"
+S cells 29.4,6.4 grey "_" side=80 tall=50 "lock"
+L cells 29.4,18 grey "_ _" side=40 "ledger"
+g cells 29.4,6.4 gold "guard" side=56 tall=20
+pa value 10.3,7.6 blue "7"
+pb value 10.3,19.2 blue "7"
+ea value 10.3,7.6 blue hidden "7"
+eb value 10.3,19.2 blue hidden "7"
+o1 text 1.1,25.4 left ""
+o2 text 1.1,27.3 left ""
+l1 text 1.1,30 left "blue 7: a payment, red: written twice"
+l2 text 1.1,31.9 left "gold: the lock guard, orange: waits"
+l3 text 1.1,33.8 left "rustc refuses let _ for std locks only"
+
+> Two writers hold payment 7. Writer A asks for the lock and gets its guard.
+quote a payments service added a mutex to serialize ledger writes
+send A S "lock?"
+then move g 4.5,4.9
+expect 1 g gold
+
+> The name _ keeps nothing. On the same line the guard goes back: lock open.
+quote It took and released the lock on the same line
+quote it does not bind, so the value on the right is a temporary and drops at the semicolon
+move g 29.4,6.4
+then send A L "7 there?"
+then send L A "no"
+expect 1 g gold
+
+> B gets the guard too and loses it on the same line. It also finds no 7.
+quote so two writers interleaved
+send B S "lock?"
+then move g 4.5,16.5
+then move g 29.4,6.4
+then send B L "7 there?"
+then send L B "no"
+
+> Both found no 7, so both write it. The payment is in the ledger twice.
+quote the nightly reconciliation found doubled entries
+show ea+eb
+then move ea L[0]
+then move eb L[1]
+then paint ea+eb red
+set o1 "let _: no guard during the write, 7 is there twice"
+expect 2 ea+eb red
+
+> Start again with a real name, _guard. Now writer A keeps the guard.
+quote `let _name = expr;` creates a binding that lives to the end of the scope.
+hide ea+eb
+set ca+cb "let _guard = lock()"
+then paint ea+eb blue
+move ea 10.3,7.6
+then send A S "lock?"
+then move g 4.5,4.9
+then send A L "7 there?"
+then send L A "no"
+expect 1 g gold
+
+> B asks for the lock. The guard is out, so B has to wait at the lock.
+quote the write runs under the lock
+send B S "lock?"
+then send S B "no"
+then paint B[0] orange
+expect 1 B orange
+
+> A writes 7. Its scope ends, and only now the guard goes back.
+quote lives to the end of the scope
+show ea
+then move ea L[0]
+then move g 29.4,6.4
+expect 1 ea blue
+
+> B gets the guard, finds 7 and writes nothing. The payment is there once.
+quote Name every guard `_guard` or `_span`, never `_`.
+move g 4.5,16.5
+then paint B[0] grey
+then send B L "7 there?"
+then send L B "yes" green
+then move g 29.4,6.4
+set o2 "let _guard: one writer at a time, 7 is there once"
+expect 1 ea blue

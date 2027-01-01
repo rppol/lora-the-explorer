@@ -816,6 +816,8 @@ The client cache keyed on the raw input string. `React`, `react` and `react ` we
 
 The prefix optimization in §4.3 originally shipped without the `truncated` check. For narrow queries it was invisible and correct. For a common prefix like `pro`, the server returned the top 8 of about 12,000 matches, and filtering those 8 down for `prod` yielded 1 result where a real query returned 8 highly relevant ones. **Zero-result and single-result rates on 4-to-6-character queries rose from 6% to 19%** over the two weeks before anyone connected it to the cache change, because the client was serving a *plausible* answer rather than an obviously broken one. Adding `truncated` to the response contract and refusing the shortcut whenever it is true took it back to 6%. The general rule this produced: a cache may only answer from a parent set it knows to be complete, and completeness is a fact the server has to tell you.
 
+<!-- clip a-cut-list-cannot-answer-the-longer-query -->
+
 ---
 
 ## 10. Capacity Planning

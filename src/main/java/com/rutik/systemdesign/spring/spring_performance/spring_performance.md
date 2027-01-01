@@ -253,8 +253,6 @@ spring:
       # Connections are recycled after 30 minutes (must be < DB's wait_timeout)
       # MySQL default wait_timeout is 8 hours; PostgreSQL has no idle timeout by default
       max-lifetime: 1800000         # 30 minutes
-      # Query to validate connection health before handing to application
-      connection-test-query: SELECT 1
       # Pool name for Micrometer metrics (shows up as hikaricp.connections.*)
       pool-name: orders-pool
       # Register Micrometer metrics automatically
@@ -765,8 +763,10 @@ A method calls `this.getProduct(id)` on its own `@Cacheable` method, so the call
 ```java
 // BROKEN: HikariCP default maxLifetime is 1800000ms (30 minutes)
 // If the database server (or firewall) has a connection idle timeout less than 30 minutes,
-// HikariCP will hand out a stale connection that is immediately broken
-// Result: SQLExceptions on the first query after the connection was silently killed
+// and keepalive is off (default: a ping every 2 minutes), the pool keeps dead connections.
+// Before a borrow, HikariCP tests a connection that rested
+// more than 500 ms, drops a dead one and logs "Failed to validate connection"
+// Result: slow borrows, and SQLExceptions when the connection dies inside those 500 ms
 
 spring:
   datasource:
@@ -787,7 +787,6 @@ spring:
     hikari:
       max-lifetime: 1500000        # 25 minutes (RDS proxy is 30 minutes -> 5 min buffer)
       keepalive-time: 30000        # ping idle connections every 30s to detect server-side kills
-      connection-test-query: SELECT 1
 ```
 
 ---
@@ -845,7 +844,7 @@ Both solve the same problem — too many platform threads blocking on I/O — bu
 
 **Q: What is the HikariCP maxLifetime property, and what can go wrong if it is set incorrectly?**
 **Short:** maxLifetime retires a pooled connection after a set duration to avoid handing out stale or firewall-dropped connections.
-maxLifetime is the maximum amount of time a connection is allowed to exist in the pool, whether idle or in use. When a connection reaches maxLifetime, HikariCP retires it from the pool and creates a new one to replace it. This is necessary because long-lived database connections can become stale: firewalls may silently drop idle TCP connections, database servers may kill old connections, or connection state (e.g., transaction isolation level, character set) may drift. The critical rule is that maxLifetime must be several minutes less than the database or network proxy's connection idle timeout. AWS RDS Proxy has a default idle timeout of 1800 seconds (30 minutes). HikariCP's default maxLifetime is also 1800 seconds. If a connection approaches its maxLifetime exactly when the RDS Proxy times it out, HikariCP may hand out the connection to a thread after the proxy has already closed it, resulting in a broken pipe exception on the first query. Set maxLifetime to 1500s (25 minutes) with a 5-minute buffer.
+maxLifetime is the maximum age of a connection in the pool. When a connection reaches maxLifetime, HikariCP retires it, or waits for its return if it is in use, and creates a new one to replace it. This is necessary because long-lived database connections can become stale: firewalls may silently drop idle TCP connections, database servers may kill old connections, or connection state (e.g., transaction isolation level, character set) may drift. The critical rule is that maxLifetime must be several minutes less than the database or network proxy's connection idle timeout. AWS RDS Proxy has a default idle timeout of 1800 seconds (30 minutes). HikariCP's default maxLifetime is also 1800 seconds. If the RDS Proxy closes an idle connection first, the pool still holds it. HikariCP tests a connection that rested more than 500 ms before it hands it out and replaces a dead one, so the borrower waits. A connection that dies inside those 500 ms gives a broken pipe exception on the first query. Set maxLifetime to 1500s (25 minutes) with a 5-minute buffer.
 
 **Q: How does HikariCP pool saturation manifest in production metrics, and what is the remediation sequence?**
 **Short:** Pool saturation shows up as rising pending connections and acquire latency, remediated by sizing, then query, then DB fixes.

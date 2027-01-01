@@ -1,0 +1,104 @@
+# Temporal runs the same code again. Why does it stop with an error?
+writer ny-04
+page technologies/temporal_durable_execution/temporal_durable_execution.md
+stage 36 33.6 10
+K clock 4.7,5.3 gold h=30
+kt text 4.7,6.5 "clock: 9:40"
+W1 desktop-tower 4.7,14.7 blue h=32
+W2 desktop-tower 4.7,14.7 blue hidden h=32
+wt text 4.7,15.9 "worker 1"
+Q cells 24.1,5.1 grey "_" side=200 tall=78
+q1 text 24.1,2.5 "started at 9:00"
+q2 text 24.1,4.4 "under 1 hour ago?"
+ya text 21.5,10.7 "yes:"
+na text 31.1,10.7 "no:"
+A cells 21.5,13.1 teal "remind" side=80 tall=28
+B cells 31.1,13.1 orange "cancel" side=80 tall=28
+ht text 18.5,24.3 "history of this order, kept by Temporal"
+H cells 18.5,21.5 grey "_ _ _" side=104 tall=30
+t1 cells 4.7,3.7 gold hidden "9:40" side=56 tall=24
+t2 cells 4.7,3.7 gold hidden "11:00" side=56 tall=24
+t3 cells 18.5,21.5 gold hidden "9:40" side=56 tall=24
+a1 cells 21.5,13.1 teal hidden "remind" side=80 tall=24
+a2 cells 21.5,13.1 teal hidden "remind" side=80 tall=24
+b2 cells 31.1,13.1 orange hidden "cancel" side=80 tall=24
+ct text 24.1,17.5 right ""
+o1 text 1.1,27.1 left ""
+o2 text 1.1,29 left ""
+l1 text 1.1,32.1 left "Temporal replays: same code, same history"
+example 9 11 40 0 1 2 the clock times of this drawing, and the workers have numbers
+
+> An order started at 9:00. At 9:40 its code reads the clock of the machine.
+quote Returns a different value on every replay
+set H[0] "start 9:00"
+then set H[1] "task 9:40"
+then show t1
+then move t1 10.9,3.7
+then move t1 10.9,7
+then move t1 24.1,7
+math 40 + 0 = 40
+
+> 40 minutes is under 1 hour. So the code says "remind", and the history keeps it.
+quote the branch that "took less than an hour"
+paint A[0] gold
+then show a1
+then move a1 29.3,17.5
+set ct "the code says"
+then move a1 29.3,21.5
+set ct ""
+then paint A[0] teal
+expect 1 a1 teal "remind"
+
+> Worker 1 stops. At 11:00 worker 2 replays: it runs the code from the top.
+quote It keeps working until the first replay
+fail W1
+then
+hide t1
+set kt "clock: 11:00"
+then hide W1
+then show W2
+set wt "worker 2"
+
+> The code reads the clock again. Now 2 hours are over, so it says "cancel".
+quote evaluates differently
+math 11 - 9 = 2
+show t2
+then move t2 10.9,3.7
+then move t2 10.9,7
+then move t2 24.1,7
+then paint B[0] gold
+then show b2
+then move b2 29.3,17.5
+set ct "the code now says"
+expect 1 b2 orange "cancel"
+
+> The history says "remind", the code says "cancel": an error, the order is stuck.
+quote the history diverges
+quote the SDK raises a **non-determinism error**
+paint a1[0]+b2[0] red
+then paint W2 red
+set o1 "clock of the machine: another answer, an error"
+expect 2 a1+b2 red
+
+> Go back. One fix in Go: workflow.Now() takes the time from the history.
+quote replay-safe, frozen at the workflow task's start time
+hide t2+b2
+set ct ""
+paint B[0] orange
+paint a1[0] teal
+paint W2 blue
+then show t3
+then move t3 12.9,13.1
+then move t3 24.1,7
+expect 1 t3 gold "9:40"
+
+> For the code it is 9:40 again: it says "remind". Both agree, and it goes on.
+quote same history + same code
+paint A[0] gold
+then show a2
+then move a2 29.3,17.5
+set ct "the code now says"
+then paint a1[0]+a2[0] green
+paint A[0] teal
+set o2 "time from the history: the same answer, it goes on"
+expect 2 a1+a2 green

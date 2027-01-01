@@ -690,6 +690,8 @@ A team put `TimeoutLayer` outside `TraceLayer`. Timed-out requests produced no r
 latency metric, and the dashboard showed a healthy p99 during an outage. The outermost layer
 should be tracing, then timeout, then limits.
 
+<!-- clip outer-timeout-drops-the-trace-layer -->
+
 ### 10.6 New client per request
 
 A webhook fan-out built `reqwest::Client::new()` inside the handler. At 2,000 calls per second

@@ -643,6 +643,8 @@ came back worse than the NBBO the router had logged. The log looked compliant an
 not. Log both the SIP NBBO and the direct-feed view, with receive timestamps, and measure the
 gap.
 
+<!-- clip the-router-chases-a-price-that-left -->
+
 ### 10.4 MOC orders in the continuous book
 
 An engine stored MOC orders in the continuous book with a flag. One code path (a cancel-replace

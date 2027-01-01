@@ -1,0 +1,111 @@
+# A release sends Envoy a new route. Why do requests fail for a moment?
+writer ny-04
+page technologies/envoy_proxy/envoy_proxy.md
+stage 36 36.6 10
+G gear 18.3,4.5 purple h=28
+gt text 20.5,2.9 left "control plane"
+lr text 8.9,6.7 right "routes"
+lc text 27.9,6.7 left "clusters"
+z1 cells 17.2,8.5 grey "_" side=2 tall=80
+z2 cells 19.6,8.5 grey "_" side=2 tall=80
+F cells 18.3,19.1 grey "_" side=212 tall=130
+ft text 18.3,26.8 "Envoy"
+A cells 13.3,20.3 blue "_" side=72 tall=26
+B cells 23.7,20.3 blue "_" side=72 tall=24
+B2 cells 23.7,6.7 orange hidden "_" side=72 tall=24
+R2 cells 13.3,6.7 orange hidden "_" side=72 tall=26
+U user 3.3,22.1 grey h=30
+ut text 3.3,23.3 "user"
+S1 server 33.9,17.1 blue h=26
+s1 text 33.9,17.7 "v1"
+S2 server 33.9,23.9 orange h=26
+s2 text 33.9,24.5 "v2"
+q dot 6.1,22.7 gold hidden
+e cells 23.7,22.7 red hidden "503" side=38 tall=20
+o1 text 1.1,29.1 left ""
+o2 text 1.1,31 left ""
+l1 text 1.1,33.6 left "grey line: a stream from the control plane to Envoy"
+l2 text 1.1,35.5 left "blue: version 1. Orange: version 2. Dot: a request"
+set A[0] "route: v1"
+set B[0] "cluster v1"
+set R2[0] "route: v2"
+set B2[0] "cluster v2"
+example 1 2 503 the two versions of this drawing, and the code from the diagram of the page
+
+> A route names a cluster, a group of servers. Here all requests go to v1.
+quote Routes reference cluster names
+show q
+then move q 13.3,22.7
+then move q 23.7,22.7
+then move q 30.1,22.7
+then move q 31.1,15.7
+then hide q
+expect 1 A blue
+
+> Version 2 needs a new cluster and a new route. Each goes on its own stream.
+quote Separate xDS streams can deliver a route referencing a cluster that has not arrived yet
+show R2+B2
+then move B2 23.7,9.7
+move R2 13.3,9.7
+expect 1 R2 orange
+expect 1 B2 orange
+
+> No order holds between two streams. Here the route lands first.
+quote On separate SotW streams there is no ordering guarantee
+move R2 13.3,20.3
+then hide A
+expect 0 A
+expect 1 R2 orange
+
+> A request follows the new route, but Envoy knows no cluster v2. It gets a 503.
+quote 503 NC no cluster
+move q 6.1,22.7
+then show q
+then move q 13.3,22.7
+then move q 23.7,22.7
+then hide q
+show e
+then move e 3.3,26.1
+set o1 "two streams: requests fail until the cluster lands"
+expect 1 e red
+
+> Then the cluster lands. Only now do requests reach v2.
+quote the window between them is a blackhole
+hide e
+then move B2 23.7,17.3
+move q 6.1,22.7
+then show q
+then move q 13.3,22.7
+then move q 23.7,22.7
+then move q 30.9,22.7
+then hide q
+expect 1 B2 orange
+
+> Go back. Now one stream, called ADS, brings both, and the cluster goes first.
+quote ADS puts every type on one stream, so the control plane can order CDS before EDS
+hide R2+B2+z1
+set lr ""
+set lc "both: ADS"
+move q 6.1,22.7
+show A
+then move B2 23.7,6.7
+move R2 23.7,9.7
+then show B2
+then move B2 23.7,17.3
+then show R2 from G
+expect 2 B+B2
+expect 1 A blue
+
+> Then comes the route. Its cluster is there already, so no request fails.
+quote make-before-break
+move R2 23.7,14.5
+then move R2 13.3,14.5
+then move R2 13.3,20.3
+then hide A
+then show q
+then move q 13.3,22.7
+then move q 23.7,22.7
+then move q 30.9,22.7
+then hide q
+set o2 "one stream, cluster first: no request fails"
+expect 1 R2 orange

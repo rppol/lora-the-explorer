@@ -426,6 +426,8 @@ An `aria-live` region announces its *changed* text. Two consequences follow, and
 
 **The region must be in the accessibility tree before the change.** Screen readers register live regions when they appear and then watch them for mutations. A region that mounts already containing "12 results" has not changed — it has appeared, and appearing is not a mutation. This is why the "render the message conditionally" pattern silently announces nothing:
 
+<!-- clip message-born-with-its-region-is-silent -->
+
 ```tsx
 // Mounted once at the app root, empty. Every announcement writes into it.
 // role=status implies aria-live=polite and aria-atomic=true.

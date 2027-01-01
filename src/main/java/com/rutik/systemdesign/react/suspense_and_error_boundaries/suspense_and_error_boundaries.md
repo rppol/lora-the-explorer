@@ -567,7 +567,9 @@ The cross-fade itself is CSS on the `::view-transition-*` pseudo-elements, so it
 
 ## 10. Common Pitfalls
 
-**A promise created during render.** The single most common `use()` failure, and it presents as a hung skeleton plus 100% CPU.
+**A promise created during render.** The single most common `use()` failure, and it presents as a hung skeleton plus one new request after each answer.
+
+<!-- clip every-retry-asks-with-a-new-promise -->
 
 ```tsx
 // BROKEN: every render attempt calls getUser again, so use() gets a brand-new
@@ -647,7 +649,7 @@ In the network panel, sort by start time and read the left edges of the bars: pa
 **Q: What happens if you create a promise inside render and pass it to use()?**
 **Short:** Creating the promise during render hands `use()` a different pending promise on every attempt, so the retry never finds a settled value and the component loops forever.
 
-React retries by re-rendering the subtree from the top, so `use(getUser(id))` calls `getUser` again and suspends again — a hung skeleton with the CPU pinned. React 19 warns `A component was suspended by an uncached promise.` for the common client-side shape. Safe sources are a Server Component's props, a module-level cache keyed by request identity, a `useState` initializer, or a query library. The fix is a `Map` lookup that returns the same promise for the same key.
+React retries by re-rendering the subtree from the top, so `use(getUser(id))` calls `getUser` again and suspends again — a hung skeleton and a request loop that never ends. React 19 warns `A component was suspended by an uncached promise.` for the common client-side shape. Safe sources are a Server Component's props, a module-level cache keyed by request identity, a `useState` initializer, or a query library. The fix is a `Map` lookup that returns the same promise for the same key.
 
 **Q: Why can use() be called conditionally when no other hook can?**
 **Short:** Reading a resource with `use()` stores nothing on the fiber's hook list, so there is no positional slot to desynchronize when the call order changes.

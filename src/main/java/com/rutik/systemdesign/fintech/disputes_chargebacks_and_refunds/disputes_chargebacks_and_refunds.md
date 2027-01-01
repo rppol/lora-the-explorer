@@ -616,6 +616,8 @@ The incidents below are illustrative, not reported cases.
 A support agent refunded a customer who complained. The customer had already filed a chargeback.
 The refund service checked only "captured minus refunded".
 
+<!-- clip the-refund-follows-the-chargeback -->
+
 ```java
 // BROKEN: refundable amount ignores money already taken back by a dispute
 public class RefundDuringDispute {

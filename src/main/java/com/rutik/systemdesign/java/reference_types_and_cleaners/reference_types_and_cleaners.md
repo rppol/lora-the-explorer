@@ -504,7 +504,9 @@ the JDK protects the value.
 
 ### War Story 2: `ClassLoader` Leak via Self-Registering JDBC Driver
 
-An application server redeployed the same WAR 41 times over three weeks without a JVM restart. Each deploy's driver called `Class.forName()`, self-registering with `java.sql.DriverManager` — a static registry loaded by the bootstrap classloader, a JVM-lifetime GC root — and the driver was never deregistered on undeploy. `DriverManager`'s static list ended up holding one `Driver` instance per deploy, each keeping its entire `WebAppClassLoader` (and every class it loaded) strongly reachable. `jmap -clstats` showed 41 live `WebAppClassLoader` instances where a healthy server has one; Metaspace, capped at 512MB, finally threw `OutOfMemoryError: Metaspace` on the 42nd deploy, having leaked roughly 11MB of class metadata per redeploy. **Fix**: deregister drivers in a `ServletContextListener.contextDestroyed()` (`DriverManager.deregisterDriver(driver)`), and confirm with `-Xlog:class+unload=info` that classes actually unload after undeploy.
+An application server redeployed the same WAR 41 times over three weeks without a JVM restart. Each deploy's driver called `Class.forName()`, self-registering with `java.sql.DriverManager` — a static registry loaded by the platform classloader, a JVM-lifetime GC root — and the driver was never deregistered on undeploy. `DriverManager`'s static list ended up holding one `Driver` instance per deploy, each keeping its entire `WebAppClassLoader` (and every class it loaded) strongly reachable. `jmap -clstats` showed 41 live `WebAppClassLoader` instances where a healthy server has one; Metaspace, capped at 512MB, finally threw `OutOfMemoryError: Metaspace` on the 42nd deploy, having leaked roughly 11MB of class metadata per redeploy. **Fix**: deregister drivers in a `ServletContextListener.contextDestroyed()` (`DriverManager.deregisterDriver(driver)`), and confirm with `-Xlog:class+unload=info` that classes actually unload after undeploy.
+
+<!-- clip one-driver-keeps-the-whole-app-loaded -->
 
 ### War Story 3: A `Cleaner` Registration That Could Never Fire
 

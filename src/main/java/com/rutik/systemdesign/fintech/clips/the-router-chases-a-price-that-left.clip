@@ -1,0 +1,112 @@
+# The price on the screen is gone already. Why does the log look fine?
+writer ny-01
+page fintech/market_microstructure_and_order_types/market_microstructure_and_order_types.md
+stage 36 36.2 10
+example 10.01 10.04 0.03 the two prices of this drawing and the gap between them
+X server 3.8,10 blue h=30 beside "" ""
+xt text 3.8,12.8 "exchange"
+O cells 10.2,10 grey "_|_" side=58 tall=22
+ot text 7.3,6.4 left "for sale"
+o2 cells 10.2,8.7 blue "10.04" side=50 tall=18
+o1 cells 10.2,11.3 blue "10.01" side=50 tall=18
+D cells 31.6,4 grey "_" side=62 tall=24
+dt text 31.6,1.7 "direct feed"
+S cells 31.6,10 grey "_" side=62 tall=24
+Z server 17.6,10 purple h=30 beside "" ""
+ft text 31.6,7.6 "SIP feed"
+zt text 17.6,12.8 "SIP"
+R robot 31.6,16.4 blue h=30 beside "" ""
+rt text 31.6,19 "router"
+d1 cells 15.8,8.7 gold hidden  "10.01" side=50 tall=18
+d2 cells 15.8,8.7 gold hidden  "10.04" side=50 tall=18
+e1 cells 15.8,8.7 gold hidden  "10.01" side=50 tall=18
+e2 cells 15.8,8.7 gold hidden  "10.04" side=50 tall=18
+b value 27,16.4 blue hidden "buy"
+t value 3.8,18.4 grey hidden "buy"
+L cells 25.6,23 grey "_ _" side=90 tall=24
+lt text 15.3,23 right "log of the router"
+g1 cells 31.6,10 gold hidden "SIP:10.01" side=74 tall=18
+g2 cells 31.6,4 gold hidden "direct:10.04" side=78 tall=18
+s text 1.1,27.8 left ""
+l1 text 1.1,30.2 left "SIP: joins the prices of all US exchanges"
+l2 text 1.1,32.4 left "direct feed: straight from one exchange"
+l3 text 1.1,34.6 left "gold: a price on its way, green: bought"
+
+> Two offers: 10.01 and 10.04. The feeds show the best one. The SIP is slower.
+quote A broker router built its NBBO from the SIP, while competitors built theirs from direct feeds.
+quote so a consumer of the SIP sees it later than a consumer of direct feeds
+show d1+e1
+then move d1 20,4
+move e1 15.6,7
+then move d1 31.6,4
+move e1 18.6,7
+then move e1 22.4,10
+then move e1 31.6,10
+expect 2 d1+e1 gold
+
+> Another buyer takes 10.01. Now the best offer is 10.04.
+quote In fast markets
+show t
+then move t 10.2,15
+then move t 10.2,18.4
+move o1 10.2,15.6
+then paint o1[0] grey
+then hide o1+t
+expect 1 o2 blue
+
+> The direct feed shows 10.04 at once. The news for the SIP is still on its way.
+quote so a consumer of the SIP sees it later than a consumer of direct feeds
+show d2+e2
+then move d2 20,4
+move e2 15.6,7
+then hide d1
+move d2 31.6,4
+move e2 16.2,7
+expect 2 d2+e1 gold
+
+> The router reads only the SIP, so it still sees 10.01. It sends an order to buy.
+quote the router sent marketable orders to prices that had already gone
+show g1
+then move g1 25,16.4
+then move g1 20.9,23
+then show b
+then move b 20,16.4
+move e2 17.6,7
+expect 2 e1+g1 gold
+
+> 10.01 is gone, so the order gets 10.04. Worse than what the log says.
+quote the fills came back worse than the NBBO the router had logged
+move b 10.2,16.4
+then move b 10.2,8.7
+then hide b
+paint o2[0] green
+then move e2 20,7
+then move e2 22.4,10
+then hide e1
+move e2 31.6,10
+then set s "paid 10.04, and the log says: best price 10.01"
+expect 1 o2 green
+expect 1 g1 gold
+
+> Go back to the order. Now the router logs both feeds, and the gap shows.
+quote Log both the SIP NBBO and the direct-feed view, with receive timestamps, and measure the gap.
+math 10.04 - 10.01 = 0.03
+paint o2[0] blue
+hide g1
+move e2 17.6,7
+move b 27,16.4
+show e1
+set s ""
+then move g1 31.6,10
+then show g1
+then move g1 25,16.4
+then move g1 20.9,23
+then show g2
+then move g2 24.2,7
+then move g2 25,16.4
+then move g2 25,19.6
+then move g2 30.3,23
+then show b
+then move b 20,16.4
+then set s "gap: 0.03, the SIP was behind when the order left"
+expect 2 g1+g2 gold

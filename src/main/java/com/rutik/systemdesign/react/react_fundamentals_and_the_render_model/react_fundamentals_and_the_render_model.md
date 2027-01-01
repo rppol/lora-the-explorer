@@ -599,6 +599,8 @@ React never warns here, because a unique-but-wrong key is indistinguishable from
 
 **Defining a component inside another component.** A new function identity every render means a new element `type` every render, so the child is destroyed and remounted with fresh state on every keystroke. Hoist it to module scope.
 
+<!-- clip inner-component-is-rebuilt-on-each-key -->
+
 **Reaching for `Math.random()` to silence the key warning.** It replaces an intermittent corruption bug with a permanent remount, resetting state and losing focus on every single render.
 
 **Spreading props into a host element blindly.** `<div {...props} />` forwards `onSelect`, `variant` and every other custom prop to the DOM, producing `Warning: React does not recognize the 'onSelect' prop on a DOM element.` Destructure what the component owns and spread only the rest.

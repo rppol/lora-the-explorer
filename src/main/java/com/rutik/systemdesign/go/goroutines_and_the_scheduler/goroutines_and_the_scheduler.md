@@ -855,6 +855,8 @@ func fetchWithTimeout(ctx context.Context, url string) (string, error) {
 }
 ```
 
+<!-- clip timeout-leaves-the-worker-stuck -->
+
 **Impact:** RSS stopped growing and the daily restart went away. The diagnostic that finds this in
 seconds is the goroutine profile — see Pitfall 6.
 

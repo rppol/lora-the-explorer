@@ -649,7 +649,8 @@ suite and CI will not catch this for you otherwise.
 ### Pitfall 2: `defer` inside a loop exhausting the file-descriptor limit
 
 A log-ingestion job that opened one file per uploaded batch crashed with
-`too many open files` after processing about 1,020 files against a soft `RLIMIT_NOFILE` of 1,024.
+`too many open files` after processing about 1,020 files against a hard `RLIMIT_NOFILE` of 1,024.
+Go raises its soft limit to the hard one at start, and the process itself holds the few others.
 
 ```go
 // BROKEN — every f.Close() waits for processAll to return
@@ -692,6 +693,8 @@ func processOne(p string) error {
 
 Peak descriptor count went from `len(paths)` to 1. The extracted function is also open-coded, so the
 defer costs about 1 ns instead of a heap allocation per iteration.
+
+<!-- clip defers-wait-for-the-whole-loop -->
 
 ### Pitfall 3: mutating the range copy and wondering why nothing changed
 
@@ -797,6 +800,8 @@ func trace(name string) {
 A team shipped a latency dashboard where every handler reported between 200 ns and 900 ns. The metric
 was measuring the cost of `time.Since` on a timestamp taken microseconds earlier, not the handler.
 
+<!-- clip defer-reads-the-clock-too-early -->
+
 ---
 
 ## 11. Technologies & Tools
@@ -855,9 +860,9 @@ translation and for wrapping an error with `%w` at a single exit point.
 
 `defer` is scoped to the function, not to the block or the loop iteration. A loop over 10,000 files
 registers 10,000 `Close` calls that all fire after the last iteration, so peak descriptor usage equals
-the iteration count and the process dies on `too many open files` once it passes `RLIMIT_NOFILE`, often
-1,024. Extract the body into its own function so each `defer` has a frame that returns per iteration.
-The extracted version is also faster, because a defer inside a loop cannot be open-coded and falls back
+the iteration count and the process dies on `too many open files` once it passes the hard
+`RLIMIT_NOFILE`, to which Go raises its soft limit at start. Extract the body into its own
+function so each `defer` has a frame that returns per iteration. The extracted version is also faster, because a defer inside a loop cannot be open-coded and falls back
 to the heap-allocated path.
 
 **Q: How does Go decide what is visible outside a package?**

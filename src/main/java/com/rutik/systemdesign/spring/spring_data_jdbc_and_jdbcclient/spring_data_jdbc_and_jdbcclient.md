@@ -558,6 +558,8 @@ events.publishEvent(new OrderPlaced(saved.id()));
 
 A second `save(order)` in the same method is worse. It inserts a duplicate order, because the argument still looks new.
 
+<!-- clip second-save-of-the-old-record-adds-a-second-row -->
+
 ### Pitfall 2: child ids used as public keys
 
 A team gave `OrderLine` an identity column and stored that id in a shipment table. Each save of an order deleted and inserted its lines, so each line got a new id. The shipment rows pointed at ids that no longer existed. Where a foreign key was in place, the save failed instead. Nothing outside the aggregate may refer to a non-root row. If something must, the child is a root.

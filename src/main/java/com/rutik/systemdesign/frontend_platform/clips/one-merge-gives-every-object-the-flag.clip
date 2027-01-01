@@ -1,0 +1,90 @@
+# JavaScript: one merge, and suddenly every user is an admin. How?
+writer ny-04
+page frontend_platform/javascript_language_semantics/javascript_language_semantics.md
+stage 36 38 10
+ot text 6.5,2.5 "Object"
+O cells 6.5,5.7 purple "function" side=84 tall=36
+pt text 21.1,2.1 "shared prototype"
+P cells 21.1,5.7 grey "_" side=136 tall=46
+D cells 6.5,15.1 blue "defaults" side=84 tall=36
+A cells 31.3,15.1 teal "user-b" side=84 tall=36
+q cells 31.3,15.1 gold hidden "isAdmin?" side=80 tall=24
+n cells 21.1,5.7 grey hidden "no" side=40 tall=24
+y cells 21.1,5.7 red hidden "true" side=46 tall=24
+bt text 18.5,25.3 "request body, one key inside the other"
+k1 cells 6.5,22.7 gold "constructor" side=92 tall=26
+k2 cells 16.9,22.7 gold "prototype" side=92 tall=26
+k3 cells 28.5,22.7 red "isAdmin:true" side=112 tall=26
+v cells 28.5,22.7 red hidden "isAdmin:true" side=112 tall=26
+o1 text 1.1,27.9 left ""
+o2 text 1.1,29.9 left ""
+l1 text 1.1,32.8 left "merge: lodash defaultsDeep before 4.17.12"
+l2 text 1.1,34.7 left "user-b: another object. no: the value is undefined"
+l3 text 1.1,36.6 left "a key turns purple when the merge follows it"
+quote in every lodash version before 4.17.12
+
+> What an object lacks, it looks up in one shared prototype. Is user-b an admin?
+quote undefined on a fresh object
+link A P teal
+link D P blue
+then show q
+then move q 21.1,5.7
+then hide q
+show n
+then move n 33.6,11.5
+expect 1 n grey "no"
+
+> A request body comes in. The program merges it into an object of defaults.
+quote a server that deep-merged a JSON request body into defaults
+hide n
+show v
+then move v 28.5,18.7
+then move v 7.3,18.7
+expect 1 v red
+
+> The merge follows each key. The key "constructor" leads from defaults to Object.
+quote let a payload of the shape {"constructor": {"prototype": {...}}}
+paint k1[0] purple
+move v 7.3,9.2
+expect 1 v red
+
+> The key "prototype" leads to the shared prototype. The merge writes isAdmin.
+quote write to `Object.prototype`
+paint k2[0] purple
+move v 21.1,5.7
+expect 1 v red "isAdmin:true"
+
+> Ask user-b again. Nobody changed it, but its look-up now says: true.
+quote gave every object in the process the attacker's properties
+move q 31.3,15.1
+then show q
+then move q 21.1,9.3
+then hide q
+show y
+then move y 33.6,11.5
+then paint A[0] red
+set o1 "merge follows all keys: user-b inherits the flag"
+expect 1 y red "true"
+
+> Go back. One fix: the merge skips these keys. Nothing reaches the prototype.
+quote block the three dangerous keys
+hide y+v
+set l1 "merge: a safe one, it skips the first two keys"
+paint A[0] teal
+paint k1[0]+k2[0] gold
+move v 28.5,22.7
+then show v
+then move v 28.5,18.7
+then move v 7.3,18.7
+then paint k1[0]+k2[0] grey
+paint v[0] grey
+then hide v
+then move q 31.3,15.1
+then show q
+then move q 21.1,5.7
+then hide q
+move n 21.1,5.7
+then show n
+then move n 33.6,11.5
+set o2 "merge skips them: user-b has no such flag"
+expect 1 n grey "no"

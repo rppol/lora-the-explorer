@@ -376,6 +376,8 @@ Every transaction from an EVM address carries a nonce. The chain accepts nonce `
    it.
 3. A withdrawal retried with a new nonce is a second payment. Both can confirm.
 
+<!-- clip one-stuck-nonce-holds-every-withdrawal -->
+
 EIP-1559 (status Final) splits the fee into a base fee per gas, which is burned, and a priority
 fee, which the validator keeps. A full block raises the base fee by one eighth, rounded down, with a minimum increase of 1 wei.
 `BASE_FEE_MAX_CHANGE_DENOMINATOR` is 8, and `ELASTICITY_MULTIPLIER` is 2, so the gas target is

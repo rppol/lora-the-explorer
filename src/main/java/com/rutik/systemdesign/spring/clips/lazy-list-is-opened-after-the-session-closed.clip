@@ -1,0 +1,90 @@
+# The order is loaded. Why does reading its items fail?
+writer ny-03
+page spring/spring_data_jpa/spring_data_jpa.md
+stage 3.6 31 10
+S cells 2.32,10 grey "_" side=50 tall=150 "session"
+st text 2.32,19 "closed"
+D database 3.65,6 purple h=36 "orders, items"
+ct text 1.05,2 "your code"
+O cells 1.05,5 blue hidden "order" side=80 tall=28
+I cells 1.05,11.5 grey hidden "? ?" side=46 tall=28 "its items" 
+o value 3.65,10.5 blue hidden "order"
+i1 value 3.65,10.5 green hidden "pen"
+i2 value 3.65,10.5 green hidden "ink"
+x text 0.57,20.6 left ""
+k1 text 0.57,23 left "session gold: open, it can ask the database"
+k2 text 0.57,24.9 left "?: an item that is not loaded yet"
+r1 text 0.57,27.6 left ""
+r2 text 0.57,29.6 left ""
+example 2 the items of one order
+
+> Your code asks for an order. A session opens and asks the database.
+quote orderRepository.findById(orderId)
+paint S[0] gold
+set st "open"
+then send ct S "find"
+link S D
+then send S D "order?"
+expect 1 S gold
+
+> The order comes back, but not its items. The list is lazy: load at first use.
+quote LAZY means the association is loaded on first access
+show o
+then move o 2.32,10.5
+then move o 1.05,5
+then hide o
+show O
+show I
+expect 2 I grey "?"
+
+> The call is over. Without open-in-view, the session closes at once.
+quote BROKEN (without open-in-view): the session closes after the repository call
+paint S[0] grey
+set st "closed"
+unlink S D
+
+> Now your code reads the list. The list asks the session, but that is closed.
+quote the caller's first read throws LazyInitializationException
+send I S "items?" orange
+then paint I[0..1] red
+set x "LazyInitializationException"
+then set r1 "session closed before the first read: error"
+expect 2 I red
+
+> Start again with @Transactional on the method: the session stays open longer.
+quote @Transactional(readOnly = true)
+hide O+I
+set x ""
+paint I[0..1] grey
+then paint S[0] gold
+set st "open"
+link S D
+then send S D "order?"
+then move o 3.65,10.5
+then show o
+then move o 2.32,10.5
+then move o 1.05,5
+then hide o
+show O
+show I
+expect 1 S gold
+
+> The method reads the list while the session is open, so the items arrive.
+quote the copy loads the items while the session is open
+send I S "items?"
+then send S D "items?"
+then show i1+i2
+then move i1 2.32,9
+move i2 2.32,12
+then move i1 I[0]
+move i2 I[1]
+set I[0..1] ""
+expect 2 i1+i2 green
+
+> The method ends and the session closes. Your code keeps the loaded items.
+quote return List.copyOf(order.getItems());
+paint S[0] grey
+set st "closed"
+unlink S D
+then set r2 "read inside the transaction: the items are there"
+expect 2 i1+i2 green

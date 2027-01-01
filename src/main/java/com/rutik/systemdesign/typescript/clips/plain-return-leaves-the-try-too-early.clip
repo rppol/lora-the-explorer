@@ -1,0 +1,86 @@
+# The error happens after the return. Why does catch miss it?
+writer ny-03
+page typescript/asynchrony_in_the_type_system/asynchrony_in_the_type_system.md
+stage 3.6 33 10
+C user 0.85,7 blue h=36 "caller" "waits"
+T cells 2.25,7.6 gold "_" side=92 tall=86 "load(): try"
+K cells 2.25,18 gold "catch" side=92 tall=28
+N server 3.65,6 purple h=36 "res.json()" "reads the body"
+p value 3.65,10.8 blue hidden "promise"
+e value 3.65,10.8 red hidden "timeout"
+n value 2.25,18 green hidden "null"
+m text 2.25,21 ""
+k1 text 0.57,24 left "gold: the function is still in here"
+k2 text 0.57,25.9 left "a promise: the answer comes later, ok or error"
+r1 text 0.57,28.8 left ""
+r2 text 0.57,30.9 left ""
+
+> Inside try, the code asks for the body. It gets a promise for the answer.
+quote return await res.json();
+send T N "body?"
+then show p
+then move p 2.25,7
+expect 1 p blue
+
+> A plain return hands the promise on at once. The function leaves the try block.
+quote Without the await, the function returns the pending promise and exits the try block
+move p 1.4,7
+then paint T[0]+K[0] grey
+set m "left: try and catch are over"
+expect 1 T grey
+expect 1 K grey
+
+> Then the body takes too long. The error goes to the promise: to the caller.
+quote AbortSignal.timeout(5_000)
+quote so a later rejection skips the local catch
+show e
+then move e 2.9,13.5
+then move e 1.6,13.5
+then move e 1.4,10.4
+then hide e
+paint p red
+paint C red
+set C "an error"
+then set r1 "return: the catch never runs"
+expect 1 p red
+
+> Start again with return await. The promise comes, and the function waits in try.
+quote `return await fetchJson(url)` keeps the frame in the `try` until the promise settles.
+hide p+e
+paint C blue
+set C "waits"
+set m ""
+paint T[0]+K[0] gold
+then move p 3.65,10.8
+move e 3.65,10.8
+paint p blue
+then send T N "body?"
+then show p
+then move p 2.25,7
+set m "still inside: await"
+expect 1 T gold
+expect 1 p blue
+
+> The error comes while the function is still in try. So it drops into the catch.
+quote if (err instanceof DOMException && err.name === "TimeoutError") return null;
+show e
+then move e 3,12.2
+then move e 2.25,10.6
+then paint p red
+then move e 2.25,15.2
+then hide e
+set K[0] "catch runs"
+set m ""
+expect 1 K gold
+
+> The catch handles it: the caller gets null, and no error.
+quote return null;
+show n
+then move n 1.4,18
+then move n 1.4,10.5
+then paint C green
+set C "gets null"
+paint T[0]+K[0] grey
+set K[0] "catch ran"
+then set r2 "return await: the catch runs, the caller gets null"
+expect 1 n green

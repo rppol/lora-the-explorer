@@ -1,0 +1,111 @@
+# Requests time out, but the latency dashboard looks healthy. Why?
+writer ny-05
+page rust/web_services_axum_tower_and_hyper/web_services_axum_tower_and_hyper.md
+stage 36 36.8 10
+example 0 5 20 one fast request of 20 ms, and half of the 10 s limit
+U user 2.6,11.8 grey h=30
+ut text 2.6,7.4 "client"
+T cells 14.8,8.2 grey "_" side=66 tall=86 "TimeoutLayer"
+R cells 23.4,8.2 grey "_" side=66 tall=86 "TraceLayer"
+H cells 32,8.2 grey "_" side=66 tall=86 "handler"
+L cells 18.6,18.4 grey "_ _" side=56 tall=38 below "log of the trace layer"
+D gauge 32.4,17.8 grey h=30
+dn text 32,13.6 "dashboard"
+dt text 31,20.2 "slowest: ?"
+c bar 18.4,24 orange w=150 0 "timeout timer" "0 s of 10 s"
+p value 23.4,6.4 teal hidden "open"
+q dot 5.4,10.1 blue
+e1 value 23.4,10.1 teal hidden "20 ms"
+e2 value 14.8,10.1 teal hidden "10 s"
+x value 14.8,10.1 red hidden "503"
+o1 text 1.1,27 left ""
+o2 text 1.1,28.9 left ""
+l1 text 1.1,31.6 left "blue dot: a request, green dot: its answer"
+l2 text 1.1,33.5 left "teal: what the trace layer measures, orange: timer"
+l3 text 1.1,35.4 left "red 503: the timeout answers, grey: dropped"
+
+> The timeout is the outer layer here. The trace layer measures inside it.
+quote A team put `TimeoutLayer` outside `TraceLayer`.
+move q 23.4,10.1
+then show p
+then move q 32,10.1
+
+> A fast answer passes the trace layer on its way out. It logs 20 ms.
+quote A layer only observes what passes through it.
+paint q green
+then move q 23.4,10.1
+then hide p
+show e1
+then move e1 L[0]
+move q 5.4,10.1
+then send L D
+then set dt "slowest: 20 ms"
+expect 1 e1 teal
+
+> The next request hangs in the handler. The timer of the outer layer runs.
+quote A handler that runs past 10 s is dropped at the `.await` where it is suspended
+paint q blue
+then move q 23.4,10.1
+then show p
+then move q 32,10.1
+then fill c 1/2
+set c "5 s of 10 s"
+then fill c 1
+set c "10 s of 10 s"
+expect 1 q blue
+
+> At 10 s it sends 503 itself and drops all inside: handler and open measurement.
+quote a timed-out request is dropped before the trace layer emits its response event
+quote the client gets 503
+paint p+q grey
+show x
+then move x 6.6,10.1
+expect 1 x red
+
+> No answer passed the trace layer. The dashboard reads the log: still 20 ms.
+quote the latency histogram loses exactly the slow requests
+quote the dashboard showed a healthy p99 during an outage
+send L D
+then set o1 "timeout outside: the 10 s request is in no log"
+expect 1 e1 teal
+
+> Start again with the layers swapped: the trace layer is the outer one.
+quote The outermost layer should be tracing, then timeout, then limits.
+hide x+q+p
+fill c 0
+set c "0 s of 10 s"
+then move T 14.8,12.6
+move q 5.4,10.1
+paint q blue
+move p 14.8,6.4
+paint p teal
+then move T 23.4,12.6
+move R 14.8,8.2
+then move T 23.4,8.2
+move x 23.4,10.1
+then show q
+
+> The slow request passes the trace layer first. It hangs, and the timer runs out.
+quote A handler that runs past 10 s is dropped at the `.await` where it is suspended
+move q 14.8,10.1
+then show p
+then move q 32,10.1
+then fill c 1/2
+set c "5 s of 10 s"
+then fill c 1
+set c "10 s of 10 s"
+expect 1 q blue
+
+> The 503 now passes the trace layer. It logs 10 s, and the dashboard shows it.
+quote so tracing outermost records timeouts and 413s as spans with latency
+paint q grey
+show x
+then move x 14.8,10.1
+then hide p
+show e2
+then move e2 L[1]
+move x 6.6,10.1
+then send L D
+then set dt "slowest: 10 s"
+set o2 "trace outside: the 10 s request is in the log"
+expect 2 e1+e2 teal

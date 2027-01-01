@@ -725,6 +725,8 @@ if err := sc.Err(); err != nil {
 }
 ```
 
+<!-- clip long-line-ends-the-scan-without-an-error -->
+
 `Buffer(buf, max)` takes an initial buffer and a maximum. Passing a max still bounds memory
 — which is the reason `Scanner` has a limit at all: it is the API that refuses to let one
 malicious line allocate unbounded memory. If the record size is genuinely unbounded, do not

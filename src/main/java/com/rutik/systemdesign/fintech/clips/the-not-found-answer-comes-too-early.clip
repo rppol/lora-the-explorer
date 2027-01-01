@@ -1,0 +1,116 @@
+# The bank finds no payment. Why does the customer pay twice?
+writer ny-01
+page fintech/idempotency_and_exactly_once_money_movement/idempotency_and_exactly_once_money_movement.md
+stage 36 33.5 10
+example 1 2 the keys k1 and k2 of this drawing, and the charges that the reader can count
+U user 3.4,3.6 blue h=28 beside "" ""
+ut text 5.4,3.6 left "customer"
+S storefront 3.4,13.2 blue h=30 beside "" ""
+st text 3.4,15.9 "shop"
+P bank 32.6,13.2 blue h=30 beside "" ""
+pt text 35.6,7.9 right "card service"
+W1 cells 18,10.4 grey "_" side=224 tall=22
+W2 cells 18,16 grey "_" side=224 tall=22
+w1 text 18,7.9 "slow way"
+w2 text 18,18.5 "fast way"
+sn text 1.1,20.7 left "the shop says:"
+sv text 10.3,20.7 left ""
+ct text 26.8,24 right "charges"
+L cells 31,24 grey "_ _" side=34 tall=22
+a cells 8.6,10.4 blue hidden "k1" side=32 tall=18
+b cells 8.6,16 blue hidden "k2" side=32 tall=18
+c cells 8.6,16 blue hidden "k1" side=32 tall=18
+q value 8.6,16 orange hidden "k1?"
+n value 25,16 orange hidden "not found"
+ok value 27,16 green hidden "paid"
+s text 1.1,28.6 left ""
+l1 text 1.1,30.9 left "k1, k2: the key that names a payment"
+l2 text 1.1,33 left "green: charged, red: charged once too often"
+
+> A customer pays. The shop sends the payment k1, but it is slow on its way.
+quote The first request was still in flight
+send U S "pay"
+then show a
+then move a 14,10.4
+then set sv "sent"
+expect 1 a blue
+
+> The shop gets no answer in time. So it asks: do you know k1?
+quote A resolver queries the PSP right after a timeout
+set sv "no answer yet"
+then show q
+then move q 27.6,16
+move a 18,10.4
+expect 1 a blue
+
+> The question was faster than k1. The list is empty, so it says "not found".
+quote gets "not found"
+hide q
+then show n
+then move n 10.8,16
+move a 20.5,10.4
+then set sv "failed"
+expect 1 a blue
+
+> The shop takes that as "failed". The customer pays again, with a new key: k2.
+quote marks the payment failed and lets the customer pay again
+hide n
+send U S "pay again"
+then show b
+then move b 27.8,16
+move a 22.5,10.4
+then move b 29.1,24
+then paint b[0] green
+then show ok
+then move ok 8.8,16
+then set sv "paid"
+expect 1 b green
+
+> Now k1 arrives after all. It is a charge too, so the customer has paid twice.
+quote The first request was still in flight and succeeded a second later.
+hide ok
+move a 27.8,10.4
+then move a 32.9,24
+then paint a[0] red
+set s "2 charges for 1 order"
+expect 1 a red
+expect 1 b green
+
+> Start again. "Not found" so soon says nothing, so the shop keeps "not known".
+quote A "not found" shortly after sending is "unknown".
+hide a+b
+set s ""
+set sv "sent"
+then move a 18,10.4
+paint a[0] blue
+move n 25,16
+move ok 27,16
+then show a
+then show n
+then move n 10.8,16
+move a 20.5,10.4
+then set sv "not known"
+expect 1 a blue
+
+> It sends the payment once more with the same key k1. That one is charged.
+quote Retry with the same key
+hide n
+then show c
+then move c 27.8,16
+move a 22.5,10.4
+then move c 29.1,24
+then paint c[0] green
+then show ok
+then move ok 8.8,16
+then set sv "paid"
+expect 1 c green
+
+> The first k1 arrives. Its key is on the list already, so it charges nothing.
+quote which settles it at a PSP that honors keys
+hide ok
+move a 27.8,10.4
+then move a 29.1,21.4
+then paint a[0] grey
+then dim a
+set s "same key: 1 charge. With a new key: 2 charges"
+expect 1 c green

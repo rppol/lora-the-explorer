@@ -1,0 +1,101 @@
+# A Go handler logs its run time with defer. Why does the log say almost 0?
+writer ny-02
+page go/go_fundamentals_and_idioms/go_fundamentals_and_idioms.md
+stage 3.6 3.62 100
+example 300 100 200 0 ms of work in this drawing
+example 500 ns is a value inside the 200 to 900 ns of the page
+F cells 1.99,1.09 grey "start defer work return" side=66 tall=30
+h dot 0.94,0.79 blue "now"
+N envelope 1.05,2.15 purple hidden h=34 "log call" ""
+L file-text 3.65,2.15 grey h=34 "log" ""
+C clock 2.35,2.69 blue h=34
+k bar 2.35,2.99 gold w=170 0 "run time" "0 ms"
+r1 text 0.57,3.33 left ""
+r2 text 0.57,3.53 left ""
+l1 text 0.57,3.79 left "blue: runs. Purple: booked for the return"
+l2 text 0.57,3.97 left "red: wrong time. Green: right time"
+
+> A handler notes when it starts. At its end it should log how long it ran.
+quote start := time.Now()
+paint F[0] blue
+then send F[0] C "start"
+
+> At the defer line Go works out the time at once and seals it in the call.
+quote start is captured at defer time, so the duration is always ~0
+move h 1.64,0.79
+then paint F[1] blue
+paint F[0] grey
+then show N from F[1]
+then send N C "time?"
+then send C N "500 ns"
+then set N "500 ns inside"
+expect 1 F blue "defer"
+
+> Now the real work runs for 300 ms. The time in the call stays as it was.
+quote arguments evaluated at the moment the `defer` statement runs
+move h 2.34,0.79
+then paint F[2] blue
+paint F[1] grey
+then fill k 1/3
+set k "100 ms"
+then fill k 2/3
+set k "200 ms"
+then fill k 1
+set k "300 ms"
+expect 1 F blue "work"
+
+> At the return the call runs and logs the old time. It missed all the work.
+quote every handler reported between 200 ns and 900 ns
+move h 3.04,0.79
+then paint F[3] blue
+paint F[2] grey
+then send N L "500 ns" red
+then paint L red
+set L "took 500 ns"
+then set r1 "time read at the defer line: 500 ns"
+expect 1 L red
+
+> Start again with a function around the log call. Go seals the code, not a time.
+quote wrap in a closure so the body runs at return time
+hide N
+paint L grey
+set L ""
+fill k 0
+set k "0 ms"
+paint F[3] grey
+move h 0.94,0.79
+then paint F[0] blue
+then move h 1.64,0.79
+then paint F[1] blue
+paint F[0] grey
+set N "no time yet"
+name N "function"
+then show N from F[1]
+expect 1 F blue "defer"
+
+> The work runs for 300 ms again, and the function waits for the return.
+quote defer func() { log.Printf("%s took %v", name, time.Since(start)) }()
+move h 2.34,0.79
+then paint F[2] blue
+paint F[1] grey
+then fill k 1/3
+set k "100 ms"
+then fill k 2/3
+set k "200 ms"
+then fill k 1
+set k "300 ms"
+expect 1 F blue "work"
+
+> At the return it runs, asks the clock only now, and logs the right time.
+quote wrap in a closure so the body runs at return time
+move h 3.04,0.79
+then paint F[3] blue
+paint F[2] grey
+then send N C "time?"
+then send C N "300 ms"
+then set N "300 ms"
+then send N L "300 ms" green
+then paint L green
+set L "took 300 ms"
+then set r2 "time read at the return: 300 ms"
+expect 1 L green

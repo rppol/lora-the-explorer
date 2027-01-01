@@ -195,7 +195,7 @@ receiver. The dotted edge shows the unsafe action of retrying an unknown outcome
 
 | Rail | Retry with the same key? | Query | Evidence to wait for | Undo a duplicate | Never |
 |---|---|---|---|---|---|
-| Card authorization through a PSP | Yes, inside the PSP's key retention (Stripe at least 24 h, Adyen 7 to 14 days) | PSP lookup by idempotency key or by your merchant reference | PSP webhook, then the settlement report | Void or reverse the extra authorization before capture, refund after capture | Authorize again with a new key while the first is unknown |
+| Card authorization through a PSP | Yes, inside the PSP's key retention (Stripe at least 24 h, Adyen 7 to 14 days) | PSP lookup by your reference | PSP webhook, then the settlement report | Void or reverse the extra authorization before capture, refund after capture | Authorize again with a new key while the first is unknown |
 | Card capture or refund through a PSP | Yes, with a key per capture or per refund | PSP lookup by your reference | Webhook, settlement report with the ARN | A refund is a new credit. An extra refund can only be recovered by charging again with the customer's consent | Send a second refund because the first timed out |
 | ACH entry | Not per entry. A file is resubmitted only after its acknowledgment says it was not accepted | Your ODFI's file acknowledgment and status | Returns, the settlement report, the bank statement | Nacha reversal for an erroneous entry (duplicate, wrong receiver, wrong amount, wrong date, certain PPD credits), which must reach the RDFI within 5 banking days after the original settlement date | Resubmit a file without the acknowledgment |
 | Fedwire Funds transfer | No | Your bank, by your reference | Bank confirmation, the statement | None on the rail. Transfers are immediate, final and irrevocable. Ask the receiver to send the money back as a new payment | Send again |
@@ -379,25 +379,26 @@ the state.
 ```java
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 public class Resolver {
     enum Outcome { SUCCEEDED, FAILED, UNKNOWN }
-    record Charge(String id, long amountMinor) {}
+    record Charge(String id, String reference, long amountMinor) {}
 
     static class FakePsp {
         final Map<String, Charge> byKey = new HashMap<>();
-        final Map<String, Instant> keyCreated = new HashMap<>();
-        int charges = 0;
+        final List<Charge> charges = new ArrayList<>();
         boolean dropNextResponse = false;
 
-        Charge create(String key, long amount, Instant now) throws java.net.SocketTimeoutException {
+        Charge create(String key, String reference, long amount) throws java.net.SocketTimeoutException {
             Charge c = byKey.computeIfAbsent(key, k -> {
-                charges++;
-                keyCreated.put(k, now);
-                return new Charge("ch_" + charges, amount);
+                Charge made = new Charge("ch_" + (charges.size() + 1), reference, amount);
+                charges.add(made);
+                return made;
             });
             if (dropNextResponse) {
                 dropNextResponse = false;
@@ -406,47 +407,55 @@ public class Resolver {
             return c;
         }
 
-        Optional<Charge> lookup(String key) { return Optional.ofNullable(byKey.get(key)); }
+        void pruneKeys() { byKey.clear(); }
+
+        Optional<Charge> lookup(String reference) {
+            return charges.stream().filter(c -> c.reference().equals(reference)).findFirst();
+        }
     }
 
     static final Duration PSP_KEY_RETENTION = Duration.ofHours(24);
 
-    static Outcome resolve(FakePsp psp, String pspKey, long amount, Instant firstSent, Instant now) {
+    static Outcome resolve(FakePsp psp, String pspKey, String reference, long amount,
+                           Instant firstSent, Instant now) {
         if (Duration.between(firstSent, now).compareTo(PSP_KEY_RETENTION) < 0) {
             try {
-                psp.create(pspKey, amount, now);
+                psp.create(pspKey, reference, amount);
                 return Outcome.SUCCEEDED;
             } catch (java.net.SocketTimeoutException e) {
                 return Outcome.UNKNOWN;
             }
         }
-        return psp.lookup(pspKey).map(c -> Outcome.SUCCEEDED).orElse(Outcome.UNKNOWN);
+        return psp.lookup(reference).map(c -> Outcome.SUCCEEDED).orElse(Outcome.UNKNOWN);
     }
 
     public static void main(String[] args) {
         FakePsp psp = new FakePsp();
-        String pspKey = "charge:7";
+        String pspKey = "charge:7", reference = "attempt-7";
         Instant t0 = Instant.parse("2026-11-06T10:00:00Z");
 
         psp.dropNextResponse = true;
         boolean timedOut = false;
-        try { psp.create(pspKey, 10_000, t0); } catch (java.net.SocketTimeoutException e) { timedOut = true; }
-        assert timedOut && psp.charges == 1 : "the PSP charged although we saw a timeout";
+        try { psp.create(pspKey, reference, 10_000); } catch (java.net.SocketTimeoutException e) { timedOut = true; }
+        assert timedOut && psp.charges.size() == 1 : "the PSP charged although we saw a timeout";
 
-        Outcome o = resolve(psp, pspKey, 10_000, t0, t0.plusSeconds(30));
+        Outcome o = resolve(psp, pspKey, reference, 10_000, t0, t0.plusSeconds(30));
         assert o == Outcome.SUCCEEDED;
-        assert psp.charges == 1 : "same key, no second charge";
+        assert psp.charges.size() == 1 : "same key, no second charge";
 
-        Outcome late = resolve(psp, pspKey, 10_000, t0, t0.plus(Duration.ofHours(30)));
-        assert late == Outcome.SUCCEEDED && psp.charges == 1 : "past retention: query, never create";
+        psp.pruneKeys();
+        Outcome late = resolve(psp, pspKey, reference, 10_000, t0, t0.plus(Duration.ofHours(30)));
+        assert late == Outcome.SUCCEEDED && psp.charges.size() == 1 : "past retention: query, never create";
 
-        System.out.println("charges at the PSP: " + psp.charges);
+        System.out.println("charges at the PSP: " + psp.charges.size());
     }
 }
 ```
 
 The 24-hour retention in the code is Stripe's documented minimum before pruning. Past that point
-the resolver only queries, because a retry with a pruned key would be a new charge.
+the resolver only queries, because a retry with a pruned key would be a new charge. Query by a
+reference stored on the charge, not by the key. Stripe's Search API finds charges by `metadata`
+and has no idempotency key field.
 
 ### 6.4 Retention: the retry horizon must be shorter than every key's life
 
@@ -756,6 +765,8 @@ lets the customer pay again. The first request was still in flight and succeeded
 A "not found" shortly after sending is "unknown". Retry with the same key (which settles it at a PSP
 that honors keys), or wait and query again until a deadline, then open an ops case.
 
+<!-- clip the-not-found-answer-comes-too-early -->
+
 ### 10.4 Resending an instant payment after a timeout
 
 A payout service sends an RTP credit, times out, and resends with a new `EndToEndId`. Both settle.
@@ -774,6 +785,8 @@ After a PSP outage, an engineer runs "retry all stuck payments" against charges 
 old. Stripe can treat a retry as a new request once it prunes the key. A retained key returns the saved
 result for a matching request. Retry tools check the attempt's age and query once the documented minimum
 retention ends.
+
+<!-- clip the-retry-outlives-the-key -->
 
 ---
 
@@ -932,7 +945,8 @@ an unknown one, so it never goes through the unknown-outcome resolver. These are
 
 After an outage, a "retry everything stuck" job is a common source of duplicates, because it runs
 on attempts that may be days old. Store the first-sent time on each attempt and refuse a
-same-key retry past the PSP's documented retention. Query by reference instead.
+same-key retry past the PSP's documented retention. Query by reference instead. The pruned key
+finds nothing.
 
 **Q: How does an outbox fit into exactly-once money movement?**
 **Short:** It makes a PSP call or an event follow a committed database write, so a crash between the write and the call leaves a row that a relay retries with the same stored key.

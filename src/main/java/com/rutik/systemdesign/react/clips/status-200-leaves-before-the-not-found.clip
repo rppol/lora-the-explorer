@@ -1,0 +1,91 @@
+# The product does not exist. Why does the server answer "200, all is well"?
+writer ny-06
+page react/rendering_strategies_hydration_and_seo/rendering_strategies_hydration_and_seo.md
+stage 36 36 10
+P cells 8,11 grey "_" side=140 tall=170
+pt text 8,1.4 "browser"
+q1 text 2,4.7 left "status"
+q2 text 2,8 left "page"
+S server 29.5,9.4 blue h=36
+st text 29.5,11.8 "server"
+D database 29.5,20 grey h=34
+dt text 29.5,22.4 "products"
+Q value 8,14.9 grey hidden "product 9"
+L value 29.5,7.8 blue hidden "find 9"
+M value 29.5,18.4 orange hidden "nothing"
+H value 29.5,7.8 green hidden "200"
+F value 29.5,7.8 blue hidden "top of page"
+U value 29.5,7.8 orange hidden "404"
+N value 29.5,7.8 orange hidden "not found"
+V value 29.5,7.8 orange hidden "404"
+W value 29.5,7.8 orange hidden "not found"
+u1 text 27,3.7 right ""
+r1 text 1.1,25 left ""
+r2 text 1.1,26.9 left ""
+lg text 1.1,29.8 left "200: all is well, 404: there is no such page"
+lg2 text 1.1,31.7 left "the status is the first part of each answer"
+lg3 text 1.1,33.6 left "orange: says that the product is not there, red: too late"
+example 9 the number of a product in this drawing
+
+> You ask for product 9. The server looks it up, and that takes time.
+quote the browser starts parsing while the server is still awaiting queries
+show Q
+then move Q 24,7.8
+then hide Q
+show L
+then move L 29.5,14.7
+expect 1 L blue
+
+> It does not wait for the result. Status 200 and the top of the page leave now.
+quote fires as soon as the shell can be written
+quote The shell has flushed, headers are gone
+show H
+then move H 10.5,4.7
+then show F
+then move F 8,11
+expect 1 H green "200"
+
+> The lookup finds nothing, so 404 is right. But the status has left already.
+quote headers are already sent afterwards
+quote a 404 discovered inside a streamed boundary can only be rendered as content
+move L 29.5,18.4
+then hide L
+show M
+then move M 29.5,14.7
+then show U from S
+then move U 29.5,3.7
+then set u1 "too late"
+paint U red
+
+> Only the page can say it now: "not found". The status stays 200.
+quote the response is a 200 containing a "not found" message
+show N
+then move N 8,15.4
+then set r1 "top of the page first: not found, with status 200"
+expect 1 H green "200"
+
+> Start again. Now the server looks first and sends nothing until it knows.
+quote Resolve anything that determines a status code before the shell.
+hide H+F+N+U+M
+set u1 ""
+then move Q 8,14.9
+move L 29.5,7.8
+move M 29.5,18.4
+then show Q
+then move Q 24,7.8
+then hide Q
+show L
+then move L 29.5,18.4
+then hide L
+show M
+then move M 29.5,14.7
+expect 1 M orange
+
+> It knows now. So 404 leaves as the status, and then the page with "not found".
+quote A non-200 status must be decided before the shell flushes
+show V
+then move V 10.5,4.7
+then show W
+then move W 8,11
+then set r2 "lookup first: not found, with status 404"
+expect 1 V orange "404"

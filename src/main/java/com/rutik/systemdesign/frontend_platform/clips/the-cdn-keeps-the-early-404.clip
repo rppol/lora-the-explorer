@@ -1,0 +1,105 @@
+# The file is on the server. Why do users still get a 404?
+writer ny-04
+page frontend_platform/case_studies/migrate_a_40_package_monorepo_to_vite_8.md
+stage 36 34.4 10
+R package 32.5,5.1 purple h=28
+rt text 30.7,3.5 right "release"
+U user 3.5,8.1 grey h=28
+ut text 3.5,9.1 "user 1"
+W user 3.5,16.1 grey h=28
+wt text 3.5,17.1 "user 2"
+C cloud 16.5,8.5 blue h=34
+ct text 16.5,9.9 "CDN"
+K cells 16.5,13.9 grey "_" side=92 tall=44
+kt text 16.5,17.3 "kept copies"
+O cells 31.7,14.3 grey "_|_" side=84 tall=32
+ot text 31.7,19.1 "server"
+h cells 32.5,3.5 blue hidden "page" side=64 tall=22
+f cells 32.5,3.5 green hidden "file" side=64 tall=22
+q cells 3.5,6.5 gold hidden "file?" side=52 tall=22
+n cells 24.5,15.5 red hidden "404" side=44 tall=22
+n1 cells 11.3,6.9 red hidden "404" side=44 tall=22
+n2 cells 16.5,13.9 red hidden "404" side=44 tall=22
+g cells 24.5,15.5 green hidden "file" side=54 tall=22
+bt text 9.1,21.7 right hidden "time"
+T bar 20.5,21.7 gold hidden w=216 0
+tv text 9.7,23.7 left hidden "minute 0 of 10"
+o1 text 1.1,26.7 left ""
+o2 text 1.1,28.7 left ""
+l1 text 1.1,31.7 left "page: the new HTML. File: the script that it needs"
+l2 text 1.1,33.6 left "time: how long the CDN keeps a copied 404"
+example 0 1 2 5 the clock starts at 0, 5 is half of 10, and the users have numbers
+
+> A release puts the new page live. But the file that it needs is still uploading.
+quote briefly served HTML before its assets finished uploading
+show h
+then move h 31.7,12.5
+then show f
+then move f 31.7,7.9
+expect 1 h blue
+
+> User 1 has the new page and needs the file. The CDN asks the server: a 404.
+quote created cached 404s
+show q
+then move q 16.5,6.9
+then move q 23.1,6.9
+then move q 24.5,15.5
+then hide q
+show n
+then move n 21.7,6.9
+expect 1 n red "404"
+
+> The CDN gives the 404 to user 1. And it keeps a copy, by an old rule.
+quote an old CDN rule cached 404 responses for that prefix for 10 minutes
+show n1
+move n 16.5,13.9
+then show T+tv+bt
+then move n1 8.7,6.5
+then paint U red
+expect 1 n red
+
+> Now the file lands on the server. From here on the server could send it.
+quote before its assets finished uploading
+move f 31.7,16.1
+expect 1 f green
+
+> User 2 asks at minute 5. The CDN sends its copy and asks nobody: 404 again.
+quote cached 404 responses for that prefix for 10 minutes
+fill T 1/2
+set tv "minute 5 of 10"
+move q 3.5,14.5
+then show q
+then move q 11.7,8.3
+then hide q
+show n2
+then move n2 8.7,14.5
+then paint W red
+set o1 "page first: 404 for up to 10 minutes"
+expect 2 n+n2 red
+
+> Go back. Now the file goes first, and then the page. The CDN keeps no 404s.
+quote remove 404 caching on the asset prefix, upload assets before HTML
+hide n+n1+n2+f+h+T+tv+bt
+paint U+W grey
+set l2 ""
+move q 3.5,6.5
+then move f 32.5,3.5
+move h 32.5,3.5
+then show f
+then move f 31.7,16.1
+then show h
+then move h 31.7,12.5
+expect 2 f+h
+
+> User 1 has the new page again. Now the CDN gets the file from the server.
+quote upload assets before HTML
+show q
+then move q 16.5,6.9
+then move q 23.1,6.9
+then move q 24.5,15.5
+then hide q
+show g
+then move g 21.7,6.9
+then move g 9.1,6.5
+set o2 "file first: no early 404, nothing wrong to keep"
+expect 1 g green

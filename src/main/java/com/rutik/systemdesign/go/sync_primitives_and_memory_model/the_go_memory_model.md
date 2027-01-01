@@ -329,6 +329,8 @@ Two independent failures. The loop may spin forever because the compiler kept `d
 register. And even if it does observe `done == true`, there is no edge from `setup`'s write of
 `a` to `main`'s read of it, so `print(a)` may print the empty string.
 
+<!-- clip loop-reads-its-old-copy-forever -->
+
 The CPU then reorders again. On x86-64 (Total Store Order) three of the four reorderings are
 forbidden by the hardware: loads are never reordered with loads, stores never with stores,
 loads never with later stores. Only StoreLoad is permitted. On arm64 **none** of the four is

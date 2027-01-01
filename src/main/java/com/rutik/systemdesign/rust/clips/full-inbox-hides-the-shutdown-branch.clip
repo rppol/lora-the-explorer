@@ -1,0 +1,122 @@
+# The stop signal is there. Why does the consumer never see it?
+writer ny-05
+page rust/async_cancellation_and_pitfalls/async_cancellation_and_pitfalls.md
+stage 36 39.6 10
+example 0 1 2 3 5 10 20 the rounds and the messages drawn, and the clock after each drawn round
+T cells 18,13.5 grey "_" side=130 tall=206 "consumer: select! biased"
+r1 cells 18.9,8.2 grey "_" side=84 tall=40 "recv()"
+r2 cells 18.9,16.8 grey "_" side=84 tall=40 "cancelled()"
+it text 7.1,5.4 "inbox"
+i1 value 9,8.2 blue "m"
+i2 value 5.2,8.2 blue "m"
+i3 value 5.2,8.2 blue hidden "m"
+i4 value 5.2,8.2 blue hidden "m"
+i5 value 5.2,8.2 blue hidden "m"
+i6 value 5.2,8.2 blue hidden "m"
+W gear 32.4,8.2 grey h=30
+wt text 32.4,10.6 "work"
+D cloud 32.4,23.4 grey h=30
+dt text 32.4,25.6 "deploy"
+s value 32.4,20.4 gold hidden "stop"
+k value 31.2,21.2 red hidden "SIGKILL"
+c bar 19,28.9 teal w=150 0 "after the stop" "0 s of 30 s"
+d dot 13,4.6 purple
+o1 text 1.1,31.2 left ""
+o2 text 1.1,33.1 left ""
+l1 text 1.1,35.3 left "purple dot: where the loop looks, blue m: a message"
+l2 text 1.1,37.2 left "the 3 rounds in the 30 s stand for many rounds"
+l3 text 1.1,39.1 left "gold: the stop signal, red: killed, green: clean stop"
+
+> Each round looks at recv() first. A message is ready: work on it, next round.
+quote `biased;` polls in written order
+move d 13,8.2
+then move d 13,4.6
+move i1 18.9,8.2
+then move i1 32.4,8.2
+move i2 9,8.2
+then hide i1
+show i3
+
+> A deploy sends the stop signal. It waits at the second branch, cancelled().
+quote with `rx.recv()` first and `token.cancelled()` second
+show s
+then move s 27.2,16.8
+expect 1 s gold
+
+> Again a message is ready, and the round ends there. The signal is not seen.
+quote At sustained load `recv()` was always ready
+quote so the shutdown branch was never polled
+move d 13,8.2
+then move d 13,4.6
+move i2 18.9,8.2
+fill c 1/3
+count c 0..10 "# s of 30 s"
+then move i2 32.4,8.2
+move i3 9,8.2
+then hide i2
+show i4
+then move d 13,8.2
+then move d 13,4.6
+move i3 18.9,8.2
+fill c 2/3
+count c 10..20 "# s of 30 s"
+then move i3 32.4,8.2
+move i4 9,8.2
+then hide i3
+show i5
+expect 1 s gold
+
+> After 30 s the grace period is over. SIGKILL ends the consumer by force.
+quote every deploy waited the full 30 s grace period before SIGKILL
+move d 13,8.2
+then move d 13,4.6
+move i4 18.9,8.2
+move i5 9,8.2
+fill c 1
+count c 20..30 "# s of 30 s"
+show i6
+then show k
+then move k 18,21.2
+then paint T[0] red
+hide d
+set o1 "recv() first: signal not seen, killed after 30 s"
+expect 1 T red
+
+> Go back and swap the branches: cancelled() is first now, recv() second.
+quote Moving the shutdown branch first fixed it
+hide r1+r2+i4+i5+i6+it+s+k
+paint T[0] grey
+fill c 0
+set c "0 s of 30 s"
+then move r1 18.9,16.8
+move r2 18.9,8.2
+move it 7.1,14
+move i4 9,16.8
+move i5 5.2,16.8
+move i6 5.2,16.8
+move s 32.4,20.4
+then show r1+r2+it+i4+i5+d
+
+> No signal yet: the look at cancelled() finds nothing, and recv() gets its turn.
+quote checked first on every iteration
+move d 13,8.2
+then move d 13,16.8
+then move d 13,4.6
+move i4 18.9,16.8
+then move i4 32.4,8.2
+move i5 9,16.8
+then hide i4
+show i6
+
+> The deploy sends the signal. The next round sees it first, and the loop ends.
+quote as the `select!` docs advise
+show s
+then move s 27.2,13
+then move s 27.2,8.2
+then move d 13,8.2
+then move s 18.9,8.2
+then paint T[0] green
+hide d
+set c "below 30 s"
+set o2 "cancelled() first: seen in the next round, clean stop"
+expect 1 T green

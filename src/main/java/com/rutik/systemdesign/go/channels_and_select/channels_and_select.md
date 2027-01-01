@@ -660,7 +660,7 @@ func merge(a, b <-chan int) <-chan int {
             case v, ok := <-a:
                 if !ok {
                     a = nil      // DISABLE this case; a closed channel is always ready
-                    continue     // without this line the loop spins at 100% CPU
+                    continue     // without this line the loop sends a zero value
                 }
                 out <- v
             case v, ok := <-b:
@@ -681,6 +681,8 @@ permanently ready, so if you leave it in the `select`, the loop takes it immedia
 forever. The symptom is a goroutine pinned at 100% of one core doing nothing. Assigning `nil` removes
 the case from `pollorder` entirely, and the loop condition `a != nil || b != nil` gives you a clean exit
 when both inputs are done.
+
+<!-- clip closed-channel-wins-every-round -->
 
 The same idiom turns a producer off and on inside a loop:
 

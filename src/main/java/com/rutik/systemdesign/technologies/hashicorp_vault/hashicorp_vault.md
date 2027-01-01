@@ -861,6 +861,8 @@ vault lease renew database/creds/app-rw/h4d9...
 
 and no renewal can push total lifetime past `max_ttl`. At the ceiling the lease **just expires** — no error, no warning to the client. A client that renews forever and never re-fetches works flawlessly until exactly `max_ttl` after start-up, which for a role with `max_ttl=24h` is a daily 3am outage nobody can reproduce during the day.
 
+<!-- clip renewals-stop-at-the-max-ttl -->
+
 **Revocation** works by id or by prefix, and prefix revocation is the reason leases exist:
 
 ```bash

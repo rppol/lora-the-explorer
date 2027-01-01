@@ -1,0 +1,149 @@
+# A Go loop closes each file with defer. Why does it run out of files?
+writer ny-02
+page go/go_fundamentals_and_idioms/go_fundamentals_and_idioms.md
+stage 36 36.2 10
+example 1 2 3 0 the files of this drawing
+example 340 680 points on the way to the 1,020 files of the page
+L cells 6,9.2 blue "processAll" side=84 tall=100 "one function"
+M cells 6,5.6 blue hidden "processAll" side=84 tall=32 "the loop"
+I cells 6,13 blue hidden "processOne" side=84 tall=32
+ht text 17.6,2.2 "waits for return"
+ot text 30,2.2 "open files"
+f1 value 30,5.4 gold hidden "file 1"
+f2 value 30,9 gold hidden "file 2"
+f3 value 30,12.6 gold hidden "file 3"
+c1 value 17.6,5.4 purple hidden "close 1"
+c2 value 17.6,9 purple hidden "close 2"
+c3 value 17.6,12.6 purple hidden "close 3"
+fx value 6,17.8 gold hidden "file"
+m1 text 17.6,15 ""
+m2 text 30,15 ""
+g1 value 30,13 gold hidden "file 1"
+k1 value 17.6,13 purple hidden "close 1"
+g2 value 30,13 gold hidden "file 2"
+k2 value 17.6,13 purple hidden "close 2"
+g3 value 30,13 gold hidden "file 3"
+k3 value 17.6,13 purple hidden "close 3"
+bo bar 16.4,21 gold w=140 0 "open files" "0 of 1,024"
+bc bar 16.4,23.2 purple w=140 0 "waiting" "0 closes"
+r1 text 1.2,27 left ""
+r2 text 1.2,29 left ""
+l1 text 1.2,31.8 left "gold: an open file. Purple: a close that waits"
+l2 text 1.2,33.6 left "blue: runs. Red: stopped with an error"
+
+> Turn 1 opens a file. defer books its close for the end of the function.
+quote every f.Close() waits for processAll to return
+show f1 from L
+fill bo 1/1024
+set bo "1 of 1,024"
+then show c1 from L
+fill bc 1/1024
+set bc "1 close"
+expect 1 f1+f2+f3 gold
+
+> Turns 2 and 3 do the same. The function still runs, so no file gets closed.
+quote Every defer waits for the enclosing function to return
+show f2 from L
+fill bo 2/1024
+set bo "2 of 1,024"
+then show c2 from L
+fill bc 2/1024
+set bc "2 closes"
+then show f3 from L
+fill bo 3/1024
+set bo "3 of 1,024"
+then show c3 from L
+fill bc 3/1024
+set bc "3 closes"
+expect 3 f1+f2+f3 gold
+expect 3 c1+c2+c3 purple
+
+> About 1,020 files plus a few others reach the limit. The next open fails.
+quote the process itself holds the few others
+quote `too many open files` after processing about 1,020 files against a hard `RLIMIT_NOFILE` of 1,024
+math 1020 - 3 = 1017
+set m1 "and more"
+set m2 "and more"
+fill bo 340/1024
+set bo "340 of 1,024"
+fill bc 340/1024
+set bc "340 closes"
+then fill bo 680/1024
+set bo "680 of 1,024"
+fill bc 680/1024
+set bc "680 closes"
+then fill bo 1020/1024
+set bo "1,020 of 1,024"
+fill bc 1020/1024
+set bc "1,020 closes"
+set m1 "and 1,017 more"
+set m2 "and 1,017 more"
+then fill bo 1
+set bo "+ others: 1,024"
+then show fx from L
+then move fx 23.8,17.8
+then paint fx red
+paint L[0] red
+then set r1 "defer in the loop: it stops at about 1,020 files"
+expect 1 L red
+
+> Start again. Now the loop calls a small function of its own for each file.
+quote give the defer a frame of its own
+hide L+fx+f1+f2+f3+c1+c2+c3
+set m1 ""
+set m2 ""
+fill bo 0
+set bo "0 of 1,024"
+fill bc 0
+set bc "0 closes"
+then show M+I
+then send M I "file 1"
+then show g1 from I
+fill bo 1/1024
+set bo "1 of 1,024"
+then show k1 from I
+fill bc 1/1024
+set bc "1 close"
+expect 1 g1 gold
+
+> That function ends after one file. So the close runs now, then it returns.
+quote runs at the end of THIS call, one fd at a time
+move k1 g1
+then hide k1+g1
+fill bo 0
+set bo "0 of 1,024"
+fill bc 0
+set bc "0 closes"
+then send I M "return"
+
+> Files 2 and 3 go the same way. Each one is closed before the next one opens.
+quote Peak descriptor count went from `len(paths)` to 1.
+send M I "file 2"
+then show g2 from I
+fill bo 1/1024
+set bo "1 of 1,024"
+show k2 from I
+fill bc 1/1024
+set bc "1 close"
+then move k2 g2
+then hide k2+g2
+fill bo 0
+set bo "0 of 1,024"
+fill bc 0
+set bc "0 closes"
+then send I M "return"
+then send M I "file 3"
+then show g3 from I
+fill bo 1/1024
+set bo "1 of 1,024"
+show k3 from I
+fill bc 1/1024
+set bc "1 close"
+then move k3 g3
+then hide k3+g3
+fill bo 0
+set bo "0 of 1,024"
+fill bc 0
+set bc "0 closes"
+then send I M "return"
+then set r2 "a function for each file: never more than 1 open"

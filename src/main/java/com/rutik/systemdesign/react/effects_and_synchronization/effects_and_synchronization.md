@@ -624,6 +624,8 @@ useEffect(() => {
 
 A changed `channel` never subscribes, because the ref is still `true`. Remove the guard and keep the missing cleanup, and 10 switches leave 11 handlers.
 
+<!-- clip did-init-flag-blocks-the-next-channel -->
+
 **Forgetting the `AbortError` filter.** `ac.abort()` rejects the fetch promise, so a bare `.catch(setError)` renders an error banner on every keystroke of a typeahead.
 
 ```tsx

@@ -1,0 +1,110 @@
+# A gRPC client checks often if the server is alive. Why is it thrown out?
+writer ny-02
+page go/grpc_and_protobuf_in_go/grpc_and_protobuf_in_go.md
+stage 3.6 3.6 100
+example 0 1 2 3 strikes and pings in this drawing
+example 30 60 s: the third ping of each connection
+example 2 h is the two-hour interval of the page
+C laptop 0.85,1.11 blue h=36 "idle client" "gap: 10 s"
+S server 3.71,1.11 blue h=36 "server" "wants 2 h"
+X cells 3.65,1.75 grey "1 2 3" side=18 tall=18 below "strikes"
+rt text 2.29,1.75 "3 strikes: out"
+k1 bar 2.05,2.29 gold w=170 0 "gap 10 s" "0 s"
+k2 bar 2.05,2.51 gold w=170 0 "gap 20 s" ""
+k4 bar 2.05,2.73 green w=170 0 "allowed" ""
+r1 text 0.57,3.29 left ""
+r2 text 0.57,3.49 left ""
+l1 text 0.57,3.75 left "gold: time until the server cuts the connection"
+l2 text 0.57,3.93 left "red: strike, or cut off. Green: pings allowed"
+link C S plain
+
+> An idle client sends a ping every 10 s. The first one is fine.
+quote grpc-go raised the 5 seconds to its 10-second minimum
+fill k1 10/80
+set k1 "10 s"
+then send C S "ping"
+then send S C "ok"
+
+> The server allows an idle ping every 2 hours. Each early one is a strike.
+quote its default policy checks a separate two-hour interval
+quote the server allows two bad pings after the first one
+fill k1 20/80
+set k1 "20 s"
+then send C S "ping"
+then paint X[0] red
+then fill k1 30/80
+set k1 "30 s"
+then send C S "ping"
+then paint X[1] red
+expect 2 X red
+
+> Ping 4 is strike 3. After about 40 s the server cuts the connection.
+quote At the fourth ping it sent `GOAWAY`
+quote lost its connection after about 40 seconds, then 80, then 160
+fill k1 40/80
+set k1 "40 s"
+then send C S "ping"
+then paint X[2] red
+then send S C "too many pings" red
+then unlink C S
+set k1 "40 s: cut"
+then paint C red
+expect 3 X red
+
+> The client connects again and doubles its gap. 4 pings later it is out at 80 s.
+quote grpc-go doubles its ping interval after each such `GOAWAY`
+math 4 * 20 = 80
+quote after about 40 seconds, then 80, then 160
+paint X[0] grey
+paint X[1] grey
+paint X[2] grey
+paint C blue
+set C "gap: 20 s"
+set k2 "0 s"
+then link C S plain
+then fill k2 20/80
+set k2 "20 s"
+then send C S "ping"
+then fill k2 40/80
+set k2 "40 s"
+then send C S "ping"
+then paint X[0] red
+then fill k2 60/80
+set k2 "60 s"
+then send C S "ping"
+then paint X[1] red
+then fill k2 80/80
+set k2 "80 s"
+then send C S "ping"
+then paint X[2] red
+then send S C "too many pings" red
+then unlink C S
+set k2 "80 s: cut"
+then paint C red
+expect 3 X red
+then set r1 "cut after 40 s, then 80 s, then 160 s"
+
+> One fix: the server permits idle pings every 10 s. Then it counts no strikes.
+quote To allow frequent idle pings, set the server's `PermitWithoutStream` and match the client's interval to the server's `MinTime`
+paint X[0] grey
+paint X[1] grey
+paint X[2] grey
+paint C blue
+set C "gap: 10 s"
+set S "allows 10 s"
+set k4 "0 s"
+then link C S plain
+then fill k4 10/80
+set k4 "10 s"
+then send C S "ping"
+then fill k4 20/80
+set k4 "20 s"
+then send C S "ping"
+then fill k4 30/80
+set k4 "30 s"
+then send C S "ping"
+then fill k4 40/80
+set k4 "40 s, goes on"
+then send C S "ping"
+then set r2 "server permits 10 s: still connected"
+expect 3 X grey

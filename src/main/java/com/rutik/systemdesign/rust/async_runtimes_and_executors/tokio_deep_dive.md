@@ -204,6 +204,8 @@ When a task is woken:
 
 Before the worker polls a task from a queue, it sets a budget of 128. The tasks that it polls from the LIFO slot right after that spend the same budget. Each tokio resource operation that could make progress (a channel `recv`, a socket read, a `Semaphore::acquire`) calls `poll_proceed`, which spends one unit. At zero, the resource returns `Pending` and puts the waker on a deferred list. The worker wakes that list after its next driver poll, at the latest at the 61-task check, so other ready tasks run first.
 
+<!-- clip budget-runs-out-on-a-ready-channel -->
+
 ```rust
 // fragment: tokio 1.54.1
 use tokio::sync::mpsc;

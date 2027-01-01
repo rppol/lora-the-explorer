@@ -1,0 +1,118 @@
+# Flink writes to Kafka exactly once. How can 3 rows get lost?
+writer ny-04
+page technologies/apache_flink/apache_flink.md
+stage 36 35.4 10
+S server 4.7,6.3 blue h=32
+st text 4.7,7.7 "Flink sink"
+K cells 18.5,4.7 grey "_" side=124 tall=52
+kt text 18.5,8.5 "Kafka: nothing open"
+r1 cells 14.9,4.7 purple hidden "1" side=28 tall=26
+r2 cells 18.5,4.7 purple hidden "2" side=28 tall=26
+r3 cells 22.1,4.7 purple hidden "3" side=28 tall=26
+U user 32.3,6.3 grey h=32
+ut text 32.3,7.7 "reader"
+c1 cells 14.9,4.7 green hidden "1" side=28 tall=26
+c2 cells 18.5,4.7 green hidden "2" side=28 tall=26
+c3 cells 22.1,4.7 green hidden "3" side=28 tall=26
+J flag-checkered 4.7,17.7 grey h=28
+jt text 4.7,18.7 "checkpoint"
+t1 text 11.1,13.5 left "next checkpoint"
+t1v text 34.5,13.5 right "at 20 min"
+C bar 22.8,15.1 blue w=234 0
+t2 text 11.1,17.5 left "limit of the transaction"
+t2v text 34.5,17.5 right "10 min"
+T bar 16.9,19.1 gold w=117 0
+C2 bar 14,15.1 blue hidden w=58.5 0
+T2 bar 19.9,19.1 gold hidden w=175.5 0
+ck text 11.1,21.3 left "clock: 0 min"
+o1 text 1.1,23.9 left ""
+o2 text 1.1,25.9 left ""
+l1 text 1.1,28.7 left "purple: written, but not committed"
+l2 text 1.1,30.7 left "green: committed. Red: aborted, rows lost"
+l3 text 1.1,32.7 left "a commit makes all rows count at once"
+math 20 - 10 = 10
+example 0 1 2 3 the clock starts at 0, and this drawing has three rows
+
+> The sink opens a Kafka transaction and writes 3 rows into it.
+quote it opens a new Kafka transaction between checkpoints, writes records into it
+set kt "Kafka: transaction open"
+then show r1 from S
+then show r2 from S
+then show r3 from S
+expect 3 r1+r2+r3 purple
+
+> A reader of committed data asks. It gets 0 rows, because no commit came yet.
+quote a `read_committed` consumer never sees the data until then
+send U K "read"
+then send K U "0 rows"
+expect 3 r1+r2+r3 purple
+
+> The commit waits for the checkpoint at 20 min. But the limit is only 10 min.
+quote say, 10 minutes — but leaves `execution.checkpointing.interval` at 20 minutes
+fill C 1/4
+fill T 1/2
+set ck "clock: 5 min"
+math 20 / 4 = 5
+then fill C 1/2
+fill T 1
+set ck "clock: 10 min"
+
+> At 10 min Kafka aborts the transaction. The 3 rows do not count any more.
+quote the broker aborts it unilaterally
+paint T red
+then set kt "Kafka: aborted"
+paint K[0] red
+then paint r1[0]+r2[0]+r3[0] red
+expect 3 r1+r2+r3 red
+
+> At 20 min the sink commits. Kafka refuses, Flink only logs it: 3 rows are lost.
+quote the sink's next commit attempt fails
+quote logs the refused commit, the job keeps running, and the records of that transaction are lost
+fill C 1
+set ck "clock: 20 min"
+then send J st "done"
+then send S K "commit"
+then send K S "no" red
+then set st "only logs it"
+set o1 "limit 10, checkpoint at 20 min: 3 rows are lost"
+expect 3 r1+r2+r3 red
+
+> Go back. Now a checkpoint comes every 5 min, and the limit is 15 min.
+quote env.enableCheckpointing(Duration.ofMinutes(5).toMillis())
+quote "900000")) // 15 min
+set st "Flink sink"
+paint K[0] grey
+hide C+T+r1+r2+r3
+set t1v "at 5 min"
+set t2v "15 min"
+set ck "clock: 0 min"
+set kt "Kafka: transaction open"
+then show C2+T2
+paint r1[0]+r2[0]+r3[0] purple
+then show r1 from S
+then show r2 from S
+then show r3 from S
+expect 3 r1+r2+r3 purple
+
+> At 5 min the checkpoint is done, and 10 min are left. The commit works.
+quote only **commits** that transaction once the checkpoint that covers those writes is confirmed complete
+fill C2 1
+fill T2 1/3
+set ck "clock: 5 min"
+math 15 - 5 = 10
+then send J st "done"
+then send S K "commit"
+then paint r1[0]+r2[0]+r3[0] green
+paint K[0] green
+set kt "Kafka: committed"
+then send K S "ok" green
+expect 3 r1+r2+r3 green
+
+> Now the reader gets all 3 rows, and no commit came too late.
+quote Consumers see the data
+show c1+c2+c3
+then move c1 28.9,10.3
+move c2 31.9,10.3
+move c3 34.9,10.3
+then set o2 "limit 15, checkpoint at 5 min: 3 rows are read"
+expect 3 c1+c2+c3 green

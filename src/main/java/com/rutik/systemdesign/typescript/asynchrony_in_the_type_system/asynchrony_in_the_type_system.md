@@ -399,6 +399,8 @@ The `return await` matters: without `await`, a rejection of `res.json()` leaves 
 after the `try` block has exited, and the `catch` never runs. typescript-eslint's
 `return-await` (default `"in-try-catch"`) enforces this.
 
+<!-- clip plain-return-leaves-the-try-too-early -->
+
 `signal.reason` is `any`, so `const why: number = controller.signal.reason` compiles. Narrow it
 with `instanceof` like any `unknown`. A function you write that does async work takes the
 signal as a parameter and checks it at each await point:
@@ -606,6 +608,8 @@ async function importOrders(rows: Row[]) {
 ```
 
 Turn on `@typescript-eslint/no-misused-promises` so the BROKEN form fails lint.
+
+<!-- clip job-reports-done-before-any-write -->
 
 ### Pitfall 2: `Promise.race` as a timeout
 

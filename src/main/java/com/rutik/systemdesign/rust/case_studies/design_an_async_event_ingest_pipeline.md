@@ -928,6 +928,8 @@ and then moved back. The old tracker, with its old watermark, took receipts agai
 assignment, built from the committed offset, and a generation on every receipt. The test runs
 revoke, assign and a late receipt in that order.
 
+<!-- clip old-tracker-pulls-the-offset-back -->
+
 ---
 
 ## 10. Capacity Planning

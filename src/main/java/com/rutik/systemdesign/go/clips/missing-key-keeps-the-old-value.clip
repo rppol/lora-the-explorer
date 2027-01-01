@@ -1,0 +1,70 @@
+# A Go program reads JSON into one struct. Why does Bob become an admin?
+writer ny-02
+page go/json_and_serialization/json_and_serialization.md
+stage 3.6 3.64 100
+example 1 2 the messages of this drawing, Ann, Bob and the role are made up
+M1 file-text 0.95,1.29 grey hidden h=34 "message 1" "name, role"
+M2 file-text 0.95,2.29 grey hidden h=34 "message 2" "only a name"
+st text 2.35,0.71 "the struct"
+S cells 2.35,1.2 grey "_|_" side=112 tall=34
+v1 value 2.35,1.01 blue hidden "name: Ann"
+v2 value 2.35,1.39 blue hidden "role: admin"
+v3 value 2.35,1.01 gold hidden "name: Bob"
+s2 text 2.35,1.79 hidden "a new struct"
+S2 cells 2.35,2.28 grey hidden "_|_" side=112 tall=34
+v4 value 2.35,2.09 gold hidden "name: Bob"
+K lock 3.67,1.36 grey h=34 "delete all" "shut"
+K2 lock 3.67,2.44 grey hidden h=34 "delete all" "shut"
+r1 text 0.57,3.11 left ""
+r2 text 0.57,3.31 left ""
+l1 text 0.57,3.59 left "blue: from message 1. Gold: from message 2"
+l2 text 0.57,3.77 left "green: right. Red: wrong, Bob is no admin"
+l3 text 0.57,3.95 left "delete all: open to an admin only"
+set S[0] "name: empty"
+set S[1] "role: empty"
+set S2[0] "name: empty"
+set S2[1] "role: empty"
+
+> Message 1 has a name and a role. The decoder puts both into an empty struct.
+quote decoding into a reused value merges
+show M1
+then show v1 from M1
+then set S[0] ""
+show v2 from M1
+then set S[1] ""
+expect 2 v1+v2 blue
+
+> Message 2 goes into the same struct. It has only a name, so the role stays.
+quote a key absent from the JSON leaves the struct field untouched rather than zeroing it
+show M2
+then show v3 from M2
+then hide v1
+expect 1 v1+v2 blue
+expect 1 v3 gold
+
+> Now the struct says: Bob, admin. So Bob may delete everything.
+quote decoding into a reused value merges
+send K S "role?"
+then send S K "admin"
+then paint K red
+set K "open for Bob"
+then set r1 "same struct: Bob keeps the role of Ann"
+expect 1 K red
+
+> Start again at message 2. Each message now gets a new, empty struct.
+quote `Unmarshal` does not zero a struct first, so decoding into a reused value merges
+hide v3+K
+show v1
+then show S2+s2+K2
+then show v4 from M2
+then set S2[0] ""
+expect 1 v4 gold
+
+> The role of Bob is empty, as in his message. So the lock stays shut.
+quote `Unmarshal` does not zero a struct first, so decoding into a reused value merges
+send K2 S2 "role?"
+then send S2 K2 "empty"
+then paint K2 green
+set K2 "shut for Bob"
+then set r2 "new struct: no role in the message, no role for Bob"
+expect 1 K2 green

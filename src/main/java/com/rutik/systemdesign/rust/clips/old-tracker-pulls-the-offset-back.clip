@@ -1,0 +1,96 @@
+# A partition comes back, and 2.9 million events are written twice. Why?
+writer ny-05
+page rust/case_studies/design_an_async_event_ingest_pipeline.md
+stage 36 41.6 10
+example 0 offsets are counted from the first commit of pod A in this drawing
+A cells 6.8,7.2 grey "_" side=116 tall=84 "pod A"
+B cells 29.2,7.2 grey "_" side=116 tall=84 "pod B"
+p value 6.8,5.2 purple "partition 41"
+a value 6.8,9.2 gold hidden "tracker: 0"
+b value 29.2,9.2 gold hidden "tracker: 2.9 M"
+n value 6.8,9.2 gold hidden "tracker: 2.9 M"
+K logos:kafka 18,20.6 h=28
+kt text 18,23.2 "Kafka"
+g bar 20,26 green w=150 0 "group offset" "0"
+w bar 20,28.1 blue w=150 0 "written" "0"
+r bar 20,30.2 red w=150 0 "written again" "0"
+o1 text 1.1,33.2 left ""
+o2 text 1.1,35.1 left ""
+l1 text 1.1,37.8 left "M: million events after the first offset"
+l2 text 1.1,39.7 left "gold: a tracker, it holds the next offset to commit"
+
+> Pod A reads partition 41. Its tracker holds an offset and commits it to Kafka.
+quote The committer keeps a watermark per partition
+show a
+then send A K "0"
+
+> The partition moves to pod B. But pod A keeps its tracker with the old offset.
+quote The first committer kept a partition's tracker across a revoke.
+move p 29.2,5.2
+set b "tracker: 0"
+then show b
+expect 1 a gold
+
+> Pod B writes 2.9 million events more and commits the new offset to Kafka.
+quote Partition 41 moved to another pod, which committed 2.9 million events further
+fill w 1
+set w "2.9 M"
+then set b "tracker: 2.9 M"
+then send B K "2.9 M"
+then fill g 1
+set g "2.9 M"
+
+> Partition 41 moves back to pod A, and A goes on with the tracker that it kept.
+quote and then moved back
+hide b
+move p 6.8,5.2
+expect 1 a gold
+
+> Its next commit sends the old offset. Kafka's offset goes back by 2.9 million.
+quote its next 5-second commit wrote that watermark
+quote the group offset for partition 41 went back by 2.9 million events
+send A K "0" red
+then fill g 0
+set g "0"
+
+> 41 moves once more. Pod B starts at Kafka's offset: 2.9 million written again.
+quote the new owner starts from the committed offset
+quote all of them were written twice
+move p 29.2,5.2
+then send K B "0"
+then set b "tracker: 0"
+show b
+then fill r 1
+set r "2.9 M"
+then set b "tracker: 2.9 M"
+then set o1 "old tracker kept: 2.9 M events written twice"
+
+> Go back. This time pod A drops its tracker when the partition leaves.
+quote On revoke, the consumer drops the partition's chunk sender
+quote the committer removes the tracker
+hide b
+move p 6.8,5.2
+fill w 0
+fill r 0
+set w+r "0"
+then move p 29.2,5.2
+set b "tracker: 0"
+move a 6.8,15
+then hide a
+show b
+then fill w 1
+set w "2.9 M"
+then set b "tracker: 2.9 M"
+then send B K "2.9 M"
+then fill g 1
+set g "2.9 M"
+
+> Back at pod A, a new tracker starts from Kafka's offset. Nothing goes back.
+quote a new tracker per assignment, built from the committed offset
+hide b
+move p 6.8,5.2
+then send K A "2.9 M"
+then show n
+then send A K "2.9 M"
+then set o2 "new tracker each time: written once"
+expect 1 n gold

@@ -1,0 +1,108 @@
+# An app renews its password in time. Why does its login fail once a day?
+writer ny-04
+page technologies/hashicorp_vault/hashicorp_vault.md
+stage 36 34.4 10
+A app-window 4.5,10.1 blue h=32
+at text 4.5,11.5 "app"
+V vault 18.5,5.1 gold h=32
+vt text 20.9,3.5 left "Vault"
+D database 32.3,10.1 blue h=32
+dt text 32.3,11.5 "database"
+nt text 10.1,15.3 right "time"
+N bar 20.5,15.3 blue w=192 0
+lt text 10.1,17.7 right "lease 1"
+L bar 20.5,17.7 green w=192 0
+mt text 10.1,20.1 right hidden "lease 2"
+M bar 28.5,20.1 green hidden w=64 0
+W cells 30.2,17.1 gold "_" side=2 tall=66
+wt text 30.2,21.9 "24 h"
+nv text 10.9,21.9 left "now: hour 0"
+lv text 10.9,23.9 left ""
+o1 text 1.1,26.7 left ""
+o2 text 1.1,28.7 left ""
+l1 text 1.1,31.7 left "green: how long the password works"
+l2 text 1.1,33.6 left "gold line: the most that lease 1 can reach"
+example 0 1 2 6 12 18 the clock starts at 0, the app renews every 6 hours, and the leases have numbers
+
+> Vault gives the app a database password with a lease: 8 hours, 24 at most.
+quote TTL raised to 8h, `max_ttl` 24h
+send A V "key?"
+then send V A "password"
+then fill L 1/3
+set lv "lease 1 ends: hour 8"
+math 24 / 3 = 8
+then send A D "login"
+then send D A "ok" green
+
+> At hour 6 the app renews. Now the lease ends 8 hours from then, at hour 14.
+quote Vault re-applies the role's default TTL
+quote Renewal is "set the remaining time", not "add time"
+math 6 + 8 = 14
+fill N 6/24
+set nv "now: hour 6"
+then send A V "renew"
+then send V A "8 h"
+then fill L 14/24
+set lv "lease 1 ends: hour 14"
+
+> At hour 12 the same again: the end moves to hour 20. The password still works.
+quote A client that renews forever and never re-fetches works flawlessly
+math 12 + 8 = 20
+fill N 12/24
+set nv "now: hour 12"
+then send A V "renew"
+then send V A "8 h"
+then fill L 20/24
+set lv "lease 1 ends: hour 20"
+
+> At hour 18 it gets only 6 hours. No renewal goes past the maximum of 24.
+quote no renewal can push total lifetime past `max_ttl`
+math 24 - 18 = 6
+fill N 18/24
+set nv "now: hour 18"
+then send A V "renew"
+then send V A "6 h"
+then fill L 1
+set lv "lease 1 ends: hour 24"
+
+> At hour 24 the lease is over. Vault removes the database user: no login.
+quote At the ceiling the lease **just expires**
+quote Each revocation is a `DROP ROLE`
+fill N 1
+set nv "now: hour 24"
+then paint L red
+set lv "lease 1: over"
+then send V D "remove"
+then send A D "login"
+then send D A "no" red
+then paint A red
+set o1 "only renew: fails at hour 24"
+expect 1 L red
+
+> Go back to hour 18. One fix: get a new password, with a new lease and maximum.
+quote A client that renews forever and never re-fetches
+paint A blue
+paint L green
+fill L 20/24
+fill N 18/24
+set nv "now: hour 18"
+set lv "lease 1 ends: hour 20"
+math 18 + 8 = 26
+then send A V "key?"
+then send V A "new password"
+then show mt+M
+fill M 1
+set lv "lease 2 ends: hour 26"
+expect 1 M green
+
+> At hour 24 lease 1 is over, but the app has used lease 2 for hours: login works.
+quote no renewal can push total lifetime past `max_ttl`
+fill N 20/24
+set nv "now: hour 20"
+then paint L grey
+then fill N 1
+set nv "now: hour 24"
+then send A D "login"
+then send D A "ok" green
+set o2 "a new password in time: login works"
+expect 1 M green

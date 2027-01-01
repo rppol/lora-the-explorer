@@ -621,6 +621,8 @@ A handler spawned a "warm the cache" task per request and dropped the `JoinHandl
 
 A consumer used `biased;` for speed with `rx.recv()` first and `token.cancelled()` second. At sustained load `recv()` was always ready, so the shutdown branch was never polled, and every deploy waited the full 30 s grace period before SIGKILL. Moving the shutdown branch first fixed it, as the `select!` docs advise.
 
+<!-- clip full-inbox-hides-the-shutdown-branch -->
+
 ---
 
 ## 11. Technologies & Tools

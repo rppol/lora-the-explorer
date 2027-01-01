@@ -670,13 +670,13 @@ does real work blocked every concurrent request to do it.
 ### Pitfall 3: a keep-alive timeout shorter than the load balancer's (BROKEN → FIX)
 
 ```js
-// BROKEN - Node's default server.keepAliveTimeout is 5 s. An AWS Application Load Balancer
-// keeps idle backend connections for 60 s by default and reuses them.
+// BROKEN - Node's default server.keepAliveTimeout is 5 s, and keepAliveTimeoutBuffer adds 1 s.
+// An AWS Application Load Balancer keeps idle backend connections for 60 s by default and reuses them.
 const server = http.createServer(app);
 server.listen(3000);
-// Second 5.0: Node closes an idle socket. Second 5.0 + a few ms: the ALB, which still thinks
+// Second 6.0: Node closes an idle socket. Second 6.0 + a few ms: the ALB, which still thinks
 // the socket is open, sends the next request down it and gets a reset -> the client sees 502.
-// It happens only when a request arrives just as the 5 s idle window ends, so it looks random.
+// It happens only when a request arrives just as the 6 s idle window ends, so it looks random.
 
 // FIX - the backend must outlive the proxy's idle timeout, so the proxy always closes first
 server.keepAliveTimeout = 65_000;   // > the ALB's 60 s idle timeout
@@ -688,6 +688,8 @@ and closed an idle socket on schedule. They appear only in the load balancer's m
 backend connection errors. The rule applies to every proxy that pools connections, such as
 NGINX, Envoy and cloud load balancers: set the Node keep-alive timeout above the proxy's idle
 timeout.
+
+<!-- clip idle-socket-closes-as-the-request-arrives -->
 
 ### Pitfall 4: one unhandled rejection takes down the process (BROKEN → FIX)
 
@@ -904,7 +906,7 @@ which always runs on Node and offers no runtime knob, while each route segment s
 `export const runtime`.
 
 **Q: Why does a Node service behind a load balancer return occasional 502s that never appear in its own logs?**
-**Short:** Node closes idle keep-alive sockets after 5 s by default, while a load balancer such as an AWS ALB keeps them 60 s and reuses one Node already closed; set keepAliveTimeout above the proxy's.
+**Short:** Node closes idle keep-alive sockets after 6 s by default (5 s plus a 1 s buffer), while an AWS ALB keeps them 60 s and reuses one Node already closed; set keepAliveTimeout above the proxy's.
 
 Node finished its last response correctly and closed the idle socket on schedule, so it logs
 nothing. The proxy sends the next request on that socket, gets a reset and returns 502 to the

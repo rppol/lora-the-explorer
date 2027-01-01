@@ -1,0 +1,111 @@
+# A program joins a price feed late. Why does it see twice the shares?
+writer ny-01
+page fintech/market_data_feeds_and_multicast/market_data_feeds_and_multicast.md
+stage 36 33 10
+example 10001 10002 200 -50 0 1 the prices and changes of the code on the page, and the empty level
+example 50 one block is 50 shares, so 150 is 3 blocks, 200 is 4 and 300 is 6
+X server 5.2,3.6 blue h=28 beside "" ""
+xt text 10.2,3.6 left "exchange"
+S database 33.8,3.6 gold h=28 beside "" ""
+st text 31.6,3.6 right "snapshots"
+BF cells 6.4,15 grey "_" side=104 tall=100
+bt text 6.4,8.6 "buffer"
+BK cells 24.6,15 grey "_" side=222 tall=100
+kt text 14,8.6 left "order book"
+kh text 35.5,8.6 right "shares"
+p1 text 14.3,13.6 left "10001"
+p2 text 14.3,17.6 left "10002"
+A cells 25.6,13.6 green "_ _ _ _ _ _ _" side=13 tall=18
+B cells 25.6,17.6 green "_ _ _ _ _ _ _" side=13 tall=18
+n1 text 35.2,13.6 right "0"
+n2 text 35.2,17.6 right "0"
+T trash 6.4,24.4 grey h=26 beside "" ""
+tt text 8.4,24.4 left "thrown away"
+m1 cells 5.2,3.6 blue hidden "101:+200" side=84 tall=20
+m2 cells 5.2,3.6 blue hidden "102:-50" side=84 tall=20
+m3 cells 5.2,3.6 blue hidden "103:+300" side=84 tall=20
+sn value 27,3.6 gold hidden "all up to 102"
+s text 1.1,28 left ""
+l1 text 1.1,30.3 left "1 block = 50 shares, 101 and 102 are for price 10001"
+l2 text 1.1,32.5 left "green: right, red: counted twice"
+hide A[0..6]
+hide B[0..6]
+
+> A program joins late. It keeps the live changes 101 to 103 in a buffer.
+quote A handler that joined late buffered incremental messages 101 to 103
+show m1
+then move m1 6.4,11.9
+show m2
+then move m2 6.4,15
+show m3
+then move m3 6.4,18.1
+expect 3 m1+m2+m3 blue
+
+> A snapshot brings the book: 150 shares at 10001. 101 and 102 are in it.
+quote loaded a snapshot that included everything through 102
+quote Messages 101 and 102 were already in the snapshot's 150 shares
+math 150 / 50 = 3
+show sn
+then move sn 25.6,8.6
+then show A[0..2]
+set n1 "150"
+expect 3 A green
+
+> Now the program adds 101 and 102 again. 150 + 200 - 50 makes 300.
+quote then applied all three buffered messages
+quote so the level shows 300 instead of 150
+math 150 + 200 = 350
+math 350 - 50 = 300
+math 300 / 50 = 6
+move m1 25.6,13.6
+then hide m1
+paint A[3..6] red
+show A[3..6]
+set n1 "350"
+then move m2 25.6,13.6
+then hide m2
+hide A[6]
+set n1 "300"
+expect 3 A red
+expect 3 A green
+
+> 103 is new, so it is right to add it. But 10001 now has 150 shares too many.
+quote wrong by 150 shares at the best price
+math 300 - 150 = 150
+move m3 25.6,17.6
+then hide m3
+show B[0..5]
+set n2 "300"
+then set s "10001 shows 300, the exchange has 150"
+expect 3 A red
+expect 6 B green
+
+> Start again. The snapshot has all up to 102, so 101 and 102 go in the bin.
+quote The fix drops buffered messages at or below the snapshot number
+hide A[3..6]
+hide B[0..5]
+set n1 "150"
+set n2 "0"
+set s ""
+move m1 6.4,11.9
+move m2 6.4,15
+move m3 6.4,18.1
+then show m1+m2+m3
+then move m1 6.4,24.4
+paint m1[0] grey
+then hide m1
+then move m2 6.4,24.4
+paint m2[0] grey
+then hide m2
+expect 3 A green
+expect 1 m3 blue
+
+> 103 comes right after 102, so the program adds it. Each change counts once.
+quote checks for a gap after it
+move m3 25.6,17.6
+then hide m3
+show B[0..5]
+set n2 "300"
+then set s "10001 shows 150, and that is right. Before: 300"
+expect 3 A green
+expect 6 B green

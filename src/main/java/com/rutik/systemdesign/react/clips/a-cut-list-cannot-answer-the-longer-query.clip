@@ -1,0 +1,78 @@
+# The browser has a list for "pro". Why can it not answer "prod" from it?
+writer ny-06
+page react/case_studies/design_a_search_and_typeahead_experience.md
+stage 36 31.2 10
+kt text 4.4,1.2 "you type"
+K value 4.4,4 blue "pro"
+K2 value 4.4,4 green hidden "prod"
+S server 28.5,5.6 grey h=34
+st text 31,4 left "server"
+B cells 9.2,14.2 grey "_" side=172 tall=134
+bt text 1.4,6.7 left "list in the browser"
+M cells 27.6,14.2 grey "_" side=156 tall=134
+mt text 27.6,18.6 "about 12,000 fit pro"
+L cells 27.6,12.6 blue hidden "profile project|promise proxy|process product|proof problem" side=72 tall=19
+N cells 27.6,12.6 blue hidden "profile project|promise proxy|process product|proof problem" side=72 tall=19
+R cells 27.6,12.6 green hidden "product produce|products producer|prod-id prod-api|prodigy prod-key" side=72 tall=19
+C value 12.6,19 orange hidden "cut list"
+Q value 4.4,4 green hidden "prod?"
+r1 text 1.1,22.6 left ""
+r2 text 1.1,24.5 left ""
+lg text 1.1,27.4 left "blue: fits only pro, green: fits prod too"
+lg2 text 1.1,29.3 left "orange: a mark that says: this is not all, red: stop"
+example 1 8 two lists with words of this drawing
+
+> You type "pro". About 12,000 words fit, and the server sends only the best 8.
+quote the server returned the top 8 of about 12,000 matches
+send K S "pro?"
+then show L
+paint L[2,1] green
+then move L 9.2,12.6
+expect 8 L
+
+> You type "prod". The browser looks only in the 8 that it has: 1 fits.
+quote filtering those 8 down for `prod` yielded 1 result
+hide K
+show K2
+then dim L[0,0]+L[0,1]
+then dim L[1,0]+L[1,1]
+then dim L[2,0]
+then dim L[3,0]+L[3,1]
+expect 1 L green "product"
+
+> The server has 8 good words for "prod". You see 1, the others never came.
+quote where a real query returned 8 highly relevant ones
+show R from S
+then set r1 "answer from the cut list: 1 word"
+expect 8 R green
+expect 1 L green "product"
+
+> Go back. One fix: the server puts a mark on a list that it has cut.
+quote Adding `truncated` to the response contract
+hide R+K2+L
+show K
+paint N[2,1] green
+then show N
+then show C from S
+then move N 9.2,12.6
+expect 1 C orange
+
+> You type "prod". The mark says "cut", so this list may not answer.
+quote refusing the shortcut whenever it is true
+hide K
+show K2
+then show Q
+then move Q 5,19
+then paint C red
+expect 1 C red
+
+> The question goes on, and the server sends its best 8 for "prod".
+quote refusing the shortcut whenever it is true
+quote where a real query returned 8 highly relevant ones
+move Q 22.5,4
+then hide Q
+show R
+hide N+C
+then move R 9.2,12.6
+then set r2 "answer from the server: 8 words"
+expect 8 R green

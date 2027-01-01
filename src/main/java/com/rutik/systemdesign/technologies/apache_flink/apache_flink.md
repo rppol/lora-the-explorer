@@ -572,6 +572,8 @@ is a team that *does* set `transaction.timeout.ms` correctly below the broker ce
 transaction now outlives its own timeout before the checkpoint that would commit it
 completes; the broker aborts it unilaterally, and the sink's next commit attempt fails.
 
+<!-- clip checkpoint-comes-after-the-transaction-is-gone -->
+
 ```java
 // broken: checkpoint interval outlives the Kafka transaction
 env.enableCheckpointing(Duration.ofMinutes(20).toMillis());
@@ -594,11 +596,11 @@ KafkaSink<String> sink = KafkaSink.<String>builder()
 The operational guidance directly from Flink's own connector documentation: size
 `transaction.timeout.ms` for the **worst case**, not the average — checkpoint interval plus
 the maximum time a restart-and-recovery cycle might add before the next commit. Never set it
-above the broker's `transaction.max.timeout.ms`. Because Flink's design fails safe (an
-aborted transaction takes the job down rather than silently committing partial or duplicate
-data), the actual production cost of getting this wrong is availability, not correctness: a
-crash-loop and reprocessing from the last good checkpoint, not silently duplicated or lost
-records downstream.
+above the broker's `transaction.max.timeout.ms`. Getting this wrong
+costs availability or data. If the sink still writes to a transaction that the broker has
+aborted, the write fails the job, which restarts from the last good checkpoint. If the sink
+only commits it, `KafkaSink` logs the refused commit, the job keeps running, and the records
+of that transaction are lost.
 
 ### 6.6 Backpressure: diagnosis, not just symptom
 
@@ -1082,7 +1084,8 @@ broker's `transaction.max.timeout.ms` ceiling correctly at initial setup, but
 `execution.checkpointing.interval` was later widened (to reduce checkpointing overhead
 under higher load) without anyone revisiting the transaction timeout that interval now had
 to fit inside. Once a checkpoint occasionally ran close to the transaction timeout, the
-broker aborted the in-flight transaction before Flink's commit arrived.
+broker aborted the in-flight transaction before Flink's commit arrived, and the next write to
+it failed the job.
 
 **Fix.** `transaction.timeout.ms` raised to comfortably exceed the *worst-case* checkpoint
 duration observed (not the average), while confirming it still stayed under the broker's
@@ -1271,7 +1274,7 @@ Flink identifies which slice of savepoint state belongs to which operator by an 
 
 **Q: Your KafkaSink job with EXACTLY_ONCE delivery starts failing intermittently after someone widened the checkpoint interval to reduce overhead — why?**
 **Short:** The Kafka transaction opened between checkpoints outlived its own `transaction.timeout.ms` before the wider-interval checkpoint could commit it.
-Flink's exactly-once Kafka sink opens a transaction at the start of a checkpoint period and only commits it once that checkpoint completes; if `execution.checkpointing.interval` is widened without also raising `transaction.timeout.ms` to comfortably exceed the new worst-case checkpoint duration, the Kafka broker aborts the still-open transaction on its own timeout before Flink ever gets to commit it. Flink's KafkaSink defaults `transaction.timeout.ms` to one hour, while Kafka's broker-side `transaction.max.timeout.ms` defaults to 15 minutes, so even the defaults require a deliberate, broker-ceiling-aware value rather than being left alone. The practical fix is treating checkpoint interval and transaction timeout as one coupled setting that is only ever changed together.
+Flink's exactly-once Kafka sink opens a transaction at the start of a checkpoint period and only commits it once that checkpoint completes; if `execution.checkpointing.interval` is widened without also raising `transaction.timeout.ms` to comfortably exceed the new worst-case checkpoint duration, the Kafka broker aborts the still-open transaction on its own timeout before Flink ever gets to commit it. A later write to the aborted transaction fails the job, while a late commit is only logged and its records are lost. Flink's KafkaSink defaults `transaction.timeout.ms` to one hour, while Kafka's broker-side `transaction.max.timeout.ms` defaults to 15 minutes, so even the defaults require a deliberate, broker-ceiling-aware value rather than being left alone. The practical fix is treating checkpoint interval and transaction timeout as one coupled setting that is only ever changed together.
 
 **Q: A session-windowing job's RocksDB disk usage keeps growing for months with no traffic growth — what's the likely cause and fix?**
 **Short:** Keyed state for churned or inactive keys was never given a TTL, so it accumulates forever since it is never accessed again to trigger cleanup.

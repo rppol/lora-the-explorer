@@ -1,0 +1,97 @@
+# Spark: what happens when a sort needs the room that the cache took?
+writer ny-04
+page technologies/apache_spark/apache_spark.md
+stage 36 31.2 10
+K database 4.9,5.5 green h=30
+kt text 4.9,6.7 "cached data"
+S gear 18.5,5.5 orange hidden h=30
+st text 18.5,6.7 hidden "sort"
+Z hard-drives 32.1,5.5 grey h=30
+zt text 32.1,6.7 "disk"
+mt text 1.5,10.3 left "4,735 MB for both"
+M cells 18.5,14.5 grey "_ _ _ _ _ _ _ _ _ _" side=30 tall=42
+c1 cells 3.2,14.5 green hidden "C" side=24 tall=32
+c2 cells 6.6,14.5 green hidden "C" side=24 tall=32
+c3 cells 10,14.5 green hidden "C" side=24 tall=32
+c4 cells 13.4,14.5 green hidden "C" side=24 tall=32
+c5 cells 16.8,14.5 green hidden "C" side=24 tall=32
+c6 cells 20.2,14.5 green hidden "C" side=24 tall=32
+c7 cells 23.6,14.5 green hidden "C" side=24 tall=32
+c8 cells 27,14.5 green hidden "C" side=24 tall=32
+s1 cells 33.8,14.5 orange hidden "S" side=24 tall=32
+s2 cells 30.4,14.5 orange hidden "S" side=24 tall=32
+s3 cells 27,14.5 orange hidden "S" side=24 tall=32
+s4 cells 23.6,14.5 orange hidden "S" side=24 tall=32
+s5 cells 20.2,14.5 orange hidden "S" side=24 tall=32
+s6 cells 24.5,9.1 orange hidden "S" side=24 tall=32
+s7 cells 30.4,9.3 orange hidden "S" side=24 tall=32
+F cells 18.5,15.3 gold "_" side=2 tall=72
+ft text 17.7,18.3 right "floor of the cache: 2,368 MB"
+o1 text 1.1,21.5 left ""
+o2 text 1.1,23.5 left ""
+l1 text 1.1,26.9 left "each box: a tenth of the memory. C: cached data"
+l2 text 1.1,28.9 left "S: data of the sort. Gold line: the floor"
+math 4735 / 2 = 2367.5
+quote storage floor = 4,735 x 0.5 = 2,368 MB
+
+> Cached data and running work share one memory. Cached blocks fill 5 of 10 boxes.
+quote share one region and borrow from each other
+show c1 from K
+then show c2 from K
+then show c3 from K
+then show c4 from K
+then show c5 from K
+math 10 / 2 = 5
+expect 5 c1+c2+c3+c4+c5 green
+
+> No sort runs yet. So the cache may grow past its floor, into the free half.
+quote share one region and borrow from each other
+show c6 from K
+then show c7 from K
+then show c8 from K
+expect 8 c1+c2+c3+c4+c5+c6+c7+c8 green
+
+> Now a sort starts. First it takes the 2 free boxes.
+quote Execution can borrow free storage memory
+show S+st
+then show s1 from S
+then show s2 from S
+expect 2 s1+s2 orange
+
+> It needs more. The 3 cached blocks above the floor must go, and it takes over.
+quote evict cached blocks above the protected floor
+move c8 27,21.5
+then hide c8
+show s3 from S
+then move c7 23.6,21.5
+then hide c7
+show s4 from S
+then move c6 20.2,21.5
+then hide c6
+show s5 from S
+math 8 - 5 = 3
+expect 5 s1+s2+s3+s4+s5 orange
+expect 5 c1+c2+c3+c4+c5+c6+c7+c8 green
+
+> It needs still more. But it cannot push out the blocks below the floor.
+quote Cached data that execution cannot evict
+show s6 from S
+then move s6 16.8,10.9
+then paint c5[0] gold
+then move s6 24.5,9.1
+then paint c5[0] green
+expect 5 c1+c2+c3+c4+c5 green
+
+> So the sort writes rows to disk and fills its boxes again: slow, but it goes on.
+quote it spills to local disk, which is slow but does not fail the task
+move s1 28.9,9.3
+then move s1 28.9,3.9
+move s6 33.8,14.5
+then move s2 25.9,9.3
+then move s2 25.9,3.9
+show s7 from S
+then move s7 30.4,14.5
+set o1 "sort: takes free boxes, then those above the floor"
+then set o2 "cache: keeps 5 boxes, a part of the sort is on disk"
+expect 5 s3+s4+s5+s6+s7 orange
+expect 5 c1+c2+c3+c4+c5 green

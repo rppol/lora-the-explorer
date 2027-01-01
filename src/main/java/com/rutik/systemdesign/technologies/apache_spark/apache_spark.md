@@ -414,6 +414,8 @@ hash aggregation that needs more spills to disk, which is slow but safe. Overhea
 spill path: a Python worker that grows past it gets the container killed by YARN or
 OOMKilled by Kubernetes, and the logs show a lost executor, not a Java `OutOfMemoryError`.
 
+<!-- clip the-sort-pushes-the-cache-back-to-its-floor -->
+
 ### 6.6 Partition sizing
 
 | Setting | Default | Controls |

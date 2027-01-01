@@ -125,7 +125,8 @@ Authentication Request, on behalf of the Issuer, with an Attempt Response that c
 | Low-value remote (Art. 16) | EUR 30 | EUR 100 or 5 transactions | Issuer, and the acquirer can apply it |
 | Transaction risk analysis (Art. 18) | EUR 100 at fraud rate 0.13% or less, EUR 250 at 0.06% or less, a EUR 500 tier exists | Not a counter, a fraud-rate condition | Issuer. This page pins no acquirer rule for Art. 18 |
 
-The cumulative limits use money or count, and a PSP picks one. The RTS has further
+The cumulative limits use money or count, and a PSP picks one. The money limits and the Art. 16
+count cover the previous payments, without the one that asks for the exemption. The RTS has further
 exemptions that this page does not pin, so they do not appear in the decision model below.
 
 ### 4.4 Out of scope: merchant-initiated transactions
@@ -262,7 +263,8 @@ fraud rate, so the diagram stops the bands at EUR 250.
 ### 6.1 The low-value counters
 
 The low-value remote exemption needs two checks: the transaction is EUR 30 or less, and the
-cumulative counter since the last SCA stays inside EUR 100 or 5 transactions. The PSP picks one
+previous remote payments since the last SCA add up to EUR 100 or less, or number 5 or fewer. The
+payment that asks does not count itself. The PSP may still ask for SCA earlier. It picks one
 counter mode, money or count, not both. The counter runs per payer across all payees, which
 is why only the issuer can see it in full.
 
@@ -288,12 +290,11 @@ public class LowValueCounter {
     boolean exempt(String payer, long amountCents) {
         if (amountCents > PER_TX_LIMIT_CENTS) return false;
         State s = byPayer.getOrDefault(payer, new State(0, 0));
-        State next = new State(s.sumCents() + amountCents, s.count() + 1);
-        boolean within = switch (mode) {
-            case MONEY -> next.sumCents() <= CUMULATIVE_CENTS;
-            case COUNT -> next.count() <= CUMULATIVE_COUNT;
+        boolean within = switch (mode) {                // previous payments only
+            case MONEY -> s.sumCents() <= CUMULATIVE_CENTS;
+            case COUNT -> s.count() <= CUMULATIVE_COUNT;
         };
-        if (within) byPayer.put(payer, next);
+        if (within) byPayer.put(payer, new State(s.sumCents() + amountCents, s.count() + 1));
         return within;
     }
 
@@ -304,23 +305,24 @@ public class LowValueCounter {
         assert money.exempt("p1", 25_00);
         assert money.exempt("p1", 25_00);
         assert money.exempt("p1", 25_00);
-        assert money.exempt("p1", 25_00);           // 100.00 reached, still within
-        assert !money.exempt("p1", 1_00);           // 101.00 would pass the money limit
+        assert money.exempt("p1", 25_00);           // previous sum 75.00
+        assert money.exempt("p1", 25_00);           // previous sum 100.00, still within
+        assert !money.exempt("p1", 1_00);           // previous sum 125.00, over the limit
         money.scaPerformed("p1");
         assert money.exempt("p1", 1_00);
         assert !money.exempt("p1", 30_01);          // over the per-transaction limit
 
         var count = new LowValueCounter(Mode.COUNT);
-        for (int i = 0; i < 5; i++) assert count.exempt("p2", 29_00);
-        assert !count.exempt("p2", 1_00);           // sixth payment needs SCA
+        for (int i = 0; i < 6; i++) assert count.exempt("p2", 29_00);
+        assert !count.exempt("p2", 1_00);           // 6 previous payments, SCA
         System.out.println("low-value counter checks passed");
     }
 }
 ```
 
-In money mode, five payments of EUR 29 would fail at the fourth (EUR 116). In count mode, five
-payments of EUR 29 pass and the sixth fails. The mode changes which customers see a challenge, so
-it is a product decision as much as a compliance one.
+In money mode, four payments of EUR 29 pass and the fifth needs SCA, because the previous four make
+EUR 116. In count mode, six payments of EUR 29 pass and the seventh needs SCA. The mode changes
+which customers see a challenge, so it is a product decision as much as a compliance one.
 
 ### 6.2 TRA band selection
 
@@ -500,7 +502,7 @@ carries the fraud. The fraud model that decides when to ask for an exemption is 
 | Acquirer-applied TRA | One risk model across all issuers | Requires the applying PSP's fraud rate to stay inside the band |
 | Issuer-applied exemption (frictionless 3DS) | Issuer bears the risk call, and the result carries a CAVV | Merchant does not control the decision |
 | Money-mode counter | Large payment count before SCA for small tickets | Fewer free payments for mid-size tickets |
-| Count-mode counter | Predictable: every sixth payment | Many small payments still hit SCA quickly |
+| Count-mode counter | Predictable: every seventh payment | Many small payments still hit SCA quickly |
 | Passkey or SPC | Phishing-resistant, often faster than an SMS code | Enrollment work, browser and issuer support differ |
 
 ---
@@ -598,6 +600,8 @@ EUR 30 or less. The issuer saw the cardholder's payments at other merchants, fou
 cumulative limit exceeded, and stepped up. The merchant's counter could never see those other
 payments.
 
+<!-- clip the-shop-counts-less-than-the-bank -->
+
 **Comparing fraud rates with `equals`.** A TRA check compared `BigDecimal` rates with `equals`.
 `0.13` from config and `0.130` from the reporting job were not equal, so the band check failed
 for a rate exactly on the threshold. Use `compareTo`, as §6.2 does.
@@ -655,9 +659,10 @@ where the merchant or wallet authenticates the cardholder. Treat 3DS as the tran
 the rule.
 
 **Q: What are the limits of the low-value remote exemption?**
-**Short:** EUR 30 per transaction, with a cumulative limit of EUR 100 or 5 transactions since the last SCA, under RTS Article 16.
+**Short:** EUR 30 per transaction, and the previous payments since the last SCA may not exceed EUR 100 or 5 transactions, under RTS Article 16.
 
-The PSP tracks either the money limit or the count limit, not both. The counter runs per payer
+The PSP tracks either the money limit or the count limit, not both. The current payment does not
+count, so the fifth payment of EUR 29 is the first over the money limit. The counter runs per payer
 across payees, so the issuer holds the complete picture. A merchant applying the exemption on its
 own orders cannot see the cardholder's spending elsewhere.
 

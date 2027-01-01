@@ -614,6 +614,8 @@ absorbed the slack from three quietly-checked-out teammates for months, which ke
 number the dashboard showed unchanged right up until the two absorbers left as well,
 at which point velocity did not decline gradually — it collapsed in a single sprint.
 
+<!-- clip flat-velocity-hides-who-carries-the-team -->
+
 ---
 
 ## 11. Frameworks, Books & Further Reading

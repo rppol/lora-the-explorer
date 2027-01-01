@@ -1,0 +1,110 @@
+# A server closes quiet lines. Why does a user get an error now and then?
+writer ny-04
+page frontend_platform/the_node_and_edge_runtimes/the_node_and_edge_runtimes.md
+stage 36 32.4 10
+U user 4.5,6.9 grey h=30
+ut text 4.5,8.3 "user"
+G gateway 14.5,6.9 purple h=34
+gt text 14.5,8.3 "load balancer"
+N server 32.7,6.9 blue h=34
+nt text 32.7,8.3 "Node"
+q cells 4.5,1.9 gold hidden "request" side=64 tall=22
+c cells 32.7,6.7 grey hidden "close" side=52 tall=22
+x cells 26.9,5.3 red hidden "reset" side=52 tall=22
+e cells 14.5,1.9 red hidden "502" side=44 tall=22
+k cells 27.3,3.5 green hidden "ok" side=40 tall=22
+ck text 12.5,12.1 left "quiet for 0 s"
+b1 text 11.7,14.7 right "balancer: 60 s"
+B bar 22.7,14.7 purple w=204 0
+b2 text 11.7,17.3 right "Node: 6 s"
+A bar 13.5,17.3 blue w=20 0
+b3 text 11.7,17.3 right hidden "Node: 66 s"
+A2 bar 23.7,17.3 blue hidden w=224 0
+o1 text 1.1,21.7 left ""
+o2 text 1.1,23.7 left ""
+l1 text 1.1,26.7 left "bars: quiet time. 60 s is the default of an AWS ALB"
+l2 text 1.1,28.6 left "Node adds a 1 s buffer to its limit: 5 + 1, 65 + 1"
+l3 text 1.1,30.5 left "blue line: an open connection"
+math 5 + 1 = 6
+math 65 + 1 = 66
+math 60 / 10 = 6
+example 0 3 the clock starts at 0, and 3 is half of 6
+
+> A load balancer keeps its line to Node open and uses it again and again.
+quote keeps idle backend connections for 60 s by default and reuses them
+link G N blue
+then show q
+then move q 14.5,1.9
+then move q 27.3,3.5
+then hide q
+show k
+then move k 14.5,1.9
+then move k 4.5,1.9
+expect 1 k green
+
+> Now the line is quiet. Both sides count. The limit of Node is much shorter.
+hide k
+quote Node closes idle keep-alive sockets after 6 s by default (5 s plus a 1 s buffer)
+fill A 1/2
+fill B 3/60
+set ck "quiet for 3 s"
+then fill A 1
+fill B 6/60
+set ck "quiet for 6 s"
+
+> At 6 s Node closes. At the same moment the balancer sends a request on the line.
+quote It happens only when a request arrives just as the 6 s idle window ends
+move q 4.5,1.9
+then show q
+then move q 14.5,1.9
+then show c
+move c 20.1,6.7
+move q 27.3,3.5
+then hide c
+unlink G N
+expect 1 q gold
+
+> Node has closed the line, so it answers with a reset. The user gets a 502.
+quote sends the next request down it and gets a reset -> the client sees 502
+hide q
+show x
+then move x 20.5,5.3
+then hide x
+then show e
+then move e 4.5,1.9
+then set o1 "Node closes first: now and then a 502"
+expect 1 e red
+
+> Go back. Node now waits for 66 s. So at 60 s the balancer is the first to close.
+quote the backend must outlive the proxy's idle timeout, so the proxy always closes first
+hide e+A+b2
+fill B 0
+set ck "quiet for 0 s"
+then show A2+b3
+link G N blue
+then fill B 1
+fill A2 60/66
+set ck "quiet for 60 s"
+then move c 14.5,6.7
+then show c
+then move c 28.5,6.7
+then hide c
+unlink G N
+
+> The next request gets a new line. The balancer never sends on a closed one.
+quote so the proxy always closes first
+move q 4.5,1.9
+then show q
+then move q 14.5,1.9
+then link G N blue
+then move q 27.3,3.5
+then hide q
+fill B 0
+fill A2 0
+set ck "quiet for 0 s"
+move k 27.3,3.5
+then show k
+then move k 14.5,1.9
+then move k 4.5,1.9
+set o2 "balancer closes first: it never uses a closed line"
+expect 1 k green

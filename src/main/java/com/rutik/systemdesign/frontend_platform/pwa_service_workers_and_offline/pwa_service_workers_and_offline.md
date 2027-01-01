@@ -269,6 +269,8 @@ a server that no longer serves it: `TypeError: Failed to fetch dynamically impor
 with no prompt and nothing the user did wrong. The deploy-time asset half is
 [`../frontend_delivery_and_observability/frontend_delivery_and_observability.md`](../frontend_delivery_and_observability/frontend_delivery_and_observability.md).
 
+<!-- clip skip-waiting-swaps-the-worker-under-an-open-page -->
+
 The safe pattern gives the decision to the user:
 
 ```ts

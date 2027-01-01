@@ -1,0 +1,82 @@
+# The chat follows the answer, then it stops. You touched nothing. Why?
+writer ny-06
+page react/case_studies/design_an_ai_chat_streaming_ui.md
+stage 36 37 10
+V cells 8,7.2 blue "_" side=130 tall=84
+A cells 8,7.2 grey "_|_|_|_|_|_" side=108 tall=10
+B cells 8,12.1 grey hidden "_" side=108 tall=10
+L cells 8,15.6 purple hidden "_|_|_|_" side=108 tall=10
+Z cells 16,15.6 red hidden "_" side=5 tall=54
+Z2 cells 16,19.8 red hidden "_" side=5 tall=26
+M cells 8,19.8 grey hidden "_|_" side=108 tall=10
+at text 8,1.2 "answer, it grows down"
+G gear 29,15.6 blue h=38
+gt text 29,18 "code"
+gs text 29,19.9 "follows: yes"
+E value 20.5,9 orange hidden "scroll"
+g text 17.2,15.6 left ""
+U person 29,5.4 grey h=36
+ut text 32,4.5 left "you"
+r1 text 1.1,25.4 left ""
+r2 text 1.1,27.3 left ""
+lg text 1.1,30.2 left "blue: the window that you see, 1 line: 24 px"
+lg2 text 1.1,32.1 left "purple: a long block that comes all at once"
+lg3 text 1.1,34 left "orange: the event of a move, red: a wrong guess"
+example 1 24 96 a line height of this drawing, and 4 such lines
+
+> The answer grows. The code moves the window to the end each time.
+quote Follow inside the same rAF callback that wrote the text
+show B
+then move V 8,8.6
+
+> A move makes a scroll event, one frame later. Here a long block comes first.
+quote The event fires one frame after the write.
+quote When a block taller than 64 px reached the page in between
+show L
+then show E from V
+
+> Now the event is there. The code measures 96 px to the end, more than 64.
+quote unpinned whenever the container was more than 64 px from the bottom
+math 4 * 24 = 96
+move E 25,12
+show Z
+set g "96 px"
+then paint E red
+
+> The code takes its own move for yours and lets go. The answer runs on below.
+quote its own listener could read as a user scrolling away
+hide E
+set gs "follows: no"
+paint G red
+then show M+Z2
+set g "144 px"
+math 6 * 24 = 144
+then set r1 "listens for scroll events: can let go by itself"
+expect 1 G red
+
+> Start again. Now only your wheel, finger or keys can make the code let go.
+quote Switching to intent events (`wheel`, `touchmove`, `keydown`) made it deterministic
+hide B+L+M+Z+Z2
+set g ""
+set gs "follows: yes"
+paint G blue
+move V 8,7.2
+then link U G "wheel, keys"
+then show B
+then move V 8,8.6
+
+> The same long block, the same late event. The event cannot make the code let go.
+quote those are dispatched only by users
+move E 20.5,9
+paint E orange
+then show L
+then show E
+then move E 25,12
+then hide E
+
+> So the code goes on: with the next lines it moves the window to the end.
+quote those are dispatched only by users
+show M
+then move V 8,17
+then set r2 "listens for you only: follows to the end"
+expect 1 G blue

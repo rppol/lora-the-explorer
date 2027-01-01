@@ -1,0 +1,65 @@
+# The payment call timed out. Why does nobody give the money back?
+writer ny-04
+page technologies/temporal_durable_execution/temporal_durable_execution.md
+stage 36 33.6 10
+wt text 8.1,1.9 "order workflow"
+W gear 8.1,6.7 blue h=32
+pt text 27.3,1.9 "payment service"
+P credit-card 27.3,6.7 purple h=32
+L cells 8.1,15.1 grey "_" side=132 tall=44
+ut text 8.1,18.7 "undo list of the order"
+r cells 8.1,15.1 orange hidden "refund" side=90 tall=26
+C cells 22.9,15.1 grey "_" side=70 tall=44
+S cells 31.7,15.1 grey "_" side=70 tall=44
+cu text 22.9,18.7 "customer"
+cs text 31.7,18.7 "shop"
+m dot 22.9,15.1 gold
+o1 text 1.1,22.3 left ""
+o2 text 1.1,24.3 left ""
+l1 text 1.1,27.3 left "gold dot: the money. The call gets one try here"
+l2 text 1.1,29.3 left "undo list: what runs when the order fails"
+l3 text 1.1,31.2 left "red: the call timed out"
+
+> This code first takes the payment and only then notes the undo for it.
+quote Each undo goes on the stack before its activity
+send W P "pay"
+then move m 31.7,15.1
+expect 0 r
+
+> The money is taken, but the answer gets lost. The call ends with a timeout.
+quote because an activity can time out after it did its work
+send P W "done" lost
+then paint W red
+expect 0 r
+
+> The order fails and runs its undo list. The list is empty: no refund.
+quote for undo in reversed(compensations)
+send W L "undo?"
+then send L W "empty"
+then set o1 "undo noted after: the money stays taken"
+expect 0 r
+
+> Go back. Now the workflow puts the refund on the list before the payment.
+quote Each undo goes on the stack before its activity
+move m 22.9,15.1
+paint W blue
+then show r from W
+expect 1 r orange "refund"
+
+> The same again: the money is taken, the answer is lost, the call times out.
+quote because an activity can time out after it did its work
+send W P "pay"
+then move m 31.7,15.1
+then send P W "done" lost
+then paint W red
+expect 1 r orange "refund"
+
+> The order fails. This time the list has the refund, and the money goes back.
+quote Each undo goes on the stack before its activity
+quote refund_payment
+send W L "undo?"
+then move r 17.5,11.5
+then move r 27.3,8.3
+then hide r
+then move m 22.9,15.1
+then set o2 "undo noted first: the customer gets it back"

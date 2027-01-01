@@ -601,6 +601,8 @@ running = false;  // Thread A may NEVER see this change
 ```
 This is the most common JMM visibility bug. The JIT is allowed to hoist the `running` read out of the loop into a register. **Fix**: `private volatile boolean running = true;`
 
+<!-- clip read-moved-out-of-the-loop -->
+
 ### War Story 2: `this`-escape from constructor breaks `final` guarantees
 A service published `this` to a static `List<Service>` inside its constructor before initializing its `final` configuration fields. Worker threads reading from the list saw the service with `null` configuration even though the field was `final`. The freeze action on `final` fields happens when the constructor completes — publishing `this` before then means no freeze action has occurred yet. **Fix**: Factory method pattern: construct fully, then publish.
 

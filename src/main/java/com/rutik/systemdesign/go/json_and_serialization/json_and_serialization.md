@@ -1025,6 +1025,8 @@ a 400 for everyone on the new SDK. A related default worth knowing: a key absent
 JSON leaves the struct field untouched rather than zeroing it, so decoding into a reused
 value merges.
 
+<!-- clip missing-key-keeps-the-old-value -->
+
 **Q: Why would a custom `MarshalJSON` crash the process with a stack overflow?**
 **Short:** Calling json.Marshal on the receiver inside its own MarshalJSON re-enters the method forever until the 1 GB goroutine stack limit aborts the program.
 

@@ -1,0 +1,234 @@
+# Two slow clients, two limits. Why is one limit not enough?
+writer ny-03
+page spring/spring_websocket_stomp/spring_websocket_stomp.md
+stage 3.6 35 10
+S server 0.87,5 purple h=32 "server" "40 frames/s"
+Q cells 2.05,5 grey "_ _ _ _ _ _ _ _" side=13 tall=30 "backlog"
+W cells 3.13,5 grey "_" side=26 tall=30 "one write"
+C user 3.66,5 blue h=32 "client" "reads"
+i dot 1.13,3.8 teal hidden
+j dot 1.13,3.8 teal hidden
+o dot 2.84,5 teal hidden
+x value 1.2,10.3 red hidden "close"
+T bar 2.3,13.6 gold w=170 0 "this write" "0 s"
+B bar 2.3,16.9 orange w=170 0 "backlog" "0 KB"
+z text 2.3,19.3 ""
+k1 text 0.57,22 left "whole bars are the limits: 10 s and 512 KB. Red: reached"
+k2 text 0.57,23.9 left "teal dot: a frame of 400 bytes, only a few are drawn"
+k3 text 0.57,25.8 left "orange box: 64 KB of frames that wait"
+r1 text 0.57,28.8 left ""
+r2 text 0.57,30.9 left ""
+quote one slow session's backlog, at 400 bytes per frame
+quote `10 * 1000` (10 s)
+example 0 both bars start at nothing
+math 512 / 8 = 64
+math 40 * 400 = 16000
+math 16000 * 10 = 160000
+math 160000 / 1024 = 156.25
+math 16000 * 2 = 32000
+math 32000 / 1024 = 31.25
+example 2 4 6 8 31 62 94 125 156 the seconds and the KB on the way to 10 s and 156 KB
+
+> The server writes one frame at a time to a client. Others wait in a backlog.
+quote | `setSendBufferSizeLimit` | Outbound queue | `512 * 1024` (512 KB) |
+show i
+then move i 1.33,5
+then hide i
+show o
+then move o 3.13,5
+then move o 3.5,5
+then hide o
+
+> This client stops reading. One write hangs, and new frames pile up behind it.
+quote 32.8 s holds only for a client that reads nothing. For that client one write blocks
+quote at 40 frames/s to that session
+set C "reads nothing"
+paint C grey
+move o 2.84,5
+then show o
+move i 1.13,3.8
+then move o 3.13,5
+show i
+then move i 1.33,5
+fill T 2/10
+set T "2 s"
+fill B 31/512
+set B "31 KB"
+then hide i
+show j
+then move i 1.13,3.8
+then move j 1.33,5
+fill T 4/10
+set T "4 s"
+fill B 62/512
+set B "62 KB"
+paint Q[7] orange
+then hide j
+show i
+then move j 1.13,3.8
+then move i 1.33,5
+fill T 6/10
+set T "6 s"
+fill B 94/512
+set B "94 KB"
+then hide i
+show j
+then move i 1.13,3.8
+then move j 1.33,5
+fill T 8/10
+set T "8 s"
+fill B 125/512
+set B "125 KB"
+paint Q[6] orange
+then hide j
+show i
+then move i 1.33,5
+fill T 10/10
+set T "10 s"
+fill B 156/512
+set B "156 KB"
+then hide i
+expect 2 Q orange
+
+> 10 s for one write is the limit, so the server closes the connection.
+quote `setSendTimeLimit` (10 s) closes the session about a third of the way into filling the buffer.
+show x
+paint T red
+then move x 3.6,10.3
+then set C "closed"
+hide o
+hide x
+then set r1 "reads nothing: closed at 10 s, backlog 156 KB"
+
+> Start again with a slow client. Two frames come in, but it takes only one.
+quote A client that reads slowly finishes each write in time
+example 1 2 20 the slow client of this example takes 20 of the 40 frames a second
+math 1 / 20 = 0.05
+math 400 / 1024 = 0.390625
+example 0.4 the one frame that waits, in KB
+paint T gold
+paint Q[0..7] grey
+fill T 0
+set T "0 s"
+fill B 0
+set B "0 KB"
+set C "reads slowly"
+paint C blue
+move x 1.2,10.3
+move i 1.13,3.8
+move j 1.13,3.8
+move o 2.84,5
+then show i
+then move i 1.33,5
+then hide i
+show j
+then move j 1.33,5
+show o
+then hide j
+set B "0.4 KB"
+move o 3.13,5
+then fill T 0.05/10
+set T "0.05 s"
+then move o 3.5,5
+then hide o
+fill T 0
+set T "0 s"
+
+> Each write ends in time, so the 10 s are never reached. But the backlog grows.
+quote so its backlog grows until it fails the size limit
+math 40 - 20 = 20
+math 20 * 400 = 8000
+math 524288 / 8000 = 65.536
+example 64 128 192 256 320 384 448 the backlog after each orange box
+example 66 the seconds until 512 KB, rounded
+move i 1.13,3.8
+move j 1.13,3.8
+move o 2.84,5
+set T "0.05 s each"
+then show i
+show o
+then move i 1.33,5
+move o 3.13,5
+paint Q[7] orange
+fill B 64/512
+set B "64 KB"
+then hide i
+show j
+move o 3.5,5
+then move j 1.33,5
+hide o
+paint Q[6] orange
+fill B 128/512
+set B "128 KB"
+then hide j
+move i 1.13,3.8
+move o 2.84,5
+then move j 1.13,3.8
+then show i
+show o
+then move i 1.33,5
+move o 3.13,5
+paint Q[5] orange
+fill B 192/512
+set B "192 KB"
+then hide i
+show j
+move o 3.5,5
+then move j 1.33,5
+hide o
+paint Q[4] orange
+fill B 256/512
+set B "256 KB"
+then hide j
+move i 1.13,3.8
+move o 2.84,5
+then move j 1.13,3.8
+then show i
+show o
+then move i 1.33,5
+move o 3.13,5
+paint Q[3] orange
+fill B 320/512
+set B "320 KB"
+then hide i
+show j
+move o 3.5,5
+then move j 1.33,5
+hide o
+paint Q[2] orange
+fill B 384/512
+set B "384 KB"
+then hide j
+move i 1.13,3.8
+move o 2.84,5
+then move j 1.13,3.8
+then show i
+show o
+then move i 1.33,5
+move o 3.13,5
+paint Q[1] orange
+fill B 448/512
+set B "448 KB"
+then hide i
+show j
+move o 3.5,5
+then move j 1.33,5
+hide o
+paint Q[0] orange
+fill B 512/512
+set B "512 KB"
+then hide j
+move i 1.13,3.8
+move o 2.84,5
+set z "after 66 s"
+expect 8 Q orange
+
+> 512 KB is the other limit: closed. Each limit stops what the other one misses.
+quote Removing either one leaves a real failure mode
+show x
+paint B red
+then move x 3.6,10.3
+then set C "closed"
+paint C grey
+hide x
+then set r2 "reads slowly: closed at 512 KB, each write in time"

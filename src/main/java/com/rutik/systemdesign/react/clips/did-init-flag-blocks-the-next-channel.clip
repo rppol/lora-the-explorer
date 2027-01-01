@@ -1,0 +1,83 @@
+# The chat opens channel 2, but its messages never come. Why?
+writer ny-06
+page react/effects_and_synchronization/effects_and_synchronization.md
+stage 36 33.8 10
+C device-mobile 4.8,12 blue h=44
+ct text 4.8,14.6 "chat"
+cs text 4.8,16.5 "shows 1"
+G cells 15.5,5 grey "off" side=62 tall=36
+gt text 15.5,2 "flag didInit"
+s1 server 31.5,6.8 grey h=32
+n1 text 31.5,8.8 "channel 1"
+s2 server 31.5,17.6 grey h=32
+n2 text 31.5,19.6 "channel 2"
+E value 4.8,5 blue hidden "effect"
+H value 15.5,5 purple hidden "handler"
+X value 4.8,5 orange hidden "cleanup"
+r1 text 1.1,23.4 left ""
+r2 text 1.1,25.3 left ""
+lg text 1.1,28.2 left "effect: code that runs after a change of the channel"
+lg2 text 1.1,30.1 left "handler: takes the messages of one channel"
+lg3 text 1.1,32 left "red: stopped or lost, green: arrives"
+example 1 2 two channels of this drawing
+
+> The chat shows channel 1. Its effect sets a flag and puts a handler on 1.
+quote didInit.current = true;
+quote bus.on(channel, onMessage);
+show E from C
+then move E 15.5,10
+then set G[0] "on"
+paint G[0] gold
+then hide E
+show H from E
+then move H 25,5.2
+
+> You go to channel 2. The effect runs again, but the flag is on, so it stops.
+quote if (didInit.current) return;
+quote A changed `channel` never subscribes, because the ref is still `true`.
+set cs "shows 2"
+move E 4.8,5
+then show E
+then move E 9.3,5
+then paint E red
+
+> The handler still sits on channel 1. A message on channel 2 finds no handler.
+quote there is still 1 handler, on the first channel
+send s2 C "hi" red lost
+then set r1 "with the flag: 1 handler, on channel 1"
+expect 1 H purple
+
+> Start again, now with no flag. The chat shows channel 1, the handler sits on 1.
+quote Write the cleanup instead.
+quote bus.on(channel, onMessage);
+hide E+G+gt+H
+set cs "shows 1"
+then move E 4.8,5
+move H 15.5,5
+paint E blue
+then show E
+then move E 15.5,5
+then hide E
+show H
+then move H 25,5.2
+
+> You go to channel 2. First a cleanup runs and takes the handler off channel 1.
+quote return () => bus.off(channel, onMessage);
+set cs "shows 2"
+then show X from C
+then move X 18.5,5.2
+then move H 15.5,10
+move X 9,10
+then hide X
+
+> Then the effect runs and puts the handler on channel 2. Now its message arrives.
+quote production stays at 1 handler
+move E 4.8,5
+then show E
+then move E 9,10
+then move H 25,16
+move E 18.5,16
+then hide E
+then send H C "hi" green
+then set r2 "no flag, with a cleanup: 1 handler, on channel 2"
+expect 1 H purple

@@ -1,0 +1,115 @@
+# A new version goes live. Why does a click fail in a page that was open before?
+writer ny-04
+page frontend_platform/pwa_service_workers_and_offline/pwa_service_workers_and_offline.md
+stage 36 35 10
+T app-window 4.9,12.5 blue h=34
+tt text 4.9,14.1 "open page"
+tv text 4.9,15.9 "build 42"
+w1 text 18.1,1.9 "worker 42: active"
+K cells 18.1,5.7 blue "_" side=96 tall=50
+f1 cells 31.3,10.9 blue hidden "a91f.js" side=68 tall=24
+w2 text 18.1,20.5 hidden "worker 43: waits"
+N cells 18.1,16.5 grey hidden "_" side=96 tall=50
+f2 cells 31.3,10.9 orange hidden "c07e.js" side=68 tall=24
+S server 31.3,5.3 grey h=32
+st text 31.3,6.5 "server"
+B cells 31.3,10.9 grey "_" side=88 tall=50
+b1 cells 31.3,10.9 blue "a91f.js" side=68 tall=24
+b2 cells 31.3,10.9 orange hidden "c07e.js" side=68 tall=24
+bt text 31.3,14.7 "build 42"
+q cells 4.9,10.9 gold hidden "a91f.js?" side=72 tall=22
+e cells 24.1,10.9 red hidden "404" side=44 tall=22
+g cells 18.1,5.7 blue hidden "a91f.js" side=68 tall=24
+h cells 18.1,16.5 orange hidden "c07e.js" side=68 tall=24
+o1 text 1.1,23.9 left ""
+o2 text 1.1,25.9 left ""
+l1 text 1.1,28.9 left "a worker sits between the page and the server"
+l2 text 1.1,30.8 left "it answers from its cache, the box below its name"
+l3 text 1.1,32.7 left "blue: files of build 42. Orange: of build 43"
+example 07 a name for the new file
+example 404 the usual answer of a server that has no such file
+quote Build 43 deploys, skipWaiting() runs
+
+> A page of build 42 is open. Its service worker keeps a copy of a91f.js for it.
+quote A user opens build 42, whose router will lazily request `chunk-a91f.js` on a click.
+link T K blue
+then show f1
+then move f1 18.1,5.7
+expect 1 f1 blue
+
+> Build 43 goes live. The server drops the old file, and a new worker installs.
+quote a server that no longer serves it
+quote reaches `installed`, and waits
+hide b1
+then show b2
+set bt "build 43"
+then show w2+N
+show f2
+then move f2 18.1,16.5
+expect 1 b2 orange
+expect 1 f2 orange
+
+> skipWaiting() lets worker 43 take over at once. It deletes the old cache.
+quote `skipWaiting()` runs, and `activate` deletes the build-42 cache
+unlink T K
+then link T N orange
+paint N orange
+set w2 "worker 43: active"
+then hide f1
+dim K
+set w1 "worker 42: gone"
+expect 0 f1
+
+> A click in the page needs a91f.js. Worker 43 has no copy, nor has the server.
+quote the click now reaches a worker lacking the chunk and a server that no longer serves it
+show q
+then move q 12.3,10.9
+then move q 12.3,12.5
+then move q 23.1,10.9
+then hide q
+show e
+then move e 11.5,10.3
+then move e 4.9,7.5
+then paint T red
+set o1 "skipWaiting: the open page breaks at the next click"
+expect 1 e red
+
+> Go back. Now worker 43 waits, as long as worker 42 still serves an open page.
+quote waits, because the old worker still controls every open page
+hide e
+paint T blue
+unlink T N
+paint N grey
+set w2 "worker 43: waits"
+then show K+f1
+paint K blue
+set w1 "worker 42: active"
+link T K blue
+expect 1 f1 blue
+
+> The same click. Worker 42 has the file in its cache, so the page works.
+quote the old worker still controls every open page
+move q 4.9,10.9
+then show q
+then move q 10.9,7.1
+then hide q
+show g
+then move g 4.9,7.5
+set o2 "waiting: the open page keeps its files"
+expect 1 g blue "a91f.js"
+
+> The user agrees to the update. The page loads again, now with worker 43.
+quote The safe pattern gives the decision to the user
+unlink T K
+hide g
+hide f1
+dim K
+set w1 "worker 42: gone"
+then link T N orange
+paint N orange
+set w2 "worker 43: active"
+then show h
+then move h 4.9,7.5
+then set tv "build 43"
+paint T orange
+expect 1 h orange

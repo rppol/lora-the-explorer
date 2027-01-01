@@ -1,0 +1,123 @@
+# A cancel runs before its order exists. How can a retry cause that?
+writer ny-03
+page spring/spring_messaging/spring_kafka.md
+stage 3.6 39.5 10
+n0 text 0.57,2.9 left "orders"
+n1 text 0.57,7.6 left "retry, 1 s"
+n2 text 0.57,12.3 left "retry, 2 s"
+n3 text 0.57,17 left "retry, 4 s"
+n4 text 0.57,21.7 left "dead letters"
+q0 cells 2.03,2.9 grey "_ _ _" side=40 tall=36
+q1 cells 1.59,7.6 grey "_" side=40 tall=36
+q2 cells 1.59,12.3 grey "_" side=40 tall=36
+q3 cells 1.59,17 grey "_" side=40 tall=36
+q4 cells 1.59,21.7 grey "_" side=40 tall=36
+W gear 3.4,5 purple h=36 "listener"
+K cells 3.3,16 grey "_ _ _" side=38 tall=36 below "processed"
+a value 1.59,2.9 orange "A1"
+b value 2.03,2.9 blue "A2"
+c value 2.47,2.9 teal "B1"
+t bar 2.1,28 gold w=180 0 "clock" "0 ms"
+k1 text 0.57,31 left "A1 and A2: same key A. In this example:"
+k2 text 0.57,32.9 left "A1 creates an order, A2 cancels it. Red gear: a fault"
+r1 text 0.57,35.8 left ""
+r2 text 0.57,37.9 left ""
+quote attempts = "4"
+quote delay = 1000, multiplier = 2.0
+math 4947 - 4947 = 0
+math 12504 - 4947 = 7557
+math 5467 - 4947 = 520
+math 5963 - 4947 = 1016
+math 7969 - 4947 = 3022
+math 11985 - 4947 = 7038
+example 0.5 7.6 the 520 and the 7557 ms, rounded
+example 1 2 4 the delays of 1000, 2000 and 4000 ms in seconds
+
+> One partition holds A1, A2 and B1, in this order. The listener takes A1 first.
+quote 4947 ms orders A1-bad fails
+move a 2.92,2.9
+then move a 3,4.6
+expect 1 a orange
+
+> A1 fails. It does not block the others: it moves to the topic for a 1 s wait.
+quote moves the failed record to delay topics
+paint W red
+then move a 2.2,7.6
+then move a 1.59,7.6
+then paint W purple
+expect 1 q1
+
+> So A2 and B1 run at once. The cancel is processed, and A1 still waits.
+quote A2        no wait for the retries
+quote 5467 ms orders B1
+move b 2.92,2.9
+then move b 3,4.6
+then move b K[0]
+fill t 520/7557
+set t "520 ms"
+then move c 2.92,2.9
+then move c 3,4.6
+then move c K[1]
+expect 1 a orange
+expect 1 b blue
+
+> A1 tries again after about 1 s and fails. Next wait: 2 s. It fails again.
+quote 5963 ms orders-retry-1000 A1-bad fails
+quote 7969 ms orders-retry-2000 A1-bad fails
+fill t 1016/7557
+set t "1,016 ms"
+then move a 3,4.6
+then paint W red
+then move a 2.2,12.3
+then move a 1.59,12.3
+paint W purple
+then fill t 3022/7557
+set t "3,022 ms"
+then move a 3,4.6
+then paint W red
+then move a 2.2,17
+then move a 1.59,17
+paint W purple
+
+> After 4 s comes the last try. It fails too, and A1 goes to the dead letters.
+quote 11985 ms orders-retry-4000 A1-bad fails
+quote 12504 ms orders-dlt A1-bad @DltHandler
+fill t 7038/7557
+set t "7,038 ms"
+then move a 3,4.6
+then paint W red
+then move a 2.2,21.7
+then move a 1.59,21.7
+paint W purple
+fill t 1
+set t "7,557 ms"
+then set r1 "retry topics: A2 ran at 0.5 s, A1 given up at 7.6 s"
+quote ran 7 seconds before A1-bad reached its end state
+
+> Start again with retry in place. A1 fails, but it keeps its place in front.
+quote `DefaultErrorHandler` retries in place, so order holds and the partition waits.
+hide a+b+c+t
+then move a 1.59,2.9
+move b 2.03,2.9
+move c 2.47,2.9
+then show a+b+c
+then move a 2.92,2.9
+then move a 3,4.6
+then paint W red
+then move a 2.92,2.9
+then move a 1.59,2.9
+paint W purple
+expect 1 b blue
+
+> In this example the next try works. Only then does A2 run: the order exists.
+quote retries in place, so order holds and the partition waits.
+then move a 2.92,2.9
+then move a 3,4.6
+then move a K[0]
+then move b 2.92,2.9
+then move b 3,4.6
+then move b K[1]
+then move c 2.92,2.9
+then move c 3,4.6
+then move c K[2]
+then set r2 "retry in place: A1 first, then A2"

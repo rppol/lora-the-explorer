@@ -1,0 +1,76 @@
+# A colleague types in your line, and your half word is gone. Why?
+writer ny-06
+page react/case_studies/design_a_realtime_collaborative_editor.md
+stage 36 34.4 10
+L cells 18,6 grey "_" side=340 tall=46
+lt text 1.1,2.4 left "one line of the document, on your screen"
+w0 value 4.5,6 blue "I like"
+a cells 10.2,6 gold hidden "ni" side=34 tall=28
+b cells 13.8,6 gold hidden "ho" side=34 tall=28
+c cells 17.4,6 gold hidden "n" side=34 tall=28
+W value 12.5,6 blue hidden "nihon"
+K keyboard 4.5,15.6 grey h=34
+kt text 4.5,18 "your keys"
+C user 31.5,15.6 grey h=36
+ct text 31.5,18 "colleague"
+Q cells 20,14 grey hidden "_" side=96 tall=46
+qt text 20,17.6 hidden "held by the editor"
+U value 31.5,14 purple hidden "food"
+r1 text 1.1,22.4 left ""
+r2 text 1.1,24.3 left ""
+lg text 1.1,27.2 left "gold: a word that is not final yet, red: lost"
+lg2 text 1.1,29.1 left "blue: final text, purple: text of the colleague"
+lg3 text 1.1,31 left "nihon: Japanese, typed with Latin letters"
+
+> Japanese is typed in pieces. The word is not final until you choose it.
+quote types Latin characters that the input method turns into candidate text over several keystrokes
+show a from K
+then show b from K
+then show c from K
+expect 3 a+b+c gold
+
+> A colleague writes in the same line. The editor puts this in at once.
+quote Remote updates were applied the moment they arrived
+show U
+then move U 24,6
+expect 1 U purple
+
+> The line changed under the open word. The browser can drop it: then it is lost.
+quote could mutate the DOM under the composition, and Chrome then cancelled it, dropping the candidate text
+paint a[0]+b[0]+c[0] red
+then move a 10.2,11
+move b 13.8,11
+move c 17.4,11
+then hide a+b+c
+then set r1 "put in at once: the open word can be lost"
+
+> Go back. Now the editor holds the change back while your word is open.
+quote queue remote updates while `view.composing` is true
+hide U
+then move U 31.5,14
+move a 10.2,6
+move b 13.8,6
+move c 17.4,6
+paint a[0]+b[0]+c[0] gold
+then show a+b+c
+show Q+qt
+then show U
+then move U 20,14
+expect 3 a+b+c gold
+expect 1 U purple
+
+> You choose the word. It is final now, and the browser tells the editor.
+quote flush on `compositionend`
+send K b "ok"
+then hide a+b+c
+then show W
+send W Q "word ends"
+expect 1 W blue
+
+> Only then the editor puts the change in. Both texts are there.
+quote Queue it, and flush the queue on `compositionend`.
+move U 19,6
+then hide Q+qt
+then set r2 "held until the word ends: both texts stay"
+expect 1 W blue
+expect 1 U purple
