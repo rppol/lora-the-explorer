@@ -1,0 +1,78 @@
+# Flag server down: why do all users get the new version?
+writer mlops-z2
+page mlops/ai_release_engineering/ai_release_engineering.md
+stage 3.6 4.4 100
+example 1 2 3 4 the pods of this drawing
+F server 2.3,0.9 green h=34 beside "flag server"
+def text 2.3,3.85 "default in the code: candidate"
+p1 pod 0.75,2.8 grey h=34
+p2 pod 1.78,2.8 grey h=34
+p3 pod 2.82,2.8 grey h=34
+p4 pod 3.85,2.8 grey h=34
+v1 text 0.75,3.3 ""
+v2 text 1.78,3.3 ""
+v3 text 2.82,3.3 ""
+v4 text 3.85,3.3 ""
+o text 2.3,4.25 "old: champion, proven. new: candidate, on trial"
+
+> 4 pods ask a flag server which version to serve. 3 get champion, 1 candidate.
+quote A developer wrote the candidate digest as the default in `get_string_value`.
+send p1 F "" blue
+send p2 F "" blue
+send p3 F "" blue
+send p4 F "" blue
+then send F p1 "" blue
+send F p2 "" blue
+send F p3 "" blue
+send F p4 "" gold
+then set v1 "old"
+set v2 "old"
+set v3 "old"
+set v4 "new"
+paint p1+p2+p3 blue
+paint p4 gold
+
+> The flag server goes down.
+quote During a flag-service outage
+fail F
+
+> Each pod asks and gets no answer. It then takes the default from its code.
+quote During a flag-service outage every pod fell back to the candidate.
+send p1 F "" blue lost
+send p2 F "" blue lost
+send p3 F "" blue lost
+send p4 F "" gold lost
+
+> Here that default is the candidate. Pod by pod, all users move to it.
+quote every pod fell back to the candidate
+set v1 "new"
+paint p1 gold
+then set v2 "new"
+paint p2 gold
+then set v3 "new"
+paint p3 gold
+expect 4 p1+p2+p3+p4 gold
+
+> Start again, with champion as the default in the code.
+quote the default is always the champion
+heal F green
+set def "default in the code: champion"
+set v1 "old"
+set v2 "old"
+set v3 "old"
+paint p1+p2+p3 blue
+
+> The flag server goes down again, and no pod gets an answer.
+quote During a flag-service outage
+fail F
+then send p1 F "" blue lost
+send p2 F "" blue lost
+send p3 F "" blue lost
+send p4 F "" gold lost
+
+> Each pod falls back to the champion. Users get the proven version.
+quote a lint fails CI when the default differs from the champion
+set v4 "old"
+paint p4 blue
+then set o "default = champion: all get the proven version"
+expect 4 p1+p2+p3+p4 blue

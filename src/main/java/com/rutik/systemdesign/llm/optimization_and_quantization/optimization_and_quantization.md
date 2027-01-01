@@ -347,6 +347,8 @@ Without clipping, the absolute rounding error is at most half a step. Scaling a 
   depends entirely on what text you profiled).
 ```
 
+<!-- clip loud-channel-is-blown-up-before-rounding -->
+
 **Why AWQ needs no Hessian.** GPTQ asks "how do I repair the error after making it?" and needs `H^-1` to answer. AWQ asks "how do I avoid making it on the important channels in the first place?" and only needs the *magnitude* of each channel's activations — the diagonal information, obtainable by a single profiling pass. That is the whole reason AWQ calibrates in minutes where GPTQ takes hours, and why it degrades more gracefully at 3 bits: there is no error-propagation chain to destabilise when the grid gets very coarse.
 
 ### 4.2 Quantization-Aware Training (QAT)

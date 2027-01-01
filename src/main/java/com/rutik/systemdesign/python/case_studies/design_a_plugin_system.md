@@ -781,6 +781,8 @@ warns loudly, naming both competing distributions) on a name collision — the e
 identifies which installed distribution supplied a given `EntryPoint`, which is exactly what
 a collision error needs to name both offenders.
 
+<!-- clip last-plugin-to-load-takes-the-name -->
+
 ### Pitfall 4 — a plugin pinned to a host version it no longer matches
 
 A plugin built against `HOST_API_VERSION = 1` is still installed after the host ships

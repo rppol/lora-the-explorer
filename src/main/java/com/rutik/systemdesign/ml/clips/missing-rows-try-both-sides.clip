@@ -1,0 +1,72 @@
+# XGBoost and empty cells: try both sides, keep the better one
+writer ml-z9
+page ml/ensemble_methods/xgboost_lightgbm.md
+stage 36 36 10
+example 3 rows without an income
+example 5 9 the two gains of the drawing
+cut value 18,3 "cut on income"
+q text 1.1,7 left "no value:"
+LB cells 9,18 grey "_" side=150 tall=110
+RB cells 27,18 grey "_" side=150 tall=110
+m0 cells 14,7 orange "?" side=30 tall=24
+m1 cells 18,7 orange "?" side=30 tall=24
+m2 cells 22,7 orange "?" side=30 tall=24
+ll text 9,13.8 "left: low income"
+rl text 27,13.8 "right: high income"
+a0 cells 5,16 blue "low" side=30 tall=24
+a1 cells 9,16 blue "low" side=30 tall=24
+c0 cells 27,16 blue "high" side=30 tall=24
+c1 cells 31,16 blue "high" side=30 tall=24
+g text 1.1,26.6 left ""
+g2 text 1.1,28.8 left ""
+arrow text 1.1,31.2 left ""
+nv text 14,9.4 ""
+dl text 23.5,10.4 ""
+p cells 14,7 orange hidden "?" side=30 tall=24
+r text 1.1,33.6 left ""
+
+> A cut splits rows by income. 3 rows have no income at all: where should they go?
+quote XGBoost learns a default direction (left or right branch) for missing values at each split node.
+set g "rows with a value are already sorted"
+expect 3 m0+m1+m2 orange
+
+> First try: all 3 go left. The gain, how much the cut helps, is noted.
+quote During training, it tries both directions for each split
+move m0 5,21
+move m1 9,21
+move m2 13,21
+set q ""
+then set g "left: gain 5"
+
+> Then they all go right. This time the gain is higher.
+quote picks the one that maximises gain
+move m0 23,21
+move m1 27,21
+move m2 31,21
+then set g2 "right: gain 9, higher"
+
+> So the cut keeps an arrow: no value, go right.
+quote XGBoost learns a default direction
+set g2 ""
+set arrow "saved with the cut: no value goes right"
+set g ""
+set nv "no value"
+link nv RB
+set dl "default"
+paint RB green
+
+> In use a person comes without an income. The row follows the arrow at once.
+quote At inference, a sample with a missing value follows this learned default direction.
+show p
+set r "new row:"
+then move p 23.4,16.4
+then set r "new row: no trial, it goes right"
+
+> Try both sides, keep the better. No empty value in training: only a guess.
+quote If a feature is completely observed in training (no NaNs) but has NaNs at inference
+quote picks the one that maximises gain
+hide p
+set r ""
+set arrow "no empty values in training: a guess"
+set g "with empty values: left 5, right 9,"
+set g2 "so the better side, right, is kept"

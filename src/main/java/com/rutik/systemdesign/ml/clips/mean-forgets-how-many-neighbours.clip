@@ -1,0 +1,73 @@
+# GNN: an average forgets how many neighbours
+writer ml-z10
+page ml/graph_neural_networks/graph_neural_networks.md
+stage 36 35 10
+example 0 1 the value that each node carries
+a1 value 4,4 blue "1"
+a2 value 9,4 blue "1"
+a3 value 14,4 blue "1"
+b1 value 23,4 blue "1"
+b2 value 31,4 blue "1"
+X value 9,15 purple "node X: 1"
+Y value 27,15 purple "node Y: 1"
+N value 18,27 grey "next layer"
+s text 1.1,21 left ""
+r text 1.1,31 left ""
+r2 text 1.1,33.4 left ""
+
+> Node X has 3 neighbours and node Y has 2. Every node carries the value 1.
+quote Node 0 has 3 neighbors, node 2 has 2
+link a1 X
+link a2 X
+link a3 X
+link b1 Y
+link b2 Y
+
+> The neighbours send their values along the lines.
+quote h_v^(l+1) = MLP((1 + epsilon) * h_v^(l) + sum_{u in N(v)} h_u^(l))
+send a1 X
+send a2 X
+send a3 X
+send b1 Y
+send b2 Y
+
+> Take the average: 3 ones give 1, and 2 ones give 1. Own value added: 2 and 2.
+quote MEAN     node 0 : [1,0] + mean([1,0],[1,0],[1,0])   = [2, 0]
+math 1 + 1 = 2
+set s "own value + average of the neighbours"
+set X "1 + 1 = 2"
+set Y "1 + 1 = 2"
+
+> The next layer gets 2 and 2. It can no longer tell X and Y apart.
+quote No MLP downstream can recover a distinction that was destroyed at aggregation time
+set s ""
+send X N "2"
+send Y N "2"
+then set N "got 2, 2"
+then set r "with the average: both look the same"
+
+> Go back. This time the values pile up as a sum, as GIN does: 4 and 3.
+quote SUM      node 0 : (1+0)*[1,0] + ([1,0]+[1,0]+[1,0]) = [4, 0]
+math 1 + 3 = 4
+math 1 + 2 = 3
+set N "next layer"
+set r ""
+set X "node X: 1"
+set Y "node Y: 1"
+set s "own value + sum of the neighbours"
+then send a1 X
+send a2 X
+send a3 X
+send b1 Y
+send b2 Y
+then set X "1 + 3 = 4"
+set Y "1 + 2 = 3"
+
+> Now 4 and 3 arrive, and the number of neighbours is still in them.
+quote -> different vectors. Degree survived. Distinguishable.
+set s ""
+send X N "4"
+send Y N "3"
+then set N "got 4, 3"
+then set r "sum: 4 and 3, X and Y differ"
+set r2 "before, average: 2 and 2, no difference"

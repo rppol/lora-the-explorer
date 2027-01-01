@@ -1,0 +1,84 @@
+# Why did the backup download path make 64 nodes slower?
+writer mlops-z3
+page mlops/case_studies/design_a_model_weight_distribution_system.md
+stage 3.6 4.1 100
+example 4 each square of the drawing stands for 64 divided by 16 nodes
+S database 2.3,0.9 blue h=34 beside "source" "the bucket"
+P gear 0.85,0.9 purple h=28 "sharing" ""
+G cells 2.3,2.25 grey "_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _" side=34 tall=28 below "64 nodes, each square is 4"
+u bar 2.35,3.4 blue w=130 0 "source sends" ""
+s text 2.3,3.85 ""
+
+> Normally the source sends each piece once, and the nodes share it.
+quote read from the origin once
+quote Hand out pieces
+send S P "each piece once" blue
+then send P G "shares pieces" purple
+then paint G green
+example 64 the nodes of one region in the story
+
+> The sharing service stops for an upgrade. All 64 nodes turn to the source.
+quote 64 nodes opened 512 range GETs each
+quote During a P2P scheduler upgrade, agents fell back to the origin with no concurrency limit
+fail P
+paint G gold
+send G S "64 x 512 GETs" gold
+set s "gold: waiting for data"
+
+> The bucket refuses many with HTTP 503 Slow Down. They retry soon after.
+quote the bucket returned HTTP 503 Slow Down, the agents retried with
+send S G "503" red
+then paint G red
+then send G S "retry" gold
+then paint G gold
+set s "gold: still waiting"
+
+> The crowd stays. The source sends about 12 GB/s, a quarter of its ceiling.
+quote effective throughput fell to about 12 GB/s, a quarter of the ceiling
+quote under the 50 GB/s ceiling
+send S G "503" red
+then send G S "retry" gold
+fill u 12/50
+then set u "12 of 50 GB/s"
+set s "slow: the nodes fight each other"
+
+> Start again with 8 tickets: only 8 nodes load at a time, 56 wait.
+quote token bucket of 8 concurrent nodes per region
+math 64 - 8 = 56
+paint G gold
+fill u 0
+then set u ""
+set s "blue: loading, gold: waiting"
+then paint G[0..1] blue
+send G[0] S "" blue
+then send S G[1] "" blue
+fill u 48/50
+then set u "48 of 50 GB/s"
+example 48 8 tickets times 6 GB per second per node
+quote each fallback node is capped at 6 GB/s
+expect 2 G blue
+expect 14 G gold
+
+> A node that is done hands its ticket on. Green nodes have the model.
+quote 8 at a time: 64 cold nodes take about 11 minutes
+paint G[0..1] green
+then paint G[2..3] blue
+set s "blue: loading, gold: waiting, green: done"
+expect 2 G green
+expect 2 G blue
+expect 12 G gold
+
+> Group after group, the pipe stays calm, and all 64 finish in about 11 minutes.
+quote 8 at a time: 64 cold nodes take about 11 minutes
+paint G[2..3] green
+then paint G[4..5] blue
+then paint G[4..5] green
+then paint G[6..7] green
+then paint G[8..9] green
+then paint G[10..11] green
+then paint G[12..13] green
+then paint G[14..15] green
+set s "with 8 tickets: 11 min, and no crowd"
+then fill u 0
+then set u "idle"
+expect 16 G green

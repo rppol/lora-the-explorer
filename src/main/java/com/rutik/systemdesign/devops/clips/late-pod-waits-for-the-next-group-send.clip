@@ -1,0 +1,85 @@
+# A pod fails 15 seconds after the alert message. When do you hear of it?
+writer devops-z13
+page devops/visualization_and_alerting/visualization_and_alerting.md
+stage 3.6 4.6 100
+math 1 + 199 = 200
+math 200 + 1 = 201
+math 30 + 15 = 45
+math 45 - 30 = 15
+example 0 2 3 the messages you get, and nothing waiting at the start
+P server 0.9,0.9 blue h=28 "pods"
+A bell 2.3,0.9 purple h=30 "Alertmanager" ""
+Y device-mobile 3.65,0.9 blue h=34 "you" ""
+g text 2.3,1.75 "group: 0 alerts"
+w bar 2.2,2.4 orange w=120 0 "group_wait 30s" "0 s"
+i bar 2.2,2.85 purple w=120 0 "interval 5m" "0 s"
+r bar 2.2,3.3 blue w=120 0 "repeat 4h" "0 s"
+lg text 0.55,3.85 left "interval and repeat count from the last send"
+o1 text 0.55,4.1 left ""
+o2 text 0.55,4.35 left ""
+
+> A node dies. The first alert reaches Alertmanager, and a 30 s clock starts.
+quote first PodDown alert reaches Alertmanager, group opens
+send P A "alert" red
+then set g "group: 1 alert"
+fill w 1/30
+then set w "1 s"
+
+> Within half a second 199 more alerts join the same group.
+quote remaining 199 PodDown alerts arrive
+send P A "199 more" red
+then set g "group: 200 alerts"
+
+> At 30 s the group goes out as one message that names 200 pods.
+quote group_wait expires -> 1 notification listing 200 pods
+set w ""
+fill w 1
+then set w "30 s"
+send A Y "200 pods" blue
+then set Y "1 message"
+
+> At 45 s one more pod fails. It joins the group, but nothing is sent.
+quote a 201st pod fails and joins the already-notified group
+send P A "1 more" red
+then set g "group: 201 alerts"
+fill i 15/300
+then set i "15s"
+set o1 "45 s: new pod known, you are not told"
+
+> The group already sent, so the next send waits 5 min from the last one.
+quote group_interval (300s) since the last send expires -> update notification
+set i ""
+fill i 1/2
+then set i "2m30s"
+then fill i 1
+then set i "5m"
+
+> At 5 min 30 s the update goes out, and it names the new pod.
+quote t = 5m30s group_interval (300s)
+send A Y "+1 new pod" blue
+then set Y "2 messages"
+set o1 "new pod at 45 s, told at 5m30s"
+set i "0 s"
+fill i 0
+
+> Nothing new happens. Only 4 hours after that update is a reminder due.
+quote if each 15s rule evaluation sent a notification
+quote Four hours after the update is t = 4h05m30s.
+set r ""
+fill r 1/2
+then set r "2h"
+then fill r 1
+then set r "4h: due"
+
+> With exact 5 min ticks, the reminder waits for the next tick: 4h10m30s.
+quote With exact 5m ticks, the first eligible tick is t = 4h10m30s.
+set i ""
+fill i 1
+then set i "5m"
+then send A Y "still down" blue
+then set Y "3 messages"
+set i "0 s"
+fill i 0
+set r "0 s"
+fill r 0
+set o2 "sent at 30 s, 5m30s and 4h10m30s"

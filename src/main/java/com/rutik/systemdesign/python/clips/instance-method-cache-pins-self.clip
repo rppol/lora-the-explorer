@@ -1,0 +1,88 @@
+# @lru_cache on a method: why is no handler ever freed?
+writer python-z2
+page python/case_studies/design_a_memory_efficient_cache.md
+stage 3.6 44 10
+r1 value 1.26,4 blue hidden "request 1"
+r2 value 2.3,4 blue hidden "request 2"
+r3 value 3.34,4 blue hidden "request 3"
+r4 value 2.3,4 blue hidden "request 4"
+h1 value 1.26,15 teal hidden "handler 1"
+h2 value 2.3,15 teal hidden "handler 2"
+h3 value 3.34,15 teal hidden "handler 3"
+h4 value 2.3,15 teal hidden "handler 4"
+K cells 2.3,28 gold "_ _ _" side=100 tall=34 below "lru_cache, kept on the class"
+v1 value 1.26,19 purple hidden "result"
+v2 value 2.3,19 purple hidden "result"
+v3 value 3.34,19 purple hidden "result"
+v4 value 2.3,19 purple hidden "result"
+o text 2.3,38 ""
+o2 text 2.3,41 ""
+example 1 2 3 4 10 the example handlers and the argument
+
+> A request comes, and a new handler object is made to serve it.
+quote for a service creating a fresh handler per request
+show r1+h1
+then link r1 h1 "" blue
+
+> The handler calls its cached method. The key holds self, so a link to it.
+quote It caches on `(self, *args)`, so the cache holds a strong reference to
+then show v1
+then move v1 K[0]
+then hide v1
+set K[0] "(h1, 10)"
+then link K[0] h1 gold
+
+> The request ends and lets go. The cache still holds the handler: not freed.
+quote this pins every handler
+unlink r1 h1
+hide r1
+then paint h1 orange
+set o "orange: done, but not freed"
+
+> Each new request leaves one more handler behind.
+quote this pins every handler
+quote until `cache_clear()` or eviction
+show r2+h2
+then link r2 h2 "" blue
+then show v2
+then move v2 K[1]
+then hide v2
+set K[1] "(h2, 10)"
+then link K[1] h2 gold
+then unlink r2 h2
+hide r2
+paint h2 orange
+then show r3+h3
+then link r3 h3 "" blue
+then show v3
+then move v3 K[2]
+then hide v3
+set K[2] "(h3, 10)"
+then link K[2] h3 gold
+then unlink r3 h3
+hide r3
+paint h3 orange
+set o2 "only maxsize, through eviction, caps how many stay"
+
+> Start again with cached_property: the value is stored in the handler itself.
+quote `cached_property` for a single per-instance value
+unlink K[0] h1
+unlink K[1] h2
+unlink K[2] h3
+set o ""
+set o2 ""
+set K[0] ""
+set K[1] ""
+set K[2] ""
+hide h1+h2+h3
+then show r4+h4
+then link r4 h4 "" blue
+then show v4
+
+> The request ends, so the handler goes, and its value goes with it.
+quote cached_property` for a single per-instance value
+unlink r4 h4
+then hide r4
+then hide h4+v4
+then set o "handler 4 is freed, and its value with it"
+set o2 "before: 3 handlers pinned by the class cache"

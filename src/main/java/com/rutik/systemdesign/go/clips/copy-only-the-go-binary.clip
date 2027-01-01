@@ -1,0 +1,67 @@
+# Why ship only the Go binary in a container image?
+writer go-z1
+page go/build_deployment_and_supply_chain/build_deployment_and_supply_chain.md
+stage 3.6 5 100
+example 1 40 seconds of the pull, from one gigabyte over a link of two hundred megabits
+math 1000 * 8 / 200 = 40
+W cells 2.3,1 grey "go.mod source compiler" side=68 tall=36 below "build image golang:1.27, ~1 GB"
+S cells 2.3,2.9 green hidden "certs tzdata user _" side=62 tall=36
+bin value 2.3,2.05 blue hidden "app"
+sl text 2.3,3.45 hidden "distroless/static image, ~2 MB"
+bt text 3.35,2.05 hidden "one file"
+node server 0.9,4 h=34 "server" ""
+hack user 3.7,2.05 red hidden "attacker" ""
+t bar 2.4,4.75 orange w=190 0 "pull" "          "
+m text 2.3,5.35 ""
+
+> A Go build image holds the compiler, the tools and your source: about 1 GB.
+quote compiles in `golang:1.27` (~1 GB)
+quote The full build image: compiler, git, C toolchain, ~1 GB
+paint W[0..2] purple
+
+> The build turns the source into one file: the program.
+quote `go build` produces **one file**
+move bin 2.3,2.05
+show bin from W[1]
+then show bt
+expect 1 bin blue
+
+> Ship this whole image and the server pulls 1 GB. Attackers find the tools.
+quote Pulling 1 GB across a 200 Mbit/s node link takes ~40 s
+hide bin+bt
+move W 2.6,4
+then fill t 1
+then set t "~40 s"
+set m "on a 200 Mbit/s link"
+then show hack
+then send hack W "tools!" red
+then paint W[0..2] red
+
+> Start again. A nearly empty image: certificates, time zones, a user. About 2 MB.
+quote CA certs, tzdata, `/etc/passwd`, nonroot user: ~2 MB, no shell
+hide hack
+set t ""
+fill t 0
+set m ""
+move W 2.3,1
+paint W[0..2] purple
+then show S+sl
+
+> Only the program is copied over. The workshop stays behind.
+quote copies one binary into `gcr.io/distroless/static`
+show bin from W[1]
+then move bin S[3]
+then paint S[3] blue
+set sl "your image, 10 to 20 MB"
+expect 1 bin blue
+
+> The small image ships: 10 to 20 MB, pulled in under a second. No shell.
+quote ships **10–20 MB total**
+quote pulling 11 MB takes under a second
+dim W
+hide bin
+set S[3] "app"
+then move S 2.6,4
+then fill t 1/40
+then set t "under 1 s"
+set m "before: 1 GB, pulled in ~40 s"

@@ -159,6 +159,8 @@ Model must predict the middle given prefix and suffix
 
 Used by: CodeLLaMA, Starcoder, DeepSeek-Coder. Enables IDE completion features where the cursor is in the middle of existing code.
 
+<!-- clip suffix-moves-ahead-of-the-middle -->
+
 ### 4.4 Multi-Token Prediction (MTP)
 
 Instead of predicting only the next single token, the model predicts the next N tokens (typically N=4 in Meta's formulation). There are **two distinct designs, and interviews confuse them constantly**:

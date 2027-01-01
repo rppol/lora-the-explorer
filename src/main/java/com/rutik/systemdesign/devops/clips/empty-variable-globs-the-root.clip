@@ -1,0 +1,91 @@
+# The folder name is empty. What does this delete command delete?
+writer devops-z13
+page devops/shell_scripting_and_automation/shell_scripting_and_automation.md
+stage 3.6 4.25 100
+k text 2.3,0.65 "the script says: rm -rf $DIR/*"
+sh gear 0.9,1.45 blue h=28 "shell" ""
+cmd cells 2.65,1.45 grey "_" side=190 tall=32 below "the command, DIR filled in"
+v value 2.3,1.0 blue hidden "/tmp/build"
+top cells 2.3,2.65 grey "/bin /etc /home /tmp" side=62 tall=34 below "folders at the top of the disk"
+bd cells 3.25,3.35 blue "/tmp/build" side=110 tall=28
+lg text 0.55,3.75 left "red: deleted. green: safe"
+o1 text 0.55,3.98 left ""
+o2 text 0.55,4.18 left ""
+
+> DIR holds /tmp/build. The shell puts it into the path before rm starts.
+quote rm -rf $DIR/*
+show v
+then move v 2.65,1.45
+then set cmd[0] "rm -rf /tmp/build/*"
+hide v
+
+> So only what is in /tmp/build is deleted.
+quote rm -rf $DIR/*
+send top[3] bd "" red
+then paint bd red
+set bd[0] "emptied"
+expect 1 bd red
+
+> Today DIR is empty. The shell puts nothing there, and /* is left.
+quote accidentally empty (set, so set -u does NOT catch it)
+paint bd blue
+set bd[0] "/tmp/build"
+set cmd[0] "rm -rf /*"
+paint cmd[0] orange
+
+> The shell turns * into every folder at the top, and rm deletes them one by one.
+quote expands to "rm -rf /*" -> deletes root
+send cmd top[0] "" red
+then paint top[0] red
+then send cmd top[1] "" red
+then paint top[1] red
+then send cmd top[2] "" red
+then paint top[2] red
+then send cmd top[3] "" red
+then paint top[3] red
+set bd[0] "gone"
+paint bd red
+then set o1 "rm -rf $DIR/* with DIR empty, as root: the whole disk"
+expect 4 top red
+
+> Go back and quote it: “$DIR”. The quotes hold empty text, so /* is left again.
+quote quoting an empty value still yields "/*"
+paint top grey
+paint bd blue
+set bd[0] "/tmp/build"
+set k "the script says: rm -rf “$DIR”/*"
+set o1 "without quotes: the whole disk"
+then set cmd[0] "rm -rf /*"
+paint cmd[0] orange
+then send cmd top[0] "" red
+then paint top[0] red
+then send cmd top[1] "" red
+then paint top[1] red
+then send cmd top[2] "" red
+then paint top[2] red
+then send cmd top[3] "" red
+then paint top[3] red
+set bd[0] "gone"
+paint bd red
+expect 4 top red
+
+> Go back and write ${DIR:?}. The shell checks first: DIR is empty.
+quote `:?` aborts on unset OR empty, before rm ever runs
+paint top grey
+paint bd blue
+set bd[0] "/tmp/build"
+set k "the script says: rm -rf ${DIR:?}/*"
+set cmd[0] ""
+paint cmd[0] grey
+then send sh k "empty?" blue
+
+> The script stops with an error. The delete command never starts.
+quote Only `${DIR:?msg}`
+paint sh red
+set sh "stops"
+set cmd[0] "rm never runs"
+paint cmd[0] green
+then paint top[0..3] green
+paint bd green
+then set o2 "${DIR:?}: an error, and every folder stays"
+expect 4 top green

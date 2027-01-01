@@ -1,0 +1,69 @@
+# Ranking scores: one move, three answers
+writer ml-z10
+page ml/information_retrieval_and_search/information_retrieval_and_search.md
+stage 36 36 10
+example 1 2 3 4 5 the places in the list
+h text 1.1,1.4 left "place in the list, box: how good the result is"
+n1 text 6,4 "1"
+n2 text 12,4 "2"
+n3 text 18,4 "3"
+n4 text 24,4 "4"
+n5 text 30,4 "5"
+a cells 6,7 grey "0" side=36 tall=24
+b cells 12,7 grey "2" side=36 tall=24
+c cells 18,7 grey "3" side=36 tall=24
+d cells 24,7 grey "0" side=36 tall=24
+e cells 30,7 grey "1" side=36 tall=24
+w dot 6,10 orange hidden
+P bar 19,18 w=150 blue 0 "P@5" ""
+M bar 19,21 w=150 purple 0 "MRR" ""
+N bar 19,24 w=150 green 0 "NDCG@5" ""
+r text 1.1,28 left ""
+r2 text 1.1,30.4 left ""
+r3 text 1.1,32.8 left ""
+
+> 5 results, marked 0 to 3. Three are useful: P@5 is 3 of 5, 0.6.
+quote Returned order (rank 1..5), graded relevance 0-3:   [0, 2, 3, 0, 1]
+quote P@5 = 3 relevant / 5 = 0.600
+paint b[0] gold
+paint c[0] gold
+paint e[0] gold
+set r "gold: useful, mark 1 or more"
+then fill P 6/10
+then set P "0.600"
+
+> MRR looks only for the first useful result. It is at place 2: 1/2.
+quote first relevant is at rank 2  ->  RR = 1/2 = 0.500
+show w
+then move w 12,10
+then fill M 5/10
+then set M "0.500"
+
+> NDCG gives more for a better mark and a higher place: 0.615.
+quote NDCG@5 = 5.7796 / 9.3928 = 0.615
+hide w
+set r2 "NDCG: share of the best possible order"
+then fill N 615/1000
+then set N "0.615"
+
+> Mark 3 moves up to place 1. P@5 stays 0.6, MRR becomes 1, NDCG 0.946.
+quote Move the `rel=3` document from rank 3 up to rank 1
+quote `MRR` improves to `1.000` while `P@5` still does not move; `NDCG@5` jumps from `0.615` to `0.946`
+set r2 ""
+move c 18,13
+then move c 6,13
+then move b 18,7
+then move a 12,7
+then move c 6,7
+then set r "P@5 did not notice: same 3 of 5"
+fill M 1
+then set M "1.000"
+fill N 946/1000
+then set N "0.946"
+
+> NDCG is not 1: mark 2 and mark 1 still stand too low.
+quote It stays below `1.000` because the `rel=2` document sits at rank 3 and not at rank 2.
+paint b[0] orange
+paint e[0] orange
+set r2 "orange: marks 2 and 1 still stand too low"
+set r3 "before: P@5 0.600, MRR 0.500, NDCG 0.615"

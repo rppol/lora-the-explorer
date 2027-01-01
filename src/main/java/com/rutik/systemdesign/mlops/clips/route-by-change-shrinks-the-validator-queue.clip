@@ -1,0 +1,76 @@
+# Why does not every model change need a full review?
+writer mlops-z3
+page mlops/case_studies/design_an_ai_governance_and_model_inventory_platform.md
+stage 3.6 4.25 100
+C value 1.08,0.75 blue "825 changes"
+Q cells 2.95,0.75 grey "_ _ _ _ _" side=34 tall=28 below "line at the reviewers"
+R gear 0.95,1.95 purple hidden h=30 "router" ""
+a value 2.4,1.95 green hidden "summary lane"
+b value 2.4,2.75 gold hidden "partial lane"
+c value 2.4,3.55 red hidden "full lane"
+ha text 3.5,1.95 ""
+hb text 3.5,2.75 ""
+hc text 3.5,3.55 ""
+V value 2.45,1.9 red "full review: 160 h"
+x dot 0.95,0.75 gold hidden "team"
+t text 2.3,2.65 ""
+g text 2.3,4.1 ""
+
+> 825 changes a month. Each gets a full review: 160 hours if high risk.
+quote The router turns 825 medium- and high-tier changes a month
+quote 40 (medium), 160 (high)
+send C Q "" blue
+then paint Q[0..1] gold
+example 160 hours of one full review for a high risk system
+
+> Reviewers cannot keep up. The line only grows.
+quote A naive design does not slow down. It fails: the queue grows without bound
+send C Q "" blue
+then paint Q[2..4] red
+set t "the line keeps growing"
+
+> Teams then ship behind an "experiment" flag and walk past the reviewers.
+quote and teams start shipping behind "experiment" flags
+show x
+move x 0.95,2.7
+then move x 3.8,2.7
+set t "not reviewed"
+
+> Start again. A router looks at what changed before anyone reviews it.
+quote A change router that sends each bundle change to the cheapest sufficient review
+hide x+V
+set t ""
+paint Q grey
+show R
+send C R "825" blue
+
+> A new prompt inside agreed limits: a short summary, which a reviewer can veto.
+quote validator_summary | Validator reads a weekly digest of envelope changes
+quote can veto in 5 days
+show a
+then send R a "" green
+example 0 every lane starts at nothing
+
+> A change outside the limits: only that part is checked. A new base model: all.
+quote targeted | Validator checks only what left the envelope
+quote full | Full validation
+quote model.base_digest
+show b+c
+then send R b "" gold
+send R c "" red
+
+> Of 825 changes, 701 take the summary lane, 107 are partial and only 17 are full.
+quote "Envelope, validator summary" : 701
+quote "Targeted validation" : 107
+quote "Full validation" : 17
+math 701 + 107 + 17 = 825
+set a "summary: 701"
+set b "partial: 107"
+set c "full: 17"
+set ha "0.5 h"
+set hb "12 to 40 h"
+set hc "40 to 160 h"
+quote 0.5 per change
+quote 12 (medium), 40 (high)
+quote 40 (medium), 160 (high)
+set g "before: every change got a full review"

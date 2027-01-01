@@ -1,0 +1,70 @@
+# AWQ: scale an important weight up before rounding it
+writer llm-z19
+page llm/optimization_and_quantization/optimization_and_quantization.md
+example 0 1.4 the ends of the ruler in this picture
+math 0.62 * 2 = 1.24
+math 1.30 / 2 = 0.65
+example 0.186 0.557 0.063 values of the page, rounded to three places
+stage 3.6 34 10
+P plot 2.3,9 w=320 h=90 x=0..1.4 y=0..1 "" ""
+base curve P "0,0.4 1.3,0.4" grey
+m0 curve P "0,0.25 0,0.55" grey
+m1 curve P "0.186,0.25 0.186,0.55" grey
+m2 curve P "0.371,0.25 0.371,0.55" grey
+m3 curve P "0.557,0.25 0.557,0.55" grey
+m4 curve P "0.743,0.25 0.743,0.55" grey
+m5 curve P "0.929,0.25 0.929,0.55" grey
+m6 curve P "1.114,0.25 1.114,0.55" grey
+m7 curve P "1.3,0.25 1.3,0.55" grey
+n7 text P:1.3,0.1 "1.30"
+tv curve P "0.62,0.55 0.62,0.72" blue
+d dot P:0.62,0.4 gold ""
+l text P:0.557,0.9 ""
+tl text 2.3,15.5 "blue tick: the true value 0.62"
+in value 2.3,18.5 blue "input: untouched"
+e1 bar 2.7,22 red w=150 0 "error, as it is" ""
+e2 bar 2.7,25 green w=150 0 "error, scaled" ""
+k text 2.3,29 ""
+k2 text 2.3,31.5 ""
+
+> Weights are rounded to marks 0.186 apart. An important weight is 0.62.
+quote symmetric INT4 (scale = 1.30/7 = 0.18571
+quote One salient weight `w = 0.62`
+
+> It is rounded to the nearest mark, 0.557. The error is 0.063.
+quote w' = 3 × 0.18571 = 0.55714        error = -0.06286
+move d P:0.557,0.4
+then set l "0.557"
+fill e1 1
+then set e1 "0.063"
+
+> Go back. Double this weight first, and halve its input.
+quote scaled weight = 0.62 × 2 = 1.24
+move d P:0.62,0.4
+set l ""
+move l P:1.24,0.9
+then move d P:1.24,0.4
+then set l "1.24"
+set in "input: halved"
+
+> The same ruler rounds 1.24 to the mark 1.30.
+quote stored w' = 7 × 0.18571 = 1.30000
+move d P:1.3,0.4
+move l P:1.3,0.9
+then set l "1.30"
+
+> Dividing by 2 gives 0.65. The product with the input is meant to be the same.
+quote at inference divide by s: 1.30 / 2 = 0.65000
+quote the product is unchanged
+set l ""
+move d P:0.65,0.4
+move l P:0.65,0.9
+then set l "0.65"
+
+> The error is now 0.03 instead of 0.063, with no extra bits.
+quote Delta: 0.06286 -> 0.03000
+quote 2.1× lower error on the salient channel
+fill e2 0.48
+then set e2 "0.030"
+set k "AWQ: 2.1 times less error on this weight"
+set k2 "not for all: a higher group max coarsens the marks"

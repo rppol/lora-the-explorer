@@ -1,0 +1,73 @@
+# Reranker: a long document loses its tail in silence
+writer llm-z20
+page llm/rag_fundamentals/reranking.md
+example 1 2 3 the three windows
+example 100 850 the token size of one block and the start of the fix
+math 300 + 400 = 700
+math 600 + 300 = 900
+stage 3.6 40 10
+h text 2.3,2 "article: 900 tokens, each block is 100"
+a cells 2.3,7.5 grey "_ _ _ _ _ _ _ _ fix" side=32 tall=30
+w text 2.3,21.5 ""
+R value 2.3,17.5 purple "reranker: 512 max"
+art bar 2.65,26 blue w=150 0 "article" ""
+oth bar 2.65,29 gold w=150 0 "other text" ""
+k text 2.3,34 ""
+k2 text 2.3,37 ""
+
+> An article has 900 tokens. The fix the user needs is at the very end.
+quote A 900-token troubleshooting article whose actual fix is in the final
+paint a[8] green
+set w "the fix: tokens 850 to 900"
+
+> The reranker takes 512 tokens at most. The rest is cut off, with no error.
+quote BGE-reranker-large's 512-token limit
+send a[0..4] R
+then paint a[0..4] blue
+dim a[5..8]
+set w "blue: read. Dim: cut off, no error"
+
+> It never sees the fix. The score is near 0, and a shorter, wrong text wins.
+quote is scored as if it were irrelevant and loses to a shorter, wrong one
+fill art 0.04
+fill oth 0.5
+then set art "near 0"
+set oth "medium"
+paint oth red
+set k "wrong winner: the other text"
+
+> Start again. A window of 400 tokens slides over the article, 300 at a time.
+quote window: int = 400, stride: int = 300
+set k ""
+set w "window 1: tokens 0 to 400"
+fill art 0
+then set art ""
+paint oth gold
+show a[5..8]
+paint a[0..4] grey
+then paint a[0..3] gold
+
+> Window 1 scores low. Window 2 scores low too: no fix in them.
+quote so the answer span is caught by at least one window
+send a[0..3] R
+then fill art 0.04
+then set art "low"
+paint a[0..3] grey
+then paint a[3..6] gold
+set w "window 2: tokens 300 to 700"
+then send a[3..6] R
+
+> Window 3 holds the fix, so it scores high.
+quote spans = [doc_tokens[i:i + window] for i in range(0, len(doc_tokens), stride)]
+paint a[3..6] grey
+then paint a[6..8] gold
+set w "window 3: tokens 600 to 900"
+then send a[6..8] R
+then fill art 0.9
+then set art "high"
+paint art green
+
+> The best window is the article's score, so the article now beats the other.
+quote return max(scores)
+set k "article: max of low, low, high = high"
+set k2 "better still: cut long texts when you index"

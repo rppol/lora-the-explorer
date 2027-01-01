@@ -826,6 +826,8 @@ consumers, which for two consumers running at different paces over 250 million r
 reopens the exact memory problem this design exists to avoid; a single-pass side effect is
 almost always the better answer here.
 
+<!-- clip generator-is-empty-the-second-time -->
+
 ### War story 3 — a debug log statement holds a whole batch in memory
 
 **Scenario**: while debugging a data-quality issue, an engineer added a temporary log line

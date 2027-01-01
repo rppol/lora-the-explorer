@@ -1,0 +1,177 @@
+# Geoshards: pour the load of each map cell into a bucket
+writer hld-z7
+page hld/case_studies/design_tinder.md
+stage 3.6 44 10
+h text 2.3,2 "load of each map cell"
+m cells 2.3,14 grey "_ _ _ _|_ _ _ _|_ _ _ _|_ _ _ _" side=52 tall=52
+v00 text 1.33,4.2 "500"
+v01 text 1.89,4.2 "500"
+v02 text 2.45,4.2 "100"
+v03 text 3.01,4.2 "100"
+v10 text 1.33,9.8 "500"
+v11 text 1.89,9.8 "500"
+v12 text 2.45,9.8 "100"
+v13 text 3.01,9.8 "100"
+v20 text 1.33,15.4 "500"
+v21 text 1.89,15.4 "100"
+v22 text 2.45,15.4 "100"
+v23 text 3.01,15.4 "100"
+v30 text 1.33,21.0 "500"
+v31 text 1.89,21.0 "100"
+v32 text 2.45,21.0 "100"
+v33 text 3.01,21.0 "100"
+G plot 2.33,14 grey hidden w=224 h=224 x=0..4 y=0..4
+line curve G "0.5,3.5 1.5,3.5 1.5,2.5 0.5,2.5 0.5,1.5 0.5,0.5 1.5,0.5 1.5,1.5 2.5,1.5 2.5,0.5 3.5,0.5 3.5,1.5 3.5,2.5 2.5,2.5 2.5,3.5 3.5,3.5" teal hidden
+d dot G:0.5,3.5 green hidden
+b bar 2.2,27.5 green w=150 0 "bucket" "0 of 1,000"
+s1 bar 2.2,31 blue w=150 0 "shard 1" "0"
+s2 bar 2.2,33.5 purple w=150 0 "shard 2" "0"
+s3 bar 2.2,36 teal w=150 0 "shard 3" "0"
+s4 bar 2.2,38.5 gold w=150 0 "shard 4" "0"
+r text 2.3,41.5 ""
+r2 text 2.3,43.5 ""
+example 0 200 300 400 600 700 800 900 1000 500 100 1200 2000 4000 the loads of this drawing, made up
+example 1 2 3 4 6 10 16 the numbers of shards and cells in this drawing
+
+> A map in 16 cells. The 6 cells on the left are a city with many users.
+quote Give each cell a **load score**
+math 6 * 500 + 10 * 100 = 4000
+expect 16 m grey
+
+> The wrong way: 4 equal areas. The city shard gets 2,000, two others only 400.
+quote each covering a contiguous area with roughly equal load
+math 4 * 500 = 2000
+math 2 * 500 + 2 * 100 = 1200
+math 4 * 100 = 400
+paint m[0]+m[1]+m[4]+m[5] blue
+paint m[8]+m[9]+m[12]+m[13] purple
+paint m[2]+m[3]+m[6]+m[7] teal
+paint m[10]+m[11]+m[14]+m[15] gold
+then fill s1 1
+set s1 "2,000"
+paint s1 red
+fill s2 1200/2000
+set s2 "1,200"
+fill s3 400/2000
+set s3 "400"
+fill s4 400/2000
+set s4 "400"
+
+> Start again. One line runs through all cells, from neighbour to neighbour.
+quote Walk the cells in Hilbert-curve order (S2's cell ordering preserves locality)
+paint m[0..15] grey
+fill s1 0
+fill s2 0
+fill s3 0
+fill s4 0
+paint s1 blue
+set s1 "0"
+set s2 "0"
+set s3 "0"
+set s4 "0"
+then trace line
+
+> Each cell on the line pours its load into a bucket of 1,000.
+quote pour each cell's load into a "container"
+quote a 1,000 ml container filled with water proportional to each cell's load
+show d
+then paint m[0] blue
+fill b 500/1000
+set b "500 of 1,000"
+then move d G:1.5,3.5
+then paint m[1] blue
+fill b 1000/1000
+set b "1,000 of 1,000"
+
+> The next cell does not fit. Close the bucket: these 2 cells are shard 1.
+quote until the next cell would overflow it; then start a new geoshard
+then paint m[5] orange
+set r "next cell: 1,000 + 500 is too much"
+math 1000 + 500 = 1500
+then fill s1 1000/2000
+set s1 "1,000"
+then fill b 0
+set b "0 of 1,000"
+
+> In the city a bucket is full after 2 cells, again and again.
+quote pour each cell's load into a "container" until the next cell would overflow it
+set r ""
+then move d G:1.5,2.5
+then paint m[5] purple
+fill b 500/1000
+set b "500 of 1,000"
+then move d G:0.5,2.5
+then paint m[4] purple
+fill b 1000/1000
+set b "1,000 of 1,000"
+then fill s2 1000/2000
+set s2 "1,000"
+then fill b 0
+set b "0 of 1,000"
+then move d G:0.5,1.5
+then paint m[8] teal
+fill b 500/1000
+set b "500 of 1,000"
+then move d G:0.5,0.5
+then paint m[12] teal
+fill b 1000/1000
+set b "1,000 of 1,000"
+then fill s3 1000/2000
+set s3 "1,000"
+then fill b 0
+set b "0 of 1,000"
+
+> In the country a bucket takes 10 cells.
+quote pour each cell's load into a "container" until the next cell would overflow it
+then move d G:1.5,0.5
+then paint m[13] gold
+fill b 100/1000
+set b "100 of 1,000"
+then move d G:1.5,1.5
+then paint m[9] gold
+fill b 200/1000
+set b "200 of 1,000"
+then move d G:2.5,1.5
+then paint m[10] gold
+fill b 300/1000
+set b "300 of 1,000"
+then move d G:2.5,0.5
+then paint m[14] gold
+fill b 400/1000
+set b "400 of 1,000"
+then move d G:3.5,0.5
+then paint m[15] gold
+fill b 500/1000
+set b "500 of 1,000"
+then move d G:3.5,1.5
+then paint m[11] gold
+fill b 600/1000
+set b "600 of 1,000"
+then move d G:3.5,2.5
+then paint m[7] gold
+fill b 700/1000
+set b "700 of 1,000"
+then move d G:2.5,2.5
+then paint m[6] gold
+fill b 800/1000
+set b "800 of 1,000"
+then move d G:2.5,3.5
+then paint m[2] gold
+fill b 900/1000
+set b "900 of 1,000"
+then move d G:3.5,3.5
+then paint m[3] gold
+fill b 1000/1000
+set b "1,000 of 1,000"
+then fill s4 1000/2000
+set s4 "1,000"
+then fill b 0
+set b "0 of 1,000"
+expect 10 m gold
+
+> The shards differ in size, 2 or 10 cells, but each has a load of 1,000.
+quote Split the index into geoshards, each covering a contiguous area with roughly equal load
+hide d
+set r "same load, not same area"
+paint r green
+set r2 "equal areas: 2,000 against 400"

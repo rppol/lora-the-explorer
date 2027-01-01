@@ -1,0 +1,69 @@
+# Log a hash of the data, not only its path
+writer ml-z9
+page ml/experiment_tracking_and_versioning/experiment_tracking_and_versioning.md
+stage 36 40 10
+example 3 2 months later and the drop in percent
+example 1 2 3 4 5 6 7 8 rows in the file of the drawing
+example 1 7 the two short fingerprints, a1 and b7
+fh text 1.1,1.4 left "file: data.csv"
+f0 cells 5,5 blue "row1" side=42 tall=24
+f1 cells 10,5 blue "row2" side=42 tall=24
+f2 cells 15,5 blue "row3" side=42 tall=24
+f3 cells 20,5 blue "row4" side=42 tall=24
+n0 cells 25,5 purple hidden "new5" side=42 tall=24
+n1 cells 30,5 purple hidden "new6" side=42 tall=24
+run value 18,14 "training run"
+loh text 1.1,19.6 left "the run's log:"
+p text 1.1,22 left ""
+h text 1.1,24.4 left ""
+s1 text 1.1,26.8 left ""
+old cells 25,32 green hidden "row1 row2 row3 row4" side=42 tall=24
+oh text 1.1,29 left ""
+r text 1.1,36 left ""
+r2 text 1.1,38.4 left ""
+
+> A run reads a file and writes its path, the place of the file, into the log.
+quote Log a content hash or table version of the training data
+send f1 run "read"
+then set p "data: data.csv"
+set s1 "result: good"
+
+> Weeks later the file has new rows and old ones are gone. The path is the same.
+quote The dataset had been updated (new data added, some old data cleaned)
+hide f0+f1
+then show n0+n1
+set p "data: data.csv"
+
+> 3 months later the same training is 2% worse. People search the code.
+quote A team retrained the same model config 3 months later and got 2% lower accuracy.
+send f2 run "read"
+then set s1 "result: 2% lower"
+set r "2 weeks of search in the model code"
+
+> Start again. The run logs a hash of the rows and stores a copy under it.
+quote A run is reproducible only if its data is pinned.
+hide n0+n1
+then show f0+f1
+set r ""
+set s1 ""
+send f1 run "read"
+then set h "hash: a1"
+set s1 "result: good"
+set oh "stored copy under a1:"
+then show old from run
+
+> The rows change, the new run gets another hash. The cause shows at once.
+quote the same path can hold different data next week
+hide f0+f1
+then show n0+n1
+then send f2 run "read"
+then set h "hash then: a1, hash now: b7"
+set s1 "result: 2% lower"
+set r "the data changed, not the code"
+
+> Fetch the rows stored under a1, and the old result comes back.
+quote always log dataset version as a run parameter
+send old run "a1"
+then set h "hash: a1"
+set s1 "result: good again"
+set r "same path, other data: the hash shows it"

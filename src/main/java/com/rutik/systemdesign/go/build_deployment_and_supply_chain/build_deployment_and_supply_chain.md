@@ -22,6 +22,8 @@ That single decision cascades through every stage of a delivery pipeline:
   version and `-trimpath`, and `go version -m ./binary` reads the full module list and VCS
   revision back out of a shipped artifact with no side-channel metadata.
 
+<!-- clip copy-only-the-go-binary -->
+
 This module is about the judgment calls in that pipeline: what `CGO_ENABLED=0` costs you, which
 build flags are safe and which quietly break your 3am debugging, where the container-size ladder
 stops paying, and how a Go service's runtime knobs (`GOMEMLIMIT`, `GOMAXPROCS`) have to be

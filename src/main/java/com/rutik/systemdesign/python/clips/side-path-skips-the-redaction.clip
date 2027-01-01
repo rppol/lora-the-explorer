@@ -1,0 +1,90 @@
+# Redaction in the formatter: which reader still sees the card number?
+writer python-z2
+page python/case_studies/design_a_high_throughput_logging_pipeline.md
+stage 3.6 48 10
+F cells 1.5,9 teal hidden "filter" side=120 tall=34
+Qu cells 1.5,18 grey "_" side=140 tall=34 "logging queue"
+Q2 cells 3.4,18 purple hidden "_" side=120 tall=34 "second queue"
+fm cells 1.15,27 blue "formatter" side=120 tall=34
+db cells 3.45,27 purple hidden "debug_tool" side=120 tall=34
+A cells 1.15,37 grey "_" side=120 tall=34 below "log file"
+Bf cells 3.45,37 grey "_" side=120 tall=34 below "scratch file"
+rec value 1.5,3.5 blue hidden "card 4111"
+m value fm[0] green hidden "card ****"
+rec2 value 1.5,18 blue hidden "card 4111"
+raw value db[0] red hidden "card 4111"
+new value 1.5,3.5 blue hidden "card 4111"
+cov value 1.5,18 green hidden "card ****"
+c1 value 1.5,18 green hidden "card ****"
+c2 value 1.5,18 green hidden "card ****"
+o text 2.3,44 ""
+o2 text 2.3,46.5 ""
+example 4111 the example card number
+
+> A log record with a card number goes into the logging queue.
+quote several containing card numbers
+quote any field named
+show rec
+then move rec 1.5,18
+
+> On the normal way the formatter covers the number, then the file gets ****.
+quote was masked before serialization
+move rec fm[0]
+then hide rec
+show m
+then move m A[0]
+then hide m
+set A[0] "card ****"
+paint A green
+
+> Someone adds a debug tool that reads raw records from a second queue.
+quote read raw `LogRecord` objects off a
+show Q2+db
+
+> The same record goes that way, past the formatter, in full.
+quote it protects the *rendered string*, not the `LogRecord`
+show rec2
+then move rec2 Q2[0]
+then move rec2 db[0]
+then hide rec2
+show raw
+then move raw Bf[0]
+then hide raw
+set Bf[0] "card 4111"
+paint Bf red
+set o "the formatter never saw this copy"
+
+> Start again with a filter on the QueueHandler, before the two ways split.
+quote implement redaction as a `logging.Filter` attached to the `QueueHandler`
+set A[0] ""
+set Bf[0] ""
+paint A grey
+paint Bf grey
+set o ""
+then show F
+then show new
+then move new F[0]
+then hide new
+show cov
+
+> The filter covers the record itself, so every later reader gets the covered one.
+quote a `Filter` runs against the `LogRecord` itself
+then show c1+c2
+hide cov
+then move c1 fm[0]
+move c2 Q2[0]
+then move c2 db[0]
+then move c1 A[0]
+move c2 Bf[0]
+then hide c1+c2
+set A[0] "card ****"
+set Bf[0] "card ****"
+paint A green
+paint Bf green
+
+> Both ways now carry ****. Redact the record, not the rendered text.
+quote only ever sees the already-redacted version
+set o "one filter covers both readers"
+set o2 "before: the scratch file held the card number"
+expect 1 A green
+expect 1 Bf green

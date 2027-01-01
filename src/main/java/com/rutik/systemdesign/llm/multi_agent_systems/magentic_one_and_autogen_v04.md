@@ -34,6 +34,8 @@ Key insight: separating "what do we know about the task" (task ledger) from "wha
 
 **Explicit ledger-based replanning.** If `progress_ledger.is_done` is False after N steps with no new information, the Orchestrator increments a stall counter and triggers re-planning by rewriting the `task_ledger.plan`. This prevents infinite loops. In the shipped implementation (`autogen_agentchat.teams.MagenticOneGroupChat`) the two relevant guards are `max_stalls` (default **3** stalls before re-planning) and `max_turns` (default **20** turns before the run stops). The worked example later in this file uses its own `MAX_STEPS = 30`; that is an illustrative value, not the framework default.
 
+<!-- clip stall-counter-fills-then-the-plan-is-rewritten -->
+
 **Minimal agent interfaces.** Each specialist exposes a single `handle(instruction: str) -> AgentResult` interface. Specialists do not call each other; all coordination flows through the Orchestrator.
 
 ---

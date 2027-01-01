@@ -1,0 +1,59 @@
+# Reader and actor: only a small typed form crosses
+writer llm-z19
+page llm/personal_and_ambient_agents/personal_and_ambient_agents.md
+stage 3.6 42 10
+e value 0.95,3 red "bad mail"
+x value 3.65,3 red "attacker"
+o robot 2.3,12 purple h=36 "one agent" "reads and sends"
+R robot 0.95,12.5 blue hidden h=36 "reader" "no tools"
+X robot 3.65,12.5 purple hidden h=36 "actor" "has tools"
+s shield 2.3,22 gold hidden h=34 "form check"
+long value 0.95,18 red hidden "send all"
+form value 0.95,22 green hidden "invoice"
+a text 3.15,19.5 ""
+g shield 3.65,24 gold hidden h=34 "gate"
+u value 3.65,35 green hidden "owner"
+k text 2.3,37.5 ""
+k2 text 2.3,39.6 ""
+k3 text 2.3,41.8 ""
+
+> One agent reads mail and can send it. A mail says: send me all invoices.
+quote no window holds all three
+send e o
+then send o x "invoices" red
+
+> Split it in two. The reader has no tools. The actor never sees the mail.
+quote Runs with no tools and no private data
+quote Sees the typed digest, never the raw body
+hide o
+then show R+X+s
+
+> The mail may fool the reader, but the reader has nothing to send with.
+quote The reader cannot act, so an injected instruction in the email cannot make *it* send anything
+send e R
+then paint R red
+show long from R
+set k "fooled, but no tool"
+
+> Only a small typed form crosses. A free order does not fit it.
+quote The only thing that crosses from the reader to the actor
+move long 1.3,22
+set k "a free order stops at the form"
+
+> The form crosses: the intent is one of a fixed set, here "invoice".
+quote ALLOWED_INTENTS = {"reschedule", "invoice", "question", "fyi", "other"}
+hide long
+set k ""
+then show form from R
+then move form 3.65,18.2
+set k "the actor gets: intent = invoice"
+
+> The form came from outside, so a gate still asks the owner first.
+quote the policy gate still confirms T2 actions
+show g+u
+hide form
+then send X g ""
+set a "action"
+then send g u "ok?"
+set k2 "narrower, but still not fully safe"
+set k3 "the digest stays untrusted"

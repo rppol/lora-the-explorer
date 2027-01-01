@@ -1,0 +1,103 @@
+# A test that waits for all cannot see streaming
+writer fastapi-z3
+page fastapi/testing_fastapi/testing_fastapi.md
+stage 3.6 46 10
+A server 1.25,5 green h=30 "app A" "sends each"
+Bs server 3.35,5 orange h=30 "app B" "sends at end"
+a cells 1.38,21 teal "_ _ _ _ _" side=26 tall=28 below "test got from A"
+b cells 3.22,21 teal "_ _ _ _ _" side=26 tall=28 below "test got from B"
+H cells 1.38,14 grey hidden "_ _ _ _ _" side=26 tall=28 "get() holds"
+w1 cells 1.38,11 teal hidden "1" side=26 tall=28
+w2 cells 1.38,11 teal hidden "2" side=26 tall=28
+w3 cells 1.38,11 teal hidden "3" side=26 tall=28
+w4 cells 1.38,11 teal hidden "4" side=26 tall=28
+w5 cells 1.38,11 teal hidden "5" side=26 tall=28
+at text 1.25,29 ""
+bt text 3.35,29 ""
+n text 2.3,35 ""
+m text 2.3,39 ""
+o text 2.3,43 ""
+example 0 no piece seen yet
+example 1 2 3 4 5 the five words of this example
+
+> Two apps send five words. A sends each when ready. B sends all at the end.
+quote an endpoint that yields everything in one chunk at the end
+set n "words are shown as 1 to 5"
+
+> A test with get() waits for the end, and gets the whole answer at once.
+quote `get()` reads the body to completion
+set n ""
+set at "get()"
+set bt "get()"
+show H
+then show w1
+then move w1 0.78,14
+then show w2
+then move w2 1.08,14
+then show w3
+then move w3 1.38,14
+then show w4
+then move w4 1.68,14
+then show w5
+then move w5 1.98,14
+then move w1 0.78,21
+move w2 1.08,21
+move w3 1.38,21
+move w4 1.68,21
+move w5 1.98,21
+send Bs b "all 5" teal
+then set b[0] "1"
+set b[1] "2"
+set b[2] "3"
+set b[3] "4"
+set b[4] "5"
+set n "A: held by get(), then handed over at once"
+
+> Both boxes hold the same five words, so both tests pass.
+quote passes identically
+set at "passes"
+set bt "passes"
+paint at green
+paint bt green
+set n ""
+set m "B's user saw an empty screen until the end"
+
+> Start again with stream(): the test sees each piece as it arrives.
+quote Use `client.stream(...)` rather than `client.get(...)`
+set m ""
+hide w1+w2+w3+w4+w5+H
+set b[0..4] ""
+set at "0 pieces"
+set bt "0 pieces"
+paint at blue
+paint bt blue
+then send A a[0] "1" green
+then set a[0] "1"
+set at "1 piece"
+set m "A: word 1 is here, the end is not"
+then send A a[1] "2" green
+then set a[1] "2"
+set at "2 pieces"
+
+> From B nothing comes until the end, then one piece. A test on pieces fails.
+quote Test the **chunk boundaries**
+set m ""
+then send A a[2] "3" green
+then set a[2] "3"
+set at "3 pieces"
+then send A a[3] "4" green
+then set a[3] "4"
+set at "4 pieces"
+then send A a[4] "5" green
+then set a[4] "5"
+set at "5 pieces: passes"
+then paint at green
+then send Bs b "all 5" orange
+then set b[0] "1"
+set b[1] "2"
+set b[2] "3"
+set b[3] "4"
+set b[4] "5"
+set bt "1 piece: fails"
+paint bt red
+then set n "check the pieces, not only the text"

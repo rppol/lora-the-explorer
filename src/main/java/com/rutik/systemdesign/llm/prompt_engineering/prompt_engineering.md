@@ -479,6 +479,8 @@ The nucleus size is what makes top-p adaptive: the same `p = 0.9` kept 2 tokens 
 
 During generation the prefix changes after each draw, so the example does not give a per-response probability. Top-p removes the tail of the distribution for each prefix before sampling.
 
+<!-- clip rare-token-gets-drawn-in-a-long-answer -->
+
 ### Prompt Token Limits and Context Management
 
 ```
@@ -582,6 +584,8 @@ appended. Two models can accept identical messages and see completely different 
 Serve a model with the wrong template and quality collapses in a way that looks like a bad prompt,
 because nothing errors: you get fluent, confidently worse output. Always take the template from the
 model's own tokenizer rather than hard-coding one that worked for the previous model.
+
+<!-- clip same-messages-two-token-strings -->
 
 **Role semantics are not uniform.** Some models treat the system prompt as strongly privileged and
 hard to override; others weight it barely above a user turn. A prompt whose safety rules live only
@@ -874,6 +878,8 @@ def analyze_financial(statement: str) -> dict:
     )
     return json.loads(structured_resp.content[0].text)
 ```
+
+<!-- clip quote-inside-the-reasoning-breaks-the-json -->
 
 **Additional interview Q&As:**
 

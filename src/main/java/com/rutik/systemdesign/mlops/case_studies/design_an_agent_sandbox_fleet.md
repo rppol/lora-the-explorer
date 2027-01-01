@@ -487,6 +487,8 @@ NetworkPolicy cannot name a hostname, so the FQDN allowlist lives in the proxy, 
 cluster-wide FQDN-aware policy is the alternative the module lists. The policy must exist before
 the first pool member starts, because a pod that no policy selects is open.
 
+<!-- clip one-sandbox-names-another-session -->
+
 **The broken proxy.** The first version of the broker trusted a session header, because it was
 the easiest thing for the sandbox to send:
 

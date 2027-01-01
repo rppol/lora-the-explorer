@@ -1,0 +1,71 @@
+# Model tarball: why do equal weights get a new digest?
+writer mlops-z2
+page mlops/artifact_versioning_and_lineage/artifact_versioning_and_lineage.md
+stage 3.6 4.5 100
+example 1 2 3 the files of the drawing
+fl cells 1.3,1.2 grey "f1 f2 f3" side=40 tall=30 "the same weights"
+tm text 1.3,1.75 "times: Monday"
+T gear 2.9,1.2 purple h=34 "tar"
+id value 2.9,2.4 gold hidden "ID: a1"
+N server 1.1,3.2 blue h=34 "node"
+has value 2.5,3.2 grey "cache: empty"
+o text 2.3,3.9 ""
+o2 text 2.3,4.25 ""
+
+> 3 weight files are packed into one tar file, and the tar gets an ID: its hash.
+quote `tar` records mtimes, uid and file order
+send fl T "pack" blue
+then show id from T
+
+> tar also stores the time of each file. A node loads 140 GB and keeps this ID.
+quote A model cache keyed on the sha256 of a `.tgz` missed every time
+quote full 140 GB download on every node scale-up
+send id N "140 GB" gold
+then set has "cache: a1"
+paint has gold
+
+> On Tuesday the same weights are packed again. Only the times differ.
+quote each build stamped new mtimes
+hide id
+set tm "times: Tuesday"
+paint tm gold
+then send fl T "pack" blue
+then set id "ID: b2"
+show id from T
+
+> The node looks for ID b2, finds only a1, and loads all 140 GB again.
+quote missed every time
+send N has "b2?" gold
+then paint has red
+send has N "no" red
+then send T N "140 GB" red
+set o "same weights, new ID, full download"
+
+> Start again. One fix: hash each file, then hash the list of those hashes.
+quote per-file digests with a Merkle root
+set o ""
+hide id
+set tm "times: not used"
+paint tm grey
+paint has grey
+set has "cache: empty"
+name T "hash list"
+then send fl T "hashes" blue
+then set id "ID: c3"
+show id from T
+send id N "140 GB" gold
+then set has "cache: c3"
+paint has green
+
+> Pack again: the files have the same hashes, so the ID is the same.
+quote Hash the files, then archive.
+hide id
+then send fl T "hashes" blue
+then show id from T
+
+> The node finds c3 in its cache. Nothing is loaded.
+quote per-file digests with a Merkle root
+send N has "c3?" gold
+then send has N "found" green
+set o "hash the files: same weights, same ID"
+set o2 "hash a tar: new ID at each build"

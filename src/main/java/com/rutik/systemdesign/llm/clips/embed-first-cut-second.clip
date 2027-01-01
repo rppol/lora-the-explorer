@@ -1,0 +1,70 @@
+# Late chunking: embed the whole text first, cut after
+writer llm-z20
+page llm/rag_fundamentals/chunking_strategies.md
+example 0 10 the grid of the map
+example 1 2 the two pieces of the example
+stage 3.6 44 10
+s1 value 1.3,4 blue "Berlin is the capital."
+s2 value 3.4,4 purple "The city is big."
+M value 2.3,13 gold "embedding model"
+P plot 2.3,31 w=320 h=150 x=0..10 y=0..10 "" ""
+area curve P "4.6,7 4.3,8.1 3.5,8.9 2.5,9.2 1.5,8.9 0.7,8.1 0.4,7 0.7,5.9 1.5,5.1 2.5,4.8 3.5,5.1 4.3,5.9 4.6,7" green hidden
+p1 dot P:1.6,7.6 blue hidden
+far dot P:8,2.5 purple hidden
+near dot P:3.4,6 purple hidden
+q dot P:2.5,7 green hidden
+bd dot 2.15,4 blue hidden
+l1 text P:1.05,7.6 "1" hidden
+lf text P:8,3.5 "2" hidden
+ln text P:3.85,6 "2" hidden
+k text 2.3,41 ""
+
+> Two sentences. The second says "the city" and does not name it.
+quote each chunk is embedded in isolation
+set k "sentence 2 alone: which city?"
+
+> The usual way cuts first. Each piece goes alone into the model.
+quote standard chunking where each chunk is embedded in isolation
+set k ""
+send s1 M
+then show p1+l1
+then send s2 M
+then show far+lf
+
+> Alone, piece 2 has no city. Its point on the map lies far from Berlin.
+quote without awareness of the surrounding document
+set k "map: near points mean alike"
+
+> A question about Berlin looks nearby. It finds piece 1 and misses piece 2.
+quote each chunk must be understood in the context of the whole document
+set k "green dot: the question. Circle: what it finds"
+show q
+then trace area
+
+> Start again. The whole text goes through the model, both sentences at once.
+quote Late chunking embeds the entire document first
+set k ""
+hide p1+l1+far+lf+q+area
+then send s1+s2 M
+
+> Inside, each word looks at all others, so "the city" takes in Berlin.
+quote because the attention mechanism saw the full document before the split
+show bd
+then move bd 2.6,4
+then paint s2 blue
+hide bd
+set k "sentence 2 now carries Berlin"
+
+> Only now cut. Each piece's token vectors are joined into one point.
+quote then splits the resulting embedding sequence into chunk-sized windows
+set k ""
+show p1 from M
+then show l1
+show near from M
+then show ln
+
+> Piece 2 now lies near Berlin, and the question finds both.
+quote each chunk embedding retains global document context
+show q
+then trace area
+set k "embed the whole text first, cut after"

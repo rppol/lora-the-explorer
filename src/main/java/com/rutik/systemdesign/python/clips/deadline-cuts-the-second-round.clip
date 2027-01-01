@@ -1,0 +1,120 @@
+# A 2 s deadline: how many of 10 calls finish?
+writer python-z1
+page python/asyncio_and_event_loop/asyncio_and_event_loop.md
+stage 3.6 48 10
+tb bar 2.3,3 gold w=170 0 "time" "0.0 s"
+td text 2.3,6 "full bar: the 2 s deadline"
+W cells 2.3,11 grey "1 2 3 4 5 6 7 8 9 10" side=30 tall=28 below "URLs waiting"
+p1 bar 2.3,20 blue w=170 0 "permit 1" ""
+p2 bar 2.3,24 blue w=170 0 "permit 2" ""
+p3 bar 2.3,28 blue w=170 0 "permit 3" ""
+R cells 2.3,36 grey "_ _ _" side=46 tall=30 below "results kept"
+k text 2.3,43 "full permit bar: one call done"
+o text 2.3,46 ""
+t1 value W[0] blue hidden "1"
+t2 value W[1] blue hidden "2"
+t3 value W[2] blue hidden "3"
+t4 value W[3] blue hidden "4"
+t5 value W[4] blue hidden "5"
+t6 value W[5] blue hidden "6"
+c1 value 1.5,16.5 red hidden "cancel"
+c2 value 2.3,16.5 red hidden "cancel"
+c3 value 3.1,16.5 red hidden "cancel"
+c4 value 3.32,16.5 red hidden "cancel"
+r1 value p1 green hidden "1"
+r2 value p2 green hidden "2"
+r3 value p3 green hidden "3"
+math 10 - 3 - 3 = 4
+math 2 * 1.1 = 2.2
+example 0 the clock and the bars start empty
+example 1 2 3 4 5 6 7 8 9 the numbers of the ten URLs
+
+> Ten URLs wait. A semaphore gives 3 permits, and the deadline is 2 s.
+quote max_concurrent: int = 3
+quote overall_timeout: float = 2.0
+set o ""
+
+> Three calls go in. Each takes about 1.1 s, not 1.0 s.
+quote L with network time          1.0 s of delay + ~0.1 s =  ~1.1 s
+show t1
+set W[0] ""
+show t2
+set W[1] ""
+show t3
+set W[2] ""
+then move t1 p1
+move t2 p2
+move t3 p3
+then hide t1
+hide t2
+hide t3
+set p1 "URL 1"
+set p2 "URL 2"
+set p3 "URL 3"
+then fill p1 1
+fill p2 1
+fill p3 1
+fill tb 11/20
+then set tb "1.1 s"
+
+> Three results are kept, and the next three calls take the permits.
+quote results returned             1 round x 3 permits   =  3 of 10 FetchResults
+show r1+r2+r3
+then move r1 R[0]
+move r2 R[1]
+move r3 R[2]
+then hide r1+r2+r3
+set R[0] "1"
+set R[1] "2"
+set R[2] "3"
+paint R green
+set p1 ""
+set p2 ""
+set p3 ""
+fill p1 0
+fill p2 0
+fill p3 0
+then show t4
+set W[3] ""
+show t5
+set W[4] ""
+show t6
+set W[5] ""
+then move t4 p1
+move t5 p2
+move t6 p3
+then hide t4
+hide t5
+hide t6
+set p1 "URL 4"
+set p2 "URL 5"
+set p3 "URL 6"
+
+> At 2 s the deadline ends. Round 2 would need about 2.2 s, so it is not done.
+quote rounds completed in 2 s      1  (round 2 would end at ~2.2 s)
+fill tb 1
+fill p1 9/11
+fill p2 9/11
+fill p3 9/11
+then set tb "2.0 s"
+paint tb red
+
+> The TaskGroup cancels the 3 calls in flight and the 4 that still wait.
+quote the TaskGroup cancels the other 7: 3 in flight, 4 that still wait for a permit
+show c1+c2+c3+c4
+then move c1 p1
+move c2 p2
+move c3 p3
+move c4 W[7]
+then paint p1+p2+p3 red
+paint W[6..9] red
+set p1 "URL 4 cut"
+set p2 "URL 5 cut"
+set p3 "URL 6 cut"
+then hide c1+c2+c3+c4
+
+> So 3 of 10 results stay. That extra 0.1 s per call cost a whole round.
+quote results returned             1 round x 3 permits   =  3 of 10 FetchResults
+set o "3 of 10 kept. 3 cut in flight, 4 never started"
+expect 3 R green
+expect 4 W red

@@ -224,6 +224,8 @@ Handled with:
             log.error("Connection error: %s", e)
 ```
 
+<!-- clip error-group-splits-by-type -->
+
 ### Cancellation Propagation Tree
 
 ```mermaid
@@ -435,6 +437,8 @@ async def main() -> None:
 ### 6.5 Fan-out with Early Termination
 
 Use case: search across multiple backends; return as soon as any one succeeds.
+
+<!-- clip first-answer-cancels-the-rest -->
 
 On 3.15, `TaskGroup.cancel()` is the supported early exit. It cancels every unfinished child and
 the group body, and the `async with` block exits normally, with no `CancelledError` and no

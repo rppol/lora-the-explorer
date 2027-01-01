@@ -1,0 +1,75 @@
+# NCCL: why does a training job run slowly with no error?
+writer mlops-z2
+page mlops/ai_networking_and_storage_fabric/ai_networking_and_storage_fabric.md
+stage 3.6 4.7 100
+example 0.1 1 the drawn throughput, ten parts in one
+G pod 1.05,2.45 blue h=40 "pod, 8 GPUs"
+R server 3.6,2.45 blue h=40 "other node"
+fa value 0.9,0.95 grey "fast card"
+fb value 3.6,0.95 grey "fast card"
+ea value 0.9,3.9 grey "eth0"
+eb value 3.6,3.9 grey "eth0"
+link fa fb "fast road, RDMA"
+link ea eb "slow road, TCP"
+dev value 2.3,2.45 grey hidden "no card"
+ask value 2.3,1.8 blue hidden "asks: 8 GPUs, no card"
+lg value 2.3,3.2 grey hidden "INFO log: uses RDMA"
+tp bar 2.4,4.55 green w=150 0 "speed" ""
+dim fa
+o text 2.3,1.6 ""
+o2 text 2.3,2.05 ""
+
+> A pod has GPUs. To reach other nodes there is a fast road and a slow one.
+quote NCCL chose `NET/Socket` on `eth0`, the pod
+quote nvidia.com/gpu: 8
+set o "fast: a network card made for GPU data"
+
+> This pod asks for GPUs, but not for the fast network card.
+quote Broken: pod has the GPU but no RDMA device and no secondary network
+set o ""
+show ask from G
+
+> NCCL, the library that moves GPU data, looks for the card and finds none.
+quote The container saw no `/dev/infiniband` devices
+hide ask
+show dev
+paint dev red
+then send G dev "look" blue
+then send dev G "none" red
+
+> So it takes the slow road without a word. Blocks crawl, and the GPUs wait.
+quote so NCCL chose `NET/Socket` on `eth0`
+send G ea "data" orange
+then send ea eb "" orange
+then send eb R "data" orange
+then fill tp 0.1
+then set tp "90% lower"
+paint tp orange
+
+> Training goes on, just slowly. The log level WARN hides the choice.
+quote `WARN` hid the choice.
+set o "no error, only 90% less throughput"
+set lg "WARN log: empty"
+show lg
+quote Throughput dropped by 90% and no error
+
+> Start again. One fix: the pod also asks for the fast card and logs at INFO.
+quote The fix requests the RDMA resource
+set o ""
+hide dev
+set lg "INFO log: empty"
+set tp ""
+fill tp 0
+then show fa
+
+> Now the blocks take the fast road, and the GPUs hardly wait.
+quote logs at `INFO` until the run is
+send G fa "data" green
+then send fa fb "" green
+then send fb R "data" green
+then fill tp 1
+then set tp "full"
+paint tp green
+set lg "INFO log: uses RDMA"
+set o "ask for the card, then check the log"
+set o2 "before: 90% lower"

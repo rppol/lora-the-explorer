@@ -577,6 +577,8 @@ a moving one.
 
 <!-- clip envelope-baseline-walks-with-each-release -->
 
+<!-- clip route-by-change-shrinks-the-validator-queue -->
+
 | Route | Who acts | Validator hours | Ships |
 |---|---|---|---|
 | `gates_only` | Nobody; gates decide | 0 | On gate pass |

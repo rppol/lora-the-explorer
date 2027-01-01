@@ -1,0 +1,121 @@
+# Integrated Gradients: a black start hides black pixels
+writer ml-z10
+page ml/interpretability_and_explainability/interpretability_and_explainability.md
+stage 36 36 10
+example 0 2 4 6 8 brightness of a pixel in this drawing, 0 is black
+ls text 1.1,2.6 left hidden "start picture: black"
+S cells 18,5.4 grey hidden "0 0 0 0 0 0" side=34 tall=24
+lw text 1.1,10.6 left hidden "on the way from start to photo"
+W cells 18,13.4 blue hidden "0 0 0 0 0 0" side=34 tall=24
+lp text 1.1,18.6 left "photo: the dark spot is the tumor (0 = black)"
+P cells 18,21.4 blue "8 8 0 0 8 8" side=34 tall=24
+m value 18,31 purple "model"
+lc text 1.1,26.6 left hidden "can this pixel get credit?"
+C cells 18,29.4 grey hidden "_ _ _ _ _ _" side=34 tall=24
+r text 1.1,33.6 left ""
+
+> A model says "tumor" for this photo. Which pixels made it say so?
+quote a model that detects a dark tumor on a dark background
+paint P[2] purple
+paint P[3] purple
+then send P m "photo"
+then set m "tumor"
+
+> The method starts at a black picture and turns it slowly into the photo.
+quote integrating gradients along the straight-line path from a baseline x' to the input x
+hide m
+show ls+S+lw+W
+paint W[2] purple
+paint W[3] purple
+then set W[0] "4"
+set W[1] "4"
+set W[2] "0"
+set W[3] "0"
+set W[4] "4"
+set W[5] "4"
+then set W[0] "8"
+set W[1] "8"
+set W[2] "0"
+set W[3] "0"
+set W[4] "8"
+set W[5] "8"
+
+> A bright pixel walks a long way from 0 to 8, so it can get credit.
+quote IG_i(x) = (x_i - x'_i) * integral
+show lc+C
+then set C[0] "yes"
+set C[1] "yes"
+set C[2] ""
+set C[3] ""
+set C[4] "yes"
+set C[5] "yes"
+paint C[0] green
+paint C[1] green
+paint C[4] green
+paint C[5] green
+set r "credit = way walked x how the model reacts"
+
+> The black pixels do not move: 0 to 0. Their credit is 0, tumor or not.
+quote An all-zeros (black) baseline for an image model assigns zero attribution to every black pixel
+set C[2] "0"
+set C[3] "0"
+paint C[2] red
+paint C[3] red
+set r "way walked 0, so 0 times anything = 0"
+
+> Start again from a blurred copy of the photo, drawn here as grey.
+quote use a blurred-input or mean baseline
+set r ""
+set ls "start picture: blurred, grey"
+set C[0] ""
+set C[1] ""
+set C[2] ""
+set C[3] ""
+set C[4] ""
+set C[5] ""
+paint C[0] grey
+paint C[1] grey
+paint C[2] grey
+paint C[3] grey
+paint C[4] grey
+paint C[5] grey
+set S[0] "4"
+set S[1] "4"
+set S[2] "4"
+set S[3] "4"
+set S[4] "4"
+set S[5] "4"
+set W[0] "4"
+set W[1] "4"
+set W[2] "4"
+set W[3] "4"
+set W[4] "4"
+set W[5] "4"
+
+> Now the tumor pixels walk from 4 to 0, so they can get their credit.
+quote use a blurred-input or mean baseline
+set W[0] "6"
+set W[1] "6"
+set W[2] "2"
+set W[3] "2"
+set W[4] "6"
+set W[5] "6"
+then set W[0] "8"
+set W[1] "8"
+set W[2] "0"
+set W[3] "0"
+set W[4] "8"
+set W[5] "8"
+then set C[0] "yes"
+set C[1] "yes"
+set C[2] "yes"
+set C[3] "yes"
+set C[4] "yes"
+set C[5] "yes"
+paint C[0] green
+paint C[1] green
+paint C[2] green
+paint C[3] green
+paint C[4] green
+paint C[5] green
+then set r "black start: 0. blurred start: credit can show"

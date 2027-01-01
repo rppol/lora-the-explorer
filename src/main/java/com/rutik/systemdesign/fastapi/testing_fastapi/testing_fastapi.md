@@ -461,6 +461,8 @@ Breaking out of the `iter_lines()` loop therefore exercises the client-disconnec
 the code most likely to leak: the generator's `finally` should release whatever it acquired, and
 a test that always drains the stream to the end will never catch a leak there.
 
+<!-- clip whole-body-read-passes-a-stream-that-never-streams -->
+
 Do not use `httpx.AsyncClient` over `ASGITransport` for this. httpx's `ASGITransport` (0.28 and 0.29) waits
 for the app to complete and collects the whole body before returning, so an endless SSE endpoint
 hangs the test and nothing is ever cancelled.

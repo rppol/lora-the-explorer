@@ -1,0 +1,120 @@
+# Sampling: a 3% word still comes up over many draws
+writer llm-z20
+page llm/prompt_engineering/prompt_engineering.md
+example 1 2 3 4 40 the draws counted in this picture
+example 10 20 30 the draws counted on the way to forty
+example 0 the counter starts at nothing
+example 64.4 23.7 8.7 the shares of the page in percent
+example 66.5 24.5 9 the kept shares of the page in percent
+math 0.644 + 0.237 = 0.881
+math 0.881 + 0.087 = 0.968
+stage 3.6 35 10
+D value 2.3,3 grey "next word?"
+great bar 2.65,9 blue w=150 0 "great" ""
+good bar 2.65,13 blue w=150 0 "good" ""
+okay bar 2.65,17 blue w=150 0 "okay" ""
+awful bar 2.65,21 red w=150 0 "awful" ""
+d1 dot 2.3,3 gold hidden
+d2 dot 2.3,3 gold hidden
+d3 dot 2.3,3 gold hidden
+d4 dot 2.3,3 gold hidden
+d5 dot 2.3,3 gold hidden
+d6 dot 2.3,3 gold hidden
+d7 dot 2.3,3 gold hidden
+e1 dot 2.3,3 gold hidden
+e2 dot 2.3,3 gold hidden
+e3 dot 2.3,3 gold hidden
+n text 2.3,25.5 "draws: 0"
+k text 2.3,28.5 ""
+k2 text 2.3,31 ""
+k3 text 2.3,33.5 ""
+
+> Four words could come next, each with a share. "awful" has only 3.2%.
+quote " awful"      1.0        0.002         0.032         0.102
+fill great 0.644
+fill good 0.237
+fill okay 0.087
+fill awful 0.032
+then set great "64.4%"
+set good "23.7%"
+set okay "8.7%"
+set awful "3.2%"
+
+> Each draw picks one word by its share. The first draws hit great and good.
+quote Sample from raw distribution
+show d1
+then move d1 2.05,9
+then set n "draws: 1"
+show d2
+then move d2 2.4,9
+then set n "draws: 2"
+show d3
+then move d3 2.05,13
+then set n "draws: 3"
+
+> Draw on and on. Sooner or later a draw lands on the thin share: awful.
+quote Temperature alone never zeroes anything out
+set k3 "dots: only some of the draws"
+show d5
+then move d5 1.95,9
+then set n "draws: 10"
+show d6
+then move d6 2.2,13
+then set n "draws: 20"
+show d7
+then move d7 2.05,17
+then set n "draws: 30"
+then set n "draws: 40"
+show d4
+then move d4 1.98,21
+then set k "one draw hit: awful"
+
+> Over 500 draws like this, never drawing it is about 1 in 10 million.
+quote P(never sampling the 3.2% tail across 500 independent draws)
+quote about 1 in 10 million
+show e1+e2+e3
+then move e1 2.25,9
+move e2 1.95,13
+move e3 2.3,17
+then set n "draws: 500"
+set k "never awful: 0.968 ^ 500, almost zero"
+
+> Start again with top-p 0.9: keep words from the top until they reach 0.9.
+quote cumulative probability ≥ p (e.g., p=0.9)
+hide d1+d2+d3+d4+d5+d6+d7+e1+e2+e3
+set k3 ""
+set n "draws: 0"
+set k ""
+paint great green
+then set k "0.644"
+paint good green
+then set k "0.644 + 0.237 = 0.881"
+paint okay green
+then set k "0.881 + 0.087 = 0.968: past 0.9, stop"
+
+> awful is cut off, and the other three grow to fill all the chance.
+quote Renormalize the survivors at τ = 1.0 (divide each by 0.968)
+fill awful 0
+then set awful "cut"
+fill great 0.665
+fill good 0.245
+fill okay 0.09
+then set great "66.5%"
+set good "24.5%"
+set okay "9.0%"
+set k ""
+
+> Now no draw, however many there are, can pick awful.
+quote the tokens below the line get probability exactly zero
+show d1
+then move d1 2.05,9
+then set n "draws: 1"
+show d2
+then move d2 2.05,13
+then set n "draws: 2"
+show d3
+then move d3 2.05,17
+then set n "draws: 500"
+set k "temperature never makes a share zero"
+set k2 "top-p does, before the draw"
+set k3 "before: awful 3.2%, now: 0"

@@ -1,0 +1,90 @@
+# Score drift alarm: why does retraining set it off again?
+writer mlops-z5
+page mlops/continuous_training_and_refresh_policy/continuous_training_and_refresh_policy.md
+example 1 2 3 model numbers of the drawing
+stage 3.6 4.7 100
+M robot 0.9,0.9 blue h=34 "model 1"
+G gear 3.5,0.9 purple h=34 "training"
+a value 0.95,3.5 green hidden "not armed"
+b bar 2.2,2.4 blue w=200 0 "" ""
+k1 text 1.7,2.62 "▲"
+t1 text 2.1,2.88 "0.25: fires"
+k2 text 1.5,2.62 ""
+t2 text 1.15,2.88 ""
+C clock 3.5,3.55 gold hidden h=30 "7 days"
+ct text 2.0,4.05 ""
+o text 2.2,4.5 "bar: how far the scores moved (PSI)"
+
+> A model gives scores. A meter, PSI, shows how far they moved from normal.
+quote A PSI trigger on the score distribution measures the model as well as the data.
+send M b "scores" blue
+then fill b 0.2
+
+> The scores shift past the line, and the alarm starts a training.
+quote A PSI trigger fired
+send M b "scores" blue
+then fill b 0.62
+then paint b red
+then send b G "alarm" red
+
+> The new model has other scores of its own, so the meter moves again.
+quote model moves its own scores, which moves PSI on the next check
+send G M "model 2" purple
+then name M "model 2"
+then send M b "scores" blue
+then fill b 0.2
+paint b blue
+then fill b 0.66
+then paint b red
+
+> The alarm rings again and starts the next training. The cure fired it.
+quote PSI and fired it again
+send b G "alarm" red
+then send G M "model 3" purple
+then name M "model 3"
+
+> One team went round like this: 31 models in 9 days, and 4 were promoted.
+quote 31 models in 9 days for $14,000, 4 promoted
+send b G "alarm" red
+then send G M "next" purple
+then set ct "31 models in 9 days, 4 promoted"
+
+> Start again. It fires at 0.25 and is armed again only below 0.15.
+quote fire at 0.25, re-arm below 0.15
+set ct ""
+name M "model 1"
+fill b 0.2
+paint b blue
+set t2 "0.15: re-arm"
+set k2 "▲"
+set a "armed"
+show a
+then send M b "scores" blue
+then fill b 0.62
+then paint b red
+then send b G "alarm" red
+then set a "not armed"
+paint a grey
+
+> The new model's scores stay high, but the alarm is not armed: no new run.
+quote Put hysteresis on the band
+send G M "model 2" purple
+then name M "model 2"
+then send M b "scores" blue
+then fill b 0.66
+
+> Below 0.15 it is armed again. Promotions still stay 7 days apart.
+quote enforce a minimum gap between
+quote promotions (for example 7 days)
+fill b 0.1
+paint b blue
+then set a "armed"
+paint a green
+show C
+then send G C "next model" purple wait
+then set ct "the next model waits"
+
+> Without a gap and a re-arm line, the retrain keeps firing its own trigger.
+quote give the policy a monthly compute cap that pages the owner
+set ct "before: 31 models in 9 days"
+set o "one fix: re-arm line, gap, and a cost cap"

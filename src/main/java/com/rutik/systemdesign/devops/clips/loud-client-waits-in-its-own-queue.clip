@@ -1,0 +1,120 @@
+# One client floods the server. Who has to wait?
+writer devops-z8
+page devops/kubernetes_architecture/kubernetes_architecture.md
+stage 3.6 4.95 100
+example 3 6 seats and queue places in this drawing, real limits are larger
+hi text 2.9,0.72 "seats of the API server"
+S cells 2.9,1.95 grey "_|_|_" side=56 tall=26
+U cells 2.9,2.85 grey "_|_|_" side=56 tall=26
+Q cells 0.85,2.45 grey hidden "_|_|_" side=44 tall=36
+q1 value 0.85,1.35 orange hidden "op"
+q2 value 0.85,1.35 orange hidden "op"
+q3 value 0.85,1.35 orange hidden "op"
+q4 value 1.65,1.35 purple hidden "op"
+A robot 0.85,1.35 purple h=38 "operator"
+C gear 0.85,3.8 blue h=38 "controllers"
+lo text 2.9,1.2 ""
+hl text 2.9,3.84 ""
+ql text 0.85,3.18 ""
+lg text 2.3,4.45 "purple: operator. blue: controller. orange: waits. red: 429"
+o1 text 2.3,4.72 ""
+
+> An API server can run only so many requests at once. These are its seats.
+quote APF bounds how many requests run at once
+send C U[2] "" blue
+then set U[2] "ctl"
+paint U[2] blue
+
+> A wild operator sends a flood, and it takes the other seats too.
+quote one badly-behaved client
+set U[2] ""
+paint U[2] grey
+send A S[0] "flood" purple
+then set S[0] "op"
+set U[0] "op"
+paint S[0]+U[0] purple
+then set S[1] "op"
+set U[1] "op"
+paint S[1]+U[1] purple
+then set S[2] "op"
+set U[2] "op"
+paint S[2]+U[2] purple
+expect 6 S+U purple "op"
+
+> The controllers that keep the cluster alive find no seat, and they wait.
+quote starving `kubectl`, the scheduler, and every other controller sharing the same hub
+send C U[2] "seat?" blue
+then send U[2] C "full" red
+then paint C orange
+set C "waiting"
+
+> Start again with API Priority and Fairness: each level gets a share of seats.
+quote The API server's total concurrency budget (`--max-requests-inflight` / `--max-mutating-requests-inflight`) is divided across every `Limited` priority level by `nominalConcurrencyShares`.
+set S[0] ""
+set S[1] ""
+set S[2] ""
+set U[0] ""
+set U[1] ""
+set U[2] ""
+paint S[0..2]+U[0..2] grey
+move U 2.9,3.2
+paint C blue
+set C ""
+then set lo "operator level: low"
+set hl "controller level: high"
+show Q
+set ql "op queue"
+
+> The same flood fills the seats of its level, then the queue of that level.
+quote A request that can't get a seat within its level either waits in a bounded queue
+send A S[0] "" purple
+then set S[0] "op"
+paint S[0] purple
+then send A S[1] "" purple
+then set S[1] "op"
+paint S[1] purple
+then send A S[2] "" purple
+then set S[2] "op"
+paint S[2] purple
+then show q1
+then move q1 Q[2]
+then hide q1
+set Q[2] "op"
+paint Q[2] orange
+then show q2
+then move q2 Q[1]
+then hide q2
+set Q[1] "op"
+paint Q[1] orange
+then show q3
+then move q3 Q[0]
+then hide q3
+set Q[0] "op"
+paint Q[0] orange
+expect 3 S purple "op"
+expect 3 Q orange "op"
+
+> The queue is full, so the next request is sent back with 429: try later.
+quote or is rejected outright with **HTTP 429**
+show q4
+then move q4 1.55,2.45
+then set q4 "429"
+paint q4 red
+then move q4 1.65,1.35
+then paint A red
+set A "429: later"
+
+> The controllers take seats of their own level and go on as before.
+quote a flood in `workload-low` cannot starve the control loops that keep the cluster alive
+hide q4
+send C U[0] "" blue
+send C U[1] "" blue
+send C U[2] "" blue
+then set U[0] "ctl"
+set U[1] "ctl"
+set U[2] "ctl"
+paint U[0] blue
+paint U[1] blue
+paint U[2] blue
+set o1 "now the controllers run. before: they waited"
+expect 3 U blue "ctl"

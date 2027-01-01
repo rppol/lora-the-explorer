@@ -1,0 +1,76 @@
+# One typo squashes a min-max scale, a robust scale holds
+writer ml-z9
+page ml/feature_engineering/feature_engineering.md
+stage 36 36 10
+example 0 1 10 20 30 40 50 500 the values of the page and the ends of the ruler
+example -1 0.6 35 25 5 the numbers of the robust scale, and the count of real values
+h text 1.1,1.4 left "values: 10 20 30 40 50"
+ax cells 18,13.6 grey "_" side=300 tall=4
+z0 text 4,16.4 "0"
+z1 text 32,16.4 "1"
+typo dot 32,12 red hidden "500"
+k text 1.1,4.4 left ""
+r text 1.1,22 left ""
+r2 text 1.1,24.4 left ""
+r3 text 1.1,26.8 left ""
+m text 1.1,30 left ""
+d0 dot 4.00,12 blue
+d1 dot 11.00,12 blue
+d2 dot 18.00,12 blue
+d3 dot 25.00,12 blue
+d4 dot 32.00,12 blue
+
+> 5 values, 10 to 50, lie evenly on a ruler from 0 to 1 (min-max scaling).
+quote Both spread the five values evenly. Nothing to choose between them yet.
+set k "min-max: (x - min) / (max - min)"
+expect 5 d0+d1+d2+d3+d4 blue
+
+> Somebody types 500. The ruler stretches, and the 5 real values crowd into 8%.
+quote Now add a single outlier
+quote the five real values now live in [0.0000, 0.0816] -- 8% of the ruler.
+set h "values: 10 20 30 40 50, and a typo: 500"
+set r "min 10, max 500: the range is 490"
+math 500 - 10 = 490
+show typo
+move d0 4.00,12
+move d1 4.57,12
+move d2 5.14,12
+move d3 5.71,12
+move d4 6.28,12
+then set r2 "all five real values: 0 to 0.0816"
+
+> A mean-and-spread ruler (z-score) is no help: the typo drags both.
+quote the outlier inflates `std` from 14.1421 to 175.6338 (12.4x),
+quote  500          1.0000                   +2.2300
+quote    10          0.0000                   -0.5599
+example -0.56 -0.33 108 176 the z-score values of the page, rounded
+set k "z-score: (x - mean) / spread"
+set z0 "-0.56"
+set z1 "2.23"
+set r "mean 108, spread 176"
+set r2 "the five real values: -0.56 to -0.33"
+set r3 "other numbers, the very same places"
+
+> Use the median and the middle half (IQR). A typo barely moves them.
+quote `RobustScaler` is,
+set typo "500 ->"
+move typo 34,12
+set k "robust: (x - median) / IQR"
+set r "median 30 becomes 35, IQR 20 becomes 25"
+set r2 ""
+set r3 ""
+set z0 "-1"
+set z1 "1"
+move d0 4.00,12
+move d1 9.60,12
+move d2 15.20,12
+move d3 20.80,12
+move d4 26.40,12
+then set r2 "the five real values: -1.00 to +0.60"
+
+> The five stay spread out. Only the typo lands far outside, at 18.6.
+quote +18.60      <- the outlier is flagged, not the other five
+example 30 20 35 25 median and IQR of the five values, then with the typo
+set typo "18.6 ->"
+then set r3 "far off this ruler, and easy to spot"
+set m "before: the real values in 8% of the ruler"

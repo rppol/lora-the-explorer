@@ -279,6 +279,8 @@ Broken: hashing a tarball.
 tar czf model.tgz model/ && sha256sum model.tgz
 ```
 
+<!-- clip rebuild-changes-the-tar-digest -->
+
 `tar` records mtimes, uid and file order, and gzip records a timestamp in its header. Two builds of identical weights produce different digests, so dedup and cache hits stop working, and a signature over the tarball says nothing about the files a loader reads after extraction. Hash the files, then archive.
 
 ### 6.2 Pinning sources: broken then fixed

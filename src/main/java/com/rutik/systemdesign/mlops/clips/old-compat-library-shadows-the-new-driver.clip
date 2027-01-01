@@ -1,0 +1,74 @@
+# Why does a new GPU driver fail under an old image?
+writer mlops-z3
+page mlops/case_studies/design_a_gpu_fleet_driver_and_engine_upgrade_campaign.md
+stage 3.6 4.0 100
+A robot 2.3,0.9 purple h=34 "app" ""
+F cells 1.45,1.9 grey "_" side=150 tall=50 "1st: in the image"
+H cells 3.15,1.9 grey "_" side=150 tall=50 "2nd: on the node"
+D cells 2.3,3.35 blue "_" side=170 tall=36 below "GPU driver of the node"
+d text 2.3,3.35 "older driver"
+o value 1.45,1.9 gold "old libcuda 12.9"
+n value 3.15,1.9 blue "host libcuda"
+w dot 1.75,0.9 purple "search"
+G gear 0.85,3.35 purple hidden h=30 "script" ""
+s text 2.3,3.9 ""
+
+> An app needs the GPU library libcuda. It walks a list of folders, in order.
+example 1 2 the order of the two folders on the path
+quote ENV LD_LIBRARY_PATH=/usr/local/cuda-12.9/compat
+quote LD_LIBRARY_PATH
+quote the compat directory is always first on the library path
+move w 1.45,1.2
+set s "the first match wins"
+
+> This image adds its own old copy, made for an older driver. There it helps.
+quote The trainer image baked in cuda-compat-12-9
+quote once the fleet is past the branch it bridged
+send o d "calls" gold
+then paint D green
+set s "it runs"
+
+> The node is upgraded to R620. Its driver brings a new library of its own.
+quote driver R580 (580.173.02) to R620 (620.70.06)
+quote new node: host libcuda wins
+hide w
+set s ""
+paint D blue
+set d "R620 driver"
+set n "new libcuda"
+
+> The app walks the path again, finds the old copy first, and stops there.
+quote so it loads its own libcuda instead of the host's
+show w
+move w 1.45,1.2
+then paint F red
+expect 1 F red
+
+> Old library, R620 driver: they do not match. The call fails with error 803.
+quote CUDA_ERROR_SYSTEM_DRIVER_MISMATCH (803)
+send o d "calls" gold
+then send d o "error 803" red
+then paint D red
+set s "failed: 803"
+
+> Start again. At start, a script reads the driver version and drops the folder.
+quote decide at start, from the driver the node actually has
+paint D blue
+set s ""
+hide w
+paint F grey
+show G
+then send D G "R620" purple
+then send G F "skip" purple
+then dim F+o
+set s "old folder skipped"
+
+> Now the walk reaches the host's library, and the app runs on R620.
+quote new node: host libcuda wins
+show w
+move w 3.15,1.2
+then send n d "calls" blue
+then paint D green
+set s "it runs"
+set s "fix: pick the folder at start, by driver"
+paint H green

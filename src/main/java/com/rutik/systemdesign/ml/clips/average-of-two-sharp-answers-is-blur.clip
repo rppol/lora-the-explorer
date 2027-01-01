@@ -1,0 +1,80 @@
+# Why a VAE blurs: the average of 2 sharp pictures
+writer ml-z10
+page ml/generative_models/generative_models.md
+stage 36 33 10
+example 0 1 2 4 8 brightness of a pixel and the squared faults in this drawing
+example 3 5 the places in a row of 5 pixels
+la text 1.1,2 left "photo A"
+A cells 18,5 grey "0 2 0 0 0" side=40 tall=24
+lg text 1.1,11 left "the model's picture:"
+G cells 18,14 grey "_ _ _ _ _" side=40 tall=24
+lb text 1.1,26 left "photo B"
+B cells 18,23 grey "0 0 0 2 0" side=40 tall=24
+J value 18,23 purple hidden "judge: real?"
+s text 1.1,29 left ""
+r text 1.1,31.4 left ""
+
+> One code stands for 2 photos: an edge at place 2, or the same edge at place 4.
+quote When multiple sharp reconstructions are consistent with a latent code
+set r "one pixel row. 0: dark, 2: sharp edge"
+then paint A[1] gold
+paint B[3] gold
+
+> Draw the edge at place 2. Photo A fits, and photo B gives a large fault.
+quote minimizing expected squared error
+set r "fault: difference squared, added up"
+set G[0] "0"
+set G[1] "2"
+set G[2] "0"
+set G[3] "0"
+set G[4] "0"
+paint G[1] gold
+then send A G "fault 0"
+send B G "fault 8"
+then set s "both photos: 0 + 8 = 8"
+math 0 + 8 = 8
+math 4 + 4 = 8
+
+> Draw it at place 4 instead, and now photo A gives the large fault.
+quote minimizing expected squared error
+set s ""
+set G[1] "0"
+set G[3] "2"
+paint G[1] grey
+paint G[3] gold
+then send A G "fault 8"
+send B G "fault 0"
+then set s "both photos: 8 + 0 = 8"
+
+> Half an edge at both places: the smallest sum. Two weak edges, that is blur.
+quote drives the decoder to output their mean
+set s ""
+set G[1] "1"
+set G[3] "1"
+paint G[1] orange
+paint G[3] orange
+then send A G "fault 2"
+send B G "fault 2"
+then set s "both photos: 2 + 2 = 4, the smallest"
+math 1 + 1 = 2
+math 2 + 2 = 4
+
+> A GAN's judge compares with no single photo. It asks "real?" and says no.
+quote a GAN's discriminator penalizes any unrealistic average
+hide A+B+la+lb
+set s ""
+set r ""
+show J
+then send G J "look"
+then send J G "no" red
+
+> So the generator must pick one side. A sharp picture passes.
+quote a GAN's discriminator penalizes any unrealistic average and forces sharpness
+set G[1] "2"
+set G[3] "0"
+paint G[1] gold
+paint G[3] grey
+then send G J "look"
+then send J G "yes" green
+then set s "squared error: a blurry mean"
+set r "a judge of real or fake: one sharp answer"

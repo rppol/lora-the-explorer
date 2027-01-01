@@ -412,6 +412,8 @@ MDI is free because the forest already computed every `ΔImpurity` while decidin
 
 That same weighting is also where the bias in Pitfall 2 comes from. A high-cardinality feature (product ID, 50K values) gets offered far more distinct thresholds to try, so it wins more splits and accumulates more small positive `ΔImpurity` terms — every one of them measured on the training rows it just memorised. Permutation importance dodges this by scoring the drop in a real metric on held-out data instead of summing training-time impurity gains.
 
+<!-- clip many-valued-id-wins-empty-splits -->
+
 ### Isolation Forest — Path Length Isolates Anomalies
 
 ```mermaid

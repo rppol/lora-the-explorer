@@ -1,0 +1,79 @@
+# Magentic-One: three steps with no new fact mean a new plan
+writer llm-z19
+page llm/multi_agent_systems/magentic_one_and_autogen_v04.md
+example 1 2 the numbers of the facts and of the plan steps
+example 0 the count starts at nothing
+stage 3.6 36 10
+L robot 0.95,5 gold h=36 "leader"
+H server 3.65,5 blue h=36 "helper"
+f cells 2.3,13 grey "_ _" side=90 tall=24 below "facts"
+p cells 2.3,20 grey "_ _ _" side=70 tall=24 below "plan"
+c cells 2.3,27 grey "_ _ _" side=34 tall=24 below "steps with no new fact"
+k text 2.3,32 ""
+k2 text 2.3,34.4 ""
+
+> The leader keeps two lists, facts and plan. It gives a helper step 1.
+quote task ledger for global facts and plan
+set p[0] "step 1"
+set p[1] "step 2"
+set p[2] "step 3"
+then send L H "step 1"
+
+> The helper brings a new fact. It goes on the list, and the count stays 0.
+quote # Accumulate new facts
+send H L "new fact" green
+then set f[0] "fact 1"
+paint f[0] green
+set k "count: 0"
+
+> Step 2 brings back nothing new. The count goes to 1.
+quote progress_ledger.stall_count += 1
+send L H "step 2"
+then send H L "nothing" red
+then set c[0] "1"
+paint c[0] red
+set k "count: 1"
+
+> Two more tries, still nothing new. The count is 2, then 3.
+quote STALL_THRESHOLD = 3
+send L H "step 2"
+then send H L "nothing" red
+then set c[1] "2"
+paint c[1] red
+set k "count: 2"
+then send L H "step 2"
+then send H L "nothing" red
+then set c[2] "3"
+paint c[2] red
+set k "count: 3"
+
+> At 3 the old plan is dropped. The facts stay.
+quote triggers re-planning by rewriting the `task_ledger.plan`
+paint p[0..2] red
+set k "3 reached: re-plan"
+then set p[0] ""
+set p[1] ""
+set p[2] ""
+paint p[0..2] grey
+
+> From the facts the leader writes a new plan. The count is 0 again.
+quote rewrites `task_ledger.plan` given the facts accumulated so far
+send f[0] L
+then set p[0] "new 1"
+set p[1] "new 2"
+set p[2] "new 3"
+paint p[0..2] gold
+set c[0] ""
+set c[1] ""
+set c[2] ""
+paint c[0..2] grey
+set k "count: 0"
+
+> The new plan brings a new fact. What was learned before was not lost.
+quote without resetting all accumulated context
+send L H "new 1"
+then send H L "new fact" green
+then set f[1] "fact 2"
+paint f[1] green
+set k "3 steps with nothing new: new plan"
+set k2 "the facts are kept"

@@ -1,0 +1,70 @@
+# BM25: each repeat of a word adds less than the last
+writer llm-z20
+page llm/rag_fundamentals/rag_fundamentals.md
+math 1.479 - 1.114 = 0.365
+example 0.37 1.11 1.48 1.84 2.10 2.18 2.2 2.23 values of the page rounded to two places
+example 300 the length of the short text of the page
+math 1.114 + 1.114 = 2.228
+example 2.5 the end of the bar scale in this picture
+stage 3.6 35 10
+h text 2.3,2 "one text of 300 tokens, one search word"
+n text 2.3,6.5 "1 hit"
+sc bar 2.65,12 blue w=160 0 "score" ""
+cl bar 2.65,15 grey w=160 0.88 "ceiling" "2.2" hidden
+w1 bar 2.65,21 green w=160 0 "word 1, once" "" hidden
+w2 bar 2.65,23.5 green w=160 0 "word 2, once" "" hidden
+sum bar 2.65,27 gold w=160 0 "both together" "" hidden
+k text 2.3,31 ""
+k2 text 2.3,33.5 ""
+
+> A search for one word. A text that has it once scores 1.11.
+quote 1    1 x 2.2 =  2.2   1 + 0.975 = 1.975      1.114
+fill sc 1.114/2.5
+then set sc "1.11"
+
+> A second hit adds only 0.37. With five hits the score is 1.84.
+quote 2    2 x 2.2 =  4.4   2 + 0.975 = 2.975      1.479        +0.365
+quote 5    5 x 2.2 = 11.0   5 + 0.975 = 5.975      1.841
+set n "2 hits"
+fill sc 1.479/2.5
+then set sc "1.48"
+set k "the second hit: +0.37"
+set k ""
+set n "5 hits"
+fill sc 1.841/2.5
+then set sc "1.84"
+
+> Someone fills the text with that word: 20 hits, then 100.
+quote 20   20 x 2.2 = 44.0  20 + 0.975 = 20.98      2.098
+quote 100  100 x 2.2 = 220   100 + 0.975 = 100.98    2.179
+set n "20 hits"
+fill sc 2.098/2.5
+then set sc "2.10"
+set n "100 hits"
+fill sc 2.179/2.5
+then set sc "2.18"
+
+> The score hardly moves now. It can never pass the ceiling of 2.2.
+quote no single term can ever contribute more than `2.2 x IDF(t)`
+show cl
+set k "ceiling: 2.2 times how rare the word is"
+set k2 "here that rarity weight is taken as 1"
+
+> Another text has two equally rare words of the question, once each.
+quote Do the whole calculation once per query term, then add the results
+set k ""
+set k2 ""
+set h "text 1 above, another text below"
+set n "text 1: 100 hits"
+show w1+w2
+then fill w1 1.114/2.5
+fill w2 1.114/2.5
+then set w1 "1.11"
+set w2 "1.11"
+
+> Together they score 2.23, more than 100 hits of one word.
+quote then add the results
+show sum
+then fill sum 2.228/2.5
+then set sum "2.23"
+set k "2.23 beats 2.18: two words beat 100 hits"

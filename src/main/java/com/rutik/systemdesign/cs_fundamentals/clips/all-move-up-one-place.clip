@@ -1,0 +1,99 @@
+# Python list: why is pop(0) slow?
+writer cs_fundamentals-z1
+page cs_fundamentals/linked_lists_stacks_and_queues/linked_lists_stacks_and_queues.md
+stage 3.6 33 10
+t text 2.3,2.5 "a Python list"
+L cells 2.3,15 grey "_ _ _ _ _" side=44 tall=28 below "places 0 to 4"
+a cells 1.34,15 blue "a" side=44 tall=28
+b cells 1.82,15 blue "b" side=44 tall=28
+c cells 2.3,15 blue "c" side=44 tall=28
+d cells 2.78,15 blue "d" side=44 tall=28
+e cells 3.26,15 blue "e" side=44 tall=28
+F mark 1.34,19 orange hidden "front"
+n text 2.3,28 ""
+m text 2.3,31 ""
+example 6 7 8 9 the running count of moves
+example 0..5 the places, the items and the moves of each pop
+math 4 + 3 + 2 + 1 = 10
+
+> Five items wait in a list. pop(0) takes a, and place 0 is empty.
+quote node = queue.pop(0)
+then move a 1.34,7
+paint a[0] gold
+
+> A list keeps no gap at the front. So b, c, d and e each move one place.
+quote Sliding every later element down one index to close the gap
+hide a
+then move b 1.34,15
+then set n "moves: 1"
+then move c 1.82,15
+then set n "moves: 2"
+then move d 2.3,15
+then set n "moves: 3"
+then move e 2.78,15
+then set n "moves: 4"
+
+> The next pops move 3, then 2, then 1 item. Draining 5 items costs 10 moves.
+quote Sum of 1 through n-1. What draining the list actually costs
+then move b 1.34,7
+paint b[0] gold
+then hide b
+then move c 1.34,15
+then set n "moves: 5"
+then move d 1.82,15
+then set n "moves: 6"
+then move e 2.3,15
+then set n "moves: 7"
+then move c 1.34,7
+paint c[0] gold
+then hide c
+then move d 1.34,15
+then set n "moves: 8"
+then move e 1.82,15
+then set n "moves: 9"
+then move d 1.34,7
+paint d[0] gold
+then hide d
+then move e 1.34,15
+then set n "moves: 10"
+then move e 1.34,7
+paint e[0] gold
+then hide e
+
+> Start again with a deque. popleft takes a, and only the front mark moves on.
+quote queue = deque([start])
+set n ""
+set t "a deque"
+paint a[0]+b[0]+c[0]+d[0]+e[0] blue
+move a 1.34,15
+move b 1.82,15
+move c 2.3,15
+move d 2.78,15
+move e 3.26,15
+then show a+b+c+d+e+F
+then move a 1.34,7
+paint a[0] gold
+move F 1.82,19
+then set n "moves: 0"
+then hide a
+
+> Five pops, and no item had to move up. Only the mark walked.
+quote node = queue.popleft()  # O(1)
+then move b 1.82,7
+paint b[0] gold
+move F 2.3,19
+then hide b
+then move c 2.3,7
+paint c[0] gold
+move F 2.78,19
+then hide c
+then move d 2.78,7
+paint d[0] gold
+move F 3.26,19
+then hide d
+then move e 3.26,7
+paint e[0] gold
+hide F
+then hide e
+then set n "deque: 0 items moved up"
+set m "the list moved them 10 times"

@@ -1,0 +1,93 @@
+# One patient in the training and in the test
+writer ml-z8
+page ml/ensemble_methods/gradient_boosting.md
+stage 36 47 10
+example 10 5 4 3 2 ten hospital stays of five patients, one patient with four stays
+h text 1.1,1.6 left "hospital stays (letter: patient)"
+TR cells 18,19.2 grey "_" side=344 tall=70
+TE cells 18,28.6 grey "_" side=344 tall=36
+tr text 1.1,13.4 left ""
+te text 1.1,25.6 left ""
+s0 cells 4,5.0 blue "A" side=44 tall=24
+s1 cells 11,5.0 purple "B" side=44 tall=24
+s2 cells 18,5.0 blue "A" side=44 tall=24
+s3 cells 25,5.0 orange "C" side=44 tall=24
+s4 cells 32,5.0 blue "A" side=44 tall=24
+s5 cells 4,8.6 gold "D" side=44 tall=24
+s6 cells 11,8.6 purple "B" side=44 tall=24
+s7 cells 18,8.6 blue "A" side=44 tall=24
+s8 cells 25,8.6 orange "C" side=44 tall=24
+s9 cells 32,8.6 grey "E" side=44 tall=24
+nl text 1.1,32.8 left ""
+np cells 32,32.8 green hidden "F" side=44 tall=24
+sc bar 19,37 w=150 blue 0 "test score" ""
+re bar 19,40 w=150 blue hidden 0 "real life" ""
+r text 1.1,43 left ""
+r2 text 1.1,45.4 left ""
+
+> Each box is one hospital stay. Patient A was there 4 times.
+quote a frequently readmitted patient contributes many of them
+set r "the model learns: will this stay come back?"
+expect 4 s0+s2+s4+s7 blue
+
+> Stays are dealt at random. Patient A lands in training and in the test.
+quote # BROKEN: row-level folds — admission 1 of a patient trains, admission 2 validates
+set tr "training"
+set te "test (1 part of 5)"
+move s0 6,17.6
+move s1 14,17.6
+move s3 22,17.6
+move s4 30,17.6
+move s5 6,20.8
+move s7 14,20.8
+move s8 22,20.8
+move s9 30,20.8
+move s2 6,28.6
+move s6 14,28.6
+set r "A trains (3 stays) and is tested (1 stay)"
+
+> The model has learned this patient. In the test it meets A and B again.
+quote the model memorises patient-specific lab profiles and "predicts" the same patient's
+paint TE gold
+then fill sc 0.9
+set r "it scores well on people it already knows"
+then set sc "high"
+
+> In real life new patients arrive, like F. The model never saw them.
+quote the deployed model sees only new admissions
+paint TE grey
+set nl "real life: a new patient"
+show np
+then move np 18,32.8
+then show re
+then fill re 0.65
+set r "the test promised more than life gives"
+then set re "lower"
+
+> Start again. Tie all stays of a patient together: one side per patient.
+quote # FIX: every admission of a patient lands in the same fold
+fill sc 0
+hide re+np
+set nl ""
+move s0 6,17.6
+move s2 14,17.6
+move s3 22,17.6
+move s4 30,17.6
+move s5 6,20.8
+move s7 14,20.8
+move s8 22,20.8
+move s9 30,20.8
+move s1 6,28.6
+move s6 14,28.6
+set r "B is only in the test, the rest only train"
+then set sc ""
+
+> Now the test score drops. That drop was never real skill.
+quote Expect OOF AUC to drop after the fix: that drop is the size of the leak
+fill sc 0.65
+set r "split by patient: test asks the real question"
+show re
+fill re 0.65
+set r2 "before, random split: high, real life lower"
+then set sc "lower, honest"
+set re "as the test said"

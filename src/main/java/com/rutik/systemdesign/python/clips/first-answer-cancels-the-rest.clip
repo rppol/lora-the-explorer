@@ -1,0 +1,67 @@
+# Three backends, one answer: what stops the other two?
+writer python-z1
+page python/asyncio_and_event_loop/structured_concurrency.md
+stage 3.6 46 10
+M gear 2.3,4 gold h=34 "caller"
+a bar 2.3,16 blue w=150 0 "backend A" ""
+b bar 2.3,22 blue w=150 0 "backend B" ""
+c bar 2.3,28 blue w=150 0 "backend C" ""
+k text 2.3,45.3 "full bar: the answer is ready"
+W cells 2.3,37 grey "_" side=100 tall=34 below "winner list"
+o text 2.3,43 ""
+q1 value 2.3,9 gold hidden "?"
+q2 value 2.3,9 gold hidden "?"
+q3 value 2.3,9 gold hidden "?"
+r value b green hidden "answer"
+s1 value b red hidden "stop"
+s2 value b red hidden "stop"
+r2 value W[0] green hidden "answer"
+example 0 the bars start empty
+example 3 three backends in this example
+example 1 2 one answer and two stopped calls
+
+> The caller asks three backends the same question at the same time.
+quote search across multiple backends; return as soon as any one succeeds
+show q1+q2+q3
+then move q1 a
+move q2 b
+move q3 c
+then hide q1+q2+q3
+set a "asked"
+set b "asked"
+set c "asked"
+
+> Each backend works at its own speed. B is the fastest here.
+quote for coro in coros:
+fill a 5/10
+fill b 1
+fill c 3/10
+
+> B is done first, and its result goes into the winner list.
+quote winner.append(result)
+show r
+then move r W[0]
+then hide r
+set W[0] "B's answer"
+paint W green
+set b "done"
+
+> B then calls tg.cancel(), new in Python 3.15: a stop goes to A and C.
+quote tg.cancel()   # stop the siblings; the group exits cleanly
+quote On 3.15, `TaskGroup.cancel()` is the supported early exit
+show s1+s2
+then move s1 a
+move s2 c
+then hide s1+s2
+paint a red
+paint c red
+set a "stopped"
+set c "stopped"
+
+> The block ends with no error, and the caller gets the one answer.
+quote and the `async with` block exits normally, with no `CancelledError` and no
+quote return winner[0]
+show r2
+then move r2 2.3,9.5
+set o "1 answer, 2 calls stopped early, no error"
+expect 1 W green

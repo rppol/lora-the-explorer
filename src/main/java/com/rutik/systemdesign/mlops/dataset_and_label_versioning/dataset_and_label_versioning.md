@@ -204,6 +204,8 @@ xychart-beta
 
 With 128 hash functions split into 16 bands of 8, a pair is a candidate if any band matches exactly: `1 - (1 - s^8)^16`. The curve crosses 0.5 at `(1 - 0.5^(1/16))^(1/8)`, about 0.674. It catches 94.7% of pairs at Jaccard 0.8 and 6.1% at 0.5. Candidates are then verified with the full-signature Jaccard estimate or exact Jaccard on the shingle sets.
 
+<!-- clip one-matching-band-makes-a-pair -->
+
 ### Erasure propagation
 
 ```mermaid
@@ -597,11 +599,15 @@ The dataset card is the human-readable view of the same facts: intended use, sou
 
 **Guideline change without a schema bump.** A trust-and-safety team clarified that sarcastic threats count as `threat`. The guideline doc changed; the schema version did not. Kappa on `threat` fell from 0.78 to 0.55 over two weeks as annotators split on old and new readings, and the next model's precision on `threat` dropped 11 points. Fix: guideline wording is part of the schema file; any edit bumps at least the minor version; the dashboard shows kappa per schema version.
 
+<!-- clip guideline-edit-splits-the-annotators -->
+
 **Random row split on threaded data.** A support-intent model scored 0.94 macro-F1 offline and 0.81 in production. Eval messages had sibling messages from the same thread in training. Fix: split by `thread_id` with a salted hash and record the salt.
 
 **Eval set on the Hub pinned to `main`.** A shared eval set gained 300 items in a PR. Two teams comparing models a week apart compared different eval sets and argued about a 2-point gap that did not exist. Fix: eval-set references are commit shas; the eval-gate config in [evaluation_gates_and_eval_sets](../evaluation_gates_and_eval_sets/evaluation_gates_and_eval_sets.md) rejects a branch name.
 
 **LLM labels mixed into gold.** A team used a model to pre-label 60,000 items and let annotators accept or edit. Accept rates were 92%. The `source` field recorded `human` for accepted items. When the same model family was evaluated against that gold set, it scored 6 points higher than an independent human-only set showed. Fix: an accepted pre-label is `source = 'llm_prelabel_accepted:<model>@<prompt>'`, and eval sets exclude it or report it as a separate slice.
+
+<!-- clip pre-label-grades-its-own-model -->
 
 **Erasure that missed the eval set.** An erasure job removed a user's tickets from the curated table and the label table. The user's tickets were also in a frozen eval set on the Hub, which was copied into three teams' CI. Fix: eval sets are datasets in the lineage graph, with the same erasure fan-out as training data.
 

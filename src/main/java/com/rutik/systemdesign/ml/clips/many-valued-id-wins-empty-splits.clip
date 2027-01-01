@@ -1,0 +1,123 @@
+# Feature importance: a column with many values wins by luck
+writer ml-z8
+page ml/ensemble_methods/random_forests.md
+stage 36 43 10
+example 1 2 3 4 5 6 7 8 eight rows of the drawing, each with its own product number
+example 1 7 the number of places where a column can be cut
+h1 text 1.1,1.4 left "discount: 2 values"
+a0 cells 4.7,4.4 blue "no" side=34 tall=24
+a1 cells 8.5,4.4 blue "no" side=34 tall=24
+a2 cells 12.3,4.4 blue "no" side=34 tall=24
+a3 cells 16.1,4.4 blue "no" side=34 tall=24
+a4 cells 19.9,4.4 blue "yes" side=34 tall=24
+a5 cells 23.7,4.4 blue "yes" side=34 tall=24
+a6 cells 27.5,4.4 blue "yes" side=34 tall=24
+a7 cells 31.3,4.4 blue "yes" side=34 tall=24
+h2 text 1.1,8.8 left "product ID: 50K values, 8 drawn"
+b0 cells 4.7,11.8 purple "1" side=34 tall=24
+b1 cells 8.5,11.8 purple "2" side=34 tall=24
+b2 cells 12.3,11.8 purple "3" side=34 tall=24
+b3 cells 16.1,11.8 purple "4" side=34 tall=24
+b4 cells 19.9,11.8 purple "5" side=34 tall=24
+b5 cells 23.7,11.8 purple "6" side=34 tall=24
+b6 cells 27.5,11.8 purple "7" side=34 tall=24
+b7 cells 31.3,11.8 purple "8" side=34 tall=24
+m mark 6.6,15.4 gold hidden ""
+t cells 18,18.4 grey "yes yes yes no no yes no no" side=34 tall=20
+tl text 1.1,21 left "target of each row: bought?"
+n text 1.1,23 left ""
+h3 text 1.1,25 left "importance from training rows (MDI):"
+D bar 19,27.4 w=150 blue 0 "discount" ""
+I bar 19,30 w=150 purple 0 "product ID" ""
+h4 text 1.1,32.8 left ""
+S bar 19,35.6 w=150 green hidden 0 "score" ""
+r text 1.1,38.8 left ""
+r2 text 1.1,41.2 left ""
+
+> Two columns want to cut the rows of a tree. One has 2 values, one has 50K.
+quote A high-cardinality feature (product ID, 50K values)
+set n "a cut splits the rows into left and right"
+
+> Discount has 1 place to cut. Product ID can be tried between every pair.
+quote gets offered far more distinct thresholds to try
+paint a0+a1+a2+a3 gold
+set n "discount: 1 place to cut"
+then paint a0+a1+a2+a3 blue
+show m
+set n "product ID: 7 places to cut here"
+then move m 6.6,15.4
+then move m 10.4,15.4
+then move m 14.2,15.4
+then move m 18,15.4
+then move m 21.8,15.4
+then move m 25.6,15.4
+then move m 29.4,15.4
+
+> With so many tries one fits the training rows by pure luck, and wins.
+quote so it wins more splits and accumulates more small positive
+move m 14.2,15.4
+then paint b0+b1+b2 gold
+paint t[0]+t[1]+t[2] gold
+set n "best of the tries: after product 3, luck"
+then fill I 0.3
+fill D 0.2
+then set I "higher"
+set D "low"
+
+> Deeper in the tree it happens again and again. The ID bar passes discount.
+quote every one of them measured on the training rows it just memorised
+paint b0+b1+b2 purple
+paint t[0]+t[1]+t[2] grey
+hide m
+set n "deeper: small groups, many lucky cuts"
+fill I 0.5
+then set I "higher"
+then fill I 0.7
+then set I "higher"
+then fill I 0.85
+then set I "highest"
+
+> Take unseen rows and shuffle their product IDs. The score hardly moves.
+quote Permutation importance dodges this by scoring the drop in a real metric on held-out data
+set n ""
+set h4 "test: rows the forest has not seen"
+show S
+fill S 0.8
+then set S "before"
+then move b5 4.7,11.8
+move b2 8.5,11.8
+move b7 12.3,11.8
+move b0 16.1,11.8
+move b6 19.9,11.8
+move b1 23.7,11.8
+move b4 27.5,11.8
+move b3 31.3,11.8
+then fill S 0.78
+set r "IDs shuffled: almost no loss, so ID is noise"
+then set S "about the same"
+
+> Restore the IDs and shuffle discount instead: the score falls. It matters.
+quote permutation importance showed it was nearly useless
+move b0 4.7,11.8
+move b1 8.5,11.8
+move b2 12.3,11.8
+move b3 16.1,11.8
+move b4 19.9,11.8
+move b5 23.7,11.8
+move b6 27.5,11.8
+move b7 31.3,11.8
+fill S 0.8
+set r ""
+then set S "before"
+then move a4 4.7,4.4
+move a0 8.5,4.4
+move a5 12.3,4.4
+move a1 16.1,4.4
+move a6 19.9,4.4
+move a2 23.7,4.4
+move a7 27.5,4.4
+move a3 31.3,4.4
+then fill S 0.4
+set r "MDI said ID. Unseen rows say: discount"
+set r2 "check importance on unseen rows"
+then set S "falls"

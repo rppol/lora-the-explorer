@@ -195,6 +195,8 @@ Time per token  =  bytes_on_gpu / gpu_bandwidth  +  bytes_on_cpu / ram_bandwidth
                    (few ms on 960 GB/s)             (dominates: tens of GB/s, CPU compute)
 ```
 
+<!-- clip expert-read-waits-on-the-slow-bus -->
+
 The slow side dominates, so lower N until VRAM is full: every expert layer moved onto the GPU leaves
 the slow bus. gpt-oss-120b's `config.json` sets `experts_per_token` to 4 of 128 experts in each of
 36 layers; other models name the field `num_experts_per_tok`.

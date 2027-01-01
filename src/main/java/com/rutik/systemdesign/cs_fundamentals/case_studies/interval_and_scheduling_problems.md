@@ -234,6 +234,8 @@ Equivalently: `result = max(len(tasks), (max_count - 1) * (n + 1) + max_count_ta
 
 The heap-based simulation approach (see §4) is also O(n log n) and more generalizable to weighted tasks.
 
+<!-- clip same-task-must-wait -->
+
 ---
 
 ## 4. Implementation

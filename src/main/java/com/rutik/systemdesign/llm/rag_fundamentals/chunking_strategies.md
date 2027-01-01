@@ -284,6 +284,8 @@ Disadvantages: requires embedding during indexing, computationally heavier.
 Best for: long documents with diverse topics (research papers, technical manuals).
 Tuning: threshold 0.6-0.8; a higher threshold gives more splits and smaller chunks, because the code splits where `sim < threshold`.
 
+<!-- clip cut-falls-where-similarity-drops -->
+
 ### 6.4 Hierarchical (Parent-Child) Chunking
 
 Create two levels: small child chunks for precise retrieval, larger parent chunks for complete context:
@@ -634,6 +636,8 @@ A: Smaller than most people assume — Chroma's 2024 chunking evaluation found t
 **Q: How does late chunking work and when should you use it?**
 **Short:** Embedding the whole document first with a long-context encoder, then splitting the resulting token embeddings into windows, lets every chunk retain full-document context.
 A: Late chunking embeds the entire document first using a long-context encoder, producing token-level embeddings for the full document, then splits the resulting embedding sequence into chunk-sized windows — each chunk embedding retains global document context because the attention mechanism saw the full document before the split. This differs from standard chunking where each chunk is embedded in isolation without awareness of the surrounding document. Use late chunking when: document coherence is critical (each chunk must be understood in the context of the whole document), your embedding model supports long sequences (jina-embeddings-v2 supports 8192 tokens), and chunks from isolated embedding produce coherence artifacts. The gain is real but highly dataset-dependent: Günther et al. (2024, arXiv 2409.04701) report late chunking never losing to naive chunking on BEIR with jina-embeddings-v2-small at 256-token chunks, but the size of the win ranges from nothing (Quora, 87.19 nDCG@10 either way) to +6.5 points (NFCorpus, 23.46 to 29.98).
+
+<!-- clip embed-first-cut-second -->
 
 **Q: What overlap strategy works best for legal and regulatory documents?**
 **Short:** Legal and regulatory chunks need 15-25% overlap versus the standard 10%, plus the governing definition block attached as structured metadata since terms are cited paragraphs away.

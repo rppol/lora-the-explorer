@@ -1,0 +1,115 @@
+# Fail-open: a Redis blip floods the database
+writer fastapi-z2
+page fastapi/case_studies/design_rate_limited_api_fastapi.md
+stage 3.6 44 10
+cl users 0.95,14 blue h=30 "callers"
+L gear 2.1,14 gold h=30 "limiter"
+R database 2.1,3 purple h=28 "Redis" beside
+cap gear 2.9,23 green h=24 hidden "call cap"
+D database 3.6,14 teal h=30 "database"
+lb text 1,30 "database load"
+B bar 2.5,30 teal w=130 1/10 "" "normal"
+w user 0.95,23 grey h=26 hidden "another route"
+T bar 2.5,34 blue hidden w=130 1/40 "" ""
+tl text 1,34 ""
+ck clock 3.6,23 teal hidden h=24
+ct text 3.6,26.5 ""
+r text 2.9,27.5 ""
+m text 2.3,37 ""
+o text 2.3,40 ""
+p text 2.3,43 ""
+d1 dot 0.95,10 blue hidden
+d2 dot 0.95,10 blue hidden
+d3 dot 0.95,10 blue hidden
+d4 dot 0.95,10 blue hidden
+example 429 the status of a refused request
+example 503 the status when every request is refused
+example 11 the minutes of the stall, as in the war story
+
+> A limiter asks Redis for each count and lets only some requests through.
+quote the two decision diamonds are what make it a rate limiter
+send L R "count?" gold
+then send R L "ok" purple
+then send cl L "calls" blue
+then send L D "some" blue
+send L cl "429" red
+
+> In a rush Redis swaps its main server. For about 90 seconds no count works.
+quote Sentinel trigger an unplanned failover during a traffic spike
+quote seconds clients took to reconnect to the new primary
+example 90 seconds of the failover, as in the war story
+fail R
+name R "Redis: new main"
+then send L R "count?" gold lost
+
+> The limiter was told: if you cannot count, let them in. All requests pass.
+quote every check raised `RedisError` and fell back to fail-open
+then show d1+d2+d3+d4
+then move d1 2.1,14
+move d2 2.1,14
+move d3 2.1,14
+move d4 2.1,14
+then move d1 3.6,14
+move d2 3.6,14
+move d3 3.6,14
+move d4 3.6,14
+then hide d1+d2+d3+d4
+fill B 7/10
+then set B "rising"
+set m "no count, no refusal"
+
+> 40 times the normal peak hits the database: 11 minutes of stalls on all routes.
+quote roughly 40x normal peak traffic reached the origin database
+quote The database hit 100% CPU for 11 minutes
+set m ""
+show T
+set tl "traffic"
+then fill T 1
+fill B 1
+then set T "40x normal"
+set B "100% CPU"
+paint B red
+paint D red
+show ck
+set ct "11 min"
+show w
+then send w D "a call" blue
+then send D w "timeout" red
+set m "not only the limited routes time out"
+
+> Refusing all instead would be no better: then every caller gets an error.
+quote would have taken down 100% of traffic
+set m "the other choice, fail-closed:"
+set B ""
+hide T+ck
+set tl ""
+set ct ""
+then fill B 0
+then set B "idle"
+paint D teal
+paint B teal
+hide w
+then send cl L "calls" blue
+then send L cl "503" red
+set o "all callers refused, also the quiet ones"
+
+> Start again with a cap on calls at the database. Redis works, then fails.
+quote pairing it with a **secondary, coarser circuit breaker** at the database
+set m ""
+set o ""
+set B ""
+heal R purple
+name R "Redis"
+fill B 1/10
+then set B "normal"
+show cap
+then fail R
+then send L R "count?" gold lost
+then send cl L "flood" blue
+then send L cap "all" blue
+then send cap D "capped" green
+set r "the rest: refused"
+paint r red
+then fill B 7/10
+then set B "busy, alive"
+set p "fail open, but keep a second gate behind"

@@ -1,0 +1,84 @@
+# Why must the disk cache keep the model version you just replaced?
+writer mlops-z3
+page mlops/case_studies/design_a_model_weight_distribution_system.md
+stage 3.6 3.9 100
+R database 2.3,0.75 blue h=32 beside "registry" ""
+D cells 2.3,2.0 grey "_ _ _" side=96 tall=46 below "cache on the node's disk: room for 3"
+a value 1.3,2.0 grey "v1"
+b value 2.3,2.0 blue "v2"
+c value 3.3,2.0 green "v3"
+d value 2.3,1.25 gold hidden "v4"
+b2 value 2.3,0.75 blue hidden "v2"
+ta text 1.3,2.72 "old, just read"
+tb text 2.3,2.72 "idle"
+tc text 3.3,2.72 "live"
+s text 2.3,3.15 ""
+r text 2.3,3.6 ""
+
+> v3 is live. v2 ran before it. A batch test has just read the old v1.
+quote manifest digests: live, previous, seeding
+paint c green
+set s "the disk is full"
+example 1 2 3 three versions of the model in this drawing
+
+> v4 arrives. A plain cache drops what was not used for longest: that is v2.
+quote victims = sorted((m for m in self.last_used
+set s ""
+show d
+move b 2.3,3.3
+then hide b
+set tb ""
+then move d 2.3,2.0
+set tb "new"
+example 4 the fourth version arrives at the node
+
+> v4 turns out bad. Going back to v2 means fetching it again: about 121 s.
+quote Ready arrives after about 121 s
+quote would turn a 70 s rollback into a 121 s one
+paint d red
+set tb "bad"
+set tc "idle"
+paint c blue
+then show b2 from R
+move b2 1.3,2.0
+hide a
+then set ta "v2 again"
+set s "rollback: ready after about 121 s"
+
+> Start again. Pin the live, the previous and the arriving version.
+quote Pinned entries are never evicted
+quote manifest digests: live, previous, seeding
+hide b2+d
+paint d gold
+show a+b
+paint c green
+set ta "no pin"
+set tb ""
+set tc "pinned"
+set s ""
+move b 2.3,2.0
+then show b
+paint D[1..2] gold
+set tb "pinned"
+set r "gold box: pinned"
+
+> v4 arrives with a pin. Only v1 has none, so v1 leaves.
+quote never evicts a pinned manifest
+show d
+move a 1.3,3.3
+then hide a
+set ta ""
+then move d 1.3,2.0
+paint D[0] gold
+set ta "pinned"
+
+> v4 is bad again. v2 is still on the disk: back in about 70 s.
+quote turn a 70 s rollback
+paint d red
+set ta "bad"
+set tb "live again"
+set tc "pinned"
+paint c blue
+then paint b green
+set s "rollback: 70 s with the pin, 121 s without"
+expect 1 b green "v2"

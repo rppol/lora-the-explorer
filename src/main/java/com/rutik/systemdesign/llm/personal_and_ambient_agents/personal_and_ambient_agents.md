@@ -529,6 +529,8 @@ def reconcile_after_gap(history_id_saved: str, list_history) -> list[dict]:
 
 Treat push as a *hint* and the history API as the truth: on every wake, and after every renewal, reconcile from the last saved `historyId` so a missed notification never becomes a missed email.
 
+<!-- clip watch-lease-lapses-in-silence -->
+
 ### 6.6 Memory write with provenance, expiry and forgetting
 
 ```python
@@ -644,6 +646,8 @@ def act_on_digest(d: Digest, llm_with_tools, gate: PolicyGate) -> None:
 ```
 
 This is the pattern OpenClaw's own prompt-injection guide recommends: a read-only or tool-disabled *reader agent* summarizes untrusted content and passes the summary to the main agent. Be honest about what it buys. The reader cannot act, so an injected instruction in the email cannot make *it* send anything. The digest is a narrow, typed channel (a closed set of intents, bounded string lengths), which shrinks what an attacker can smuggle through. But the digest is still derived from untrusted text. OpenClaw's guide states the limit directly: "the summary remains untrusted", and a privileged recipient can still be talked into acting. That is why the actor call keeps `taint=True` and the policy gate still confirms T2 actions. For a stronger guarantee, the CaMeL design (Debenedetti et al., 2025) extracts the control flow from the *trusted* user request and treats retrieved data as values that can never alter that flow, with capabilities enforced when tools are called. On the AgentDojo benchmark it solved 77% of tasks with provable security, against 84% for an undefended system. That 7-point utility gap is the honest price of a guarantee.
+
+<!-- clip only-typed-fields-cross-to-the-actor -->
 
 ### 6.9 A hybrid router: local first, cloud with redaction and a reason
 

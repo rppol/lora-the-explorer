@@ -321,6 +321,8 @@ breaks the moment `INCRBY` can add more than 1 in the very first call on a key �
 `EXPIRE` never runs, and the key leaks forever. Checking `TTL < 0` (Redis returns `-1` for
 "no TTL set") is correct regardless of the increment size.
 
+<!-- clip big-first-request-leaves-a-key-forever -->
+
 ### 4.5 EVALSHA over EVAL: why script caching matters at scale
 
 `redis_client.eval(...)` sends the full Lua source on every call — at 17,000 req/s that is
@@ -969,6 +971,8 @@ started timing out, not just the rate-limited routes. The fix was not abandoning
 degrading it) but pairing it with a **secondary, coarser circuit breaker** at the database
 connection pool — so an unthrottled spike still gets capped somewhere, just not at the
 rate-limiter layer.
+
+<!-- clip limiter-fails-open-onto-the-database -->
 
 **Fail-closed turning a Redis blip into a total outage.** The opposite mistake is just as
 real: a financial-services API chose fail-closed (503 on any `RedisError`), reasoning that

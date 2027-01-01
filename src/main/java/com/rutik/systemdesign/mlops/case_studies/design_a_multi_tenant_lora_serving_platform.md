@@ -659,6 +659,8 @@ Both orders finish all 3,400 retrains in 18 hours on 64 GPUs (1,133 GPU-hours). 
 traffic, the estimate reaches half the traffic after 20 minutes and 80% after 4 hours.
 In creation order, 50% takes 9.3 hours. The planner credits 91% of each adapter's traffic at retrain completion. It excludes gate and canary time.
 
+<!-- clip traffic-order-moves-most-traffic-first -->
+
 The campaign controller's scheduling rules:
 
 1. Order by traffic share, then by tier (contract tenants first inside a traffic band).
@@ -897,6 +899,8 @@ routing spread the versions over 9 pods; each pod's 16 GPU slots turned over eve
 seconds, and TTFT p95 for the other 140 tenants on those pods went from 600 ms to 1,900 ms for
 40 minutes. The tenant was inside its request and token budgets. Fix: the per-tenant churn
 cap (Section 4.7) and a batch pool for eval traffic.
+
+<!-- clip version-sweep-turns-over-the-slots -->
 
 **Campaign in creation order.** The first campaign's gate and canary slots (about 200 per day)
 went to adapters in creation order. The top 50 adapters, 62% of traffic, reached canary in

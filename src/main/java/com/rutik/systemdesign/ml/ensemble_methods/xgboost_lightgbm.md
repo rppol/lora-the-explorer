@@ -415,6 +415,8 @@ flowchart TD
 
 Caption: binning collapses the continuous feature to 255 integer buckets once (LightGBM's `max_bin` default; XGBoost's `max_bin` default is 256), so every subsequent split scan costs O(#bins) not O(N); the subtraction trick means only the smaller child's histogram is built — the sibling is the parent minus it.
 
+<!-- clip sibling-histogram-is-parent-minus-child -->
+
 ### Training Time on 100K rows, 100 features, binary classification (approximate)
 
 ```mermaid
@@ -1146,6 +1148,8 @@ For a general loss l(y, ŷ), the gain from a split is approximated using the sec
 **Q: How does XGBoost handle missing values internally, and when can this go wrong?**
 **Short:** XGBoost learns a default left/right branch for missing values by testing both directions during training, which breaks down when missingness patterns differ at inference.
 XGBoost learns a default direction (left or right branch) for missing values at each split node. During training, it tries both directions for each split and picks the one that maximises gain. At inference, a sample with a missing value follows this learned default direction. This works well when missingness patterns in training and inference are similar. Problems occur when: (1) A feature has no missing values in training (learned direction is essentially uninformed) but has missing values at inference; (2) The meaning of missingness changes between train and inference (e.g., feature pipeline change). Fix: if a feature can be missing at inference, inject artificial NaNs in a fraction of training samples for that feature so XGBoost learns a meaningful default direction.
+
+<!-- clip missing-rows-try-both-sides -->
 
 **Q: How would you compare XGBoost and LightGBM on a 1 billion row dataset?**
 **Short:** On CPU, LightGBM usually trains faster, helped by EFB on sparse columns and by leaf-wise trees that need fewer rounds, while XGBoost's Dask path has more production use behind it.

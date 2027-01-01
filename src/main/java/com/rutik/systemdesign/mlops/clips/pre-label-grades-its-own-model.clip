@@ -1,0 +1,66 @@
+# Model pre-labels: why does the model's test score rise?
+writer mlops-z5
+page mlops/dataset_and_label_versioning/dataset_and_label_versioning.md
+math 60000 / 10 = 6000
+example 8 the box of the one wrong label in this drawing
+stage 3.6 5.35 100
+M robot 0.8,0.9 purple h=34 "model"
+H user 3.6,0.9 teal h=34 "person"
+I cells 2.2,1.8 grey "_ _ _ _ _ _ _ _ _ _" side=28 "items: one box is 6,000"
+K cells 2.2,2.9 grey hidden "_ _ _ _ _ _ _ _ _ _" side=28 "answer key"
+st text 1.8,3.5 ""
+a bar 2.2,4.4 orange hidden w=150 0 "this key" ""
+b bar 2.2,4.75 green hidden w=150 0 "human key" ""
+o text 2.2,5.2 ""
+
+> A model writes a label on each of 60,000 items. Some are wrong: the red box.
+quote A team used a model to pre-label 60,000 items
+send M I "labels" purple
+then paint I[0..9] purple
+then paint I[7] red
+
+> A person accepts or edits each one. 92% are accepted, wrong ones too.
+quote Accept rates were 92%.
+send H I "accept" teal
+then set o "92% accepted as the model wrote them"
+
+> The items go into the answer key, stamped as human work.
+quote The `source` field recorded `human` for accepted items.
+set o ""
+show K
+then send I K "" purple
+then paint K[0..9] purple
+paint K[7] red
+set st "stamp: human"
+
+> The same kind of model sits the test. Its mistake counts as the right answer.
+quote When the same model family was evaluated against that gold set
+move M 3.0,3.9
+then send M K[7] "error" purple
+then paint K[7] green
+set o "the mistake counts as correct"
+
+> On this key it scores 6 points higher than on a key made only by people.
+quote it scored 6 points higher than an independent human-only set showed
+set o ""
+show a+b
+then fill a 0.86
+fill b 0.8
+then set a "6 more"
+
+> Start again. The stamp now says: model, accepted.
+quote an accepted pre-label is `source = 'llm_prelabel_accepted
+fill a 0
+move M 0.8,0.9
+then set a ""
+fill b 0
+then paint K[0..9] purple
+set st "stamp: model, accepted"
+
+> The test leaves those out, and the extra 6 points are gone.
+quote eval sets exclude it or report it as a separate slice
+dim K
+then fill a 0.8
+fill b 0.8
+then set a "same"
+set o "a model must not grade its own labels"

@@ -1,0 +1,62 @@
+# The provider swaps the model behind a name. How can you refuse it?
+writer mlops-z4
+page mlops/case_studies/design_an_ai_quality_incident_response_program.md
+stage 3.6 3.9 100
+A robot 0.9,0.9 blue h=34 "app" ""
+G gateway 2.3,1.9 purple h=34 "gateway" ""
+P server 3.6,0.9 grey h=34 "provider A" ""
+Q server 3.6,3.0 green h=34 "provider B" ""
+L cells 1.2,2.9 grey "_" side=120 tall=34 below "block list"
+l text 1.2,2.9 "empty"
+T value 0.85,1.95 purple "team"
+s text 2.3,3.65 ""
+
+> An app asks for a model by name. Each answer carries the model's real id.
+quote The gateway logs gen_ai.request.model and gen_ai.response.model on every call
+send A G "ask" blue
+then send G P "old" blue
+then send P G "id: old" green
+then send G A "answer" green
+
+> The provider starts to move some calls to a new model. The name stays the same.
+quote For a provider that ramps a new model behind
+quote the same requested id
+send G P "old" blue
+then send P G "id: new" red
+then send G A "bad answer" red
+
+> Asking for "old" again does not help: the request cannot ask for old weights.
+quote the request cannot ask for "the old weights"
+send G P "old" blue
+then send P G "id: new" red
+set s "the request still says old"
+
+> The team writes the new id on a block list that the gateway reads per request.
+quote a block list keyed on response model id
+set s ""
+send T L "block new" purple
+then set l "new"
+paint L red
+
+> The next answer with id "new" reaches the gateway. It is thrown away.
+quote discards the response and retries on the fallback
+set s ""
+send G P "old" blue
+then send P G "id: new" red
+then send L G "blocked" purple
+then set s "answer thrown away"
+
+> The gateway asks provider B the same question, and B's answer goes to the app.
+quote Every route has a qualified alternate
+send G Q "same question" blue
+then send Q G "id: B" green
+then send G A "answer" green
+set s "the user gets a checked model"
+
+> An answer with id "old" still passes. Only the listed id is refused.
+quote it can refuse the new ones
+set s ""
+send G P "old" blue
+then send P G "id: old" green
+then send G A "answer" green
+set s "passes: old. refused: new"

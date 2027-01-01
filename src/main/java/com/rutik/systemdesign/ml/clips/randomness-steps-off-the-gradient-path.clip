@@ -1,0 +1,84 @@
+# VAE: move the random draw off the learning path
+writer ml-z9
+page ml/generative_models/generative_models.md
+stage 36 40 10
+example 1 2 first and second network
+enc cells 18,3 blue "encoder" side=96 tall=30
+mu cells 10,12 purple "mu" side=64 tall=28
+sg cells 26,12 purple "sigma" side=64 tall=28
+dice cells 18,21 grey "random" side=96 tall=30
+z cells 18,21 green hidden "z=mu+sigma*e" side=112 tall=30
+e cells 32,21 grey hidden "e" side=46 tall=28
+dec cells 18,30 blue "decoder" side=96 tall=30
+r text 1.1,34 left ""
+r2 text 1.1,36.4 left ""
+r3 text 1.1,38.8 left ""
+
+> A network gives a centre (mu) and a width (sigma). A random point is drawn.
+quote sampled from N(mu, sigma^2)
+link enc mu
+link enc sg
+then send enc mu
+send enc sg
+then link mu dice
+link sg dice
+then send mu dice
+send sg dice
+then link dice dec
+then send dice dec
+set r "the decoder paints a photo from the point"
+
+> The photo is not good. The decoder gets the signal "do better".
+quote Backprop reaching that node stops dead
+paint dec orange
+set r "orange: the signal reached this part"
+
+> It runs back and stops at the draw: a dice roll has no slope. No learning.
+quote the encoder — every layer producing mu and log_var — receives exactly zero gradient and never trains
+unlink dice dec
+then send dec dice "better" orange
+then paint dice red
+then set r "the signal stops: the encoder learns nothing"
+set r2 "red: the signal stops here"
+
+> Start again. The roll happens at the side: a plain random number e.
+quote reparameterize as z = mu + epsilon * sigma where epsilon ~ N(0,1)
+paint dec blue
+unlink mu dice
+unlink sg dice
+hide dice
+set r ""
+set r2 ""
+show z+e
+then link e z
+link mu z
+link sg z
+link z dec
+then send e z
+send mu z
+send sg z
+then send z dec
+set r "z = mu + sigma x e"
+
+> The signal comes back: through z, it reaches the centre and the width.
+quote Gradients flow through mu and sigma (deterministic functions of the encoder), not through the sampling operation
+paint dec orange
+set r2 "orange: the signal reached this part"
+unlink mu z
+unlink sg z
+unlink z dec
+then send dec z "better" orange
+then paint z orange
+then send z mu "better" orange
+send z sg "better" orange
+then paint mu+sg orange
+
+> Now the encoder learns too, and e stays as random as before.
+quote the only stochastic thing is a leaf constant, and the path from loss to encoder weights is plain arithmetic
+unlink enc mu
+unlink enc sg
+then send mu enc "better" orange
+send sg enc "better" orange
+then paint enc orange
+set r2 "encoder learns: path is plain arithmetic"
+set r3 "e gets no signal. Before: it stopped at the draw"

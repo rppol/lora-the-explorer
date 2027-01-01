@@ -1004,6 +1004,8 @@ The cause is a transitive dependency four levels down that has not declared supp
 Python extension that does not support free-threading disables free-threading globally. In larger
 binding projects with multiple extensions, all of them must be adapted."
 
+<!-- clip one-import-turns-the-lock-back-on -->
+
 The warning was emitted at import, into a log nobody was reading, hours before the benchmark ran.
 
 **FIXED:** make it impossible to miss. Fail startup rather than trust a log line:
@@ -1037,6 +1039,8 @@ for pixel in image_bytes:
 
 Per-call overhead now dominates completely, and this is reliably *slower* than the pure-Python loop
 it replaced — the extension is being blamed for a design problem. The fix is not a faster extension:
+
+<!-- clip one-call-or-five-million -->
 
 ```python
 # FIXED: one crossing, with the loop where it belongs.

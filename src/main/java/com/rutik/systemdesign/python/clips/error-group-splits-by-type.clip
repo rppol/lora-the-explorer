@@ -1,0 +1,64 @@
+# except*: how are several errors shared out by type?
+writer python-z1
+page python/asyncio_and_event_loop/structured_concurrency.md
+stage 3.6 49 10
+T cells 2.3,5 blue "task_1 task_2 task_3" side=80 tall=34 "tasks of one TaskGroup"
+B cells 2.3,14 grey "_" side=352 tall=40 below "the TaskGroup collects"
+A cells 2.3,26 grey "_" side=352 tall=40 below "at the caller: one ExceptionGroup"
+N cells 2.3,41 grey hidden "_" side=352 tall=34 below "the next caller up"
+c1 text 1.2,34 "except* ValueError"
+c2 text 3.3,34 "except* ConnectionError"
+o text 2.3,47.5 ""
+e1 value 1.14,9 red hidden "ValueError"
+e2 value 2.3,9 red hidden "ValueError"
+e3 value 3.4,9 red hidden "ConnectionError"
+k value 2.3,9 red hidden "KeyError"
+example 1 2 3 the names of the three example tasks
+
+> A TaskGroup runs three tasks side by side.
+quote async with asyncio.TaskGroup() as tg:
+show T
+
+> Two fail with ValueError and one with ConnectionError, at nearly the same time.
+quote When multiple tasks fail simultaneously, all exceptions
+paint T red
+show e1+e2+e3
+
+> The group puts all three errors into one bag, an ExceptionGroup.
+quote are bundled into an `ExceptionGroup` [3.11]
+move e1 1.14,14
+move e2 2.3,14
+move e3 3.44,14
+
+> The bag goes up to the caller as one value.
+quote wraps multiple exceptions into a single value
+move e1 1.14,26
+move e2 2.3,26
+move e3 3.44,26
+
+> except* ValueError takes both of its kind out of the bag.
+quote catches all `ValueError` instances
+move e1 1.2,37.5
+move e2 1.2,41
+then paint c1 green
+
+> The next clause runs too: except* ConnectionError takes the third.
+quote does not short-circuit after the first match; all clauses run
+move e3 3.3,37.5
+then paint c2 green
+set o "both clauses ran, the bag is empty"
+
+> Start again: no clause names KeyError, so it stays in the bag and goes on up.
+quote Multiple `except*` clauses can handle different types from the same group.
+hide e1+e2+e3
+set o ""
+paint c1 grey
+paint c2 grey
+paint T blue
+paint T[2] red
+then show k
+then move k 2.3,14
+then move k 2.3,26
+then show N
+then move k 2.3,41
+then set o "KeyError was not taken: it goes on up"

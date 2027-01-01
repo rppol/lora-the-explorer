@@ -1,0 +1,68 @@
+# One call per pixel: why can fast C code be slow?
+writer python-z1
+page python/c_extensions_and_native_interop/c_extensions_and_native_interop.md
+stage 3.6 46 10
+py text 1.1,3 "Python side"
+cx text 3.5,3 "C side"
+B cells 2.3,17 grey "_|_|_|_|_|_" side=8 tall=34 below "border"
+p1 value 1.1,9 blue hidden "pixel 1"
+p2 value 1.1,15 blue hidden "pixel 2"
+p3 value 1.1,21 blue hidden "pixel 3"
+v value 1.1,9 gold hidden "memoryview"
+w bar 3.4,23 green hidden w=100 0 "" ""
+t value 3.5,9 green hidden "total"
+lb text 3.5,20.5 hidden "C loop"
+n text 2.3,37 "calls over the border: 0"
+o text 2.3,41 ""
+o2 text 2.3,43.5 ""
+example 0 no call has been made yet
+example 1 2 3 the first three pixels of the loop
+
+> Python wants each pixel changed, and the changing code is in C.
+quote for pixel in image_bytes:
+show p1+p2+p3
+
+> Pixel 1 goes over the border, is changed in no time, and comes back.
+quote total += fastlib.transform_one(pixel)
+move p1 3.5,9
+then paint p1 green
+set n "calls over the border: 1"
+then move p1 1.1,9
+
+> Pixels 2 and 3 do the same. The long part is the way, not the work.
+quote Per-call overhead now dominates completely
+move p2 3.5,15
+then paint p2 green
+set n "calls over the border: 2"
+then move p2 1.1,15
+then move p3 3.5,21
+then paint p3 green
+set n "calls over the border: 3"
+then move p3 1.1,21
+
+> A whole image makes 5,000,000 such calls.
+quote BROKEN: 5,000,000 boundary crossings.
+set n "calls over the border: 5,000,000"
+paint n red
+
+> Start again: Python hands over one view of the whole picture, with no copy.
+quote total = fastlib.transform_all(memoryview(image_bytes))
+hide p1+p2+p3
+set n "calls over the border: 0"
+paint n grey
+then show v
+then move v 3.5,13
+set n "calls over the border: 1"
+
+> The loop now runs on the C side, over all pixels, without going back.
+quote One call, zero copies, the loop in native code.
+show w+lb
+then fill w 1
+set o "every pixel is done on the C side"
+
+> One total comes back: 1 call. The shape of the API was the bottleneck.
+quote The API shape, not the language, was the bottleneck.
+show t
+then move t 1.1,19
+set o "one call for the whole picture"
+set o2 "before: 5,000,000 calls"

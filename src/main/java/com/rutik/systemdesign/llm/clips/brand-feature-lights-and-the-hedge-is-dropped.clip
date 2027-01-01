@@ -1,0 +1,73 @@
+# Inner sign: a known brand makes a model sure
+writer llm-z18
+page llm/mechanistic_interpretability/mechanistic_interpretability.md
+example 0 the sign on other questions, near zero
+example 50 20 orders of the product, under the limit of 50
+stage 3.6 33 10
+u value 1,5 grey "shopper"
+m server 2.3,5 purple h=38 "model" ""
+db database 3.65,5 green h=38 "product db" ""
+f bar 2.15,13.5 orange w=130 0 "brand sign" ""
+li text 2.3,11 ""
+g text 2.3,8.7 ""
+a text 2.3,28.3 ""
+mon value 3.65,21 gold "monitor" hidden
+v text 2.3,25.5 ""
+w text 2.3,31.1 ""
+
+> A shopper asks about a small whisk of a known brand. The model knows the brand.
+quote Acme Compact Whisk Mini
+send u m "whisk?"
+set g "the brand is known, this product is not"
+
+> Inside the model a sign for known brands lights up: 6.82. Normally near 0.
+quote feature 18331: clean=0.04, corrupted=6.82
+fill f 0.682
+then set f "6.82"
+set li "on another question it was 0.04"
+
+> This sign makes the model sure. It makes up the details.
+quote the model's confidence is being driven by brand familiarity
+send m u "answer" red
+then set a "sure, but the details are made up"
+
+> Start again with a monitor on this sign. Its limit is 3.0.
+quote THRESHOLD = 3.0
+fill f 0
+then set f ""
+set li "limit: 3.0"
+set a ""
+set g ""
+show mon
+then send u m "whisk?"
+
+> 6.82 is over 3.0, and few orders exist, so the answer is held back.
+quote flagged = (order_count < 50) and (activation > THRESHOLD)
+fill f 0.682
+then set f "6.82"
+then send f mon "6.82" orange
+then set v "over 3.0, under 50 orders: flagged"
+then paint mon red
+set a "answer held, not sent"
+
+> The monitor sends the question to the product database. Real details come back.
+quote route to a RAG lookup against the actual policy database
+send mon db "look up" gold
+then send db m "facts" green
+then send m u "answer" green
+set a "the answer now rests on real data"
+
+> A question where the sign stays low goes through as before.
+quote feature 18331: clean=0.04
+send u m "other"
+then paint mon gold
+set v ""
+set a ""
+fill f 0.004
+then set f "0.04"
+then send f mon "0.04" orange
+then set v "under 3.0: passes"
+then send m u "answer" green
+set v "6.82, over 3.0: held, facts looked up"
+set a "0.04, under 3.0: passes"
+set w "watch the inner sign, not only the words"

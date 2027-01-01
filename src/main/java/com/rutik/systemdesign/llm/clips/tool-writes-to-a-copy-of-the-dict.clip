@@ -1,0 +1,58 @@
+# Swarm: a tool writes to a copy of your context dict
+writer llm-z19
+page llm/multi_agent_systems/openai_swarm_and_handoffs.md
+stage 3.6 35 10
+y robot 0.95,4 blue h=36 "your code"
+s server 3.65,4 purple h=36 "the run"
+u cells 0.95,13 grey "free" side=80 tall=26 below "your dict: plan"
+x cells 3.65,13 grey "_" side=80 tall=26 below "the run's copy"
+T value 2.3,13 gold hidden "tool"
+k text 2.3,29 ""
+k2 text 2.3,31.5 ""
+
+link y s plain
+
+> Your code starts a run and passes in its dict. The plan in it is "free".
+quote context = {"customer_id": "C1", "plan": "free"}
+send y s "run"
+
+> Swarm copies the dict when the run starts. The run works on the copy.
+quote Every mutation a tool makes lands on that private deep copy
+send u[0] x[0] "copy"
+then set x[0] "free"
+
+> A tool in the run sets the plan to "pro". It writes on the copy only.
+quote context_variables["plan"] = "pro"
+show T
+then send T x[0] "pro" green
+then set x[0] "pro"
+paint x[0] green
+
+> The run ends. Your own dict still says "free": the change seems lost.
+quote The dict you passed in is **never** modified
+hide T
+send u[0] y "free"
+then set k "your code reads its own dict: free"
+
+> It is not lost: the answer of the run carries the changed copy.
+quote The only way to see updates is to read `response.context_variables`
+set k ""
+send s y "pro" green
+then set k "response.context_variables"
+
+> Take the dict from the answer and put it in place of your old one.
+quote context = response.context_variables
+send y u[0] "pro" green
+then set u[0] "pro"
+paint u[0] green
+
+> The next run starts with this dict, so the run sees "pro".
+quote pass it back on the next turn
+set x[0] ""
+paint x[0] grey
+set k ""
+then send u[0] x[0] "copy"
+then set x[0] "pro"
+paint x[0] green
+set k "rebind: context = response.context_variables"
+set k2 "else your code keeps: free"

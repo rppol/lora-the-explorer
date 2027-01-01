@@ -39,6 +39,8 @@ Key insight: the goal is not to log more data — it is to log the right data so
 
 **A run is reproducible only if its data is pinned.** Log a content hash or table version of the training data (a DVC hash, a Delta or Iceberg snapshot ID), not just a path; the same path can hold different data next week.
 
+<!-- clip same-path-holds-new-rows -->
+
 **Consistent metric names and definitions.** Use one name per metric across all experiments (`val_loss`, never `validation_loss` in some runs) and one definition (same split, same averaging). Drift in names or definitions makes comparison impossible.
 
 **Artifact lineage.** Every checkpoint and model links to the run that produced it and is versioned by run ID and step, and every registry version points back to that run. Never save checkpoints to a flat shared directory.

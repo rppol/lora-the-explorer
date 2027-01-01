@@ -1,0 +1,55 @@
+# Binary search: how do you find the first of many 4s?
+writer cs_fundamentals-z1
+page cs_fundamentals/sorting_and_searching/sorting_and_searching.md
+stage 3.6 39 10
+t text 2.3,3 "find the first 4"
+R cells 2.3,11 grey "1 2 4 4 4 6 7 _" side=38 tall=32
+i text 2.3,7 "places 0 to 6, then the end"
+lo mark 0.83,13.5 blue hidden "lo"
+hi mark 3.77,19 purple hidden "hi"
+q text 2.3,27 ""
+s text 2.3,31 ""
+u text 2.3,35 ""
+example 0..7 the places of the row and the value at the end
+example 1 2 4 6 7 the other values of the sorted row
+
+> Two marks close in: lo at place 0, hi just after the last value.
+quote lo, hi = 0, len(arr)
+show lo+hi
+
+> The middle, place 3, holds a 4. A hit, but more 4s may stand to its left.
+quote mid = lo + (hi - lo) // 2
+paint R[3] gold
+set q "place 3: is 4 < 4? no"
+
+> So hi moves to this hit. The place stays a candidate, and the search goes on.
+quote if arr[mid] < target:
+set q ""
+move hi 2.09,19
+then set s "the first 4 is in places 0 to 3"
+
+> Middle of 0 to 3 is place 1, value 2: too small. lo jumps past it.
+quote if arr[mid] < target:
+quote lo = mid + 1
+set s ""
+paint R[3] grey
+then paint R[1] gold
+set q "place 1: is 2 < 4? yes"
+then move lo 1.67,13.5
+then dim R[0..1]
+
+> The middle is now place 2, a 4. hi moves there.
+quote mid = lo + (hi - lo) // 2
+set q ""
+paint R[1] grey
+then paint R[2] gold
+set q "place 2: is 4 < 4? no"
+then move hi 1.67,19
+
+> lo and hi meet at place 2. That is the first 4.
+quote First index i such that arr[i] >= target.
+set q ""
+paint R[2] green
+set s "first 4: place 2"
+then set u "3 steps, and a hit did not stop the search"
+expect 1 R green "4"

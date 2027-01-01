@@ -1,0 +1,95 @@
+# MinHash LSH: how does one band get two texts compared?
+writer mlops-z5
+page mlops/dataset_and_label_versioning/dataset_and_label_versioning.md
+example 37 19 44 82 57 46 12 35 91 48 72 the numbers of the three rows in this drawing
+example 4 the bands of this drawing
+stage 3.6 5.3 100
+A cells 2.0,0.9 blue hidden "37 19 44 82" side=56 tall=30 "text A"
+d0 value 1.1,1.8 grey "_"
+d1 value 1.7,1.8 grey "_"
+d2 value 2.3,1.8 grey "_"
+d3 value 2.9,1.8 grey "_"
+e0 value 1.1,2.55 grey "_"
+e1 value 1.7,2.55 grey hidden "_"
+e2 value 2.3,2.55 grey "_"
+e3 value 2.9,2.55 grey "_"
+B cells 2.0,3.5 teal hidden "57 19 46 12" side=56 tall=30 below "text B"
+Q cells 2.0,3.5 orange hidden "35 91 48 72" side=56 tall=30 below "text C"
+K gear 3.65,0.9 purple hidden h=32 "compare"
+p bar 2.1,4.4 green hidden w=150 0 "alike 0.8" ""
+q bar 2.1,4.75 orange hidden w=150 0 "alike 0.5" ""
+o text 2.2,5.15 ""
+
+> Each text became a row of numbers. Texts that are alike share many of them.
+quote compute a 128-value MinHash signature
+show A
+then show B
+
+> The row is cut into bands. Here 4 boxes; the page uses 16 bands of 8.
+quote With 128 hash functions split into 16 bands of 8
+paint A[0..3] blue
+paint B[0..3] teal
+set o "one box: one band of the row"
+
+> Each band of text A goes into a drawer named by what the band holds.
+quote a pair is a candidate if any band matches exactly
+set o ""
+send A[0] d0 "" blue
+send A[1] d1 "" blue
+send A[2] d2 "" blue
+send A[3] d3 "" blue
+then set d0 "37"
+set d1 "19"
+set d2 "44"
+set d3 "82"
+
+> Text B differs in most bands, so those land in other drawers.
+quote a pair is a candidate if any band matches exactly
+send B[0] e0 "" teal
+send B[2] e2 "" teal
+send B[3] e3 "" teal
+then set e0 "57"
+set e2 "46"
+set e3 "12"
+
+> One band is the same: B's 19 lands in the drawer where A's 19 lies.
+quote a pair is a candidate if any band matches exactly
+send B[1] d1 "" gold
+then paint d1 gold
+paint A[1] gold
+paint B[1] gold
+
+> One shared drawer is enough. Now the two texts are compared in full.
+quote Candidates are then verified with the full-signature Jaccard estimate
+show K
+then set K "A with B"
+
+> Text C shares some digits but no whole band. It meets nobody.
+quote a pair is a candidate if any band matches exactly
+hide B+K
+set e0 "_"
+set e2 "_"
+set e3 "_"
+paint d1 grey
+paint A[1] blue
+show Q
+then send Q[0] e0 "" orange
+show e1
+send Q[1] e1 "" orange
+send Q[2] e2 "" orange
+send Q[3] e3 "" orange
+then set e0 "35"
+set e1 "91"
+set e2 "48"
+set e3 "72"
+set o "no shared drawer: never compared"
+
+> With 16 bands of 8, 94.7% of pairs that are 0.8 alike meet, but 6.1% at 0.5.
+quote It catches 94.7% of pairs at Jaccard 0.8 and 6.1% at 0.5.
+set o ""
+show p+q
+then fill p 0.947
+fill q 0.061
+then set p "94.7% meet"
+set q "6.1% meet"
+then set o "one equal band is enough to compare"

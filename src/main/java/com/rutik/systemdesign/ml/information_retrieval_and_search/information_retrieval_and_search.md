@@ -526,6 +526,8 @@ With `k = 0` a document that either system ranked first would nearly always win 
 
 ### 6.5 Ranking Metrics: Precision@k, MRR, MAP, NDCG
 
+<!-- clip same-list-four-scores-move-apart -->
+
 ```python
 def precision_at_k(ranked_ids: list[int], relevant: set[int], k: int) -> float:
     """Fraction of the top-k results that are relevant."""

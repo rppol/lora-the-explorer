@@ -1,0 +1,78 @@
+# Kill switch: why does an env var take 22 minutes to turn?
+writer mlops-z2
+page mlops/ai_incident_response_and_reliability/ai_incident_response_and_reliability.md
+stage 3.6 5.3 100
+example 5 14 22 minutes on the way to the 22 of the page, and pods in one box
+stage 3.6 4.7 100
+P server 3.6,0.85 green h=34 "provider A"
+P2 server 1.9,0.85 grey h=34 "provider B"
+T gear 0.75,0.85 purple h=30 "team"
+r cells 2.3,2.05 grey "_ _ _ _ _ _ _ _" side=32 tall=30 below "40 gateway pods, each box is 5"
+st text 2.3,2.85 "env var: full"
+fs value 2.3,3.5 purple hidden "flag: secondary"
+mm text 3.55,2.85 ""
+ans text 2.3,4.1 "calls: fine"
+o text 2.3,4.55 ""
+
+> 40 gateway pods read the AI mode from an env var, fixed when a pod starts.
+quote AI_MODE = os.environ.get("SUPPORT_AI_MODE", "full")
+quote rollout to 40 gateway pods
+paint r[0..7] blue
+
+> The provider goes down. The pods' requests to it come back with errors.
+quote During a provider outage
+fail P
+then send r P "request" blue lost
+then send P r "error" red
+then set ans "calls: errors"
+paint ans red
+
+> The team changes the mode: pull request, CI, then a rollout, pod by pod.
+quote pull request, CI, rollout to 40
+send T r "PR, CI" purple
+then set st "env var: small"
+set mm "5 min"
+then paint r[0..2] gold
+then set mm "14 min"
+then paint r[3..4] gold
+
+> Errors go on all this time. The last pod gets the new mode after 22 minutes.
+quote flipping to `small` took 22 minutes
+set mm "22 min"
+then paint r[5..7] gold
+then set o "22 minutes of errors so far"
+
+> But the small model sits at the same dead provider. Still errors.
+quote the `small` model was served by the same provider
+send r P "ask small" gold lost
+set o "22 minutes, and still errors"
+
+> Go back. One fix: each pod reads a flag, kept fresh every 5 seconds.
+quote The mode is a runtime flag read per request from a local cache with a 5-second TTL.
+set o ""
+paint r[0..7] blue
+hide st
+set mm ""
+set fs "flag: full"
+move T 0.75,3.5
+then show fs
+then send r fs "read" blue
+then send fs r "full" blue
+
+> The team turns the flag once. Within 5 seconds all pods follow.
+quote a 5-second TTL
+send T fs "turn" purple
+then set fs "flag: secondary"
+then send r fs "read" blue
+then send fs r "new" green
+then paint r[0..7] green
+set o "all 40 pods follow in 5 s, not 22 min"
+
+> The new mode names another provider, and the answers come back.
+quote `secondary` and `non_ai` share no
+send r P2 "ask" green
+then send P2 r "answer" green
+then paint P2 green
+then set ans "calls: fine"
+paint ans green
+set o "env var: 22 minutes. flag: 5 seconds"

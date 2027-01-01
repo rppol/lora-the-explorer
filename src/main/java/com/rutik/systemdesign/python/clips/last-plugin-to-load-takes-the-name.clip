@@ -1,0 +1,70 @@
+# Two plugins named csv: which one does the user get?
+writer python-z2
+page python/case_studies/design_a_plugin_system.md
+stage 3.6 44 10
+a value 1.2,6 blue "mytool-csv-export"
+b value 3.4,6 purple "acme-csv-tools"
+slot cells 2.3,18 gold "_" side=90 tall=34 below "registry slot: csv"
+u user 2.3,33 teal h=30 "user"
+la value a blue hidden "csv"
+lb value b purple hidden "csv"
+q value 2.3,29 teal hidden "csv?"
+ans value b red hidden "wrong columns"
+chk text 2.3,39 ""
+o text 2.3,42.5 ""
+example 1 2 the two example packages
+
+> Two installed packages both register a format called csv.
+quote both declare
+quote format_name="csv"
+set chk ""
+
+> The first one loads, and the registry slot points to it.
+quote `_registry[name] = cls` with no collision check
+show la
+then move la slot[0]
+then hide la
+set slot[0] "mytool"
+paint slot blue
+then link slot[0] a
+
+> The second one loads and takes the slot. No error, no warning.
+quote run last silently wins
+show lb
+then move lb slot[0]
+then hide lb
+set slot[0] "acme"
+paint slot purple
+then unlink slot[0] a
+then link slot[0] b
+
+> The user asks for csv and gets acme's code: the columns are wrong.
+quote csv export produces the wrong column order
+show q
+then move q 3.3,18
+then hide q
+show ans
+then move ans 2.3,27
+
+> Start again with a check: the second load finds the slot already taken.
+quote The fix is a check there that raises
+hide ans
+unlink slot[0] b
+set slot[0] ""
+paint slot grey
+then show la
+then move la slot[0]
+then hide la
+set slot[0] "mytool"
+paint slot blue
+then link slot[0] a
+then show lb
+then move lb 2.3,13
+then paint lb red
+set chk "check: csv is already taken"
+
+> So the start stops, and the error names both packages.
+quote naming both competing distributions
+set chk "error: csv from mytool-csv-export"
+set o "and from acme-csv-tools. No silent winner"
+paint chk red

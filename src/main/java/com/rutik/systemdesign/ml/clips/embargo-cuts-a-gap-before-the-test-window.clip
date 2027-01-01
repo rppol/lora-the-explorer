@@ -1,0 +1,73 @@
+# Embargo: a gap of one window before the test
+writer ml-z10
+page ml/imbalanced_data_and_leakage_traps/imbalanced_data_and_leakage_traps.md
+stage 36 35 10
+example 1 2 3 the drawing of rows on a time line
+h text 1.1,1.4 left "payments in time, each is one row"
+d0 dot 3.49,8 blue
+d1 dot 6.16,8 blue
+d2 dot 8.82,8 blue
+d3 dot 11.49,8 blue
+d4 dot 14.16,8 blue
+d5 dot 16.82,8 blue
+d6 dot 19.49,8 blue
+d7 dot 21.71,8 blue
+d8 dot 23.49,8 purple
+d9 dot 26.16,8 purple
+d10 dot 28.82,8 purple
+d11 dot 31.49,8 purple
+ax cells 18,10 grey "_" side=340 tall=3
+cut cells 22.6,8 gold hidden "_" side=3 tall=60
+tr text 11,4.4 ""
+te text 29,4.4 ""
+W cells 8.83,14 blue hidden "24h" side=107 tall=18
+V cells 18.16,19 purple hidden "24h" side=107 tall=18
+H cells 17.27,23 gold hidden "shared" side=89 tall=18
+s text 1.1,27 left ""
+r text 1.1,29.6 left ""
+r2 text 1.1,32 left ""
+
+> Each row counts what happened in the 24 hours before it. The window slides.
+quote so no training row shares its 24-hour rolling window with a validation row
+show W
+set s "the window ends at its own row"
+then move W 11.49,14
+then move W 14.16,14
+
+> A cut in time: rows on the left train the model, rows on the right test it.
+quote TimeSeriesSplit trains on earlier transactions, validates on later ones.
+set s ""
+show cut
+set tr "training"
+set te "test"
+
+> The last training row and the first test row: their windows nearly match.
+quote rows on both sides of the split then share most of their window
+move W 16.38,14
+then show V
+set s "blue: last training row. purple: first test row"
+
+> They are near copies. The model has almost seen the test row: too easy.
+quote and look like near copies
+example 43 47 4 20 the two rows in this drawing are 4 hours apart
+math 24 - 4 = 20
+show H
+then set r "rows 4 hours apart share 20 of 24 hours"
+
+> So drop the training rows of the last 24 hours before the test starts.
+quote every training row within
+quote embargo_hours of the validation window's start is dropped
+hide H
+set r ""
+set s "grey: dropped from training"
+then paint d4 grey
+paint d5 grey
+paint d6 grey
+paint d7 grey
+
+> Now the windows do not touch, and the test score is honest.
+quote add a purge/embargo gap of one window length at
+move W 6.16,14
+set s "blue: last training row left"
+then set r "embargo: a gap of one window, here 24 h"
+set r2 "before: 20 of 24 hours shared"

@@ -1,0 +1,98 @@
+# PDF parsing: reading straight across mixes two columns
+writer llm-z20
+page llm/rag_fundamentals/rag_fundamentals.md
+example 1 2 3 the three lines of each column
+stage 3.6 38 10
+h text 2.3,2 "a PDF page with a text layer"
+fa cells 1.3,10 purple hidden "_" side=84 tall=108
+fb cells 3.3,10 purple hidden "_" side=84 tall=108
+a cells 1.3,9 grey "A1|A2|A3" side=70 tall=24 below "column A"
+b cells 3.3,9 grey "B1|B2|B3" side=70 tall=24 below "column B"
+m dot 0.62,6 gold hidden
+t value 2.3,19 blue "simple tool"
+o cells 2.3,25 grey "_ _ _ _ _ _" side=46 tall=26 below "text that comes out"
+q value 3.6,19 gold "search" hidden
+k text 2.3,35.5 ""
+
+> A page has two columns. A person reads all of A, then all of B.
+quote Positioned glyph runs, no reading order
+paint a[0..2] blue
+then paint b[0..2] green
+
+> A simple tool reads each line straight across, over the gap between them.
+quote line 1 of column A, line 1 of column B, line 2 of column A
+show m
+then move m 3.9,6
+set o[0] "A1"
+set o[1] "B1"
+paint o[0] blue
+paint o[1] green
+then move m 0.62,8.5
+then move m 3.9,8.5
+set o[2] "A2"
+set o[3] "B2"
+paint o[2] blue
+paint o[3] green
+
+> So the two stories come out mixed, line by line.
+quote Multi-column pages interleave
+hide m
+then move m 0.62,11
+then show m
+then move m 3.9,11
+then set o[4] "A3"
+set o[5] "B3"
+paint o[4] blue
+paint o[5] green
+hide m
+
+> The mix is cut and stored. A search finds a piece with halves of both.
+quote so a parse error is unrecoverable
+paint o[0..2] gold
+show q
+then send q o[1] "find"
+set k "one stored piece: A1 B1 A2, two stories"
+
+> Start again. A layout model first draws a frame around each block.
+quote an object detector that labels page regions
+hide q
+set k ""
+set t "layout model"
+set o[0] ""
+set o[1] ""
+set o[2] ""
+set o[3] ""
+set o[4] ""
+set o[5] ""
+paint o[0..5] grey
+paint a[0..2] blue
+paint b[0..2] green
+move m 0.62,6.2
+then show fa
+then show fb
+
+> Then it reads frame by frame: all of A, and after it all of B.
+quote recovers reading order
+show m
+then set o[0] "A1"
+paint o[0] blue
+then move m 0.62,9
+then set o[1] "A2"
+paint o[1] blue
+then move m 0.62,11.8
+then set o[2] "A3"
+paint o[2] blue
+then move m 2.62,6.2
+then set o[3] "B1"
+paint o[3] green
+then move m 2.62,9
+then set o[4] "B2"
+paint o[4] green
+then move m 2.62,11.8
+then set o[5] "B3"
+paint o[5] green
+then hide m
+
+> Now each stored piece holds one story.
+quote No chunking strategy can re-separate two
+set k "layout first, then cut: A1 A2 A3 | B1 B2 B3"

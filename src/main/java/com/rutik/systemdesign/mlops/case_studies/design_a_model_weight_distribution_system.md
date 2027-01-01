@@ -589,6 +589,8 @@ Pinned entries are never evicted. If the partition fills with pinned entries the
 the new manifest and pages, which is the right failure: losing the previous version silently
 would turn a 70 s rollback into a 121 s one at the worst moment.
 
+<!-- clip pinned-version-survives-the-new-one -->
+
 ### 4.5 Scale-out: LeaderWorkerSet, init container and straggler hedge
 
 Each replica is a two-pod LWS group. An init container asks the local agent for the view and
@@ -912,6 +914,8 @@ nodes opened 512 range GETs each, the bucket returned HTTP 503 Slow Down, the ag
 short backoff, and effective throughput fell to about 12 GB/s, a quarter of the ceiling. The token
 bucket in the §8 runbook replaced the unlimited fallback. Lesson: a fallback path that has never
 run at full fan-out is a second outage.
+
+<!-- clip fallback-stampede-gets-503 -->
 
 ### Quantified result
 

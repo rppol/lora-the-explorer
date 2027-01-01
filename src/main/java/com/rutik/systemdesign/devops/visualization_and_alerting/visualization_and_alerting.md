@@ -283,6 +283,8 @@ receivers:
               12 x 3600 / 15 = 2,880 notifications for one incident
 ```
 
+<!-- clip late-pod-waits-for-the-next-group-send -->
+
 The critical route overrides `group_wait: 10s`, trading 20 seconds of batching for 20 seconds of faster detection — worth it when a human is being woken, not worth it for a Slack ticket.
 
 **What breaks with a very long `repeat_interval`.** Alertmanager notifies once and then stays quiet for days, so an incident acknowledged at 2am and then forgotten stays silent. Four hours is the default, also when you leave the setting out, and it is the usual compromise: long enough that an engineer actively working the incident is not interrupted, short enough that a dropped handoff resurfaces before the next business day.

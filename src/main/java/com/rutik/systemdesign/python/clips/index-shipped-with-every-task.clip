@@ -1,0 +1,91 @@
+# A bound argument: what goes through the pipe with each task?
+writer python-z1
+page python/case_studies/design_a_cpu_bound_batch_pipeline.md
+stage 3.6 48 10
+pt text 2.3,2.5 "parent process"
+I value 1.15,7 gold "80 MB index"
+Q cells 2.3,13 blue "1 2 3 _ _ _ _ _" side=38 tall=28 below "image ids waiting to be sent"
+b bar 2.4,20 orange hidden w=110 0 "packing" ""
+h text 0.8,27 "the pipe"
+W cells 2.3,34 grey "w1 w2 w3" side=104 tall=34 below "3 of 8 workers shown"
+x1 value 1.2,40 gold hidden "index"
+x2 value 2.3,40 gold hidden "index"
+x3 value 3.4,40 gold hidden "index"
+k1 value 2.3,23 red hidden "id 1 + 80 MB"
+k2 value 2.3,23 red hidden "id 2 + 80 MB"
+s1 value 1.2,23 green hidden "id 1"
+s2 value 2.3,23 green hidden "id 2"
+s3 value 3.4,23 green hidden "id 3"
+o text 2.3,43.8 ""
+o2 text 2.3,46 ""
+example 0 the packing bar starts empty
+example 1 2 3 4 5 6 7 8 the image ids of this example
+
+> The parent holds an 80 MB index and a line of image ids for the workers.
+quote also needs a ~80 MB in-memory reference index
+quote for image_id in image_ids
+show I
+
+> The index is bound to the function, so task 1 packs it along with the id.
+quote pickling it pickles its bound
+set Q[0] ""
+then show b
+then fill b 1
+then set b "340 ms"
+then show k1
+then move k1 1.2,30.6
+then paint W[0] blue
+
+> Task 2 packs the same 80 MB again, and so does every one of 40,000,000 tasks.
+quote re-sent through the pipe on EVERY one of 40,000,000 submit() calls.
+set Q[1] ""
+fill b 0
+set b ""
+then fill b 1
+then set b "340 ms"
+then show k2
+then move k2 2.3,30.6
+then paint W[1] blue
+
+> Packing takes 340 ms each time, so ids pile up and workers stand idle.
+quote costs **~340ms per call**
+quote the submission queue backs up
+hide k1+k2
+paint W[0..2] orange
+then set Q[3] "4"
+then set Q[4] "5"
+then set Q[5] "6"
+then set Q[6] "7"
+then set Q[7] "8"
+set o "orange: idle, waiting for a task"
+
+> Start again: each worker loads the index once, when it starts.
+quote run once when each worker process starts, not once per task
+hide I+b
+set o ""
+paint W[0..2] grey
+set Q[0] "1"
+set Q[1] "2"
+set Q[3] ""
+set Q[4] ""
+set Q[5] ""
+set Q[6] ""
+set Q[7] ""
+then show x1+x2+x3
+
+> Now only a small id goes through the pipe for each task.
+quote def process_fixed(image_id: str) -> ThumbResult:
+set Q[0] ""
+set Q[1] ""
+set Q[2] ""
+then show s1+s2+s3
+then move s1 1.2,30.6
+move s2 2.3,30.6
+move s3 3.4,30.6
+
+> All workers are busy. The 80 MB is loaded once per worker, not once per task.
+quote times total (once per worker), not 40 million times
+paint W[0..2] green
+set o "index loads: one per worker"
+set o2 "before: 80 MB packed and sent with every task"
+expect 3 W green

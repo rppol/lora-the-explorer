@@ -463,6 +463,8 @@ async def main() -> None:
 # eager factory:    ['ran', 'after create_task']   <- body already finished on the create line
 ```
 
+<!-- clip eager-task-runs-on-the-create-line -->
+
 Why it is worth knowing: the saving is the whole Task machinery — scheduling onto `_ready`,
 one extra loop pass, and the `Task.__step` call. Measured on 50,000 trivial `create_task` calls,
 the per-task cost fell from ~3.0 µs to ~1.3 µs, roughly 2.3x. That matters exactly where a hot
@@ -1533,6 +1535,8 @@ round lasts." The semaphore does not slow any single request; it converts a fan-
     results returned             1 round x 3 permits   =  3 of 10 FetchResults
     the TaskGroup cancels the other 7: 3 in flight, 4 that still wait for a permit
 ```
+
+<!-- clip deadline-cuts-the-second-round -->
 
 Note `ceil(10 / 3) = 4`, not `3.33`. The tenth URL runs alone in a fourth round while two of the
 three permits sit idle, a waste that is invisible if you divide instead of rounding up.

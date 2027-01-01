@@ -288,6 +288,8 @@ the calendar challenger, the one with the newest matured labels, had nowhere to 
 service collapses a day's signals per region into one decision with cooldown, slot and budget
 checks:
 
+<!-- clip one-attack-day-fills-every-shadow-slot -->
+
 ```python
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -953,6 +955,8 @@ returned, the new champion let through about $380,000 in 9 days. Fix: explored r
 promote early "because the signal was obvious". At day 60 the gain had shrunk from +1.4 to +0.1
 points: the challenger caught early-reported card testing well and late-reported account
 takeover poorly. Fix: the early read can only kill (§3).
+
+<!-- clip early-read-sees-only-the-fast-fraud -->
 
 ---
 

@@ -598,6 +598,8 @@ last-known-good behavior, is in
 [AI Incident Response and Reliability](../ai_incident_response_and_reliability/ai_incident_response_and_reliability.md)
 §6.3.
 
+<!-- clip blocked-model-id-is-thrown-back -->
+
 ```mermaid
 stateDiagram-v2
     classDef ok fill:#98c379,stroke:#27ae60,color:#1a1a1a

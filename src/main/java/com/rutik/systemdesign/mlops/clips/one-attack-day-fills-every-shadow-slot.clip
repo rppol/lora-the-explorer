@@ -1,0 +1,95 @@
+# One attack, many alarms: why did the planned retrain find no test place?
+writer mlops-z3
+page mlops/case_studies/design_a_continuous_training_and_champion_challenger_system.md
+stage 3.6 4.0 100
+M server 0.95,1.05 blue h=32 "monitor" ""
+X cells 1.75,1.05 grey hidden "_" side=52 tall=30 below "one day"
+G gear 2.95,1.05 purple h=32 "trigger" ""
+n text 2.3,1.78 ""
+S cells 2.3,2.55 grey "_ _ _" side=84 tall=42 below "3 places to test a new model"
+r1 value 3.5,1.78 gold hidden "run"
+r2 value 3.5,1.78 gold hidden "run"
+r3 value 3.5,1.78 gold hidden "run"
+P value 2.3,3.72 blue hidden "planned"
+t text 2.3,3.72 ""
+p text 0.62,3.72 left ""
+
+> A new model is tested beside the live one first. This region has 3 places.
+quote max_in_flight": 3
+quote Challengers in flight per region:
+paint S blue
+
+> A card-testing attack starts. The monitors raise one alarm after another.
+quote In one week of a card-testing attack
+send M G "alarm" red
+then send M G "alarm 2" red
+example 2 the second alarm of the drawing
+
+> The broken trigger starts a training run for each alarm: 11 runs in one week.
+quote The broken trigger service fired a run per signal.
+quote region produced 11 runs
+set n "runs started: 0"
+example 0 the counter starts before any run
+count n 0..11 "runs started: #"
+show r1 from G
+move r1 S[0]
+then show r2 from G
+move r2 S[1]
+then show r3 from G
+move r3 S[2]
+then paint S gold
+
+> 9 of the 11 trained on nearly the same days. Such copies took all 3 places.
+quote 9 of them on nearly identical windows, and filled every shadow slot
+set r1 "copy"
+set r2 "copy"
+set r3 "copy"
+expect 3 r1+r2+r3 gold "copy"
+
+> The planned run, with the newest labels, asks for a place. All are full.
+quote the calendar challenger, the one with the newest matured labels, had nowhere to go
+show P
+send P S "a place?" blue
+then send S P "full" red
+then paint P red
+set p "waits outside"
+
+> Start again. The fixed trigger puts the alarms of one day into one box.
+quote The fixed service collapses a day's signals per region into one decision
+hide r1+r2+r3+P
+paint S blue
+set p ""
+set n "runs started: 0"
+example 0 the second run starts from nothing
+show X
+send M X "" red
+then set X[0] "1"
+then send M X "" red
+then set X[0] "2"
+then paint X red
+example 1 2 the alarms counted into the box as they arrive
+
+> One day, one decision: one run. Alarm runs then pause for 7 days.
+quote cooldown_days": 7
+send X G "1 decision" purple
+then set X[0] ""
+set r1 "run"
+show r1 from G
+move r1 S[0]
+set n "runs started: 1"
+then paint S[0] gold
+set G "pause: 7 days"
+
+> The planned run comes due later and finds a free place. One alarm run, not 11.
+quote collapses a day's signals per region into one decision with cooldown, slot and budget
+quote Calendar | cadence clock | 14 days since last run
+set G ""
+paint P blue
+show P
+set p "7+ days on"
+then move P S[1]
+then paint S[1] blue
+set n "runs started: 2"
+set p ""
+set t "before: 11 runs, and no place was left"
+expect 1 P blue "planned"

@@ -363,6 +363,8 @@ Now the worst case. Suppose every key hashes to the same bucket:
 
 **Why this complexity matters — the failure mode.** The named production incident here is **hash-flooding denial of service**. An attacker who knows (or can guess) your hash function crafts thousands of distinct keys that all hash to the same bucket, then submits them as HTTP form fields, JSON keys, or query parameters. Your framework dutifully inserts them into a map, every insert scans the whole chain, and a single request that looks like ordinary input burns CPU quadratically — `n` inserts each costing O(n) is O(n^2) work, so 100,000 colliding keys is 10,000,000,000 comparisons off one request. This landed as a real cross-language vulnerability in 2011/2012 (PHP, Java, Python, Ruby, and others all shipped fixes). The mitigations are the ones you see in modern runtimes: **randomized hash seeds per process** (Python's `PYTHONHASHSEED`, on by default since 3.3) so the attacker cannot precompute collisions, and **treeified buckets** (Java 8's HashMap converting a chain to a red-black tree at ≥ 8 entries, noted in §4.1) so even a fully-collided bucket degrades to O(log n) rather than O(n). The second, quieter failure mode is a **bad `__hash__`/`hashCode` on your own key class** — returning a constant, or hashing only one field of a composite key — which produces the same O(n) collapse with no attacker at all, and shows up as a service that is fast in staging and mysteriously CPU-bound in production where the key cardinality is higher.
 
+<!-- clip all-keys-one-slot -->
+
 ### 6.3 String Building — Common O(n²) Trap
 
 ```python

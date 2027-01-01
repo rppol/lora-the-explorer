@@ -741,6 +741,8 @@ students read teachers only by champion alias or pinned version.
 PSI and fired it again: 31 models in 9 days for $14,000, 4 promoted. Fix: hysteresis on the
 band, a 7-day promotion cooldown, and a monthly budget cap in the policy file (§6.11).
 
+<!-- clip retrain-moves-the-score-that-fired-it -->
+
 **Training on the incident.** A weekly CT run included three days of bot traffic later blocked
 at the edge, and the model learned the bot pattern as normal. Fix: tag incident windows, exclude
 them at snapshot time, and put a training-window data diff in the promotion packet.

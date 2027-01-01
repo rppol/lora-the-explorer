@@ -566,6 +566,8 @@ def score_document(query: str, document: str, model, tokenizer,
 ```
 Sliding-window scoring is the fallback for a reranker whose limit you cannot change; the actual fix, per Pitfall 2, is chunking documents to fit the reranker's limit at index time so this code path is never needed. Either way the fix is the same principle: know the reranker's token budget and verify the answer span survives it, rather than trusting that "the model didn't error" means "the model saw everything."
 
+<!-- clip windows-slide-until-one-holds-the-fix -->
+
 Fix: Chunk documents to fit the reranker's context limit at index time (preferred), or fall back to sliding-window scoring with max-pooling across windows when re-chunking is not possible; never assume silent truncation means the full document was considered.
 
 ---

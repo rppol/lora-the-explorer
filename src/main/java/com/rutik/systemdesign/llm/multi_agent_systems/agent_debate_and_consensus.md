@@ -56,6 +56,8 @@ The examples compare three agents with one and two communication rounds after ro
 
 Two or more debater agents argue for R rounds. A separate judge agent — one that has not participated — reads the full debate transcript and the original question, then renders a final verdict with explanation. The judge may also assign confidence scores.
 
+<!-- clip the-minority-answer-wins-on-reading-not-counting -->
+
 Advantage: separates the act of reasoning from the act of arbitration. Reduces anchoring bias in the final decision.
 
 Disadvantage: adds one full LLM call (the judge) plus the judge's context window must hold the entire debate transcript.
@@ -742,6 +744,8 @@ async def fixed_round_0(question: str, agents: list[AgentConfig]) -> dict[str, s
 ```
 
 War story: a team built a three-agent fact-checker and wired the agents sequentially (agent B's prompt included agent A's answer). In production, agent A's hallucinated figure appeared in agent B's answer verbatim, and agent C — seeing both B and A agree — confirmed it. The pipeline produced confident wrong answers at a higher rate than the single-agent baseline. The fix was trivial: parallelize round 0.
+
+<!-- clip first-answer-infects-the-next-two -->
 
 ### Pitfall 2 — No convergence check (tokens wasted, cost explodes)
 

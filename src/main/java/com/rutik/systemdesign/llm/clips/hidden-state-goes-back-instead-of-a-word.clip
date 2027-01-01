@@ -1,0 +1,65 @@
+# Coconut: feed the inner state back, not a word
+writer llm-z20
+page llm/reasoning_models/latent_and_looped_reasoning.md
+example 1 2 3 the three options drawn
+stage 3.6 34 10
+M value 3.5,21 purple "model"
+st value 1.1,21 blue "state"
+h text 2.3,2 "inner state: three options kept"
+a bar 2.65,6 blue w=150 0 "option 1" ""
+b bar 2.65,9 green w=150 0 "option 2" ""
+c bar 2.65,12 orange w=150 0 "option 3" ""
+word value 2.3,26 gold hidden "word"
+k text 2.3,29.5 ""
+k2 text 2.3,32 ""
+
+> A model thinks step by step. Its inner state can hold several options.
+quote the model keeps several candidate next nodes alive
+fill a 0.6
+fill b 0.5
+fill c 0.4
+
+> With words it must write one. One option is picked and the rest are dropped.
+quote a sampled CoT token commits to one path
+show word
+set word "word"
+then fill b 0
+fill c 0
+then set h "a word is written: two options are gone"
+
+> The word goes back in as the next input. A bad pick stays in all that follows.
+quote committing early like greedy CoT
+send word M
+set k "next step sees only the word"
+
+> Start again. Coconut feeds the whole inner state back, all options in it.
+quote the **last hidden state** is fed back as the next input embedding
+hide word
+set k ""
+set h "inner state: three options kept"
+fill b 0.5
+fill c 0.4
+then send st M "state"
+then send M st "next"
+
+> In the next round the options shift: one shrinks, another grows.
+quote keeps several candidate next nodes alive (a breadth-first pattern) and prunes later
+send st M "state"
+then send M st "next"
+then fill a 0.45
+fill c 0.2
+fill b 0.65
+
+> After a few rounds one is clearly ahead. Only now a word is written.
+quote instead of committing early
+send st M "state"
+then send M st "next"
+then fill a 0.2
+fill b 0.9
+fill c 0.05
+then show word from st
+
+> The price: these steps are not words, so nobody can read them.
+quote instead of being decoded to a token
+set k "kept open: several options, pruned later"
+set k2 "cost: the steps cannot be read"

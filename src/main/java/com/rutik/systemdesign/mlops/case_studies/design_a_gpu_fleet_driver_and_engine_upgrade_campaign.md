@@ -296,6 +296,8 @@ The last assertion is the BROKEN case. The trainer image baked in `cuda-compat-1
 matrix marks `cuda-compat-12-9` as not compatible with R580 and newer branches. It can fail there
 with `CUDA_ERROR_SYSTEM_DRIVER_MISMATCH` (803), so fix the image before the move to R620.
 
+<!-- clip old-compat-library-shadows-the-new-driver -->
+
 ```bash
 # BROKEN (Dockerfile): the compat directory is always first on the library path
 ENV LD_LIBRARY_PATH=/usr/local/cuda-12.9/compat:${LD_LIBRARY_PATH}
@@ -898,6 +900,8 @@ failed at its first CUDA call with error 803. Fix: the matrix validator and a ru
 a rehearsal removed the parallelism limit. The 25% `maxUnavailable` default took 16 of 64 staging
 nodes out at once against a 12% headroom, and p95 TTFT tripled for 11 minutes. Fix: per-group
 `upgradePolicy` sized from headroom and the capacity floor alert.
+
+<!-- clip no-limit-drains-a-quarter-at-once -->
 
 **VBIOS below the floor.** A fleet audit found 37 of 1,280 nodes (2.9%) below 96.00.68.00. The
 620.70.06 notes say the driver does not initialize on some Hopper GPUs in that case, so these would

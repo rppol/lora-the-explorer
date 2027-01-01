@@ -1,0 +1,178 @@
+# Why did removing one upgrade limit make answers slow?
+writer mlops-z3
+page mlops/case_studies/design_a_gpu_fleet_driver_and_engine_upgrade_campaign.md
+stage 3.6 4.4 100
+n cells 2.3,1.1 green "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=17 tall=20
+nt text 2.3,1.72 "64 nodes that answer requests"
+U cells 2.3,2.05 grey "_" side=344 tall=26 below "being upgraded"
+u text 2.3,2.55 "spare room: 12% of the fleet"
+l1 value 1.35,3.05 blue "1 at a time"
+l2 value 3.2,3.05 blue "25% away at most"
+k1 text 1.35,3.42 "limit one"
+k2 text 3.2,3.42 "limit two"
+Q cells 2.3,3.82 grey "_ _ _ _ _ _ _ _" side=28 tall=22 below "requests in line"
+w text 2.3,4.32 "slowest answers: normal wait"
+d0 dot 0.725,0.74 gold hidden
+d1 dot 0.935,0.74 gold hidden
+d2 dot 1.145,0.74 gold hidden
+d3 dot 1.355,0.74 gold hidden
+d4 dot 1.565,0.74 gold hidden
+d5 dot 1.775,0.74 gold hidden
+d6 dot 1.985,0.74 gold hidden
+d7 dot 2.195,0.74 gold hidden
+d8 dot 2.405,0.74 gold hidden
+d9 dot 2.615,0.74 gold hidden
+d10 dot 2.825,0.74 gold hidden
+d11 dot 3.035,0.74 gold hidden
+d12 dot 3.245,0.74 gold hidden
+d13 dot 3.455,0.74 gold hidden
+d14 dot 3.665,0.74 gold hidden
+d15 dot 3.875,0.74 gold hidden
+
+> 64 nodes serve requests. 12% of them is spare room for the load.
+quote design's rehearsal on a 64-node staging cluster
+quote against a 12% headroom
+paint n green
+
+> With a limit of 1 node at a time the upgrade is safe, but very slow.
+quote The Operator's default upgradePolicy is maxParallelUpgrades: 1 and maxUnavailable: 25%
+quote To escape the 115-hour default
+show d0
+paint n[0..0] grey
+then move d0 0.725,2.05
+set u "1 away: inside the spare room"
+example 1 one node upgrades at a time
+expect 1 d0 gold
+
+> To go faster, limit one is set to 0. Here 0 means: no limit.
+quote Setting maxParallelUpgrades: 0 (no limit)
+move d0 0.725,0.74
+then hide d0
+paint n[0..0] green
+set u "spare room: 12% of the fleet"
+set l1 "0: off"
+paint l1 grey
+example 0 a setting of zero switches the limit off
+
+> Now only limit two holds: a quarter may be away. 16 nodes leave together.
+quote The 25% maxUnavailable default took 16 of 64 staging nodes out at once
+paint l2 red
+show d0
+show d1
+show d2
+show d3
+show d4
+show d5
+show d6
+show d7
+show d8
+show d9
+show d10
+show d11
+show d12
+show d13
+show d14
+show d15
+paint n[0..15] grey
+then move d0 0.725,2.05
+move d1 0.935,2.05
+move d2 1.145,2.05
+move d3 1.355,2.05
+move d4 1.565,2.05
+move d5 1.775,2.05
+move d6 1.985,2.05
+move d7 2.195,2.05
+move d8 2.405,2.05
+move d9 2.615,2.05
+move d10 2.825,2.05
+move d11 3.035,2.05
+move d12 3.245,2.05
+move d13 3.455,2.05
+move d14 3.665,2.05
+move d15 3.875,2.05
+then paint d0+d1+d2+d3+d4+d5+d6+d7+d8+d9+d10+d11+d12+d13+d14+d15 red
+set u "16 away, spare room holds about 7"
+math 64 - 16 = 48
+example 7 the 12 percent of 64 nodes, rounded down
+
+> 48 nodes cannot carry the load. Requests queue, and the slowest wait 3 times.
+quote p95 TTFT tripled for 11 minutes
+paint Q[0..2] red
+then paint Q[3..5] red
+then paint Q[6..7] red
+set w "slowest answers: 3 times the wait"
+example 3 answers that take three times as long
+
+> Start again. Size the batch to the spare room: 6%, here 4 nodes leave.
+quote 6% batches, TTFT within 5% of control
+hide d0+d1+d2+d3+d4+d5+d6+d7+d8+d9+d10+d11+d12+d13+d14+d15
+paint n green
+paint Q grey
+set w "slowest answers: normal wait"
+set u ""
+paint l1 blue
+set l1 "4 at a time"
+paint l2 blue
+paint d0 gold
+move d0 0.725,0.74
+paint d1 gold
+move d1 0.935,0.74
+paint d2 gold
+move d2 1.145,0.74
+paint d3 gold
+move d3 1.355,0.74
+paint d4 gold
+move d4 1.565,0.74
+paint d5 gold
+move d5 1.775,0.74
+paint d6 gold
+move d6 1.985,0.74
+paint d7 gold
+move d7 2.195,0.74
+paint d8 gold
+move d8 2.405,0.74
+paint d9 gold
+move d9 2.615,0.74
+paint d10 gold
+move d10 2.825,0.74
+paint d11 gold
+move d11 3.035,0.74
+paint d12 gold
+move d12 3.245,0.74
+paint d13 gold
+move d13 3.455,0.74
+paint d14 gold
+move d14 3.665,0.74
+paint d15 gold
+move d15 3.875,0.74
+then show d0
+show d1
+show d2
+show d3
+paint n[0..3] grey
+then move d0 0.725,2.05
+move d1 0.935,2.05
+move d2 1.145,2.05
+move d3 1.355,2.05
+set u "4 away: inside the spare room"
+example 4 about 6 percent of 64 nodes
+expect 4 d0+d1+d2+d3 gold
+
+> Batches that fit the spare room: 4 come back, 4 more leave, no line grows.
+quote per-group upgradePolicy sized from headroom and the capacity floor alert
+move d0 0.725,0.74
+move d1 0.935,0.74
+move d2 1.145,0.74
+move d3 1.355,0.74
+then hide d0+d1+d2+d3
+paint n[0..3] green
+show d4
+show d5
+show d6
+show d7
+paint n[4..7] grey
+then move d4 1.565,2.05
+move d5 1.775,2.05
+move d6 1.985,2.05
+move d7 2.195,2.05
+set w "no line. Before: 16 away, 3 times the wait"

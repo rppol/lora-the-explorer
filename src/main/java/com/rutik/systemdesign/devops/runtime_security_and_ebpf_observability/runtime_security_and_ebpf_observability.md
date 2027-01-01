@@ -775,6 +775,8 @@ spec:
     appArmorProfile: {type: Localhost, localhostProfile: k8s-checkout-deny-write}
 ```
 
+<!-- clip profile-on-three-of-twelve-nodes -->
+
 **Pitfall 3 - Enforcing on a syscall hook with only `Sigkill`.** The policy reads as "kill any process that writes `/etc/passwd`" and gives a false sense that the file is safe.
 
 ```yaml
@@ -830,6 +832,8 @@ lsmhooks:
 ```
 
 The default rules ship `user_*` hook macros for exactly this purpose (`user_expected_terminal_shell_in_container_conditions` here, `user_known_*` elsewhere), so you tune a shipped rule by replacing its hook macro and never by editing the rule. Use the `exceptions` mechanism on rules you author yourself, as in 6.5.
+
+<!-- clip bare-or-widens-the-whole-rule -->
 
 **Pitfall 5 - Rules loaded, container plugin missing.** Falco starts, the pod is `Running`, and the dashboard shows green, but `container.id`, `container.image.repository` and the `k8s.*` fields are empty, so every rule that scopes by container silently never fires.
 

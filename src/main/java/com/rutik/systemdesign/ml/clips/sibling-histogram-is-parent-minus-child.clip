@@ -1,0 +1,106 @@
+# Histogram trick: the big side is the node minus the small side
+writer ml-z9
+page ml/ensemble_methods/xgboost_lightgbm.md
+stage 36 31 10
+example 1 2 3 4 the bin numbers of a small histogram, LightGBM uses up to 255
+example 8 9 7 6 30 how many rows of the node fall in each of the 4 bins
+example 3 27 the rows that go left and right
+example 0 2 an empty count and the counts of the left rows
+math 8 + 9 + 7 + 6 = 30
+math 30 - 3 = 27
+math 8 - 1 = 7
+math 7 - 2 = 5
+h text 1.1,1.4 left "rows counted into bins (4 here, up to 255)"
+b1 text 14,4 "bin 1"
+b2 text 20,4 "2"
+b3 text 26,4 "3"
+b4 text 32,4 "4"
+nl text 1.1,7 left "node"
+N0 cells 14,7 blue "8" side=44 tall=26
+N1 cells 20,7 blue "9" side=44 tall=26
+N2 cells 26,7 blue "7" side=44 tall=26
+N3 cells 32,7 blue "6" side=44 tall=26
+ll text 1.1,13 left "left"
+L0 cells 14,13 orange hidden "0" side=44 tall=26
+L1 cells 20,13 orange hidden "0" side=44 tall=26
+L2 cells 26,13 orange hidden "0" side=44 tall=26
+L3 cells 32,13 orange hidden "0" side=44 tall=26
+rl text 1.1,19 left "right"
+R0 cells 14,19 purple hidden "_" side=44 tall=26
+R1 cells 20,19 purple hidden "_" side=44 tall=26
+R2 cells 26,19 purple hidden "_" side=44 tall=26
+R3 cells 32,19 purple hidden "_" side=44 tall=26
+x0 cells 4,25 orange hidden "row" side=34 tall=22
+x1 cells 8,25 orange hidden "row" side=34 tall=22
+x2 cells 12,25 orange hidden "row" side=34 tall=22
+y cells 26,25 purple hidden "_" side=70 tall=22 "the other 27"
+r text 1.1,29 left ""
+
+> The 30 rows of one tree node were counted into bins. Each box holds a count.
+quote histogram-based binning (`max_bin` default 255)
+set r "node: 30 rows"
+expect 4 N0+N1+N2+N3 blue
+
+> The node is cut: 3 rows go left, 27 go right. Each side needs its own counts.
+quote the sibling is the parent minus it
+show x0+x1+x2+y
+set r "3 rows left, 27 rows right"
+
+> The simple way counts all 30 rows once more. That is work for every cut.
+quote turning O(N) split search into O(k)
+set r "simple way: 30 rows read"
+show L0+L1+L2+L3+R0+R1+R2+R3
+then move x0 14,16.2
+move x1 26,16.2
+move x2 26,16.2
+move y 23,19
+then hide x0+x1+x2+y
+set L0[0] "1"
+set L2[0] "2"
+set R0[0] "7"
+set R1[0] "9"
+set R2[0] "5"
+set R3[0] "6"
+
+> Start again. Count only the 3 rows of the small left side into bins.
+quote only the smaller child's histogram is built
+hide L0+L1+L2+L3+R0+R1+R2+R3
+set L0[0] "0"
+set L2[0] "0"
+set R0[0] ""
+set R1[0] ""
+set R2[0] ""
+set R3[0] ""
+move x0 4,25
+move x1 8,25
+move x2 12,25
+move y 26,25
+then show x0+x1+x2+y
+set r "only the 3 left rows are read"
+show L0+L1+L2+L3
+then move x0 14,16.2
+then set L0[0] "1"
+then move x1 26,16.2
+then set L2[0] "1"
+then move x2 26,16.2
+then set L2[0] "2"
+then hide x0+x1+x2
+
+> Take these counts off the node. What is left are the counts of the right side.
+quote the sibling is the parent minus it
+set r "right = node - left, bin by bin"
+show R0+R1+R2+R3
+then show R0 from N0
+set R0[0] "7"
+then show R1 from N1
+set R1[0] "9"
+then show R2 from N2
+set R2[0] "5"
+then show R3 from N3
+set R3[0] "6"
+expect 4 R0+R1+R2+R3 purple
+
+> The 27 right rows were never read. This saving happens at every cut.
+quote only the smaller child's histogram is built
+set r "rows read: 3 of 30 (simple way: 30)"
+paint y grey

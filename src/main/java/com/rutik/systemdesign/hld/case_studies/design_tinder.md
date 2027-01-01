@@ -297,6 +297,8 @@ flowchart LR
 
 **Results reported.** Tinder states that "the geosharded search index is capable of handling 20 times more computations compared to the single index setup", and that resharding, when needed, runs "two parallel indices-sets with two shard mappings at the same time", re-indexes offline, then cuts over.
 
+<!-- clip cells-poured-into-shards -->
+
 ### (b) Location Updates and Geoshard Migration
 
 When a user moves across a geoshard boundary, the document must move from one index to another. Tinder notes that "these operations aren't atomic so more moves will result in more inconsistencies in the system". The design accepts that and bounds the damage:

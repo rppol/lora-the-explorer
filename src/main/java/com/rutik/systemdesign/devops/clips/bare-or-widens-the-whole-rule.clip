@@ -1,0 +1,119 @@
+# One "or" to allow busybox. Why does the alarm now ring all day?
+writer devops-z12
+page devops/runtime_security_and_ebpf_observability/runtime_security_and_ebpf_observability.md
+stage 3.6 4.0 100
+example 0 1 2 3 4 5 the events and alerts of this drawing
+t cells 1.76,1.55 blue "_ _ _" side=80 tall=40 below "the shipped rule, in short: all must pass"
+set t[0] "container?"
+set t[1] "shell?"
+set t[2] "terminal?"
+m cells 3.52,1.55 purple hidden "_" side=101 tall=40
+set m[0] "not excused?"
+ex cells 2.0,2.65 purple hidden "_" side=190 tall=30
+nm value 1.08,0.65 purple hidden "netshoot"
+B bell 3.65,2.5 grey h=30 "alerts" "0"
+bp cells 2.0,2.65 red hidden "_" side=190 tall=30
+set bp[0] "or proc.name = busybox"
+ev value 1.08,0.65 blue hidden "shell"
+bb value 1.08,0.65 orange hidden "busybox"
+ns value 1.08,0.65 purple hidden "netshoot"
+n text 2.0,2.15 ""
+lg text 0.55,3.4 left "shell, busybox, netshoot: events"
+o1 text 0.55,3.65 left ""
+o2 text 0.55,3.87 left ""
+
+> A Falco rule rings only if an event passes all its tests, here three.
+quote glued onto the whole original
+quote Terminal shell in container
+show ev
+then move ev 0.96,0.95
+then move ev 1.76,0.95
+then move ev 2.56,0.95
+then move ev 3.65,2.1
+then paint B red
+set B "1"
+set n "a shell on a terminal"
+
+> A busybox event that is no shell fails a test, and nothing rings.
+quote so every busybox
+hide ev
+set n ""
+show bb
+then move bb 0.96,0.95
+then move bb 1.76,0.95
+then paint t[1] red
+set n "no shell: stops here"
+expect 1 bb orange
+
+> A team wants to allow busybox, and appends: or proc.name = busybox.
+quote condition: or proc.name = busybox
+hide bb
+paint t[1] blue
+set n ""
+move bb 1.08,0.65
+then show bp
+
+> "or" is not one more test. It is a way around all of them.
+quote is glued onto the whole original condition
+show bb
+then move bb 1.08,2.65
+then move bb 2.0,2.65
+then move bb 3.65,2.1
+then paint B red
+set B "2"
+set n "skips all three tests"
+
+> So every busybox event rings, and the alarm channel fills.
+quote is glued onto the whole original condition
+hide bb
+move bb 1.08,0.65
+then show bb
+then move bb 1.08,2.65
+then move bb 3.65,2.1
+set B "3"
+then hide bb
+then move bb 1.08,0.65
+then show bb
+then move bb 1.08,2.65
+then move bb 3.65,2.1
+set B "4"
+
+> Start again. The team's shells use netshoot. The rule has a slot for excuses.
+quote Replace it from # a local file loaded after the defaults, scoped to the exact image that needs a shell
+hide bp+bb+ev
+set B "0"
+paint B grey
+set n ""
+show m+ex
+then show nm
+then move nm 2.0,2.65
+then hide nm
+set ex[0] "excused: netshoot"
+move ev 1.08,0.65
+
+> Now a netshoot shell is stopped there, and stays quiet.
+quote condition: (container.image.repository = registry.example.com/platform/netshoot)
+show ns
+then move ns 0.96,0.95
+then move ns 1.76,0.95
+then move ns 2.56,0.95
+then move ns 3.52,0.95
+then paint m[0] red
+set n "netshoot: excused, quiet"
+expect 1 B grey
+
+> A shell in any other image is not excused, so it still rings.
+quote never by editing the rule
+hide ns
+paint m[0] purple
+set n ""
+show ev
+then move ev 0.96,0.95
+then move ev 1.76,0.95
+then move ev 2.56,0.95
+then move ev 3.52,0.95
+then move ev 3.65,2.1
+then paint B red
+set B "1"
+then set o1 "exception: quiet for netshoot only"
+set o2 "a bare or: rings for every busybox event"

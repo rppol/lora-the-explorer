@@ -1,0 +1,99 @@
+# Hash table: what if every key picks the same bucket?
+writer cs_fundamentals-z1
+page cs_fundamentals/arrays_strings_and_hashing/arrays_strings_and_hashing.md
+stage 3.6 43 10
+u user 0.95,4.5 blue h=28 "sender"
+B cells 2.3,12.5 grey "0 1 2 3 4" side=56 tall=26 "a table with 5 buckets"
+k1 cells 2.3,4.5 blue hidden "k1" side=46 tall=22
+k2 cells 2.3,4.5 blue hidden "k2" side=46 tall=22
+k3 cells 2.3,4.5 blue hidden "k3" side=46 tall=22
+k4 cells 2.3,4.5 blue hidden "k4" side=46 tall=22
+w dot 2.75,16.8 orange hidden
+c text 0.85,23 ""
+s text 2.3,32 ""
+t text 2.3,35.5 ""
+n text 2.3,40 ""
+example 0..4 the bucket numbers, the key names and small counts of looks
+example 5 buckets in this small table
+math 0 + 1 + 2 + 3 = 6
+
+> Normal keys pick different buckets. Each one lands at once.
+quote all hash to the same bucket
+show k1
+then move k1 1.1,16.8
+then show k2
+then move k2 3.5,16.8
+then show k3
+then move k3 1.7,16.8
+then show k4
+then move k4 2.9,16.8
+then set s "no key has to look past another"
+
+> Start again. An attacker picks keys that all hash to bucket 2.
+quote An attacker who knows (or can guess) your hash function crafts thousands of distinct keys
+set s ""
+hide k1+k2+k3+k4
+then name u "attacker"
+paint u red
+move k1 2.3,4.5
+move k2 2.3,4.5
+move k3 2.3,4.5
+move k4 2.3,4.5
+then show k1
+then move k1 2.3,16.8
+paint k1[0] red
+
+> The second key must look at the first one: is it the same key? Then it hangs on.
+quote every insert scans the whole chain
+show w
+show k2
+then set c "looks: 1"
+then move w 2.75,19.8
+move k2 2.3,19.8
+then paint k2[0] red
+hide w
+
+> The third key walks past two keys, the fourth past three. The chain grows.
+quote every insert scans the whole chain
+move w 2.75,16.8
+then show w
+show k3
+then move w 2.75,19.8
+set c "looks: 2"
+then move w 2.75,22.8
+set c "looks: 3"
+then move k3 2.3,22.8
+paint k3[0] red
+then move w 2.75,16.8
+show k4
+then move w 2.75,19.8
+set c "looks: 4"
+then move w 2.75,22.8
+set c "looks: 5"
+then move w 2.75,25.8
+set c "looks: 6"
+then move k4 2.3,25.8
+paint k4[0] red
+hide w
+
+> Each new key costs one look more than the one before: 0 + 1 + 2 + 3.
+quote `n` inserts each costing O(n) is O(n^2) work
+set s "these 4 keys: 6 looks in all"
+then set t "1,000 lookups: 1,000,000 looks, not 1,500"
+quote 1,000 lookups x 1,000 probes = 1,000,000 slot inspections
+quote vs the healthy 1,000 x 1.5   =     1,500 slot inspections
+
+> Start again with a secret seed in each process. The same keys now spread out.
+quote randomized hash seeds per process
+quote so the attacker cannot precompute collisions
+set s ""
+set t ""
+set c ""
+then paint k1[0]+k2[0]+k3[0]+k4[0] blue
+move k1 1.7,16.8
+move k2 3.5,16.8
+move k3 1.1,16.8
+move k4 2.3,16.8
+then set s "a secret seed: the sender cannot aim the keys"
+set n "in this example no two keys meet"
+expect 4 k1+k2+k3+k4 blue

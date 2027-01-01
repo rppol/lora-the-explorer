@@ -825,6 +825,9 @@ Compare GPUs on the dense column: NVIDIA's datasheets print the 2:4 structured-s
 ## 10. Common Pitfalls
 
 **Pitfall 1 — DataLoader as the training bottleneck (undetected)**
+
+<!-- clip gpu-waits-while-the-loader-decodes -->
+
 Production incident: a team training an image classification model saw 65% GPU utilization on their A100. They assumed training was CPU-bound but did not measure. They added more GPU servers (doubling hardware cost) without improving throughput. Post-mortem profiling revealed the DataLoader had num_workers=0 (no parallel data loading) — the GPU was waiting for the CPU to decode JPEG images sequentially. Setting num_workers=4, pin_memory=True increased GPU utilization to 94% and training throughput by 1.9x. No additional hardware needed. Fix: always profile DataLoader throughput separately using benchmark_dataloader() before adding hardware.
 
 **Pitfall 2 — Tensor dimension misalignment with Tensor Cores**

@@ -1,0 +1,83 @@
+# PDP: the grid asks about people who cannot exist
+writer ml-z10
+page ml/interpretability_and_explainability/interpretability_and_explainability.md
+stage 36 40 10
+example 20 40 22 62 ages and years at work of the people in this drawing
+P plot 14.5,14 w=230 h=200 x=18..70 y=0..46 "age" "years at work"
+p0 dot P:22,2 blue
+p1 dot P:27,8 blue
+p2 dot P:33,13 blue
+p3 dot P:40,18 blue
+p4 dot P:48,27 blue
+p5 dot P:55,33 blue
+p6 dot P:62,40 blue
+g00 dot P:20,2 purple hidden
+g01 dot P:20,8 purple hidden
+g02 dot P:20,13 purple hidden
+g03 dot P:20,18 purple hidden
+g04 dot P:20,27 purple hidden
+g05 dot P:20,33 purple hidden
+g06 dot P:20,40 purple hidden
+g10 dot P:42,2 purple hidden
+g11 dot P:42,8 purple hidden
+g12 dot P:42,13 purple hidden
+g13 dot P:42,18 purple hidden
+g14 dot P:42,27 purple hidden
+g15 dot P:42,33 purple hidden
+g16 dot P:42,40 purple hidden
+g20 dot P:66,2 purple hidden
+g21 dot P:66,8 purple hidden
+g22 dot P:66,13 purple hidden
+g23 dot P:66,18 purple hidden
+g24 dot P:66,27 purple hidden
+g25 dot P:66,33 purple hidden
+g26 dot P:66,40 purple hidden
+o dot P:62,40 orange hidden
+t20 text 3.9,26 "20"
+t62 text 22.5,26 "62"
+Md value 31.5,8 grey hidden "model"
+Av value 31.5,20 grey hidden "average"
+r text 1.1,30 left ""
+r2 text 1.1,32.4 left ""
+r3 text 1.1,34.8 left ""
+
+> Each dot is a person. Older people have worked longer: a slanted band.
+quote when features are correlated it evaluates the model on impossible combinations
+set r "blue: real people"
+
+> What does age alone do? Take one person and change only the age.
+quote A PDP shows the marginal effect of a feature by fixing it to a grid of values
+show o
+set r2 "orange: 40 years at work, kept fixed"
+then move o P:48,40
+then move o P:34,40
+then move o P:20,40
+
+> Age 20 with 40 years at work: no such person can exist.
+quote (e.g. `age=20, years_employed=40`)
+set r3 "far outside the band of real people"
+
+> A PDP does this to all people. Many of the copies land in empty ground.
+quote predicting for all rows, and averaging
+hide o
+set r2 "purple: copies with a changed age"
+set r3 ""
+show g00+g01+g02+g03+g04+g05+g06
+then show g10+g11+g12+g13+g14+g15+g16
+then show g20+g21+g22+g23+g24+g25+g26
+
+> The model never saw such people, yet its guesses go into the average.
+quote so when features are correlated it evaluates the model on impossible combinations
+show Md+Av
+then send g06 Md
+send g05 Md
+send g04 Md
+then send Md Av "guess"
+
+> So trust the curve only where real dots stand, not in the empty ground.
+quote so when features are correlated it evaluates the model on impossible combinations
+hide Md+Av
+dim g00+g01+g02+g03+g04+g05+g06+g10+g11+g12+g13+g14+g15+g16+g20+g21+g22+g23+g24+g25+g26
+paint p0+p1+p2+p3+p4+p5+p6 green
+set r "green: where the model had data"
+set r2 "faint: made-up copies, often only guesses"

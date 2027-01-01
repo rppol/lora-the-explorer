@@ -968,6 +968,8 @@ normal traffic and diverge precisely under this attack, which is what makes cost
 signal. The same ceiling also constrains the model-extraction attack in §4.3 and the extraction-probe
 budget in §6, both of which need high query volume — one control, three threats.
 
+<!-- clip request-limit-never-sees-the-token-burn -->
+
 ---
 
 ## 11. Technologies & Tools

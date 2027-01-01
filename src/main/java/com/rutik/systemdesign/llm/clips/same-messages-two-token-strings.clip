@@ -1,0 +1,58 @@
+# Chat template: same messages, different token strings
+writer llm-z20
+page llm/prompt_engineering/prompt_engineering.md
+stage 3.6 39 10
+L cells 2.3,3 blue "system user" side=70 tall=24 below "your messages"
+T value 2.3,13 gold "template A"
+r cells 2.3,22 grey "_ _ _ _" side=76 tall=24 below "one row of tokens"
+a robot 1.05,32 blue h=36 "model A" "knows marks A"
+b robot 3.55,32 purple h=36 "model B" "knows marks B"
+k text 2.3,38.5 ""
+
+> A chat is a list of messages. A model reads one row of tokens instead.
+quote turns your `[{role, content}, ...]` list into one
+send L T
+
+> A chat template writes the list as that row, and adds its own marks.
+quote the special tokens, the turn delimiters
+send T r
+then set r[0] "mark A"
+set r[1] "system"
+set r[2] "mark A"
+set r[3] "user"
+paint r[0]+r[2] gold
+
+> Model A was trained on marks A. The row fits, and the answer is good.
+quote Two models can accept identical messages and see completely different token sequences
+send r a
+then set k "model A: good answer"
+paint a green
+
+> The same list goes to model B, but still through template A.
+quote Serve a model with the wrong template
+set k ""
+send L T
+then send T r
+then send r b
+
+> To B the marks are strange. It answers worse, and no error shows.
+quote because nothing errors: you get fluent, confidently worse output
+paint b red
+then set k "model B: fluent, but worse. No error."
+
+> Start again with B's own template: other marks around the same messages.
+quote Always take the template from the
+set k ""
+paint b purple
+set T "template B"
+then send L T
+then send T r
+then set r[0] "mark B"
+set r[2] "mark B"
+paint r[0]+r[2] purple
+
+> Now the row fits B, and its answer is good.
+quote model's own tokenizer rather than hard-coding one that worked for the previous model
+send r b
+then paint b green
+then set k "use each model's own template"

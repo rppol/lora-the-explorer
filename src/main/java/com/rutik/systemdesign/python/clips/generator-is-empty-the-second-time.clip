@@ -1,0 +1,121 @@
+# A generator used twice: why is the output file empty?
+writer python-z2
+page python/case_studies/design_a_streaming_etl.md
+stage 3.6 46 10
+G cells 2.3,8 blue "row1 row2 row3 row4" side=60 tall=34 "generator"
+m mark G[0] orange "next"
+C text 2.3,20 "counter: 0"
+W cells 2.3,30 grey "_ _ _ _" side=60 tall=34 below "output file"
+t1 value G[0] blue hidden "row1"
+t2 value G[1] blue hidden "row2"
+t3 value G[2] blue hidden "row3"
+t4 value G[3] blue hidden "row4"
+ask value W[0] gold hidden "next?"
+n value 3.4,14 red hidden "nothing"
+u1 value G[0] green hidden "row1"
+u2 value G[1] green hidden "row2"
+u3 value G[2] green hidden "row3"
+u4 value G[3] green hidden "row4"
+o text 2.3,39 ""
+o2 text 2.3,42.5 ""
+example 0 the count starts at zero
+example 1 2 3 4 the four example rows
+
+> A generator yields rows one at a time. Two users want them: a counter, a writer.
+quote compute both a summary count and the enriched output
+set o ""
+
+> The counter pulls row after row. Each row is gone once it was used.
+quote count = sum(1 for _ in enriched)           # exhausts it fully
+show t1
+set G[0] ""
+then move t1 2.3,17
+then hide t1
+set C "counter: 1"
+move m G[1]
+then show t2
+set G[1] ""
+then move t2 2.3,17
+then hide t2
+set C "counter: 2"
+move m G[2]
+then show t3
+set G[2] ""
+then move t3 2.3,17
+then hide t3
+set C "counter: 3"
+move m G[3]
+then show t4
+set G[3] ""
+then move t4 2.3,17
+then hide t4
+set C "counter: 4"
+paint G grey
+then move m 3.6,11.5
+
+> The writer asks for the next row. The cursor is at the end: nothing comes.
+quote gets NOTHING
+show ask
+then move ask 3.4,8
+then hide ask
+show n
+then move n 3.4,25
+set o "iterating again is not an error: zero rows"
+
+> The run reports success, and the output file is empty.
+quote the run completed with no errors
+hide n
+set o "job: success. file: 0 rows"
+paint o red
+
+> Start again with one pass: each row is written and counted in the same step.
+quote materialize the *summary count* as a side effect inside a single
+set o ""
+set o2 ""
+set C "counter: 0"
+set G[0] "row1"
+set G[1] "row2"
+set G[2] "row3"
+set G[3] "row4"
+paint G blue
+paint o grey
+then move m G[0]
+then show u1
+set G[0] ""
+then move u1 W[0]
+then hide u1
+set W[0] "row1"
+paint W[0] green
+set C "counter: 1"
+move m G[1]
+then show u2
+set G[1] ""
+then move u2 W[1]
+then hide u2
+set W[1] "row2"
+paint W[1] green
+set C "counter: 2"
+move m G[2]
+then show u3
+set G[2] ""
+then move u3 W[2]
+then hide u3
+set W[2] "row3"
+paint W[2] green
+set C "counter: 3"
+move m G[3]
+then show u4
+set G[3] ""
+then move u4 W[3]
+then hide u4
+set W[3] "row4"
+paint W[3] green
+set C "counter: 4"
+
+> One pass, 4 rows in the file and a count of 4. A generator runs only forward.
+quote a paused computation with a cursor that only ever
+paint G grey
+then move m 3.6,11.5
+set o "4 rows written, count 4"
+set o2 "before: count 4, file empty"
+expect 4 W green

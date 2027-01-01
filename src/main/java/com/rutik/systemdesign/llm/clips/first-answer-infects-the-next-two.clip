@@ -1,0 +1,73 @@
+# Debate round 0: three agreeing answers can be one guess
+writer llm-z19
+page llm/multi_agent_systems/agent_debate_and_consensus.md
+example 40 25 the answers the agents give in this example
+math 3 - 0 = 3
+stage 3.6 37 10
+q value 2.3,3 grey "question"
+A robot 0.95,10 blue h=36 "agent A"
+B robot 3.65,10 blue h=36 "agent B"
+C robot 2.3,19 blue h=36 "agent C"
+xa value 0.95,16.5 red hidden "40"
+xb value 3.65,16.5 red hidden "40"
+xc value 2.3,25.5 red hidden "40"
+ya value 0.95,16.5 red hidden "40"
+yb value 3.65,16.5 gold hidden "25"
+yc value 2.3,25.5 gold hidden "25"
+da dot 0.95,16.5 red hidden
+db dot 3.65,16.5 red hidden
+dc dot 2.3,25.5 red hidden
+t cells 2.3,30.5 grey "_ _ _" side=40 tall=22 below "the vote"
+k text 2.3,34.3 ""
+k2 text 2.3,36.3 ""
+
+> Three agents answer one question. Agent A goes first and makes up a number.
+quote agent A's hallucinated figure
+send q A
+then show xa from A
+
+> A's answer is put into B's prompt. B repeats the number.
+quote agent B's prompt included agent A's answer
+send A B "40" red
+then show xb from B
+
+> Agent C sees both agree, so C confirms the number.
+quote seeing both B and A agree
+send A+B C "40" red
+then show xc from C
+
+> The vote is 3 to 0. It looks sure, but there was only one guess.
+quote produced confident wrong answers
+show da+db+dc
+then move da t[0]
+move dc t[1]
+move db t[2]
+then hide da+db+dc
+set t[0] "40"
+set t[1] "40"
+set t[2] "40"
+paint t[0..2] red
+expect 3 t red "40"
+
+> Start again. All three get the question at once and see no other answer.
+quote all round-0 calls are issued in parallel with no peer context
+hide xa+xb+xc
+set t[0] ""
+set t[1] ""
+set t[2] ""
+paint t[0..2] grey
+then send q A+B+C
+
+> Now the answers differ: the made-up 40 stands alone against two of 25.
+quote This eliminates diversity and makes the debate useless
+show ya from A
+show yb from B
+show yc from C
+
+> Only now does each see another answer. The debate has a difference to work on.
+quote parallelize round 0
+send A B "40" red
+then send B C "25" gold
+then send C A "25" gold
+then set k "answer alone first, then debate"
+set k2 "before: 3 to 0, from one guess"

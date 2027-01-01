@@ -578,6 +578,8 @@ That is the entire argument for `RobustScaler` on fraud amounts and sensor spike
 the IQR are order statistics, so a value at 500 or at 5,000,000 changes them identically -- not at
 all.
 
+<!-- clip one-typo-squashes-the-ruler -->
+
 ### Decoding smoothed target encoding, and exactly how it leaks
 
 The `SmoothedTargetEncoder` docstring above gives the smoothing formula:
@@ -975,6 +977,8 @@ The hashing trick maps categories to a fixed number of buckets via a hash functi
 **Q: How do you encode cyclical features like hour of day or month?**
 **Short:** Cyclical features like hour or month are encoded as paired sine and cosine values so adjacent times, like hour 23 and hour 0, stay adjacent in feature space.
 Encode cyclical features with paired sine and cosine transforms so that the values wrap around — hour 23 sits right next to hour 0. Raw integer encoding tells the model that hour 23 and hour 0 are 23 units apart when they are actually one hour apart, distorting any distance- or gradient-based model. Mapping each value to `(sin(2*pi*x / period), cos(2*pi*x / period))` places it on a circle so adjacent times are adjacent in feature space; the same trick applies to day-of-week, month, and compass bearing.
+
+<!-- clip midnight-wraps-next-to-eleven -->
 
 **Q: How do you detect and handle multicollinearity among features?**
 **Short:** Multicollinearity is detected via a correlation matrix or Variance Inflation Factor and fixed by dropping or combining features above |correlation| 0.95 or VIF 10.

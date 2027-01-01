@@ -1,0 +1,78 @@
+# The script cleans up after itself. Why does the disk still fill?
+writer devops-z13
+page devops/shell_scripting_and_automation/shell_scripting_and_automation.md
+stage 3.6 4.4 100
+example 1 2 3 the folders and nights of this drawing
+k text 2.3,0.65 "a script that runs each night"
+sl cells 1.08,1.55 purple "_" side=110 tall=36 "slot: on EXIT"
+ls cells 3.04,1.55 grey hidden "_ _" side=96 tall=28 "list of folders"
+a value 2.3,1.1 blue hidden "delete 1"
+b value 2.3,1.1 blue hidden "delete 2"
+d1 folder 1.0,2.65 blue hidden h=32 "tmp 1" ""
+d2 folder 2.2,2.65 blue hidden h=32 "tmp 2" ""
+left cells 2.3,3.6 grey "_ _ _" side=60 tall=28 below "folders left on disk"
+lg text 0.55,4.2 left ""
+
+> The script makes folder 1 and sets a trap: delete folder 1 on exit.
+quote runs `trap 'rm -rf "$TMPDIR1"' EXIT` early on
+show d1
+then show a
+then move a 1.08,1.55
+expect 1 d1 blue
+
+> Later it makes folder 2 and sets a second trap. The first one falls out.
+quote Each call to `trap` on EXIT replaces the previous handler instead of adding to it
+show d2
+then show b
+then move a 0.9,2.05
+paint a grey
+then move b 1.08,1.55
+then dim a
+
+> The script ends. The shell runs what is in the slot. Folder 1 stays.
+quote only the last-registered cleanup actually runs
+send sl d2 "delete" red
+then dim d2
+paint d1 red
+then set left[0] "night 1"
+paint left[0] red
+hide a+b
+
+> Each night one more folder stays, and the disk fills.
+quote so TMPDIR1 leaks on every single run
+set left[1] "night 2"
+paint left[1] red
+then set left[2] "night 3"
+paint left[2] red
+expect 3 left red
+
+> Start again with one trap that calls cleanup. The function reads a list.
+quote Register exactly one `trap cleanup EXIT` per script
+set left[0..2] ""
+paint left[0..2] grey
+hide d1+d2
+paint d1 blue
+set sl[0] "cleanup"
+then show ls
+
+> Each new folder is added to the list.
+quote tracked in one array
+show d1
+then send d1 ls[0] "" blue
+then set ls[0] "tmp 1"
+paint ls[0] blue
+then show d2
+then send d2 ls[1] "" blue
+then set ls[1] "tmp 2"
+paint ls[1] blue
+expect 2 ls blue
+
+> On exit, cleanup walks the list and deletes both. Nothing is left on disk.
+quote have that single cleanup function remove every temp file, directory, and lock the script created
+send sl ls "run" purple
+then send ls[0] d1 "" red
+then dim d1
+then send ls[1] d2 "" red
+then dim d2
+then set lg "0 folders left. before: 1 left each night"
+example 0 no folder is left

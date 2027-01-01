@@ -216,6 +216,8 @@ Sample k neighbors per node (k=25 for hop-1, k=10 for hop-2 in the original pape
 
 **Walk the fanout arithmetic.** The product is the entire point:
 
+<!-- clip sample-a-fixed-handful -->
+
 ```
   fanout [25, 10], one seed node
 
@@ -303,6 +305,9 @@ Read the two weight rows against each other and the difference is the entire GAT
 One more contrast worth noting: GAT's coefficients sum to exactly `1.0000` while GCN's sum to `1.1422`. GAT is a true convex average and cannot change a vector's scale; GCN's row sums drift with local degree structure, which is one of the smaller reasons it needs the symmetric sandwich to stay numerically calm.
 
 **GIN (Xu 2019):**
+
+<!-- clip mean-forgets-how-many-neighbours -->
+
 ```
 h_v^(l+1) = MLP((1 + epsilon) * h_v^(l) + sum_{u in N(v)} h_u^(l))
 ```

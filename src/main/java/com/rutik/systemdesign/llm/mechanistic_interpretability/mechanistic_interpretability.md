@@ -1362,6 +1362,8 @@ handle = production_model.model.layers[41].register_forward_hook(
 # "confident" generation.
 ```
 
+<!-- clip brand-feature-lights-and-the-hedge-is-dropped -->
+
 ### Production Architecture with Interpretability Monitor
 
 ```mermaid

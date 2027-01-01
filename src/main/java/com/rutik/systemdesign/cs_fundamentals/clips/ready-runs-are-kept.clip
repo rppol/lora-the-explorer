@@ -1,0 +1,77 @@
+# TimSort: why is sorted input so cheap?
+writer cs_fundamentals-z1
+page cs_fundamentals/sorting_and_searching/sorting_and_searching.md
+stage 3.6 40 10
+R cells 2.3,12 grey "_ _ _ _ _ _ _ _" side=36 tall=30
+O cells 2.3,23 grey "_ _ _ _ _ _ _ _" side=36 tall=30 below "merged"
+a cells 0.9,12 blue "2" side=36 tall=30
+b cells 1.3,12 blue "5" side=36 tall=30
+c cells 1.7,12 blue "8" side=36 tall=30
+d cells 2.1,12 blue "9" side=36 tall=30
+e cells 2.5,12 blue "7" side=36 tall=30
+f cells 2.9,12 blue "4" side=36 tall=30
+g cells 3.3,12 blue "1" side=36 tall=30
+h cells 3.7,12 blue "3" side=36 tall=30
+p text 1.5,7 ""
+q text 3.1,7 ""
+w dot 0.9,19 green hidden
+s text 2.3,32 ""
+t text 2.3,36 ""
+example 1 2 3 4 5 7 8 9 the items of this small row
+example 4 the shortest run in this picture, real runs are longer
+
+> TimSort first walks the row and looks for parts that are in order already.
+quote It scans the input for "natural runs" (ascending or descending sequences)
+set s "look for runs"
+
+> 2, 5, 8, 9 goes up. That is run 1, and there is nothing to do.
+quote detects natural runs (already-sorted sub-sequences)
+set s ""
+paint a[0]+b[0]+c[0]+d[0] teal
+set p "run 1"
+
+> 7, 4, 1 goes down. It is turned round to 1, 4, 7.
+quote ascending or descending sequences
+paint e[0]+f[0]+g[0] orange
+then move e 3.3,12
+move g 2.5,12
+then set q "run 2"
+
+> 3 is left alone. A short run grows by insertion: 3 slides into run 2.
+quote shorter runs are extended via insertion sort before merging
+paint h[0] gold
+set s "here a run needs 4 items, really 32 to 64"
+quote The minimum run size is 32–64 elements
+then move h 3.7,17
+then move e 3.7,12
+move f 3.3,12
+then move h 2.9,12
+then paint h[0] orange
+
+> Merge the two runs: take the smaller front item each time.
+quote merges them with a strategy that is O(n) for already-sorted input
+set s ""
+move g 0.9,23
+then move a 1.3,23
+then move h 1.7,23
+then move f 2.1,23
+then move b 2.5,23
+then move e 2.9,23
+then move c 3.3,23
+then move d 3.7,23
+then set p ""
+set q ""
+
+> Sort this row again: one walk finds one run, and it is done. O(n).
+quote achieves O(n) on already-sorted data by detecting "runs"
+show w
+paint g[0] green
+then move w 1.7,19
+paint a[0]+h[0] green
+then move w 2.5,19
+paint f[0]+b[0] green
+then move w 3.7,19
+paint e[0]+c[0]+d[0] green
+then set s "one run: nothing to merge"
+set t "one walk over sorted input: O(n)"
+expect 8 a+b+c+d+e+f+g+h green

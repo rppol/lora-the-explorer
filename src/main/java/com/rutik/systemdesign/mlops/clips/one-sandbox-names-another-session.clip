@@ -1,0 +1,62 @@
+# Why may a proxy never trust the session name a sandbox writes?
+writer mlops-z3
+page mlops/case_studies/design_an_agent_sandbox_fleet.md
+stage 3.6 3.8 100
+A pod 0.9,1.0 blue h=34 "box A" ""
+B pod 0.9,2.9 green h=34 "box B" ""
+P gateway 2.3,1.95 purple h=34 "proxy" ""
+K gear 2.3,0.8 gold hidden h=28 "broker" ""
+RA database 3.7,1.0 blue h=32 "repo A" ""
+RB database 3.7,2.9 green h=32 "repo B" ""
+s text 2.3,2.65 ""
+t text 2.3,3.6 ""
+
+> Code written by a model runs in a sandbox. It reaches repos only via a proxy.
+quote The sandbox runs code the model wrote on behalf of a user, so assume it is hostile
+quote egress only to CoreDNS, the egress proxy
+send A P "A's call" blue
+then send P RA "" blue
+set s "rights: A may use repo A"
+
+> The first proxy believed a header. Box A writes "A": A's repo opens.
+quote The first version of the broker trusted a session header
+send A P "I am A" blue
+then send P RA "open" blue
+set t "the header is only a plain string"
+
+> Now box A writes "B". The proxy believes it and opens B's repo to A.
+quote Any sandbox can name any other
+send A P "I am B" red
+then send P RB "open" red
+then paint RB red
+set t "A reads the repo of B"
+
+> Start again. A broker signs a token for each box: name, rights, end time.
+quote a signed, scoped, expiring token minted at claim time
+quote "kid": kid, "s": session, "u": user, "sc": sorted(scopes), "exp": exp
+paint RB green
+set t ""
+show K
+then send K A "token A" gold
+then send K B "token B" gold
+
+> A changes the name in its token. The signature no longer fits: refused.
+quote raise PermissionError("bad signature")
+send A P "A edited" red
+set s "check: signature does not fit"
+then send P A "refused" red
+
+> With its true token, A gets the repo of A, and only that one.
+quote if destination not in claims["sc"]
+send A P "token A" gold
+set s "check: signature fits"
+then send P RA "open" blue
+
+> The session ends. Now even A's good token is refused. No header is believed.
+quote revocable the moment the session ends
+quote raise PermissionError("session ended")
+set s "session A: ended"
+send A P "token A" gold
+then send P A "refused" red
+then dim A
+set t "the proxy trusts only what the broker signed"

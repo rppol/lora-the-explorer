@@ -1,0 +1,69 @@
+# Two walks of a tree: how do they give the tree back?
+writer cs_fundamentals-z1
+page cs_fundamentals/trees_and_binary_search_trees/trees_and_binary_search_trees.md
+stage 3.6 42 10
+P cells 2.3,6 grey "3 9 20 15 7" side=40 tall=26 "pre-order: a root comes first"
+I cells 2.3,34 grey "9 3 15 20 7" side=40 tall=26 below "in-order: left, root, right"
+a cells 1.42,6 blue hidden "3" side=34 tall=24
+b cells 1.86,6 blue hidden "9" side=34 tall=24
+c cells 2.3,6 blue hidden "20" side=34 tall=24
+d cells 2.74,6 blue hidden "15" side=34 tall=24
+e cells 3.18,6 blue hidden "7" side=34 tall=24
+s text 2.3,39.5 "all 5 values are different: needed"
+example 3 7 9 15 20 the values of this small tree
+example 5 the values of this small tree, each one different
+
+> Two walks of one tree are saved. No value is there twice.
+quote How do you construct a binary tree from its pre-order and in-order traversals?
+then paint P[0..4] grey
+
+> 3 is first in pre-order, so it is the root.
+quote pop the first element of pre-order (it's the root)
+paint P[0] gold
+show a
+then move a 1.86,13
+
+> Find 3 in in-order. 9 is left of it, and 15, 20, 7 are right of it.
+quote find its position in in-order
+quote elements to the left form the left subtree, right side forms the right subtree
+paint I[1] gold
+then paint I[0] teal
+then paint I[2..4] orange
+set s "teal: left part, orange: right part"
+
+> 9 is next in pre-order. It is alone in the left part, so it drops there.
+quote right side forms the right subtree; recurse
+paint P[0] grey
+then paint P[1] gold
+show b
+then move b 1.42,19.5
+then link a b plain
+then paint I[0] grey
+
+> 20 is next, the root of the right part: 15 is left of it, 7 right.
+quote right side forms the right subtree; recurse
+paint P[1] grey
+then paint P[2] gold
+show c
+then move c 2.74,19.5
+then link a c plain
+then paint I[3] gold
+then paint I[2] teal
+then paint I[4] orange
+
+> 15 and 7 drop to their places. The whole tree is back.
+quote right side forms the right subtree; recurse
+paint P[2] grey
+then paint P[3] gold
+show d
+then move d 2.3,26.5
+then link c d plain
+then paint P[3] grey
+paint P[4] gold
+show e
+then move e 3.18,26.5
+then link c e plain
+then paint P[4] grey
+paint I[0..4] grey
+set s "pre-order names the root, in-order splits"
+expect 5 a+b+c+d+e blue

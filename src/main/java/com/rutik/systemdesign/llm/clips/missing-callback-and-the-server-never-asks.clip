@@ -1,0 +1,68 @@
+# MCP client: a missing callback silently turns asking off
+writer llm-z18
+page llm/mcp_model_context_protocol/mcp_client_patterns.md
+example 5 the day in June the tool asks for, an example
+example 2025 11 25 the protocol version the page names for the initialize message
+stage 3.6 32 10
+u value 1,4.5 grey "user"
+c value 2.3,4.5 blue "client"
+s server 3.65,4.5 purple h=34 "server" ""
+sl cells 3.65,11 grey "_" side=66 tall=22 below "server saw"
+h text 2.3,19.3 "what the client declares in its first message"
+l cells 2.3,16 grey "sampling elicitation roots" side=100 tall=26
+x text 2.3,21.6 ""
+w text 2.3,24.1 ""
+t text 2.3,26.4 ""
+y text 2.3,28.7 ""
+
+> A client gets a function to ask the user, so its list says: can ask.
+quote The SDK derives your *declared capabilities* from which callbacks you passed
+paint l[0]+l[2] green
+set x "elicitation means: can ask the user"
+send c l[1] "callback"
+then paint l[1] green
+
+> Its first message, initialize, carries this list to the tool server.
+quote sends no `elicitation` capability
+send c s "initialize"
+then set sl[0] "ask: yes"
+paint sl[0] green
+set x "callback passed: elicitation is declared"
+
+> A tool needs a date. The server asks, the user answers, the tool goes on.
+quote so a well-behaved server never sends `elicitation/create`
+set w "the tool needs a date"
+send s c "date?"
+then send c u "date?"
+then send u c "June 5"
+then send c s "June 5"
+then send s c "done" green
+
+> Start again. The developer forgets to pass this function.
+quote Omit `elicitation_callback`
+set w ""
+set sl[0] ""
+paint sl[0] grey
+set x "callback missing"
+set l[1] ""
+paint l[1] grey
+
+> The list goes out without that line. Nothing warns anyone.
+quote `initialize()` sends no `elicitation` capability
+send c s "initialize"
+then set sl[0] "ask: no"
+paint sl[0] red
+set t "no warning"
+
+> The tool needs a date again. The server sees no line, so it does not ask.
+quote so a well-behaved server never sends `elicitation/create`
+set t ""
+set w "the tool needs a date"
+paint l[1] red
+set w "not declared: the server will not ask"
+
+> It returns: user did not respond. The user never saw a question, and no error.
+quote your tool just returns "user did not respond" forever, with no error on either side
+send s c "result" red
+then set t "tool result: user did not respond"
+set y "user saw no question, no log shows an error"

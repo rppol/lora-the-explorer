@@ -1,0 +1,75 @@
+# Judge agent: one right answer can beat two wrong ones
+writer llm-z19
+page llm/multi_agent_systems/agent_debate_and_consensus.md
+example 2 3 4 a small sum chosen so that you can check it
+math 2 + 3 = 5
+math 5 * 4 = 20
+math 3 * 4 = 12
+math 2 + 12 = 14
+math 2 - 1 = 1
+stage 3.6 35 10
+h text 2.3,2.5 "the task: 2 + 3 x 4"
+na text 0.95,5 "agent A"
+nb text 2.3,5 "agent B"
+nc text 3.65,5 "agent C"
+a1 value 0.95,8 blue hidden "2+3 = 5"
+b1 value 2.3,8 blue hidden "2+3 = 5"
+c1 value 3.65,8 blue hidden "3x4 = 12"
+a2 value 0.95,12 blue hidden "5x4 = 20"
+b2 value 2.3,12 blue hidden "5x4 = 20"
+c2 value 3.65,12 blue hidden "2+12 = 14"
+aa value 0.95,16 blue hidden "20"
+ab value 2.3,16 blue hidden "20"
+ac value 3.65,16 blue hidden "14"
+J value 0.95,23 gold hidden "judge"
+da dot 0.95,16 blue hidden
+db dot 2.3,16 blue hidden
+dc dot 3.65,16 blue hidden
+v cells 1.35,28 grey "_ _" side=34 tall=22 below "votes for 20"
+w cells 3.25,28 grey "_" side=34 tall=22 below "votes for 14"
+k text 2.3,32 ""
+k2 text 2.3,34.2 ""
+
+> Three agents solve one sum. A and B add first and get 20. C gets 14.
+quote two agents are wrong for the same reason and one agent is correct
+show a1+b1+c1
+then show a2+b2+c2
+then show aa+ab+ac
+
+> A majority vote only counts. 20 has two votes, so 20 wins. It is wrong.
+quote Majority voting would incorrectly pick the 2-agent wrong answer
+show da+db+dc
+then move da v[0]
+move db v[1]
+move dc w[0]
+then hide da+db+dc
+set v[0] "A"
+set v[1] "B"
+set w[0] "C"
+then paint v[0..1] red
+set k "vote: 20 wins"
+
+> Start again with a judge. It does not count. It reads the steps.
+quote The judge reads the full reasoning trace
+hide v+w
+set k ""
+show J
+then send aa J
+
+> In A it finds the fault: added before multiplying. B has the same one.
+quote the judge weighs argument quality instead of counting heads
+send J aa "no" red
+then paint a1+a2+aa red
+then move J 2.3,23
+then send ab J
+then send J ab "no" red
+then paint b1+b2+ab red
+
+> The steps of C hold: multiply first. 14 wins, one voice against two.
+quote can identify the sound argument even when it is in the minority
+move J 3.65,23
+then send ac J
+then send J ac "yes" green
+then paint c1+c2+ac green
+set k "judge: 14 wins, 1 voice against 2"
+set k2 "a count had picked 20"

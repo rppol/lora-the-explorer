@@ -654,6 +654,8 @@ print(context["plan"])  # "pro" -- correct
 next_agent = response.agent
 ```
 
+<!-- clip tool-writes-to-a-copy-of-the-dict -->
+
 ### Pitfall 2: Infinite handoff loop
 
 **Broken (Agents SDK):**

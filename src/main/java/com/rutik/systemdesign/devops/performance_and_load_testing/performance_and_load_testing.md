@@ -198,6 +198,8 @@ Coordinated omission is that first block stated as arithmetic: the closed test d
 
 The second block also sizes your load generator. `maxVUs` must exceed `lambda x W` at the **worst mean** latency you still intend to measure, because k6 needs a free VU to carry each in-flight request. `W` is the mean, not the p99. The §6.1 scenario drives 3000 req/s with `maxVUs: 2000`: at a healthy 100 ms mean that needs only 300 VUs, but if the mean rises to 800 ms it needs `3000 x 0.8 = 2400`, which is over the cap. k6 then drops the iterations that have no free VU, counts them in `dropped_iterations`, and sends less load than the target rate. Put a threshold on `dropped_iterations` so that such a run fails.
 
+<!-- clip generator-runs-out-of-free-users -->
+
 ---
 
 ## 6. How It Works — Detailed Mechanics

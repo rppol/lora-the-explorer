@@ -366,6 +366,8 @@ ranks produces a mismatched topology and a hang at init.
 
 ### 6.3 Broken then fixed: RoCE cluster running on sockets
 
+<!-- clip missing-rdma-device-trains-on-tcp -->
+
 A team moved a working InfiniBand job to a new RoCEv2 cluster. Throughput dropped by 90% and no error
 appeared.
 

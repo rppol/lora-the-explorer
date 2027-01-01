@@ -499,6 +499,8 @@ Fix: cluster correlated features (e.g. hierarchical clustering on Spearman corre
 
 ### 6.5 PDP and ICE
 
+<!-- clip grid-makes-impossible-people -->
+
 ```python
 from sklearn.inspection import PartialDependenceDisplay
 
@@ -729,6 +731,8 @@ Impurity importance inflated a random-hash user-ID column to rank #1 in more tha
 Two collinear features (`total_debt` and `revolving_debt`) each show a low permutation importance because the other covers for it when shuffled, which leads a team to "safely" drop both and watch AUC collapse. Fix: hierarchical-cluster features on Spearman correlation and permute clusters together, or drop one representative per cluster and re-measure.
 
 ### Pitfall 3: A misleading Integrated Gradients baseline
+
+<!-- clip black-baseline-blinds-black-pixels -->
 
 An all-zeros (black) baseline for an image model assigns zero attribution to every black pixel — so a model that detects a dark tumor on a dark background gets *no* attribution on the tumor. Fix: use a blurred-input or mean baseline, or average IG over multiple baselines (Expected Gradients), and always check `convergence_delta`.
 

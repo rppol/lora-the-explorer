@@ -1,0 +1,86 @@
+# logger.debug(f"..."): what is built for a line nobody sees?
+writer python-z2
+page python/case_studies/design_a_high_throughput_logging_pipeline.md
+stage 3.6 44 10
+it value 2.3,3 blue hidden "item 1"
+d bar 2.3,9 orange w=150 0 "to_dict()" ""
+g bar 2.3,14 orange w=150 0 "f-string" ""
+lv text 0.9,26 "level:"
+lg cells 2.3,26 teal "INFO" side=100 tall=34
+dr cells 2.3,37 grey "_" side=140 tall=34 below "dropped lines"
+t1 value 2.3,19 red hidden "DEBUG text"
+t2 value 2.3,19 red hidden "DEBUG text"
+a value 2.3,19 red hidden "%s + dict"
+q value 2.3,19 gold hidden "DEBUG on?"
+no value 3.3,26 gold hidden "DEBUG: no"
+o text 2.3,42 ""
+example 0 the bars start empty
+example 1 2 the two example items
+
+> The logger is at INFO. A hot loop calls logger.debug once for each item.
+quote Production ran at `INFO` level
+quote a DEBUG-level line
+show it
+
+> First item.to_dict() runs, only to fill the f-string.
+quote the string, including the `item.to_dict()` call, is built unconditionally
+fill d 1
+
+> Then the whole line of text is glued together.
+quote an f-string is evaluated by the Python interpreter *before* `logger.debug()`
+fill g 1
+
+> Only now logger.debug gets it, sees DEBUG is below INFO, and drops it.
+quote none of these lines were ever emitted
+show t1
+then move t1 3.5,26
+then move t1 2.3,37
+then hide t1
+set dr[0] "item 1 line"
+paint dr red
+
+> The next item does the same work again, for nothing.
+quote built unconditionally
+hide it
+fill d 0
+fill g 0
+set dr[0] ""
+paint dr grey
+then set it "item 2"
+show it
+then fill d 1
+then fill g 1
+then show t2
+then move t2 3.5,26
+then move t2 2.3,37
+then hide t2
+set dr[0] "item 2 line"
+paint dr red
+
+> Start again with "%s": no text is glued, but to_dict() still runs.
+quote does **not** avoid evaluating the *arguments themselves*
+fill d 0
+fill g 0
+set dr[0] ""
+paint dr grey
+then fill d 1
+then show a
+then move a 3.5,26
+then move a 2.3,37
+then hide a
+set dr[0] "item 2 args"
+paint dr red
+
+> Start again with isEnabledFor: the code asks first, and builds nothing.
+quote roughly 8% of that service's CPU time
+quote Only the explicit `isEnabledFor` guard defers argument construction too
+fill d 0
+set dr[0] ""
+paint dr grey
+then show q
+then move q 3.5,26
+then hide q
+show no
+then move no 3.3,3
+set o "no work and no line. Before: 8% of the loop's CPU"
+expect 0 dr red

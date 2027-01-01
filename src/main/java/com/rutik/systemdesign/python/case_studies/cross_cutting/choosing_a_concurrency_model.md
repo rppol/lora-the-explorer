@@ -289,6 +289,8 @@ GIL was never the bottleneck. This generalizes the GIL-thrashing diagnosis in
 already chosen. It tells you *whether* you are GIL-bound, not *which* of the four
 GIL-avoiding models to reach for — that second decision is §5's remaining branches.
 
+<!-- clip cpu-time-against-wall-time -->
+
 ### 6.2 Confirming which build and mode you are actually measuring on
 
 The same three-line assertion from

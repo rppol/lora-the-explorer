@@ -1,0 +1,132 @@
+# The test pod runs. Why do most of the other pods never start?
+writer devops-z13
+page devops/runtime_security_and_ebpf_observability/runtime_security_and_ebpf_observability.md
+stage 3.6 4.3 100
+math 12 - 3 = 9
+math 12 - 1 = 11
+example 1 2 12 the test pod, one pod for each of the nodes
+H user 0.9,0.85 blue h=28 "you, by SSH"
+S gear 3.5,0.85 grey h=30 "scheduler" "picks a node"
+n cells 2.3,2.2 grey "_ _ _ _ _ _|_ _ _ _ _ _" side=46 tall=44 below "12 nodes"
+t dot 3.5,0.85 gold hidden
+p1 dot 3.5,0.85 blue hidden
+p2 dot 3.5,0.85 blue hidden
+p3 dot 3.5,0.85 blue hidden
+p4 dot 3.5,0.85 blue hidden
+p5 dot 3.5,0.85 blue hidden
+p6 dot 3.5,0.85 blue hidden
+p7 dot 3.5,0.85 blue hidden
+p8 dot 3.5,0.85 blue hidden
+p9 dot 3.5,0.85 blue hidden
+p10 dot 3.5,0.85 blue hidden
+p11 dot 3.5,0.85 blue hidden
+p12 dot 3.5,0.85 blue hidden
+p13 dot 3.5,0.85 blue hidden
+ask text 2.0,0.85 ""
+lg text 0.55,3.15 left "green node: has the profile. dot: a pod"
+o1 text 0.55,3.4 left ""
+o2 text 0.55,3.65 left ""
+
+> You load a safety profile (AppArmor) by hand onto 3 of 12 nodes.
+quote A profile loaded by hand over SSH on 3 of 12 nodes
+send H n[0,0]+n[0,1]+n[0,2] "" green
+then paint n[0,0]+n[0,1]+n[0,2] green
+expect 3 n green
+
+> A test pod asks for the profile. By luck it lands on one of the 3, and runs.
+quote passes a canary test
+set ask "1 test pod"
+show t
+then move t 1.55,2.14
+then paint t green
+set o1 "test passed"
+
+> So you start 12 pods. The scheduler spreads them and ignores the profile.
+quote The scheduler knows nothing about profiles.
+set ask "12 pods"
+hide t
+show p1+p2+p3+p4+p5+p6+p7+p8+p9+p10+p11+p12
+then move p1 1.05,2.14
+move p2 1.55,2.14
+move p3 2.05,2.14
+move p4 2.55,2.14
+move p5 3.05,2.14
+move p6 3.55,2.14
+move p7 1.05,2.62
+move p8 1.55,2.62
+move p9 2.05,2.62
+move p10 2.55,2.62
+move p11 3.05,2.62
+move p12 3.55,2.62
+
+> On the 9 nodes without the profile, the kubelet rejects the pod. It sticks.
+quote then sticks Pods on the other 9
+paint p1+p2+p3 green
+paint p4+p5+p6+p7+p8+p9+p10+p11+p12 red
+then set o1 "by hand: 3 pods run, 9 pods stuck"
+expect 3 p1+p2+p3 green
+expect 9 p4+p5+p6+p7+p8+p9+p10+p11+p12 red
+
+> Start again. A loader on each node loads the profile, then labels the node.
+quote load profiles from a DaemonSet or the Security Profiles Operator, have the loader # label each node once the profile is loaded
+hide p1+p2+p3+p4+p5+p6+p7+p8+p9+p10+p11+p12+H
+set ask ""
+move p1+p2+p3+p4+p5+p6+p7+p8+p9+p10+p11+p12 3.5,0.85
+paint n[0,0]+n[0,1]+n[0,2]+n[0,3]+n[0,4]+n[0,5]+n[1,0]+n[1,1]+n[1,2]+n[1,3]+n[1,4]+n[1,5] grey
+set o1 "before: 9 pods stuck"
+then set n[0,0] "loader"
+set n[0,1] "loader"
+set n[0,2] "loader"
+set n[0,3] "loader"
+set n[0,4] "loader"
+set n[0,5] "loader"
+set n[1,0] "loader"
+set n[1,1] "loader"
+set n[1,2] "loader"
+set n[1,3] "loader"
+set n[1,4] "loader"
+set n[1,5] "loader"
+then paint n[0,0]+n[0,1]+n[0,2]+n[0,3]+n[0,4]+n[0,5]+n[1,0]+n[1,1]+n[1,2]+n[1,3]+n[1,4] green
+set n[0,0] "label"
+set n[0,1] "label"
+set n[0,2] "label"
+set n[0,3] "label"
+set n[0,4] "label"
+set n[0,5] "label"
+set n[1,0] "label"
+set n[1,1] "label"
+set n[1,2] "label"
+set n[1,3] "label"
+set n[1,4] "label"
+expect 11 n green "label"
+
+> Pods ask for the label. The last node is not loaded yet, so it gets no pod.
+quote and select on that label
+set ask "needs the label"
+paint p1+p2+p3+p4+p5+p6+p7+p8+p9+p10+p11+p12 blue
+show p1+p2+p3+p4+p5+p6+p7+p8+p9+p10+p11+p12
+then move p1 1.05,2.14
+move p2 1.55,2.14
+move p3 2.05,2.14
+move p4 2.55,2.14
+move p5 3.05,2.14
+move p6 3.55,2.14
+move p7 1.05,2.62
+move p8 1.55,2.62
+move p9 2.05,2.62
+move p10 2.55,2.62
+move p11 3.05,2.62
+move p12 1.25,2.14
+then paint p1+p2+p3+p4+p5+p6+p7+p8+p9+p10+p11+p12 green
+set o2 "with the label: all 12 pods run"
+expect 12 p1+p2+p3+p4+p5+p6+p7+p8+p9+p10+p11+p12 green
+
+> Then the last node is labelled too, so a new pod may go there.
+quote have the loader # label each node once the profile is loaded
+paint n[1,5] green
+set n[1,5] "label"
+then show p13
+then move p13 3.55,2.62
+then paint p13 green
+set o2 "with the label: no pod is stuck"
+expect 12 n green "label"

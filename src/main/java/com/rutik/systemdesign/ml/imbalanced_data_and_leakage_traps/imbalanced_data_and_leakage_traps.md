@@ -1600,6 +1600,8 @@ and look like near copies. Compute each window only from data strictly before
 the prediction timestamp, and add a purge/embargo gap of one window length at
 the split boundary.
 
+<!-- clip embargo-cuts-a-gap-before-the-test-window -->
+
 **Q: What is duplicate leakage, and how do you detect near-duplicate rows across a train/test split?**
 **Short:** Duplicate leakage is an exact or near-duplicate row appearing on both sides of a split, found via row hashing or fuzzy similarity.
 Duplicate leakage happens when an exact or near-duplicate row appears on

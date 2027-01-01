@@ -796,6 +796,8 @@ artifact stream in pieces — `append: true` means "add to the artifact you alre
 `lastChunk: true` closes it. A consumer that ignores these two flags and overwrites on every
 event ends up with only the final fragment of a streamed report.
 
+<!-- clip overwrite-keeps-only-the-last-piece -->
+
 ---
 
 ## 7. Real-World Examples

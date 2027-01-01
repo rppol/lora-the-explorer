@@ -965,6 +965,8 @@ and cap the sender's batch so it cannot exceed it — `sending_queue.sizer: byte
 
 The field names are per-signal: `rejected_spans`, `rejected_data_points`, `rejected_log_records`, `rejected_profiles`. **The client MUST NOT retry** — the request succeeded and the rest of the batch was accepted, so a retry duplicates the accepted portion. The correct handling is to log the `error_message` at warning level and increment a counter, which almost no dashboard has. Silent partial rejection is the most common cause of "we send 10,000 spans/sec and the backend shows 9,400"; check for it before blaming the network.
 
+<!-- clip ok-answer-with-rejects-inside -->
+
 **Collector-side defaults** (`exporterhelper`, shared by every exporter):
 
 ```yaml
@@ -986,6 +988,8 @@ exporters:
 ```
 
 `max_elapsed_time: 0` means "retry forever". In a long backend outage the failed requests keep their places, the queue fills to its `queue_size`, and with `block_on_overflow: false` the exporter then refuses all new data. A queue too large for the memory limit can end as an OOM kill before that. Bound both.
+
+<!-- clip retry-forever-keeps-every-place -->
 
 ### 6.25 The Collector as a graph, and the two ordering rules
 

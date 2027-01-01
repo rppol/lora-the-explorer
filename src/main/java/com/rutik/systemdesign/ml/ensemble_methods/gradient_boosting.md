@@ -300,6 +300,8 @@ The "re-weight misclassified samples" row hides the only two formulas AdaBoost h
 
 Row 1 went `0.200 -> 0.500`; the four it got right went `0.200 -> 0.125`. The missed row now carries half the total weight all by itself — the next stump is effectively told "solve that one row or fail." That is exactly the intended focusing behaviour, and exactly the failure mode of Pitfall 5: if row 1 is mislabelled rather than hard, AdaBoost has just handed 50% of its attention to noise, and the next round will push it higher still.
 
+<!-- clip missed-row-takes-half-the-weight -->
+
 The `0.500` is not a fluke either. AdaBoost's weight update is constructed so that under the *new* weights, the learner that just ran scores exactly `err = 0.5` — a coin flip. It has been made worthless, which guarantees the next learner cannot simply be a copy of it.
 
 **What alpha does at the extremes:**
@@ -1204,3 +1206,5 @@ for tr_idx, val_idx in cv.split(X, y, groups=patient_id):
 ```
 
 The question the model answers in production is "will this admission be followed by a readmission", asked about patients whose history the training set may contain but whose current admission it never saw; group folds by patient make validation ask the same question. Expect OOF AUC to drop after the fix: that drop is the size of the leak, and it is the number to report to the review board. The same params dict also has a quieter defect: LightGBM ignores `subsample` unless `subsample_freq` is above 0 (see the XGBoost/LightGBM case study).
+
+<!-- clip same-patient-on-both-sides -->

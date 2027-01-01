@@ -1,0 +1,113 @@
+# Hour 23 and hour 0: a line puts them apart, a circle does not
+writer ml-z9
+page ml/feature_engineering/feature_engineering.md
+stage 36 42 10
+example 0 6 12 18 23 24 hours of a day
+example -1 1 the values of sine and cosine at 6 and 18
+R ring 18,23 r=100 hidden
+h0 dot 3.00,8 orange
+h1 dot 4.30,8 grey
+h2 dot 5.60,8 grey
+h3 dot 6.90,8 grey
+h4 dot 8.20,8 grey
+h5 dot 9.50,8 grey
+h6 dot 10.80,8 grey
+h7 dot 12.10,8 grey
+h8 dot 13.40,8 grey
+h9 dot 14.70,8 grey
+h10 dot 16.00,8 grey
+h11 dot 17.30,8 grey
+h12 dot 18.60,8 grey
+h13 dot 19.90,8 grey
+h14 dot 21.20,8 grey
+h15 dot 22.50,8 grey
+h16 dot 23.80,8 grey
+h17 dot 25.10,8 grey
+h18 dot 26.40,8 grey
+h19 dot 27.70,8 grey
+h20 dot 29.00,8 grey
+h21 dot 30.30,8 grey
+h22 dot 31.60,8 grey
+h23 dot 32.90,8 orange
+t0 text 3.00,5.6 "0"
+t6 text 10.80,5.6 "6"
+t12 text 18.60,5.6 "12"
+t18 text 26.40,5.6 "18"
+t23 text 32.90,5.6 "23"
+pr dot 18,23 green hidden ""
+c0 text 18,11 ""
+c6 text 31.4,23 ""
+c12 text 18,35 ""
+c18 text 4.6,23 ""
+c23 text 14.8,11.6 ""
+r text 1.1,2 left ""
+s text 1.1,38 left ""
+s2 text 1.1,40.4 left ""
+
+> The hours on a line. Two events, at 23 and at 0, are 1 hour apart.
+quote hour 23 sits right next to hour 0
+set r "orange: the two events"
+expect 2 h0+h23 orange
+
+> A model sees the numbers 23 and 0: 23 apart, like opposite ends of a day.
+quote Raw integer encoding tells the model that hour 23 and hour 0 are 23 units apart when they are actually one hour apart
+set s "on the line: 23 - 0 = 23 units apart"
+math 23 - 0 = 23
+example 3 24 one hour of the ring, drawn as the sample
+
+> So bend the line until its ends meet: a clock of 24 hours.
+quote Mapping each value to `(sin(2*pi*x / period), cos(2*pi*x / period))` places it on a circle
+set s ""
+hide t0+t6+t12+t18+t23
+show R
+move h0 R:0
+move h1 R:15
+move h2 R:30
+move h3 R:45
+move h4 R:60
+move h5 R:75
+move h6 R:90
+move h7 R:105
+move h8 R:120
+move h9 R:135
+move h10 R:150
+move h11 R:165
+move h12 R:180
+move h13 R:195
+move h14 R:210
+move h15 R:225
+move h16 R:240
+move h17 R:255
+move h18 R:270
+move h19 R:285
+move h20 R:300
+move h21 R:315
+move h22 R:330
+move h23 R:345
+then set c0 "0"
+set c6 "6"
+set c12 "12"
+set c18 "18"
+set c23 "23"
+
+> Now 23 and 0 stand side by side, as close as 1 and 2.
+quote so adjacent times are adjacent in feature space
+set s "on the circle: one step apart"
+
+> Each hour gets 2 numbers: how far right (sin) and how far up (cos).
+quote Encode cyclical features with paired sine and cosine transforms
+show pr
+set s "hour 3: first how far right (sin)"
+then move pr 25.07,23
+then set s "then how far up (cos): 2 numbers"
+move pr 25.07,15.93
+
+> One number is not enough: 6 and 18 have the same height, but differ in sin.
+quote paired sine and cosine transforms
+hide pr
+paint h6 purple
+paint h18 purple
+set s "up (cos) is 0 for both 6 and 18"
+then set s2 "right (sin) is +1 for 6 and -1 for 18"
+set r "23 and 0: one step on the circle, 23 on the line"
+math 0 + 1 = 1

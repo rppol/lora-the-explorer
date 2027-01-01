@@ -1,0 +1,59 @@
+# You delete the commit with the password in it. Is the key safe now?
+writer devops-z13
+page devops/secrets_management/secrets_management.md
+stage 3.6 4.25 100
+example 1 2 the two commits of this drawing
+S server 1.1,0.85 blue h=30 "Git server" ""
+B laptop 3.5,0.85 blue h=30 "Ben's laptop" ""
+s1 value 0.75,1.75 red hidden "key"
+s2 value 1.45,1.75 blue hidden "clean"
+b1 value 3.5,1.75 red hidden "key"
+b2 value 3.5,2.15 blue hidden "clean"
+a1 value 2.3,1.75 red hidden "key"
+a2 value 2.3,1.75 blue hidden "clean"
+H user 2.3,2.75 orange hidden h=30 "thief" ""
+D lock 3.5,3.05 red h=30 "the service" "opens for: key 1"
+lg text 0.55,3.65 left "red: the commit that holds the key"
+o1 text 0.55,3.9 left ""
+o2 text 0.55,4.1 left ""
+
+> A commit with a key goes to the server. Ben clones the project.
+quote If a secret does leak, treat it as compromised
+show a1
+then move a1 0.75,1.75
+then show s1
+hide a1
+then show b1 from s1
+expect 1 b1 red
+
+> You see the leak and push a new commit without the key. The file looks clean.
+quote deleting the commit doesn't remove it from history or anyone's clone
+show a2
+then move a2 1.45,1.75
+then show s2
+hide a2
+expect 1 s2 blue
+
+> But the old commit stays in the history. A thief reads it one step back.
+quote doesn't remove it from history
+show H
+then send H s1 "read" orange
+then set H "has key 1"
+
+> So you delete the old commit on the server.
+quote since deleting the commit doesn't remove it
+dim s1
+set S "commit gone"
+
+> Ben's clone still has it, and the thief has the key. It still opens the door.
+quote or anyone's clone
+send H D "key 1" orange
+then paint D orange
+set o1 "commit deleted: key 1 still opens the service"
+
+> So change the key at the service. Then the old one opens nothing.
+quote rotate immediately
+set D "opens for: key 2"
+paint D green
+then send H D "key 1" orange lost
+then set o2 "rotated: old copies of key 1 are worthless"

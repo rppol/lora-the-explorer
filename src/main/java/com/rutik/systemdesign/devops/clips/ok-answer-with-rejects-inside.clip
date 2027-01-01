@@ -1,0 +1,82 @@
+# The backend answers 200 OK. How can spans still be missing?
+writer devops-z12
+page devops/observability_tracing_and_otel/opentelemetry_deep_dive.md
+stage 3.6 3.9 100
+example 1000 the size of the batch, chosen for this drawing
+math 1000 - 148 = 852
+example 0 nothing is stored yet
+math 2 * 852 = 1704
+S server 1.0,0.95 blue h=30 "sender"
+D database 3.35,0.95 blue h=32 "backend" "stored: 0"
+h value 1.0,1.75 blue "1,000 spans"
+b value 1.0,1.75 blue hidden "1,000 spans"
+g value 3.35,1.75 green hidden "852 fit"
+r value 2.5,1.75 red hidden "148 too big"
+k1 value 3.35,2.35 green hidden "200 OK"
+k2 value 3.35,2.72 orange hidden "148 refused"
+n text 1.0,3.05 ""
+o1 text 0.55,3.45 left ""
+o2 text 0.55,3.7 left ""
+
+> A sender sends 1,000 spans in one batch. It still holds its own copy.
+quote The server may return **HTTP 200 / gRPC OK**
+show b
+then move b 3.35,1.75
+
+> The backend checks each span: 852 are stored, 148 are too big and refused.
+quote 148 spans rejected: attribute value exceeds 64KB limit
+show g from b
+show r from b
+hide b
+then move g 3.35,1.4
+then hide g
+set D "stored: 852"
+
+> It answers 200 OK. Inside, in the partial_success field: 148 refused.
+quote with a populated `partial_success` field
+show k1
+show k2
+then move k1 1.0,2.35
+move k2 1.0,2.72
+
+> A sender that reads only 200 drops its copy. Nobody counts the 148.
+quote Silent partial rejection is the most common cause of
+paint k1 gold
+set n "reads 200"
+then hide h
+then set o1 "reads only 200: 148 lost, nobody knows"
+
+> Go back. This sender reads the 148 and sends the whole batch again. Wrong.
+quote **The client MUST NOT retry**
+paint k1 green
+set n "retry all"
+set o1 "before, reading only 200: 148 lost"
+show h
+hide r
+move b 1.0,1.75
+then show b from h
+then move b 3.35,1.75
+
+> The 852 good spans are stored twice, and the 148 are refused again.
+quote a retry duplicates the accepted portion
+show g from b
+hide b
+then move g 3.35,1.4
+then hide g
+set D "stored: 1,704"
+then show r from D
+set o2 "retry: 852 stored twice, 148 refused again"
+
+> Go back. Right: count the 148, write a warning, and do not send again.
+quote The correct handling is to log the `error_message` at warning level and increment a counter
+set o2 ""
+set o1 ""
+set D "stored: 852"
+hide h
+set n ""
+then move k2 1.0,3.05
+then hide k2
+then set n "counter: 148"
+paint n orange
+then set o1 "count 148, warn, no resend: 852 stored once"
+then set o2 "before: 852 stored twice"

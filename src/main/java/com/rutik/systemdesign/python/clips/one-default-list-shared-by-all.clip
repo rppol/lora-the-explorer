@@ -1,0 +1,65 @@
+# A mutable default: why does y see what x added?
+writer python-z2
+page python/case_studies/design_a_validation_library.md
+stage 3.6 46 10
+cl text 2.3,3 "class Config: tags = NaiveField([])"
+L cells 2.3,14 gold "_" side=120 tall=34 "one list, made with the class"
+x value 1.15,32 blue hidden "x"
+y value 3.45,32 purple hidden "y"
+i value 1.15,32 red hidden "leaked"
+rd value 2.3,14 red hidden "leaked"
+L1 cells 1.15,14 blue hidden "_" side=110 tall=34 "x list"
+L2 cells 3.45,14 purple hidden "_" side=110 tall=34 "y list"
+i2 value 1.15,32 red hidden "leaked"
+o text 2.3,40 ""
+o2 text 2.3,43 ""
+example 1 the example value leaked
+
+> Making the class also makes one empty list, the default of tags.
+quote # ONE list object, owned by the descriptor
+show x+y
+then set o ""
+
+> x reads tags and gets a link to that list.
+quote return obj.__dict__.setdefault(self.name, self.default)   # same object, every time
+link x L[0] "" blue
+
+> y reads tags and gets a link to the very same list.
+quote # same object, every time
+link y L[0] "" purple
+
+> x adds "leaked". It goes into the one list.
+quote x.tags.append("leaked")
+show i
+then move i 2.3,14
+then hide i
+set L[0] "leaked"
+paint L[0] red
+
+> y reads its tags and finds "leaked", though y added nothing.
+quote print(y.tags)   # ['leaked'] -- y never touched tags
+show rd
+then move rd 3.45,26
+then set o "y's tags: ['leaked']"
+
+> Start again with a factory: each object gets its own new list.
+quote call it fresh per instance
+hide rd
+set o ""
+set cl "class Config: tags, with default_factory=list"
+unlink x L[0]
+unlink y L[0]
+then hide L
+show L1+L2
+then link x L1[0] "" blue
+link y L2[0] "" purple
+
+> x adds "leaked" to its own list. The list of y stays empty.
+quote require a `default_factory`
+show i2
+then move i2 1.15,14
+then hide i2
+set L1[0] "leaked"
+paint L1[0] red
+set o "y's tags: []"
+set o2 "before: y's tags held 'leaked'"

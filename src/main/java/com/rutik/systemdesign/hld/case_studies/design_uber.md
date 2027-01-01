@@ -308,6 +308,8 @@ The multiplier is 1.0x below a demand-to-supply ratio of 0.5. It then rises in f
 - Stores current surge: `SET surge:872a100d6ffffff 1.5`, the H3 cell id of Times Square at resolution 7 (the schema below keys surge as a plain string, so `HSET` — which needs key/field/value — would be an arity error)
 - API Gateway reads surge multiplier before showing fare estimate to rider
 
+<!-- clip price-rises-until-drivers-come -->
+
 ### Rider Experience
 - Rider sees an upfront fare that already includes the surge, with a note that fares are higher because of demand. Uber stopped showing riders the multiplier itself when it moved to upfront pricing in 2016
 - Accepting the upfront fare locks the price. It changes only if the trip changes (new destination, added stop, long detour)

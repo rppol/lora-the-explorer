@@ -132,6 +132,8 @@ Full sharding across every GPU in a cluster sends each layer's AllGather and Red
 
 Worked numbers for a 7B model on 8 nodes x 8 H100 with mixed-precision Adam (16 bytes per parameter of state): full FSDP over 64 GPUs holds `112 GB / 64 = 1.75 GB` of state per GPU, but every per-layer collective crosses nodes. HSDP holds `112 GB / 8 = 14 GB` per GPU, keeps the per-layer AllGather and ReduceScatter on NVLink (900 GB/s per GPU), and sends only one gradient AllReduce per step over InfiniBand, on a 1/8 shard: `14 GB bf16 gradients / 8 = 1.75 GB` per GPU. When the model state fits in one node's memory, HSDP trades memory you have for inter-node traffic you do not want. Each replica group also holds a full copy of the model, which is what makes per-group fault tolerance (torchft, below) possible.
 
+<!-- clip layer-traffic-stays-inside-the-node -->
+
 ```mermaid
 flowchart LR
     classDef io      fill:#61afef,stroke:#2e86c1,color:#1a1a1a,font-weight:bold
@@ -184,6 +186,8 @@ Synchronous training has no slack for a dead rank: when one process crashes or i
 | Flight Recorder | Keeps a per-rank ring buffer of recent collectives; the dump shows which rank stopped at which collective. Backend-agnostic since PyTorch 2.14 (NCCL-only before) | Nothing; it is a diagnosis tool |
 
 torchft (Meta PyTorch, presented at PyTorch Conference 2024) works on the replicate dimension because each replica group holds a full copy of the model. Each step, every group's Manager asks the Lighthouse for a quorum; the gradient AllReduce runs only over the groups in that quorum, through fault-tolerant process groups that can be reinitialized without killing the job. A failure inside a replica group still takes that group down, so smaller groups mean a smaller blast radius but less sharding. torchft also implements LocalSGD and DiLoCo, which synchronize replicas every few hundred steps instead of every step, for training across clusters with slow links.
+
+<!-- clip one-dead-rank-stops-all -->
 
 A straggler is the opposite case: no rank is lost, one is slow, so it needs per-rank step-time monitoring and node replacement rather than reconfiguration. Since PyTorch 2.15 the rewritten NCCL backend is the default for `backend="nccl"` and carries a flight recorder that dumps on hangs; `backend="nccl-legacy"` or `TORCH_DIST_USE_NCCL2=0` on every rank restores the old implementation for 2.15 only.
 

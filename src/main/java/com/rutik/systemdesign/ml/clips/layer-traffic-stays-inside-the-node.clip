@@ -1,0 +1,77 @@
+# HSDP: keep the per-layer traffic inside one machine
+writer ml-z8
+page ml/distributed_training/distributed_training.md
+stage 36 42 10
+example 1 2 3 4 5 6 7 8 the numbers of the pieces and of the machines in this small picture
+math 112 / 64 = 1.75
+math 112 / 8 = 14
+math 14 / 8 = 1.75
+la text 1.1,1.4 left "machine 1: 4 GPUs, fast lines (NVLink)"
+MA cells 18,8.6 grey "_" side=344 tall=100
+lb text 1.1,35.4 left "machine 2: 4 GPUs, fast lines (NVLink)"
+MB cells 18,28.4 grey "_" side=344 tall=100
+a1 cells 6,10 blue "P1" side=36 tall=30
+a2 cells 14,10 blue "P2" side=36 tall=30
+a3 cells 22,10 blue "P3" side=36 tall=30
+a4 cells 30,10 blue "P4" side=36 tall=30
+b1 cells 6,27 blue "P5" side=36 tall=30
+b2 cells 14,27 blue "P6" side=36 tall=30
+b3 cells 22,27 blue "P7" side=36 tall=30
+b4 cells 30,27 blue "P8" side=36 tall=30
+line text 10,18.4 "slow line"
+r1 text 1.1,37.4 left ""
+r2 text 1.1,39.4 left ""
+r3 text 1.1,41.4 left ""
+
+> The model is cut over all 8 GPUs. Each one holds one piece of every layer.
+quote Full sharding across every GPU in a cluster sends each layer's AllGather and ReduceScatter over the slow inter-node network.
+set r1 "P1 to P8: one piece of the layer each"
+set r2 "page: 8 machines of 8 GPUs: 1.75 GB each"
+expect 4 a1+a2+a3+a4 blue
+
+> Each layer must collect all pieces over the slow line. The GPUs wait for them.
+quote Before a layer runs, AllGather transiently materializes its full weights
+quote every per-layer collective crosses nodes
+paint line red
+paint a1[0]+a2[0]+a3[0]+a4[0]+b1[0]+b2[0]+b3[0]+b4[0] orange
+set r1 "orange: GPU waits for pieces, every layer"
+then send a1[0] b1[0] "P1"
+send b2[0] a2[0] "P6"
+send a3[0] b3[0] "P3"
+send b4[0] a4[0] "P8"
+then paint b1[0]+a2[0]+b3[0]+a4[0] blue
+then send b1[0] a1[0] "P5"
+send a2[0] b2[0] "P2"
+send b3[0] a3[0] "P7"
+send a4[0] b4[0] "P4"
+then paint a1[0]+b2[0]+a3[0]+b4[0] blue
+set r1 "all 8 waited, and again at the next layer"
+
+> Start again. Each machine holds a full copy, cut over its own 4 GPUs.
+quote shard within a group (usually one node of 8 GPUs on NVLink) and replicate across groups
+paint line grey
+set b1[0] "P1"
+set b2[0] "P2"
+set b3[0] "P3"
+set b4[0] "P4"
+set r1 "HSDP: two copies, each cut inside a machine"
+set r2 "here each GPU holds 1/4 of a layer, not 1/8"
+set r3 "page, 8 x 8 GPUs: 14 GB each, not 1.75 GB"
+
+> At step end, results cross the slow line once, and partner GPUs add them.
+quote each GPU's gradient shard is AllReduced with the matching shard on the other nodes
+set r1 "one sum per step between the machines"
+send a1[0] b1[0] "P1"
+send b2[0] a2[0] "P2"
+send a3[0] b3[0] "P3"
+send b4[0] a4[0] "P4"
+
+> Layer pieces stay on the fast lines. The slow line carried one sum per step.
+quote keeps the per-layer AllGather and ReduceScatter on NVLink (900 GB/s per GPU)
+quote each GPU's gradient shard is AllReduced with the matching shard on the other nodes
+set r1 "layer pieces: inside a machine, on NVLink"
+set r2 "slow line: one sum per step, before: each layer"
+send a1[0] a2[0] "P1"
+send a4[0] a3[0] "P4"
+send b2[0] b1[0] "P2"
+send b3[0] b4[0] "P3"

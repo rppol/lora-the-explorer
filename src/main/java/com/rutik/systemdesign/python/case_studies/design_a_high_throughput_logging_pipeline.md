@@ -739,6 +739,8 @@ build.
 paid on every item processed, invisible until someone profiled the loop directly, because no
 log line ever appeared to hint that logging was involved.
 
+<!-- clip f-string-is-built-before-the-level-check -->
+
 ### 9.4 A `fork` inheriting a queue and a listener thread that does not exist in the child
 
 **Scenario**: a service used `multiprocessing` to fan out CPU-bound work, calling
@@ -812,6 +814,8 @@ caught in the next security review before any external exposure, but the fix cou
 on a logger does not see the records of its child loggers), not inside a `Formatter` — a `Filter` runs against the `LogRecord` itself,
 before any handler-specific rendering, so every consumer of that record downstream —
 formatted or not — only ever sees the already-redacted version.
+
+<!-- clip side-path-skips-the-redaction -->
 
 ---
 

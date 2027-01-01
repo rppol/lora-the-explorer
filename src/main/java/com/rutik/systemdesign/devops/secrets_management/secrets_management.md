@@ -537,6 +537,8 @@ Each workload should be able to read only the specific secrets it needs and noth
 
 Run secret-scanning tools (`gitleaks`, `trufflehog`, `git-secrets`) as pre-commit hooks and as a required CI check so a commit containing a key is blocked before merge, and enable provider-side push protection (e.g., GitHub secret scanning). Pair this with the architectural fix — workloads reference an external store, so there's no plaintext value to accidentally commit. If a secret does leak, treat it as compromised: rotate immediately, since deleting the commit doesn't remove it from history or anyone's clone.
 
+<!-- clip deleted-commit-still-holds-the-key -->
+
 **Q: How do secrets management and GitOps coexist when "everything is in Git"?**
 **Short:** GitOps secrets coexist via three patterns: ESO commits only a reference, Sealed Secrets commits controller-decryptable ciphertext, or SOPS commits KMS/age-encrypted files.
 

@@ -1,0 +1,123 @@
+# AdaBoost: the missed row takes half of all the weight
+writer ml-z8
+page ml/ensemble_methods/gradient_boosting.md
+stage 36 40 10
+example 1 2 3 4 5 the numbers of the rows
+example 0 25 how much weight is on the wrong side of the second tree cut
+example 0.2 0.4 0.1 0.5 0.125 the worked round of the page, written short
+example 0.2 0.4 0.1 0.5 0.125 the worked round of the page, written short
+math 0.125 + 0.125 = 0.25
+h text 1.1,1.4 left "rows on a line, colour: true class"
+d1 dot 5,5.4 orange "row 1"
+d2 dot 11.5,5.4 purple "2"
+d3 dot 18,5.4 purple "3"
+d4 dot 24.5,5.4 orange "4"
+d5 dot 31,5.4 orange "5"
+K cells 21.3,5.4 gold "_" side=3 tall=48
+k text 1.1,9.6 left "gold bar: the cut of the small tree"
+sl text 1.1,11.4 left ""
+sr text 1.1,13.6 left ""
+h2 text 1.1,16.4 left "weight of each row:"
+w1 bar 19,19 w=150 blue 0.2 "row 1" "0.2"
+w2 bar 19,21.6 w=150 blue 0.2 "row 2" "0.2"
+w3 bar 19,24.2 w=150 blue 0.2 "row 3" "0.2"
+w4 bar 19,26.8 w=150 blue 0.2 "row 4" "0.2"
+w5 bar 19,29.4 w=150 blue 0.2 "row 5" "0.2"
+r text 1.1,33 left ""
+r2 text 1.1,35.4 left ""
+r3 text 1.1,37.8 left ""
+
+> 5 rows, each with weight 0.2. A small tree makes one cut and misses row 1.
+quote Five rows, equal starting weights, a stump that misses exactly one of them
+set sl "left of cut: says purple"
+set sr "right of cut: says orange"
+then paint w1 red
+set r "red: missed, row 1 is orange but on the left"
+expect 1 w1 red
+
+> Row 1 is doubled, and the four right rows are cut in half.
+quote (x2.0) (x0.5) (x0.5) (x0.5) (x0.5)
+set r "row 1 times 2, the others times 0.5"
+fill w1 0.4
+then set w1 "0.4"
+then fill w2 0.1
+fill w3 0.1
+fill w4 0.1
+fill w5 0.1
+set r2 "sum is now 0.8"
+math 0.4 + 4 * 0.1 = 0.8
+then set w2 "0.1"
+set w3 "0.1"
+set w4 "0.1"
+set w5 "0.1"
+
+> Scaled back to a sum of 1: row 1 now holds half of all the weight.
+quote The missed row now carries half the total weight all by itself
+fill w1 0.5
+fill w2 0.125
+fill w3 0.125
+fill w4 0.125
+fill w5 0.125
+set r2 "sum is 1 again"
+then set w1 "0.5"
+set w2 "0.125"
+set w3 "0.125"
+set w4 "0.125"
+set w5 "0.125"
+
+> The next tree looks for the cut with the least weight on its wrong side.
+quote the next stump is effectively told "solve that one row or fail."
+set r "its cut moves to where row 1 is right"
+paint w1 blue
+move K 8.2,5.4
+then set sl "left of cut: says orange"
+set sr "right of cut: says purple"
+then paint w4 red
+paint w5 red
+set r2 "red: missed now, weight 0.125 + 0.125 = 0.25"
+expect 2 w4+w5 red
+
+> Start again. What if row 1 only has a wrong label: it is really purple?
+quote if row 1 is mislabelled rather than hard, AdaBoost has just handed 50% of its attention to noise
+paint w4+w5 blue
+fill w1 0.2
+fill w2 0.2
+fill w3 0.2
+fill w4 0.2
+fill w5 0.2
+move K 21.3,5.4
+set sl "left of cut: says purple"
+set sr "right of cut: says orange"
+set r "row 1: really purple, its label says orange"
+set r2 ""
+paint d1 purple
+then set w1 "0.2"
+set w2 "0.2"
+set w3 "0.2"
+set w4 "0.2"
+set w5 "0.2"
+then paint w1 red
+
+> It gets half of the weight just the same. The tree cannot know it is wrong.
+quote AdaBoost has just handed 50% of its attention to noise
+fill w1 0.5
+fill w2 0.125
+fill w3 0.125
+fill w4 0.125
+fill w5 0.125
+then set w1 "0.5"
+set w2 "0.125"
+set w3 "0.125"
+set w4 "0.125"
+set w5 "0.125"
+
+> So the next tree bends to fit the error, and good rows 4 and 5 pay for it.
+quote AdaBoost has just handed 50% of its attention to noise
+paint w1 blue
+move K 8.2,5.4
+then set sl "left of cut: says orange"
+set sr "right of cut: says purple"
+then paint w4 red
+paint w5 red
+set r "half the weight went to a wrong label"
+set r2 "rows 4 and 5 were fine, now they are missed"

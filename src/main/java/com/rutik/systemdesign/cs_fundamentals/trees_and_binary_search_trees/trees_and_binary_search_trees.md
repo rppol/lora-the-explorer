@@ -229,6 +229,8 @@ Step 2 is the step people forget, and it is the only one that can go wrong. `T3`
 
 **Why the height must drop by exactly 1.** The rotation is triggered at `BF = +2`, meaning the left side is two levels taller. Making `y` the root lifts the tall left side up one level and pushes `z` and its short right side down one, splitting the difference. That is why a single rotation fixes a left-left case but not a left-right case: in left-right the tall path bends, so lifting `y` moves the wrong subtree up and the height does not drop — hence the double rotation in the second diagram. Miss the bent case and use a single rotation, and the subtree is as unbalanced as before, now on the other side.
 
+<!-- clip bent-path-needs-two-turns -->
+
 ---
 
 ## 5. Architecture Diagrams
@@ -804,6 +806,8 @@ def is_bst_broken(root: Optional[TreeNode]) -> bool:
 # node inherits a narrowed interval from every ancestor, not just its parent.
 ```
 
+<!-- clip limits-come-from-all-ancestors -->
+
 ### Pitfall 2: Iterative In-Order That Never Moves Right
 
 ```python
@@ -945,6 +949,8 @@ O(log n + k) where k is the number of nodes in the range. Navigate to the leftmo
 **Q17: How do you construct a binary tree from its pre-order and in-order traversals?**
 **Short:** The first pre-order element is the root, and its position in the in-order sequence splits the rest into left and right subtrees, giving O(n) with a hash-map index lookup.
 Pre-order: first element is the root. In-order: the root divides it into left and right subtrees. Algorithm: pop the first element of pre-order (it's the root); find its position in in-order; elements to the left form the left subtree, right side forms the right subtree; recurse. O(n²) with linear search or O(n) with a hash map for O(1) index lookups. The hash map from value to in-order index reduces the construction to O(n).
+
+<!-- clip two-walks-give-back-the-tree -->
 
 **Q18: Explain the four cases of AVL tree insertion imbalance and how to fix them.**
 **Short:** Left-Left and Right-Right imbalances need a single rotation, while Left-Right and Right-Left need a rotation on the child first, then one on the unbalanced node.

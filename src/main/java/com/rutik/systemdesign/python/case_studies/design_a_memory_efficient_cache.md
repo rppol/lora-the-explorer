@@ -821,6 +821,8 @@ touched until `cache_clear()` or eviction. **Never decorate an instance method
 directly**; cache at class level with a key excluding `self`, or use
 `cached_property` for a single per-instance value.
 
+<!-- clip instance-method-cache-pins-self -->
+
 **Pitfall 4 — holding the cache lock across the downstream fan-out.** An earlier draft
 held `self._lock` across the *entire* miss path, including the four downstream HTTP
 calls. Under load, every concurrent miss for *any* key serialized behind whichever

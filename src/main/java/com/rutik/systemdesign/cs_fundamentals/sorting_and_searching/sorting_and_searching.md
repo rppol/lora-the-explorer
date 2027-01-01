@@ -609,6 +609,8 @@ def count_occurrences(arr: List[int], target: int) -> int:
     return upper_bound(arr, target) - lower_bound(arr, target)
 ```
 
+<!-- clip first-of-many-equal -->
+
 **Answer-space binary search** — "minimum capacity C such that operation is feasible":
 
 ```python
@@ -644,6 +646,8 @@ def min_eating_speed(piles: List[int], h: int) -> int:
 ## 7. Real-World Examples
 
 **TimSort in CPython**: Python's `list.sort()` and `sorted()` use TimSort — a hybrid merge/insertion sort that detects natural runs (already-sorted sub-sequences) and merges them with a galloping strategy. On real-world data (log files, timestamps, partially-ordered records), TimSort is O(n) because it exploits existing order. The minimum run size is 32–64 elements; shorter runs are extended via insertion sort before merging.
+
+<!-- clip ready-runs-are-kept -->
 
 **External sort (databases)**: When sorting data that doesn't fit in RAM (multi-TB datasets), PostgreSQL and MySQL use external merge sort: split into chunks that fit in memory, sort each chunk, write to disk, then k-way merge the sorted runs. The sort-merge join is directly built on this: sort both relations on the join key, then merge in one pass.
 

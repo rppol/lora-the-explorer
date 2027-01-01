@@ -1,0 +1,91 @@
+# One dead GPU: all wait, or the live groups go on
+writer ml-z8
+page ml/distributed_training/distributed_training.md
+stage 36 42 10
+example 1 2 3 the numbers of three replica groups and of the steps
+example 0 10 the clock from the start to the default timeout in minutes
+L server 18,3.4 h=30 hidden beside "Lighthouse"
+G1 cells 5.5,17 grey "_" side=80 tall=62
+G2 cells 18,17 grey "_" side=80 tall=62
+G3 cells 30.5,17 grey "_" side=80 tall=62
+n1 text 1.9,15 left "G1"
+n2 text 14.4,15 left "G2"
+n3 text 26.9,15 left "G3"
+a cells 5.5,17.8 blue "_ _" side=34 tall=34
+b cells 18,17.8 blue "_ _" side=34 tall=34
+c cells 30.5,17.8 blue "_ _" side=34 tall=34
+sum value 18,29.6 "sum of results"
+save value 6,3.4 "last save"
+k text 35,8.4 right ""
+r text 1.1,38.8 left ""
+r2 text 1.1,40.8 left ""
+
+> 3 groups of GPUs (G1 to G3) each hold a full copy and add up their results.
+quote Each replica group also holds a full copy of the model
+set r "one box in a group: one GPU"
+link G1 sum
+link G2 sum
+link G3 sum
+send G1 sum
+send G2 sum
+send G3 sum
+then set sum "sum: 3 groups"
+expect 2 b blue
+
+> A GPU dies. The others wait at the next sum, for up to 10 minutes.
+quote every other rank blocks inside its next collective until the process-group timeout fires (10 minutes by default for NCCL)
+paint b[0] red
+set sum "sum of results"
+then send G1 sum
+send G3 sum
+then set sum "waits for G2"
+paint a[0]+a[1]+b[1]+c[0]+c[1] orange
+set r "orange: waits for the dead GPU"
+then set k "clock: 0 min"
+then count k 0..10 "clock: # min"
+
+> Then the whole job stops and restarts from the last save, with a new GPU.
+quote Tears down every worker and restarts the whole group
+set k "clock: 10 min"
+set sum "sum of results"
+paint b[0]+b[1]+a[0]+a[1]+c[0]+c[1] grey
+set r "the job is stopped, all GPUs"
+then send save G1 "load"
+send save G2 "load"
+send save G3 "load"
+then paint b[0]+b[1]+a[0]+a[1]+c[0]+c[1] blue
+set r "restart: steps since the save are lost"
+
+> Start again with torchft: groups ask a server who is alive. G2 is left out.
+quote Each step, every group's Manager asks the Lighthouse for a quorum
+quote the gradient AllReduce runs only over the groups in that quorum
+quote the live groups form a quorum and keep training
+set k ""
+set r "with torchft, each step"
+set sum "sum of results"
+show L
+paint b[0]+b[1] red
+then send G1 L "alive"
+send G3 L "alive"
+then send L G1 "list"
+send L G3 "list"
+then set r "list: G1, G3 (all of G2 is out)"
+then send G1 sum
+send G3 sum
+then set sum "sum: 2 groups"
+
+> The repaired group copies weights from a healthy one and joins at a new step.
+quote a recovered group copies weights from a healthy peer and rejoins at a step boundary
+paint b[0]+b[1] purple
+set r "purple: repaired, no weights yet"
+set sum "sum of results"
+then send G1 G2 "copy"
+then paint b[0]+b[1] blue
+then send G2 L "alive"
+then set r "list: G1, G2, G3; only G2 missed steps"
+send G1 sum
+send G2 sum
+send G3 sum
+then set sum "sum: 3 groups"
+set r2 "without torchft: all wait, up to 10 min"
+expect 2 b blue

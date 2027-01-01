@@ -1,0 +1,82 @@
+# Why did one customer's test slow down everyone else on a GPU pod?
+writer mlops-z3
+page mlops/case_studies/design_a_multi_tenant_lora_serving_platform.md
+stage 3.6 3.9 100
+U robot 1.0,0.9 green h=34 "others" ""
+Q robot 3.6,0.9 gold h=34 "tester" ""
+L gear 2.3,1.25 purple hidden h=30 ""
+lt text 2.3,0.75 ""
+P cells 2.3,2.35 green "A B C D" side=56 tall=32 below "4 slots drawn for 16"
+K database 1.4,3.45 blue h=32 beside "disk" ""
+s text 2.3,3.85 "answers of the others: 600 ms"
+
+> A pod holds a few adapters, small model add-ons, in GPU slots. A hit is fast.
+quote each pod's 16 GPU slots
+quote TTFT p95 for the other 140 tenants on those pods went from 600 ms
+send U P[0] "call A" green
+
+> One tenant tests its own versions, one call each. Each one takes a slot.
+quote A tenant's offline eval ran 450 of its own experimental adapter versions round robin
+send Q P[3] "v1" gold
+then set P[3] "v1"
+paint P[3] gold
+then send Q P[2] "v2" gold
+then set P[2] "v2"
+paint P[2] gold
+example 1 2 the first two versions the tester calls
+
+> v3, v4 and on to 450: the slots of the other tenants keep being taken.
+quote each pod's 16 GPU slots turned over every few seconds
+send Q P[1] "v3" gold
+then set P[1] "v3"
+paint P[1] gold
+then send Q P[0] "v4" gold
+then set P[0] "v4"
+paint P[0] gold
+example 3 4 the next two versions in the drawing
+expect 4 P gold
+
+> A calls again. Its adapter is gone and must be loaded from disk again.
+quote each one forces a slot swap and a disk read on the pod it lands on
+send U P[0] "call A" green
+then paint P[0] red
+send P[0] K "load A" red
+then send K P[0] "A" blue
+then set P[0] "A"
+paint P[0] green
+
+> The slowest answers of the others go from 600 to 1,900 ms.
+quote went from 600 ms to 1,900 ms for
+set s "answers of the others: 1,900 ms"
+
+> The tester broke no rule: its request and token limits were never reached.
+quote The tenant was inside its request and token budgets
+send Q P[3] "next call" gold
+then set P[3] "v450"
+
+> Start again with one more limit: 20 different adapters a minute per tenant.
+quote max_distinct=20, window_s=60.0
+quote A request budget does not catch
+set P[0] "A"
+set P[1] "B"
+set P[2] "C"
+set P[3] "D"
+paint P green
+set s "answers of the others: 600 ms"
+show L
+set lt "limit: 20 names a minute"
+then send Q L "v1" gold
+then send L P[3] "v1" gold
+then set P[3] "v1"
+paint P[3] gold
+
+> Version 21 is held back. Over 9 pods, 20 versions take few slots on each.
+quote for the other 140 tenants on those pods
+quote Affinity routing spread the versions over 9 pods
+quote assert sum(sweep) == 20
+send Q L "v21" gold
+then send L Q "429" red
+then set s "others keep their slots. Sweeps: batch pool"
+quote A refused request gets HTTP 429 with a pointer to the batch endpoint
+example 21 the version after the twentieth one
+expect 3 P green

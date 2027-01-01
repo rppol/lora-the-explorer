@@ -1,0 +1,94 @@
+# Free-threading: how can one import bring the GIL back?
+writer python-z1
+page python/c_extensions_and_native_interop/c_extensions_and_native_interop.md
+stage 3.6 48 10
+h text 2.3,3 "Python 3.14t, the free-threaded build"
+a bar 2.3,8 blue w=170 0 "thread 1" ""
+b bar 2.3,13 blue w=170 0 "thread 2" ""
+c bar 2.3,18 blue w=170 0 "thread 3" ""
+L dot 0.65,8 gold hidden "GIL"
+E cells 2.3,25 purple hidden "old_ext" side=110 tall=34 below "says nothing about the GIL"
+i value b purple hidden "import"
+i2 value b purple hidden "import"
+G cells 2.3,34 grey "_" side=250 tall=34 below "the log"
+w value E[0] orange hidden "warning"
+C cells 2.3,43 teal hidden "check" side=110 tall=34 "after all imports"
+o text 2.3,47.3 ""
+example 1 2 3 three threads on three cores are an example
+example 3.14 the free-threaded Python of the page
+
+> No GIL: three threads run at the same time on three cores.
+quote moves a service to `python3.14t`
+fill a 2/10
+fill b 2/10
+fill c 2/10
+
+> Thread 2 imports an extension that does not say it is safe without the GIL.
+quote On import, it
+show E
+show i
+then move i E[0]
+then hide i
+
+> So Python turns the GIL on again, for the whole process.
+quote disables free-threading globally
+show L
+then paint b orange
+paint c orange
+set b "waits"
+set c "waits"
+set a "holds GIL"
+
+> Now the threads take turns: the one with the lock runs, and two wait.
+quote will raise a warning and enable the GIL at runtime
+fill a 5/10
+then move L 0.65,13
+then paint a orange
+set a "waits"
+paint b blue
+set b "holds GIL"
+then fill b 5/10
+then move L 0.65,18
+then paint b orange
+set b "waits"
+paint c blue
+set c "holds GIL"
+then fill c 5/10
+
+> The only sign is one warning, in a log that nobody was reading.
+quote The warning was emitted at import, into a log nobody was reading
+show w
+then move w G[0]
+then hide w
+set G[0] "a warning about the GIL"
+paint G orange
+
+> Start again with a check after the imports: is the GIL on?
+quote sys._is_gil_enabled():
+hide L
+set G[0] ""
+paint G grey
+paint a grey
+paint b grey
+paint c grey
+fill a 0
+fill b 0
+fill c 0
+set a "not started"
+set b "not started"
+set c "not started"
+then show C
+show i2
+then move i2 E[0]
+then hide i2
+then move L 1.4,43
+then show L
+set o "sys._is_gil_enabled() returns True"
+
+> It is on, so the start stops with an error that names the fault.
+quote raise RuntimeError(
+quote GIL was re-enabled at runtime
+paint C red
+set G[0] "RuntimeError: GIL re-enabled"
+paint G red
+set o "the fault shows at startup, not after a benchmark"

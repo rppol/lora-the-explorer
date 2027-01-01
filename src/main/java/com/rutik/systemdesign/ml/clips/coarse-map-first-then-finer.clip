@@ -1,0 +1,85 @@
+# VAR: draw the picture coarse first, then finer
+writer ml-z9
+page ml/generative_models/generative_models.md
+stage 36 41 10
+example 1 2 4 14 16 the map sizes of the page, and the rows of the last map
+math 16 * 16 = 256
+math 2 * 16 = 32
+example 3 4 8 10 the map sizes and step numbers of this drawing
+c cells 18,19 grey "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=15 tall=15
+one cells 18,19 blue hidden "_" side=300 tall=300
+two cells 18,19 blue hidden "_ _|_ _" side=148 tall=148
+q1 cells 18,15.2 blue hidden "_ _ _ _|_ _ _ _|_ _ _ _" side=72 tall=72
+q2 cells 18,30.4 green hidden "_ _ _ _" side=72 tall=72
+q3 cells 14.2,22.8 orange hidden "_" side=72 tall=72
+q4 cells 21.8,15.2 gold hidden "_" side=72 tall=72
+e1 cells 18,15.2 blue hidden "_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _" side=34 tall=34
+e2 cells 18,30.4 green hidden "_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _" side=34 tall=34
+e3 cells 14.2,22.8 orange hidden "_ _|_ _" side=34 tall=34
+e4 cells 14.2,17.1 orange hidden "_ _" side=34 tall=34
+e5 cells 25.6,11.4 gold hidden "_ _|_ _" side=34 tall=34
+w1 cells 25.6,4.75 blue hidden "_ _ _ _ _ _ _ _" side=15 tall=15
+w2 cells 10.4,6.65 blue hidden "_ _ _ _ _ _ _ _" side=15 tall=15
+w3 cells 25.6,6.65 blue hidden "_ _ _ _ _ _ _ _" side=15 tall=15
+sky cells 18,14.25 blue hidden "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=15 tall=15
+gr cells 18,29.45 green hidden "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=15 tall=15
+ha cells 14.2,20.9 orange hidden "_ _ _ _ _ _|_ _ _ _ _ _|_ _ _ _ _ _|_ _ _ _ _ _" side=15 tall=15
+hb cells 14.2,16.15 orange hidden "_ _ _ _" side=15 tall=15
+hc cells 14.2,14.25 orange hidden "_ _" side=15 tall=15
+sa cells 24.65,12.35 gold hidden "_ _ _|_ _ _|_ _ _" side=15 tall=15
+k text 1.1,1.6 left ""
+n text 1.1,36.6 left ""
+r text 1.1,39.2 left ""
+
+> One way writes a 16 by 16 picture cell by cell, left to right: 256 steps.
+quote not the 256 tokens of a raster order
+set k "raster order: one cell per step"
+paint c[0,0] blue
+then paint c[0,1] blue
+then paint c[0,2] blue
+then paint c[0,3] blue
+then paint c[0,4] blue
+then paint c[0,5] blue
+then paint c[0,6] blue
+then paint c[0,7] blue
+then show w1
+then show w2
+then show w3
+then set n "32 cells = 32 steps: 2 rows of 16"
+
+> At the top the model cannot see yet what comes below.
+quote a token cannot see what is below it
+set n "below: nothing there yet"
+
+> Start again. VAR's first map is 1 cell: the rough tone of the whole picture.
+quote a multi-scale VQ tokenizer encodes an image as token maps of increasing size (1x1, 2x2, up to 16x16)
+hide c+w1+w2+w3
+show one
+set k "VAR: one whole map per step"
+set n "step 1: a 1 by 1 map"
+
+> Then a 2 by 2 map, all 4 cells at once, made from the map before.
+quote The transformer predicts each whole map in parallel, conditioned on all coarser maps
+show two from one
+hide one
+paint two[0,0] blue
+paint two[0,1] gold
+paint two[1,0] green
+paint two[1,1] green
+set n "step 2: 2 by 2, sky above, ground below"
+
+> Each next map is finer, and again drawn whole, from all the maps before.
+quote conditioned on all coarser maps
+hide two
+show q1+q2+q3+q4
+set n "a finer map, all cells at once"
+then hide q1+q2+q3+q4
+show e1+e2+e3+e4+e5
+set n "finer again: house and sun take shape"
+
+> The last map is 16 by 16, whole too. About 10 steps, not 256.
+quote the number of sequential steps equals the number of scales, about 10, not the 256 tokens of a raster order
+hide e1+e2+e3+e4+e5
+show c+sky+gr+ha+hb+hc+sa
+set n "last step: the 16 by 16 map, all at once"
+set r "about 10 steps, not 256"

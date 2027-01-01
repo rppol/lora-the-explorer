@@ -848,6 +848,8 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+<!-- clip main-returns-and-the-tasks-are-cancelled -->
+
 Two things people expect here are both wrong. The tasks do **not** quietly run to completion in the
 background — `asyncio.run()` cancels anything still pending during teardown, so a coroutine with a
 0.1 s sleep never reaches its second line. And the failure is **not** silent: the abandoned

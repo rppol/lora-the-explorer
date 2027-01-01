@@ -1,0 +1,61 @@
+# Fill-in-the-middle: the suffix is moved to the front
+writer llm-z19
+page llm/pre_training/pre_training.md
+example 0 1 the numbers in the code of the page
+stage 3.6 34 10
+c1 text 2.3,1.8 "prefix: def factorial(n): if n == 0:"
+c2 text 2.3,3.9 "middle: return 1" hidden
+c3 text 2.3,6 "suffix: return n * factorial(n-1)" hidden
+h1 text 0.95,9 "in the file"
+h2 text 3.65,9 "model reads" hidden
+P value 0.95,12.5 blue "prefix"
+M value 0.95,17 gold hidden "middle"
+S value 0.95,21.5 purple hidden "suffix"
+S2 value 0.95,21.5 purple hidden "suffix"
+P2 value 0.95,12.5 blue hidden "prefix"
+q value 0.95,17 grey hidden "cursor"
+G server 1.8,28 purple hidden h=36 "model"
+new value 3.65,21.5 gold hidden "middle"
+k text 2.3,32.5 ""
+
+> A model writes in order. As it writes, it sees only what came before.
+quote Rearrange training examples so the model learns
+set k "the next token comes after the prefix"
+
+> At a cursor, the code below matters too, but it would come later.
+quote the cursor is in the middle of existing code
+set k ""
+show q
+then show c3+S
+
+> Cut a training example into three parts: prefix, middle and suffix.
+quote Original: [PREFIX] [MIDDLE] [SUFFIX]
+hide q
+then show c2+M
+
+> The suffix moves first, so the model sees both sides before the middle.
+quote FIM-SPM:  [SUFFIX] [PREFIX] [MIDDLE]
+quote Model must predict the middle given prefix and suffix
+show h2
+move S 3.65,12.5
+then move P 3.65,17
+then move M 3.65,21.5
+then paint M green
+set k "suffix, prefix, then the middle is predicted"
+
+> In the editor: suffix and prefix go in, and the model writes the middle.
+quote Enables IDE completion features
+hide M
+set k ""
+show G
+then send S G
+send P G
+then show new from G
+
+> The new line goes back to the cursor, between prefix and suffix.
+quote where the cursor is in the middle of existing code
+show P2
+show S2
+then move new 0.95,17
+then paint new green
+set k "moving the suffix ahead lets it see both sides"

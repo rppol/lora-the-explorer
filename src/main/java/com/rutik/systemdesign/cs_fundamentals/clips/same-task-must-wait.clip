@@ -1,0 +1,84 @@
+# Task cooldown: why does the CPU sometimes idle?
+writer cs_fundamentals-z1
+page cs_fundamentals/heaps_and_priority_queues/heaps_and_priority_queues.md
+stage 3.6 37 10
+h1 text 0.85,3 "ready"
+h2 text 2.3,3 "CPU"
+h3 text 3.75,3 "waiting"
+C cells 2.3,11.5 grey "_" side=72 tall=64
+A cells 0.85,8.5 blue "A:3" side=54 tall=28
+B cells 0.85,14.5 orange "B:3" side=54 tall=28
+wa text 3.65,11.8 ""
+wb text 3.65,17.8 ""
+q text 2.3,17.5 ""
+T cells 2.3,25 grey "_ _ _ _ _ _ _ _" side=34 tall=28 "one box for each tick"
+r text 2.3,31 "n = 2: a task that ran waits 2 ticks"
+s text 2.3,34.5 ""
+example 1 2 3 4 5 6 7 8 the ticks, and the runs that each task has left
+
+> A and B each must run 3 times. The same task must then wait 2 ticks.
+quote print(least_interval(["A","A","A","B","B","B"], n=2))  # 8
+quote Between two identical tasks there must be at least n intervals
+paint A[0] blue
+
+> Tick 1: A runs, then goes to the waiting line until tick 4.
+quote cooldown.append((time + n + 1, neg_cnt + 1, task))
+move A 2.3,11.5
+then set T[0] "A"
+set A[0] "A:2"
+then move A 3.65,8.5
+then set wa "until tick 4"
+
+> Tick 2: B runs and waits until tick 5.
+quote Max-heap of (-count, task) + cooldown deque.
+move B 2.3,11.5
+then set T[1] "B"
+set B[0] "B:2"
+then move B 3.65,14.5
+then set wb "until tick 5"
+
+> Tick 3: nothing is ready. The CPU is idle.
+quote else: CPU idle this tick
+set T[2] "-"
+paint T[2] red
+set q "idle: both must wait"
+
+> Ticks 4 and 5: A comes back and runs, then B.
+quote if cooldown and cooldown[0][0] <= time:
+set q ""
+set wa ""
+move A 2.3,11.5
+then set T[3] "A"
+set A[0] "A:1"
+then move A 3.65,8.5
+then set wa "until tick 7"
+set wb ""
+move B 2.3,11.5
+then set T[4] "B"
+set B[0] "B:1"
+then move B 3.65,14.5
+then set wb "until tick 8"
+
+> Tick 6 is idle again. Then A and B run their last time.
+quote The cooldown deque is ordered by `available_at`
+set T[5] "-"
+paint T[5] red
+set q "idle"
+then set q ""
+set wa ""
+move A 2.3,11.5
+then set T[6] "A"
+set A[0] "A:0"
+then hide A
+then set wb ""
+move B 2.3,11.5
+then set T[7] "B"
+set B[0] "B:0"
+then hide B
+
+> 6 runs need 8 ticks, because 2 ticks had nothing ready.
+quote print(least_interval(["A","A","A","B","B","B"], n=2))  # 8
+math 3 + 3 = 6
+math 6 + 2 = 8
+set s "6 runs + 2 idle ticks = 8 ticks"
+expect 2 T red "-"

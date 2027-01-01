@@ -1,0 +1,119 @@
+# LLM rate limits: count tokens, not only requests
+writer llm-z17
+page llm/llm_security/llm_security.md
+example 1000000 1,000,000 an hourly token budget chosen for this example
+example 1,600 two normal requests of 800
+example 1 20 40 41 the request counts drawn in this example
+example 416,000 624,000 832,000 1,040,000 running sums of requests of 208,000
+math 208000 * 4 = 832000
+math 208000 * 5 = 1040000
+stage 3.6 34 10
+u value 0.95,4.5 green "user"
+h value 0.95,13.5 red "attacker" hidden
+g server 2.25,9 blue h=38 "gate" ""
+p server 3.62,9 purple h=38 "GPU" ""
+n text 2.25,14.5 ""
+m text 2.25,17 ""
+q bar 2.65,19.5 purple w=140 0 "GPU queue" ""
+bl bar 2.65,21.7 gold w=140 0 "bill" ""
+bu bar 2.65,25 green w=140 0 "user's budget" "" hidden
+bh bar 2.65,27.3 red w=140 0 "attacker's budget" "" hidden
+k text 2.3,30 ""
+v text 2.3,32.3 ""
+
+link u g "800" green
+link g p plain
+
+> The gate lets 60 requests a minute in for each user. Normal ones are small.
+quote Rate limit: 60 requests/minute/user
+quote typical request      500 in +   300 out tokens  =     800 tokens
+send u g
+then send g p
+set n "user: 1 of 60 this minute"
+
+> An attacker keeps to 60 a minute too. But each request is 208,000 tokens.
+quote maximal request  200,000 in + 8,000 out tokens  = 208,000 tokens
+show h
+then link h g "208,000" red
+send h g
+then send g p
+set m "attacker: 1 of 60 this minute"
+fill q 1/60
+fill bl 1/60
+
+> The gate only counts requests. It sees 60, all fine, and lets them through.
+quote The rate limiter observes a perfectly well-behaved user
+set k "one dot here stands for many requests"
+send h g
+then send g p
+set m "attacker: 20 of 60 this minute"
+fill q 20/60
+fill bl 20/60
+then send h g
+then send g p
+set m "attacker: 40 of 60 this minute"
+fill q 40/60
+fill bl 40/60
+then send h g
+then send g p
+set m "attacker: 60 of 60 this minute"
+fill q 1
+fill bl 1
+
+> The queue is full and the bill climbs. Each request costs 260 normal ones.
+quote 208,000 tokens   = 260x
+quote 748.8M tokens/hour from ONE compliant client
+set k ""
+set v "one client: 748.8M tokens an hour"
+
+> Start again. Now each user has a budget of tokens for an hour.
+quote meter a **token budget, not a request budget**
+fill q 0
+fill bl 0
+set n ""
+set m "without budget: both bars were full"
+set v ""
+show bu+bh
+set k "budget: 1,000,000 tokens an hour, each"
+then send u g
+then send g p
+fill bu 0.0008
+then set bu "800"
+
+> The attacker pays 208,000 for each request. Four of them pass.
+quote input plus output tokens per user per hour
+send h g
+then fill bh 0.208
+then set bh "208,000"
+then send g p
+fill q 1/60
+fill bl 1/60
+then send h g
+then fill bh 0.416
+then set bh "416,000"
+then send g p
+fill q 2/60
+fill bl 2/60
+then send h g
+then fill bh 0.624
+then set bh "624,000"
+then send g p
+fill q 3/60
+fill bl 3/60
+then send h g
+then fill bh 0.832
+then set bh "832,000"
+then send g p
+fill q 4/60
+fill bl 4/60
+
+> A fifth would break the budget, so the gate refuses it. The user goes on.
+quote enforce `max_tokens` and maximum input length server-side
+unlink h g
+send h g "208,000" red
+then send g h "no" red
+then set v "832,000 + 208,000 is over 1,000,000"
+then send u g
+then send g p
+fill bu 0.0016
+then set bu "1,600"

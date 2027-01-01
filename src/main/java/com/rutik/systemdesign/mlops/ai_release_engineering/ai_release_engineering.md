@@ -715,6 +715,8 @@ holiday freeze. The migration was scheduled for "after the freeze", which was af
 Requests failed on retirement day and the fix needed a break-glass release. Fix: `must_ship_by`
 in the retirement report subtracts the freeze (§6.6).
 
+<!-- clip flag-outage-ships-the-candidate -->
+
 **Flag default shipped the candidate.** A developer wrote the candidate digest as the default in
 `get_string_value`. During a flag-service outage every pod fell back to the candidate. Fix: the
 default is always the champion; a lint fails CI when the default differs from the champion

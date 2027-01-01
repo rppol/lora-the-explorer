@@ -1,0 +1,126 @@
+# The backend is down. Why is the newest data the data you lose?
+writer devops-z12
+page devops/observability_tracing_and_otel/opentelemetry_deep_dive.md
+stage 3.6 4.0 100
+example 1 2 3 4 5 6 7 the numbers of the batches in this drawing
+example 5 places and one sender drawn here
+example 150 a moment inside the 300 s
+at text 0.55,0.65 left "new batches"
+Q cells 1.9,1.6 grey "_ _ _ _ _" side=30 tall=30 below "queue, drawn with 5 places"
+B server 3.65,1.6 blue h=34 "backend"
+b1 value 0.9,0.95 blue hidden "1"
+b2 value 0.9,0.95 blue hidden "2"
+b3 value 0.9,0.95 blue hidden "3"
+b4 value 0.9,0.95 blue hidden "4"
+b5 value 0.9,0.95 blue hidden "5"
+b6 value 0.9,0.95 blue hidden "6"
+b7 value 0.9,0.95 blue hidden "7"
+X trash 3.65,2.75 grey h=26 "given up" ""
+w bar 1.9,2.75 orange hidden w=110 0 "batch 1 tries" "0 s"
+lg text 0.55,3.35 left "circle: a batch. orange: retried. red: lost"
+o1 text 0.55,3.6 left ""
+o2 text 0.55,3.85 left ""
+
+> The collector queues each batch, then sends it. The backend takes them.
+quote in units of `sizer`
+show b1
+then move b1 Q[4]
+then move b1 B
+then hide b1
+
+> The backend goes down. A failed batch keeps its place and is tried again.
+quote In a long backend outage the failed requests keep their places
+fail B
+set B "down"
+move b1 0.9,0.95
+then show b1
+then move b1 Q[4]
+then move b1 3.1,1.6
+then paint b1 orange
+move b1 Q[4]
+then move b1 3.1,1.6
+then move b1 Q[4]
+
+> With max_elapsed_time: 0 it never gives up. The others wait behind it.
+quote `max_elapsed_time: 0` means "retry forever"
+show b2
+then move b2 Q[3]
+then show b3
+then move b3 Q[2]
+then show b4
+then move b4 Q[1]
+then show b5
+then move b5 Q[0]
+then set o1 "retry forever: nothing leaves"
+
+> The queue is full. The newest batches are refused and lost.
+quote the exporter then refuses all new data
+show b6
+then move b6 0.9,2.15
+paint b6 red
+then show b7
+then move b7 1.35,2.15
+paint b7 red
+expect 2 b6+b7 red
+
+> Same outage, now with a limit: 300 s after its first try a batch is given up.
+quote max_elapsed_time: 300s
+hide b6+b7
+paint b6+b7 blue
+move b6 0.9,0.95
+move b7 0.9,0.95
+set o1 "now: give up after 300 s"
+show w
+send Q[4] B "" orange lost
+then fill w 150/300
+then set w "150 s"
+then fill w 1
+then set w "300 s"
+
+> At 300 s batch 1 is dropped. Only its place becomes free.
+quote max_elapsed_time: 300s
+move b1 X
+then hide b1
+hide w
+set o2 "1 old batch dropped: 1 place free"
+expect 0 b1
+expect 4 b2+b3+b4+b5
+
+> The others move up. Batch 2 is tried now and starts its own 300 s.
+quote In a long backend outage the failed requests keep their places
+move b2 Q[4]
+move b3 Q[3]
+move b4 Q[2]
+move b5 Q[1]
+then paint b2 orange
+fill w 0
+then set w "0 s"
+name w "batch 2 tries"
+then show w
+
+> One new batch takes the free place.
+quote the exporter then refuses all new data
+show b6
+then move b6 Q[0]
+then set o2 ""
+expect 1 b6
+
+> The backend is back, and all that wait go through.
+quote `max_elapsed_time: 0` means "retry forever". In a long backend outage the failed requests keep their places
+heal B blue
+set B ""
+hide w
+paint b2 blue
+then move b2 B
+then hide b2
+then move b3 B
+then hide b3
+then move b4 B
+then hide b4
+then move b5 B
+then hide b5
+then move b6 B
+then hide b6
+then set o1 "300 s: places get free one by one"
+set o2 "forever: new data is refused"
+expect 0 b2+b3+b4+b5+b6

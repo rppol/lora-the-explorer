@@ -136,6 +136,8 @@ Reading it correctly: Coconut **loses to CoT on math** (34.1% vs 42.9% on GSM8K)
 
 Why it can win on search: probing the thoughts shows the model keeps several candidate next nodes alive (a breadth-first pattern) and prunes later, instead of committing early like greedy CoT. Zhu et al. (Reasoning by Superposition, NeurIPS 2025) prove a two-layer transformer with `D` continuous-thought steps solves directed-graph reachability (`D` = graph diameter), where the best known constant-depth discrete-CoT construction needs `O(n^2)` decoding steps.
 
+<!-- clip hidden-state-goes-back-instead-of-a-word -->
+
 ### 4.4 Latent Compute Through Extra Positions: Pause, Filler, Quiet-STaR, Implicit CoT
 
 | Method | Idea | Evidence | Limit |

@@ -389,6 +389,8 @@ spec:
 
 **Read the mechanism, not just the YAML.** The API server's total concurrency budget (`--max-requests-inflight` / `--max-mutating-requests-inflight`) is divided across every `Limited` priority level by `nominalConcurrencyShares`. This share is the starting limit, not a fixed one: the server regularly lends idle seats to busy levels, within each level's `lendablePercent` and `borrowingLimitPercent`, and gives them back when their owner needs them. To hold a noisy client at its own share, set `borrowingLimitPercent: 0`. A request that can't get a seat within its level either waits in a bounded queue (`queueLengthLimit`) or is rejected outright with **HTTP 429**, and 429s are cheap for the server to produce compared to letting the request run unbounded. The built-in `leader-election` level lends no seats, `system` (the nodes) lends at most 33% of its own, and `workload-high` (kube-controller-manager and kube-scheduler) lends at most 50%, so a flood in `workload-low` cannot starve the control loops that keep the cluster alive.
 
+<!-- clip loud-client-waits-in-its-own-queue -->
+
 Applied to §14: the label-sync operator's unconditional `List`+`Patch` loop would have hit its own `workload-low` queue limit and started drawing 429s long before `apiserver_request_duration` P99 reached 8 seconds cluster-wide — APF turns a cluster-wide outage into one operator's own back-pressure.
 
 ```bash

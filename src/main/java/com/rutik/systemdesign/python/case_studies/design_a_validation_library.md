@@ -669,6 +669,8 @@ x.tags.append("leaked")
 print(y.tags)   # ['leaked'] -- y never touched tags
 ```
 
+<!-- clip one-default-list-shared-by-all -->
+
 Confirmed live on this machine (Python 3.13.11): `y.tags == ['leaked']` after only `x` was
 mutated. **Quantified impact:** this is the exact class of bug `dataclasses.field(default_factory=
 list)` exists to prevent (§4.3's cross-reference to `metaclasses_and_metaprogramming.md` §6.9)

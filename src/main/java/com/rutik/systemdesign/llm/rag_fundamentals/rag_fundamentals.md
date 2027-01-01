@@ -216,6 +216,8 @@ Step 4 — final score for the short doc containing "X.Y.Z" twice:
 
 **Why saturation exists.** Let `k1` go to infinity and the term-frequency component becomes the count divided by `1 - b + b × |D| / avgdl`. For documents of equal length, 400 mentions then beat six for the same term. Saturation reduces the reward for repetition: going from 1 to 2 occurrences buys `+0.365`, but going from 20 to 100 buys only `+0.081`. Presence is strong evidence; repetition is weak evidence.
 
+<!-- clip third-hit-counts-less-than-the-first -->
+
 **Why length normalization exists.** Remove `b` (set `b = 0`) and the length factor collapses to `1`, so a 50,000-token document that mentions every query term once beats a tightly-focused 300-token chunk that is genuinely about the query. Set `b = 1` and it flips: long documents are penalized in full proportion to their length, which over-punishes legitimately comprehensive documents. `b = 0.75` is the empirical compromise — most of the correction, none of the overshoot.
 
 **Hybrid retrieval** (recommended):
@@ -515,6 +517,8 @@ Three source classes, three distinct failure modes:
 | Born-digital PDF (text layer) | Positioned glyph runs, no reading order | Multi-column pages interleave — line 1 of column A, line 1 of column B, line 2 of column A |
 | Scanned PDF / image | Pixels only, no text layer | Naive extraction returns an empty string and the chunker indexes nothing, silently |
 | HTML / Office / email | Markup plus boilerplate | Nav bars, cookie banners and footers become high-frequency chunks that match every query |
+
+<!-- clip two-columns-read-line-by-line -->
 
 Tables are the expensive case. Flatten a financial table by concatenating cell text and
 `Revenue 412 388` loses which number belongs to which year — the chunk still embeds, still

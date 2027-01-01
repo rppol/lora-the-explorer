@@ -1,0 +1,87 @@
+# Surge pricing: the price is a loop between riders and drivers
+writer hld-z8
+page hld/case_studies/design_uber.md
+stage 3.6 40 10
+rl text 2.3,1.8 "open requests in one map cell, 1 box = 1"
+Q cells 2.3,6 grey "_ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _" side=21 tall=18
+cl text 2.3,11 "free cars in the cell, 1 box = 1"
+C cells 2.3,14.5 grey "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=18 tall=22
+d1 car 2.9,22 teal h=18
+d2 car 3.1,22 teal h=18
+d3 car 3.3,22 teal h=18
+d4 car 3.5,22 teal h=18
+d5 car 3.7,22 teal h=18
+ot text 1.85,22 "drivers outside the cell"
+w user 2.3,22 orange hidden h=30 beside "riders who wait" ""
+k clock 0.9,32 gold h=30 "each minute" ""
+ct text 1.95,28 "requests / cars"
+n value 1.95,32 blue "4 / 10 = 0.4"
+f value 3.45,32 green "price x1.0"
+r text 2.3,37.5 ""
+example 1 4 10 25 12 15 6 counts of requests and cars, made up
+example 0.4 2.5 0.8 ratios of those counts
+example 4 / 10 = 0.4
+math 25 / 10 = 2.5
+math 10 + 5 = 15
+math 12 / 15 = 0.8
+math 6 / 15 = 0.4
+
+> One cell of the map: 4 requests and 10 free cars. The price stays at x1.0.
+quote For each H3 cell (resolution 7, ~5.16 km²) every minute
+quote ratio < 0.5 → 1.0x (no surge)
+paint C[0..9] blue
+paint Q[0..3] gold
+expect 10 C blue
+expect 4 Q gold
+
+> A concert ends. Now 25 requests wait for the same 10 cars: ratio 2.5.
+quote demand_supply_ratio = pending_requests / max(available_drivers, 1)
+paint Q[4..12] gold
+then paint Q[13..24] gold
+set n "25 / 10 = 2.5"
+paint n red
+expect 25 Q gold
+
+> At the next minute the ratio, between 2 and 3, sets the price to x2.0.
+quote ratio 2-3 → 2.0x
+quote Runs a scheduled job every minute to recalculate surge per cell
+send n f "" gold
+then set f "price x2.0"
+paint f orange
+
+> The higher price draws drivers: 5 more cars come to the cell.
+quote raise surge multiplier to incentivize more drivers to come online
+send f d5 "" orange
+then send d1 C[10] "" teal
+send d2 C[11] "" teal
+send d3 C[12] "" teal
+send d4 C[13] "" teal
+send d5 C[14] "" teal
+then paint C[10..14] blue
+dim d1+d2+d3+d4+d5
+expect 15 C blue
+
+> Some riders see the high price and wait: 12 requests, 15 cars, price x1.2.
+quote ratio 0.5-1 → 1.2x
+quote balance supply (drivers) and demand (ride requests)
+hide d1+d2+d3+d4+d5+ot
+then show w
+then send f w "price" orange
+then paint Q[12..24] grey
+set n "12 / 15 = 0.8"
+paint n blue
+then send n f "" gold
+then set f "price x1.2"
+expect 12 Q gold
+
+> More riders wait. The ratio is below 0.5: the price is back at x1.0.
+quote ratio < 0.5 → 1.0x (no surge)
+send f w "price" orange
+then paint Q[6..11] grey
+set n "6 / 15 = 0.4"
+then send n f "" gold
+then set f "price x1.0"
+paint f green
+set r "price up: more cars, fewer requests"
+paint r green
+expect 6 Q gold

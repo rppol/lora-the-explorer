@@ -527,6 +527,8 @@ systems on one provider snapshot fail together on its retirement date.
 
 ### 6.8 Lineage-backed audit queries
 
+<!-- clip bad-dataset-walks-down-to-live-systems -->
+
 An audit question becomes a query when every trace carries the bundle digest and every bundle
 has lineage edges. Two questions auditors ask, as Postgres queries over the lineage edge table
 from [Artifact Versioning and Lineage](../artifact_versioning_and_lineage/artifact_versioning_and_lineage.md):

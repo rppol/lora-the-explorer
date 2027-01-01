@@ -397,6 +397,8 @@ Quoting is necessary but not sufficient here. `set -u` fires only on an *unset* 
 `"$DIR"` with `DIR=""` expands to the empty string, so both unquoted and quoted forms still
 glob `/*`. Only `${DIR:?msg}` (or an explicit `[ -n "$DIR" ]` guard) rejects the empty value.
 
+<!-- clip empty-variable-globs-the-root -->
+
 **Pitfall 3 — Parsing structured output with line tools.** `kubectl get … | grep | awk '{print $3}'` breaks the moment column order or spacing changes. Use `-o jsonpath` / `jq` against a stable schema instead.
 
 **Pitfall 4: trusting `set -e` inside functions used as conditions.** A `preflight || die` call runs the whole body of `preflight` with errexit off, so a failed `aws sts get-caller-identity` inside it is ignored and the function returns the status of its last `echo`. FIX: end each critical command in such functions with `|| return`, assign command substitutions on their own line (`local v; v=$(...)`), and enable `shopt -s inherit_errexit` so `$(...)` stops at its first failure.
@@ -494,6 +496,8 @@ Use `jq`: `jq -r '.items[].metadata.name'`. It understands JSON structure, handl
 **Short:** Each `trap ... EXIT` call replaces the previous handler rather than adding to it, so registering it twice silently drops the earlier cleanup and leaks that resource.
 
 Each call to `trap` on EXIT replaces the previous handler instead of adding to it, so only the last-registered cleanup actually runs. A script that runs `trap 'rm -rf "$TMPDIR1"' EXIT` early on and later `trap 'rm -rf "$TMPDIR2"' EXIT` elsewhere silently drops the first handler, so TMPDIR1 leaks on every single run. This is especially common when a script sources helper libraries that each try to register their own EXIT trap, unknowingly clobbering one another with no error or warning. Register exactly one `trap cleanup EXIT` per script, and have that single cleanup function remove every temp file, directory, and lock the script created, tracked in one array.
+
+<!-- clip second-trap-replaces-the-first -->
 
 **Q: Why is `for f in $(ls *.log); do ...` dangerous even though it looks idiomatic?**
 **Short:** `for f in $(ls *.log)` word-splits the command substitution's output on whitespace, breaking any filename containing a space into multiple wrong loop items.

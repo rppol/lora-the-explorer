@@ -1,0 +1,59 @@
+# A2A streaming: overwrite keeps only the last part
+writer llm-z19
+page llm/multi_agent_systems/agent_to_agent_protocols.md
+example 1 2 3 4 a report in four parts in this example
+stage 3.6 33 10
+B server 0.95,5 purple h=36 "agent B"
+A server 3.65,5 blue h=36 "agent A"
+src cells 2.3,13 purple "1 2 3 4" side=50 tall=22 below "the report, sent by B in 4 parts"
+o cells 2.3,20 grey "_" side=100 tall=24 below "what A holds"
+r cells 2.3,20 grey "_ _ _ _" side=66 tall=24 below "what A holds" hidden
+d1 value 0.95,27 red hidden "part 1"
+d2 value 2.3,27 red hidden "part 2"
+d3 value 3.65,27 red hidden "part 3"
+k text 2.3,30 ""
+k2 text 2.3,32 ""
+
+> Agent B streams a long report to agent A, here in four parts.
+quote flags let a large
+send B A "part 1"
+then set o[0] "part 1"
+
+> Part 2 says append: true, add me. A ignores it and overwrites part 1.
+quote `append: true` means "add to the artifact you already have,"
+send B A "2, append"
+then show d1 from o
+set o[0] "part 2"
+set k "red: thrown away"
+
+> Parts 3 and 4 do the same. A ends with 1 part of 4 and calls it the report.
+quote overwrites on every event ends up with only the final fragment
+send B A "3, append"
+then show d2 from o
+set o[0] "part 3"
+then send B A "4, last"
+then show d3 from o
+set o[0] "part 4"
+set k2 "A holds 1 part of 4"
+
+> Start again. Now A reads the flag and puts each part after the last one.
+quote append: true
+hide d1+d2+d3+o
+set k ""
+set k2 ""
+then show r
+send B A "part 1"
+then set r[0] "part 1"
+then send B A "2, append"
+then set r[1] "part 2"
+then send B A "3, append"
+then set r[2] "part 3"
+
+> Part 4 says lastChunk: true, which closes it. A has the whole report.
+quote `lastChunk: true` closes it
+send B A "4, last"
+then set r[3] "part 4"
+then paint r[0..3] green
+set k "read the flags: 4 of 4 parts"
+set k2 "overwrite: 1 of 4"
+expect 4 r green

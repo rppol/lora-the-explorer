@@ -804,6 +804,8 @@ Python compares tuples lexicographically — if the first elements tie, it compa
 **Short:** Yes — build a max-heap in-place in O(n), then repeatedly swap the root to the end and sift-down, giving in-place O(n log n) heapsort.
 Yes — this is heapsort. Build a max-heap in-place in O(n), then repeatedly swap the root (maximum) with the last element and sift-down on the reduced heap. After n swaps, the array is sorted ascending. For descending: build a min-heap instead. Space is O(1) extra (heapify is in-place).
 
+<!-- clip sorted-tail-behind-the-heap -->
+
 **Q12: What is the meeting rooms II problem and how does a heap solve it?**
 **Short:** Sort by start time and keep a min-heap of active end times; reuse a room when the earliest end time is <= the new start, else open a new one.
 Given intervals [start, end], find the minimum number of conference rooms required. Sort by start time. Use a min-heap of end times (one per active room). For each new meeting: if its start ≥ min end-time in the heap, reuse that room (pop and push new end-time). Else open a new room (push). The heap size at the end = answer. O(n log n).
@@ -918,6 +920,8 @@ print(least_interval(["A","A","A","A","A","A","B","C","D","E","F","G"], n=2))  #
 **Complexity:** O(T log k) where k ≤ 26 (distinct tasks). Space O(k). The heap size is bounded by the alphabet size, so in practice this is O(T).
 
 **Key insight:** The cooldown deque is ordered by `available_at` (FIFO within a round), so you always `popleft()` — O(1) dequeue. The heap handles priority among available tasks.
+
+<!-- clip same-task-must-wait -->
 
 ---
 

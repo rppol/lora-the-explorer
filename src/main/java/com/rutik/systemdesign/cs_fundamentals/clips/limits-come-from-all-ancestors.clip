@@ -1,0 +1,58 @@
+# Search tree check: why is parent and child not enough?
+writer cs_fundamentals-z1
+page cs_fundamentals/trees_and_binary_search_trees/trees_and_binary_search_trees.md
+stage 3.6 36 10
+x cells 2.3,8 blue "10" side=36 tall=28
+y cells 1.2,16 blue "5" side=36 tall=28
+z cells 1.9,24 blue "15" side=36 tall=28
+link x y plain
+link y z plain
+t value 3.25,8 gold hidden "any number"
+p text 0.9,11 ""
+q text 0.9,21 ""
+r text 2.3,30 ""
+s text 2.3,33.5 ""
+example 5 the key under 10 in this tree
+example 15 the key that sits in the wrong part
+
+> A search tree: smaller keys go left, larger keys go right. Is this one right?
+quote 15 sits in 10's LEFT subtree, so it must be < 10
+set r "15 hangs right of 5, and 5 hangs left of 10"
+
+> Check each child with its parent only: both pass, so it says valid. Wrong.
+quote only checks parent-child pair, not the global BST invariant
+set r ""
+set p "5 < 10 ok"
+then set q "15 > 5 ok"
+then set r "this check says: valid"
+
+> But 15 is in the left part of 10. All keys there must be below 10.
+quote it is about a node and every descendant
+set p ""
+set q ""
+paint y[0]+z[0] orange
+set r "orange: the whole left part of 10"
+
+> Start again and carry limits down. At the root, any number is allowed.
+quote thread (lo, hi) bounds through the recursion
+set r ""
+paint y[0]+z[0] blue
+show t
+
+> Going left from 10, the limit "below 10" travels along. 5 fits.
+quote node inherits a narrowed interval from every ancestor, not just its parent.
+move t 2.35,16
+set t "below 10"
+then paint y[0] green
+
+> Going right from 5 adds "above 5". "Below 10" still holds: 5 to 10.
+quote node inherits a narrowed interval from every ancestor
+move t 3.0,24
+set t "5 to 10"
+
+> 15 is not below 10. This is not a search tree.
+quote so it must be < 10
+paint z[0] red
+set r "limits from all ancestors: 15 fails"
+then set s "parent and child only: it passed"
+expect 1 z red

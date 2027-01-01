@@ -1,0 +1,74 @@
+# Gmail watch: when the lease ends, no error says so
+writer llm-z19
+page llm/personal_and_ambient_agents/personal_and_ambient_agents.md
+example 1 2 3 4 5 the numbers of the mails in this example
+math 7 - 2 = 5
+math 5 - 2 = 3
+math 7 - 1 = 6
+example 0 the lease has run out
+stage 3.6 34 10
+M server 0.95,5 purple h=36 "Gmail"
+A robot 3.65,5 blue h=36 "agent"
+b bar 2.45,13 green w=160 0 "watch lease" ""
+m cells 2.3,19 grey "_ _ _ _ _" side=44 tall=24 below "mail in the inbox"
+pos value 2.3,26 blue "read up to: 0"
+k text 2.3,30 ""
+k2 text 2.3,32.4 ""
+
+> The agent asks Gmail to report new mail. The watch lasts 7 days at most.
+quote Gmail's `watch` must be called at least every 7 days
+send A M "watch"
+then send M A "ok" green
+then fill b 1
+then set b "7 days"
+
+> Mail comes. Gmail sends a note, and the agent reads up to that mail.
+quote Provider calls your webhook or Pub/Sub topic
+set m[0] "1"
+fill b 5/7
+then set b "5 days"
+then send M A "note" green
+then set pos "read up to: 1"
+paint m[0] green
+then set m[1] "2"
+fill b 3/7
+then set b "3 days"
+then send M A "note" green
+then set pos "read up to: 2"
+paint m[1] green
+
+> Day 7 ends and nothing renewed the watch. No error comes.
+quote nothing in the agent errors
+fill b 0
+then set b "0 days"
+set k "the watch has ended, silently"
+
+> Mail keeps coming. No note is sent, so the agent sits still.
+quote If nothing renews it, the agent silently goes deaf
+set m[2] "3"
+paint m[2] red
+then set m[3] "4"
+paint m[3] red
+then set m[4] "5"
+paint m[4] red
+set k "red: mail nobody was told about"
+
+> Fix: renew once a day. A new watch starts, but no note comes for old mail.
+quote # FIXED: renew daily
+send A M "renew"
+then fill b 1
+then set b "7 days"
+set k ""
+
+> So after a renewal the agent asks: what came since mail 2?
+quote after every renewal, reconcile from the last saved `historyId`
+send A M "since 2?"
+
+> The history gives all mail of the gap. None is lost.
+quote Treat push as a *hint* and the history API as the truth
+send M A "3, 4, 5" green
+then set pos "read up to: 5"
+paint m[2..4] green
+set k "push is a hint, history is the truth"
+set k2 "renew daily, then read from the last saved point"
+expect 5 m green

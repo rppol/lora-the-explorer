@@ -352,6 +352,8 @@ rate of 463 images/sec, a single core cannot even finish *serializing* one task'
 bound argument before the next one arrives — the submission queue backs up
 immediately, independent of how many worker processes exist to receive it.
 
+<!-- clip index-shipped-with-every-task -->
+
 **Fixed — load the index once per worker process with `initializer`:**
 
 ```python

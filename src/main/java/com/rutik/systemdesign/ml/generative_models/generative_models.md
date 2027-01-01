@@ -93,6 +93,8 @@ The 2.24 nats of information the latent carries are simply not worth 8.97 nats o
 
 **Reparameterization trick**: to backpropagate through a sampling operation z ~ N(mu, sigma^2), reparameterize as z = mu + epsilon * sigma where epsilon ~ N(0,1). Gradients flow through mu and sigma (deterministic functions of the encoder), not through the sampling operation (epsilon is treated as a fixed random constant).
 
+<!-- clip randomness-steps-off-the-gradient-path -->
+
 **GAN min-max game**: the generator G minimizes and the discriminator D maximizes: `V(G,D) = E[log D(x)] + E[log(1 - D(G(z)))]`. At equilibrium, D(x) = 0.5 everywhere (cannot distinguish real from fake) and G generates samples matching the true data distribution.
 
 **Mode collapse**: the generator learns to produce one or a few modes of the distribution, ignoring the rest. D becomes confused and provides no useful gradient signal. The generator never improves beyond a narrow region.
@@ -198,6 +200,8 @@ A 1024x1024 SDXL image at 30 sampling steps with classifier-free guidance costs 
 | Progressive adversarial distillation | Progressive halving with an adversarial loss at each stage | 1-8 | SDXL-Lightning |
 | Distribution matching distillation, DMD / DMD2 (Yin et al., CVPR 2024 / NeurIPS 2024) | Student's output distribution is pushed toward the teacher's using the difference of two score networks (teacher score minus an online "fake" score trained on student samples); DMD2 drops DMD's regression loss and adds a GAN loss | 1-4 | DMD2 SDXL; 1.28 FID one-step on ImageNet 64x64 |
 
+<!-- clip student-learns-two-teacher-steps-as-one -->
+
 The trade: distilled students lose some diversity and are weaker at high guidance, negative prompts, and some editing workflows, because guidance is baked in. Teams often serve both, a 4-step student for previews and interactive use and the full teacher for final renders.
 
 **Autoregressive Image Generation:**
@@ -206,6 +210,8 @@ Raster-order autoregression over image tokens (VQGAN + transformer, Parti) is sl
 
 - **VAR, next-scale prediction** (Tian et al., NeurIPS 2024 best paper): a multi-scale VQ tokenizer encodes an image as token maps of increasing size (1x1, 2x2, up to 16x16). The transformer predicts each whole map in parallel, conditioned on all coarser maps, so the number of sequential steps equals the number of scales, about 10, not the 256 tokens of a raster order. VAR reached 1.73 FID on ImageNet 256x256 class-conditional generation, ahead of the diffusion transformers it was compared with, and showed power-law scaling like LLMs.
 - **Native multimodal image output**: one model handles text and image tokens in the same sequence. OpenAI's system card addendum for GPT-4o image generation (March 2025) describes it as an autoregressive model embedded in ChatGPT, unlike the diffusion-based DALL-E. Open examples include Meta's Chameleon (early-fusion tokens) and DeepSeek's Janus-Pro (separate encoders for understanding and generation). The benefit is in-context control: the same model reads a conversation, reference images, and long text, which helps with text rendering and multi-turn editing. See [Multimodal Models](../../llm/multimodal_models/multimodal_models.md).
+
+<!-- clip coarse-map-first-then-finer -->
 
 **FID Score (Frechet Inception Distance)**: measures quality and diversity of generated images by comparing statistics of Inception-v3 feature distributions between real and generated sets. Lower FID = better. Computed as: `FID = ||mu_r - mu_g||^2 + Tr(Sigma_r + Sigma_g - 2*(Sigma_r * Sigma_g)^{1/2})`. Requires ~50K generated and real samples for reliable estimates. A FID of 0 would mean identical distributions; DDPM achieves FID ~3.17 on CIFAR-10 (compare: GAN ~4-10).
 
@@ -994,6 +1000,8 @@ Latent space interpolation creates a sequence of images by linearly interpolatin
 **Q: Why do VAEs produce blurry samples?**
 **Short:** VAEs produce blurry samples because pixel-wise Gaussian reconstruction loss rewards predicting the per-pixel average of plausible outputs rather than any single sharp image.
 VAEs blur because the pixel-wise Gaussian/MSE reconstruction loss rewards predicting the per-pixel average over all plausible outputs, which smears fine detail. When multiple sharp reconstructions are consistent with a latent code, minimizing expected squared error drives the decoder to output their mean — a blurry compromise — whereas a GAN's discriminator penalizes any unrealistic average and forces sharpness. The Gaussian likelihood assumption and the KL pressure toward a limited-capacity latent also discard high-frequency information. Fixes include perceptual/LPIPS losses, an adversarial term (VAE-GAN), or discrete latents (VQ-VAE) that sidestep the averaging problem.
+
+<!-- clip average-of-two-sharp-answers-is-blur -->
 
 **Q: What is the difference between FID and Inception Score, and why is FID preferred?**
 **Short:** Inception Score only evaluates generated images and can reward an unrealistic generator, while FID also compares against real image features, making it the preferred metric.

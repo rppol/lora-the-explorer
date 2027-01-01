@@ -1,0 +1,75 @@
+# AVL tree: why does a bent path need two turns?
+writer cs_fundamentals-z1
+page cs_fundamentals/trees_and_binary_search_trees/trees_and_binary_search_trees.md
+stage 3.6 34 10
+t text 2.3,2.5 ""
+x cells 3.2,8 blue "30" side=36 tall=28
+y cells 1.4,15 blue "10" side=36 tall=28
+z cells 2.3,22 blue "20" side=36 tall=28
+link x y plain
+link y z plain
+h text 2.3,28 "levels: 3"
+o text 2.3,31.5 "from left to right: 10, 20, 30"
+example 10 20 30 the keys of this small tree
+example 1 2 3 the levels of the tree, and 10 20 30 are its keys
+
+> 30 has two levels on its left and none on its right. Too uneven.
+quote in left-right the tall path bends
+paint x[0] red
+set t "the path bends: left, then right"
+
+> Try one turn at 30. 10 comes up, but there are still 3 levels, now on the right.
+quote use a single rotation, and the subtree is as unbalanced as before
+set t "one turn at 30"
+paint x[0] blue
+then unlink x y
+unlink y z
+then move y 1.4,8
+move x 3.2,15
+then link y x plain
+link x z plain
+then paint y[0] red
+then set h "levels: 3, no better"
+
+> Go back. The bend is the problem: 20 hides between 10 and 30.
+quote lifting `y` moves the wrong subtree up
+set t "start again"
+paint y[0] blue
+unlink y x
+unlink x z
+then move x 3.2,8
+move y 1.4,15
+then link x y plain
+link y z plain
+then paint z[0] orange
+set h "levels: 3"
+
+> First turn at 10: 20 comes up, 10 goes under it. Now the path is straight.
+quote hence the double rotation
+set t "turn 1, to the left at 10"
+unlink y z
+unlink x y
+then move z 2.3,15
+move y 1.4,22
+then link x z plain
+link z y plain
+then set t "the path is straight now"
+
+> Second turn at 30: 20 is the new root, with 10 and 30 as its children.
+quote hence the double rotation in the second diagram
+set t "turn 2, to the right at 30"
+unlink x z
+unlink z y
+then move z 2.3,8
+move y 1.4,15
+move x 3.2,15
+then link z y plain
+link z x plain
+then set h "levels: 2"
+
+> Two levels now, and the order 10, 20, 30 never changed.
+quote A rotation is not a re-sort; it is a re-hang.
+set t "bent path: two turns"
+paint z[0]+y[0]+x[0] green
+then set h "levels: 2, before: 3"
+expect 3 x+y+z green

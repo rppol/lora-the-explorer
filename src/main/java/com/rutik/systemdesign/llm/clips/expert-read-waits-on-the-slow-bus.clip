@@ -1,0 +1,92 @@
+# Expert offload: each token waits on the slow bus
+writer llm-z18
+page llm/local_ai/local_ai_hardware_and_sizing.md
+example 6 1 2 3 4 5 6 six layers drawn for the 36 of the model
+math 36 - 5 = 31
+math 36 - 22 = 14
+math 36 - 14 = 22
+math 4 * 36 = 144
+example 3 the layers that fit on the card in the drawing
+stage 3.6 37 10
+h text 2.3,1.9 "6 layers drawn here, the model has 36"
+g text 2.3,4.5 "on the graphics card (fast)"
+c cells 1.58,7.7 green "L1 L2 L3" side=48 tall=28
+r cells 2.9,18 orange "L4 L5 L6" side=48 tall=28
+on bar 2.65,8.5 green w=150 0 "on the card" "" hidden
+sl bar 2.65,12 orange w=150 0 "in slow memory" "" hidden
+bus value 1.2,15 grey "slow bus"
+rl text 2.3,21.4 "in normal memory (slow bus)"
+x4 value 2.38,18 orange hidden "4"
+x5 value 2.9,18 orange hidden "4"
+x6 value 3.42,18 orange hidden "4"
+t dot 1.06,11 gold "" hidden
+e text 2.3,23.5 ""
+b bar 2.65,26.3 orange w=150 0 "time per token" ""
+n text 2.3,29.3 ""
+m text 2.3,31.8 ""
+k text 2.3,34.5 ""
+
+> A model has 36 layers. A token reads 4 of 128 experts in each layer.
+quote gpt-oss-120b's `config.json` sets
+quote sets `experts_per_token` to 4 of 128 experts in each of
+set e "experts: small parts of the model"
+
+> All of it does not fit on the card. Some layers keep experts in normal memory.
+quote lower N until VRAM is full
+set e "L1 to L3 on the card, L4 to L6 in normal memory"
+paint c[0]+c[1]+c[2] green
+
+> On the card, a layer's 4 experts are read in a moment.
+quote few ms on 960 GB/s
+show t
+then move t 1.58,11
+then move t 2.1,11
+fill b 0.12
+then set b "tiny"
+set e ""
+
+> In an offloaded layer they come over the slow bus. The token waits there.
+quote dominates: tens of GB/s
+move t 2.38,11
+then show x4
+then move x4 2.38,13.4
+then fill b 0.3
+then move t 2.9,11
+then show x5
+then move x5 2.9,13.4
+then fill b 0.58
+then move t 3.42,11
+then show x6
+then move x6 3.42,13.4
+then fill b 0.85
+then set b "long"
+set n "the slow layers fill nearly all of the time bar"
+
+> A 16 GB card holds about 5 layers: 31 are read slowly, about 17 ms.
+quote The 96 GB/s is dual-channel DDR5-6000
+quote | RTX 5080 16 GB | about 5 of 36 | 31 x 53 MB = 1.64 GB | 17 ms |
+hide t+x4+x5+x6
+set h "the page's model, gpt-oss-120b: 36 layers"
+hide c+r+g+rl+bus
+then show on+sl
+fill on 5/36
+fill sl 31/36
+then set on "5"
+set sl "31"
+set n "16 GB card: 31 slow layers, 17 ms"
+fill b 0.85
+then set b "17 ms"
+
+> A 32 GB card holds about 14: only 22 slow layers, about 12 ms.
+quote | RTX 5090 32 GB | about 14 of 36 | 22 x 53 MB = 1.16 GB | 12 ms |
+set m "32 GB card: 22 slow layers, 12 ms"
+fill on 14/36
+fill sl 22/36
+then set on "14"
+set sl "22"
+then fill b 0.6
+then set b "12 ms"
+
+> Put all the layers you can on the card. Each one leaves the slow bus.
+quote every expert layer moved onto the GPU leaves
+set k "reading only, at 96 GB/s: fewer slow layers, less wait"

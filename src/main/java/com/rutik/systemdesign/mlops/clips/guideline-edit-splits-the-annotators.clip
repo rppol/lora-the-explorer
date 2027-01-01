@@ -1,0 +1,89 @@
+# Label rules: why must each edit get a new version?
+writer mlops-z5
+page mlops/dataset_and_label_versioning/dataset_and_label_versioning.md
+example 1 2 3 the people and the version numbers of this drawing
+stage 3.6 6.0 100
+C value 2.2,0.95 purple "rule v3"
+P value 2.2,1.75 grey "post"
+U user 0.8,1.6 teal h=34 "person 1"
+V user 3.6,1.6 teal h=34 "person 2"
+q value 0.8,2.45 red hidden "threat"
+s value 3.6,2.45 blue hidden "fine"
+r cells 2.2,3.0 grey "_ _ _ _ _ _" side=30 tall=24 "labels of person 1"
+t cells 2.2,3.75 grey "_ _ _ _ _ _" side=30 tall=24 below "labels of person 2"
+old cells 2.2,5.45 grey hidden "v3 v3 v3 v3 v3 v3" side=30 tall=24 below "old labels: kept apart"
+k bar 2.1,4.5 green w=150 0 "agreement" ""
+o text 2.2,4.95 "red: threat. blue: fine"
+
+> Two people label posts by one rule card. Their labels agree well.
+quote Kappa on `threat` fell from 0.78 to 0.55
+send C U "v3" purple
+send C V "v3" purple
+then send P U "" grey
+send P V "" grey
+then paint r[0] red
+paint t[0] red
+then paint r[1] blue
+paint t[1] blue
+then paint r[2] red
+paint t[2] red
+fill k 0.78
+then set k "0.78"
+
+> The card now says: a sarcastic threat is a threat. Its version stays v3.
+quote The guideline doc changed; the schema version did not.
+paint C orange
+set o "new text, same version v3"
+
+> A sarcastic post comes. Person 1 read the new text, person 2 did not.
+quote as annotators split on old and new readings
+set o "red: threat. blue: fine"
+send C U "new text" orange
+then set P "irony"
+send P U "" grey
+send P V "" grey
+then show q
+show s
+then paint r[3] red
+paint t[3] blue
+
+> More of them come, and agreement falls from 0.78 to 0.55.
+quote Kappa on `threat` fell from 0.78 to 0.55 over two weeks
+paint r[4] red
+paint t[4] blue
+then paint r[5] red
+paint t[5] blue
+fill k 0.55
+paint k red
+then set k "0.55"
+
+> The model learns from both rows, and its precision on threat drops 11 points.
+quote the next model's precision on `threat` dropped 11 points
+hide q+s
+then set o "next model: 11 points less precise"
+
+> Start again. Every edit of the card bumps the version: this one is v4.
+quote any edit bumps at least the minor version
+paint r[0..5] grey
+paint t[0..5] grey
+fill k 0
+then set k ""
+paint k green
+set o "red: threat. blue: fine"
+set C "rule v4"
+paint C green
+then send C U "v4" green
+send C V "v4" green
+
+> Labels carry their version, so v3 and v4 labels are never scored together.
+quote so v3 and v4 labels are never scored against each other
+send P U "" grey
+send P V "" grey
+then paint r[0..5] red
+paint t[0..5] red
+set r[0..5] "v4"
+set t[0..5] "v4"
+fill k 1
+show old
+then set k "same"
+set o "new rule, new version: do not mix them"

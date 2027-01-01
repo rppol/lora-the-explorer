@@ -1,0 +1,91 @@
+# JSON output: one quote in free text breaks the record
+writer llm-z20
+page llm/prompt_engineering/prompt_engineering.md
+stage 3.6 37 10
+h text 2.3,2 "reasoning, as the model writes it"
+c cells 2.3,7.5 grey "″ grew fast ″ BUY" side=66 tall=26
+r cells 2.3,14.5 grey hidden "_ _ _" side=60 tall=26
+m dot 0.63,12 gold hidden
+p value 2.3,20.5 blue "JSON parser"
+o cells 2.3,26 grey "_ _" side=130 tall=26 below "what the parser keeps" 
+k text 2.3,31.5 ""
+k2 text 2.3,33.5 ""
+lg text 2.3,36 "gold dot: the sign the parser reads"
+
+> The model returns a record as JSON. A parser reads it sign by sign.
+quote used chain-of-thought reasoning inside the same JSON object
+show m
+then move m 0.63,12
+
+> A quote opens the text field, the next one closes it. All reads well.
+quote "reasoning": "Think step by step about revenue trends..."
+paint c[0] green
+move m 1.29,12
+then move m 1.95,12
+then move m 2.61,12
+paint c[3] green
+then set o[0] "reasoning"
+paint o[0] green
+then move m 3.27,12
+paint c[4] green
+then set o[1] "BUY"
+paint o[1] green
+
+> Next record. The model puts the word adjusted in quotes inside its text.
+quote multi-sentence reasoning with embedded commas and quotes
+hide m
+set o[0] ""
+set o[1] ""
+paint o[0..1] grey
+then set c[2] "″"
+set c[3] "adjusted″"
+paint c[0..4] grey
+paint c[2] gold
+
+> For the parser the second quote ends the field. Then a letter comes: error.
+quote # JSON parse error: unexpected token at position 47
+show m
+then move m 0.63,12
+paint c[0] green
+then move m 1.29,12
+paint c[1] green
+then move m 1.95,12
+paint c[2] green
+then move m 2.61,12
+paint c[3] red
+then set k "record lost, and BUY with it"
+
+> Start again with two calls. The first writes free text. No parser reads it.
+quote # FIX: separate CoT from structured output using two-step prompting
+hide m
+set k ""
+dim p+o
+set h "first call: free text, kept. quotes are fine"
+set c[0] "the"
+set c[1] "″adj″"
+set c[2] "sales"
+set c[3] "grew"
+set c[4] "fast"
+paint c[0..4] blue
+
+> The second turns it into a small record with short fields only.
+quote # Step 2: structured extraction from the reasoning
+show r
+then send c r "second call" blue
+then set r[0] "″"
+set r[1] "BUY"
+set r[2] "″"
+
+> The parser reads only that record. The free text stays outside it.
+quote output only valid JSON
+show p+o
+move m 1.35,17.5
+then show m
+then paint r[0] green
+then move m 1.95,17.5
+then paint r[1] green
+then move m 2.55,17.5
+then paint r[2] green
+then set o[1] "BUY"
+paint o[1] green
+set k "free text first, small record second"

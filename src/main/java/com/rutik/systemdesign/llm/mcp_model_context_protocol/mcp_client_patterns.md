@@ -350,6 +350,8 @@ session = ClientSession(
 
 **The gotcha worth memorising.** The SDK derives your *declared capabilities* from which callbacks you passed. Omit `elicitation_callback` and `initialize()` sends no `elicitation` capability, so a well-behaved server never sends `elicitation/create` — your tool just returns "user did not respond" forever, with no error on either side. Same for `sampling_callback` and `list_roots_callback`. The server side of these three is in [MCP Server Building](mcp_server_building.md).
 
+<!-- clip missing-callback-and-the-server-never-asks -->
+
 **And the cache.** `message_handler` is the only place `notifications/*/list_changed` is delivered; there is no return value from `call_tool()` that tells you the catalogue moved. Skip it and a database server that adds a tool per new stored procedure stays invisible until the next restart — which is exactly the class of bug that looks like "the model refuses to use the new tool."
 
 ### HTTP (Streamable) Client

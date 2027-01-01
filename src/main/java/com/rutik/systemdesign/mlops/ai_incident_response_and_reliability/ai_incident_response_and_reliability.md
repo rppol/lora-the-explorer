@@ -323,6 +323,8 @@ assert round(detectable_jump(0.034, 8), 2) == 0.23       # low-traffic feature: 
 
 ### 6.3 Kill switch and degradation resolver
 
+<!-- clip kill-switch-needs-a-redeploy -->
+
 **Broken.** The first kill switch was an environment variable in the gateway deployment.
 
 ```python

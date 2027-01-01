@@ -1,0 +1,87 @@
+# Min-stack: how is the smallest value known at once?
+writer cs_fundamentals-z1
+page cs_fundamentals/linked_lists_stacks_and_queues/linked_lists_stacks_and_queues.md
+stage 3.6 33 10
+M cells 1.1,17 grey "_|_|_|_" side=56 tall=28 below "main stack"
+N cells 3.2,17 grey "_|_|_|_" side=56 tall=28 below "min stack"
+m5 cells 1.1,6 blue hidden "5" side=46 tall=24
+m7 cells 1.1,6 blue hidden "7" side=46 tall=24
+m3 cells 1.1,6 blue hidden "3" side=46 tall=24
+k3 cells 1.1,6 blue hidden "3" side=46 tall=24
+n5 cells 1.1,6 gold hidden "5" side=46 tall=24
+n3 cells 1.1,6 gold hidden "3" side=46 tall=24
+j3 cells 1.1,6 gold hidden "3" side=46 tall=24
+c7 cells 1.1,6 gold hidden "7" side=46 tall=24
+q text 2.15,6 ""
+r text 2.3,31.5 ""
+example 5 3 7 the values that are pushed in this example
+
+> Push 5. The min stack is empty, so 5 goes on both stacks.
+quote also push to min-stack
+show m5
+then move m5 1.1,22.3
+then show n5
+then move n5 3.2,22.3
+then set r "smallest now: 5"
+
+> Push 7. The min stack asks: is 7 <= 5? No, so 7 goes on the main stack only.
+quote if the value is ≤ min-stack's top (or min-stack is empty)
+set r ""
+show m7
+then move m7 1.1,19.1
+then show c7
+then move c7 2.15,22.3
+then set q "7 <= 5? no"
+then hide c7
+then set r "smallest now: 5"
+
+> Push 3. Is 3 <= 5? Yes, so 3 goes on both. The smallest is now 3.
+quote if the value is ≤ min-stack's top (or min-stack is empty)
+set q ""
+set r ""
+show m3
+then move m3 1.1,15.9
+then show n3
+then move n3 2.15,22.3
+then set q "3 <= 5? yes"
+then move n3 3.2,19.1
+then set r "smallest now: 3"
+
+> Push 3 again. Equal counts too, so this 3 also goes on both stacks.
+quote if the value is ≤ min-stack's top (or min-stack is empty)
+set q ""
+show k3
+then move k3 1.1,12.7
+then show j3
+then move j3 2.15,19.1
+then set q "3 <= 3? yes"
+then move j3 3.2,15.9
+
+> Pop 3. It equals the min top, so both lose one 3. The other 3 answers.
+quote if the popped value equals min-stack's top, also pop from min-stack
+set q ""
+then move k3 1.1,6
+then set q "3 = top 3"
+then move j3 3.2,6
+then hide k3+j3
+then set r "smallest now: 3"
+
+> Pop the last 3: both again. 5 is on top of the min stack, with no search.
+quote `getMin()` returns min-stack's top
+set q ""
+set r ""
+move m3 1.1,6
+then set q "3 = top 3"
+then move n3 3.2,6
+then hide m3+n3
+then set r "smallest now: 5"
+
+> Pop 7. It is not the min top, so only the main stack changes.
+quote if the popped value equals min-stack's top, also pop from min-stack
+set q ""
+then move m7 1.1,6
+then set q "7 = top 5? no"
+then hide m7
+then set r "the min stack top is always the smallest: 5"
+expect 1 m5 blue
+expect 1 n5 gold

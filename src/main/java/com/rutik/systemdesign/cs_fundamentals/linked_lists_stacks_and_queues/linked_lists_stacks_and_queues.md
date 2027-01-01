@@ -349,6 +349,8 @@ def is_valid(s: str) -> bool:
     return not stack   # stack must be empty at the end
 ```
 
+<!-- clip last-opened-closes-first -->
+
 ---
 
 ## 7. Real-World Examples
@@ -529,6 +531,8 @@ while queue:
 
 That framing matters because nothing in the source code signals the cost. `pop(0)` and `popleft()` are the same length and read the same way; the difference lives entirely in the memory layout underneath.
 
+<!-- clip all-move-up-one-place -->
+
 | Symbol | What it is |
 |--------|------------|
 | `O(n^2)` | Work grows with the square of `n`. 10x the data, 100x the work |
@@ -692,6 +696,8 @@ A fixed array with `head` and `tail` integer indices that wrap around: `tail = (
 **Q15: How do you implement a min-stack (push, pop, top, getMin all in O(1))?**
 **Short:** An auxiliary min-stack pushes alongside the main stack only when a new value is <= its current top, so its top always holds the running minimum.
 Maintain two stacks: the main stack and an auxiliary min-stack. On push: push to main; if the value is ≤ min-stack's top (or min-stack is empty), also push to min-stack. On pop: pop from main; if the popped value equals min-stack's top, also pop from min-stack. `getMin()` returns min-stack's top. The min-stack tracks the minimum at each "level" of the main stack.
+
+<!-- clip second-stack-keeps-the-smallest -->
 
 ---
 

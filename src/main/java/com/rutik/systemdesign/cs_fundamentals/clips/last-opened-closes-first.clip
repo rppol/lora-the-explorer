@@ -1,0 +1,64 @@
+# Brackets: why does a stack check them?
+writer cs_fundamentals-z1
+page cs_fundamentals/linked_lists_stacks_and_queues/linked_lists_stacks_and_queues.md
+stage 3.6 38 10
+x text 2.3,2.5 "text to check"
+I cells 2.3,6.5 grey "_ _ _ _" side=40 tall=30
+S cells 2.3,21.3 grey "_|_" side=56 tall=32 below "stack"
+a cells 1.64,6.5 blue "(" side=40 tall=30
+b cells 2.08,6.5 blue "[" side=40 tall=30
+c cells 2.52,6.5 blue "]" side=40 tall=30
+d cells 2.96,6.5 blue ")" side=40 tall=30
+e cells 1.64,6.5 blue hidden "(" side=40 tall=30
+f cells 2.08,6.5 blue hidden "[" side=40 tall=30
+g cells 2.52,6.5 blue hidden ")" side=40 tall=30
+h cells 2.96,6.5 blue hidden "]" side=40 tall=30
+q text 2.3,13 ""
+r text 2.3,31 ""
+s text 2.3,35 ""
+example 2 the opening and the closing brackets of the second text
+
+> The text is ( [ ] ). An opening bracket goes on the stack: first (.
+quote Push open brackets; pop on close bracket and verify match.
+then move a 2.3,23
+
+> [ goes on top of it. The top is always the bracket opened last.
+quote stack.append(c)
+then move b 2.3,19.6
+
+> ] comes. The top is [, its partner, so both go.
+quote top = stack.pop() if stack else '#'
+then move c 2.3,16
+then set q "[ and ] match"
+paint b[0]+c[0] green
+then hide b+c
+set q ""
+
+> ) comes. The top is (, both go. The stack is empty: the text is valid.
+quote return not stack
+then move d 2.3,19.6
+then set q "( and ) match"
+paint a[0]+d[0] green
+then hide a+d
+set q ""
+then set r "empty stack at the end: valid"
+
+> Next text: ( [ ) ]. ( and [ go on the stack.
+quote stack.append(c)
+set r ""
+show e+f+g+h
+then move e 2.3,23
+then move f 2.3,19.6
+
+> ) comes, but the top is [. They do not match: invalid.
+quote if top != mapping[c]:
+then move g 2.3,16
+then set q "[ is not the partner of )"
+paint f[0]+g[0] red
+then set r "invalid"
+expect 2 f+g red
+
+> Counting sees 2 opening and 2 closing. Only the order on the stack sees it.
+quote pop on close bracket and verify match
+then set r "counts: 2 and 2, they look fine"
+then set s "stack: last opened must close first, invalid"

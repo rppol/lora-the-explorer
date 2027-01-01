@@ -1,0 +1,127 @@
+# Progressive distillation: a student learns 2 steps as 1
+writer ml-z10
+page ml/generative_models/generative_models.md
+stage 36 38 10
+example 1 2 3 the numbers of the two students and the steps of the drawing
+nz text 1.1,1.4 left "noise"
+ph text 34.9,1.4 right "photo"
+lt text 1.1,3.6 left "teacher: 8 steps"
+la text 1.1,10.6 left "student 1"
+lb text 1.1,17.6 left "student 2"
+t0 dot 4,6 grey
+t1 dot 7.5,6 grey
+t2 dot 11,6 grey
+t3 dot 14.5,6 grey
+t4 dot 18,6 grey
+t5 dot 21.5,6 grey
+t6 dot 25,6 grey
+t7 dot 28.5,6 grey
+t8 dot 32,6 grey
+u0 dot 4,13 grey
+u1 dot 11,13 grey
+u2 dot 18,13 grey
+u3 dot 25,13 grey
+u4 dot 32,13 grey
+v0 dot 4,20 grey
+v1 dot 18,20 grey
+v2 dot 32,20 grey
+T dot 4,6 blue hidden
+A dot 4,13 purple hidden
+B dot 4,20 orange hidden
+r text 1.1,23.4 left ""
+h1 text 1.1,28 left hidden "teacher photos:"
+P cells 24,28 blue hidden "_ _ _ _" side=30 tall=22
+h2 text 1.1,32.5 left hidden "student photos:"
+Q cells 24,32.5 blue hidden "_ _ _ _" side=30 tall=22
+h3 text 1.1,36.4 left hidden "colour: the kind of photo"
+
+> The teacher walks from noise to a photo in small steps. Here there are 8.
+quote Student matches two teacher DDIM steps in one, halving steps repeatedly
+show T
+then move T 7.5,6
+then move T 11,6
+then move T 14.5,6
+then move T 18,6
+then move T 21.5,6
+then move T 25,6
+then move T 28.5,6
+then move T 32,6
+then set r "teacher: 8 steps"
+
+> A student starts at the same noise and learns to do 2 teacher steps in 1.
+quote Student matches two teacher DDIM steps in one
+move T 4,6
+set r ""
+show A
+then move T 7.5,6
+then move T 11,6
+then move A 11,13
+then set r "2 teacher steps, 1 student jump, same place"
+
+> It learns this along the whole way. Now the walk takes only 4 steps.
+quote halving steps repeatedly
+math 8 / 2 = 4
+set r ""
+then move T 14.5,6
+then move T 18,6
+then move A 18,13
+then move T 21.5,6
+then move T 25,6
+then move A 25,13
+then move T 28.5,6
+then move T 32,6
+then move A 32,13
+then set r "student 1: 4 steps"
+
+> Student 1 now teaches. Student 2 learns 2 of its steps as 1: 2 steps.
+quote halving steps repeatedly
+math 4 / 2 = 2
+set lt "teacher: 8 steps (rests)"
+set la "student 1: now the teacher, 4 steps"
+set r ""
+hide T
+move A 4,13
+show B
+then move A 11,13
+then move A 18,13
+then move B 18,20
+then move A 25,13
+then move A 32,13
+then move B 32,20
+then set r "student 2: 2 steps"
+
+> All three start together, one step at a time. Student 2 arrives first.
+quote halving steps repeatedly
+set lt "teacher: 8 steps"
+set la "student 1: 4 steps"
+set r ""
+move T 4,6
+move A 4,13
+move B 4,20
+then show T
+then move T 7.5,6
+move A 11,13
+move B 18,20
+then move T 11,6
+move A 18,13
+move B 32,20
+then set r "student 2 is at the photo after 2 steps"
+move T 14.5,6
+move A 25,13
+then move T 18,6
+move A 32,13
+then move T 21.5,6
+then move T 25,6
+then move T 28.5,6
+then move T 32,6
+
+> The price: a student with few steps loses some variety in its photos.
+quote The trade: distilled students lose some diversity
+example 4 2 four sample photos of each, colour is the kind of picture
+show h1+P+h2+Q+h3
+then paint P[1] purple
+paint P[2] orange
+paint P[3] green
+then paint Q[2] purple
+paint Q[3] purple
+then set r "8 steps became 2. The price: less variety."

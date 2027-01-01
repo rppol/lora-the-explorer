@@ -1,0 +1,103 @@
+# gather without await: why do the tasks never print?
+writer python-z1
+page python/asyncio_and_event_loop/event_loop_internals.md
+stage 3.6 44 10
+R gear 0.9,5 gold h=34 "asyncio.run"
+M gear 3.6,5 blue h=34 "main"
+fa bar 2.3,17 blue w=150 0 "fetch a" ""
+fb bar 2.3,21 blue w=150 0 "fetch b" ""
+k text 2.3,24.5 "full bar: the 0.1 s sleep is over"
+P cells 2.3,31 grey "_|_" side=140 tall=28
+lp text 2.3,37 "printed lines"
+o text 2.3,40.5 ""
+o2 text 2.3,42.8 ""
+g1 value 3.3,10 blue hidden "start"
+g2 value 3.75,10 blue hidden "start"
+g3 value 3.3,10 blue hidden "start"
+g4 value 3.75,10 blue hidden "start"
+c1 value 0.9,10 red hidden "cancel"
+c2 value 1.6,10 red hidden "cancel"
+p1 value 1.6,17 green hidden "ran a"
+p2 value 1.6,21 green hidden "ran b"
+r1 value fa green hidden "data a"
+r2 value fb green hidden "data b"
+example 0 the bars start empty
+example 2 two tasks, two lines and two results
+
+> main starts two fetches with gather. Each one sleeps 0.1 s, then prints.
+quote await asyncio.sleep(0.1)
+quote asyncio.gather(fetch("a"), fetch("b"))  # BROKEN: not awaited
+show g1+g2
+then move g1 fa
+move g2 fb
+then hide g1+g2
+set fa "sleeping"
+set fb "sleeping"
+fill fa 2/10
+fill fb 2/10
+
+> main has no await, so it does not wait. It returns at once.
+quote main() returns immediately; asyncio.run() then cancels every pending task.
+paint M grey
+name M "main: returned"
+
+> As asyncio.run shuts down, it cancels every task that is still pending.
+quote cancels anything still pending during teardown
+show c1+c2
+then move c1 fa
+move c2 fb
+then hide c1+c2
+paint fa red
+paint fb red
+set fa "cancelled"
+set fb "cancelled"
+
+> Both sleeps are cut. No "fetch ran" line is ever printed.
+quote "fetch ran" NEVER prints
+set o "nothing printed: the work never happened"
+expect 0 P green
+
+> Start again with await: now main stops at gather and waits for both.
+quote results = await asyncio.gather(fetch("a"), fetch("b"))
+set o ""
+paint M orange
+name M "main: waiting"
+fill fa 0
+fill fb 0
+paint fa blue
+paint fb blue
+set fa ""
+set fb ""
+then show g3+g4
+then move g3 fa
+move g4 fb
+then hide g3+g4
+set fa "sleeping"
+set fb "sleeping"
+fill fa 2/10
+fill fb 2/10
+
+> Both sleeps end after 0.1 s, and each task prints its line.
+quote await asyncio.sleep(0.1)
+fill fa 1
+fill fb 1
+then set fa "0.1 s"
+set fb "0.1 s"
+then show p1+p2
+then move p1 P[0]
+move p2 P[1]
+then hide p1+p2
+set P[0] "fetch ran a"
+set P[1] "fetch ran b"
+paint P green
+
+> The results go back to main, and only then does main return.
+quote ['data from a', 'data from b']
+show r1+r2
+then move r1 3.1,10
+move r2 3.7,10
+then paint M green
+name M "main: done"
+set o "with await: 2 lines printed, 2 results"
+set o2 "before, without await: nothing printed"
+expect 2 P green

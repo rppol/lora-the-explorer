@@ -1,0 +1,119 @@
+# The GPU waits while one program unpacks photos
+writer ml-z10
+page ml/gpu_and_hardware_optimization/gpu_and_hardware_optimization.md
+stage 36 31 10
+example 1 2 4 the batch and worker numbers of the drawing
+M value 7,3.4 blue "main program"
+U value 29,3.4 blue "GPU"
+U2 value 29,13.6 blue hidden "GPU 2"
+lp text 1.1,6.8 left "photos unpacked:"
+b cells 7,9.6 grey "_ _ _ _" side=27 tall=20
+W cells 7,9.6 blue hidden "w1 w2 w3 w4" side=27 tall=20
+lq text 35,13 right hidden "batches ready:"
+Q cells 25,9.6 grey hidden "_ _ _ _" side=27 tall=20
+c1 text 1.1,18 left hidden "CPU"
+g1 text 1.1,21 left hidden "GPU"
+C cells 21,18 grey hidden "_ _ _ _ _ _ _ _" side=27 tall=20
+H cells 21,21 grey hidden "_ _ _ _ _ _ _ _" side=27 tall=20
+u bar 19,25 hidden w=150 orange 0 "GPU busy" ""
+r text 1.1,28.6 left ""
+
+> The GPU asks for a batch. One program unpacks the photos one by one.
+quote the GPU was waiting for the CPU to decode JPEG images sequentially
+send U M "batch?"
+then paint U orange
+set r "orange: the GPU stands still"
+set b[0] "img"
+paint b[0] blue
+then set b[1] "img"
+paint b[1] blue
+then set b[2] "img"
+paint b[2] blue
+then set b[3] "img"
+paint b[3] blue
+
+> The batch goes over and the GPU calculates. Now the program does nothing.
+quote the GPU was waiting for the CPU to decode JPEG images sequentially
+send M U "batch"
+then set b[0] ""
+set b[1] ""
+set b[2] ""
+set b[3] ""
+paint b[0] grey
+paint b[1] grey
+paint b[2] grey
+paint b[3] grey
+paint U green
+paint M grey
+set r "green: calculates. grey: idle"
+
+> They take turns, so each round loses time. A second GPU would only wait too.
+quote They added more GPU servers (doubling hardware cost) without improving throughput.
+set r "blue: unpacking. green: GPU calculates"
+show c1+g1+C+H
+then paint C[0] blue
+then paint H[1] green
+then paint C[2] blue
+then paint H[3] green
+then paint C[4] blue
+then paint H[5] green
+then paint C[6] blue
+then paint H[7] green
+then show U2
+paint U2 orange
+paint U orange
+paint M blue
+
+> Start again with 4 workers. They unpack ahead, and batches lie ready.
+quote Setting num_workers=4, pin_memory=True
+hide U2+c1+g1+C+H+b+M
+paint U blue
+set lp "4 workers:"
+set r ""
+then show W+lq+Q
+then send W Q
+then set Q[0] "B"
+paint Q[0] purple
+then set Q[1] "B"
+paint Q[1] purple
+then set Q[2] "B"
+paint Q[2] purple
+then set Q[3] "B"
+paint Q[3] purple
+
+> The GPU takes one and starts at once. A worker fills the free place.
+quote Setting num_workers=4, pin_memory=True
+send Q U "batch"
+then set Q[0] ""
+paint Q[0] grey
+paint U green
+then send W Q
+then set Q[0] "B"
+paint Q[0] purple
+
+> Both now work at the same time. In this case: 65% busy rose to 94%.
+quote increased GPU utilization to 94% and training throughput by 1.9x
+quote saw 65% GPU utilization on their A100
+show c1+g1+C+H
+paint C[0] blue
+paint C[1] blue
+paint C[2] blue
+paint C[3] blue
+paint C[4] blue
+paint C[5] blue
+paint C[6] blue
+paint C[7] blue
+paint H[0] grey
+paint H[1] green
+paint H[2] green
+paint H[3] green
+paint H[4] green
+paint H[5] green
+paint H[6] green
+paint H[7] green
+show u
+then fill u 65/100
+then set u "65%"
+then fill u 94/100
+then set u "94%"
+set r "before: 65%. 4 workers + pinned memory: 94%"

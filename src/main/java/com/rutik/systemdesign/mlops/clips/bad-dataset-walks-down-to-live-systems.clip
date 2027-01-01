@@ -1,0 +1,67 @@
+# Bad dataset: how does a lineage query find the live systems?
+writer mlops-z2
+page mlops/ai_governance_and_model_risk_operations/ai_governance_and_model_risk_operations.md
+stage 3.6 4.4 100
+example 1 2 3 the nodes of the graph in this drawing
+da value 1.25,0.8 grey "data A"
+db value 3.4,0.8 grey "data B"
+m1 value 1.0,1.85 grey "model 1"
+m2 value 1.95,1.85 grey "model 2"
+m3 value 3.4,1.85 grey "model 3"
+ad value 1.0,2.65 grey "adapter"
+b1 value 1.0,3.55 grey "bundle 1"
+b2 value 2.3,3.55 grey "bundle 2"
+b3 value 3.4,3.55 grey "bundle 3"
+link da m1
+link da m2
+link db m3
+link m1 ad
+link ad b1
+link m2 b1
+link m2 b2
+link m3 b3
+o text 2.3,4.15 ""
+
+> Each arrow means: was used to build. Data trains models, models go into bundles.
+quote every bundle has lineage edges
+set o "bundle: one release of model, prompt and more"
+
+> A dataset, data A, is found to be mislabeled.
+quote dataset snapshot found to be mislabeled?
+set o ""
+paint da red
+
+> The query follows each arrow down from it, to the models it trained.
+quote SELECT dst AS node FROM lineage_edge
+send da m1 "" red
+send da m2 "" red
+then paint m1 red
+paint m2 red
+
+> Then it goes on, one layer at a time: an adapter and two bundles.
+quote SELECT e.dst FROM lineage_edge e JOIN downstream d ON e.src = d.node
+send m1 ad "" red
+send m2 b1 "" red
+send m2 b2 "" red
+then paint ad red
+paint b1 red
+paint b2 red
+
+> Bundle 1 is reached a second time. It is listed only once.
+quote SELECT e.dst FROM lineage_edge e JOIN downstream d ON e.src = d.node
+send ad b1 "" red
+then set o "bundle 1: two ways in, one entry"
+
+> Last, it keeps only live bundles. Bundle 1 is live, bundle 2 is not.
+quote WHERE b.live;
+set o ""
+dim b2
+then set b1 "1: live"
+set o "gold: live but clean"
+paint b3 gold
+
+> The answer: one live system to act on. Data B and its bundle stay clean.
+quote Which live systems depend, at any depth, on a dataset snapshot found to be mislabeled?
+set o "act on bundle 1. data B's bundle 3 is clean"
+expect 1 b1 red
+expect 1 b3 gold
