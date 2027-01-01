@@ -21,7 +21,7 @@ m2 value 30,9 orange hidden "key-1"
 t value 14,9 purple hidden "token"
 n text 28,26 ""
 o1 text 1.2,33 left ""
-lg text 1.2,34.8 left "same colour: the same key. A token has its key's colour"
+lg text 1.2,34.8 left "same colour: the same key. A token shows its key"
 lg2 text 1.2,36.6 left "red: the check failed, green: it passed"
 example 401 200 the HTTP answers for a refused and an accepted token
 set L[0] "GET /jwks"
@@ -76,5 +76,5 @@ then send L k1 "?"
 then show m1
 then move m1 19,28.5
 then paint t+m1 green
-then send S U "200 ok" green
+then send S U "200" green
 then set o1 "one shared key: any pod signs, any pod answers"

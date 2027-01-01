@@ -33,7 +33,7 @@ paint D[0] orange
 show ev
 then move ev Q[0]
 set qt "waiting events: 1"
-then move ev 2.3,19.4
+then move ev 2.3,19
 set qt "waiting events: 0"
 
 > The program works on it. Meanwhile a build writes many files.
@@ -87,7 +87,7 @@ set qt "waiting events: 1"
 quote You CANNOT know which files changed — do a full directory rescan.
 paint P blue
 set pt "program"
-then move o 2.3,19.4
+then move o 2.3,19
 set qt "waiting events: 0"
 then set s1 "OVERFLOW: which files? unknown"
 paint D[0..4] grey

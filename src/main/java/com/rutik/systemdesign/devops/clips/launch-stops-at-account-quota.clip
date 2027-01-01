@@ -9,9 +9,9 @@ math 112 * 16 = 1792
 math 113 * 16 = 1808
 example 1 2 one more node and its request
 C database 29,6 purple h=34
-Ct text 29,2.4 "cloud account"
+Ct text 29,2 "cloud account"
 K gear 7,6 blue h=34
-Kt text 7,2.4 "Karpenter"
+Kt text 7,2 "Karpenter"
 p value 7,15 gold hidden "pods wait"
 b bar 16,25 green w=240 1600/2400 "" ""
 bt text 16,31 "100 nodes: 1,600 vCPU"

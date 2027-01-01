@@ -55,7 +55,8 @@ then send c D "get"
 > The other readers still get the old copy, because the key has not ended.
 quote so the key gets rebuilt by one early reader before it ever expires
 send a+b K "read"
-then send K a+b "old copy" green
+then send K a "old copy" green
+send K b "copy" green
 expect 1 t gold
 
 > The new value lands in the cache, and the key gets its full time again.

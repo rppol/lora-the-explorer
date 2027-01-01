@@ -6,7 +6,7 @@ Z gear 32,30 orange h=34
 ZL text 32,33.4 "refresh"
 D database 31,17 blue h=42
 DL text 31,21 "database"
-h text 13,21.4 "pool (@RefreshScope)"
+h text 13,12 "pool (@RefreshScope)"
 P cells 13,17 purple "_|_" side=100 tall=34
 q1 value P[0] blue "query 1"
 q2 value P[1] blue "query 2"
