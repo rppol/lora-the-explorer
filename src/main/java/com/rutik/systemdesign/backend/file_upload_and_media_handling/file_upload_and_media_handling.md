@@ -736,6 +736,8 @@ response.setHeader("Content-Disposition",
 
 **Image header bomb.** A thumbnailer decoded every upload fully. A 60 KB PNG declaring 40,000 x 40,000 pixels made each worker try to allocate 6.4 GB and get OOM-killed; the job retried on the next worker, which also died, until the whole pool was down. Fix: read dimensions from the header first (§6.6), reject above a pixel ceiling, cap job retries, and run decoders in a memory-limited sandbox.
 
+<!-- clip one-small-picture-fells-every-worker -->
+
 **Zip slip.** A bulk-import feature extracted user ZIPs with `new File(dest, entry.getName())`. An entry named `../../app/config/application.yml` overwrote the server's configuration. Fix:
 
 ```java

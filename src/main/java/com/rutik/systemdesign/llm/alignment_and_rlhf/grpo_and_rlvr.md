@@ -526,6 +526,8 @@ importance ratio, truncated so a single outlier cannot dominate the batch:
   grad = E_{a ~ pi_vllm}[ w(a) * R(a) * grad log pi_fsdp(a) ]
 ```
 
+<!-- clip sampled-by-one-engine-scored-by-another -->
+
 Truncation is what makes it work: the untruncated ratio and the variant that swaps
 `pi_vllm` into PPO's clipping both collapse to near-zero accuracy under INT8 rollouts, where
 the gap is widest. Truncated importance sampling (TIS) holds, which is what lets you run
@@ -591,6 +593,8 @@ of work argues the root cause is BF16's rounding error and that training and gen
 5. **Reference-policy mismatch after weight sync.** In disaggregated rollout/trainer architectures, generating with stale weights but computing ratios against fresh ones silently turns the algorithm off-policy beyond what clipping can correct. Symptom: ratio distributions drifting far from 1.0; fix: log `mean |ratio − 1|` and gate weight syncs.
 6. **Forgetting general capability.** Pure reasoning-RL degrades chat, safety, and multilinguality. R1's stage-5 all-scenario RL (mixing helpfulness/harmlessness RM back in) exists exactly to repair this. Budget for it.
 7. **Language mixing in CoT.** Multilingual base models drift into mixed-language reasoning under pure correctness rewards (R1-Zero's headline flaw). A small language-consistency reward (fraction of CoT tokens in the prompt language) traded a slight benchmark dip for usable output.
+
+<!-- clip short-wrong-answers-pay-more-per-token -->
 
 ---
 

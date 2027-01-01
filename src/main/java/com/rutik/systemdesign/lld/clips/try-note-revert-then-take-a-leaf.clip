@@ -1,0 +1,80 @@
+# Mikado method: try, note what is missing, revert, do a leaf first
+writer lld-z4
+page lld/refactoring/refactoring.md
+stage 3.6 44 10
+g cells 2.3,4 purple "OrderService" side=150 tall=34 "goal: move it"
+p cells 1.5,15 orange hidden "_" side=130 tall=30
+q cells 3.1,15 orange hidden "_" side=130 tall=30
+s cells 1.5,28 orange hidden "_" side=130 tall=30
+k cells 3.1,36 green "builds" side=130 tall=34 "the code"
+n text 2.3,43 ""
+m mark 2.3,7 orange hidden "try"
+example 2 errors drawn of the 40 that the page has
+example 1 error for the next try and 3 small commits
+
+> A big move breaks things. Write the goal on top, then just try it.
+quote move `OrderService` to a new module and 40 compile errors appear
+quote Write the goal at the root of a graph.
+show m
+then set k[0] "2 errors"
+paint k red
+
+> Each error names something to do first. Note it below the goal.
+quote write each prerequisite the errors reveal as a child node
+show p+q
+then send k p "error 1" red
+send k q "error 2" red
+then set p[0] "InventoryPort"
+set q[0] "AppConfig"
+then link g p "" plain
+link g q "" plain
+
+> Then take the code back. The errors go away, the notes stay.
+quote then **revert the attempt completely**
+set n "git reset --hard"
+then set k[0] "builds"
+paint k green
+expect 1 p orange
+expect 1 q orange
+
+> Try one note. It breaks too, so it gets its own note, and you revert again.
+quote Pick a leaf (a node with no unexplored prerequisites) and repeat steps 2 and 3 for it.
+set n ""
+move m 1.85,17.5
+then set k[0] "1 error"
+paint k red
+then show s
+then send k s "error" red
+then set s[0] "StockLevel"
+then link p s "" plain
+set n "git reset --hard"
+then set k[0] "builds"
+paint k green
+
+> The bottom note breaks nothing. Do it, commit it, tick it off.
+quote When a leaf change succeeds with the tests green, commit it and tick the node.
+set n ""
+move m 1.5,30.5
+then set n "tests green: commit"
+then set s[0] "✓ StockLevel"
+paint s green
+
+> Work upwards. Each note is now a small step that stays green.
+quote Work upward until the root goal succeeds.
+set n ""
+move m 1.85,17.5
+then set p[0] "✓ InventoryPort"
+paint p green
+then move m 3.45,17.5
+then set q[0] "✓ AppConfig"
+paint q green
+set n "3 commits, code still builds"
+
+> At last the goal itself goes through. The code was never left broken.
+quote the root is the last commit, not the first.
+set n ""
+move m 2.3,7
+then set g[0] "✓ OrderService"
+paint g green
+hide m
+set n "the goal: the last commit"

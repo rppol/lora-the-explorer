@@ -569,6 +569,8 @@ resource "google_compute_subnetwork" "eu" {
 
 **Pitfall 2 — Granting GCP IAM at the wrong hierarchy level.** Granting an `Editor` role at the Organization or Folder level instead of a single Project means it inherits to every project — massive over-permission. FIX: grant the narrowest predefined or custom role at the lowest scope (a single Project or resource).
 
+<!-- clip lower-grant-cannot-take-away -->
+
 **Pitfall 3 — Confusing Azure Subscriptions and Resource Groups for isolation.** Putting prod and dev in the same Subscription with mixed Resource Groups muddies billing, quotas, and RBAC blast radius. FIX: separate Subscriptions for prod vs non-prod, Resource Groups per app/lifecycle, and RBAC scoped to the Resource Group.
 
 **Pitfall 4 — Forgetting Cloud Run/Functions cold starts when scaling to zero.** `min-instances 0` saves cost but adds latency on the first request. FIX: set `min-instances` > 0 for latency-sensitive endpoints — see [serverless_and_faas](../serverless_and_faas/serverless_and_faas.md).

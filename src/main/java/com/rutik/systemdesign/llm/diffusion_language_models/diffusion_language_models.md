@@ -728,6 +728,8 @@ deep into its ranking each step was forced to commit. A non-linear (cosine) sche
 fractions summing to `1.0` but makes the per-step widths uneven, so some steps commit a wide slice
 and others a narrow one.
 
+<!-- clip fewer-steps-reach-deeper-into-the-ranking -->
+
 ### 6.4 Classifier-Free Guidance for Text Diffusion
 
 Classifier-free guidance (CFG), standard in image diffusion (Stable Diffusion's "guidance scale"),

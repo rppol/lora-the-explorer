@@ -1,0 +1,68 @@
+# On-demand compaction: the block must replace the old turns
+writer llm-z12
+page llm/context_engineering/context_engineering.md
+stage 3.6 4.4 100
+example 1 2 3 4 5 turns of one chat drawn for this picture
+A server 2.3,1.15 purple h=38 "Claude API" ""
+W cells 2.3,2.9 grey "_ _ _ _ _" side=62 tall=40 below "history of the chat"
+t1 value W[0] blue "t1"
+t2 value W[1] blue "t2"
+t3 value W[2] blue "t3"
+t4 value W[3] blue "t4"
+n5 value W[4] teal hidden "n5"
+b value 2.6,1.85 green hidden "block"
+m text 2.3,3.9 ""
+o text 2.3,4.25 ""
+
+> A chat is a long row of turns that nearly fills the model's window.
+quote On-demand compaction is a separate request
+set m "the window is almost full"
+
+> The Claude API is asked to sum up the turns. It returns one signed block.
+quote returns one signed `compaction` block
+set m ""
+send W[1] A "sum up" blue
+then show b from A
+
+> A new turn came in the meantime. It stands at the end.
+quote turns_taken_since_request
+show n5 from A
+
+> The old turns leave, and the block takes the first place. The row is short.
+quote The block then replaces the turns it summarizes
+hide t1+t2+t3+t4
+then move b W[0]
+then move n5 W[1]
+set m "block first, then only newer turns"
+
+> Fault 1: an old turn is left in front of the block. The API refuses: 400.
+quote a leftover turn in front returns 400 `compaction_block_misplaced`
+set m ""
+move n5 W[2]
+move b W[1]
+then show t4
+then move t4 W[0]
+then paint t4 red
+then send W[0] A "request" red
+then send A W[0] "400" red
+then set m "400: compaction_block_misplaced"
+
+> Fault 2: old turns stay behind the block. No error, but they are sent again.
+quote leaving summarized turns after the block resends them
+set m ""
+move b W[0]
+move t4 W[2]
+move n5 W[3]
+then show t3
+then move t3 W[1]
+then paint t3 red
+then send W[2] A "resent" red
+then set m "no error: old turns are paid again"
+
+> The right row: the block first, then only turns from after the request.
+quote the block goes first, the summarized turns are gone
+hide t3+t4
+then move n5 W[1]
+then send W[1] A "request" green
+then set m "one block, first, no old turns"
+set o "before: 4 old turns and 1 new"

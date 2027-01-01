@@ -286,6 +286,8 @@ stateDiagram-v2
 
 *Time drives every transition out of `SCHEDULED` and `OPEN`. Because `refreshState(now)` runs at the top of every call under the lock, the first call after `endTime` closes the auction, whether that call is the scheduler or a late bid.*
 
+<!-- clip late-scheduler-bid-closes-the-auction -->
+
 **One `placeBid`, in order:**
 
 ```mermaid

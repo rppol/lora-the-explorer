@@ -358,6 +358,8 @@ BuildKit, server code changed only (deps and assets keys unchanged)
 
 The Docker docs state the stage rule directly: the legacy builder "will build a stage even if the selected target doesn't depend on that stage", while "BuildKit only builds the stages that the target stage depends on." A lint stage that nothing copies from never runs under BuildKit. If CI relies on it as a gate, build it with its own `--target lint` invocation.
 
+<!-- clip lint-stage-never-runs -->
+
 ### .dockerignore matters
 
 ```
@@ -435,6 +437,8 @@ container UID 70000  -> no mapping                       (pull fails with lchown
 
 So 65,537 IDs exist inside the namespace (0 to 65536). An image layer that owns a file as UID 70000 cannot be unpacked, and `docker pull` fails with an `lchown` error. Docker's troubleshooting page says 65,536 entries are enough for most images. Files that a container writes as its root show up on the host as `alice`, and files it writes as UID 1000 show up as 232071, which is why a bind-mounted directory can look "owned by a stranger" from the host side.
 
+<!-- clip uid-70000-has-no-mapping -->
+
 **What changes under rootless** (Docker Engine troubleshooting and tips pages):
 
 - **Storage driver.** `overlay2` needs kernel 5.11 or later. `fuse-overlayfs` works on 4.18 or later when installed. `btrfs` and `vfs` also work.
@@ -497,6 +501,8 @@ volumes:
 ```
 
 Compose puts every service of a project on one user-defined network, so `api` reaches `db` by name. Plain `depends_on: [db]` waits only for the `db` container to *start*; Postgres then needs several more seconds before it accepts connections, and an API that connects at boot crashes in that window. `condition: service_healthy` waits for the healthcheck to pass. Compose is a local-development and single-host tool; production orchestration on Kubernetes expresses the same intent with readiness probes and retries in the client.
+
+<!-- clip app-dials-before-postgres-listens -->
 
 **`depends_on` conditions.** The long form takes `service_started` (the short-form behaviour), `service_healthy` (the dependency's healthcheck has passed) and `service_completed_successfully` (a one-shot service, such as a migration job, has exited 0). `restart: true` restarts the dependent when Compose updates the dependency (Compose 2.17+), and `required: false` downgrades a missing dependency to a warning (2.20+). Compose also removes services in reverse dependency order.
 

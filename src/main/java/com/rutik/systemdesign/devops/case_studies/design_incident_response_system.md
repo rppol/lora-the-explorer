@@ -794,6 +794,8 @@ Symptom: F10 analytics flag a rotation; the on-call engineers report fatigue. Di
 
 **P4 — Stale on-call after handoff.** An escalation resolved the on-call target *at page creation time*, but the rotation handed off 4 minutes later. The L2 escalation paged the *previous* on-call (now asleep), delaying response by **11 minutes** on a SEV1 — enough to breach the customer-facing 99.9% availability SLA and trigger a contractual credit of **$25k**. Root cause: on-call resolved once, not fresh per escalation. Fix: resolve on-call at each escalation step (§4.3).
 
+<!-- clip on-call-changes-between-page-and-escalation -->
+
 **P5 — Single SMS provider outage.** Twilio had a regional SMS degradation for **22 minutes**. With no failover provider, pages queued and arrived **18 minutes late**; one SEV1 was effectively unhandled until voice (also Twilio) finally connected. Estimated impact: **$90k** in SLA credits across affected customers. Root cause: single-provider dependency. Fix: multi-provider ring with immediate retry after an error or timeout (§4.4) + provider health probes.
 
 **P6 — Audit gap killed the postmortem.** A SEV1 was resolved, but chat retention (90 days) expired before the regulator's postmortem request (130 days later). The timeline couldn't be reconstructed, resulting in a **compliance finding** and a remediation mandate. Root cause: conflating chat retention with audit retention. Fix: persist the full timeline + every paging event to an object-locked audit store with 18-month retention, independent of chat (§3).

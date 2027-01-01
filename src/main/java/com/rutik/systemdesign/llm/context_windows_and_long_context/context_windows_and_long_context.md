@@ -786,6 +786,8 @@ as unstable attention around the boundary frequency. This selective treatment is
 only a few hundred fine-tuning steps where linear interpolation needs full continued pretraining
 — most of the model's positional machinery was never disturbed in the first place.
 
+<!-- clip squeeze-all-hands-or-only-the-slow-ones -->
+
 ### Context Rot — Non-Uniform Reliability Degradation
 
 Chroma's "context rot" study (Hong, Troynikov & Huber, published 2025-07-14; 18 models evaluated, including Claude 4, GPT-4.1, Gemini 2.5 and Qwen3 variants) measured something the standard "lost in the middle" framing doesn't capture: holding the POSITION of the relevant information fixed at one of the "easy" spots from the diagram above (start or end), reliability still drops as TOTAL input length increases. The effect shows up even on tasks with no retrieval component at all — e.g., "repeat the following sentence back to me" embedded in a longer document still degrades as the document grows, purely because the model has more tokens to process and more opportunities for attention to dilute or for unrelated content to act as a distractor.

@@ -659,6 +659,8 @@ they are not accounts of specific, publicly-reported outages at named companies.
 2. **Better fallback than free-flow**: when overlay freshness degrades past the threshold, the ETA Service falls back not to `congestionFactor = 1.0` but to a **historical-typical-traffic model** keyed by `(segmentId, dayOfWeek, hourOfDay)` — during a known-busy period (rush hour, a recurring large event), the historical model predicts meaningfully worse-than-free-flow conditions even with zero live data, which is a far better approximation than assuming an empty road.
 3. **Lag-driven autoscaling**: the Traffic Service's Kafka consumer group now autoscales based on consumer lag (cross-ref [`../observability/observability.md`](../observability/observability.md)), so a regional ping-volume spike triggers additional consumer capacity for that region's partitions before lag accumulates to a freshness-impacting level.
 
+<!-- clip no-data-looks-like-an-empty-road -->
+
 ### War Story 3: A Map-Data Update Triggers a 100x Origin Traffic Spike — Broken, Then Fixed
 
 **Broken**: Before versioned tile URLs (§4.2) existed, tile URLs were stable (`/tiles/{z}/{x}/{y}.png`), and a map-data update — say, a country-wide road-network refresh affecting roughly 50 million tiles across all zoom levels — triggered an explicit CDN cache-invalidation (purge) call for every affected tile URL.

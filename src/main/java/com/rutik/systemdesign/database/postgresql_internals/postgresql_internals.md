@@ -564,7 +564,7 @@ reverted before release. `ALTER TABLE ... MERGE PARTITIONS` / `SPLIT PARTITIONS`
 
 - **Table bloat from high UPDATE rate**: A ride-sharing app updates trip status 10 times per trip. 1M trips/day = 10M updates/day. Without proper autovacuum tuning, the trips table grows 5x its live data size in weeks.
 - **Replication slot filling disk**: A logical replication subscriber went offline for 48 hours. The replication slot retained all WAL from the past 48 hours — 400GB accumulated in pg_wal, filling the disk, crashing the primary.
-- **EXPLAIN shows bad plan from stale stats**: After a bulk data load (50M rows inserted in one batch), `autovacuum_analyze_threshold` was not triggered (table stats showed 0 rows — the load happened faster than autovacuum). Queries got sequential scans instead of index scans. Fix: `ANALYZE table_name` after bulk loads.
+- **EXPLAIN shows bad plan from stale stats**: After a bulk data load (50M rows inserted in one batch), `autovacuum_analyze_threshold` was not triggered (the column statistics still described the table before the load, because the load happened faster than autovacuum). Queries got sequential scans instead of index scans. Fix: `ANALYZE table_name` after bulk loads.
 - **TOAST causing unexpected query slowness**: `SELECT * FROM events WHERE id = 42` was taking 50ms. The events table had a `payload JSONB` column with 200KB average document size. `SELECT id, status FROM events WHERE id = 42` took 0.5ms. Fix: `SELECT` only needed columns.
 
 ---
@@ -614,7 +614,7 @@ A team disabled autovacuum on their largest table (1 billion rows) to reduce I/O
 -- Bulk load 50M rows
 COPY orders FROM '/tmp/orders.csv';
 -- Statistics not updated until autovacuum_analyze fires (may take hours)
--- In the meantime, planner thinks table has 0 rows → bad plans
+-- In the meantime, column statistics describe the old data → bad plans
 -- Fix:
 ANALYZE orders;
 -- Or before loading:
@@ -737,7 +737,7 @@ REPACK (CONCURRENTLY) large_table;  -- needs a primary key or index-based replic
 **Q: How does PostgreSQL's query planner use statistics, and what happens when they're stale?**
 **Short:** Stale pg_statistic entries after a bulk load can make the planner wildly misestimate row counts, causing bad join orders and algorithm choices until ANALYZE runs.
 
-The planner estimates row counts from `pg_statistic`, which ANALYZE populates. What it stores per column: a histogram (100 buckets by default, set by `default_statistics_target`), `n_distinct`, the correlation between physical order and value order, and the most common values with their frequencies. Stale statistics: after a bulk load or schema change, `pg_statistic` shows old row counts and distributions. The planner may estimate 100 rows when the actual result is 1M rows — leading to wrong join order (small table should be hash-built, not the large one), wrong join algorithm (nested loop instead of hash join), and sequential scans where indexes would be faster. Fix: `ANALYZE table_name` after bulk operations. Permanent fix: adjust `default_statistics_target = 200` (more histogram buckets) for columns with non-uniform distributions.
+The planner estimates row counts from `pg_statistic`, which ANALYZE populates. What it stores per column: a histogram (100 buckets by default, set by `default_statistics_target`), `n_distinct`, the correlation between physical order and value order, and the most common values with their frequencies. Stale statistics: after a bulk load, `pg_statistic` still describes the old data. The planner scales the table's row count by its current size, but the most common values and the histogram do not hold the new values. The planner may estimate 100 rows when the actual result is 1M rows — leading to wrong join order (small table should be hash-built, not the large one), wrong join algorithm (nested loop instead of hash join), and sequential scans where indexes would be faster. Fix: `ANALYZE table_name` after bulk operations. Permanent fix: adjust `default_statistics_target = 200` (more histogram buckets) for columns with non-uniform distributions.
 
 **Q: How does partition pruning work, and when does it fail?**
 **Short:** Partition pruning skips partitions that cannot match, at plan time for constants and at execution start for stable functions like now(). A volatile function defeats it.

@@ -393,6 +393,8 @@ flowchart LR
 
 The rulebook decides *whether* to act; the job template it calls is an ordinary playbook with RBAC, credentials, and an audit log in the controller, so a remediation is reviewable the same way a scheduled run is. Two guards matter in production: throttle a rule (`throttle` with `once_within` or `once_after` and a `group_by_attributes` key) so a flapping alert does not start one job per firing, and restrict automatic actions to steps that are safe to repeat, leaving anything destructive to a human approval in a workflow template.
 
+<!-- clip flapping-alert-starts-a-job-each-time -->
+
 ### Managing Windows hosts: WinRM, SSH and DSC
 
 Ansible reaches a Linux host over SSH and runs Python there. A Windows host has no Python, so Ansible ships PowerShell module code and runs it through one of three connections:

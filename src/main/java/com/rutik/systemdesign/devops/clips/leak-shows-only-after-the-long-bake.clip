@@ -1,0 +1,98 @@
+# The canary was fine for 10 minutes. Why did all cells fail later?
+writer devops-z6
+page devops/deployment_strategies/deployment_strategies.md
+stage 3.6 3.75 100
+example 30 31 55 80 90 memory of a cell in percent, rising 5 each hour from 30 in this example
+example 0 1 2 3 4 the cells and the start of the clock in this example
+example 5 10 12 the hours of the clock, and the alarm is crossed at hour 10
+math 30 + 5 * 12 = 90
+math 30 + 5 * 10 = 80
+math 30 + 5 * 5 = 55
+T text 2.3,0.8 "time: 0"
+al text 2.94,1.12 "alarm 80%"
+a bar 2.4,1.55 blue w=180 0.3 "cell 1" "30%"
+b bar 2.4,2.05 blue w=180 0.3 "cell 2" "30%"
+c bar 2.4,2.55 blue w=180 0.3 "cell 3" "30%"
+d bar 2.4,3.05 blue w=180 0.3 "cell 4" "30%"
+S cells 2.94,2.3 orange "_" side=2 tall=180
+m text 2.3,3.45 ""
+lg text 0.6,3.8 left "bar: memory. purple: runs v2. blue: old"
+o1 text 0.6,4.1 left ""
+
+> A new version, v2, has a slow leak. It goes to cell 1 first.
+quote A deploy goes to one cell, waits, then the next
+set m "v2 in cell 1"
+paint a purple
+
+> After 10 minutes the memory of cell 1 is far below the alarm. It looks fine.
+quote A canary that runs 10 minutes catches none of these
+set T "time: 10 minutes"
+fill a 0.31
+set a "31%"
+then set m "canary: good"
+paint m green
+
+> So v2 goes to all cells. Hours later, all of them cross the alarm together.
+quote some failures need time or traffic to appear: a memory leak
+set m "v2 in all cells"
+paint m grey
+paint b+c+d purple
+then set T "time: 5 hours"
+fill a 0.55
+set a "55%"
+fill b 0.55
+set b "55%"
+fill c 0.55
+set c "55%"
+fill d 0.55
+set d "55%"
+then set T "time: 12 hours"
+fill a 0.9
+set a "90%"
+fill b 0.9
+set b "90%"
+fill c 0.9
+set c "90%"
+fill d 0.9
+set d "90%"
+then paint a+b+c+d red
+set m "all 4 cells are over the alarm"
+
+> Start again: v2 goes to cell 1 only, and the rollout waits at least 12 hours.
+quote followed by at least 12 hours of bake time before the next wave
+paint a purple
+paint b+c+d blue
+fill a 0.3
+set a "30%"
+fill b 0.3
+set b "30%"
+fill c 0.3
+set c "30%"
+fill d 0.3
+set d "30%"
+set T "time: 0"
+set m "wait: bake time"
+
+> Hour by hour the memory of cell 1 climbs. The others stay as they were.
+quote some failures need time or traffic to appear: a memory leak
+set T "time: 5 hours"
+fill a 0.55
+set a "55%"
+expect 3 b+c+d blue
+
+> At hour 10 it reaches the alarm, and the pipeline rolls cell 1 back.
+quote rolls back automatically if it fires
+set T "time: 10 hours"
+fill a 0.8
+set a "80%"
+then paint a red
+set m "alarm fires"
+then set m "cell 1 rolled back to the old version"
+paint a blue
+fill a 0.3
+set a "30%"
+
+> Only one cell ever had the leak. A 10-minute check would have missed it.
+quote A canary that runs 10 minutes catches none of these
+set o1 "long bake: 1 cell hit. short canary: all 4"
+expect 4 a+b+c+d blue

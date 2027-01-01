@@ -1,0 +1,57 @@
+# eBPF map: count inside the kernel, send only the sum
+writer backend-z4
+page backend/off_cpu_and_ebpf_analysis/off_cpu_and_ebpf_analysis.md
+stage 3.6 46 10
+sw gear 0.9,6 blue h=34 "switch" ""
+P file-text 2.5,6 gold hidden h=32 "eBPF program" ""
+map cells 2.5,18 grey hidden "0 0 0" side=60 tall=30 below "24 counters, 3 shown"
+kl text 3.5,26 "kernel"
+bl text 0.7,28 ""
+br text 3.7,28 ""
+ol text 3,30.5 "outside the kernel"
+u server 0.9,37 teal h=32 "collector" ""
+cl text 2.6,37 ""
+r text 2.3,43.5 ""
+example 0 1 2 3 counts in this drawing
+link bl br "" plain
+
+> A kernel switches threads 200,000 times a second. One way: send each one out.
+quote At 200,000 context switches per second that is a firehose
+send sw u "event" red
+then send sw u "event" red
+then send sw u "event" red
+then set r "one message per switch: too costly"
+paint r red
+
+> Start again. A small eBPF program sits in the kernel and sees each switch.
+quote A program that loads cannot panic the kernel by construction
+set r ""
+show P+map
+then link sw P ""
+then send sw P "" blue
+then send P map[0] "" gold
+then set map[0] "1"
+paint map[0] gold
+
+> Each switch adds 1 to a counter. Nothing leaves the kernel.
+quote a kernel-resident hash or histogram the program updates in place
+send sw P "" blue
+then send P map[1] "" gold
+then set map[1] "1"
+paint map[1] gold
+send sw P "" blue
+then send P map[0] "" gold
+then set map[0] "2"
+
+> Once a second the collector reads only the 24 counters.
+quote it ships you 24 bucket counters
+quote userspace reads once per second
+set cl "1 second passed"
+then send u map "read" teal
+then send map u "24 numbers" green
+
+> Count where it happens, and send only the sum.
+quote userspace reads once per second
+set cl ""
+set r "200,000 events a second become 24 numbers"
+paint r green

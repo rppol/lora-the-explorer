@@ -1,0 +1,101 @@
+# FAISS: a new product kind crowds the old cells
+writer llm-z13
+page llm/faiss_deep_dive/faiss_deep_dive.md
+stage 3.6 5.3 100
+example 1 2 3 4 numbers of the four cells drawn
+example 5 35 half millions, so bars are in whole parts
+example 17.5 bar drawn full at seventeen and a half million
+a value 1,1 purple "cell 1"
+b value 2.2,1 purple "cell 2"
+c value 1,2.2 purple "cell 3"
+d value 2.2,2.2 purple "cell 4"
+n1 dot 3.7,0.95 orange hidden
+n2 dot 3.95,1.1 orange hidden
+n3 dot 3.75,1.65 orange hidden
+n4 dot 3.95,1.85 orange hidden
+n5 dot 3.7,2.3 orange hidden
+n6 dot 3.95,2.45 orange hidden
+old text 1.6,2.1 hidden "old goods"
+new text 3.4,2.75 hidden "new goods"
+Q value 3.5,1.65 teal hidden "new item"
+b1 bar 2.3,3.1 blue w=130 5/35 "cell 1" "2.5 M"
+b2 bar 2.3,3.45 blue w=130 5/35 "cell 2" "2.5 M"
+b3 bar 2.3,3.8 blue w=130 5/35 "cell 3" "2.5 M"
+b4 bar 2.3,4.15 blue w=130 5/35 "cell 4" "2.5 M"
+k text 2.3,4.6 "bars: products in each cell"
+m text 2.3,5 ""
+o text 2.3,5.4 ""
+
+> An index draws its cells once, here 4 cells from 10 million products.
+quote The centroids are frozen
+quote A corpus that grows from 10M product descriptions to 40M
+math 10 / 4 = 2.5
+set m "10 million: cells about equally full"
+
+> The shop adds a new kind. Its points come down where no cell centre is.
+quote including a new
+set m "orange: the new kind"
+show n1+n2+n3+n4+n5+n6
+
+> The centres do not move. The new points fall into the nearest two cells.
+quote pile the new category into a handful of cells
+move n1 2.75,0.75
+move n2 2.75,1
+move n3 2.75,1.25
+move n4 2.75,2
+move n5 2.75,2.25
+move n6 2.75,2.5
+
+
+> Those cells get very full, and the others stay as they were: now 40 million.
+quote A corpus that grows from 10M product descriptions to 40M
+math 2.5 + 15 = 17.5
+math 2.5 + 2.5 + 17.5 + 17.5 = 40
+hide n1+n2+n3+n4+n5+n6
+fill b2 1
+set b2 "17.5 M"
+paint b2 red
+fill b4 1
+set b4 "17.5 M"
+paint b4 red
+set m "40 million: two cells are crowded"
+
+> A search for a new item opens a crowded cell and compares very many points.
+quote spends all its budget there
+show Q
+then send Q b "search" teal
+then send Q d "search" teal
+then set m "nearest cells for it: 2 and 4, both full"
+
+> One fix: train again on all points. Three centres move to the new goods.
+quote The fix is a scheduled rebuild
+math 40 / 4 = 10
+hide Q
+set m "rebuild: 10 million per cell"
+move n1 3.7,0.95
+move n2 3.95,1.1
+move n3 3.75,1.65
+move n4 3.95,1.85
+move n5 3.7,2.3
+move n6 3.95,2.45
+then show n1+n2+n3+n4+n5+n6
+then move a 1.6,1.6
+move b 3.15,1
+move c 3.15,1.75
+move d 3.15,2.4
+then show old+new
+then fill b1 20/35
+name b1 "cell 1, old"
+name b2 "cell 2, new"
+name b3 "cell 3, new"
+name b4 "cell 4, new"
+set b1 "10 M"
+fill b2 20/35
+set b2 "10 M"
+paint b2 blue
+fill b3 20/35
+set b3 "10 M"
+fill b4 20/35
+set b4 "10 M"
+paint b4 blue
+set o "before the rebuild: 17.5 million in one cell"

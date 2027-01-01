@@ -752,6 +752,8 @@ def build_prompt_with_context_budget(
 
 ### Incident 3: Orphan Chunks Keep Deleted Contracts Retrievable
 
+<!-- clip deleted-contract-keeps-answering -->
+
 **What happened:** A customer terminated a vendor relationship and deleted 1,400 superseded contracts from the document store. The deletion event went to the app database but the indexing worker only handled `created` and `updated` events, so every chunk of every deleted contract stayed in Qdrant. For 5 weeks, answers about "current vendor liability terms" cited the deleted contracts alongside the live ones, producing contradictory summaries.
 
 **Impact:** about 31,000 chunks orphaned; a customer audit found 212 answers citing documents that no longer existed, and the contract renewal review they fed had to be redone by hand.

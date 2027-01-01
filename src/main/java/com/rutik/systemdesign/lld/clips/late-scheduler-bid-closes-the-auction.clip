@@ -1,0 +1,60 @@
+# Auction close job runs late: a bid must check the end time itself
+writer lld-z6
+page lld/system_design_problems/OnlineAuction.md
+stage 3.6 33 10
+c clock 2.3,5.1 grey h=34 "now" "before the end"
+S server 2.3,19.3 blue h=38 "auction" "open"
+B user 0.96,19.3 orange h=36 "Bo" ""
+J bell 3.66,19.3 purple h=36 "close job" ""
+w text 2.3,26.7 "leader: Ann"
+n text 2.3,30.1 ""
+example 2 the bid arrives 2 s after the end, an example
+
+> Ann leads an auction. A scheduled job should close it at the end time.
+quote a close job that runs late
+set n "the job waits for the end"
+
+> The job is late. The end time passes, and the auction is still open.
+quote A late or crashed scheduler would otherwise let bids land after the end
+set n ""
+set c "end + 2 s"
+paint c orange
+paint J orange
+
+> If only the job can close, Bo's bid comes in 2 s late and is accepted.
+quote A late or crashed scheduler would otherwise let bids land after the end
+send B S "bid"
+then set w "leader: Bo"
+paint w red
+set n "a bid after the end won"
+paint n red
+
+> Start again. Now every bid first checks the clock, under the auction lock.
+quote make **closing a rule that every bid evaluates** (`now < endTime`)
+set w "leader: Ann"
+paint w grey
+set n ""
+set c "end + 2 s"
+send B S "bid"
+then send S c "time?"
+
+> The clock says the end is over, so the late bid itself closes the auction.
+quote the first call after `endTime` closes the auction, whether that call is the scheduler or a late bid
+send c S "past end" orange
+then name S "auction"
+set S "closed: sold"
+paint S green
+
+> Then the bid is refused. Ann, who led before the end, wins.
+quote return reject("auction is closed (" + state + ")")
+send S B "refused" red
+then set w "winner: Ann"
+paint w green
+
+> The job arrives at last. The auction is closed already, so it does nothing.
+quote The scheduler only makes sure the close event fires for auctions nobody touches
+paint J grey
+send J S "close"
+then send S J "done already"
+set n "closed once, by the bid"
+paint n green

@@ -560,6 +560,8 @@ resource "terraform_data" "bootstrap_token" {
 
 An ephemeral value can flow only into write-only arguments, provider and provisioner configuration, other ephemeral blocks, and the `store` block's `input`; Terraform rejects it in an ordinary argument, so a plan that compiles has not leaked it by accident. The `store` block is the explicit opt-in to persist one, which makes the leak visible in review instead of silent.
 
+<!-- clip secret-written-or-passed-through -->
+
 ### State surgery (use sparingly, always back up first)
 
 ```bash

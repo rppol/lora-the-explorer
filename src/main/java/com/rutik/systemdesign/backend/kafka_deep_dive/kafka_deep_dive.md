@@ -169,6 +169,8 @@ before it becomes available again — set it above your p99 processing time or y
 double-process, and use `RENEW` for work that legitimately runs longer — and
 `share.partition.max.record.locks` (broker default 2,000) caps in-flight records per topic-partition.
 
+<!-- clip many-workers-on-one-line -->
+
 ### Topic Retention Strategies
 
 **Delete policy (default)**

@@ -253,6 +253,8 @@ sequenceDiagram
 - **Not always reversible** — some operations (like external API calls, emails sent) cannot be truly undone.
 - **Temporal coupling risk** — if a command's receiver state changes between creation and execution, the command may be stale.
 
+<!-- clip queued-command-meets-new-state -->
+
 ---
 
 ## 12. Tradeoffs

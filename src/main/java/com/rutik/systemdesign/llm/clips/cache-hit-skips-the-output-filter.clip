@@ -1,0 +1,70 @@
+# Semantic cache: a poisoned answer goes around the filter
+writer llm-z11
+page llm/case_studies/design_llm_gateway.md
+stage 3.6 4.5 100
+example 2 3 the second and third users of this picture
+U user 0.95,2.6 orange h=34 "attacker" ""
+M robot 3.4,1.2 purple h=40 "model" ""
+F gate 2.2,1.9 gold h=30 "filter" ""
+C database 3.4,3.7 blue h=40 "cache" ""
+H gate 2.3,2.65 gold hidden h=30 "filter" ""
+x value 2.1,1.2 red hidden "bad text"
+g value 2.1,1.2 green hidden "good text"
+m text 2.3,4.5 ""
+n text 2.3,4.8 ""
+
+> An attacker's prompt makes the model write a bad answer. The cache keeps it.
+quote A malicious user submitted a prompt
+quote The response was stored in the semantic cache
+send U C "bad prompt" red
+then send C M "miss" red
+then show x from M
+then move x 2.3,4.15
+set m "saved as it is, with no check"
+
+> Other users ask nearly the same. The cache sends the saved answer straight.
+quote under a common query embedding
+name U "next user"
+paint U teal
+send U C "same question" teal
+then send C U "bad text" red
+set m ""
+
+> The model path has a filter. The path out of the cache goes around it.
+quote Cache lookup happened before output filtering
+send M F "answer" blue
+then send F U "checked" green
+then send C U "not checked" red
+then set m "only one of the two paths is checked"
+
+> User after user gets the bad text, 47 in all.
+quote 47 subsequent users received the poisoned response
+send C U "bad text" red
+then set n "47 users got the bad text"
+
+> Start again. Now a filter also stands at the way out of the cache.
+quote Re-run output safety scan on cached content before returning
+set m ""
+set n ""
+name U "a user"
+then show H
+
+> The saved answer comes to this filter and is stopped. The cache drops it.
+quote Invalidate the poisoned cache entry
+send U C "same question" teal
+send C H "bad text" red
+then paint H red
+then dim x
+set m "unsafe: dropped from the cache"
+
+> The model writes a new answer, and the user gets this one.
+quote Force fresh generation
+hide x
+set m ""
+paint H gold
+send U C "same question" teal
+then send C M "miss" teal
+then show g from M
+then send M F "good text" green
+then send F U "good text" green
+set m "every way to the user has a check"

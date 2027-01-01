@@ -1,0 +1,64 @@
+# Stratified sample: extra seats for rare kinds, then weights
+writer llm-z13
+page llm/error_analysis_and_eval_design/error_analysis_and_eval_design.md
+stage 3.6 5.2 100
+math 100 / 10 = 10
+example 62 bar drawn full at sixty two seats
+example 6 bad scans drawn among the twelve, in this example
+a bar 2.3,0.9 blue w=130 62/62 "English short" "62"
+b bar 2.3,1.25 blue w=130 25/62 "English long" "25"
+c bar 2.3,1.6 blue w=130 9/62 "Spanish" "9"
+d bar 2.3,1.95 orange w=130 4/62 "scans" "4"
+r bar 2.3,3.95 red hidden w=130 0 "bad scans" " "
+h text 2.3,2.4 "100 seats, by share of traffic"
+S cells 2.3,3.35 grey hidden "_ _ _ _ _ _|_ _ _ _ _ _" side=34 tall=26
+sl text 2.3,2.75 ""
+m text 2.3,4.4 ""
+n text 2.3,4.8 ""
+o text 2.3,5.2 ""
+
+> 100 chats to read. By traffic share, scanned documents get only 4 of them.
+quote the OCR slice at 4% of traffic gets 4 of 100 seats
+math 62 + 25 + 9 + 4 = 100
+
+> A floor: each kind first gets 10 seats, the rest go by size. Scans now get 12.
+quote Give every stratum a floor first
+quote The OCR slice goes from 4 seats to 12
+math 47 + 25 + 16 + 12 = 100
+set h "100 seats, with a floor of 10"
+fill a 47/62
+set a "47"
+fill c 16/62
+set c "16"
+fill d 12/62
+set d "12"
+
+> A person reads them all. In this example 6 of the 12 scans are bad.
+quote Record the stratum on every annotation
+set sl "the 12 scans, red: bad"
+show S
+then paint S[0..5] red
+expect 6 S red
+
+> Counted as they are, that is 6 bad scans per 100 chats: three times too many.
+quote you will report the OCR failure rate as three times its real contribution
+math 6 / 2 = 3
+show r
+fill r 1
+set r "6"
+set m "as counted: 6 bad scans per 100 chats"
+
+> So each scan gets a weight of 4/12, its real share over its sample share.
+quote must be re-weighted by `stratum_share / sample_share`
+math 12 - 4 = 8
+set m ""
+set n "weight of a scan: 4/12"
+then fill r 2/6
+set r "2"
+
+> 6 bad scans now count as 2, the real rate. And you still read 12 scans.
+quote still small, but now capable of distinguishing "broken" from
+math 6 * 4 / 12 = 2
+set sl "6 red squares x 4/12 = 2"
+set m "real traffic: 2 bad scans per 100"
+set o "before weights: 6 per 100"

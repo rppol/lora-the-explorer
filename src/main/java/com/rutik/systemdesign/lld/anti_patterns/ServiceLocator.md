@@ -165,6 +165,8 @@ class OrderServiceTest {
 5. **Harder to trace data flow**: IDEs cannot show you what implements `OrderRepository` when it is pulled from a map by type at runtime. Static analysis is undermined.
 6. **Thread safety**: If services are registered at startup and the map is shared, concurrent registration can cause race conditions.
 
+<!-- clip missing-service-fails-mid-call -->
+
 ---
 
 ## How to Fix It

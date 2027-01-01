@@ -1,0 +1,86 @@
+# One more comment on a post: how big is the rebuild?
+writer database-z7
+page database/document_databases/document_databases.md
+stage 36 36 10
+example 1 3 4 10000 20000 33000 the comment counts of this drawing
+U app-window 3,4 blue h=24 beside ""
+ut text 3,6.8 "app"
+D cells 18,11 purple "post" side=150 tall=28
+dt text 18,13.4 "3 comments inside"
+S server 33,4 green h=26 beside ""
+st text 32,1.2 "database"
+h text 18,16 "document rebuilt per comment (full: 16 MB)"
+b bar 18,18 red w=300 0 "" ""
+bt text 18,20 ""
+C cells 18,11 teal hidden "_ _ _ _" side=60 tall=24
+ct text 18,14 ""
+r text 18,31 ""
+math 10000 * 500 = 5000000
+math 5000000 / 1000000 = 5
+math 10000000 / 1000000 = 10
+math 20000 * 500 = 10000000
+math 33000 * 500 = 16500000
+
+> A post document holds its comments inside. Each is about 500 bytes.
+quote At ~500 bytes per comment the 16MB ceiling lands near 33,000 comments
+send U S "comment" blue
+then send S D "all" purple
+then fill b 1/100
+set bt "3 comments: tiny rebuild"
+
+> The list grows. The same small comment makes the server rebuild 5 MB.
+quote every new comment makes the server rebuild the whole document
+set dt "10,000 comments inside"
+set bt ""
+then send U S "comment" blue
+then send S D "5 MB" purple
+then fill b 5/16
+set bt "10,000 comments: 5 MB"
+
+> Twice as many comments: each new one rebuilds twice as much.
+quote every new comment makes the server rebuild the whole document
+set dt "20,000 comments inside"
+set bt ""
+then send U S "comment" blue
+then send S D "10 MB" purple
+then fill b 10/16
+set bt "20,000 comments: 10 MB"
+
+> Near 33,000 comments the document hits the 16 MB limit. The insert fails.
+quote the 16MB ceiling lands near 33,000 comments
+set dt "33,000 comments inside"
+paint D red
+fill b 1
+set bt "33,000 comments: 16 MB"
+then send U S "comment" blue
+then send S U "fail" red
+then set bt "at 16 MB: no room for more"
+
+> Start again: store each comment as its own small document.
+quote Fix: reference model
+hide D
+set dt ""
+set h "bytes rebuilt per comment (full bar: 16 MB)"
+fill b 0
+paint b green
+set bt ""
+then show C
+set ct "comments: one document each"
+
+> A new comment writes one small document, about 500 bytes.
+quote Fix: reference model
+send U S "comment" blue
+then send S C[3] "new" green
+then set C[3] "new"
+paint C[3] green
+fill b 1/100
+set bt "about 500 bytes"
+
+> It stays that small, however many comments the post has.
+quote Fix: reference model
+then send U S "comment" blue
+then send S C[2] "new" green
+then set C[2] "new"
+paint C[2] green
+set bt "about 500 bytes, even at 33,000 comments"
+set r "before: a 16 MB document rebuilt"

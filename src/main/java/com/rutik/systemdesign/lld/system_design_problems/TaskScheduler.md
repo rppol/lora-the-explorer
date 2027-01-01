@@ -186,6 +186,8 @@ A fixed poll interval (say, waking every 50ms to re-check the head) is a busy-wa
 
 `nanoTime()` is guaranteed monotonic on a given JVM run and immune to wall-clock adjustment; `currentTimeMillis()` tracks wall-clock time, which NTP sync or a manual clock change can step backward or forward without warning (a DST change does not move it, because it counts UTC milliseconds). A scheduler computing `delay = nextRunMillis - System.currentTimeMillis()` after the clock is stepped forward 5 minutes sees every task due in the next 5 minutes go negative and fires them all at once in a storm; after the clock is stepped back 5 minutes, every pending task silently fires 5 minutes late. `nanoTime()` values are only meaningful as *differences between two calls on the same JVM*, never as absolute timestamps (and never across JVM restarts or between machines) — which is exactly the property this scheduler needs and nothing more.
 
+<!-- clip clock-steps-and-every-timer-fires -->
+
 ```mermaid
 flowchart LR
     classDef io      fill:#61afef,stroke:#2e86c1,color:#1a1a1a,font-weight:bold

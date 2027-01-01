@@ -268,6 +268,8 @@ resource "aws_route" "a_to_b" {
 # A<->B and B<->C does NOT give A<->C. Use TGW for transitive routing.
 ```
 
+<!-- clip second-hop-on-peering-just-times-out -->
+
 ### Transit Gateway hub-and-spoke
 
 ```hcl
@@ -556,6 +558,8 @@ Three failure modes follow from the lookup moving to the server:
 - **Wrong edge location.** Some CDNs choose an edge from the address of the resolver that asks. With flattening, the DNS provider asks, so a user in Mumbai can receive the edge nearest to the provider's server. Anycast CDNs are not affected, because every user gets the same addresses.
 - **Hidden verification records.** A service that checks domain ownership by looking for a CNAME finds only an A record. Turn flattening off for that name.
 - **A dangling target.** If the target has no A or AAAA record, the answer is empty (`NODATA`), which looks like a DNS change that has not spread yet.
+
+<!-- clip flattened-lookup-picks-the-wrong-edge -->
 
 The standards-based alternative is an `HTTPS` record in alias mode (RFC 9460): `example.com. HTTPS 0 example.cdn.net.` It is legal at the apex. Clients that do not query `HTTPS` records ignore it, so publish A and AAAA records too.
 

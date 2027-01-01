@@ -1,0 +1,110 @@
+# Feed paging: a score cursor shows a post twice and skips another
+writer lld-z6
+page lld/system_design_problems/FeedGenerator.md
+stage 3.6 49 10
+h text 1.4,2.5 "posts, by score"
+A value 1.4,6.5 blue "A 90"
+B value 1.4,10.1 blue "B 70"
+C value 1.4,13.7 blue "C 50"
+D value 1.4,20.5 blue "D 40"
+E value 1.4,24.1 blue "E 30"
+F value 1.4,27.7 blue "F 20"
+cur text 1.4,17.1 ""
+p1 cells 3.22,8.9 grey "_|_|_" side=58 tall=30 "page 1"
+p2 cells 3.22,22.7 grey "_|_|_" side=58 tall=30 "page 2"
+a1 value p1[0,0] blue hidden "A"
+b1 value p1[1,0] blue hidden "B"
+c1 value p1[2,0] blue hidden "C"
+b2 value p2[0,0] red hidden "B"
+d2 value p2[1,0] blue hidden "D"
+e2 value p2[2,0] blue hidden "E"
+K cells 2.3,38.5 grey "_ _ _ _ _ _" side=40 tall=30 "kept list of ids, for 600 s"
+ka value K[0] purple hidden "A"
+kb value K[1] purple hidden "B"
+kc value K[2] purple hidden "C"
+kd value K[3] purple hidden "D"
+ke value K[4] purple hidden "E"
+kf value K[5] purple hidden "F"
+m mark K[3] orange hidden "cursor: place 4"
+d3 value p2[0,0] green hidden "D"
+e3 value p2[1,0] green hidden "E"
+f3 value p2[2,0] green hidden "F"
+n text 2.3,47.5 ""
+example 1 2 4 page numbers and places in the list
+example 90 70 50 40 30 20 45 75 scores chosen for this one example
+
+> Page 1 shows the three top posts. The cursor is the last score seen: 50.
+quote posts the user already passed can fall below the cursor score and reappear
+show a1 from A
+show b1 from B
+show c1 from C
+then set cur "cursor: below 50"
+
+> Time passes, and post B loses points: 45. It sinks below the cursor.
+quote An engagement score decays as a post ages and rises when it gets likes
+set B "B 45"
+paint B orange
+then move D 1.4,24.1
+move E 1.4,27.7
+move F 1.4,31.3
+move B 1.4,20.5
+
+> Post F gets likes: 75. It climbs above the cursor.
+quote rises when it gets likes
+set F "F 75"
+paint F orange
+then move F 1.4,10.1
+
+> Page 2 asks for scores below 50: B comes again, and F is never shown.
+quote posts they have not seen can rise above it and be skipped
+show b2 from B
+show d2 from D
+show e2 from E
+then paint b1 red
+paint F red
+set n "B seen twice, F never seen"
+paint n red
+
+> Start again. At the first page, the order of all ids is kept once.
+quote The fix is to rank once per session, cache the ordered id list per user
+quote Snapshot cache: LRU by session, TTL 600 s
+set n ""
+hide b2+d2+e2
+paint b1 blue
+set B "B 70"
+paint B blue
+set F "F 20"
+paint F blue
+set cur ""
+then move B 1.4,10.1
+move D 1.4,20.5
+move E 1.4,24.1
+move F 1.4,27.7
+then show ka from A
+show kb from B
+show kc from C
+show kd from D
+show ke from E
+show kf from F
+
+> The scores move again: B to 45, F to 75. The kept list does not change.
+quote make the cursor a position in that list
+set B "B 45"
+paint B orange
+set F "F 75"
+paint F orange
+then move D 1.4,24.1
+move E 1.4,27.7
+move F 1.4,31.3
+move B 1.4,20.5
+then move F 1.4,10.1
+
+> The cursor is now a place in that list. Page 2 starts at place 4: D, E, F.
+quote cursor = `session@position`
+quote cursor = position in that list
+show m
+then show d3 from kd
+show e3 from ke
+show f3 from kf
+then set n "each post once"
+paint n green

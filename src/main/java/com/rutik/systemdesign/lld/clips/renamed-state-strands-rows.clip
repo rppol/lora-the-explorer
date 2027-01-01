@@ -1,0 +1,60 @@
+# State machine: a renamed state leaves old rows unreadable
+writer lld-z2
+page lld/behavioral/state/state.md
+stage 3.6 40 10
+h text 0.65,2.5 left "names the code knows"
+N cells 2.3,6.5 purple "PAID AWAITING_SHIP" side=130 tall=30
+A cells 2.3,14.5 purple hidden "_ AWAITING_SHIP" side=130 tall=30
+t text 0.65,33.5 left "rows in the database"
+R cells 2.3,27.5 grey "AWAITING_SHIP AWAITING_SHIP _" side=112 tall=30
+r text 2.3,38.5 ""
+example 1 2 3 two old rows and one new row
+
+> Each row stores the name of its state. Two orders wait at AWAITING_SHIP.
+quote Store a stable identifier — an enum name or a short code column
+expect 2 R grey "AWAITING_SHIP"
+
+> A new version renames the state to READY_TO_SHIP. The rows stay as they are.
+quote rename `AWAITING_SHIP` to `READY_TO_SHIP` and every in-flight row still carries the old string
+set N[1] "READY_TO_SHIP"
+then paint N[1] gold
+
+> A row is loaded. Its name is not in the code, so the load throws.
+quote `Enum.valueOf` throws on load and the orders are stuck
+send R[0] N[1] "load"
+then send N[1] R[0] "error" red
+then paint R[0] red
+
+> The other old row fails the same way. Both orders are stuck.
+quote every in-flight row still carries the old string
+send R[1] N[1] "load"
+then send N[1] R[1] "error" red
+then paint R[1] red
+then set r "2 orders stuck"
+paint r red
+
+> A new order is stored with the new name and loads well, so tests stay green.
+quote `Enum.valueOf` throws on load and the orders are stuck
+set R[2] "READY_TO_SHIP"
+paint R[2] blue
+then send R[2] N[1] "load" blue
+then send N[1] R[2] "ok" green
+
+> Start again. Keep the old name in the code and map it to the new state.
+quote keep retired ones parseable and mapped to a terminal or migration state
+set r ""
+paint r grey
+paint R[0] grey
+paint R[1] grey
+show A
+set A[0] "old name:"
+
+> Now each old row finds its name and moves on.
+quote Treat persisted state identifiers as a public schema
+send R[0] A[1] "load"
+then send A[1] N[1] "means" gold
+then paint R[0] green
+then send R[1] A[1] "load"
+then paint R[1] green
+then set r "a stored name is part of your schema"
+paint r green

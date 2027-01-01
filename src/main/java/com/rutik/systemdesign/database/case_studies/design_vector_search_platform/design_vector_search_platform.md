@@ -595,8 +595,9 @@ one equally. Test both on your own relevance set — a day of work against a fiv
 
 ### 4.7 Deletes, updates, and the graph-degradation problem
 
-HNSW is a graph. Deleting a node does not remove its edges — most implementations mark it as
-deleted and filter it out at search time, leaving the edges in place as navigational structure.
+HNSW is a graph. Deleting a node does not remove its edges at once — most implementations mark it
+as deleted and filter it out at search time, leaving the edges in place as navigational structure
+until a clean-up (pgvector repairs the links in `VACUUM`) or a rebuild.
 That is fine at a 1% delete rate and pathological at 30%: the graph fills with "tombstone hops"
 that cost traversal time and return nothing, so recall and latency both degrade with no obvious
 cause.
@@ -863,7 +864,7 @@ oversampling plus full-precision rescore, same index, same queries. Vendor docum
 explicit (§4.5) and it is still skipped regularly.
 
 **Pitfall 5 — HNSW graph degradation from deletes.** Deleted nodes stay in the graph as
-navigational structure and are filtered at search time. *Quantified:* a corpus with a 34%
+navigational structure and are filtered at search time until a clean-up or a rebuild. *Quantified:* a corpus with a 34%
 tombstone ratio after six months of heavy editing showed p95 up **2.4x** and recall@50 down
 **9 points**, with no configuration change and no traffic change — a slow decline that looked
 like a relevance problem and was a maintenance problem. **Track the tombstone ratio and rebuild
@@ -1067,15 +1068,15 @@ migration, not a knob.
 
 **Q: How do you handle deletes when the index is a graph?**
 Carefully, and in two layers, because
-HNSW does not really delete. Removing a node would sever the edges other nodes navigate through,
+HNSW does not delete at once. Removing a node would sever the edges other nodes navigate through,
 so implementations mark it deleted and filter it at search time — leaving "tombstone hops" that
 cost traversal and return nothing. At a 1% delete rate that is fine; at 30% it degrades recall
 and latency with no configuration change to blame, reading as a relevance problem and being a
 maintenance one. So: **correctness immediately** via a revocation set checked at query time (a
 Redis membership test on both arms, with the retrieval over-fetching to absorb removals), which is what makes
 a 5-second compliance SLA achievable without touching the index; and **performance eventually**
-by tracking the tombstone ratio and rebuilding at ~20% into a shadow index with an atomic alias
-swap. Updates are deletes plus inserts, so debouncing re-embedding per document is a cheap
+by tracking the tombstone ratio and, at ~20%, cleaning up (pgvector `VACUUM`) or rebuilding into
+a shadow index with an atomic alias swap. Updates are deletes plus inserts, so debouncing re-embedding per document is a cheap
 order-of-magnitude improvement.
 
 **Q: How do you do multi-tenancy across 12,000 tenants with a 20,000x size spread?**

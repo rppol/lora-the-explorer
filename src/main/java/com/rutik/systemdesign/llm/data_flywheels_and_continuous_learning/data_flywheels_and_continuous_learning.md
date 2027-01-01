@@ -837,6 +837,8 @@ A startup collected production conversations for fine-tuning without explicit us
 
 A team implemented daily fine-tuning on the previous day's feedback. After three weeks, the model had largely forgotten how to handle the long tail of infrequent but important query types (escalation to human agent, compliance-sensitive responses) because those examples never appeared in recent daily batches. Always mix historical data with recent data in the fine-tuning set. A common formula: 30% recent production data, 30% historical curated data, 40% original SFT data. This prevents the model from drifting toward the most common recent query types at the expense of everything else. For measured forgetting effects and the choice between weights, adapters, retrieval and memory, see [Continual Learning and Test-Time Memory](continual_learning_and_test_time_memory.md).
 
+<!-- clip daily-batches-push-out-the-rare-intents -->
+
 ---
 
 ## 11. Technologies & Tools

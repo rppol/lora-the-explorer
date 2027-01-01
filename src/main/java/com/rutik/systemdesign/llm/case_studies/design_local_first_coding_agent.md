@@ -519,6 +519,8 @@ The team box binds the team VLAN address and accepts only the proxy's key. It ru
 
 ### 4d. The redaction gateway
 
+<!-- clip whole-classes-stay-behind-the-gate -->
+
 Escalation exists for one reason: some turns (a cross-service plan, an unfamiliar framework's idiom) are better answered by a frontier model. The gateway makes that possible without sending C1 data out.
 
 ```python
@@ -793,6 +795,8 @@ Traces carry structure, not code. Each turn emits OpenTelemetry spans with [Open
 ## 9. Common Pitfalls & War Stories
 
 **The 4k pilot.** The first pilot ran on 40 Windows desktops with 16 GB GPUs and Ollama defaults. Under 24 GiB of VRAM, Ollama's default context is 4k. The harness sent a 12,000-token first request; the server kept the most recent part, which dropped the system rules and most of the repo map. Engineers reported that the agent "ignored instructions". Internal task success was 23% against 61% for the same model on a correctly configured laptop. It took 11 working days to find, and the pilot lost about 300 engineer-hours. Fix: profile-enforced `OLLAMA_CONTEXT_LENGTH=64000`, the `ContextBudgetExceeded` hard error in the adapter, and the hourly `ollama ps` check. Impact after the fix: zero truncation incidents in 5 months.
+
+<!-- clip small-window-drops-the-system-rules -->
 
 **The timestamp wrapper.** A wrapper added time, branch and git status to the system prompt (the BROKEN example in §4b). On team boxes, p50 cached TTFT went from 0.6 s to 13.1 s, because each turn re-read an average of about 33,000 tokens (33,000 / 2,443.9 = 13.5 s) instead of 1,200. Effective team-tier capacity fell by roughly 3.7x for 2 days, sessions queued, and about 140 engineers fell back to laptops for large work. Fix: the append-only adapter and the `prefix_violation` alert, which now fires within 10 minutes of such a change.
 

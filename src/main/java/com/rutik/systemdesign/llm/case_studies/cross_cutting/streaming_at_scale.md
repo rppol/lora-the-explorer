@@ -116,6 +116,8 @@ stateDiagram-v2
 
 The gateway's own memory oscillates between two states driven by queue depth: at 1,000 buffered tokens it stops pulling from the engine, and at 200 it resumes. The gap between the two marks stops it from switching on and off for each token. Be precise about what this does and does not buy you — it bounds the *gateway's* memory, which is what OOM-kills an edge PoP. It does **not** stop the GPU: vLLM has no per-request pause (`pause_generation()` is engine-wide and intended for weight updates), so the decode loop keeps running and vLLM coalesces the undelivered deltas in its own per-request collector. The only way to give the GPU slot back to another user is `abort(request_id)`, which is why a client that drains nothing for a grace period should be dropped rather than buffered indefinitely.
 
+<!-- clip full-queue-stops-the-pull-not-the-gpu -->
+
 ### Half-Open Connection Detection
 
 ```mermaid

@@ -209,6 +209,8 @@ fill 40 @ $99.90, FILLED       $10,004.00  $0.00       $9,996.00  100   $54.00 r
 
 *Every row keeps `settled + reserved + bought` at $20,000.00. The $54.00 that returns to settled cash is the difference between the limit price the customer agreed to and the prices the venue actually filled at.*
 
+<!-- clip cash-moves-between-three-buckets -->
+
 ### The double spend the lock prevents
 
 ```mermaid
@@ -534,6 +536,8 @@ US equities settle T+1: the SEC moved most broker-dealer transactions from T+2 t
 **Short:** this model says no; real cash accounts often allow it but restrict selling the new position before the funds settle.
 
 The demo uses the conservative rule: buying power is settled cash only, so a customer who sold on Friday cannot buy with those proceeds until Monday. Many brokers allow buying with unsettled proceeds, but then a customer who sells the new position before paying for it with settled funds is free-riding. Under Regulation T, if a security is sold before it was paid for in full, the account loses the privilege of delayed payment for 90 calendar days (12 CFR 220.8). Supporting this means tracking which positions were bought with unsettled money.
+
+<!-- clip friday-sale-waits-for-monday -->
 
 **Q: How do you reserve cash for a market order that has no price?**
 **Short:** The demo adds 5% to the ask, rounds down to cents per share, and releases unused cash when the order closes.

@@ -1,0 +1,78 @@
+# GRPO: why wrong answers learn to ramble
+writer llm-z7
+page llm/alignment_and_rlhf/grpo_and_rlvr.md
+stage 3.6 4.2 100
+example 4 12 token counts chosen for the two wrong answers
+example 8 the middle length in the later rounds
+S cells 2.3,1.65 blue "w w w w" side=30 tall=30 below "short wrong answer: 4 tokens"
+L cells 2.3,2.85 blue "w w w w w w|w w w w w w" side=30 tall=30 below "long wrong answer: 12 tokens"
+A value 1.65,0.95 red hidden "penalty 1"
+B value 3.4,0.95 red hidden "penalty 1"
+t text 2.3,3.45 "push on each token"
+s bar 2.3,3.75 red w=180 0 "short" ""
+l bar 2.3,4.05 red w=180 0 "long" ""
+n text 2.3,4.38 ""
+m text 2.3,4.58 ""
+len bar 2.3,3.75 red hidden w=180 0 "length" ""
+
+> Two wrong answers: one has 4 tokens, the other has 12.
+quote gives short wrong answers larger per-token penalties than long wrong answers
+show S+L
+
+> Each answer gets the same penalty, one block of the same size.
+quote Dividing token losses by response length
+show A+B
+then move A 2.3,1.25
+move B 2.3,2.3
+
+> The block is split over the tokens. In the short answer each gets 1/4.
+quote Dividing token losses by response length
+math 1 / 4 = 0.25
+hide A
+set S[0..3] "1/4"
+paint S[0..3] red
+
+> In the long one it spreads thin: each of the 12 tokens gets only 1/12.
+quote so the model learns that rambling dilutes punishment
+math 1 / 12 = 0.083
+hide B
+set L[0..11] "1/12"
+paint L[0..11] red
+
+> So the learning step pushes each short token 3 times as hard as a long one.
+quote gives short wrong answers larger per-token penalties than long wrong answers
+math 12 / 4 = 3
+fill s 1
+set s "1/4"
+fill l 1/3
+set l "1/12"
+
+> Round after round, wrong answers get longer. They are still wrong.
+quote Dr. GRPO showed part of the famous "response length growth" is this artifact, not deeper reasoning
+dim S+L
+show len
+hide s+l
+set t "length of the wrong answers"
+set L "long wrong answer"
+fill len 4/12
+set len "4 tokens"
+then fill len 8/12
+set len "8 tokens"
+then fill len 1
+set len "12 tokens"
+
+> Start again with one fix: divide by the same number, here 12, for both.
+quote their fix removes length and std normalization
+example 12 the shared divisor in this example
+show S+L
+hide len
+show s+l
+set t "push on each token"
+set L "long wrong answer: 12 tokens"
+set S[0..3] "1/12"
+fill l 1/3
+set l "1/12"
+fill s 1/3
+set s "1/12"
+set n "now 1/12 on every token of both answers"
+then set m "before: 1/4 and 1/12, so rambling paid"

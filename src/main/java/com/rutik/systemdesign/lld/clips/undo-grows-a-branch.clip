@@ -1,0 +1,67 @@
+# Branching undo: a new edit after undo starts a second branch
+writer lld-z4
+page lld/pattern_comparisons/InterviewQuestions.md
+stage 3.6 44 10
+t text 2.3,2.5 "linear history"
+a cells 1.2,14 blue "A" side=56 tall=40
+b cells 2.3,14 blue "B" side=56 tall=40
+c cells 3.4,14 blue "C" side=56 tall=40
+d cells 2.3,26 orange hidden "D" side=56 tall=40
+m mark 3.4,19 green "here"
+n text 2.3,37 ""
+o text 2.3,41 ""
+link a b "" plain
+link b c "" plain
+example 4 edits named A to D
+
+> Three edits in a line: A, B, C. The mark shows where you are: at C.
+quote Linear undo/redo: two stacks (history and redo).
+
+> Undo twice. The pointer walks back to A. B and C wait for redo.
+quote Undo: pop history, push to redo.
+move m 2.3,19
+then move m 1.2,19
+then dim b+c
+
+> A simple editor: a new edit D wipes B and C. Redo cannot bring them back.
+quote On new action: push to history, clear redo stack.
+unlink a b
+unlink b c
+hide b+c
+then show d
+then link a d "" plain
+move m 2.3,31
+set n "B and C are lost"
+
+> Start again at A, with the history as a tree. Now make the same new edit D.
+quote Branching history: instead of a stack, use a tree of Commands.
+set n ""
+set t "tree history"
+unlink a d
+hide d
+move m 1.2,19
+show b+c
+dim b+c
+link a b "" plain
+link b c "" plain
+
+> D grows out of A as a second branch. B and C stay where they are.
+quote create a new branch at the current node rather than discarding the redo branch.
+show d
+then link a d "" plain
+show b+c
+move m 2.3,31
+expect 3 b+c+d
+
+> Undo goes back to A. From there two ways lead on: B or D.
+quote Each node is a Command; children are subsequent actions. Current position is a pointer into the tree.
+move m 1.2,19
+set n "next: B or D?"
+
+> Take the B branch: redo to B, then to C. Nothing was lost.
+quote Redo: pop redo, push to history.
+quote create a new branch at the current node rather than discarding the redo branch.
+set n ""
+move m 2.3,19
+then move m 3.4,19
+set o "a new edit adds a branch"

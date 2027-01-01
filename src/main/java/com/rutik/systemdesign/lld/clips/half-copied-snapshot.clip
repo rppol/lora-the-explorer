@@ -1,0 +1,75 @@
+# Memento: a snapshot taken between two changes
+writer lld-z2
+page lld/behavioral/memento/memento.md
+stage 3.6 44 10
+p credit-card 3.8,24.5 teal h=30 "payment" "+50"
+o text 0.65,11.5 left "account"
+B cells 1.4,16.5 blue "100" side=90 tall=30 "balance"
+L cells 3.1,16.5 blue "+100 _" side=70 tall=30 "payments"
+k text 0.65,28.5 left "snapshot"
+sb cells 1.4,33.5 purple "_" side=90 tall=30 below "balance"
+sl cells 3.1,33.5 purple "_ _" side=70 tall=30 below "payments"
+lk lock 2.2,24.5 gold hidden h=28 "lock" ""
+r text 2.3,42.5 ""
+example 100 50 150 small amounts of this drawing
+
+> An account keeps a balance and a list of payments. They must fit together.
+quote a torn memento holding the new balance and the old transaction list
+expect 1 B blue
+
+> A snapshot starts. It copies the list first: one payment of 100.
+quote Copying field by field without that lock is the classic race
+send L[0] sl[0] "" purple
+then set sl[0] "+100"
+
+> Now a payment of 50 comes in: a new row, and the balance becomes 150.
+quote so no writer can interleave between copying field one and field two
+send p L[1] "+50" teal
+then set L[1] "+50"
+then set B[0] "150"
+
+> The snapshot goes on and copies the balance: the new one.
+quote a torn memento holding the new balance and the old transaction list
+send B[0] sb[0] "copy" purple
+then set sb[0] "150"
+
+> It holds 150 with payments of only 100: a state that never was. No error shows.
+quote a state the object was never actually in
+paint sb[0] red
+paint sl[0] red
+set r "150 against +100: torn"
+paint r red
+
+> Start again. One fix: snapshot and payment take the same lock.
+quote Take the snapshot under the same lock that guards every mutation
+set r ""
+paint r grey
+set sb[0] ""
+set sl[0] ""
+paint sb[0] purple
+paint sl[0] purple
+set L[1] ""
+set B[0] "100"
+then show lk
+then send sl[0] lk "" purple
+then paint lk orange
+
+> The payment comes while the snapshot holds the lock, so it waits at the lock.
+quote so no writer can interleave between copying field one and field two
+send L[0] sl[0] "" purple
+then set sl[0] "+100"
+send p lk "+50" teal wait
+then send B[0] sb[0] "copy" purple
+then set sb[0] "100"
+
+> The lock opens, and only then the payment goes in. The copy fits: 100 and 100.
+quote Take the snapshot under the same lock that guards every mutation
+paint lk gold
+then send lk p "go" green
+then send p L[1] "+50" teal
+then set L[1] "+50"
+then set B[0] "150"
+then paint sb[0] green
+paint sl[0] green
+then set r "one lock: the copy is from one moment"
+paint r green

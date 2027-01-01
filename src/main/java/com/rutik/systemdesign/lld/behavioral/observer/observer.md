@@ -452,6 +452,8 @@ public class PaymentSubject {
 // the dispatch loop. Spring's multicaster does NOT isolate unless setErrorHandler(...) is set.
 ```
 
+<!-- clip one-throw-ends-the-loop -->
+
 ---
 
 ### Anti-Pattern 2: Observer Registered but Never Unregistered (Memory Leak)
@@ -949,6 +951,8 @@ A: One Subject maintains a list of Observers. When the Subject changes state, it
 **Q: What is the lapsed listener problem?**
 **Short:** It's a memory leak where a Subject holds a strong reference to an Observer that was never detached.
 A: When an Observer registers with a Subject but is never detached, the Subject holds a strong reference to it. Even if no other code references the Observer, it cannot be GC'd. This is a memory leak. Fix: always call `detach()` in the Observer's cleanup method.
+
+<!-- clip forgotten-listeners-pile-up -->
 
 **Q: Push vs. Pull model — which do you prefer?**
 **Short:** Push an immutable event by default, because an observer that pulls later reads the current state, not the state at notification time.

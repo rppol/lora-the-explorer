@@ -1,0 +1,66 @@
+# Tracing LLM calls: one big batch is refused whole
+writer llm-z7
+page llm/case_studies/cross_cutting/opentelemetry_for_llm_apps.md
+stage 3.6 4.5 100
+example 160 spans in one batch of this example
+example 1 size in KB of a span without the prompt
+math 2 * 4 = 8
+A app-window 1.05,1.15 blue h=40 "app" ""
+C funnel 3.45,1.15 purple h=40 "collector" "takes 4 MiB"
+B cells 1.6,2.4 blue hidden "span span span span" side=42 tall=30 below "one batch: 160 spans"
+D chart-bar 3.45,3.05 green h=40 "cost dashboard" "no data"
+K database 1,3.9 teal h=36 "prompt store" ""
+s bar 2.3,4.45 blue w=150 0 "batch" ""
+lim cells 2.3,4.45 red "_" side=3 tall=24
+lt text 2.3,4.72 "limit 4 MiB, bar full is 8"
+
+> Each model call makes a span, a trace record with the cost of the call.
+quote spans — including the gen_ai.usage.* attributes the cost dashboard depended on
+show B from A
+
+> 160 spans travel as one batch. The collector takes at most 4 MiB.
+quote enforces a maximum message size (4 MiB by default in the Collector)
+fill s 1/50
+set s "small"
+then send B C "batch" blue
+
+> The batch passes, and the costs reach the dashboard.
+quote the gen_ai.usage.* attributes the cost dashboard depended on
+send C D "costs" green
+then set D "costs shown"
+
+> Now each span carries the full prompt, 32 KB. Same 160 spans: 5 MiB.
+quote stored a full 8000-token system prompt (about 32KB of text) on every span
+math 160 * 32 / 1024 = 5
+set B[0..3] "+32K"
+paint B[0..3] orange
+then fill s 5/8
+set s "5 MiB"
+
+> Over the limit, the whole batch is refused, costs included.
+quote a batch containing an oversized span is rejected wholesale rather than trimmed
+quote stopped arriving at all
+send B C "5 MiB" red lost
+then set D "empty"
+paint D grey
+
+> Start again: keep 500 characters, send the full prompt to its own store.
+quote set an explicit AttributeValueLengthLimit (e.g. 500 characters)
+quote store the full prompt in a separate content store keyed by sha256(prompt)[:16]
+fill s 0
+set s ""
+set D "no data"
+set B[0..3] "span"
+paint B[0..3] blue
+then send B K "prompt + key" orange
+then set K "full prompts"
+
+> The batch is small again and gets through. The dashboard is back.
+quote set an explicit AttributeValueLengthLimit
+fill s 1/50
+set s "small"
+then send B C "batch" blue
+then send C D "costs" green
+then paint D green
+then set D "costs shown"
+set lt "cut spans pass; full ones lose the batch"

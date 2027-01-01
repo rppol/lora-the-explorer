@@ -294,6 +294,8 @@ Replication lag is measured as `now() - source_commit_ts(last applied)` per slot
 
 The ordering here is the part people get wrong. **Create the replication slot before the bulk copy**, not after: the slot is what pins `L0` and forces PostgreSQL to retain WAL from that point, so any mutation during the 24-hour copy is still on disk when the connector starts streaming.
 
+<!-- clip slot-first-then-copy -->
+
 ```sql
 -- Step 0, BEFORE any bulk copy. The publication comes first: the slot reads each
 -- change with the catalog as it was at that point in the WAL.

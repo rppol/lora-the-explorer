@@ -1,0 +1,107 @@
+# A graph index: why do deleted points stay in it?
+writer database-z7
+page database/vector_databases/disk_ann_and_filtered_search.md
+stage 36 40 10
+example 1 2 3 5 6 hops and points of this drawing
+h text 18,2 "a search walks from the start to the query"
+s0 dot 3,7 gold
+a dot 8,10 blue
+b dot 13,7 blue
+c dot 18,10 blue
+d dot 23,7 blue
+e dot 28,10 blue
+f dot 33,7 blue
+sn text 3,4.6 "start"
+an text 8,12.6 "a"
+bn text 13,4.6 "b"
+cn text 18,12.6 "c"
+dn text 23,4.6 "d"
+en text 28,12.6 "e"
+fn text 33,4.6 "f"
+q dot 34,11.4 red
+qt text 33,13.8 "query"
+r text 18,16.4 ""
+r2 text 18,19.4 ""
+w dot 3,7 gold hidden
+L cells 18,25 purple hidden "a b c d e f" side=34 tall=24
+lt text 18,28 ""
+z text 18,33 ""
+z2 text 18,36 ""
+link s0 a
+link a b
+link b c
+link c d
+link d e
+link e f
+
+> The walk goes from point to point along the links, towards the query.
+quote keep its edges as pure navigational
+show w
+then move w 8,10
+then move w 13,7
+then move w 18,10
+set r "3 hops, 3 live points: a, b, c"
+
+> Now point b is deleted. It is only marked: grey, but its links stay.
+quote mark deleted, filter it out at search time, but keep its edges
+then paint b grey
+set r "b: marked deleted"
+
+> The walk still goes through it, but b is not in the answer.
+quote filter it out at search time
+hide w
+move w 3,7
+then show w
+then move w 8,10
+then move w 13,7
+then move w 18,10
+set r "answer: a, c. b is filtered out"
+
+> After many deletes most points on the way are grey.
+quote a corpus with a high delete or update rate
+hide w
+then paint a+c+d grey
+set r "a, b, c, d deleted"
+
+> To find live points the walk needs more hops, and passes more dead ones.
+quote accumulates tombstone hops fastest
+move w 3,7
+then show w
+then move w 8,10
+then move w 13,7
+then move w 18,10
+then move w 23,7
+then move w 28,10
+then move w 33,7
+set r "6 hops for 2 live points: e, f"
+
+> A list per cell works otherwise: a delete just takes the entry out.
+quote removing a vector
+show L
+set lt "IVF: one list for one cell"
+then set L[0] ""
+set L[1] ""
+set L[2] ""
+set L[3] ""
+then set r2 "a, b, c, d are taken out of the list"
+
+> One fix: a rebuild drops the grey points. pgvector's VACUUM also cleans up.
+quote a later `VACUUM` removes it and repairs the links around it, without a rebuild
+hide w+a+b+c+d+an+bn+cn+dn+L
+set lt ""
+set r ""
+set r2 ""
+unlink s0 a
+unlink a b
+unlink b c
+unlink c d
+unlink d e
+then link s0 e
+then move w 3,7
+then show w
+then move w 28,10
+then move w 33,7
+set r "rebuilt: 2 hops to e, f"
+set r2 "before: 6 hops"
+set z "deleted points cost hops"
+set z2 "until a clean-up or a rebuild"

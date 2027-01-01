@@ -457,6 +457,8 @@ def acquire_worker(pool_size: int, in_flight: dict[str, int], quotas: dict[str, 
 
 This is what turns §10's raw worker count (~75-80) into a provisioning plan rather than a single shared queue: the long-tail 6-hour runs (§2) get their own `min_reserved_workers` slice sized from the `L_tail ≈ 7.5` figure, so a burst of typical 90-second runs can never starve them out — and vice versa, a tenant running a rare 6-hour batch job cannot monopolize the pool during another tenant's business-hours peak.
 
+<!-- clip reserved-slots-survive-the-batch -->
+
 ### 4c. Sandbox Pool
 
 See also: [Design an Agent Sandbox Fleet](../../mlops/case_studies/design_an_agent_sandbox_fleet.md) for the fleet-scale version of this pool (cells, park by artifact, egress and credential broker).

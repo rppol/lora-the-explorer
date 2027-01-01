@@ -139,6 +139,8 @@ completion's context, not the one that triggered the index update. Copilot Enter
 repository-indexed search follows exactly this pattern: index build is async and out-of-band, only
 lookup against the already-built index sits anywhere near a completion request.
 
+<!-- clip index-lands-for-the-next-keystroke -->
+
 ### 4.5 Code Agents
 
 Autonomous agents that write, execute, debug, and iterate on code:

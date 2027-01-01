@@ -272,6 +272,8 @@ With TLAB:
   Full TLAB -> get new one from shared Eden
 ```
 
+<!-- clip each-thread-bumps-its-own-pointer -->
+
 ### G1 GC Mechanics
 
 ```

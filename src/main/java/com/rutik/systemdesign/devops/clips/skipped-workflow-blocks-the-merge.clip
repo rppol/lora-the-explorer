@@ -1,0 +1,71 @@
+# A required check that never starts: what happens?
+writer devops-z4
+page devops/ci_cd_fundamentals/ci_cd_fundamentals.md
+stage 3.6 42 10
+k value 0.9,7 blue "commit"
+W gear 2.3,7 purple h=30 "workflow"
+x server 3.6,7 blue hidden h=30 "tests"
+f text 2.3,32.5 ""
+G cells 2.3,26 grey "closed" side=90 tall=32 below "merge gate: wants 'backend tests'"
+z clock 3.6,26 gold hidden h=30 "waiting"
+o text 2.3,35 ""
+lg text 0.6,39 left "green: pass, orange: gate still waits"
+example 1 one commit at a time
+
+> The merge gate opens only on a green mark from the check "backend tests".
+quote a required status check on it
+set f "the workflow runs for backend files only"
+
+> A commit changes backend code. The workflow runs and sends green.
+quote `on.push.paths` / `on.pull_request.paths` skip a whole workflow
+set f "file: api.py"
+then send k W "api.py" blue
+then send W G "green" green
+then set G[0] "open"
+paint G[0] green
+
+> The next commit changes only a text file. The path filter starts nothing.
+quote skip a whole workflow when no matching file changed
+set G[0] "closed"
+paint G[0] grey
+set f "file: README"
+then send k W "README" blue
+then dim W
+set f "no backend file: not started"
+
+> No mark comes, not green and not red. The gate waits for ever.
+quote A workflow skipped by `paths` never reports a status
+show z
+paint G[0] orange
+set G[0] "waits"
+
+> Start again with a small job that always runs and looks at the files.
+quote gate on a small always-running job that inspects changes instead
+hide z
+set G[0] "closed"
+paint G[0] grey
+show W
+set f "the job runs on every commit"
+name W "check job"
+
+> Text only: the job skips the tests and sends the green mark itself.
+quote gate on a small always-running job that inspects changes instead
+send k W "README" blue
+then set f "no backend file: skip tests"
+then send W G "green" green
+then set G[0] "open"
+paint G[0] green
+
+> Backend code: the job starts the tests and reports when they pass.
+quote gate on a small always-running job that inspects changes instead
+set G[0] "closed"
+paint G[0] grey
+set f "file: api.py"
+show x
+then send k W "api.py" blue
+then send W x "run" blue
+then send x W "pass" green
+then send W G "green" green
+then set G[0] "open"
+paint G[0] green
+set o "before: no mark, gate stuck"

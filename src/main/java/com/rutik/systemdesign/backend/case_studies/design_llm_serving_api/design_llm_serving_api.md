@@ -909,6 +909,8 @@ streaming-passthrough setting, verified with an end-to-end synthetic check that 
 *inter-chunk* arrival time, not just total response time — a check that only measures total
 latency cannot distinguish "streamed" from "buffered then delivered at once."
 
+<!-- clip stream-kept-until-the-end -->
+
 **A 60-second response timeout in a proxy killed long generations.** The proxy had a limit of
 60 seconds on the *total* time of one response. It closed connections that were healthy and
 got a token every 30-80ms. Envoy has such a limit: its route timeout covers the whole

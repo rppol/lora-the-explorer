@@ -414,6 +414,8 @@ A fintech company had a commented-out authentication bypass added during a testi
 **Scenario 2: The Phantom Batch Job**
 An e-commerce platform had a `processOrderLegacy()` method that appeared unused. It was actually invoked by a cron job defined in an XML scheduler file in a different repository. The team deleted the method confidently. The next morning, overnight batch reconciliation failed silently, and thousands of orders were left in a stuck state.
 
+<!-- clip unseen-caller-in-another-repo -->
+
 **Scenario 3: Compliance Audit Failure**
 A healthcare company underwent a SOC 2 audit. Auditors required documentation for every code path that touched PII. The team could not explain 30% of their data processing class because it contained undocumented legacy code. The audit was delayed by six weeks while engineers reverse-engineered their own system.
 

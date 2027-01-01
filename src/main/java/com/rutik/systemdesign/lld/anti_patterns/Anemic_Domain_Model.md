@@ -193,6 +193,8 @@ Problems visible above:
 5. **Services become God Objects**: With no behavior in the model, all logic must go somewhere — services grow large.
 6. **Harder to test domain logic**: Testing `OrderService.cancelOrder()` requires setting up the full service with all its dependencies. Testing `order.cancel()` requires only an `Order`.
 
+<!-- clip setter-allows-illegal-order -->
+
 ---
 
 ## How to Fix It

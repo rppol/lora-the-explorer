@@ -897,6 +897,8 @@ A logistics platform's internal route-optimization service had a p50 of 3 ms and
 
 The tell was ignored for six weeks: **physics does not produce a spike at a round number.** A 40 ms mode with a gap on either side is a timer, and there is exactly one 40 ms timer in the Linux TCP stack.
 
+<!-- clip round-number-means-a-clock -->
+
 ```bash
 sudo tcpdump -i any -nn 'host 10.4.31.9 and port 9090' -ttt | head
 #  00:00:00.000021 IP client.51234 > svc.9090: Flags [P.], length 62      <- header

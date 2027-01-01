@@ -1,0 +1,102 @@
+# Why do three teams wait on one Terraform state?
+writer devops-z2
+page devops/case_studies/cross_cutting/terraform_state_at_scale.md
+stage 3.6 40 10
+L value 2.3,16 grey "no lock"
+B cells 2.3,11 grey "_" side=320 tall=44 "one state: 3,800 resources"
+S cells 2.3,11 grey hidden "_ _ _ _ _ _ _ _ _ _" side=28 tall=44 "10 states, each below 400"
+K1 value 1.04,16 grey hidden "no lock"
+K2 value 2.16,16 grey hidden "no lock"
+K3 value 3.56,16 grey hidden "no lock"
+A user 1.05,27 blue hidden h=30 "team 1"
+C user 2.3,27 blue hidden h=30 "team 2"
+D user 3.55,27 blue hidden h=30 "team 3"
+c text 2.3,32 ""
+W bar 2.3,34 green hidden w=200 0/1 "plan time" "start"
+o text 2.3,37 ""
+lg text 0.6,39 left "gold: lock taken, orange: waits, green: done"
+math 3800 / 10 = 380
+math 7 * 60 = 420
+example 3 28 45 s on the scale of 7 min
+example 1 2 3 the three teams
+example 0 the clock starts at zero
+example 0 the clock starts at zero
+
+> One state file holds all 3,800 resources, and it has one lock.
+quote ~3,800 resources
+quote under ~400 resources
+quote under ~400 resources
+quote everything inside one state file shares a single lock
+show A+C+D
+expect 1 L grey
+
+> Team 1 takes the lock. Its plan reads the whole state, for about 7 minutes.
+quote Plan time was ~7 minutes
+send A L "lock" blue
+then paint L gold
+set L "team 1"
+set c "team 1 plans"
+then show W
+then fill W 1/1
+set W "7 min"
+
+> Teams 2 and 3 want other parts, but the one lock makes them wait.
+quote the primary reason a monolith serializes all teams behind one lock
+send C L "lock?" blue
+send D L "lock?" blue
+then send L C "no" red
+send L D "no" red
+then paint C+D orange
+
+> Team 1 is done. Team 2 takes the lock, and team 3 still waits.
+quote the primary reason a monolith serializes all teams behind one lock
+hide W
+set c ""
+paint A green
+send A L "unlock" blue
+then paint L grey
+set L "no lock"
+then send C L "lock" blue
+then paint L gold
+set L "team 2"
+paint C blue
+then send D L "lock?" blue
+then send L D "no" red
+expect 1 D orange
+
+> Start again. Cut the state into 10 small ones, each with its own lock.
+quote ten states, not three
+hide L+B
+paint A+C+D blue
+set o "before: one lock, one team at a time"
+then show S
+show K1+K2+K3
+
+> Each team takes the lock of its own state. Nobody waits.
+quote independent states have independent locks
+send A K1 "lock" blue
+send C K2 "lock" blue
+send D K3 "lock" blue
+then paint K1+K2+K3 gold
+set K1 "team 1"
+set K2 "team 2"
+set K3 "team 3"
+then paint S[0]+S[4]+S[9] gold
+
+> All three plans run at once, each in under 45 seconds.
+quote brought per-state plans down from 7 minutes to under 45 seconds
+fill W 0/1
+set W "start"
+show W
+set c "3 plans side by side"
+then fill W 3/28
+set W "45 s"
+then paint S[0]+S[4]+S[9] green
+paint A+C+D green
+paint K1+K2+K3 grey
+set K1 "no lock"
+set K2 "no lock"
+set K3 "no lock"
+set c "all 3 done in under 45 s"
+set o "before: 7 min each, in a line"
+expect 3 A+C+D green

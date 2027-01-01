@@ -1,0 +1,70 @@
+# The hook blocks secrets. Why does a key still reach the server?
+writer devops-z6
+page devops/devsecops_and_supply_chain_security/devsecops_and_supply_chain_security.md
+stage 3.6 3.9 100
+D user 0.95,2.2 blue h=32 "developer" ""
+H shield 2.2,1.2 grey h=32 "laptop hook" ""
+L database 3.5,2.2 grey h=30 "local repo" ""
+S database 3.5,3.6 grey h=30 "server" ""
+G shield 2.25,3.6 grey hidden h=30 "server scan" ""
+U users 0.95,3.6 grey h=30 "others" ""
+m text 2.3,4.2 ""
+lg text 0.6,0.8 left "purple: a commit with a key. red: stopped or leaked"
+lt text 2.3,2.25 ""
+
+> A developer commits a file with a key in it. The hook finds it and stops it.
+quote A pre-commit hook runs entirely on the developer's machine
+send D H "key" purple wait
+then send H D "stop" red
+then paint H red
+set H "found a key"
+set m "nothing is committed"
+expect 1 H red
+
+> He is in a hurry: git commit --no-verify. The commit skips the hook.
+quote always be bypassed with `git commit --no-verify`
+paint H grey
+set H "skipped"
+set m "--no-verify"
+send D L "key" purple
+then set L "has the key"
+then paint L purple
+expect 1 L purple
+
+> He pushes. The key lies on the server, and others with access can read it.
+quote a leaked credential can still reach the remote repository
+send L S "key" purple
+then set S "has the key"
+then paint S red
+then send S U "key" red
+set m "leaked: change the key"
+then paint U red
+expect 1 S red
+
+> Start again, with a second scan on the server. It checks each push.
+quote a server-side push-time check (or a CI job) that re-scans every commit
+paint H+S+U+L grey
+set H ""
+set L ""
+set S ""
+set m ""
+show G
+set G "checks each push"
+
+> The commit skips the laptop hook again, but the push must pass the server.
+quote regardless of what ran locally
+set H "skipped"
+set m "--no-verify"
+send D L "key" purple
+then set L "has the key"
+then paint L purple
+then send L G "push" purple wait
+
+> The server scan finds the key and refuses the push. It never lands.
+quote a server-side push-time check (or a CI job) that re-scans every commit
+then send G L "no: key" red
+then paint G red
+set G "key found"
+set S "no key"
+set m "the server is the real boundary"
+expect 1 G red

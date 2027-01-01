@@ -1,0 +1,74 @@
+# GRPO: one engine samples, another one scores
+writer llm-z7
+page llm/alignment_and_rlhf/grpo_and_rlvr.md
+stage 3.6 4.1 100
+example 0.4 0.2 0.1 0.8 chances chosen for two tokens of this example
+example 1 weight one means that no correction is made
+M database 2.3,1.05 teal h=34 beside "same weights"
+V robot 1.15,1.75 blue h=38 "vLLM" "writes"
+F graphics-card 3.45,1.75 purple h=38 "FSDP" "trains"
+a value 1.15,2.55 gold hidden "cat"
+b value 1.15,2.55 orange hidden "dog"
+pv text 1.15,2.9 ""
+pf text 3.45,2.9 ""
+t text 2.3,3.25 "weight of each token, bar full at 8"
+p1 bar 2.6,3.55 gold w=200 0 "cat" ""
+p2 bar 2.6,3.85 orange w=200 0 "dog" ""
+cap cells 2.1,3.7 red hidden "_" side=3 tall=52
+ct text 2.1,4.15 ""
+w text 2.3,4.45 ""
+
+> Two engines hold the same weights. vLLM writes answers fast, FSDP trains.
+quote Same parameters theta, same tokens
+quote disaggregates generation onto vLLM and updates on FSDP
+send M V+F teal
+
+> vLLM draws the token "cat" with a chance of 0.4 and hands it to FSDP.
+quote sampled here, scored there
+show a from V
+set pv "vLLM chance 0.4"
+then move a 3.45,2.55
+
+> FSDP scores the same token: 0.2. Same weights, but other arithmetic.
+quote different kernels, different batching, different reduction order
+set pf "FSDP chance 0.2"
+paint F purple
+
+> No correction: "cat" gets weight 1, though FSDP would pick it half as often.
+quote so pi_vllm(a|theta) and pi_fsdp(a|theta) differ
+fill p1 1/8
+set p1 "1"
+
+> So each token gets a weight: FSDP chance over vLLM chance, 0.2 / 0.4 = 0.5.
+quote w(a) = min( pi_fsdp(a | theta) / pi_vllm(a | theta) , C )
+math 0.2 / 0.4 = 0.5
+fill p1 1/16
+set p1 "0.5"
+set w "weight of cat: 0.2 / 0.4 = 0.5"
+
+> "dog": 0.1 at vLLM, 0.8 at FSDP. Weight 8: this one token would drown the rest.
+quote truncated so a single outlier cannot dominate the batch
+math 0.8 / 0.1 = 8
+hide a
+set pv ""
+set pf ""
+then show b from V
+set pv "vLLM chance 0.1"
+then move b 3.45,2.55
+then set pf "FSDP chance 0.8"
+then fill p2 1
+set p2 "8"
+set w "weight of dog: 0.8 / 0.1 = 8"
+
+> A cap of 2 cuts the weight of "dog". Both tokens now push within bounds.
+quote rollout_is_threshold is the cap C (2.0 is the documented starting point)
+show cap
+set ct "cap 2"
+then fill p2 2/8
+set p2 "2"
+show a
+move a 3,2.55
+move b 3.7,2.55
+set pv ""
+set pf "learning step"
+set w "weights used: cat 0.5, dog capped at 2"

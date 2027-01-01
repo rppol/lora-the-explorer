@@ -1,0 +1,74 @@
+# The job is fast, so why does CI feel slow?
+writer devops-z4
+page devops/ci_cd_platforms/ci_cd_platforms.md
+stage 3.6 44 10
+u user 1.05,7 blue h=30 "developer"
+j cells 2.3,7 grey "_" side=60 tall=30 below "job queue"
+n server 1.2,21 purple hidden h=30 "node"
+r pod 3.2,21 green hidden h=30 "runner"
+w pod 2.2,21 green hidden h=30 "runner 2"
+D bar 2.3,31 blue w=170 0/10 "job time" "0"
+Q bar 2.3,35 orange hidden w=170 0/10 "waiting" "0"
+c text 2.3,14 ""
+o text 2.3,40 ""
+lg text 0.6,42.5 left "orange: the job waits, green: a runner"
+example 2 two warm runners
+example 0 minRunners zero and clocks at zero
+example 10 parts of each time bar
+example 1 only one job here
+
+> Morning, with minRunners 0: a job is created, and no runner or node exists.
+quote `minRunners: 0` on a cluster that must boot a node for every burst
+send u j "job" blue
+then set j[0] "job"
+paint j[0] orange
+
+> A node boots, then pulls the large runner image. The job stands and waits.
+quote then a node boot, then a multi-GB runner image pull before the first job starts
+set c "node boots"
+show n+Q
+set Q "grows"
+fill Q 3/10
+then set c "image of several GB is pulled"
+fill Q 7/10
+then show r from n
+fill Q 10/10
+set c ""
+
+> Only now the job starts, and its clock shows a normal time.
+quote although each job runs as fast as before
+send j r "job" blue
+then set j[0] ""
+paint j[0] grey
+then fill D 5/10
+then set D "normal"
+set Q "long"
+
+> The developer waited far longer. Only queue time shows that part.
+quote track queue time (job created to job started) as its own metric
+name Q "queue time"
+set c "the time is in the queue"
+
+> Start again. Keep 2 runners warm, with minRunners 2.
+quote With `minRunners: 2`
+set c "minRunners: 2 stay ready"
+fill D 0/10
+set D "0"
+fill Q 0/10
+set Q "0"
+show w
+
+> The next morning the job goes to a warm runner at once.
+quote That floor buys a ready runner for the first two jobs of a burst
+set c ""
+send u j "job" blue
+then set j[0] "job"
+paint j[0] orange
+fill Q 1/10
+then send j r "job" blue
+then set j[0] ""
+paint j[0] grey
+set Q "short"
+then fill D 5/10
+then set D "normal"
+set o "before: long queue, same job time"

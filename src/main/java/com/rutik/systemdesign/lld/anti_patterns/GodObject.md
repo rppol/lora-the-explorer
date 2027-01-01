@@ -19,6 +19,8 @@ Also known as: Blob, All-Knowing Object, Master Class.
 
 **Key insight**: God Objects don't start that way — they accumulate over time through "just add it here" shortcuts. The fix is decomposition: identify distinct responsibilities, extract cohesive groups of methods and their related fields into separate classes, then wire them together.
 
+<!-- clip god-class-splits-by-use -->
+
 ---
 
 ## How to Recognize It

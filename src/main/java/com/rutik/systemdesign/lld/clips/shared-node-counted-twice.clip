@@ -1,0 +1,71 @@
+# Visitor on a graph: a shared node is added twice
+writer lld-z2
+page lld/behavioral/visitor/visitor.md
+stage 3.6 42 10
+o folder 2.3,4.5 blue h=32 "root" ""
+a folder 1.2,15.5 blue h=32 "left" "size 2"
+b folder 3.4,15.5 blue h=32 "right" "size 3"
+s file-text 2.3,27.5 purple h=32 "shared" "size 5"
+sum value 3.6,4.5 gold "sum 0"
+seen cells 2.3,36.5 green hidden "_ _ _ _" side=60 tall=28 below "already seen"
+r text 2.3,41.5 ""
+example 0 2 3 5 an empty sum, then sizes of this drawing
+math 2 + 5 = 7
+math 7 + 3 = 10
+math 10 + 5 = 15
+
+> Two folders, left and right, both hold the same file. A visitor adds sizes.
+quote Shared nodes get visited once per path
+link o a+b "" plain
+link a+b s "" plain
+
+> It walks down the left side: the left folder, then the shared file.
+quote A node reachable by two paths is visited twice
+send o a "" gold
+then set sum "sum 2"
+then send a s "" gold
+then set sum "sum 7"
+
+> Then the right side. It reaches the shared file again and adds it again.
+quote which silently doubles counts in an aggregating visitor
+send o b "" gold
+then set sum "sum 10"
+then send b s "" gold
+then set sum "sum 15"
+paint s red
+then set r "sum 15, but the parts add up to 10"
+paint r red
+
+> If a link also leads back up to the root, the walk never ends.
+quote a genuine cycle recurses until the stack overflows
+set r "cycle: stack overflow"
+send s o "again" red
+
+> Start again with a set of visited nodes.
+quote The fix is to carry a `Set<Node>` of already-visited nodes and return early on a repeat
+set r ""
+paint r grey
+set sum "sum 0"
+paint s purple
+show seen
+
+> Left side: each node that the visitor adds goes into the set.
+quote carry a `Set<Node>` of already-visited nodes
+send o a "" gold
+then set seen[0] "root"
+set seen[1] "left"
+set sum "sum 2"
+then send a s "" gold
+then set seen[2] "file"
+set sum "sum 7"
+
+> From the right it finds the file in the set and turns back. The sum is 10.
+quote return early on a repeat
+send o b "" gold
+then set seen[3] "right"
+set sum "sum 10"
+then send b seen[2] "seen?" gold
+then paint seen[2] gold
+then send seen[2] b "yes" green
+then set r "each node once: sum 10"
+paint r green

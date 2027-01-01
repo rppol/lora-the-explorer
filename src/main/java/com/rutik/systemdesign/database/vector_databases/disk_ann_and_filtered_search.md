@@ -93,6 +93,8 @@ and that a first pass with the larger `alpha` is slower because it makes more ed
 not mean twice the build time of the others: on the one-million-vector DEEP1M set the paper
 measured 149 s for Vamana, 219 s for HNSW and 480 s for NSG.
 
+<!-- clip each-hop-reads-one-block -->
+
 **The two-tier memory layout is what turns the graph into a disk index.** DiskANN keeps two
 copies of every vector: a heavily compressed (typically product-quantized) copy resident in RAM
 for every node in the graph, used only to *rank* candidates during the beam search, and the
@@ -508,15 +510,19 @@ disappears entirely (§4.5, §6.6).
 
 ### 6.6 Deletes, updates, and why churn argues against a graph index
 
+<!-- clip deleted-points-stay-as-signs -->
+
 A graph-based ANN index has no cheap way to remove a node. Deleting it means either leaving a
 tombstone (mark deleted, filter it out at search time, but keep its edges as pure navigational
 structure other nodes still route through) or physically repairing every edge that pointed to it
 — the first is cheap per delete and degrades the graph over time, the second is correct but
-expensive per delete. Filtered-DiskANN and StreamingDiskANN both lean on the tombstone approach
-for the same reason pgvector's HNSW does: a graph is a *global* structure, and a local repair on
-every delete does not scale to a real write rate. The consequence is architectural, not merely
-operational — **a corpus with a high delete or update rate (an update is a delete plus an insert)
-accumulates tombstone hops fastest, and past some ratio the rebuild-versus-degrade trade tips
+expensive per delete. Filtered-DiskANN and StreamingDiskANN both lean on the tombstone approach,
+because a graph is a *global* structure and a repair on every delete does not scale to a real
+write rate. pgvector's HNSW splits the work: a `DELETE` leaves the entry in the graph, and a later
+`VACUUM` removes it and repairs the links around it, without a rebuild. The consequence is
+architectural, not merely operational — **a corpus with a high delete or update rate (an update is
+a delete plus an insert) accumulates tombstone hops fastest, and past some ratio the
+clean-up-versus-degrade trade tips
 toward "this workload should not be a graph index at all."** An IVF-style or centroid-based
 structure (§7's Turbopuffer entry uses one) tolerates churn far better, because removing a vector
 from a cluster's list is a local operation with no edges to repair — the general lesson being that
@@ -829,8 +835,9 @@ results, while pre-filtering avoids that at the cost of computing the filtered s
 Deleting a node from a graph index typically means tombstoning it — marking it deleted and
 filtering it at search time while its edges stay in place as pure navigational structure other
 nodes still route through — because physically repairing every incoming edge on every delete does
-not scale. Past some tombstone ratio the graph fills with hops that lead nowhere useful, and the
-only real fix is a rebuild, which for a large disk-resident index can be a multi-hour operation.
+not scale. Past some tombstone ratio the graph fills with hops that lead nowhere useful. The fix is a
+clean-up pass that repairs the links (pgvector does this in `VACUUM`) or a rebuild, and on a large
+disk-resident index either one can take hours.
 A centroid-based structure has no equivalent edge-repair problem, because removing a vector from a
 cluster's membership list is a local operation — which is why a workload with a genuinely high
 churn rate is a case for reconsidering the graph-index choice entirely, not for tuning around it.

@@ -548,6 +548,8 @@ label 453 items sampled from real traffic
 815/906  [0.878, 0.917]  kill: time box spent and still unresolved
 ```
 
+<!-- clip interval-narrows-to-go-or-kill -->
+
 The Wilson interval stays inside [0, 1] and behaves at small n and near 0 or 1, where the normal
 approximation does not. Twenty correct out of twenty gives a Wilson lower bound of 0.839, which
 is below this bar. A demo set of 20 with no errors cannot prove a 0.894 use case.
@@ -802,6 +804,8 @@ The rule:
   for the risk owner. It is never an automatic promotion.
 - Any severe error drops the class to "suggest". Drift drops it one level until it earns the level
   back. Drift here means a model snapshot change, a prompt change, or an input mix change.
+
+<!-- clip class-climbs-on-audits-falls-on-one-error -->
 
 The action-risk classes for a computer-use agent are in
 [Design a Computer Use Agent](../case_studies/design_computer_use_agent.md) §4.2.

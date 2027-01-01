@@ -1,0 +1,75 @@
+# Bitboard: two shifts and two ANDs find four in a row
+writer lld-z5
+page lld/system_design_problems/ConnectFour.md
+stage 3.6 50 10
+h text 2.3,2 "one column, bit 0 on the left"
+A cells 2.3,8 blue "1 1 1 1 0 0 0" side=38 tall=30 "the discs: b"
+B cells 2.3,17 grey "_ _ _ _ _ _ _" side=38 tall=30 "a copy, shifted"
+M cells 2.3,26 purple "_ _ _ _ _ _ _" side=38 tall=30 "m = b AND copy: pairs"
+S cells 2.3,34 grey "_ _ _ _ _ _ _" side=38 tall=30 "m shifted by 2"
+R cells 2.3,42 green "_ _ _ _ _ _ _" side=38 tall=30 "m AND shifted m"
+n text 2.3,48 ""
+c0 value B[0] blue hidden "1"
+c1 value B[1] blue hidden "1"
+c2 value B[2] blue hidden "1"
+c3 value B[3] blue hidden "1"
+s0 value S[0] purple hidden "1"
+s1 value S[1] purple hidden "1"
+s2 value S[2] purple hidden "1"
+example 0 1 empty and full bits
+example 6 the top bit of a column
+
+> Each bit is one square of a column. Here four discs are stacked at the bottom.
+quote `m = b & (b >> d)` marks pairs and `m & (m >> 2d)` marks fours
+expect 7 A blue
+
+> Copy the number and slide it one place toward bit 0. One disc falls off.
+quote `m = b & (b >> d)` marks pairs
+show c0+c1+c2+c3
+then hide c0
+then move c1 B[0]
+move c2 B[1]
+move c3 B[2]
+
+> AND keeps a 1 only where both have one. Three bits stay: three pairs.
+quote `m = b & (b >> d)` marks pairs
+set M[0] "1"
+set M[1] "1"
+set M[2] "1"
+set M[3] "0"
+set M[4] "0"
+set M[5] "0"
+set M[6] "0"
+expect 3 M purple "1"
+
+> Copy the pairs and slide them two places.
+quote `m & (m >> 2d)` marks fours
+show s0+s1+s2
+then hide s0+s1
+then move s2 S[0]
+
+> AND again: one bit is left. A 1 here means four in a row.
+quote `m & (m >> 2d)` marks fours
+set R[0] "1"
+set R[1] "0"
+set R[2] "0"
+set R[3] "0"
+set R[4] "0"
+set R[5] "0"
+set R[6] "0"
+expect 1 R green "1"
+
+> Only three discs? Then the pairs are two, and after the shift nothing is left.
+quote `m & (m >> 2d)` marks fours
+set A[3] "0"
+hide c3+s2
+set M[2] "0"
+set R[0] "0"
+paint R red
+set h "three discs: no bit survives"
+
+> A top bit stays 0, so a line never runs on into the next column.
+quote row 6 of each column is an always-empty sentinel
+paint A[6] gold
+set h "bit 6 of a column is always 0"
+set n "four in a row leaves a bit, three do not"

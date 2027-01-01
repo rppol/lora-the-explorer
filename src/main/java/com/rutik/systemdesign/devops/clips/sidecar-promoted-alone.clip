@@ -1,0 +1,79 @@
+# Both parts passed staging. Why does production break?
+writer devops-z7
+page devops/gitops_argocd_flux/environment_promotion.md
+stage 3.6 4.0 100
+example 1 2 the versions of the app and of the sidecar in this example
+st text 1.05,0.85 "staging"
+pt text 3.55,0.85 "production"
+sa cells 1.05,1.25 blue "_" side=80 tall=22
+sb cells 1.05,2.05 blue "_" side=80 tall=22
+pa cells 3.55,1.25 blue "_" side=80 tall=22
+pb cells 3.55,2.05 blue "_" side=80 tall=22
+set sa[0] "app 1"
+set sb[0] "sidecar 1"
+set pa[0] "app 1"
+set pb[0] "sidecar 1"
+R1 gear 2.3,1.25 grey h=28 "rule 1" ""
+R2 gear 2.3,2.05 grey h=28 "rule 2" ""
+F cells 2.3,1.65 grey hidden "_" side=56 tall=44
+ft text 2.3,2.2 hidden "Freight"
+m text 3.25,3.9 ""
+lg text 0.6,4.28 left "purple: version 2. green: tested. red: fails"
+
+> Staging and production both run app 1 with sidecar 1.
+quote The app image is promoted, its sidecar is not
+set m "pair 1 + 1"
+
+> App 2 and sidecar 2 come to staging. The pair is tested and fits.
+quote The app image is promoted, its sidecar is not
+set m ""
+set sa[0] "app 2"
+paint sa purple
+set sb[0] "sidecar 2"
+paint sb purple
+then paint sa+sb green
+expect 2 sa+sb green
+
+> Two rules move the parts, each on its own. Rule 1 moves app 2 at once.
+quote they are separate automation rules
+send sa R1 "app 2" green
+then send R1 pa "app 2" green
+then set pa[0] "app 2"
+paint pa purple
+
+> Rule 2 still holds sidecar 2. App 2 calls sidecar 1, and this pair fails.
+quote Production runs a combination that no environment ever tested.
+send sb R2 "sidecar 2" green
+then set R2 "holds it"
+then send pa pb "call" red
+then paint pa+pb red
+set m "2 + 1: never tested"
+expect 2 pa+pb red
+
+> Start again: tie both into one packet. Kargo calls it Freight.
+quote promote a set — Kargo's `Freight` is exactly this
+set m ""
+hide R1+R2
+set R2 ""
+set pa[0] "app 1"
+paint pa blue
+paint pb blue
+set sa[0] "app 2"
+paint sa+sb green
+then show F
+show ft
+then send sa F green
+send sb F green
+then set F[0] "2 + 2"
+paint F green
+expect 1 F green
+
+> The tested packet moves as a whole: production gets app 2 and sidecar 2.
+quote promote a set — Kargo's `Freight` is exactly this
+send F pa green
+send F pb green
+then set pa[0] "app 2"
+set pb[0] "sidecar 2"
+paint pa+pb green
+set m "2 + 2: tested"
+expect 2 pa+pb green

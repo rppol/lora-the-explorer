@@ -1,0 +1,62 @@
+# Which label is wrong? Ask a model that never saw it
+writer ml-z4
+page ml/case_studies/design_nlp_classification_pipeline.md
+stage 36 43 10
+example 1 2 3 4 5 20 parts and examples of this drawing, A and B are class labels
+p0 cells 4,6 grey "A B A B" side=14 tall=22
+p1 cells 11,6 grey "B A B A" side=14 tall=22
+p2 cells 18,6 grey "A A B A" side=14 tall=22
+p3 cells 25,6 grey "B B A B" side=14 tall=22
+p4 cells 32,6 grey "A B B A" side=14 tall=22
+pn text 18,2 "20 examples with labels made by people"
+M robot 18,24 purple h=34
+mt text 8,24.3 "model"
+r1 text 12,36.4 ""
+r2 text 13,39 ""
+P users 29,33 orange hidden h=30
+pt text 29,36.4 ""
+l1 text 18,42 ""
+
+> One of these labels is wrong, and nobody knows which one.
+quote finds individual examples that are probably mislabelled
+set l1 "5 parts of 4 examples each"
+
+> A model that learned from all of them can simply agree with the wrong label.
+quote so no example is scored by a model
+# that trained on it
+send p0+p1+p2+p3+p4 M grey
+then send M p2 "agrees" purple
+set r1 "it learned the wrong label too"
+
+> Start again. One part steps aside, and the model learns from the other four.
+quote cross_val_predict(build_tfidf_lr_pipeline(), texts, labels, cv=5
+set r1 ""
+move p2 18.9,33
+then send p0+p1+p3+p4 M grey
+set mt "learns from 4 parts"
+
+> It judges the part it has not seen. For one example it is sure of B, not A.
+quote predicts a DIFFERENT class with at least the average
+send M p2[1] "B, sure" purple
+then paint p2[1] red
+set r1 "red: flagged"
+
+> Each part steps aside once. Here the fourth one does, and gets a flag too.
+quote cross_val_predict
+move p2 18,6
+set r1 ""
+then move p3 17.1,33
+set mt "learns from the other 4"
+then send p0+p1+p2+p4 M grey
+then send M p3[2] "B, sure" purple
+then paint p3[2] red
+then set r1 "other 3 parts: same way"
+set mt "5 rounds"
+
+> A person looks at the flagged ones. The model changes no label itself.
+quote The mislabel check does not relabel anything
+show P
+set pt "senior annotator"
+move p3 25,6
+then send p2[1]+p3[2] P red
+then set r2 "2 flags to check, not 20. A flag is a hint."

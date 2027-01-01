@@ -1,0 +1,79 @@
+# Change coupling: commits show which folders change together
+writer backend-z4
+page backend/modular_monolith_and_service_boundaries/modular_monolith_and_service_boundaries.md
+stage 3.6 46 10
+a cells 1,11 grey "orders" side=88 tall=30
+b cells 2.75,11 grey "billing" side=88 tall=30
+c cells 1,27 grey "inventory" side=88 tall=30
+d cells 2.75,27 grey "customers" side=88 tall=30
+e cells 1.8,38 grey "catalog" side=88 tall=30
+h text 2.3,2.5 "folders of one program"
+n1 text 1.87,7 ""
+n2 text 3.02,19 ""
+n3 text 0.75,19 ""
+r text 2.3,43.5 ""
+ch dot 1.87,11 gold hidden
+cn text 1.87,14.5 hidden "charge"
+example 1 the count of one commit
+example 50 120 counts on the way to the total
+
+> The plan shows 5 separate folders. Commits show what really changes together.
+quote Package diagrams show intended structure
+example 5 the folders drawn here
+set r ""
+
+> One commit changes orders and billing: a line joins them.
+quote Count how often two top-level folders change in the same commit
+paint a[0]+b[0] blue
+then link a[0] b[0] "" plain
+set n1 "1"
+
+> A commit that changes only catalog joins nothing.
+quote Version control shows actual coupling
+paint a[0]+b[0] grey
+paint e[0] blue
+
+> Over 6 months, commit after commit hits both: orders with billing, 212 times.
+quote Commits in the last 6 months that touched BOTH folders
+quote orders           -       212
+paint e[0] grey
+send a[0] b[0] "" gold
+then set n1 "50"
+send a[0] b[0] "" gold
+then set n1 "120"
+send a[0] b[0] "" gold
+then set n1 "212"
+paint a[0]+b[0] red
+
+> Billing with customers 171, orders with inventory 148.
+quote billing<->customers (171) change together far more often
+quote orders<->inventory (148) is the next suspect
+link b[0] d[0] "" plain
+link a[0] c[0] "" plain
+send b[0] d[0] "" gold
+send a[0] c[0] "" gold
+then set n2 "171"
+set n3 "148"
+paint d[0] red
+paint c[0] red
+
+> Catalog and customers: 0 commits together. These two are really separate.
+quote catalog          31       4         -         96         0
+paint e[0] green
+then set r "catalog with customers: 0"
+paint r green
+
+> Both sides change the same thing, the charge. Give it to one owner.
+quote the concept is split across a boundary: move it to one owner
+show ch+cn
+then move ch 1,7.5
+move cn 1,4.8
+then unlink a[0] b[0]
+set n1 ""
+paint a[0]+b[0] green
+set r "charge now lives in orders"
+
+> High counts across a planned boundary: fix them before you split services.
+quote A high count across a planned service boundary predicts a distributed monolith
+set r "left to check: 171 and 148"
+paint r orange

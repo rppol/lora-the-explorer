@@ -1,0 +1,96 @@
+# Wall clock jumps: every delayed task fires at once
+writer lld-z7
+page lld/system_design_problems/TaskScheduler.md
+stage 3.6 30 10
+h text 2.3,2.7 "tasks due at minute 1, 2, 3, 4, 5"
+ax bar 2.3,15.5 grey w=290 0 "" ""
+t1 dot 2.3,15.5 blue
+t2 dot 2.58,15.5 blue
+t3 dot 2.86,15.5 blue
+t4 dot 3.14,15.5 blue
+t5 dot 3.42,15.5 blue
+w mark 2.02,16.3 orange
+wl text 2.02,22.3 "wall clock"
+fh text 2.3,6.7 "fired"
+nw value 2.02,11.5 green hidden "nanoTime"
+n text 2.3,26 ""
+example 1 2 3 4 5 five tasks, one each minute
+example 5 a step of five minutes, as on the page
+math 5 + 1 = 6
+
+> Five tasks wait, one for each minute. The scheduler reads the wall clock.
+quote delay = nextRunMillis - System.currentTimeMillis()
+
+> A minute passes, and the first task fires.
+quote wall-clock time
+move w 2.3,16.3
+move wl 2.3,22.3
+then move t1 1.5,9.7
+paint t1 green
+
+> NTP steps the clock 5 minutes ahead. Four tasks are now due at once.
+quote sees every task due in the next 5 minutes go negative and fires them all at once
+quote NTP sync or a manual clock change can step backward or forward without warning
+move w 3.7,16.3
+move wl 3.7,22.3
+then move t2 1.82,9.7
+move t3 2.14,9.7
+move t4 2.46,9.7
+move t5 2.78,9.7
+paint t2+t3+t4+t5 red
+set n "4 tasks fire together"
+paint n red
+
+> Go back. Step it 5 minutes back instead: the next task is 6 minutes away.
+quote after the clock is stepped back 5 minutes, every pending task silently fires 5 minutes late
+set n ""
+paint n grey
+move t2 2.58,15.5
+move t3 2.86,15.5
+move t4 3.14,15.5
+move t5 3.42,15.5
+paint t2+t3+t4+t5 blue
+move w 2.3,16.3
+move wl 2.3,22.3
+then move w 0.9,16.3
+move wl 1.04,22.3
+then set n "next task: 6 minutes, not 1"
+paint n red
+
+> Start again with nanoTime, a stopwatch: it only counts on from its start.
+quote `nanoTime()` is guaranteed monotonic
+set n ""
+paint n grey
+move t1 2.3,15.5
+paint t1 blue
+move w 2.02,16.3
+move wl 2.02,22.3
+then show nw
+then move nw 2.3,11.5
+move w 2.3,16.3
+move wl 2.3,22.3
+then move t1 1.5,9.7
+paint t1 green
+
+> The wall clock jumps again. The stopwatch does not, so nothing extra fires.
+quote immune to wall-clock adjustment
+move w 3.7,16.3
+move wl 3.7,22.3
+set n "wall clock jumped 5 minutes"
+
+> The tasks fire one by one, each when the stopwatch gets there.
+quote only meaningful as *differences between two calls on the same JVM*
+set n "nanoTime: one task a minute, no storm"
+paint n green
+move nw 2.58,11.5
+then move t2 1.82,9.7
+paint t2 green
+then move nw 2.86,11.5
+then move t3 2.14,9.7
+paint t3 green
+then move nw 3.14,11.5
+then move t4 2.46,9.7
+paint t4 green
+then move nw 3.42,11.5
+then move t5 2.78,9.7
+paint t5 green

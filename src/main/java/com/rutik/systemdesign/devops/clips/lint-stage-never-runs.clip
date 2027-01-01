@@ -1,0 +1,79 @@
+# The lint stage is in the file. Why does a lint fault still ship?
+writer devops-z6
+page devops/containers_and_docker/containers_and_docker.md
+example 40 the seconds of the lint stage in the worked example
+example 2 the second build of the fix
+stage 3.6 4.0 100
+D cells 1,1.5 grey "_" side=70 tall=28
+T cells 2,1.5 grey "_" side=70 tall=28
+L cells 3.4,1.5 grey "_" side=70 tall=28
+R cells 1.5,2.8 grey "_" side=80 tall=28
+dt text 1,1.15 ""
+tt text 2,1.15 ""
+lt text 3.4,1.15 ""
+rt text 2.15,2.8 ""
+K gear 3.4,2.8 grey hidden h=30 "second build" ""
+P database 1,3.85 grey h=30 "registry" ""
+m text 2.85,3.9 ""
+lg text 0.6,0.8 left "blue: needed. green: built. red: fault"
+o1 text 0.6,4.3 left ""
+set D[0] "deps"
+set T[0] "assets"
+set L[0] "lint"
+set R[0] "runtime"
+
+> Four stages. The team thinks that the lint stage guards every build.
+quote A Dockerfile has four stages
+set m "lint will stop bad code?"
+
+> BuildKit starts at the last stage, runtime, and asks what it needs.
+quote runtime  COPY --from=deps and --from=assets
+set m ""
+paint R blue
+then send R D "need" blue
+send R T "need" blue
+then paint D+T blue
+expect 3 D+T+R blue
+
+> Nothing that runtime needs leads to lint. So lint is never built.
+quote A lint stage that nothing copies from never runs under BuildKit.
+dim L
+set lt "not built"
+expect 3 D+T+R blue
+
+> deps and assets run side by side, then runtime. The build is green: 130 s.
+quote max(90, 120) + 10                        = 130 s
+set dt "90 s"
+set tt "120 s"
+then paint D green
+then paint T green
+then send D R green
+send T R green
+then paint R green
+set rt "10 s"
+then set o1 "build: 120 s + 10 s = 130 s, green"
+math 120 + 10 = 130
+expect 3 D+T+R green
+
+> The code has a lint fault. Nobody hears of it, and the image ships.
+quote If CI relies on it as a gate, build it with its own `--target lint` invocation.
+set m "lint fault in the code"
+paint m red
+send R P "image" green
+then set m "lint fault: shipped"
+expect 3 D+T+R green
+
+> One fix: a second build with lint as its target. Now lint runs and stops CI.
+quote build it with its own `--target lint` invocation
+set m ""
+paint m grey
+show K
+then send K L "need" blue
+then show L
+paint L blue
+set lt "runs: 40 s"
+then paint L red
+set lt "fault found"
+then send L K "fail" red
+then set o1 "lint as its own target: the fault stops CI"
+expect 1 L red

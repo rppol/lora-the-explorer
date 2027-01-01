@@ -318,6 +318,8 @@ Incident patterns that come back in production:
 - **An interface per class.** A team applies DIP everywhere and ends up with `UserService` and `UserServiceImpl`, `OrderService` and `OrderServiceImpl`, for 200 classes with one implementation each. Every navigation lands on the interface, and no test uses a second implementation. Fix: keep interfaces at real boundaries and for real variation, and delete the rest with Inline Class.
 - **Field injection of a concrete class.** `@Autowired private MySqlInvoiceDao dao;` passes code review because it "uses Spring", but it depends on a detail, hides the dependency from the constructor, and blocks `final`. Fix: constructor injection of the interface; Spring needs no annotation on a single constructor.
 
+<!-- clip fake-keeps-order-the-database-does-not -->
+
 ---
 
 ## 11. Technologies & Tools

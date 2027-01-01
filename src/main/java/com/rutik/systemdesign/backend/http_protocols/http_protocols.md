@@ -171,6 +171,8 @@ sequenceDiagram
 
 TLS 1.3 collapses the handshake from 2 RTTs to 1 by folding the key exchange into the first ClientHello/ServerHello pair, and 0-RTT resumption skips the round trip entirely by replaying a prior session's key — at the cost of replay exposure for that first flight of data.
 
+<!-- clip trips-before-the-first-byte -->
+
 ### HPACK Header Compression (HTTP/2)
 
 ```mermaid
@@ -203,7 +205,9 @@ flowchart LR
     class b4,b7 train
 ```
 
-HPACK's dynamic table turns the Authorization header into a one-time cost: sent in full on request 1 and added to the table, then referenced by a 2-byte index on every request after. The byte figures above are the *best case* — a header set that is entirely repeated and fully indexed — and 400-800 down to 30-50 implies roughly 92% compression, which you should not expect on average. The number to plan against is Cloudflare's measurement across its own network: **76% compression on ingress headers and 69% on egress**. Because requests are header-heavy and responses are body-heavy, that ingress figure was worth 53% of total ingress traffic while the egress figure moved total egress HTTP/2 traffic by only 1.4%. Header compression is a request-side win.
+HPACK's dynamic table turns the Authorization header into a one-time cost: sent in full on request 1 and added to the table, then referenced by an index of one or two bytes on every request after. The byte figures above are the *best case* — a header set that is entirely repeated and fully indexed — and 400-800 down to 30-50 implies roughly 92% compression, which you should not expect on average. The number to plan against is Cloudflare's measurement across its own network: **76% compression on ingress headers and 69% on egress**. Because requests are header-heavy and responses are body-heavy, that ingress figure was worth 53% of total ingress traffic while the egress figure moved total egress HTTP/2 traffic by only 1.4%. Header compression is a request-side win.
+
+<!-- clip second-time-only-the-number -->
 
 ---
 

@@ -63,6 +63,8 @@ Key insight: muP (Maximal Update Parametrization) is the most important practica
 
 **WSD advantage:** The stable phase allows training to continue indefinitely and add more data without degrading the model. The final sharp decay "locks in" the learned representations. Cosine decay must commit to a final step; WSD can extend training by adding more data in the stable phase.
 
+<!-- clip late-data-meets-a-falling-rate -->
+
 ### 4.2 Precision Strategies
 
 | Precision | Memory | Numerical Range | Production Use |

@@ -1,0 +1,73 @@
+# pgroll: the old and the new app see one table through two views
+writer backend-z3
+page backend/database_migrations/database_migrations.md
+stage 3.6 44 10
+A server 1.2,4 blue h=34 "old app" ""
+B server 3.2,4 purple hidden h=34 "new app" ""
+V cells 1.1,14.5 blue hidden "email" side=100 tall=24 "old view"
+W cells 3,14.5 purple hidden "email" side=100 tall=24 "new view"
+O cells 1.1,27.5 grey "ann@a.com|empty|_|_" side=100 tall=22 below "old column"
+N cells 3.2,27.5 grey hidden "_|_|_|_" side=160 tall=22
+nl text 3.2,34.5 hidden "new column"
+tr text 2.3,37.5 hidden "triggers copy old and new"
+r text 2.3,40.5 ""
+
+> One table, one app, one column: email. One row has no email.
+quote new email (NOT NULL)
+hide O[2,0]+O[3,0]
+send A O[0,0] "read" blue
+
+> pgroll adds a column, two views and triggers. Each view has an email column.
+quote pgroll start adds the new column
+quote Each app version reads and writes through its own schema of views
+show N+nl+V+W+tr
+hide N[2,0]+N[3,0]
+then link A V
+link V O[0,0]
+link W N[0,0]
+
+> Then it copies each old row. A missing email gets a filler.
+quote SELECT CASE WHEN email IS NULL THEN 'unknown@example.com' ELSE email END
+send O[0,0] N[0,0] "" teal
+send O[1,0] N[1,0] "" teal
+then set N[0,0] "ann@a.com"
+set N[1,0] "unknown@example.com"
+
+> Now the column can require a value, and the new app starts on its view.
+quote new email (NOT NULL)
+quote Each app version reads and writes through its own schema of views
+set nl "new column: value required"
+show B
+then link B W
+
+> The old app saves no email. A trigger puts the filler in the new column.
+quote triggers that apply up to writes from old clients
+send A V "no email" blue
+then show O[2,0]
+then set O[2,0] "empty"
+then show N[2,0]
+then send O[2,0] N[2,0] "trigger" orange
+then set N[2,0] "unknown@example.com"
+
+> The new app saves an email. A trigger copies it back to the old column.
+quote down to writes from new clients
+send B W "bob@a.com" purple
+then show N[3,0]
+then set N[3,0] "bob@a.com"
+then show O[3,0]
+then send N[3,0] O[3,0] "trigger" orange
+then set O[3,0] "bob@a.com"
+
+> The last old copy of the app is gone.
+quote Rollback before complete is a schema drop with no data loss
+unlink A V
+dim A
+set r "only the new app is left"
+
+> pgroll complete drops the old view, the triggers and the old column.
+quote pgroll complete   # contract: drop old schema, triggers, old column
+unlink V O[0,0]
+hide tr
+dim A+V+O
+set r "both apps ran on one table during the change"
+paint r green

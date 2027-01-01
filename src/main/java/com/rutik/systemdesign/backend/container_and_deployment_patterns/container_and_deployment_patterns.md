@@ -345,6 +345,8 @@ stateDiagram-v2
 ```
 *Before the startup probe passes, liveness and readiness are not evaluated. After that, a readiness failure only pulls the pod out of the Service endpoint list, while a liveness failure restarts the container. That is why a database check never belongs in liveness: a database outage would restart every pod at once.*
 
+<!-- clip database-down-restarts-every-pod -->
+
 ### Pod Disruption Budget
 
 ```yaml

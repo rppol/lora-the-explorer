@@ -1,0 +1,68 @@
+# Leases on folders: wait, but not for ever
+writer llm-z8
+page llm/case_studies/design_agent_first_software_factory.md
+stage 3.6 4.8 100
+example 10 20 the clock on the way to 30 minutes
+f cells 1.4,1.2 grey "_" side=110 tall=70 "folder billing"
+g cells 3.3,1.2 grey "_" side=110 tall=70 "folder search"
+L lock 1.4,1.2 gold hidden h=28
+a robot 1.05,2.9 blue h=38 "task A" ""
+b robot 2.3,2.9 purple h=38 "task B" ""
+c robot 3.55,2.9 teal h=38 "task C" ""
+k clock 2.95,2.1 grey hidden h=28
+kt text 2.95,2.45 ""
+T database 2.3,4.4 teal h=36 "trunk" ""
+m text 2.3,5.1 ""
+
+> Task A claims the folder billing. A lease, a short claim, lies on it.
+quote The scheduler does not start two tasks whose write prefixes overlap
+link a f "holds" blue
+then show L from a
+
+> B wants the same folder, so it waits. C wants another one and starts at once.
+quote if two agents claimed the same task, git's synchronization forced the second to pick a different one
+send b f "claim" purple lost
+link c g "holds" teal
+then set m "B waits: the folder is taken"
+
+> Often A ends in time. The lease goes, and B starts.
+quote def release(self, task_id
+set m ""
+unlink a f
+hide L
+then link b f "holds" purple
+then show L from b
+
+> Start again, and now A takes long. B's clock runs to 30 minutes.
+quote max_wait_s: int = 1800
+unlink b f
+hide L
+then link a f "holds" blue
+then show L from a
+then send b f "claim" purple lost
+then show k
+set kt "10 min"
+then set kt "20 min"
+then set kt "30 min"
+
+> B starts anyway. Both now work in the same folder.
+quote A task that waited past max_wait_s runs anyway rather than starving
+hide k
+set kt ""
+link b f "works" purple
+then set m "two tasks in one folder, on purpose"
+
+> Every 10 minutes B takes the new state of the trunk into its copy.
+quote overlap accepted: rebase every 10 minutes
+math 60 * 30 = 1800
+send T b "new trunk" teal
+then set m "B rebases every 10 minutes"
+
+> A merges. B meets the conflict soon, while it still works, not in the queue.
+quote so the overlap shows up as a conflict inside the agent's loop, minutes after it appears
+send a T "merge" blue
+then unlink a f
+hide L
+then send T b "new trunk" teal
+then paint b red
+set m "conflict found now, in B's own loop"

@@ -1,0 +1,70 @@
+# Splitwise: three debts net out to one payment
+writer lld-z7
+page lld/system_design_problems/Splitwise.md
+example 1 one payment, and 3 before
+stage 3.6 33 10
+A user 2.3,5.5 blue h=36 "A" ""
+B user 1.02,20.5 purple h=36 "B" ""
+C user 3.58,20.5 teal h=36 "C" ""
+a text 3.12,5.5 ""
+b text 1.02,26.7 ""
+c text 3.58,26.7 ""
+n text 2.3,31.1 ""
+link A B "owes $10" gold
+link B C "owes $10" gold
+link C A "owes $5" gold
+math 5 - 10 = -5
+math 10 - 10 = 0
+math 10 - 5 = 5
+
+> A owes B $10, B owes C $10, and C owes A $5.
+quote A owes B $10, B owes C $10, C owes A $5
+
+> Paying each debt by itself takes three payments.
+quote A owes B $10, B owes C $10, C owes A $5
+example 3 payments, one for each debt
+set n "3 payments"
+
+> Look at each person alone. A pays 10 and gets 5: minus $5 in all.
+quote e.g., A pays C $5 directly
+set n ""
+send A B
+then send C A
+then paint A gold
+then set a "-$5"
+paint a red
+
+> B pays 10 and gets 10: zero. B drops out.
+quote e.g., A pays C $5 directly
+paint A blue
+send A B
+then send B C
+then paint B gold
+then set b "$0"
+then paint B grey
+dim B
+
+> C gets 10 and pays 5: plus $5.
+quote e.g., A pays C $5 directly
+send B C
+then send C A
+then paint C gold
+then set c "+$5"
+paint c green
+
+> The three debts are replaced by one: A pays C $5.
+quote far fewer settling transactions (e.g., A pays C $5 directly)
+paint C teal
+unlink A B
+unlink B C
+unlink C A
+then send A C "pays $5" green
+
+> Everyone ends with the same money as with three payments. One is enough here.
+quote far fewer settling transactions
+set a "-$5 paid"
+set c "+$5 got"
+set b "$0"
+paint a+c+b green
+set n "1 payment, not 3"
+paint n green

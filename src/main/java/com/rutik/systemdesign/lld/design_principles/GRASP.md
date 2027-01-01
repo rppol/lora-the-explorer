@@ -359,6 +359,8 @@ The central tension: Information Expert pushes behavior into domain classes, Pur
 6. **Connascence of position in constructors.** `new Transfer(fromAccountId, toAccountId, amount)` with both IDs as `long`; a swapped call compiles and moves money the wrong way. Distinct ID types make the mistake a compile error.
 7. **Hidden connascence of algorithm.** A client and server each implement the same HMAC canonicalization; a whitespace change on one side fails every signature. Share one library or one specification with test vectors.
 
+<!-- clip same-number-two-meanings -->
+
 ---
 
 ## 11. Technologies & Tools

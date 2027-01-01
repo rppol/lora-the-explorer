@@ -238,6 +238,8 @@ Legal move filter (applied on top of piece movement):
   and calling `undo()` if the move turns out to be illegal — the Command pattern makes a
   defensive board copy unnecessary
 
+<!-- clip try-the-move-then-take-it-back -->
+
 ---
 
 ## Check Detection
@@ -293,6 +295,8 @@ Command enables undo/redo without keeping a parallel copy of the board state. Ea
 **Short:** `Move`/`ChessMoveCommand` must record the rook's move too, or undo only restores the king.
 
 Today `Move` carries exactly one piece, one captured piece, one from/to pair — enough to reverse a normal move but not a compound one. Castling moves two pieces (king and rook) in a single turn, so `ChessMoveCommand.undo()` as written would only restore the king and leave the rook stranded at its new square. The fix is either a `CastlingMove` subtype that also records the rook's from/to, or making `Move` carry a list of (piece, from, to) triples instead of a single one. En passant has the same shape of problem: the captured pawn isn't on the destination square, so `Move.capturedPiece`'s implicit "sits at `to`" assumption breaks and needs its own captured-square field.
+
+<!-- clip castling-undo-leaves-the-rook -->
 
 **Q: Why is check filtered out of each `Piece.getValidMoves()` instead of being handled inside the piece's own movement logic?**
 **Short:** Separating raw movement from check-legality keeps each piece class simple and testable in isolation.

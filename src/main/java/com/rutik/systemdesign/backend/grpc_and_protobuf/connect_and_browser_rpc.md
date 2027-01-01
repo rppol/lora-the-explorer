@@ -52,6 +52,8 @@ The parent module's gRPC-Web section (§10, "gRPC-Web vs gRPC") describes the di
 
 Browsers implement `fetch` request bodies as **half-duplex**: per the WHATWG Fetch Standard, a request built from a `ReadableStream` body requires `duplex: "half"`, and no major browser ships full-duplex streaming — the response does not start arriving until the request body finishes, even if the server would have replied sooner. This is a browser platform limitation, not a Connect protocol limitation, and it applies identically to gRPC-Web and to raw `fetch` usage.
 
+<!-- clip answer-waits-until-the-upload-ends -->
+
 The practical consequence for `connect-es` in a browser:
 - **Unary** and **server-streaming** RPCs work fully — one request, then a stream of framed responses, exactly like Server-Sent Events.
 - **Client-streaming** and **bidirectional streaming** RPCs are protocol-legal (the Connect protocol itself only requires HTTP/2 for bidi; client- and server-streaming work over HTTP/1.1 too) but are constrained in a browser to the half-duplex pattern the platform allows — the client cannot both keep writing to the request stream and read the response stream concurrently the way a Go or Kotlin client can over a raw HTTP/2 socket. Verify current behavior against `@connectrpc/connect-web`'s own docs before promising true bidi from a browser tab; treat "the browser is a full bidi streaming peer" as false today.

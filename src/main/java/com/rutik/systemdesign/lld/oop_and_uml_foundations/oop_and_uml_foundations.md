@@ -161,6 +161,8 @@ Ask one question: **if the whole is destroyed, does the part die with it, or doe
 
 The test resolves the aggregation/composition confusion flagged as a top pitfall in §10: when in doubt, ask whether deleting the container's row in your data model should cascade-delete the part's row. `ON DELETE CASCADE` is composition; `ON DELETE SET NULL` (or no cascade at all) is aggregation.
 
+<!-- clip delete-the-whole-see-what-stays -->
+
 ### Realization vs Generalization — the two hollow-triangle arrows
 
 Both use a hollow (unfilled) triangle arrowhead, and both are read "is-a" in some sense — the difference is what sits on the other end of the line:

@@ -485,6 +485,8 @@ Note that a literally empty selector — `{} |= "OutOfMemoryError"` — is *reje
   | line_format "{{.trace_id}} {{.msg}}"
 ```
 
+<!-- clip catch-all-selector-reads-every-stream -->
+
 To keep Loki ingest healthy, cap **stream cardinality** the same way as metrics — never put `pod`, `request_id`, or `trace_id` in *labels* (put them in the log body). A label set should be `cluster/namespace/app/level` only:
 
 ```yaml
@@ -751,6 +753,8 @@ Detailed cardinality dashboards and per-metric cost attribution: [`cross_cutting
 - *Diagnosis:* Disk full mid-fsync, or a kill -9 during flush. Because RF=3, the data exists on two other replicas.
 - *Mitigation:* Do **not** try to repair the WAL live. At startup the TSDB repairs the WAL by itself and drops the records after the corrupt segment. If the ingester still does not start, delete its PVC and let it re-join empty. It takes new writes at once, but the other replicas do not copy the old samples to it: they answer the queries for that time until their blocks are in S3. Confirm the other 2 replicas are healthy *before* deleting.
 - *Resolution:* Add disk-full alerting (`< 15% free`) and ensure graceful shutdown (SIGTERM → flush → exit) via a long enough `terminationGracePeriodSeconds`. See [`cross_cutting/kubernetes_production_hardening.md`](cross_cutting/kubernetes_production_hardening.md).
+
+<!-- clip empty-ingester-rejoins-the-ring -->
 
 ```mermaid
 stateDiagram-v2

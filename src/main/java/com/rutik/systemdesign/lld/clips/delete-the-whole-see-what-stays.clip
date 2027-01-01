@@ -1,0 +1,54 @@
+# Aggregation or composition: delete the whole and see what stays
+writer lld-z4
+page lld/oop_and_uml_foundations/oop_and_uml_foundations.md
+stage 3.6 42 10
+oh text 1.4,1.8 "composition"
+o cells 1.4,12.5 orange "_" side=130 tall=150 "Order"
+l1 cells 1.4,8.5 orange "milk" side=100 tall=26
+l2 cells 1.4,12.5 orange "bread" side=100 tall=26
+l3 cells 1.4,16.5 orange "eggs" side=100 tall=26
+dh text 3.2,1.8 "aggregation"
+d cells 3.2,8.5 blue "Department" side=120 tall=34
+a user 2.7,18.5 blue h=28 "Ann" ""
+b user 3.2,18.5 blue h=28 "Bo" ""
+c user 3.7,18.5 blue h=28 "Cy" ""
+s cells 3.2,31 purple hidden "Sales" side=120 tall=34
+x text 1.4,26 ""
+y text 1.4,29 ""
+q text 2.3,37 ""
+r text 2.3,40 ""
+link d a "" plain
+link d b "" plain
+link d c "" plain
+example 3 lines and three people stand for any number
+
+> Two links, each from a whole to its parts. They differ in one question.
+quote if the whole is destroyed, does the part die with it, or does it go on existing?
+
+> Delete the order. Its three lines are part of it, so they are gone too.
+quote An `Order` has `LineItem`s. Delete the `Order`
+quote are deleted too. **Composition**
+hide o+l1+l2+l3
+set x "order deleted:"
+set y "lines gone too"
+expect 0 l1+l2+l3 orange
+
+> Delete the department. Only the box and its links go. The people stay.
+quote Delete the `Department` — the `Employee`s still exist
+unlink d a
+unlink d b
+unlink d c
+hide d
+expect 3 a+b+c blue
+
+> They can move to another team. A person lives on without the department.
+quote they just transfer elsewhere. **Aggregation**
+show s
+then link s a "" plain
+link s b "" plain
+link s c "" plain
+
+> In a database: delete the rows along with it, or keep them.
+quote `ON DELETE CASCADE` is composition; `ON DELETE SET NULL` (or no cascade at all) is aggregation.
+set q "ON DELETE CASCADE: composition"
+set r "ON DELETE SET NULL: aggregation"

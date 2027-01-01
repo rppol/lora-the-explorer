@@ -1,0 +1,103 @@
+# One bulk send answers OK, and some messages are lost
+writer hld-z7
+page hld/case_studies/design_notification_system.md
+stage 3.6 44 10
+S server 1.2,4 blue h=36 "worker" ""
+P server 3.4,4 purple h=36 "provider" "FCM"
+c text 2.3,40 "one call takes up to 500, 6 drawn"
+M cells 2.3,23.5 grey "1 2 3 4 5 6" side=46 tall=22 "messages"
+R cells 2.3,29.8 grey hidden "ok ok fast ok later dead" side=46 tall=22 "result of each message"
+h1 phone 0.8,16 grey h=32
+h2 phone 1.4,16 grey h=32
+h3 phone 2,16 grey h=32
+h4 phone 2.6,16 grey h=32
+h5 phone 3.2,16 grey h=32
+h6 phone 3.8,16 grey h=32
+pt text 2.3,19 "phones 1 to 6"
+Q cells 1.6,36 grey "_ _" side=46 tall=22 "retry queue"
+X cells 3.3,36 grey "_" side=78 tall=22 "dead list"
+r text 2.3,42.8 ""
+example 6 the messages drawn out of the 500 of one call
+example 1 2 3 4 5 6 numbers of the messages in this drawing
+
+> A worker hands a bundle of messages to the provider in one call.
+quote in 500-message chunks
+send S P "sendEach()"
+then send P h1 "" green
+send P h2 "" green
+send P h4 "" green
+then paint h1+h2+h4 green
+
+> The answer comes back with no error: the call went through.
+quote it returned normally and threw nothing
+send P S "no error" blue
+
+> The wrong code now marks all as sent, without a look at the results inside.
+quote marks ALL 500 as sent, regardless
+paint M[0..5] green
+set M[0] "sent"
+set M[1] "sent"
+set M[2] "sent"
+set M[3] "sent"
+set M[4] "sent"
+set M[5] "sent"
+expect 6 M green
+
+> But phones 3, 5 and 6 got nothing. No alarm rings, and these are lost.
+quote there was no alert, because from the worker's point of view, every `sendEach()` call "succeeded"
+paint h3+h5+h6 red
+
+> Start again, and open the answer: it holds one result for each message.
+quote whose per-message `SendResponse` entries each carry their own success flag and error code
+paint h3+h5+h6 grey
+paint M[0..5] grey
+set M[0] "1"
+set M[1] "2"
+set M[2] "3"
+set M[3] "4"
+set M[4] "5"
+set M[5] "6"
+send P S "results" blue
+then show R
+then paint R[0]+R[1]+R[3] green
+paint R[2]+R[4] orange
+paint R[5] red
+
+> The good ones are marked sent. Too fast and try later go into a retry queue.
+quote only mark individually-successful messages as sent, and re-queue
+quote code == MessagingErrorCode.QUOTA_EXCEEDED
+paint M[0]+M[1]+M[3] green
+set M[0] "sent"
+set M[1] "sent"
+set M[3] "sent"
+then paint M[2]+M[4] orange
+then paint Q[0..1] orange
+set Q[0] "3"
+set Q[1] "5"
+expect 2 Q orange
+
+> Address 6 is dead. It goes on the dead list, so no one sends to it again.
+quote deviceTokenService.markTokenInvalid(msg.deviceToken())
+paint M[5] red
+then paint X[0] red
+set X[0] "phone 6"
+dim h6
+
+> Later, messages 3 and 5 go out once more, and this time they arrive.
+quote retryQueue.scheduleRetry(msg, backoffWithJitter(msg.attempt()))
+set Q[0] ""
+set Q[1] ""
+paint Q[0..1] grey
+send S P "3, 5" orange
+then send P h3 "" green
+send P h5 "" green
+then paint h3+h5 green
+paint M[2]+M[4] green
+set M[2] "sent"
+set M[4] "sent"
+expect 5 M green
+
+> Result checks and a slower sender took delivery from 68% to over 99.5%.
+quote Combined with producer-side throttling
+quote closed the gap from 68% to >99.5% measured delivery
+set r "read each result, send slower: 68% to >99.5%"

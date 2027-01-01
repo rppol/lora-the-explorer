@@ -1,0 +1,89 @@
+# Library: a reserved book that no call can ever hand over
+writer lld-z6
+page lld/system_design_problems/LibraryManagement.md
+stage 3.6 43 10
+sh cells 2.3,6.1 grey "_" side=70 tall=40 "shelf"
+st text 3.42,6.1 "on loan"
+bk value 1.1,6.1 blue "book"
+D server 2.3,18.1 purple h=34 "library desk" ""
+A user 0.96,18.1 teal h=34 "Ann" ""
+B user 3.64,18.1 orange h=34 "Ben" ""
+ht bar 2.3,12.3 gold hidden w=110 0 "hold time" ""
+wl text 2.3,28.3 "queue for this book"
+Q cells 2.3,31.5 grey "_ _" side=52 tall=34
+qa value Q[0] teal "Ann"
+qb value Q[1] orange "Ben"
+n text 2.3,36.5 ""
+n2 text 2.3,39.7 ""
+
+> The only copy is out on loan. Ann is first in the queue, then Ben.
+quote FIFO identifies the earliest waiter
+paint qa teal
+
+> The book comes back. The desk marks it RESERVED and takes Ann off the queue.
+quote marks the copy as RESERVED and notifies the first waiter
+quote the polled waitlist entry is gone with it
+move bk sh[0]
+then set st "RESERVED"
+paint st gold
+then hide qa
+move qb Q[0]
+then send D A "your turn"
+
+> Ann comes to borrow. The desk looks only for AVAILABLE copies and finds none.
+quote `findAvailableCopy()` filters on `AVAILABLE`
+send A D "borrow"
+then send D sh "free?"
+then send sh D "none" red
+then send D A "no" red
+
+> Ben tries too and gets no. The book is on the shelf, and nobody can take it.
+quote becomes permanently invisible to every other member
+dim A
+send B D "borrow"
+then send D B "no" red
+then set n "the copy is stuck"
+paint n red
+
+> Start again with one fix, a claim call. Ann stays queued until she claims.
+quote a claim endpoint that transitions `RESERVED -> BORROWED` for the specific reserving member
+quote This option would change `returnBook()` to keep the member at the head until claim or expiry
+set n ""
+show A
+then move qb Q[1]
+then show qa
+then send A D "claim"
+then hide qa
+move qb Q[0]
+move bk 0.96,12.1
+set st "BORROWED"
+paint st green
+
+> Go back: Ann does not come. With an end time, the hold ends and goes to Ben.
+quote a scheduled sweep that, on expiry, re-offers the copy to the *next* queue entry
+move bk sh[0]
+set st "RESERVED"
+paint st gold
+move qb Q[1]
+then show qa
+show ht
+then fill ht 1
+dim A
+then set n "time is up for Ann"
+paint ht red
+then hide qa
+move qb Q[0]
+then send D B "your turn" green
+
+> Ben claims it. The claim call and the end time are both needed.
+quote A production design needs both the claim call and the expiry sweep
+send B D "claim"
+then hide qb
+hide ht
+move bk 3.64,12.1
+set st "BORROWED"
+paint st green
+set n "claim call: the holder can take it"
+set n2 "end time: the hold never sticks"
+paint n green
+paint n2 green

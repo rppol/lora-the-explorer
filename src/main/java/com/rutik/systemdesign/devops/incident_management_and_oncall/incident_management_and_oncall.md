@@ -672,6 +672,8 @@ After adopting the process: the next deploy-induced incident was detected by the
 
 **The idea behind it.** "The 12x improvement did not come from fixing bugs faster — it came from deleting the three stretches of the timeline where nobody was fixing anything at all."
 
+<!-- clip three-fixes-collide -->
+
 | Symbol | What it is |
 |--------|------------|
 | MTTD before / after | 12 minutes with a vague alert, 3 minutes with a burn-rate alert |

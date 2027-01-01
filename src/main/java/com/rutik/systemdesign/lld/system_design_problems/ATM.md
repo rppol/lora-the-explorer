@@ -215,6 +215,8 @@ This is exactly the `Cash.canDispense()` / `Cash.dispense()` pair from the class
 
 **Greedy is not exhaustive — and this is the interview trap.** With unlimited stock, canonical denominations make greedy use the fewest notes for every payable amount. Finite stock can make the same pass miss a valid combination. Once note counts are finite, greedy rejects amounts that are genuinely dispensable: with one $50 and three $20s in the cassettes, `canDispense(60)` takes the $50 first, is left with $10 it cannot make, and returns `false` — even though three $20s pay it exactly. An exhaustive answer needs a bounded-knapsack DP or backtracking over `(denomination, count)` pairs; state the greedy limitation explicitly rather than letting the interviewer find it.
 
+<!-- clip greedy-takes-the-fifty-and-fails -->
+
 ---
 
 ## Design Patterns Used
@@ -372,6 +374,8 @@ The alternative — one giant method per action (`insertCard`, `enterPIN`, `ejec
 **Short:** A count on the state object restarts with each card insert, so a thief could eject after two guesses and try again without limit.
 
 Every transition installs a new state object, so a counter on `CardInsertedState` would start at zero in each card session. `BankAccount.verifyPIN()` counts the failures instead, resets the count on a correct PIN, and blocks at 3. `IdleState.insertCard()` refuses a blocked account. The state classes then hold no data, so they could be shared instances, as `VendingMachine` does with its states.
+
+<!-- clip eject-resets-the-pin-counter -->
 
 **Q: Why Command with rollback for `Transaction` instead of executing each transaction type directly?**
 **Short:** Command lets each transaction carry both its forward action and its own compensating undo.

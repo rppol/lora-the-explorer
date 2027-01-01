@@ -306,6 +306,8 @@ class RetrievalEngine:
         return results
 ```
 
+<!-- clip query-point-drifts-with-each-click -->
+
 ### 4.3 Scoring Model
 
 **Broken approach — using a global popularity score as proxy for personalization:**

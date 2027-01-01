@@ -1,0 +1,52 @@
+# Why does a user in Mumbai get a far CDN site?
+writer devops-z5
+page devops/cloud_networking_and_cdn/cloud_networking_and_cdn.md
+stage 3.6 44 10
+u user 0.8,23 blue h=30 "user" "Mumbai"
+r server 2.2,8 blue h=30 "resolver" "Mumbai"
+C server 3.7,8 purple h=30 "CDN DNS"
+D server 3.7,23 orange hidden h=30 "DNS host"
+E server 0.8,36 green h=30 "near site"
+W server 2.9,36 orange h=30 "far site"
+c text 2.3,40 ""
+c2 text 2.3,3 ""
+lg text 0.6,43 left "green: short way, orange: long way"
+example 1 one user and one name lookup
+
+> Some CDNs pick a site by the address of whoever asks them for the name.
+quote Some CDNs choose an edge from the address of the resolver that asks
+set c "who asks decides the site"
+
+> Normal way: the user's resolver asks. The CDN sees Mumbai: near site.
+quote the address of the resolver that asks
+set c ""
+send u r "name?" blue
+then send r C "name?" blue
+then send C r "near" green
+then send r u "near" green
+
+> The user loads the page from the near site, a short way.
+quote so a user in Mumbai
+send u E "GET" green
+then send E u "page" green
+
+> Start again with CNAME flattening: the DNS host asks the CDN itself.
+quote With flattening, the DNS provider asks
+show D
+send u r "name?" blue
+then send r D "name?" blue
+then send D C "name?" orange
+
+> The CDN sees the DNS host's address, and can name the site near it.
+quote can receive the edge nearest to the provider's server
+send C D "far" orange
+then send D r "far" orange
+then send r u "far" orange
+
+> The user now loads the page over the long way.
+quote can receive the edge nearest to the provider's server
+quote Anycast CDNs are not affected, because every user gets the same addresses
+send u W "GET" orange
+then send W u "page" orange
+set c2 "the DNS host asked: the CDN chose near it"
+set c "anycast CDNs (one address for all): not affected"

@@ -175,6 +175,8 @@ Two independent reasons, and only one of them is about speed:
 
 This is not a rounding-tolerance nitpick — it is a correctness bug that silently splits liquidity. `OrderMatchingEngine.java`'s `demonstrateDoublePriceBug()` builds one price two different ways that both *mean* "$100.30" — one by literally writing `100.30`, one by walking three `0.10` ticks up from `100.00` (`100.00 + 0.10 + 0.10 + 0.10`) — and the two don't compare equal:
 
+<!-- clip one-price-two-tree-keys -->
+
 ```
 walked-up price (100.00 + 0.10 x3) = 100.29999999999998000
 literal price      (100.30)         = 100.30000000000000000
@@ -203,6 +205,8 @@ When an incoming `LIMIT BUY` at $100.10 crosses a resting `SELL` at $100.05, the
 ### FOK's dry run must be read-only, and must run before any mutation
 
 An `FOK` order that can't be fully filled must reject with **zero trace** in the book — not "fill 30% then roll it back," a real revert-on-failure path that's easy to get wrong under a bug, but "check first, touch nothing if the check fails." `fullyFillable()` walks the same price levels the real `match()` would, in the same order, applying the same `crosses()` rule, summing available quantity — but it only ever reads `level.getValue()`, it never calls `pollFirst()` or removes a level. `submit()` calls it *before* calling `match()` at all, so a rejected FOK order never enters the matching loop in the first place; there is no undo because there was never a do.
+
+<!-- clip fill-or-kill-looks-before-it-touches -->
 
 ```mermaid
 flowchart LR

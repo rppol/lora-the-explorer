@@ -1,0 +1,71 @@
+# A length-biased judge teaches a model to pad its answers
+writer llm-z12
+page llm/case_studies/design_synthetic_data_platform.md
+stage 3.6 4.5 100
+example 1 3 rounds and answers drawn for this picture
+G robot 1.1,1.15 purple h=38 "writer model" ""
+J robot 3.5,1.15 gold h=38 "judge model" ""
+a bar 2.4,2.25 blue w=160 300/900 "short" ""
+b bar 2.4,2.65 blue w=160 420/900 "medium" ""
+c bar 2.4,3.05 blue w=160 540/900 "long" ""
+v bar 2.4,3.75 purple w=160 420/900 "average" "420"
+m text 2.3,4.25 ""
+n text 2.3,4.55 ""
+example 300 420 540 870 answer lengths drawn around the averages of the page
+
+> A model writes several answers to one question. A judge scores them.
+quote systematically scored longer responses higher
+send G J "3 answers" blue
+
+> This judge has a weak spot: of two equal answers, the longer one scores more.
+quote systematically scored longer responses higher, independent of actual quality
+send J G "longer: higher" gold
+then set m "a bar's length = answer length, in tokens"
+
+> The long answer is kept for training. The short ones fall away.
+quote optimizing for high judge scores
+set m "kept: the long one"
+paint c green
+dim a+b
+
+> The writer learns from what was kept. Its next answers are all longer.
+quote learned to produce verbose responses
+send J G "kept: long" green
+then show a+b
+paint c blue
+then fill a 420/900
+fill b 540/900
+fill c 660/900
+fill v 540/900
+set v "540"
+
+> Over 3 weeks the average grows from 420 to 870 tokens. People like it no better.
+quote Average response length increased from 420 tokens to 870 tokens over 3 weeks
+quote no quality improvement on human evaluations
+set m ""
+fill a 750/900
+fill b 870/900
+fill c 1
+fill v 870/900
+set v "870"
+then set m "420 to 870 tokens, no better answers"
+
+> Start again. A score for an answer longer than usual for its topic is cut.
+quote multiply the raw judge score by min(1, log(topic median length) / log(response length))
+set m ""
+fill a 300/900
+fill b 420/900
+fill c 540/900
+fill v 420/900
+set v "420"
+then send J G "long: cut" red
+then paint c red
+set m "longer than usual: score cut"
+
+> Now a short good answer can win, and the lengths stay.
+quote penalize responses longer than 2× the median for their topic
+send J G "short wins" green
+then paint a green
+paint c blue
+set m "lengths stay near 420"
+set n "before: 420 grew to 870"

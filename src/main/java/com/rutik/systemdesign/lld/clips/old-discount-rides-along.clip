@@ -1,0 +1,79 @@
+# One builder, two orders: where does the discount come from?
+writer lld-z3
+page lld/creational/builder/builder.md
+stage 3.6 37 10
+example 1 2 the two orders of this drawing
+example -10 a discount of ten percent as the example
+U user 2.3,3.5 blue h=28 "caller" ""
+B cells 2.3,14 grey "_ _ _" side=76 tall=30 "builder slots"
+l0 text 1.52,17 "customer"
+l1 text 2.3,17 "item"
+l2 text 3.08,17 "discount"
+O1 cells 2.3,25 grey "_ _ _" side=76 tall=30 "order 1"
+O2 cells 2.3,33 grey "_ _ _" side=76 tall=30 "order 2"
+a1 cells 1.5,8 blue hidden "Ann" side=56 tall=22
+b1 cells 2.3,8 blue hidden "book" side=56 tall=22
+d cells 3.1,8 gold hidden "-10%" side=56 tall=22
+a2 cells 1.5,8 purple hidden "Bo" side=56 tall=22
+b2 cells 2.3,8 purple hidden "lamp" side=56 tall=22
+k1 cells B[0] blue hidden "Ann" side=56 tall=22
+k2 cells B[1] blue hidden "book" side=56 tall=22
+k3 cells B[2] gold hidden "-10%" side=56 tall=22
+m1 cells B[0] purple hidden "Bo" side=56 tall=22
+m2 cells B[1] purple hidden "lamp" side=56 tall=22
+m3 cells B[2] gold hidden "-10%" side=56 tall=22
+s text 2.3,36 ""
+
+> One builder is kept for two orders. Order 1 sets all three slots.
+quote a loop that reuses one builder and produces ten orders all wearing the first order's discount code
+show a1+b1+d
+then move a1 B[0]
+move b1 B[1]
+move d B[2]
+
+> build() copies the slots into order 1. The slots stay full.
+quote The builder keeps its fields
+show k1+k2+k3
+then move k1 O1[0]
+move k2 O1[1]
+move k3 O1[2]
+
+> Order 2 sets customer and item. Nobody touches the discount slot.
+quote so the second `build()` silently carries over everything you did not overwrite
+hide a1+b1
+then show a2+b2
+then move a2 B[0]
+move b2 B[1]
+
+> build() copies all three, so order 2 leaves with the discount of order 1.
+quote so the second `build()` silently carries over everything you did not overwrite
+show m1+m2+m3
+then move m1 O2[0]
+move m2 O2[1]
+move m3 O2[2]
+then paint m3[0] red
+then set s "order 2 got a discount that nobody gave it"
+
+> Start again: order 2 gets a new builder, with all its slots empty.
+quote construct a fresh builder per product
+set s ""
+hide a2+b2+d+m1+m2+m3
+then set s "new builder: all slots empty"
+
+> Order 2 sets its customer and item. The discount slot stays empty.
+quote construct a fresh builder per product
+move a2 1.5,8
+move b2 2.3,8
+then show a2+b2
+then move a2 B[0]
+move b2 B[1]
+
+> It leaves with no discount: one builder for each product.
+quote construct a fresh builder per product
+hide m1+m2
+move m1 B[0]
+move m2 B[1]
+then show m1+m2
+then move m1 O2[0]
+move m2 O2[1]
+then set s "new builder each time: no left-over values"

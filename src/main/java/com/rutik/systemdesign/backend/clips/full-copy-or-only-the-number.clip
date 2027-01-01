@@ -1,0 +1,70 @@
+# Events: send the full order, or only its number
+writer backend-z3
+page backend/event_driven_fundamentals/event_driven_fundamentals.md
+stage 3.6 44 10
+C user 0.9,6 blue h=30 "customer" ""
+O database 2.3,6 purple h=36 "order service" "Oak St"
+Q cells 1.1,18 grey "_" side=110 tall=26 "queue"
+N server 2.3,29 teal h=36 "mail sender" "30 s behind"
+I user 3.6,29 blue h=30 "inbox" ""
+r text 2.3,37 ""
+r2 text 2.3,41 ""
+example 30 the lag of the page
+
+> The mail sender reads a queue and is 30 s behind the order service.
+quote consumed events asynchronously with up to 30 seconds of lag
+quote the shipping address
+send O Q "Oak St" blue
+then set Q[0] "order, Oak St"
+paint Q[0] blue
+
+> The customer changes the address while the message waits.
+quote the customer updated the shipping address
+send C O "Elm St" gold
+then set O "Elm St"
+
+> The mail sender opens the message, and the mail names the old address.
+quote sent a confirmation email with the old address
+send Q N "Oak St" blue
+then set Q[0] ""
+paint Q[0] grey
+then send N I "Oak St" red
+set r "old address in the mail"
+paint r red
+
+> Start again. This message carries only the order number.
+quote use notification events and fetch current state
+set r ""
+set O "Oak St"
+send O Q "order id" blue
+then set Q[0] "order id"
+paint Q[0] blue
+
+> The address changes, and later the mail sender reads the number.
+quote fetch current state
+send C O "Elm St" gold
+then set O "Elm St"
+then send Q N "order id" blue
+then set Q[0] ""
+paint Q[0] grey
+
+> It calls the order service, so the mail has the new address.
+quote use notification events and fetch current state
+send N O "address?" gold
+then send O N "Elm St" green
+then send N I "Elm St" green
+set r "new address in the mail"
+paint r green
+
+> The price: when the order service is down, the sender must wait.
+quote use notification events and fetch current state
+set r ""
+fail O
+then send N O "address?" gold lost
+then paint N orange
+set N "waits"
+
+> A full copy can be old. A number is fresh, but needs the owner to be up.
+quote address-critical flows
+set r "full copy: works alone, can be old"
+set r2 "number only: fresh, needs the owner up"

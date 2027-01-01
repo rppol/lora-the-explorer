@@ -1,0 +1,73 @@
+# One ID for filler and stop: the mask takes the stop too
+writer llm-z14
+page llm/fine_tuning/instruction_tuning.md
+stage 3.6 4.2 100
+example 2 3 7 the id of stop and filler, and counts of the row
+example 1 0 5 9 token numbers drawn in the cells, in this example
+h text 2.3,0.8 "one row: 3 words, stop, 3 filler"
+t cells 2.3,1.5 blue "5 9 7 2 2 2 2" side=44 tall=34
+K gear 0.9,2.75 gold hidden h=30 "mask" ""
+M robot 2.3,3.55 purple h=34 "model" ""
+g value 3.4,3.55 gold hidden "new question"
+m text 2.3,4.2 ""
+n text 2.3,4.6 ""
+
+> A training row: words, a stop token, then filler up to the full length.
+quote pad_token == eos_token
+set m "ID 2 = stop, and also filler"
+
+> Filler must not count in training. A mask takes out every cell with ID 2.
+quote Pad positions get label -100
+show K
+set t[3] "-100"
+paint t[3] grey
+then set t[4] "-100"
+paint t[4] grey
+then set t[5] "-100"
+paint t[5] grey
+then set t[6] "-100"
+paint t[6] grey
+
+> The three fillers are out. But the one real stop token is out too.
+quote the ONE real terminator is masked
+paint t[3] red
+set m "red: the only stop token, masked"
+
+> The model trains on what is left. It never sees where an answer ends.
+quote The model was never
+hide K
+send t[1] M "train" blue
+set m "no stop in what the model learns"
+
+> Later it answers and goes on: it writes a new user question, and answers it too.
+quote starts a new fake user turn, answers that one too
+show g from M
+then set g "new answer"
+then set m "it runs until the length limit"
+
+> Start again. The filler gets its own ID, 0, so the mask takes only the filler.
+quote a pad_token_id distinct from eos_token_id
+hide g
+set m "stop is 2, filler is 0"
+set t[3] "2"
+paint t[3] green
+set t[4] "0"
+paint t[4] blue
+set t[5] "0"
+paint t[5] blue
+set t[6] "0"
+paint t[6] blue
+then show K
+then set t[4] "-100"
+paint t[4] grey
+set t[5] "-100"
+paint t[5] grey
+set t[6] "-100"
+paint t[6] grey
+
+> The stop token stays in training, so the model learns to stop.
+quote P(terminator | response)
+hide K
+send t[3] M "train" green
+then set m "stop learned"
+set n "before: the stop was masked"

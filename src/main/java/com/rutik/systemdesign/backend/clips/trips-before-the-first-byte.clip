@@ -1,0 +1,96 @@
+# TLS 1.2, TLS 1.3 and 0-RTT: trips before the first answer
+writer backend-z4
+page backend/http_protocols/http_protocols.md
+stage 3.6 48 10
+x bar 1.7,3 blue w=130 0 "" "0 ms"
+a phone 0.9,9 blue h=34 "TLS 1.2" ""
+S server 3.5,9 gold h=34 "server" ""
+y bar 1.7,16 teal w=130 0 "" "0 ms"
+b phone 0.9,22 teal h=34 "TLS 1.3" ""
+T server 3.5,22 gold h=34 "server" ""
+z bar 1.7,29 purple w=130 0 "" "0 ms"
+c phone 0.9,35 purple h=34 "0-RTT" ""
+V server 3.5,35 gold h=34 "server" ""
+tap text 2.3,35 ""
+E user 2.3,43 red hidden h=30 "thief" ""
+kk text 0.9,41 hidden "kept key"
+q text 3.2,43 hidden "has: question"
+r text 2.3,47 ""
+example 1.2 1.3 3 the TLS versions and the three phones
+example 0 the clock before the first trip
+math 150 + 150 = 300
+math 300 + 150 = 450
+math 450 + 150 = 600
+
+> 3 ways to a far server. All first open TCP: there and back, 150 ms.
+quote RTT (150 ms)
+quote TCP handshake            1 RTT x 150 ms  =  150 ms
+send a S "" blue
+send b T "" teal
+send c V "" purple
+fill x 1/8
+fill y 1/8
+fill z 1/8
+then send S a "" gold
+send T b "" gold
+send V c "" gold
+fill x 1/4
+fill y 1/4
+fill z 1/4
+then set x "150 ms"
+set y "150 ms"
+set z "150 ms"
+
+> TLS 1.3 sends its key. 0-RTT has a kept key and asks now. A thief copies that.
+quote folding the key exchange into the first ClientHello/ServerHello pair
+quote replaying a prior session's key
+show kk+E
+send a S "keys?" blue
+send b T "my key" teal
+send c V "question" purple
+send tap E "" red
+fill x 3/8
+fill y 3/8
+fill z 3/8
+then show q
+send S a "list" gold
+send T b "key" gold
+send V c "answer" green
+fill x 1/2
+fill y 1/2
+fill z 1/2
+then set x "300 ms"
+set y "300 ms"
+set z "300 ms: answer"
+paint z green
+
+> TLS 1.3 is ready at 300 ms and asks. TLS 1.2 needs one more trip.
+quote TLS 1.3 reduced this to 1 RTT for TLS
+send a S "my key" blue
+send b T "question" teal
+fill x 5/8
+fill y 5/8
+then send S a "" gold
+send T b "answer" green
+fill x 3/4
+fill y 3/4
+then set x "450 ms"
+set y "450 ms: answer"
+paint y green
+
+> Only now the old phone can ask. Its answer lands at 600 ms.
+quote time to first byte                       =  600 ms
+send a S "question" blue
+fill x 7/8
+then send S a "answer" green
+fill x 1
+then set x "600 ms: answer"
+
+> The 0-RTT price: the thief sends the copy, and the server gets it twice.
+quote at the cost of replay exposure for that first flight of data
+send E V "question" red
+then set r "0-RTT can be replayed"
+
+> Fewer trips before the first answer: 600, 450 and 300 ms.
+quote 0-RTT resumption skips the round trip entirely
+set r "first answer: 600, 450 and 300 ms"

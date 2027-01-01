@@ -1,0 +1,84 @@
+# Same question, two starting points: how many links to walk?
+writer database-z7
+page database/graph_databases/graph_query_languages.md
+stage 36 40 10
+example 1 2 3 4 5 25 boxes of this drawing, one box is 200
+h text 18,2 "who in Reykjavik bought skis?"
+H cells 5,10 green hidden "_" side=16 tall=16
+hl text 6,16 ""
+S cells 29,10 teal hidden "_ _ _ _ _|_ _ _ _ _|_ _ _ _ _|_ _ _ _ _|_ _ _ _ _" side=12 tall=12
+sl text 29,18.6 ""
+Y cells 5,10 blue hidden "_|_|_|_|_" side=16 tall=14
+yl text 7,16 ""
+V cells 17,10 purple hidden "_|_|_|_|_" side=16 tall=14
+vl text 17,16 ""
+l1 text 18,22 "links walked from the skis"
+b1 bar 18,24 red w=280 0 "" ""
+c1 text 18,26.4 ""
+l2 text 18,29.4 "links walked from the people"
+b2 bar 18,31.4 green w=280 0 "" ""
+c2 text 18,33.8 ""
+r text 18,37.4 ""
+math 25 * 200 = 5000
+math 5000 * 80 = 400000
+math 200 * 40 = 8000
+math 400000 / 8000 = 50
+
+> 200 people live in Reykjavik and 5,000 products are skis: 1 box, 25 boxes.
+quote 200 people live in Reykjavik; 5,000
+show H
+set hl "200 people"
+then show S
+set sl "5,000 ski products"
+
+> Start from the skis. Each ski has about 80 purchases to walk back.
+quote ~80 purchasers each on average
+hide H
+set hl ""
+paint S gold
+then show V
+set vl "purchases"
+then send S V "" gold
+
+> That is 400,000 links, and they lead to buyers from everywhere.
+quote Anchoring on the 5,000-row side
+then show Y
+set yl "buyers"
+then send V Y "" gold
+then fill b1 1
+set c1 "400,000"
+
+> Only now the city filter drops the buyers who live elsewhere.
+quote before the city filter ever runs
+then dim Y[0]
+dim Y[1]
+dim Y[3]
+dim Y[4]
+set yl "in Reykjavik"
+
+> Start again from the 200 people in Reykjavik.
+quote Anchoring on the 200-row side
+hide Y+V+S
+set yl ""
+set vl ""
+set sl ""
+then show H
+set hl "200 people"
+
+> Follow their purchases, about 40 each: 8,000 links.
+quote ~40 purchases each
+show V
+set vl "purchases"
+then send H V "" green
+then fill b2 1/50
+set c2 "8,000"
+
+> Only ski purchases stay. Same answer, 50 times less work.
+quote `400,000 / 8,000 = 50x` more work for the same logical result
+then paint V[1] green
+paint V[3] green
+dim V[0]
+dim V[2]
+dim V[4]
+set vl "skis only"
+set r "from the smaller side: 50 times less work"

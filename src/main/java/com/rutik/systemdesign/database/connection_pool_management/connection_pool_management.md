@@ -503,7 +503,7 @@ flowchart LR
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    hpa(["K8s HPA scales<br/>10 to 100 pods in 30s"]) --> conns["Each pod: minimum-idle=5<br/>adds 500 new connections"]
+    hpa(["K8s HPA scales<br/>10 to 100 pods in 30s"]) --> conns["Each pod: minimum-idle=5<br/>adds 450, 500 in total"]
     conns --> limit{"over PostgreSQL<br/>max_connections=200?"}
     limit -->|"yes"| estfail["Connection<br/>establishment fails"]
     estfail --> health["Pod health<br/>checks fail"]
@@ -515,7 +515,9 @@ flowchart LR
     class estfail,health,restart lossN
 ```
 
-The problem is a feedback loop: an HPA scale-out from 10 to 100 pods adds 500 new connections against a `max_connections=200` ceiling, so connection establishment itself starts failing — which fails pod health checks, which restarts pods, which attempts even more connections, cascading into a full outage.
+<!-- clip new-pods-lock-each-other-out -->
+
+The problem is a feedback loop: an HPA scale-out from 10 to 100 pods adds 450 new connections, 500 in total, against a `max_connections=200` ceiling, so connection establishment itself starts failing — which fails pod health checks, which restarts pods, which attempts even more connections, cascading into a full outage.
 
 ```mermaid
 flowchart LR

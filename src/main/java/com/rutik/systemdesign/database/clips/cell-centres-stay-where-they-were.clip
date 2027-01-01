@@ -1,0 +1,89 @@
+# IVFFlat: what if new data lands where there is no centre?
+writer database-z7
+page database/vector_databases/vector_databases.md
+stage 36 36 10
+example 1 2 3 4 9 points and cells of this drawing
+h text 18,2 "dots are vectors, squares are the centres"
+c1 cells 8,9 blue "_" side=14 tall=14
+c2 cells 8,23 teal "_" side=14 tall=14
+c3 cells 19,23 purple "_" side=14 tall=14
+c4 cells 19,9 orange "_" side=14 tall=14
+o0 dot 5,7 blue
+o1 dot 11,7 blue
+o2 dot 7,12 blue
+o3 dot 5,21 teal
+o4 dot 11,25 teal
+o5 dot 6,26 teal
+o6 dot 16,21 purple
+o7 dot 22,25 purple
+o8 dot 17,26 purple
+o9 dot 16,7 orange
+o10 dot 18,6 orange
+o11 dot 21,12 orange
+n0 dot 27,8 gold hidden
+n1 dot 29,6 gold hidden
+n2 dot 31,9 gold hidden
+n3 dot 28,11 gold hidden
+n4 dot 30,13 gold hidden
+n5 dot 32,14 gold hidden
+n6 dot 27,15 gold hidden
+n7 dot 33,7 gold hidden
+n8 dot 26,14 gold hidden
+q dot 30,10.6 red hidden
+r text 18,30 ""
+s2 text 18,33 ""
+math 3 + 9 = 12
+
+> Building the index picks the centres once. Each vector joins the nearest.
+quote Run K-means on a sample of training vectors to learn `lists` centroids
+set r "4 cells of 3 vectors each"
+
+> Later, new vectors arrive in a region that has no centre.
+quote they are assigned to existing centroids
+then show n0+n1+n2+n3+n4+n5+n6+n7+n8
+set r "9 new vectors"
+
+> The centres do not move. Every new one joins the nearest old cell.
+quote centroids do NOT move
+then paint n0+n1+n2+n3+n4+n5+n6+n7+n8 orange
+set r "orange cell: 3 + 9 = 12"
+
+> A search here compares all 12: it is slower. Over time recall drops too.
+quote recall degrades
+show q
+then send q c4 "nearest" red
+then paint o9 green
+then paint o10 green
+then paint o11 green
+then paint n0 green
+then paint n1 green
+then paint n2 green
+then paint n3 green
+then paint n4 green
+then paint n5 green
+then paint n6 green
+then paint n7 green
+then paint n8 green
+then set s2 "12 comparisons in one cell, green: compared"
+
+> Rebuild the index: the centres are chosen again from the data there is now.
+quote periodically rebuild the index
+hide q
+set s2 ""
+paint o9+o10+o11+n0+n1+n2+n3+n4+n5+n6+n7+n8 orange
+set r "REINDEX: centres move"
+then move c1 8,16
+move c2 19,16
+move c3 29,8
+move c4 30,16
+
+> Each vector joins its nearest new centre. The cells are about equal again.
+quote recompute centroids on the current data distribution
+then paint o0+o1+o2+o3+o4+o5 blue
+paint o6+o7+o8+o9+o10+o11 teal
+paint n0+n1+n2+n3+n7 purple
+paint n4+n5+n6+n8 orange
+set r "cells: 6, 6, 5, 4"
+set s2 "before the rebuild: 12 in one cell"
+math 3 + 3 = 6
+math 2 + 3 = 5

@@ -1,0 +1,133 @@
+# Right to erasure: when is the name really gone?
+writer database-z7
+page database/database_security_and_compliance/database_security_and_compliance.md
+stage 36 36 10
+example 1 2 3 4 5 6 7 10 20 25 30 one backup box for 5 days
+h text 18,2 "name in the user table"
+P user 5,9 blue h=26
+U cells 20,5 red "Ana" side=100 tall=24
+ut text 20,8.4 ""
+bh text 18,13 "7 backups, oldest on the left, one per 5 days"
+o1 cells 3.8,17 red "Ana" side=36 tall=24
+o2 cells 8,17 red "Ana" side=36 tall=24
+o3 cells 12.2,17 red "Ana" side=36 tall=24
+o4 cells 16.4,17 red "Ana" side=36 tall=24
+o5 cells 20.6,17 red "Ana" side=36 tall=24
+o6 cells 24.8,17 red "Ana" side=36 tall=24
+o7 cells 29.0,17 red "Ana" side=36 tall=24
+k1 cells 33.4,17 green hidden "-" side=36 tall=24
+k2 cells 33.4,17 green hidden "-" side=36 tall=24
+k3 cells 33.4,17 green hidden "-" side=36 tall=24
+k4 cells 33.4,17 green hidden "-" side=36 tall=24
+k5 cells 33.4,17 green hidden "-" side=36 tall=24
+k6 cells 33.4,17 green hidden "-" side=36 tall=24
+k7 cells 33.4,17 green hidden "-" side=36 tall=24
+d text 18,21 ""
+r text 18,27 ""
+r2 text 18,30 ""
+math 7 * 5 = 35
+
+> A user asks to be erased. Every kept backup holds the name too.
+quote the row and its PII still exist in the database and in backups
+send P U "erase me" blue
+then paint o1+o2+o3+o4+o5+o6+o7 red
+
+> Marking the row as deleted leaves the name in the table.
+quote Soft delete alone does not satisfy
+set ut "marked deleted, name still there"
+
+> Write over the name. The table is clean now.
+quote destroying the PII itself
+set U[0] "-"
+paint U green
+set ut "overwritten"
+
+> But all the old backups still have it.
+quote the last PITR snapshot holding the old value expires
+set r "table clean, 7 backups with the name"
+
+> Day 5: a new backup comes in and the oldest leaves. None is ever changed.
+quote once the backup retention window
+set d "day 5"
+set r ""
+then show k1
+then hide o1
+then move o2 3.8,17
+move o3 8,17
+move o4 12.2,17
+move o5 16.4,17
+move o6 20.6,17
+move o7 24.8,17
+move k1 29.0,17
+then set r "6 backups with the name"
+
+> Day after day the same: by day 30 only one old backup is left.
+quote once the backup retention window
+set r ""
+set d "day 10"
+then show k2
+then hide o2
+then move o3 3.8,17
+move o4 8,17
+move o5 12.2,17
+move o6 16.4,17
+move o7 20.6,17
+move k1 24.8,17
+move k2 29.0,17
+then
+then show k3
+then hide o3
+then move o4 3.8,17
+move o5 8,17
+move o6 12.2,17
+move o7 16.4,17
+move k1 20.6,17
+move k2 24.8,17
+move k3 29.0,17
+then set d "day 20"
+then show k4
+then hide o4
+then move o5 3.8,17
+move o6 8,17
+move o7 12.2,17
+move k1 16.4,17
+move k2 20.6,17
+move k3 24.8,17
+move k4 29.0,17
+then
+then show k5
+then hide o5
+then move o6 3.8,17
+move o7 8,17
+move k1 12.2,17
+move k2 16.4,17
+move k3 20.6,17
+move k4 24.8,17
+move k5 29.0,17
+then set d "day 30"
+then show k6
+then hide o6
+then move o7 3.8,17
+move k1 8,17
+move k2 12.2,17
+move k3 16.4,17
+move k4 20.6,17
+move k5 24.8,17
+move k6 29.0,17
+then set r "1 backup with the name left"
+
+> Day 35: the last backup with the name is gone. Only now is it erased.
+quote (for example 35 days) elapses
+set d "day 35"
+set r ""
+then show k7
+then hide o7
+then move k1 3.8,17
+move k2 8,17
+move k3 12.2,17
+move k4 16.4,17
+move k5 20.6,17
+move k6 24.8,17
+move k7 29.0,17
+then set r "erasure complete after 35 days"
+set r2 "red: has the name, green: does not"

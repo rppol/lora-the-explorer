@@ -238,6 +238,8 @@ sequenceDiagram
 
 1. **Null Object for a mandatory dependency.** A `NoOpPaymentGateway` wired by mistake in production returns success and the business ships unpaid orders. Mandatory dependencies fail fast with `Objects.requireNonNull` in the constructor.
 
+<!-- clip noop-gateway-ships-unpaid -->
+
 2. **Mutable shared Null Object.** A `NullCart` singleton with a working `add()` collects items from every anonymous session. A shared Null Object must be immutable; `add()` either ignores the call or throws `UnsupportedOperationException`.
 
 3. **Returning `null` from a Null Object method.** `NullCustomer.address()` returning `null` moves the NPE one call deeper. Each returned reference is itself a Null Object or an empty value.

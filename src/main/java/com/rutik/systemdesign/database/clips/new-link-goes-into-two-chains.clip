@@ -1,0 +1,72 @@
+# Neo4j: what does writing one new relationship touch?
+writer database-z7
+page database/graph_databases/graph_databases.md
+stage 36 40 10
+example 1 2 3 4 records and writers of this example
+h text 18,1.2 "aligned format: a node points into its chain"
+A cells 8,11 blue "A" side=70 tall=24
+B cells 28,11 teal "B" side=70 tall=24
+a1 cells 5,23 grey "r1" side=36 tall=24
+b1 cells 31,23 grey "r2" side=36 tall=24
+N cells 18,23 gold hidden "new" side=44 tall=24
+link A a1
+link B b1
+o user 18,5.4 blue hidden h=26
+ot text 18,8.8 ""
+w user 34,5.4 orange hidden h=26
+wt text 34.3,11 ""
+u2 user 26,5.4 orange hidden h=26
+r text 18,30 ""
+s text 18,33 ""
+
+> Each node holds one pointer, to the first record of its own chain.
+quote "first relationship" pointer on both endpoint nodes
+paint a1+b1 grey
+
+> Writer 1 links A and B. That needs one new record.
+quote splicing the new relationship record into each node's existing chain
+show o
+set ot "writer 1"
+then show N
+
+> It goes to the front of A's chain: A points to it, it points to r1.
+quote splicing the new relationship record into each node's existing chain
+unlink A a1
+then link A N
+link N a1
+
+> The same for B: B points to the new record, and it points to r2.
+quote splicing the new relationship record into each node's existing chain
+unlink B b1
+then link B N
+link N b1
+
+> The old first records get a pointer back to it.
+quote doubly-linked relationship pointers
+link a1[0] N[0]
+link b1[0] N[0]
+paint a1+b1 gold
+
+> B is a small node, so writer 1 locks it. Writer 2 must wait.
+quote so writers that add relationships to the same sparse node wait for each other
+send o B "lock" red
+then set B[0] "B locked"
+paint B red
+show w
+then send w B "B?" orange
+then send B w "no" red
+then set wt "waits"
+
+> With 50 or more links B is dense: no exclusive lock, writers go on together.
+quote A dense node (50 or more relationships by default) is not locked exclusively
+hide o
+set ot ""
+set wt ""
+set B[0] "B dense"
+paint B green
+then show u2+o
+then send w B "add" green
+send u2 B "add" green
+send o B "add" green
+set r "small node: writers to it wait"
+set s "dense node: writers go on together"

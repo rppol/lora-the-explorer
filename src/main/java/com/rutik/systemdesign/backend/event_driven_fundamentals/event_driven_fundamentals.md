@@ -584,6 +584,8 @@ A team named their Kafka messages "PlaceOrderEvent" and "SendEmailEvent". These 
 **Pitfall 2 — Fat events with stale data causing ghost writes.**
 A logistics team published ECST events containing full order state including the shipping address. The notification service consumed events asynchronously with up to 30 seconds of lag. In that window, the customer updated the shipping address. The notification service sent a confirmation email with the old address. Fix: for address-critical flows, use notification events and fetch current state, or use optimistic locking with event timestamps to detect staleness.
 
+<!-- clip full-copy-or-only-the-number -->
+
 **Pitfall 3 — Missing correlationId / causationId.**
 An e-commerce platform had a production incident where a payment was charged twice. The investigation required reconstructing which `OrderPlaced` event triggered which `ChargeCard` command. Without correlationId and causationId in the event envelope, the tracing was impossible. The incident took 6 hours to diagnose. Fix: always propagate correlationId from the triggering context; set causationId to the eventId of the parent event.
 

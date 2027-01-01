@@ -1,0 +1,72 @@
+# A to B and B to C are linked. Can A reach C?
+writer devops-z5
+page devops/cloud_networking_and_cdn/cloud_networking_and_cdn.md
+stage 3.6 44 10
+A server 0.9,14 blue h=30 "VPC A"
+B server 2.3,30 blue h=30 "VPC B"
+C server 3.7,14 blue h=30 "VPC C"
+D server 2.3,4 blue hidden h=30 "VPC D"
+H gear 2.3,18 purple hidden h=30 "Transit Gateway"
+c text 2.3,38 ""
+lg text 0.6,43 left "green: got the packet, red: did not pass it on"
+s text 2.3,41 ""
+example 4 networks in the last steps
+math 4 * 3 / 2 = 6
+
+> Three networks. One private link joins A and B, another joins B and C.
+quote direct, private, one-to-one connection between two VPCs
+link A B
+link B C
+
+> A packet from A reaches B, and one from B reaches C.
+quote direct, private, one-to-one connection
+send A B "" green
+then paint B green
+then send B C "" green
+then paint C green
+
+> A sends a packet for C over B. B does not pass it on: it never arrives.
+quote A-B and B-C does not give A-C
+paint B+C blue
+then send A B "" blue
+then paint B red
+set c "for C: B does not forward it"
+
+> A third link, from A to C, helps. Now the packet arrives.
+quote Non-transitive
+set c ""
+paint B blue
+link A C
+then send A C "" green
+then paint C green
+
+> Each new network needs a link to all others: four networks need six links.
+quote full mesh = N(N-1)/2 connections
+show D
+then link D A
+link D C
+link D B
+set c "4 networks: 6 links"
+
+> Start again with a hub. Each network has one link to it.
+quote connects many VPCs, VPNs, and Direct Connect in a hub-and-spoke topology
+set c ""
+paint B+C blue
+unlink A B
+unlink B C
+unlink A C
+unlink D A
+unlink D C
+unlink D B
+then show H
+then link A H
+link B H
+link C H
+link D H
+
+> The hub passes packets on, so A reaches C with one link each.
+quote Yes (via TGW)
+send A H "" blue
+then send H C "" green
+then paint C green
+then set c "4 networks: 4 links, not 6"

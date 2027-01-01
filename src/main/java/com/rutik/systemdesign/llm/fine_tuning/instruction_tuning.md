@@ -321,6 +321,8 @@ from that window, all of them silent:
      Fix: a pad_token_id distinct from eos_token_id.
 ```
 
+<!-- clip pad-id-mask-eats-the-only-stop-token -->
+
 And a fourth failure that is not a training bug at all: at inference the terminator must be in
 `model.generation_config.eos_token_id`. Llama-3-Instruct ships a **list**, `[128001, 128009]`,
 precisely because the model emits `<|eot_id|>` rather than `<|end_of_text|>`; a serving stack

@@ -1,0 +1,87 @@
+# Aggregation: many likes become one write
+writer hld-z4
+page hld/scaling_reads_and_writes/scaling_reads_and_writes.md
+stage 36 31 10
+U users 16,4.4 blue h=32
+ut text 7.5,3.2 "50,000 likes a second"
+h text 24.5,3.2 "on 2,000 posts"
+D database 16,26 purple h=32
+dt text 8,26 "database"
+p cells 16,17 grey "post1 post2 post3" side=54 tall=28
+pl text 30.5,17 "3 of 2,000"
+c cells 16,10 gold hidden "0 0 0" side=54 tall=28
+cl text 31.5,10 hidden "counters"
+e0 dot 16,4.4 blue hidden
+e1 dot 16,4.4 blue hidden
+e2 dot 16,4.4 blue hidden
+e3 dot 16,4.4 blue hidden
+e4 dot 16,4.4 blue hidden
+w value 27,26 green hidden "2,000 writes a second"
+z text 16,30 ""
+example 0 the counters start at zero
+example 1 2 3 three of the posts
+math 50000 / 2000 = 25
+
+> People press like. With one write for each like, that is 50,000 writes a second.
+quote one database write per like; 50,000 writes/s on 2,000 hot posts
+send U p[0] "like" blue
+then send U p[1] blue
+send U p[2] blue
+then send p[0] D
+send p[1] D
+send p[2] D
+
+> Likes on one post wait in line for the same row. The line is the bottleneck.
+quote the lock queue, not the disk, becomes the bottleneck
+show e0
+then move e0 16,14.4
+then show e1
+move e1 16,11.6
+show e2
+move e2 16,8.8
+then paint p[1] red
+set z "waiting for one row"
+paint z red
+
+> Start again: a counter in memory for each post. A like adds 1, no write yet.
+quote aggregate in the consumer, flush one delta per key per second
+hide e0+e1+e2
+set z ""
+paint z grey
+paint p[1] grey
+then show c+cl
+send U c[0] blue
+then set c[0] "1"
+send U c[1] blue
+then set c[1] "1"
+
+> For one second the likes only add up in the counters.
+quote flush one delta per key per second
+send U c[0] blue
+send U c[1] blue
+send U c[2] blue
+then set c[0] "25"
+set c[1] "25"
+set c[2] "25"
+set z "about 25 for each post"
+
+> Then one write for each post adds its sum: likes + 25.
+quote UPDATE posts SET likes = likes + %s WHERE id = %s
+quote batched into one transaction
+set z ""
+send c[0] p[0] "+25" gold
+send c[1] p[1] "+25" gold
+send c[2] p[2] "+25" gold
+then paint p[0..2] green
+then send p[0] D
+send p[1] D
+send p[2] D
+
+> The counters go to 0 and the next second starts. At most 2,000 writes a second.
+quote 50,000 writes/s on 2,000 posts become at most 2,000 writes/s
+set c[0] "0"
+set c[1] "0"
+set c[2] "0"
+then show w
+then set z "not 50,000: at most 2,000"
+paint z green

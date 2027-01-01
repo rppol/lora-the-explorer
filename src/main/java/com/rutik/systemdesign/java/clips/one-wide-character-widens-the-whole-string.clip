@@ -1,0 +1,78 @@
+# One euro sign in a Java string: why do all the letters grow?
+writer java-z6
+page java/strings_and_text/strings_and_text.md
+stage 3.6 36 10
+example 1 2 bytes for each character in the two layouts
+example 10 11 22 characters and bytes of the two strings in the code
+example 16 8 characters in one 16-byte vector look
+A cells 2.3,6 blue "u s e r - a g e n t" side=24 tall=28 "Latin-1: 1 byte each"
+H cells 2.3,16 grey hidden "_ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _" side=24 tall=26 "UTF-16: 2 bytes each"
+e cells 3.9,11 gold hidden "€" side=24 tall=26
+c0 cells A[0] blue hidden "u" side=22 tall=22
+c1 cells A[1] blue hidden "s" side=22 tall=22
+c2 cells A[2] blue hidden "e" side=22 tall=22
+c3 cells A[3] blue hidden "r" side=22 tall=22
+c4 cells A[4] blue hidden "-" side=22 tall=22
+c5 cells A[5] blue hidden "a" side=22 tall=22
+c6 cells A[6] blue hidden "g" side=22 tall=22
+c7 cells A[7] blue hidden "e" side=22 tall=22
+c8 cells A[8] blue hidden "n" side=22 tall=22
+c9 cells A[9] blue hidden "t" side=22 tall=22
+B bar 2.1,24 blue w=160 10/22 "bytes" "10"
+s1 text 2.3,28 ""
+s2 text 2.3,31 ""
+
+> A plain text such as user-agent uses one byte for each of its 10 characters.
+quote // coder == LATIN1, 10 bytes, vectorized path
+set s1 "one 16-byte look holds all 10"
+
+> Now the text ends in a euro sign. It does not fit in one byte.
+quote one euro sign (U+20AC) -> coder == UTF16, 22 bytes
+set s1 ""
+show e
+then paint e[0] red
+
+> So Java builds it with an array of two bytes for every character.
+quote a non-Latin-1 character switches the backing array to UTF-16
+show H
+
+> Each letter moves over and gets a second byte, empty for a plain letter.
+quote The payload uses two bytes per UTF-16 code unit.
+then show c0
+then move c0 H[0,0]
+then show c1
+then move c1 H[0,1]
+then show c2
+then move c2 H[0,2]
+then show c3
+then move c3 H[0,3]
+then show c4
+then move c4 H[0,4]
+then show c5
+then move c5 H[0,5]
+then show c6
+then move c6 H[0,6]
+then show c7
+then move c7 H[0,7]
+then show c8
+then move c8 H[0,8]
+then show c9
+then move c9 H[0,9]
+fill B 20/22
+set B "20"
+
+> The euro sign takes both bytes of the last place: 22 bytes instead of 10.
+quote one euro sign (U+20AC) -> coder == UTF16, 22 bytes
+paint e[0] gold
+move e H[0,10]
+then paint H[1,10] gold
+fill B 1
+set B "22"
+hide A
+
+> And one 16-byte look now holds only 8 characters, not 16.
+quote operations such as `indexOf` use the UTF-16 path
+quote twice as many characters fit in a vector
+then paint c0[0]+c1[0]+c2[0]+c3[0]+c4[0]+c5[0]+c6[0]+c7[0] green
+then set s1 "one look: 16 bytes = 8 characters"
+set s2 "one euro sign makes every letter pay two bytes"

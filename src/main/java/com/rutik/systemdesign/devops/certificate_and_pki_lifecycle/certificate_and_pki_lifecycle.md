@@ -548,6 +548,8 @@ Two operational facts make the csi-driver variants different from a plain `Certi
 
 csi-driver's `renew-before` defaults to **a third of the requested duration**, so a 24-hour certificate renews at hour 16. If 5,000 Pods start in one rollout they all renew in one burst 16 hours later; deployment cadence is your only jitter, and the issuer must be sized for the burst, not the average.
 
+<!-- clip rollout-renews-them-all-together -->
+
 SPIFFE ID design, attestation and federation are in [workload_identity_and_federation](../kubernetes_security/workload_identity_and_federation.md); the credential-free Vault side is in [workload_identity_and_the_end_of_stored_secrets](../../technologies/hashicorp_vault/workload_identity_and_the_end_of_stored_secrets.md); the Istio `PERMISSIVE` to `STRICT` runbook is in [service_mesh_and_service_discovery](../../backend/service_mesh_and_service_discovery/service_mesh_and_service_discovery.md).
 
 ### 6.9 Kubernetes control-plane certificates
@@ -768,6 +770,8 @@ kubectl delete secret shop-tls -n edge
 # FIX: ask cert-manager to reissue, and never put the Certificate in a namespace you recreate.
 cmctl renew shop-tls -n edge
 ```
+
+<!-- clip sixth-reissue-is-refused -->
 
 **Pitfall 3 - Per-tenant or per-PR certificates under one registered domain.** 60 new hostnames a day is 420 a week against a limit of 50.
 

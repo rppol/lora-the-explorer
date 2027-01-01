@@ -1,0 +1,97 @@
+# An in-memory fake keeps order that the database never promised
+writer lld-z4
+page lld/solid_principles/solid_principles.md
+stage 3.6 46 10
+fn text 1.45,2.5 "fake: a list in memory"
+dn text 3.15,2.5 "PostgreSQL table"
+f cells 1.45,8 blue "_ _ _" side=44 tall=36
+d cells 3.15,8 teal "_ _ _" side=44 tall=36
+rep cells 2.3,32 grey "_ _ _" side=60 tall=36 "the report"
+v cells 2.3,39 grey hidden "_" side=240 tall=34
+n text 2.3,44 ""
+fa value f[0] blue hidden "A"
+fb value f[1] blue hidden "B"
+fc value f[2] blue hidden "C"
+da value d[0] teal hidden "A"
+db value d[1] teal hidden "B"
+dc value d[2] teal hidden "C"
+ra value rep[0] blue hidden "A"
+rb value rep[1] blue hidden "B"
+rc value rep[2] blue hidden "C"
+xa value rep[1] red hidden "B"
+example 3 rows and the order B C A that a plan can give
+
+> Rows A, B, C are saved: in a test, to a fake. In production, to a real table.
+quote An in-memory repository returns rows in insertion order
+show fa+fb+fc
+show da+db+dc
+
+> The report test asks the fake. A, B, C come out in order: green.
+quote so a report test passes
+send f rep "rows" blue
+then show ra+rb+rc
+then show v
+set v "test passes"
+paint v green
+
+> In production the query has no ORDER BY. Rows come as the plan reads them.
+quote The JPA repository runs a query with no `ORDER BY`
+quote PostgreSQL returns rows in whatever order the plan produces
+hide ra+rb+rc
+set v ""
+paint v grey
+set n "SELECT ... with no ORDER BY"
+then send d rep "rows" teal
+then set rep[0] "B"
+set rep[1] "C"
+set rep[2] "A"
+
+> So the report comes out shuffled, and only in production.
+quote The report is shuffled in production only.
+paint rep red
+set v "report in production: wrong"
+paint v red
+
+> Start again: one test asks the fake and the real table. Here the real one fails.
+quote one contract test suite that runs against both the fake and the real repository
+set rep[0] ""
+set rep[1] ""
+set rep[2] ""
+paint rep grey
+set n "contract test: same test, both stores"
+set v ""
+paint v grey
+then send f rep "rows" blue
+then set rep[0] "A"
+set rep[1] "B"
+set rep[2] "C"
+then set v "fake passes"
+paint v green
+then set rep[0] ""
+set rep[1] ""
+set rep[2] ""
+then send d rep "rows" teal
+then set rep[0] "B"
+set rep[1] "C"
+set rep[2] "A"
+then set v "real table fails"
+paint v red
+paint rep red
+
+> One fix: add ORDER BY to the query. Then both give A, B, C.
+quote a query with no `ORDER BY`
+set rep[0] ""
+set rep[1] ""
+set rep[2] ""
+paint rep grey
+set v ""
+paint v grey
+set n "SELECT ... ORDER BY name"
+then send f rep "" blue
+send d rep "rows" teal
+then set rep[0] "A"
+set rep[1] "B"
+set rep[2] "C"
+paint rep green
+then set v "both stores pass"
+paint v green

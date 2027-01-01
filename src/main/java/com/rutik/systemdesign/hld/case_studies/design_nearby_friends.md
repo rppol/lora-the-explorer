@@ -285,6 +285,8 @@ public final class AdaptiveLocationScheduler {
 }
 ```
 
+<!-- clip phone-asks-less-when-still -->
+
 ### (c) Pub/Sub Fan-Out — the One-to-K Delivery §2 Sizes For
 
 The publish call in §4.b does not know or care how many subscribers exist on `loc:{userId}` — that is precisely what makes Pub/Sub the right primitive here rather than, say, a database write each recipient polls: **fan-out cost is paid once, by the broker, proportional to actual online friend-count (§2's ~6 average), not by the publisher iterating a list.**

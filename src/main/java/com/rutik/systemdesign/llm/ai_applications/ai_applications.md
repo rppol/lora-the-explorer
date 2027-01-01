@@ -952,6 +952,8 @@ An alternative architecture using only RAG over a clause risk taxonomy (without 
 
 In this example, a hospital updates its clinical RAG index weekly. A drug interaction warning goes out on Monday. The index receives it on Sunday, six calendar days later. During the week, the assistant correctly retrieved older guidance that did not include the new interaction warning, and three physicians received recommendations that omitted the critical interaction. Detection came from a physician reporting a near-miss, not from monitoring.
 
+<!-- clip weekly-index-misses-the-new-warning -->
+
 ```python
 # BROKEN: weekly batch re-indexing with no freshness metadata or staleness alerts
 def index_knowledge_base(articles: list[dict]) -> None:

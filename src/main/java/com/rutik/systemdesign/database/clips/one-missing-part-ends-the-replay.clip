@@ -1,0 +1,123 @@
+# One log part is missing. What can a restore still get back?
+writer database-z6
+page database/backup_recovery_and_disaster_recovery/backup_recovery_and_disaster_recovery.md
+stage 36 33 10
+example 1 2 3 4 5 6 the numbers of the log parts in this drawing
+P server 5,3 blue h=28 beside ""
+pt text 5,5.6 "database"
+S server 31,3 purple h=28 beside ""
+st text 31,5.6 "store"
+at text 18,3 ""
+lt text 18,10.6 "in the store: log parts and one base backup"
+L cells 16,13 grey "_ _ _ _ _ _" side=30 tall=24
+bk cells 32.5,13 purple "base" side=36 tall=24
+p1 cells 5,8.4 blue hidden "1" side=26 tall=20
+p2 cells 5,8.4 blue hidden "2" side=26 tall=20
+p3 cells 5,8.4 blue hidden "3" side=26 tall=20
+p4 cells 5,8.4 blue hidden "4" side=26 tall=20
+p5 cells 5,8.4 blue hidden "5" side=26 tall=20
+p6 cells 5,8.4 blue hidden "6" side=26 tall=20
+N server 3.5,23 green hidden h=28 beside ""
+nt text 4,26 ""
+R cells 18,23 grey hidden "_ _ _ _ _ _" side=30 tall=24
+rt text 18,26 ""
+c1 cells 16,13 green hidden "1" side=26 tall=20
+c2 cells 16,13 green hidden "2" side=26 tall=20
+c3 cells 16,13 green hidden "3" side=26 tall=20
+b2 cells 32.5,13 purple hidden "base" side=36 tall=24
+q dot 18,18 gold hidden
+r text 18,29 ""
+lg text 18,31.6 "blue: stored, green: played, red: lost"
+
+> The database sends each finished log part to the store: 1, 2, 3.
+quote PostgreSQL retries a failed `archive_command` and keeps the segment
+send P S
+show p1
+then move p1 L[0]
+then hide p1
+set L[0] "1"
+paint L[0] blue
+then show p2
+then move p2 L[1]
+then hide p2
+set L[1] "2"
+paint L[1] blue
+then show p3
+then move p3 L[2]
+then hide p3
+set L[2] "3"
+paint L[2] blue
+
+> Part 4 never arrives, yet the archive command reports success. Nobody looks.
+quote a PITR gap comes from a command that reports success without storing it
+show p4
+then move p4 14,8.4
+then paint p4 red
+then set at "command: success"
+
+> Parts 5 and 6 arrive, so all looks well.
+quote a silent failure means PITR coverage is broken
+set at ""
+hide p4
+show p5
+then move p5 L[4]
+then hide p5
+set L[4] "5"
+paint L[4] blue
+then show p6
+then move p6 L[5]
+then hide p6
+set L[5] "6"
+paint L[5] blue
+expect 5 L blue
+
+> The disk of the database dies. Only the store is left.
+quote restores the latest base backup, replays archived WAL
+fail P
+set pt "disk dead"
+dim P
+
+> A new server takes the base backup, then plays parts 1, 2, 3 in order.
+quote restores the latest base backup, replays archived WAL
+show N
+set nt "new server"
+show R
+show b2
+then move b2 3.5,19
+then show c1
+then move c1 R[0]
+then hide c1
+set R[0] "1"
+paint R[0] green
+then show c2
+move c2 L[1]
+then move c2 R[1]
+then hide c2
+set R[1] "2"
+paint R[1] green
+then show c3
+move c3 L[2]
+then move c3 R[2]
+then hide c3
+set R[2] "3"
+paint R[2] green
+set rt "played: 1, 2, 3"
+
+> Next it needs part 4. The store has no part 4, so the replay stops here.
+quote a PITR gap comes from a command that reports success without storing it
+show q
+then move q L[3]
+then paint L[3] red
+then move q R[3]
+then paint R[3] red
+then set r "no part 4: replay stops"
+
+> Parts 5 and 6 are there, but no use. All changes from part 4 on are lost.
+quote Return zero only after the file is stored
+hide q
+paint L[4] red
+paint L[5] red
+then paint R[4] red
+paint R[5] red
+set r "lost: from part 4 on, only 1 to 3 come back"
+set lg "blue: stored, green: played, red: no use or lost"

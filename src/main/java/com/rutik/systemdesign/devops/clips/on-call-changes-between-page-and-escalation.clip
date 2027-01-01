@@ -1,0 +1,90 @@
+# Who is paged when the shift changes mid-alert?
+writer devops-z2
+page devops/case_studies/design_incident_response_system.md
+stage 3.6 42 10
+k clock 1,5 gold h=30 "timer"
+kt text 1,11 "0 min"
+e gear 2.3,5 purple h=30 "engine"
+F cells 3.35,5 grey "_" side=100 tall=32 below "engine note"
+S cells 3.6,15 grey "_" side=70 tall=32 below "schedule"
+a value 3.6,15 blue "Ana"
+b value 3.6,21 blue hidden "Ben"
+L user 1,30 blue h=30 "level 1"
+A user 2.3,30 blue h=30 "Ana"
+B user 3.55,30 grey h=30 "Ben"
+as text 2.3,34.4 "awake"
+bs text 3.55,34.4 "asleep"
+n text 2.3,37 ""
+o text 2.3,40 ""
+example 1 2 the two escalation levels
+example 0 the count at the start of the drawing
+
+> An alert comes. The engine notes "next: Ana" and pages level 1.
+quote resolved the on-call target at page creation time
+send S F "Ana" blue
+then set F[0] "next: Ana"
+then send e L "page" red
+then paint L gold
+
+> After 4 minutes the shift ends. In the schedule Ana leaves and Ben comes.
+quote the rotation handed off 4 minutes later
+set kt "0 min"
+then count kt 0..4 "# min"
+then move a 3.6,21
+then hide a
+show b
+then move b 3.6,15
+set as "asleep"
+set bs "awake"
+paint A grey
+paint B blue
+
+> Level 1 does not answer, and the 5 minute timer rings.
+quote default 5 min
+count kt 4..5 "# min"
+then send k e "ring" gold
+
+> The engine reads its old note and pages Ana, who sleeps. 11 minutes lost.
+quote The L2 escalation paged the previous on-call (now asleep), delaying response by 11 minutes on a SEV1
+send F e "Ana" red
+then send e A "page" red
+then paint A red
+set n "11 minutes lost"
+
+> Go back. Now the note holds no name, only "level 2".
+quote resolve on-call at each escalation step
+set n ""
+paint A blue
+paint B grey
+set as "awake"
+set bs "asleep"
+paint L gold
+set kt "0 min"
+hide b
+move a 3.6,15
+then show a
+then set F[0] "next: level 2"
+
+> The shift changes, the timer rings, and the engine asks the schedule now.
+quote Resolve on-call FRESH
+count kt 0..4 "# min"
+then move a 3.6,21
+then hide a
+show b
+then move b 3.6,15
+set as "asleep"
+set bs "awake"
+paint A grey
+paint B blue
+then count kt 4..5 "# min"
+then send k e "ring" gold
+then send e S "who now?" blue
+then send S e "Ben" blue
+
+> The page goes to Ben, who is awake.
+quote Resolve on-call FRESH (handoff may have happened since the page was created)
+send e B "page" red
+then paint B green
+set n "Ben has it. With the old note: Ana, asleep"
+set o "look up the name when the timer rings"
+expect 1 B green

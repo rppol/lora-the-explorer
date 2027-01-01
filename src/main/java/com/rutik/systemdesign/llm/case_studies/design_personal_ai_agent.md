@@ -615,11 +615,15 @@ Approval fatigue is the real adversary, so the card shows only what differs from
 
 **4. Revocation at three levels, plus token death.** *Pause* flips a per-user kill flag the actor checks first. *Revoke connector* calls the provider's revocation endpoint (RFC 7009) and increments `grant_epoch`, so any already-minted 5-minute token fails the `check_delegated` epoch test. *Erase* is section 4d. Provider tokens also die on their own, and the system must treat that as a normal state: a Google refresh token stops working if the user revokes it, if it has not been used for six months, if the user changes their password and the token holds Gmail scopes, if the account exceeds 100 live refresh tokens for one client (the oldest is invalidated silently), or if an admin restricts the scope. An app in "Testing" status gets a 7-day refresh token. The connector health machine is `healthy -> needs_reauth -> paused`: notify once, stop acting, never fall back to cached data.
 
+<!-- clip epoch-bump-kills-minted-tokens -->
+
 ### 4f. Prompt-Injection Defense for Inbound Content: Capabilities Over Classifiers
 
 The module explains the reader and actor split, the Rule of Two and CaMeL. This file applies them at fleet scale and adds the one defense that only a fleet has.
 
 **Capability labels (CaMeL-shaped).** Every value that reaches a tool call carries the set of sources it came from. The policy checks *provenance*, not the model's intent. A recipient address that originated in an external email body can never be the destination of a send, however persuasive the email.
+
+<!-- clip address-from-the-mail-cannot-be-a-recipient -->
 
 ```python
 from __future__ import annotations
@@ -663,6 +667,8 @@ ok, why = check_send([V("billing@evil.example", frozenset({"external_email"}))],
 ```
 
 **The fleet-only defense: campaign detection.** A single user's agent cannot tell that the strange email is one of 50,000 identical ones. The fleet can. Hash a normalized form of each external body (strip numbers, greeting names and URLs to placeholders), count distinct recipients per hash in a sliding hour, and when one hash reaches a threshold (say 200 distinct users), quarantine that content for every user: no run, no memory write, a held digest line.
+
+<!-- clip same-mail-in-200-inboxes-is-held-for-all -->
 
 ```python
 import hashlib

@@ -476,6 +476,8 @@ flowchart LR
     class ret frozen
 ```
 
+<!-- clip backups-still-know-the-name -->
+
 Options 1 and 2 both preserve referential integrity while destroying the PII itself; either way, erasure is only complete once the backup retention window (for example 35 days) elapses and the last PITR snapshot holding the old value expires.
 
 ```sql

@@ -1,0 +1,78 @@
+# Read receipts: why one row per person beats one per message
+writer database-z7
+page database/case_studies/design_chat_message_store/design_chat_message_store.md
+stage 36 38 10
+example 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 20 messages and rows of this drawing
+h text 18,2 "messages of one chat, in order"
+M cells 19,5 blue "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=19 tall=22
+m1 dot 3,10.5 blue hidden
+n1 text 0.5,10.5 left hidden "p1"
+m2 dot 3,12.3 teal hidden
+n2 text 0.5,12.3 left hidden "p2"
+m3 dot 3,14.1 orange hidden
+n3 text 0.5,14.1 left hidden "p3"
+m4 dot 3,15.9 purple hidden
+n4 text 0.5,15.9 left hidden "p4"
+T cells 18,25 grey "_ _ _ _|_ _ _ _|_ _ _ _|_ _ _ _|_ _ _ _" side=30 tall=14
+tt text 18,31 "rows in the table"
+r text 18,34 ""
+s text 18,36.5 ""
+math 4 * 5 = 20
+
+> Four people share a chat. A message comes: a naive design writes four rows.
+quote Avg conversation size (participants)            : 4 (mix of 1:1 and small groups)
+quote inserts one read-receipt row per
+set M[0] "1"
+then paint T[0..3] gold
+set r "1 message: 4 rows"
+expect 4 T gold
+
+> Five messages: 20 rows. At full scale that is 3.2 billion rows a day.
+quote 3.2 billion receipt rows a day
+set M[1] "2"
+then paint T[4..7] gold
+then set M[2] "3"
+then paint T[8..11] gold
+then set M[3] "4"
+then paint T[12..15] gold
+then set M[4] "5"
+then paint T[16..19] gold
+set r "5 messages: 20 rows, and growing"
+set s "full scale: 3.2 billion rows a day"
+expect 20 T gold
+
+> Numbers only go up, so keep just one mark per person: "read up to here".
+quote **high-water-mark cursor**: one row per
+hide T
+set tt "table: 4 rows, one per person"
+set r "start: each has read message 1"
+set s ""
+then show m1+m2+m3+m4+n1+n2+n3+n4
+
+> Person 1 reads up to message 5. Only one mark moves; one row is updated.
+quote *updated* (not inserted) on read
+then move m1 12.1,10.5
+then set r "p1: read up to 5"
+
+> Ten more messages arrive, 15 in all. There are still just four marks.
+quote NOT with users x messages
+set M[5] "6"
+set M[6] "7"
+set M[7] "8"
+then set M[8] "9"
+set M[9] "10"
+set M[10] "11"
+then set M[11] "12"
+set M[12] "13"
+set M[13] "14"
+set M[14] "15"
+set tt "table: still 4 rows"
+
+> The others read too. Who has read message 7? Each mark at 7 or later.
+quote last_read_message_id >= 91042
+then move m2 21.3,12.3
+move m3 9.8,14.1
+move m4 35.1,15.9
+then paint M[6] gold
+set r "read 7: p2 and p4. one comparison each"
+set s "before: 20 rows for 5 messages"

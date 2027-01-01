@@ -565,6 +565,8 @@ def likely_mislabels(oof_probs: np.ndarray, given: np.ndarray) -> np.ndarray:
 
 The two annotators agree on 8 of 10 items (0.80), but both label class 0 four times out of ten and classes 1 and 2 three times each, so chance agreement is `0.4^2 + 0.3^2 + 0.3^2 = 0.34` and kappa is `(0.80 - 0.34) / (1 - 0.34) = 0.70` — exactly the bar this pipeline requires before labels are used for fine-tuning (§11). The mislabel check does not relabel anything; it produces a short, ranked list for a senior annotator. On a 50k-example set, a few hundred to a few thousand suspects is typical, and reviewing them is far cheaper than labelling 10,000 new examples.
 
+<!-- clip held-out-model-points-at-the-bad-label -->
+
 ### 4.7 Weak Supervision — labels from heuristics you already have
 
 When a new category arrives with zero labels, an organisation usually already has signals that partly identify it: keyword rules from the old routing system, an existing model for a related task, a lookup table of product codes. Weak supervision turns each into a **labeling function** that votes or abstains, combines the votes, and trains the real classifier on the result.

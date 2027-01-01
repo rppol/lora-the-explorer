@@ -479,6 +479,8 @@ maxRunners: 70
 # plus: a slim runner image, pinned by digest and pre-pulled on the runner node pool
 ```
 
+<!-- clip queue-time-hides-outside-the-job -->
+
 ---
 
 ## 11. Technologies & Tools
@@ -573,7 +575,9 @@ Pin every consumer to an explicit library version instead of tracking the defaul
 
 **Q: Why is `pull_request_target` risky for fork-PR workflows, and how does plain `pull_request` avoid the risk?**
 **Short:** `pull_request_target` runs with the base repo's secrets even for untrusted fork PRs, while plain `pull_request` runs with a read-only token and no secret access.
-`pull_request_target` runs in the context of the base repository with full access to its secrets and a write-scoped token, even though it's triggered by an untrusted fork. If that workflow checks out and executes the fork's code (a common pattern for "build the PR"), the fork's author can smuggle in a script that reads and exfiltrates those secrets — a well-known supply-chain hole. Plain `pull_request` from a fork instead runs with a read-only `GITHUB_TOKEN` and no access to repository secrets at all, so even a malicious fork's build script has nothing sensitive to steal. If a workflow genuinely needs secrets on fork PRs, keep the checkout of untrusted code and the secret-bearing steps in separate jobs, gated by required approval.
+`pull_request_target` runs in the context of the base repository with full access to its secrets and a write-scoped token, even though it's triggered by an untrusted fork. If that workflow checks out and executes the fork's code (a common pattern for "build the PR"), the fork's author can smuggle in a script that reads and exfiltrates those secrets — a well-known supply-chain hole. Since July 20, 2026, `actions/checkout` (v7, and v6.1, v5.1, v4.4, v3.7 and v2.8) refuses by default to check out fork PR code under `pull_request_target` unless the step sets `allow-unsafe-pr-checkout`; a pin to an older patch or SHA does not have the block, and a `git fetch` or `gh pr checkout` in a `run` step is not blocked. Plain `pull_request` from a fork instead runs with a read-only `GITHUB_TOKEN` and no access to repository secrets at all, so even a malicious fork's build script has nothing sensitive to steal. If a workflow genuinely needs secrets on fork PRs, keep the checkout of untrusted code and the secret-bearing steps in separate jobs, gated by required approval.
+
+<!-- clip fork-code-runs-with-base-secrets -->
 
 **Q: Your CI runs every job in a fresh, ephemeral Kubernetes Pod. Is that enough isolation for fork pull requests?**
 **Short:** No; an ephemeral Pod gives a clean filesystem but shares the node's kernel, so untrusted code needs a VM per job or a sandboxed runtime such as gVisor or Kata.

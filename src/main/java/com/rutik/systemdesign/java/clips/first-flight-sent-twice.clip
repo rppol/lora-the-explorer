@@ -1,0 +1,88 @@
+# TLS 1.3 early data: how does one payment happen twice?
+writer java-z6
+page java/security_and_cryptography/security_and_cryptography.md
+stage 3.6 37 10
+example 1 2 the payments and the proxy numbers in this drawing
+example 0 nothing is paid at the start
+example 1.3 the TLS version of the section
+C app-window 0.9,4 blue h=28 "client" ""
+A server 2.3,4 blue h=28 "proxy 1" ""
+V server 3.7,4 blue h=28 "service" ""
+Z user 0.9,24 red h=28 "attacker" ""
+B server 2.3,24 blue h=28 "proxy 2" ""
+n value 3.7,15 "paid: 0"
+m cells 0.9,9 blue hidden "pay" side=54 tall=26
+c cells 2.3,9 red hidden "copy" side=54 tall=26
+f cells 2.3,9 blue hidden "pay" side=54 tall=26
+g cells 2.3,18 blue hidden "pay" side=54 tall=26
+r cells 3.7,9 orange hidden "425" side=54 tall=26
+m2 cells 0.9,9 blue hidden "pay" side=54 tall=26
+r2 cells 3.7,9 orange hidden "425" side=54 tall=26
+s1 text 2.3,31 ""
+s2 text 2.3,34 ""
+
+> A returning client sends its hello and "pay" in the very first message.
+quote lets the client send application data in its first flight
+show m
+then move m 2.3,9
+
+> Someone on the line copies the closed message. He cannot read it.
+quote an attacker who records the first flight can send it again
+show c
+then move c 0.9,18
+
+> Proxy 1 opens the message and passes it on, and the service pays.
+quote the proxy forwards the replayed request over a normal connection
+hide m
+show f
+then move f 3.7,9
+then set n "paid: 1"
+hide f
+
+> The attacker sends the copy to proxy 2, which has never seen it.
+quote another server instance, or a server without a replay check, accepts it again
+move c 2.3,18
+
+> It opens too: the server adds nothing random to the key of early data.
+quote The server's random value plays no part in that key
+hide c
+show g
+
+> Proxy 2 passes it on, and the service pays a second time.
+quote accepts it again
+move g 3.7,9
+then set n "paid: 2"
+paint n red
+hide g
+
+> Start again. The proxy marks early requests, and the service answers 425.
+quote Such proxies mark these requests with the `Early-Data: 1` header
+set n "paid: 0"
+paint n blue
+move m 0.9,9
+then show m
+then move m 2.3,9
+then set m[0] "early"
+then move m 3.7,9
+then hide m
+then show r
+then move r 0.9,9
+
+> After the handshake the client sends "pay" again, and it is paid once.
+quote the service must answer `425 Too Early` for any non-idempotent request
+example 425 the status code that the page names
+hide r
+show m2
+then move m2 2.3,9
+then move m2 3.7,9
+then set n "paid: 1"
+hide m2
+then move c 0.9,18
+then show c
+then move c 2.3,18
+then move c 3.7,9
+then hide c
+show r2
+then move r2 0.9,18
+then set s1 "a copy of the early message gets 425 too"
+set s2 "without the check: one click, paid twice"

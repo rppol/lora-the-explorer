@@ -1,0 +1,70 @@
+# Notification retry: a claimed key does not stop a second send
+writer lld-z6
+page lld/system_design_problems/NotificationService.md
+stage 3.6 34 10
+a server 0.92,11.5 grey h=36 "app" ""
+s server 2.3,11.5 blue h=36 "sender" ""
+p server 3.66,11.5 purple h=36 "provider" ""
+f phone 3.66,24.5 teal h=36 "phone" ""
+rg text 3.66,29.7 "rings: 0"
+kl text 2.3,20.1 "claimed keys"
+K cells 2.3,23.1 grey "_" side=56 tall=30
+P cells 3.58,4.5 grey hidden "_" side=56 tall=30 "provider keys"
+n text 2,32.5 ""
+example 1 2 try numbers and the phone ring count
+example 0 rings before anything is sent
+example 1 the example key k1
+
+> The app submits a message with key k1. The sender claims the key, then loops.
+quote claimed once before the retry loop
+send a s "send, k1"
+then set K[0] "k1"
+paint K[0] gold
+
+> The app submits it again. The key is claimed, so the sender drops it.
+quote Suppresses repeated submissions to this dispatcher
+send a s "send, k1"
+then paint K[0] green
+set n "duplicate submit: dropped"
+
+> Try 1: the provider takes the message, and the phone rings.
+quote the provider may have already accepted it
+set n ""
+paint K[0] gold
+send s p "try 1"
+then send p f
+then set rg "rings: 1"
+
+> The provider's answer gets lost on the way back.
+quote a blind retry after the second kind is a duplicate OTP
+send p s "ok" lost
+
+> The loop never checks the list again. It sends again: a second ring.
+quote An internal retry can still duplicate an accepted send
+send s p "try 2" red
+then send p f red
+then set rg "rings: 2"
+paint rg red
+set n "one key, two messages"
+paint n red
+
+> Start again, with a provider that also keeps keys. Try 1 rings, answer lost.
+quote a retry after a lost acknowledgement needs a provider that honors the same key
+set n ""
+set rg "rings: 0"
+paint rg grey
+show P
+send s p "try 1, k1"
+then set P[0] "k1"
+paint P[0] gold
+send p f
+then set rg "rings: 1"
+then send p s "ok" lost
+
+> Try 2 carries k1 too. The provider knows it, and answers without a new ring.
+quote A retry inside the send loop after a lost acknowledgement also needs a provider that honors the same key
+send s p "try 2, k1"
+then paint P[0] green
+then send p s "ok" green
+set n "provider key: 1 ring, before: 2"
+paint n green

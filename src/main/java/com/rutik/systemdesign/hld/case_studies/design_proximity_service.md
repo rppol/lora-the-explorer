@@ -820,6 +820,8 @@ managed there" or "Elasticsearch because we need feature X", not "Elasticsearch/
 
 **Fixed**: Split the single cache into the two-tier structure described in §4.5: an **Attributes Cache** (name, address, category, regular weekly hours — TTL hours, since these genuinely don't change overnight) and a separate **Status Cache** (the computed `open_now` flag and any temporary-closure override — TTL 30-60 seconds). Critically, the fix also added **active invalidation**: when a business owner (or the chain's central system) toggles a "temporarily closed" flag, that write triggers an immediate pub/sub invalidation of the Status Cache entry for that business (the `onStatusToggle` method in §4.5's `OpenNowStatusResolver`), rather than waiting for any TTL to expire. The combination — a short TTL as a safety net, plus active invalidation for the common "owner just changed something" case — means a closure announced at any time is reflected in search results within seconds, not up to an hour.
 
+<!-- clip closed-shop-still-shows-open -->
+
 ### War Story 3: A Hash-Sharded Index Turns Every Search Into a Cluster-Wide Fan-Out — Broken, Then Fixed
 
 **Broken**: When the search index (§4.2) was first scaled past a single Elasticsearch node, the team sharded it the way they'd shard any other dataset — by `hash(business_id) % num_shards` across 20 shards, the same default partitioning scheme used for the unrelated user-accounts service this team had built previously. It was a reasonable-looking decision: hash-based sharding distributes data and write load evenly, which is exactly what you want for most datasets.

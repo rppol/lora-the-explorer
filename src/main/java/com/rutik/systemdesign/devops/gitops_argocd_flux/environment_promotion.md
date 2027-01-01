@@ -407,6 +407,8 @@ If your rollback is `kubectl rollout undo`, you have a second mechanism that byp
 
 **Partial promotion of a multi-artifact release.** The app image is promoted, its sidecar is not, because they are separate automation rules. Production runs a combination that no environment ever tested. **Fix:** promote a set — Kargo's `Freight` is exactly this — or, without a controller, promote all references in one commit and let the whole commit be the unit.
 
+<!-- clip sidecar-promoted-alone -->
+
 **Auto-promotion into production by accident.** Flux image automation is enabled cluster-wide "for convenience" and the image policy's tag filter matches production's path. Every registry push becomes a production deploy. **Fix:** scope image policies by path and by marker, and keep production's manifests outside any automation policy's reach — the file layout is the safety mechanism.
 
 **Rollback down a different path.** `kubectl rollout undo` under pressure. Git now describes something that is not running, the next sync reverts the rollback, and the incident gets a second act. **Fix:** rollback is a backwards promotion of the previous verified artifact, exercised often enough to be boring.

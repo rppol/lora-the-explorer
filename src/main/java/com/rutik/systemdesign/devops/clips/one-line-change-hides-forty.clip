@@ -1,0 +1,61 @@
+# The review showed one line. Why did forty lines change?
+writer devops-z7
+page devops/gitops_argocd_flux/gitops_argocd_flux.md
+stage 3.6 3.9 100
+example 1 the one line that changed in the values file
+example 0 the cluster starts with no new lines
+G folder 1.05,1.05 grey h=32 "Git" ""
+U user 3.5,1.05 blue h=32 "reviewer" ""
+R gear 1.6,2.9 grey hidden h=28 "renderer" ""
+K server 1.05,3.5 grey h=32 "cluster" ""
+L cells 2.9,3.5 grey "_ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _" side=16 tall=12
+lt text 2.9,3.08 ""
+B cells 2.5,2.1 grey hidden "_" side=90 tall=22
+bt text 2.5,2.45 hidden "branch in Git"
+m text 2.3,4.05 ""
+lg text 0.6,4.18 left "purple: rendered line. red: the surprise"
+
+> One line in values.yaml changes. The reviewer reads this line and says yes.
+quote a pull request shows a change to `values.yaml`
+send G U "1 line" blue wait
+then send U G "yes" green
+then set m "reviewed: 1 line"
+
+> The line goes to the cluster. There the template opens it into 40 lines.
+quote nobody sees the 40 lines of Deployment it changes until the agent renders it in the cluster
+send G K "1 line" blue
+then set lt "40 lines change"
+paint L purple
+expect 40 L purple
+
+> One of the 40 is a surprise. It runs before anyone has read it.
+quote until the agent renders it in the cluster
+paint L[13] red
+set m "surprise: already in the cluster"
+expect 1 L red
+
+> Start again with a renderer before the cluster. It opens the template outside.
+quote commits the rendered output to Git so review happens on what will be applied
+set m ""
+set lt "cluster: unchanged"
+paint L grey
+show R
+then send G R "1 line" blue
+
+> It writes all 40 lines to a branch in Git.
+quote renders the dry source, commits the result to the target branch
+show B
+show bt
+then send R B "40" purple
+then paint B purple
+set B[0] "40 lines"
+expect 1 B purple
+
+> The reviewer reads all 40 lines, finds the surprise, and stops it.
+quote so review happens on what will be applied
+paint B red
+set bt "1 of 40 is a surprise"
+send B U "40 lines" purple
+then send U B "no" red
+then set m "stopped in review: the cluster did not change"
+expect 0 L purple

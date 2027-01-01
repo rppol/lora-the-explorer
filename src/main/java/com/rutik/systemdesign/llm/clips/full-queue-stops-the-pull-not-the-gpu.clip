@@ -1,0 +1,83 @@
+# Token streaming: a full queue does not stop the GPU
+writer llm-z7
+page llm/case_studies/cross_cutting/streaming_at_scale.md
+stage 3.6 4.3 100
+example 0 the queue and the clock are empty at the start
+V graphics-card 1.05,1.15 purple h=40 "vLLM on GPU" ""
+G server 2.3,1.15 blue h=40 "gateway" ""
+P device-mobile 3.6,1.15 teal h=40 "phone" ""
+link V G
+link G P
+b bar 2.55,2.4 purple w=150 0 "vLLM buffer" ""
+q bar 2.55,2.85 blue w=150 0 "queue" "0"
+slot cells 2,3.8 grey below "_" side=120 tall=44 "one place on the GPU"
+u value 2,3.8 teal "your request"
+n value 3.55,3.8 orange hidden "next user"
+k clock 3.55,3.25 grey hidden h=28 beside
+t text 2.3,4.7 ""
+
+> The GPU writes tokens. The gateway pulls them into its queue for a phone.
+quote gateway pulls from engine.generate() into its own queue
+send V G
+then fill q 1/10
+set q "filling"
+then send G P
+
+> The phone is slow. The queue fills up to 1,000 tokens.
+quote queue depth reaches HIGH_WATER_MARK (1000)
+fill q 1
+set q "1,000"
+
+> The gateway stops pulling, so its own memory stays safe.
+quote at 1,000 buffered tokens it stops pulling from the engine
+unlink V G
+paint G gold
+set t "gateway: no more pulls"
+
+> The GPU does not notice. Its tokens pile up in the vLLM buffer.
+quote It does not stop the GPU
+quote vLLM coalesces the undelivered deltas in its own per-request collector
+fill b 1/3
+set b "grows"
+then fill b 2/3
+
+> The phone takes tokens. At 200 left, the gateway pulls again.
+quote at 200 it resumes
+send G P
+then fill q 1/5
+set q "200"
+then paint G blue
+set t ""
+link V G
+then fill b 0
+set b ""
+fill q 3/5
+set q "refills"
+set t "it pulled again at 200"
+
+> Now the phone takes nothing for 30 s. Waiting does not free the GPU.
+quote no token drained for 30s
+unlink V G
+unlink G P
+fill q 1
+set q "1,000"
+paint G gold
+set t "gateway: no more pulls"
+then show k
+set k "0 s"
+then set k "30 s"
+fill b 2/3
+set b "grows"
+
+> The gateway sends abort. The request ends, and the next user gets its place.
+quote engine.abort(request_id), GPU slot and KV pages released
+quote The only way to give the GPU slot back to another user is abort(request_id)
+send G V "abort" red
+then hide u
+fill b 0
+set b ""
+fill q 0
+set q "0"
+set t "abort, not waiting, frees the GPU"
+then show n
+then move n 2,3.8

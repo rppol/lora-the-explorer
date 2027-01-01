@@ -1,0 +1,90 @@
+# Titans memory: a surprising word writes a bigger mark
+writer llm-z13
+page llm/data_flywheels_and_continuous_learning/continual_learning_and_test_time_memory.md
+stage 3.6 4.5 100
+example 1 2 3 4 words and their marks, in this example
+example 3 16 20 sizes of the marks, in this example
+T user 3.5,1.1 grey h=32 "text" ""
+M database 1.1,1.1 purple h=34 "memory" ""
+g value 1.5,2 purple hidden "guess"
+r value 2.7,2 grey hidden "real value"
+m1 bar 2.4,2.75 teal w=190 0 "word 1" ""
+m2 bar 2.4,3.1 teal w=190 0 "word 2" ""
+m3 bar 2.4,3.45 teal w=190 0 "word 3" ""
+m4 bar 2.4,3.8 teal w=190 0 "word 4" ""
+p1 dot 3.1,2.32 teal hidden
+p2 dot 3.1,2.32 red hidden
+p3 dot 3.1,2.32 teal hidden
+p4 dot 3.1,2.32 teal hidden
+cap text 2.3,4.25 "bar: size of the mark each word left"
+s text 2.3,4.65 ""
+
+> Titans learns while it reads. From a word's key, it guesses that word's value.
+quote A memory network `M` is trained at inference on an associative loss
+name T "word: sat"
+send T M "key" teal
+then show g from M
+
+> The real value of "sat" is close to the guess, so the miss is small.
+quote loss_t      = || M_{t-1}(k_t) - v_t ||^2
+show r from T
+then paint g green
+paint r green
+then set s "small miss"
+
+> A small miss writes only a thin mark.
+quote a large loss (a surprising token) writes more
+show p1
+then move p1 3.72,2.75
+then hide p1
+then fill m1 3/20
+
+> "volcano" surprises: guess and value lie far apart. It writes a big mark.
+quote a large loss (a surprising token) writes more
+set s ""
+name T "word: volcano"
+paint g purple
+move r 3.45,2
+paint r red
+then set s "large miss"
+then show p2
+then move p2 3.72,3.1
+then hide p2
+then fill m2 16/20
+
+> "the" is normal. The push from the surprise goes on, so it writes more.
+quote past surprise + momentary surprise
+name T "word: the"
+move r 2.7,2
+paint g green
+paint r green
+set s "small miss, but momentum"
+then show p3
+then move p3 3.72,3.45
+then hide p3
+then fill m3 8/20
+
+> With each write, older marks fade a little. That makes room.
+quote a decay gate makes room
+name T "word: ash"
+set s "decay: all older marks shrink"
+show p4
+then move p4 3.72,3.8
+then hide p4
+then fill m4 3/20
+fill m1 3/25
+fill m2 16/25
+fill m3 8/25
+example 4 5 25 one fifth of each older mark fades here
+
+> Much later every mark has shrunk by the same share. The surprise still leads.
+quote M_t         = (1 - alpha_t) * M_{t-1} + S_t
+hide g+r
+set s ""
+fill m1 3/50
+fill m2 8/25
+fill m3 4/25
+fill m4 3/40
+example 40 50 half of every mark is left in this example
+then paint m2 gold
+then set s "the surprise is still there"

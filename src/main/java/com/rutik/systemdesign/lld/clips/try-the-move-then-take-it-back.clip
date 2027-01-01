@@ -1,0 +1,50 @@
+# Chess: make the move, test for check, and undo it if needed
+writer lld-z5
+page lld/system_design_problems/ChessGame.md
+stage 3.6 52 10
+pl user 0.8,38 blue h=28 "player" ""
+B cells 2.6,21 grey "_ _ _|_ _ _|_ _ _|_ _ _|_ _ _" side=46 tall=46
+G cells 3.2,38 purple "game" side=90 tall=34
+er value B[0,1] red "rook"
+mr value B[3,1] blue "rook"
+k value B[4,1] blue "KING"
+h text 2.3,2.5 "red: enemy, blue: yours, gold: check"
+v text 2.3,42 ""
+n text 2.3,46 ""
+
+> Your rook stands between an enemy rook and your king, on one line.
+quote A move is **legal** only if it does not leave the moving player's king in check
+
+> You want to move your rook to the side. A rook may move like that.
+quote returns the destination squares reachable by that piece's movement rule alone
+send pl G "sideways" blue
+
+> The move is made on the real board first. Now the line to your king is open.
+quote executing the `ChessMoveCommand` on the real board
+move mr B[3,0]
+
+> Then the test: is the king attacked? The enemy rook looks down the line. Yes.
+quote testing `isInCheck`
+send er k "" red
+then paint k gold
+set v "isInCheck: true"
+
+> So the move is not allowed, and undo() puts the rook back.
+quote and calling `undo()` if the move turns out to be illegal
+set v "undo()"
+move mr B[3,1]
+then paint k blue
+
+> Only now the player hears a no.
+quote and calling `undo()` if the move turns out to be illegal
+set v ""
+send G pl "illegal" red
+
+> Another try, up the line. The same test: your rook blocks, so the move stays.
+quote A move is **legal** only if it does not leave the moving player's king in check
+send pl G "move up" blue
+then move mr B[2,1]
+then send er mr "" red
+then set v "isInCheck: false, move stays"
+set n "make it, test, undo if in check"
+set v "sideways: undone. up: stays"

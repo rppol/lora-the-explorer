@@ -141,8 +141,8 @@ unbounded traversal on a well-connected graph is expensive in *any* engine.
 ### Neo4j Record Files (aligned format)
 
 Neo4j ships two live store formats. **Block** is the default for new Enterprise databases
-since 5.22; **aligned** is the Community Edition default and the Enterprise default before
-5.22. The fixed-width record layout below is the aligned format, and it is the clearest way
+since 5.22 and for new Community databases since 2026.11; **aligned** was the default before
+that. The fixed-width record layout below is the aligned format, and it is the clearest way
 to see why adjacency is `O(1)` per hop.
 
 ```
@@ -629,8 +629,10 @@ Relationship-traversal-heavy and shallow-and-simple both point away from a graph
 // Now: traversal is native, relationship has properties, indexable
 ```
 
+<!-- clip filter-before-the-big-node -->
+
 **Pitfall 2: Supernode problem (high-degree nodes)**
-A "celebrity" user with 50 million followers. Every traversal starting from or passing through this user (e.g., "who follows people who follow @celebrity?") must navigate 50M relationships. Solution: (1) Start from the other end (the accounts that the asking user follows) or from a relationship index that also holds the account, for example `CREATE INDEX FOR ()-[f:FOLLOWS]-() ON (f.followeeId, f.since)` with the account id copied into the relationship, so that the plan never expands the high-degree node. A plain predicate on the relationships still reads all 50M of them. (2) Cache popular traversal results. (3) Use sampling for recommendations (don't traverse all 50M edges). (4) Store popularity separately as a property and filter before graph traversal.
+A "celebrity" user with 50 million followers. Every traversal starting from or passing through this user (e.g., "which accounts do the followers of @celebrity follow?") must navigate 50M relationships. Solution: (1) Start from the other end (the accounts that the asking user follows) or from a relationship index that also holds the account, for example `CREATE INDEX FOR ()-[f:FOLLOWS]-() ON (f.followeeId, f.since)` with the account id copied into the relationship, so that the plan never expands the high-degree node. A plain predicate on the relationships still reads all 50M of them. (2) Cache popular traversal results. (3) Use sampling for recommendations (don't traverse all 50M edges). (4) Store popularity separately as a property and filter before graph traversal.
 
 ```mermaid
 flowchart LR
@@ -677,8 +679,8 @@ for that predicate: the short list of the other end, or an index.
 | Pre-filter | A predicate evaluated before expanding, replacing `b` with a much smaller `b'` |
 | ~100ns | Rough cost of one pointer dereference against a warm page cache |
 
-**Walk one example.** "Who follows people who follow @celebrity?" — a 2-hop query, with and without
-the pre-filter. Assume the celebrity has 50M followers, each following ~200 accounts:
+**Walk one example.** "Which accounts do the followers of @celebrity follow, counting only followers
+that the asking user follows?" — a 2-hop query, with and without the pre-filter. Assume the celebrity has 50M followers, each following ~200 accounts:
 
 ```
   naive: expand the supernode first
@@ -688,7 +690,7 @@ the pre-filter. Assume the celebrity has 50M followers, each following ~200 acco
     time    1.005e10 hops x 100 ns            = 1,005 s     = 16.8 minutes
 
   mitigated: start from the 500 accounts that the asking user follows,
-  and keep the ones that follow @celebrity
+  and keep the ones that follow @celebrity (their follow lists show it)
     hop 1   b1' = 500                          edges scanned  500
     hop 2   b2  = 200                          edges scanned  500 x 200 = 100,000
     time    100,500 hops x 100 ns             = 0.01 s      = 10 ms
@@ -796,7 +798,7 @@ Neo4j: handles billions of nodes on a single server with high RAM (2-4TB RAM ser
 **Q: How does Neo4j handle transactions and ACID compliance?**
 **Short:** Neo4j gives full ACID guarantees through its transaction log and locking, and in a cluster it commits writes through Raft among the primaries.
 
-Neo4j provides full ACID compliance at the graph level. Write transactions: all changes to nodes and relationships within a transaction are atomic (either all committed or all rolled back). WAL (write-ahead log): changes written to WAL before data files, ensuring crash recovery. Isolation: the default level is read committed, and writers take locks on the nodes and relationships they change, so concurrent writers to the same node wait or deadlock-retry. Constraint enforcement: unique constraints (on node properties), existence constraints. Transaction timeouts: configurable to prevent long-running transactions from holding locks. Cluster: each database has primaries that run Raft, and the Raft leader for that database accepts its writes; a write commits once a majority of primaries has it. Secondaries replicate asynchronously and serve reads (potentially slightly stale). `CALL { ... } IN TRANSACTIONS OF N ROWS`: batch large write operations to avoid memory exhaustion on large imports.
+Neo4j provides full ACID compliance at the graph level. Write transactions: all changes to nodes and relationships within a transaction are atomic (either all committed or all rolled back). WAL (write-ahead log): changes written to WAL before data files, ensuring crash recovery. Isolation: the default level is read committed, and writers take locks on what they change, so concurrent writers to the same sparse node wait or deadlock-retry. Adding a relationship to a dense node (50 or more relationships) takes no exclusive node lock. Constraint enforcement: unique constraints (on node properties), existence constraints. Transaction timeouts: configurable to prevent long-running transactions from holding locks. Cluster: each database has primaries that run Raft, and the Raft leader for that database accepts its writes; a write commits once a majority of primaries has it. Secondaries replicate asynchronously and serve reads (potentially slightly stale). `CALL { ... } IN TRANSACTIONS OF N ROWS`: batch large write operations to avoid memory exhaustion on large imports.
 
 **Q: What are the index types in Neo4j and how do you choose?**
 **Short:** Neo4j offers range, text, point, full-text and vector indexes, chosen by whether the predicate is equality or range, substring, spatial, relevance search or similarity.
@@ -825,9 +827,11 @@ Labeled property graph (LPG — used by Neo4j, Amazon Neptune property graph): n
 Gremlin is a vendor-neutral graph traversal language from the Apache TinkerPop project, portable across TinkerPop-enabled systems such as JanusGraph, Amazon Neptune and Azure Cosmos DB for Apache Gremlin. Cypher, by contrast, is Neo4j's own declarative query language, adopted by a handful of other vendors through the openCypher initiative but not natively supported everywhere Gremlin is. Gremlin traversals are written imperatively as a chain of steps — `g.V().has(...).out(...).groupCount()` — describing exactly how to walk the graph, while Cypher is declarative pattern matching where you describe the shape you want and let the query planner decide how to traverse it. The practical tradeoff is portability versus readability: Gremlin is the right choice when a system might migrate between graph engines or must support several simultaneously, while Cypher's declarative style is generally easier to read and lets Neo4j's planner optimize automatically. Amazon Neptune supports Gremlin, openCypher and SPARQL, so a Cypher codebase can move to AWS, but Neptune's openCypher omits Neo4j-specific procedures such as APOC and GDS.
 
 **Q: Why do graph databases have limited write throughput compared to relational or document databases?**
-**Short:** Index-free adjacency makes writes expensive because each new relationship must splice into both endpoints' linked pointer chains, capping graph write throughput well below relational databases.
+**Short:** Each new relationship splices into both nodes' pointer chains and takes locks, so heavy writes scale worse in a graph database than appends do in a relational one.
 
-Index-free adjacency, the mechanism that makes traversals fast, requires every write to update a chain of doubly-linked relationship pointers. Adding a single relationship in Neo4j means updating the "first relationship" pointer on both endpoint nodes and splicing the new relationship record into each node's existing chain, which creates lock contention when many writes target the same node concurrently — the supernode problem applied to writes instead of reads. Relational databases and Cassandra, by comparison, can append new rows largely independently of each other, giving them the linear write scaling that graph databases structurally cannot match. This is why graph databases are not recommended above roughly 50K writes/second: beyond that, pointer-chain maintenance and lock contention on high-degree nodes become the bottleneck rather than raw I/O. Route write-heavy ingestion, such as raw event logs, into a database built for appends and only project the relationship-relevant subset into the graph database asynchronously.
+<!-- clip new-link-goes-into-two-chains -->
+
+Index-free adjacency, the mechanism that makes traversals fast, requires every write to update a chain of doubly-linked relationship pointers. Adding a single relationship in Neo4j (aligned format) means updating the "first relationship" pointer on both endpoint nodes and splicing the new relationship record into each node's existing chain. Neo4j takes an exclusive lock on a sparse node while it does this, so writers that add relationships to the same sparse node wait for each other. A dense node (50 or more relationships by default) is not locked exclusively, and many transactions add relationships to it at the same time. Relational databases and Cassandra, by comparison, can append new rows largely independently of each other, giving them the linear write scaling that graph databases structurally cannot match. This is why graph databases are not recommended above roughly 50K writes/second: beyond that, pointer-chain maintenance and lock waits become the bottleneck rather than raw I/O. Route write-heavy ingestion, such as raw event logs, into a database built for appends and only project the relationship-relevant subset into the graph database asynchronously.
 
 **Q: How do you prevent unbounded variable-length traversal queries from causing a performance blowup?**
 **Short:** Unbounded variable-length patterns like [:KNOWS*] can expand combinatorially, so every traversal needs an explicit maximum hop count.

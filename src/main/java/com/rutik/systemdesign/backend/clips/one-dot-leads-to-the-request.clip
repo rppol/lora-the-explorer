@@ -1,0 +1,63 @@
+# Exemplar: one saved request ID leads back from a chart to a trace
+writer backend-z4
+page backend/observability_and_monitoring/modern_otel_stack.md
+stage 3.6 51 10
+u user 2.3,5 blue h=30 "users" ""
+B cells 2.3,15 grey "0 0 0" side=90 tall=28 below "count: fast, slow, slowest"
+P plot 2.5,27.5 w=220 h=80 x=0..10 y=0..5 "" "request time, s"
+p1 dot P:1.5,0.4 blue hidden
+p2 dot P:3,1.2 blue hidden
+p3 dot P:5,4.1 orange hidden
+p4 dot P:8,4.1 green hidden
+l text P:5,2.9 hidden "4.1 s"
+id text P:8,5.1 hidden "a1b2c3"
+me user 3.16,37 blue h=30 "you" ""
+tt text 2.3,41.5 ""
+tg bar 2.4,44 teal hidden w=150 1/10 "gateway" ""
+tp bar 2.4,47 red hidden w=150 9/10 "pay" ""
+r text 2.3,50 ""
+example 0 1 2 3 4 5 requests in this drawing
+
+> Requests fall into boxes by how long they took. A box keeps only a count.
+quote An aggregated p99 tells you a number
+send u B[0] "" blue
+then set B[0] "1"
+show p1
+send u B[1] "" blue
+then set B[1] "1"
+show p2
+send u B[2] "" orange
+then set B[2] "1"
+paint B[2] orange
+show p3
+
+> A dot on the chart is high: 4.1 s. Which request was it? No answer.
+quote it never tells you which request produced it
+quote p99 = 4.1s spike
+show l
+then set r "which request? unknown"
+paint r red
+
+> With exemplars a box also keeps one ID. A new slow request is a1b2c3.
+quote Exemplars close that gap by attaching a real trace ID
+set r ""
+send u B[2] "a1b2c3" green
+then set B[2] "2"
+paint B[2] green
+then show p4+id
+
+> You click its dot on the chart, and that very request opens.
+quote click the dot, land on the trace, see the exact request
+send me p4 "click" green
+then set tt "the trace of a1b2c3"
+show tg+tp
+
+> The trace shows the parts of the request: the pay call takes most of it.
+quote which span was slow
+set r "pay is the slow part"
+paint r red
+
+> A count says how many. One saved ID says which one.
+quote a real trace ID to a specific point on a histogram
+set r "one saved ID: from chart to request"
+paint r green

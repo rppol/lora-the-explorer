@@ -786,7 +786,9 @@ Base backup frequency directly caps the WAL replay window in a PITR recovery, so
 
 - **Test restores automatically and regularly** — a backup that has never been tested is a backup you cannot trust.
 
-- **Archive WAL continuously** — archive_command must succeed on every segment or you will have gaps in PITR coverage.
+<!-- clip one-missing-part-ends-the-replay -->
+
+- **Archive WAL continuously** — PostgreSQL retries a failed `archive_command` and keeps the segment, so a PITR gap comes from a command that reports success without storing it. Return zero only after the file is stored.
 - **Keep backups in a separate cloud account** — if ransomware compromises your production account, it should not reach your backup account.
 - **Encrypt backups with externally stored keys** — keys in KMS or Vault; never alongside backups.
 - **Define RPO and RTO before designing the backup strategy** — technical choices follow business requirements.

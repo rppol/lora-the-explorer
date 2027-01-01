@@ -1,0 +1,73 @@
+# Old taste, today's clicks: where does the search point go?
+writer ml-z4
+page ml/case_studies/design_real_time_personalization.md
+stage 36 40 10
+example 1 2 3 4 a made-up map of products
+sh text 8,2 "running shoes"
+cp text 28,4 "camping"
+a1 dot 4,6 grey
+a2 dot 9,5 grey
+a3 dot 13,8 grey
+a4 dot 4,10 grey
+c1 dot 25,8 grey
+c2 dot 29,7 grey
+c3 dot 31,10 grey
+c4 dot 27,12 grey
+old dot 8,14 blue
+ot text 3.5,14 "old taste"
+ses dot 23,11 gold hidden
+st text 23,13.2 ""
+q dot 8,14 teal hidden
+r1 text 18,30 ""
+r2 text 18,33 ""
+r4 text 18,39 "teal: search point, green product: shown"
+r3 text 18,36 "grey: product, orange: click, blue: old, gold: today"
+
+> Ben's old taste sits by the running shoes. The nearest products are shown.
+quote The query tower fuses the historical user embedding
+send old a2 "near" blue
+then paint a1+a2+a3+a4 green
+
+> Today Ben clicks a tent. A point rebuilt once a day still shows shoes.
+quote fuses the historical user embedding with a session embedding
+set r1 "click: a tent"
+paint c1 orange
+set r2 "still shoes"
+
+> Start again. The search point now starts at the old taste, before any click.
+quote context-aware query
+paint c1 grey
+paint a1+a2+a3+a4 grey
+set r1 ""
+set r2 ""
+show q
+then move q 10,15.5
+
+> He clicks a tent, then a sleeping bag. Both points move.
+quote Encode the last K item interactions in the current session
+paint c1 orange
+set r1 "click: a tent"
+show ses
+set st "today's session"
+then move q 15,14
+then paint c2 orange
+set r1 "clicks: tent, sleeping bag"
+move ses 27,15
+move st 27,17.2
+then move q 23,15
+
+> The nearest products now are the camping things.
+quote into a single query vector for FAISS retrieval
+paint c1+c2+c3+c4 green
+set r2 "shows camping"
+
+> Next day a new session begins. The search point goes back near the old.
+quote interactions in the current session
+paint c1+c2+c3+c4 grey
+set r1 "day 1, after 2 clicks: camping"
+set r2 ""
+hide ses
+set st ""
+then move q 10,15.5
+then paint a1+a2+a3+a4 green
+then set r2 "day 2, no clicks yet: shoes"

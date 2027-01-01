@@ -484,6 +484,8 @@ public final class ShortPickHandler {
 
 The key rule: **one short pick zeroes the system count for that bin**, not just the one missing unit. If the shelf is empty, every other open reservation for that SKU at that DC is also going to be short, and the next customers should see "sold out" now rather than after their courier leaves. The orders already holding reservations for that SKU lose those holds in the same transaction, because `CHECK (reserved <= on_hand)` would reject a zero `on_hand` under open holds, and they are flagged for proactive substitution before picking starts.
 
+<!-- clip empty-shelf-warns-the-next-orders -->
+
 ### (e) Multi-DC Carts and the Single-Courier Constraint
 
 A customer's cell can be served by two DCs (overlapping zones, §4.a). The primary DC lacks one item the other has. Options:

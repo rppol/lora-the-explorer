@@ -181,7 +181,7 @@
 "vfxscu47sm-r2": {"Full":"gauge","Err":"prohibit|1","AllPool":"key|1","VolPool":"timer|1","LRU1":"clock|1","LRU2":"clock|1","LFU1":"chart-bar|1","LFU2":"chart-bar|1","RND1":"dice-five|1","RND2":"dice-five|1","LRM1":"pencil-simple|1","LRM2":"pencil-simple|1","TTL2":"hourglass|1"},
 "vqpsxm1b0i-r2": {"TRIG":"wrench|1","NA":"scene:tree","NB":"scene:tree","CMP":"hash","DESC":"tree-structure","XFER":"arrows-left-right","DONE":"check-circle"},
 "vzjfzd0529-r2": {"NEW":"file-text","INS":"plus-circle","OLD":"snowflake","Q":"timer|9","YOUNG":"fire","EVICT":"trash|1"},
-"xjgdz3cytm-r2": {"hpa":"scene:autoscale|9","conns":"plug","limit":"gauge","estfail":"link-break","health":"heartbeat","restart":"arrows-clockwise"},
+"2dodla6e65t-r2": {"hpa":"scene:autoscale|9","conns":"plug","limit":"gauge","estfail":"link-break","health":"heartbeat","restart":"arrows-clockwise"},
 "xxnll3tss-r2": {"START":"link","OLAP":"sigma","DEPTH":"steps","PG1":"table","KV":"key","CTE":"repeat","GRAPH":"graph"},
 "ylo4hbtggs-r2": {"Start":"signpost","Q1":"table","PgDump":"file-code|1","Q2":"timer","WalG":"archive","Q3":"scene:replicas","Stream":"scene:leader|1","Snap":"camera|1"},
 "2cts8zr7wov-r2": {"T":"gauge","AL":"scene:buckets","RI":"shuffle|1","CMD":"steps","CRON":"alarm","LK":"magnifying-glass","BOTH":"list-numbers|9","NEW":"plus-circle","DONE":"check-circle|1","PK":"memory"}

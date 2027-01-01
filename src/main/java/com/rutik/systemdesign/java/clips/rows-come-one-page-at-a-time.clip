@@ -1,0 +1,108 @@
+# 5,000,000 rows: why does one setting decide if the program dies?
+writer java-z5
+page java/jdbc_and_database/jdbc_and_database.md
+stage 3.6 36 10
+math 5 * 1000000 = 5000000
+example 0 nothing is held before the first row
+example 195 one page in KB, as the page works it out
+example 1 one page of 1,000 rows at a time
+A app-window 1.1,4 blue h=30 "program" ""
+D database 3.6,4 blue h=30 "PostgreSQL" ""
+t cells 3.6,17 grey "1M|1M|1M|1M|1M" side=46 tall=24 "the table"
+B cells 1.1,17 grey "_|_|_|_|_" side=46 tall=24 "rows held"
+m0 cells t[0,0] blue hidden "1M" side=44 tall=22
+m1 cells t[1,0] blue hidden "1M" side=44 tall=22
+m2 cells t[2,0] blue hidden "1M" side=44 tall=22
+m3 cells t[3,0] blue hidden "1M" side=44 tall=22
+m4 cells t[4,0] blue hidden "1M" side=44 tall=22
+p cells 3.6,11 blue hidden "1,000" side=44 tall=22
+q value B[0,0] blue hidden "row"
+H bar 2.3,28.5 blue w=200 0 "heap" "0"
+r text 2.3,31.8 ""
+n text 2.3,34.5 ""
+
+> The program asks for all rows of a large table, with no fetch size.
+quote SELECT * FROM events
+send A D "SELECT *" blue
+
+> Without a fetch size the PostgreSQL driver starts to load all 5,000,000 rows.
+quote no fetchSize (driver buffers everything)
+quote client buffer   = 5,000,000 x 200 B         = 1,000,000,000 B  = 1.0 GB
+show m0
+then move m0 B[0,0]
+fill H 1/4
+set H "200 MB"
+then show m1
+then move m1 B[1,0]
+fill H 2/4
+set H "400 MB"
+then show m2
+then move m2 B[2,0]
+fill H 3/4
+set H "600 MB"
+math 1000000 * 200 = 200000000
+math 2 * 200 = 400
+math 3 * 200 = 600
+
+> This heap is under 1 GB: it is full while block 4 comes in, before row 1.
+quote one trip, then OOM
+example 1 the row that is never read
+example 4 the fourth block of the five
+show m3
+then move m3 2.35,19.4
+fill H 1
+then set H "full"
+then paint A red
+paint H red
+paint m3 red
+set r "rows read: 0. OutOfMemoryError"
+
+> Start again: autocommit off and a fetch size of 1,000. One page comes.
+quote autoCommit=false + setFetchSize(n) enables server cursor
+quote fetch 1000 rows per network round trip
+hide m0+m1+m2+m3+m4
+paint A blue
+paint H blue
+fill H 0
+set H "0"
+set r ""
+then send A D "page 1?" blue
+then show p
+then move p B[0,0]
+fill H 1/100
+set H "~195 KB"
+
+> The program reads that page row by row.
+quote while (rs.next()) { process(rs); }  // 1000-row batches from server
+show q
+then move q 2,8
+then hide q
+set r "rows read: 1,000"
+
+> At the next fetch the driver lets this page go, and page 2 takes its place.
+quote your client holds `fetchSize` rows at a time and pays one network trip per page
+hide p
+fill H 0
+set H "0"
+then move p 3.6,11
+then send A D "page 2?" blue
+then show p
+then move p B[0,0]
+fill H 1/100
+set H "~195 KB"
+then set r "rows read: 2,000"
+example 2000 two pages of 1,000 rows
+
+> It goes on to the last page. The memory never holds more than one page.
+quote resident rows   = 1,000
+then hide p
+fill H 0
+set H "0"
+then move p 3.6,11
+then send A D "last page?" blue
+then show p
+then move p B[0,0]
+fill H 1/100
+set H "~195 KB"
+then set r "rows read: 5,000,000. at most ~195 KB held"
+set n "no fetch size: 1 GB needed, 0 rows read"

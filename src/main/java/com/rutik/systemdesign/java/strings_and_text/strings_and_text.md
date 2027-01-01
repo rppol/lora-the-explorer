@@ -466,6 +466,8 @@ With Compact Strings, a non-Latin-1 character switches the backing array to UTF-
 The payload uses two bytes per UTF-16 code unit. The String object header stays the same,
 and operations such as `indexOf` use the UTF-16 path.
 
+<!-- clip one-wide-character-widens-the-whole-string -->
+
 What to do with that:
 
 - For hot-path identifiers you control — header names, enum-ish protocol tokens, cache

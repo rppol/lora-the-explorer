@@ -744,6 +744,8 @@ that category entirely or spends all its budget there. There is no incremental r
 in FAISS. The fix is a scheduled rebuild, and the detector is a per-list length histogram:
 if `max(list_len) / mean(list_len)` drifts past ~10, retrain.
 
+<!-- clip new-category-piles-into-one-cell -->
+
 ### 6.4 The HNSW search loop in FAISS terms
 
 FAISS's `IndexHNSWFlat` exposes the same three knobs the literature names, on

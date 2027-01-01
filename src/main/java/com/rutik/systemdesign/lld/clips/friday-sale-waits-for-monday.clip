@@ -1,0 +1,84 @@
+# Brokerage T+1: Friday's sale money cannot buy until Monday
+writer lld-z7
+page lld/system_design_problems/OnlineStockBrokerage.md
+example 1 settlement one business day later
+stage 3.6 39 10
+D cells 2.3,4.5 grey "Fri Sat Sun Mon" side=50 tall=28
+d mark D[0] orange
+fr bar 2.32,11.5 green w=140 4995/9995 "free" "$4,995"
+ns bar 2.32,17.5 gold w=140 0 "not settled" "$0"
+rv bar 2.32,23.5 blue w=140 0 "reserved" "$0"
+mk storefront 1.04,31.1 purple h=30 "market" ""
+run clock 3.56,31.1 grey h=34 "nightly run" ""
+o value 2.3,34.1 blue hidden "$6,006"
+c1 value 1.04,30.5 gold hidden "$5,000"
+c2 value 2.32,17.5 green hidden "$5,000"
+c3 value 2.32,11.5 blue hidden "$6,006"
+n text 2.3,37.5 ""
+s50 value 2.3,34.5 teal hidden "50 shares"
+math 4995 + 5000 = 9995
+math 9995 - 6006 = 3989
+example 4995 9995 bar shares drawn on the scale of all the cash
+
+> Friday: $4,995 are free to spend. The market buys 50 shares from the customer.
+quote sold 50 on 2026-11-20 (FRIDAY)
+quote settled=$4,995.00 unsettled=$5,000.00
+show s50
+then move s50 1.04,31.1
+then hide s50
+set n "50 shares sold on Friday"
+
+> The $5,000 arrive as "not settled": cash that may not buy anything yet.
+quote a sale credits `unsettled`
+set n ""
+show c1
+then move c1 2.32,17.5
+fill ns 5000/9995
+set ns "$5,000"
+then hide c1
+
+> A buy for $6,006 looks only at free cash. $4,995 is too little: refused.
+quote need $6,006.00, have $4,995.00
+show o
+then move o 3.46,11.5
+then paint fr red
+set n "order 1: refused"
+paint n red
+then move o 2.3,34.1
+then hide o
+paint fr green
+
+> Saturday and Sunday pass. The settlement run looks and moves nothing.
+quote settlement run for 2026-11-21 (Sat): settled 0 trades
+set n ""
+paint n grey
+move d D[1]
+then send run ns "due?"
+then send ns run "no"
+then move d D[2]
+
+> Monday: the run moves the $5,000 to free. Now $9,995 are free.
+quote settlement run for 2026-11-23 (Mon): settled 2 trades
+quote settled=$9,995.00 unsettled=$0.00
+move d D[3]
+then send run ns "due?"
+then send ns run "yes" green
+then show c2
+then move c2 2.32,11.5
+fill ns 0
+set ns "$0"
+then hide c2
+fill fr 1
+set fr "$9,995"
+
+> The same $6,006 order passes now. Its money moves from free to reserved.
+quote customer who sold on Friday cannot buy with those proceeds until Monday
+show c3
+then move c3 2.32,23.5
+fill fr 3989/9995
+set fr "$3,989"
+then hide c3
+fill rv 6006/9995
+set rv "$6,006"
+set n "Friday: refused. Monday: accepted"
+paint n green

@@ -1,0 +1,78 @@
+# The database container started. Why is the connection refused?
+writer devops-z6
+page devops/containers_and_docker/containers_and_docker.md
+example 5432 the Postgres port in the compose file of the page
+stage 3.6 3.8 100
+example 0 10 the clock starts at nothing, and the second check is at second 10
+C gear 2.3,1 grey h=32 "Compose" ""
+A container 1,2.3 grey h=34 "api" "not started"
+D database 3.5,2.3 grey h=34 "db" "not started"
+H value 3.5,3.35 purple hidden "pg_isready"
+t text 2.3,3.7 ""
+m text 2.3,3.95 ""
+lg text 0.6,4.2 left "green: ready. red: failed. orange: preparing"
+
+> Compose starts db. The container is there, but Postgres still prepares itself.
+quote Postgres then needs several more seconds before it accepts connections
+send C D "start" blue
+then paint D orange
+set D "preparing"
+expect 1 D orange
+
+> Plain depends_on waits only for "started". So Compose starts api at once.
+quote waits only for the `db` container to *start*
+send C A "start" blue
+then paint A blue
+set A "running"
+expect 1 D orange
+
+> api calls port 5432. Nobody listens there yet, so api crashes.
+quote an API that connects at boot crashes in that window
+send A D "5432" blue wait
+then send D A "refused" red
+then paint A red
+set A "crashed"
+set m "depends_on: db started is not db ready"
+expect 1 A red
+
+> Start again with service_healthy: a check asks db every 5 s.
+quote condition: service_healthy
+quote interval: 5s
+paint A grey
+set A "not started"
+paint D grey
+set D "not started"
+set m ""
+then send C D "start" blue
+then paint D orange
+set D "preparing"
+then show H
+send H D "ready?" purple wait
+set t "second 5"
+example 5 the first check runs one interval after the start
+
+> db says no. So Compose does not start api yet.
+quote `condition: service_healthy` waits for the healthcheck to pass
+send D H "no" red
+then send D C "no" red
+then set m "api waits"
+expect 1 A grey
+
+> The next check says yes. Now api starts, calls port 5432, and connects.
+quote `condition: service_healthy` waits for the healthcheck to pass
+set t "second 10"
+send H D "ready?" purple wait
+then paint D green
+set D "ready"
+then send D H "yes" green
+then send D C "yes" green
+then send C A "start" blue
+then paint A blue
+set A "running"
+set m ""
+then send A D "5432" blue wait
+then send D A "ok" green
+then paint A green
+set A "connected"
+set m "wait for healthy, not only for started"
+expect 2 A+D green

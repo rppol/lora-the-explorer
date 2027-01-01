@@ -1,0 +1,57 @@
+# AI feasibility spike: when is the answer "go"?
+writer llm-z7
+page llm/applied_ai_product_decisions/applied_ai_product_decisions.md
+stage 3.6 3.9 100
+example 425 correct answers in the second 453 of this example
+D database 1.2,1.05 teal h=34 beside "real traffic"
+G gear 3.1,1.05 purple h=34 beside "score"
+P plot 2.3,2.9 w=320 h=170 x=0.83..0.945 y=0..1 "accuracy" ""
+bl curve P orange hidden "0.894,0 0.894,1"
+bt text 2.48,1.85 "bar 0.894"
+d curve P blue hidden "0.839,0.84 0.945,0.84"
+e curve P blue hidden "0.860,0.53 0.917,0.53"
+f curve P green hidden "0.895,0.2 0.931,0.2"
+dt text 2.42,2.16 right ""
+et text 2.42,2.68 right ""
+ft text 2.42,3.25 right ""
+v value 3.55,4.15 green hidden "go"
+r text 2,4.15 ""
+
+> A bar stands at 0.894 accuracy. Below it the feature loses money.
+quote The break-even accuracy of 0.894 becomes the bar for the
+trace bl
+
+> A demo gets 20 of 20 right. Its range reaches down to 0.839, under the bar.
+quote Twenty correct out of twenty gives a Wilson lower bound of 0.839, which is below this bar
+quote Even an unbiased 20 of 20 gives a Wilson lower bound of 0.839
+send D G "20" blue
+then trace d
+set dt "20 of 20: 0.839 and up"
+
+> The real test: 453 examples, 404 right. The range lies across the bar.
+quote 404/453  [0.860, 0.917]  extend once: interval straddles the bar
+dim d
+dim dt
+send D G "453" blue
+then trace e
+set et "404 of 453: 0.860 to 0.917"
+
+> The rule allows one extension: 453 more examples, 425 of them right.
+quote one extension, then kill
+math 453 + 453 = 906
+math 829 - 404 = 425
+send D G "453 more" blue
+then set G "829 of 906"
+
+> With twice the data the range is narrower. Its lower end is 0.895: past the bar.
+quote 829 correct out of 906 gives observed accuracy of about 0.915 and a Wilson lower bound of about 0.895
+dim e
+dim et
+trace f
+set ft "829 of 906: from 0.895"
+
+> The verdict is go. A range still across the bar now would mean kill.
+quote if lo >= max(self.bar, self.baseline):
+quote return Verdict.TIMEBOX if extended else Verdict.EXTEND
+show v
+set r "0.895 is over 0.894: go"

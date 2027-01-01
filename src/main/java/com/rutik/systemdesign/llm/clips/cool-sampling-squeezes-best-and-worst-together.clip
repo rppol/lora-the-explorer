@@ -1,0 +1,87 @@
+# Low temperature: eight answers too alike to teach anything
+writer llm-z12
+page llm/case_studies/design_synthetic_data_platform.md
+stage 3.6 4.5 100
+example 0.4 0.8 1.2 1.6 2.0 2.4 2.8 3.2 places of the dots on a score line
+example 8 answers of the page, drawn as dots
+G robot 1.1,1.15 purple h=38 "writer model" ""
+J robot 3.5,1.15 gold h=38 "judge" ""
+d1 dot 1,2.25 blue hidden
+d2 dot 1.35,2.25 blue hidden
+d3 dot 1.7,2.25 blue hidden
+d4 dot 2.05,2.25 blue hidden
+d5 dot 2.45,2.25 blue hidden
+d6 dot 2.85,2.25 blue hidden
+d7 dot 3.2,2.25 blue hidden
+d8 dot 3.6,2.25 blue hidden
+sl text 2.3,2.6 "judge score: low to high"
+K gate 2.3,3.35 gold h=34 "gate: gap 1.0" ""
+T database 3.5,4.2 teal h=36 "training set" ""
+p value 1.1,3.35 green hidden "pair"
+q value 1.1,3.35 red hidden "pair"
+r value 1.1,3.35 red hidden "pair"
+m text 2.3,1.75 ""
+n text 1.9,4.75 ""
+
+> For each training pair the model writes 8 answers. A judge places them by score.
+quote all 8 best-of-N candidates
+send G J "8 answers" blue
+then show d1+d2+d3+d4+d5+d6+d7+d8
+
+> At temperature 0.9 the 8 spread out. Best and worst differ: a clear lesson.
+quote 0.81 at temperature 0.9
+set m "temperature 0.9"
+paint d1 red
+paint d8 green
+
+> The pair passes the gate, which asks for a gap of 1.0 or more.
+quote threshold: 1.0
+show p
+then move p 2.3,3.67
+then paint K green
+then move p 3.5,3.67
+then set n "a useful pair"
+
+> Someone sets the temperature to 0.5. The 8 answers move close together.
+quote changed the sampling temperature from 0.9 to 0.5
+set m "temperature 0.5"
+set n ""
+paint K gold
+hide p
+move d1 2.05,2.25
+move d2 2.12,2.25
+move d3 2.19,2.25
+move d4 2.26,2.25
+move d5 2.33,2.25
+move d6 2.4,2.25
+move d7 2.47,2.25
+move d8 2.54,2.25
+
+> Best and worst now differ by 0.18 on average. The gate would stop such a pair.
+quote The margin between chosen and rejected averaged 0.18 points
+set m "gap 0.18, the gate asks 1.0"
+
+> But the gate was off. Pair after pair goes in, and the model learns nothing.
+quote The margin check was disabled
+quote 800,000 effectively useless preference pairs
+dim K
+then show q
+then move q 3.5,3.67
+then hide q
+show r
+then move r 3.5,3.67
+then set n "800,000 useless pairs"
+
+> With the gate on, such pairs stop in front of it, and someone sees the fault.
+quote never disable the margin threshold
+set n ""
+hide q+r
+then move q 1.1,3.35
+move r 1.1,3.35
+show K
+paint K red
+then show q
+then move q 1.2,3.55
+then show r
+then move r 1.2,4
+then set n "kept out: a pile that gets seen"

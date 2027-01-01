@@ -562,4 +562,6 @@ terraform apply tfplan
 
 **Outcome**: 3,800 resources at ~7 minutes is ~0.11s of refresh per resource, so holding every state under ~400 resources — ten states, not three — brought per-state plans down from 7 minutes to under 45 seconds; three teams then applied in parallel without lock contention, and the destructive-change CI gate blocked any plan that proposed replacing stateful resources. The state bucket was encrypted with KMS and locked down, removing the plaintext-secrets exposure. A `-target` could no longer silently corrupt a shared state because each layer was small and applies were full-graph and reviewed.
 
+<!-- clip one-lock-becomes-ten -->
+
 For backend syntax fundamentals and the resource graph model, see [`../../infrastructure_as_code_terraform/infrastructure_as_code_terraform.md`](../../infrastructure_as_code_terraform/infrastructure_as_code_terraform.md); for Terragrunt, OpenTofu state encryption, and Pulumi/Crossplane comparisons, see [`../../terraform_advanced_and_alternatives/terraform_advanced_and_alternatives.md`](../../terraform_advanced_and_alternatives/terraform_advanced_and_alternatives.md).

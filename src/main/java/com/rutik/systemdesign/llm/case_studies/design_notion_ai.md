@@ -386,6 +386,10 @@ Defense in depth (three layers):
 
 ### 4.4 Real-Time Indexing Pipeline
 
+<!-- clip revoked-chunks-go-dark-before-they-are-updated -->
+
+<!-- clip one-edit-re-embeds-one-section -->
+
 ```
 Requirement: edits reflected in AI search within 2-5 minutes.
 

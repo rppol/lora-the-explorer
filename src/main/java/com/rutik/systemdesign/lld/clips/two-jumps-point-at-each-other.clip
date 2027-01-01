@@ -1,0 +1,75 @@
+# Snake and Ladder: following every jump can loop forever
+writer lld-z7
+page lld/system_design_problems/SnakeAndLadder.md
+example 10 50 1 2 3 4 5 6 the two cells of the demo and the jumps counted
+stage 3.6 33 10
+T cells 2.3,7.5 grey "50" side=120 tall=56
+L cells 2.3,24.5 grey "10" side=120 tall=56
+l1 text 1.94,21.3 ""
+l2 text 1.94,10.7 ""
+s1 text 2.66,10.7 ""
+s2 text 2.66,21.3 ""
+la text 1.46,16.3 "ladder"
+sa text 3.14,16.3 "snake"
+P value 0.94,24.5 gold "you"
+j text 2.3,29.9 ""
+n text 2.3,32.1 ""
+link l1 l2 "up" green
+link s1 s2 "down" red
+
+> A ladder leads from 10 up to 50, and a snake from 50 down to 10.
+quote a ladder ending where a snake begins, whose tail is the ladder's own start
+
+> A player lands on 10 and climbs the ladder to 50.
+quote land on a ladder's bottom and climb to its top
+move P 1.24,24.5
+then move P 1.24,7.5
+set j "jumps: 1"
+
+> The code looks again. 50 is a snake head, so the player slides back to 10.
+quote keep following jumps until you land on a cell that isn't a jump start
+move P 3.36,7.5
+then move P 3.36,24.5
+set j "jumps: 2"
+
+> 10 is a ladder again, so up, then down, up, down. The turn never ends.
+quote that loop never terminates
+move P 1.24,24.5
+then move P 1.24,7.5
+set j "jumps: 3"
+then move P 3.36,7.5
+then move P 3.36,24.5
+set j "jumps: 4"
+then move P 1.24,24.5
+then move P 1.24,7.5
+set j "jumps: 5"
+then move P 3.36,7.5
+then move P 3.36,24.5
+set j "jumps: 6"
+set n "the turn never ends"
+paint n red
+
+> The demo stops it after 1,000 jumps. Without that cap it would run forever.
+quote cycle detected after 1000 chained jumps
+set j "jumps: 1,000"
+paint j red
+set n "cap hit: 1,000 jumps"
+
+> Start again with one jump for each landing: 10 to 50, and the turn is over.
+quote you take one snake or ladder per landing, never a cascade
+set n ""
+set j ""
+paint j grey
+paint n grey
+move P 1.24,24.5
+then move P 1.24,7.5
+set j "jumps: 1"
+then set n "turn over at 50"
+paint n green
+
+> The board also refuses this pair at the start, before anyone plays.
+quote rejecting any jump whose `end` coincides with another jump's `start`
+paint T+L red
+hide P
+set j ""
+set n "board refused: a jump ends where one starts"

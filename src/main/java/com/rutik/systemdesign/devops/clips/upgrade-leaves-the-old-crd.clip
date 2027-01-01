@@ -1,0 +1,77 @@
+# You upgraded the chart. Why does the cluster not know the new field?
+writer devops-z7
+page devops/helm_and_package_management/helm_and_package_management.md
+stage 3.6 3.9 100
+example 1 2 the versions of the chart in this example
+ch text 1.1,0.85 "chart"
+cl text 3.3,0.85 "cluster"
+a cells 1.1,1.35 blue "_" side=90 tall=32
+b cells 1.1,2.1 blue "_" side=90 tall=32
+c cells 3.3,1.35 grey "_" side=90 tall=32
+d cells 3.3,2.1 grey "_" side=90 tall=32
+set a[0] "CRD v1"
+set b[0] "objects v1"
+set c[0] ""
+set d[0] ""
+H gear 2.3,1.73 grey h=30 "helm" ""
+T terminal-window 2.3,0.9 grey hidden h=30 "kubectl" ""
+m text 2.3,3.75 ""
+lg text 0.6,4.18 left "blue: version 1. purple: version 2. red: a clash"
+
+> helm install brings both: the type definition (CRD) and the other objects.
+quote Helm installs CRDs from a chart's crds/ directory only once, during the initial helm install
+send a H "CRD" blue
+then send H c "CRD" blue
+then set c[0] "CRD v1"
+paint c blue
+then send b H "objects" blue
+then send H d "objects" blue
+then set d[0] "objects v1"
+paint d blue
+expect 2 c+d blue
+
+> Version 2 of the chart adds a field to the CRD, and its objects use it.
+quote never upgrades or deletes them afterward
+set a[0] "CRD v2"
+paint a purple
+set b[0] "objects v2"
+paint b purple
+expect 2 a+b purple
+
+> helm upgrade brings the new objects. The CRD stays in the chart.
+quote Helm installs CRDs from a chart's crds/ directory only once
+set m "helm upgrade"
+send b H "objects" purple
+then send H d "objects" purple
+then set d[0] "objects v2"
+paint d purple
+
+> The new objects meet the old CRD. It does not know the new field.
+quote never upgrades or deletes them afterward
+set m "CRD v1 does not know the field"
+send d c "field?" red wait
+then send c d "unknown" red
+then paint c+d red
+expect 2 c+d red
+
+> Start again. First kubectl apply brings the CRD of version 2.
+quote kubectl apply
+set m "kubectl apply, then upgrade"
+set d[0] "objects v1"
+paint d blue
+paint c blue
+show T
+then send a T "CRD" purple
+then send T c "CRD" purple
+then set c[0] "CRD v2"
+paint c purple
+expect 1 c purple
+
+> Then helm upgrade brings the objects, and both fit.
+quote never upgrades or deletes them afterward
+send b H "objects" purple
+then send H d "objects" purple
+then set d[0] "objects v2"
+paint d purple
+set m "CRD first, then helm upgrade"
+expect 2 c+d purple

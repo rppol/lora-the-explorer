@@ -892,6 +892,8 @@ had a real SQL injection suppressed. Fix: diff text goes only into a delimited u
 the system prompt states that code comments are data, and the planted-PR golden set runs on
 every prompt change.
 
+<!-- clip code-comment-silences-the-reviewer -->
+
 **Comment fatigue.** Removing the 25-comment cap to "show everything" pushed the median to 31
 comments per PR. Acceptance fell from 52% to 19% in three weeks and 11% of orgs disabled the app.
 Fix: restore the cap, group style findings ("3 instances of inconsistent naming"), and rank by

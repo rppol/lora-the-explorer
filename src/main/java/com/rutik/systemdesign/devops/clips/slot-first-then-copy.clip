@@ -1,0 +1,101 @@
+# Why is the bookmark set before the big copy?
+writer devops-z4
+page devops/case_studies/design_zero_downtime_infra_migration.md
+stage 3.6 44 10
+O database 1.1,6 blue h=30 "old database"
+N database 3.6,6 purple h=30 "new database"
+c text 2.3,39 ""
+W cells 2.3,20 grey "_ _ _ _ _" side=46 tall=28 "change log of the old one"
+H cells 2.3,33 grey "_ _ _ _" side=46 tall=28 below "new database holds"
+o text 2.3,41 ""
+lg text 0.6,43 left "gold: bookmark, orange: to carry over, red: lost"
+example 1 2 3 4 changes named a to e
+example 0 the bookmark is called L0
+
+> The old database writes each change into a log, and drops old entries.
+quote forces PostgreSQL to retain WAL from that point
+send O W "a" blue
+then set W[0] "a"
+then send O W "b" blue
+then set W[1] "b"
+then set W[0] ""
+
+> The copy of 200 TB takes 24 hours. Changes c, d, e arrive meanwhile.
+quote any mutation during the 24-hour copy
+quote then copy 200TB over the dedicated bulk DX
+set W[1] ""
+send O N "200 TB" purple
+set c "copy runs: 24 hours"
+then send O W "c" blue
+then set W[1] "c"
+paint W[1] orange
+then send O W "d" blue
+then set W[2] "d"
+paint W[2] orange
+set W[1] ""
+paint W[1] red
+then send O W "e" blue
+then set W[3] "e"
+paint W[3] orange
+set W[2] ""
+paint W[2] red
+
+> Copy done, and only now the bookmark L0 is set. c, d and e never arrive.
+quote **Create the replication slot before the bulk copy**, not after
+set c ""
+set H[0] "old"
+paint H[0] green
+then set W[4] "L0"
+paint W[4] gold
+paint W[3] red
+then paint H[1..3] red
+set o "reading starts at L0: c, d, e are missed"
+
+> Start again. First put the bookmark L0 into the log. Nothing after it drops.
+quote the slot is what pins `L0` and forces PostgreSQL to retain WAL from that point
+set o ""
+paint H grey
+set H[0..3] ""
+paint W grey
+set W[0..4] ""
+then set W[0] "L0"
+paint W[0] gold
+set c "L0 is set, before any copy"
+
+> Now the copy runs for 24 hours. The log keeps c, d and e behind L0.
+quote any mutation during the 24-hour copy is still on disk
+send O N "200 TB" purple
+set c "copy runs: 24 hours"
+then send O W "c" blue
+then set W[1] "c"
+paint W[1] orange
+then send O W "d" blue
+then set W[2] "d"
+paint W[2] orange
+then send O W "e" blue
+then set W[3] "e"
+paint W[3] orange
+
+> Copy done. The reader starts at L0 and carries each change over, in order.
+quote Debezium/DMS streams all mutations from `L0` forward into the target
+set H[0] "old"
+paint H[0] green
+set c ""
+then send W[1] H[1] "c" orange
+then set H[1] "c"
+paint H[1] green
+paint W[1] green
+then send W[2] H[2] "d" orange
+then set H[2] "d"
+paint H[2] green
+paint W[2] green
+then send W[3] H[3] "e" orange
+then set H[3] "e"
+paint H[3] green
+paint W[3] green
+
+> No change is lost, and the new database is up to date.
+quote when the connector starts streaming
+set o "before: c, d, e were missed"
+set c "bookmark first, then copy"
+expect 4 H green

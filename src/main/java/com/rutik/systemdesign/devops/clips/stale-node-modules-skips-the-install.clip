@@ -1,0 +1,86 @@
+# Green tests, but which packages did CI test?
+writer devops-z4
+page devops/ci_cd_fundamentals/ci_cd_fundamentals.md
+stage 3.6 44 10
+L cells 0.9,6 blue "A=1" side=50 tall=28 below "lockfile"
+g server 2.3,6 purple hidden h=30 "npm registry"
+C cells 3.6,6 grey "_" side=50 tall=28 below "CI cache"
+m cells 2.3,21 grey "_" side=80 tall=30 "CI node_modules"
+t value 3.6,21 grey "tests"
+P cells 2.3,34 grey "_" side=80 tall=30 below "production"
+c text 3.25,26 ""
+o text 2.3,41 ""
+example 1 2 the two versions of package A
+
+> The lockfile names package A version 1. CI installs it and saves the folder.
+quote A team caches `node_modules` with a lockfile-hash key plus a broad restore key
+send L m "install" blue
+then set m[0] "A 1"
+paint m[0] blue
+then send m C "save" blue
+then set C[0] "A 1"
+
+> Someone updates the lockfile: package A is now version 2.
+quote After a dependency bump
+set m[0] ""
+paint m[0] grey
+then set L[0] "A=2"
+paint L[0] gold
+
+> The exact key, for A=2, finds nothing in the CI cache.
+quote the restore key brings back last week's tree
+send m C "deps-A2?" blue
+then send C m "miss" grey
+then set c "exact key: miss"
+
+> Then the short restore key hits, and the old folder comes back.
+quote the restore key brings back last week's tree
+set c "try: deps-"
+send m C "deps-?" blue
+then send C m "A 1" red
+then set m[0] "A 1"
+paint m[0] red
+
+> The folder is there, so the install is skipped. Tests pass with version 1.
+quote the install step is skipped, and CI tests a package set that matches no lockfile
+set c "folder exists: skip install"
+then send m t "test" blue
+then paint t green
+set t "pass"
+
+> Production installs from the lockfile and gets version 2, never tested.
+quote Production, built from a clean `npm ci`, behaves differently
+set c ""
+send L P "A=2" gold
+then set P[0] "A 2"
+paint P[0] red
+then set c "nobody has tested A 2"
+
+> Start again. Cache only the downloaded files, and always run npm ci.
+quote the download cache, not node_modules
+set c "npm ci: always install"
+set P[0] ""
+paint P[0] grey
+set m[0] ""
+paint m[0] grey
+set t "tests"
+paint t grey
+set C[0] "files"
+paint C[0] blue
+show g
+
+> npm ci installs what the lockfile says: version 2, and CI tests that.
+quote npm ci deletes node_modules and installs from the lockfile
+set c ""
+send C m "files" blue
+then send L m "A=2" gold
+then send g m "A 2" green
+then set m[0] "A 2"
+paint m[0] green
+then send m t "test" blue
+then paint t green
+set t "pass"
+then send L P "A=2" gold
+then set P[0] "A 2"
+paint P[0] green
+set o "before: tested 1, shipped 2"

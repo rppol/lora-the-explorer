@@ -1,0 +1,79 @@
+# Medical scribe: 8 patients under one speaker label
+writer llm-z11
+page llm/case_studies/design_medical_ai_scribe.md
+stage 3.6 4.5 100
+math 8 + 1 = 9
+D user 1.1,1.15 grey h=36 "doctor" ""
+S gear 3.5,1.15 gold hidden h=36 "voice check" ""
+Y cells 1.25,3.05 grey "_" side=100 tall=60 "DOCTOR"
+P cells 3,3.05 grey "_" side=170 tall=60 "PATIENT"
+y dot 1.1,1.85 grey hidden
+d1 dot 1.6,1.85 orange hidden
+d2 dot 1.9,1.85 teal hidden
+d3 dot 2.2,1.85 purple hidden
+d4 dot 2.5,1.85 blue hidden
+d5 dot 2.8,1.85 green hidden
+d6 dot 3.1,1.85 red hidden
+d7 dot 3.4,1.85 gold hidden
+d8 dot 3.7,1.85 grey hidden
+x dot 1.9,1.85 teal hidden
+d0 dot 1.1,1.85 grey hidden
+note value 3,4.05 red hidden "note: one patient"
+m text 2.3,4.55 ""
+n text 2.3,4.85 ""
+
+> A scribe tool sorts each sentence as DOCTOR or PATIENT. With two, it works.
+quote The diarization model, configured for 2-speaker encounters
+show y from D
+show x
+then move y Y[0]
+move x P[0]
+set m "2 speakers, 2 labels"
+
+> Now 8 patients sit with one doctor. Each voice is a dot.
+quote 8 patients plus 1 physician meeting simultaneously
+set m "8 patients, 1 doctor"
+hide x+y
+then show d0+d1+d2+d3+d4+d5+d6+d7+d8
+
+> There is only one patient label, so all 8 patient voices land in it.
+quote assigned all 8 patient voices to a single PATIENT label
+set m ""
+move d0 Y[0]
+move d1 2.5,2.92
+move d2 2.85,2.92
+move d3 3.15,2.92
+move d4 3.5,2.92
+move d5 2.5,3.2
+move d6 2.85,3.2
+move d7 3.15,3.2
+move d8 3.5,3.2
+then set m "8 voices, 1 label"
+
+> The note is made from this label. It mixes the symptoms of different people.
+quote mixing symptoms from different patients
+show note from P
+then set m "one note for a patient who does not exist"
+
+> Start again. Before sorting, a check counts the voices: more than 3.
+quote audio analysis counting distinct voice signatures (>3 detected = group visit flag)
+set m ""
+hide note
+move d0 1.1,1.85
+move d1 1.6,1.85
+move d2 1.9,1.85
+move d3 2.2,1.85
+move d4 2.5,1.85
+move d5 2.8,1.85
+move d6 3.1,1.85
+move d7 3.4,1.85
+move d8 3.7,1.85
+then show S
+then paint S green
+set m "9 voices, more than 3: group visit"
+
+> The tool makes no note here. It asks the doctor to dictate a summary.
+quote disables AI note generation and prompts physician to dictate a manual summary
+dim Y+P
+then send S D "please dictate" gold
+then set n "no AI note, the doctor dictates"

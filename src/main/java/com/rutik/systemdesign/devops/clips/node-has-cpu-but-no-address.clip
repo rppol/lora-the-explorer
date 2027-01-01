@@ -1,0 +1,67 @@
+# Free CPU, so why does the pod not start?
+writer devops-z3
+page devops/case_studies/design_kubernetes_platform.md
+stage 3.6 40 10
+h text 2.3,2 "one node"
+C bar 2.3,6 blue w=240 0/10 "CPU" "free"
+Ad cells 2.3,14 green "_ _ _ _ _ _" side=34 tall=26 "addresses of this node: about 58"
+A2 cells 2.3,19 green hidden "_ _ _ _ _ _" side=34 tall=26 "prefix delegation: more"
+P cells 2.3,28 grey "_ _ _ _ _ _ _ _" side=34 tall=30 below "pods on this node"
+c text 2.3,34 ""
+lg text 0.6,37 left "green: free address or running pod"
+lg2 text 0.6,39 left "orange: pod stuck in ContainerCreating"
+example 6 each drawn address stands for about ten of the 58
+example 10 parts of the CPU bar
+example 30 50 percent of the CPU in this drawing
+example 8 eight drawn pods stand for many
+example 0 free addresses left when the shelf is empty
+
+> A node has CPU, and a limit of addresses: about 58 on an m5.2xlarge.
+quote the ENI/IP limit per node (e.g., ~58 IPs on m5.2xlarge)
+set c "each pod needs CPU and one address"
+
+> Small pods come. Each takes a little CPU and one address.
+quote at high pod density
+set c ""
+paint P[0..2] green
+then paint Ad[0..2] grey
+fill C 3/10
+set C "30%"
+
+> The addresses run out long before the CPU.
+quote leaving nodes with free CPU/memory but no IPs
+paint P[3..5] green
+then paint Ad[3..5] grey
+fill C 5/10
+set C "50%"
+set c "addresses: 0, CPU: half free"
+expect 6 Ad grey
+
+> The next pod is placed here, because CPU is free. It asks: no address.
+quote pods stuck ContainerCreating
+set c ""
+send P[6] Ad "address?" blue
+then send Ad P[6] "none" red
+then paint P[6] orange
+expect 1 P orange
+
+> It stays in ContainerCreating, and more pods hang the same way.
+quote 1,100 pods across 40 nodes were unschedulable for 2 hours
+paint P[7] orange
+set c "here 2 pods, in the fleet about 1,100"
+expect 2 P orange
+
+> Now turn on prefix delegation: addresses come in packs, many more.
+quote until prefix-delegation was enabled
+set c ""
+show A2
+expect 6 A2 green
+
+> The pods that hung get their addresses and run.
+quote until prefix-delegation was enabled
+send A2[4] P[6] green
+send A2[5] P[7] green
+then paint A2[4..5] grey
+paint P[6..7] green
+set c "before: CPU free, no address, pods stuck"
+expect 8 P green

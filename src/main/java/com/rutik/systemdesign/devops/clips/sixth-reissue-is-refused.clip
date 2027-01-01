@@ -1,0 +1,110 @@
+# Delete the Secret to get a fresh certificate?
+writer devops-z4
+page devops/certificate_and_pki_lifecycle/certificate_and_pki_lifecycle.md
+stage 3.6 44 10
+u user 0.8,6 blue h=30 "operator"
+S cells 2.3,6 green "cert" side=60 tall=30 below "Secret"
+m gear 2.3,21 purple h=30 "cert-manager"
+A server 3.5,21 blue h=30 "Let's Encrypt"
+T cells 2.3,32 gold "1 1 1 1 1" side=34 tall=28 below "orders left for these names"
+wb bar 2.3,37 orange hidden w=150 0/1 "wait" "0 h"
+c text 2.3,40 ""
+example 1 each box is one order
+example 2 3 4 5 the next deletes
+example 6 the sixth delete
+example 0 no order is left
+
+> Let's Encrypt allows 5 orders in 7 days for the same set of names.
+quote New certificates per exact identifier set
+quote **5 per 7 days**
+set c "5 orders free this week"
+expect 5 T gold
+
+> Someone deletes the Secret. cert-manager orders again: one order is used.
+quote every deletion is a new order with the same identifier set
+set c ""
+send u S "delete" red
+then set S[0] ""
+then send m A "order" purple
+then send A m "cert" green
+then set T[4] ""
+paint T[4] grey
+then send m S "cert" green
+then set S[0] "cert"
+
+> It happens again and again. After the fifth delete no order is left.
+quote a sixth one soon after the others hits the limit of 5 per 7 days
+send u S "delete" red
+then set S[0] ""
+paint S[0] grey
+set T[3] ""
+paint T[3] grey
+then send A m "cert" green
+then set S[0] "cert"
+paint S[0] green
+then send u S "delete" red
+then set S[0] ""
+paint S[0] grey
+set T[2] ""
+paint T[2] grey
+then send A m "cert" green
+then set S[0] "cert"
+paint S[0] green
+then send u S "delete" red
+then set S[0] ""
+paint S[0] grey
+set T[1] ""
+paint T[1] grey
+then send A m "cert" green
+then set S[0] "cert"
+paint S[0] green
+then send u S "delete" red
+then set S[0] ""
+paint S[0] grey
+set T[0] ""
+paint T[0] grey
+then send A m "cert" green
+then set S[0] "cert"
+paint S[0] green
+then set c "5 deletes, 0 orders left"
+expect 5 T grey
+
+> The sixth delete takes the certificate away. The new order is refused.
+quote after five in a row the next one is refused until a slot comes back
+set c ""
+send u S "delete" red
+then set S[0] ""
+paint S[0] red
+then send m A "order" purple
+then send A m "no" red
+then set c "the site has no certificate"
+
+> One order comes back only after 34 hours. No override exists.
+quote 1 per 34 hours; **no override**
+set c "no override exists"
+show wb
+then fill wb 1/1
+set wb "34 h"
+then set T[0] "1"
+paint T[0] gold
+set c "34 hours without a certificate"
+
+> Start again. Keep the Secret and ask for a renewal: cmctl renew.
+quote FIX: ask cert-manager to reissue
+hide wb
+set c ""
+paint S[0] green
+set S[0] "cert"
+set T[0..4] "1"
+paint T[0..4] gold
+then send u m "renew" blue
+
+> The old certificate stays in use until the new one is there.
+quote The supported way to force reissuance is `cmctl renew shop-tls`
+send m A "order" purple
+then send A m "cert" green
+then set T[4] ""
+paint T[4] grey
+then send m S "cert" green
+then set S[0] "new"
+set c "never without a certificate; before: refused"

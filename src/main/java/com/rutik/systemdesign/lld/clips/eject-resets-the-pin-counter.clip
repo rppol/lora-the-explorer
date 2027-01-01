@@ -1,0 +1,71 @@
+# A PIN counter on the card session restarts when the card comes out
+writer lld-z5
+page lld/system_design_problems/ATM.md
+stage 3.6 47 10
+u user 0.9,18 red h=28 "thief" ""
+sl cells 2.6,5 blue "_" side=110 tall=34 "card_slot"
+card value sl[0] orange hidden "card"
+S cells 2.6,18 purple hidden "0" side=110 tall=34 "counter_in_state"
+B cells 2.6,18 green "0" side=110 tall=34 "counter_at_account"
+n text 2.3,40 ""
+o text 2.3,44 ""
+example 3 tries drawn one by one
+math 0 + 1 = 1
+math 1 + 1 = 2
+
+> A card goes in. The machine makes a new state with a wrong-PIN counter at 0.
+quote A count on the state object restarts with each card insert
+hide B
+show card
+then show S
+
+> Two wrong PINs, and the count is 2. At 3 the card would be blocked.
+quote and blocks at 3
+send u S[0] "wrong" red
+then set S[0] "1"
+then send u S[0] "wrong" red
+then set S[0] "2"
+
+> The thief takes the card out. The state is thrown away, and its count too.
+quote so a thief could eject after two guesses and try again without limit
+send u sl[0] "eject" orange
+then hide card
+then hide S
+set n "state and count are gone"
+
+> The card goes in again: a new state, and the count is 0 once more.
+quote Every transition installs a new state object
+set S[0] "0"
+set n ""
+then show card
+then show S
+then set n "two more guesses, as often as he likes"
+
+> Start again: BankAccount, not the state, counts the wrong PINs.
+quote `BankAccount.verifyPIN()` counts the failures instead
+set n ""
+hide S+card
+then show B
+then show card
+then send u B[0] "wrong" red
+then set B[0] "1"
+then send u B[0] "wrong" red
+then set B[0] "2"
+
+> Card out, card in. The account still says 2: nothing was reset.
+quote `BankAccount.verifyPIN()` counts the failures instead
+send u sl[0] "eject" orange
+then hide card
+then
+then show card
+expect 1 B green "2"
+
+> A third wrong PIN blocks the account, and the next insert is refused.
+quote blocks at 3. `IdleState.insertCard()` refuses a blocked account.
+send u B[0] "wrong" red
+then set B[0] "3"
+paint B red
+then set n "account blocked"
+then hide card
+then send u sl[0] "insert" red lost
+then set o "insert refused"

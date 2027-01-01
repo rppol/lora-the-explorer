@@ -1,0 +1,64 @@
+# Right answer, red test: what did the test watch?
+writer lld-z3
+page lld/dependency_injection_and_testability/dependency_injection_and_testability.md
+stage 3.6 36 10
+example 42 41 the right and the wrong answer in this drawing
+example 1 2 the numbers of the tests and helpers
+A shield 0.9,3.5 blue h=30 "test 1: calls" ""
+B shield 3.6,3.5 purple h=30 "test 2: value" ""
+n value 2.3,5 "answer: ?"
+C gear 2.3,16 gold h=34 beside "code" ""
+H server 1.1,27 grey h=30 "helper 1" ""
+J server 3.5,27 grey h=30 "helper 2" ""
+s text 2.3,33 ""
+
+> The code asks two helpers and gives the answer 42.
+quote asserts `verify()` on all of them
+send C H "ask" gold
+send C J "ask" gold
+then set n "answer: 42"
+
+> Test 1 checks which helpers were called. Test 2 checks the answer.
+quote Prefer state-based assertions (check the real output) over interaction-based ones
+send C A "2 calls" blue
+send n B "42" purple
+then paint A green
+paint B green
+
+> The code changes: one call is enough now, and the answer is still 42.
+quote it breaks on every refactor that changes *how* the result is produced
+paint A blue
+paint B purple
+set n "answer: ?"
+dim J
+then send C H "ask" gold
+then set n "answer: 42"
+
+> Test 1 misses a call and turns red. Test 2 stays green.
+quote even when the result itself is unchanged
+send C A "1 call" blue
+send n B "42" purple
+then paint A red
+paint B green
+
+> Go back to two calls. Now a fault: the calls are right, the answer is 41.
+quote it would pass even if the production wiring connected the wrong implementations
+paint A blue
+paint B purple
+show J
+set n "answer: ?"
+then send C H "ask" gold
+send C J "ask" gold
+then set n "answer: 41"
+paint n red
+
+> Test 1 stays green and misses the fault. Test 2 turns red.
+quote it would pass even if the production wiring connected the wrong implementations
+send C A "2 calls" blue
+send n B "41" red
+then paint A green
+paint B red
+
+> So check the answer. Check calls only when the call itself is what counts.
+quote reserve `verify()` for the cases where the interaction genuinely is the requirement
+set s "watch calls when the call is the goal: an email sent"

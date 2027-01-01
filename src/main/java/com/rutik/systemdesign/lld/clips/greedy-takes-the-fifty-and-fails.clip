@@ -1,0 +1,61 @@
+# Greedy cash dispensing can refuse an amount that the notes can pay
+writer lld-z5
+page lld/system_design_problems/ATM.md
+stage 3.6 40 10
+req text 2.3,2 "somebody wants $60"
+C cells 2.3,9 grey "_ _ _ _" side=56 tall=34 "notes in the machine"
+T cells 2.3,23 teal "_ _ _" side=56 tall=34 "tray"
+f value C[0] green "$50"
+a value C[1] blue "$20"
+b value C[2] blue "$20"
+c value C[3] blue "$20"
+m text 2.3,16 "missing: $60"
+r text 2.3,34 ""
+
+> The machine has one $50 and three $20 notes. Somebody asks for $60.
+quote with one $50 and three $20s in the cassettes
+
+> It takes the largest note first. The $50 goes to the tray, and $10 are missing.
+quote `canDispense(60)` takes the $50 first, is left with $10 it cannot make
+math 60 - 50 = 10
+math 60 - 20 = 40
+math 60 - 60 = 0
+move f T[0]
+then set m "missing: $10"
+
+> A $20 is more than $10, and there is no smaller note. So this try is stuck.
+quote is left with $10 it cannot make
+move a T[1]
+then set r "$20 is too large for $10"
+paint r red
+then move a C[1]
+
+> The machine says no, and the $50 goes back. Nobody gets cash.
+quote and returns `false`
+move f C[0]
+then set m "refused: canDispense = false"
+paint m red
+set r ""
+
+> Start again. This time leave the $50 where it is.
+quote even though three $20s pay it exactly
+set m "missing: $60"
+paint m grey
+set r ""
+paint r grey
+dim f
+
+> Three $20s go to the tray, one by one: $60. The amount could be paid.
+quote even though three $20s pay it exactly
+math 20 * 3 = 60
+move a T[0]
+then set m "missing: $40"
+then move b T[1]
+then set m "missing: $20"
+then move c T[2]
+then set m "missing: $0"
+paint m green
+
+> With few notes, one greedy pass is not enough: the search must step back.
+quote An exhaustive answer needs a bounded-knapsack DP or backtracking over `(denomination, count)` pairs
+set r "one pass: no. with backtracking: yes"

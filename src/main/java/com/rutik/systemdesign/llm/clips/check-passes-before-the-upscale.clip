@@ -1,0 +1,63 @@
+# Video pipeline: a check before the last change misses it
+writer llm-z12
+page llm/case_studies/design_video_generation_platform.md
+stage 3.6 4.4 100
+M gear 1,2 purple h=36 "make 720p" ""
+K gate 1.95,2 gold h=36 "check" ""
+S gear 2.85,2 blue h=36 "to 1080p" ""
+U user 3.65,2 teal h=36 "users" ""
+v value 1,2.9 blue hidden "a video"
+w value 1,2.9 blue hidden "a video"
+m text 2.3,3.7 ""
+n text 2.3,4.05 ""
+o text 2.3,4.4 ""
+
+> A video is made at 720p. Its frames go along a line.
+quote A major platform generated 720p videos
+show v from M
+
+> A check asks whether neighbouring frames fit together. They do: passed.
+quote Temporal consistency was checked on 720p frames (mean_ssim 0.88 — passed)
+move v 1.95,2.9
+then paint K green
+set m "720p frames: passed"
+
+> Only then are the frames made bigger, 1080p, to save GPU cost.
+quote then upscaled to 1080p with bicubic interpolation (40% GPU cost reduction)
+move v 2.85,2.9
+then paint S gold
+
+> This step adds flicker in hair and cloth. No check comes after it.
+quote introduced high-frequency flickering in hair and fabric regions
+set v "flicker"
+paint v red
+set n "flicker appears after the check"
+
+> The video goes to users with the flicker: 3.2% of all videos.
+quote The defect appeared in 3.2% of all generated videos
+move v 3.65,2.9
+then set o "3.2% of videos, for 11 days"
+quote over the 11 days before complaints surfaced
+
+> Start again with the check after the last step. It sees the flicker and holds.
+quote run temporal consistency check on upscaled frames, not source frames
+set m ""
+set n ""
+set o ""
+hide v
+paint K gold
+paint S blue
+then move K 2.85,2
+move S 1.95,2
+then show w from M
+then move w 1.95,2.9
+then paint w red
+set w "flicker"
+then move w 2.85,2.9
+then paint K red
+set n "the check sees it: held"
+
+> The rule: a step that runs after a check is a step nobody has checked.
+quote any transformation applied post-consistency-check is an unchecked consistency risk
+set m "check the frames that users get"
+set o "before: 3.2% of videos had flicker"

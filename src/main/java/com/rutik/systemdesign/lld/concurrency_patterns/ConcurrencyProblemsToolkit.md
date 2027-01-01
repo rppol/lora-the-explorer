@@ -538,6 +538,8 @@ protected void compute() {
 - **Work stealing.** Each worker pushes subtasks onto its own deque and pops from the head; idle workers steal from the tail, where the largest remaining tasks sit.
 - **Expected speedup.** The merge at the top level is sequential and touches all n elements, so speedup flattens below the core count (Amdahl's law). Merge is memory-bound as well, so on 4 cores expect clearly less than 4x over `Arrays.sort`; measure on the target machine before quoting a number.
 
+<!-- clip thief-takes-the-big-end -->
+
 ---
 
 ## 7. Real-World Examples

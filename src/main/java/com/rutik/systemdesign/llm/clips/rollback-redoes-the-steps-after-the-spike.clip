@@ -1,0 +1,63 @@
+# Training loss spikes: roll back to the last save
+writer llm-z8
+page llm/case_studies/cross_cutting/training_loop_internals.md
+stage 3.6 4 100
+P plot 2.3,1.8 w=310 h=160 x=0..900 y=0..2.6 "step" "loss"
+c1 curve P blue hidden "0,2.4 100,1.9 200,1.55 300,1.3 400,1.1 500,1.0"
+c2 curve P blue hidden "500,1.0 600,0.9 700,0.8 820,0.7"
+sp curve P red hidden "820,0.7 840,2.1"
+c3 curve P green hidden "500,1.0 600,0.9 700,0.8 820,0.7"
+c4 curve P green hidden "820,0.7 900,0.65"
+run dot P:0,2.4 blue
+bad value 3.4,1 red hidden "bad batch"
+K database 1.4,3.4 teal h=42 "checkpoint" "empty"
+s1 text 3,3.4 ""
+t text 2.3,4.1 ""
+
+> A training run goes step by step, and its loss, the error score, falls.
+quote Checkpoint and Eval-During-Training Timeline
+follow run c1
+
+> At step 500 it saves a checkpoint: weights, learning rate plan, data place.
+quote restore scheduler and data position at step 500
+send run K "save" blue
+then set K "saved at 500"
+
+> At step 820 a bad batch comes in. The loss jumps to 3 times its mean.
+quote Loss spike detected at step 820
+quote spike: loss 3x mean
+follow run c2
+then show bad
+then trace sp
+then move run P:840,2.1
+set s1 "3 x the mean"
+
+> The weights are damaged now. More steps would build on them.
+quote CKP@500 (bad)
+paint run red
+
+> So the run goes back to step 500 and loads all that was saved.
+quote rollback to step 500
+move run P:500,1.0
+then send K run "load 500" teal
+then paint run blue
+set s1 ""
+
+> The 320 steps after the save are lost and must be done again.
+quote restore scheduler and data position at step 500, then skip the bad batch
+math 820 - 500 = 320
+dim c2
+dim sp
+set t "320 steps to do again"
+
+> At step 820 again, this time it steps over the bad batch.
+quote then skip the bad batch
+set t ""
+follow run c3
+then dim bad
+set s1 "bad batch skipped"
+
+> And the loss falls on. The save at 500 cut the damage to 320 steps.
+quote restore scheduler and data position at step 500
+follow run c4
+set t "go back to the save, skip the batch"

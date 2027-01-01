@@ -798,6 +798,8 @@ flowchart LR
 
 Most teams test CLOSED and OPEN states but never test HALF_OPEN. Resilience4j applies the same failure-rate and slow-call thresholds to the probe calls as to the CLOSED window. There is no separate HALF_OPEN setting. In this pattern, the downstream answered its first requests after a restart in about 3 seconds while its caches warmed. With `slowCallDurationThreshold=2s` and `slowCallRateThreshold=80`, all 10 probes counted as slow, so the breaker went back to OPEN. The next 60-second wait sent the downstream no traffic, its caches stayed cold, and the same 10 slow probes reopened the breaker again. The loop continued until an engineer forced the breaker closed. The fix: write integration tests that drive HALF_OPEN with slow-but-successful responses, and size the probe budget and slow-call threshold for a cold downstream, not a warm one.
 
+<!-- clip cold-service-fails-every-test -->
+
 ---
 
 ## 11. Technologies & Tools

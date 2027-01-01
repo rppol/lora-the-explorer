@@ -315,6 +315,8 @@ for as long as the backlog lasts. This is the same argument for TTL jitter that 
 prevention makes, arriving from the memory-reclamation side rather than the cache-miss
 side.
 
+<!-- clip expired-keys-wait-for-the-sweep -->
+
 Two consequences worth knowing before an incident:
 
 ```

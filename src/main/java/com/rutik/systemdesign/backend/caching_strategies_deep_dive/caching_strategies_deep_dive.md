@@ -132,6 +132,8 @@ All `volatile-*` policies behave like `noeviction` if no key has a TTL — a com
 
 For most caches: `allkeys-lru` or `allkeys-lfu`. LFU is better for workloads where a small set of items is accessed extremely frequently (hot keys).
 
+<!-- clip last-use-or-number-of-uses -->
+
 ---
 
 ## 5. Architecture Diagrams

@@ -402,6 +402,8 @@ s.policy.recordInsert(key);
 
 The first draft of this file had the broken order, and the demo caught it: the LFU line printed `key=d cause=SIZE`, the key just written.
 
+<!-- clip newcomer-is-its-own-victim -->
+
 ---
 
 ## Interview Questions with Answers

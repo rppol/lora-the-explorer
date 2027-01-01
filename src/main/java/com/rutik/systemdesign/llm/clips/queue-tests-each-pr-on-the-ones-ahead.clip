@@ -1,0 +1,72 @@
+# Merge queue: test each change on the ones ahead
+writer llm-z8
+page llm/case_studies/design_agent_first_software_factory.md
+stage 3.6 4.5 100
+example 1 2 3 changes drawn in groups of one change each
+T cells 2.3,1.05 teal "_ _ _" side=60 tall=40 "trunk, the shared main line"
+a value 1.1,2.4 blue "A"
+b value 2.3,2.4 blue "B"
+c value 3.5,2.4 blue "C" hidden
+ta text 1.1,2.9 ""
+tb text 2.3,2.9 ""
+tc text 3.5,2.9 ""
+m text 2.3,3.9 ""
+n text 2.3,4.2 ""
+
+> Changes A and B are each tested on the trunk alone. Both are green.
+quote A PR conflicts when a file it touches changes on trunk between the time it branched and the time it merges
+send T a+b teal
+then set ta "trunk + A"
+set tb "trunk + B"
+then paint a green
+paint b green
+
+> Both merge. The build breaks: B calls a function that A has renamed.
+quote a correct-looking resolution of a semantic conflict is the dangerous kind
+set ta ""
+set tb ""
+move a T[0]
+move b T[1]
+then set m "build broken: B calls the old name"
+then paint a red
+paint b red
+
+> Start again with a merge queue: A, B and C stand in a row.
+quote GitHub's merge queue tests each PR against the latest base branch plus the PRs ahead of it
+set m ""
+paint a blue
+paint b blue
+move a 1.1,2.4
+move b 2.3,2.4
+then show c
+then set n "queue: A, then B, then C"
+
+> Each is tested on the trunk plus those ahead of it, all at the same time.
+quote plus the PRs ahead of it
+set n ""
+send T a+b+c teal
+then set ta "trunk + A"
+set tb "trunk + A + B"
+set tc "trunk + A + B + C"
+
+> A is green and moves into the trunk. B is red and drops out.
+quote The merge queue is the safety net for conflicts the leases missed
+paint a green
+paint b red
+then move a T[0]
+set ta ""
+move b 2.3,3.35
+then set tb "dropped"
+
+> C was tested with B under it. That test no longer counts: C runs again.
+quote Wait time for min size
+send T c teal
+then paint c gold
+set tc "trunk + A + C"
+
+> C is green and goes in. The trunk was never broken.
+quote GitHub's merge queue tests each PR against the latest base branch plus the PRs ahead of it
+paint c green
+then move c T[1]
+set tc ""
+set m "in: A and C. out: B. trunk green"

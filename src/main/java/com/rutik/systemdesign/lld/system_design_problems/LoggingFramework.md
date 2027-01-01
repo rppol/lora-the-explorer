@@ -225,6 +225,10 @@ See [`../structural/decorator/decorator.md`](../structural/decorator/decorator.m
 | Locking granularity | One lock per appender (each appender's own `append()` synchronizes internally, e.g. `FileAppender`'s `BufferedWriter` access), not one global lock across all appenders | A global lock would serialize every logger in the JVM through one write, turning multi-appender logging into a single bottleneck; per-appender locking lets a fast console appender and a slow file appender proceed independently |
 | Rolling file rollover race | `RollingFileAppender.append()` checks-and-increments `currentBytes` and performs `rollover()` inside the *same* synchronized block that does the write | Checking "am I over the size limit" and acting on it ("open a new file") is a classic check-then-act race — two threads that both observe `currentBytes > maxBytesPerFile` and both call `rollover()` would create two new files and silently lose whichever one's records land in the file that gets reopened over |
 
+<!-- clip full-queue-three-policies -->
+
+<!-- clip two-threads-roll-the-file -->
+
 **What the numbers say about the broken form.** String concatenation for a disabled DEBUG call still runs `"User " + userId + " has balance " + balance` — a `StringBuilder` chain producing a throwaway `String` — before `isEnabledFor` is ever consulted if the check is written *after* the concatenation, or omitted entirely and left to the appender to filter. At roughly 50-100 bytes allocated per call site for a two-or-three-variable message, a hot path logging at DEBUG 100,000 times/sec while running at INFO in production allocates 5-10 MB/sec of garbage that is discarded unread — pure GC pressure with zero observability benefit.
 
 ```mermaid

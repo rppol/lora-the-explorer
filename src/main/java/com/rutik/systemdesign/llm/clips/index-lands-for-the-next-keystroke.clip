@@ -1,0 +1,69 @@
+# Code completion: a slow search helps the next keystroke
+writer llm-z12
+page llm/code_generation/code_generation.md
+stage 3.6 4.5 100
+example 1 2 keystrokes drawn in this picture
+D user 1,1.15 orange h=34 "developer" ""
+M robot 3.55,1.15 purple h=38 "model" ""
+P cells 2.3,2.25 grey "_ _ _" side=70 tall=36
+pl text 2.3,1.8 "prompt"
+h value 2,3.15 blue "names"
+f value 3,3.15 blue "files"
+S database 1,3.3 teal h=34 "meaning search" ""
+b bar 2,4.2 green w=190 0 "time" ""
+r value 2.2,3.75 teal hidden "found"
+m text 2.3,4.65 ""
+
+> The developer stops typing. The suggestion must show within 100 ms.
+quote the completion feel-latency target at under 100ms
+send D M "keystroke" orange
+then set m "budget: 100 ms"
+
+> Two quick helpers, editor names and recent files, need under 10 ms each.
+quote LSP resolution + recency ranking, both sub-10ms
+move h P[0]
+move f P[1]
+then fill b 10/100
+set b "<10 ms"
+
+> A search by meaning takes 30 to 80 ms more. In line, it can break the budget.
+quote An embedding round-trip (encode the query, hit a vector index, get results back) costs 30-80ms
+set m "search in line: 30 to 80 ms more"
+send P[1] S "search" red
+then fill b 90/100
+set b "+80 ms"
+paint b red
+then set m "too little left for the model"
+
+> Start again. The quick results go to the model, and it answers in time.
+quote completion uses mechanisms 1 and 2 only
+set m ""
+fill b 0
+set b ""
+paint b green
+then send P M "prompt" blue
+then fill b 60/100
+set b "in time"
+then send M D "suggestion" green
+
+> A file save starts the search, on its own track. Text stays on screen.
+quote embedding retrieval runs asynchronously
+set m "search runs on the side"
+send D S "saved" teal
+then paint S gold
+quote on file save or on a debounce timer
+
+> Its result lands and waits.
+quote its results get folded into the *next* completion's context
+paint S teal
+then show r from S
+set m "the result waits"
+
+> The next keystroke comes. The result is ready and joins this prompt.
+quote not the one that triggered the index update
+set m ""
+send D M "keystroke" orange
+then move r P[2]
+then send P M "prompt" blue
+then send M D "better" green
+set m "no time added for the search"

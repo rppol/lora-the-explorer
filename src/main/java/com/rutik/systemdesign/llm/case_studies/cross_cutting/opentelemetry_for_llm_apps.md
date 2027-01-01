@@ -627,6 +627,8 @@ def run_tool(tool_name: str, tool_args: dict, otel_ctx: dict):
 
 The trap here is the opposite of what most teams assume. The OpenTelemetry SDK specification sets `AttributeValueLengthLimit` to **Infinity** by default (and `AttributeCountLimit` to **128**) — nothing truncates a giant string for you unless you configure it. What does bite is the transport: the OTLP/gRPC receiver enforces a maximum message size (4 MiB by default in the Collector), and a batch containing an oversized span is rejected wholesale rather than trimmed. A team stored a full 8000-token system prompt (about 32KB of text) on every span; batches grew until the exporter started failing, and spans — including the `gen_ai.usage.*` attributes the cost dashboard depended on — stopped arriving at all. Fix: set an explicit `AttributeValueLengthLimit` (e.g. 500 characters) in the SDK rather than relying on a nonexistent default; store the full prompt in a separate content store keyed by `sha256(prompt)[:16]`; and alert on the exporter's failure counters instead of assuming silent truncation.
 
+<!-- clip one-fat-span-drops-the-whole-batch -->
+
 ---
 
 ## 11. Technologies & Tools

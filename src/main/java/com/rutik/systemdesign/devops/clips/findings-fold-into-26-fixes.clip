@@ -1,0 +1,92 @@
+# The scanner reports 315 findings. Must you do 315 fixes?
+writer devops-z6
+page devops/devsecops_and_supply_chain_security/devsecops_and_supply_chain_security.md
+stage 3.6 3.8 100
+math 315 / 15 = 21
+math 240 / 15 = 16
+math 75 / 15 = 5
+math 315 - 240 = 75
+math 26 - 1 = 25
+example 0 15 the findings that one dot stands for, and a count that starts at nothing
+I cells 2.3,1.05 grey "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=14 tall=12
+il text 2.3,1.45 "40 images"
+B cells 1.4,3 grey "_" side=120 tall=34
+bl text 1.4,3.45 "1 base image"
+P cells 3.2,3 grey "_" side=120 tall=34
+pl text 3.2,3.45 "25 packages"
+d1 dot 0.8,1.8 red
+d2 dot 0.95,1.8 red
+d3 dot 1.1,1.8 red
+d4 dot 1.25,1.8 red
+d5 dot 1.4,1.8 red
+d6 dot 1.55,1.8 red
+d7 dot 1.7,1.8 red
+d8 dot 1.85,1.8 red
+d9 dot 2,1.8 red
+da dot 2.15,1.8 red
+db dot 2.3,1.8 red
+dc dot 2.45,1.8 red
+dd dot 2.6,1.8 red
+de dot 2.75,1.8 red
+df dot 2.9,1.8 red
+dg dot 3.05,1.8 red
+p1 dot 3.2,1.8 red
+p2 dot 3.35,1.8 red
+p3 dot 3.5,1.8 red
+p4 dot 3.65,1.8 red
+p5 dot 3.8,1.8 red
+c text 2.3,2.15 "315 findings: 315 tickets?"
+m text 2.3,3.85 ""
+lg text 0.6,4.15 left "one red dot = 15 findings"
+
+> 40 images are scanned. Together they have 315 findings, one ticket each?
+quote total                               = 315 findings
+expect 21 d1+d2+d3+d4+d5+d6+d7+d8+d9+da+db+dc+dd+de+df+dg+p1+p2+p3+p4+p5 red
+
+> 6 faults of the shared base image appear in all 40: that is 240 findings.
+quote base:  6 CVEs x 40 images                          = 240 findings
+move d1 0.92,2.92
+move d2 1.06,2.92
+move d3 1.2,2.92
+move d4 1.34,2.92
+move d5 1.48,2.92
+move d6 1.62,2.92
+move d7 1.76,2.92
+move d8 1.9,2.92
+move d9 0.92,3.08
+move da 1.06,3.08
+move db 1.2,3.08
+move dc 1.34,3.08
+move dd 1.48,3.08
+move de 1.62,3.08
+move df 1.76,3.08
+move dg 1.9,3.08
+then set m "base: 6 faults x 40 images = 240"
+expect 16 d1+d2+d3+d4+d5+d6+d7+d8+d9+da+db+dc+dd+de+df+dg red
+
+> The other 75 come from 25 packages, each in about 3 services.
+quote apps:  25 pairs, each in about 3 services           =  75 findings
+move p1 2.9,3
+move p2 3.05,3
+move p3 3.2,3
+move p4 3.35,3
+move p5 3.5,3
+then set m "apps: 25 packages = 75 findings"
+
+> So there are 26 things to change, not 315: one base rebuild and 25 bumps.
+quote total                                               = 26 changes
+set c "26 changes"
+set m "1 rebuild + 25 bumps"
+
+> Rebuild the base once: all 240 findings of its 6 faults go at the same time.
+quote base:  1 rebuild of the base image fixes            all 240
+hide d1+d2+d3+d4+d5+d6+d7+d8+d9+da+db+dc+dd+de+df+dg
+set c "75 findings, 25 changes left"
+set m "1 rebuild fixed 240 of 315"
+paint B green
+expect 5 p1+p2+p3+p4+p5 red
+
+> Sort findings by package and version, and repair the shared base first.
+quote Triage by distinct (package, version), not by finding
+set m "before: 315 tickets. after: 26 changes"
+expect 5 p1+p2+p3+p4+p5 red

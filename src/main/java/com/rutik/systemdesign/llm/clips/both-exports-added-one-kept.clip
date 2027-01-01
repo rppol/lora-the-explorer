@@ -1,0 +1,66 @@
+# Two agents, one export list: one line gets lost
+writer llm-z8
+page llm/case_studies/design_agent_first_software_factory.md
+example 1 2 the names of the two agents
+stage 3.6 4.3 100
+F cells 2.3,2.5 teal "old _" side=90 tall=34 "index.ts, the list of exports"
+A robot 1.05,1.1 blue h=40 "agent 1" ""
+B robot 3.55,1.1 purple h=40 "agent 2" ""
+x value 1.05,1.8 blue hidden "export X"
+y value 3.55,1.8 purple hidden "export Y"
+G gear 3.55,3.5 grey h=36 "tests of agent 2" ""
+U users 1.05,3.9 orange h=36 "other team" ""
+m text 2.3,4.25 ""
+fx cells 1.4,2.5 blue hidden "export-X" side=100 tall=34 "x.ts"
+fy cells 3.2,2.7 purple hidden "export-Y" side=100 tall=34 "y.ts"
+
+> One file lists all exports. Agent 1 and agent 2 each take a copy.
+quote forty tasks append their exports to one barrel file
+send F A "copy" teal
+send F B "copy" teal
+
+> Agent 1 adds line X and merges. X is in the trunk now.
+quote an export another task added is silently
+show x from A
+then move x F[1]
+
+> Agent 2 adds line Y at the same place. Conflict.
+quote Agents resolve by keeping "their" side
+show y from B
+then move y 3,3.1
+set m "conflict: two lines want one place"
+
+> Agent 2 keeps its own side. Y goes in, and X falls out.
+quote Agents resolve by keeping "their" side
+set m ""
+move x 1.85,3.5
+then paint x red
+move y F[1]
+
+> Its tests do not use X, so all is green, and it merges.
+quote the PR merges green because nothing in that PR imports it
+send B G "run" purple
+then send G B "green" green
+then paint G green
+
+> 90 minutes later another team builds with X and finds nothing.
+quote breaks 90 minutes later
+send U F "import X" orange
+then send F U "not there" red
+then paint U red
+set m "90 minutes later: X is gone"
+
+> Start again with no shared list: each module is imported from its own file.
+quote import from the module path instead
+set m ""
+hide x+y+F+G
+paint U orange
+then show fx+fy
+set m "no barrel file, nothing to fight over"
+
+> Now the team finds X in its own file, and no line gets dropped.
+quote FIX: no barrel file
+send U fx "import X" green
+then send fx U "X" green
+then paint U green
+set m "one file per module: X and Y never meet"

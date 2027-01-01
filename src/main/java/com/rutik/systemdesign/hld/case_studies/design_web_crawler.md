@@ -308,6 +308,8 @@ Notes on this implementation:
 - A worker that dies never calls `onFetchComplete`. After the deadline `dequeueNext` puts its URL back in front of the queue and frees the host, so a dead worker costs a delay and no URL.
 - In production this single in-memory structure becomes a **sharded service**: each frontier shard owns a disjoint set of hosts (assigned via consistent hashing, §4.6) and runs its own instance of this exact logic, backed by a durable queue (Kafka partitions or a custom persistent queue) so that frontier state survives node restarts.
 
+<!-- clip sites-wait-while-others-load -->
+
 ---
 
 ### 4.2 Politeness in Depth — robots.txt and Crawl-delay

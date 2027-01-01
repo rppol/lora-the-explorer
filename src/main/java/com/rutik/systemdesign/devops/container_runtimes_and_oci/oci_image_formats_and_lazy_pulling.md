@@ -434,6 +434,8 @@ A recommendations team runs inference on `p5`-class nodes behind a request-drive
 
 **What made it worse than it looked.** Fifty nodes scaling out together pulled the same 16.5 GB from the same regional registry through the same NAT gateway. Per-node pull time during a ramp was not six minutes, it was closer to fourteen — the pull was self-congesting, so the *worst* case happened exactly when capacity was most needed.
 
+<!-- clip fifty-pulls-choke-one-nat -->
+
 **The broken configuration:**
 
 ```dockerfile

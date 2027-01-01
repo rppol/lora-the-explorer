@@ -808,6 +808,8 @@ See [Multi-Region LLM Topology](./cross_cutting/multi_region_llm_topology.md) fo
 
 ### Incident 1: Redis Semantic Cache Memory Exhaustion Causes Total Outage
 
+<!-- clip full-cache-evicts-the-limit-counter -->
+
 **What happened:** The gateway's Redis cluster (32 GB) hit 100% memory utilization at 2:47 AM on a Monday. Redis began evicting LRU keys — including rate limit counters. Evicting a rate limit counter resets the counter to 0, effectively bypassing per-tenant rate limits. High-volume tenants burst past their limits, generating 40× normal traffic to the primary provider, whose account-level limits then rate-limited the whole gateway. All tenants experienced 429 errors for 18 minutes.
 
 **Root cause:** Semantic cache entries had a default TTL of 7 days. Over 3 months, the cache grew to 28 GB of entries. A marketing campaign that week increased unique query diversity, adding 4 GB in 6 hours. The shared `allkeys-lru` policy made both cache entries and limit counters eligible for eviction. Redis ranks sampled keys by access recency.
@@ -847,6 +849,8 @@ def store_semantic_cache(
 ---
 
 ### Incident 2: Provider Circuit Breaker Flapping During Partial Degradation
+
+<!-- clip traffic-share-slides-with-the-error-rate -->
 
 **What happened:** The primary provider was returning an 8% error rate in one region — not enough to trip the binary circuit breaker, which was configured at a 10% threshold at the time (since tightened to the 5% shown in 4.3) — but enough to cause user-visible failures. The gateway continued routing 100% of traffic to the degraded region. The 8% failure rate generated exactly the kind of intermittent errors that frustrate users most (some retries succeed, some don't). Duration: 47 minutes until the provider mitigated.
 
@@ -900,6 +904,8 @@ class AdaptiveCircuitBreaker:
 ---
 
 ### Incident 3: Prompt Injection via Cached Response Propagation
+
+<!-- clip cache-hit-skips-the-output-filter -->
 
 **What happened:** A malicious user submitted a prompt that caused the upstream model to include an `ignore previous instructions` preamble in its response. The response was stored in the semantic cache under a common query embedding. 47 subsequent users received the poisoned response from cache before the cache entry was invalidated.
 

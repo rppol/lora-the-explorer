@@ -1,0 +1,64 @@
+# Diffusion models: fewer steps force less sure guesses
+writer llm-z13
+page llm/diffusion_language_models/diffusion_language_models.md
+stage 3.6 5.2 100
+example 16 thirty two squares in two rows of sixteen
+math 8 * 8 = 64
+h1 text 2.3,0.8 "the surest 64 of 256 guesses, surest first"
+G cells 2.3,1.45 grey "_ _ _ _ _ _ _ _" side=36 tall=28
+C mark G[0] teal hidden "cut"
+cut text 2.3,2.25 ""
+h2 text 2.3,2.8 "the text: places filled so far"
+T cells 2.3,3.45 grey "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=16 tall=22
+k text 2.3,4.2 "one square = 8 places"
+m text 2.3,4.65 ""
+n text 2.3,5.05 ""
+
+> A diffusion model starts with 256 hidden places. Each step, it guesses them all.
+quote for `L=256`, `T=32`, a linear schedule commits 8 tokens per step
+math 256 / 8 = 32
+
+> It sorts the guesses, the surest first. Green: sure. Gold: less sure.
+quote the sampler only has to be right about its top
+paint G[0..1] green
+paint G[2..7] gold
+
+> With 32 equal steps (linear schedule) it keeps the top 8. The rest stay hidden.
+quote At `T = 32` the sampler only has to be right about its top `8` guesses
+math 256 / 32 = 8
+set cut "32 linear steps: keep the top 8"
+show C
+then paint T[0] green
+expect 1 T green
+
+> The next step sees those 8. It guesses again and keeps its top 8 again.
+quote Confidence only picks which positions get committed
+paint T[1] green
+expect 2 T green
+
+> Start again with 8 equal steps. To finish in time, each step must keep 32.
+quote frac = 1/8 = 0.125    ->  0.125 x 256 = 32 tokens per step
+paint T[0..1] grey
+set cut "8 linear steps: keep the top 32"
+move C G[3]
+set m "32 is four squares"
+then paint T[0..1] green
+paint T[2..3] gold
+
+> That is 4 times deeper into the ranking, past the sure green guesses.
+quote four times as far down its own confidence ranking
+math 32 / 8 = 4
+set m "4 times as deep, on the first step"
+expect 2 G green
+
+> Later steps keep less sure words too. Wrong ones stay in the text for good.
+quote including predictions it is not confident about at all
+quote Commit the difference between the actual and target counts
+paint T[4..5] green
+paint T[6] gold
+then paint T[7] red
+then set n "gold: less sure, red: wrong, it stays"
+
+> In the page's case study, pass@1 fell from 94% at 32 steps to 71% at 8.
+quote drops from 94% at `T=32` to 71% at `T=8`
+set n "pass@1: 94% at 32 steps, 71% at 8"

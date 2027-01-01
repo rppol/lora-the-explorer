@@ -1,0 +1,70 @@
+# Cache: why delete the key after the write, not before it?
+writer database-z6
+page database/database_caching_patterns/database_caching_patterns.md
+stage 36 34 10
+example 1 2 the old value and the new value of this drawing
+W user 5,6 orange h=30
+wt text 5,9 "writer"
+R user 5,22 blue h=30
+rt text 5,25 "reader"
+C logos:redis 27,5 h=30
+ct text 27,7.8 "cache"
+cv cells 27,10 blue "1" side=60 tall=24
+D logos:postgresql 27,21 h=30
+dt text 27,23.6 "database"
+dv cells 27,26 purple "1" side=60 tall=24
+r text 18,30 ""
+r2 text 18,32.5 ""
+
+> The database and the cache both hold 1. The writer wants to store 2.
+quote a concurrent reader can miss
+paint cv blue
+
+> First try: the writer deletes the key before it writes the database.
+quote delete BEFORE the DB write
+send W C "DEL" red
+then set cv[0] ""
+paint cv grey
+
+> A reader comes in between, misses, and reads the old 1 from the database.
+quote a concurrent reader can miss, read the OLD row
+send R C "GET"
+then send C R "miss" red
+then send R D "SELECT"
+then send D R "1" purple
+
+> The reader puts that 1 back into the cache.
+quote and repopulate the cache before the write lands
+send R C "SET 1"
+then set cv[0] "1"
+paint cv blue
+
+> Only now the writer stores 2. The cache still says 1 until its TTL ends.
+quote stale until TTL
+send W D "UPDATE 2"
+then set dv[0] "2"
+then paint cv red
+set r "delete first: cache 1, database 2"
+
+> Start again. Write the database first, then delete the key.
+quote delete AFTER the DB write
+set cv[0] "1"
+paint cv blue
+set dv[0] "1"
+set r "before: cache 1, database 2"
+then send W D "UPDATE 2"
+then set dv[0] "2"
+then send W C "DEL" red
+then set cv[0] ""
+paint cv grey
+
+> The next reader misses, reads 2 and fills the cache with 2.
+quote the write is the event that makes the cache wrong
+send R C "GET"
+then send C R "miss" red
+then send R D "SELECT"
+then send D R "2" purple
+then send R C "SET 2"
+then set cv[0] "2"
+paint cv blue
+set r2 "write first, then delete: cache 2"

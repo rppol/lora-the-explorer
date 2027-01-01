@@ -116,6 +116,8 @@ static int eval(Expr expr) {
 
 Adding a `default` branch to a pattern-matching `switch` over a sealed type throws away the one property that makes the whole exercise worth it — exhaustiveness checking. The same failure mode in Visitor is a base visitor class, or a `default` method on the visitor interface, that supplies a silent no-op for every type: both let a forgotten case compile clean and fail (or do nothing) at runtime instead of at build time.
 
+<!-- clip new-case-falls-into-default -->
+
 ---
 
 ## The Expression Problem, Framed Honestly

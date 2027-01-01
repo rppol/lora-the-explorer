@@ -491,7 +491,7 @@ env:
     valueFrom: {secretKeyRef: {name: db-secret, key: password}}   # Secret synced from Vault
 ```
 
-**Pitfall 2 — `helm upgrade` without `--rollback-on-failure`, leaving a half-applied release.** A failed upgrade (bad image, failing readiness) can leave some objects updated and others not. FIX: `--rollback-on-failure` waits for readiness and auto-rolls-back on failure; preview with `helm diff` first.
+**Pitfall 2 — `helm upgrade` without `--rollback-on-failure`, leaving a half-applied release.** A plain `helm upgrade` does not wait for the Pods, so with a bad image or a failing readiness probe it reports success while the new Pods fail. With `--wait` the upgrade fails, but the objects it changed stay changed. FIX: `--rollback-on-failure` waits for readiness and auto-rolls-back on failure; preview with `helm diff` first.
 
 **Pitfall 3 — Unpinned chart/subchart versions.** `helm install jetstack/cert-manager` without a version pulls "latest," so the same command yields different results over time and pulls unreviewed changes (supply-chain risk). FIX: pin `--version`, vendor dependencies, and review chart contents.
 
@@ -600,6 +600,8 @@ Helm stores every release revision as a Kubernetes Secret, and `--rollback-on-fa
 **Q: Why doesn't `helm upgrade` update CRDs defined in a chart's `crds/` directory?**
 **Short:** Helm installs CRDs from `crds/` only on the initial install and never upgrades or deletes them afterward, since an automatic change could orphan existing custom resources.
 Helm installs CRDs from a chart's crds/ directory only once, during the initial helm install, and never upgrades or deletes them afterward. This is a deliberate safety choice: automatically upgrading or deleting a CRD on every release could destroy existing custom resources, since a removed or incompatible CRD field can orphan or corrupt live CRs, so Helm intentionally leaves that step to the operator. In practice a chart bump that changes its CRDs, like kube-prometheus-stack, requires a manual step — running kubectl apply -f against the chart's crds/ directory before helm upgrade. Never assume helm upgrade updated your CRDs; check the chart's release notes for CRD changes and apply them explicitly as a reviewed step in the pipeline.
+
+<!-- clip upgrade-leaves-the-old-crd -->
 
 **Q: When would you use a Helm hook versus a Kubernetes Operator for lifecycle logic?**
 **Short:** A Helm hook runs a one-off Job at a specific lifecycle point and finishes, while a Kubernetes Operator continuously reconciles a resource's state indefinitely.

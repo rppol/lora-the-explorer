@@ -601,6 +601,8 @@ Do NOT use too many feature flags simultaneously — each flag doubles the code 
 
 **Kill switch read before the flag provider is ready**: A service registered its flag provider with the non-blocking `setProvider` and passed its readiness probe as soon as the HTTP server started. For the first 4-8 seconds of every pod start, each evaluation returned the call-site default with `PROVIDER_NOT_READY`, and the code used `true` as the default for a kill switch that on-call had turned off during an incident. A rolling deploy brought the broken feature back on every new pod until its provider synced. Fix: register with `setProviderAndWait` (or tie the readiness probe to the `PROVIDER_READY` event), use the safe value as every call-site default, and alert on evaluations whose `errorCode` is set.
 
+<!-- clip safe-switch-not-yet-loaded -->
+
 **Config server as SPOF**: The config server went down during a deployment. All services that tried to start could not fetch their configuration. The outage cascaded into all services failing to start. Fix: (1) use the `optional:` prefix in `spring.config.import` for non-critical config, (2) enable config caching on the client (if server unreachable, use last-known-good config), (3) run config server in HA mode with multiple replicas.
 
 ---

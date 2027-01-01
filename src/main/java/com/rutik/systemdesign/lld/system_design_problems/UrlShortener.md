@@ -380,6 +380,8 @@ Section 3's codes still start `01`, `02`, `03` because `P` is only about 2.8 x 1
 | Persistence | "Restart: does the counter restart at 1?" | An in-memory counter resets and re-issues every code | The allocator's `next` lives in durable storage, advanced before a block is handed out |
 | Persistence | "Owner dedup under concurrency" | Two concurrent `shorten` calls for the same owner and URL can create two codes | Accept it (both redirect correctly), or add a unique index on `(owner, url_hash)` and return the existing row on conflict |
 
+<!-- clip restarted-counter-reissues-codes -->
+
 **The generator race, as code:**
 
 ```java

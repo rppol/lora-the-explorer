@@ -1,0 +1,94 @@
+# What if the meter behind an autoscaler hangs?
+writer devops-z2
+page devops/case_studies/design_autoscaling_platform.md
+stage 3.6 44 10
+Q bar 2.3,4 blue w=200 1/20 "real queue" "near 0"
+E server 1,13 blue h=30 "meter"
+k gear 2.6,13 purple h=30 "KEDA"
+v value 1,20 blue "low"
+P bar 2.3,26 green w=200 20/2000 "pods" "20"
+N text 2.3,30 "nodes added: 0"
+a user 3.6,13 grey h=30 "on call"
+c text 2.3,34 ""
+o text 2.3,37 ""
+lg text 0.6,40 left "red: the hang, its number, the alert"
+lg2 text 0.6,42 left "green: pods"
+example 20 200 ordinary lag and pod counts for this drawing
+example 400 a maximum of twice a p99 demand of 200 pods
+math 2 * 200 = 400
+example 0 the count at the start of the drawing
+
+> A meter reads the queue. KEDA reads the meter and sets the pod count.
+quote KEDA scales on the event backlog directly
+send Q E "lag" blue
+then send E k "low" blue
+then send k P "20" green
+
+> The queue grows, pods come. The queue falls, and the pods go.
+quote KEDA scales on the event backlog directly
+fill Q 10/20
+set Q "growing"
+then send Q E "lag" blue
+then set v "high"
+then send E k "high" blue
+then send k P "200" green
+then fill P 200/2000
+set P "200"
+then fill Q 1/20
+set Q "near 0"
+then send Q E "lag" blue
+then set v "low"
+then send E k "low" blue
+then send k P "20" green
+then fill P 20/2000
+set P "20"
+
+> The meter crashes and hangs on a huge number. The queue is almost empty.
+quote A consumer-lag exporter crashed mid-poll and reported a stale max-int lag
+fail E
+set v "huge"
+paint v red
+set c "the meter no longer reads the queue"
+
+> KEDA trusts it: 2,000 pods, and Karpenter adds about 70 nodes.
+quote KEDA scaled the consumer to maxReplicaCount: 2000
+quote dragging Karpenter to add ~70 nodes
+set c ""
+send E k "huge" red
+then send k P "2,000" green
+then fill P 2000/2000
+set P "2,000"
+then set N "nodes added: about 70"
+
+> All weekend the number does not move, and no alert tells anyone.
+quote held there all weekend
+quote The alert that should have caught it
+send E k "huge" red
+then send E k "huge" red
+then set c "a whole weekend at 2,000 pods"
+
+> Go back. One fix: cap the number, and set a maximum of twice the busy load.
+quote clamp the lag metric to a plausible ceiling, right-size maxReplicaCount to 2x p99 demand
+heal E blue
+set v "low"
+paint v blue
+fill P 20/2000
+set P "20"
+set N "nodes added: 0"
+set c "cap on lag, max pods 400 = 2 x 200"
+
+> It hangs again. The pods stop at 400, and an alert says: too long at max.
+quote an alert on desired_replicas == maxReplicas for > 10 min
+fail E
+set v "huge"
+paint v red
+then set v "cap"
+then send E k "cap" red
+then send k P "400" green
+then fill P 400/2000
+set P "400 = max"
+set c "alert: at max for over 10 min"
+then send k a "alert" red
+then paint a red
+set o "before: 2,000 pods and no alert"
+expect 1 a red

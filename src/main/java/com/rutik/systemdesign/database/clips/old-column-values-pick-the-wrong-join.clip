@@ -1,0 +1,76 @@
+# Why can a query take 30 minutes right after a bulk load?
+writer database-z7
+page database/database_performance_tuning/database_performance_tuning.md
+stage 36 40 10
+example 1 2 3 the tables and week days of this drawing
+L server 5,4 orange hidden h=26 beside ""
+lt text 5,7 ""
+O cells 18,4 blue "orders" side=60 tall=24
+C cells 31,4 teal "customers" side=72 tall=24
+size text 18,1.2 ""
+N cells 9,14 gold "Mon Tue Wed _" side=34 tall=24
+nt text 9,17 "days in the statistics"
+P robot 29,14 purple h=30
+pn text 29,17.4 "planner"
+j text 18,21 ""
+tb bar 18,27 red w=240 0 "" ""
+tt text 18,29.4 "query time"
+d dot 18,8.6 gold hidden
+dl text 24.5,6.8 ""
+r text 18,36 ""
+math 30 * 60 = 1800
+
+> ANALYZE once listed the common days in orders: Mon, Tue and Wed.
+quote their list of most common `day` values holds every earlier day and not today
+send O N "sample" blue
+then paint N[0..2] gold
+
+> A bulk load adds 100 million rows for Thu. The list does not change.
+quote A bulk load puts 100M rows of a new day into `orders`
+show L
+set lt "bulk load"
+then send L O "100M rows" orange
+then set size "100 million new rows"
+
+> A query wants Thu. Thu is not listed, so the planner expects almost no rows.
+quote expects almost no rows for `day = today`
+hide L
+set lt ""
+send P N "Thu?" purple
+then send N P "not listed" gold
+then set j "expects: almost no rows"
+
+> So it picks a nested loop, a good plan only for a few rows.
+quote chooses a nested loop join instead of a hash join
+set j "join: nested loop"
+
+> But there are 100 million: one trip to customers per row. 30 minutes.
+quote Query takes 30 minutes instead of 30 seconds
+show d
+set dl "one row per trip"
+then move d 31,8.6
+then move d 18,8.6
+then move d 31,8.6
+then move d 18,8.6
+fill tb 1
+set tt "nested loop: 30 minutes"
+
+> ANALYZE samples the table again. Now Thu is in the list.
+quote run `ANALYZE orders;` after bulk loads
+hide d
+set dl ""
+set j ""
+send O N "sample" blue
+then set N[3] "Thu"
+paint N[3] gold
+set r "ANALYZE orders"
+
+> Now the planner expects very many rows and picks a hash join: 30 seconds.
+quote Query takes 30 minutes instead of 30 seconds
+set r ""
+send P N "Thu?" purple
+then send N P "very many" gold
+then set j "join: hash join"
+then fill tb 1/60
+paint tb green
+set tt "hash join: 30 seconds, before: 30 minutes"

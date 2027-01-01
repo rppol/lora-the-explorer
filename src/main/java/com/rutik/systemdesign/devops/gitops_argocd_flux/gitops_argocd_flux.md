@@ -238,6 +238,8 @@ What changes: the cluster needs registry pull credentials (often none, through w
 
 With Helm or Kustomize in the repo, a pull request shows a change to `values.yaml`, and nobody sees the 40 lines of Deployment it changes until the agent renders it in the cluster. The **rendered-manifest pattern** commits the rendered output to Git so review happens on what will be applied. Argo CD's **source hydrator** does the rendering for you: an Application names a `drySource` (Helm, Kustomize, or plain manifests on `main`) and a `syncSource` (an environment branch), and Argo CD renders the dry source, commits the result to the target branch through its commit-server component, and syncs from that branch.
 
+<!-- clip one-line-change-hides-forty -->
+
 ```yaml
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -297,6 +299,8 @@ avg_wait_for_apply        = source_interval / 2
 
 **What it means.** "The first clock finds new commits, the second clock finds drift."
 A Kustomization with `interval: 5m` does not make a deploy slower.
+
+<!-- clip push-waits-for-the-first-clock -->
 
 | Symbol | What it is |
 |--------|------------|

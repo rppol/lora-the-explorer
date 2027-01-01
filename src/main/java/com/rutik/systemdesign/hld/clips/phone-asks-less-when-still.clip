@@ -1,0 +1,108 @@
+# Location sharing: a still phone looks up its position less often
+writer hld-z7
+page hld/case_studies/design_nearby_friends.md
+stage 3.6 39 10
+p phone 1.1,4.5 blue h=42 beside "phone" "on a desk"
+u text 4,9.5 right "1 box = 30 s, gold: a look"
+ft text 4,12 right "fixed: a look each 30 s"
+F cells 2.3,14.8 grey "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=10 tall=24
+st text 4,19 right hidden "the wait grows while still"
+S cells 2.3,21.8 grey hidden "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=10 tall=24
+m mark S[0] blue hidden ""
+wt text 1.9,29.8 left hidden "walking"
+n gear 3.4,4.5 purple hidden h=30 "motion sensor" ""
+W cells 1.24,29.8 grey hidden "_ _ _ _ _ _ _ _" side=10 tall=24
+k1 bar 2.4,33.3 gold w=120 0 "desk, fixed" "0 looks"
+k2 bar 2.4,35.8 gold hidden w=120 0 "desk, waits" "0 looks"
+r text 2.3,38.2 ""
+example 0 1 30 one box stands for 30 s, and the counts start at 0
+example 9 13 17 21 23 5 8 the looks of 11 minutes, counted from the waits of the code
+example 1 2 3 4 6 7 11 14 15 19 22 minutes and box numbers of this drawing
+
+> A phone lies on a desk. One look at its position, a GPS fix, costs battery.
+quote each update requires a fresh GPS acquisition
+quote acquiring a GPS fix wakes radios that idle-power modes deliberately keep asleep
+send p F[0] "look" gold
+then paint F[0] gold
+fill k1 1/24
+set k1 "1 look"
+
+> The fixed way looks each 30 s, also while nothing moves: 23 looks in 11 min.
+quote sent a location update every 30 seconds unconditionally, with no motion detection
+math 11 * 2 + 1 = 23
+then paint F[1..4] gold
+fill k1 5/24
+set k1 "5 looks"
+then paint F[5..8] gold
+fill k1 9/24
+set k1 "9 looks"
+then paint F[9..12] gold
+fill k1 13/24
+set k1 "13 looks"
+then paint F[13..16] gold
+fill k1 17/24
+set k1 "17 looks"
+then paint F[17..20] gold
+fill k1 21/24
+set k1 "21 looks"
+then paint F[21..22] gold
+fill k1 23/24
+set k1 "23 looks"
+expect 23 F gold
+
+> Start again. The phone does not move, so the next look comes after 1 min.
+quote exponential back-off while stationary, capped at STATIONARY_INTERVAL_MAX
+show S+k2+m+st
+then paint S[0] gold
+fill k2 1/24
+set k2 "1 look"
+then move m S[2]
+then paint S[2] gold
+fill k2 2/24
+set k2 "2 looks"
+
+> The wait doubles: after 2 min, then after 4 min.
+quote currentInterval.multipliedBy(2)
+quote STATIONARY_INTERVAL_MAX = Duration.ofMinutes(4)
+move m S[6]
+then paint S[6] gold
+fill k2 3/24
+set k2 "3 looks"
+then move m S[14]
+then paint S[14] gold
+fill k2 4/24
+set k2 "4 looks"
+
+> It never waits longer than 4 min: that is the cap of this code.
+quote STATIONARY_INTERVAL_MAX = Duration.ofMinutes(4)
+move m S[22]
+then paint S[22] gold
+fill k2 5/24
+set k2 "5 looks"
+expect 5 S gold
+
+> The owner walks off. The motion sensor says so, and the wait is 30 s again.
+quote if (isMoving || metersSinceLastFix > 50)
+quote accelerometer-significant-motion
+hide m
+move p 1.9,4.5
+show n
+set p "she walks"
+then send n p "moving" purple
+then show wt+W
+then paint W[0] gold
+then paint W[1] gold
+then paint W[2] gold
+then paint W[3] gold
+then paint W[4] gold
+then paint W[5] gold
+then paint W[6] gold
+then paint W[7] gold
+expect 8 W gold
+
+> Over a day with 8 h of walking: about 1,200 looks, and not 2,880.
+quote 8h moving + 16h "stationary but still polled at 30s" = 24h x 3600s / 30s = 2,880 updates/day
+quote ~1,200 outbound location updates/day/device
+quote representative 8 in-motion hours / 16 stationary hours
+set r "a day: about 1,200 looks, fixed: 2,880"
+paint r green

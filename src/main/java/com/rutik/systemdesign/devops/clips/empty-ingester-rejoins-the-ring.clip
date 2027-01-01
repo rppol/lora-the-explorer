@@ -1,0 +1,55 @@
+# May a broken ingester come back with nothing?
+writer devops-z3
+page devops/case_studies/design_observability_platform.md
+stage 3.6 42 10
+d server 2.3,4 blue h=30 "samples"
+A cells 1.2,16 blue "old new" side=34 tall=30 "ingester 1"
+B cells 2.3,16 blue "old new" side=34 tall=30 "ingester 2"
+C cells 3.4,16 blue "old new" side=34 tall=30 "ingester 3"
+S database 3.5,29 purple h=34 "S3"
+q user 1,29 gold h=30 "query"
+e user 2.3,29 purple h=30 "engineer"
+c text 2.3,36 ""
+o text 2.3,39 ""
+lg text 0.6,41 left "blue: holds data, red: broken, grey: empty"
+example 1 2 3 the three ingesters
+
+> Each sample goes to 3 ingesters, so all three hold the same rows.
+quote Replication factor:       3
+send d A+B+C
+expect 6 A+B+C blue
+
+> Ingester 1 has a damaged file and cannot start. 2 and 3 take the samples.
+quote Ingester fails to replay WAL on restart
+paint A red
+then send d B+C
+expect 2 A red
+
+> First check that 2 and 3 are healthy. Then delete the disk of 1.
+quote Confirm the other 2 replicas are healthy before deleting
+send e B+C "healthy?" blue
+then send B+C e "yes" green
+then set A[0] ""
+set A[1] ""
+paint A grey
+
+> Ingester 1 starts empty and takes new samples. The old ones stay missing.
+quote It takes new writes at once, but the other replicas do not copy the old samples to it
+send d A+B+C
+then set A[1] "new"
+paint A[1] blue
+expect 1 A grey
+
+> A query for the old time: 1 has nothing, 2 and 3 answer.
+quote they answer the queries for that time
+send q A+B+C "old?" gold
+then send B+C q "here" green
+then set c "2 of 3 have it"
+
+> 2 and 3 upload their blocks to S3. The old time is safe, the hole is no harm.
+quote until their blocks are in S3
+set c ""
+send B+C S "block" blue
+then set c "old samples are in S3"
+set o "no copying needed to ingester 1"
+expect 4 B+C blue

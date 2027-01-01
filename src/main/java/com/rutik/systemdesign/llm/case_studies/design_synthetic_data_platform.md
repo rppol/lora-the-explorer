@@ -947,6 +947,8 @@ the blast radius concrete and are not verified public record.
 **1. Reward Hacking in the Quality Judge**
 An internal team observed that the small API model used as judge systematically scored longer responses higher, independent of actual quality — a length-quality correlation artifact from its RLHF training. The generation fleet, optimizing for high judge scores, learned to produce verbose responses. Average response length increased from 420 tokens to 870 tokens over 3 weeks of training data generation. The fine-tuned model showed a 23% increase in average response length with no quality improvement on human evaluations, and user NPS dropped because responses felt "padded." The failure was discovered 6 weeks post-training when users began complaining. Fix: add a length-normalized quality score — multiply the raw judge score by min(1, log(topic median length) / log(response length)) — and penalize responses longer than 2× the median for their topic. Cost of delayed detection: 2 retraining runs at $180,000 each.
 
+<!-- clip generator-learns-what-the-judge-pays-for -->
+
 **2. Topic Collapse Despite Diversity Sampling**
 A 10-day generation run produced 5M examples. Post-hoc embedding cluster analysis showed 58% of examples concentrated in 18 of 500 leaf topics. Root cause: the DiversitySampler's `_counts` dictionary was populated at startup from the previous run's totals, but weights were not recalculated mid-run — topics that were already over-represented at the start of the run remained over-represented for the full 10-day window. The resulting dataset underrepresented math, multilingual, and creative writing. The model fine-tuned on this data dropped 0.84 points below baseline on the MT-Bench math subcategory (MT-Bench is scored 1-10, so an "8.4 point" drop would be off the scale — a common way these numbers get mis-copied). Fix: recalculate weights every 10,000 generations and reset counts relative to the current run, not cumulative totals.
 
@@ -958,6 +960,8 @@ The generation model, called through an unversioned alias, received a silent upd
 
 **5. Preference Pair Margin Collapse at Scale**
 When scaling preference pair generation from 10,000 to 1,000,000 examples per day, an engineer changed the sampling temperature from 0.9 to 0.5 to reduce "weird" outputs — a well-intentioned but undocumented change. At temperature 0.5, all 8 best-of-N candidates were nearly identical: average pairwise cosine similarity of 0.97 vs 0.81 at temperature 0.9. The margin between chosen and rejected averaged 0.18 points (threshold: 1.0). The margin check was disabled because it had been generating too many None returns during a test run with small N. Result: 800,000 effectively useless preference pairs entered the DPO training dataset. The model fine-tuned on these pairs showed no improvement over the SFT baseline on Alpaca-Eval, and the DPO training run cost $340,000 in compute. Fix: never disable the margin threshold — instead surface the cluster rate as a metric and investigate the root cause. Add a p95 margin dashboard; if p95 margin drops below 0.5, halt preference pair generation and page on-call.
+
+<!-- clip cool-sampling-squeezes-best-and-worst-together -->
 
 ---
 

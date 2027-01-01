@@ -1,0 +1,88 @@
+# Token streaming: how can a box in between hide it?
+writer backend-z2
+page backend/case_studies/design_llm_serving_api/design_llm_serving_api.md
+stage 36 31 10
+h1 text 18,2 "row 1: direct"
+W1 server 4,6 blue h=30
+w1 text 4,9 "worker"
+A user 32,6 blue h=30
+a1 text 32,9 "screen 1"
+v cells 18,12 grey "_ _ _ _" side=50 tall=24 below "shown on screen 1"
+h2 text 18,16.4 "row 2: a proxy that collects"
+W2 server 4,20 blue h=30
+w2 text 4,23 "worker"
+M tray 18,21 blue h=30
+mt text 18,23.6 "proxy"
+B user 32,20.5 blue h=30
+a2 text 32,23 "screen 2"
+k cells 18,26 grey "_ _ _ _" side=50 tall=24 below "shown on screen 2"
+s text 18,29.8 ""
+example 1 2 rows and screens numbered
+example 0 nothing is shown yet
+
+> The same answer, sent two ways. Words leave the worker one by one.
+quote TTFT metrics measured at the edge
+quote 0.3 s + 12.0 s = 12.3 s
+set s "first word: 0.3 s after the request"
+
+> Row 1: a word goes straight to its screen. Row 2: the proxy holds it.
+quote arrived at the client all at once
+set s ""
+send W1 A "The" blue
+then set v[0] "The"
+send W2 M "The" blue
+then paint v[0] blue
+set s "proxy holds: The"
+
+> Row 2: a proxy with buffering on keeps each word in its box.
+quote had response buffering enabled by default
+send W1 A "sky" blue
+send W2 M "sky" blue
+then set v[1] "sky"
+paint v[1] blue
+set s "proxy holds: The sky"
+
+> Screen 1 shows most of the sentence. Screen 2 is still empty.
+quote all the UX benefit of
+send W1 A "is" blue
+send W2 M "is" blue
+then set v[2] "is"
+paint v[2] blue
+set s "proxy holds: The sky is"
+then paint B red
+
+> The answer ends. Only now the proxy sends it all, in one piece.
+quote after the full generation completed
+send W1 A "blue" blue
+send W2 M "blue" blue
+then set v[3] "blue"
+paint v[3] blue
+set s "proxy holds: The sky is blue"
+then send M B "all words" blue
+then set k[0] "The"
+set k[1] "sky"
+set k[2] "is"
+set k[3] "blue"
+paint k[0..3] blue
+set s "both end at 12.3 s"
+
+> Same total time, but screen 2 saw nothing until the end: 12.3 s, not 0.3 s.
+quote they measured time-to-*edge-response-start*, which happened to be time-to-completion
+set s "first word: 0.3 s vs 12.3 s"
+
+> Turn buffering off, and row 2 shows words as they come, like row 1.
+quote Fix: `X-Accel-Buffering: no`
+paint B blue
+set s ""
+set h2 "row 2: buffering off"
+set k[0..3] ""
+paint k[0..3] grey
+then send W2 M "The" blue
+then send M B "The" blue
+then set k[0] "The"
+paint k[0] blue
+then send W2 M "sky" blue
+then send M B "sky" blue
+then set k[1] "sky"
+paint k[1] blue
+then set s "buffering off: first word at 0.3 s again"

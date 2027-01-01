@@ -1,0 +1,88 @@
+# A points to B and B back to A. How does a deep copy ever end?
+writer lld-z3
+page lld/creational/prototype/prototype.md
+stage 3.6 36 10
+A cells 1.3,4 blue "A" side=50 tall=30
+B cells 3.3,4 blue "B" side=50 tall=30
+x1 cells 0.9,15 purple hidden "A2" side=44 tall=26
+y1 cells 1.46,15 purple hidden "B2" side=44 tall=26
+x2 cells 2.02,15 purple hidden "A3" side=44 tall=26
+y2 cells 2.58,15 purple hidden "B3" side=44 tall=26
+x3 cells 3.14,15 purple hidden "A4" side=44 tall=26
+y3 cells 3.7,15 purple hidden "B4" side=44 tall=26
+k bar 2.3,21 orange w=180 0 "stack" ""
+p cells 1.3,15 purple hidden "A2" side=50 tall=30
+q cells 3.3,15 purple hidden "B2" side=50 tall=30
+K cells 2.3,27 grey "_ _" side=70 tall=28 "book: copies made"
+s text 2.3,33 ""
+a1 text 1.65,3.2 ""
+b1 text 2.95,3.2 ""
+a2 text 1.65,5 ""
+b2 text 2.95,5 ""
+p1 text 1.65,14.2 ""
+q1 text 2.95,14.2 ""
+p2 text 1.65,16 ""
+q2 text 2.95,16 ""
+h text 2.3,9 "A and B point at each other"
+example 2 3 4 the numbers of the copies in this drawing
+
+> A points to B, and B points back to A. Now we copy A, and all it points to.
+quote Object A → Object B → Object A
+link a1 b1
+link b2 a2
+
+> A simple copy makes A2. It follows the link to B and makes B2.
+quote A naive deep clone recurses infinitely
+show x1 from A
+then fill k 1/6
+then send a1 b1 purple
+then show y1 from B
+then fill k 2/6
+
+> B points back to A, so it makes A3. A points to B, so it makes B3.
+quote A naive deep clone recurses infinitely
+send b2 a2 purple
+then show x2 from A
+fill k 3/6
+then send a1 b1 purple
+then show y2 from B
+fill k 4/6
+
+> It never ends. Each call waits for the next one, until the stack is full.
+quote A naive deep clone recurses infinitely
+send b2 a2 purple
+then show x3 from A
+fill k 5/6
+then send a1 b1 purple
+then show y3 from B
+fill k 1
+then paint k red
+set s "copy of A never returns"
+
+> Start again with a book. A2 is made and written down before its links.
+quote Use an `IdentityHashMap` to track already-cloned objects
+hide x1+y1+x2+y2+x3+y3+k
+set s ""
+then show p from A
+then set K[0] "A:A2"
+
+> The copy follows the link, makes B2 and writes it down too.
+quote register it in the IdentityHashMap BEFORE any recursive call
+send a1 b1 purple
+then show q from B
+then set K[1] "B:B2"
+
+> B points back to A. The book says A2, so no new copy is made.
+quote If so, return the existing clone instead of recursing
+send q K "copy of A?" purple
+then send K q "A2" green
+then link p1 q1
+link q2 p2
+
+> Two copies point at each other, like the first pair. The copy is done.
+quote This breaks the cycle
+paint p[0] green
+paint q[0] green
+set s "write it in the book first, then follow its links"
+expect 1 p green
+expect 1 q green

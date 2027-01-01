@@ -391,6 +391,8 @@ Without State, every one of `ElevatorCar`'s methods (`requestFloor`, `openDoor`,
 
 With elevators at floors 1, 5, and 8 and a hall call at floor 6 (UP), FCFS picks whichever car has the fewest pending stops — which might be E1 at floor 1, five floors away, purely because it happens to be idle — even though E2 at floor 5 is already moving UP and hasn't passed floor 6 yet. SCAN's cost function explicitly checks direction and whether the car has already passed the requested floor, so it correctly assigns E2 and pays a cost of 1 floor instead of 5. The lesson generalizes to rush hour: SCAN batches same-direction stops the way a disk-seek algorithm does, while FCFS can cause "thrashing" — cars reversing direction repeatedly because it never accounts for a car's current trajectory.
 
+<!-- clip nearest-idle-or-already-passing -->
+
 **Q: Why is the `ElevatorScheduler` interface called "the hardest design decision" in this problem?**
 **Short:** Getting `selectElevator(cars, request)` right lets algorithms swap freely; getting it wrong forces `ElevatorCar` changes per algorithm.
 
@@ -400,6 +402,8 @@ If the scheduler's contract is exactly `selectElevator(List<ElevatorCar>, Reques
 **Short:** A `TreeSet<Integer>` of floors: its size is the pending-stop count, and `ceiling` or `floor` finds the next stop in the travel direction.
 
 `ElevatorCar.destinations` needs to support both a simple size check (what `FCFSScheduler` reads as "pending stops") and, for a more sophisticated scheduler, a directional query (has this car already passed floor X). `ElevatorSystem.java` backs it with a `TreeSet<Integer>`: `size()` is the pending-stop count, and `ceiling(currentFloor + 1)` or `floor(currentFloor - 1)` finds the next stop in the travel direction in O(log n). Stops are therefore visited in floor order rather than arrival order, avoiding needless direction reversals, and a second press of the same floor adds nothing. A `BlockingQueue<Request>` can accept concurrent requests while the controller updates the car's sorted stop set.
+
+<!-- clip queue-order-or-floor-order -->
 
 **Q: How would you add destination dispatch — grouping passengers going to the same floor into one elevator?**
 **Short:** Passengers enter their destination up front; the dispatcher groups by destination floor before assigning a car.
@@ -420,6 +424,8 @@ The Follow-Up Extensions call for a `BlockingQueue<Request>` per elevator plus a
 **Short:** Elevator maintenance and worker draining both refuse new work, but only the worker continues existing work.
 
 `MAINTENANCE` stops the elevator and leaves its pending stops queued. A draining worker stops taking new work and lets work already in progress finish.
+
+<!-- clip call-frozen-in-a-stopped-car -->
 
 **Q: How does the `ElevatorScheduler` interface map to a pluggable scheduler in a system like Kubernetes?**
 **Short:** Both let a caller swap the assignment algorithm behind one interface without changing what consumes the assignment.

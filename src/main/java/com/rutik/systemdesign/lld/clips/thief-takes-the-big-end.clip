@@ -1,0 +1,67 @@
+# Work stealing: the idle worker takes the oldest, largest task
+writer lld-z2
+page lld/concurrency_patterns/ConcurrencyProblemsToolkit.md
+stage 3.6 42 10
+a gear 1.1,4.5 blue h=34 "worker 1" ""
+b gear 0.95,26.5 orange h=34 "worker 2" ""
+A cells 2.3,15.5 blue "_ _ _" side=70 tall=30
+old text 0.65,20 left "oldest"
+new text 3.95,20 right "newest"
+j cells 2.8,4.5 blue "all" side=70 tall=30 "now works on"
+B cells 2.3,35.5 orange "_ _ _" side=70 tall=30
+k cells 2.8,26.5 orange "_" side=70 tall=30 "now works on"
+r text 2.3,41.5 ""
+example 1 2 4 8 halves, quarters and eighths of the array
+
+> Worker 1 has the whole array to sort. It cuts it: one half waits in its pile.
+quote Each worker pushes subtasks onto its own deque and pops from the head
+send a A[0] "" blue
+then set A[0] "half"
+paint A[0] blue
+then set j[0] "half"
+
+> It cuts again and again. Small pieces stack up on the newest side.
+quote Each worker pushes subtasks onto its own deque
+send a A[1] "" blue
+then set A[1] "1/4"
+set j[0] "1/4"
+then send a A[2] "" blue
+then set A[2] "1/8"
+set j[0] "1/8"
+
+> Worker 1 sorts its piece. Worker 2 is idle and has an empty pile.
+quote idle workers steal from the tail
+paint b gold
+expect 1 b gold
+
+> Worker 2 steals from the other end: the oldest task, which is the largest.
+quote idle workers steal from the tail, where the largest remaining tasks sit
+send b A[0] "steal" orange
+then set A[0] ""
+set k[0] "half"
+paint b orange
+
+> It cuts the half itself and fills its own pile.
+quote Each worker pushes subtasks onto its own deque
+send b B[0] "" orange
+then set B[0] "1/4"
+set k[0] "1/4"
+then send b B[1] "" orange
+then set B[1] "1/8"
+set k[0] "1/8"
+
+> Done with its piece, each pops the newest one from its own pile.
+quote pops from the head
+set j[0] ""
+set k[0] ""
+then send A[2] j[0] "pop" blue
+send B[1] k[0] "pop" orange
+then set A[2] ""
+set j[0] "1/8"
+set B[1] ""
+set k[0] "1/8"
+
+> One steal gave worker 2 a big share of work, so steals stay rare.
+quote where the largest remaining tasks sit
+set r "own pile: newest first. Steal: oldest"
+paint r green

@@ -1,0 +1,74 @@
+# Iterator: a list that is its own cursor
+writer lld-z1
+page lld/behavioral/iterator/iterator.md
+stage 3.6 42 10
+p gear 1.1,4.5 blue h=32 "loop 1" ""
+q gear 3.5,4.5 orange h=32 "loop 2" ""
+L cells 2.3,13.5 grey "A B C end" side=70 tall=28
+m mark L[0] gold "cursor"
+c1 mark L[0] blue hidden "cursor 1"
+c2 mark L[0] orange hidden "cursor 2"
+t1 text 0.65,22.5 left "loop 1 printed"
+P cells 2.3,26.5 blue "_ _ _" side=70 tall=28
+t2 text 0.65,32.5 left "loop 2 printed"
+R cells 2.3,36.5 orange "_ _ _" side=70 tall=28
+r text 2.3,41 ""
+example 0 1 2 3 two loops over three items, and none for the second
+
+> This list returns itself from iterator(), so there is only one cursor.
+quote every caller shares one position
+send p L[0] "iterator()" blue
+
+> Loop 1 moves the cursor over all three items and prints each one.
+quote The first enhanced-for loop drains it
+set P[0] "A"
+move m L[1]
+then set P[1] "B"
+move m L[2]
+then set P[2] "C"
+move m L[3]
+
+> Loop 2 asks for a cursor and gets the same one, which is already at the end.
+quote the second loop over the same object executes zero iterations
+send q L[3] "iterator()" orange
+then paint L[3] red
+
+> It prints nothing, and no error shows.
+quote because `hasNext()` is already false
+set r "loop 2: 0 items, no error"
+paint r red
+
+> Start again. Now each call to iterator() makes a new cursor at the first item.
+quote return a new independent `Iterator` each call
+set r ""
+paint r grey
+paint L[3] grey
+hide m
+set P[0] ""
+set P[1] ""
+set P[2] ""
+then show c1
+send p L[0] "iterator()" blue
+
+> Loop 1 walks with its own cursor to the end.
+quote return a new independent `Iterator` each call
+set P[0] "A"
+move c1 L[1]
+then set P[1] "B"
+move c1 L[2]
+then set P[2] "C"
+move c1 L[3]
+
+> Loop 2 gets a fresh cursor and prints all three items.
+quote `ArrayList` keeps its cursor in a private `Itr` instance rather than in the list
+hide c1
+then show c2
+send q L[3] "iterator()" orange
+then set R[0] "A"
+move c2 L[1]
+then set R[1] "B"
+move c2 L[2]
+then set R[2] "C"
+move c2 L[3]
+then set r "one cursor per loop, not one per list"
+paint r green

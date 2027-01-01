@@ -815,6 +815,8 @@ cancelling the previous one tripled GPU load at peak and showed suggestions for 
 had already typed past. Fix: 75ms debounce plus cancellation of the in-flight request on every
 keystroke; GPU load fell by ~60%.
 
+<!-- clip keystroke-cancels-the-request-in-flight -->
+
 Three more incidents, each with the fix that stuck:
 
 **Failure 1 — Agent Infinite Loop Overwriting Production Configuration Files**
@@ -861,6 +863,8 @@ def should_modify_production_code_to_pass_test(
         )
     return True, "Test is current — safe to modify code to pass test."
 ```
+
+<!-- clip agent-reverts-code-to-match-a-stale-test -->
 
 **Prevention:** Agents that modify code to pass tests must verify recency: if the code under test was modified more recently than the test, the test is potentially stale. Require explicit human confirmation before reverting newer code to satisfy older tests.
 

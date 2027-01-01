@@ -1,0 +1,70 @@
+# The driver was updated. Why does the next GPU container not start?
+writer devops-z6
+page devops/container_runtimes_and_oci/container_runtimes_and_oci.md
+stage 3.6 3.75 100
+example 1 2 the versions of the driver in this example
+ht text 1.4,0.85 "driver files on node"
+D cells 1.4,1.15 blue "_" side=96 tall=24
+F file-text 3.25,1.12 blue h=32 "CDI file" "lists lib v1"
+G gear 2.2,1.15 purple hidden h=28 "nvidia-ctk" ""
+R gear 2.3,2.25 grey h=34 "runtime" ""
+A container 1.25,3.4 grey hidden h=34 "GPU box A" ""
+B container 3.35,3.4 grey hidden h=34 "GPU box B" ""
+D2 cells 1.4,1.15 blue hidden "_" side=96 tall=24
+m text 2.3,3.88 ""
+lg text 0.75,4.1 left "green: runs. red: fault. blue: driver files"
+set D[0] "lib v1"
+
+> The CDI file lists the driver files that go into a GPU container, by path.
+quote It names driver libraries by path and version
+send F D "path" blue
+expect 1 D blue "lib v1"
+
+> A container starts. The runtime reads the list, then brings the file into it.
+quote containerd merges the matching edits into the OCI `config.json` before it calls runc
+show A
+then send F R "lib v1" blue
+then send D R "lib v1" blue
+then send R A "lib v1" blue
+then paint A green
+set A "runs"
+expect 1 A green
+
+> A driver update removes version 1 and brings version 2. The list stays.
+quote a host driver upgrade that does not regenerate it
+paint D red
+set D[0] "gone"
+then hide D
+then show D2
+set D2[0] "lib v2"
+expect 1 D2 blue "lib v2"
+
+> The next container starts. The runtime follows the list to a file that is gone.
+quote leaves mounts that point at missing files, and the container fails at creation.
+show B
+then send F R "lib v1" blue
+then send R D2 "lib v1?" blue wait
+then send D2 R "not there" red
+then send R B "fails" red
+then paint B red
+set B "not made"
+expect 1 B red
+
+> One fix: write the list again after each driver update: nvidia-ctk cdi generate.
+quote nvidia-ctk cdi generate --output=/var/run/cdi/nvidia.yaml
+show G
+then send G F "write" blue
+then set F "lists lib v2"
+expect 1 D2 blue "lib v2"
+
+> Now the paths fit, and the container starts.
+quote It names driver libraries by path and version
+paint B grey
+set B ""
+send F R "lib v2" blue
+then send D2 R "lib v2" blue
+then send R B "lib v2" blue
+then paint B green
+set B "runs"
+set m "write the list after each update"
+expect 2 A+B green

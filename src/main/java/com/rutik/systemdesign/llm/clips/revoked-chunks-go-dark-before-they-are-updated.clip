@@ -1,0 +1,62 @@
+# Access change: hide all chunks first, then update them
+writer llm-z11
+page llm/case_studies/design_notion_ai.md
+stage 3.6 4.3 100
+example 1,000 pieces in each drawn box, six boxes drawn
+A user 1.1,1.15 purple h=34 "admin" ""
+I database 3.1,1.15 grey h=36 "search index" ""
+K cells 2.3,2.55 blue "_ _ _ _ _ _" side=46 tall=42 "text pieces of a team"
+B user 1.1,3.85 orange h=34 "Bob" ""
+N user 3.5,3.85 teal h=34 "member" ""
+m text 2.3,1.8 ""
+n text 2.3,4.6 "blue: old list, green: new list"
+
+> A team's pages are stored as pieces. Each has a list of who may read it.
+quote Identify all chunks belonging to that page and its sub-pages
+set m "each box: 1,000 pieces"
+
+> Bob loses access. The lists must be rewritten, 1,000 pieces at a time.
+quote Batch update: process in 1,000-chunk batches
+send A I "Bob is out" red
+then set m "rewrite takes 5 to 15 minutes"
+quote Full payload rewrite: 5-15 minutes
+
+> The open way: two batches are new, four old. Bob asks and gets an old piece.
+quote Update permission_groups field on all affected chunks
+paint K[0] green
+paint K[1] green
+then send B K[4] "read?" orange
+then send K[4] B "old piece" red
+then set m "a leak"
+
+> Start again. First all pieces of the team go dark at once. No one reads them.
+quote use stricter filtering (deny-by-default for affected chunks)
+set m ""
+set n "grey: hidden from all"
+paint K grey
+
+> Then each batch gets its new list and lights up again.
+quote deny-default holds meanwhile
+set n "grey: hidden from all, green: new list"
+paint K[0] green
+paint K[1] green
+then paint K[2] green
+paint K[3] green
+
+> Bob gets nothing. A member who asks for a dark piece must wait.
+quote deny-by-default for affected chunks
+send B K[1] "read?" orange
+then send K[1] B "hidden" grey
+then send N K[4] "read?" teal
+then send K[4] N "not yet" gold
+then set m "the member waits for the rewrite"
+
+> At the end every piece is lit, and Bob is on none of the lists.
+quote access must be cut
+paint K[4] green
+paint K[5] green
+then send B K[4] "read?" orange
+then send K[4] B "hidden" grey
+then send N K[4] "read?" teal
+then send K[4] N "the text" green
+then set m "no leak, before: Bob got an old piece"

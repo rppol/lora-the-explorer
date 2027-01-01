@@ -1,0 +1,52 @@
+# Tic-tac-toe fork: one move opens two lines, one block closes one
+writer lld-z7
+page lld/system_design_problems/TicTacToe.md
+stage 3.6 26 10
+G cells 2.3,10.9 grey "_ _ _|_ _ _|_ _ _" side=56 tall=50
+n text 2.3,21.7 ""
+r text 2.3,24.5 ""
+example 1 a fork needs two lines and one block
+example 2 the number of lines that X threatens
+
+> X takes a corner. O, with nothing to block, plays at random.
+quote AI-Blocker(O) moves
+set G[0,0] "X"
+paint G[0,0] blue
+then set G[2,0] "O"
+paint G[2,0] orange
+
+> X takes the place beside it: two in the top row. O blocks the third place.
+quote so O blocks at `(0,2)` on turn 4
+set G[0,1] "X"
+paint G[0,1] blue
+then paint G[0,2] gold
+then set G[0,2] "O"
+paint G[0,2] orange
+
+> X takes the middle.
+quote X's move on turn 5 (center)
+set G[1,1] "X"
+paint G[1,1] blue
+
+> Now two lines have two X and a free third: the column and the diagonal.
+quote simultaneously threatens column 1
+paint G[2,1]+G[2,2] gold
+set n "2 threats, 1 move"
+paint n red
+
+> O can fill only one place. It closes the column.
+quote O can only block one (column 1, turn 6)
+set G[2,1] "O"
+paint G[2,1] orange
+
+> X takes the open end of the diagonal and wins.
+quote X completes the main diagonal on turn 7 and wins
+set G[2,2] "X"
+then paint G[0,0]+G[1,1]+G[2,2] green
+set n "X wins on the diagonal"
+paint n green
+
+> Blocking one line ahead is not enough: a fork makes two threats at once.
+quote This run shows a "fork"
+set r "one block cannot stop two lines"
+paint r red

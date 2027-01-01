@@ -1,0 +1,70 @@
+# A 4k window: the server drops the start of the prompt
+writer llm-z11
+page llm/case_studies/design_local_first_coding_agent.md
+stage 3.6 4.4 100
+example 2,000 tokens in each drawn part, six parts make 12,000
+math 6 * 2000 = 12000
+A robot 1,1.05 blue h=38 "agent" ""
+D server 3.6,1.05 grey h=38 "server" ""
+K gear 2.3,1.05 gold hidden h=34 "adapter" ""
+W cells 3.4,3 grey "_ _" side=52 tall=40 below "window: 4k"
+V cells 2.3,3 grey hidden "_ _ _ _ _ _" side=52 tall=40 below "window: 64,000, drawn in part"
+s1 cells 0.8,1.95 orange "rules" side=52 tall=36
+s2 cells 1.4,1.95 orange "tools" side=52 tall=36
+s3 cells 2,1.95 purple "map" side=52 tall=36
+s4 cells 2.6,1.95 purple "map" side=52 tall=36
+s5 cells 3.2,1.95 purple "map" side=52 tall=36
+s6 cells 3.8,1.95 teal "task" side=52 tall=36
+m text 2.3,4.7 ""
+
+> The agent sends one long strip: rules, tools, a map of the code, then the task.
+quote The harness sent a 12,000-token first request
+send A D "12,000 tokens" blue
+
+> The server window holds 4k. Only the end of the strip fits in.
+quote Under 24 GiB of VRAM, Ollama's default context is 4k
+quote the server kept the most recent part
+move s5 W[0]
+move s6 W[1]
+
+> The start is cut: the rules are gone. No error is shown.
+quote which dropped the system rules and most of the repo map
+paint s1 red
+paint s2 red
+paint s3 red
+paint s4 red
+then set m "cut without any error: rules and most of the map"
+
+> The model sees only the end. It answers, but it never read the rules.
+quote Engineers reported that the agent "ignored instructions"
+quote Internal task success was 23% against 61%
+send D A "breaks rules" red
+then set m "task success 23%, not 61%"
+
+> Start again. An adapter counts first: too long. It sends back a clear error.
+quote the `ContextBudgetExceeded` hard error in the adapter
+set m ""
+move s5 3.2,1.95
+move s6 3.8,1.95
+paint s1 orange
+paint s2 orange
+paint s3 purple
+paint s4 purple
+then show K
+then send A K "12,000" blue
+then send K A "too long" red
+then set m "12,000 is more than 4k: refused, not cut"
+
+> With the window set to 64,000, the whole strip fits and the rules are read.
+quote profile-enforced `OLLAMA_CONTEXT_LENGTH=64000`
+set m ""
+hide W+K
+then show V
+move s1 V[0]
+move s2 V[1]
+move s3 V[2]
+move s4 V[3]
+move s5 V[4]
+move s6 V[5]
+then send D A "follows rules" green
+then set m "4k cut the rules, 64,000 keeps all"

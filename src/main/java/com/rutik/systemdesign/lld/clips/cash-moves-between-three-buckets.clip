@@ -1,0 +1,88 @@
+# Brokerage order: cash moves from free to reserved to bought
+writer lld-z6
+page lld/system_design_problems/OnlineStockBrokerage.md
+stage 3.6 34 10
+h text 2.3,2.9 "one customer's cash"
+fr bar 2.32,9.5 green w=150 1 "free" "$20,000"
+rs bar 2.32,16.5 gold w=150 0 "reserved" "$0"
+bo bar 2.32,23.5 blue w=150 0 "bought" "$0"
+sum text 2.3,27.3 "sum: $20,000"
+mk storefront 1.02,31.7 purple h=30 "market" ""
+fl text 2.58,31.7 ""
+c1 value 2.32,9.5 gold hidden "$10,050"
+c2 value 2.32,16.5 blue hidden "$6,000"
+c3 value 2.32,16.5 blue hidden "$3,996"
+c4 value 2.32,16.5 green hidden "$54"
+o2 value 3.46,31.7 red hidden "$10,050"
+example 2 the second order of this example
+example 100 100.50 10050 the second order repeats the first order
+math 100 * 100.50 = 10050
+math 20000 - 10050 = 9950
+math 10050 - 6000 = 4050
+math 9996 - 6000 = 3996
+math 9950 + 54 = 10004
+
+> The customer has $20,000. All of it is free to use.
+quote deposit $20,000.00 $0.00 $0.00
+
+> Buy 100 shares, at most $100.50 each: $10,050 moves to reserved first.
+quote accept: BUY 100 LIMIT $100.50
+show c1
+then move c1 2.32,16.5
+fill fr 9950/20000
+set fr "$9,950"
+then hide c1
+fill rs 10050/20000
+set rs "$10,050"
+
+> A second order like it needs $10,050. Only $9,950 are free, so it is refused.
+quote spending the same buying power twice
+set fl "order 2 needs"
+show o2
+then move o2 3.46,9.5
+then paint fr red
+then move o2 3.46,31.7
+then hide o2
+paint fr green
+set fl "order 2: refused"
+paint fl red
+
+> A fill: 60 shares are bought at $100. $6,000 moves from reserved to bought.
+quote fill 60 @ $100.00
+paint fl grey
+set fl "60 at $100"
+then show c2
+then move c2 2.32,23.5
+fill rs 4050/20000
+set rs "$4,050"
+then hide c2
+fill bo 6000/20000
+set bo "$6,000"
+
+> The other 40 are bought at $99.90: $3,996 more moves to bought.
+quote fill 40 @ $99.90, FILLED
+set fl "40 at $99.90"
+then show c3
+then move c3 2.32,23.5
+fill rs 54/20000
+set rs "$54"
+then hide c3
+fill bo 9996/20000
+set bo "$9,996"
+
+> The price was better than the limit, so $54 is left over. It goes back to free.
+quote The $54.00 that returns to settled cash
+set fl ""
+show c4
+then move c4 2.32,9.5
+fill rs 0
+set rs "$0"
+then hide c4
+fill fr 10004/20000
+set fr "$10,004"
+
+> The three together are still $20,000, as at the start.
+quote Every row keeps `settled + reserved + bought` at $20,000.00
+math 10004 + 0 + 9996 = 20000
+set sum "$10,004 + $0 + $9,996 = $20,000"
+paint sum green

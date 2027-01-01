@@ -588,6 +588,8 @@ learned to refuse the exact harness prompts by memorization, not safety generali
 separate data stores with no shared write path; run semantic deduplication (cosine < 0.95) between
 training candidates and the red team dataset before every training job.
 
+<!-- clip swap-one-word-and-the-refusal-is-gone -->
+
 ---
 
 ## 11. Technologies & Tools

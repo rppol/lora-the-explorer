@@ -522,6 +522,8 @@ exactly the anti-pattern that section documents in depth.
 | Aggregate Root as sole write path | One place enforces every cross-entity invariant; no caller can leave the cluster in an inconsistent state | Every write funnels through one object, which can become a bottleneck if the aggregate is drawn too large | A "Customer" aggregate that includes every order the customer ever placed — loading it loads the customer's entire history to change an email address |
 | Domain Events for cross-aggregate consistency | Aggregates stay small and independently consistent; other aggregates react asynchronously instead of being loaded inline | Consistency across aggregates becomes eventual, not immediate — the reader must design for a window where the second aggregate hasn't reacted yet | A read model built by summing "OrderPlaced" events shows a stale total for a few hundred milliseconds and a test asserts strict consistency and flakes |
 
+<!-- clip new-database-new-adapter-only -->
+
 The single most useful framing: **layered architecture optimizes for how fast you can
 start; hexagonal, onion, and clean architecture optimize for how cheaply you can change
 your mind later** about the database, the framework, or the delivery mechanism. Pay for

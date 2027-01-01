@@ -1,0 +1,85 @@
+# Two threads start two classes. Why does the program hang?
+writer lld-z3
+page lld/creational/singleton/singleton.md
+stage 3.6 36 10
+example 1 2 the names of the two threads
+DA cells 1.3,14 grey "free" side=90 tall=32 "lock of class A"
+DB cells 3.3,14 grey "free" side=90 tall=32 "lock of class B"
+t1 cells 1.3,4 blue "T1" side=44 tall=26
+t2 cells 3.3,4 purple hidden "T2" side=44 tall=26
+w bar 2.3,27 orange w=160 0 "waiting" "" hidden
+cA cells 1.3,14 grey hidden "_" side=90 tall=32 "class A"
+cB cells 3.3,14 grey hidden "_" side=90 tall=32 "class B"
+S gear 2.3,27 blue h=30 hidden beside "start step" ""
+s text 2.3,32 ""
+
+> While class A gets ready, one thread holds its lock. Here T1 takes it.
+quote The JVM guards each class's initialization with a lock held
+move t1 1.3,19
+then set DA[0] "T1"
+paint DA[0] blue
+
+> A needs B to get ready, so the same thread takes the lock of B.
+quote if class A's initializer touches B while B's touches A
+move t1 3.3,19
+then set DB[0] "T1"
+paint DB[0] blue
+
+> B needs A. T1 already holds that lock, so it may pass: the test is green.
+quote one thread re-entering its own initialization is permitted
+move t1 1.3,19
+then paint DA[0] green
+set s "one thread: passes, with A only half ready"
+
+> Start again with two threads. T1 takes A, and T2 takes B.
+quote one thread initializing A and another initializing B
+set s ""
+set DA[0] "free"
+set DB[0] "free"
+paint DA[0] grey
+paint DB[0] grey
+move t1 1.3,4
+show t2
+then move t1 1.3,19
+move t2 3.3,19
+then set DA[0] "T1"
+set DB[0] "T2"
+paint DA[0] blue
+paint DB[0] purple
+
+> T1 now needs B and stops below its lock, which T2 holds.
+quote each hold one lock and wait for the other
+move t1 2.8,21
+then paint t1[0] orange
+
+> T2 needs A and stops too, because T1 holds that lock.
+quote each hold one lock and wait for the other
+move t2 1.8,23.5
+then paint t2[0] orange
+
+> Both wait for ever. No exception is thrown.
+quote the process hangs with no exception and no obvious culprit
+show w
+then fill w 1/3
+then fill w 2/3
+then fill w 1
+then set s "both wait: no error, no log line"
+
+> One fix: neither class asks for the other. A start step joins them later.
+quote move cross-singleton wiring into an explicit start-up step
+hide w+t1+t2
+set s ""
+set DA[0] "free"
+set DB[0] "free"
+paint DA[0] grey
+paint DB[0] grey
+hide DA+DB
+then show S+cA+cB
+then send S cA[0] "init A" blue
+then set cA[0] "ready"
+paint cA[0] green
+then send S cB[0] "init B" blue
+then set cB[0] "ready"
+paint cB[0] green
+then link cA[0] cB[0] "joined" green
+then set s "no class waits inside its static initializer"

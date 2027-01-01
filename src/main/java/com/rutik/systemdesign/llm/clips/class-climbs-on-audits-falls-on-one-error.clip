@@ -1,0 +1,70 @@
+# Agent autonomy: earned one step, lost at once
+writer llm-z7
+page llm/applied_ai_product_decisions/applied_ai_product_decisions.md
+stage 3.6 5.1 100
+S cells 1.65,2.6 grey "_|_|_|_|_" side=150 tall=30
+E eye 3.4,0.85 teal h=34 beside "audit"
+D scales 3.4,2 gold h=34 "rule" ""
+M robot 2.5,0.85 purple h=34 hidden "new model" ""
+W bell 2.5,0.85 red h=34 hidden "incident" ""
+a value 2.95,2.7 blue "tag ticket"
+b value 3.6,2.7 orange hidden "issue refund"
+n text 2.3,4.8 ""
+m text 2.3,5.02 ""
+set S[0] "autonomous"
+set S[1] "act and notify"
+set S[2] "act with approval"
+set S[3] "draft for review"
+set S[4] "suggest"
+
+> Each kind of action has a level of its own. "tag ticket" needs approval.
+quote ActionClass("tag ticket", Level.ACT_WITH_APPROVAL, 0.02, 400, True)
+math 4 + 1 = 5
+set n "5 levels, from suggest up to autonomous"
+
+> An audit finds 9 errors in 600. The upper bound is over budget: no move.
+quote tag ticket     9/600   upper 0.0283
+quote Nine errors in 600 is an observed rate of 1.5%, under the 2% budget. The upper bound is 2.8%, so the class does not move
+set n ""
+send E D "9 of 600" red
+then set m "could be 2.8%, the budget is 2%"
+
+> Another audit: 3 errors in 600. Safely under the limit: up one step.
+quote tag ticket     3/600   upper 0.0146  ACT_WITH_APPROVAL -> ACT_AND_NOTIFY
+math 100 * 0.0146 = 1.46
+set m ""
+send E D "3 of 600" green
+then set m "could be 1.46%, under 2%"
+then move a 2.95,2.36
+
+> The model behind it changes. Old audits may not hold: down one level.
+quote Drift drops it one level until it earns the level back
+set m ""
+show M
+then send M D "changed"
+then set n "new model snapshot"
+then move a 2.95,2.7
+
+> New audits are good again, and it climbs back.
+quote until it earns the level back
+set n ""
+hide M
+send E D "3 of 600" green
+then move a 2.95,2.36
+
+> One severe error. It falls to the bottom, however good the record was.
+quote Any severe error drops the class to "suggest"
+show W
+then send W D "severe" red
+then paint a red
+then move a 2.95,3.38
+set n "one severe error: to suggest"
+
+> A refund cannot be undone. A good audit never lifts it past approval.
+quote Irreversible action classes stop at "act with approval"
+quote issue refund   1/5000  upper 0.0011  ACT_WITH_APPROVAL -> ACT_WITH_APPROVAL
+hide W
+show b
+send E D "1 of 5000" green
+then set m "irreversible: stays at approval"
+set n "slow up on audits, down at once on a severe error"

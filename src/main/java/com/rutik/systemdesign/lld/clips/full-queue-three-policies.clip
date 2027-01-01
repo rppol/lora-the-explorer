@@ -1,0 +1,106 @@
+# Full log queue: wait, drop the oldest line, or drop the newest
+writer lld-z6
+page lld/system_design_problems/LoggingFramework.md
+stage 3.6 39 10
+h1 text 2.4,2.7 "BLOCK"
+h2 text 2.4,14.7 "DROP_OLDEST"
+h3 text 2.4,26.7 "DROP_NEWEST"
+Q cells 2.4,6.5 grey "_ _ _ _" side=32 tall=34
+R cells 2.4,18.5 grey "_ _ _ _" side=32 tall=34
+S cells 2.4,30.5 grey "_ _ _ _" side=32 tall=34
+k1 server 3.76,6.5 grey h=34 "disk" ""
+k2 server 3.76,18.5 grey h=34 "disk" ""
+k3 server 3.76,30.5 grey h=34 "disk" ""
+r value 0.86,6.5 blue "caller"
+u value 0.86,18.5 blue "caller"
+w value 0.86,30.5 blue "caller"
+a1 value Q[3] purple "1"
+a2 value Q[2] purple "2"
+a3 value Q[1] purple "3"
+a4 value Q[0] purple "4"
+b1 value R[3] purple "1"
+b2 value R[2] purple "2"
+b3 value R[1] purple "3"
+b4 value R[0] purple "4"
+c1 value S[3] purple "1"
+c2 value S[2] purple "2"
+c3 value S[1] purple "3"
+c4 value S[0] purple "4"
+e value 0.86,6.5 gold hidden "5"
+f value 0.86,18.5 gold hidden "5"
+g value 0.86,30.5 gold hidden "5"
+t1 text 2.4,10.5 ""
+t2 text 2.4,22.5 ""
+t3 text 2.4,34.5 ""
+example 1 2 3 4 5 five log lines and a queue with four places
+
+> Three queues are full, with lines 1 to 4, oldest on the right. Disks are slow.
+quote a slow appender fills the queue
+set t1 "full"
+set t2 "full"
+set t3 "full"
+
+> A new line, 5, comes to each queue.
+quote a slow appender fills the queue
+show e from r
+show f from u
+show g from w
+then move e 1.44,6.5
+move f 1.44,18.5
+move g 1.44,30.5
+
+> BLOCK: line 5 waits at the door, and its caller stands still with it.
+quote `BLOCK` under a wedged appender turns a logging problem into a request-latency problem
+set t1 "caller waits"
+paint r+e red
+paint t1 red
+
+> DROP_OLDEST: line 1 falls out, the others move up, and 5 goes in.
+quote `DROP_OLDEST` silently loses the *oldest* context
+move b1 2.94,22.5
+paint b1 red
+set t2 ""
+then move b2 R[3]
+move b3 R[2]
+move b4 R[1]
+then move f R[0]
+then set t2 "line 1 lost"
+paint t2 red
+dim b1
+
+> DROP_NEWEST: line 5 is dropped at the door. The queue stays as it was.
+quote `DROP_NEWEST` silently loses the newest data
+move g 1.44,34.3
+paint g red
+then dim g
+set t3 "line 5 lost"
+paint t3 red
+
+> The disk works again. With BLOCK, 5 gets the free place: all lines written.
+quote Under `BLOCK` it waits for space when the queue is full
+set t1 ""
+move a1 3.76,6.5
+then hide a1
+move a2 Q[3]
+move a3 Q[2]
+move a4 Q[1]
+paint r blue
+paint e gold
+then move e Q[0]
+then move a2+a3+a4+e 3.76,6.5
+then hide a2+a3+a4+e
+set t1 "caller waited, all: 1 2 3 4 5"
+paint t1 green
+
+> The other two write what is left: a gap at the start, or one at the end.
+quote None is free
+hide b1+g
+set t2 ""
+set t3 ""
+move b2+b3+b4+f 3.76,18.5
+move c1+c2+c3+c4 3.76,30.5
+then hide b2+b3+b4+f+c1+c2+c3+c4
+set t2 "written: 2 3 4 5"
+set t3 "written: 1 2 3 4"
+paint t2 red
+paint t3 red

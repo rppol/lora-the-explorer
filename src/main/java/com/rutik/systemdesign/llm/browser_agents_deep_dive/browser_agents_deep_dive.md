@@ -417,6 +417,8 @@ await page.wait_for_selector("h1:has-text('Results')")  # Wait for new state
 title = await page.locator("h1").text_content()
 ```
 
+<!-- clip read-before-load-returns-the-old-page -->
+
 ### Pitfall 3: Storing credentials in agent context
 
 ```python

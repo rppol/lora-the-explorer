@@ -781,6 +781,8 @@ The server sees only half of the path. Every client reports, every 10 s (assumpt
 
 **Fix.** The SFU answers loss with its own retransmission buffer first (§4.d), aggregates keyframe requests per sender, and forwards at most one request per sender per 500-1,000 ms (assumption). A receiver that joins mid-stream needs a keyframe too, so the SFU asks for one at the join, and several joins within that interval share one request.
 
+<!-- clip everyone-asks-for-a-full-picture -->
+
 ### War Story 5: UDP-Only Deployment Meets a Corporate Firewall (illustrative)
 
 **What happened.** A team launched a new region with SFUs listening on UDP only, and TURN servers not yet deployed. The first enterprise customer in that region blocked all outbound UDP at the firewall.

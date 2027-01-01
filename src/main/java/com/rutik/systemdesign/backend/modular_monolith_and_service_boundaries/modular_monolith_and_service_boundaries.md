@@ -407,6 +407,8 @@ These are the same rules as cross-service messaging, which is the point: a modul
 
 Package diagrams show intended structure. Version control shows actual coupling. Count how often two top-level folders change in the same commit:
 
+<!-- clip commits-show-the-real-walls -->
+
 ```bash
 #!/usr/bin/env bash
 # co_change.sh: pairs of modules that changed together in the last 6 months.

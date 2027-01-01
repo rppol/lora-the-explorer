@@ -1,0 +1,68 @@
+# Kill switch: a new pod answers before it has the flags
+writer backend-z3
+page backend/distributed_system_operational_patterns/distributed_system_operational_patterns.md
+stage 3.6 44 10
+H user 0.75,4 blue h=30 "on-call" ""
+F server 2.3,4.5 purple h=36 "flag server" "feature: on"
+p1 pod 1,17 green h=36 "pod 1" "on"
+p2 pod 2.3,17 green h=36 "pod 2" "on"
+p3 pod 3.6,17 green h=36 "pod 3" "on"
+p4 pod 1.4,28 grey hidden h=36 "new pod" ""
+p5 pod 3.2,28 grey hidden h=36 "next new pod" ""
+U user 2.3,37 blue h=30 "users" ""
+r text 2.3,42 ""
+example 1 2 3 numbers of the three pods of this drawing
+
+> 3 pods read their switches from a flag server. The feature is on.
+quote A service registered its flag provider
+send F p1+p2+p3 "" green
+
+> The feature breaks. On-call turns it off, and all 3 pods obey.
+quote a kill switch that on-call had turned off during an incident
+paint p1+p2+p3 red
+then send H F "off" orange
+then set F "feature: off"
+then send F p1+p2+p3 "" blue
+then paint p1+p2+p3 blue
+set p1 "off"
+set p2 "off"
+set p3 "off"
+
+> A deploy starts a new pod. It takes traffic as soon as its web server is up.
+quote passed its readiness probe as soon as the HTTP server started
+show p4
+then send U p4 "request" blue
+
+> It has no flags yet, so it uses the value written in the code: on.
+quote the code used true as the default for a kill switch
+set p4 "code says: on"
+paint p4 red
+
+> For 4 to 8 s its users get the broken feature.
+quote For the first 4-8 seconds of every pod start
+send p4 U "broken" red
+set r "4 to 8 s of the broken feature"
+paint r red
+
+> Then the flags arrive, and the new pod turns the feature off.
+quote brought the broken feature back on every new pod until its provider synced
+set r ""
+send F p4 "off" blue
+then paint p4 blue
+set p4 "off"
+
+> Start again. This pod waits for the flags before it takes traffic.
+quote register with setProviderAndWait
+show p5
+set p5 "waiting"
+paint p5 orange
+then send F p5 "off" blue
+then set p5 "off"
+paint p5 blue
+then send U p5 "request" blue
+then send p5 U "ok" green
+
+> Wait for the flags, and let the value in the code be the safe one: off.
+quote use the safe value as every call-site default
+set r "load flags first, code default: off"
+paint r green

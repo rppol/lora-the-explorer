@@ -1,0 +1,80 @@
+# Incremental indexing: one edit, one section embedded again
+writer llm-z11
+page llm/case_studies/design_notion_ai.md
+stage 3.6 4.4 100
+example 5 sections of one page, chosen for this picture
+example 1 2 3 4 5 the numbers of the five sections
+U user 1.1,1.15 orange h=34 "editor" ""
+M robot 3.2,1.15 purple h=40 "embed model" ""
+S cells 2.3,3.1 grey "1 2 3 4 5" side=58 tall=56 ""
+h1 value 1.06,3.75 grey "a1"
+h2 value 1.68,3.75 grey "b2"
+h3 value 2.3,3.75 grey "c3"
+h4 value 2.92,3.75 grey "d4"
+h5 value 3.54,3.75 grey "e5"
+v1 dot 1.06,2.9 purple
+v2 dot 1.68,2.9 purple
+v3 dot 2.3,2.9 purple
+v4 dot 2.92,2.9 purple
+v5 dot 3.54,2.9 purple
+cut value 2,2.55 orange hidden "cut"
+d1 dot S[0] purple hidden
+d2 dot S[1] purple hidden
+d3 dot S[2] purple hidden
+d4 dot S[3] purple hidden
+d5 dot S[4] purple hidden
+m text 2.3,4.4 ""
+
+> Each section is stored with its vector and a hash, a fingerprint of its text.
+quote Reuse unchanged chunks (compare content_hash)
+set m "dot: its vector, below: its hash"
+
+> The user edits one block in section 3.
+quote Re-chunk the affected sections (not the entire page if only one block changed)
+set m ""
+send U S[2] "edit" orange
+then paint S[2] orange
+
+> The simple way cuts and computes all 5 again. 5 pieces go to the model.
+quote Embed new/changed chunks
+show d1+d2+d3+d4+d5
+then move d1 2.9,1.75
+move d2 3.05,1.75
+move d3 3.2,1.75
+move d4 3.35,1.75
+move d5 3.5,1.75
+then set m "5 pieces computed"
+
+> Start again. Only section 3, heading to next heading, is cut again.
+quote Re-chunk only that section (heading boundary to next heading boundary)
+set m "cut again: section 3, in 10 ms"
+quote Re-chunk: 10ms
+hide d1+d2+d3+d4+d5
+show cut
+then move cut 2.6,2.55
+move d1 S[0]
+move d2 S[1]
+move d3 S[2]
+move d4 S[3]
+move d5 S[4]
+
+> Its new hash differs. The other 4 hashes match, so those pieces stay.
+quote identify which section the changed block belongs to
+set h3 "f9"
+then paint h3 orange
+then paint h1+h2+h4+h5 green
+paint S[0] green
+paint S[1] green
+paint S[3] green
+paint S[4] green
+set m "green: same hash, kept as it is"
+
+> Only the new piece goes to the model. Its vector takes the old place.
+quote Delete old chunks for the affected section
+hide cut+v3
+show d3
+then move d3 3.2,1.75
+then move d3 2.3,2.9
+then paint S[2] green
+paint h3 green
+set m "1 piece computed, not 5"

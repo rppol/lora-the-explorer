@@ -1,0 +1,60 @@
+# The number 3 arrived unchanged. Why was the parcel held?
+writer lld-z3
+page lld/design_principles/GRASP.md
+stage 3.6 38 10
+example 1 2 the numbers of the services
+A server 2.3,3.5 blue h=30 "orders" ""
+B server 1.1,23 blue h=30 "shipping" ""
+C server 3.5,23 purple h=30 "third team" ""
+ta cells 3.5,4 grey "3=shipped" side=80 tall=24 "its table"
+tb cells 1.1,29 grey "3=shipped" side=80 tall=24
+tc cells 3.5,29 grey "3=on_hold" side=80 tall=24
+m cells 2.3,10 gold hidden "status:3" side=76 tall=24
+k cells 2.3,10 gold hidden "status:3" side=76 tall=24
+sch cells 2.3,31 gold hidden "SHIPPED" side=110 tall=28 below "one shared schema"
+s text 2.3,36 ""
+
+> The order service marks an order with status 3: in its table, shipped.
+quote Two services agreed that `status = 3` means "shipped"
+show m from A
+
+> Shipping has the same table. It reads 3 as shipped, and that is right.
+quote Two services agreed that `status = 3` means "shipped"
+move m 1.1,17
+then paint tb[0] green
+
+> A third team added 3 as "on hold" in its table. It gets the same message.
+quote A third team added status 3 as "on hold" in its own enum mapping
+show k from A
+then move k 3.5,17
+then paint tc[0] red
+
+> So it holds a shipped order. The number was the same all the way.
+quote shipped orders were held
+paint C red
+set s "shipped order held, no error anywhere"
+
+> Start again. The message carries the name SHIPPED, from one shared schema.
+quote A shared schema with named enum values
+hide m+k
+set s ""
+paint C purple
+paint tb[0] grey
+paint tc[0] grey
+hide ta+tb+tc
+move m 1.5,10
+move k 3.1,10
+then show sch
+then link A+B+C sch[0] "" gold plain
+then set m[0] "SHIPPED"
+set k[0] "SHIPPED"
+then show m from A
+
+> Both services read the same name, so neither can take it for "on hold".
+quote turns this into connascence of name
+move m 1.1,17
+show k from A
+then move k 3.5,17
+then paint m[0] green
+paint k[0] green
+set s "share names, not bare numbers"

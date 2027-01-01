@@ -1,0 +1,67 @@
+# RoPE for long texts: slow only the slow hands
+writer llm-z12
+page llm/context_windows_and_long_context/context_windows_and_long_context.md
+stage 3.6 4.5 100
+example 57 degrees for one radian, drawn on the dial
+example 0.031 radians between neighbours after slowing by 32
+F ring 1.45,2.5 grey r=56
+S ring 3.15,2.5 grey r=56
+fk arc F:0..359 blue hidden
+sk arc S:0..27 blue
+a dot F:0 orange
+b dot F:57 teal
+c dot S:10 orange
+l1 text 1.45,1.45 "fast hand"
+l2 text 3.15,1.45 "slow hand"
+k text 2.3,3.55 "blue: angles seen in training"
+m text 2.3,4.05 ""
+n text 2.3,4.4 ""
+o text 2.3,4.75 ""
+
+> Each position is read from clock hands. Orange and teal: two neighbour words.
+quote using the clock-hands picture
+set m "fast hand: neighbours far apart"
+trace fk
+
+> In 4,096 tokens the fast hand made 652 turns, the slow one only 0.075.
+quote Pair 0 spun 652 times in 4K tokens
+quote original_length = 4,096
+quote Pair 63 completed 0.075 of a turn in 4K
+set m "fast: 652 turns, every angle seen"
+set n "slow: 0.075 of a turn seen"
+
+> Now the text is 32 times longer. The slow hand reaches angles never seen.
+quote at 128K it enters angles never seen in training
+quote new_length / original_length`. Here 32
+set m ""
+set n ""
+move c S:160
+then paint c red
+set m "unseen angle for the slow hand"
+
+> Way 1: slow all hands by 32. The slow hand is safe, but neighbours merge.
+quote interpolation does not add new clock positions
+set m ""
+move c S:10
+move b F:4
+then paint c orange
+set m "fast hand: neighbours nearly the same"
+set n "about 940 times weaker signal"
+quote ~940x weaker
+
+> Start again with YaRN. The fast hand stays as it was: it knows all angles.
+quote High-frequency (local) components: no scaling
+set m ""
+set n ""
+move b F:57
+move c S:160
+then paint c red
+then set m "fast hand: untouched"
+
+> Only the slow hand is slowed. Hands between the two are slowed in part.
+quote YaRN squeezes only the slow hands
+quote 1 < r < 32        ramped, partial
+move c S:10
+then paint c orange
+set n "slow hand: back in the seen angles"
+set o "neighbours stay apart, far places stay known"

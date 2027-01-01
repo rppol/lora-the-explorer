@@ -1,0 +1,89 @@
+# Golden Hammer: a path search in SQL multiplies its rows at each step
+writer lld-z1
+page lld/anti_patterns/Golden_Hammer.md
+stage 3.6 44 10
+me user 2.3,3.5 blue h=28 "me" ""
+a user 1.1,11.5 blue h=28 "Ann" ""
+b user 2.3,11.5 blue h=28 "Bo" ""
+c user 3.5,11.5 blue h=28 "Cy" ""
+k user 2.3,20.5 purple h=28 "Kim" ""
+z user 1.1,20.5 teal h=28 "Zed, goal" ""
+h text 0.65,27.5 left "rows added at each step"
+d cells 2.3,30.5 grey "_ _ _ _ _ _" side=54 tall=28
+w cells 2.3,36.5 grey hidden "_ _ _" side=104 tall=28 "rows of the query"
+sl text 0.65,33.5 left hidden "users already seen"
+v cells 2.3,36.5 green hidden "_ _ _ _ _ _" side=54 tall=28
+r text 2.3,41 ""
+r2 text 2.3,43.5 ""
+example 3 friends drawn of the 100
+example 100 4 6 8 10 12 powers of ten, at most 100 children for each row
+math 1 + 100 + 10000 + 1000000 + 100000000 + 10000000000 + 1000000000000 = 1010101010101
+
+> A search for a path between two users. Say each user has 100 friends.
+quote With 100 children per row and no pruning
+link me a+b+c "" plain
+link a+b+c k "" plain
+link k z "" plain
+then set r "3 of the 100 friends are drawn"
+
+> The SQL recursive query adds one step: each row brings 100 more rows.
+quote If each row has at most `b` children, the bound through depth `d` is the sum of `b^i`
+set r ""
+send me a+b+c "" blue
+then set d[0] "100"
+then send a+b+c k "" blue
+then set d[1] "10^4"
+
+> Each step is 100 times larger. At step 6 it is up to 10^12 rows.
+quote depth 6 alone has `100^6` rows
+set d[2] "10^6"
+then set d[3] "10^8"
+then set d[4] "10^10"
+then set d[5] "10^12"
+paint d[5] red
+then set r "all steps: up to 1,010,101,010,101 rows"
+paint r red
+
+> One reason: the same user is in it many times, once for each way to him.
+quote The recursive CTE performs a full recursive table scan whose candidate paths grow exponentially with depth.
+show w
+send a k "" gold
+then set w[0] "Ann-Kim"
+then send b k "" gold
+then set w[1] "Bo-Kim"
+then send c k "" gold
+then set w[2] "Cy-Kim"
+then paint w[0..2] red
+expect 3 w red
+
+> Start again with a search in memory. It keeps a list of users already seen.
+quote The right tool, an in-memory BFS on an adjacency list
+set r ""
+paint r grey
+hide w+d+h
+then show v+sl
+set v[0] "me"
+paint v[0] green
+
+> It goes out in rings. Kim is new from Ann. From Bo and Cy she is on the list.
+quote an in-memory BFS on an adjacency list
+send me a+b+c "" blue
+then set v[1] "Ann"
+set v[2] "Bo"
+set v[3] "Cy"
+then send a k "" blue
+then set v[4] "Kim"
+then send b v[4] "" gold
+then send c v[4] "" gold
+then set r "Kim is on the list: skip"
+
+> Each user is taken once, and the search reaches the goal.
+quote linear in graph size rather than exponential
+set r ""
+send k z "" blue
+then set v[5] "Zed"
+paint v[0..5] green
+set r "each user once: O(V + E)"
+set r2 "every path again: up to 100^6 at step 6"
+paint r green
+paint r2 red

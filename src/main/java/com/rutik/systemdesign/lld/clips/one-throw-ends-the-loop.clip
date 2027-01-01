@@ -1,0 +1,60 @@
+# Observer: one subscriber throws and the rest hear nothing
+writer lld-z2
+page lld/behavioral/observer/observer.md
+stage 3.6 36 10
+p credit-card 2.3,4.5 teal h=34 beside "payment" "loop"
+S cells 2.3,19.5 grey "fraud ledger mail stats sms crm tax push" side=40 tall=34
+lg file-text 0.95,29.5 gold hidden h=30 "log" ""
+r text 2.3,34.5 ""
+example 8 7 eight subscribers, seven after the first
+
+> A payment is done. It calls its 8 subscribers one after the other.
+quote the remaining 7 subscribers (ledger, notification, analytics...) never run
+expect 8 S grey
+
+> The first one, the fraud check, throws an error.
+quote throws => loop aborts, partial notification
+send p S[0] "event" teal
+then paint S[0] red
+then send S[0] p "throws" red
+
+> The loop ends there. The other 7 are never called: no ledger entry, no mail.
+quote the remaining 7 subscribers (ledger, notification, analytics...) never run
+dim S[1..7]
+paint p red
+then set r "7 of 8 never heard of the payment"
+paint r red
+
+> Start again, with a try and catch around each single call.
+quote per-observer try/catch and structured logging
+set r ""
+paint r grey
+paint S[0..7] grey
+show S[1..7]
+paint p teal
+show lg
+
+> The fraud check throws again. The error goes to the log, and the loop goes on.
+quote per-observer try/catch and structured logging
+send p S[0] "event" teal
+then paint S[0] red
+then send S[0] lg "error" red
+
+> Now the news reaches all 7 others.
+quote per-observer try/catch and structured logging
+send p S[1] "" teal
+then paint S[1] green
+then send p S[2] "" teal
+then paint S[2] green
+then send p S[3] "" teal
+then paint S[3] green
+then send p S[4] "" teal
+then paint S[4] green
+then send p S[5] "" teal
+then paint S[5] green
+then send p S[6] "" teal
+then paint S[6] green
+then send p S[7] "" teal
+then paint S[7] green
+then set r "one failure stays with one subscriber"
+paint r green

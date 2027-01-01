@@ -375,6 +375,8 @@ conn.commit();
 // Use streaming for large exports, batch processing, ETL — not for small OLTP queries.
 ```
 
+<!-- clip rows-come-one-page-at-a-time -->
+
 **What it means.** "`fetchSize` is the dial that trades memory for round trips: your client holds `fetchSize` rows at a time and pays one network trip per page, so halving the page doubles the trips and halves the resident bytes."
 
 The reason to hold both halves in mind is that the two failure modes sit at opposite ends

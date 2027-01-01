@@ -509,6 +509,8 @@ xychart-beta
 
 *Joining costs O(N) key deliveries (the barely-visible lower bar), but removing one member forces every remaining member to rotate and redistribute keys - O(N²), the towering upper bar - which is why WhatsApp batches removals instead of processing them one at a time.*
 
+<!-- clip one-leaves-all-change-the-lock -->
+
 #### Admin Operations
 
 Add/remove member, change name/avatar, modify settings: special protocol stanzas that trigger an update of Cassandra group state, a notification fan-out to all members ("Alice added Bob to the group"), and a sender key rotation if removing a member. All admin operations are idempotent (replayed safely).

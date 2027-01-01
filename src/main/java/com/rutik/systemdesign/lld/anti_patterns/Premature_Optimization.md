@@ -187,6 +187,8 @@ public class ProductSearchService {
 }
 ```
 
+<!-- clip shared-buffer-mixes-two-searches -->
+
 **What is wrong with this code:**
 - The hand-rolled LRU cache has a thread-safety bug — concurrent access can cause unbounded growth or cache corruption
 - The pre-allocated `resultBuffer` is an instance field reused across calls — under concurrent invocation it causes result contamination between callers

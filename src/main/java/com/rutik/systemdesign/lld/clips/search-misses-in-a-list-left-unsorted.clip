@@ -1,0 +1,75 @@
+# Liskov: a child skips the sort and the search misses
+writer lld-z4
+page lld/solid_principles/LiskovSubstitution.md
+stage 3.6 44 10
+who text 2.3,2.5 "parent: promises a sorted list"
+p text 1.1,11 "list"
+L cells 2.6,11 grey "_ _ _" side=70 tall=40
+a value L[0] blue hidden "5"
+b value L[1] blue hidden "1"
+c value L[2] blue hidden "3"
+t cells 1.5,23 purple "find:5" side=100 tall=34 "caller"
+m mark L[1] orange hidden "look here"
+n text 2.3,30 ""
+o text 2.3,34 ""
+d cells 2.3,40 grey hidden "_" side=240 tall=34
+
+> The parent gets 5, 1, 3 from the database and sorts it first: 1, 3, 5.
+quote return new ArrayList<>(List.of(5, 1, 3));   // arrives in arbitrary order
+quote Collections.sort(data);
+show a+b+c
+then move b L[0]
+move c L[1]
+move a L[2]
+
+> Binary search looks in the middle: 3. 5 is larger, so it looks right.
+quote Relies on sorted order for binary search
+quote int idx = Collections.binarySearch(data, targetValue);
+math 5 - 3 = 2
+show m
+then set n "5 > 3: go right"
+then dim b+c
+move m L[2]
+
+> There is the 5. Found.
+quote return data; // Always sorted, never null
+paint a green
+set n ""
+show d
+set d "found 5"
+paint d green
+
+> Start again with the child class. It skips the sort and gives 5, 1, 3.
+quote return fetchFromDB(); // Skips sort for "performance" — breaks caller's assumption
+set who "child: skips the sort"
+set d ""
+paint d grey
+paint a blue
+hide m
+show b+c
+then move a L[0]
+move b L[1]
+move c L[2]
+
+> The same search looks in the middle: 1. 5 is larger, so it goes right.
+quote Relies on sorted order for binary search — breaks silently with FastDataProvider
+move m L[1]
+then show m
+then set n "5 > 1: go right"
+then dim a+b
+move m L[2]
+
+> It finds 3, and no place is left on the right. It says "not found".
+quote int idx = Collections.binarySearch(data, targetValue);
+set n "5 > 3: nothing left"
+then dim c
+hide m
+then set d "not found, and no error"
+paint d red
+
+> But 5 was there, on the left. The child must keep the parent's promise: sorted.
+quote Base class guarantees list is never null and is sorted
+show a
+paint a red
+set n ""
+set o "child must return a sorted list"

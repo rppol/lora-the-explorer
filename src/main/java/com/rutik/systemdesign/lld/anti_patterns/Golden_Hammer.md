@@ -236,6 +236,8 @@ flowchart LR
     class F io
 ```
 
+<!-- clip paths-multiply-at-each-hop -->
+
 ---
 
 ## Prevention Strategies

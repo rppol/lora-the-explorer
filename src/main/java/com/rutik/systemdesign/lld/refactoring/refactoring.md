@@ -528,6 +528,8 @@ flowchart TD
 
 The revert in step 3 is the rule people skip and the one that makes the method work: the codebase never stays broken for longer than one experiment, every commit is a small green change from a leaf, and the graph on paper or in a text file records what is left, so the work can stop at any commit and resume later or move to another developer.
 
+<!-- clip try-note-revert-then-take-a-leaf -->
+
 ---
 
 ## 7. Real-World Examples

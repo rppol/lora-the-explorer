@@ -260,6 +260,8 @@ Both methods collapse every failure mode — book not found, no copies available
 
 `returnBook()` flips the copy straight to `RESERVED` and notifies the head of the queue, but there is no `claimReservation(memberId, isbn)` that actually lets that member complete the borrow, and no TTL to revert the copy back to `AVAILABLE` if they never come. `findAvailableCopy()` only ever looks at `AVAILABLE` copies, so a stranded `RESERVED` copy becomes permanently invisible to every other member, including the rest of that same queue. Fixing this needs both halves: a claim endpoint that transitions `RESERVED -> BORROWED` for the specific reserving member, and a scheduled sweep that, on expiry, re-offers the copy to the *next* queue entry rather than silently dropping it back to `AVAILABLE` and losing the remaining waiters' place in line.
 
+<!-- clip reserved-copy-nobody-can-take -->
+
 **Q: Why Builder for `Book` instead of a large constructor with all the optional fields?**
 **Short:** Builder makes 2 required and 6 optional fields readable and validated, instead of ambiguous positional args.
 

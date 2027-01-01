@@ -1,0 +1,58 @@
+# Browser agents: reading before the new page is there
+writer llm-z7
+page llm/browser_agents_deep_dive/browser_agents_deep_dive.md
+stage 3.6 4.9 100
+A robot 1.4,1.1 purple h=40 beside "agent"
+W cells 2.3,2.7 grey "_" side=190 tall=90
+wl text 1,2.7 "screen"
+h value 2.3,2.7 blue "title: Home"
+r value 2.3,2.7 green hidden "title: Results"
+S server 2.3,4.3 teal h=40 beside "server"
+g text 2.3,4.8 ""
+o text 3.4,1.1 ""
+
+> The agent sees a page with the title "Home" and clicks Search.
+quote agent clicks then reads page before async load completes
+send A W "click" purple
+
+> The page asks the server for results. The screen still shows the old page.
+quote agent clicks then reads page before async load completes
+send W S "search" wait
+
+> The agent reads the title at once: "Home". No error, just a wrong answer.
+quote Returns old page's title
+send A W "read title" purple
+then send W A "Home" red
+then set o "got: Home"
+
+> The results arrive a moment later. The agent has already gone on.
+quote before async load completes
+send S W "results" green
+then hide h
+then show r
+set o "got: Home, too early"
+
+> Start again. The click goes out, and the agent waits for "Results".
+quote await page.wait_for_selector("h1:has-text('Results')")
+hide r
+set o ""
+then show h
+then send A W "click" purple
+then send W S "search" wait
+set g "agent waits for Results"
+paint A gold
+
+> The new page lands, and the title changes. Only now the wait ends.
+quote Wait for new state
+send S W "results" green
+then hide h
+then show r
+then send W A "Results is there" green
+then paint A purple
+set g ""
+
+> Now the agent reads, and the answer is right.
+quote title = await page.locator("h1").text_content()
+send A W "read title" purple
+then send W A "Results" green
+then set o "got: Results"

@@ -1,0 +1,103 @@
+# Email failover: after a timeout, the second provider cannot know
+writer backend-z3
+page backend/email_and_notification_delivery/email_and_notification_delivery.md
+stage 3.6 48 10
+M server 1,18 blue h=36 "mail service" ""
+A server 2.3,7 purple h=36 "provider A" ""
+B server 2.3,29 teal h=36 "provider B" ""
+U user 3.7,18 blue h=34 "user" ""
+Q cells 3.4,7 grey hidden "_" side=52 tall=22 "A's queue"
+n value 2.3,37 gold "mails received: 0"
+r text 2.3,41.5 ""
+ck bar 1.15,7 orange w=60 0 "wait" ""
+r2 text 2.3,44 ""
+r3 text 2.3,46.5 ""
+example 0 1 2 the count of mails the user got
+
+> Provider A refuses at once, with no mail taken. Send through B: 1 mail.
+quote TCP connect refused, DNS failure
+link M A "" plain
+link M B "" plain
+link B U "" plain
+link A U "" plain
+send M A "" blue
+then send A M "refused" red
+then send M B "" blue
+then send B U "" green
+then set n "mails received: 1"
+
+> Start again. Now A gives no answer, and the time limit runs out.
+quote It is hard when the request times out
+set n "mails received: 0"
+send M A "" blue
+then fill ck 1
+then set r "no answer from A"
+paint r orange
+
+> A may have put the mail in its queue. The mail service cannot see that.
+quote the provider may have accepted and queued the message
+show Q
+then send A Q "mail" purple
+then set Q[0] "mail"
+set r "did A take it? unknown"
+
+> Send through B too, and A also sends its copy: the user gets 2 mails.
+quote you cannot ask the second provider to deduplicate against the first
+send M B "" blue
+then send B U "" green
+then set n "mails received: 1"
+then send A U "" green
+then set n "mails received: 2"
+then hide Q
+set r ""
+fill ck 0
+paint n red
+
+> A login code, no answer: send through B. 2 codes are fine, 0 blocks login.
+quote OTP and security codes: send through B
+set n "mails received: 0"
+paint n gold
+send M A "" blue
+then fill ck 1
+then send M B "" blue
+then send B U "" green
+then set n "mails received: 1"
+set r "1 code, maybe 2, never 0"
+paint r green
+
+> An advert, no answer: do not use B. Wait, then try A again, or drop it.
+quote Marketing: do not fail over
+set n "mails received: 0"
+fill ck 0
+set r ""
+then send M A "" blue
+then fill ck 1
+then fill ck 0
+set r "no answer: wait"
+paint r orange
+then fill ck 1
+then send M A "" blue
+then set r "advert: waited, then A again"
+
+> A receipt, no answer: first ask A whether it took the mail, then decide.
+quote Receipts: query A's message status API
+set r ""
+fill ck 0
+set n "mails received: 0"
+then send M A "" blue
+then fill ck 1
+then send M A "took it?" gold
+then send A M "yes" green
+then set r "A has it: do not send with B"
+paint r green
+then send A U "" green
+then set n "mails received: 1"
+
+> After a timeout the choice depends on what hurts more: 2 mails or none.
+quote For ambiguous outcomes, decide by class
+hide n
+fill ck 0
+set r "code: send through B"
+set r2 "advert: wait, then A again"
+then set r3 "receipt: ask A first"
+paint r+r2+r3 green

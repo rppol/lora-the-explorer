@@ -1,0 +1,62 @@
+# Average order value: why not average the daily averages?
+writer database-z6
+page database/case_studies/design_data_warehouse_and_semantic_layer/design_data_warehouse_and_semantic_layer.md
+stage 36 35 10
+h1 text 3,4 "day 1"
+h2 text 3,9 "day 2"
+D1 cells 8,4 blue "1,000" side=42 tall=22
+D2 cells 21,9 teal "100 100 100 100 100 100 100 100 100" side=26 tall=22
+a1 cells 8,4 orange hidden "1,000" side=42 tall=22
+a2 cells 21,9 orange hidden "100" side=42 tall=22
+m1 text 9,17.8 ""
+m2 text 27,17.8 ""
+w text 18,15.5 ""
+S cells 18,31 green hidden "1,900" side=52 tall=22
+h text 18,19.5 ""
+r text 18,34 ""
+math (1000 + 100) / 2 = 550
+math 9 * 100 + 1000 = 1900
+math 1900 / 10 = 190
+math 9 * 100 = 900
+
+> Day 1 has one order of 1,000. Day 2 has nine orders of 100.
+quote Day 1: 1 order of 1,000. Day 2: 9 orders of 100.
+paint D1 blue
+paint D2 teal
+
+> A dashboard first stores one average per day: 1,000 and 100.
+quote A dashboard that stores daily average order value
+show a1+a2
+then move a1 9,15
+move a2 27,15
+then set m1 "day 1 average"
+set m2 "day 2 average"
+
+> It then averages the two. One order counts as much as nine: 550.
+quote BROKEN: average of daily ratios
+move a1 15,15.5
+move a2 21,15.5
+set m1 ""
+set m2 ""
+then hide a1+a2
+then set w "average of the two days: 550"
+paint w red
+
+> Go back to the ten orders and pour them into one sum: 1,000 + 900 = 1,900.
+quote FIX: ratio of sums at the query's grain
+quote sum(gmv) / count(DISTINCT order_id)
+set w "by day: (1,000 + 100) / 2 = 550"
+paint D1 gold
+paint D2 gold
+then hide h1+h2
+move D1 18,23.8
+move D2 18,27
+then show S
+then set h "sum of all ten orders"
+
+> Divide once by the number of orders, ten: 190. This is the true average.
+quote compiled as sum(numerator) / sum(denominator)
+set h "sum / orders: 1,900 / 10"
+then set S[0] "190"
+then set r "true average order value: 190"
+paint r green

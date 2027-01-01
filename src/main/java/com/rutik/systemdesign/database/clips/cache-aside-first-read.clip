@@ -1,0 +1,63 @@
+# Cache-aside: how does a value get into the cache and out?
+writer database-z6
+page database/database_caching_patterns/database_caching_patterns.md
+stage 36 32 10
+example 1 2 3 4 the values and repeated reads of this drawing
+A app-window 5,14 blue h=30
+at text 5,17 "app"
+C logos:redis 29,5 h=34
+ct text 29,8 "cache"
+cv cells 29,11 grey "_" side=56 tall=24
+D logos:postgresql 29,21 h=34
+dt text 29,24 "database"
+dv cells 29,27 purple "v1" side=56 tall=24
+t text 17,27 ""
+s text 14,1.5 ""
+
+> The app reads a price. The cache is empty at the start.
+quote Reads check Redis first
+send A C "GET"
+then send C A "miss" red
+then set t "cache: 0.5 ms"
+
+> On a miss the app asks the database. That takes 20 ms.
+quote fall through to the database only on a miss
+quote | `L_miss` | Latency of a miss: the failed cache probe *plus* the database read. ~0.5 + 20 = 20.5 ms |
+send A D "SELECT"
+then send D A "v1" purple
+then set t "database: 20 ms"
+
+> It puts the value in the cache with a time limit, the TTL.
+quote repopulating the cache with a TTL
+send A C "SET, TTL"
+then set cv[0] "v1"
+paint cv blue
+set t ""
+
+> The next reads hit the cache: 0.5 ms each, and the database rests.
+quote A cache hit returns data in ~0.5ms
+send A C "3 reads"
+then send C A "v1" blue
+then set s "3 reads: 0.5 ms each"
+dim D
+
+> The price changes. The app writes the database, then deletes the cache key.
+quote writes go straight to the database and then invalidate
+set s ""
+show D
+send A D "v2"
+then set dv[0] "v2"
+then send A C "DEL" red
+then set cv[0] ""
+paint cv grey
+
+> The next read misses and fills again, now with the new value.
+quote repopulating the cache with a TTL
+send A C "GET"
+then send C A "miss" red
+then send A D "SELECT"
+then send D A "v2" purple
+then send A C "SET, TTL"
+then set cv[0] "v2"
+paint cv blue
+set s "read on a miss, delete on a write"

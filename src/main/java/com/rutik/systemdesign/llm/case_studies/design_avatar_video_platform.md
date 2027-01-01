@@ -1010,7 +1010,7 @@ if the distance is less than 15 degrees.
 
 **Q: What causes lip-sync drift on long videos and how does re-anchoring fix it?**
 **Short:** Truncating fractional frames per audio chunk drops ~1.3 s per 5 minutes; re-anchoring to audio onsets every 30 s resets the accumulated error.
-Drift accumulates from floating-point rounding in frame-count arithmetic. Each 3-second audio chunk
+Drift accumulates from integer truncation in frame-count arithmetic. Each 3-second audio chunk
 maps to exactly `3.0 * 30 = 90 frames`. But if the TTS duration for a sentence is 3.013 seconds,
 the segment is 90.39 frames. Integer truncation discards 0.39 frames per segment. Over 100 segments
 (a 5-minute video) this totals 39 discarded frames — 1.3 seconds of video that "disappears" from

@@ -1,0 +1,89 @@
+# QUIC multipath: packets on two roads at once
+writer backend-z4
+page backend/http_protocols/transport_security_frontier.md
+stage 3.6 48 10
+S server 2.3,5 purple h=38 "server" ""
+W gateway 0.9,19 teal h=36 "Wi-Fi" ""
+M gateway 3.7,19 gold h=36 "mobile net" ""
+P phone 2.3,34 blue h=42 "phone" ""
+cw text 0.9,27 ""
+cm text 3.7,27 ""
+i text 2.3,41 "one connection"
+r text 2.3,45 ""
+example 1 2 3 4 5 packets of the download
+link S W "" plain
+link W P "" plain
+link S M "" plain
+link M P "" plain
+
+> A phone downloads over Wi-Fi. The connection does not hang on its address.
+quote connection IDs that decouple a connection's identity
+send S W "" teal
+then send W P "" teal
+then set cw "by Wi-Fi: 1"
+
+> Wi-Fi fades. The phone writes from the mobile net, the connection goes on.
+quote lets a phone's QUIC connection survive switching from Wi-Fi to cellular
+fail W
+then set r "pause: nothing arrives"
+paint r orange
+then send P M "hello" blue
+then send M S "hello" blue
+then send S M "" gold
+then send M P "" gold
+then set cm "by mobile: 1"
+set r "same connection, after a pause"
+
+> Start again with multipath. Both sides must say that they can.
+quote both sides must implement the extension before a second path can carry data
+heal W teal
+set cw ""
+set cm ""
+set r ""
+then send P W "I can" green
+then send W S "I can" green
+then send S W "I too" green
+then send W P "I too" green
+then set i "one connection, 2 roads"
+
+> Packets run on both roads at once. Here Wi-Fi brings 3 while mobile brings 1.
+quote using two (or more) paths simultaneously for the same connection
+example 3 1 packets by each road in this drawing
+send S W "" teal
+send S M "" gold
+then send W P "" teal
+then set cw "by Wi-Fi: 1"
+send S W "" teal
+then send W P "" teal
+then set cw "by Wi-Fi: 2"
+send S W "" teal
+then send W P "" teal
+send M P "" gold
+then set cw "by Wi-Fi: 3"
+set cm "by mobile: 1"
+
+> Wi-Fi loses a packet and gets late. The mobile road keeps its speed.
+quote each with its own congestion-control state
+send S W "" red lost
+send S M "" gold
+then send M P "" gold
+then set cm "by mobile: 2"
+set r "Wi-Fi is late"
+paint r orange
+send S M "" gold
+then send M P "" gold
+then set cm "by mobile: 3"
+send S W "" teal
+then send W P "" teal
+then set cw "by Wi-Fi: 4"
+set r "Wi-Fi slowed down alone"
+
+> Wi-Fi goes away. The other road is already open, so there is no pause.
+quote so a phone could stream over Wi-Fi and cellular at once
+set r ""
+fail W
+then send S M "" gold
+then send M P "" gold
+then set cm "by mobile: 4"
+then set r "2 roads at once: no pause"
+paint r green

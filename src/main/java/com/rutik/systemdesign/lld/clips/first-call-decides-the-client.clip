@@ -1,0 +1,66 @@
+# A request for Adyen gets the Stripe client. Why?
+writer lld-z3
+page lld/creational/creational.md
+stage 3.6 36 10
+O app-window 2.3,3.5 blue h=30 "order service" ""
+F cells 2.3,16 grey "_" side=96 tall=32 "field: instance"
+G cells 1.3,16 grey hidden "_" side=96 tall=32 "client for stripe"
+H cells 3.3,16 grey hidden "_" side=96 tall=32 "client for adyen"
+P server 1.3,29 blue h=30 "Stripe" ""
+Q server 3.3,29 purple h=30 "Adyen" ""
+r1 cells 2.3,8 blue hidden "stripe" side=56 tall=24
+r2 cells 2.3,8 purple hidden "adyen" side=56 tall=24
+s text 2.3,34 ""
+
+> The first request asks for "stripe". The field is empty at this moment.
+quote one client per JVM, set on first call
+show r1 from O
+then move r1 1.3,16
+
+> So a Stripe client is made and kept, and the payment goes to Stripe.
+quote if (instance == null)
+hide r1
+then set F[0] "Stripe"
+paint F[0] blue
+then send F P "pay" blue
+
+> Next a request asks for "adyen". The field is full, so the name is not read.
+quote return instance;                             // BUG: the second provider gets the first client
+show r2 from O
+then move r2 3.3,16
+then set s "field is full: name not read"
+
+> It gets the Stripe client, and its payment goes to the wrong provider.
+quote a request for `"adyen"` after `"stripe"` returns the Stripe client
+hide r2
+then send F O "" blue
+then send O P "" red
+then paint P red
+
+> Start again: one place for the client of each provider.
+quote One client per provider, each a singleton-scoped bean
+hide F
+set s ""
+paint P blue
+then show G+H
+
+> "stripe" gets its own client, and the payment goes to Stripe.
+quote The order service receives the clients through its constructor
+move r1 2.3,8
+then show r1
+then move r1 G[0]
+then hide r1
+set G[0] "Stripe"
+paint G[0] blue
+then send G P "pay" blue
+
+> "adyen" has its own client too, and its payment goes to Adyen.
+quote One client per provider, each a singleton-scoped bean
+move r2 2.3,8
+then show r2
+then move r2 H[0]
+then hide r2
+set H[0] "Adyen"
+paint H[0] purple
+then send H Q "pay" purple
+then set s "one client for each name, not one for all"

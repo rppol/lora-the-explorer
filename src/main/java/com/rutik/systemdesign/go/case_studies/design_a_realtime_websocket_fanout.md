@@ -522,14 +522,14 @@ prices is worse than one fresh price, and it costs 100x the memory.
 //   1,000,000 time.Ticker objects, ~200 B each      = 200 MB
 //   Every one is a runtime timer in a per-P heap.
 //   Worse: after a restart, every connection is established within the same
-//   few seconds, so all 1M tickers fire within the same few milliseconds
+//   few seconds, so all 1M tickers fire within those same few seconds
 //   every 30 seconds. A self-inflicted thundering herd, forever.
 ```
 
 ```go
 // FIX -- one ticker per shard, staggered across the heartbeat interval.
 // 256 tickers instead of 1,000,000, and pings spread evenly over 30 seconds
-// at 33,000/sec instead of 1,000,000 landing in one millisecond.
+// at 33,000/sec instead of 1,000,000 landing within a few seconds.
 func (h *hub) runHeartbeats(ctx context.Context) {
     for i := range h.shards {
         idx := i

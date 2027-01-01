@@ -1,0 +1,65 @@
+# Layers against ports: what a new database changes
+writer lld-z1
+page lld/architecture_patterns/architecture_patterns.md
+stage 3.6 47 10
+t1 text 0.65,2.5 left "layered"
+A cells 2.3,6.5 blue "order price refund report" side=80 tall=28 "service layer rules"
+od cells 2.3,15.5 purple "database" side=160 tall=28 below "old ORM code"
+t2 text 0.65,23.5 left "hexagonal"
+H cells 2.3,27.5 blue "order price refund report" side=80 tall=28 "domain rules"
+port cells 2.3,34.5 grey "port" side=100 tall=26
+ad cells 2.3,41.5 purple "ORM" side=160 tall=28 below "old adapter"
+nd cells 2.3,15.5 teal hidden "database" side=160 tall=28 below "new ORM code"
+na cells 2.3,41.5 teal hidden "ORM" side=160 tall=28 below "new adapter"
+fk cells 2.3,41.5 green hidden "in-memory" side=160 tall=28 below "fake for tests"
+r text 2.3,46.5 ""
+l text 2.3,21 ""
+example 0 2 4 two rules of the four here call the database code
+
+> Layered: in a hurry, some rules call the database code directly.
+quote a persistence detail leaks into the service layer the first time someone is in a hurry
+link A[1] od[0] "" red plain
+link A[2] od[0] "" red plain
+
+> Hexagonal: the rules know only a port. The database code plugs in below it.
+quote the core calls the outbound port
+link H[1] port[0] "" green plain
+then link H[2] port[0] "" green plain
+then link port[0] ad[0] "" green plain
+
+> A new database arrives. The old code goes, and the rules that used it break.
+quote Swapping the ORM touches half the service layer
+unlink A[1] od[0]
+unlink A[2] od[0]
+hide od
+then paint A[1..2] red
+show nd
+
+> Half of these rules must be rewritten.
+quote Swapping the ORM touches half the service layer
+set l "layered: 2 of 4 rules rewritten"
+paint l red
+
+> Below, only the adapter comes out, and the new one slides in. The rules stay.
+quote adapters swap freely
+unlink port[0] ad[0]
+hide ad
+then show na
+then link port[0] na[0] "" teal plain
+paint H[1..2] blue
+
+> A test plugs a fake into the same port, with no database at all.
+quote runs the entire application-service test suite against it
+unlink port[0] na[0]
+hide na
+then show fk
+then link port[0] fk[0] "" green plain
+
+> Behind a port, a new database changes one plug, not the rules.
+quote hexagonal, onion, and clean architecture optimize for how cheaply you can change
+unlink port[0] fk[0]
+hide fk
+then show na
+then link port[0] na[0] "" teal plain
+then set r "hexagonal: 0 rules rewritten"
+paint r green

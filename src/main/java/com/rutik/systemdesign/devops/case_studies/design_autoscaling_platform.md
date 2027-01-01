@@ -464,6 +464,8 @@ spec:
 
 `activationLagThreshold` separates the *0->1* activation decision from the *1->N* scaling decision, preventing flapping at the zero boundary. KEDA creates a managed HPA for the 1..N range and handles 0..1 itself. The cold-start cost is the pod start + first poll: with a pre-pulled image that starts in ~4s and `pollingInterval: 5`, a backlog above the threshold is served in **<10s**, meeting the NFR. The price of the threshold is that up to 10 messages wait at zero until more arrive, so leave it at 0 when a single message is urgent. For latency-critical zero-to-one, KEDA's HTTP add-on holds the request at a proxy while the first pod starts.
 
+<!-- clip backlog-wakes-from-zero -->
+
 #### BROKEN -> FIX: scale-to-zero flapping at the boundary
 
 **Broken.** A worker set `minReplicaCount: 0` but omitted `activationLagThreshold` and `pollingInterval`, and used a short cooldown:
@@ -967,6 +969,8 @@ A pattern runs through all seven incidents below: the autoscaler did exactly wha
 **2. HPA thrash (about 720 swings in one night).** Zero scale-down stabilization caused 8<->24 replica flapping every ~30s for 6 hours, churning nodes up and down. Root cause: the metric was raw CPU utilization at a 50% target with no cool-down, so each quiet gap between two waves triggered an immediate scale-down and the next wave found too few pods. The pod churn also blew the image-pull cache, adding ~8s of cold start per cycle. **p99 stayed high all night** from the cold starts. Fix: asymmetric behavior (instant up, 300s scale-down window, 10%/min shrink cap) and switch the metric to per-pod RPS.
 
 **3. Stuck Kafka exporter -> runaway KEDA (70 idle nodes for a weekend).** A consumer-lag exporter crashed mid-poll and reported a stale max-int lag; KEDA scaled the consumer to `maxReplicaCount: 2000` and held there all weekend, dragging Karpenter to add ~70 nodes. Root cause: no upper sanity bound on the lag metric and a `maxReplicaCount` set far above any real need "to be safe." The alert that should have caught it — `desired == max` sustained — did not exist. **About $1,300 of idle compute** (70 nodes × $0.384 × 48 h) before a Monday cost review caught it. Fix: clamp the lag metric to a plausible ceiling, right-size `maxReplicaCount` to 2x p99 demand, a hard NodePool `limits.cpu`, and an alert on `desired_replicas == maxReplicas` for > 10 min.
+
+<!-- clip stuck-metric-parks-at-max -->
 
 **4. Spot AZ correlation (11 min degraded).** A NodePool pinned to a single instance type (`m6i.2xlarge`) in two AZs lost ~180 nodes in 4 minutes during an AWS spot reclaim wave. Root cause: insufficient instance-type diversity meant the reclaim hit a large correlated slice, and on-demand fallback could not place the displaced pods fast enough during the surge. **11 minutes of degraded latency (p99 +340ms), ~9,000 requests slow.** Fix: diversify each NodePool to >=8 instance types across 3 AZs and keep a 5% on-demand warm pool so fallback placement is instant.
 

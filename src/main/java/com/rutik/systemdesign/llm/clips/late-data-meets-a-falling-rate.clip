@@ -1,0 +1,65 @@
+# Learning rate: cosine has an end, WSD can wait for data
+writer llm-z14
+page llm/foundations_and_architecture/training_dynamics.md
+stage 3.6 5 100
+example 0 10 100 the ends of the plot scale, not real step counts
+h text 2.3,0.8 "cosine: end fixed at the start"
+P plot 2.3,1.8 w=290 h=100 x=0..14 y=0..11 "steps" "rate"
+up curve P blue hidden "0,0 1,10"
+cos curve P blue hidden "1,10 2,9.8 3,9 4,7.7 5,6 6,4.3 7,2.8 8,1.6"
+cos2 curve P blue hidden "8,1.6 9,1 10,0.8"
+cd dot P:0,0 blue
+h2 text 2.3,2.95 "WSD: stays flat, end is open"
+Q plot 2.3,3.95 w=290 h=100 x=0..14 y=0..11 "steps" "rate"
+up2 curve Q green hidden "0,0 1,10"
+wsd curve Q green hidden "1,10 8,10"
+ext curve Q green hidden "8,10 11,10"
+dec curve Q green hidden "11,10 12,7 13,3 14,1"
+wd dot Q:0,0 green
+d value P:11.5,8 orange hidden "new data"
+e value Q:8,5 orange hidden "new data"
+m text 2.3,5 ""
+n text 2.3,5.35 ""
+
+> The learning rate says how far each step moves the model. Both climb to a peak.
+quote Warm up to peak LR over W steps, cosine decay
+trace up
+trace up2
+
+> One run follows a cosine: it falls to an end that was fixed at the start.
+quote Cosine decay must commit to a final step
+trace cos
+follow cd up
+then follow cd cos
+then trace cos2
+then set m "upper: falling to its last step"
+
+> The other, WSD, stays flat at the peak.
+quote WSD (Warmup-Stable-Decay)** | Warmup → long stable phase → sharp decay
+trace wsd
+follow wd up2
+then follow wd wsd
+then set m ""
+
+> Late in the run, new data comes in.
+quote WSD can extend training by adding more data in the stable phase
+show d
+then move d P:8.5,5.5
+
+> In the cosine run the rate is already low, so new data moves the model little.
+quote Cosine decay must commit to a final step
+math 8 - 0 = 8
+set m "cosine: rate is low, small steps"
+
+> With WSD the flat part is made longer. The new data counts in full.
+quote WSD can extend training by adding more data in the stable phase
+show e
+trace ext
+follow wd ext
+then set n "WSD: full rate for the new data"
+
+> Only when all data is used does the WSD rate fall, in a short end phase.
+quote The final sharp decay "locks in" the learned representations
+trace dec
+follow wd dec
+set m "cosine: low rate when the data came"

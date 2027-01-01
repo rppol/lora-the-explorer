@@ -348,8 +348,8 @@ async def list_posts(
         select(Post).order_by(Post.created_at.desc()).offset(offset).limit(limit)
     )
     return result.scalars().all()
-# Problem: new posts inserted between page 1 and page 2 requests shift rows,
-# causing duplicates or missed items.
+# Problem: rows shift between the page 1 and page 2 requests. With newest first,
+# an insert repeats a post and a delete skips one.
 ```
 
 ```python
@@ -842,10 +842,11 @@ async def get_user(user_id: int, session: AsyncSession = Depends(get_session)):
 ### Pitfall 2: Offset pagination on live feeds (data drift)
 
 See Section 6.2 for the full BROKEN/FIX example. The root cause is that SQL `OFFSET n` is
-computed at query time, not bound to a stable position. If 5 new rows are inserted before
-page 2 is fetched, `OFFSET 20` skips 5 real rows (missed) and the first 5 rows of page 2
-were already on page 1 (duplicates). Cursor pagination uses a keyset condition
-(`WHERE (created_at, id) < (cursor_ts, cursor_id)`) that is immune to inserts.
+computed at query time, not bound to a stable position. With newest first, if 5 new rows are
+inserted before page 2 is fetched, every older row moves down 5 places, so the first 5 rows of
+page 2 were already on page 1 (duplicates). If 5 rows of page 1 are deleted instead, `OFFSET 20`
+passes over 5 rows that the reader never saw (missed). Cursor pagination uses a keyset condition
+(`WHERE (created_at, id) < (cursor_ts, cursor_id)`) that avoids both.
 
 ### Pitfall 3: Single-instance rate limiting with in-process storage
 
@@ -954,8 +955,9 @@ about whether a resource exists.
 
 **Q2: Why is cursor pagination better than offset pagination for large, live datasets?**
 **Short:** Cursor pagination binds to the last-seen row via a keyset condition, so concurrent inserts can't shift results the way OFFSET does.
-Offset pagination uses `OFFSET n` which is recomputed on each query. If rows are inserted
-between page 1 and page 2, the offset shifts rows, causing duplicates or gaps. Cursor
+Offset pagination uses `OFFSET n` which is recomputed on each query. With newest first, rows
+inserted between page 1 and page 2 make page 2 repeat rows, and rows deleted from page 1 make
+it skip rows. Cursor
 pagination uses a keyset condition (`WHERE (ts, id) < (cursor_ts, cursor_id)`) bound to
 the actual last-seen row, making it immune to concurrent inserts. Additionally, `OFFSET 50000`
 on Postgres requires scanning and discarding 50,000 rows; keyset pagination uses the index

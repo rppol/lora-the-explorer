@@ -1,0 +1,91 @@
+# An email sent inside a transaction cannot be rolled back
+writer lld-z4
+page lld/structural/facade/facade.md
+stage 3.6 47 10
+tr text 3.1,16 ""
+tg text 3.1,30 ""
+tn text 3.1,23 ""
+db text 3.6,11 "database"
+c user 3.65,35.5 blue h=28 "customer" ""
+fr cells 1.85,23 purple "_" side=210 tall=270 "@Transactional method"
+a cells 1.85,16 blue "save" side=110 tall=32
+b cells 1.85,23 blue "mail" side=110 tall=32
+d cells 1.85,30 blue "ledger" side=110 tall=32
+row cells 3.6,16 orange hidden "row" side=80 tall=30
+st text 3.6,19.5 ""
+note cells 3.6,23 teal hidden "note" side=90 tall=30
+got cells 3.6,30 red hidden "confirmed!" side=90 tall=30
+n text 2.3,40.5 ""
+o text 2.3,44 ""
+
+> One method, one transaction: save the order, send the mail, write the ledger.
+quote annotating `placeOrder` with `@Transactional` gives the inventory reservation and the ledger write a single commit boundary
+
+> The order row goes into the database. It is not final until the commit.
+quote a single commit boundary
+send a tr "insert" blue
+then show row
+set st "not committed"
+
+> The mail goes straight to the customer: order confirmed.
+quote sending an email or publishing to a broker inside the transaction
+send b tg "mail" red
+then show got
+
+> The ledger step fails. The rollback removes the row. The mail stays sent.
+quote either fires for a transaction that later rolls back
+paint d red
+then set n "ledger fails: roll back"
+then hide row
+set st "row gone"
+set o "mail says confirmed, no order"
+
+> Start again. Now the method only notes the mail, to be sent after the commit.
+quote so defer those to after-commit hooks
+paint d blue
+hide got
+set st ""
+set n ""
+set o ""
+set b[0] "note mail"
+then send a tr "insert" blue
+then show row
+set st "not committed"
+then send b tn "note" teal
+then show note
+
+> The ledger fails again. Row and note both go away, and no mail leaves.
+quote either fires for a transaction that later rolls back
+paint d red
+then set n "ledger fails: roll back"
+then hide row+note
+set st "row gone"
+set o "no order, no mail"
+
+> All goes well. The ledger is written, and the method sends the commit.
+quote a single commit boundary
+paint d blue
+set d[0] "ledger"
+set n ""
+set o ""
+set st ""
+then send a tr "insert" blue
+then show row
+set st "not committed"
+then send b tn "" teal
+then show note
+then set d[0] "ledger ok"
+then send d row "" green
+set n "commit"
+then set st "committed"
+paint row green
+
+> The commit is in. Only now does the noted mail leave for the customer.
+quote so defer those to after-commit hooks
+set got[0] ""
+paint got green
+show got
+then send note got "mail" green
+then set got[0] "confirmed!"
+dim note
+set o "mail only after commit"

@@ -1,0 +1,114 @@
+# URL shortener: a restarted counter hands out taken codes
+writer lld-z7
+page lld/system_design_problems/UrlShortener.md
+example 0 2000 2001 the reset counter and the end of the second block
+stage 3.6 37 10
+S server 1.02,7.5 blue h=38 "shortener" ""
+cl text 1.84,11.7 "counter"
+k cells 1.84,14.5 gold "0" side=56 tall=30
+st text 2.82,2.7 "codes in the store"
+T cells 2.82,6.1 grey "_ _ _ _" side=46 tall=30
+D server 1.02,28.3 purple h=38 "counter store" ""
+dv text 1.02,34.5 ""
+a value 1.02,7.5 teal hidden "1"
+b value 1.02,7.5 teal hidden "2"
+c value 1.02,7.5 teal hidden "3"
+e value 1.02,7.5 teal hidden "4"
+g value 1.02,7.5 teal hidden "1001"
+bl text 2.3,20.1 ""
+n text 2.82,25.5 ""
+hide D
+example 1 2 3 4 code numbers and the count of links
+math 1000 + 1 = 1001
+
+> The counter lives in memory. Three links get the codes 1, 2 and 3.
+quote a plain counter producing `0000001, 0000002, 0000003`
+show a
+set k[0] "1"
+then move a T[0]
+then show b
+set k[0] "2"
+then move b T[1]
+then show c
+set k[0] "3"
+then move c T[2]
+
+> The program restarts. The counter in memory starts at 0 again.
+quote An in-memory counter resets and re-issues every code
+paint S red
+set k[0] "0"
+paint k[0] red
+then paint S blue
+
+> A new link gets 1: taken. Then 2, then 3: all taken. Only 4 is free.
+quote The loop stops at the first successful insert or when the attempt limit runs out
+show e
+set e "1"
+set k[0] "1"
+then move e 1.98,10.1
+then paint T[0] red
+then set e "2"
+set k[0] "2"
+then move e 2.48,10.1
+paint T[0] grey
+then paint T[1] red
+then set e "3"
+set k[0] "3"
+then move e 2.98,10.1
+paint T[1] grey
+then paint T[2] red
+then set e "4"
+set k[0] "4"
+paint T[2] grey
+then move e T[3]
+set n "3 wasted tries"
+paint n red
+
+> Start again. The counter now lives in a store that lasts. Take a block of 1,000.
+quote Counter ids in blocks of 1,000 per instance
+set n ""
+hide a+b+c+e
+set T[0..3] ""
+paint T[0..3] grey
+set k[0] "-"
+paint k[0] gold
+then show D
+set dv "next: 1"
+then send S D "1,000 ids"
+then send D S "1-1000"
+set dv "next: 1001"
+set bl "block 1 to 1000"
+
+> It gives 1, 2 and 3, then restarts. The rest of the block is forgotten.
+quote A crash can skip up to 1,000 IDs
+set a "1"
+set b "2"
+set c "3"
+move a+b+c 1.02,7.5
+then show a
+set k[0] "1"
+then move a T[0]
+then show b
+set k[0] "2"
+then move b T[1]
+then show c
+set k[0] "3"
+then move c T[2]
+then paint S red
+set k[0] "-"
+paint k[0] red
+set bl "4 to 1000 never used"
+
+> The next block starts at 1001. Code 1001 is new: a gap does no harm.
+quote One coordination round-trip per 1,000 links instead of per link
+paint S blue
+paint k[0] gold
+send S D "1,000 ids"
+then send D S "1001-2000"
+set dv "next: 2001"
+then show g
+set k[0] "1001"
+then move g T[3]
+then paint T[3] green
+set n "no repeats, only a gap"
+paint n green

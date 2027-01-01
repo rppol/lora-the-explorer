@@ -203,6 +203,8 @@ eligible pool entirely, not merely hoped to average out.*
 
 This is the design Google's overlapping-experiment infrastructure introduced and that most modern platforms still follow: **domains** partition traffic within a layer so mutually-exclusive experiments cannot collide, while **layers** are orthogonal to one another so unrelated teams never have to coordinate traffic percentages by hand (Tang, Agarwal, O'Brien, Meyer, "Overlapping Experiment Infrastructure: More, Better, Faster Experimentation," KDD 2010). At 200 concurrent experiments across 15 layers, this is not a nicety — it is what keeps the checkout team from having to ask the ranking team's permission to ship.
 
+<!-- clip new-salt-new-bucket-per-layer -->
+
 ### Why exposure logging is a client-side decision, not a backend one
 
 ```mermaid

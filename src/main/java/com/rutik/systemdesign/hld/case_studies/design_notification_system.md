@@ -941,6 +941,8 @@ public void sendBatch(List<PushMessage> batch) throws FirebaseMessagingException
 
 **Lesson**: "the call returned successfully" and "all messages in this batch were delivered" are **not the same claim** for any provider with a multi-message API — FCM's `sendEach()` and `sendEachForMulticast()` return a `BatchResponse` whose per-message `SendResponse` entries each carry their own success flag and error code, and SES (`SendBulkEmail`) and Twilio's bulk APIs are the same shape. Per-item results must be inspected individually; a single aggregate status is never the answer. Combined with producer-side throttling that respects the *system's* sustainable rate (not just "how fast can our Kafka producer serialize messages"), this closed the gap from 68% to >99.5% measured delivery on subsequent campaigns of similar size.
 
+<!-- clip ok-answer-hides-failed-messages -->
+
 ---
 
 ### War Story 3: Notification Storm During an Incident (Producer-Side Mirror of Alert Fatigue)

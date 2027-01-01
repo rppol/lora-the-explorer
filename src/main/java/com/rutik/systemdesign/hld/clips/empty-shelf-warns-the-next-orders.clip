@@ -1,0 +1,76 @@
+# Empty shelf: set the count to zero, not minus one
+writer hld-z6
+page hld/case_studies/design_local_delivery_service.md
+stage 36 33 10
+cl text 7,3 "system count"
+n cells 7,7 purple "3" side=50 tall=34
+sl text 27,3 hidden "shelf"
+s cells 27,7 grey hidden "empty" side=90 tall=34
+k dot 18,17 teal "picker"
+o1 dot 7,24 blue
+o2 dot 18,24 blue
+o3 dot 29,24 blue
+l1 text 7,27 "order 1"
+l2 text 18,27 "order 2"
+l3 text 29,27 "order 3"
+w text 18,30.4 ""
+A device-mobile 18,7 green hidden h=30
+at text 18,11 ""
+example 1 2 3 the orders and the counts of the example
+math 3 - 1 = 2
+example 0 the count after one empty look
+
+> The system counts 3 units in a bin. Three orders hold one each.
+quote A picker finds an empty bin that the system says holds 3 units
+expect 1 n "3"
+
+> The picker for order 1 reaches the shelf. It is empty.
+quote if the bin is empty
+move k 27,12
+then show s+sl
+then paint o1 red
+set w "order 1: short"
+
+> A weak fix takes away one: the count says 2.
+quote zeroes the system count for that bin**, not just the one missing unit
+send k n "1 short" teal
+then set n[0] "2"
+paint n gold
+set w "weak fix: 3 - 1 = 2"
+
+> The picker for order 2 walks to the same shelf. Empty too.
+quote every later reservation on that SKU will also be short
+move k 18,17
+set k "next picker"
+then move k 27,12
+then paint o2 red
+set w "order 2: short too"
+
+> Go back. One short pick sets the count to 0.
+quote one short pick zeroes the system count
+set w ""
+paint o2 blue
+set n[0] "3"
+paint n purple
+set k "picker"
+move k 18,17
+then move k 27,12
+then send k n "empty" red
+then set n[0] "0"
+paint n red
+
+> Orders 2 and 3 lose their hold and get another offer before picking.
+quote flagged for proactive substitution before picking starts
+move k 33,17
+then send n o2+o3 gold
+then paint o2+o3 gold
+set w "offered a substitute before the walk"
+
+> New customers see "sold out" in the app right away.
+quote the next customers should see "sold out" now
+show A
+send n A "0" purple
+then set at "app: sold out"
+paint at red
+then set w "one empty look warns all later orders"
+paint w green

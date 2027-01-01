@@ -1,0 +1,77 @@
+# Bridge: one class for each pair, or two lists that meet
+writer lld-z4
+page lld/structural/bridge/bridge.md
+stage 3.6 46 10
+h1 text 1.76,3 "MD"
+h2 text 2.4,3 "Plain"
+h3 text 3.04,3 "HTML"
+h4 text 3.68,3 hidden "AMP"
+r1 text 0.95,8 "Email"
+r2 text 0.95,13 "SMS"
+r3 text 0.95,18 "Push"
+r4 text 0.95,24 hidden "WhatsApp"
+G cells 2.4,13 blue "_ _ _|_ _ _|_ _ _" side=60 tall=50
+A cells 3.68,13 orange hidden "_|_|_" side=60 tall=50
+W cells 2.4,24 orange hidden "_ _ _" side=60 tall=50
+Z cells 3.68,24 orange hidden "_" side=60 tall=50
+cnt text 2.3,30 "9 classes"
+s1 cells 1.1,8 blue hidden "Email" side=100 tall=34
+s2 cells 1.1,13 blue hidden "SMS" side=100 tall=34
+s3 cells 1.1,18 blue hidden "Push" side=100 tall=34
+s4 cells 1.1,23 orange hidden "WhatsApp" side=100 tall=34
+m1 cells 3.5,8 blue hidden "Markdown" side=100 tall=34
+m2 cells 3.5,13 blue hidden "Plain" side=100 tall=34
+m3 cells 3.5,18 blue hidden "HTML" side=100 tall=34
+m4 cells 3.5,23 orange hidden "AMP-Email" side=100 tall=34
+n text 2.3,35 ""
+o text 2.3,40 ""
+math 3 * 3 = 9
+math 3 * 4 = 12
+math 4 * 4 = 16
+math 3 + 3 = 6
+math 4 + 4 = 8
+math 3 + 4 = 7
+
+> One class for each channel and format: 3 channels by 3 formats is 9 classes.
+quote Naive class explosion would yield 3 channels × 3 formats = 9 classes today
+expect 9 G blue
+
+> A new format, AMP-Email, needs a new class in every channel: 3 more.
+quote The team adds channels and formats independently.
+show h4
+then show A
+set cnt "12 classes"
+expect 3 A orange
+
+> A new channel needs a class for every format: 4 more, so 16.
+quote scaling to 4×4 = 16 next quarter
+show r4
+then show W+Z
+set cnt "16 classes"
+
+> Start again. Bridge keeps two lists: 3 channels and 3 formats, 6 classes.
+quote Bridge separates `NotificationSender` (channel — the abstraction) from `MessageFormatter` (format — the implementor).
+hide G+A+W+Z+h1+h2+h3+h4+r1+r2+r3+r4
+set cnt ""
+then show s1+s2+s3+m1+m2+m3
+set cnt "3 + 3 = 6 classes"
+
+> To send, a channel takes one formatter. The two are joined only then.
+quote NotificationSender --> "1" MessageFormatter : formatter
+link s1 m1 "" blue
+then send s1 m1 "" blue
+
+> The new format is one box, the new channel one box: 8 classes, not 16.
+quote Adding WhatsApp adds 1 class. Adding AMP-Email adds 1 class.
+show m4
+set cnt "3 + 4 = 7 classes"
+then show s4
+set cnt "4 + 4 = 8 classes"
+
+> Any channel can still take any formatter, so all 16 pairs stay possible.
+quote The two axes vary independently.
+unlink s1 m1
+then link s1 m2 "" blue
+link s3 m4 "" blue
+set n "16 pairs from 8 classes"
+set o "without Bridge: 16 classes"

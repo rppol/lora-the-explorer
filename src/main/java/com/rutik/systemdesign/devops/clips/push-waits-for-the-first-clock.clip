@@ -1,0 +1,64 @@
+# Flux has two clocks. Which one does your git push wait for?
+writer devops-z7
+page devops/gitops_argocd_flux/gitops_argocd_flux.md
+stage 3.6 3.9 100
+example 0 2 4 the minutes that have passed on the clocks
+G folder 1,1.2 grey h=32 "Git" ""
+F gear 2.3,1.2 grey h=32 "Flux" ""
+K server 3.6,1.2 grey h=32 "cluster" ""
+H user 3.6,2.5 purple hidden h=30 "by hand" ""
+a bar 2.3,3.4 blue w=150 0 "clock 1" "0 of 1 min"
+b bar 2.3,3.75 orange w=150 0 "clock 2" "0 of 5 min"
+m text 2.3,3.9 ""
+lg text 0.6,4.18 left "blue: new commits. orange: drift"
+
+> Clock 1 fetches from Git each minute. Clock 2 checks the cluster each 5.
+quote `GitRepository.interval: 1m` fetches commits
+
+> You push. The commit lies in Git, just after a look of clock 1.
+quote The commit lands just after a fetch
+set m "you push: new commit in Git"
+paint G blue
+
+> Clock 1 comes round: Flux fetches the commit and applies it at once.
+quote When the source gets a new revision, Flux starts the
+fill a 1
+set a "1 of 1 min"
+fill b 1/5
+set b "1 of 5 min"
+then send G F "commit" blue
+then send F K "apply" blue
+then paint K green
+paint G grey
+set m "waited 1 min at most. clock 2 not asked"
+
+> Someone changes the cluster by hand. Git has no news, so clock 1 finds nothing.
+quote "The first clock finds new commits, the second clock finds drift."
+show H
+then send H K "edit" red
+then paint K red
+set m "drift"
+then fill a 0
+set a "0 of 1 min"
+then fill a 1
+set a "1 of 1 min"
+fill b 2/5
+set b "2 of 5 min"
+then send G F "no news" blue
+
+> Clock 2 comes round: Flux applies the last commit again. The edit is gone.
+quote `Kustomization.interval: 5m` compares the cluster with the last fetched commit
+fill b 1
+set b "5 of 5 min"
+then send F K "apply" orange
+then paint K green
+set m "a hand edit can live up to 5 minutes"
+expect 1 K green
+
+> To deploy faster, shorten clock 1 or let Git call Flux. Clock 2 does not help.
+quote To cut deploy latency, shrink the source interval, or use a webhook receiver
+hide H
+fill a 0
+set a "0 of 1 min"
+then send G F "webhook" blue
+set m "push waits: clock 1. hand edit: clock 2"

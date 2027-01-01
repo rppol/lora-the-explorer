@@ -285,6 +285,8 @@ docker run --rm --device nvidia.com/gpu=0 ubuntu nvidia-smi -L   # on by default
 
 containerd 2.4 removed the `enable_cdi` option because CDI is always on. CRI-O enables it by default. **The file goes stale.** It names driver libraries by path and version, so a host driver upgrade that does not regenerate it leaves mounts that point at missing files, and the container fails at creation.
 
+<!-- clip old-cdi-file-points-at-gone-libraries -->
+
 ### User namespaces: the runtime's part
 
 `hostUsers: false` in a pod spec is a request to the runtime. The policy, the UID arithmetic, and the security argument are in [kubernetes_security](../kubernetes_security/kubernetes_security.md). This is what has to be true on the node for the request to work:

@@ -466,6 +466,8 @@ delivery/read state — was sized in §2 at 3.2 billion writes/day system-wide
 and 2.5 million/day from a single busy channel. The fix drops the message
 dimension entirely:
 
+<!-- clip one-mark-in-place-of-many-rows -->
+
 ```sql
 -- One row per (conversation, participant). Grows with users x conversations,
 -- NOT with users x messages.

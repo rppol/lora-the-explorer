@@ -1,0 +1,91 @@
+# Rolling a log file without a lock: one line is wiped
+writer lld-z6
+page lld/system_design_problems/LoggingFramework.md
+stage 3.6 35 10
+t1 value 1.1,9.5 blue "thread 1"
+t2 value 3.5,9.5 teal "thread 2"
+F cells 2.3,22.5 grey "_" side=140 tall=44
+a value 1.1,4.9 blue "line 1"
+b value 3.5,4.9 teal "line 2"
+f0 bar 2.3,2.3 orange w=110 9/10 "" "app.0.log"
+h text 2.3,26.3 ""
+k value 2.3,30.5 gold hidden "lock"
+n text 2.3,33.3 ""
+example 0 1 2 file numbers and line names of this example
+
+> The log file app.0.log is nearly full. Two threads each hold a line to write.
+quote two threads that both observe `currentBytes > maxBytesPerFile`
+set n "app.0.log: nearly full"
+
+> The file passes its limit. Without a lock, both threads see: too large.
+quote two threads that both observe `currentBytes > maxBytesPerFile`
+fill f0 1
+paint f0 red
+set n ""
+then send t1 f0 "full?"
+send t2 f0 "full?"
+then send f0 t1 "full" red
+send f0 t2 "full" red
+
+> Both read file number 0 and add 1. Thread 1 opens app.1.log and writes line 1.
+quote would create two new files
+quote fileIndex++; openNewFile();
+set h "app.1.log"
+send t1 F "open"
+then set F[0] ""
+paint F[0] blue
+then move a F[0]
+
+> Thread 2 opens app.1.log again. Opening it this way empties it: line 1 is gone.
+quote StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING
+send t2 F "open" red
+then move a 1.1,29.5
+paint a red
+paint F[0] teal
+then dim a
+set n "line 1 is lost"
+paint n red
+
+> Thread 2 writes line 2 into the new file. Line 1 is nowhere.
+quote silently lose whichever one's records land in the file that gets reopened over
+move b F[0]
+
+> Start again, with one lock around look, open and write. Thread 1 takes it.
+quote performs `rollover()` inside the *same* synchronized block that does the write
+hide a
+set n ""
+set h ""
+paint F[0] grey
+move a 1.1,4.9
+move b 3.5,4.9
+fill f0 9/10
+paint f0 orange
+paint a blue
+then show a
+fill f0 1
+paint f0 red
+show k
+then move k 0.9,14.5
+
+> Thread 2 must wait. Thread 1 sees a full file, opens app.1.log, writes line 1.
+quote only one thread can ever observe "the file needs rolling" and act on it at a time
+paint t2 orange
+set n "thread 2 waits at the lock"
+send t1 f0 "full?"
+then send f0 t1 "yes"
+then set h "app.1.log"
+paint F[0] blue
+then move a F[0]
+
+> Thread 2 gets the lock, sees a small new file, and only writes. Both lines stay.
+quote Wrapping check, rollover, and write in one `synchronized` block
+move k 3.72,14.5
+paint t2 teal
+set n ""
+then send t2 F "full?"
+then send F t2 "small" green
+then move a 1.96,22.5
+then move b 2.64,22.5
+then paint F[0] green
+set n "one new file, both lines"
+paint n green

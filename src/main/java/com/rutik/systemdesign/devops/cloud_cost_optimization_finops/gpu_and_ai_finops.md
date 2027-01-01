@@ -563,6 +563,8 @@ A Pod that is `Succeeded` or `Failed` holds no GPU, so `ttlSecondsAfterFinished`
 
 The ordering is the entire lesson. A Savings Plan on 128 cards would have been a three-year commitment to waste, and it would have been extremely difficult to unwind — the discount would have made the marginal cost of the idle cards look small, which is precisely how inefficiency becomes permanent.
 
+<!-- clip reap-pack-batch-then-commit -->
+
 **Result.**
 
 ```

@@ -1,0 +1,51 @@
+# The parent changed. Why did the child stop writing its log?
+writer lld-z3
+page lld/design_principles/Composition_over_Inheritance.md
+stage 3.6 37 10
+example 1 2 the number of log lines and calls
+U user 0.9,4 grey h=28 "caller" ""
+C cells 2.9,7 blue "child.doB:+log" side=130 tall=34
+W cells 2.9,7 green hidden "wrapper:+log" side=130 tall=34
+P cells 2.9,19 purple "parent.doA:calls_doB" side=150 tall=34
+L cells 1.1,24 grey "_|_" side=60 tall=26 "log"
+s text 2.3,33 ""
+
+> The child overrides doB() to write a log line. The caller calls doA().
+quote public class Child extends Base
+send U P "doA()" gold
+
+> The parent's doA() calls doB(), and that call lands in the child.
+quote doB(); // calls doB internally
+send P C "doB()" gold
+
+> So the child writes its log line.
+quote // additional logic
+send C L "line" blue
+then set L[0] "line1"
+
+> A new parent version: doA() does the work itself and calls no doB().
+quote If `Base.doA()` is later refactored to stop calling `doB()`
+set P[0] "parent.doA:alone"
+
+> The same call comes. It stays in the parent, and the child is never asked.
+quote `Child`'s override silently stops being invoked
+send U P "doA()" gold
+then paint P[0] red
+
+> The log gets no new line. The child did not change, and nothing failed.
+quote nothing about `Child`'s own source code changed to cause the break
+paint L[1] red
+set s "2 calls of doA(), 1 log line"
+
+> One fix: a wrapper takes the call first, logs it, and then calls the parent.
+quote A wrapper implements the same interface and adds one behavior
+hide C
+set s ""
+paint P[0] purple
+paint L[1] grey
+then show W
+then send U W "doA()" gold
+then send W L "line" green
+then set L[1] "line2"
+then send W P "doA()" gold
+then set s "the log no longer depends on the parent's inside"

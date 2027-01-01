@@ -118,6 +118,8 @@ Everything in the table above reduces to one break-even identity: an all-upfront
 
 The 3-year, 72%-off commitment breaks even at month 10.1 of a 36-month term — after that, roughly 26 months run effectively free. But that is also exactly the trap: cancel or refactor at month 8 and you have paid more than you consumed. The 1-year 40% option breaks even at 7.2 months, so it forgives a mid-year architecture change that the 3-year option would not.
 
+<!-- clip prepaid-line-crosses-on-demand -->
+
 **Why Spot has no break-even row.** Spot's discount costs no prepayment at all — it is paid for in interruption risk instead of dollars, which is why it sits at the far left of the quadrant chart above. There is nothing to amortize, so a Spot workload can be abandoned tomorrow at zero sunk cost.
 
 ### Cross-cloud commitment mapping

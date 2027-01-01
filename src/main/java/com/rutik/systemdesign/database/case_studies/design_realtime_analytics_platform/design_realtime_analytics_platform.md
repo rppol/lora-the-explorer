@@ -513,6 +513,8 @@ ORDER BY day;
 
 The HyperLogLog, `INCR` and sorted-set mechanics used here are covered in [Key-Value Stores](../../key_value_stores/key_value_stores.md); the dense versus sparse HLL encoding and the memory model behind the 12 KB figure are in [Redis Internals](../../redis_internals/redis_internals.md).
 
+<!-- clip last-five-one-minute-buckets -->
+
 ```
 Real-Time Active Users (last 5 minutes):
   Redis owns the sketch; Flink only feeds it. PFADD takes ELEMENTS, not a

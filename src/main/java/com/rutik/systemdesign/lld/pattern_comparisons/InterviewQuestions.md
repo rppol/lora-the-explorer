@@ -411,6 +411,8 @@ Linear undo/redo: two stacks (history and redo). On new action: push to history,
 
 Follow-up: How do you handle collaborative editing with multiple users, each having their own undo history?
 
+<!-- clip undo-grows-a-branch -->
+
 ---
 
 **Q: Design an event-driven order processing system (e-commerce). Which patterns ensure reliability and extensibility?**

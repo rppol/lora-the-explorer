@@ -1,0 +1,73 @@
+# A spike at a round number points to a timer
+writer backend-z4
+page backend/os_and_io_performance/os_and_io_performance.md
+stage 3.6 48 10
+h text 2.3,2.5 "requests by time taken"
+P plot 2.3,13 w=290 h=140 x=0..50 y=0..100 tick=10 "ms" ""
+H curve P teal hidden "1,0 2,38 3,45 5,34 8,14 12,0"
+H2 curve P green hidden "0.5,0 1.5,40 2.5,47 4,34 7,12 10,0"
+S curve P orange hidden "40,0 41,90 42,0 46,0 47,7 50,0"
+l1 text P:10,62 hidden "2-4 ms"
+l2 text P:31,78 hidden "41 ms: 12%"
+p text 2.3,24 ""
+f server 0.9,32 purple h=36 "client" ""
+V server 3.4,32 blue h=36 "server" ""
+k clock 3.4,42 gold hidden h=30 "40 ms" "timer"
+bd value 0.9,41 blue hidden "body: held"
+nd text 1.2,43.5 ""
+r text 2.3,47 ""
+example 99 1 of every hundred requests
+example 0 10 100 the ends and steps of the plot scale
+example 2 4 47 50 heights and places of the drawn hills
+
+> Most requests take 2 to 4 ms.
+quote a tight mode at 2-4 ms
+trace H
+show l1
+
+> A spike at exactly 41 ms holds 12%. p99, the slowest 1 of 100, is 47 ms.
+quote a p50 of 3 ms and a p99 of 47 ms
+quote nothing at all between 5 and 38 ms, and a hard second mode at exactly 41 ms holding 12% of requests
+trace S
+then show l2
+set p "p99: 47 ms"
+
+> Six weeks of faster server code moved only the wide hill: p99 is 46 ms.
+quote p99 moved from 47 ms to 46 ms
+set V "faster code"
+then trace H2
+dim H
+then set p "p99: 46 ms"
+
+> Real work gives a wide hill. A thin spike at a round number is a timer.
+quote physics does not produce a spike at a round number
+paint S red
+set r "41 ms: a 40 ms timer plus the work"
+paint r red
+
+> The client sends a header. Its body is held until the server says "got it".
+quote ack 63          <- 40 ms ACK
+set r ""
+send f V "header" blue
+then show bd
+then show k
+then send V f "got it" gold
+then hide bd
+send f V "body" blue
+then set r "the body waited 40 ms for 'got it'"
+
+> One line in the client, setTcpNoDelay: the body goes at once.
+quote sock.setTcpNoDelay(true);   // the one line
+set nd "setTcpNoDelay"
+set r ""
+hide k
+send f V "header" blue
+then send f V "body" blue
+
+> The spike is gone, p99 is 4 ms. A spike at a round number: look for a timer.
+quote p99 fell from 46 ms to 4 ms
+hide S
+hide l2
+then set p "p99: 4 ms, before: 46 ms"
+set r "round number with a gap: look for a timer"
+paint r green

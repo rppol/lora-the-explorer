@@ -1,0 +1,100 @@
+# Web crawler: one worker stays busy while each site rests
+writer hld-z8
+page hld/case_studies/design_web_crawler.md
+stage 3.6 40 10
+W robot 1.5,4 blue h=40 "worker" ""
+W2 robot 3.4,4 purple hidden h=40 "worker 2" ""
+a browser 1,14 teal h=34 "site A" ""
+b browser 1.85,14 teal h=34 "site B" ""
+c browser 2.7,14 teal h=34 "site C" ""
+d browser 3.55,14 teal h=34 "site D" ""
+va value 1,21 green "0.0"
+vb value 1.85,21 green "0.0"
+vc value 2.7,21 green "0.0"
+vd value 3.55,21 green "0.0"
+fl text 2.3,24.3 "each site: free at (seconds)"
+L cells 2.275,28 grey "3 1 1 1" side=81 tall=20 "links left"
+t value 2.3,33 gold "time: 0.0 s"
+r text 2.3,37.5 ""
+example 0.0 0.2 0.4 0.6 0.8 1.2 1.4 1.6 1.8 2.6 seconds, with a fetch of 0.2 s and the rest of 1 s
+example 1 2 3 4 links and sites drawn here
+
+> 4 sites, each with its own links and the time when it is free again.
+quote one logical queue *per host*
+quote Each back queue has an associated `nextAllowedFetchTime`.
+expect 4 va+vb+vc+vd green
+
+> The worker takes a link of a free site, A, and loads the page in 0.2 s.
+quote A fetcher worker can only dequeue a URL for host `H` if `now >= nextAllowedFetchTime[H]`
+send W a "link 1" blue
+then send a W "page" green
+then set t "time: 0.2 s"
+set L[0] "2"
+
+> Site A must rest 1 s: it is free again at 1.2, and the worker moves on.
+quote After fetching from `H`, the worker sets `nextAllowedFetchTime[H] = now + crawlDelay[H]`
+quote Default politeness delay if robots.txt has no Crawl-delay: 1 request/sec/host
+math 0.2 + 1 = 1.2
+set va "1.2"
+paint va orange
+
+> Then the next free site, and the next: B, C, D, one after the other.
+quote Hosts that are not yet "due" are skipped
+send W b "" blue
+then send b W "" green
+then set t "time: 0.4 s"
+set L[1] "0"
+set vb "1.4"
+paint vb orange
+then send W c "" blue
+then send c W "" green
+then set t "time: 0.6 s"
+set L[2] "0"
+set vc "1.6"
+paint vc orange
+then send W d "" blue
+then send d W "" green
+then set t "time: 0.8 s"
+set L[3] "0"
+set vd "1.8"
+paint vd orange
+
+> No site is free: the worker waits, until A is free at 1.2.
+quote If no host is due, the caller should back off briefly
+set r "waiting: A is free at 1.2 s"
+paint W orange
+then set t "time: 1.2 s"
+paint va green
+then set r ""
+paint W blue
+then send W a "link 2" blue
+then send a W "page" green
+then set t "time: 1.4 s"
+paint vb green
+set L[0] "1"
+set va "2.4"
+paint va orange
+math 1.4 + 1 = 2.4
+
+> A second worker does not make one big site faster: A still rests.
+quote there's exactly one `nextAllowedFetchTime[H]` in the whole distributed system
+show W2
+then send W2 a "A?" purple late
+then set r "A is free at 2.4 s, also for worker 2"
+paint W2 orange
+
+> At 2.4 one of them gets the last link of A. A still gets about 1 page a second.
+quote This single rule is what makes the whole system polite
+then arrive W2 a
+then set t "time: 2.4 s"
+paint vc+vd green
+paint va green
+paint W2 purple
+then send W2 a "link 3" purple
+then send a W2 "page" green
+set L[0] "0"
+then set t "time: 2.6 s"
+set va "3.6"
+paint va orange
+set r "many sites keep workers busy, each site rests"
+math 2.4 + 0.2 + 1 = 3.6

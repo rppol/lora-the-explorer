@@ -708,6 +708,8 @@ metrics:
     denominator: orders
 ```
 
+<!-- clip average-of-two-averages -->
+
 **BROKEN: averaging a ratio.** A dashboard that stores daily average order value and then averages
 it over a week produces a different number from the semantic layer's ratio metric.
 

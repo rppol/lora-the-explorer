@@ -1,0 +1,73 @@
+# Lava Flow: the caller of a "dead" method sits in another repository
+writer lld-z1
+page lld/anti_patterns/Lava_Flow.md
+stage 3.6 42 10
+A cells 2.3,9 grey "_" side=330 tall=130 "repository A"
+B cells 2.3,27.5 grey "_" side=330 tall=80 "repository B"
+f cells 2.3,5.5 blue "file file file" side=90 tall=26
+m cells 1.9,11.5 purple "processOrderLegacy" side=170 tall=28
+eye magnifying-glass 0.9,5.5 teal hidden h=24 ""
+j clock 1.4,26.5 gold h=32 beside "cron job" "in an XML file"
+log file-text 3.6,11.5 green hidden h=26 "log"
+o cells 2.3,36.5 grey hidden "_ _ _" side=70 tall=28 "orders left waiting"
+x text 2.25,17 left ""
+r text 2.3,41.5 ""
+example 0 1 callers, and the one call of the night
+example 90 days of logs that the page searches
+
+> A method in repository A looks dead. The editor searches all files of A.
+quote It was actually invoked by a cron job defined in an XML scheduler file in a different repository
+show eye
+then move eye 1.8,5.5
+then move eye 2.8,5.5
+then move eye 3.7,5.5
+then set x "callers found: 0"
+
+> So the team deletes the method. The build is green.
+quote The team deleted the method confidently.
+hide eye
+then set m[0] ""
+paint m[0] grey
+then set x "build: ok"
+paint x green
+
+> At night a cron job in repository B starts and calls the method.
+quote It was actually invoked by a cron job defined in an XML scheduler file in a different repository
+set x "night"
+paint x grey
+paint j red
+then send j m[0] "run it" red
+then paint m[0] red
+
+> Nobody answers. The nightly work is not done, and orders stay stuck.
+quote overnight batch reconciliation failed silently, and thousands of orders were left in a stuck state
+set x ""
+show o
+then set o[0] "order"
+paint o[0] red
+then set o[1] "order"
+paint o[1] red
+then set o[2] "order"
+paint o[2] red
+
+> Start again. One fix: before deleting, add a log line to the method and wait.
+quote search production logs for the method name over a 90-day window to catch infrequent invocations like batch jobs
+hide o
+paint j gold
+set m[0] "processOrderLegacy"
+paint m[0] purple
+set x "watch the logs for 90 days"
+show log
+
+> The night call comes, and the log records it. So the method is not dead.
+quote It was actually invoked by a cron job
+send j m[0] "run it" gold
+then send m[0] log "called" green
+then paint m[0] green
+set x "it is called: keep it"
+paint x green
+
+> The editor sees one repository. The logs see every caller that really runs.
+quote search production logs for the method name
+set r "check the logs before you delete"
+paint r green

@@ -1,0 +1,67 @@
+# Command in a queue: the order changed while it waited
+writer lld-z1
+page lld/behavioral/command/command.md
+stage 3.6 38 10
+ap gear 0.95,4.5 blue h=30 "app" ""
+o cells 2.3,5.5 gold "PENDING" side=110 tall=30 "order 7"
+cu user 3.65,4.5 teal h=30 "customer" ""
+Q cells 1.9,18.5 grey "_ mail log" side=70 tall=28 "queue, front at the right"
+h gear 3.65,18.5 purple h=32 "handler" ""
+pk package 3.65,29.5 red hidden h=30 "parcel" ""
+as cells 1.9,29.5 grey hidden "_" side=110 tall=28 below "set aside"
+r text 2.3,36.5 ""
+example 7 the order number
+
+> The order is pending. The app puts the command "ship order 7" into a queue.
+quote Queue operations for deferred execution
+send ap Q[0] "ship" blue
+then set Q[0] "ship 7"
+paint Q[0] blue
+
+> It waits behind other commands. Meanwhile the customer cancels the order.
+quote if a command's receiver state changes between creation and execution
+send cu o[0] "cancel" red
+then set o[0] "CANCELLED"
+paint o[0] red
+
+> Its turn comes. The handler runs it as written, and the parcel leaves.
+quote blindly executing the command produces an inconsistent result
+set Q[2] ""
+paint Q[2] grey
+then set Q[2] "mail"
+set Q[1] "ship 7"
+paint Q[1] blue
+set Q[0] ""
+paint Q[0] grey
+then set Q[2] "ship 7"
+paint Q[2] blue
+set Q[1] ""
+paint Q[1] grey
+then send Q[2] h "ship" blue
+then set Q[2] ""
+paint Q[2] grey
+show pk
+then move pk 0.9,29.5
+then set r "a parcel for a cancelled order"
+paint r red
+
+> Go back. One fix: the handler looks at the order again just before it runs.
+quote handlers must re-validate preconditions at execution time
+set r ""
+paint r grey
+hide pk
+then set Q[2] "ship 7"
+paint Q[2] blue
+then send h o[0] "status?"
+then send o[0] h "CANCELLED" red
+
+> It sees the order is cancelled and puts the command aside. No parcel leaves.
+quote handlers must re-validate preconditions at execution time, not just at creation time
+show as
+then set Q[2] ""
+paint Q[2] grey
+send h as[0] "skip"
+then set as[0] "ship 7"
+paint as[0] gold
+then set r "check the state when you run, not only when you queue"
+paint r green

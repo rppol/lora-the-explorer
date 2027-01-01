@@ -1,0 +1,69 @@
+# Dynamic Consistency Boundary: one check over two entities
+writer backend-z3
+page backend/event_sourcing_and_cqrs/event_sourcing_and_cqrs.md
+stage 3.6 46 10
+A user 0.75,5 blue h=30 "Ana" ""
+F user 2.3,5 green h=30 "Fay" ""
+B user 3.6,5 orange h=30 "Ben" ""
+H server 2.3,16 purple h=36 "handler" ""
+lt text 2.3,34 "one log: last events shown, with tags"
+L cells 2.3,30.5 grey "1:C,Bo 2:Ana,D 3:C,Eva _ _" side=62 tall=24
+s value 2.3,38 teal "C: 29 of 30, Ana: 9 of 10"
+r text 2.3,42 ""
+example 29 9 the seats taken and the courses of Ana in this example
+example 1 2 3 4 5 positions of the events in this drawing
+
+> A course holds at most 30 students, and a student takes at most 10 courses.
+quote a course holds at most 30 students and a student takes at most 10 courses
+expect 1 s teal
+
+> Ana asks to join course C. The handler reads all events tagged C or Ana.
+quote The command handler reads the events matching a query over those tags
+send A H "join C" blue
+then send H L[0..2] "" gold
+set r "query: C or Ana"
+then paint L[0..2] gold
+then send L[1] H "29, 9" gold
+
+> Both are below the limit. The handler notes the last event that it saw: 3.
+quote decides, and appends with that same query plus the last position it saw
+set r "Ana may join, last seen: event 3"
+paint L[0..2] grey
+
+> Before Ana is written, Fay joins course D. Her event is number 4.
+quote keeps one stream per bounded context and tags each event with the entities it affects
+send F H "join D" green
+then send H L[3] "" green
+then set L[3] "4:D,Fay"
+paint L[3] green
+
+> Then Ben takes the last seat of course C. His event is number 5.
+quote the store rejects the append if any new event matching the query arrived in between
+send B H "join C" orange
+then send H L[4] "" orange
+then set L[4] "5:C,Ben"
+paint L[4] orange
+set s "C: 30 of 30, Ana: 9 of 10"
+
+> Anything new with C or Ana after 3? D,Fay does not count. C,Ben does: refused.
+quote the store rejects the append if any new event matching the query arrived in between
+set r "write, if nothing new after 3"
+send H L[3] "" blue
+then paint L[3] grey
+set r "4:D,Fay has other tags: skipped"
+then send H L[4] "" blue
+then paint L[4] red
+then send L[4] H "refused" red
+
+> It reads again: 30 of 30. Ana gets the answer no.
+quote rejects the append
+set r ""
+send H L[0..2]+L[4] "" gold
+then paint L[4] gold
+then send L[4] H "30, 9" gold
+then send H A "full" red
+
+> One check for both rules: only events with these tags can block, Fay's did not.
+quote so StudentSubscribedToCourse carries both the course and the student tag
+set r "one check, two rules; other tags never block"
+paint r green

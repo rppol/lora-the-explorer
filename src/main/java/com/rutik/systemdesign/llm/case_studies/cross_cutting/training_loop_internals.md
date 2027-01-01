@@ -178,6 +178,8 @@ Loss spike detected at step 820:
 Recovery target: restore scheduler and data position at step 500, then skip the bad batch
 ```
 
+<!-- clip rollback-redoes-the-steps-after-the-spike -->
+
 ---
 
 ## 6. How It Works — Detailed Mechanics

@@ -455,6 +455,8 @@ M_t         = (1 - alpha_t) * M_{t-1} + S_t              alpha_t is a data-depen
 
 The paper describes this as gradient descent with momentum and weight decay, with `eta`, `theta` and `alpha` data-dependent. It then combines the memory with an attention "core" (short-term memory over a limited window) and a set of learned input-independent persistent-memory tokens, and offers three ways to wire memory in: as context, as a layer, or as a gated branch. A toy version of the inner loop:
 
+<!-- clip surprising-token-writes-more -->
+
 ```python
 import torch
 from torch import nn

@@ -1,0 +1,86 @@
+# God object: split the class by the helper each method uses
+writer lld-z1
+page lld/anti_patterns/GodObject.md
+stage 3.6 49 10
+old cells 1.32,24.5 grey "_" side=156 tall=420 "UserManager"
+f1 cells 3.05,9.5 blue hidden "_" side=170 tall=126 "AuthenticationService"
+f2 cells 3.05,24.5 purple hidden "_" side=170 tall=126 "UserRegistrationService"
+f3 cells 3.05,39.5 teal hidden "_" side=170 tall=126 "SubscriptionService"
+a value 1.32,5.5 blue "login"
+b value 1.32,13 teal "subscribe"
+c value 1.32,20.5 purple "register"
+d value 1.32,28 blue "logout"
+e value 1.32,35.5 teal "cancelSubscription"
+f value 1.32,43 purple "resetPassword"
+s database 3.6,8.5 blue h=28 "sessions" ""
+ml envelope 3.6,23.5 purple h=28 "email" ""
+pay credit-card 3.6,38.5 teal h=28 "payments" ""
+ch dot 1.32,48.5 gold hidden ""
+ct text 1.32,46.5 hidden "a payment change"
+r text 2.9,48 ""
+
+> One class, UserManager, holds all the methods, which use three helpers.
+quote `UserManager` holds seven collaborators
+quote private SessionStore sessionStore;
+expect 1 old grey
+
+> Each method uses one of these helpers most. The lines cross.
+quote each method only touches a small, mostly separate subset of it
+link a s "" blue plain
+then link b pay "" teal plain
+then link c ml "" purple plain
+then link d s "" blue plain
+then link e pay "" teal plain
+then link f ml "" purple plain
+
+> Sort the methods: those that use the same helper stand together.
+quote identify distinct responsibilities, extract cohesive groups of methods and their related fields into separate classes
+unlink a s
+unlink b pay
+unlink c ml
+unlink d s
+unlink e pay
+unlink f ml
+then move d 1.32,13
+move c 1.32,20.5
+move f 1.32,28
+move b 1.32,35.5
+move e 1.32,43
+then link a+d s "" blue plain
+link c+f ml "" purple plain
+link b+e pay "" teal plain
+
+> The payment group moves out into its own class and takes its helper along.
+quote `subscribe()`/`cancelSubscription()` cluster around `PaymentGateway`, so they become `SubscriptionService`
+unlink b+e pay
+then show f3
+move b 3.05,35.3
+move e 3.05,38.7
+move pay 3.05,43.9
+
+> The login group and the email group do the same. The old class is empty.
+quote `login()`/`logout()` cluster around `SessionStore` and `AuditLogger`, so they become `AuthenticationService`
+quote `register()` clusters around `EmailService`, so it becomes `UserRegistrationService`
+unlink a+d s
+unlink c+f ml
+then show f1
+move a 3.05,5.3
+move d 3.05,8.7
+move s 3.05,13.9
+then show f2
+move c 3.05,20.3
+move f 3.05,23.7
+move ml 3.05,28.9
+
+> Now a change to payments goes to one small class. The other two stay as is.
+quote a payment bug can no longer force a change to authentication code
+show ct+ch
+then move ch pay
+then paint f3[0] gold
+
+> Split by what each method uses, and a change stays in one small class.
+quote Each new service takes only the collaborators its own methods need
+hide ch+ct
+paint f3[0] teal
+set r "one class per group of methods"
+paint r green

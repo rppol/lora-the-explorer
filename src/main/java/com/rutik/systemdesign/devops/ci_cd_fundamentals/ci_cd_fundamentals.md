@@ -301,6 +301,8 @@ Build the key from everything that changes the cached content, most stable part 
      40 branches x 5 pushes/day x 342s lost         = 19 hours of waiting per day
 ```
 
+<!-- clip branch-saves-push-out-main-cache -->
+
 Two fixes, both cheaper than a larger quota: save the large layer cache only from `main` (feature branches restore it but do not write it), and keep per-branch keys for the small dependency cache only.
 
 **GitLab uses the same ideas with different keywords.** `cache:key:files` takes up to 10 files or patterns and builds the key from a SHA of their content. `cache:key:prefix` adds a fixed part such as the job name, and `cache:fallback_keys` lists keys to try in order, like `restore-keys`. `cache:policy: pull` makes a job read without uploading, which is the GitLab form of "only main writes". GitLab keeps caches for protected and unprotected branches apart by default, so a feature branch cannot write a cache that a protected branch reads.
@@ -378,6 +380,8 @@ That is 2 x 8 = 16 jobs; GitHub caps one matrix at 256 jobs per workflow run. Se
 Sharding buys latency with runner-minutes: 6.4x faster feedback for 25% more compute. The split method matters as much as the shard count. Splitting by file count lets one shard collect the slow integration files and become the critical path; splitting by recorded test durations (JUnit timing reports fed back into the next run, which most runners and test tools support) keeps the shards even. Extra shards still reduce wall time in this model, with smaller gains as the 1.5-minute setup time starts to dominate.
 
 **Path filters: skip what a commit did not touch.** `on.push.paths` / `on.pull_request.paths` skip a whole workflow when no matching file changed; in a monorepo, affected-target tools (Bazel, Nx, Turborepo) go further and compute the dependency graph. A workflow skipped by `paths` never reports a status, so a required status check on it blocks the merge forever; gate on a small always-running job that inspects changes instead.
+
+<!-- clip skipped-workflow-blocks-the-merge -->
 
 Action references in these snippets use major-version tags for readability; production workflows should pin full commit SHAs, as the pipeline above does and as [ci_cd_platforms](../ci_cd_platforms/ci_cd_platforms.md) explains with the `tj-actions/changed-files` compromise.
 
@@ -492,6 +496,8 @@ jobs:
   with: {path: node_modules, key: deps-${{ runner.os }}, restore-keys: deps-}
 - run: test -d node_modules || npm install
 ```
+
+<!-- clip stale-node-modules-skips-the-install -->
 
 ```yaml
 # FIX: cache the download directory, key on the lockfile, always install from the lockfile

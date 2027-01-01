@@ -604,6 +604,8 @@ MDC is ThreadLocal, so it does not propagate across thread switches automaticall
 
 In a load test, a closed-model generator waits for each response and so stops sending during a stall, which hides the slow period. In production, users keep arriving whatever your latency is, so that throttling does not happen. A related gap remains. A server-side histogram usually starts its timer when the handler starts, so it misses time spent in the load balancer, the TCP accept queue and the thread pool's work queue. During a stall those queues are where the requests wait, and the server metric looks fine while users see seconds. A client that sends through a fixed connection pool has the same blind spot on its side. So measure latency at more than one place: at the load balancer or the client, and in the handler, and alert on the difference. The load-test side of the problem is taught in [Load and Performance Testing](../load_and_performance_testing/load_and_performance_testing.md).
 
+<!-- clip clock-starts-after-the-line -->
+
 **Q: How would you instrument a Kafka consumer for observability?**
 **Short:** Instrument a Kafka consumer with lag tracking, header-propagated trace context, and topic/partition/offset fields in MDC.
 

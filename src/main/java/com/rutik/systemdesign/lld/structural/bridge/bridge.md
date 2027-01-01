@@ -247,6 +247,8 @@ The abstraction and implementation can now change independently. The only coupli
 
 A B2C product sends 2M notifications/day across Email, SMS, and Push (FCM/APNs). The design supports Markdown, plain text, and HTML formatters. Each channel adapts their output to its transport. SMS strips HTML tags. The team adds channels and formats independently. Naive class explosion would yield 3 channels × 3 formats = 9 classes today, scaling to 4×4 = 16 next quarter, then 5×5 = 25. Bridge separates `NotificationSender` (channel — the abstraction) from `MessageFormatter` (format — the implementor). Adding WhatsApp adds 1 class. Adding AMP-Email adds 1 class. The two axes vary independently. Latency budget per notification: 50ms p99 (composition is in-process; channel I/O dominates). Throughput: 25 notifications/sec sustained, 500/sec burst during product launches.
 
+<!-- clip one-new-format-three-new-classes -->
+
 ```mermaid
 classDiagram
     class NotificationSender {

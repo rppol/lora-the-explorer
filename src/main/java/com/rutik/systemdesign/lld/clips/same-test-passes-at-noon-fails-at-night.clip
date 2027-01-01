@@ -1,0 +1,69 @@
+# The code is the same. Why does the test fail at night?
+writer lld-z3
+page lld/dependency_injection_and_testability/dependency_injection_and_testability.md
+stage 3.6 36 10
+example 18 a closing time of 18:00 in this drawing
+example 14 00 the daytime hour of the page
+example 23 00 the night hour of the page
+l text 2.3,3 "wall clock"
+w bar 2.3,6 gold w=240 14/24 "" "14:00"
+cl text 2.9,9 "closes 18:00"
+T app-window 0.9,18 blue h=30 "test" ""
+C gear 2.3,18 purple h=34 "order code" ""
+F clock 3.7,18 green h=30 hidden "test clock" "14:00"
+v value 0.9,25 green hidden "green"
+x value 0.9,25 red hidden "red"
+s text 2.3,30 ""
+
+> The code reads the wall clock. The test expects that the order is charged.
+quote `Instant.now()` is nondeterministic
+send T C "order" blue
+
+> At 14:00 the shop is open. The order is charged and the test is green.
+quote Clock duringHours = () -> Instant.parse("2026-08-25T14:00:00Z");
+send C w "now?" purple
+then send w C "14:00" gold
+then send C T "charged" green
+then show v
+
+> Hours pass, and it is 23:00. No line of code has changed.
+quote the test's result depends on what time it happens to run
+hide v
+fill w 23/24
+set w "23:00"
+paint w red
+
+> The same test runs. The code reads 23:00 and rejects the order: red.
+quote Clock afterHours = () -> Instant.parse("2026-08-25T23:00:00Z");
+send T C "order" blue
+then send C w "now?" purple
+then send w C "23:00" red
+then send C T "rejected" red
+then show x
+
+> Start again. The test gives the code a clock that stands at 14:00.
+quote Inject `java.time.Clock`
+hide x
+then show F
+
+> The wall says 23:00, but the code asks the test clock: charged, green.
+quote `Clock.fixed(Instant.parse("2026-08-25T00:00:00Z"), ZoneOffset.UTC)` in a test
+send T C "order" blue
+then send C F "now?" purple
+then send F C "14:00" green
+then send C T "charged" green
+then show v
+
+> Next morning the wall says 09:00. The test clock still says 14:00: green.
+quote two tests, both under a millisecond, both deterministic
+hide v
+fill w 9/24
+set w "09:00"
+paint w gold
+then send T C "order" blue
+then send C F "now?" purple
+then send F C "14:00" green
+then send C T "charged" green
+then show v
+then set s "same result at every hour of the day"
+example 09 00 the next morning on the wall clock

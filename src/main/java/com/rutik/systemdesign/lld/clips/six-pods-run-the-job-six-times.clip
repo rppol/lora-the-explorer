@@ -1,0 +1,76 @@
+# One Singleton, six pods: how often does the nightly job run?
+writer lld-z3
+page lld/creational/singleton/singleton.md
+stage 3.6 39 10
+example 1 2 3 4 5 6 numbers of the six pods and one mail each
+P1 pod 0.9,4 blue h=30 "pod 1" ""
+P2 pod 1.46,4 blue h=30 hidden "pod 2" ""
+P3 pod 2.02,4 blue h=30 hidden "pod 3" ""
+P4 pod 2.58,4 blue h=30 hidden "pod 4" ""
+P5 pod 3.14,4 blue h=30 hidden "pod 5" ""
+P6 pod 3.7,4 blue h=30 hidden "pod 6" ""
+D database 2.3,21 purple h=30 hidden "shared store" ""
+M cells 2.3,30 grey "_ _ _ _ _ _" side=38 tall=26 "mails of one customer"
+m1 cells 0.9,11 red hidden "mail" side=36 tall=20
+m2 cells 1.46,11 red hidden "mail" side=36 tall=20
+m3 cells 2.02,11 red hidden "mail" side=36 tall=20
+m4 cells 2.58,11 red hidden "mail" side=36 tall=20
+m5 cells 3.14,11 red hidden "mail" side=36 tall=20
+m6 cells 3.7,11 red hidden "mail" side=36 tall=20
+g cells 0.9,11 green hidden "mail" side=36 tall=20
+s text 2.3,35 ""
+
+> One program with one Singleton. At night it runs the job once: one mail.
+quote a scheduled task that should run once runs six times
+show g
+then move g M[0]
+
+> Now the program runs in six pods, and each pod has its own Singleton.
+quote With one defining class loader in each of six pods
+hide g
+then show P2+P3+P4+P5+P6
+
+> At night, each of the six starts the job on its own.
+quote the service has six instances with separate counters, caches, and scheduled jobs
+paint P1+P2+P3+P4+P5+P6 gold
+then show m1+m2+m3+m4+m5+m6
+
+> Six jobs run, and one customer gets six mails.
+quote a scheduled task that should run once runs six times
+move m1 M[0]
+move m2 M[1]
+move m3 M[2]
+move m4 M[3]
+move m5 M[4]
+move m6 M[5]
+then set s "6 pods, 6 mails"
+
+> Start again, with one key for the job in a shared store.
+quote a database advisory lock or unique-constraint claim
+hide m1+m2+m3+m4+m5+m6
+set s ""
+paint P1+P2+P3+P4+P5+P6 blue
+then show D
+
+> At night all six ask for the key. Only one of them gets it.
+quote Cluster-wide single execution is a distributed-systems problem
+send P1 D "?" gold
+send P2 D "?" gold
+send P3 D "?" gold
+send P4 D "?" gold
+send P5 D "?" gold
+send P6 D "?" gold
+then send D P1 "yes" green
+send D P2 "no" red
+send D P3 "no" red
+send D P4 "no" red
+send D P5 "no" red
+send D P6 "no" red
+then paint P1 green
+
+> That pod runs the job. The other five do nothing: one mail.
+quote a scheduler that itself guarantees one execution
+move g 0.9,11
+then show g
+then move g M[0]
+then set s "6 pods, 1 key, 1 mail"

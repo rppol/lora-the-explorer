@@ -1,0 +1,71 @@
+# Ana got only Viewer on project C. Why can she still change it?
+writer devops-z7
+page devops/gcp_and_azure_essentials/gcp_and_azure_essentials.md
+stage 3.6 3.9 100
+F folder 2.3,0.95 grey h=32 "folder" ""
+A cells 1.05,2.5 grey "_|_" side=104 tall=22
+B cells 2.3,2.5 grey "_|_" side=104 tall=22
+C cells 3.55,2.5 grey "_|_" side=104 tall=22
+U user 3.55,3.75 blue h=30 "Ana" ""
+D user 3.5,1 purple h=30 "admin" ""
+set A[0] "project A"
+set B[0] "project B"
+set C[0] "project C"
+D2 user 1.1,0.95 purple h=30 hidden "admin" ""
+la text 0.6,4.18 left "green: Editor can change. purple: Viewer can read"
+m text 1.8,4.0 ""
+
+> In GCP a folder holds three projects. Ana gets Editor on the folder.
+quote a role granted on `prod` (or on the Management Group) cascades to every Project/Resource Group beneath it
+link F A grey
+link F B grey
+link F C grey
+send D F "Editor" green
+then paint F green
+
+> The role flows down into all three projects.
+quote IAM (GCP) and RBAC (Azure) both inherit downward
+send F A+B+C "Editor" green
+then set A[1]+B[1]+C[1] "Editor"
+paint A+B+C green
+expect 6 A+B+C green
+
+> Project C must be safe. The admin gives Ana only Viewer on C.
+quote grant the narrowest predefined or custom role at the lowest scope
+send D C "Viewer" purple
+
+> C now has both roles. They add up, and Editor is still there.
+quote a lower-level grant can only add permissions, never revoke or shadow what's inherited from above
+set C[1] "Editor+Viewer"
+set m "C: Editor (from folder) + Viewer"
+
+> So Ana changes something in C, and it works.
+quote a lower-level grant can only add permissions, never revoke or shadow what's inherited from above
+send U C "change" green wait
+then send C U "ok" green
+set m "the Viewer role took nothing away"
+
+> Start again: no role on the folder. Editor goes to A, Viewer to C.
+quote grant the narrowest predefined or custom role at the lowest scope
+set m ""
+paint F grey
+paint A+B+C grey
+set A[1] ""
+set B[1] ""
+set C[1] ""
+hide D
+show D2
+then send D2 A "Editor" green
+then paint A green
+set A[1] "Editor"
+then show D
+then send D C "Viewer" purple
+then paint C purple
+set C[1] "Viewer"
+expect 2 C purple
+
+> In C only Viewer is there now. Ana's change is refused.
+quote grant the narrowest predefined or custom role at the lowest scope
+send U C "change" green wait
+then send C U "no" red
+then set m "grant low, or remove it at the folder"

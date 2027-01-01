@@ -1,0 +1,69 @@
+# Run-queue latency: a ready thread waits for a core
+writer backend-z4
+page backend/off_cpu_and_ebpf_analysis/off_cpu_and_ebpf_analysis.md
+stage 3.6 50 10
+D database 0.7,6 gold h=34 "data" ""
+t1 robot 1.9,6 blue h=36 "thread" "sleeps"
+rl text 1.7,21.5 "ready line"
+c1 server 3.4,16 purple h=34 "core 1" "busy"
+k1 bar 3.4,21.5 purple w=50 1/2 "" ""
+c2 server 3.4,28 purple h=34 "core 2" "busy"
+k2 bar 3.4,33.5 purple w=50 1/2 "" ""
+w bar 1.5,27 orange w=90 0 "wait" "0 ms"
+dt dot 1.5,27 orange hidden
+h1 bar 2.2,36.5 grey w=140 0 "<2 ms" ""
+h2 bar 2.2,39.5 grey w=140 0 "2-3 ms" ""
+h3 bar 2.2,42.5 grey w=140 0 "4-31 ms" ""
+h4 bar 2.2,45.5 grey w=140 0 "32+ ms" ""
+r text 2.3,48.5 ""
+example 4 31 2 3 32 5 10 the ms ranges and made up waits
+example 14322 1041 12911 311 3907 6120 2884 runqlat counts of the page
+math 3907 + 6120 + 2884 = 12911
+
+> A thread sleeps until its data comes.
+quote what stopped, and for how long
+send D t1 "data" gold
+then set t1 "ready"
+
+> Now it is ready, but both cores are busy, so it stands in a line.
+quote the interval between a task becoming runnable and actually running
+move t1 1.7,16
+
+> The wait grows. Inside the program nothing happens, so the program sees nothing.
+quote means that the task was ready and no CPU was available to it
+fill w 1/2
+fill k1 3/4
+set w "5 ms"
+then fill w 1
+fill k1 1
+set w "10 ms"
+
+> Core 1 finishes its work and takes the thread: the wait ends.
+quote actually running
+set c1 "free"
+fill k1 0
+then move t1 2.65,16
+then set c1 "runs it"
+set t1 "runs"
+
+> Our 10 ms is counted in the 4-31 ms row, with 28,585 wakeups in all.
+quote of 28,585 wakeups
+quote 0 -> 1          : 14322
+show dt
+then move dt 1.5,42.5
+then hide dt
+fill h1 1
+fill h2 1041/14322
+fill h3 12911/14322
+fill h4 311/14322
+then set h1 "14,322"
+set h2 "1,041"
+set h3 "12,911"
+set h4 "311"
+
+> Two hills: under 2 ms, and 4 to 31 ms. About half waited 2 ms or more.
+quote 14,263 — roughly 50% — waited 2 milliseconds or more
+paint h1 green
+paint h3 orange
+then set r "14,263 waited 2 ms or more"
+paint r red

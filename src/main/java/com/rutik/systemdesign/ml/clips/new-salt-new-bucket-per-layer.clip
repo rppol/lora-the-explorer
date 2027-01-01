@@ -1,0 +1,105 @@
+# Three teams, the same users: why do their tests not collide?
+writer ml-z3
+page ml/case_studies/design_experimentation_platform.md
+stage 36 36 10
+example 1 2 3 4 5 8 12 layers, users and shares of this drawing
+h text 18,2 "all users"
+t1 cells 7,5 blue "team-A" side=104 tall=24
+t2 cells 18,5 purple "team-B" side=104 tall=24
+t3 cells 29,5 teal "team-C" side=104 tall=24
+a1 cells 10,12 grey hidden "_" side=154 tall=48
+b1 cells 26,12 grey hidden "_" side=154 tall=48
+s1 text 18,8.5 ""
+a2 cells 10,19 grey hidden "_" side=154 tall=48
+b2 cells 26,19 grey hidden "_" side=154 tall=48
+s2 text 18,15.5 ""
+a3 cells 10,26 grey hidden "_" side=154 tall=48
+b3 cells 26,26 grey hidden "_" side=154 tall=48
+s3 text 18,22.5 ""
+u dot 10,13.6 gold hidden
+u2 dot 10,13.6 gold hidden
+u3 dot 26,20.6 gold hidden
+e0 dot 4,13.6 blue hidden
+e1 dot 5.5,13.6 blue hidden
+e2 dot 7,13.6 blue hidden
+e3 dot 8.5,13.6 blue hidden
+e4 dot 10,13.6 blue hidden
+e5 dot 11.5,13.6 blue hidden
+e6 dot 13,13.6 blue hidden
+e7 dot 14.5,13.6 blue hidden
+d0 dot 4,13.6 blue hidden
+d1 dot 5.5,13.6 blue hidden
+d2 dot 7,13.6 blue hidden
+d3 dot 8.5,13.6 blue hidden
+d4 dot 10,13.6 blue hidden
+d5 dot 11.5,13.6 blue hidden
+d6 dot 13,13.6 blue hidden
+d7 dot 14.5,13.6 blue hidden
+l1 text 18,31 ""
+l2 text 18,33.6 ""
+
+> Three teams want to test at once. Splitting the users makes each test small.
+quote unrelated teams never have to coordinate traffic percentages by hand
+set l1 "each team gets only a third"
+
+> So make three layers. Each layer holds all users, split into its own halves.
+quote layers** are orthogonal to one another
+hide t1+t2+t3
+set h "one layer for each team, all users in each"
+then show a1+b1+a2+b2+a3+b3
+set s1 "team A's layer: hash(user id + salt 1)"
+set s2 "team B's layer: hash(user id + salt 2)"
+set s3 "team C's layer: hash(user id + salt 3)"
+set a1[0]+a2[0]+a3[0] "old"
+set b1[0]+b2[0]+b3[0] "new"
+set l1 "each team tests old against new"
+
+> One user falls through: left in layer 1, right in layer 2, left in layer 3.
+quote A user re-hashes independently in each layer (different salt per layer)
+set l1 "the gold dot is one user"
+show u
+then show u2
+then move u2 26,20.6
+then show u3
+then move u3 10,27.6
+
+> Two tests that would clash share one layer. A user is in one, never in both.
+quote Within one layer, two experiments over the same traffic ARE
+hide u+u2+u3
+set h "one layer can also hold two tests that clash"
+set l1 "layer 1 is cut between two ranking tests"
+paint a1[0] blue
+paint b1[0] orange
+then set a1[0] "test X"
+set b1[0] "test Y"
+then show u
+then set l2 "this user: test X only"
+
+> Back to one test per layer. Layer 1's left users split evenly in layer 2.
+quote with no interaction between the three
+hide u
+paint a1[0]+b1[0] grey
+set a1[0] "old"
+set b1[0] "new"
+set h "one layer for each team, all users in each"
+set l2 ""
+set l1 "8 users from the left of layer 1"
+then show d0+d1+d2+d3+d4+d5+d6+d7
+then show e0 from d0
+show e1 from d1
+show e2 from d2
+show e3 from d3
+show e4 from d4
+show e5 from d5
+show e6 from d6
+show e7 from d7
+then move e0 6,20.6
+move e1 22,20.6
+move e2 8,20.6
+move e3 24,20.6
+move e4 10,20.6
+move e5 26,20.6
+move e6 12,20.6
+move e7 28,20.6
+then set l2 "4 left, 4 right: a new salt mixes the users"
+expect 8 e0+e1+e2+e3+e4+e5+e6+e7 blue

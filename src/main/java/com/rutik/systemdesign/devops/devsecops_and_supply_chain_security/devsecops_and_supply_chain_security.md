@@ -473,6 +473,8 @@ Distinct fixes
   total                                               = 26 changes
 ```
 
+<!-- clip findings-fold-into-26-fixes -->
+
 Triage by distinct (package, version), not by finding: 315 tickets turn into 26 changes, and 240 of the 315 disappear with one base-image rebuild. This is why a shared, nightly-rebuilt base image cuts CVE work more than any scanner setting.
 
 **Cost of independent rebuild checks.** Rebuilding every artifact a second time doubles build minutes, so scope it:
@@ -725,6 +727,8 @@ IaC scanning (Checkov, Trivy's config/misconfiguration mode, Conftest) analyzes 
 **Q: Why is pre-commit secret scanning not sufficient by itself?**
 **Short:** A pre-commit hook runs only on the developer's machine and can always be bypassed with `--no-verify`, so it must be paired with a server-side or CI re-scan as the real security boundary.
 A pre-commit hook runs entirely on the developer's machine, so it can always be bypassed with `git commit --no-verify` or by simply not installing it, meaning a leaked credential can still reach the remote repository. The fix is defense in depth: pre-commit for fast local feedback plus a server-side push-time check (or a CI job) that re-scans every commit regardless of what ran locally, so the control cannot be silently skipped. Treat pre-commit as a courtesy to developers, not the actual security boundary.
+
+<!-- clip no-verify-walks-past-the-hook -->
 
 **Q: What is a dependency-confusion attack, and how do you stop it from beating your internal package registry?**
 **Short:** A dependency-confusion attack publishes a public package under an internal package's exact name, betting the resolver picks the highest version, stopped by pinning an explicit registry scope.

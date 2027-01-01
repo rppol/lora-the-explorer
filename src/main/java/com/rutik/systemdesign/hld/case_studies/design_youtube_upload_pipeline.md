@@ -546,6 +546,8 @@ public final class LadderExpansionTrigger {
 ```
 Reacting only after crossing `VIEW_THRESHOLD` would mean every video that *does* eventually go viral spends its most-viewed early hours being served from the cheaper minimal ladder; the growth-rate branch exists specifically to catch that case a little earlier, trading a small number of unnecessary early expansions (videos that looked like they were trending but plateaued) for not missing the videos that matter most.
 
+<!-- clip more-sizes-when-views-rise -->
+
 ### 4.5 Priority and Fairness Across a Shared Worker Fleet
 
 The worker fleet is shared across every upload happening at that moment, and naive FIFO queueing produces a bad outcome: a 4-hour livestream VOD enters the DAG as thousands of segment-transcode jobs, and a 15-second Short uploaded a moment later queues behind all of them — the Short's creator, expecting a near-instant turnaround for a tiny file, waits behind someone else's multi-hour job.

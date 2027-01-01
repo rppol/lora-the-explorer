@@ -1,0 +1,61 @@
+# LFU: insert first, and the new key is the one thrown out
+writer lld-z5
+page lld/system_design_problems/CacheManager.md
+stage 3.6 40 10
+C cells 2.1,10 blue "_ _ _" side=70 tall=40 "cache: 3 places"
+x cells 3.55,10 grey hidden "_" side=54 tall=40 "one_extra"
+cn text 2.1,15 "uses: a=3   b=4   c=2"
+bin cells 2.1,33 grey "_" side=120 tall=34 "thrown_out"
+a value C[0] blue "a:3"
+b value C[1] blue "b:4"
+cc value C[2] blue "c:2"
+d value x[0] orange hidden "d:1"
+e value x[0] orange hidden "e:1"
+src text 2.3,28 ""
+n text 2.3,38 ""
+example 3 places and uses of a b c as in the demo of the page
+math 1 + 2 + 3 = 6
+
+> A cache with three places. Keys a, b and c have 3, 4 and 2 uses.
+quote LFU drops c (count 2 against a's 3 and b's 4)
+
+> A new key d comes in first, with 1 use. Now there are four keys.
+quote Under LFU the new key has count 1 and is the global minimum
+show x
+then show d
+
+> One must go: the one with the fewest uses. That is d itself.
+quote insert-then-evict evicts the key you just wrote
+paint d red
+then move d bin[0]
+then hide x
+
+> The put was for nothing, and e meets the same fate. The cache learns nothing.
+quote the write you just made is gone
+hide d
+show x
+show e
+then paint e red
+then move e bin[0]
+then hide x
+set n "each new key leaves at once"
+
+> Start again. Make room first, and pick only among the keys already there.
+quote FIX: make room first, among the entries that were already there.
+hide e
+set n ""
+move d x[0]
+paint cc red
+then move cc bin[0]
+set cn "uses: a=3   b=4"
+
+> Then d goes in, and stays. Now it can be read and gather uses.
+quote Evicting first asks the policy to choose only among existing entries
+hide cc
+set cn "uses: a=3   b=4   d=1"
+then show x
+show d
+paint d green
+then move d C[2]
+then hide x
+set n "evict first, then insert"

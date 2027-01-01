@@ -408,6 +408,8 @@ flowchart LR
     class I2 lossN
 ```
 
+<!-- clip start-from-the-smaller-side -->
+
 - **Anchoring on the 200-row side**: 200 people, ~40 purchases each on average →
   `200 x 40 = 8,000` edge traversals to reach and filter candidate products.
 - **Anchoring on the 5,000-row side**: 5,000 ski products, ~80 purchasers each on average →

@@ -488,6 +488,8 @@ The next page is "posts with `createdAt < ts`, or `createdAt == ts` and `id < la
 
 An engagement score decays as a post ages and rises when it gets likes. Between two page requests, posts the user already passed can fall below the cursor score and reappear, and posts they have not seen can rise above it and be skipped. Re-ranking each page has the same problem and costs a full ranking per page. The fix is to rank once per session, cache the ordered id list per user, and make the cursor a position in that list.
 
+<!-- clip score-cursor-drifts -->
+
 **Q: Fan-out on write or fan-out on read: which one, and when?**
 **Short:** Push for normal authors for cheap reads; pull for authors above a follower threshold to avoid write storms.
 

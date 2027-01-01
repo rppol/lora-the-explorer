@@ -51,8 +51,12 @@ Before a program is allowed to load, the in-kernel **verifier** walks every reac
 **5. Aggregate in the kernel; move summaries, not events.**
 The naive tracer emits one record per event to userspace. At 200,000 context switches per second that is a firehose that costs more than what it measures. eBPF's answer is the **map**: a kernel-resident hash or histogram the program updates in place, which userspace reads once per second (or once at exit). `runqlat` does not ship you 200,000 latency values, it ships you 24 bucket counters.
 
+<!-- clip count-in-the-kernel-send-only-the-sum -->
+
 **6. Run-queue latency is the one component of off-CPU time that no stack of the application explains.**
 Lock waits, I/O waits, and condition-variable waits are all consequences of what the code asked for. **Run-queue latency** — the interval between a task becoming *runnable* and actually *running* — means that the task was ready and no CPU was available to it. The cause can still be the application: a pool that is larger than the CPU quota uses the quota up and then waits (§14). It is the signal that separates "my code is slow" from "my container was not given a CPU," and it is invisible to every profiler that lives inside the process.
+
+<!-- clip awake-but-no-core-free -->
 
 ---
 

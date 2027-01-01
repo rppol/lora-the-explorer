@@ -413,6 +413,8 @@ spec:
 
 Now: each service gets its own credential, scoped read-only, 1h TTL, auto-revoked, fully audited, and there is *nothing secret in the repo*, only a path reference. A leaked manifest is harmless. ESO does not renew: each refresh mints a new database user, and the old one lives until its TTL ends. So keep `refreshInterval` shorter than the TTL, make the app reload the Secret, and count two users per service.
 
+<!-- clip leaked-shared-password-against-leased-one -->
+
 ---
 
 ### 4.2 Kubernetes Auth + IRSA (workload identity, zero static tokens)

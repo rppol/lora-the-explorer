@@ -1,0 +1,77 @@
+# LRU or LFU: which key does a full cache throw out?
+writer backend-z2
+page backend/caching_strategies_deep_dive/caching_strategies_deep_dive.md
+stage 36 28 10
+t text 18,2 "two full caches, 4 places each, same reads"
+l cells 18,7 blue "A B C D" side=44 tall=28 below "LRU: drops the oldest last use"
+r cells 18,17 blue "A B C D" side=44 tall=28 below "LFU: drops the fewest uses"
+ln cells 18,12.6 grey "1st 2nd 3rd 4th" side=44 tall=20
+rn cells 18,23 grey "50 40 1 1" side=44 tall=20
+lg text 18,25.6 "under LRU: 1st = oldest use. LFU: uses"
+el cells 4,7 gold hidden "E" side=44 tall=28
+er cells 4,17 gold hidden "E" side=44 tall=28
+fl cells 4,7 gold hidden "F" side=44 tall=28
+fr cells 4,17 gold hidden "F" side=44 tall=28
+qa text 4,7 ""
+qb text 4,17 ""
+s text 18,27.4 ""
+example 50 40 how often the two loved keys were read
+example 1 each report key was read once
+example 4 places in each cache
+example 51 A after one more use
+
+> A was read 50 times and B 40 times. Then a report read C and D, once each.
+quote a small set of items is accessed extremely frequently (hot keys)
+example 1 2 3 4 the order of last use, oldest first
+set s "before: A 50 uses, B 40"
+
+> The report reads E. LRU drops A, its last use is oldest. LFU drops C.
+quote LFU is better for workloads where a small set of items is accessed extremely frequently
+set s ""
+show el+er
+paint l[0] red
+paint r[2] red
+then move el l[0]
+move er r[2]
+then hide el+er
+set l[0] "E"
+set r[2] "E"
+paint l[0] gold
+paint r[2] gold
+set ln[0..3] "_"
+set ln[0] "4th"
+set ln[1] "1st"
+set ln[2] "2nd"
+set ln[3] "3rd"
+
+> It reads F. LRU drops B, LFU drops D. The report now owns the LRU cache.
+quote Evict LRU from all keys
+show fl+fr
+paint l[1] red
+paint r[3] red
+then move fl l[1]
+move fr r[3]
+then hide fl+fr
+set l[1] "F"
+set r[3] "F"
+paint l[1] gold
+paint r[3] gold
+set ln[0] "3rd"
+set ln[1] "4th"
+set ln[2] "1st"
+set ln[3] "2nd"
+
+> A user asks for A again. LRU: a miss. LFU: a hit.
+quote Evict least-frequently-used
+set qa "A?"
+set qb "A?"
+then set qa "A: miss"
+paint qa red
+set qb "A: hit"
+paint qb green
+paint r[0] green
+set rn[0] "51"
+
+> For a few very hot keys, count the uses. Redis only comes close to this order.
+quote LRU, LFU and LRM are all **approximated**
+set s "LRU lost A and B. LFU kept both"

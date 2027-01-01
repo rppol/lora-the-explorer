@@ -495,7 +495,11 @@ def schedule(pending: list[TaskSpec], table: LeaseTable, slots_free: int,
     return started
 ```
 
+<!-- clip overlapping-task-waits-then-runs-anyway -->
+
 A task that waited past `max_wait_s` runs anyway rather than starving, and runs with `rebase_often` so the overlap shows up as a conflict inside the agent's loop, minutes after it appears, not in the merge queue an hour later. The merge queue is the safety net for conflicts the leases missed: GitHub's merge queue tests each PR against the latest base branch plus the PRs ahead of it, and its CI must listen to the `merge_group` event or required checks never report.
+
+<!-- clip queue-tests-each-pr-on-the-ones-ahead -->
 
 ```
 # BROKEN: forty tasks append their exports to one barrel file and their deps to one lockfile.
@@ -510,6 +514,8 @@ merge_queue step: pnpm install --lockfile-only    (never hand-merged by an agent
 # A resolution that deletes lines present on trunk is flagged by a "resolution deleted N trunk lines"
 # check and by the queue's affected-test run; the agent gets the failing import as remediation text.
 ```
+
+<!-- clip both-exports-added-one-kept -->
 
 ### 4e. Gates, the two-round cap and the merge queue
 

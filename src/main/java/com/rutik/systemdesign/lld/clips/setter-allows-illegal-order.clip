@@ -1,0 +1,73 @@
+# Anemic model: an open setter lets a shipped order be cancelled
+writer lld-z1
+page lld/anti_patterns/Anemic_Domain_Model.md
+stage 3.6 34 10
+code gear 1,3.5 blue h=34 "code" ""
+g cells 2.9,4 purple hidden "cancel()" side=110 tall=30 "a method of the order"
+o cells 2.3,13.5 grey "PENDING PAID SHIPPED CANCELLED" side=80 tall=28 "order 1"
+m mark o[0] gold ""
+p cells 2.3,13.5 grey hidden "PENDING PAID SHIPPED CANCELLED" side=80 tall=28 "order 2"
+n mark p[1] gold hidden ""
+pk package 1,29.5 teal h=30 "parcel" ""
+home house 3.6,29.5 teal h=30 "customer" ""
+r text 2.3,33.5 ""
+example 1 2 two orders of this drawing
+
+> An order goes from pending to paid to shipped. Its status field has a setter.
+quote `setStatus()` is public
+quote private OrderStatus status;
+paint o[0] gold
+then move m o[1]
+then paint o[0] grey
+paint o[1] gold
+then move m o[2]
+then paint o[1] grey
+paint o[2] gold
+
+> Any code can call the setter. It writes "cancelled", and nothing checks.
+quote any code can put an Order into an illegal state
+send code o[3] "setStatus(CANCELLED)"
+then move m o[3]
+then paint o[2] grey
+paint o[3] red
+
+> But the parcel is already on the road. It arrives, and the order says cancelled.
+quote The entity cannot protect itself.
+move pk 3.6,25
+then set r "a cancelled order was delivered"
+paint r red
+
+> Start again. The setter is gone, and the order offers only cancel().
+quote Move behavior into the domain object. The entity should enforce its own invariants
+move pk 1,29.5
+set r ""
+paint r grey
+paint o[3] grey
+move m o[2]
+then paint o[2] gold
+show g
+
+> cancel() looks at the status of its own order first. It reads: shipped.
+quote status == OrderStatus.SHIPPED || status == OrderStatus.DELIVERED
+send code g[0] "cancel()"
+then send g[0] o[2] "status?"
+then send o[2] g[0] "SHIPPED" gold
+
+> So the call gets an error back, and the status does not move.
+quote throw new IllegalStateException(
+send g[0] code "error" red
+then paint g[0] red
+
+> Order 2 is only paid. The same cancel() checks it and changes it.
+quote this.status = OrderStatus.CANCELLED;
+paint g[0] purple
+hide o+m
+then show p+n
+paint p[1] gold
+then send code g[0] "cancel()"
+then send g[0] p[3] "ok" green
+then move n p[3]
+then paint p[1] grey
+paint p[3] green
+set r "the order checks its own rules"
+paint r green

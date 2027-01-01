@@ -1,0 +1,69 @@
+# A ledger row is wrong. How is it fixed without editing it?
+writer database-z6
+page database/case_studies/design_banking_ledger/design_banking_ledger.md
+stage 36 36 10
+example 0 50 100 A B E three accounts and a 50 transfer in this drawing
+example -50 3 the debit and the pairs of this drawing
+ac text 18,2 "A = Ana, B = Ben, E = Eva"
+bal cells 18,6 teal "A:0 B:0 E:0" side=60 tall=24
+bl text 18,9 "balances"
+U app-window 4,14 orange hidden h=26
+ut text 4,17 ""
+G server 30,14 purple hidden h=26 beside ""
+gt text 30,17 ""
+L cells 18,22 blue "_ _ _ _ _ _" side=46 tall=24
+lt text 18,25 "ledger: rows are only added"
+sm text 18,29 ""
+r text 18,33 ""
+
+> Ana pays 50. The ledger gets a pair of rows, and the pair adds up to 0.
+quote post a reversing entry with the same `transaction_id` and the
+set L[0] "A:-50"
+set L[1] "B:+50"
+then set bal[0] "A:-50"
+set bal[1] "B:+50"
+set sm "sum of the pair: 0"
+
+> But the money was meant for Eva. Ben got it by mistake.
+quote the audit trail shows both the error and its remedy
+paint L[0..1] red
+paint bal[1] red
+set sm "meant for Eva, not Ben"
+
+> Someone tries to UPDATE the row. A trigger in the database refuses it.
+quote RAISE EXCEPTION 'ledger_entries is append-only (attempted %)'
+show U
+set ut "UPDATE"
+show G
+set gt "trigger"
+then send U G "UPDATE" orange
+then send G U "refused" red
+then fail U
+
+> So add a reversing pair with the opposite signs. Both balances are back.
+quote post a reversing entry with the same `transaction_id` and the
+hide U+G
+set ut ""
+set gt ""
+set sm ""
+set L[2] "B:-50"
+set L[3] "A:+50"
+then set bal[0] "A:0"
+set bal[1] "B:0"
+then paint bal[1] teal
+set sm "sum of the new pair: 0"
+
+> Then post the right pair. Ana pays 50, Eva gets 50.
+quote Corrections never edit history
+set L[4] "A:-50"
+set L[5] "E:+50"
+then set bal[0] "A:-50"
+set bal[2] "E:+50"
+set sm "sum of the right pair: 0"
+
+> All six rows stay, and each pair adds up to 0. The mistake stays visible.
+quote so the audit trail shows both the error and its remedy
+paint L[2..3] gold
+paint L[4..5] green
+set sm "3 pairs, each sum 0"
+set r "never edit: add a reversing entry"

@@ -1,0 +1,70 @@
+# DiskANN: which blocks does a search read from disk?
+writer database-z7
+page database/vector_databases/disk_ann_and_filtered_search.md
+stage 36 40 10
+example 1 2 3 one read at a time here, example graph of this drawing
+ml text 18,1.2 "memory: a small code for each point"
+m cells 18,3.8 teal "a b c d e f g h" side=34 tall=24
+S robot 18,13 purple h=28
+st text 24,13 "search"
+p text 6,13 ""
+D cells 18,22 grey "a b c d e f g h" side=34 tall=24
+dl text 18,25 "disk: one block per point, full vector + neighbours"
+n text 18,29 ""
+k text 18,32 ""
+r text 18,35.5 ""
+s text 18,38 ""
+math 1 + 1 + 1 = 3
+
+> Memory holds a short code for each point. The disk holds one block each.
+quote a heavily compressed (typically product-quantized) copy resident in RAM
+paint m teal
+
+> The search starts at point a and reads its block from disk: one read.
+quote To open a node costs one SSD read
+send D[0] S "block a" gold
+then paint D[0] gold
+set n "reads: 1"
+expect 1 D gold
+
+> The block gives a's full vector and its neighbours: b, c and d.
+quote which returns its neighbor list and its
+then set k "a: neighbours b, c, d"
+paint m[1..3] gold
+
+> The codes in memory say c looks nearest. No disk read for that.
+quote used only to *rank* candidates during the beam search
+send m[2] S "c is nearest" green
+then paint m[2] green
+paint m[1] teal
+paint m[3] teal
+
+> Read c's block. One more read.
+quote A beam opens a few nodes at once
+send D[2] S "block c" gold
+then paint D[2] gold
+set n "reads: 2"
+set k "c: neighbours d, e, f"
+paint m[4..5] gold
+expect 2 D gold
+
+> The codes pick f. Read its block: none of its neighbours is nearer. Stop.
+quote The beam search
+send m[5] S "f is nearest" green
+then paint m[5] green
+paint m[4] teal
+then send D[5] S "block f" gold
+then paint D[5] gold
+set n "reads: 3"
+set k "f: no neighbour is nearer"
+expect 3 D gold
+
+> The full vectors that were read give the final order. No extra reads.
+quote so the final re-ranking needs no further reads
+set p "order: f, c, a"
+
+> 3 blocks were read. The other 5 were never touched.
+quote "number of opened nodes x one
+set r "3 reads, one at a time here"
+set s "5 blocks never read"
+math 8 - 3 = 5

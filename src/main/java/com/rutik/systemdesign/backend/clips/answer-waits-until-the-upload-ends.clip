@@ -1,0 +1,61 @@
+# fetch in a browser: the answer waits until the request ends
+writer backend-z3
+page backend/grpc_and_protobuf/connect_and_browser_rpc.md
+stage 3.6 46 10
+G server 0.8,7 teal h=36 "Go client" ""
+S server 3.5,7 purple h=36 "server" ""
+ln text 2.3,16 "the same server, from a browser"
+B browser 0.8,30 blue h=40 "browser" ""
+T server 3.5,30 purple h=36 "server" ""
+H cells 2.3,39 gold "_ _ _" side=34 tall=24 below "answers held back"
+r text 2.3,44.5 ""
+example 1 2 3 numbers of the messages
+
+> A Go client and a browser each stream messages to a server.
+quote the client cannot both keep writing to the request stream and read the response stream concurrently
+send G S "msg 1" blue
+send B T "msg 1" blue
+
+> The server answers each message 1 at once. The Go client reads it right away.
+quote a Go or Kotlin client can over a raw HTTP/2 socket
+send S G "re 1" green
+send T H "re 1" gold
+then set H[0] "1"
+paint H[0] gold
+
+> In the browser the answer is not given to the program while it still sends.
+quote the response does not start arriving until the request body finishes
+paint B orange
+set r "browser: still sending, answer 1 waits"
+
+> Messages 2 and 3 go out. Their answers wait too.
+quote no major browser ships full-duplex streaming
+send B T "msg 2" blue
+then send T H "" gold
+then set H[1] "2"
+paint H[1] gold
+send B T "msg 3" blue
+then send T H "" gold
+then set H[2] "3"
+paint H[2] gold
+set r "browser: answers 1, 2 and 3 wait"
+
+> The browser ends its request.
+quote until the request body finishes
+send B T "end" blue
+then paint B blue
+set r ""
+
+> Only now do the 3 answers reach the program, all together.
+quote even if the server would have replied sooner
+send H B "re 1, 2, 3" green
+then set H[0] ""
+set H[1] ""
+set H[2] ""
+paint H[0..2] grey
+set r ""
+
+> A browser cannot hold a talk in both directions over one fetch request.
+quote treat "the browser is a full bidi streaming peer" as false today
+set r "browser: send all, then read. Go: both at once"
+paint r green

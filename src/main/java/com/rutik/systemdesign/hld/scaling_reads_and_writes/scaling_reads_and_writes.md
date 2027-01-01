@@ -530,6 +530,8 @@ rather than dropping it. Re-applying means the counter can overcount by one wind
 crash; if that is unacceptable, store the last applied offset in the same transaction as the
 delta.
 
+<!-- clip many-likes-one-write -->
+
 ### 6.7 When Replicas Stop Helping Reads
 
 Each replica replays the full write stream. At low write rates that is noise. At a high write

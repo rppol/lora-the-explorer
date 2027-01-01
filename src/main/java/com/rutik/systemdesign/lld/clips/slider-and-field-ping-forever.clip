@@ -1,0 +1,86 @@
+# Mediator loop: a slider and a field that keep telling each other
+writer lld-z2
+page lld/behavioral/mediator/mediator.md
+stage 3.6 38 10
+u user 0.95,4.5 teal h=30 "user" ""
+s gauge 1.1,18.5 blue h=34 "slider" "value 10"
+f keyboard 3.5,18.5 orange h=34 "field" "value 10"
+m gear 2.3,7.5 purple h=34 "mediator" ""
+h text 0.65,27.5 left "open calls"
+K cells 2.3,31 grey "_ _ _ _ _ _" side=52 tall=26
+r text 2.3,36.5 ""
+q text 2.3,16 hidden "has 40, new 40"
+example 10 40 the old and the new value of this drawing
+
+> A slider and a number field never talk to each other, only to a mediator.
+quote communication flows in both directions through it
+link s m "" blue plain
+link m f "" orange plain
+
+> The user moves the slider to 40. The mediator writes 40 into the field.
+quote setting a slider updates a text field
+send u s "move" teal
+then set s "value 40"
+then send s m "" blue
+then set K[0] "call"
+paint K[0] gold
+then send m f "" orange
+then set f "value 40"
+
+> The field says "I changed", so the mediator writes the slider again.
+quote the text field's change handler updates the slider
+send f m "" orange
+then set K[1] "call"
+paint K[1] gold
+then send m s "" blue
+
+> The slider says "I changed" too. No call returns, and the open calls pile up.
+quote the cycle runs until the stack overflows
+send s m "" blue
+then set K[2] "call"
+paint K[2] gold
+then send m f "" orange
+then send f m "" orange
+then set K[3] "call"
+paint K[3] gold
+then send m s "" blue
+
+> The stack fills until it overflows, and the window stops.
+quote dragging the slider freezes the window
+set K[4] "call"
+paint K[4] gold
+then set K[5] "call"
+paint K[0..5] red
+then set r "stack overflow: the window freezes"
+paint r red
+
+> Start again with one test: is the new value the same as the one it has?
+quote an equality check that suppresses a notification when the value did not actually change
+set r ""
+paint r grey
+set K[0..5] ""
+paint K[0..5] grey
+set s "value 10"
+set f "value 10"
+then send u s "move" teal
+then set s "value 40"
+then send s m "" blue
+then set K[0] "call"
+paint K[0] gold
+then send m f "" orange
+then set f "value 40"
+then send f m "" orange
+then set K[1] "call"
+paint K[1] gold
+
+> The slider has 40 already. It says nothing, and the round ends.
+quote suppresses a notification when the value did not actually change
+show q
+then send m s "" purple
+then paint s green
+then set r "same value: no new notice"
+paint r green
+then set K[1] ""
+paint K[1] grey
+then set K[0] ""
+paint K[0] grey

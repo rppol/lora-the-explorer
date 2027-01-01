@@ -1,0 +1,61 @@
+# The form checks each email. How did blank ones get in?
+writer lld-z3
+page lld/design_principles/PrinciplesBeyondSolid.md
+stage 3.6 40 10
+example 1 2 the rows that are drawn
+U user 1.1,3.5 blue h=28 "web request" ""
+V file 3.5,3.5 purple h=28 "CSV import" ""
+G shield 1.1,13 gold h=30 beside "check" ""
+S server 2.3,17 grey h=30 beside "service" ""
+R cells 2.3,26 grey "_ _ _" side=70 tall=26 "rows"
+J gear 2.3,33 grey h=28 beside "mail job" ""
+u cells 1.1,8 blue hidden "blank" side=50 tall=22
+a cells R[0] purple hidden "ok" side=50 tall=22
+b cells R[1] red hidden "blank" side=50 tall=22
+c cells R[2] red hidden "blank" side=50 tall=22
+t text 2.3,36.5 ""
+s text 2.3,39 ""
+
+> The web controller checks each email and turns a blank one away.
+quote Email format was checked in the REST controller
+show u from U
+then move u 1.1,9.5
+then paint u[0] red
+
+> The CSV import calls the service directly, so no check sees its rows.
+quote the CSV import job called the service directly
+hide u
+send V S "rows" purple
+
+> All rows go in, blanks too. In the real case there were 2,300 blank ones.
+quote loaded 2,300 rows with blank emails
+show a+b+c from S
+
+> A week passes. Nothing complains.
+quote which then failed in the email-sending job a week later
+set t "one week later"
+
+> Then the mail job takes the rows and fails on the blank ones.
+quote which then failed in the email-sending job a week later
+send J R "send mail"
+then paint b[0] gold
+paint c[0] gold
+paint J red
+set s "fails far from the import that caused it"
+
+> Start again. Now the only way to an email address is through the check.
+quote Parsing into `EmailAddress` in the domain
+hide a+b+c
+set t ""
+set s ""
+paint J grey
+then move G 2.3,9
+
+> The import comes again. Each blank row stops at the check, on the same day.
+quote makes every entry point equally strict
+send V G "rows" purple
+then show b+c from G
+then move b 1.4,9
+move c 3.3,9
+then show a from G
+then set s "one check at the only way in: blanks never stored"

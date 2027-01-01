@@ -1,0 +1,75 @@
+# Daily fine-tuning: rare request types fade from the model
+writer llm-z13
+page llm/data_flywheels_and_continuous_learning/data_flywheels_and_continuous_learning.md
+stage 3.6 5.6 100
+example 16 6 20 how well the model does each task, drawn as bar heights
+example 10 11 examples drawn in one batch, ten in all
+example 1 2 3 days and tasks counted in this picture
+D database 1.1,1.15 teal h=34 "new chats" ""
+H database 2.3,1.15 teal hidden h=34 "old picked" ""
+F database 3.5,1.15 teal hidden h=34 "first set" ""
+B cells 2.3,2.2 grey "_ _ _ _ _ _ _ _ _ _" side=30 tall=28 below "one training batch"
+M robot 2.1,3.5 purple h=34 "model" ""
+b1 bar 2.3,4.35 green w=100 16/20 "order status" ""
+b2 bar 2.3,4.65 green w=100 16/20 "refund" ""
+b3 bar 2.3,4.95 green w=100 16/20 "ask human" ""
+b4 bar 2.3,5.25 green w=100 16/20 "compliance" ""
+C user 3.7,3.5 orange hidden h=32 "customer" ""
+s text 2.3,5.9 "blue: common type, orange: rare type"
+
+> A model does four kinds of requests. Two are common, two are rare.
+quote infrequent but important query types
+set b1 "common"
+set b2 "common"
+set b3 "rare"
+set b4 "rare"
+
+> Each day it trains on yesterday's chats. Here they hold only the common types.
+quote those examples never appeared in recent daily batches
+send D B "day 1" blue
+then paint B blue
+then send B M "train" blue
+
+> Rare types get no example. Day by day, the model loses them.
+quote the model had largely forgotten how to handle the long tail
+send D B "day 2" blue
+then send B M "train" blue
+then fill b3 11/20
+fill b4 11/20
+then send D B "day 3" blue
+then send B M "train" blue
+then fill b3 6/20
+paint b3 red
+fill b4 6/20
+paint b4 red
+
+> After three weeks a customer asks for a human. The model now fails at it.
+quote After three weeks
+show C
+then send C M "human?" orange
+then send M C "wrong" red
+
+> Start again. Each batch mixes 30% new, 30% old picked, 40% first training data.
+quote 30% recent production data, 30% historical curated data, 40% original SFT data
+hide C
+fill b3 16/20
+paint b3 green
+fill b4 16/20
+paint b4 green
+paint B grey
+then show H+F
+then send D B[1] "30%" blue
+then paint B[0..2] blue
+then send H B[4] "30%" blue
+then paint B[3] orange
+paint B[4..5] blue
+then send F B[8] "40%" blue
+then paint B[6] orange
+paint B[7..9] blue
+
+> Now each batch carries some rare examples, so the rare types stay.
+quote This prevents the model from drifting toward the most common recent query types
+send B M "train" blue
+then show C
+then send C M "human?" orange
+then send M C "right" green

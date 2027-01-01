@@ -213,6 +213,8 @@ classDiagram
 | Quiet hours vs. transactional | `QuietHoursFilter` checks `priority == TRANSACTIONAL` **first**, before it ever reads the clock | A fraud alert is not a courtesy notification — it must never wait for morning | Checking the clock first and priority second would suppress a genuinely urgent alert during a user's quiet window, which is the one outcome the requirement explicitly forbids |
 | Full-queue drop policy | Not implemented — fixed pools with the default unbounded queue | Named as a cut under the 90-minute clock (see below), not silently skipped | A production `ThreadPoolExecutor` needs an explicit bounded queue and a rejection policy that differs by priority: drop `MARKETING`, escalate or page on-call before dropping `TRANSACTIONAL` |
 
+<!-- clip claimed-key-still-sends-twice -->
+
 **The sharp one is throttle scope.** A global limiter answers one question — "are we, in aggregate, within what our providers can absorb" — and answers it well. It cannot answer a second question that matters just as much: "is any single user's traffic crowding out everyone else's." Those are different failure modes with different fixes, and a per-user bucket is the one that actually protects other users, at the cost of one bucket for each user ever seen. `computeIfAbsent` creates it lazily, and a real deployment still needs a TTL eviction for buckets belonging to users who stopped sending, which this 90-minute design does not implement.
 
 ---

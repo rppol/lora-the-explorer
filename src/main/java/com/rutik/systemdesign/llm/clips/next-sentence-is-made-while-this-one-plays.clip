@@ -1,0 +1,61 @@
+# Streaming speech: make the next sentence while one plays
+writer llm-z12
+page llm/case_studies/design_voice_cloning_tts_platform.md
+stage 3.6 4.5 100
+example 1 2 3 three sentences of one text
+G graphics-card 1.1,1.15 purple h=36 "GPU" ""
+U user 3.5,1.15 teal h=36 "listener" ""
+Q cells 2.3,3.3 grey "_" side=70 tall=44 below "queue"
+P cells 3.5,3.3 grey "_" side=70 tall=44 below "playing"
+s1 value 1.1,2.2 blue "s1"
+s2 value 1.65,2.2 blue "s2"
+s3 value 2.2,2.2 blue "s3"
+c value 1.1,4.1 gold hidden "last 2 s"
+m text 2.3,4.6 ""
+n text 2.3,4.88 ""
+
+> A text has 3 sentences. Making all of them first leaves the user waiting.
+quote Waiting for the complete audio before streaming produces 2-8 s latency
+set m "all first: 2 to 8 s of silence"
+
+> Start again: only sentence 1 is made, and it plays after 177 ms.
+quote Total TTFB: 177 ms
+set m ""
+move s1 1.1,1.6
+then move s1 P[0]
+then paint s1 green
+send P[0] U "audio" green
+then set m "first audio after 177 ms"
+
+> While it plays, the GPU makes sentence 2, which waits in the queue.
+quote Prefetches the next chunk while the current one is playing
+set m ""
+move s2 1.1,1.6
+then move s2 Q[0]
+
+> So sentence 2 follows with no gap, and sentence 3 is made behind it.
+quote Subsequent chunks are prefetched while the caller consumes the current chunk
+dim s1
+then move s1 3.5,4.25
+move s2 P[0]
+then move s3 1.1,1.6
+then move s3 Q[0]
+paint s2 green
+send P[0] U "plays on" green
+
+> One more problem: made alone, each sentence can start in another tone.
+quote to maintain prosody continuity
+set m "made alone: the tone may jump"
+paint s3 orange
+
+> So the last 2 s of sentence 2 go along as a sample for the next one.
+quote Pass last 2 s of current audio as prosody context to next chunk
+hide s3
+show c from P
+then move c 1.1,2.2
+then send c G "sample" gold
+then show s3 from G
+then move s3 Q[0]
+then paint s3 green
+set m "the joins sound like one voice"
+set n "each piece: made while the last one plays"

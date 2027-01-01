@@ -619,6 +619,8 @@ An aggregate boundary should enclose exactly the data that must change together 
 
 With aggregate-per-stream, the consistency boundary is fixed at design time: each aggregate owns one stream, and the optimistic check is "stream revision is still N". A rule that spans two aggregates, such as "a course holds at most 30 students and a student takes at most 10 courses", then needs a saga that writes to both streams and appends a compensating event when the second step fails. A Dynamic Consistency Boundary (Sara Pellegrini, "Killing the Aggregate"; documented at dcb.events) keeps one stream per bounded context and tags each event with the entities it affects, so `StudentSubscribedToCourse` carries both the course and the student tag. The command handler reads the events matching a query over those tags, decides, and appends with that same query plus the last position it saw; the store rejects the append if any new event matching the query arrived in between. The boundary is chosen per command, not per class, and unrelated writes still run in parallel. Axon Framework 5 builds its programming model on DCB (`AppendCondition`, tag-based sourcing criteria), while Axon 4 and stream-based stores such as KurrentDB (formerly EventStoreDB) use per-stream expected versions.
 
+<!-- clip rule-over-two-streams -->
+
 **Q: How do you make projection event handlers idempotent so replay or at-least-once delivery doesn't corrupt the read model?**
 **Short:** Make every projection handler an idempotent upsert keyed by the event's unique ID.
 

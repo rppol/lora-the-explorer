@@ -513,6 +513,8 @@ controller.submit("order-1");
 
 **Over-mocking producing a test that only tests the mock.** A test that mocks four of a class's five collaborators and asserts `verify()` on all of them is asserting that the code calls the methods it calls — it breaks on every refactor that changes *how* the result is produced, even when the result itself is unchanged, and it would pass even if the production wiring connected the wrong implementations. Prefer state-based assertions (check the real output) over interaction-based ones (verify the calls) whenever the *result* is what the test actually cares about; reserve `verify()` for the cases where the interaction genuinely is the requirement — "an email must be sent," not "the repository must be called."
 
+<!-- clip right-answer-red-tests -->
+
 ---
 
 ## 11. Technologies & Tools
@@ -654,6 +656,8 @@ public class OrderProcessor {
 1. `Instant.now()` makes the "after business hours" branch nondeterministic — the test's result depends on what time it happens to run.
 2. `new StripeGateway(...)` inside the method hides a real network dependency; calling `process()` in a test makes a live HTTP call to Stripe.
 3. The static `Logger` is shared process-wide state, harmless here but a smell that compounds as the class grows — and it cannot be swapped for a `SpyLogger` that asserts what was logged.
+
+<!-- clip same-test-passes-at-noon-fails-at-night -->
 
 *Broken test attempt* — the honest version of what a developer tries first, and why it cannot work:
 ```java

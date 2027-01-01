@@ -1,0 +1,69 @@
+# Lapsed listener: closed screens that stay on the subject's list
+writer lld-z2
+page lld/behavioral/observer/observer.md
+stage 3.6 40 10
+J database 2.3,4.5 purple h=34 beside "subject" "list"
+a app-window 0.95,17.5 blue hidden h=34 "screen 1" ""
+b app-window 1.85,17.5 blue hidden h=34 "screen 2" ""
+c app-window 2.75,17.5 blue hidden h=34 "screen 3" ""
+d app-window 3.65,17.5 blue hidden h=34 "screen 4" ""
+gc trash 1,28.5 gold hidden h=34 beside "collector" ""
+M bar 2.4,34.5 red w=160 0 "memory" ""
+r text 2.3,39.5 ""
+example 0 1 2 3 4 four screens of this drawing
+
+> A screen opens and signs up for news: the subject now holds a reference to it.
+quote the Subject holds a strong reference to it
+show a
+then link J a "" blue plain
+fill M 1/4
+
+> The user closes it. It leaves the display, but the list still holds it.
+quote When an Observer registers with a Subject but is never detached
+dim a
+
+> Screens 2, 3 and 4 do the same: opened, closed, still on the list.
+quote It's a memory leak where a Subject holds a strong reference to an Observer that was never detached.
+show b
+then link J b "" blue plain
+fill M 2/4
+then dim b
+then show c
+then link J c "" blue plain
+fill M 3/4
+then dim c
+then show d
+then link J d "" blue plain
+fill M 1
+then dim d
+
+> The collector comes. Screen 1 is still on the list, so it stays, like 2 to 4.
+quote Even if no other code references the Observer, it cannot be GC'd.
+show gc
+then send gc a "free?" gold
+then send a gc "held" red
+then set r "4 dead screens kept in memory"
+paint r red
+
+> Start again. One fix: closing a screen also detaches it from the subject.
+quote Fix: always call `detach()` in the Observer's cleanup method.
+set r ""
+paint r grey
+unlink J a+b+c+d
+hide a+b+c+d
+hide gc
+fill M 0
+then show a
+then link J a "" blue plain
+fill M 1/4
+then dim a
+then unlink J a
+
+> Now the collector takes the closed screen, and memory goes back down.
+quote always call `detach()` in the Observer's cleanup method
+show gc
+then move a 1,28.5
+then hide a
+fill M 0
+then set r "sign off on close, not 4 dead screens"
+paint r green

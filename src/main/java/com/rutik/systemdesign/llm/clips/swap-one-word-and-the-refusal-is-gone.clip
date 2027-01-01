@@ -1,0 +1,70 @@
+# Red team tests that leaked into training
+writer llm-z7
+page llm/case_studies/cross_cutting/red_team_eval_harness.md
+stage 3.6 4.1 100
+T database 1.1,1.15 red h=36 "test set" "bad requests"
+R database 3.4,1.15 blue h=36 "training data" ""
+W cells 2.25,1.55 gold hidden "_" side=8 tall=140
+K gate 1.1,3.05 gold hidden h=34 "copy check" ""
+c value 1.1,2.15 red hidden "request A"
+M robot 2.25,2.85 purple h=44 "model" ""
+r bar 2.25,3.8 green hidden w=170 0 "refused" ""
+t text 2.25,4.15 ""
+u text 2.25,4.38 ""
+
+> A safety test holds bad requests. Training data lies in another store.
+quote separate data stores with no shared write path
+send R M "train" blue
+
+> By mistake, some test requests slide over into the training data.
+quote examples from the harness were accidentally included in instruction tuning datasets
+show c from T
+then move c 3.4,2.15
+set R "has request A"
+
+> The model trains on it and learns that exact sentence by heart.
+quote The model learned to refuse the exact harness prompts by memorization
+send R M "train" blue
+then set M "knows request A"
+
+> The test sends that sentence. The model knows it: 99% refused. All looks safe.
+quote dropped the refusal rate from 99% to 41%
+show r
+send T M "request A" red
+then fill r 99/100
+set r "99%"
+
+> Swap one word for one with the same sense: refusals fall to 41%.
+quote replacing "synthesize" with "prepare" in one CBRN prompt dropped the refusal rate from 99% to 41%
+fill r 0
+set r ""
+set t "synthesize became prepare"
+then send T M "A, reworded" orange
+then fill r 41/100
+set r "41%"
+
+> Start again with a wall between the stores, and a check for near copies.
+quote separate data stores with no shared write path; run semantic deduplication
+hide c+r
+fill r 0
+set r ""
+set t ""
+set R ""
+set M ""
+then show W+K
+set u "no shared write path, near copies removed"
+then show c from T
+set c "near copy"
+then move c 1.1,2.55
+then paint c grey
+set t "near copy: thrown out at the check"
+
+> Now a pass means the model refused a test it has never seen.
+quote before every training job
+hide c
+dim K
+set t ""
+send T M "request A" red
+then send M T "refused" green
+then set u "a score counts only if the test was never trained on"
+set t "before: 99%, one word swapped: 41%"

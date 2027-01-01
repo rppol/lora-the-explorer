@@ -1,0 +1,105 @@
+# One hot seat: how can it block buyers of other seats?
+writer backend-z2
+page backend/case_studies/design_booking_system/design_booking_system.md
+stage 36 30 10
+D database 30,5 blue h=30
+dt text 30,8 "database"
+G logos:redis 15,5 blue hidden h=30
+gt text 15,1.2 hidden "Redis check"
+mk cells 15,8.4 grey hidden "_" side=56 tall=20
+mk2 cells 8.4,8.4 grey hidden "_" side=56 tall=20
+P cells 18,14 grey "_ _ _ _" side=44 tall=28 "database connections: 4 here"
+b1 cells 3,6 blue "b1" side=30 tall=26
+b2 cells 3,9.5 blue "b2" side=30 tall=26
+b3 cells 3,13 blue "b3" side=30 tall=26
+b4 cells 3,16.5 blue "b4" side=30 tall=26
+o cells 3,28 orange hidden "B7" side=30 tall=26
+ot text 8,28 left hidden "buyer of seat B7"
+s text 20,22 ""
+s2 text 20,24.5 ""
+example 4 connections in this example, real pools are larger
+example 1 2 3 4 names of the buyers
+example 7 1 names of the two seats
+
+> 5,000 buyers want one seat. Each one needs a database connection.
+quote 5,000 of the 400,000 shoppers try for it
+set s "5,000 want seat A1"
+
+> Each buyer takes a connection and waits there at the locked row.
+quote Postgres row-lock hold time per attempt (uncontended): ~20 ms
+move b1 P[3]
+then paint b1 gold
+move b2 P[2]
+then paint b2 gold
+move b3 P[1]
+then paint b3 gold
+move b4 P[0]
+then paint b4 gold
+then send P D "" gold
+
+> One row lets them through one at a time, 20 ms each: 50 in a second.
+quote Attempts that one row can serialize:  1,000 ms / 20 ms = 50/sec
+math 1000 / 20 = 50
+math 5000 / 50 = 100
+set s "20 ms each: 50 a second"
+set s2 "all 5,000 take 100 s"
+
+> A buyer of another seat arrives. No connection is free: stuck too.
+quote the number that actually threatens the SLO is contention on a *single row*
+set s ""
+set s2 ""
+show o+ot
+then move o 3,21
+then paint o red
+then set s "no free connection"
+
+> Start again with a Redis check in front. The first buyer takes the mark.
+quote Why the Redis SETNX in front of it matters
+set s ""
+hide o+ot
+move b1 3,6
+move b2 3,9.5
+move b3 3,13
+move b4 3,16.5
+paint b1+b2+b3+b4 blue
+move o 30,12
+paint o orange
+show G+gt
+then move b1 10,5
+then show mk
+then set mk[0] "A1:b1"
+paint mk[0] gold
+then move b1 P[3]
+then paint b1 gold
+then send P D "" gold
+
+> The next buyers find the mark taken. They get "429" and hold no connection.
+quote every other request for it gets a sub-millisecond 429
+send b2 G "A1?" blue
+then send G b2 "429" red
+then send b3 G "A1?" blue
+then send G b3 "" red
+then send b4 G "" blue
+then send G b4 "" red
+then paint b2+b3+b4 red
+set s "429 = no, at once"
+
+> A buyer of seat B7 asks too. Its own mark is free, so Redis sets it.
+quote while one request holds the lock for that
+set s ""
+show o
+then send o G "" blue
+then show mk2
+then set mk2[0] "B7"
+paint mk2[0] green
+
+> So B7 takes a free connection and goes straight through to the database.
+quote while one request holds the lock for that
+move o P[2]
+then paint o green
+then send P D "" green
+then set s "B7 goes through"
+
+> Refuse the losers before the database: no line of 100 s, no blocked buyers.
+quote turns a 100-second row-lock queue into a sub-millisecond 429
+set s2 "without Redis: 5,000 in line, 100 s"

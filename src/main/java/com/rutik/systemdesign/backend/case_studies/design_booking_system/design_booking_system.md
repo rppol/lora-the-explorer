@@ -108,6 +108,8 @@ transaction. Only one request per seat reaches the row at a time, so the hot row
 not build a 100-second convoy that starves the connection pool for every OTHER seat.
 ```
 
+<!-- clip losers-leave-at-the-door -->
+
 ### Storage Growth
 
 Sized for a platform running roughly 5,000 events/year at an average 8,000 seats sold per event — not one on-sale, the whole catalog.

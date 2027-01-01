@@ -312,6 +312,8 @@ Caught: Move (3,3) is out of bounds for a 3x3 board.
 
 X wins on the main diagonal `(0,0)-(1,1)-(2,2)`. This run shows a "fork": X's move on turn 3 threatens the top row `(0,0)-(0,1)-(0,2)`, so O blocks at `(0,2)` on turn 4. X's move on turn 5 (center) simultaneously threatens column 1 `(0,1)-(1,1)-(2,1)` and the main diagonal `(0,0)-(1,1)-(2,2)`. O can only block one (column 1, turn 6); X completes the main diagonal on turn 7 and wins. Each of these checks is a single counter comparison, not a board rescan.
 
+<!-- clip random-blocker-walks-into-a-fork -->
+
 ---
 
 ## Cross-Perspective: HLD Connections
@@ -350,6 +352,8 @@ Rescanning the entire board after every move to check for a win costs O(N²) cel
 **Short:** X contributes +1 and O contributes -1 to the same counter, so `== size` or `== -size` catches either win.
 
 Instead of maintaining separate counter arrays per symbol (`xRowCounts[]` and `oRowCounts[]`), each axis has a single signed `int[]` where X's move adds `+1` and O's move adds `-1` to the relevant row, column, and diagonal counters. A row fully occupied by X sums to exactly `size`; a row fully occupied by O sums to exactly `-size` — so one comparison (`counter == size` or `counter == -size`) after the touched counters update detects a win for either player, halving the state that needs to be maintained compared to per-symbol arrays. The Design Decisions table flags this encoding as non-obvious and worth documenting inline for exactly that reason.
+
+<!-- clip line-counters-reach-the-size -->
 
 **Q: Why wasn't Template Method used for `Player`, despite `HumanPlayer`/`AIPlayer` looking like a natural fit?**
 **Short:** the two subclasses don't share a multi-step algorithm skeleton — there's no shared structure to template.

@@ -456,6 +456,8 @@ Three defects come out of this shape:
 2. **Hard-coded switch.** A fifth provider edits this class and its tests. Every service that imports `PaymentClients` is rebuilt.
 3. **Static singleton with the wrong scope.** The static field holds one client, so a request for `"adyen"` after `"stripe"` returns the Stripe client. A test cannot replace the client without reflection.
 
+<!-- clip first-call-decides-the-client -->
+
 **Move 1: Builder for the configuration.** A record holds the values. Its builder applies defaults, and the compact constructor rejects bad combinations.
 
 ```java

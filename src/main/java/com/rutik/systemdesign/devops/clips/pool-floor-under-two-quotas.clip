@@ -1,0 +1,71 @@
+# Both teams obey their quota. Why is search slow?
+writer devops-z3
+page devops/case_studies/design_multi_tenant_platform.md
+stage 3.6 44 10
+s user 0.9,4 blue h=30 "search" "p99 80 ms"
+b user 3.5,31 purple h=30 "batch" "ETL jobs"
+q bar 2.3,36 purple w=260 2/10 "quota" "used"
+N cells 2.3,13 grey "_ _ _ _ _ _ _ _" side=34 tall=30 "shared nodes"
+M cells 2.3,22 grey hidden "_ _ _ _ _ _ _ _" side=34 tall=30 below "nodes for batch alone"
+c text 2.3,39 ""
+lg text 0.6,41 left "blue: search, purple: batch jobs"
+lg2 text 0.6,43 left "orange: search waits for CPU"
+example 8 eight drawn slots stand for the shared pool
+example 10 parts of the quota bar
+
+> Two teams share the nodes. Search runs a small, steady load.
+quote team-search (steady, predictable load)
+paint N[0..1] blue
+then paint N[2..3] purple
+expect 2 N blue
+
+> Batch starts its nightly job. The nodes have room, so both are fine.
+quote team-batch (nightly ETL jobs)
+paint N[4] purple
+then fill q 3/10
+
+> A fault starts the job again every 5 minutes. The runs pile up.
+quote re-trigger every 5 minutes instead of once nightly
+send b N[5] purple
+then paint N[5] purple
+fill q 4/10
+then send b N[6] purple
+then paint N[6] purple
+fill q 5/10
+then send b N[7] purple
+then paint N[7] purple
+fill q 6/10
+
+> The quota of batch is not used up, so nothing stops it. The nodes are full.
+quote each run legitimately within quota individually
+set c "quota says yes, no free slot left"
+expect 6 N purple
+
+> Search needs more CPU and waits. Its p99 goes from 80 ms to 1.4 s.
+quote saw p99 latency jump from 80ms to 1.4s for six hours
+set c ""
+send s N "CPU?" blue
+then send N s "wait" orange
+then paint s orange
+set s "p99 1.4 s"
+set c "for six hours"
+
+> Start again with own nodes for batch. The fault comes back there only.
+quote moving team-batch to a dedicated node pool
+set c ""
+paint s blue
+set s "p99 80 ms"
+fill q 2/10
+paint N[2..7] grey
+then show M
+then send b M
+then paint M[0..7] purple
+fill q 8/10
+expect 2 N blue
+
+> Batch fills its own nodes. Search stays at 80 ms.
+quote quota bounds one tenant's ceiling, it does not bound the shared pool's floor
+send s N "CPU?" blue
+then paint N[2] blue
+then set c "a quota is a ceiling, own nodes are a floor"
+expect 3 N blue

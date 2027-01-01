@@ -1,0 +1,94 @@
+# Redis: when is an expired key really removed?
+writer database-z4
+page database/key_value_stores/key_value_stores.md
+stage 3.6 3.9 100
+example 1 2 3 4 5 6 7 8 9 10 19 18 seconds in this drawing
+cl user 1.67,0.8 blue h=24 beside "client"
+G cells 2.3,1.62 blue "_ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _" side=30 tall=22
+mem text 2.3,2.12 "shown: 20 of many keys, each with a TTL"
+P cells 2.3,2.65 blue hidden "_ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _" side=30 tall=18 "one sweep pass: 20 keys by chance"
+r text 2.3,3.25 ""
+tl bar 2.4,3.57 red hidden w=160 0 "100 ms" ""
+g dot 0.9,3.85 blue hidden
+gt text 1.12,3.85 left ""
+sec cells 2.3,3.62 red hidden "_ _ _ _ _ _ _ _ _ _" side=31 tall=20
+lg text 2.3,4.22 "blue: alive, orange: TTL over, grey: removed"
+
+> Each of these keys has a TTL, the time after which it must not be used.
+quote a TTL is not freed the moment the TTL passes
+expect 20 G blue
+
+> 2 TTLs run out. The 2 keys are still there and still use memory.
+quote a TTL is not freed the moment the TTL passes
+paint G[0,2]+G[1,6] orange
+set mem "shown: 20 keys, 2 of them expired"
+expect 2 G orange
+
+> A client asks for one. Redis sees it is too old, deletes it, says "not found".
+quote a client touches the key, Redis notices it is past its deadline
+send cl G[0,2] "GET" blue
+then paint G[0,2] grey
+set mem "shown: 19 keys, 1 of them expired"
+then send G[0,2] cl "not found" green
+expect 1 G orange
+
+> A sweep takes 20 keys by chance. 1 of 20 is expired, not over 10%: it stops.
+quote samples 20 keys at random
+quote if more than 10% of that sample was expired, it immediately repeats
+show P
+then paint P[0,7] orange
+then paint P[0,7] grey
+paint G[1,6] grey
+set mem "shown: 18 keys, none expired"
+set r "1 of 20 = 5%: removed, stop"
+math 1 / 20 = 0.05
+expect 1 P grey
+
+> Now a bulk load gives a million keys the same TTL, and it runs out for all.
+quote writing a million keys with an identical TTL in a bulk load
+set r ""
+hide P
+set mem "a million keys expire in the same second"
+then paint G[0,0]+G[0,1]+G[0,3]+G[0,4]+G[0,5]+G[0,6]+G[0,7]+G[0,8]+G[0,9]+G[1,0]+G[1,1]+G[1,2]+G[1,3]+G[1,4]+G[1,5]+G[1,7]+G[1,8]+G[1,9] orange
+
+> Each sample is full of expired keys, over 10%, so the sweep goes again at once.
+quote makes the cycle iterate
+paint P[0,0]+P[0,1]+P[0,2]+P[0,3]+P[0,4]+P[0,5]+P[0,6]+P[0,7]+P[0,8]+P[0,9]+P[1,0]+P[1,1]+P[1,2]+P[1,3]+P[1,4]+P[1,5]+P[1,6]+P[1,7]+P[1,8]+P[1,9] orange
+show P
+then paint P[0,0]+P[0,1]+P[0,2]+P[0,3]+P[0,4]+P[0,5]+P[0,6]+P[0,7]+P[0,8]+P[0,9]+P[1,0]+P[1,1]+P[1,2]+P[1,3]+P[1,4]+P[1,5]+P[1,6]+P[1,7]+P[1,8]+P[1,9] grey
+set r "pass 1: over 10%, again"
+then paint P[0,0]+P[0,1]+P[0,2]+P[0,3]+P[0,4]+P[0,5]+P[0,6]+P[0,7]+P[0,8]+P[0,9]+P[1,0]+P[1,1]+P[1,2]+P[1,3]+P[1,4]+P[1,5]+P[1,6]+P[1,7]+P[1,8]+P[1,9] orange
+then paint P[0,0]+P[0,1]+P[0,2]+P[0,3]+P[0,4]+P[0,5]+P[0,6]+P[0,7]+P[0,8]+P[0,9]+P[1,0]+P[1,1]+P[1,2]+P[1,3]+P[1,4]+P[1,5]+P[1,6]+P[1,7]+P[1,8]+P[1,9] grey
+set r "pass 2: over 10%, again"
+then paint P[0,0]+P[0,1]+P[0,2]+P[0,3]+P[0,4]+P[0,5]+P[0,6]+P[0,7]+P[0,8]+P[0,9]+P[1,0]+P[1,1]+P[1,2]+P[1,3]+P[1,4]+P[1,5]+P[1,6]+P[1,7]+P[1,8]+P[1,9] orange
+then paint P[0,0]+P[0,1]+P[0,2]+P[0,3]+P[0,4]+P[0,5]+P[0,6]+P[0,7]+P[0,8]+P[0,9]+P[1,0]+P[1,1]+P[1,2]+P[1,3]+P[1,4]+P[1,5]+P[1,6]+P[1,7]+P[1,8]+P[1,9] grey
+set r "pass 3: over 10%, again"
+
+> It may take 25 ms of each 100 ms. A command that comes then has to wait.
+quote 25% of the `hz` period, or 25 ms out
+quote of every 100 ms at
+set r ""
+show tl
+show g
+set gt "GET waits"
+then fill tl 25/100
+set tl "25 ms sweep"
+then move g 3.7,3.85
+set gt ""
+
+> With a random part in each TTL, the keys would expire spread over time.
+quote This is the same argument for TTL jitter
+math 1000000 / 10 = 100000
+hide tl+g
+hide P+G
+set mem ""
+set r "same TTL: 1,000,000 keys in one second"
+show sec
+set sec[3] "1M"
+then
+then
+set sec[3] ""
+paint sec[0..9] green
+set r "with jitter: 100,000 keys each second"
+set lg "before: 1M in one second. box: 1 second"
+expect 10 sec green

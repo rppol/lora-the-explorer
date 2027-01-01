@@ -563,6 +563,8 @@ length-controlled AlpacaEval work (Dubois et al.,
 mediator and reports the preference at zero length difference, which lifted Spearman correlation
 with LMSYS Chatbot Arena from **0.94 to 0.98**.
 
+<!-- clip swapped-order-changes-the-verdict -->
+
 ```mermaid
 %%{init: {'flowchart': {'curve': 'basis'}, 'theme': 'dark'}}%%
 flowchart LR

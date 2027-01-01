@@ -1,0 +1,100 @@
+# Circuit breaker: slow test calls keep a cold service shut off
+writer backend-z3
+page backend/fault_tolerance_patterns/fault_tolerance_patterns.md
+stage 3.6 48 10
+U user 0.75,6 blue h=34 "client" ""
+B gateway 1.85,6 red h=38 "breaker" "open"
+S server 3.2,6 blue h=38 "service" ""
+sr text 3.15,12.5 "just restarted"
+c bar 2.2,18 teal w=130 0 "cache" "cold"
+call bar 2.2,23 orange hidden w=100 0 "a call" "0 s"
+lim bar 2.2,26 grey hidden w=100 0 "limit" "0 s"
+wt bar 2.2,31 gold w=130 1 "wait" "60 s"
+m text 2.3,36 ""
+r text 2.3,40 ""
+r2 text 2.3,44 ""
+example 0 20 40 seconds left of the wait, and empty bars
+example 5 the wider time limit chosen here, in seconds
+
+> The service restarts with a cold cache. "Open" breaker: every call is stopped.
+quote the downstream answered its first requests after a restart in about 3 seconds while its caches warmed
+send U B "call" blue
+then send B U "no" red
+
+> It waits 60 s. Then it is "half open" and lets 10 test calls through.
+quote The next 60-second wait sent the downstream no traffic
+quote all 10 probes counted as slow
+fill wt 2/3
+set wt "40 s"
+then fill wt 1/3
+set wt "20 s"
+then fill wt 0
+set wt "0 s"
+then set B "half open"
+paint B orange
+then send U B "10 calls" blue
+then send B S "10 tests" blue
+
+> Each takes about 3 s, the limit is 2 s, so all 10 count as slow.
+quote With slowCallDurationThreshold=2s and slowCallRateThreshold=80, all 10 probes counted as slow
+show call+lim
+then fill call 3/5
+set call "3 s"
+fill lim 2/5
+set lim "2 s"
+then send S B "3 s" orange
+then set m "slow: 10 of 10"
+paint m red
+
+> So the breaker opens again: a new call is stopped, and the wait starts over.
+quote so the breaker went back to OPEN
+set B "open"
+paint B red
+fill wt 1
+set wt "60 s"
+then send U B "call" blue
+then send B U "no" red
+
+> No calls, so the cache stays cold. The next 10 tests are slow again.
+quote its caches stayed cold, and the same 10 slow probes reopened the breaker again
+fill wt 0
+set wt "0 s"
+then set B "half open"
+paint B orange
+then send B S "10 tests" blue
+then send S B "3 s" orange
+then set B "open"
+paint B red
+fill wt 1
+set wt "60 s"
+set r "the same loop until a person stops it"
+paint r red
+
+> Start again. This time a test call may take 5 s, and 3 s is not slow.
+quote size the probe budget and slow-call threshold for a cold downstream, not a warm one
+set r ""
+set m ""
+fill lim 1
+set lim "5 s"
+then fill wt 0
+set wt "0 s"
+then set B "half open"
+paint B orange
+then send B S "10 tests" blue
+then send S B "3 s" green
+then set m "slow: 0 of 10"
+paint m green
+
+> The tests pass. "Closed": all calls go through, and they fill the cache.
+quote for a cold downstream
+set B "closed"
+paint B green
+hide wt
+then send U B "calls" blue
+then send B S "calls" blue
+then fill c 1
+set c "warm"
+hide sr
+then set r "size the test limit for a cold service"
+set r2 "before, limit 2 s: open again and again"
+paint r green

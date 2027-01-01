@@ -574,6 +574,8 @@ RSA key transport is the key removal. In TLS 1.2 the client could encrypt the pr
 
 **0-RTT early data.** On a resumed connection, RFC 9846 lets the client send application data in its first flight, encrypted under a key derived from the PSK alone. The server's random value plays no part in that key, so an attacker who records the first flight can send it again, and another server instance, or a server without a replay check, accepts it again. RFC 9846 §8 limits early data to replay-safe (idempotent) requests. SunJSSE does not implement 0-RTT (it is a non-goal of JEP 332), so a Java client never sends early data and a Java server never accepts it. The risk reaches a Java service when a TLS-terminating proxy or CDN in front of it accepts 0-RTT: the proxy forwards the replayed request over a normal connection. Such proxies mark these requests with the `Early-Data: 1` header (RFC 8470), and the service must answer `425 Too Early` for any non-idempotent request that carries it.
 
+<!-- clip first-flight-sent-twice -->
+
 ```java
 // Pin a client to TLS 1.3 only, e.g. for a partner that dropped 1.2.
 SSLContext ctx = SSLContext.getInstance("TLSv1.3");

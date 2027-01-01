@@ -1,0 +1,84 @@
+# Liskov: a square changes the height when you set the width
+writer lld-z4
+page lld/solid_principles/LiskovSubstitution.md
+stage 3.6 50 10
+me cells 2.3,6 blue "resize()" side=160 tall=30 "caller"
+e text 2.3,2 "job: double width, keep height"
+rn text 2.3,39 hidden "a Rectangle, 3 x 2"
+sn text 2.3,39 hidden "a Square, 2 x 2: also a Rectangle"
+rb cells 1.7,27 teal hidden "_ _ _|_ _ _" side=28 tall=28
+rx cells 2.66,27 teal hidden "_ _ _|_ _ _" side=28 tall=28
+sb cells 1.94,27 orange hidden "_ _|_ _" side=28 tall=28
+sx cells 2.58,27 orange hidden "_ _|_ _" side=28 tall=28
+su cells 2.26,33.4 orange hidden "_ _ _ _|_ _ _ _" side=28 tall=28
+s2 cells 3.1,27 orange hidden "_ _|_ _" side=28 tall=28
+h1 cells 1.6,44 grey hidden "_" side=130 tall=30
+h2 cells 3.1,44 grey hidden "_" side=130 tall=30
+n text 2.3,48.5 ""
+example 3 2 4 6 sizes of the shapes
+
+> A caller has one job: make the width twice as large and keep the height.
+quote public void resizeToDoubleWidth(Rectangle rect) {
+quote ASSUMPTION (from Rectangle contract): height is unchanged after setWidth
+
+> A rectangle comes in. The caller sets its width to 6. It grows sideways only.
+quote rect.setWidth(rect.getWidth() * 2);
+show rn+rb
+then set h1 "before: h=2"
+show h1
+then send me rb "setWidth(6)" blue
+then show rx
+set rn "a Rectangle, 6 x 2"
+
+> The height is still 2, as before. The check passes.
+quote assert rect.getHeight() == originalHeight; // FAILS for Square!
+show h2
+set h2 "after: h=2"
+then paint h1+h2 green
+
+> Now a square. It is let in, because it says that it is a rectangle.
+quote public class Square extends Rectangle {
+quote Rectangle r = new Square();
+hide rn+rb+rx+h1+h2
+paint h1+h2 grey
+then show sn+sb
+then show h1
+set h1 "before: h=2"
+
+> The caller sets width 4. To stay square, it must grow taller too.
+quote this.height = width; // Must override to keep invariant
+math 2 * 2 = 4
+send me sb "setWidth(4)" blue
+then show sx
+then show su
+set sn "a Square, 4 x 4: also a Rectangle"
+
+> Now the height is 4, not 2. The same check fails, and the caller did no wrong.
+quote A `Square` cannot be substituted for a `Rectangle` without breaking the caller
+show h2
+set h2 "after: h=4"
+then paint h1+h2 red
+then set n "Square breaks the promise"
+
+> One fix: two shapes of their own, with no setter. The caller asks for the area.
+quote Use a shared interface without setters — immutable shapes
+math 3 * 2 = 6
+hide sn+sb+sx+su+h1+h2
+paint h1+h2 grey
+set h1 ""
+set h2 ""
+set n ""
+set me[0] "addAreas()"
+set e "job: add up areas"
+then show rn+rb
+set rn "two Shapes: Rectangle and Square"
+show s2
+then show h1
+send me rb "" blue
+then set h1 "area 6"
+paint h1 green
+then show h2
+send me s2 "" blue
+then set h2 "area 4"
+paint h2 green
+set n "no setter, no promise to break"

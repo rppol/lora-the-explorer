@@ -965,6 +965,8 @@ When many relevant documents are injected into an LLM's context window, the LLM 
 **Q: How does the IVFFlat index build and what happens when vectors are added after building?**
 **Short:** IVFFlat centroids freeze after build, so vectors inserted later just join the nearest existing cluster.
 
+<!-- clip cell-centres-stay-where-they-were -->
+
 IVFFlat index build: (1) Run K-means on a sample of training vectors to learn `lists` centroids. pgvector targets 50 samples per list with a floor of 10,000 samples, so a `lists = 100` index samples 10,000 rows and a `lists = 4000` index samples 200,000 — which is why building the index on a nearly empty table produces useless centroids and terrible recall. (2) Each vector is assigned to its nearest centroid and stored in that centroid's inverted list. When new vectors are added after index build: they are assigned to existing centroids (centroids do NOT move — the centroids are frozen post-build). Over time, if the data distribution shifts significantly, the fixed centroids become suboptimal → recall degrades. Fix: periodically rebuild the index (`REINDEX INDEX CONCURRENTLY`) to recompute centroids on the current data distribution.
 
 **Q: What is the HNSW ef_construction parameter and how does it differ from ef at query time?**

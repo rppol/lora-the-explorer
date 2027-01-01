@@ -1,0 +1,75 @@
+# A post-quantum key: why do only some office users fail to connect?
+writer java-z6
+page java/security_and_cryptography/post_quantum_and_modern_jca.md
+stage 3.6 36 10
+example 1 2 the packets that one hello needs in this drawing
+C app-window 0.9,4 blue h=28 "client" ""
+X server 2.3,4 grey h=28 "old proxy" ""
+S server 3.7,4 blue h=28 "server" ""
+B bar 2.3,11 blue w=140 0 "one packet" ""
+k text 2.3,14 ""
+ov cells 3.35,11 red hidden "more" side=42 tall=16
+h cells 0.9,20 blue hidden "hello" side=60 tall=26
+a cells 3.7,20 green hidden "answer" side=60 tall=26
+p1 cells 0.9,19 blue hidden "part:1" side=60 tall=26
+p2 cells 0.9,23 blue hidden "part:2" side=60 tall=26
+z cells 2.3,22.5 red hidden "reset" side=60 tall=26
+s1 text 2.3,31 ""
+s2 text 2.3,34 ""
+
+> A classic hello has a 32-byte key. It fits in one packet and passes.
+quote against 32 bytes for classical-only
+fill B 1/4
+set k "key: 32 bytes"
+then show h
+then move h 2.3,20
+then move h 3.7,16
+then hide h
+then show a
+then move a 0.9,20
+example 4 the share of the bar that a classic hello takes in this drawing
+
+> The hybrid key has 1216 bytes, and the hello runs over the packet's edge.
+quote 1184 + 32 = 1216 bytes
+hide a
+fill B 1
+set k "key: 1216 bytes"
+then paint B red
+show ov
+
+> So the network cuts the hello into two packets.
+quote push the handshake's first flight past what fits in one TCP segment
+show p1+p2
+hide ov
+
+> From home there is no proxy in the way. Both parts arrive, and all is well.
+quote works everywhere in the lab
+dim X
+then move p1 3.7,16
+then move p2 3.7,18.7
+then hide p1+p2
+then show a
+then move a 0.9,27
+
+> From an office, the same two packets first meet the old proxy.
+quote only for users behind specific corporate networks
+show X
+hide a
+move p1 0.9,19
+move p2 0.9,23
+then show p1+p2
+then move p1 2.3,19
+
+> It reads part 1, finds half a message, and ends the connection.
+quote silently drop or reset the connection instead of forwarding the fragmented packet
+paint X red
+paint p1[0] red
+then show z
+then move z 0.9,27
+
+> The server never saw a request, so its logs show no failed one.
+quote fails intermittently only for users behind specific corporate networks
+move p2 2.3,23
+then paint p2[0] red
+then set s1 "lab and home: works. behind the old proxy: reset"
+set s2 "test the big hello through every middlebox"

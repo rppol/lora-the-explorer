@@ -1,0 +1,78 @@
+# Liveness probe that asks the database: one fault restarts every pod
+writer backend-z3
+page backend/container_and_deployment_patterns/container_and_deployment_patterns.md
+stage 3.6 48 10
+U user 0.8,5 blue h=30 "users" ""
+K gear 2.3,5 purple h=32 "kubelet" "runs checks"
+p1 pod 1.3,21 blue h=38 "pod 1" ""
+p2 pod 3.3,21 blue h=38 "pod 2" ""
+D database 2.3,35 blue h=36 "database" ""
+cl text 3.3,5 ""
+fc text 2.3,41 ""
+r text 2.3,43.8 ""
+r2 text 2.3,46.4 ""
+example 1 2 3 numbers of the pods and of the failed checks
+example 2 two pods stand for all pods
+example 0 10 20 the times of the three checks
+math 3 * 10 = 30
+
+> 2 pods use 1 database. The restart check of each pod also asks the database.
+quote a database outage would restart every pod at once
+link K p1+p2 ""
+link p1+p2 D ""
+
+> The database goes away. Each pod asks it, gets nothing, and fails its check.
+quote a database outage would restart every pod at once
+fail D
+set cl "time: 0 s"
+then send K p1+p2 "" purple
+then send p1+p2 D "" red lost
+then send p1+p2 K "fail" red
+then set fc "failed restart checks: 1"
+
+> The checks at 10 s and at 20 s fail too. After 3 failures both pods restart.
+quote liveness    3 x 10 s  =   30 s
+set cl "time: 10 s"
+then send K p1+p2 "" purple
+then send p1+p2 D ""
+then set fc "failed restart checks: 2"
+then set cl "time: 20 s"
+then send K p1+p2 "" purple
+then send p1+p2 D ""
+then set fc "failed restart checks: 3"
+then send K p1+p2 "restart" red
+then paint p1+p2 orange
+set r "orange: restarting"
+
+> The database is back, but the pods still start up, so orders fail.
+quote Failure ⇒ kubelet restarts the container
+heal D
+set cl ""
+then send U p1 "order" red lost
+
+> Start again. Now only the traffic check asks the database. It goes away.
+quote readinessProbe
+quote readiness failure only pulls the pod out of the Service endpoint list
+fail D
+paint p1+p2 blue
+set fc "failed restart checks: 0"
+set r ""
+then send p1+p2 D "" red lost
+then paint p1+p2 grey
+set r "traffic check failed: grey, no traffic"
+
+> The restart check asks "alive?": "yes". The pods live, but orders still fail.
+quote keeps running
+send K p1+p2 "alive?" purple
+then send p1+p2 K "yes" green
+then send U p1 "order" red lost
+
+> The database is back. The pods are ready at once, and a new order goes through.
+quote pod is removed from the Service endpoint list, but keeps running
+heal D blue
+then paint p1+p2 blue
+then send U p1 "order" blue
+then send p1 U "ok" green
+set r "database in the traffic check, not in the restart check"
+set r2 "before: both pods restarted"
+paint r green

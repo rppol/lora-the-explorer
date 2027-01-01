@@ -1,0 +1,71 @@
+# when(spy.load()): why does the real database get a call?
+writer java-z6
+page java/testing_junit_mockito/testing_junit_mockito.md
+stage 3.6 36 10
+example 99 the stub value in the code
+T app-window 0.9,4 blue h=30 "test" ""
+P shield 2.3,4 purple h=30 "spy" ""
+R server 3.7,4 blue h=30 "real code" ""
+D database 3.7,17 blue h=32 "database" ""
+K cells 2.3,13 grey "_" side=60 tall=28 "kept answer"
+q cells 0.9,10 blue hidden "load()" side=62 tall=26
+v cells 0.9,10 green hidden "99" side=46 tall=26
+s1 text 2.3,24 ""
+s2 text 2.3,28 ""
+
+> A spy copies a real service. A call runs the real code, which reads a database.
+quote a spy wrapping a service that calls a database in its real method
+quote the spy is a copy of the real instance
+link P R
+send R D "reads" blue
+
+> The test writes when(spy.load()).thenReturn(99).
+quote `when(spy.realMethod()).thenReturn(...)`
+set s1 "when(spy.load()).thenReturn(99)"
+
+> Java runs spy.load() in the brackets first, and that runs the real method.
+quote would invoke the real method
+show q
+then move q 2.3,8
+then move q 3.7,10
+
+> The real method calls the database, and the test fails right here.
+quote causing a database call or NPE in the test
+hide q
+then send R D "query" blue
+then paint D red
+set s2 "failed: no stub was set"
+
+> Start again with doReturn(99).when(spy).load().
+quote Always use `doReturn(99).when(spy).size()` for spies
+hide q
+paint D blue
+set s2 ""
+set s1 "doReturn(99).when(spy).load()"
+move q 0.9,10
+paint q[0] blue
+
+> First the 99 is put into the spy.
+quote this does NOT invoke the real method
+show v
+then move v K[0]
+
+> when(spy).load() only tells the spy which method gets the 99.
+quote this does NOT invoke the real method
+show q
+then move q 2.3,9
+then hide q
+then hide v
+then set K[0] "load:99"
+
+> Later load() gets 99 from the spy, and the real method does not run.
+quote this does NOT invoke the real method
+paint q[0] blue
+move q 0.9,10
+then show q
+then move q 2.3,9
+then hide q
+then show v
+then move v 0.9,9
+then set s2 "real calls: none"
+example 0 no call reaches the real method

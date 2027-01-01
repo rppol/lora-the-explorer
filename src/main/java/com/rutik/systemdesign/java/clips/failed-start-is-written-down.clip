@@ -1,0 +1,83 @@
+# (a+)+ on a text that cannot match: why does Java answer fast?
+writer java-z6
+page java/strings_and_text/regex_engine_and_redos.md
+stage 3.6 35 10
+example 0 1 2 3 4 places in the text, counted from 0, and four letters as an example
+example 0 the first place of the text
+example 22 79 character reads counted on JDK 17 with a wrapping CharSequence
+example 22511 character reads of the nested pattern at 12 letters, counted on JDK 17
+pat text 2.3,3 "^(a+)+$"
+i0 text 1.34,23 "0"
+i1 text 1.82,23 "1"
+i2 text 2.3,23 "2"
+i3 text 2.78,23 "3"
+i4 text 3.26,23 "4"
+T cells 2.3,10 grey "a a a a X" side=44 tall=32 "text"
+N cells 2.3,19 grey "_ _ _ _ _" side=44 tall=28 "notes of (a+)+"
+m mark T[0] blue "try"
+n0 cells N[1] red hidden "no" side=34 tall=22
+n1 cells N[2] red hidden "no" side=34 tall=22
+n2 cells N[3] red hidden "no" side=34 tall=22
+n3 cells N[4] red hidden "no" side=34 tall=22
+s1 text 2.3,26 ""
+s2 text 2.3,29 ""
+s3 text 2.3,32 ""
+
+> First try: a+ takes all four letters, the loop tries once more at X, and fails.
+quote The pattern every article uses, `^(a+)+$`
+then move m T[4]
+then show n3
+set s1 "no a at place 4"
+paint T[4] red
+
+> It gives one letter back and tries again from there. That runs into the note.
+quote each is given a set of input positions at which it has already failed
+set s1 ""
+move m T[3]
+then move m T[4]
+set s1 "note at 4: turn round at once"
+
+> So place 3 fails too, and it gets a note of its own.
+quote a set of input positions at which it has already failed
+set s1 ""
+move m T[3]
+then show n2
+
+> From place 2, each cut of the rest ends at a noted place.
+quote Let's check if we have already tried and failed at this starting position
+move m T[2]
+then move m T[4]
+then move m T[2]
+then move m T[3]
+then move m T[2]
+then show n1
+
+> Place 1 is the same. Each place after 0 has a note, and the answer is "no".
+quote return false without trying again
+move m T[1]
+then show n0
+then set s1 "no match, after 22 reads of a character"
+
+> Put the loop in one more group: ((a+)+)+. The inner loop gets no notes.
+quote no backtracking stopper optimization for inner
+hide n0+n1+n2+n3
+set pat "^((a+)+)+$"
+set s1 ""
+move m T[0]
+
+> So it walks the same ways again and again.
+quote That second rule is the one that matters in practice
+then move m T[4]
+then move m T[3]
+then move m T[4]
+then move m T[2]
+then move m T[4]
+then move m T[3]
+then move m T[4]
+then move m T[1]
+then move m T[4]
+then move m T[3]
+then move m T[4]
+then set s1 "same 4 letters: 79 reads instead of 22"
+set s2 "12 letters: 114 reads with notes, 22,511 without"
+quote 114 calls at n = 12

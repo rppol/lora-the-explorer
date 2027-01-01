@@ -1,0 +1,59 @@
+# Three engineers fix one outage. Why does it take 90 minutes?
+writer devops-z7
+page devops/incident_management_and_oncall/incident_management_and_oncall.md
+stage 3.6 4.0 100
+example 0 the errors before the fault starts
+A user 1,1.05 blue h=30 "A" ""
+B user 2.3,1.05 blue h=30 "B" ""
+C user 3.6,1.05 blue h=30 "C" ""
+S server 2.3,2.85 red h=34 "payments" "broken"
+E bar 2.3,3.7 red w=150 0.5 "errors" ""
+L user 1.05,1.95 gold hidden h=32 "leader" ""
+Y file-text 1.05,3.05 grey hidden h=30 "deploys" ""
+m text 2.3,4 ""
+lg text 0.6,4.28 left "red: broken. green: works. gold: leads"
+
+> The payment service breaks. Three engineers run to it. There is no leader.
+quote Two more engineers jump in and independently restart pods and tweak config
+send A S "look" blue
+send B S "look" blue
+send C S "look" blue
+
+> A restarts pods, B changes config and C scales up, all at the same moment.
+quote independently restart pods and tweak config — stepping on each other
+send A S "restart" blue
+send B S "config" blue
+send C S "scale" blue
+
+> The errors jump. Nobody knows which change did what. About 90 minutes go by.
+quote After 90 minutes someone finally correlates the deploy and rolls back.
+fill E 0.9
+set m "about 90 min of guessing"
+
+> Start again. Declare an incident. One person leads and touches nothing.
+quote **Incident Commander (IC)** owns coordination and decisions (not the fix)
+fill E 0.5
+set m "incident declared"
+show L
+then show Y
+
+> The leader asks: was there a deploy in the last 30 minutes? Yes.
+quote Runbook step 1: deploy in last 30m? YES -> mitigate immediately
+send L Y "30 min?" gold wait
+then send Y L "yes" gold
+
+> One engineer gets one task: roll it back. The others keep their hands away.
+quote IC assigns: SME (fix), Comms (status page), Scribe (timeline). One person does NOT do all.
+send L B "roll back" gold
+then dim A+C
+set m "only B acts"
+then send B S "undo" blue
+
+> It takes about 30 seconds. The errors fall, and all know why.
+quote kubectl rollout undo deployment/payments          # ~30s to restore
+fill E 0.05
+then paint S green
+set S "works"
+paint E green
+set m "one change, about 30 s, cause known"
+expect 1 S green

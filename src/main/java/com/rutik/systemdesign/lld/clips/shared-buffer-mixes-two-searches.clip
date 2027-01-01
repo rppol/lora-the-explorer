@@ -1,0 +1,71 @@
+# Reused buffer: two searches write into one list
+writer lld-z1
+page lld/anti_patterns/Premature_Optimization.md
+stage 3.6 40 10
+p gear 1.3,4.5 blue h=34 "search pen" ""
+c gear 3.3,4.5 orange h=34 "search cup" ""
+L cells 2.3,16.5 grey "_ _ _ _" side=70 tall=30 "one shared list"
+Lp cells 1.4,16.5 blue hidden "_ _ _" side=52 tall=30
+Lc cells 3.2,16.5 orange hidden "_ _ _" side=52 tall=30
+u user 1.3,29.5 blue h=34 "pen buyer" ""
+w user 3.3,29.5 orange h=34 "cup buyer" ""
+ug text 1.3,35.5 ""
+wg text 3.3,35.5 ""
+r text 2.3,39.5 ""
+example 1 2 3 items of a small search, three of them
+
+> One list is a field of the service. Search "pen" clears it and adds a pen.
+quote This is reused across method calls. It is NOT thread-safe.
+send p L[0] "add" blue
+then set L[0] "pen"
+paint L[0] blue
+
+> Before it ends, search "cup" starts on another thread and clears the list.
+quote resultBuffer.clear();
+send c L[0] "clear" orange
+then set L[0] ""
+paint L[0] grey
+
+> Now both searches add to the same list, by turns.
+quote This causes results from one call to bleed into another under concurrency.
+send c L[0] "" orange
+then set L[0] "cup"
+paint L[0] orange
+then send p L[1] "" blue
+then set L[1] "pen"
+paint L[1] blue
+then send c L[2] "" orange
+then set L[2] "cup"
+paint L[2] orange
+
+> Search "pen" hands the list to its buyer. It has cups in it.
+quote resultBuffer.add(product);
+send L[1] u "list" blue
+then set ug "got: cup, pen, cup"
+paint ug red
+
+> Start again. Each search makes its own new list.
+quote The bug was introduced specifically as an "optimization".
+set ug ""
+paint ug grey
+hide L
+then show Lp+Lc
+
+> Both fill at the same time, and each buyer gets only his own things.
+quote This is reused across method calls. It is NOT thread-safe.
+send p Lp[0] "" blue
+send c Lc[0] "" orange
+then set Lp[0] "pen"
+set Lc[0] "cup"
+then send p Lp[1] "" blue
+send c Lc[1] "" orange
+then set Lp[1] "pen"
+set Lc[1] "cup"
+then send Lp[1] u "list" blue
+send Lc[1] w "list" orange
+then set ug "got: pen, pen"
+set wg "got: cup, cup"
+paint ug green
+paint wg green
+set r "a new list for each call: nothing shared"
+paint r green

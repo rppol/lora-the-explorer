@@ -501,9 +501,13 @@ A: When the class holds no state and its behaviour is genuinely fixed — `Math`
 **Short:** Yes, class initialization takes a per-class lock, so two classes whose static initializers reference each other can deadlock across two threads.
 A: Yes, and it is one of the hardest production hangs to diagnose. The JVM guards each class's initialization with a lock held for the duration of its static initializer, so if class A's initializer touches B while B's touches A, one thread initializing A and another initializing B each hold one lock and wait for the other, and the process hangs with no exception and no obvious culprit — the thread dump shows threads blocked in class initialization rather than in your code. Single-threaded startup hides it, because one thread re-entering its own initialization is permitted and simply proceeds with a partially initialized class, which produces a different bug: a mysterious null in a static field. Keep static initializers trivial, do not have one singleton's initializer reach for another's `getInstance()`, and move cross-singleton wiring into an explicit start-up step or a DI container that can order construction.
 
+<!-- clip two-first-uses-wait-for-each-other -->
+
 **Q: What does Singleton guarantee in a cluster of several JVMs?**
 **Short:** A static Singleton uses the instance from its defining class loader, so each replica can have its own instance.
 A: With one defining class loader in each of six pods, the service has six instances with separate counters, caches, and scheduled jobs. That is fine for a stateless helper and actively harmful for anything that assumed uniqueness — an in-memory sequence generator now issues duplicate ids, a cache holds six divergent copies, and a scheduled task that should run once runs six times. Cluster-wide single execution is a distributed-systems problem, solved with leader election or a lease in a coordination service, a database advisory lock or unique-constraint claim, or a scheduler that itself guarantees one execution. Name the defining class loader as the scope of the static instance, then name a mechanism for cluster-wide coordination.
+
+<!-- clip six-pods-run-the-job-six-times -->
 
 **Q: Is lazy initialization actually worth it for a Singleton?**
 **Short:** Usually not, because class initialization is already lazy, so an eager static final field costs nothing until the class is first touched.

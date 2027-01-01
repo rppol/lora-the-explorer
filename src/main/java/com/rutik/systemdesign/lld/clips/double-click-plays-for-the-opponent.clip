@@ -1,0 +1,65 @@
+# A double click plays a disc for the other player
+writer lld-z5
+page lld/system_design_problems/ConnectFour.md
+stage 3.6 46 10
+u user 0.9,6 red h=28 "red_player" ""
+G cells 2.9,6 blue "_ _" side=60 tall=34 "the_game"
+t text 2.9,11.5 "turn: red"
+col cells 2.3,26 grey "_|_|_|_" side=50 tall=30 "column_3"
+p value col[3] red hidden "R"
+y value col[2] gold hidden "Y"
+q1 value 0.9,14 red hidden "col3"
+q2 value 0.9,14 red hidden "col3"
+w1 value 0.9,14 red hidden "col3#7"
+w2 value 0.9,14 red hidden "col3#7"
+n text 2.3,39 ""
+o text 2.3,43 ""
+example 3 7 8 column number and move numbers
+
+> It is red's turn. One player clicks twice, and two requests reach the game.
+quote Two browser tabs (or a double click) submit a move for the same turn.
+show q1
+then move q1 G[0]
+then show q2
+then move q2 G[1]
+
+> The first one lands: a red disc drops, and the turn goes to yellow.
+quote After the first move lands, the turn flips.
+move q1 col[3]
+then hide q1
+show p
+then set t "turn: yellow"
+
+> The second says column 3 too. For yellow it is a fine move, so a Y drops.
+quote `play()` sees a valid move for the opponent and places it
+move q2 col[2]
+then hide q2
+show y
+then set t "turn: red"
+then set n "one person moved for both players"
+
+> Start again. Each request carries the move number that the player saw: 7.
+quote the client sends the move number it saw
+hide p+y
+set n ""
+set t "turn: red, next move: 7"
+then show w1
+then move w1 G[0]
+then show w2
+then move w2 G[1]
+
+> The first one fits number 7. The disc drops, and the game now expects 8.
+quote rejects any request whose number is not the current one
+move w1 col[3]
+then hide w1
+show p
+then set t "turn: yellow, next move: 8"
+
+> The second still says 7. That is not 8, so the game sends it back as stale.
+quote a move-number token rejects it as stale
+send G u "stale" red
+move w2 0.9,14
+then set n "7 is not 8: stale move, refused"
+paint n red
+then set o "yellow still has its turn"
+expect 1 p red "R"

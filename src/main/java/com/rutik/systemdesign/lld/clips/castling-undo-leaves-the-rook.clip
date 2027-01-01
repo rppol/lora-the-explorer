@@ -1,0 +1,56 @@
+# Castling moves two pieces, so undo needs both moves
+writer lld-z5
+page lld/system_design_problems/ChessGame.md
+stage 3.6 44 10
+B cells 2.3,8 grey "_ _ _ _" side=60 tall=46
+l text 1.335,3.5 "e1"
+l2 text 1.975,3.5 "f1"
+l3 text 2.615,3.5 "g1"
+l4 text 3.255,3.5 "h1"
+k value B[0] blue "KING"
+r value B[3] orange "rook"
+N cells 1.35,23 purple "_" side=150 tall=34
+M cells 3.25,23 purple hidden "_" side=150 tall=34
+nl text 2.3,29 "the note for undo"
+n text 2.3,37 ""
+o text 2.3,41 ""
+
+> A king and a rook on their first squares. A note for undo has room for one move.
+quote Today `Move` carries exactly one piece, one captured piece, one from/to pair
+
+> Castling: the king goes two squares, and the rook jumps over to his other side.
+quote Castling moves two pieces (king and rook) in a single turn
+move k B[2]
+then move r B[1]
+
+> The note gets one line, for the king only. The rook is not written down.
+quote `ChessMoveCommand.undo()` as written would only restore the king
+set N[0] "king: e1 -> g1"
+
+> Undo reads the note, and the king goes back.
+quote `ChessMoveCommand.undo()` as written would only restore the king
+send N[0] B[0] "undo" purple
+then move k B[0]
+
+> The rook is still on f1. This position was never on the board.
+quote and leave the rook stranded at its new square
+paint r red
+set n "rook stranded on f1"
+
+> Start again, with a note that holds both moves.
+quote making `Move` carry a list of (piece, from, to) triples instead of a single one
+paint r orange
+set n ""
+move r B[3]
+then move k B[2]
+move r B[1]
+then show M
+set M[0] "rook: h1 -> f1"
+
+> Undo reads both lines, and both pieces go back. That is one fix.
+quote The fix is either a `CastlingMove` subtype that also records the rook's from/to
+send N[0] B[0] "undo" purple
+then move k B[0]
+then send M[0] B[3] "undo" purple
+then move r B[3]
+set o "both pieces are back"

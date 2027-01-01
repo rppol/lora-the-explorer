@@ -654,7 +654,7 @@ in isolation.
 **Short:** Check for stale post-load statistics, which cause bad plans and, where JIT is on, can push the cost past jit_above_cost and trigger compilation.
 
 Two separate mechanisms produce this exact symptom and both trace back to statistics:
-mis-sized join/scan choices from stale row counts (the classic cause), and — less obviously,
+mis-sized join/scan choices from stale column statistics (the classic cause), and — less obviously,
 on a server with `jit = on` (the default through PG18; PG19 ships it `off`) — an inflated
 cost estimate crossing `jit_above_cost` (default `100000`) and triggering LLVM
 compilation of a query that used to run in a couple of milliseconds. `ANALYZE` the affected

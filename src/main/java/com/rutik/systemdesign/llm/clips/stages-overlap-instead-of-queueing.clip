@@ -1,0 +1,87 @@
+# Voice translation: small pieces let all stages work at once
+writer llm-z12
+page llm/case_studies/design_real_time_translation.md
+stage 3.6 4.5 100
+example 400 the time when the second piece of 200 ms is in
+math 1000 + 600 + 200 + 300 = 2100
+math 1000 + 600 = 1600
+math 1600 + 200 = 1800
+math 200 + 120 + 80 + 90 + 50 = 540
+A gear 1.1,2.2 grey h=36 "speech to text" ""
+B gear 2.3,2.2 grey h=36 "translate" ""
+C gear 3.5,2.2 grey h=36 "text to speech" ""
+U user 1.1,1.05 orange h=32 "speaker" ""
+L user 3.5,1.05 teal h=32 "listener" ""
+p value 1.1,1.65 orange hidden "sentence"
+q1 value 1.1,2.9 orange hidden "p1"
+q2 value 1.1,2.9 orange hidden "p2"
+q3 value 1.1,2.9 orange hidden "p3"
+o bar 2,3.85 red w=190 0 "slow" ""
+s bar 2,4.2 green w=190 0 "pieces" ""
+m text 2.3,4.65 ""
+
+> A voice passes three stations before the listener hears it.
+quote For voice-enabled translation (video calls, voice messages)
+send U A "voice" orange
+then send A B "text" blue
+then send B C "text" blue
+then send C L "voice" green
+
+> The slow way: the speaker talks for 1,000 ms and all stations wait.
+quote 1,000ms utterance
+show p from U
+then fill o 1000/2100
+set o "1,000 ms"
+set m "all three stations wait"
+
+> Then each works on the whole block in turn: 600, 200, and 300 ms.
+quote 600 + 200 + 300
+set m "one works, two stand still"
+move p 1.1,2.9
+paint A gold
+then fill o 1600/2100
+set o "1,600 ms"
+then move p 2.3,2.9
+paint A grey
+paint B gold
+then fill o 1800/2100
+set o "1,800 ms"
+then move p 3.5,2.9
+paint B grey
+paint C gold
+then fill o 1
+set o "2,100 ms"
+
+> The listener hears the first sound after 2.1 s.
+quote ~2.1s before the listener hears anything
+paint C grey
+send C L "first sound" red
+then set m "first sound: 2.1 s"
+
+> Start again with pieces of 200 ms. The first goes in while the speaker talks.
+quote 200ms audio chunk
+set m ""
+hide p
+then show q1 from U
+then paint A green
+fill s 200/2100
+set s "200 ms"
+
+> p1 ends a sentence, so it moves on at once while p2 comes in behind it.
+quote Start TTS when STT marks a sentence final
+move q1 2.3,2.9
+then show q2 from U
+paint B green
+fill s 400/2100
+set s "400 ms"
+then move q1 3.5,2.9
+move q2 2.3,2.9
+paint C green
+
+> The first sound comes after about 540 ms, while the speaker still talks.
+quote 540 ms if the first chunk yields a final sentence
+send C L "first sound" green
+then fill s 540/2100
+set s "540 ms"
+then show q3 from U
+set m "2.1 s before, about 540 ms now"

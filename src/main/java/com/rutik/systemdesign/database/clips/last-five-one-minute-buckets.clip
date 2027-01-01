@@ -1,0 +1,106 @@
+# Redis: how to count the users of the last five minutes
+writer database-z6
+page database/case_studies/design_realtime_analytics_platform/design_realtime_analytics_platform.md
+stage 36 37 10
+example 1 2 3 4 5 6 7 A B C D E the minutes and user letters of this drawing
+example 2 1 1 2 1 7 the sizes of the five buckets of this drawing
+h text 18,1.6 "one sketch per minute, letters are users"
+B cells 18,6 blue "AB B C AC D _" side=48 tall=28
+W cells 15.2,3.6 teal "_" side=268 tall=14
+mn1 text 4,8.8 "min 1"
+mn2 text 9.6,8.8 "min 2"
+mn3 text 15.2,8.8 "min 3"
+mn4 text 20.8,8.8 "min 4"
+mn5 text 26.4,8.8 "min 5"
+mn6 text 32,8.8 "min 6"
+wt text 15.2,3.6 "window: last 5 min"
+sm text 18,12 ""
+ut text 18,16.5 "union of the window"
+U cells 18,20 grey "_ _ _ _ _" side=30 tall=28
+a1 cells 4,6 gold hidden "A" side=18 tall=18
+b1 cells 4,6 gold hidden "B" side=18 tall=18
+b2 cells 9.6,6 gold hidden "B" side=18 tall=18
+c3 cells 15.2,6 gold hidden "C" side=18 tall=18
+a4 cells 20.8,6 gold hidden "A" side=18 tall=18
+c4 cells 20.8,6 gold hidden "C" side=18 tall=18
+d5 cells 26.4,6 gold hidden "D" side=18 tall=18
+e6 cells 32,6 gold hidden "E" side=18 tall=18
+n text 18,25 ""
+k text 18,30 ""
+x text 18,34 "blue: in the window, grey: outside"
+math 2 + 1 + 1 + 2 + 1 = 7
+paint B[5] grey
+
+> Each minute has its own sketch in Redis. User A is in minutes 1 and 4.
+quote PFADD active_users:{org_id}:{minute_bucket}
+paint B[0] blue
+paint B[3] blue
+
+> Add the five sizes and you get 7. Users active in two minutes count twice.
+quote the cardinality of the UNION of the five one-minute
+set sm "sizes added: 2+1+1+2+1 = 7"
+paint sm red
+
+> PFCOUNT takes the union instead: a user lands in one place only. It is 4.
+quote Multi-key PFCOUNT returns the cardinality of the UNION of the five one-minute
+set sm "sizes added: 7, counts users twice"
+show a1+b1+b2+c3+a4+c4+d5
+then move a1 U[0]
+move b1 U[1]
+move b2 U[1]
+move c3 U[2]
+move a4 U[0]
+move c4 U[2]
+move d5 U[3]
+then hide a1+b1+b2+c3+a4+c4+d5
+set U[0] "A"
+set U[1] "B"
+set U[2] "C"
+set U[3] "D"
+paint U[0..3] green
+set n "union: 4 users"
+expect 4 U green
+
+> Minute 6 starts and user E comes. The window moves on: minute 1 is out.
+quote PFCOUNT active_users:{org}:{m-4}
+set sm ""
+set B[5] "E"
+paint B[5] blue
+then move W 20.8,3.6
+move wt 20.8,3.6
+then paint B[0] grey
+set n ""
+set U[0] ""
+set U[1] ""
+set U[2] ""
+set U[3] ""
+paint U[0..3] grey
+
+> The union of minutes 2 to 6 has 5 users. A is still there, from minute 4.
+quote exactly "active in the last 5 minutes"
+move b2 9.6,6
+move c3 15.2,6
+move a4 20.8,6
+move c4 20.8,6
+move d5 26.4,6
+then show b2+c3+a4+c4+d5+e6
+then move a4 U[0]
+move b2 U[1]
+move c3 U[2]
+move c4 U[2]
+move d5 U[3]
+move e6 U[4]
+then hide b2+c3+a4+c4+d5+e6
+set U[0] "A"
+set U[1] "B"
+set U[2] "C"
+set U[3] "D"
+set U[4] "E"
+paint U green
+set n "minute 6: union of 2 to 6 = 5 users"
+expect 5 U green
+
+> Redis deletes a bucket 10 minutes after its last write. Minute 1 goes first.
+quote EXPIRE active_users:{org_id}:{minute_bucket} 600 (10 minutes)
+set B[0] ""
+set k "later: minute 1 expired"

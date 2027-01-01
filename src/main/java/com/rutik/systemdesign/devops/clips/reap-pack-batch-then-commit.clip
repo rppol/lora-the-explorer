@@ -1,0 +1,67 @@
+# Commit now, or clean up first?
+writer devops-z5
+page devops/cloud_cost_optimization_finops/gpu_and_ai_finops.md
+stage 3.6 42 10
+h text 2.3,3 "GPU cards"
+N bar 2.3,9 blue w=200 128/128 "fleet" "128"
+K bar 2.3,14 gold hidden w=200 128/128 "committed" "128"
+c text 2.3,21 ""
+s text 2.3,25 ""
+o text 2.3,30 ""
+lg text 0.6,39 left "blue: cards in the fleet, gold: committed"
+example 128 the cards of the fleet at the start
+math 128 - 107 = 21
+math 107 - 85 = 22
+math 85 - 71 = 14
+
+> The team pays for 128 cards, and much of their time is idle.
+quote They were paying for 128 cards to get about 23 cards of work.
+set c "99 active, and only partly busy"
+example 99 active cards in the example of the page
+
+> It could commit to 128 for 3 years to get a discount.
+quote 3-yr Savings Plan sized on 128 cards
+set c ""
+show K
+
+> Later the waste goes: 71 cards do the work. The promise stays at 128.
+quote would have been a three-year commitment to waste
+then fill N 71/128
+set N "71"
+then set c "128 - 71 = 57 cards paid, not used"
+math 128 - 71 = 57
+
+> Start again with no promise. First reap the idle cards: 107 are needed.
+quote reap idle                   128 -> 107 cards needed
+set c ""
+hide K
+fill N 128/128
+set N "128"
+then fill N 107/128
+set N "107"
+
+> Then small models share cards: 85. Then better batching: 71.
+quote MIG the small tenants       107 ->  85
+quote fix batching on 2 services   85 ->  71
+fill N 85/128
+set N "85"
+set s "shared cards"
+then fill N 71/128
+set N "71"
+set s "better batches"
+
+> Only now commit: 60 steady cards of 72, for 1 year.
+quote THEN size the commitment on the new 72-card fleet, not 128
+quote 1-yr Compute Savings Plan on the
+quote 60-card steady floor, remainder On-Demand
+quote fragmentation: 8-GPU nodes
+math 9 * 8 = 72
+set s ""
+set s "9 nodes of 8 = 72"
+fill N 72/128
+set N "72"
+then fill K 60/128
+set K "60"
+then show K
+then set o "before: 128 for 3 years"
+set c "clean up first, then commit"

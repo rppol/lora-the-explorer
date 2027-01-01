@@ -955,6 +955,8 @@ A physician signed an AI-generated note for a 14-year-old patient with Type 1 Di
 
 **Speaker diarization failure in group medical visit**
 
+<!-- clip eight-patients-become-one-voice -->
+
 A federally qualified health center used group medical appointments for diabetes management — 8 patients plus 1 physician meeting simultaneously. The diarization model, configured for 2-speaker encounters, assigned all 8 patient voices to a single PATIENT label. The resulting transcript interleaved statements from 8 different patients into one incoherent "patient voice," and the AI-generated SOAP note was clinically meaningless (mixing symptoms from different patients). The note was caught by the physician before signing, but 3 notes from a pilot week had already been signed and required emergency amendment. Fix: group visit detection runs before diarization — audio analysis counting distinct voice signatures (>3 detected = group visit flag) routes the encounter to a "group visit" mode that disables AI note generation and prompts physician to dictate a manual summary.
 
 **EHR write-back failure cascade during shift change**

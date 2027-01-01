@@ -1,0 +1,77 @@
+# A star with 50 million followers: where does the filter go?
+writer database-z7
+page database/graph_databases/graph_databases.md
+stage 36 40 10
+example 1 2 3 3 dots stand for many accounts
+h text 18,2 "whom do the star's followers you follow, follow?"
+S user 18,9.5 gold h=28
+st text 23,9.5 "star"
+U user 4,9.5 purple hidden h=28
+un text 9,7.4 ""
+a dot 8,18 blue hidden
+b dot 18,18 blue hidden
+c dot 28,18 blue hidden
+ml text 18,5 ""
+x dot 8,26 teal hidden
+y dot 18,26 teal hidden
+z dot 28,26 teal hidden
+xl text 18,29.4 ""
+n text 18,34 ""
+n2 text 18,37 ""
+math 50000000 * 200 = 10000000000
+math 500 * 200 = 100000
+math 500 + 100000 = 100500
+
+> The star has 50 million followers. Hop 1 opens every one of those links.
+quote A "celebrity" user with 50 million followers
+show a+b+c
+then send S a+b+c "" blue
+set ml "followers: 50 million"
+set n "links opened: 50 million"
+
+> Each follower follows about 200 accounts. Hop 2 opens 10 billion links.
+quote each following ~200 accounts
+show x+y+z
+then send a x "" teal
+send b y "" teal
+send c z "" teal
+set xl "about 200 links from each"
+set n "links opened: 10 billion"
+
+> Only now the filter keeps those you follow. The 10 billion are already read.
+quote still pays the full 10 billion dereferences and only discards
+show U
+set un "you"
+then send U a+c "" purple
+then dim b+y
+set n2 "filter last: 10 billion opened"
+
+> Start again. First take the 500 accounts that you follow.
+quote start from the 500 accounts that the asking user follows
+set n2 "before: 10 billion opened"
+hide x+y+z
+show b
+set ml ""
+set xl ""
+set n ""
+then send U a+b+c "" purple
+set xl "the 500 accounts that you follow"
+set n "links opened: 500"
+
+> Open the 200 links of each: 100,000. They also show who follows the star.
+quote their follow lists show it
+show x+y+z
+set xl "about 200 links from each"
+then send a x "" teal
+send b y "" teal
+send c z "" teal
+send a+c S "" gold
+set n "links opened: 500 + 100,000"
+then dim b+y
+paint a+c green
+
+> Keep only those: 100,500 links opened in all, not 10 billion.
+quote total work   10,050,000,000 / 100,500 = 100,000x
+set xl "kept: you follow them, they follow the star"
+set n "filter first: 100,500 links"
+set n2 "before: 10 billion opened"

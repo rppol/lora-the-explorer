@@ -557,6 +557,8 @@ A: Servlet FilterChain, Spring Security, OkHttp interceptors, Netty ChannelPipel
 **Short:** The main risk is a request falling off the end of the chain unhandled without a default handler.
 A: No guarantee a request is handled. Must add a default handler. Chain order must be carefully managed. Debugging traversal is harder than direct dispatch.
 
+<!-- clip request-falls-off-the-end -->
+
 **Q: Can multiple handlers process the same request?**
 **Short:** Multiple handlers can process the same request in impure CoR if each handler forwards it.
 A: Yes. Servlet filters can process a request and call the next filter. A filter that rejects a request can stop there. Pure CoR stops at the first handler that handles the request.

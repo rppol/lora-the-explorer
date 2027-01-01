@@ -1,0 +1,78 @@
+# Why does a new branch build from zero?
+writer devops-z4
+page devops/ci_cd_fundamentals/ci_cd_fundamentals.md
+stage 3.6 42 10
+h text 2.3,3 "cache: 10 GB limit, 1.5 GB each"
+S cells 2.3,12 grey "_ _ _ _ _ _" side=46 tall=30
+B user 2.3,28 blue h=30 "old branches"
+N user 3.6,28 purple h=30 "new branch"
+r text 2.3,35 ""
+o text 2.3,37 ""
+lg text 0.6,40 left "green: main's cache, orange: a branch cache"
+example 1 2 3 4 5 names of branches
+math 6 * 1.5 = 9
+example 6 the sixth branch
+set S[0] "main"
+paint S[0] green
+
+> The repository keeps up to 10 GB of caches. The one of main is there.
+quote Each repository gets 10 GB by default
+quote bytes per branch          1.2 GB + 0.3 GB         = 1.5 GB
+set r "main's cache: 1.5 GB"
+
+> A new branch reads the cache of main. Its run takes 48 s.
+quote a cache saved on `main` warms every new branch
+set r ""
+send S[0] N "main" green
+then set r "run: 48 s"
+
+> Older branches push all day. Each reads its own cache, and saves 1.5 GB.
+quote on every branch push
+set r ""
+send B S[1] "b1" orange
+then set S[1] "b1"
+paint S[1] orange
+then send B S[2] "b2" orange
+then set S[2] "b2"
+paint S[2] orange
+then send B S[3] "b3" orange
+then set S[3] "b3"
+paint S[3] orange
+then send B S[4] "b4" orange
+then set S[4] "b4"
+paint S[4] orange
+then send B S[5] "b5" orange
+then set S[5] "b5"
+paint S[5] orange
+then send S[1..5] B "" orange
+then set r "9 of 10 GB used, nobody reads main's"
+expect 5 S orange
+
+> The next save needs room. The least recently used entry goes: main's.
+quote at the limit it deletes the least recently accessed entries first
+send B S[0] "b6" orange
+then paint S[0] red
+then set S[0] "b6"
+paint S[0] orange
+expect 6 S orange
+
+> The next new branch finds nothing from main and builds all: 390 s.
+quote a new branch starts cold: 390s run instead of 48s
+send N S "main?" purple
+then send S N "gone" red
+then set r "run: 390 s"
+
+> Start again. One fix: only main saves the large cache. Branches only read.
+quote let only `main` write the large caches
+set r ""
+set S[1..5] ""
+set S[0] "main"
+paint S[1..5] grey
+paint S[0] green
+then send B S[0] "reads" blue
+
+> The cache stays almost empty, and each new branch finds main's: 48 s.
+quote It also means a cache saved on `main` warms every new branch
+send S[0] N "main" green
+then set r "run: 48 s"
+set o "before: pushed out, 390 s"

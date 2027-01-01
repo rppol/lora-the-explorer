@@ -459,6 +459,8 @@ The OCR slice goes from 4 seats to 12 — still small, but now capable of distin
 re-weighted by `stratum_share / sample_share` before they can be quoted as production rates; skip
 that and you will report the OCR failure rate as three times its real contribution.
 
+<!-- clip seats-go-to-the-tail-then-weights-shrink-them -->
+
 ### 6.3 Open Coding — The Mechanics
 
 Open coding is deliberately unstructured. One row per trace; one free-text note per undesired
@@ -882,6 +884,8 @@ On a six-trajectory sample where two failures cascade from a bad retrieval:
 
 The naive count gives generation three flags. First-blame attribution assigns two failures
 to retrieval and one each to planning, tool use, and generation.
+
+<!-- clip bad-document-turns-two-steps-red -->
 
 Two corollaries worth stating:
 

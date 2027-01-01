@@ -1,0 +1,76 @@
+# A server timer that starts in the handler misses the queues
+writer backend-z4
+page backend/observability_and_monitoring/observability_and_monitoring.md
+stage 3.6 46 10
+U user 0.8,6 blue h=30 "user" ""
+H server 3.6,6 purple h=36 "handler" ""
+Q cells 2.2,12 grey "_ _ _" side=28 tall=24 "queue in front"
+ya text 2.2,17 ""
+ut text 1.4,21 "user's clock"
+ub bar 2.4,24.5 blue w=180 0 "" "0 s"
+ht text 1.4,29 "handler's clock"
+hb bar 2.4,32.5 teal w=180 0 "" "0 s"
+g text 2.3,38.5 "gap: 0 s"
+r text 2.3,43 ""
+example 0 1 2 3 4 5 seconds of the two clocks, made up
+math 5 - 1 = 4
+
+> Calm: no line. The request passes the queue at once, and both clocks agree.
+quote misses every queue in front of it
+send U Q "req" blue
+then send Q H "req" blue
+fill ub 1/5
+fill hb 1/5
+then set ub "1 s"
+set hb "1 s"
+then send H U "answer" green
+
+> Start again, handler stuck. Your request A waits, and others pile up behind.
+quote During a stall those queues are where the requests wait
+fill ub 0
+set ub "0 s"
+fill hb 0
+set hb "0 s"
+paint H orange
+send U Q "A" blue
+fill ub 1/5
+then set Q[2] "A"
+paint Q[2] orange
+set ya "A is your request"
+set ub "1 s"
+set g "gap: 1 s"
+then send U Q "B" blue
+then set Q[1] "B"
+paint Q[1] orange
+then send U Q "C" blue
+then set Q[0] "C"
+paint Q[0] orange
+
+> Your clock has run since you sent A. The handler's clock has not started.
+quote A server-side histogram usually starts its timer when the handler starts
+fill ub 4/5
+set ub "4 s"
+set g "gap: 4 s"
+
+> The handler takes A. Only now does its own clock start.
+quote starts its timer when the handler starts
+send Q H "A" blue
+then paint H purple
+set Q[2] ""
+paint Q[2] grey
+set ya ""
+then fill hb 1/5
+fill ub 1
+then set hb "1 s"
+set ub "5 s"
+then send H U "answer" green
+
+> The handler reports 1 s. You waited 5 s.
+quote the server metric looks fine while users see seconds
+set g "gap: 5 - 1 = 4 s, the queue"
+paint g red
+
+> Time both ends, and set an alarm on the gap.
+quote measure latency at more than one place: at the load balancer or the client, and in the handler, and alert on the difference
+set r "alarm on the gap, not on one clock"
+paint r green

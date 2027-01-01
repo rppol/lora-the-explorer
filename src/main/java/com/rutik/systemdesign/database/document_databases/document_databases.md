@@ -582,12 +582,14 @@ Watch `serverStatus` fields `metrics.query.peakMemoryUsageOperation` and
 
 ## 10. Common Pitfalls
 
+<!-- clip small-change-rebuilds-the-big-document -->
+
 **Pitfall 1: Unbounded embedded arrays**
 ```javascript
 // Broken: embed all comments in post document
 { _id: "post1", comments: [...10000 comments...] }
 // At ~500 bytes per comment the 16MB ceiling lands near 33,000 comments —
-// and long before that, every new comment rewrites the whole document
+// and long before that, every new comment makes the server rebuild the whole document
 
 // Fix: reference model
 { _id: "comment1", post_id: "post1", body: "...", created_at: ISODate(...) }
@@ -642,7 +644,7 @@ A good shard key has high cardinality, spreads writes evenly across shards, and 
 **Q: When should you embed documents vs reference them in MongoDB?**
 **Short:** Embed one-to-few data that is always read with its parent; reference one-to-many or independently-changing data to avoid document bloat.
 
-Embed when: the data has a one-to-few relationship (user has 2-5 addresses), the embedded data is always accessed with the parent (user profile always needs address), and the total document size stays well under 16MB. Reference when: the data has a one-to-many or many-to-many relationship (post has thousands of comments), the child data changes frequently and independently (updating one comment shouldn't rewrite the entire post), or the child data is large enough to risk document size limits. General rule: start with embedding, switch to referencing when documents exceed 1MB consistently or when update patterns become problematic.
+Embed when: the data has a one-to-few relationship (user has 2-5 addresses), the embedded data is always accessed with the parent (user profile always needs address), and the total document size stays well under 16MB. Reference when: the data has a one-to-many or many-to-many relationship (post has thousands of comments), the child data changes frequently and independently (updating one comment shouldn't rebuild the entire post), or the child data is large enough to risk document size limits. General rule: start with embedding, switch to referencing when documents exceed 1MB consistently or when update patterns become problematic.
 
 **Q: How do MongoDB transactions compare to PostgreSQL in terms of overhead?**
 **Short:** MongoDB multi-document transactions cost several times a single-document write, while PostgreSQL keeps per-operation transaction overhead lower.
@@ -740,9 +742,9 @@ Write concern specifies how many replica set members must acknowledge a write be
 Write concern controls when a write is acknowledged; read concern controls what a read may see, and the default read concern is `local`. So a write can be majority-durable while a subsequent read is served by a secondary that has not applied it yet — the write is safe, the read is stale, and no write concern setting changes that. MongoDB offers five read concerns: `local` (default, may be rolled back), `available` (same, plus it skips the orphan filter on sharded reads, and is unusable inside transactions or causal sessions), `majority` (only majority-acknowledged, therefore never rolled back), `linearizable` (reflects every majority-acknowledged write that completed before the read started, primary only, always pair with `maxTimeMS`), and `snapshot` (a single consistent point in time across shards, for transactions and, since 5.0, some reads outside them). The two supported fixes are a causally consistent session, where the driver carries a cluster time and the server refuses to answer from a node behind that write, or a read from the primary. `readConcern: "majority"` alone on a secondary can still be older than your write. Reach for `linearizable` only when you must also exclude a stale answer from a primary that has already been deposed — that guarantee is exactly why it costs a round trip to confirm primacy.
 
 **Q: What happens when you embed an unbounded array in a MongoDB document, like comments on a post?**
-**Short:** An unbounded embedded array eventually exceeds MongoDB's 16MB document limit and makes every small update rewrite the whole document.
+**Short:** An unbounded embedded array eventually exceeds MongoDB's 16MB document limit and makes every small update rebuild the whole document.
 
-An embedded array that grows without bound eventually pushes the document past MongoDB's 16MB hard limit, and every insert past that point fails outright with a BSONObjectTooLarge error. A course document that embedded all of its student enrollments hit this ceiling at around 48,000 embedded entries of about 350 bytes each, and worse, every update to a single student's progress had to rewrite the entire multi-megabyte document even before the limit was reached. Switching to a reference model — a separate `enrollments` collection with a compound index on `(course_id, student_id)` — dropped a single-student update from over 10ms to about 0.1ms, because it now touches a document a few hundred bytes wide instead of the whole parent. Bound any embedded array explicitly, and move genuinely unbounded one-to-many relationships into a referenced collection from the start.
+An embedded array that grows without bound eventually pushes the document past MongoDB's 16MB hard limit, and every insert past that point fails outright with a BSONObjectTooLarge error. A course document that embedded all of its student enrollments hit this ceiling at around 48,000 embedded entries of about 350 bytes each, and worse, every update to a single student's progress had to rebuild the entire multi-megabyte document even before the limit was reached. Switching to a reference model — a separate `enrollments` collection with a compound index on `(course_id, student_id)` — dropped a single-student update from over 10ms to about 0.1ms, because it now touches a document a few hundred bytes wide instead of the whole parent. Bound any embedded array explicitly, and move genuinely unbounded one-to-many relationships into a referenced collection from the start.
 
 **Q: What do MongoDB's read preference modes trade off, and when is `secondary` unsafe?**
 **Short:** MongoDB read preference trades staleness for latency, and 'secondary' unsafely throws rather than falling back when no secondary is available.

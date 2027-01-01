@@ -1,0 +1,80 @@
+# Null Object: a payment gateway that does nothing ships unpaid orders
+writer lld-z2
+page lld/behavioral/null_object/null_object.md
+stage 3.6 42 10
+o user 0.95,8.5 teal h=32 "order" ""
+g bank 2.3,8.5 blue h=36 "gateway" "real"
+n gear 2.3,8.5 purple hidden h=36 "gateway" "no-op"
+lg file-text 2.3,8.5 green hidden h=36 "no-op log" ""
+t cells 2.3,23.5 green "_ _ _" side=70 tall=30 below "money in the till"
+pk cells 2.3,33.5 orange "_ _ _" side=70 tall=30 below "parcels sent"
+pr server 0.95,8.5 blue hidden h=36 "program" ""
+w gear 1.8,8 teal hidden h=36 "constructor" ""
+gm cells 3.3,8 grey hidden "none" side=80 tall=30 "gateway"
+r text 2.3,39.5 ""
+example 1 2 3 three orders of this drawing
+
+> An order goes to the payment gateway. Money arrives, then the parcel leaves.
+quote returns success and the business ships unpaid orders
+send o g "pay"
+then send g t[0] "money" green
+then set t[0] "paid"
+then send g o "ok" green
+then set pk[0] "sent"
+
+> In another setup a no-op gateway is wired by mistake. It does nothing.
+quote A `NoOpPaymentGateway` wired by mistake in production
+hide g
+then show n
+
+> An order comes. The stand-in answers "ok", but no money moves. The parcel goes.
+quote returns success and the business ships unpaid orders
+send o n "pay"
+then send n o "ok" green
+then set pk[1] "sent"
+paint pk[1] red
+
+> More orders, more parcels, and the till does not grow. No error shows anywhere.
+quote nothing in the logs explains why
+send o n "pay"
+then send n o "ok" green
+then set pk[2] "sent"
+paint pk[2] red
+then set r "2 parcels with no payment"
+paint r red
+
+> Start again, no payment no-op. The constructor refuses a missing gateway.
+quote Mandatory dependencies fail fast with `Objects.requireNonNull` in the constructor.
+set r ""
+paint r grey
+set pk[0..2] ""
+set t[0] ""
+paint pk[0..2] orange
+hide n
+then show w+gm
+then send w gm[0] "look" teal
+then send gm[0] w "null" red
+then paint gm[0] red
+
+> So the program does not start, and no order is ever taken.
+quote Those dependencies should fail fast with `Objects.requireNonNull` at construction
+hide o
+then show pr
+then send w pr "error" red
+then paint pr red
+set pr "not started"
+then paint w red
+then set r "a missing gateway is found at startup"
+paint r green
+
+> For an audit log a no-op is fine: doing nothing is a valid outcome there.
+quote For logging, metrics and optional listeners it is.
+hide w+gm+pr
+then show o
+set r ""
+paint r grey
+then show lg
+then send o lg "write"
+then send lg o "ok" green
+then set r "no-op: fine for a log, not for a payment"
+paint r green

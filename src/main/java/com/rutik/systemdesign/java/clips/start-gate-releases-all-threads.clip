@@ -1,0 +1,92 @@
+# A race test stays green. How does a start gate make the bug show?
+writer java-z6
+page java/testing_junit_mockito/testing_junit_mockito.md
+stage 3.6 40 10
+example 1 2 3 4 four threads with one add each, in this drawing
+example 0 the counter before the adds
+t1 cells 0.9,4 blue "T1" side=44 tall=26
+t2 cells 1.83,4 blue "T2" side=44 tall=26
+t3 cells 2.76,4 blue "T3" side=44 tall=26
+t4 cells 3.7,4 blue "T4" side=44 tall=26
+G cells 2.3,13 grey "closed" side=300 tall=22 "start gate"
+n value 2.3,25 "counter: 0"
+D value 2.3,29 "latch: 4 left"
+Q app-window 0.9,24 blue h=24 "test" ""
+gw text 1,14.3 ""
+s1 text 2.3,36.5 ""
+s2 text 2.3,39 ""
+
+> With no gate, each thread is done before the next one starts: sum 4.
+quote new Thread(() -> {
+hide G+D+Q
+move t1 2.3,16.5
+set n "counter: 1"
+then move t1 0.9,4
+then move t2 2.3,16.5
+set n "counter: 2"
+then move t2 1.83,4
+then move t3 2.3,16.5
+set n "counter: 3"
+then move t3 2.76,4
+then move t4 2.3,16.5
+set n "counter: 4"
+then move t4 3.7,4
+then set s1 "a counter with no lock passes: the race stayed hidden"
+
+> Start again with a gate. Each thread comes to it and waits.
+quote start.await();  // all threads start simultaneously
+set s1 ""
+set n "counter: 0"
+show G+D+Q
+then move t1 0.9,7.6
+move t2 1.83,7.6
+move t3 2.76,7.6
+move t4 3.7,7.6
+then paint t1[0]+t2[0]+t3[0]+t4[0] orange
+
+> The test thread calls countDown() once, and the gate opens.
+quote start.countDown();  // release all threads at once
+send Q gw "countDown()" blue
+then set G[0] "open"
+paint G green
+
+> All four run at once and read 0 from the counter.
+quote This maximizes contention (all threads start at the same time)
+paint t1[0]+t2[0]+t3[0]+t4[0] blue
+move t1 0.9,16.5
+move t2 1.83,16.5
+move t3 2.76,16.5
+move t4 3.7,16.5
+then send n t1 "0"
+send n t2 "0"
+send n t3 "0"
+send n t4 "0"
+then set s1 "all read 0"
+
+> Each one writes 0 + 1. Three adds are lost.
+quote counter.increment();
+send t1 n "1"
+send t2 n "1"
+send t3 n "1"
+send t4 n "1"
+then set n "counter: 1"
+then paint n red
+set s1 "all wrote 1"
+
+> The test waits on a second latch. Each done thread counts it down.
+quote done.countDown();
+paint Q orange
+move t1 0.9,32.5
+set D "latch: 3 left"
+then move t2 1.83,32.5
+set D "latch: 2 left"
+then move t3 2.76,32.5
+set D "latch: 1 left"
+then move t4 3.7,32.5
+set D "latch: 0 left"
+
+> At 0 the test goes on and checks the sum. It fails: the bug shows.
+quote assertEquals(threads * incrementsPerThread, counter.get());
+paint Q blue
+then set s1 "expected 4, got 1: test fails"
+set s2 "a gate makes a hidden race likely, not certain"

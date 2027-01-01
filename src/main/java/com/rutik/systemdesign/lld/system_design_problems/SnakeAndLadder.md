@@ -159,6 +159,8 @@ A jump table lookup happens exactly once per landed-on cell: `Board.resolve(cell
 
 The tempting alternative — "keep following jumps until the cell stops being a jump start" — looks like a *more* thorough implementation, and for an acyclic chain it even produces a defensible answer. It becomes a liveness bug the moment two jumps point into each other: a ladder ending where a snake begins, whose tail is the ladder's own start. `Board`'s constructor closes this off entirely by rejecting any jump whose `end` coincides with another jump's `start` — the chain-adjacency check below — so the hazard is refused at board-build time, not merely worked around at resolve time.
 
+<!-- clip two-jumps-point-at-each-other -->
+
 ```java
 // BROKEN — teaching material only, never called by SnakeAndLadderGame
 private static int resolveChainedBroken(Map<Integer, Jump> jumps, int cell, int maxIterations) {

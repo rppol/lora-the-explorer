@@ -1,0 +1,75 @@
+# Can an old model be the one in production?
+writer devops-z3
+page devops/case_studies/design_ml_platform_infrastructure.md
+stage 3.6 44 10
+s gear 0.8,23 orange h=30 "cleanup"
+v1 cells 1.6,13 blue "v1" side=70 tall=32
+v2 cells 2.6,13 grey "v2" side=70 tall=32 below "old, unused"
+v3 cells 3.6,13 grey "v3" side=70 tall=32 below "new"
+h text 2.3,9 "registry. v1 is 4 months old"
+A pod 1.2,28 green h=30 "pod 1" "runs v1"
+B pod 2.3,28 green h=30 "pod 2" "runs v1"
+C pod 3.4,28 green h=30 "pod 3" "runs v1"
+u user 2.3,39 blue h=30 "requests"
+c text 2.3,3 ""
+lg text 0.6,43 left "green: serves or kept, red: down or deleted"
+example 1 2 3 the model versions and pods
+example 4 months without retraining as in the story
+example 6 hours with two replicas as in the story
+
+> 3 pods run model v1. It is 4 months old and has not been retrained.
+quote that model had not been retrained in four months
+send u A+B+C
+expect 3 A+B+C green
+
+> A script saves storage: it takes all versions older than 90 days.
+quote deleted registered model versions older than 90 days
+send s v1 "older than 90 days" orange
+then paint v1 red
+paint v2 red
+then set c "the pods have v1 in memory: all fine"
+
+> Then pod 1 restarts. It asks for v1, gets nothing, and cannot start.
+quote the next Pod restart failed to fetch its artifact
+set c ""
+dim v1+v2
+fail A
+set A "needs v1"
+then heal A grey
+then send A v1 "v1?" blue
+then send v1 A "gone" red
+then paint A red
+
+> The other 2 pods carry the whole load for 6 hours.
+quote fell back to its last two warm replicas for six hours
+send u B+C
+then set c "2 pods for six hours"
+
+> Restore, and start again. Now the script first asks: who uses this version?
+quote retention keeps every version referenced by an alias or by a deployed InferenceService
+set c ""
+show v1+v2
+paint v1 blue
+paint v2 grey
+paint A green
+set A "runs v1"
+then send s B "who uses v1?" blue
+then send B s "I do" green
+then paint v1 green
+send s v2
+then paint v2 red
+then dim v2
+expect 1 v1 green
+
+> Pod 1 restarts again, fetches v1 and runs. Keep by use, not by age.
+quote derive retention from references, not age
+fail A
+set A "needs v1"
+then heal A grey
+then send A v1 "v1?" blue
+then send v1 A "v1" green
+then paint A green
+set A "runs v1"
+then send u A+B+C
+then set c "old is not unused"
+expect 3 A+B+C green

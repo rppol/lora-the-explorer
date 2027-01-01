@@ -123,6 +123,8 @@ flowchart LR
     class D,H,E base
 ```
 
+<!-- clip cache-aside-first-read -->
+
 Reads check Redis first and fall through to the database only on a miss, repopulating the cache with a TTL; writes go straight to the database and then invalidate (or update) the cache key.
 
 **Write-Through**
@@ -280,6 +282,8 @@ public class UserService {
 ```
 
 **Delete vs update on write**: Deleting the cache key is safer than updating it because update requires the new value to be computed correctly (risk: stale data from a race if two concurrent updates write different values). Delete ensures the next read fetches fresh data from DB. Update avoids one DB round-trip but introduces a race window.
+
+<!-- clip delete-first-lets-the-old-value-back -->
 
 **When to delete: before the DB write, after it, or both.** The order is a separate decision from delete-vs-update, and it is where cache-aside actually goes wrong in production.
 

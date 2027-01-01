@@ -1,0 +1,90 @@
+# Netflix Open Connect: the films move in at night
+writer hld-z7
+page hld/case_studies/design_netflix.md
+stage 3.6 42 10
+O database 2.3,4 gold h=36 "origin" "all films"
+R server 1.05,4 purple h=36 "big box" "far away"
+k text 3.5,3 "time: 20:00"
+g bar 3.4,12 teal w=50 0 "long line" "empty"
+B server 2.3,18.5 blue hidden h=38 "box at your ISP" "up to 120 TB"
+H cells 3.45,19 grey "_ _ _" side=26 tall=22 "films in box"
+t1 television 1.3,33 teal h=34 "home 1" ""
+t2 television 3.3,33 teal h=34 "home 2" ""
+r text 2.3,38.5 ""
+r2 text 2.3,41 ""
+example 3 films and 2 homes in this drawing
+example 0 1 2 3 20 the evening hour, the count of films and the numbers of the homes, chosen here
+
+> Netflix puts a box of films inside the network of your internet provider.
+quote Custom FreeBSD-based servers installed **inside ISP data centers**
+quote up to **120 TB** raw flash
+show B from O
+
+> The usual CDN way: the first viewer asks, the box is empty, the film comes far.
+quote Netflix does not wait for a cache miss to populate edge nodes
+send t1 B "A?"
+then send B O "A?"
+then send O B "film A" gold
+fill g 1/2
+set g "1 film"
+then paint H[0] gold
+set H[0] "A"
+then send B t1 "A" gold
+
+> At 20:00 all ask at once, for films the box lacks. The long line is full.
+quote off-peak fill window
+set g "empty"
+fill g 0
+then send t1 B "B?"
+send t2 B "C?"
+then send O B "B, C" gold
+fill g 1
+paint g red
+set g "full"
+
+> Go back to 3 in the morning. The line is empty: the best-liked films move in.
+quote Runs nightly in each ISP's off-peak fill window (3-6 AM local)
+quote they **proactively push content**
+set H[0] ""
+paint H[0] grey
+fill g 0
+paint g teal
+set g "empty"
+set k "time: 3 to 6 at night"
+then send O B "A" gold
+fill g 1/2
+set g "1 film"
+then paint H[0] gold
+set H[0] "A"
+send O B "B" gold
+then paint H[1] gold
+set H[1] "B"
+send O B "C" gold
+then paint H[2] gold
+set H[2] "C"
+fill g 0
+set g "empty"
+
+> At 20:00 all ask. The box answers each home, and the long line stays empty.
+quote by the time users wake up the content is already at the edge
+quote S3 sends almost nothing during peak hours
+set k "time: 20:00"
+then send t1 B "A?"
+send t2 B "B?"
+then send B t1 "A" gold
+send B t2 "B" gold
+expect 3 H gold
+
+> A rare film is not in the box. This one request goes to a big box far away.
+quote the long tail on larger regional appliances at internet exchanges
+send t1 R "D?"
+then send R t1 "D" gold
+fill g 1/2
+set g "1 film"
+
+> Popular films come from next door. Only rare ones take the long line by day.
+quote Near-zero cache miss rate for popular content
+fill g 0
+set g "empty"
+set r "popular films wait in the box before 20:00"
+set r2 "without that: a full long line"

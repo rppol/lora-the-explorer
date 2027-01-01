@@ -1,0 +1,94 @@
+# A ledger balance is a sum. How does it stay fast for years?
+writer database-z7
+page database/case_studies/design_banking_ledger/design_banking_ledger.md
+stage 36 36 10
+example 1 2 3 4 5 6 7 8 one box stands for many days of this drawing
+h text 18,3 "entries of one account, oldest on the left"
+C cells 15,7 blue "_ _ _ _ _ _ _ _" side=28 tall=24
+T cells 12.4,7 blue "today" side=50 tall=24
+d dot 2,11.4 gold hidden
+s text 18,33 ""
+J server 28,27 purple hidden h=26 beside ""
+jt text 28,30.2 ""
+K cells 18,19 gold hidden "_" side=54 tall=24
+kt text 7,19 ""
+r text 18,35.6 ""
+math 50000 * 365 * 3 = 54750000
+hide C[2]
+hide C[3]
+hide C[4]
+hide C[5]
+hide C[6]
+hide C[7]
+
+> The balance is not stored: it is the sum of all entries. Few entries: fast.
+quote derive, don't store
+paint C grey
+show d
+then move d 12.4,11.4
+set s "balance = sum: fast"
+
+> Days go by, entries pile up, and today moves further out.
+quote every row has to be read to be summed
+hide d
+set s ""
+paint C blue
+move d 2,11.4
+move T 22,7
+then show C[2]
+then show C[3]
+then show C[4]
+move T 33,7
+then show C[5]
+then show C[6]
+then show C[7]
+then show d
+then move d 33,11.4
+set s "the whole history, every time"
+
+> After 3 years at 50,000 a day: 54.75 million rows, about 27 seconds.
+quote 50,000 × 365 × 3 ≈ 54.75 million
+quote takes **≈ 27 seconds**
+hide d
+set s ""
+move d 2,11.4
+then show d
+then move d 33,11.4
+then set s "54.75 million rows: 27 s"
+paint s red
+
+> Start again with a job: after midnight it saves the total up to then.
+quote a daily balance checkpoint bounds the scan to "since the last checkpoint."
+hide d
+set s ""
+paint s grey
+show J
+set jt "nightly job"
+show K
+set kt "up to midnight"
+then send C J "sum" blue
+then send J K "save" purple
+then set K[0] "total"
+
+> A query reads that one row and adds only today's entries: about 25 ms.
+quote bounded by that
+quote becomes ~25ms, bounded
+move d 18,16.4
+then show d
+then move d 33,11.4
+set s "saved + today: about 25 ms"
+paint s green
+dim C
+
+> Next midnight the job adds today to the saved total. The walk stays short.
+quote regardless of whether the account
+hide d
+set s ""
+then send K J "saved" gold
+send T J "today" blue
+then send J K "save" purple
+then move d 18,16.4
+then show d
+then move d 33,11.4
+set s "saved + today: still about 25 ms"
+set r "before: 27 s and rising"

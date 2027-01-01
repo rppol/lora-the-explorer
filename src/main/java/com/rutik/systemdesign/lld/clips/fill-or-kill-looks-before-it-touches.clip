@@ -1,0 +1,117 @@
+# Fill-or-kill: count the whole book before touching any order
+writer lld-z7
+page lld/system_design_problems/OrderMatchingEngine.md
+example 0 1000 630 nothing left, the order size, and the part that found no buyer
+stage 3.6 33 10
+h text 1.96,2.7 "buyers who wait: price and shares"
+a bar 1.96,7.5 blue w=120 70/200 "$99.95" "70"
+b bar 1.96,11.9 blue w=120 1 "$99.90" "200"
+c bar 1.96,16.3 blue w=120 100/200 "$99.85" "100"
+o value 3.6,3.5 green "SELL 1,000"
+s value 3.6,7.5 gold hidden "sum 370"
+U cells 2.3,26.7 grey "_ _ _" side=56 tall=34 below "trades that others have seen"
+t1 value 1.96,7.5 red hidden "70"
+t2 value 1.96,11.9 red hidden "200"
+t3 value 1.96,16.3 red hidden "100"
+v1 value 1.96,7.5 green hidden "70"
+v2 value 1.96,11.9 green hidden "200"
+v3 value 1.96,16.3 green hidden "30"
+n text 1.8,22 ""
+example 70 200 100 370 waiting shares chosen so the sum is 370
+math 70 + 200 + 100 = 370
+math 70 + 200 = 270
+math 300 - 270 = 30
+math 100 - 30 = 70
+example 300 a smaller order for the second try
+
+> An order arrives: sell 1,000 shares, all or nothing. The buyers wait in a book.
+quote `FOK` (fills the entire quantity immediately or does nothing at all)
+quote only 370 available
+quote BUY $99.95 x120 (1 order)
+quote BUY $99.90 x200 (1 order)
+quote BUY $99.85 x100 (1 order)
+
+> The wrong way: sell level by level. Each trade is sent out at once.
+quote not "fill 30% then roll it back,"
+show t1
+fill a 0
+set a "0"
+then move t1 U[0]
+then show t2
+fill b 0
+set b "0"
+then move t2 U[1]
+then show t3
+fill c 0
+set c "0"
+then move t3 U[2]
+
+> The book is empty after 370. Now all must be undone, but others saw the trades.
+quote a real revert-on-failure path that's easy to get wrong under a bug
+set o "SELL 630"
+paint o red
+set n "370 traded, 630 missing"
+paint n red
+
+> Start again. A dry run only reads each level and adds: 70, 270, 370.
+quote it only ever reads `level.getValue()`
+set n ""
+hide t1+t2+t3
+paint n grey
+set o "SELL 1,000"
+paint o green
+fill a 70/200
+set a "70"
+fill b 1
+set b "200"
+fill c 100/200
+set c "100"
+then set s "sum 70"
+show s
+then move s 3.6,11.9
+then set s "sum 270"
+then move s 3.6,16.3
+then set s "sum 370"
+
+> 370 is less than 1,000, so the order is refused. No level was touched.
+quote a rejected FOK order never enters the matching loop
+paint o red
+then set n "refused: book unchanged"
+paint n green
+paint a+b+c green
+
+> An order for 300 comes. The dry run adds until it has enough: yes.
+quote summing available quantity
+paint a+b+c blue
+set n ""
+hide s
+set o "SELL 300"
+paint o green
+move s 3.6,7.5
+set s "sum 70"
+then show s
+then move s 3.6,11.9
+then set s "sum 270"
+then move s 3.6,16.3
+then set s "sum 370"
+paint s green
+
+> Only now the shares move: 70, then 200, then 30 of the last 100.
+quote `submit()` calls it *before* calling `match()` at all
+hide s
+hide t1+t2+t3
+show v1
+fill a 0
+set a "0"
+then move v1 U[0]
+then show v2
+fill b 0
+set b "0"
+then move v2 U[1]
+then show v3
+fill c 70/200
+set c "70"
+then move v3 U[2]
+then set o "sold 300"
+set n "check first, then trade"
+paint n green

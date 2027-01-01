@@ -1,0 +1,90 @@
+# Video upload: the costly sizes are made only when views rise
+writer hld-z8
+page hld/case_studies/design_youtube_upload_pipeline.md
+stage 3.6 46 10
+W server 1.1,4 purple h=34 "workers" ""
+load bar 3.1,4 blue w=80 0 "busy" ""
+sl text 2.3,31 "sizes made, above each video"
+G cells 2.3,18 grey "_ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _" side=28 tall=18
+V cells 2.3,27 grey "1 2 3 4 5 6 7 8 9 10" side=28 tall=22 "10 new videos"
+nx value 3.7,11 gold hidden "next"
+x text 2.3,33.8 ""
+b bar 2.2,36.5 orange hidden w=130 0 "video 4" "views in 24 h"
+P phone 1.9,4 teal hidden h=34 "viewer" ""
+r text 2.3,42 ""
+example 1 2 3 4 5 6 7 8 9 10 ten videos, and four sizes drawn for each
+example 24 40 1000 1,000 hours of the rolling count, and sizes drawn
+
+> 10 videos arrive. Each one could be made in many sizes: each box is one size.
+quote extra bitrate steps, a second codec family, 4K/8K if the source supports it
+expect 10 V grey
+
+> One wrong way: all sizes for all. The workers are full, and the next one waits.
+quote Transcode-everything-up-front: every rendition, every codec, at upload time
+send W G[5] "" purple
+then paint G[0..39] purple
+fill load 1
+paint load red
+set load "full"
+then show nx
+set x "the next upload waits"
+paint x red
+
+> Go back. Make 2 small sizes of each first: soon all 10 can be watched.
+quote encoded first into a *minimal* ladder (enough renditions to be watchable at common resolutions)
+paint G[0..39] grey
+fill load 0
+paint load blue
+set load ""
+hide nx
+set x ""
+paint x grey
+then paint G[30..39] blue
+fill load 1/6
+then paint G[20..29] blue
+fill load 1/3
+then paint V[0..9] green
+set x "all 10 can be watched"
+paint x green
+
+> Days pass, and most videos have only a few views.
+quote most uploads get few views
+set x "most videos: few views"
+paint x grey
+fill load 0
+show b
+
+> Video 4 climbs and reaches 1,000 views in 24 hours, the limit here.
+quote VIEW_THRESHOLD = 1_000; // rolling 24h views
+fill b 1/4
+set b "250 views"
+then fill b 1/2
+set b "500 views"
+then fill b 3/4
+set b "750 views"
+then fill b 1
+set b "1,000 views"
+paint V[3] orange
+set x "video 4 passes the limit"
+example 250 500 750 views on the way up
+
+> Only now the workers make its large sizes, and a second format too.
+quote the *full* ladder — extra bitrate steps, a second codec family
+send W G[3] "" purple
+then paint G[3] purple
+fill load 1/4
+then paint G[13] teal
+set x "purple: larger, teal: second format"
+expect 1 G teal
+
+> Its players switch to the new sizes. The viewer gets a better picture.
+quote those continue generating in the background and simply become available as better playback options once ready
+show P
+then send G[3] P "large" purple
+fill load 0
+
+> The other 9 stay small: no work spent on sizes that few would watch.
+quote paying full-ladder compute for content nobody watches is the largest avoidable cost
+paint V[0..2]+V[4..9] green
+set r "costly sizes only where watched"
+paint r green

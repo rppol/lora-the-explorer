@@ -1,0 +1,62 @@
+# Specification: "not EU" keeps a null row in Java and drops it in SQL
+writer lld-z2
+page lld/behavioral/specification/specification.md
+stage 3.6 44 10
+e value 1.05,4.5 blue "EU"
+u value 2.3,4.5 teal "US"
+x value 3.5,4.5 gold "null"
+J gear 1.4,18.5 purple h=34 "Java" "not EU"
+Q database 3.2,18.5 orange h=34 "SQL" "not EU"
+jl cells 1.4,31.5 purple "_ _" side=60 tall=28 below "Java result"
+ql cells 3.2,31.5 orange "_ _" side=60 tall=28 below "SQL result"
+r text 2.3,40.5 ""
+example 2 1 two rows in Java and one in SQL
+
+> Three customers have a region: EU, US, and one with no value, null.
+quote In Java, `!"EU".equals(region)` is true when `region` is `null`.
+expect 1 x gold
+
+> The same rule, "not EU", runs in Java and as SQL. EU stops at both.
+quote A `not()` composite therefore gives different answers in memory and in the database
+send e J "EU" blue
+send e Q "EU" blue
+then send J e "no" red
+send Q e "no" red
+
+> US passes both.
+quote the Java negation includes them
+send u J "US" teal
+send u Q "US" teal
+then set jl[0] "US"
+set ql[0] "US"
+
+> Null in Java: "null is not equal to EU" is true, so the customer passes.
+quote `!"EU".equals(region)` is true when `region` is `null`
+send x J "null" gold
+then set jl[1] "null"
+paint jl[1] gold
+
+> In SQL the answer is UNKNOWN. Only a clear true passes, so the row is lost.
+quote `NOT (region = 'EU')` is UNKNOWN for a NULL region, and the row is excluded
+send x Q "null" gold
+then send Q x "unknown" red
+then paint x red
+then set r "same rule: 2 rows in Java, 1 in SQL"
+paint r red
+
+> One fix: write the null case in the rule itself, "null or not EU".
+quote Make leaves null-explicit
+set r ""
+paint r grey
+set Q "null or not EU"
+paint x gold
+then send x Q "null" gold
+then set ql[1] "null"
+paint ql[1] gold
+
+> Now both give the same two rows. Test with a null row in your data.
+quote include null rows in the contract-test fixtures
+set r "handle null in the rule: both agree"
+paint r green
+paint jl[0..1] green
+paint ql[0..1] green

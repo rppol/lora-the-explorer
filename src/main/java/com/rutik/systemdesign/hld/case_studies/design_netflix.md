@@ -163,6 +163,8 @@ Runs nightly in each ISP's off-peak fill window (3-6 AM local); by the time user
 - S3 sends almost nothing during peak hours, because the OCAs are filled before
 - Removes the longer way to a distant OCA as a cause of start-up delay and rebuffering for popular titles (last-mile congestion and client-side conditions can still cause rebuffers — pre-positioning eliminates one cause, not all of them)
 
+<!-- clip films-move-in-at-night -->
+
 ### Routing: Steering Service
 - When a client initiates playback, it contacts Netflix's **Steering Service**
 - Steering Service returns an ordered list of OCA IPs to try

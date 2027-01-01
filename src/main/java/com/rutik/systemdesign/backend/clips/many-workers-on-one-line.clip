@@ -1,0 +1,131 @@
+# Kafka share group: each message is lent to a worker
+writer backend-z4
+page backend/kafka_deep_dive/kafka_deep_dive.md
+stage 3.6 48 10
+Q cells 2.3,6 grey "1 2 3 4 5 6 7" side=42 tall=28 "one partition"
+w1 pod 0.75,21 blue h=34 "w1" ""
+w2 pod 1.75,21 blue hidden h=34 "w2" ""
+w3 pod 2.85,21 blue hidden h=34 "w3" ""
+w4 pod 3.85,21 blue hidden h=34 "w4" ""
+H cells 2.3,28 grey hidden "_ _ _ _" side=76 tall=22 "message on loan"
+k bar 2.4,35 gold hidden w=130 1 "loan of 1" "30 s"
+d text 2.3,39 ""
+r text 2.3,42.5 ""
+lg text 0.6,46 left "blue: lent, green: done, orange: waits, red: lent twice"
+example 1 2 3 4 5 6 7 numbers of the messages and workers
+example 30 20 10 0 seconds left of the loan
+
+> One consumer owns the partition. Long job 1 holds up 2, 3 and 4.
+quote a consumer group the assignment is partition-exclusive
+send Q[0] w1 "1" blue
+then paint Q[0] blue
+paint Q[1..3] orange
+set r "jobs 2, 3, 4 wait"
+
+> A share group lends one message to each worker, for 30 s.
+quote the broker hands out individual records under a lock
+set r ""
+paint Q[1..3] grey
+show w2+w3+w4+H
+then send Q[1] w2 "" blue
+send Q[2] w3 "" blue
+send Q[3] w4 "" blue
+then set H[0] "1: long"
+set H[1] "2"
+set H[2] "3"
+set H[3] "4"
+paint H[0..3] blue
+paint Q[1..3] blue
+show k
+
+> w2 is done first: it accepts message 2 and gets the next one, 5.
+quote each is acknowledged separately with ACCEPT, RELEASE or REJECT
+send w2 Q[1] "accept" green
+then paint Q[1] green
+set H[1] ""
+paint H[1] grey
+set d "done: 2"
+then send Q[4] w2 "" blue
+then set H[1] "5"
+paint H[1] blue
+paint Q[4] blue
+
+> w4 says: not now. It releases 4, which goes to w2, and w4 takes 6.
+quote ACCEPT, RELEASE or REJECT
+send w4 Q[3] "release" orange
+then set H[3] ""
+paint H[3] grey
+paint Q[3] orange
+then send Q[3] w2 "" blue
+then set H[1] "5, 4"
+paint H[1] blue
+paint Q[3] blue
+then send Q[5] w4 "" blue
+then set H[3] "6"
+paint H[3] blue
+paint Q[5] blue
+
+> The others finish too. w3 takes 7. Only job 1 is still open from the start.
+quote each is acknowledged separately with ACCEPT, RELEASE or REJECT
+send w3 Q[2] "accept" green
+then paint Q[2] green
+set H[2] ""
+paint H[2] grey
+set d "done: 2, 3"
+paint Q[3..4] green
+set H[1] ""
+paint H[1] grey
+set d "done: 2, 3, 5, 4"
+then paint Q[5] green
+set H[3] ""
+paint H[3] grey
+set d "done: 2, 3, 5, 4, 6"
+then send Q[6] w3 "" blue
+then set H[2] "7"
+paint H[2] blue
+paint Q[6] blue
+
+> Job 1 takes too long: its 30 s end, and w2 gets it too. Done twice.
+quote is how long a record is held by one consumer
+fill k 2/3
+set k "20 s"
+then fill k 1/3
+set k "10 s"
+then fill k 0
+set k "0 s"
+then send Q[0] w2 "1" red
+then set H[1] "1"
+paint H[0..1] red
+set r "job 1 runs twice"
+paint r red
+
+> Go back. A slow worker can ask for more time before the loan ends: RENEW.
+quote use RENEW for work that legitimately runs longer
+set H[1] ""
+paint H[1] grey
+paint H[1] grey
+paint H[0] blue
+set r ""
+fill k 1/3
+set k "10 s"
+then send w1 Q[0] "renew" green
+then fill k 1
+set k "30 s"
+then set r "renew: the loan starts over"
+paint r green
+
+> All done, but not in order: message 1 is the last one.
+quote lets many KafkaShareConsumer instances cooperatively read the same partition
+set r ""
+paint Q[6] green
+set H[2] ""
+paint H[2] grey
+set d "done: 2, 3, 5, 4, 6, 7"
+then send w1 Q[0] "accept" green
+then paint Q[0] green
+set H[0] ""
+paint H[0] grey
+hide k
+set d "done: 2, 3, 5, 4, 6, 7, 1"
+then set r "more workers than partitions, no order"
+paint r grey

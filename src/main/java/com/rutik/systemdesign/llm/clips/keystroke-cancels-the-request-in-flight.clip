@@ -1,0 +1,80 @@
+# Code completion: wait for a pause, cancel old work
+writer llm-z8
+page llm/case_studies/design_ai_coding_assistant.md
+stage 3.6 4.4 100
+example 5 five letters typed in this example
+example 0 the clock starts at zero
+u user 1,1.2 blue h=40 "developer" ""
+typed text 2.5,1.2 ""
+G cells 2.3,2.9 grey "_ _ _ _ _" side=52 tall=44 "the GPU, one slot per request"
+r1 value 1.05,1.9 orange hidden "p"
+r2 value 1.65,1.9 orange hidden "pr"
+r3 value 2.3,1.9 orange hidden "pri"
+r4 value 2.95,1.9 orange hidden "prin"
+r5 value 3.55,1.9 orange hidden "print"
+k clock 1.4,4 grey hidden h=34
+kt text 1.4,4.45 ""
+s text 2.9,4.05 ""
+m text 2.3,4.7 ""
+
+> A developer types 5 letters. Each key sends a request to the GPU.
+quote Firing a request per keystroke without cancelling the previous one tripled GPU load
+set typed "typed: print"
+show r1+r2+r3+r4+r5 from u
+then move r1 G[0]
+then move r2 G[1]
+then move r3 G[2]
+then move r4 G[3]
+then move r5 G[4]
+
+> All 5 run on the GPU together, and the first answers come back.
+quote tripled GPU load at peak
+send G u "answers" orange
+then set s "answer for: p"
+
+> They fit a text that is gone. The editor shows them too late.
+quote showed suggestions for text the developer had already typed past
+hide r1+r2+r3+r4
+set s "answer for: p, shown after: print"
+set m "stale, useless, and paid for"
+
+> Start again. After each key a 75 ms clock starts over, and nothing is sent.
+quote 75ms debounce plus cancellation of the in-flight request on every keystroke
+set s ""
+set m ""
+set typed ""
+hide r1+r2+r3+r4+r5
+move r1 1.05,1.9
+move r2 1.65,1.9
+move r3 2.3,1.9
+move r4 2.95,1.9
+move r5 3.55,1.9
+then show k
+set typed "typed: p"
+set kt "0 ms"
+then set typed "typed: pri"
+set kt "0 ms again"
+
+> A pause: the clock reaches 75 ms, and one request leaves.
+quote 75ms debounce
+set kt "75 ms"
+then show r3 from u
+then move r3 G[0]
+
+> The developer types on. The request in flight is cancelled, its slot is free.
+quote cancellation of the in-flight request on every keystroke
+set typed "typed: print"
+set kt "0 ms"
+send u G "cancel" red
+then hide r3
+set m "slot free again"
+
+> At the next pause one new request goes, and its answer fits the text.
+quote GPU load fell by ~60%
+set kt "75 ms"
+set m ""
+then show r5 from u
+then move r5 G[0]
+then send G u "answer" green
+then set s "answer for: print, fits"
+set m "GPU load fell by about 60%"

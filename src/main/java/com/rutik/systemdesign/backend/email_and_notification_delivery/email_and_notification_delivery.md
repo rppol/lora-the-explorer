@@ -373,6 +373,8 @@ Failover is easy when the first provider refuses the request. It is hard when th
 
 For ambiguous outcomes, decide by class. OTP and security codes: send through B, because a duplicate code is a minor annoyance and a missing one blocks login. Marketing: do not fail over; queue the retry against A with the same provider-side idempotency key if the provider supports one, or drop. Receipts: query A's message status API or wait for its delivery webhook before resending.
 
+<!-- clip no-answer-then-the-second-provider -->
+
 Keep the secondary provider warm. A provider that carries 0% of traffic for months arrives at failover time with cold IPs (or a cold shared pool), DKIM keys that nobody tested, and an expired API key. Routing a steady slice of transactional traffic through it (for example 10%, an assumption to tune) keeps its reputation and configuration exercised.
 
 ### 6.5 Bounce and complaint ingestion

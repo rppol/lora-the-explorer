@@ -1,0 +1,110 @@
+# Why can a Kubernetes scale-out lock new pods out of Postgres?
+writer database-z7
+page database/connection_pool_management/connection_pool_management.md
+stage 36 39 10
+example 1 2 5 25 50 two nodes with one pooler each and 25 server connections each
+D logos:postgresql 28,5.4 h=30
+dt text 28,1.2 "database"
+cb bar 10,3 green w=160 50/200 "" ""
+ct text 10,5 "50 of 200 connections"
+P cells 18,21 grey "10 _ _ _" side=58 tall=24
+pt text 18,32.6 "boxes: pods, 5 connections each"
+H server 18,28 orange hidden h=26 beside ""
+ht text 27,28 ""
+B server 9,14 purple hidden h=26 beside ""
+E server 27,14 purple hidden h=26 beside ""
+Q cells 9,24 blue hidden "5" side=58 tall=24
+R cells 27,24 blue hidden "5" side=58 tall=24
+qt text 9,27 ""
+rt text 27,27 ""
+r text 18,35 ""
+lg text 18,37.4 "green: connected, blue: asking, red: refused"
+math 10 * 5 = 50
+math 30 * 5 = 150
+math 50 + 150 = 200
+math 200 - 50 = 150
+math 3 * 30 = 90
+math 2 * 30 = 60
+math 10 + 90 = 100
+math 90 * 5 = 450
+math 50 + 450 = 500
+math 2 * 25 = 50
+
+> Ten pods hold 50 connections. The database allows 200.
+quote against a `max_connections=200` ceiling
+send P[0] D
+then paint P[0] green
+expect 1 P green
+
+> Traffic rises. 90 more pods start at once, and each asks for five.
+quote an HPA scale-out from 10 to 100 pods adds 450 new connections, 500 in total
+set P[1] "30"
+set P[2] "30"
+set P[3] "30"
+paint P[1..3] blue
+then send P[1..3] D "" blue
+expect 3 P blue
+
+> Only 30 of them fit. At 200 the database refuses the other 60.
+quote connection establishment itself starts failing
+paint P[1] green
+fill cb 200/200
+set ct "200 of 200 connections"
+then send D P[2..3] "" red
+then paint P[2..3] red
+set r "60 pods refused"
+expect 2 P green
+expect 2 P red
+
+> Without a connection a pod fails its health check, so Kubernetes restarts it.
+quote which fails pod health checks, which restarts pods
+show H
+set ht "health check"
+then send H P[2..3] "" orange
+then paint P[2..3] grey
+set r "60 pods restart"
+
+> Restarted, they ask again. The database is still full, so the loop goes on.
+quote which restarts pods, which attempts even more connections
+set r ""
+paint P[2..3] blue
+then send P[2..3] D "" blue
+then send D P[2..3] "" red
+then paint P[2..3] red
+set r "60 pods refused again"
+expect 2 P red
+
+> Start again with 2 nodes and one pooler on each. Pods ask their pooler.
+quote one PgBouncer per node, shared over a localhost socket by every pod on that node
+hide H+P
+set ht ""
+set r ""
+set pt ""
+fill cb 0/200
+set ct "restarted with poolers"
+then show B+E+Q+R
+set pt "one pooler on each node"
+set qt "node 1: 5 pods"
+set rt "node 2: 5 pods"
+then send Q B "" blue
+send R E "" blue
+then link B D "25" green
+link E D "25" green
+then paint Q green
+paint R green
+fill cb 50/200
+set ct "50 of 200 connections"
+
+> 100 pods on the same nodes add only pooler clients. The database sees 50.
+quote keeps a fixed server pool per node regardless of pod count
+set Q[0] "50"
+set R[0] "50"
+paint Q blue
+paint R blue
+set qt "node 1: 50 pods"
+set rt "node 2: 50 pods"
+then send Q B "" blue
+send R E "" blue
+then paint Q green
+paint R green
+set r "2 poolers x 25 = 50, example"

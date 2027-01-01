@@ -1,0 +1,100 @@
+# Many threads make objects at once. Why do they not wait?
+writer java-z5
+page java/jvm_internals/jvm_internals.md
+stage 3.6 35 10
+example 1 2 3 the threads of this drawing, T1 to T3
+example 9 12 the places of Eden in this drawing
+example 1 the thread names T1 to T3
+t1 cells 1.1,3 blue "T1" side=50 tall=26
+t2 cells 2.3,3 purple "T2" side=50 tall=26
+t3 cells 3.5,3 gold "T3" side=50 tall=26
+G cells 2.3,13.5 grey "_" side=40 tall=30 "shared pointer"
+E cells 2.3,21 grey "_ _ _ _ _ _ _ _ _ _ _ _" side=24 tall=28 "Eden"
+m mark E[0] green "top"
+a1 cells 1.1,6 blue hidden "a" side=20 tall=20
+a2 cells 2.3,6 purple hidden "b" side=20 tall=20
+a3 cells 3.5,6 gold hidden "c" side=20 tall=20
+s1 text 2.3,28 ""
+s2 text 2.3,31 ""
+lg text 2.3,34 "orange: waits"
+m1 mark E[0] blue hidden "t1"
+m2 mark E[3] purple hidden "t2"
+m3 mark E[6] gold hidden "t3"
+b1 cells 1.1,3 blue hidden "a" side=20 tall=20
+c1 cells 1.1,3 blue hidden "a" side=20 tall=20
+d1 cells 1.1,3 blue hidden "a" side=20 tall=20
+b2 cells 2.3,3 purple hidden "b" side=20 tall=20
+c2 cells 2.3,3 purple hidden "b" side=20 tall=20
+b3 cells 3.5,3 gold hidden "c" side=20 tall=20
+c3 cells 3.5,3 gold hidden "c" side=20 tall=20
+d2 cells 2.3,3 purple hidden "b" side=20 tall=20
+
+> With no buffers, every new object needs the one shared pointer.
+quote Allocation = synchronized access to Eden top pointer
+show a1+a2+a3
+then move a1 G[0]
+move a2 2.3,7
+move a3 3.5,7
+then paint t2[0]+t3[0] orange
+
+> One thread holds it at a time, and the others stand in line.
+quote High contention under many threads
+move a1 E[0]
+then move m E[1]
+then paint t2[0] purple
+move a2 G[0]
+then move a2 E[1]
+then move m E[2]
+then paint t3[0] gold
+move a3 G[0]
+then move a3 E[2]
+then move m E[3]
+expect 1 t3 gold
+
+> Start again: each thread first gets a slice of Eden of its own, a TLAB.
+quote a chunk of Eden pre-allocated for that thread's exclusive use
+hide a1+a2+a3+m
+then move a1 1.1,6
+then paint E[0..2] blue
+paint E[3..5] purple
+paint E[6..8] gold
+show m1+m2+m3
+
+> Now all three place objects at the same time, each at its own pointer.
+quote Object allocation inside a TLAB is a simple pointer bump
+show b1+b2+b3
+then move b1 E[0]
+move b2 E[3]
+move b3 E[6]
+then move m1 E[1]
+move m2 E[4]
+move m3 E[7]
+then show c1+c2+c3
+then move c1 E[1]
+move c2 E[4]
+move c3 E[7]
+then move m1 E[2]
+move m2 E[5]
+move m3 E[8]
+
+> Thread 1 places one more object, and its slice is full.
+quote When TLAB is full, a new one is requested.
+show d1
+then move d1 E[2]
+then hide m1
+set s1 "thread 1: slice full"
+
+> Only thread 1 visits the shared pointer, for a fresh slice. Thread 2 goes on.
+quote Full TLAB -> get new one from shared Eden
+set s1 ""
+show a1
+then move a1 G[0]
+show d2
+move d2 E[5]
+then move a1 E[9]
+then paint E[9..11] blue
+then set s1 "shared pointer: once per slice, not once per object"
+show m1
+move m1 E[10]
+set s2 "inside its slice no thread waits"
+hide m2

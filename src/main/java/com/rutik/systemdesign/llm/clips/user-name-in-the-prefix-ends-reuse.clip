@@ -1,0 +1,74 @@
+# Prompt cache: where to put the user's name
+writer llm-z8
+page llm/case_studies/design_ai_companion_platform.md
+math 1 + 1 + 1 = 3
+stage 3.6 4.2 100
+x text 2.3,0.85 "one character: Luna"
+a user 1.1,1.45 orange h=36 "Ann" ""
+b user 2.3,1.45 teal h=36 "Ben" ""
+c user 3.5,1.45 purple h=36 "Cleo" ""
+k cells 2.3,2.75 grey hidden "Luna style name" side=90 tall=30
+h text 2.3,2.35 "prompts the server has computed"
+r1 cells 2.3,2.75 blue hidden "Luna to:Ann style" side=90 tall=30
+r2 cells 2.3,3.2 blue hidden "Luna to:Ben style" side=90 tall=30
+r3 cells 2.3,3.65 blue hidden "Luna to:Cleo style" side=90 tall=30
+s1 cells 2.3,2.75 blue hidden "Luna style to:Ann" side=90 tall=30
+s2 cells 2.3,3.2 blue hidden "Luna style to:Ben" side=90 tall=30
+s3 cells 2.3,3.65 blue hidden "Luna style to:Cleo" side=90 tall=30
+m text 2.3,4.15 ""
+n text 2.3,4.45 ""
+
+> The character's prompt has 500 to 2,000 tokens. 3 users talk to her.
+quote Every character has a fixed system prompt (500–2,000 tokens)
+show a+b+c
+set m "500 to 2,000 tokens, the same for all"
+
+> The broken prompt names Ann early. The server computes it and keeps it.
+quote Injecting user_name into the system prompt makes every prefix unique
+set m ""
+show r1 from a
+then paint r1[1] orange
+
+> Ben comes. The texts part at the name, before one full block: no reuse.
+quote Reuse matching full blocks
+quote The prefix hash changes per user -> zero cache hits
+show r2 from b
+then paint r2[0] red
+paint r2[1] red
+paint r2[2] red
+set m "red: computed again"
+
+> Cleo comes, and the same happens. Nobody shares anything.
+quote every (character, user) pair has a unique prefix
+show r3 from c
+then paint r3[0] red
+paint r3[1] red
+paint r3[2] red
+set m "3 copies of the style lie in the cache"
+
+> Start again: the character text comes first, and the name moves to the end.
+quote separate character prefix (cacheable) from conversation suffix
+set m ""
+hide r1+r2+r3
+set h "the new order of the prompt"
+then show k
+
+> Ann comes first. The character text is computed once.
+quote ONLY character-level attributes here
+hide k
+set h "prompts the server has computed"
+show s1 from a
+then paint s1[2] orange
+
+> Ben and Cleo match it to its end. Only their names are new.
+quote If this prefix is identical across all users of the same character
+show s2 from b
+then paint s2[0] green
+paint s2[1] green
+paint s2[2] orange
+then show s3 from c
+then paint s3[0] green
+paint s3[1] green
+paint s3[2] orange
+set m "green: reused, orange: only the name is new"
+set n "before: 3 copies of the style"

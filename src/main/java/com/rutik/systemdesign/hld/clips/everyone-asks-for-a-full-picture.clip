@@ -1,0 +1,91 @@
+# Keyframe storm: many asks for a full picture make the loss worse
+writer hld-z8
+page hld/case_studies/design_video_conferencing.md
+stage 3.6 44 10
+P user 1,4.5 blue h=34 "sender" ""
+F server 2.3,4.5 purple h=36 "server" ""
+v1 user 3.6,3 teal h=30 beside "" ""
+v2 user 3.6,10 teal h=30 beside "" ""
+v3 user 3.6,17 teal h=30 beside "" ""
+vt text 3.4,22 "3 of 59 viewers"
+u bar 2,29 green w=130 1/5 "sender's line" "some room"
+q value 2.3,33 gold "0 asks a second"
+B cells 2.1,14 grey hidden "_ _ _ _ _" side=24 tall=22 "last 500 ms"
+r text 2.3,42.5 ""
+example 3 59 0 viewers drawn here, the call of the page has 60 people
+example 1 one ask for each picture
+
+> One sender, one server, many viewers. Small pictures carry only what changed.
+quote A 60-person team call on a network with 3% random loss
+send P F "change" green
+then send F v2 "" green
+
+> A viewer loses a piece and asks for a full picture. The server passes it on.
+quote Each receiver that lost part of a frame asked the sender for a keyframe, and the SFU forwarded every request.
+send F v2 "" red lost
+paint v2 red
+then send v2 F "full?" gold
+then send F P "full?" gold
+set q "1 ask"
+then send P F "full" orange
+set u "fuller"
+fill u 1/2
+then send F v2 "full" orange
+then paint v2 teal
+
+> Others lose pieces and ask too: about 20 requests a second reach the sender.
+quote The sender received about 20 keyframe requests a second
+paint v1+v3 red
+then send v1 F "" gold
+send v3 F "" gold
+then send F P "more asks" gold
+set q "20 asks a second"
+
+> Full pictures are many times larger. Back to back, they fill the sender's line.
+quote Keyframes are many times larger than normal frames, so the sender's uplink saturated
+send P F "full, full" orange
+fill u 1
+paint u red
+set u "full"
+
+> So still more gets lost, and the video freezes for all viewers.
+quote video for all 59 receivers dropped to the lowest layer and froze every few seconds
+send P F "" red lost
+then paint v1+v2+v3 red
+set r "all freeze"
+paint r red
+
+> Start again. The server keeps 500 ms of pieces and resends a lost one itself.
+quote the SFU resends it from a short per-sender buffer (the last ~500 ms of packets, assumption)
+set r ""
+paint v1+v2+v3 teal
+fill u 1/5
+paint u green
+set u "some room"
+set q "0 asks a second"
+then show B from F
+then paint B[0..4] blue
+then send F v2 "" red lost
+paint v2 red
+then send v2 F "piece?" gold
+then send B v2 "piece" green
+then paint v2 teal
+
+> If that is not enough, it asks once for all, at most once in 500 to 1,000 ms.
+quote forwards at most one request per sender per 500-1,000 ms (assumption)
+paint v1+v3 red
+then send v1 F "" gold
+send v3 F "" gold
+then send F P "1 ask" gold
+set q "up to 2 asks/s"
+math 1000 / 500 = 2
+then send P F "full" orange
+fill u 1/2
+set u "fuller"
+then send F v1 "" orange
+send F v3 "" orange
+then paint v1+v3 teal
+then fill u 1/5
+set u "some room"
+set r "resend first, then 1 ask for all, not 20 a second"
+paint r green

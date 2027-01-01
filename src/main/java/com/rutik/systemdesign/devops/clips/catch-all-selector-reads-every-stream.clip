@@ -1,0 +1,65 @@
+# Which Loki query reads almost everything?
+writer devops-z3
+page devops/case_studies/design_observability_platform.md
+stage 3.6 42 10
+q user 0.9,4 gold h=30 "query"
+Q text 2.6,4 "any namespace"
+F gear 2.3,12 purple h=30 "Loki"
+S cells 2.3,23 grey "a b c d e f g h" side=34 tall=34 below "streams (label on the cover)"
+t bar 2.3,32 blue w=240 0/5 "time" "0 s"
+c text 2.3,37 ""
+lg text 0.6,40 left "blue: read, green: found, red: stopped"
+example 8 eight drawn streams stand for all of them
+example 5 2 1 seconds on the clock
+example 0 the clock starts at zero
+
+> Logs lie in streams. Labels are on the cover, the text is inside.
+quote stream = label set
+set c "2 TB a day of chunks"
+
+> The query asks for any namespace, with the text OutOfMemoryError.
+quote matches every stream that has a namespace label at all
+set c ""
+send q F gold
+then set c "text: OutOfMemoryError"
+
+> Loki checks the labels: every cover fits, so every stream goes on.
+quote every stream in the window is scanned
+send F S
+then paint S blue
+expect 8 S blue
+
+> Each one is read line by line. At 5 s the query is stopped.
+quote times out at the query-frontend's 5s limit
+fill t 2/5
+set t "2 s"
+then fill t 5/5
+set t "5 s"
+paint t red
+then send F q "stopped" red
+set c "no answer"
+
+> Start again: the query names the namespace and the app.
+quote always pin labels first
+set c ""
+paint S grey
+fill t 0/5
+set t "0 s"
+paint t blue
+set Q "payments, checkout"
+then send q F gold
+
+> Now the labels leave one stream here. The others stay closed.
+quote label matcher narrows to ~handful of streams
+send F S[2]
+then paint S[2] blue
+expect 1 S blue
+
+> Only that one is read. The line is found long before the limit.
+quote label matcher narrows to ~handful of streams, THEN grep the lines
+fill t 1/5
+set t "1 s"
+then paint S[2] green
+then send F q "line found" green
+set c "labels choose first, text is read after"
+expect 7 S grey

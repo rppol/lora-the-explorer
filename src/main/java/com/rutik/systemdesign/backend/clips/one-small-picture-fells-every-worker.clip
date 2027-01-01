@@ -1,0 +1,88 @@
+# Image header bomb: a 60 KB file takes down every worker
+writer backend-z3
+page backend/file_upload_and_media_handling/file_upload_and_media_handling.md
+stage 3.6 48 10
+Q cells 2.3,5 grey "bomb ok" side=76 tall=26 "job queue"
+w1 server 0.9,18 blue h=36 "worker 1" ""
+w2 server 2.3,18 blue h=36 "worker 2" ""
+w3 server 3.7,18 blue h=36 "worker 3" ""
+m1 bar 0.9,25 orange w=60 0 "" ""
+m2 bar 2.3,25 orange w=60 0 "" ""
+m3 bar 3.7,25 orange w=60 0 "" ""
+ml text 2.3,28 "memory of each worker"
+f text 2.3,32.5 "the bomb file: 60 KB"
+h text 2.3,36 "header: 40,000 x 40,000 pixels"
+r text 2.3,40 ""
+r2 text 2.3,43.5 ""
+lg text 0.6,46 left "orange job: given out, not confirmed"
+example 1 2 3 numbers of the three workers of this drawing
+math 40000 * 40000 = 1600000000
+example 1600 million pixels, the same product in millions
+
+> A job holds a file of 60 KB. Its header says 40,000 by 40,000 pixels.
+quote A 60 KB PNG declaring 40,000 x 40,000 pixels
+send Q[0] w1 "job" blue
+then paint Q[0] orange
+
+> Worker 1 unpacks all pixels. It asks for 6.4 GB and is killed.
+quote made each worker try to allocate 6.4 GB and get OOM-killed
+fill m1 1
+paint m1 red
+set ml "memory: each asks for 6.4 GB"
+then fail w1
+
+> The queue gets no confirmation, so it gives the job to the next worker.
+quote the job retried on the next worker
+paint Q[0] grey
+then send Q[0] w2 "job" blue
+then paint Q[0] orange
+then fill m2 1
+paint m2 red
+then fail w2
+
+> Worker 3 dies the same way. No worker is left, and the good picture waits.
+quote which also died, until the whole pool was down
+paint Q[0] grey
+then send Q[0] w3 "job" blue
+then paint Q[0] orange
+then fill m3 1
+paint m3 red
+then fail w3
+set r "the good picture waits"
+
+> Start again. A worker first reads only the header, where the size stands.
+quote read dimensions from the header first
+heal w1+w2+w3
+fill m1+m2+m3 0
+set r ""
+set ml "memory of each worker"
+paint Q grey
+then send Q[0] w1 "header" blue
+then paint Q[0] orange
+
+> The header says 1,600 million pixels, the limit is 40 million: refused.
+quote reject above a pixel ceiling
+quote 40 MP ceiling for this product
+set h "1,600 million pixels, limit: 40 million"
+then send w1 Q[0] "refused" red
+then set Q[0] ""
+paint Q[0] grey
+set r "no memory was taken"
+paint r green
+
+> The good picture is next: header first, it is within the limit, then the work.
+quote read dimensions from the header first
+set r ""
+set h ""
+set f ""
+send Q[1] w1 "header" blue
+then paint Q[1] orange
+then set h "its header: within the limit"
+then fill m1 1/4
+then send w1 Q[1] "done" green
+then fill m1 0
+set Q[1] ""
+paint Q[1] grey
+set r "check the size before you take memory"
+set r2 "before: all 3 workers killed"
+paint r green

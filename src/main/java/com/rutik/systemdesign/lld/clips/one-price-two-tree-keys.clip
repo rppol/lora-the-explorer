@@ -1,0 +1,85 @@
+# Order book: a double price key splits $100.30 in two
+writer lld-z7
+page lld/system_design_problems/OrderMatchingEngine.md
+example 100.29999999999998 100.3 the two keys of the page
+stage 3.6 34 10
+h text 2.3,1.9 "sell side: one place for each price key"
+K cells 2.3,20.1 grey "_ _" side=156 tall=40
+A value 3.22,5.7 blue hidden "sell A"
+B value 1.38,5.7 orange hidden "sell B"
+p value 1.38,10.1 orange hidden "100.29999999999998"
+ga value 3.08,15.7 blue hidden "sell A"
+gb value 3.42,15.7 orange hidden "sell B"
+r user 2.3,28.9 grey h=30 "reader" ""
+n text 2.3,33.1 ""
+example 100.19999999999999 the double after two steps of 0.10
+example 100.00 100.10 prices on the way up by 0.10 steps
+math 10000 + 10 * 3 = 10030
+example 10000 10010 10020 10030 the same walk counted in whole cents
+
+> A book keeps one place per price. Sell A arrives with 100.30, typed in.
+quote one by literally writing `100.30`
+show A
+then move A 3.08,15.7
+then set K[1] "100.3"
+
+> Sell B has its price computed: start at 100.00 and add 0.10 three times.
+quote walking three `0.10` ticks up from `100.00`
+show B
+set p "100.00"
+then show p
+then set p "100.10"
+then set p "100.19999999999999"
+then set p "100.29999999999998"
+paint p red
+
+> It is a different number, so the book opens a second, lower place.
+quote a different `double` bit pattern than the literal `100.30`
+move p 1.52,20.1
+then hide p
+set K[0] "100.29999999999998"
+paint K[0] red
+move B 1.52,15.7
+
+> A reader asks for the orders at 100.30 and gets only one of the two.
+quote The exact-key lookup misses the lower ask in the demo
+send r K[1] "?"
+then show ga
+then move ga 3.08,28.9
+then paint B red
+
+> Start again in whole cents: 10,000 plus 10, three times, is exactly 10,030.
+quote `10_000 + 10 * 3 == 10_030`, exactly
+hide A+B+ga
+paint B orange
+set K[0] ""
+paint K[0] grey
+set K[1] ""
+move A 3.22,5.7
+move B 1.38,5.7
+then show B
+set p "10,000"
+paint p orange
+move p 1.38,10.1
+then show p
+then set p "10,010"
+then set p "10,020"
+then set p "10,030"
+paint p green
+
+> A and B get the same key and stand in one line. The reader sees both.
+quote price is a `long` counted in minor-unit ticks (cents)
+move p 3.08,20.1
+then hide p
+set K[1] "10,030"
+paint K[1] green
+show A
+then move A 2.76,15.7
+move B 3.42,15.7
+then send r K[1] "?"
+then show ga from A
+show gb from B
+then move ga 1.5,27.3
+move gb 3.1,27.3
+set n "whole cents: one price, one place"
+paint n green

@@ -373,6 +373,8 @@ flowchart LR
 
 Bake time exists because some failures need time or traffic to appear: a memory leak, a cache that expires after 6 hours, a nightly batch job, a daily traffic peak in a timezone that has not woken up yet. A canary that runs 10 minutes catches none of these; a 12-hour bake after the first wave covers one peak and one off-peak period.
 
+<!-- clip leak-shows-only-after-the-long-bake -->
+
 ### Ring rollout: expand by user group
 
 A **ring** is a named group of users or tenants. A release goes to the smallest and most tolerant group first and moves outward. The difference from a canary is who sees the version: a canary takes a random share of requests, and a ring takes people you chose.

@@ -1,0 +1,94 @@
+# One rollout: when do all the certificates renew?
+writer devops-z4
+page devops/certificate_and_pki_lifecycle/certificate_and_pki_lifecycle.md
+stage 3.6 44 10
+h text 2.3,2.5 "hour 0"
+a pod 0.8,8 blue h=30 "pod 1"
+b pod 1.8,8 blue h=30 "pod 2"
+d pod 2.8,8 blue h=30 "pod 3"
+e pod 3.8,8 blue h=30 "pod 4"
+I server 2.3,21 purple h=30 "issuer"
+t text 2.3,28 "renewals at each hour"
+H cells 2.3,33 grey "16 20 24 28 | _ _ _ _" side=58 tall=26
+c text 2.3,39 ""
+lg text 0.6,42.5 left "blue: none yet, orange: renews now, green: has one"
+example 5000 pods in one rollout
+example 4 drawn pods stand for 5,000
+example 1 2 3 4 names of the pods
+example 4 8 12 20 28 start hours and renewal hours of this example
+example 0 15 hours on the clock from the start to hour 15
+math 5000 / 4 = 1250
+math 24 * 2 / 3 = 16
+math 16 + 4 = 20
+math 16 + 8 = 24
+math 16 + 12 = 28
+
+> A rollout starts 5,000 pods at once. Each gets a certificate for 24 hours.
+quote If 5,000 Pods start in one rollout
+set c "5,000 pods, 4 drawn"
+send I a "" purple
+send I b "" purple
+send I d "" purple
+send I e "" purple
+then paint a+b+d+e green
+
+> Hours pass. Nobody comes to the issuer.
+quote they all renew in one burst 16 hours later
+set c ""
+count h 0..15 "hour #"
+
+> At hour 16, two thirds of 24, all of them want a new one at the same moment.
+quote they all renew in one burst 16 hours later
+set h "hour 16"
+then paint a+b+d+e orange
+then send a I "" orange
+send b I "" orange
+send d I "" orange
+send e I "" orange
+then set H[1,0] "5,000"
+then set c "the issuer gets them all in one burst"
+
+> Start again with pods that started 4 hours apart.
+quote deployment cadence is your only jitter
+paint a+b+d+e green
+set H[1,0] ""
+set h "hour 12"
+set c "started at hour 0, 4, 8, 12"
+
+> Hour 16: only the group of pod 1 renews.
+quote they all renew in one burst 16 hours later
+set c ""
+set h "hour 16"
+paint a orange
+then send a I "" orange
+then set H[1,0] "1,250"
+then paint a green
+
+> Hour 20: only the group of pod 2.
+quote they all renew in one burst 16 hours later
+set c ""
+set h "hour 20"
+paint b orange
+then send b I "" orange
+then set H[1,1] "1,250"
+then paint b green
+
+> Hour 24: only the group of pod 3.
+quote they all renew in one burst 16 hours later
+set c ""
+set h "hour 24"
+paint d orange
+then send d I "" orange
+then set H[1,2] "1,250"
+then paint d green
+
+> Hour 28: the last group. The issuer never sees a burst.
+quote they all renew in one burst 16 hours later
+set c ""
+set h "hour 28"
+paint e orange
+then send e I "" orange
+then set H[1,3] "1,250"
+then paint e green
+then set c "before: 5,000 in one hour"
+expect 4 a+b+d+e green

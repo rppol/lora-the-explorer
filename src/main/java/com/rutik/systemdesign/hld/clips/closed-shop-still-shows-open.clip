@@ -1,0 +1,94 @@
+# Open now: why one cache time limit shows a closed shop as open
+writer hld-z7
+page hld/case_studies/design_proximity_service.md
+stage 3.6 46 10
+u user 1,4 blue h=32 "searcher" ""
+O user 3.6,4 gold h=32 "owner" ""
+H house 2.3,4 teal h=38 "shop" ""
+D database 3.4,15 purple h=36 "sign store" "open"
+ct text 0.62,25.5 left "cache"
+A cells 2.3,30 grey "_" side=230 tall=26 "whole card, kept 1 hour"
+N cells 1.65,30 blue hidden "name,address" side=150 tall=26 "kept for hours"
+G cells 3.4,30 green hidden "open" side=90 tall=26 "sign, 45 s"
+b bar 2.1,36 gold hidden w=140 0 "sign age" "0 of 45 s"
+r text 2.3,40.5 ""
+r2 text 2.3,43.5 ""
+example 0 45 the age of the sign in seconds
+example 1 hour of the broken cache on the page
+
+> A search stores the whole shop card in a cache for 1 hour. The sign says open.
+quote used a **single cache with a 1-hour TTL** for the entire business document
+send u A "search"
+then set A[0] "name, address, open"
+paint A[0] blue
+then send A u "open" green
+
+> The owner closes for the day and turns the sign to closed.
+quote flipped a "temporarily closed today" flag
+send O D "closed"
+then set D "closed"
+paint H red
+
+> The next searcher gets the old card and walks to a locked door.
+quote Those entries could keep showing the old result for up to an hour
+quote arrived to a locked door
+send u A "search"
+then send A u "open" red
+then send u H "goes there" red
+then set H "locked"
+
+> Go back. Cut the card in two: name for hours, open sign for only 45 seconds.
+quote The fix is **two caches with different TTLs and different invalidation strategies**
+quote STATUS_CACHE_TTL_SECONDS = 45
+set D "open"
+paint H teal
+set H ""
+hide A
+then show N+G
+
+> The owner turns the sign. A push throws only the small sign out of the cache.
+quote that write triggers an immediate pub/sub invalidation of the Status Cache entry
+send O D "closed"
+then set D "closed"
+paint H red
+then send D G "drop it" gold
+then dim G
+
+> The next search has no sign in the cache, so it reads the store: closed.
+quote statusCache.invalidate(businessId); // next read recomputes from statusStore
+send u G "search"
+then send G D "sign?"
+then send D G "closed" red
+then show G
+set G[0] "closed"
+paint G[0] red
+then send G u "" red
+
+> Go back. The push gets lost this time, so the cache still says open.
+quote a short TTL as a safety net
+set D "open"
+paint H teal
+set G[0] "open"
+paint G[0] green
+show b
+then send O D "closed"
+then set D "closed"
+paint H red
+then send D G "drop it" gold lost
+
+> The sign still dies by itself at 45 s. The next search reads closed.
+quote return now >= expiresAtEpochSeconds
+fill b 1
+set b "45 of 45 s"
+then dim G
+then send u G "search"
+then send G D "sign?"
+then send D G "closed" red
+then show G
+set G[0] "closed"
+paint G[0] red
+then send G u "" red
+set r "sign: 45 s and a push, name: hours"
+set r2 "one card for 1 hour: a locked door"
+paint r green
+paint r2 red

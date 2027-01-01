@@ -47,6 +47,8 @@ Hybrid, not pure ML-KEM, is the default for two independent reasons:
 
 Either component failing alone leaves the other standing; both would need to fail for the session to be compromised.
 
+<!-- clip both-locks-must-break -->
+
 ### 4.2 ECH's outer/inner ClientHello split
 
 ECH, standardized as **RFC 9849** (Proposed Standard, published March 2026), splits the ClientHello into two: a `ClientHelloOuter` sent in the clear, containing an innocuous, often-shared placeholder hostname (frequently the CDN's own name, e.g. `cloudflare-ech.com`), and an encrypted extension inside it carrying the real `ClientHelloInner` — the actual hostname, ALPN offer, and everything else a normal ClientHello would expose. The server decrypts the inner ClientHello using a key it published in DNS and processes the real request; a passive on-path observer sees only the outer placeholder.
@@ -56,6 +58,8 @@ ECH, standardized as **RFC 9849** (Proposed Standard, published March 2026), spl
 RFC 9000 (the base QUIC transport spec) already gives every QUIC connection **connection IDs** that decouple a connection's identity from any one 4-tuple (source IP, source port, destination IP, destination port) — this is what lets a phone's QUIC connection survive switching from Wi-Fi to cellular mid-download, covered in [UDP & QUIC §7](../udp_and_quic/udp_and_quic.md). That is **path migration**: one active path at a time, with the option to switch.
 
 **Multipath** is a different, larger claim: using two (or more) paths **simultaneously** for the same connection, each with its own congestion-control state, so a phone could stream over Wi-Fi and cellular at once rather than choosing one. This is specified in **RFC 10069**, "Managing Multiple Paths for a QUIC Connection" (Proposed Standard, November 2026). It adds explicit path identifiers, and endpoints signal support with the `initial_max_path_id` transport parameter, so both sides must implement the extension before a second path can carry data. The RFC does not specify how a sender schedules packets across paths; that choice stays with each implementation. Describe migration (in RFC 9000, works with any QUIC stack) and multipath (RFC 10069, needs the extension on both endpoints) as two different features with different support levels.
+
+<!-- clip two-roads-at-the-same-time -->
 
 ### 4.4 Why post-quantum signatures are a separate, harder problem than post-quantum key exchange
 

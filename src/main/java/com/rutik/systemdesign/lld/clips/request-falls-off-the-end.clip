@@ -1,0 +1,62 @@
+# Chain of responsibility: a request that no handler takes
+writer lld-z1
+page lld/behavioral/chain_of_responsibility/chain_of_responsibility.md
+stage 3.6 36 10
+a gear 0.9,8.5 blue h=32 "users" ""
+b gear 1.85,8.5 blue h=32 "orders" ""
+c gear 2.8,8.5 blue h=32 "files" ""
+d gear 3.7,8.5 green hidden h=32 "catch-all" ""
+e text 3.75,8.5 "end"
+u user 1.85,27.5 teal h=34 "caller" ""
+k clock 2.8,27.5 gold hidden h=34 beside "waits" ""
+r text 2.3,34.5 ""
+w text 2.9,23 ""
+example 200 404 the answer codes of this drawing
+
+> Three handlers stand in a row. Each takes what it knows, or passes it on.
+quote Each handler is asked in turn whether it can process the request
+link a b "" plain
+then link b c "" plain
+
+> "GET /orders" comes in. The second handler knows it and answers.
+quote a "no" forwards to the next link
+set w "GET /orders"
+send u a ""
+then send a b "" blue
+then send b u "200" green
+
+> "GET /zoo" comes in. No handler knows it, and the last one passes it on too.
+quote The main risk is a request falling off the end of the chain unhandled without a default handler
+set w "GET /zoo"
+send u a ""
+then send a b "" blue
+then send b c "" blue
+then send c e "" red lost
+then paint e red
+
+> It falls off the end. The caller gets no answer and no error.
+quote the request silently falls off the end of the chain and nothing responds
+show k
+then set r "a hung client"
+paint r red
+
+> Start again. One fix: a last handler that takes everything.
+quote always terminate the chain with a catch-all/default handler
+hide k
+set r ""
+paint r grey
+paint e grey
+hide e
+then show d
+then link c d "" plain
+
+> The same request now stops there, and the caller gets a clear 404.
+quote a `NotFoundHandler` that responds 404
+set w "GET /zoo"
+send u a ""
+then send a b "" blue
+then send b c "" blue
+then send c d "" blue
+then send d u "404" green
+then set r "every chain needs an end that answers"
+paint r green

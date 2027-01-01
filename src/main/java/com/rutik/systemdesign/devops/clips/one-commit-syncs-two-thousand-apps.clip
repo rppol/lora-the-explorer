@@ -1,0 +1,82 @@
+# Why did an urgent patch wait 35 minutes in Argo CD?
+writer devops-z3
+page devops/case_studies/design_kubernetes_platform.md
+stage 3.6 46 10
+g value 0.9,9 gold "commit"
+R value 2.3,4 blue "root app"
+a cells 2.3,13 blue "_ _ _ _ _ _ _ _" side=34 tall=26 "2,000 apps (8 drawn)"
+Q cells 2.3,24 grey "_ _ _ _ _ _ _ _ _" side=32 tall=28 "line at the repo server"
+s server 2.3,33 purple h=30 "repo server"
+s2 server 3.4,33 purple hidden h=30 "server 2"
+p value 3.6,33 red hidden "fix"
+c text 2.3,43 ""
+lg text 0.6,45 left "orange: waits, green: served, red: urgent"
+example 8 each drawn app stands for about 250 of them
+math 2000 / 8 = 250
+example 1 2 the two regions
+
+> One root app watches many apps. One repo server prepares files for all.
+quote With 50 clusters and app-of-apps
+send R a
+expect 8 a blue
+
+> One commit changes the root, and about 2,000 apps ask at the same moment.
+quote a single root-app change triggered a simultaneous reconcile across all clusters and ~2,000 Applications
+send g R
+then send R a
+then paint a orange
+paint Q[0..7] orange
+
+> The server works on a few. The line behind it stays long.
+quote saturating the Argo CD repo-server
+send Q[0] s
+then paint Q[0] grey
+paint a[0] green
+then send Q[1] s
+then paint Q[1] grey
+paint a[1] green
+set c "2 of 8 served"
+
+> A security fix comes. It goes to the end of the line: up to 35 minutes.
+quote syncs queued for 35 minutes, delaying an urgent security patch
+set c ""
+show p
+then move p Q[8]
+then set c "the fix waits: 35 minutes"
+expect 6 Q orange
+
+> Start again. One fix: one Argo CD per region, and apps in small groups.
+quote shard Argo CD by region
+hide p
+paint a blue
+paint Q grey
+set c ""
+move s 1.3,33
+then name s "server 1"
+show s2
+then set c "apps wake in groups of 2"
+
+> The same commit wakes one group after the other. The line stays short.
+quote stagger ApplicationSet rollouts
+send g R
+then paint a[0..1]+Q[0..1] orange
+then paint a[0..1] green
+paint Q[0..1] grey
+then paint a[2..3]+Q[0..1] orange
+then paint a[2..3] green
+paint Q[0..1] grey
+then paint a[4..5]+Q[0..1] orange
+set c "2 wait, not 8"
+
+> The fix comes now and is through soon.
+quote delaying an urgent security patch
+move p 1.3,40
+then show p
+then send p s red
+then paint p green
+then paint a[4..5] green
+paint Q[0..1] grey
+then paint a[6..7] orange
+then paint a[6..7] green
+set c "before: 35 minutes in line"
+expect 8 a green

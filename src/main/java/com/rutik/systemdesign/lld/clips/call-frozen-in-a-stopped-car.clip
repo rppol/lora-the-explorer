@@ -1,0 +1,56 @@
+# Elevator emergency stop: a floor call stays stuck in the halted car
+writer lld-z6
+page lld/system_design_problems/ElevatorSystem.md
+stage 3.6 46 10
+f8 text 0.72,5.5 "8"
+f4 text 0.72,17.5 "4"
+f1 text 0.72,27.5 "1"
+p user 2.32,5.1 grey h=34 "waiting on 8"
+c1 value 1.5,27.5 blue "car 1"
+c2 value 3.12,27.5 teal "car 2"
+l1 cells 1.22,34.3 grey "_" side=48 tall=26 below "stops of car 1"
+l2 cells 3.4,34.3 grey "_" side=48 tall=26 below "stops of car 2"
+q value l1[0] gold hidden "8"
+D server 2.3,39.5 purple h=34 "dispatcher" ""
+s1 text 1.5,22 ""
+n text 2.3,44.7 ""
+example 1 2 car numbers, as in car 1 and car 2
+example 1 4 8 floors chosen for this one example
+
+> Somebody on floor 8 waits. Car 1 has 8 in its list of stops and goes up.
+quote `MAINTENANCE` stops the elevator and leaves its pending stops queued
+show q
+then move c1 1.5,22.5
+
+> At floor 4 an emergency stop hits car 1. It goes to MAINTENANCE and halts.
+quote MOVING --> MAINTENANCE : emergencyStop()
+move c1 1.5,17.5
+then paint c1 red
+set s1 "MAINTENANCE"
+paint s1 red
+
+> The dispatcher skips car 1, and car 2 has no stops. Floor 8 stays frozen.
+quote the queue is frozen, not served
+quote in MAINTENANCE, skipped
+set n "car 1: skipped"
+then send D c2 "step"
+then send c2 D "no stops"
+
+> Start again: one fix. A halted car hands its floor call back to the dispatcher.
+quote leaves its pending stops queued
+set n ""
+move q 2.3,34.5
+then set n "floor call 8 is back"
+
+> The dispatcher gives floor 8 to car 2, which is free.
+quote Assign to the available elevator with fewest pending stops
+set n ""
+move q l2[0]
+then paint c2 green
+
+> Car 2 goes up to floor 8 and takes the person.
+quote Assign to the available elevator with fewest pending stops
+move c2 3.12,5.1
+then hide p
+set n "one fix: car 2 serves floor 8"
+hide q

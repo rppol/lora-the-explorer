@@ -441,6 +441,8 @@ A: Leaves are pure functions of the candidate, so tests are one-liners: `inactiv
 
 A: In Java, `!"EU".equals(region)` is true when `region` is `null`. In SQL, `NOT (region = 'EU')` is UNKNOWN for a NULL region, and the row is excluded. A `not()` composite therefore gives different answers in memory and in the database for rows with nulls. Make leaves null-explicit, for example `cb.or(cb.isNull(root.get("region")), cb.notEqual(root.get("region"), "EU"))`, and include null rows in the contract-test fixtures.
 
+<!-- clip not-drops-the-null-row -->
+
 **Q: When is a specification tree the wrong tool for a query?**
 **Short:** When the query needs aggregates, grouping, window functions or a hand-tuned plan, since boolean composition of row predicates cannot express them.
 

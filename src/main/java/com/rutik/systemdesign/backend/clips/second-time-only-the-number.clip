@@ -1,0 +1,67 @@
+# HPACK: the second request sends only the place in a list
+writer backend-z3
+page backend/http_protocols/http_protocols.md
+stage 3.6 44 10
+C phone 1.3,6 blue h=38 "client" ""
+S server 3.3,6 purple h=38 "server" ""
+a cells 1.3,23 grey "_|_" side=140 tall=24 below "client's list"
+b cells 3.3,23 grey "_|_" side=140 tall=24 below "server's list"
+t text 2.3,34 "places 1 to 61 are fixed for all"
+r text 2.3,39 ""
+example 62 63 the first places after the 61 fixed ones
+math 61 + 1 = 62
+math 61 + 2 = 63
+
+> Client and server each keep a list of headers. Both lists start empty.
+quote Dynamic table
+quote 61 predefined pairs
+expect 4 a+b grey
+
+> Request 1 carries the long login line in full.
+quote sent in full on request 1 and added to the table
+send C S "login line, in full" blue
+
+> Both write it down. It gets place 62, the first free one after the 61.
+quote added to the table
+set a[0,0] "62: login line"
+set b[0,0] "62: login line"
+paint a[0,0]+b[0,0] gold
+
+> Request 2 sends only the place: 62.
+quote referenced by an index of one or two bytes on every request after
+send C S "62" gold
+
+> The server looks at place 62 and has the full line again.
+quote Dynamic table
+send S b[0,0] "62?" gold
+then send b[0,0] S "login" gold
+then set r "server has the whole header"
+
+> A new header comes. It takes place 62, and the login line moves to 63.
+quote store new values
+set r ""
+send C S "new header" blue
+then set a[1,0] "63: login line"
+set b[1,0] "63: login line"
+set a[0,0] "62: new header"
+set b[0,0] "62: new header"
+paint a[1,0]+b[1,0] gold
+paint a[0,0]+b[0,0] blue
+
+> A new connection starts with empty lists, so the full line goes out again.
+quote sent in full on request 1
+set a[0,0] ""
+set b[0,0] ""
+set a[1,0] ""
+set b[1,0] ""
+paint a[0,0]+a[1,0]+b[0,0]+b[1,0] grey
+then send C S "login line, in full" blue
+then set a[0,0] "62: login line"
+set b[0,0] "62: login line"
+paint a[0,0]+b[0,0] gold
+
+> On one connection a repeated header costs a number, not its whole text.
+quote a header set that is entirely repeated and fully indexed
+quote 400-800 down to 30-50
+set r "best case: 400 to 800 bytes become 30 to 50"
+paint r green

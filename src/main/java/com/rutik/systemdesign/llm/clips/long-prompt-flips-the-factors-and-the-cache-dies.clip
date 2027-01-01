@@ -1,0 +1,48 @@
+# LongRoPE: a long prompt switches factors and drops cache
+writer llm-z14
+page llm/foundations_and_architecture/positional_encoding.md
+stage 3.6 4.5 100
+example 8 tokens drawn, six of them up to the trained length
+h text 2.3,0.8 "tokens of one chat"
+t cells 2.3,1.5 grey "_ _ _ _ _ _ _ _" side=36 tall=30
+lim mark t[5] grey "trained length"
+k cells 2.3,2.9 grey "_ _ _ _ _ _ _ _" side=36 tall=30 "saved keys"
+F value 2.3,3.7 gold "short rule"
+m text 2.3,4.45 ""
+n text 2.3,4.85 "gold: short rule, purple: long rule"
+
+> Each token is turned by an angle from its place. There are two sets of factors.
+quote ships `short_factor` and `long_factor` alongside `original_max_position_embeddings`
+set F "short rule"
+set m "one for short texts, one for long ones"
+
+> A short chat uses the short factors, and its keys are saved.
+quote HuggingFace picks `long_factor` only when the sequence exceeds
+set m ""
+paint t[0..3] blue
+then paint k[0..3] gold
+
+> New turns come. Each uses the saved keys, so only the new token is computed.
+quote a cached prefix built under `short_factor`
+paint t[4] blue
+then paint k[4] gold
+then paint t[5] blue
+then paint k[5] gold
+
+> The chat grows past the trained length. Now the long factors count.
+quote switches between them at runtime on whether the current sequence exceeds the original trained
+paint t[6] blue
+set F "long rule"
+paint F purple
+
+> The new key follows the long rule. The saved ones were turned the old way.
+quote the cached keys were rotated with the wrong frequencies
+paint k[6] purple
+then paint k[0..5] red
+set m "red: these no longer fit"
+
+> All saved keys are dropped, and the whole chat is computed again.
+quote is not reusable once the sequence crosses the threshold
+paint k[0..6] grey
+then paint k[0..6] purple
+set m "computed again: every token"

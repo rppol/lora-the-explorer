@@ -524,6 +524,8 @@ WebSocket delivery protocol:
 
 ### 4.5a STT→MT→TTS WebSocket Pipeline (Voice Mode)
 
+<!-- clip stages-overlap-instead-of-queueing -->
+
 For voice-enabled translation (video calls, voice messages), the pipeline extends to STT then
 TTS — see [Voice Agents](../voice_agents/voice_agents.md) for the full voice stack, and
 [Streaming at Scale](./cross_cutting/streaming_at_scale.md) for the WebSocket infra.

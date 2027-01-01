@@ -456,6 +456,8 @@ void counterIsThreadSafe() throws InterruptedException {
 }
 ```
 
+<!-- clip start-gate-releases-all-threads -->
+
 ### Async Assertions with Awaitility
 
 Code that finishes its work on another thread (a message listener, an `@Async` handler, a cache refresh) cannot be asserted right after the trigger call. The common wrong fix is a fixed sleep:
@@ -767,6 +769,8 @@ A developer wrote a test that verified `verify(cache).put(any(), any())` to chec
 A developer used `@Spy List<String> spy = new ArrayList<>()` and wrote `when(spy.size()).thenReturn(99)`. The `when(spy.size())` call invokes the REAL `size()` method on the spy first — which returned 0 (fine in this case). But for a spy wrapping a service that calls a database in its real method: `when(spy.realMethod()).thenReturn(...)` would invoke the real method, causing a database call or NPE in the test. **Fix**: Always use `doReturn(99).when(spy).size()` for spies — this does NOT invoke the real method.
 
 Mockito does not pass calls on to the object that you give to `spy()`: the spy is a copy of the real instance, so a later change to the original does not show in the spy.
+
+<!-- clip stubbing-a-spy-runs-the-real-method -->
 
 ### War Story 4: Concurrent test with data race between test threads
 A team tested a concurrent queue by creating threads in `@Test`, having them `add` to the queue, and asserting size at the end. They forgot to `join()` the threads before asserting. The assertion ran before all threads finished. Intermittently failing test. **Fix**: Use `CountDownLatch` to synchronize test threads; always `latch.await()` before asserting on shared state.

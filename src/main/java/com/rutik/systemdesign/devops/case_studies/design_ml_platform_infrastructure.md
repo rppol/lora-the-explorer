@@ -775,6 +775,8 @@ Symptom: GPU-hours or spend alert spikes. Diagnosis: a buggy job or HPA creating
 
 **War story 7 — A cleanup job deleted the model in production.** A storage-cost script deleted registered model versions older than 90 days. One was still the version serving a tier-1 endpoint, because that model had not been retrained in four months; the next Pod restart failed to fetch its artifact and the endpoint fell back to its last two warm replicas for six hours until the artifact was restored from S3 versioning. Fix: retention keeps every version referenced by an alias or by a deployed `InferenceService`, S3 versioning stays on for the artifact bucket, and deletion runs as a dry-run report for a week before acting. *Lesson: "old" is not "unused"; derive retention from references, not age.*
 
+<!-- clip age-cleanup-deletes-the-serving-model -->
+
 **War story 8 — A memoized step served stale features for two weeks.** The preprocess step's memoization key was the dataset URI only. A bug fix to the feature code shipped, but every training run on the existing snapshot hit the cache and trained on the old features; offline metrics looked fine because the eval set came from the same cached output. Fix: the key includes the prep image digest (§4.9), and a pipeline lint rejects memoized templates whose key does not reference the image or code version. *Lesson: a cache key that omits the code version turns a bug fix into a silent no-op.*
 
 ---

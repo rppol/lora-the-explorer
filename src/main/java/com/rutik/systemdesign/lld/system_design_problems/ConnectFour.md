@@ -204,6 +204,8 @@ worst case per move: 4 directions x 2 walks x 3 cells = 24 cell reads, for any b
 
 The broken version walks only the `+` direction. The demo in [`ConnectFour.java`](ConnectFour.java) drops red discs into columns 0, 1 and 3, then into column 2. The last disc completes `0-1-2-3` from the inside. Walking right from column 2 finds one disc (column 3), so the one-way check sees a run of 2 and reports no win. The both-way check adds the two discs to the left and reports a run of 4.
 
+<!-- clip disc-fills-the-gap -->
+
 ```mermaid
 flowchart LR
     classDef io      fill:#61afef,stroke:#2e86c1,color:#1a1a1a,font-weight:bold
@@ -553,6 +555,8 @@ Each check reads state and none writes it, so a failure leaves the board, the tu
 
 After the first move lands, the turn flips. If the second request carries only a column, `play()` sees a valid move for the opponent and places it, so one human made two moves for two colours. `synchronized` does not help, because it only orders the calls. The fix is optimistic concurrency: the client sends the move number it saw (`nextMoveNumber()` when it rendered the board), and `play()` rejects any request whose number is not the current one. The same check becomes `WHERE version = ?` in a database.
 
+<!-- clip double-click-plays-for-the-opponent -->
+
 **Q: How would you persist a game in progress, and why store moves instead of the grid?**
 **Short:** Store the ordered column list; replaying it rebuilds the board exactly and also gives undo, history and spectating.
 
@@ -577,6 +581,8 @@ James Dow Allen announced a solution on 1 October 1988 and Victor Allis announce
 **Short:** One 64-bit word per player with 7 bits per column; a win test is 8 shifts and ANDs, which pays off inside a search.
 
 Bit `col * 7 + row` marks a disc, and row 6 of each column is an always-empty sentinel so a shift by 1 never joins the top of one column to the bottom of the next. For a direction step d (1 vertical, 7 horizontal, 6 and 8 diagonal), `m = b & (b >> d)` marks pairs and `m & (m >> 2d)` marks fours. A position is two `long`s, which makes transposition tables cheap. It is worth it for a solver that evaluates millions of positions; for a playable game the array board is easier to read and to change.
+
+<!-- clip shift-and-find-four -->
 
 **Q: How do you test the win check properly?**
 **Short:** Cover all four directions, both ends and both middle positions of a line, the board edges, and cross-check against a second implementation.

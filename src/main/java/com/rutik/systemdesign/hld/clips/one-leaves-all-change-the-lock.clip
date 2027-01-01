@@ -1,0 +1,83 @@
+# Group chat keys: one member leaves, all others make a new key
+writer hld-z8
+page hld/case_studies/design_whatsapp.md
+stage 3.6 46 10
+A user 1.2,11 blue h=32 "Ana" ""
+B user 3.4,11 blue h=32 "Ben" ""
+C user 1.2,24 blue h=32 "Cleo" ""
+D user 3.4,24 blue h=32 "Dan" ""
+ka cells 1.2,4.5 teal "B C D" side=30 tall=24 "keys of others"
+kb cells 3.4,4.5 teal "A C D" side=30 tall=24 "keys of others"
+kc cells 1.2,31.5 teal "A B D" side=30 tall=24 "keys of others"
+kd cells 3.4,31.5 teal "A B C" side=30 tall=24 "keys of others"
+n value 2.3,36 gold "key sends: 0"
+r text 2.3,40 ""
+r2 text 2.3,43.5 ""
+example 4 3 2 0 1 5 6 members and sends of this drawing
+
+> 4 members. Each holds the sender keys of the other 3, to open what they send.
+quote every existing member sends Alice (encrypted point-to-point) their current sender key
+expect 12 ka+kb+kc+kd teal
+
+> Ana locks a message once with her key, and all 3 others can open it.
+quote each member encrypts once with their own sender key
+send A B "locked" teal
+send A C "locked" teal
+send A D "locked" teal
+
+> Dan leaves the group, but he still holds the 3 keys of the others.
+quote when a member is *removed*
+dim D
+set D "left"
+paint kd[0..2] red
+expect 3 kd red
+
+> If a later message reached him, he could still open it.
+quote so the removed member can no longer decrypt future messages
+send A D "locked" red
+set r "old keys still open new messages"
+paint r red
+
+> So each of the 3 who stay makes a new key (gold).
+quote every remaining member must rotate their sender key
+set r ""
+paint A+B+C gold
+
+> Each sends it to the 2 others: 3 times 2 is 6 sends, one by one.
+quote re-distribute the new key to every other remaining member
+math 3 * 2 = 6
+send A B "new" gold
+then paint kb[0] gold
+set n "key sends: 1"
+then send A C "new" gold
+then paint kc[0] gold
+set n "key sends: 2"
+then send B A "new" gold
+then paint ka[0] gold
+set n "key sends: 3"
+then send B C "new" gold
+then paint kc[1] gold
+set n "key sends: 4"
+then send C A "new" gold
+then paint ka[1] gold
+set n "key sends: 5"
+then send C B "new" gold
+then paint kb[1] gold
+set n "key sends: 6"
+paint A+B+C blue
+expect 6 ka+kb+kc gold
+
+> Now the keys that Dan holds open nothing new.
+quote so the removed member can no longer decrypt future messages
+send A D "new lock" gold
+then paint kd[0..2] grey
+set r "Dan's old keys are useless"
+paint r green
+
+> With 1,024 members, one removal means 1,023 times 1,022: 1,045,506 sends.
+quote O(N²) cost on removal — expensive for large groups, which is why removals are batched
+quote x-axis "Group size (members)" [10, 100, 500, 1024]
+math 1023 * 1022 = 1045506
+set r "4 members: 6 sends"
+paint r gold
+set r2 "1,024 members: 1,045,506 sends"

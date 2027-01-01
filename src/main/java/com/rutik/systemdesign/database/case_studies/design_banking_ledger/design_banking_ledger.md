@@ -363,6 +363,8 @@ CREATE TRIGGER ledger_entries_immutable
 -- Triggers on a partitioned parent propagate to every partition, existing and future.
 ```
 
+<!-- clip wrong-entry-stays-and-is-turned-back -->
+
 Corrections never edit history: post a reversing entry with the same `transaction_id` and the
 opposite sign, so the audit trail shows both the error and its remedy. `TRUNCATE` is revoked
 separately because it is not a `DELETE` and the row trigger never sees it — a `BEFORE TRUNCATE ...
@@ -469,6 +471,8 @@ RETURNS DECIMAL(19, 4) AS $$
       AND currency = p_currency;
 $$ LANGUAGE SQL STABLE;
 ```
+
+<!-- clip balance-starts-at-the-last-checkpoint -->
 
 **What this costs, concretely.** The `idx_ledger_account_date` index makes this an index scan, not
 a sequential scan — but it is still `O(n)` in the number of entries for that account, because

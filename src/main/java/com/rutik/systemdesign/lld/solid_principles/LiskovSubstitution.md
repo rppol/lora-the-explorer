@@ -129,6 +129,8 @@ Tracing the exact call from the code above: `rect` answers `getHeight()` differe
 
 **The lesson:** The mathematical "is-a" relationship (a square is a rectangle) does not imply a valid behavioral subtype relationship. In OOP, "is-a" must be behavioral, not just definitional.
 
+<!-- clip square-changes-the-height-too -->
+
 ### LSP-Compliant Solution
 
 ```java
@@ -351,6 +353,8 @@ public void processData(SortedDataProvider provider, int targetValue) {
     int idx = Collections.binarySearch(data, targetValue);
 }
 ```
+
+<!-- clip search-misses-in-a-list-left-unsorted -->
 
 ---
 

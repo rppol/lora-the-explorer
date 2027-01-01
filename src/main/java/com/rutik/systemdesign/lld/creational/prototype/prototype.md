@@ -189,6 +189,8 @@ Deep:       [ name="Enemy" | health=100 | config ──────────>
 
 5. **Circular references in deep clone**: Object A → Object B → Object A. A naive deep clone recurses infinitely. Use an `IdentityHashMap` to track already-cloned objects.
 
+<!-- clip copy-goes-into-the-book-first -->
+
 6. **Not implementing `clone()` in every subclass**: If a subclass adds a mutable field and forgets to override `clone()`, the base class `clone()` runs. The result still has the correct runtime type and the field is still populated — `Object.clone()` allocates an object of the runtime class and copies every field — but the new field is copied *by reference*, so original and clone silently share it.
 
 ---

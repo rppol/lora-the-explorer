@@ -1,0 +1,59 @@
+# Prepaid at 72% off: when does it pay off?
+writer devops-z5
+page devops/cloud_cost_optimization_finops/cloud_cost_optimization_finops.md
+stage 3.6 42 10
+P plot 2.2,15 w=280 h=220 x=0..36 y=0..40 tick=12 "months" "cost"
+flat curve P gold hidden "0,10.1 36,10.1"
+m1 curve P blue hidden "0,0 8,8"
+m2 curve P blue hidden "8,8 10.1,10.1"
+m3 curve P blue hidden "10.1,10.1 36,36"
+d dot P:0,0 blue hidden
+x mark P:10.1,10.1 green hidden "10.1"
+c text 2.3,33 ""
+s text 2.3,36 ""
+o text 2.3,38.5 ""
+lg text 0.6,40.5 left "gold: paid up front, blue: paid month by month"
+example 10.1 cost counted in months of On-Demand
+example 1 one unit of cost is one month of On-Demand
+example 36 months in the term
+example 40 the top of the cost axis
+example 8 months after which the team changes its design
+math 0.28 * 36 = 10.08
+math 36 - 10 = 26
+
+> You can pay On-Demand month by month, or commit for 3 years at 72% off.
+quote 3-yr RI, 72% off   0.72   36 mo
+set c "1 unit = 1 month of On-Demand"
+
+> The discounted term costs 10.1 units. Think of it as paid on day one.
+quote 0.28 x 36 = 10.1
+set c ""
+trace flat
+then set s "prepaid: 10.1"
+
+> On-Demand starts at zero and grows by one unit each month.
+quote breaks even at month 10.1 of a 36-month term
+show d
+trace m1
+then follow d m1
+
+> At month 8 the design changes. On-Demand paid 8, the commitment cost 10.1.
+quote cancel or refactor at month 8 and you have paid more than you consumed
+set c "stop at month 8: 8 < 10.1"
+set s "prepaid lost money"
+
+> Go back, and go on. At month 10.1 the two lines cross: the break-even.
+quote breaks even at month 10.1
+set c ""
+set s ""
+trace m2
+then follow d m2
+then show x
+
+> From there to month 36, about 26 months, each month is a gain.
+quote after that, roughly 26 months run effectively free
+trace m3
+then follow d m3
+then set c "36 paid On-Demand, 10.1 prepaid"
+then set s "about 26 months of gain"
+set o "it pays off only if you stay past 10.1"

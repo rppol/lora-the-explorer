@@ -60,6 +60,8 @@ public class Child extends Base {
 // If Base.doA() stops calling doB(), Child silently breaks.
 ```
 
+<!-- clip base-stops-calling-the-override -->
+
 #### 2. Deep Hierarchies
 
 After 3-4 levels of inheritance, understanding what a class actually does requires tracing the entire hierarchy. Debugging becomes an exercise in class archaeology.

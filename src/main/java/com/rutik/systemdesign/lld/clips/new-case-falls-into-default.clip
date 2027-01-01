@@ -1,0 +1,74 @@
+# A default branch hides a new type from the compiler
+writer lld-z4
+page lld/pattern_comparisons/Visitor_vs_PatternMatching.md
+stage 3.6 47 10
+bt text 2.3,13 ""
+th text 2.3,2 "sealed interface Expr: the types"
+L cells 1.15,7 blue "Literal" side=90 tall=32
+A cells 2.3,7 blue "Add" side=90 tall=32
+M cells 3.45,7 orange hidden "Multiply" side=90 tall=32
+sh text 2.3,24.5 "switch (expr)"
+sl cells 1.15,31 grey "_" side=90 tall=34 "case Literal"
+sa cells 2.3,31 grey "_" side=90 tall=34 "case Add"
+sm cells 3.45,31 grey hidden "_" side=90 tall=34 "case Multiply"
+df cells 2.3,39 purple "_" side=200 tall=34 "default: throws"
+bd cells 2.3,17 grey "_" side=220 tall=34 "compiler"
+n text 2.3,45.5 ""
+o1 value L blue hidden "Literal"
+o2 value A blue hidden "Add"
+o3 value M orange hidden "Multiply"
+
+> A switch with a case for Literal and for Add, and a default for the rest.
+quote sealed interface Expr permits Literal, Add, Multiply {}
+quote default -> throw new IllegalStateException("unreachable"); // compiles, hides the bug
+
+> When the program runs, each object drops into its own case.
+quote case Literal(int value)         -> value;
+show o1+o2
+then move o1 sl
+move o2 sa
+then paint sl+sa green
+
+> A third type, Multiply, joins. The code still builds: default covers it.
+quote record Multiply(Expr left, Expr right) implements Expr {} // added later
+hide o1+o2
+paint sl+sa grey
+then show M
+then send M bt "check" orange
+then set bd "build passes"
+paint bd green
+
+> At run time a Multiply fits no case and falls into default: an error.
+quote Multiply silently falls into "unreachable" at runtime — the compiler said nothing.
+show o3
+then move o3 df
+then paint df red
+set n "the user gets the error"
+
+> Start again with no default. The compiler checks all three types.
+quote FIX: remove the default. The compiler now refuses to compile until Multiply is handled.
+hide o3+df
+set n ""
+set bd "compiler"
+paint bd grey
+then send L bd "check" blue
+send A bd "" blue
+send M bd "" orange
+
+> No case takes Multiply, so the build stops before any user can be hit.
+quote The compiler now refuses to compile until Multiply is handled.
+set bd "build fails: Multiply"
+paint bd red
+
+> You add the third case. The build passes, and Multiply lands in its case.
+quote case Multiply(Expr l, Expr r)   -> eval(l) * eval(r); // compiler forced this
+show sm
+set bd "compiler"
+paint bd grey
+then send M bt "check" orange
+then set bd "build passes"
+paint bd green
+then show o3
+then move o3 sm
+then paint sm green
+set n "no default: the compiler finds it"

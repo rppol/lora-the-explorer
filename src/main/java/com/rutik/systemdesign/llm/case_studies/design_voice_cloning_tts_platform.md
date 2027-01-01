@@ -180,6 +180,8 @@ See also: [Streaming at Scale](./cross_cutting/streaming_at_scale.md) for the We
 
 ### 4.1 Streaming TTS with Sub-200 ms TTFB
 
+<!-- clip next-sentence-is-made-while-this-one-plays -->
+
 The core engineering challenge: autoregressive TTS models generate audio tokens sequentially (left-to-right across time). Waiting for the complete audio before streaming produces 2-8 s latency on a 35 s response — an order of magnitude past the 200 ms SLA.
 
 ```python

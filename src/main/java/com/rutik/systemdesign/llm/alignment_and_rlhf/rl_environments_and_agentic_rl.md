@@ -331,6 +331,8 @@ A 10x slower environment step does not cost 10x on wall-clock — the fixed gene
 
 **The one caveat that softens this arithmetic in practice**: a continuous-batching rollout engine (vLLM, SGLang) can decode tokens for *other* rollouts while one rollout's environment step is in flight, so the GPU is not necessarily idle in the wall-clock sense the table above assumes — it can be busy on a different sequence. The arithmetic above holds exactly when sandbox/tool concurrency, not GPU capacity, is the binding constraint, which is the common case: a rollout batch of 2,048 running against 256 parallel sandbox instances has 8x more in-flight rollouts than sandboxes, so the GPU genuinely runs out of ready-to-decode sequences once enough of them are simultaneously blocked on a slow environment step. Raising sandbox concurrency to match GPU capacity is therefore an alternative lever to lowering environment-step latency itself — both attack the same bottleneck, and a production system usually needs both.
 
+<!-- clip gpu-runs-out-of-work-while-sandboxes-run -->
+
 ### 6.8 Determinism and reproducibility checklist
 
 Before trusting a training run's reward curve, an environment should pass a short self-audit: (1) run the same task through the verifier twice with the same trace and confirm identical reward — catches an unseeded random draw inside the scoring path; (2) run the same taskset's `load()` twice and confirm every task's `key` is stable — catches the run-local-field trap in §6.3/§10.3; (3) execute a known-good gold trajectory and confirm it scores at or near the maximum reward — a taskset whose own reference solution fails its own verifier is not ready to train against; (4) execute a known-bad trajectory (an empty response, a syntactically invalid tool call) and confirm it scores at the minimum — a verifier that silently gives partial credit to garbage input is a hacking surface waiting to be found. All four are cheap, run in seconds, and catch the majority of environment bugs before they cost a single GPU-hour.
@@ -498,6 +500,8 @@ class RefundTask(vf.Task[RefundData]):
 ```
 
 The general lesson: **grade the world's resulting state, never the trace's self-report that an action happened.** A trace is exactly what an optimizing policy will learn to shape.
+
+<!-- clip reward-for-the-call-not-the-outcome -->
 
 ### 10.2 Nondeterminism poisons the group baseline
 

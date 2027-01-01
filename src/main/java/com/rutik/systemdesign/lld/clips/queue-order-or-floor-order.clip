@@ -1,0 +1,95 @@
+# Elevator stops: button order or floor order
+writer lld-z5
+page lld/system_design_problems/ElevatorSystem.md
+stage 3.6 44 10
+L cells 1.4,18 grey "_|_|_|_|_|_" side=50 tall=30 "shaft"
+g6 text 0.65,9.5 "6"
+g5 text 0.65,12.9 "5"
+g4 text 0.65,16.3 "4"
+g3 text 0.65,19.7 "3"
+g2 text 0.65,23.1 "2"
+g1 text 0.65,26.5 "1"
+rd user 2.9,23 purple h=28 "rider" ""
+car value L[5] blue "car"
+q cells 2.9,12 purple "_ _ _" side=46 tall=34 "stops"
+x text 2.9,29 ""
+tr text 2.9,32.5 "floors driven: 0"
+n text 2.3,38 ""
+example 1 2 3 4 5 6 floors and presses of a sample ride
+example 0 nothing driven yet
+example 7 8 floors counted while the car moves
+math 5 + 4 + 1 = 10
+math 1 + 1 + 3 = 5
+math 5 + 4 = 9
+
+> Inside a car on floor 1, somebody presses 6, then 2, then 3.
+quote Stops are therefore visited in floor order rather than arrival order
+send rd q[0] "6" purple
+then set q[0] "6"
+then send rd q[1] "2" purple
+then set q[1] "2"
+then send rd q[2] "3" purple
+then set q[2] "3"
+
+> In press order the car drives up to 6, then down to 2, then up to 3.
+quote avoiding needless direction reversals
+then move car L[4]
+set tr "floors driven: 1"
+then move car L[3]
+set tr "floors driven: 2"
+then move car L[2]
+set tr "floors driven: 3"
+then move car L[1]
+set tr "floors driven: 4"
+then move car L[0]
+set tr "floors driven: 5"
+set q[0] ""
+then move car L[1]
+set tr "floors driven: 6"
+then move car L[2]
+set tr "floors driven: 7"
+then move car L[3]
+set tr "floors driven: 8"
+then move car L[4]
+set tr "floors driven: 9"
+set q[1] ""
+then move car L[3]
+set tr "floors driven: 10"
+set q[2] ""
+
+> Start again. The stops go into a sorted set: 2, 3, 6.
+quote `TreeSet<Integer>`
+set tr "press order took: 10 floors"
+move car L[5]
+set q[0] "2"
+set q[1] "3"
+set q[2] "6"
+
+> Now the car only goes up and stops at 2, 3 and 6: five floors in all.
+quote Stops are therefore visited in floor order rather than arrival order
+move car L[4]
+then set q[0] ""
+set x "floors driven: 1"
+then move car L[3]
+then set q[1] ""
+set x "floors driven: 2"
+then move car L[2]
+set x "floors driven: 3"
+then move car L[1]
+set x "floors driven: 4"
+then move car L[0]
+then set q[2] ""
+set x "floor order took: 5 floors"
+
+> Go back to floor 3. A press on 4 slots in before 6.
+quote `ceiling(currentFloor + 1)` or `floor(currentFloor - 1)` finds the next stop
+move car L[3]
+set q[0] "6"
+then send rd q[0] "" purple
+then set q[0] "4"
+set q[1] "6"
+
+> A second press on 6 changes nothing: a set holds each floor once.
+quote and a second press of the same floor adds nothing
+send rd q[1] "6" purple
+then set n "still 4 and 6: no change"

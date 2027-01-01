@@ -1,0 +1,82 @@
+# Hybrid key exchange: both locks must break
+writer backend-z4
+page backend/http_protocols/transport_security_frontier.md
+stage 3.6 46 10
+C user 0.8,6 blue h=34 "sender" ""
+S server 3.6,6 purple h=36 "server" ""
+tap text 2.2,6 ""
+T user 2.2,19 red h=34 "thief" "records"
+M gear 3.6,19 gold hidden h=34 "big quantum" "computer"
+K cells 2.2,31 grey hidden "X25519 _ letter" side=92 tall=28 below "stored copy and its locks"
+y text 2.2,39 "today"
+r text 2.2,43.5 ""
+example 1 2 numbers of the locks
+
+> A letter goes out with one lock, X25519. A thief stores a copy today.
+quote X25519 alone falls
+send C S "letter" green
+then send tap T "copy" red
+then show K
+hide K[1]
+paint K[0] green
+
+> Years later a big quantum computer exists. It opens the old lock.
+quote If a large quantum computer arrives, X25519 alone falls
+set y "years later"
+show M
+then send M K[0] "break" gold
+then paint K[0] red
+then set K[2] "read!"
+paint K[2] red
+
+> Start again with 2 locks of different kinds: X25519 and ML-KEM-768.
+quote ML-KEM-768 is what continues to protect the session
+set y "today"
+hide M
+set K[2] "letter"
+paint K[2] grey
+send C S "letter" green
+then send tap T "copy" red
+then show K[1]
+set K[1] "ML-KEM-768"
+paint K[0..1] green
+
+> The machine opens X25519. ML-KEM-768 still holds, so the copy stays shut.
+quote the actual post-quantum guarantee
+set y "years later"
+show M
+then send M K[0] "break" gold
+then paint K[0] red
+then set r "copy stays shut"
+paint r green
+
+> Start again: a flaw is found in the new lock instead. The old one holds.
+quote If a flaw is later found in ML-KEM, the X25519 component still protects
+set y "a flaw is found"
+set r ""
+hide M
+paint K[0] green
+then send T K[1] "flaw" red
+then paint K[1] red
+then set r "the old lock holds"
+paint r green
+
+> Only when both locks are open can the letter be read.
+quote both would need to fail for the session to be compromised
+set y "both fail"
+set r ""
+show M
+then send M K[0] "break" gold
+then paint K[0] red
+then set K[2] "read!"
+paint K[2] red
+
+> So use one lock of each kind: one break alone opens nothing.
+quote both would need to fail for the session to be compromised
+set y "today's hybrid"
+hide M
+set K[2] "letter"
+paint K[2] grey
+paint K[0..1] green
+then set r "read only if both locks fail"
+paint r green

@@ -146,7 +146,7 @@ At `0.45`, K does not remove B3 (0.2195), but the kept B2 does (0.5656). At `0.3
   B3               0.65          0.2195         0.5073      barely touched
 ```
 
-Nothing is destroyed, so a real object hidden behind a confident neighbour can still clear the final score threshold. The cost is that duplicates never fully disappear — they sink, and you now tune a score cutoff instead of an IoU cutoff. That trade is why Soft-NMS wins on crowded benchmarks and is usually unnecessary on sparse ones.
+Nothing is destroyed, so a real object hidden behind a confident neighbour can still clear the final score threshold. The cost is that duplicates never fully disappear — they sink, and you now tune a score cutoff instead of an IoU cutoff. That trade is why Soft-NMS wins on crowded benchmarks and is usually unnecessary on sparse ones. The run does not stop after `K`: `B3` (0.51) is kept next and overlaps `B2` by 0.5656, so `B2` falls to 0.19 and stays only with a score cutoff below that.
 
 **mAP**: see Section 6 for full calculation.
 

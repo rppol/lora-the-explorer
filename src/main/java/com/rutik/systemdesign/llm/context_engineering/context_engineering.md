@@ -606,6 +606,8 @@ that forgets the customer's name.
 
 ### Provider-managed compaction: the block swap
 
+<!-- clip compaction-block-takes-the-place-of-old-turns -->
+
 On-demand compaction is a separate request that returns one signed `compaction` block and no
 reply (`stop_reason: "compaction"`). The block then replaces the turns it summarizes:
 

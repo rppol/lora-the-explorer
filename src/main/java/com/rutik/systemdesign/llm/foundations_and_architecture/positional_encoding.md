@@ -822,6 +822,8 @@ window. Serving gotcha: the switch is per-sequence, so a cached prefix built und
 is not reusable once the sequence crosses the threshold and the model flips to `long_factor` — the
 cached keys were rotated with the wrong frequencies.
 
+<!-- clip long-prompt-flips-the-factors-and-the-cache-dies -->
+
 ---
 
 ## 7. Real-World Examples

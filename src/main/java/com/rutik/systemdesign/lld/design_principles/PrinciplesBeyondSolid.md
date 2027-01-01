@@ -505,6 +505,8 @@ The shown `Captured` constructor accepts a null `authCode`. Add a null check if 
 7. **Separation by file, not by concern.** Splitting a 900-line class into `OrderService1`, `OrderService2` and `OrderServiceHelper` separates code, not concerns. Each new file still mixed pricing, persistence and formatting.
 8. **Surprising overload.** A `remove(long id)` and `remove(Object entity)` pair on a repository: a caller holding the id as an `Integer` (read from a JSON map) matched `remove(Object)`, because Java picks a subtype match before unboxing, and the call silently did nothing. A plain `int` would have widened to `long`. Name methods differently when argument types can convert.
 
+<!-- clip import-walks-around-the-check -->
+
 One more, as a full pair, because it is the principle interviewers probe hardest:
 
 ```java

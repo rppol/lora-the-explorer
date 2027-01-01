@@ -1,0 +1,78 @@
+# Elevators: fewest stops or lowest floor cost
+writer lld-z5
+page lld/system_design_problems/ElevatorSystem.md
+stage 3.6 44 10
+l1 cells 1.1,19 grey "_|_|_|_|_|_|_|_" side=50 tall=24 "E1"
+l2 cells 2.3,19 grey "_|_|_|_|_|_|_|_" side=50 tall=24 "E2"
+l3 cells 3.4,19 grey "_|_|_|_|_|_|_|_" side=50 tall=24 "E3"
+f8 text 0.65,9.5 "8"
+f6 text 0.65,14.9 "6"
+f5 text 0.65,17.6 "5"
+f1 text 0.65,28.4 "1"
+call mark 1.7,12.1 red hidden "call_up"
+e1 value l1[7] blue "-"
+e2 value l2[3] purple "↑"
+e3 value l3[0] teal "↓"
+i1 text 1.1,33 "idle, 0 stops"
+i2 text 2.3,33 "up, 1 stop"
+i3 text 3.4,33 "down, 2 stops"
+n text 2.3,38 ""
+o text 2.3,42 ""
+example 1 5 8 6 floors of the page scenario
+example 0 1 2 stop counts of the three cars
+math 6 - 1 = 5
+math 6 - 5 = 1
+math 8 - 6 = 2
+math 2 + 10 = 12
+
+> E1 waits at floor 1, E2 goes up from 5, and E3 goes down from 8.
+quote With elevators at floors 1, 5, and 8 and a hall call at floor 6 (UP)
+
+> Somebody on floor 6 wants to go up.
+quote a hall call at floor 6 (UP)
+show call
+
+> Rule one picks the fewest pending stops. E1 has none, so E1 is sent.
+quote FCFS picks whichever car has the fewest pending stops
+paint e1 orange
+set n "E1: 0 stops, the fewest"
+
+> E1 climbs five floors, while E2 goes past floor 6 without stopping.
+quote might be E1 at floor 1, five floors away
+set n ""
+set i1 "to 6"
+set e1 "↑"
+move e1 l1[6]
+move e2 l2[2]
+move e3 l3[1]
+then move e1 l1[5]
+move e2 l2[1]
+then move e1 l1[4]
+move e2 l2[0]
+then move e1 l1[3]
+then move e1 l1[2]
+set e1 "-"
+
+> Start again. Rule two counts floors, and adds 10 if a car must turn round.
+quote SCAN's cost function explicitly checks direction and whether the car has already passed
+quote Cost = floor distance, +10 penalty if the car must reverse
+set i1 "idle: 5"
+set i2 "up: 1"
+set i3 "turn: 2+10"
+set e1 "-"
+paint e1 blue
+move e1 l1[7]
+move e2 l2[3]
+move e3 l3[0]
+
+> E2 costs 1, E1 costs 5, and E3 costs 12. E2 gets the call.
+quote so it correctly assigns E2 and pays a cost of 1 floor instead of 5
+paint e2 orange
+set n "E2: lowest cost"
+
+> E2 stops one floor later, at 6, and takes the person along.
+quote so it correctly assigns E2 and pays a cost of 1 floor instead of 5
+move e2 l2[2]
+then hide call
+paint e2 green
+set o "1 floor, not 5"

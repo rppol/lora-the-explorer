@@ -21,6 +21,8 @@ change. Profiling is OpenTelemetry's fourth signal — a stream of sampled stack
 "which code, not which service" — and eBPF-based continuous profiling gets you that signal on
 unmodified binaries with no SDK in the deployment at all.
 
+<!-- clip one-dot-leads-to-the-request -->
+
 **Backend/devops split.** This file, and the parent module, cover what backend owns:
 instrumentation choices, span/metric authorship, SLI definitions, semantic-convention adoption in
 your own code. Running the Prometheus fleet, the Collector fleet, Alloy, and long-term storage is

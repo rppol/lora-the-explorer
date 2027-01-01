@@ -1,0 +1,63 @@
+# Orphan chunks: the index never hears about a delete
+writer llm-z12
+page llm/case_studies/design_rag_pipeline.md
+stage 3.6 4.5 100
+example 3 4 a few contracts drawn for 1,400
+S cells 2.3,1.35 blue "A B C _" side=52 tall=36 "document store"
+W gear 2.3,2.45 grey h=38 "index worker" ""
+I cells 2.3,3.75 blue "A B C _" side=52 tall=36 below "index"
+U user 3.5,4.6 teal h=30 beside "user"
+J clock 3.65,2.45 gold hidden h=34 "nightly job" ""
+m text 1.5,4.6 ""
+n text 2.3,4.9 ""
+
+> A store holds contracts. A worker keeps a copy of each one in the search index.
+quote the indexing worker only handled `created` and `updated` events
+send S[1] W "events" blue
+then send W I[1] "copy" blue
+
+> A new contract D: the store sends an event, and the worker indexes it.
+quote handled `created` and `updated` events
+set S[3] "D"
+then send S[2] W "created" green
+then send W I[2] "add" green
+then set I[3] "D"
+
+> B is deleted. The event reaches the worker, which has no rule for it.
+quote The deletion event went to the app database but the indexing worker only handled
+set S[1] ""
+paint S[1] grey
+then send S[1] W "deleted" red
+then paint W red
+set m "no rule for a delete: nothing"
+
+> The store no longer has B, but its pieces are still in the index.
+quote every chunk of every deleted contract stayed in Qdrant
+set m ""
+paint I[1] red
+set n "B: gone from the store, still indexed"
+paint W grey
+
+> A user asks. The search gives old B and live A: the answer contradicts itself.
+quote cited the deleted contracts alongside the live ones
+set n ""
+send U I[3] "ask" teal
+then send I[1] U "A + old B" red
+then set m "212 answers, 5 weeks"
+quote For 5 weeks, answers about
+quote 212 answers citing documents that no longer existed
+
+> One fix: each night a job lays the two lists side by side.
+quote a nightly reconciliation job that diffs indexed `doc_id`s against the source store
+set m ""
+show J
+then send S[3] J "store list" gold
+send I[3] J "index list" gold
+
+> B has no document in the store: an orphan. Out. Answers use live texts only.
+quote deletes any orphan
+send J I[1] "delete" red
+then set I[1] ""
+then paint I[1] grey
+then send I[2] U "live only" green
+set m "a diff finds what events miss"
