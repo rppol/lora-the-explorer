@@ -433,6 +433,8 @@ Outside POSIX mode, Bash runs each `$(...)` in a subshell with errexit cleared. 
 **Short:** The line's status is that of `local`, which is 0, not of the command substitution; declare with `local account` first, then assign on its own line so the failure reaches `set -e`.
 `local`, `export`, `declare` and `readonly` are builtins whose exit status reports whether the declaration worked. The command substitution inside them runs, fails and leaves `account` empty, but the builtin returns 0 and errexit sees success, so the script continues with an empty account ID and may build an ARN like `arn:aws:iam:::role/deploy`. Splitting the line (`local account` then `account=$(...)`) makes the assignment carry the substitution's status. ShellCheck reports the combined form as SC2155, which is why the lint gate matters even for scripts that already use `set -euo pipefail`.
 
+<!-- clip local-hides-the-failed-command -->
+
 **Q: What does `set -euo pipefail` do and why is each flag important?**
 **Short:** `-e` exits on any failing command, `-u` errors on unset variables, and `pipefail` fails a pipeline if any stage fails — turning silent continuation into immediate failure.
 

@@ -256,7 +256,11 @@ The whole method is one addition. Nothing inside `W` moves; the only thing train
 
 Note the order: the adapter never forms `B × A` as a 4096×4096 matrix during training. It applies `A` then `B` to the *vector*, using 131,072 FLOPs for each multiply, or 262,144 total. Forming `ΔW` explicitly uses 536,870,912 FLOPs, which is 2,048 times as much.
 
+<!-- clip input-squeezes-through-sixteen-numbers -->
+
 **Why B starts at zero and A does not.** With `B = 0`, the product `B × A` is the zero matrix, so `h = Wx + 0 = Wx` exactly. The wrapped model is byte-for-byte the base model on step 0 — no warmup damage, no loss spike. `A` must still be random: if both were zero, `∂L/∂A ∝ Bᵀ(...) = 0` and `∂L/∂B ∝ (Ax)ᵀ = 0`, so both gradients vanish and the adapter never leaves the origin. Random `A` plus zero `B` gives a no-op forward pass with a live gradient into `B`.
+
+<!-- clip only-b-moves-on-the-first-step -->
 
 If instead you initialize *both* from `N(0, 0.02²)` at `r=16, alpha=32`, each entry of the scaled update has standard deviation `sqrt(16) × 0.02 × 0.02 × 2.0 = 0.0032` against a `W` whose entries have standard deviation `0.02` — a **16%** random perturbation injected into every adapted matrix before a single training step. Across 128 adapted projections in a 7B model that is a corrupted model at step 0, and the first hundred steps are spent undoing it.
 

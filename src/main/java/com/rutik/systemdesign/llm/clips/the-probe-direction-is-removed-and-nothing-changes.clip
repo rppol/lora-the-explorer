@@ -1,0 +1,62 @@
+# Probe: high accuracy does not show the model uses it
+writer llm-z18
+page llm/mechanistic_interpretability/mechanistic_interpretability.md
+example 1 the first direction, an example
+example 2 a second direction, an example
+stage 3.6 29 10
+in value 1,5 grey "statement"
+l value 2.3,5 blue "layer 18"
+out value 3.6,5 grey "answer"
+d value 2.3,12 gold "direction 1" hidden
+d2 value 2.3,12 green "direction 2" hidden
+p value 2.3,19.5 purple "probe"
+cut text 3.55,15 "cut out" hidden
+r text 2.3,23.3 ""
+o text 3.6,8 ""
+n text 2.3,26.5 ""
+link in l plain
+link l out plain
+
+> A probe is a small reader of the values inside a model, here at layer 18.
+quote A team trains a linear probe on layer-18 activations
+send l p "values" purple
+
+> It reads one direction and says: false statement. It is right 94% of the time.
+quote achieves 94% accuracy
+show d
+then send d p "read" gold
+then set r "probe: false statement (94% right)"
+
+> The team thinks: here the model knows that it lies.
+quote has internally represented that this statement is false
+set o "false claim"
+send l out
+set n "team: the model knows it lies"
+
+> Test it. Cut this direction out of the values and let the run go on.
+quote ABLATING it should change the model's actual
+set n ""
+set r ""
+show cut
+then move d 3.55,12
+
+> The probe sees nothing now. But the model says the same false thing.
+quote If ablated_logits' tendency to assert false claims is UNCHANGED
+set r "probe: nothing"
+send l out
+then set o "false claim"
+set n "the output did not change"
+
+> So the model never used this direction. It only went along with rare topics.
+quote had actually learned "this is a low-frequency
+set n "it went with rare topics, not with truth"
+paint d grey
+
+> Another direction: cut it, and the output changes. This one is used.
+quote only causal interventions distinguish
+hide d
+then show d2
+then move d2 3.55,12
+then send l out
+set o "other claim"
+set n "test by cutting: changes = used, same = not used"

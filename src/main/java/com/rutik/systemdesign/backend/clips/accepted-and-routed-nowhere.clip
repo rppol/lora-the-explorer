@@ -1,0 +1,81 @@
+# RabbitMQ: acked, and routed to no queue
+writer backend-z5
+page backend/rabbitmq_deep_dive/rabbitmq_deep_dive.md
+stage 3.6 40 10
+P server 1,10 blue h=28 "publisher"
+X logos:rabbitmq 2.3,10 gold h=30 "exchange"
+Q cells 3.6,10 teal "_ _" side=30 tall=26 "queue"
+bt text 3.4,14.5 "binding: order.created"
+m value 1,3.5 blue hidden "order.created"
+AE gear 2.3,24 purple h=28 hidden "alternate"
+U cells 3.6,24 purple hidden "_ _" side=30 tall=26 "catch-all"
+n text 2.3,33 ""
+o text 2.3,37 ""
+
+> A publisher sends to an exchange. One queue is bound for order.created.
+quote channel.basicPublish("orders", "order.created.mars", true /* mandatory */, PERSISTENT, body);
+quote A message published to an exchange with **no matching binding is silently discarded**
+example 1 2 the messages of this example
+set n "the key decides which queue gets it"
+
+> The key fits: the message lands in the queue, and an ack comes back.
+quote an unroutable message is still **acked** by the broker
+set n ""
+show m
+then move m 2.3,3.5
+then move m 3.6,3.5
+then hide m
+set Q[0] "m1"
+paint Q[0] teal
+send X P "ack" green
+
+> After a deploy the key is orders.created. No binding matches it.
+quote A message published to an exchange with **no matching binding is silently discarded**
+move m 1,3.5
+set m "orders.created"
+then show m
+then move m 2.3,3.5
+then paint m red
+set n "no binding for this key"
+
+> The message is dropped, and the ack still comes. The publisher sees success.
+quote an unroutable message is still **acked** by the broker
+set n ""
+move m 2.3,19
+then hide m
+send X P "ack" green
+then set n "acked, and in no queue"
+paint n red
+
+> Start again with the mandatory flag: the message comes back, then the ack.
+quote mandatory=true - broker returns the message instead of dropping it
+set n ""
+move m 1,3.5
+paint m blue
+set m "orders.created"
+then show m
+then move m 2.3,3.5
+then send X P "return" red
+move m 1,3.5
+paint m red
+then send X P "ack" green
+then set n "the publisher's return listener hears it"
+
+> Other fix: an alternate exchange. The message goes to a catch-all queue.
+quote A message that goes through an alternate exchange counts as routed
+set n ""
+paint n grey
+hide m
+show AE+U
+move m 1,3.5
+paint m blue
+then show m
+then move m 2.3,3.5
+then move m 2.3,19
+then hide m
+send X AE "" purple
+then send AE U "" purple
+then set U[0] "m2"
+then send X P "ack" green
+then set n "kept, and you can count it"
+set o "nothing is lost in silence"

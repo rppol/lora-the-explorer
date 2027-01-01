@@ -1001,6 +1001,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 ```
 
+<!-- clip two-workers-share-one-socket -->
+
 ### Pitfall 3: Missing `preStop` hook causes dropped requests during rolling update
 
 Without a `preStop` hook, Kubernetes removes the pod from the Service endpoints and sends

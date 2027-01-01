@@ -1,0 +1,70 @@
+# Broadcast: build the frame once and share it
+writer go-z1
+page go/case_studies/design_a_realtime_websocket_fanout.md
+stage 3.6 5.8 100
+example 1 2 3 4 four of the subscribers are drawn
+h gear 2.3,0.8 blue h=34 "hub" ""
+q cells 2.3,3.4 grey "_ _ _ _" side=82 tall=34
+ql text 2.3,3.85 "send queues"
+qm text 2.3,4.1 "(4 drawn)"
+f1 value 1.01,2.5 orange hidden "frame"
+f2 value 1.87,2.5 orange hidden "frame"
+f3 value 2.73,2.5 orange hidden "frame"
+f4 value 3.59,2.5 orange hidden "frame"
+F value 2.3,2.2 teal hidden "frame"
+s1 user 1.01,4.6 grey h=30 "phone"
+s2 user 1.87,4.6 grey h=30 "phone"
+s3 user 2.73,4.6 grey h=30 "phone"
+s4 user 3.59,4.6 grey h=30 "phone"
+m text 2.3,5.7 ""
+
+> One message goes to 400,000 subscribers. The naive way builds a frame for each.
+quote The naive broadcast encodes the message and builds a WebSocket frame separately for every recipient
+show f1 from h
+show f2 from h
+show f3 from h
+show f4 from h
+then move f1 q[0]
+move f2 q[1]
+move f3 q[2]
+move f4 q[3]
+expect 4 f1+f2+f3+f4 orange
+
+> That leaves 400,000 copies in memory for the collector to clean up.
+quote it produces 400,000 heap allocations that the collector then has to clean up
+set m "400,000 frames, all alike"
+
+> Start again. The frame is built once and never changed after that.
+quote A frame is built ONCE per message
+hide f1+f2+f3+f4
+set m ""
+then show F from h
+expect 1 F teal
+
+> Each connection's queue gets a pointer to it, not a copy.
+quote shared by pointer with every
+link q[0] F
+link q[1] F
+link q[2] F
+link q[3] F
+set m "4 pointers, 1 frame"
+
+> Each socket sends the same bytes at its own pace. No one may change them.
+quote the same bytes go to every socket verbatim
+quote It is immutable after construction
+send q[0] s1 "" teal
+then unlink q[0] F
+set m "3 pointers, 1 frame"
+then send q[2] s3 "" teal
+then unlink q[2] F
+set m "2 pointers, 1 frame"
+then send q[1] s2 "" teal
+then unlink q[1] F
+set m "1 pointer, 1 frame"
+
+> When the last one has sent, nothing points to the frame: it can be freed.
+quote one alloc per MESSAGE, not per conn
+send q[3] s4 "" teal
+then unlink q[3] F
+then dim F
+set m "1 frame built for 400,000 sockets"

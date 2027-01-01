@@ -953,6 +953,8 @@ toward their own rate limits.
 `FAILOVER_STATUS` set in Section 4.4: a 4xx that is not 429 fails identically everywhere, so failing
 over can only multiply the damage.
 
+<!-- clip bad-request-is-tried-on-every-provider -->
+
 ### The semantic cache that answered the wrong question
 
 Enabled globally at a 0.90 threshold. An extraction endpoint asking "what is the total on invoice

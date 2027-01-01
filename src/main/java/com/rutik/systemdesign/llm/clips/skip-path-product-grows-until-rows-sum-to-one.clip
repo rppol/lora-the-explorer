@@ -1,0 +1,98 @@
+# Mixing many streams: free matrices blow up, shares do not
+writer llm-z14
+page llm/foundations_and_architecture/foundations_and_architecture.md
+stage 3.6 6.2 100
+example 1 2 3 4 streams and layers drawn, in this example
+example 10 100 gain labels in between, in this example
+h text 2.3,0.8 "4 streams, one bar each"
+a bar 2.3,1.4 blue w=150 1/4 "stream 1" ""
+b bar 2.3,1.8 blue w=150 1/4 "stream 2" ""
+c bar 2.3,2.2 blue w=150 1/4 "stream 3" ""
+d bar 2.3,2.6 blue w=150 1/4 "stream 4" ""
+L value 2.3,3.35 grey "the last layer "
+g value 2.3,4.1 gold "signal: at most ~1.6x"
+q1 dot 3.6,1.4 teal hidden
+q2 dot 3.6,2.6 teal hidden
+gt text 2.3,4.65 hidden "shares: stream 1 and stream 3 swap parts"
+G cells 2.3,5.25 grey hidden "2/3 1/3|1/3 2/3" side=50 tall=24
+m text 2.3,5.75 ""
+n text 2.3,6.1 ""
+example 2 3 1 3 one possible pair of shares
+math 2 * 4 + 1 = 9
+math 1 * 4 + 2 * 1 = 6
+
+> A model can carry several streams side by side. Each layer mixes them.
+set g "signal: 1x"
+quote standard residual            HC (n = 4 streams)             mHC
+set L "layer 1: mix"
+show q1+q2
+then move q1 3.6,1.8
+move q2 3.6,2.2
+then hide q1+q2
+set L "layer 1: done"
+
+> Free mixing: one layer can make the total a bit bigger.
+quote H_res: any 4x4
+quote A product of unconstrained matrices can grow or shrink without bound
+fill a 3/8
+fill b 2/8
+fill c 3/8
+fill d 2/8
+set g "signal: bigger"
+
+> The next layers multiply again on the bigger signal. Gains pile up.
+quote The residual path across `L` layers multiplies `L` copies of
+set L "layer 2, 3, ..."
+fill a 5/8
+fill b 4/8
+fill c 5/8
+fill d 4/8
+then fill a 1
+fill b 1
+fill c 1
+fill d 1
+paint a+b+c+d red
+
+> In the page's sketch the gain over all layers grows to about 3,000.
+quote gain over L layers -> ~3000
+set L "the last layer"
+set g "signal: ~3000x"
+paint g red
+set m "training breaks"
+
+> Start again, unequal. Each mix only shares out: rows and columns add up to 1.
+quote H_res: rows=1, cols=1, >= 0
+set m ""
+set g "signal: 1x"
+paint g gold
+set L "layer 1: share"
+paint a+b+c+d blue
+fill a 4/8
+fill b 2/8
+fill c 1/8
+fill d 1/8
+then fill a 3/8
+fill c 2/8
+set n "each row and each column adds to 1"
+show gt+G
+example 4 2 1 1 stream sizes of the second run, in this example
+math 4 + 2 + 1 + 1 = 8
+math 3 + 2 + 2 + 1 = 8
+
+> Layer by layer the streams draw nearer. With exact shares the total is kept.
+quote every output stream is a convex mix
+set L "layer 2: share"
+hide gt+G
+fill a 2/8
+fill d 2/8
+set n "exact shares: total kept"
+
+> In a real model the measured gain is at most about 1.6, not 3,000.
+quote gain over L layers <= ~1.6
+set L "the last layer"
+set g "signal: at most ~1.6x"
+fill a 3/8
+fill b 3/8
+fill c 3/8
+fill d 3/8
+set n "free mixing: ~3000x"

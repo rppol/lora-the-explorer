@@ -946,6 +946,8 @@ class BrokenDiffusionServer:
         return self.model.forward_with_cache(x_t, self.kv_cache)
 ```
 
+<!-- clip one-unmask-makes-every-cached-key-stale -->
+
 ```python
 # FIX (general case): recompute the full forward pass every step. This is
 # correct but means per-step cost is O(L^2), not O(L) like AR's amortized cost.

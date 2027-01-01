@@ -422,6 +422,8 @@ Tail sampling cuts storage, but every span still travels from the agents to the 
 
 Two practical points follow. The Collector's `otlp` and `otlphttp` exporters use gzip by default, so a config that sets `compression: none` to save CPU can multiply this line item. And head sampling at the SDK is the only control that reduces this traffic: tail sampling at 5% still moves 100% of spans to the gateway.
 
+<!-- clip drop-comes-after-the-network -->
+
 ### Trace context at the public edge
 
 A parent-based sampler honours the sampled flag in an inbound `traceparent`. On a public endpoint, any client can send `traceparent: 00-<any id>-<any id>-01` on every request and force your platform to record and keep traces at the client's choice of rate, or reuse one `trace_id` to merge thousands of requests into one huge trace. The W3C Trace Context specification lists denial of service against the tracing vendor as a risk and says to protect against abuse of the sampled flag.
@@ -452,6 +454,8 @@ Inside the trust boundary, services continue the trace normally. Do the restart 
 ### A service mesh does not propagate context for you
 
 Istio and other Envoy-based meshes create a span for each request through the sidecar, so a mesh looks like free tracing. It is not. The sidecar cannot know which outbound call belongs to which inbound request inside your process, so Istio's documentation requires the application to copy the trace headers from each inbound request to every outbound request it causes. Without that, each hop appears as a separate two-span trace.
+
+<!-- clip sidecar-cannot-join-the-two-calls -->
 
 ```python
 # BROKEN: app behind an Istio sidecar, no OTel instrumentation, headers not forwarded.
@@ -554,6 +558,8 @@ resp = http_client.post(downstream_url, json=payload, headers=headers)
 **Pitfall 5: Expecting the service mesh to stitch traces.** A team turns on Istio tracing and sees a span for every hop, but each trace has two spans: the inbound sidecar span and one outbound call. The application never copied `traceparent` or the B3 headers from its inbound request to its outbound requests, and the sidecar cannot do it for the app. FIX: add OTel instrumentation to the app, or at minimum forward the trace headers (see §6).
 
 **Pitfall 6: Trusting `traceparent` from the internet.** A public API continues any inbound trace. A scraper sends `-01` (sampled) on every request, a parent-based sampler obeys, and trace ingest grows by the scraper's request rate. Another client reuses one `trace_id`, and one trace grows to millions of spans that no UI can open. FIX: start a new root span at the edge and keep the inbound context as a span link.
+
+<!-- clip client-switches-sampling-on -->
 
 **Pitfall 7: Dashboards built on tail-sampled spans.** An SLO panel computes error rate with TraceQL metrics over stored traces and shows 38% during a normal day, because the sampler retains errors more often than successes. The 38% example assumes no slow successes. The on-call engineer pages a team for a fault that does not exist. FIX: compute rates and percentiles from `span_metrics` placed before `tail_sampling`, or from application metrics; use stored traces only as examples.
 

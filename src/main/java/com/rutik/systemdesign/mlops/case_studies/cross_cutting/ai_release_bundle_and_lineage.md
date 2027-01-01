@@ -1006,7 +1006,11 @@ The `deployment` row for a rollback carries `change_ref` pointing at the inciden
 
 ## 10. Common Pitfalls
 
+<!-- clip rebuild-for-prod-picks-up-the-next-prompt -->
+
 **Environment config inside the digest.** A team put the gateway URL and per-environment token quota in the manifest. Staging and production bundles always had different digests, so promotion rebuilt the bundle for production, which re-resolved the prompt alias. Production ran prompt v13 while the gate had passed v12. Fix: environment config moved to `envs/<env>/<feature>.yaml`, which references the digest, and promotion copies the digest only.
+
+<!-- clip gate-result-written-back-makes-a-new-digest -->
 
 **Gate result written into the manifest.** The pipeline wrote `gate.passed: true` back into the bundle after the gate. That changed the digest, so the digest in production had never been gated, and the promotion check that compared "gated digest" with "promoted digest" was comparing a value with itself. Fix: gate results as OCI referrers and `gate_result` rows keyed by the original digest.
 

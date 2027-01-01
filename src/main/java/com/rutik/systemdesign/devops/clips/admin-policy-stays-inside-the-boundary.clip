@@ -1,0 +1,66 @@
+# AdministratorAccess: can the role do all things?
+writer devops-z5
+page devops/cloud_fundamentals_and_aws/cloud_fundamentals_and_aws.md
+stage 3.6 44 10
+d user 1.05,6 blue h=30 "developer"
+R server 2.3,6 purple h=30 "new role"
+P cells 2.3,14.5 grey "_" side=120 tall=26 below "policy"
+G cells 2.3,24 grey "_" side=100 tall=30 below "permissions boundary"
+S database 0.9,33 blue h=30 "S3 bucket"
+U user 3.8,33 grey h=30 "new user"
+c text 2.3,38 ""
+o text 2.3,40 ""
+lg text 0.6,42 left "green: says yes, red: says no, gold: the boundary"
+example 3 role requests in this drawing
+
+> A developer may create roles. He gives a new one AdministratorAccess.
+quote The developer can attach `AdministratorAccess` to a role under `app/`
+send d R "create" blue
+then send d P "attach" blue
+then set P[0] "allows all"
+
+> Without a boundary the role reads the bucket and creates a user.
+quote normally equals administrator access
+set G[0] "none"
+send R P "read" green
+then send P S "read" green
+then send R P "create" green
+then send P U "create" green
+then paint U green
+set c "a new user was made"
+
+> Start again. A central rule: each new role must get a boundary, S3 only.
+quote The boundary closes that path
+set c ""
+paint U grey
+set G[0] "S3 only"
+paint G[0] gold
+
+> The role asks for the bucket. Policy and boundary both say yes: it passes.
+quote effective permission is the intersection
+send R P "read" blue
+then paint P[0] green
+then send P G "read" blue
+then paint G[0] green
+then send G S "read" green
+
+> It asks to create a user. The policy says yes, the boundary says no.
+quote gives nothing that the SCP or the boundary leaves out
+send R P "create user" blue
+then paint P[0] green
+then send P G "" blue
+then paint G[0] red
+then send G U "no" red lost
+then set c "denied: no user is made"
+
+> The developer attaches one more policy. It stops at the same place.
+quote the role still does only what `app-boundary` allows
+send d P "attach" blue
+then set P[0] "all + one more"
+then send R P "create user" blue
+then paint P[0] green
+then send P G "" blue
+then paint G[0] red
+then send G U "no" red lost
+then set c "policy and boundary must both say yes"
+set o "before: no boundary, a user was made"

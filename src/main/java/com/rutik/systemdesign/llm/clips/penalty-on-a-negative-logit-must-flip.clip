@@ -1,0 +1,67 @@
+# Repetition penalty: below zero, divide turns a penalty into a reward
+writer llm-z16
+page llm/inference_and_decoding/inference_and_decoding.md
+example -3.0 -2.5 -3.6 a second word with a score below zero
+math 3.0 / 1.2 = 2.5
+math 3.0 * 1.2 = 3.6
+stage 3.6 24 10
+h text 2.30,2.1 "score of a word: further right = more likely"
+ax bar 2.30,11.5 grey w=340 0 "" ""
+z mark 2.30,12.1 grey "0"
+ga dot 3.50,11.5 grey hidden
+gb dot 1.10,11.5 grey hidden
+a dot 3.50,11.5 blue
+b dot 1.10,11.5 teal
+ta text 3.50,9.0 "3.0"
+tb text 1.10,9.0 "-3.0"
+op text 2.30,18.0 ""
+n text 2.30,22.0 ""
+
+> Scores of two words lie on a number line. To the right is more likely.
+quote the model's unnormalized score, any real number
+
+> Both words were used already. A penalty of 1.2 should push both left.
+quote for any token i already seen
+paint a gold
+paint b gold
+set op "both used: penalty r = 1.2"
+
+> Divide the first by 1.2: 3.0 becomes 2.5. It moves left. Good.
+quote z' = 3.0 / 1.2 = 2.500
+show ga
+set op "3.0 / 1.2 = 2.5"
+then move a 3.30,11.5
+move ta 3.30,9.0
+set ta "2.5"
+then paint a green
+
+> Divide the second too: -3.0 becomes -2.5. It moves RIGHT: more likely!
+quote Dividing a *negative* logit by `r>1` makes it less negative
+show gb
+set op "-3.0 / 1.2 = -2.5"
+then move b 1.30,11.5
+move tb 1.30,9.0
+set tb "-2.5"
+then paint b red
+set n "the model repeats this word more"
+paint n red
+
+> Go back. Below zero, multiply: -3.0 becomes -3.6. Now it moves left.
+quote flips to multiplication so the penalty always pushes the logit down
+set n ""
+paint n grey
+move b 1.10,11.5
+move tb 1.10,9.0
+set tb "-3.0"
+paint b gold
+set op "-3.0 x 1.2 = -3.6"
+then move b 0.86,11.5
+move tb 0.86,9.0
+set tb "-3.6"
+then paint b green
+
+> Divide above zero, multiply below: both used words move left.
+quote `z_i <= 0 → z_i × r` branch
+set op "above 0: divide. Else: multiply"
+set n "both penalised, as meant"
+paint n green

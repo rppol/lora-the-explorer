@@ -1,0 +1,81 @@
+# SLERP: the middle of two weight vectors keeps its length
+writer llm-z17
+page llm/knowledge_distillation_and_model_merging/knowledge_distillation_and_model_merging.md
+example 0.71 0.97 the lengths of the page, rounded
+example 90 the angle of the walked example
+example 0 the start corner of the arrows
+stage 3.6 39 10
+P plot 2.3,13 w=240 h=240 x=-0.1..1.1 y=-0.1..1.1 "" ""
+circ curve P "1.000,0.000 0.995,0.098 0.981,0.195 0.957,0.290 0.924,0.383 0.882,0.471 0.831,0.556 0.773,0.634 0.707,0.707 0.634,0.773 0.556,0.831 0.471,0.882 0.383,0.924 0.290,0.957 0.195,0.981 0.098,0.995 0.000,1.000" grey
+A curve P "0,0 1,0" blue
+B curve P "0,0 0,1" purple
+ta dot P:1,0 blue ""
+la text P:1.07,0.07 "A"
+tb dot P:0,1 purple "B"
+chord curve P "1,0 0,1" orange hidden
+half curve P "1,0 0.5,0.5" orange hidden
+walk curve P "1.000,0.000 0.995,0.098 0.981,0.195 0.957,0.290 0.924,0.383 0.882,0.471 0.831,0.556 0.773,0.634 0.707,0.707" green hidden
+full curve P "0,0 0.707,0.707" green hidden
+short curve P "0,0 0.5,0.5" red hidden
+c2 curve P "0,0 0.866,0.5" purple hidden
+chord2 curve P "1,0 0.866,0.5" orange hidden
+full2 curve P "0,0 0.966,0.259" green hidden
+short2 curve P "0,0 0.933,0.25" red hidden
+t2 dot P:0.866,0.5 purple "B" hidden
+m dot P:1,0 gold "" hidden
+g text 2.3,27.5 "arrows of length 1, at 90 degrees"
+x bar 2.7,30.5 red w=150 0 "straight line" ""
+y bar 2.7,33 green w=150 0 "on the circle" ""
+k text 2.3,36.5 ""
+
+> Two models are two arrows of length 1. Their tips lie on one circle.
+quote interpolate along the sphere to keep their norm
+quote Two unit-length weight vectors
+paint A blue
+paint B purple
+
+> The plain average walks the straight line between the tips.
+quote cutting straight across the middle
+trace chord
+show m
+then follow m half
+
+> Half way it is inside the circle: the middle arrow is only 0.71 long.
+quote result length 0.7071   (29.3% SHORTER)
+trace short
+then fill x 0.707
+set x "0.71"
+
+> Start again. Now the tip walks along the circle, from A toward B.
+quote Walk from model A to model B along the surface of a sphere
+hide m
+then move m P:1,0
+then show m
+then follow m walk
+
+> Half way: the same direction as before, but the full length, 1.
+quote result length 1.0000   (norm preserved)
+trace full
+trace short
+then fill y 1
+set y "1.00"
+
+> At a smaller angle, 30 degrees, the loss is small: 0.97 against 1.
+quote theta = 30 degrees (a smaller angle
+quote result length 0.9659   (3.4% shorter)
+hide B+tb+chord+walk+full+short+half+m
+set g "now 30 degrees apart"
+fill x 0
+fill y 0
+set x ""
+set y ""
+then trace c2
+show t2
+then trace chord2
+then trace full2
+trace short2
+then fill x 0.966
+fill y 1
+set x "0.97"
+set y "1.00"
+set k "at 90 degrees it was 0.71 against 1"

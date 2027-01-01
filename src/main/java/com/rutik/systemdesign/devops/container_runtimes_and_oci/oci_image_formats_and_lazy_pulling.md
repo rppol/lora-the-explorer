@@ -240,6 +240,8 @@ Two hard operational facts. The format is **Index Manifest v2**. **v1**, a loose
 
 There is **no content-defined chunking in the OCI spec** today. Deduplication is still per compressed blob, so two images differing by one file in a shared layer share none of that layer. Proposals have circulated since 2020; none has been accepted. If you need file-level dedup across images now, Nydus is the answer that exists.
 
+<!-- clip one-file-changes-the-whole-layer-digest -->
+
 ### Verifying an image, currently
 
 ```bash

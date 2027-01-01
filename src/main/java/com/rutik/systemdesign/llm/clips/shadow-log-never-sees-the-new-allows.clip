@@ -1,0 +1,70 @@
+# Shadow mode: a log of would-blocks hides what the new filter lets in
+writer llm-z15
+page llm/guardrails_and_content_safety/guardrail_evaluation_and_operations.md
+example 1 2 3 the number of each message
+stage 3.6 39 10
+U user 0.90,11.5 teal h=34 "user" ""
+O server 2.30,6.0 blue h=34 "old filter" ""
+N server 2.30,17.0 purple h=34 "new filter" ""
+P server 3.65,11.5 grey h=34 "model" ""
+d value 1.25,4.5 gold "decides"
+lt text 0.90,24.5 left "log"
+t text 2.30,26.7 ""
+L cells 2.30,31.0 grey "_|_|_" side=330 tall=22
+n text 2.30,38.0 ""
+
+> The old filter decides. The new one only watches a copy of each message.
+quote The incumbent controls the response
+send U O "msg 1"
+then send O N "copy"
+send O P "allow" green
+
+> Only the new one would block message 2, so a line goes into the log.
+quote only would-BLOCK logged
+send U O "msg 2"
+then send O N "copy"
+send O P "allow" green
+then send N t "block"
+then set L[0,0] "msg 2: new would block"
+
+> Message 3 is harmful. Old blocks it, new would allow it: no line at all.
+quote a message the incumbent blocked and the candidate allowed writes no line at all
+paint U red
+send U O "msg 3" red
+then send O N "copy"
+set n "old: block. new: allow. Log: nothing"
+paint n red
+
+> The log shows only blocks. It looks fine, so the new filter goes live.
+quote precisely the direction this design cannot observe
+set n "the team sees 1 line, no problem in it"
+paint n grey
+paint U teal
+then move d 3.00,18.5
+
+> The same harmful message comes again, and now it gets through.
+quote new harm getting through
+paint U red
+send U N "msg 3" red
+then send N P "allow" red
+then set n "harm reaches the model"
+paint n red
+
+> Start again. One fix: a line for each message, with both verdicts.
+quote else ("new_block" if block else "new_allow")
+set n ""
+paint U teal
+set L[0,0] ""
+move d 1.25,4.5
+then send N t "msg 1"
+then set L[0,0] "msg 1: old allow, new allow"
+then send N t "msg 2"
+then set L[1,0] "msg 2: old allow, new block"
+then send N t "msg 3"
+then set L[2,0] "msg 3: old block, new allow"
+
+> Message 3 stands out, and the team sees it before any switch.
+quote the one direction you most need to see
+paint L[2,0] red
+set n "log both verdicts: new allows show up"
+paint n green

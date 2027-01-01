@@ -863,6 +863,8 @@ func TestStartupBudget(t *testing.T) {
 
 **The blast radius.** 1,100 CI pipelines across 84 repositories failed within 40 minutes of the release. Median time to diagnose was 25 minutes, because the error message names `jq`, not `dpx`, and the config key in question was set by a template most of those repos had never edited. Total: roughly 180 engineer-hours.
 
+<!-- clip warning-breaks-the-json-pipe -->
+
 **The fix, and the guard that makes it permanent.**
 
 ```go
@@ -943,6 +945,8 @@ Two details that are easy to miss: the prompt goes to **stderr**, so `dpx auth l
 ### 9.5 `os.Exit` ate the deferred flush
 
 **What happened.** `dpx deploy logs --output-file run.log` streamed logs through a `bufio.Writer` with `defer w.Flush()`. A later PR added an early `os.Exit(1)` inside the streaming loop for an auth-expiry case. `os.Exit` does not run deferred functions, so up to 64 KB of buffered log — usually including the last lines before the failure, which are the ones anyone cares about — was silently discarded. The file existed, was non-empty, and was wrong.
+
+<!-- clip os-exit-loses-the-log-tail -->
 
 **The general shape of the bug.** Any `os.Exit`, and any `log.Fatal` (which calls it), destroys every pending `defer` in every frame: buffered writers, `os.Remove` of temp files, lock-file release, trace-exporter shutdown.
 

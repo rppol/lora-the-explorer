@@ -1,0 +1,67 @@
+# Sliding window counter: the old minute fades out
+writer backend-z6
+page backend/rate_limiting_in_depth/rate_limiting_in_depth.md
+stage 3.6 44 10
+l gear 1.1,5 gold h=28 "limiter"
+cl user 3.5,5 blue h=28 "caller"
+ot text 1.4,12.5 "old minute: 80"
+nt text 3.1,12.5 "30 calls in its first second"
+A cells 1.4,17 orange "20 20 20 20" side=38 tall=30
+B cells 2.48,17 blue "30" side=40 tall=30
+V cells 1.46,23 gold "_" side=164 tall=26 below "the last 60 seconds"
+s text 2.3,31 ""
+r text 2.3,35 ""
+n text 2.3,39.5 ""
+example 20 the old requests in each quarter, spread evenly
+math 80 + 30 = 110
+math 60 + 30 = 90
+math 40 + 30 = 70
+math 20 + 30 = 50
+example 100 the limit of the worked example
+
+> The limit is 100 in any 60 seconds. We keep one count per minute.
+quote It needs only two counters per identity instead of per-request storage.
+quote Previous window 80, current window 30, limit 100
+set n "spread evenly, each quarter holds 20"
+
+> The new minute has just begun with 30 calls at once: 80 + 30 = 110. Refused.
+quote Previous window 80, current window 30, limit 100
+set n "the new count is held at 30 to watch the old part"
+send cl l "call" blue
+then set s "80 + 30 = 110"
+then send l cl "no" red
+set r "110 is over 100: refused"
+
+> The view slides a quarter on. A quarter of the old minute drops out.
+quote Keep whatever fraction of the previous window still overlaps the last 60 seconds
+set s ""
+set r ""
+move V 1.825,23
+then paint A[0] grey
+then set s "60 + 30 = 90"
+send cl l "call" blue
+then send l cl "yes" green
+set r "90 is under 100: allowed"
+
+> Half way: only half of the old 80 still counts.
+quote 80 x 0.50 = 40
+set s ""
+set r ""
+move V 2.25,23
+then paint A[1] grey
+then set s "40 + 30 = 70"
+
+> Three quarters: only 20 of the old requests are left.
+quote 80 x 0.25 = 20
+set s ""
+move V 2.675,23
+then paint A[2] grey
+then set s "20 + 30 = 50"
+
+> A full minute on, the old count is gone. Only the new 30 remain.
+quote 80 x 0.00 =  0
+set s ""
+move V 3.1,23
+then paint A[3] grey
+then set s "0 + 30 = 30"
+set n "two counters, no list of times"

@@ -1,0 +1,54 @@
+# PII vault: code names go to the model, real values return
+writer llm-z17
+page llm/llm_security/privacy_and_data_governance.md
+stage 3.6 30 10
+c value 1.05,4.5 green "customer"
+d server 2.3,4.5 blue h=34 "detector" ""
+v database 3.62,4.5 gold h=34 "vault" "locked"
+m server 2.3,17 purple h=34 "model" ""
+lg database 3.62,17 grey h=34 "logs" ""
+s server 1.05,17 green h=34 "service" ""
+v1 text 2.3,23.8 ""
+v2 text 2.3,26 ""
+o text 2.3,28.7 ""
+
+> A customer writes a name and a card number.
+quote call Priya Raman
+send c d "text"
+
+> A detector finds both. The real values go into a locked store, the vault.
+quote mapping stored in an access-
+send d v "values" gold
+then set v1 "vault: PERSON_7 = Priya Raman"
+set v2 "vault: CARD_2 = card number"
+
+> The vault gives back code names. Only these go on to the model and the logs.
+quote raw identifiers never reach the model, the logs, or the provider
+send v d "codes"
+then send d m "codes"
+send d lg "codes"
+then set o "model and logs see: <PERSON_7>, <CARD_2>"
+
+> The name comes again. It gets the same code name, so the model can link them.
+quote token = vault.token_for(s.kind, text[s.start:s.end])   # deterministic
+send c d "name"
+then send d v "name" gold
+then send v d "same" 
+then send d m "same"
+then set o "the same name: <PERSON_7> again"
+
+> The model writes: send the order of PERSON_7. It never knew the real name.
+quote The LLM sees
+send m s "order"
+then set o "model: send the order of <PERSON_7>"
+
+> At the last step, a service that has the right asks the vault.
+quote mapping stored in an access-
+quote controlled vault so authorized flows can reverse it
+send s v "PERSON_7?" gold
+then set o "only this service may ask"
+
+> The real name comes back for the parcel. Model and logs never held it.
+quote authorized flows can reverse it
+send v s "the name" gold
+then set o "parcel label: Priya Raman"

@@ -908,6 +908,8 @@ doubly stochastic matrices is itself doubly stochastic, so every output stream i
 of input streams and the total signal is conserved. That restores what Pre-LN and the plain
 `x + F(x)` skip guarantee: a path from layer 1 to layer `L` that neither explodes nor vanishes.
 
+<!-- clip skip-path-product-grows-until-rows-sum-to-one -->
+
 ```
   standard residual            HC (n = 4 streams)             mHC
   x --+-- F --+--> x'          x1 x2 x3 x4                    x1 x2 x3 x4

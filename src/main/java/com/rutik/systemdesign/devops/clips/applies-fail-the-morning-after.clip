@@ -1,0 +1,68 @@
+# The upgrade was green. Why do deploys fail next day?
+writer devops-z8
+page devops/kubernetes_architecture/cluster_lifecycle_and_fleet_upgrades.md
+stage 3.6 4.15 100
+P gear 1.05,1.15 blue h=40 "pipeline"
+A server 3.4,1.15 grey h=46 "API server" "before 1.25"
+F cells 1.05,2.2 blue "v1beta1" side=84 tall=28 below "its CronJob file"
+Q magnifying-glass 2.6,2.2 grey hidden h=36 "scan"
+J pod 3.4,2.5 grey hidden h=38 "CronJob" "runs"
+K shield-check 1.65,2.9 grey hidden h=36 "health check"
+U wrench 2.3,2.05 orange hidden h=34 "upgrade"
+lg text 2.3,4.02 "blue: request or file. green: works. red: refused"
+o1 text 2.3,4.28 ""
+
+> A pipeline sends a CronJob in the old form, v1beta1. It is stored and runs.
+quote A CI template still rendered them
+send P A "v1beta1" blue
+then show J from A
+then paint J green
+
+> The cluster is upgraded to 1.25, which stops serving v1beta1.
+quote the 1.25 upgrade, which stopped serving `batch/v1beta1` CronJobs
+show U
+then send U A "to 1.25" orange
+then set A "1.25"
+
+> The stored job still runs, so the checks after the upgrade are green.
+quote the control-plane upgrade succeeded
+hide U
+show K
+then send K J "ok?" grey
+then send J K "ok" green
+then paint K green
+
+> Next morning the pipeline sends the same file, and the server refuses it.
+quote every pipeline that applied a CronJob failed with `no matches for kind "CronJob" in version "batch/v1beta1"`
+send P A "v1beta1" blue
+then send A P "no matches" red
+then paint P red
+then paint F[0] red
+
+> Go back before the upgrade. A scan of the files finds v1beta1.
+quote pluto detect-files -d ./manifests --target-versions k8s=v${TARGET}.0
+hide K
+set A "before 1.25"
+paint P blue
+paint F[0] blue
+then show Q
+then send Q F "read" grey
+then paint F[0] red
+
+> The file is changed to v1. The old server takes it.
+quote stopped serving `batch/v1beta1` CronJobs
+set F[0] "v1"
+paint F[0] blue
+then send P A "v1" blue
+then send A P "accepted" green
+
+> Now upgrade. The next morning the same pipeline works.
+quote Check live requests, manifests, and provider insights before upgrade.
+hide Q
+show U
+then send U A "to 1.25" orange
+then set A "1.25"
+then send P A "v1" blue
+then send A P "accepted" green
+then paint F[0] green
+set o1 "scan and fix the files before the upgrade"

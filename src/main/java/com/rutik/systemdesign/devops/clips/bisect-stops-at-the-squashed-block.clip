@@ -1,0 +1,74 @@
+# One of 8 commits broke it. What can git bisect name after a squash?
+writer devops-z13
+page devops/version_control_and_git_workflows/version_control_and_git_workflows.md
+stage 3.6 3.9 100
+math 8 / 2 = 4
+example 0 no test run yet
+math 4 / 2 = 2
+math 2 / 2 = 1
+example 1 2 3 4 5 6 7 8 the numbers of the commits in this drawing
+k text 2.3,0.65 "8 commits of one PR, before them all was good"
+c1 value 0.75,1.55 blue "1"
+c2 value 1.19,1.55 blue "2"
+c3 value 1.63,1.55 blue "3"
+c4 value 2.07,1.55 blue "4"
+c5 value 2.51,1.55 blue "5"
+c6 value 2.95,1.55 blue "6"
+c7 value 3.39,1.55 blue "7"
+c8 value 3.83,1.55 red "8"
+blk cells 2.3,1.55 orange hidden "_" side=150 tall=44
+n text 2.3,2.2 ""
+t text 2.3,2.6 "tests: 0"
+lg text 0.55,3.15 left "green: known good. red: known bad"
+o1 text 0.55,3.4 left ""
+o2 text 0.55,3.65 left ""
+
+> 8 commits. Before them the code worked, and after the last one it is broken.
+quote If a PR had eight commits and introduced a regression in the fifth
+set n "where did it break?"
+expect 1 c8 red
+
+> git bisect tests the middle, commit 4. It is good, so 1 to 4 are cleared.
+quote Git checks out the midpoint
+set n "test 4: good"
+paint c4 green
+set t "tests: 1"
+then paint c1+c2+c3 green
+then dim c1+c2+c3+c4
+
+> It tests 6, the middle of the rest. Bad, so 7 and 8 drop out.
+quote O(log n) steps
+set n "test 6: bad"
+paint c6 red
+set t "tests: 2"
+then dim c7+c8
+
+> It tests 5. Bad: commit 5 broke it, found with 3 tests.
+quote O(log n) steps
+set n "test 5: bad, so 5 is the first bad one"
+paint c5 red
+set t "tests: 3"
+set o1 "8 small commits: 3 tests name commit 5"
+expect 1 c5 red
+
+> Start again. A squash-merge melts the 8 commits into one.
+quote a squash-merged history hands bisect only one commit to test
+show c1+c2+c3+c4+c6+c7+c8
+paint c1+c2+c3+c4+c5+c6+c7+c8 blue
+set n ""
+set t "tests: 0"
+set k "the same PR, squashed"
+then move c1+c2+c3+c4+c5+c6+c7+c8 2.3,1.55
+then hide c1+c2+c3+c4+c5+c6+c7+c8
+show blk
+set blk[0] "commits 1-8"
+
+> bisect can name only the whole block. Its search ends there.
+quote `git bisect` can only localize a regression to the whole squashed PR
+paint blk[0] red
+set n "the block is the first bad commit"
+
+> Now a person must read all 8 changes to find the fault.
+quote forcing manual inspection of a larger diff
+set n "you read all 8 changes by hand"
+then set o2 "squashed: the answer is all 8 at once"

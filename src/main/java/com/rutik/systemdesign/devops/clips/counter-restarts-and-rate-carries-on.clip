@@ -1,0 +1,69 @@
+# A counter restarts. Why does rate() still come out right?
+writer devops-z11
+page devops/observability_metrics_prometheus/observability_metrics_prometheus.md
+example 100 200 300 50 150 350 450 1 2 3 4 5 6 counter values and looks in this drawing
+math 300 + 50 = 350
+math 300 + 150 = 450
+math 150 - 100 = 50
+math 450 - 100 = 350
+stage 3.6 37 10
+A pod 1.0,3.8 blue h=34 "your pod" ""
+P plot 2.35,18.0 w=260 h=170 x=0..6 y=0..500 tick=1 "look" "requests counted"
+d1 dot P:1,100 blue hidden
+d2 dot P:2,200 blue hidden
+d3 dot P:3,300 blue hidden
+d4 dot P:4,50 blue hidden
+d5 dot P:5,150 blue hidden
+k curve P green hidden "1,100 2,200 3,300 4,350 5,450"
+n text 2.3,32.0 ""
+m text 2.3,35.0 ""
+
+> A counter in your pod only climbs. Each look reads it: 100, 200, 300.
+quote a raw counter is meaningless to alert on — it only grows
+show d1 from A
+then show d2 from A
+then show d3 from A
+set n "100, 200, 300"
+
+> The pod restarts, and the counter starts at zero again. Next: 50, 150.
+quote treats any drop in a counter as a restart
+fail A
+set n ""
+then heal A blue
+then show d4 from A
+then show d5 from A
+set n "100, 200, 300, 50, 150"
+
+> Last minus first says 50. That is wrong: far more requests came in.
+quote takes the first and the last sample in the window
+paint d1+d5 gold
+set m "150 - 100 = 50"
+paint m red
+
+> rate() sees 300, then 50. A counter never falls, so this was a restart.
+quote treats any drop in a counter as a restart
+paint d1+d5 blue
+set m ""
+paint d3+d4 red
+then set m "a drop: 300 then 50"
+
+> It adds the 300 back to all later values: 350 and 450.
+quote adds the pre-drop value back
+move d4 P:4,350
+move d5 P:5,450
+then paint d3+d4+d5 blue
+set m ""
+set n "100, 200, 300, 350, 450"
+
+> Now the line climbs on, and last minus first is 350.
+quote `rate()` takes the first and the last sample in the window, adds back what counter resets lost
+trace k
+then paint d1+d5 gold
+set m "450 - 100 = 350"
+paint m green
+
+> Requests after the last look and before the restart are still unknown.
+quote treats any drop in a counter as a restart
+paint d1+d5 blue
+set n "lost: counts after 300, before the restart"
+paint n orange

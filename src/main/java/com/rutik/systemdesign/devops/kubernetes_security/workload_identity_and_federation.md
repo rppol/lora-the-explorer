@@ -419,7 +419,11 @@ tlsConfig := tlsconfig.MTLSServerConfig(source, source,
 
 **The trust policy with a wildcard subject.** A namespace rename breaks IRSA, someone changes `StringEquals` to `StringLike` with `system:serviceaccount:*` to unblock the deploy, and the ticket to tighten it is never done. Every ServiceAccount in the cluster can now assume that role. **Fix:** `StringEquals` on the full subject, always pin `:aud`, and add a policy check in CI that fails on a wildcard in an OIDC condition — this is exactly the class of thing `policy_as_code_and_compliance` exists for.
 
+<!-- clip wildcard-subject-lets-every-account-in -->
+
 **`AuthorizeAny()` in production.** A team ships mTLS with SPIFFE, verifies certificates against the trust bundle, and authorizes nothing. Every workload in the trust domain can call every other one. The mTLS handshake makes it *look* locked down in every diagram. **Fix:** authorization is a separate, mandatory step; `AuthorizeAny()` belongs in a tutorial and nowhere else.
+
+<!-- clip handshake-passes-without-permission -->
 
 **The registration entry that outlived the workload.** A service is deleted; its SPIRE entry is not. Months later a new deployment reuses the namespace and ServiceAccount name and silently inherits an identity with policy attached to it elsewhere. **Fix:** manage entries declaratively via the SPIRE Controller Manager's CRDs so they follow workload lifecycle, and audit for entries with no matching workload.
 
@@ -564,6 +568,8 @@ data:
 ```
 
 Shared credentials are worse than they look. One key across eleven workloads means CloudTrail attributes every call to the same principal, so the audit trail cannot answer "which service did this", and the permission set is the union of what eleven services need — which is how a reporting job ends up able to write to the settlement bucket.
+
+<!-- clip one-shared-key-hides-who-called -->
 
 ```yaml
 # FIXED (step 1) — one identity per workload via EKS Pod Identity.

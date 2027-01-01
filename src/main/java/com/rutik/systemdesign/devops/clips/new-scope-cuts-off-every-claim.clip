@@ -1,0 +1,90 @@
+# Why does a remade platform API break every team's request at once?
+writer devops-z12
+page devops/platform_engineering_and_idp/platform_engineering_and_idp.md
+stage 3.6 3.9 100
+example 1 2 the two definitions of this drawing
+example 3 0 the teams of this drawing, and none broken
+X cells 1.35,1.2 blue "_" side=130 tall=44 below "API definition, v1"
+set X[0] "takes claims"
+N cells 3.35,1.2 purple hidden "_" side=124 tall=44 "API definition, v2"
+set N[0] "no claims"
+a value 0.8,2.5 blue "A"
+b value 1.45,2.5 blue "B"
+c value 2.1,2.5 blue "C"
+na value 2.65,2.5 purple hidden "A"
+nb value 3.2,2.5 purple hidden "B"
+nc value 3.75,2.5 purple hidden "C"
+cl text 1.45,2.95 "claims of 3 teams"
+xl text 3.35,2.95 hidden "namespaced resources"
+lg text 0.55,3.35 left "circle: one team's request to the platform"
+o1 text 0.55,3.6 left ""
+o2 text 0.55,3.82 left ""
+
+> Each team has a claim, a request that hangs on one API definition.
+quote gets `scope: LegacyCluster`, a cluster-scoped XR that still supports `claimNames`
+link a X
+link b X
+link c X
+
+> The platform team re-creates the definition under v2. v2 knows no claims.
+quote neither `Namespaced` nor `Cluster` XRs support claims
+unlink a X
+unlink b X
+unlink c X
+then hide X
+then show N
+move N 1.35,1.2
+expect 0 na
+
+> All claims lose their definition at the same moment. Every team is stuck.
+quote re-creating an XRD under v2 breaks every claim that uses it
+paint a+b+c red
+then send a N "change?" red lost
+set o1 "re-created under v2: all 3 claims break"
+expect 3 a+b+c red
+
+> Start again. The old definition stays on v1, and all claims keep working.
+quote Leave existing XRDs on v1 during the upgrade
+hide N
+then show X
+paint a+b+c blue
+set o1 "before: re-creating it broke all 3 claims"
+then link a X
+link b X
+link c X
+
+> A second definition comes beside it, in the new form.
+quote publish namespaced APIs as new XRDs
+move N 3.35,1.2
+set N[0] "namespaced"
+then show N
+show xl
+
+> Team A moves over to the new one. B and C notice nothing.
+quote migrate teams one at a time with a deprecation date
+unlink a X
+then hide a
+show na
+then link na N
+set o2 "A moved, B and C unchanged"
+expect 2 b+c blue
+
+> Then B moves, and then C. No claim breaks on the way.
+quote migrate teams one at a time with a deprecation date
+unlink b X
+then hide b
+show nb
+then link nb N
+then unlink c X
+then hide c
+show nc
+then link nc N
+then set o2 "one team at a time: all 3 moved, 0 broke"
+set cl "no claims left"
+expect 3 na+nb+nc purple
+
+> The old definition is empty, and it goes at the date you announced.
+quote with a deprecation date
+dim X
+set o1 "old definition: removed on the announced date"
+set o2 "new API beside the old: 3 teams moved, 0 broke"

@@ -1,0 +1,78 @@
+# Steering: too little does nothing, too much drowns all
+writer llm-z18
+page llm/mechanistic_interpretability/mechanistic_interpretability.md
+example 60 16 27 a longer prompt with a longer state arrow, chosen for this example
+math 2 * 2 = 4
+math 15 * 2 = 30
+math 2 * 2 / 40 * 100 = 10
+math 8 * 2 / 40 * 100 = 40
+math 15 * 2 / 40 * 100 = 75
+math 16 / 60 * 100 = 26.67
+stage 3.6 33 10
+P plot 2.3,11.5 w=310 h=160 x=0..62 y=0..32 "" ""
+s curve P "0,0 40,0" blue hidden
+p1 curve P "40,0 40,4" orange hidden
+s1 curve P "0,0 40,4" green hidden
+p2 curve P "40,0 40,16" orange hidden
+s2 curve P "0,0 40,16" green hidden
+p3 curve P "40,0 40,30" orange hidden
+s3 curve P "0,0 40,30" red hidden
+l curve P "0,0 60,0" blue hidden
+p4 curve P "60,0 60,16" orange hidden
+s4 curve P "0,0 60,16" green hidden
+lg text 2.3,21.2 "blue: state. orange: push. green, red: sum."
+b bar 2.55,23.7 orange w=150 0 "push / state" ""
+c text 2.3,26.5 ""
+a text 2.3,29 ""
+e text 2.3,31.5 ""
+
+> The state of a model at one layer is a long arrow. It has length 40.
+quote ||resid||           = 40.0
+trace s
+set c "state at this layer: 40"
+
+> Add the behaviour arrow times 2: a push of 4. The sum hardly turns.
+quote Below ~10% the prompt's own activations drown the vector out
+trace p1
+then trace s1
+fill b 0.1
+set b "10%"
+set a "answer: as before"
+
+> Times 8, a push of 16: the sum turns clearly and the answer leans.
+quote 16.0                          40%   <- the code's default
+hide p1+s1
+then trace p2
+then trace s2
+fill b 0.4
+set b "40%"
+set a "answer: sensible, leans to the new behaviour"
+
+> Times 15, a push of 30: now nearly as long as the state itself.
+quote At 75% the injection nearly rivals everything the model computed itself
+hide p2+s2
+then trace p3
+fill b 0.75
+set b "75%"
+set a ""
+
+> The sum points far away. The answer turns repetitive and makes no sense.
+quote degrade into repetition, incoherence, or single-topic obsession
+trace s3
+set a "answer: repeats itself, nonsense"
+
+> A longer prompt has a longer state. The same push of 16 turns it less.
+quote on a longer prompt where the residual norm has grown
+hide s+p3+s3
+set a ""
+set c "longer prompt: state 60 (an example)"
+then trace l
+then trace p4
+then trace s4
+fill b 0.27
+set b "27%"
+
+> Strength is a ratio to the state, so check it again when prompts change.
+quote coefficient tuning a cliff rather than a slope
+set a "10%: nothing. 40%: leans. 75%: drowns."
+set e "same push, longer state: 40% becomes 27%"

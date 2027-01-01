@@ -1,0 +1,58 @@
+# Chat on two pods: a message stops at its own pod
+writer fastapi-z2
+page fastapi/case_studies/design_realtime_chat_fastapi.md
+stage 3.6 44 10
+a user 0.95,7 blue h=28 "Ann" "got 0"
+b user 1.75,7 blue h=28 "Ben" "got 0"
+c user 2.85,7 blue h=28 "Cem" "got 0"
+d user 3.65,7 blue h=28 "Dia" "got 0"
+p pod 1.35,21 teal h=34 "pod 1" "list: Ann, Ben"
+q pod 3.25,21 teal h=34 "pod 2" "list: Cem, Dia"
+R database 2.3,34 purple h=32 hidden "Redis" "one channel"
+n text 2.3,42 ""
+example 0 1 messages each person has received
+link a p
+link b p
+link c q
+link d q
+
+> One room, four people, two server processes. Each knows only its own lines.
+quote it has no way to know that pod 2 exists
+set n "a pod here is one server process"
+
+> Ann writes. Pod 1 goes through its list and sends to its two lines.
+quote A message sent by a user on pod 1 reaches every connection pod 1 happens to hold
+set n ""
+send a p "hi" blue
+then send p a+b "" blue
+then set a+b "got 1"
+
+> Cem and Dia get nothing. No error shows anywhere.
+quote not an error, not a dropped-packet log line
+paint c+d red
+set n "pod 2 never heard of it: no error, no log"
+expect 2 c+d red "got 0"
+
+> Start again. Both pods listen to one channel in Redis.
+quote cross-pod fan-out via Redis pub/sub
+set n ""
+set a+b "got 0"
+paint c+d blue
+show R
+then link p R
+link q R
+
+> Ann writes. Pod 1 publishes to the channel, and Redis sends it to both pods.
+quote Redis pub/sub fans a single publish out to every pod, including the sender
+send a p "hi" blue
+then send p R "publish" purple
+then send R p+q "" purple
+
+> Each pod sends it to its own lines. All four have it.
+quote so a message published on any pod reaches connections held by every pod
+send p a+b "" blue
+send q c+d "" blue
+then set a+b+c+d "got 1"
+paint a+b+c+d green
+then set n "a message has to cross between pods"
+expect 4 a+b+c+d green "got 1"

@@ -1,0 +1,89 @@
+# Diffusion models: one new word makes all saved work stale
+writer llm-z13
+page llm/diffusion_language_models/diffusion_language_models.md
+stage 3.6 3.4 100
+example 1 2 3 the numbers of the two blocks and of places
+example 5 50 two places out of a long text, six places drawn
+x text 2.3,0.75 "normal model: writes left to right"
+w cells 2.3,1.45 grey "The cat _ _ _ _" side=50 tall=30
+c cells 2.3,2.05 grey "_ _ _ _ _ _" side=50 tall=24 "saved work (cache)"
+y text 2.3,2.85 ""
+d cells 2.3,1.45 grey hidden "_ _ _ _ _ _" side=50 tall=30
+e cells 2.3,2.05 grey hidden "_ _ _ _ _ _" side=50 tall=24 "saved work (cache)"
+k1 text 1.55,1.1 hidden "block 1"
+k2 text 3.05,1.1 hidden "block 2"
+q dot 2.6,2.45 red hidden
+m text 2.3,2.95 ""
+n text 2.3,3.35 "green: still good, red: stale"
+
+> A normal model writes left to right. Words look back only, so work is kept.
+quote each token's key/value vectors, once computed, never change because attention is causal
+set w[0] "The"
+set w[1] "cat"
+paint w[0..1] blue
+paint c[0..1] green
+expect 2 c green
+
+> A new word comes at the end. Nothing before it changes: saved work stays good.
+quote the sequence only ever grows by appending
+set w[2] "sat"
+paint w[2] blue
+then paint c[2] green
+expect 3 c green
+
+> A diffusion model has all places from the start, some hidden. All look at all.
+quote In diffusion, attention is bidirectional
+hide w+c
+set x "diffusion model: every place looks both ways"
+show d+e
+set d[0] "The"
+set d[1] "p5"
+set d[2] "?"
+set d[3] "?"
+set d[4] "p50"
+set d[5] "?"
+set m "p5 = place 5, p50 = place 50 (hidden)"
+
+> Work for every place is saved now, while place 50 is still hidden.
+quote cached K/V for position 5 computed when position 50 was
+paint e[0..5] green
+expect 6 e green
+
+> Place 50 gets its word. That changes the context of all, before it and after it.
+quote is stale once position 50 is unmasked
+set d[4] "dog"
+paint d[4] gold
+set m "p50 is unmasked"
+then show q
+then move q 0.9,2.45
+paint e[0..3] red
+then move q 3.7,2.45
+paint e[4..5] red
+then hide q
+expect 6 e red
+
+> So each step computes all places again.
+quote The general-purpose fix is a full forward pass every step
+set m "recompute all places"
+paint e[0..5] green
+
+> One fix, block diffusion: blocks in a row. A finished block never looks ahead.
+quote block boundaries genuinely causal
+set x "two blocks of three places"
+set m "block 1 done, block 2 still changes"
+set d[0] "The"
+set d[1] "cat"
+set d[2] "sat"
+set d[3] "on"
+set d[4] "?"
+set d[5] "?"
+paint d[0..2] blue
+paint d[3] gold
+paint d[4..5] grey
+show k1+k2
+then set d[4] "the"
+paint d[4] gold
+then paint e[3..5] red
+set m "block 2 is stale"
+then paint e[3..5] green
+set m "only block 2 was computed again"

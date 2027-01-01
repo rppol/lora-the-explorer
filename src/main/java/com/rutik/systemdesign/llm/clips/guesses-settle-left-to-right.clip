@@ -1,0 +1,67 @@
+# Jacobi decoding: guess all words at once, fix them in rounds
+writer llm-z16
+page llm/inference_and_decoding/speculative_decoding.md
+example 1 2 3 4 passes and places in this greedy example
+stage 3.6 28 10
+M server 2.30,5.0 purple h=34 "model" ""
+pr value 0.90,14.5 grey "prompt"
+P cells 2.60,14.5 grey "_ _ _ _" side=60 tall=34
+l text 2.60,18.0 "places 1 to 4"
+k text 2.30,20.5 ""
+n text 2.30,24.5 ""
+lg text 2.30,27.0 "green: sure to be right"
+
+> The normal way, greedy: four words need four passes, one after the other.
+quote one token per forward pass
+send M P[0] "1"
+then set P[0] "the"
+paint P[0] green
+then send M P[1] "2"
+then set P[1] "cat"
+paint P[1] green
+then send M P[2] "3"
+then set P[2] "sat"
+paint P[2] green
+then send M P[3] "4"
+then set P[3] "down"
+paint P[3] green
+set k "4 passes"
+
+> Start again. Fill all four places with any words. All are guesses.
+quote guess ALL future tokens in parallel
+set k ""
+set P[0] "a"
+paint P[0] gold
+set P[1] "a"
+paint P[1] gold
+set P[2] "a"
+paint P[2] gold
+set P[3] "a"
+paint P[3] gold
+
+> Pass 1 works on all places at once. Place 1 sees only the prompt: right now.
+quote one parallel forward pass updates ALL positions
+send M P[0..3]
+then set P[0] "the"
+paint P[0] green
+set P[1] "dog"
+set P[2] "ran"
+set P[3] "off"
+set k "pass 1"
+
+> Pass 2: place 2 now sees a right place 1. Here, with luck, 3 and 4 hit too.
+quote converges to the SAME fixed point as autoregressive
+send M P[1..3]
+then set P[1] "cat"
+paint P[1] green
+set P[2] "sat"
+set P[3] "down"
+set k "pass 2"
+
+> Pass 3 changes nothing, so all four are final: the same words, fewer passes.
+quote repeat until y^(n) == y^(n-1)
+send M P[0..3]
+then paint P[2]+P[3] green
+set k "pass 3: no change"
+set n "3 passes here, not 4"
+paint n green

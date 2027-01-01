@@ -864,6 +864,8 @@ def list_users() -> list[UserSchema]:
 
 **Problem:** A `Session` is not thread-safe. Concurrent requests corrupt each other's transaction state. The session is never closed; connections leak.
 
+<!-- clip one-session-serves-every-request -->
+
 ```python
 # FIX: yield dependency creates a fresh session per request
 
@@ -941,6 +943,8 @@ def test_b(client):
     response = client.get("/users")
     assert response.json() == []   # may fail with stale data
 ```
+
+<!-- clip override-stays-on-for-the-next-test -->
 
 **Problem:** `dependency_overrides` is a mutable dict on the `app` singleton. Tests that set overrides without clearing them poison subsequent tests.
 

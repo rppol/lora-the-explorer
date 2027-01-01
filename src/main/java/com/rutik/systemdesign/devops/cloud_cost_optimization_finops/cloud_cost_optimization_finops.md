@@ -276,6 +276,8 @@ Note the gap between the headline and the outcome: "up to 90% off" becomes 63% a
 
 **Why keep the On-Demand 30% at all.** It is insurance against a correlated reclaim: if the whole Spot pool for that instance type is withdrawn at once, the 30% On-Demand slice keeps serving while replacement capacity is found. Setting `f_od = 0` buys another 27 points of savings in the best case (90% instead of 63%) and converts a capacity crunch into an outage.
 
+<!-- clip whole-spot-pool-leaves-at-once -->
+
 ---
 
 ## 6. How It Works — Detailed Mechanics
@@ -392,6 +394,8 @@ spec:
 # Node Termination Handler cordons+drains the node on the interruption signal,
 # rescheduling pods onto other Spot/On-Demand capacity -> no dropped requests.
 ```
+
+<!-- clip spot-notice-drains-before-reclaim -->
 
 ### Savings Plan / RI coverage analysis
 

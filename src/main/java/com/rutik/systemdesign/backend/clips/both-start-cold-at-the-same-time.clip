@@ -1,0 +1,67 @@
+# Canary: compare with a server that is just as cold
+writer backend-z5
+page backend/performance_regression_detection/performance_regression_detection.md
+stage 3.6 40 10
+P plot 2.4,14 w=270 h=180 x=0..20 y=80..130 tick=5 "minutes of the test" "latency, fleet = 100"
+fl curve P blue hidden "0,100 20,100"
+k curve P orange hidden "0,115 3,109 6,103 10,100 20,100"
+k2 curve P orange hidden "0,115 3,109 6,103 10,100 20,100"
+bs curve P teal hidden "0,113 3,107 6,102 10,99 20,99"
+bad curve P orange hidden "0,128 3,124 6,120 10,115 20,115"
+cut curve P grey hidden "10,80 10,130"
+tm text P:12.5,126 grey hidden "10 min"
+l1 text 2.3,29.5 ""
+l2 text 2.3,32.5 ""
+n text 2.3,35.8 ""
+o text 2.3,38.6 ""
+example 100 115 117 the latency of this drawing
+example 0 20 minutes on the axis of this drawing
+
+> The old fleet has run for days. It is warm and fast.
+quote Production instances have warm JITs, full connection pools, warm caches.
+trace fl
+set l1 "blue: old fleet, warm"
+paint l1 blue
+
+> A new server runs the SAME code. Cold, it looks 15% slower: rollback.
+quote scored as a regression of 12–18% and the automated rollback fired every time
+quote every canary scored as a 15% regression
+trace k
+then set l2 "orange: new server, same code"
+paint l2 orange
+then set n "false alarm: it was only cold"
+paint n red
+
+> Better: start two at the same minute, one with old code, one with new.
+quote deploy a **concurrent baseline group running the old code**
+hide k
+set n ""
+set l1 "teal: new server, OLD code"
+paint l1 teal
+hide fl
+set l2 "orange: new server, NEW code"
+set n ""
+then trace bs
+trace k2
+
+> Both are slow at first and both warm up. Cut off the first 10 minutes.
+quote discard the first 10 minutes of both
+trace cut
+show tm
+then set n "left of the line: thrown away"
+paint n grey
+
+> After that the two lie together. The new code passes.
+quote No-op deploys then scored in the 90s.
+set n "after minute 10: same height, pass"
+paint n green
+
+> Bad code is different: its line stays above the old code. Roll it back.
+quote Canary vs a concurrently deployed baseline running the OLD code
+example 115 latency of the slow new code in this drawing
+hide k2
+set n ""
+then trace bad
+then set n "after minute 10: a gap, roll back"
+paint n red
+set o "before: against the warm fleet, false alarm"

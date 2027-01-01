@@ -1,0 +1,81 @@
+# The same program loaded yesterday. Why is it refused today?
+writer devops-z13
+page devops/runtime_security_and_ebpf_observability/runtime_security_and_ebpf_observability.md
+stage 3.6 4.2 100
+example 1 one test node in this drawing
+A robot 0.9,1.0 blue h=34 "agent" "runs"
+V gate 2.3,1.0 grey h=34 "verifier" "old kernel"
+K cells 3.55,1.05 grey "_" side=80 tall=70 below "in the kernel"
+p value 0.9,2.0 blue hidden "program"
+c cells 2.3,2.0 grey hidden "loop memory reads" side=62 tall=30 below "checks of the program"
+E eye 3.65,2.0 green hidden h=30 "watching" ""
+n text 2.3,2.65 ""
+T server 1.4,3.2 grey hidden h=28 "test node" ""
+R server 3.2,3.2 grey hidden h=28 "other nodes" ""
+lg text 0.55,3.85 left ""
+o1 text 0.55,4.05 left ""
+
+> The security agent brings its eBPF program. The kernel's verifier checks it.
+quote The verifier rejects any program it cannot prove safe
+show p
+then move p 2.3,1.55
+then show c
+then paint c[0] green
+then paint c[1] green
+then paint c[2] green
+expect 3 c green
+
+> All checks pass, so it says yes. The program runs in the kernel and watches.
+quote Verification happens **on the node, at load time, against the running kernel**
+move p 3.55,1.05
+then show E
+set n "yes"
+
+> The node gets a new kernel and restarts. The program is the same.
+quote so a kernel upgrade can turn a program that loaded yesterday into one that is rejected today
+hide E+p
+set n ""
+paint c grey
+set V "new kernel"
+paint V purple
+then move p 0.9,2.0
+then show p
+
+> The agent loads it again. The new verifier cannot prove one part safe: no.
+quote The verifier rejects any program it cannot prove safe
+move p 2.3,1.55
+then paint c[0] green
+then paint c[2] green
+then paint c[1] red
+set n "no: cannot prove it safe"
+then move p 0.9,2.0
+expect 1 c red
+
+> The agent still runs, but no program watches the kernel on this node.
+quote rejected today
+paint p red
+set A "sees nothing"
+set o1 "this node: agent up, kernel not watched"
+
+> Start again: first one test node gets the new kernel, together with the agent.
+quote Test every agent and kernel upgrade pair before rolling a node pool.
+hide p+c
+set n ""
+set A "runs"
+set V ""
+set o1 ""
+hide K+V
+show T
+show R
+then set T "new kernel"
+set R "old kernel"
+paint T purple
+paint R green
+
+> The no shows up there. The others keep the old kernel until the agent is fixed.
+quote Test every agent and kernel upgrade pair before rolling a node pool.
+send A T "load" purple
+then paint T red
+set T "verifier: no"
+then set R "still watching"
+set o1 "test the pair first: only 1 test node goes blind"

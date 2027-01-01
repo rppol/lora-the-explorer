@@ -298,6 +298,8 @@ async def moderate(text: str) -> bool:
 
 Three defects, and the first is fatal. Logging only what the candidate *would block* makes candidate false negatives invisible: a message the incumbent blocked and the candidate allowed writes no line at all, so the one direction you most need to see — new harm getting through — is precisely the direction this design cannot observe. You can measure the candidate's block rate and nothing else. Bug 2 means you cannot reconstruct which policy produced a decision a month later, and bug 3 makes shadow mode a latency regression, which is how it gets switched off.
 
+<!-- clip shadow-log-never-sees-the-new-allows -->
+
 ```python
 import asyncio, hashlib
 from dataclasses import dataclass
@@ -422,6 +424,8 @@ def weekly_retune(threshold: float) -> float:
 ```
 
 The bug is structural, not numerical. The numerator counts only wrongly-blocked users who bothered to complain (realistically a single-digit percentage of them); the denominator is a quantity you control by moving the very knob you are tuning. Loosening reduces complaints *by reducing blocks*, which the loop reads as improvement. And tightening produces only a weak counter-signal: if 5% of wrongly blocked users complain, `fp_proxy` passes 0.02 only when over 40% of all blocks are wrong. So on each quiet week the `else` branch fires and the threshold ratchets down. A year of quiet weeks moves it 1.0 in the tightening direction.
+
+<!-- clip quiet-weeks-walk-the-threshold-one-way -->
 
 ```python
 # FIXED: measure against a fixed labelled denominator; complaints become an alarm.

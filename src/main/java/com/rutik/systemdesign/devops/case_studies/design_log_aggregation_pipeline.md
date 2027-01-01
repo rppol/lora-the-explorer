@@ -342,6 +342,8 @@ When Kafka stalls for 10 minutes during a broker rebalance, the 50 MB `Mem_Buf_L
 
 Now when Kafka stalls, the agent spills to an 8 GB disk buffer (≈ 20 hours of an average node's ~97 KB/s share of the fleet's 580 MB/s, and still ~4 hours at the 5x peak), and because of `Retry_Limit no_limits` and `message.timeout.ms 0`, it keeps the data and drains it when Kafka recovers. The `tail.db` offset DB ensures that even an agent restart resumes at the exact byte, so a rotated-but-unread file is still read from the saved offset.
 
+<!-- clip backend-down-logs-wait-on-disk -->
+
 The BROKEN and FIX configs above are really two different answers to one question — what does the agent do while it is buffering?
 
 ```mermaid

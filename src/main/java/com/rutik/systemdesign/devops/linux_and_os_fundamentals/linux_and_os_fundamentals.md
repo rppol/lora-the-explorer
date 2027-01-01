@@ -264,6 +264,8 @@ full avg10=4.00 avg60=1.32 avg300=0.30 total=7702133
 
 **Walk one example.** The output above comes from a container with `memory.max` at 1 Gi whose working set is 1.1 Gi. In the last 10 s some task waited 2.3 s on page reclaim and refaults (`some avg10=23.00`), and for 0.4 s every task waited (`full avg10=4.00`). `memory.events` shows `oom_kill 0`, CPU utilization looks normal, and p99 latency has doubled. Only PSI shows that the limit is already costing time, before the OOM killer ever runs.
 
+<!-- clip pressure-rises-before-the-kill -->
+
 Three consumers act on it. The kubelet (`KubeletPSI`, stable from 1.36, needs cgroup v2 and `CONFIG_PSI=y`) exports `container_pressure_{cpu,memory,io}_waiting_seconds_total` (the `some` total) and `..._stalled_seconds_total` (the `full` total) on `/metrics/cadvisor`. **systemd-oomd** kills the cgroup with the most reclaim when its memory `full` pressure stays above 60% for 30 s (the `DefaultMemoryPressureLimit` and `DefaultMemoryPressureDurationSec` defaults), which acts before the kernel OOM killer would. A program can also register a trigger and `poll()` for it, for example `some 150000 1000000` (150 ms of stall in any 1 s window); windows must be 500 ms to 10 s, and unprivileged users must use multiples of 2 s.
 
 ```promql
@@ -274,6 +276,8 @@ rate(container_pressure_memory_waiting_seconds_total{container="api"}[5m]) > 0.1
 ### sched_ext: BPF-defined CPU schedulers
 
 Since Linux 6.12, `CONFIG_SCHED_CLASS_EXT` adds a scheduler class whose policy is a set of BPF programs implementing `struct sched_ext_ops`, loaded at runtime like any BPF program. Loading one moves all `SCHED_NORMAL`, `SCHED_BATCH`, `SCHED_IDLE` and `SCHED_EXT` tasks onto it, unless the scheduler sets `SCX_OPS_SWITCH_PARTIAL`, in which case only `SCHED_EXT` tasks move. The safety model is the reason it can run in production: if the BPF scheduler errors, leaves a runnable task unscheduled past its watchdog timeout (30 s at most), or an operator presses `SysRq-S`, the kernel unloads it and returns every task to the fair scheduler. `/sys/kernel/sched_ext/state` and `/sys/kernel/sched_ext/root/ops` show what is loaded.
+
+<!-- clip bad-bpf-scheduler-is-thrown-out -->
 
 The `sched-ext/scx` repository ships ready schedulers such as `scx_rusty` (load balancing across LLC domains), `scx_lavd` (latency-critical interactive work), `scx_bpfland` and `scx_layered`, the last of which Meta uses to give classes of a service their own CPU policy. For DevOps the practical use is narrow: a tuned scheduler can be tried on one node pool without a kernel rebuild, and backed out by stopping a process. It is not a substitute for CPU requests and limits, which still act through cgroups.
 
@@ -449,7 +453,7 @@ EMFILE      when open fds reach the soft limit shown by `ulimit -n`
 |--------|------------|
 | soft limit | Enforced ceiling, raisable by the process itself up to the hard limit; often 1024 |
 | hard limit | Ceiling only root/systemd can raise; the `524288` in the `limits` output above — systemd's `DefaultLimitNOFILE` is `1024:524288` |
-| `EMFILE` | The errno `accept()` returns once the soft limit is hit — new connections refused |
+| `EMFILE` | The errno `accept()` returns once the soft limit is hit — new connections wait in the accept queue and time out |
 | `LimitNOFILE` | systemd directive that sets both limits for the unit |
 
 **Walk one example.** A proxy fronting 5000 client connections against the default limit:
@@ -464,7 +468,9 @@ EMFILE      when open fds reach the soft limit shown by `ulimit -n`
    after LimitNOFILE=1048576  1,048,576   <- ~105x headroom
 ```
 
-The proxy stops at `(1024 - 20) / 2 = 502` brokered connections, not 5000, because each one costs two descriptors — which is why the diagnostic above shows `1023` open fds against a `1024` ceiling and the symptom is refused connections rather than a crash. The fix is deliberately enormous: descriptors are cheap kernel bookkeeping, so there is no reason to set a limit that merely covers today's peak.
+The proxy stops at `(1024 - 20) / 2 = 502` brokered connections, not 5000, because each one costs two descriptors — which is why the diagnostic above shows `1023` open fds against a `1024` ceiling and the symptom is new connections that wait in the accept queue and time out rather than a crash. The fix is deliberately enormous: descriptors are cheap kernel bookkeeping, so there is no reason to set a limit that merely covers today's peak.
+
+<!-- clip every-connection-takes-two-handles -->
 
 **Pitfall 3 — Setting CPU limits on a latency-sensitive service.** A limit of `cpu: 500m` throttles the process every 100 ms period once it spends 50 ms; tail latency spikes appear with `container_cpu_cfs_throttled_periods_total` climbing while average CPU looks low. Often the fix is to set **requests** for scheduling but drop the **limit**.
 

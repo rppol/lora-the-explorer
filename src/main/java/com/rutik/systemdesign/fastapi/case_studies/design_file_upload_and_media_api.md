@@ -321,6 +321,8 @@ it aggressively low still leaves an unbounded file upload possible through the s
 endpoint. §4.4's fix closes this specific gap; §5 explains why the presigned design in §3
 sidesteps the question entirely for anything but small metadata-carrying uploads.
 
+<!-- clip file-part-walks-past-the-size-check -->
+
 ### 4.4 BROKEN vs FIX #1 — the async-boundary trap
 
 The single most common way to wreck a FastAPI app's throughput with an upload endpoint:

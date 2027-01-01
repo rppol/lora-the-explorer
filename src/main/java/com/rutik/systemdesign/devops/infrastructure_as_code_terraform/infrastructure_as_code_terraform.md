@@ -660,6 +660,8 @@ resource "aws_instance" "node" {
 
 **Pitfall 4 — Ignoring `-/+ replace` in the plan.** Engineers skim the plan, miss that adding `storage_encrypted = true` to an existing unencrypted RDS instance *forces replacement* (AWS cannot encrypt a live volume in place), and `apply` destroys the production database. FIX: read every `-/+` line, add `lifecycle { prevent_destroy = true }` to critical stateful resources, and require plan review in CI — the real remedy for that particular change is a snapshot-restore into a new encrypted instance, not an in-place edit.
 
+<!-- clip replace-takes-the-database -->
+
 **Pitfall 5 — Provider version drift.** Using `>= 6.0` lets a CI run pick up a new provider that changes a default and proposes surprise diffs. FIX: pin with `~> 6.57` and commit `.terraform.lock.hcl` so every machine resolves identical provider versions.
 
 ---

@@ -280,11 +280,13 @@ app.add_middleware(RequestBodyLimitMiddleware, max_body_size=1_048_576)  # 1 MiB
 
 It wraps `receive`, so it counts the body bytes the ASGI server actually delivers, including
 chunked uploads with no `Content-Length` and multipart file data. A declared `Content-Length`
-over the cap fails fast before any body is read; an absent or understated header cannot bypass
-the cap, because the running count trips at the byte that crosses it. Either way the client
-gets `413 Content Too Large`. On Starlette's own `Starlette`, `Router`, `Mount` and `Route`
+over the cap fails fast before any body is read. Without the header the running count trips at the
+byte that crosses the cap, and an understated header lets in only that many bytes on HTTP/1.1
+(RFC 9112 section 6.3). An over-size body gets `413 Content Too Large`. On Starlette's own `Starlette`, `Router`, `Mount` and `Route`
 classes the same `max_body_size` parameter exists, and a nested limit can raise or lower the
 app-wide one (a 25 MiB upload mount under a 1 MiB API, for example).
+
+<!-- clip the-count-catches-the-short-header -->
 
 FastAPI 0.164.0+ has the same limit as a parameter: `FastAPI(max_body_size=...)`, and also on
 `APIRouter`, `include_router()` and the route decorators. FastAPI puts the app-wide one outside your
@@ -1015,11 +1017,12 @@ declares a size over the cap, and answers `413 Content Too Large` before the han
 parsing, or any database call runs. Keep a matching reverse-proxy limit as a second layer.
 
 **Q17: Why is a middleware that rejects requests whose `Content-Length` exceeds the limit not enough to cap body size?**
-**Short:** Content-Length is client-supplied and optional; a chunked upload omits it and a liar understates it, so the limit must count the bytes actually received.
+**Short:** Content-Length is optional: a chunked upload sends none and passes a header check, so the limit must count the bytes actually received.
 
 The header is a claim, not a measurement. A chunked request (`Transfer-Encoding: chunked`) has
-no `Content-Length`, and a client can send a small value and then keep writing. A check that
-only reads the header passes both, and the handler then buffers whatever arrives. The fix is
+no `Content-Length`, so a check that only reads the header passes it, and the handler then buffers
+whatever arrives. A small declared value does not get more bytes in on HTTP/1.1: the server takes
+only that many as the body (RFC 9112 section 6.3). The fix is
 to count real bytes as `receive()` yields them and abort at the one that crosses the cap.
 Starlette 1.6.0+ does this in `RequestBodyLimitMiddleware` and uses the header only as a
 fail-fast shortcut; on older stacks the options were a reverse-proxy limit or a byte counter

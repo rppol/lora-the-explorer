@@ -1,0 +1,52 @@
+# The pod may enter. Why does it go elsewhere?
+writer devops-z9
+page devops/case_studies/design_multi_tenant_platform.md
+stage 3.6 4.15 100
+S gear 2.3,0.85 grey h=38 "scheduler"
+H server 0.95,1.95 grey h=44 "shared nodes"
+T server 3.7,1.95 grey h=44 "team nodes" "tainted"
+o pod 1.65,3.25 purple h=40 "other team"
+m pod 2.95,3.25 blue h=40 "your pod" "toleration"
+lg text 2.3,3.94 "green: allowed. red: refused or ruled out"
+o1 text 2.3,4.18 ""
+
+> A platform has shared nodes, and nodes for one team with a taint at the door.
+quote dedicate a node pool instead of escalating to a virtual or real cluster
+quote the taint keeps other pods out, and the affinity keeps the tenant's own pods in.
+
+> A pod of another team asks for the team nodes. The taint turns it away.
+quote the taint keeps other pods out
+send o T "enter?" purple
+then send T o "no" red
+
+> So it runs on the shared nodes.
+quote the taint keeps other pods out
+send S H "place it" purple
+then move o 0.95,3.25
+
+> Your team's pod has a toleration, so the team nodes would accept it.
+quote The tenant's own Deployment must explicitly opt into the pool.
+send m T "enter?" blue
+then send T m "yes" green
+
+> But a toleration sends nothing. The scheduler may pick a shared node.
+quote the affinity keeps the tenant's own pods in
+send S H "place it" blue
+then move m 1.75,3.25
+
+> Start again, with the toleration and a node affinity for the team nodes.
+quote paired with tenant-side `tolerations` + `nodeAffinity`
+move m 2.95,3.25
+set m "+ affinity"
+
+> Affinity rules out the shared nodes, so only the team nodes are left.
+quote the affinity keeps the tenant's own pods in
+send S H "ruled out" red
+then paint H red
+
+> The pod lands on its own nodes. The toleration opens the door, affinity aims.
+quote the taint keeps other pods out, and the affinity keeps the tenant's own pods in.
+send S T "place it" blue
+then move m 3.7,3.25
+then paint T green
+set o1 "taint keeps others out, affinity keeps yours in"

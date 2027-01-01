@@ -1,0 +1,86 @@
+# JOIN FETCH on two lists multiplies the rows
+writer backend-z5
+page backend/query_optimization/query_optimization.md
+stage 3.6 42 10
+app server 1.1,4 blue h=28 "app"
+db server 3.5,4 teal h=28 "database"
+ot text 1.1,11 "orders"
+O cells 1.1,14 orange "o1 o2 o3 o4" side=26 tall=22
+tt text 3.5,11 "tags"
+T cells 3.5,14 purple "t1 t2 t3" side=26 tall=22
+rt text 2.3,18.5 "result of one JOIN"
+g cells 2.3,27 grey "_ _ _|_ _ _|_ _ _|_ _ _" side=46 tall=20
+r1 cells 1.5,27 orange hidden "o1|o2|o3|o4" side=46 tall=20
+r2 cells 3.1,27 purple hidden "t1|t2|t3" side=46 tall=20
+n text 2.3,36 ""
+m text 2.3,39.5 ""
+example 1 2 3 4 orders and tags of this small grid
+example 12 rows of the small grid
+math 4 * 3 = 12
+example 4 3 orders and tags in the picture
+math 100 * 20 = 2000
+math 100 + 20 = 120
+math 4 + 3 = 7
+
+> A user has orders and tags. The app loads both lists with one JOIN FETCH.
+quote Loading a User with both orders (100 per user) and tags (20 per user) via JOIN FETCH
+send app db "one query" blue
+then set m "4 orders and 3 tags in this example"
+
+> Order o1 pairs with each tag. Each box of the grid is one row of the result.
+quote produces 100 * 20 = 2,000 duplicate rows per user
+set m ""
+then set g[0,0] "o1 t1"
+paint g[0,0] orange
+then set g[0,1] "o1 t2"
+paint g[0,1] orange
+then set g[0,2] "o1 t3"
+paint g[0,2] orange
+
+> The other orders do the same. The grid is full: 4 orders x 3 tags = 12 rows.
+quote produces 100 * 20 = 2,000 duplicate rows per user
+then set g[1,0] "o2 t1"
+paint g[1,0] orange
+set g[1,1] "o2 t2"
+paint g[1,1] orange
+set g[1,2] "o2 t3"
+paint g[1,2] orange
+then set g[2,0] "o3 t1"
+paint g[2,0] orange
+set g[2,1] "o3 t2"
+paint g[2,1] orange
+set g[2,2] "o3 t3"
+paint g[2,2] orange
+then set g[3,0] "o4 t1"
+paint g[3,0] orange
+set g[3,1] "o4 t2"
+paint g[3,1] orange
+set g[3,2] "o4 t3"
+paint g[3,2] orange
+set n "12 rows for 4 orders and 3 tags"
+
+> With 100 orders and 20 tags it is 2,000 rows, all sent to the app.
+quote the query transferred 2,000 rows where you needed 120
+set n "real sizes: 100 x 20 = 2,000 rows"
+then send db app "2,000 rows" red
+then set m "the app throws the doubles away"
+
+> Start again with one query per list. First the orders: 100 rows.
+quote Use separate queries with IN for multiple collections.
+quote orders (100 per user)
+set n ""
+set m ""
+hide g
+set rt "two queries, two results"
+send app db "orders?" blue
+then send db app "100 rows" green
+then show r1
+set n "100 rows, 4 drawn"
+
+> Then the tags: 20 rows. 120 rows travel instead of 2,000.
+quote where you needed 120
+send app db "tags?" blue
+then send db app "20 rows" green
+then show r2
+set n "100 + 20 = 120 rows, 7 drawn"
+set m "before: 2,000 rows"

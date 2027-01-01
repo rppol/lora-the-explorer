@@ -1,0 +1,81 @@
+# One huge request leaves a huge buffer in sync.Pool
+writer go-z1
+page go/case_studies/cross_cutting/gc_and_memory_budgets.md
+stage 3.6 5.4 100
+example 2 64 two giant buffers of thirty two megabytes are drawn
+math 32 + 32 = 64
+P cells 2.3,2.35 grey "_ _" side=80 tall=40 "sync.Pool"
+S gear 1.05,0.95 blue h=34 "small request" "needs 4 KB"
+H gear 3.55,0.95 red h=34 "huge request" ""
+A value 1.9,2.35 teal "buf 4 KB"
+B value 2.7,2.35 teal "buf 4 KB"
+G trash 2.3,4.2 grey h=32 "collector" ""
+m bar 2.4,3.4 orange w=190 0 "memory" "          "
+n text 2.3,4.95 ""
+o text 2.3,5.35 ""
+
+> A pool lends small buffers of 4 KB and takes them back.
+quote `sync.Pool` reduces allocation *rate*
+quote a caller who needs 4 KB
+move A 1.05,1.7
+then move A P[0]
+expect 2 A+B teal
+
+> A huge request comes. The buffer it took grows to 32 MB.
+quote A pool that gets a 32 MB buffer returned to it
+move A 3.55,1.7
+then set A "32 MB"
+paint A red
+fill m 1/2
+then set m "32 MB"
+set n "memory: buffers alive"
+
+> It is done. The buffer goes back into the pool at its new size.
+quote bufPool.Put(buf) // buf may be 32 MB after one pathological request
+move A P[0]
+expect 1 A red
+
+> A small request needs 4 KB and is handed the 32 MB buffer.
+quote will hand that 32 MB buffer to a caller who needs 4 KB, and hold it
+send S P "4 KB?"
+then move A 1.05,1.7
+then set n "32 MB held to use 4 KB"
+
+> Another huge request grows the second one. Memory climbs and stays up.
+quote RSS that ratchets upward and never comes down
+move B 3.55,1.7
+then set B "32 MB"
+paint B red
+set m ""
+fill m 1
+then set m "64 MB"
+then move B P[1]
+then move A P[0]
+set n "while in use, the giants stay"
+expect 2 A+B red
+
+> Start again. One fix: Put only buffers up to 64 KB back into the pool.
+quote if cap(buf) <= 64<<10
+set A "buf 4 KB"
+set B "buf 4 KB"
+paint A+B teal
+set m ""
+fill m 0
+set n ""
+then move A 3.55,1.7
+then set A "32 MB"
+paint A red
+fill m 1/2
+then set m "32 MB"
+
+> The giant is refused at Put, so the collector can free it.
+quote FIX -- refuse to pool an outlier
+set n "32 MB > 64 KB: not pooled"
+then move A 2.3,1.7
+then move A 3.55,3.9
+then move A G
+then hide A
+set m ""
+fill m 0
+then set o "only small buffers go round"
+expect 1 B teal

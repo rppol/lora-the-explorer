@@ -1,0 +1,79 @@
+# LoRA starts with B at zero: only B moves in the first step
+writer llm-z14
+page llm/fine_tuning/lora.md
+stage 3.6 5.5 100
+example 1 2 the first and second training step
+x value 2.3,0.8 blue "input"
+W value 1.1,2.4 grey "W, frozen"
+A value 3.2,1.7 purple "A: random"
+B value 3.2,3.1 teal "B: all zero"
+y value 2.3,4.2 blue "output"
+p dot 2.7,4.2 gold hidden
+m text 2.3,4.8 ""
+n text 2.3,5.15 ""
+o text 2.3,5.5 ""
+link x W
+link W y
+link x A
+link A B
+link B y
+
+> The input takes two ways: the frozen matrix W, and a side path through A and B.
+quote h = W × x + (B × A) × x × (alpha / r)
+send x W
+send x A
+then send W y
+send A B
+
+> A is random, B is all zero. The side path adds zero: same answer as before.
+quote At training start: h = W×x + 0×x = W×x
+send B y teal
+then set m "side path adds 0: base model output"
+
+> The error flows back. B gets a push and moves.
+quote Random `A` plus zero `B` gives a no-op forward pass with a live gradient into `B`
+set m "gold: the push from the error"
+show p from y
+then move p 3.2,3.5
+then hide p
+then set B "B: moved"
+paint B gold
+
+> The push stops at B. B was still zero in this pass, so A gets no push.
+quote if both were zero, `∂L/∂A ∝ Bᵀ(...) = 0`
+set m "step 1: only B moved"
+paint B teal
+move p 2.7,4.2
+then show p from y
+then move p 3.2,3.48
+then dim A
+
+> Step 2: B is no longer zero, so the push passes through it. Both learn.
+quote live gradient into `B`
+set m ""
+show A
+hide p
+then move p 2.7,4.2
+then show p from y
+then move p 3.85,3.1
+then paint B gold
+then move p 3.85,1.7
+then hide p
+then set A "A: moved"
+paint A gold
+set m "step 2: A and B both move"
+
+> Start again with both at zero: the push is multiplied by zero. Both are stuck.
+quote both gradients vanish and the adapter never leaves the origin
+set A "A: all zero"
+set B "B: all zero"
+paint A red
+paint B red
+set m ""
+move p 2.7,4.2
+then show p from y
+then move p 3.85,3.1
+then hide p
+then set m "A sends 0, so B gets no push"
+set n "B is 0, so A gets none"
+set o "A random, B zero: works"

@@ -1,0 +1,82 @@
+# The gate is strict and shows nothing wrong. What is already inside?
+writer devops-z12
+page devops/policy_as_code_and_compliance/policy_as_code_and_compliance.md
+stage 3.6 4.65 100
+example 1 2 the rounds and pods of this drawing
+example 0 30 a clock that starts at nothing and its middle
+cluster cells 2.9,1.8 grey "_" side=192 tall=150 below "cluster"
+G shield 0.9,1.75 grey h=34 "admission" "no rule"
+web value 2.35,1.4 blue "web"
+db value 3.4,1.4 blue "db"
+old value 0.9,0.75 orange hidden "privileged"
+new value 0.9,0.75 orange hidden "privileged"
+fix value 0.9,0.75 green hidden "fixed"
+E eye 2.35,2.95 purple hidden h=26 "audit" ""
+clk bar 2.2,3.95 purple w=110 0 "audit clock" "0 s"
+L cells 2.9,3.5 grey "_" side=192 tall=26 "violations list"
+lg text 0.55,4.28 left "orange: a pod with too many rights"
+o1 text 0.55,4.52 left ""
+
+> A pod with too many rights goes in. No rule says no yet.
+quote evaluates every `kubectl apply` at the API server
+show old
+then move old G
+then move old 2.35,2.15
+
+> Now a rule guards the gate. The same kind of pod is stopped.
+quote the Gatekeeper/Kyverno admission webhook evaluates every `kubectl apply` at the API server and cannot be skipped
+set G "no privileged"
+paint G blue
+then show new
+then move new 0.9,1.25
+then paint new red
+set o1 "gate: 1 stopped"
+expect 1 old orange
+
+> The old pod is inside. It does not pass the gate again, so no check sees it.
+quote Admission checks a change once, at the moment it happens
+hide new
+set o1 "gate: 1 stopped, old pod: not checked"
+
+> A second check, the audit, runs on a clock: every 60 s.
+quote runs every 60 seconds by default
+show E
+show clk
+then fill clk 1/2
+then set clk "30 s"
+then fill clk 1
+then set clk "60 s"
+
+> It looks at each object in the cluster, not only at new ones.
+quote audit re-checks everything that already exists, on a fixed clock
+move E 2.35,0.95
+then move E 3.4,0.95
+then move E 2.35,2.7
+expect 2 web+db blue
+
+> It writes the old pod on a list. It does not stop or remove it.
+quote recording violations in the Constraint's `status.violations` so you find pre-existing non-compliance without blocking it
+send E L "report" purple
+then set L[0] "old pod: privileged"
+paint L[0] orange
+expect 1 old orange
+
+> The team reads the list and replaces the pod. The new one passes the gate.
+quote recording violations in the Constraint's `status.violations`
+fill clk 0
+then set clk "0 s"
+hide old
+then show fix
+then move fix G
+then move fix 2.35,2.15
+
+> At the next round the list is empty. The audit found what the gate could not.
+quote audit re-checks everything that already exists
+move E 2.35,2.95
+then fill clk 1
+then set clk "60 s"
+then move E 2.35,0.95
+then move E 2.35,2.7
+then set L[0] "empty"
+paint L[0] green
+set o1 "gate: new changes. audit: all that exists"

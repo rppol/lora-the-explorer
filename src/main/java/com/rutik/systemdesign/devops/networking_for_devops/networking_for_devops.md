@@ -62,7 +62,7 @@ RDMA fabrics and the storage paths that feed GPU training and inference are cove
 
 **Mental model**: Every connection is a 4-tuple (src IP, src port, dst IP, dst port). Each hop may rewrite parts of it (NAT changes src; a load balancer changes dst), inspect it (firewall/SG), or terminate it (TLS, L7 LB). Debugging connectivity means asking, at each hop: *does the packet arrive, is it allowed, and does the return path exist?*
 
-**Why it matters**: Roughly half of "the service is down" incidents are networking: a DNS TTL caching a dead endpoint, a security group missing a port, a health check failing so the LB pulls all targets, a NAT gateway exhausting source ports, an expired TLS cert. None show up in application logs.
+**Why it matters**: Roughly half of "the service is down" incidents are networking: a DNS TTL caching a dead endpoint, a security group missing a port, a health check failing on healthy targets, a NAT gateway exhausting source ports, an expired TLS cert. None show up in application logs.
 
 **Key insight**: Connectivity is bidirectional. A request arriving doesn't mean the response can return. Asymmetric routing, missing egress rules, and stateful-vs-stateless firewall confusion cause "the request reaches the server but the client times out" — the single most confusing class of network bug.
 
@@ -73,7 +73,7 @@ RDMA fabrics and the storage paths that feed GPU training and inference are cove
 1. **Name, then number.** Clients resolve DNS first; DNS caching/TTL governs how fast changes propagate.
 2. **Plan CIDR for growth.** Subnet sizing and non-overlapping ranges across VPCs/clusters are decided up front and painful to change.
 3. **Default deny, explicit allow.** Security groups and NetworkPolicies should allow only what's needed.
-4. **Health checks are the source of truth for routing.** An LB only sends traffic to targets passing health checks; a bad check empties the pool.
+4. **Health checks are the source of truth for routing.** An LB sends traffic only to targets that pass the check. If all fail, an ALB fails open and sends to all of them.
 5. **Terminate TLS deliberately.** Edge termination is simplest; end-to-end/mTLS is most secure; re-encrypt is the middle ground.
 6. **Statefulness matters.** Security groups are stateful (return traffic auto-allowed); NACLs are stateless (you must allow both directions).
 
@@ -477,11 +477,12 @@ Four wasted NXDOMAIN round trips (red) precede the one query that actually succe
 
 ## 10. Common Pitfalls
 
-**Pitfall 1 — Health check misconfigured; the LB drains the entire pool.**
+**Pitfall 1 — Health check misconfigured; every target turns unhealthy.**
 
 ```yaml
 # BROKEN: health check hits "/" which requires auth -> returns 401 -> all targets "unhealthy"
-# -> ALB has zero healthy targets -> 503 to every client, even though apps are fine.
+# -> ALB fails open: it sends to all targets, dead ones too. An Auto Scaling group or ECS
+#    service that uses this check keeps replacing healthy instances or tasks.
 HealthCheckPath: /
 Matcher: 200
 ```
@@ -577,8 +578,8 @@ CoreDNS injects a `search` list and `ndots:5` into pod `/etc/resolv.conf`. A nam
 `openssl s_client -connect host:443 -servername host` shows the presented chain, negotiated protocol/cipher, and validity dates; `openssl x509 -noout -dates` checks expiry. Common failures: expired cert, missing intermediate (incomplete chain), SNI mismatch (`-servername` matters), or protocol/cipher mismatch (old client vs TLS 1.3-only server).
 
 **Q: What does a health check actually control, and what's a safe configuration?**
-**Short:** A health check controls which targets the LB routes to, and a too-strict check can drain the whole pool into a self-inflicted outage.
-The LB only routes to targets passing the health check; a failing check removes a target from rotation. A too-strict check (auth-required path, 1 failure = drain) can empty the whole pool and cause a self-inflicted outage. Safe config: a dedicated unauthenticated `/healthz` that reflects real readiness, a sane interval (10–15s), and an unhealthy threshold > 1 to tolerate transient blips.
+**Short:** A health check controls which targets the LB routes to, and a too-strict check can mark every target unhealthy, so healthy instances get replaced in a self-inflicted outage.
+The LB only routes to targets passing the health check; a failing check removes a target from rotation. A too-strict check (auth-required path, 1 failure = drain) can mark the whole pool unhealthy. An ALB then fails open and sends to all targets, but an Auto Scaling group or ECS service that uses the check replaces healthy ones, a self-inflicted outage. Safe config: a dedicated unauthenticated `/healthz` that reflects real readiness, a sane interval (10–15s), and an unhealthy threshold > 1 to tolerate transient blips.
 
 **Q: Why prefer VPC endpoints over routing AWS traffic through a NAT gateway?**
 **Short:** VPC endpoints keep AWS traffic on the AWS backbone without the NAT gateway, avoiding its data-processing cost and source-port exhaustion.
@@ -644,6 +645,8 @@ flowchart LR
 ```
 
 Two of the four round-robin IPs are stale; every request that lands on one of them burns a full 3 s TCP timeout before it can retry — and `ndots:5` (dotted branch) piles on extra search-domain lookups for every single call, healthy or not.
+
+<!-- clip warm-connection-skips-the-dead-address -->
 
 **Diagnosis:**
 

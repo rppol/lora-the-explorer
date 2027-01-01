@@ -192,6 +192,8 @@ b.ReportMetric(v, "frames/op")  // any custom unit
 
 **`StopTimer` and `StartTimer` each call `runtime.ReadMemStats`, which stops the world.** That is not a figure of speech: the pair exists to keep the allocation counters accurate across the paused region, and `ReadMemStats` requires a stop-the-world to get a consistent view of the heap. Calling them once per benchmark is free. Calling them *inside the loop* performs two stop-the-worlds per iteration. The clock is off during the reads, so they do not show in `ns/op`, but they show on your watch: on an Apple M5 a 5 ns function took about 44 us of real time per iteration, so a default 1-second benchmark would run for many minutes. The number suffers too. Reading the clock around every call, on caches the pause has just disturbed, turned those 5 ns into 32 ns/op.
 
+<!-- clip benchmark-timer-stalls-the-world -->
+
 ```go
 // BROKEN -- two stop-the-worlds on every one of a million iterations.
 for i := 0; i < b.N; i++ {

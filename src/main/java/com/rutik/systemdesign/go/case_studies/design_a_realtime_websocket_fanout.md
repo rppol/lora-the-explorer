@@ -347,6 +347,8 @@ A shard's write lock is held for ~80 ns. Duty cycle 0.00003%. Free.
 
 The naive broadcast encodes the message and builds a WebSocket frame separately for every recipient. At 400,000 subscribers that is 0.21 core-seconds of duplicated work per message, and it produces 400,000 heap allocations that the collector then has to clean up.
 
+<!-- clip one-frame-feeds-many-sockets -->
+
 ```go
 // A frame is built ONCE per message and shared by pointer with every
 // subscriber. It is immutable after construction, so sharing is safe with
@@ -555,6 +557,8 @@ func (h *hub) runHeartbeats(ctx context.Context) {
     }
 }
 ```
+
+<!-- clip heartbeat-shards-send-in-turn -->
 
 Read deadlines are the dead-connection detector and they are not free either. `SetReadDeadline` installs a runtime timer per connection per direction, so a million connections is two million timer objects regardless of how you do heartbeats. That is unavoidable and it is fine — the timer heap is per-P and a deadline reset is roughly 200 ns, so at 33,000 pongs/second the reset cost is 6.6 milliseconds of core time per second. What is *not* fine is resetting the deadline on a timer you never needed: a connection with no read deadline at all leaks silently when the peer vanishes without a FIN, which is exactly what happens when a mobile client's radio drops.
 

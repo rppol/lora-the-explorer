@@ -1,0 +1,76 @@
+# Restart first and the proof is gone
+writer backend-z5
+page backend/performance_incident_playbook/performance_incident_playbook.md
+stage 3.6 30 10
+me user 1.1,4 purple h=28 "on-call"
+app server 3.3,13 blue h=34 "payments app"
+W bar 3.35,22 orange w=76 0 "stuck of 200" "  0"
+ft text 1.4,9.5 "evidence file"
+f cells 1.4,13 grey "_" side=156 tall=28
+n text 3.1,27 ""
+o text 1.5,18 ""
+example 40 11 the pods and minutes of the page story
+example 0 no stuck thread after a restart, nothing saved
+
+> A leak fills the thread pool of the app: 198 of 200 threads are stuck.
+quote the cause — a leaked connection under a specific error path — refilled the pool
+quote showing 198 of 200 threads
+set W ""
+fill W 198/200
+then set W "198"
+then paint app red
+
+> On-call restarts at once. The app is well, and the stuck threads are gone.
+quote A payments service restarted 40 pods at 01:52, recovered for 11 minutes
+send me app "restart" purple
+then paint app blue
+set W ""
+fill W 0
+then set W "0"
+
+> 11 minutes later the leak has filled the pool again. Nobody knows why.
+quote degraded again at 02:03 because the cause
+set n "11 minutes later"
+then set W ""
+fill W 198/200
+then set W "198"
+then paint app red
+
+> A second restart wipes it again. The evidence file is still empty.
+quote Three restart cycles, 94 minutes total, and zero artifacts.
+set n ""
+send me app "restart" purple
+then paint app blue
+set W ""
+fill W 0
+then set W "0"
+then paint f red
+set o "nothing saved"
+
+> It fills again. This time 12 seconds of capture come first: a thread dump.
+quote FIXED - 12 seconds of capture, THEN the restart.
+set o ""
+paint f grey
+set W ""
+fill W 198/200
+then set W "198"
+paint app red
+then send me app "dump" purple
+then send app f "" teal
+then set f[0] "198 x getConnection"
+paint f teal
+set o "saved in 12 seconds"
+
+> Then the restart. The app is well, and this time the dump stays.
+quote A rollback restarts the JVM and the thread dump is gone.
+send me app "restart" purple
+then paint app blue
+set W ""
+fill W 0
+then set W "0"
+
+> The dump shows where 198 threads stood: waiting for a database connection.
+quote showing 198 of 200 threads in `getConnection`
+paint f green
+set o "before: nothing saved"
+set n "restart AFTER the capture"

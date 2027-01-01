@@ -426,6 +426,8 @@ location. The permutation test is what decouples the alarm rate from the noise l
 declare the alpha you are willing to live with. And binary segmentation is what finds
 multiple changes, which any six-month series contains.
 
+<!-- clip shuffle-and-see-if-luck-does-it-too -->
+
 The naive `best_split` above is **O(n³) per level** — `_energy` is O(n²) in the segment
 sizes and it is evaluated at roughly n candidate splits — and `is_significant` pays that
 whole cost 1,000 more times to build the permutation null. Measured on this exact code, `best_split`
@@ -668,6 +670,8 @@ group, and the untouched production fleet — is what Netflix's Kayenta populari
 Spinnaker's automated canary analysis implements. The statistics are the same ones from
 §6.2 and the methodology module: for each metric, a Mann-Whitney-style rank comparison of
 the canary's samples against the baseline's over the same window, aggregated into a score.
+
+<!-- clip both-start-cold-at-the-same-time -->
 
 ```yaml
 # Canary judgment config -- the shape, not any one vendor's schema.

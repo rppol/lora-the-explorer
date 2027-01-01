@@ -1,0 +1,99 @@
+# Tail sampling drops most traces. Why does the network bill stay?
+writer devops-z12
+page devops/observability_tracing_and_otel/observability_tracing_and_otel.md
+stage 3.6 4.35 100
+math 864 / 4 = 216
+math 216 * 2 = 432
+math 216 * 3 = 648
+math 216 * 4 = 864
+example 0 1 2 3 5 6 the zones and the six traces of this drawing
+z1 text 0.95,0.65 "zone 1"
+z2 text 2.3,0.65 "zone 2"
+z3 text 3.65,0.65 "zone 3"
+w1 cells 1.62,1.95 grey "_" side=2 tall=210
+w2 cells 2.98,1.95 grey "_" side=2 tall=210
+A1 server 0.95,1.1 blue h=24 "apps"
+A2 server 2.3,1.1 grey h=24 "apps"
+A3 server 3.65,1.1 grey h=24 "apps"
+G1 gateway 0.95,2.85 grey h=24 "gateway"
+G2 gateway 2.3,2.85 grey h=24 "gateway"
+G3 gateway 3.65,2.85 grey h=24 "gateway"
+a value 0.75,1.6 blue hidden "a"
+b value 1.15,1.6 blue hidden "b"
+c value 0.75,1.85 blue hidden "c"
+d value 1.15,1.85 blue hidden "d"
+e value 0.75,2.1 blue hidden "e"
+f value 1.15,2.1 blue hidden "f"
+m bar 2.2,3.55 orange w=130 0 "cross-zone bill" "$0"
+lg text 0.55,3.85 left "a letter: the spans of one trace. grey: dropped"
+o1 text 0.55,4.08 left ""
+o2 text 0.55,4.28 left ""
+
+> 3 zones. All spans of one trace must reach the same gateway, in any zone.
+quote send all spans of one trace to one gateway replica
+show a+b+c+d+e+f
+
+> 2 of 3 spans cross a zone, and AWS bills that: $864 in 30 days for this load.
+quote about two of every three spans cross a zone boundary
+quote 50,000 spans/s from all agents
+quote 500 bytes per span, uncompressed
+quote 1,440 GB x $0.02 = $28.80/day ~ $864 per 30 days
+quote Cost with no compression
+set o2 "load: 50,000 spans/s, 500 bytes, no gzip"
+move a 0.75,2.4
+move b 1.15,2.4
+then move c 2.1,2.4
+fill m 216/864
+set m "$216"
+then move d 2.5,2.4
+fill m 432/864
+set m "$432"
+then move e 3.45,2.4
+fill m 648/864
+set m "$648"
+then move f 3.85,2.4
+fill m 1
+set m "$864"
+
+> Only now the gateway decides, and drops most traces. The bill stays $864.
+quote Tail sampling cuts storage, but every span still travels from the agents to the gateway tier.
+paint b+c+d+e+f grey
+then dim b+c+d+e+f
+set o1 "tail sampling: 6 sent, 1 kept, $864"
+expect 1 a blue
+
+> Start again with head sampling: the app drops half before anything is sent.
+quote head sampling at the SDK is the only control that reduces this traffic
+hide a+b+c+d+e+f
+move a 0.75,1.6
+move b 1.15,1.6
+move c 0.75,1.85
+move d 1.15,1.85
+move e 0.75,2.1
+move f 1.15,2.1
+paint b+c+d+e+f blue
+fill m 0
+set m "$0"
+set o2 ""
+then show a+b+c+d+e+f
+then paint b+d+f grey
+then dim b+d+f
+expect 3 a+c+e blue
+
+> Only 3 spans travel, 2 of them across zones: the bill is half, $432.
+quote head sampling at the SDK is the only control that reduces this traffic
+move a 0.75,2.4
+then move c 2.3,2.4
+fill m 216/864
+set m "$216"
+then move e 3.65,2.4
+fill m 432/864
+set m "$432"
+then set o2 "head sampling, 1 in 2 kept: $432"
+
+> The price: the app chose early. A trace that it dropped may hold an error.
+quote Head sampling decides at the start of the trace (cheap, simple, but blind to outcome)
+show b
+then paint b red
+set lg "red: had an error, dropped before anyone saw it"
+expect 1 b red

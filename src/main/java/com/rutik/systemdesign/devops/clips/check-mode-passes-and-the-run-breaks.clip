@@ -1,0 +1,83 @@
+# The dry run passed. Why did the real run break?
+writer devops-z5
+page devops/configuration_management/configuration_management.md
+stage 3.6 44 10
+r text 2.3,3 "dry run: --check"
+T cells 2.3,10 grey "file shell service" side=96 tall=30
+p value 1.3,6 gold "run"
+S cells 2.3,31 grey "s1 s2 s3 s4" side=60 tall=30 below "servers"
+c text 2.3,38 ""
+o text 2.3,40.3 ""
+lg text 0.6,42.5 left "green: checked or good, orange: skipped, red: broken"
+example 4 four drawn servers stand for the fleet
+
+> A playbook has three tasks: a file module, a shell command, and a service.
+quote `command`/`shell` tasks can't be accurately simulated
+set c "one task runs a raw shell command"
+
+> The dry run compares what each module wants with the server, changing nothing.
+quote built-in modules (`apt`, `template`, `service`) know how to predict their own effect
+set c ""
+send T[0] S "compare" blue
+then paint T[0] green
+
+> It cannot preview a shell command, so it skips it. Result: no changes.
+quote `command`/`shell` tasks can't be accurately simulated
+move p 2.3,6
+then paint T[1] orange
+then move p 3.3,6
+then send T[2] S "compare" blue
+then paint T[2] green
+then set c "dry run: no changes"
+
+> The real run runs the shell command too, on all servers, and breaks them.
+quote A playbook reported "no changes" in check mode but broke production
+set c ""
+set r "real run"
+paint T grey
+move p 1.3,6
+send T[0] S "run" blue
+then paint T[0] green
+then move p 2.3,6
+then send T[1] S "run" red
+then paint S red
+expect 4 S red
+
+> Start again. The shell command becomes a module, so the dry run sees it.
+quote FIX: prefer real modules over `shell`
+set r "dry run: --check"
+paint S grey
+paint T grey
+set T[1] "module"
+move p 1.3,6
+then send T[0] S "compare" blue
+then paint T[0] green
+then move p 2.3,6
+then send T[1] S "diff" blue
+then paint T[1] green
+then move p 3.3,6
+then send T[2] S "compare" blue
+then paint T[2] green
+then set c "dry run: 1 change shown"
+example 1 one change in this example
+
+> The real run goes to one canary server first, and then to the others.
+quote stage on a canary host before the whole fleet
+set c ""
+set r "real run"
+paint T grey
+move p 1.3,6
+send T[0] S[0] "" green
+then paint T[0] green
+set S[0] "canary"
+then move p 2.3,6
+send T[1] S[0] "" green
+then paint T[1] green
+then move p 3.3,6
+send T[2] S[0] "" green
+then paint T[2] green
+paint S[0] green
+then send T[1] S[1..3] "" green
+then paint S[1..3] green
+set c "canary first, then the rest"
+set o "before: skipped, then all broken"

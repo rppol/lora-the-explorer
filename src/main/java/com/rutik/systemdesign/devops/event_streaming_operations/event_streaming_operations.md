@@ -545,6 +545,8 @@ The unthrottled row is the pitfall: replication is a bulk sequential copy that w
 
 **Draining a broker or a disk.** Moving partitions off a broker you plan to remove, or off one failing JBOD disk, has a race: Kafka keeps placing new topics and partitions on it while the drain runs, and for JBOD it picks the log directory with the fewest partitions, which is the one you are emptying. Kafka 4.3 adds `cordoned.log.dirs` (KIP-1066), a per-broker dynamic config that stops new partitions from being placed on the listed directories (`*` cordons all of them, which cordons the broker). It does not move existing replicas, so cordon first, then reassign under a throttle:
 
+<!-- clip drained-disk-refills-until-cordoned -->
+
 ```bash
 kafka-configs.sh --bootstrap-server prod-kafka-bootstrap:9092 --alter \
   --entity-type brokers --entity-name 3 --add-config 'cordoned.log.dirs=*'

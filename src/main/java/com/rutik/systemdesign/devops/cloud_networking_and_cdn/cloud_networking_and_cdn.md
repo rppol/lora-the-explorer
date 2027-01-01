@@ -653,6 +653,8 @@ Some resolvers and long-lived client processes hold an answer longer than its TT
 
 **The health check must test the CDN alone.** If `/healthz-edge` is fetched from the origin, an origin outage marks both CDNs as down and the switch achieves nothing. Serve it from the edge, and monitor the origin separately.
 
+<!-- clip origin-outage-marks-both-cdns-down -->
+
 ### Cache invalidation
 
 ```bash

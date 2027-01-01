@@ -771,6 +771,8 @@ cutting both serialization time and network transfer cost.
 When an HTML page takes 300 ms to build, the browser sits idle until the first byte. A 103
 response sent before the slow work lets it fetch the CSS and JS during those 300 ms:
 
+<!-- clip browser-fetches-while-server-works -->
+
 ```python
 @app.get("/dashboard", response_class=HTMLResponse)
 async def dashboard(request: Request) -> str:
@@ -1037,6 +1039,8 @@ async def get_item(item_id: int) -> dict:
         _cache[item_id] = result
         return result
 ```
+
+<!-- clip one-lock-queues-every-miss -->
 
 ```python
 # FIX: use a per-key lock via a dict of locks.

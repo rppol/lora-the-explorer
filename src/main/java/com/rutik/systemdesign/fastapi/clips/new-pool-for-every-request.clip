@@ -1,0 +1,79 @@
+# A pool built per request is never used twice
+writer fastapi-z2
+page fastapi/dependency_injection_in_fastapi/yield_dependencies_and_scopes.md
+stage 3.6 48 10
+r user 0.95,6 blue h=28 "request"
+app server 2.3,6 purple h=30 "app"
+P cells 2.3,19 teal hidden "_ _ _ _ _" side=34 tall=26
+pl text 2.3,40 ""
+db database 2.3,34 green h=34 "Postgres" "100 places"
+n text 2.3,43 ""
+m text 2.3,46 ""
+example 1 the one request and its one query
+math 5 - 1 = 4
+math 100 * 5 / 10 = 50
+math 50 * 5 = 250
+
+> A request arrives. The app builds a pool of its own and opens 5 connections.
+quote creates a new connection pool on every request
+quote min_size=5, max_size=20
+send r app "GET" blue
+then show P
+send app P "open" gold
+then send P db "1, then 4" gold
+then paint P[0..4] green
+set pl "pool: 5 connections, about 500 ms"
+
+> One short question goes over one of them.
+quote SELECT count(*) FROM records
+set pl "one used, four idle"
+paint P[0] orange
+then send P[0] db "count?" blue
+then send db P[0] "" green
+
+> The request ends, and all 5 connections are closed.
+quote Pool destroyed after EACH request
+paint P[0..4] red
+set pl "closing all 5"
+then hide P
+set n "about 500 ms of setup for one question"
+
+> At 100 requests a second, 50 pools are being built at once: 250 connections.
+quote at 100 req/s, 50 pools are in the making at once
+quote more than Postgres's 100 connections
+example 500 the milliseconds of one pool start, as on the page
+set n ""
+set pl ""
+send r app "100 a second" blue
+then show P
+paint P[0..4] gold
+set pl "50 pools x 5 = 250 wanted"
+then send app P "open" red
+then send P db "250" red
+then paint db red
+set m "only 100 places: connections fail"
+
+> Start again: one pool is built when the app starts, and it stays.
+quote Created ONCE at startup
+set m ""
+paint db green
+paint P[0..4] grey
+set pl ""
+then send app P "open" green
+then send P db "5 once" green
+then paint P[0..4] green
+set pl "one pool, for the life of the app"
+
+> Each request borrows one connection, and gives it back when it is done.
+quote Connection returned to pool after request
+send r app "GET" blue
+then paint P[0] orange
+send P[0] db "count?" blue
+then send db P[0] "" green
+then paint P[0] green
+then send r app "GET" blue
+then paint P[1] orange
+send P[1] db "" blue
+then send db P[1] "" green
+then paint P[1] green
+set n "open connections serve request after request"

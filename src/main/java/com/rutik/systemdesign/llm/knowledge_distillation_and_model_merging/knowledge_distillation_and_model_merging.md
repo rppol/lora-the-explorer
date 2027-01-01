@@ -231,6 +231,8 @@ gap: the student samples completions, the teacher scores every token of those sa
 full next-token distribution, and the loss pulls the student toward the teacher on the states the
 student actually visits.
 
+<!-- clip student-meets-a-state-the-teacher-never-wrote -->
+
 TRL ships this as `DistillationTrainer`, stable in the top-level `trl` package since v1.10.0
 (2026-08-13), with vision-language models supported end to end:
 
@@ -387,14 +389,16 @@ For equal-length vectors, linear interpolation shrinks the norm at interior poin
                                             -> result length 1.0000   (norm preserved)
     check: cos(theta/2) = cos(45) = 0.7071  <- matches the lerp length exactly
 
-  theta = 30 degrees (typical for two fine-tunes of the same base)
+  theta = 30 degrees (a smaller angle; fine-tunes of one base are usually only a few degrees apart)
     lerp  coefficients : 0.5000 and 0.5000  -> result length 0.9659   (3.4% shorter)
     SLERP coefficients : sin(15)/sin(30) = 0.5176 and 0.5176
                                             -> result length 1.0000
     check: cos(15) = 0.9659                 <- matches again
 ```
 
-The `cos(theta/2)` shrinkage in the prose is not an approximation — it is exactly what `0.5*(A+B)` measures. Note how mild it is at 30 degrees: 3.4%. That is why the section says the SLERP-vs-LERP gap is only 1-3% on benchmarks for same-base fine-tunes — they are nearly parallel, so the two methods nearly coincide. SLERP's advantage grows precisely when the models are far apart, which is also when merging is riskiest.
+<!-- clip chord-cuts-inside-the-circle -->
+
+The `cos(theta/2)` shrinkage in the prose is not an approximation — it is exactly what `0.5*(A+B)` measures. Note how mild it is at 30 degrees: 3.4%. That is why the section says the SLERP-vs-LERP gap is only 1-3% on benchmarks for same-base fine-tunes: they are nearly parallel, so the two methods nearly coincide. SLERP's advantage grows precisely when the models are far apart, which is also when merging is riskiest.
 
 SLERP merges exactly two models. It is the most commonly used method on the open-source Hugging Face merge leaderboard.
 
@@ -459,6 +463,8 @@ The rescale is what makes this safe rather than reckless. Dropping 90% of a delt
 
   expected contribution = 0.90 x 0.00 + 0.10 x 3.00 = 0.30   <- unchanged
 ```
+
+<!-- clip rare-kept-entries-collide-less -->
 
 **Why sparsifying first makes the merge better.** The payoff is not compression — the merged model is exactly the same size. It is collision avoidance:
 
@@ -631,6 +637,8 @@ Magnitude pruning answers "how large is this weight?" Wanda answers "how much do
   Magnitude pruning ranks by |W| : keeps A (0.90), prunes B (0.20)   <- wrong
   Wanda ranks by S               : keeps B (0.600), prunes A (0.045) <- right
 ```
+
+<!-- clip loud-input-flips-the-prune-order -->
 
 Weight A is 4.5x larger than B but sits on a feature that is essentially always near zero, so it contributes `0.045` of signal; B is small but rides a loud feature and contributes `0.600` — 13x more. Magnitude pruning gets this backwards on every dead-feature weight in the model, and transformers have many of them (unused vocabulary rows, saturated attention channels). Note the score is per-weight but the activation norm is per-*column*, so Wanda compares weights within a row, never across the whole matrix — that per-row normalization is a second, easily-missed reason it beats global magnitude ranking.
 
@@ -876,6 +884,8 @@ Step 3: MERGE (average values matching elected sign)
 
 Result = base + merged_delta = [1.2, 2.0, 2.5, 4.3, 5.0]
 ```
+
+<!-- clip trim-then-elect-then-average -->
 
 ### SparseGPT Error Compensation
 

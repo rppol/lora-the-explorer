@@ -1,0 +1,66 @@
+# The affinity rule does not choose two clusters
+writer devops-z10
+page devops/multi_cluster_and_fleet_management/multi_cluster_and_fleet_management.md
+stage 3.6 44 10
+K gear 2.3,5 purple h=30 "Karmada"
+t0 text 0.77,15.6 ""
+t1 text 1.11,15.6 ""
+t2 text 1.45,15.6 ""
+t3 text 1.79,15.6 ""
+t4 text 2.13,15.6 ""
+t5 text 2.47,15.6 ""
+t6 text 2.81,15.6 ""
+t7 text 3.15,15.6 ""
+t8 text 3.49,15.6 ""
+t9 text 3.83,15.6 ""
+r1 text 1.11,23 ""
+r5 text 2.47,23 ""
+G cells 2.3,18 blue "eu eu eu us us us us ap ap ap" side=30 tall=30 below "10 clusters labelled prod"
+X cells 2.3,28 grey "dev dev" side=50 tall=28 below "other clusters"
+c text 2.3,35 ""
+o text 2.3,38 ""
+lg text 0.6,42 left "green: gets the app"
+example 10 the clusters of the pitfall in the page
+example 1 one cluster in each region
+example 2 two copies wanted in two regions
+example 3 4 drawn clusters in each region
+example 6 replicas in this example
+example 4 2 the split of the 6 replicas by free capacity
+math 4 + 2 = 6
+
+> 10 clusters are labelled prod, others are not. The app should run in 2 places.
+quote lists 10 `clusterNames` and the team expects 2 copies
+set c "wanted: 2 places"
+
+> The rule says tier = prod. The others drop out, and 10 stay.
+quote clusterAffinity:                   # the CANDIDATE set, not the chosen set
+set c ""
+dim X
+set c "candidates: 10"
+
+> Nobody said how many. The app goes to all 10.
+quote the workload can end up on more than 2
+send K t0+t1+t2+t3+t4+t5+t6+t7+t8+t9 "" green
+then paint G[0..9] green
+expect 10 G green
+
+> Start again with a second rule: 2 regions and 2 clusters in all.
+quote {spreadByField: region,  maxGroups: 2, minGroups: 2}
+paint G[0..9] blue
+set c "rule: 2 regions, 2 clusters"
+
+> Karmada picks 2 regions (here eu and us), then 1 cluster in each.
+quote a region constraint must be paired with a cluster constraint
+send K t1 "eu" green
+send K t5 "us" green
+then paint G[1] green
+paint G[5] green
+expect 2 G green
+
+> The replicas are shared between them, more where more room is free.
+quote `dynamicWeight: AvailableReplicas` computed from free capacity
+send K t1 "4" green
+send K t5 "2" green
+then set r1 "4 replicas"
+set r5 "2 replicas"
+then set o "before: all 10 got the app"

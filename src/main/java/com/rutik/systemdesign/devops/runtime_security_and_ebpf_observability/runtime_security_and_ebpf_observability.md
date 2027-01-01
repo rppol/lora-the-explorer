@@ -364,6 +364,8 @@ The compile-once-run-everywhere trick (CO-RE) is what lets one agent binary run 
 
 **Verifier limits.** The verifier rejects any program it cannot prove safe: no unbounded loops, bounds-checked memory, no uninitialised reads. Two numbers are worth knowing. The verifier's internal cap on instructions it will explore during analysis is **1 million**, and the maximum program size for an **unprivileged** program is **4,096** instructions (`BPF_MAXINSNS`). Verification happens **on the node, at load time, against the running kernel**, so a kernel upgrade can turn a program that loaded yesterday into one that is rejected today. Test every agent and kernel upgrade pair before rolling a node pool.
 
+<!-- clip new-kernel-rejects-yesterdays-program -->
+
 **Who may load programs.** Loading needs `CAP_BPF` (plus `CAP_PERFMON` for tracing) or the older `CAP_SYS_ADMIN`. Set `kernel.unprivileged_bpf_disabled=1` (cannot be undone until reboot) or `2` (an admin can change it later) so unprivileged callers get `EPERM`. Any container that holds `CAP_BPF` can load programs, which is why the security agent's own Pod is the most privileged thing on the node.
 
 ```bash

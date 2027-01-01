@@ -839,6 +839,8 @@ kubectl patch cachecluster checkout-sessions -n team-checkout \
 
 **The arithmetic.** The 8,000 objects always keep the queue full, so the number of workers sets the rate. That team ran 128 workers and kept the `GetConfigOrDie` default of no client rate limit: 128 / 0.040 s per reconcile = a sustained **~3,200 writes/second** against etcd, from one controller. With the 8 workers and 50 QPS of §4.1 the same bug stops at 50 writes/second, still twice the whole write budget. The API server's write p99 went from 40 ms to 1.9 s cluster-wide. Every other controller's leader election started failing renewal at `RenewDeadline`, so half the cluster's controllers began flapping leadership. The incident was diagnosed as "etcd is slow."
 
+<!-- clip status-write-wakes-its-own-reconciler -->
+
 **The fix.** Never write a timestamp or any always-changing field into status. Write status **only when it differs**:
 
 ```go
@@ -874,6 +876,8 @@ return r.Status().Update(ctx, &cc)
 ### 9.3 The unbounded cache — 6.2 GB RSS and an OOMKill loop
 
 **What happened.** The reconciler called `r.Get(ctx, key, &corev1.Secret{})` to read a database password. `controller-runtime`'s cached client starts an informer for **every type you read**, cluster-wide, on first use. That one line began caching all 41,000 Secrets in the cluster. RSS went from 180 MB to 6.2 GB over four minutes and the pod OOMKilled, restarted, re-listed 41,000 Secrets, and OOMKilled again — while the API server served a 3 GB list to a crashlooping pod every 90 seconds.
+
+<!-- clip one-get-starts-a-type-wide-cache -->
 
 **The fix.** Two options, and prefer the first:
 

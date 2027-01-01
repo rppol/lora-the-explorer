@@ -140,6 +140,8 @@ Rooms and people share one `MsCalendar` class: the conflict rule is the same for
 
 Entries in one calendar do not overlap, so if they are sorted by start they are also sorted by end. Take the last meeting `M` that starts before the new slot's end. Every other meeting that starts before the new slot's end ends no later than `M` does. If `M` ends at or before the new slot's start, they all do, and nothing overlaps. A second lookup is unnecessary.
 
+<!-- clip only-the-last-start-can-clash -->
+
 ### Room selection policies
 
 | Policy | Effect | Risk |

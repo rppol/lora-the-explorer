@@ -906,6 +906,8 @@ not a sampler issue.
 
 **Constrained decoding**: the grammar mask (Section 5.1, step 1) sets disallowed-token logits to `-inf` and **must run before any truncation step**. If top-p or min-p ran first on the *unmasked* distribution, the surviving nucleus could consist entirely of grammar-invalid tokens — masking them afterward would leave an empty candidate set and the sampler would fail or fall back to an arbitrary token. See [constrained_decoding_and_structured_outputs.md §6](constrained_decoding_and_structured_outputs.md) for the full masking architecture.
 
+<!-- clip mask-after-the-cut-leaves-nothing -->
+
 **Speculative decoding**: the rejection-sampling correctness proof in [speculative_decoding.md §6.1](speculative_decoding.md) holds for any draft distribution `q(x)`, but it needs the true target distribution `p(x)`: the target's temperature, penalties and logit_bias, applied at each position with that position's own prefix. A draft that samples with another temperature or other penalties lowers the acceptance rate and costs speed. A verify pass that uses one penalty history for all positions scores a wrong `p(x)`, and then the output changes.
 
 ---

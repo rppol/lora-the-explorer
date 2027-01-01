@@ -1,0 +1,57 @@
+# An admin deleted the rule. Is the pod still stopped?
+writer devops-z9
+page devops/kubernetes_security/kubernetes_security.md
+stage 3.6 4.15 100
+R file-text 2.2,0.8 purple h=38 beside "rule: no host access"
+U user 0.95,2.0 red h=38 "attacker" "admin login"
+A server 2.2,2.0 grey h=46 "API server"
+N pod 3.7,2.0 grey h=42 "cluster" ""
+F file-text 2.2,3.25 gold hidden h=38 beside "file on disk"
+lg text 2.3,3.9 "red: attack or refusal. purple, gold: the rule"
+o1 text 2.3,4.15 ""
+
+> A rule in the API stops pods with full host rights. An attacker is an admin.
+quote A `ValidatingAdmissionPolicy` stored in the API is an object like any other
+example 1 rule in this drawing blocks a pod with full host rights
+send U A "bad pod" red
+then send A R "allowed?" grey
+then send R A "no" red
+then send A U "refused" red
+
+> An admin may delete it. The attacker deletes the rule with kubectl.
+quote anyone whose RBAC allows `delete` on `validatingadmissionpolicies` or its binding can remove the policy
+send U R "delete" red
+then dim R
+
+> He sends the pod again, and this time nothing stops it.
+quote can remove the policy, and it does nothing
+send U A "bad pod" red
+then send A N "runs" red
+then paint N red
+set N "bad pod"
+
+> Start again. The API server now reads the rule from a file on its own disk.
+quote the API server can also load webhook configurations and CEL policies from files
+hide R
+paint N grey
+set N ""
+show F
+then send F A "load" gold
+
+> He looks with kubectl. The rule is not listed, so there is nothing to delete.
+quote Visible to `kubectl get`
+send U A "list?" red
+then send A U "none" grey
+
+> He sends the pod, and the rule from the file stops it.
+quote a policy that blocks edits to the API-stored admission objects themselves
+send U A "bad pod" red
+then send A F "allowed?" grey
+then send F A "no" red
+then send A U "refused" red
+
+> To change this rule, you must be able to write on the control plane's disk.
+quote only someone who can write files on the control-plane host
+send U F "edit?" red
+then send F U "no access" gold
+set o1 "a rule in a file survives a compromised admin"

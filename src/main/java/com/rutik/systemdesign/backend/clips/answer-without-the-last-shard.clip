@@ -1,0 +1,78 @@
+# Search: answer after 95 of 100 shards
+writer backend-z6
+page backend/tail_latency_and_fan_out/tail_latency_and_fan_out.md
+stage 3.6 44 10
+u user 3.65,5 blue h=28 "user"
+br gear 3.65,22 gold h=28 "search"
+g cells 1.75,18 grey "_ _ _ _ _|_ _ _ _ _|_ _ _ _ _|_ _ _ _ _" side=42 tall=26 below "each box = 5 shards"
+C bar 2.3,31 green w=200 0 "answered" "  0"
+D bar 2.3,34 orange w=200 0 "time" "   "
+n text 2.3,37.5 ""
+o text 2.3,41.5 ""
+example 5 20 the shards in one box and the boxes
+example 50 75 answers on the way up
+example 0 nothing has answered yet
+math 20 * 5 = 100
+math 19 * 5 = 95
+
+> One search goes to all 100 shards at once.
+quote a search tier with 100 shards, each with a 10ms p99
+send u br "query" blue
+then send br g "all 100" blue
+then paint g[0..19] blue
+
+> 95 answers run back quickly. Five shards are still busy, and the user waits.
+quote a search tier with 100 shards
+quote return when 95 of 100 shards answer
+send g br "answers" green
+then paint g[0..9] green
+set C ""
+fill C 50/100
+then paint g[10..14] green
+fill C 75/100
+then paint g[15..18] green
+fill C 95/100
+fill D 1/5
+then set C "95"
+paint g[19] orange
+set n "waiting for the slowest box"
+
+> Only when the last 5 answer does the user get a result: a long wait.
+quote turns the parent's latency from the 100th order statistic into the 95th
+fill D 2/5
+then fill D 3/5
+then fill D 4/5
+then fill D 1
+then send g[19] br "last 5" green
+then paint g[19] green
+fill C 1
+then set C "100"
+then send br u "result" green
+set n "as slow as the slowest shard"
+
+> Start again with the rule "95 are enough". At 95 the answer leaves at once.
+quote return when 95 of 100 shards answer
+set n ""
+paint g[0..19] blue
+fill C 0
+then set C ""
+fill D 0
+send u br "query" blue
+then send br g "all 100" blue
+then paint g[0..18] green
+fill C 95/100
+fill D 1/5
+paint g[19] orange
+then set C "95"
+send br u "result" green
+set n "95 are enough: the user has it now"
+
+> The late answers arrive and are thrown away.
+quote accepting a small completeness loss to cut the tail
+send g[19] br "late" grey
+then paint g[19] grey
+set o "before: the user waited for the full time bar"
+
+> A little is missing, but the wait is short. No help if ALL are slow.
+quote if all 100 leaves slow down together
+set o "good for a few slow shards, not for all"

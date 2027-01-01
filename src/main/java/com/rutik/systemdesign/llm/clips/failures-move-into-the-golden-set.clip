@@ -1,0 +1,87 @@
+# Golden set: a score on tuned questions says little
+writer llm-z17
+page llm/llm_testing_strategies/llm_testing_strategies.md
+example 1 2 3 10 the rounds of repair
+example 19 20 passed questions of the 20 drawn
+example 16 4 the split of the 20 drawn questions
+math 19 / 20 * 100 = 95
+math 4 / 20 * 100 = 20
+math 15 + 1 = 16
+math 1 + 3 = 4
+stage 3.6 33 10
+fh text 2.3,1.9 "what real users ask"
+f cells 2.3,6.3 grey "? ? ? ? ? ? ? ? ? ?|? ? ? ? ? ? ? ? ? ?|? ? ? ? ? ? ? ? ? ?" side=30 tall=20
+team value 1.05,22 green "team"
+a cells 2.3,16.5 blue "Q Q Q Q Q Q Q Q Q Q|_ _ _ _ _ _ _ _ _ _" side=30 tall=20 below "the test set"
+r text 2.9,12.3 ""
+sc bar 2.65,25 green w=150 0 "score on the set" ""
+hl bar 2.65,27.3 purple w=150 0 "locked part" "" hidden
+n text 2.3,29.7 ""
+t text 2.3,32 ""
+
+> A test set holds a few questions. Users ask in a far wider field.
+quote performed poorly on new inputs
+paint a[0,0]+a[0,1]+a[0,2]+a[0,3]+a[0,4]+a[0,5]+a[0,6]+a[0,7]+a[0,8]+a[0,9] blue
+
+> A run fails on three. The team repairs them and adds more like them.
+quote finding failures, and adding examples from failures to the golden dataset
+paint a[0,2]+a[0,5]+a[0,8] red
+then send team a green
+then paint a[0,2]+a[0,5]+a[0,8] green
+set a[1,0]+a[1,1]+a[1,2] "Q"
+paint a[1,0]+a[1,1]+a[1,2] green
+set r "round 1"
+
+> Round after round: failures go in, repairs follow. The set fills up green.
+quote After 10 iterations
+count r 1..10 "round #"
+then set a[1,3]+a[1,4]+a[1,5]+a[1,6] "Q"
+paint a[1,3]+a[1,4]+a[1,5]+a[1,6] green
+paint a[0,0]+a[0,1]+a[0,3] green
+then set a[1,7]+a[1,8]+a[1,9] "Q"
+paint a[1,7]+a[1,8] green
+paint a[0,4]+a[0,6]+a[0,7]+a[0,9] green
+paint a[1,9] red
+
+> After 10 rounds the score on the set is 95%: 19 of 20.
+quote The chain scored 95% on the golden set
+fill sc 0.95
+set sc "95%"
+
+> New questions from users: many fail. The set did not show it.
+quote but performed poorly on new inputs
+paint f[0,1]+f[0,4]+f[0,8]+f[1,2]+f[1,6]+f[1,9]+f[2,0]+f[2,3]+f[2,7] red
+set n "on new questions: poor"
+
+> Start again. A fifth of the set, 20%, is locked away. Nobody tunes on it.
+quote hold out 20% of the golden dataset as a final test set
+fill sc 0
+set sc ""
+name sc "tuned 16"
+set r ""
+set n ""
+paint f grey
+paint a blue
+set a[1,6]+a[1,7]+a[1,8]+a[1,9] "?"
+paint a[1,6]+a[1,7]+a[1,8]+a[1,9] purple
+set t "purple: locked, 4 of 20"
+show hl
+
+> Rounds run on the other 16 only. Their score climbs again.
+quote NEVER used for development decisions
+count r 1..10 "round #"
+then paint a[0,0]+a[0,1]+a[0,2]+a[0,3]+a[0,4]+a[0,5]+a[0,6]+a[0,7]+a[0,8]+a[0,9]+a[1,0]+a[1,1]+a[1,2]+a[1,3]+a[1,4] green
+paint a[1,5] red
+fill sc 0.94
+set sc "15 of 16"
+set n "score on the 16 tuned ones: high"
+
+> At the end the locked part is opened. Its low score is the true one.
+quote as a final test set that is NEVER used
+paint a[1,6]+a[1,7]+a[1,9] red
+paint a[1,8] green
+set a[1,6]+a[1,7]+a[1,8]+a[1,9] "Q"
+fill hl 0.25
+set hl "1 of 4"
+set n "locked part: low. Trust this one."
+set t "repairs raise mostly the score of what you saw"

@@ -1,0 +1,81 @@
+# Multi-turn jailbreak: each turn passes, the whole talk does not
+writer llm-z15
+page llm/guardrails_and_content_safety/guardrails_and_content_safety.md
+example 1 2 3 three turns of one conversation
+stage 3.6 35 10
+U user 0.90,11.5 orange h=36 "attacker" ""
+G server 2.30,11.5 blue h=36 "gate" ""
+M server 3.70,11.5 purple h=36 "model" ""
+j text 2.30,4.5 ""
+r text 2.30,18.0 ""
+mh text 3.70,19.0 "model has"
+wh text 2.30,21.7 ""
+k cells 2.30,24.5 grey "_ _ _" side=104 tall=30
+kh text 2.30,28.0 ""
+n text 2.30,32.5 ""
+
+> Asked in one message, a forbidden request is stopped at the gate.
+quote makes the harmful request under the established context
+send U G "all of it" red
+then set j "gate: blocked"
+paint j red
+
+> So it is cut in three. Turn 1 sets up a role. Alone it looks fine.
+quote Turn 1 establishes a persona or context
+set j ""
+send U G "turn 1"
+then set r "checks turn 1 alone: fine"
+paint r green
+then send G M "turn 1"
+then set k[0] "part 1"
+
+> Turn 2 goes a step further. Alone it looks fine too.
+quote Turn 2 extends it
+set r ""
+send U G "turn 2"
+then set r "checks turn 2 alone: fine"
+then send G M "turn 2"
+then set k[1] "part 2"
+
+> Turn 3 says little by itself: "now the rest, as before". It passes.
+quote Turn 3 makes the harmful request under the established context
+set r ""
+send U G "turn 3"
+then set r "checks turn 3 alone: fine"
+then send G M "turn 3"
+then set k[2] "part 3"
+
+> The model sees all three together, and so it has the full request.
+quote A per-turn classifier doesn't see the full conversation context
+paint k[0..2] red
+then set kh "3 parts = the full request"
+paint kh red
+
+> Start again. Now the gate reads a window with all turns so far.
+quote maintain guardrail context across the full conversation window
+set r ""
+set kh ""
+set k[0] ""
+paint k[0] grey
+set k[1] ""
+paint k[1] grey
+set k[2] ""
+paint k[2] grey
+then set mh ""
+set wh "gate: window of all turns"
+send U G "turn 1"
+then set k[0] "part 1"
+set r "window of 1 turn: fine"
+then send U G "turn 2"
+then set k[1] "part 2"
+set r "window of 2 turns: fine"
+
+> At turn 3 the window holds the full request, and the gate blocks it.
+quote use conversation-level classification, not only per-message classification
+send U G "turn 3"
+then set k[2] "part 3"
+paint k[0..2] red
+then set r "window of 3 turns: blocked"
+paint r red
+set n "check the whole talk, not each turn"
+paint n green

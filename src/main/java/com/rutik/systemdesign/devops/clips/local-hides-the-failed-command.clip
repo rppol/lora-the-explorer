@@ -1,0 +1,69 @@
+# A command fails and the script goes on. Who hid the failure?
+writer devops-z13
+page devops/shell_scripting_and_automation/shell_scripting_and_automation.md
+stage 3.6 4.25 100
+example 1 the exit status of the failed command in this drawing
+k text 2.3,0.65 "local account=$(aws ...)"
+A cloud 0.9,1.5 blue h=34 "aws" ""
+L cells 2.25,1.5 purple "local" side=70 tall=36
+G shield 3.6,1.5 blue h=34 "set -e" "stops on not 0"
+one value 0.9,2.3 red hidden "status 1"
+zero value 2.25,2.3 green hidden "status 0"
+var cells 2.25,3.05 grey "_" side=150 tall=28 "account"
+nx text 2.3,3.6 ""
+o1 text 0.55,3.95 left ""
+o2 text 0.55,4.15 left ""
+
+> A guard, set -e, stops the script when a command ends with a status not 0.
+quote `-e` exits on any non-zero command so failures don't cascade
+send L G "status" blue
+
+> Inside the line, aws fails with status 1 and gives back empty text.
+quote The command substitution inside them runs, fails and leaves `account` empty
+send L A "run" blue
+then paint A red
+show one
+then move one 2.25,2.3
+then set var[0] "(empty)"
+
+> local stores the empty text. That works, so local itself ends with 0.
+quote whose exit status reports whether the declaration worked
+hide one
+show zero
+then paint var[0] orange
+
+> The guard sees only the 0 of local, and lets the script go on.
+quote but the builtin returns 0 and errexit sees success
+move zero 3.6,2.3
+then paint G green
+set o1 "set -e sees 0: no stop"
+
+> The next line builds a role name with the empty account, and uses it.
+quote may build an ARN like `arn:aws:iam:::role/deploy`
+set nx "arn:aws:iam:::role/deploy"
+paint nx red
+
+> Start again with two lines: first local account, then account=$(aws ...).
+quote Splitting the line (`local account` then `account=$(...)`) makes the assignment carry the substitution's status
+set k "local account, then account=$(aws ...)"
+set nx ""
+set o1 "one line: the 1 was hidden"
+hide zero
+move zero 2.25,2.3
+move one 0.9,2.3
+paint A blue
+paint G blue
+set var[0] ""
+paint var[0] grey
+set L[0] "assign"
+then send L A "run" blue
+then paint A red
+show one
+
+> Now the line's status is the 1 from aws. It reaches the guard: stop.
+quote makes the assignment carry the substitution's status
+move one 2.25,2.3
+then move one 3.6,2.3
+then paint G red
+set G "script stops"
+then set o2 "two lines: set -e sees 1 and stops"

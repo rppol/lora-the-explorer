@@ -87,6 +87,8 @@ orthogonalizes it with a few Newton-Schulz iterations, and applies that orthogon
 the update. The effect is that no single direction in the weight matrix is allowed to dominate a
 step.
 
+<!-- clip one-loud-direction-is-levelled-before-the-step -->
+
 | Optimizer | Update granularity | State per parameter | Applies to |
 |-----------|--------------------|---------------------|-----------|
 | **AdamW** | Per-coordinate, scaled by first and second moments | 2 accumulators (`m`, `v`) | Everything |
@@ -125,6 +127,8 @@ contrast with the PaLM experience in §7: PaLM's answer to spikes was rollback-a
 *after* the fact; QK-Clip is a standing constraint that stops the divergence forming. For MLA
 (Multi-head Latent Attention), the clip is applied to the head-specific components while the
 shared rotary components are left alone.
+
+<!-- clip qk-clip-scales-the-head-back-after-the-step -->
 
 **What this changes for you.** Nothing, if you are fine-tuning — the optimizer choice is a
 pre-training decision and AdamW is fine below the scale where the 2× matters. It changes your
@@ -1120,6 +1124,8 @@ for name, param in model.named_parameters():
 # In practice: use torch.distributed.fsdp or DeepSpeed which handles this correctly
 # Do NOT implement gradient reduction manually for LLM training
 ```
+
+<!-- clip small-adds-stop-moving-the-sum -->
 
 ### Pitfall 3: Warmup too short for large models
 

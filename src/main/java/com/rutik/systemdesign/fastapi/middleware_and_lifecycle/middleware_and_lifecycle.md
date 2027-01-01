@@ -1192,6 +1192,8 @@ error instead of the actual error, making debugging much harder. Starlette write
 unhandled exception outside all your middleware, so that one never has CORS headers. Catch the
 exception in an inner middleware and return a 500 from there.
 
+<!-- clip error-answer-misses-the-cors-header -->
+
 **Always use `lifespan` over `@app.on_event`.** New code should never use `@app.on_event`. The
 deprecation was intentional and the replacement is more correct. In existing codebases, migrate
 proactively — the refactor is mechanical and takes under 10 minutes.

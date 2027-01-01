@@ -329,6 +329,8 @@ This is precisely the design in Badger's `skl` package and in Pebble's `arenaskl
 
 WiscKey's observation (Lu, Pillai, Arpaci-Dusseau and Arpaci-Dusseau, FAST '16) is that an LSM rewrites every byte it holds once per level, and values are the overwhelming majority of those bytes. Store the value once in an append-only log and put a 12-byte pointer in the LSM instead, and write amplification collapses.
 
+<!-- clip values-stay-while-keys-compact -->
+
 ```go
 // A value pointer is 12 bytes of pure integers. A slice of these is noscan.
 type valPtr struct {

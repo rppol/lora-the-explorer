@@ -374,6 +374,8 @@ cache of that size can pass 56% on independent draws, because the top 100,000 ke
 three times in ninety seconds. A generator that samples from the fit has to add those repeats,
 which is what `repeat_share` does in §6.4.
 
+<!-- clip same-counts-other-order-more-misses -->
+
 ### 6.4 Encoding the distribution in the generator
 
 The fitted model becomes a versioned artifact, and the generator reads it. Never inline the

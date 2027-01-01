@@ -120,7 +120,9 @@ remote_write:
 #   http://vmselect:8481/select/0/prometheus
 ```
 
-Two operational facts decide most VictoriaMetrics designs. First, **`-replicationFactor=N` on `vminsert` writes N copies to distinct `vmstorage` nodes, and you must turn on deduplication (`-dedup.minScrapeInterval`) on `vmselect` to merge them**; the same flag merges the duplicate samples from an HA pair of Prometheus servers. Second, **adding a `vmstorage` node does not move existing data**: new series land on the new node, old data stays where it is until retention removes it, so a cluster that is full on disk needs headroom added before it is full, not after.
+Two operational facts decide most VictoriaMetrics designs. First, **`-replicationFactor=N` on `vminsert` writes N copies to distinct `vmstorage` nodes, and you must turn on deduplication (`-dedup.minScrapeInterval`) on `vmselect` to merge them**; the same flag merges the duplicate samples from an HA pair of Prometheus servers. Second, **adding a `vmstorage` node does not move existing data**: new data is spread over all nodes, old and new, and old data stays where it is until retention removes it. The old nodes keep filling, only slower, so a cluster that is full on disk needs headroom added before it is full, not after.
+
+<!-- clip new-store-node-leaves-old-disks-full -->
 
 ---
 
@@ -372,6 +374,8 @@ sum(rate(http_requests_total[5m]))
 
 **Put simply.** "`rate()` takes the first and the last sample in the window, adds back what counter resets lost, extends the line towards the edges of the window, and reports the slope per second; `increase()` reports the same slope multiplied back out over the window." They are one function with two units, which is why `increase(x[5m])` always equals `rate(x[5m]) * 300`.
 
+<!-- clip counter-restarts-and-rate-carries-on -->
+
 | Symbol | What it is |
 |--------|------------|
 | `[5m]` | The range window: how far back the query looks for samples |
@@ -513,6 +517,8 @@ same series arrive out of sequence and Prometheus's TSDB rejects them by default
 window (30 minutes covers most Collector retry behaviour) makes those samples land instead of
 being dropped as `out-of-order sample` errors. Turning on the OTLP receiver without it is the
 classic first-day failure: metrics appear, then intermittently vanish.
+
+<!-- clip late-sample-is-thrown-away -->
 
 ### Exemplars — the link from a metric to a trace
 
@@ -840,9 +846,9 @@ All three add long-term storage and horizontal/global scale on top of Prometheus
 Pick VictoriaMetrics when operational simplicity and query latency on block storage matter most. A single-node binary takes `remote_write` and covers many fleets, and the cluster edition has only three roles (`vminsert`, `vmselect`, `vmstorage`) with no object-store dependency. Thanos and Mimir keep long-term data in object storage, which costs less per GB-month and grows without disk planning, and Thanos includes downsampling in the open-source Compactor, while VictoriaMetrics keeps downsampling and per-label retention filters in its Enterprise edition. Two compatibility details also come up: VictoriaMetrics answers queries in MetricsQL, which accepts PromQL but intentionally does not extrapolate `rate()` and `increase()`, so a number can differ slightly from what Prometheus shows for the same query; and its licence is Apache 2.0, while Mimir is AGPLv3, which some legal teams treat differently. A sound rule is to choose by the storage medium you want to operate: disks you size (VictoriaMetrics) or a bucket you never size (Thanos, Mimir).
 
 **Q: You add a `vmstorage` node to a VictoriaMetrics cluster that is almost out of disk. Why does this not help at once?**
-**Short:** VictoriaMetrics does not rebalance existing data onto new vmstorage nodes; only new samples go there, and the old nodes stay full until retention removes their data.
+**Short:** VictoriaMetrics does not move existing data onto new vmstorage nodes; new samples go to all nodes, so the old ones keep filling, only slower, until retention removes data.
 
-VictoriaMetrics does not rebalance existing data onto new `vmstorage` nodes. `vminsert` starts to send a share of new samples to the new node, but every byte already written stays on the old nodes until it falls out of retention, so the full disks stay full. The nodes are shared-nothing and never copy data between themselves, which is what keeps them simple to run and is also why this gap exists. The practical rule is to add `vmstorage` capacity when disk use crosses a threshold well below full, and to watch free disk per node rather than cluster-wide totals, because an uneven cluster can have one node at its limit while the average looks safe.
+VictoriaMetrics does not rebalance existing data onto new `vmstorage` nodes. `vminsert` starts to send a share of new samples to the new node and the rest still go to the old ones, and every byte already written stays there until it falls out of retention, so the full disks fill further, only slower. The nodes are shared-nothing and never copy data between themselves, which is what keeps them simple to run and is also why this gap exists. The practical rule is to add `vmstorage` capacity when disk use crosses a threshold well below full, and to watch free disk per node rather than cluster-wide totals, because an uneven cluster can have one node at its limit while the average looks safe.
 
 **Q: What's the difference between `relabel_configs` and `metric_relabel_configs`?**
 **Short:** `relabel_configs` runs pre-scrape on target meta-labels to select and rewrite targets; `metric_relabel_configs` runs post-scrape to drop noisy series.

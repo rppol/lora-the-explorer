@@ -479,6 +479,8 @@ Git LFS keeps large binary files, like models, videos, and design assets, out of
 
 You lose the intermediate commits' granularity, so `git bisect` can only localize a regression to the whole squashed PR, not to a specific commit within it. If a PR had eight commits and introduced a regression in the fifth, a squash-merged history hands bisect only one commit to test, "the whole PR," forcing manual inspection of a larger diff instead of Git narrowing it further; `git revert` likewise reverts the entire PR's change as one unit, which is fine for a self-contained feature but loses the ability to revert just part of a large PR. Teams that squash everything also tend to lose meaningful intermediate commit messages, since only the PR's final squash message survives in main's history. Squash-merge small, single-purpose PRs where the trade is harmless, but consider a real merge commit or per-commit review for large PRs where bisect granularity within the change actually matters.
 
+<!-- clip bisect-stops-at-the-squashed-block -->
+
 ---
 
 ## 13. Best Practices

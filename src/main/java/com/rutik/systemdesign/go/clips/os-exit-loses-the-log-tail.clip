@@ -1,0 +1,88 @@
+# os.Exit skips the deferred flush and cuts the log
+writer go-z1
+page go/case_studies/design_a_cross_platform_cli_tool.md
+stage 3.6 5.6 100
+example 1 2 3 4 5 log lines drawn, in this example
+P gear 2.3,0.9 blue h=36 "dpx deploy logs" ""
+d value 3.4,1.9 purple hidden "defer: w.Flush()"
+B cells 2.3,2.9 grey "_ _ _" side=72 tall=36 "buffer in memory, 64 KB"
+F cells 2.3,4.2 grey "_ _ _ _ _" side=62 tall=36 "file run.log"
+m text 2.3,5 ""
+n text 2.3,5.4 ""
+
+> The tool puts log lines in a buffer. A full buffer is written to the file.
+quote `dpx deploy logs --output-file run.log` streamed logs through a `bufio.Writer`
+send P B
+then set B[0] "line 1"
+set B[1] "line 2"
+set B[2] "line 3"
+paint B[0..2] teal
+then send B F "full"
+then set F[0] "line 1"
+set F[1] "line 2"
+set F[2] "line 3"
+paint F[0..2] teal
+set B[0] ""
+set B[1] ""
+set B[2] ""
+paint B[0..2] grey
+
+> A deferred call is noted: when the function returns, flush the buffer.
+quote with `defer w.Flush()`
+show d from P
+expect 1 d purple
+
+> The login expires. The line that says so waits in the buffer.
+quote for an auth-expiry case
+send P B
+then set B[0] "line 4"
+set B[1] "expired"
+paint B[0..1] teal
+
+> os.Exit(1) ends the process at once. The deferred flush never runs.
+quote `os.Exit` does not run deferred functions
+fail P
+set P "os.Exit(1)"
+then dim d
+paint B[0..1] red
+set m "lost with the process"
+
+> The file is there, but its last lines are gone, up to 64 KB of them.
+quote up to 64 KB of buffered log
+set B[0] ""
+set B[1] ""
+paint B[0..1] grey
+set F[3] "?"
+set F[4] "?"
+paint F[3..4] red
+set m "file: exists, not empty, and wrong"
+
+> Start again. Return the error instead: the deferred flush writes the lines.
+quote FIX -- return the error; main() is the only place that exits.
+heal P blue
+set P ""
+show d
+set F[3] ""
+set F[4] ""
+paint F[3..4] grey
+set m ""
+then send P B
+then set B[0] "line 4"
+set B[1] "expired"
+paint B[0..1] teal
+then set m "return err, not os.Exit"
+then send B F "flush"
+then set F[3] "line 4"
+set F[4] "expired"
+paint F[3..4] teal
+set B[0] ""
+set B[1] ""
+paint B[0..1] grey
+expect 1 d purple
+
+> Only then does main() exit with code 1. The last line is in the file.
+quote main() is the only place that exits
+quote Err: errors.New("session expired")
+dim d
+set P "main: exit 1"
+set m "return up to main, exit there"

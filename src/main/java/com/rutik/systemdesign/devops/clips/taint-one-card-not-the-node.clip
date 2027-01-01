@@ -1,0 +1,69 @@
+# One GPU is sick. Must the whole node stop?
+writer devops-z9
+page devops/kubernetes_scheduling_and_autoscaling/device_scheduling_and_dra.md
+stage 3.6 4.15 100
+example 1 2 3 4 5 6 7 8 card numbers of one node
+N server 0.85,1.0 grey h=40 "node" "open"
+S gear 2.2,1.0 grey h=38 "scheduler"
+J pod 3.6,1.0 blue hidden h=36 "new job"
+c cells 2.3,2.45 blue "1 2 3 4 5 6 7 8" side=36 tall=38 below "the 8 cards of the node"
+U user 1.95,1.55 grey h=30 "you"
+p8 text 3.70,2.14 ""
+jb value 2.5,3.1 blue "job"
+rl text 2.3,3.4 ""
+lg text 2.3,3.7 "blue: runs a job. grey: idle. red: bad card"
+o1 text 2.3,3.98 ""
+paint c[3] grey
+paint c[5..7] grey
+
+> A node has 8 cards. Card 5 starts to make memory errors, with a job on it.
+quote A card throwing ECC errors is fenced while its seven healthy siblings keep scheduling.
+paint c[4] red
+
+> The old way closes the whole node: no new job gets in, and cards fall idle.
+quote Taint an individual *device*, not the node.
+send U N "close" red
+then set N "closed"
+paint N red
+then show J
+then send J S "a card?" blue
+then send S J "no" red
+then paint c[0..2] grey
+expect 7 c grey
+
+> Start again. A taint on the one bad card fences that card alone.
+quote Taint an individual *device*, not the node.
+dim J
+paint N grey
+set N "open"
+paint c[0..2] blue
+set rl "taint on card 5, effect NoSchedule"
+send U c[4] "taint" red
+expect 4 c grey
+
+> A new job wants one card. The scheduler passes card 5 and takes card 6.
+quote its seven healthy siblings keep scheduling
+show J
+send J S "a card?" blue
+then send S c[4] "" grey
+then send c[4] S "no" red
+then send S c[5] "" blue
+then paint c[5] blue
+
+> More jobs take the other good cards, one by one.
+quote its seven healthy siblings keep scheduling
+send S c[3] "" blue
+then paint c[3] blue
+then send S c[6] "" blue
+then paint c[6] blue
+expect 6 c blue
+
+> With effect NoExecute the job on card 5 must go, and it restarts elsewhere.
+quote `NoExecute` evicts Pods already holding it.
+set rl "taint on card 5, effect NoExecute"
+send U c[4] "NoExecute" red
+then move jb 3.7,3.1
+then send S p8 "restart" blue
+then paint c[7] blue
+set o1 "7 good cards work, only card 5 is fenced"
+expect 7 c blue

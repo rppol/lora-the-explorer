@@ -1,0 +1,81 @@
+# Expert load balancing: copy the hot expert
+writer llm-z18
+page llm/mixture_of_experts/mixture_of_experts.md
+example 4.5 an even load of this drawing
+example 1 2 3 4 5 8 the load units and GPU names of this drawing
+math 8 - 3 = 5
+math 2 + 3 = 5
+math 4 + 8 + 4 + 2 = 18
+math 4 + 5 + 4 + 5 = 18
+stage 3.6 32 10
+h text 2.3,1.9 "load of each GPU (example units)"
+g1 value 0.9,5.5 blue "GPU 1"
+g2 value 0.9,9.5 blue "GPU 2"
+g3 value 0.9,13.5 blue "GPU 3"
+g4 value 0.9,17.5 blue "GPU 4"
+l1 bar 2.15,5.5 blue w=140 0 "" ""
+l2 bar 2.15,9.5 blue w=140 0 "" ""
+l3 bar 2.15,13.5 blue w=140 0 "" ""
+l4 bar 2.15,17.5 blue w=140 0 "" ""
+e value 3.72,9.5 red "hot E" hidden
+cp value 3.72,13.5 red "copy" hidden
+t bar 2.5,22.5 gold w=150 0 "layer done after" ""
+w text 2.3,25.3 ""
+n text 2.3,28 ""
+m text 2.3,30.5 ""
+
+> Four GPUs hold the experts. The work runs evenly in training.
+quote The auxiliary loss enforces load balance on training data distribution
+fill l1 0.5625
+fill l2 0.5625
+fill l3 0.5625
+fill l4 0.5625
+set l1 "4.5"
+set l2 "4.5"
+set l3 "4.5"
+set l4 "4.5"
+
+> Users now ask for code, and tokens run mostly to one expert on GPU 2.
+quote a model trained on English receives code queries
+show e
+set w "one hot expert on GPU 2"
+then fill l2 1
+set l2 "8"
+fill l1 0.5
+set l1 "4"
+fill l3 0.5
+set l3 "4"
+fill l4 0.25
+set l4 "2"
+paint l2 red
+
+> The others are done early and sit idle while GPU 2 is the bottleneck.
+quote some GPUs to be idle while others are bottlenecked
+fill t 0.5
+set t "4"
+set n "GPU 1, 3 and 4 wait"
+then fill t 1
+set t "8"
+
+> A balancer sees the load, copies the hot expert and gives it to quiet GPU 4.
+quote duplicates the heavy-loaded experts
+set n "the balancer: EPLB"
+show cp
+quote then heuristically packs the duplicates across GPUs
+then move cp 3.72,17.5
+then fill l2 0.625
+set l2 "5"
+fill l4 0.625
+set l4 "5"
+paint l2 blue
+
+> Now all four finish at about the same time.
+quote so that per-GPU load evens out
+fill t 0
+then fill t 0.625
+set t "5"
+set n "layer done: 5, before: 8"
+
+> The price is memory for one more copy of an expert.
+quote you spend memory
+set m "spend memory, buy back the idle GPU time"

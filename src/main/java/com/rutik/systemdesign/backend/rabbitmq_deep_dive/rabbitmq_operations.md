@@ -176,6 +176,8 @@ Two watermarks stop the broker from dying:
 
 Both alarms are **cluster-wide**: one node over the limit blocks publishers on every node. Both block only connections that publish; connections that merely consume keep receiving deliveries, which is the whole point — draining is how the alarm clears.
 
+<!-- clip one-full-node-stops-all-publishers -->
+
 The 50 MB disk default is not a production value. The documented recommendation is to set `disk_free_limit.absolute` to roughly the amount of RAM installed, on the theory that a node under memory pressure can page that much to disk faster than your monitoring interval:
 
 ```ini

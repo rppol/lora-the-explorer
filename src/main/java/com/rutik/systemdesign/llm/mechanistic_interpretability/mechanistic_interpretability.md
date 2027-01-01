@@ -84,6 +84,8 @@ That last clause is the whole load-bearing assumption. Superposition is not a cl
   0.049% density that coincidence is rare enough for the model to eat the cost.
 ```
 
+<!-- clip two-features-share-four-dimensions-until-both-fire -->
+
 The ratio also explains why neuron-level analysis is hopeless rather than merely hard: at 8.1 features per dimension, the *average* neuron is carrying eight unrelated jobs, so "what does neuron 4,271 mean?" has no single answer to find.
 
 ### 3.3 The Residual Stream as a Shared Bus
@@ -813,7 +815,9 @@ The steering vector is built by *subtraction* — average(positive activations) 
   At 75% the injection nearly rivals everything the model computed itself.
 ```
 
-The 20% to 75% span comes from the norms in this example. In a separate experiment, Anthropic set the Golden Gate Bridge feature to 10 times its observed maximum activation. This is also why §10.5 calls coefficient tuning a cliff rather than a slope: `||resid||` is not constant, so a coefficient calibrated at `||resid|| = 40` lands at a different *ratio* on a longer prompt where the residual norm has grown, and the same number silently moves from "20%" to "no effect" or from "40%" to "incoherent."
+The 20% to 75% span comes from the norms in this example. In a separate experiment, Anthropic set the Golden Gate Bridge feature to 10 times its observed maximum activation. This is also why §10.5 calls coefficient tuning a cliff rather than a slope: `||resid||` is not constant, so a coefficient calibrated at `||resid|| = 40` lands at a different *ratio* on a longer prompt where the residual norm has grown, and the same number silently moves from "20%" to "no effect." Where the norm is smaller, "40%" can become "incoherent."
+
+<!-- clip push-grows-until-every-answer-is-the-bridge -->
 
 ---
 
@@ -1011,6 +1015,8 @@ with model.hooks(fwd_hooks=[(f"blocks.18.hook_resid_post",
 # If ablated_logits' tendency to assert false claims is UNCHANGED,
 # the probe found a correlate, not a cause -- do not ship as a monitor.
 ```
+
+<!-- clip the-probe-direction-is-removed-and-nothing-changes -->
 
 **Why it matters**: this is the single most common mistake made by teams new to interpretability — probing is cheap and feels rigorous (94% accuracy!), but only causal interventions distinguish "the model represents this" from "the model *uses* this representation for the behavior you care about."
 

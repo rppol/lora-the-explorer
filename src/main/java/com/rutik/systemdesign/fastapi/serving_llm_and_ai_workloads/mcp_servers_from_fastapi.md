@@ -279,6 +279,8 @@ mount semantics, which the same repo covers under
 If you compose more than one sub-application, chain their lifespans explicitly; nothing will remind
 you.
 
+<!-- clip mounted-app-never-starts -->
+
 ### 6.2 Auto-generating, and then not shipping it
 
 ```python

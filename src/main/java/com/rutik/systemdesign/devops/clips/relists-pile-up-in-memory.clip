@@ -1,0 +1,98 @@
+# Many clients list at once. What fills the server?
+writer devops-z8
+page devops/kubernetes_architecture/kubernetes_architecture.md
+stage 3.6 4.55 100
+example 1 2 3 informers in this drawing, the upstream test used many
+A server 2.9,0.95 grey h=44 "API server"
+u1 user 0.85,1.15 blue h=30 "informer 1"
+u2 user 0.85,2.0 blue h=30 "informer 2"
+u3 user 0.85,2.85 blue h=30 "informer 3"
+m cells 2.7,2.75 orange "_ _ _ _|_ _ _ _|_ _ _ _" side=30 tall=26 below "server memory, a row per request"
+b bar 2.6,3.65 orange w=90 0 "memory" ""
+lg text 2.3,4.05 "S: one Secret held in memory. 3 informers drawn"
+o1 text 2.3,4.3 ""
+
+> A client asks the API server for all Secrets. It is a LIST.
+quote An informer sends a watch
+quote many informers listing large Secrets
+send u1 A "list" blue
+
+> The server builds the whole list in memory before the first byte leaves.
+quote serialize the whole response before sending the first byte
+set m[0,0] "S"
+set m[0,1] "S"
+set m[0,2] "S"
+set m[0,3] "S"
+fill b 0.15
+then send m[0,0] u1 "all" blue
+expect 4 m orange "S"
+
+> Many informers ask at once, and each one gets a full list of its own.
+quote with many informers listing large Secrets
+send u2 A "list" blue
+send u3 A "list" blue
+then set m[1,0] "S"
+set m[1,1] "S"
+set m[1,2] "S"
+set m[1,3] "S"
+set m[2,0] "S"
+set m[2,1] "S"
+set m[2,2] "S"
+set m[2,3] "S"
+fill b 1
+then set b "about 20 GB"
+expect 12 m orange "S"
+
+> In one upstream test, memory climbed to about 20 GB.
+quote climbed to about 20 GB with it off
+send m[1,0] u2 "all" blue
+send m[2,0] u3 "all" blue
+
+> In the first manual run, the server crashed at 16 informers.
+quote in the first manual run the server crashed at 16 informers
+fail A
+set A "crashed"
+paint m red
+expect 12 m red "S"
+
+> Start again with streaming lists: a client asks for one object after another.
+quote The API server streams each existing object as a synthetic `ADDED` event
+heal A grey
+set A ""
+set m[0,0] ""
+set m[0,1] ""
+set m[0,2] ""
+set m[0,3] ""
+set m[1,0] ""
+set m[1,1] ""
+set m[1,2] ""
+set m[1,3] ""
+set m[2,0] ""
+set m[2,1] ""
+set m[2,2] ""
+set m[2,3] ""
+paint m orange
+fill b 0.1
+set b ""
+then send u1 A "stream it" blue
+
+> One object is in memory only while it goes out. Then the next one.
+quote Memory per request becomes roughly one object, not the whole collection.
+set m[0,0] "S"
+then send m[0,0] u1 "1 object" green
+then set m[0,0] ""
+then set m[0,0] "S"
+then send m[0,0] u1 "next one" green
+then set m[0,0] ""
+
+> All stream at once. In the same test, memory held at about 2 GB.
+quote API server memory held at about 2 GB with the feature on
+set m[0,0] "S"
+set m[1,0] "S"
+set m[2,0] "S"
+set b "about 2 GB"
+then send m[0,0] u1 "" green
+send m[1,0] u2 "" green
+send m[2,0] u3 "" green
+set o1 "LIST: about 20 GB. Streaming list: about 2 GB"
+expect 3 m orange "S"

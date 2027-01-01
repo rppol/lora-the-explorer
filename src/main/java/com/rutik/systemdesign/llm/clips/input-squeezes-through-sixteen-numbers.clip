@@ -1,0 +1,62 @@
+# LoRA side path: all that was learned passes 16 numbers
+writer llm-z14
+page llm/fine_tuning/lora.md
+stage 3.6 5.6 100
+example 256 bar drawn full at four thousand and ninety six numbers
+x cells 2.3,0.9 blue "_" side=150 tall=34 "x"
+w cells 1.2,2.65 grey "_" side=130 tall=34 "W x"
+a cells 3.35,1.9 purple "_" side=34 tall=34 "A x"
+b cells 3.35,3.15 teal "_" side=130 tall=34 "B(Ax)"
+h cells 2.3,4.3 green "_" side=150 tall=34 "output"
+twice text 3.2,3.85 ""
+link x w
+link x a
+link a b
+link w h
+link b h
+m text 2.3,5.05 ""
+n text 2.3,5.45 "box width: numbers, not to scale"
+o text 2.3,5.8 ""
+
+> An input of 4,096 numbers comes to a layer.
+quote input x                                     4096 numbers
+set x[0] "4096"
+
+> The big frozen matrix W turns it into 4,096 new numbers.
+quote frozen path :  W x                          4096x4096 -> 4096 numbers out
+send x w
+then set w[0] "4096"
+
+> A copy takes a side path. The small matrix A presses it down to just 16 numbers.
+quote adapter step 1 :  A x                       16x4096   -> 16 numbers
+math 16 / 4096 = 0.0039
+send x a
+then set a[0] "16"
+then set m "the bottleneck"
+
+> B spreads these 16 out to 4,096 again.
+quote adapter step 2 :  B (A x)                   4096x16   -> 4096 numbers
+send a b
+then set b[0] "4096"
+
+> The result is made 2 times as strong and added to the output of W.
+quote output h    :  W x  +  2.0 * B(Ax)          4096 numbers
+set twice "x 2"
+then send w h
+send b h
+then set h[0] "4096"
+
+> A and B hold 131K values, W holds 16.7M. Only A and B are trained.
+quote 16.7M  →  131K trainable params
+set m "A and B: 131K, W: 16.7M"
+
+> After training, B times A can be added into W. The side path is gone.
+quote W_merged = W + B×A×(alpha/r) can be computed and stored
+set m "merged: W + 2 x B x A"
+set twice ""
+unlink x a
+unlink a b
+unlink b h
+dim a+b
+paint w green
+then set o "all it learned had to pass 16 numbers"

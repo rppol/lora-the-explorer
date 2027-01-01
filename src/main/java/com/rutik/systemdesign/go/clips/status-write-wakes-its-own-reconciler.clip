@@ -1,0 +1,72 @@
+# A status timestamp keeps a controller looping
+writer go-z1
+page go/case_studies/design_a_kubernetes_controller.md
+stage 3.6 5 100
+example 1 2 3 passes of the loop drawn
+O database 2.3,0.95 grey h=34 "object" "status: -"
+Q cells 0.9,2.6 grey "_" side=56 tall=36 below "queue"
+W gear 3.6,0.95 blue h=36 "controller" ""
+e value 2.3,1.75 teal hidden "name"
+m text 2.3,3.9 ""
+n text 2.3,4.35 ""
+o text 2.3,4.8 ""
+
+> A change to an object sends an event. The object's name joins a queue.
+quote Every watch event enqueued the CR
+show e from O
+then move e Q[0]
+expect 1 e teal
+
+> The controller takes it, does the work and writes status, with the time.
+quote status.lastReconcileTime = metav1.Now()
+move e 3.6,1.65
+then hide e
+then send W O "write status"
+then set O "status: time 1"
+
+> That write is a change too: an event, and the same name is queued again.
+quote Every status write produced a watch event.
+move e 2.3,1.75
+then show e from O
+then move e Q[0]
+then set m "same name, again"
+expect 1 e teal
+
+> Each pass writes a new time, so the next pass is always called. It never ends.
+quote the loop was one key at a time, forever, per object
+move e 3.6,1.65
+then hide e
+then send W O "write status"
+then set O "status: time 2"
+then move e 2.3,1.75
+then show e from O
+then move e Q[0]
+then set m "each write calls the next pass"
+
+> In the page's case, 8,000 objects and 128 workers made about 3,200 writes/s.
+quote That team ran 128 workers
+quote The 8,000 objects always keep the queue full
+quote **~3,200 writes/second**
+send W O "writes"
+then set n "8,000 objects: ~3,200 writes a second"
+
+> Start again. Compare new status with old, and put no time in it.
+quote Write status **only when it differs**
+hide e
+set O "status: ready"
+set m ""
+set n ""
+move e 2.3,1.75
+then show e from O
+then move e Q[0]
+then move e 3.6,1.65
+then hide e
+then send W O "compare"
+then send O W "ready"
+then set W "same status"
+
+> Equal status means no write. No event follows, so the loop stops.
+quote nothing changed -- write nothing
+set W "no write"
+set m "no write, no event, queue stays empty"
+set n "never put a timestamp in status"

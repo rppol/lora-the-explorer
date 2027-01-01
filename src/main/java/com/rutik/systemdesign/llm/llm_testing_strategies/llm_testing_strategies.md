@@ -818,6 +818,8 @@ Production incident: team used a publicly available benchmark (TruthfulQA) as th
 **Pitfall 2: Overfitting to the golden set**
 A team iteratively improved their chain by running the golden dataset, finding failures, and adding examples from failures to the golden dataset. After 10 iterations, the golden dataset consisted entirely of cases the chain had been explicitly tuned to handle. The chain scored 95% on the golden set but performed poorly on new inputs. Fix: hold out 20% of the golden dataset as a final test set that is NEVER used for development decisions.
 
+<!-- clip failures-move-into-the-golden-set -->
+
 **Pitfall 3: LLM-as-judge self-enhancement bias**
 Using one model as both the production model and the judge means the judge scores its own family's outputs higher than human raters do. This is not folklore: Zheng et al. named and measured it as *self-enhancement bias* in the MT-Bench paper (arXiv 2306.05685). Fix: use a judge from a different model family than the model being evaluated — if production runs on GPT, judge with Claude, and vice versa. Run a calibration check: correlate judge scores with human labels on 50 examples; if Spearman correlation < 0.7, the judge is not reliable for your use case.
 

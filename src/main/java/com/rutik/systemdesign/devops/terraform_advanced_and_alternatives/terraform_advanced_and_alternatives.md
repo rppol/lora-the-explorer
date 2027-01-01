@@ -377,6 +377,8 @@ This is the same arithmetic as `cidrsubnet(var.cidr, 8, 1)` in [infrastructure_a
 - **OpenTofu migration after the license change**: organizations uncomfortable with the BUSL swapped the binary to OpenTofu, re-ran `init`, and adopted OpenTofu-only features like client-side state encryption. That adoption is what makes the swap one-way: Terraform cannot read state OpenTofu encrypted, and Terraform 1.16 (2026-08-26) has its own engine-only features (Stacks, resource actions with `on_failure` modes, the `terraform_data` `store` block), so a config that uses either side's extras no longer runs on the other binary.
 - **OPA in the PR pipeline**: a platform team runs Conftest on every plan JSON to block public S3, untagged resources, and oversized instances — see [policy_as_code_and_compliance](../policy_as_code_and_compliance/policy_as_code_and_compliance.md).
 
+<!-- clip encrypted-state-closes-the-way-back -->
+
 ---
 
 ## 8. Tradeoffs

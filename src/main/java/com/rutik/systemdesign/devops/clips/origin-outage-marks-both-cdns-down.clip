@@ -1,0 +1,66 @@
+# The origin fails. Why do both CDNs look dead?
+writer devops-z5
+page devops/cloud_networking_and_cdn/cloud_networking_and_cdn.md
+stage 3.6 44 10
+K gear 2.3,5 purple h=30 "checker"
+U user 0.8,33 blue h=30 "user"
+A server 1,19 green h=30 "CDN A"
+B server 3.6,19 green h=30 "CDN B"
+O database 2.3,33 blue h=30 "origin"
+c text 2.3,37 ""
+c2 text 2.3,39.3 ""
+lg text 0.6,42 left "green: marked healthy, red: marked down or broken"
+example 1 2 the two networks
+
+> Users load from CDN A. A checker tests both CDNs with a file from the origin.
+quote If `/healthz-edge` is fetched from the origin
+send U A "GET" blue
+then send K A "test" blue
+send K B "test" blue
+then send A O "fetch" blue
+send B O "fetch" blue
+
+> The origin fails. Both tests come back with an error.
+quote an origin outage marks both CDNs as down
+fail O
+then send K A "test" blue
+send K B "test" blue
+then send A O "fetch" red lost
+then send A K "error" red
+send B K "error" red
+then paint A+B red
+
+> Both CDNs still serve, but B is marked down too: nowhere to switch.
+quote the switch achieves nothing
+send A U "page" green
+then send K B "marked down" red
+then set c "no place left to go"
+
+> Start again. Each CDN answers the test itself. The origin has its own check.
+quote Serve it from the edge, and monitor the origin separately
+heal O blue
+set c "test file served by the CDN"
+send K A "test" blue
+send K B "test" blue
+then send A K "ok" green
+send B K "ok" green
+then paint A+B green
+then send K O "check" blue
+
+> The origin fails. A and B stay green, and only the origin check is red.
+quote an origin outage marks both CDNs as down
+set c ""
+fail O
+then send K O "check" blue
+then send O K "error" red
+then set c "now you know what to repair"
+
+> Later CDN A fails. Only its test fails, and traffic goes to B.
+quote Multi-CDN failover
+fail A
+heal O blue
+set c ""
+then send K A "test" blue lost
+then send U B "GET" blue
+then set c "switch to B works"
+set c2 "before: both tests asked the origin"

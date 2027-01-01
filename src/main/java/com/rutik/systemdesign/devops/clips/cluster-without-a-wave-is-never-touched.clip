@@ -1,0 +1,89 @@
+# Upgrade waves: a cluster whose label no step names
+writer devops-z11
+page devops/multi_cluster_and_fleet_management/multi_cluster_and_fleet_management.md
+example 0 1 2 3 4 5 wave numbers of the steps and the clusters
+example 1 2 3 4 version numbers of releases in this drawing
+stage 3.6 39 10
+st text 2.3,1.8 "the steps of the rollout"
+S cells 2.3,5.0 grey "0 1 2 3 4" side=40 tall=34
+p text 2.3,8.0 ""
+dn text 3.05,13.5 ""
+R gear 2.3,13.5 grey h=36 "rollout" ""
+K robot 0.85,13.5 purple hidden h=34 "CI check" ""
+a server 0.8,27.0 grey h=34 "v1" "wave 0"
+b server 1.8,27.0 grey h=34 "v1" "wave 2"
+c server 2.85,27.0 grey h=34 "v1" "wave 4"
+d server 3.8,27.0 grey h=34 "v1" "wave 5"
+lg text 2.3,34.0 "green: upgraded. orange: left behind"
+n text 2.3,37.0 ""
+
+> Each cluster has a wave label. The rollout has one step for each of 0 to 4.
+quote A cluster file with a `wave` value that no step lists
+quote walks the waves
+
+> Step 0 picks the cluster with label 0. It gets the new version.
+quote values: ["0"]
+paint S[0] gold
+send R a "v2" green
+then name a "v2"
+paint a green
+
+> The next steps pick labels 2 and 4 the same way. The rollout says: done.
+quote values: ["4"]
+paint S[0] grey
+paint S[2] gold
+then send R b "v2" green
+then name b "v2"
+paint b green
+paint S[2] grey
+paint S[4] gold
+then send R c "v2" green
+then name c "v2"
+paint c green
+paint S[4] grey
+then set dn "done"
+
+> No step names 5. That cluster keeps v1, and nothing reports an error.
+quote is therefore never upgraded, and nothing fails
+paint d orange
+
+> The next releases go the same way, and it falls further behind.
+quote the version histogram just keeps one straggler for a year
+set dn ""
+send R a "v3" green
+send R b "v3" green
+send R c "v3" green
+then name a "v3"
+name b "v3"
+name c "v3"
+then send R a "v4" green
+send R b "v4" green
+send R c "v4" green
+then name a "v4"
+name b "v4"
+name c "v4"
+set n "3 releases behind"
+paint n orange
+
+> One fix: CI asks, for each cluster file, if a step lists its label. 5: none.
+quote check in CI that each file in `clusters/*.json` has a `wave` that a step lists
+set n ""
+show K
+send K S "5?" purple
+then send S K "no" red
+then set K "fails"
+paint K red
+
+> The label becomes 3. The next rollout takes the cluster with it.
+quote that a step lists
+set d "wave 3"
+set K "passes"
+paint K green
+then paint S[3] gold
+then send R d "v4" green
+then name d "v4"
+paint d green
+paint S[3] grey
+set n "check that each label has a step"
+set p "before: wave 5, 3 releases behind"
+paint n green

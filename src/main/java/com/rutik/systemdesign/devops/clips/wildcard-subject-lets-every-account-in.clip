@@ -1,0 +1,65 @@
+# One star in a trust rule. Who can use the role now?
+writer devops-z9
+page devops/kubernetes_security/workload_identity_and_federation.md
+stage 3.6 4.15 100
+example 1 2 one allowed service account and one other account, blog/web
+C pod 0.8,1.1 blue h=40 "checkout"
+B pod 0.8,3.0 purple h=40 "blog/web"
+G shield-check 2.2,2.0 grey h=48 "trust rule" "cloud side"
+R key 3.65,2.0 gold h=44 "cloud role"
+s cells 2.2,3.0 grey "payments:checkout" side=160 tall=30 below "allowed subject"
+lg text 2.3,3.9 "green: let in. red: refused. orange: a star, all"
+o1 text 2.3,4.15 ""
+
+> A cloud role trusts one account only: the checkout account in payments.
+quote `StringEquals` on the full subject
+send C G "token" blue
+then send G R "fits" green
+then paint C green
+expect 1 C green
+
+> Another pod, blog/web, asks for the role. Its name does not fit, so no.
+quote Every ServiceAccount in the cluster can now assume that role.
+send B G "token" purple
+then send G B "no" red
+then paint B red
+
+> The namespace gets a new name, and checkout does not fit the rule any more.
+quote A namespace rename breaks IRSA
+example 3 the new namespace of checkout is called pay
+paint C blue
+paint B purple
+set C "ns: pay"
+send C G "token" blue
+then send G C "no" red
+then paint C red
+
+> In a hurry, someone puts a star in place of the name. checkout works again.
+quote someone changes `StringEquals` to `StringLike` with `system:serviceaccount:*` to unblock the deploy
+set s[0] "serviceaccount:*"
+paint s[0] orange
+send C G "token" blue
+then send G R "fits *" green
+then paint C green
+
+> blog/web tries again. The star fits everything, so it gets the role too.
+quote Every ServiceAccount in the cluster can now assume that role.
+send B G "token" purple
+then send G R "fits *" green
+then paint B green
+expect 2 C+B green
+
+> The right repair: write the new full name. checkout gets in.
+quote `StringEquals` on the full subject, always pin `:aud`
+set s[0] "pay:checkout"
+paint s[0] grey
+send C G "token" blue
+then send G R "fits" green
+
+> blog/web is refused again. Only one exact account holds the key.
+quote `StringEquals` on the full subject
+paint B purple
+send B G "token" purple
+then send G B "no" red
+then paint B red
+set o1 "name one account exactly, never use a star"

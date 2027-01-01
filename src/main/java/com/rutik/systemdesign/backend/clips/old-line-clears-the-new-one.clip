@@ -1,0 +1,72 @@
+# SSE: the old connection removes the new one
+writer backend-z6
+page backend/websockets_and_sse/websockets_and_sse.md
+stage 3.6 46 10
+ph user 1,8 blue h=28 "user 7"
+srv server 3.5,8 teal h=28 "server"
+mt text 2.3,16 "emitters map"
+k cells 1.5,21 grey "user7" side=70 tall=28
+v cells 2.9,21 grey "_" side=70 tall=28
+la value 1,29 orange hidden "line A"
+lb value 1,29 green hidden "line B"
+msg value 3.5,35 purple hidden "msg"
+n text 2.3,38 ""
+o text 2.3,42 ""
+example 7 the id of the user in this example
+
+> A map has one entry per user. User 7 connects, and line A goes in.
+quote emitters.put(userId, emitter);
+send ph srv "connect" blue
+then show la
+move la 2.9,21
+
+> The phone loses the network. The server has not noticed yet.
+quote emitter.onError(e -> emitters.remove(userId, emitter));
+fail ph
+set n "line A is dead, but still listed"
+
+> User 7 connects again, and line B takes the place of line A.
+quote emitters.put(userId, emitter);
+heal ph blue
+set n ""
+send ph srv "connect" blue
+then move la 2.9,29
+dim la
+show lb
+then move lb 2.9,21
+
+> Line A ends only now. If it removes "user 7", it throws out line B.
+quote emitters.remove(userId, emitter)
+set n "line A runs: remove(user7)"
+show la
+paint la red
+then send la v "remove" red
+then move lb 3.5,29
+then set n "line B is gone from the map"
+
+> A message for user 7 finds no line and is lost, though B is open.
+quote emitters.put(userId, emitter);
+set n ""
+show msg
+then move msg 2.9,21
+then hide msg
+set o "no line found: message lost"
+
+> Start again. The code removes the entry only if it still holds line A.
+quote emitter.onCompletion(() -> emitters.remove(userId, emitter));
+set o ""
+move lb 2.9,21
+paint v[0] grey
+then send la v "remove" red
+set n "line A runs: remove(user7, A)"
+then set n "the entry holds B, not A: nothing removed"
+
+> The message finds line B and reaches the phone.
+quote emitter.onCompletion(() -> emitters.remove(userId, emitter));
+set n ""
+move msg 3.5,35
+then show msg
+then move msg 2.9,21
+then hide msg
+send srv ph "msg" purple
+then set o "remove(key, value) spares the new line"

@@ -1,0 +1,63 @@
+# Probation: a slow server gets copies only
+writer backend-z6
+page backend/tail_latency_and_fan_out/tail_latency_and_fan_out.md
+stage 3.6 44 10
+lb gear 2.3,5 gold h=28 "balancer"
+s1 server 1,20 teal h=28 "server 1"
+s2 server 2.3,20 teal h=28 "server 2"
+s3 server 3.6,20 teal h=28 "server 3"
+n text 2.3,30 ""
+o text 2.3,34 ""
+p text 2.3,38 ""
+example 1 2 3 the names of these three servers
+
+> Three servers share the requests, and the answers come back quickly.
+quote Detect a slow machine, stop routing live traffic to it
+send lb s1 "req" blue
+send lb s2 "req" blue
+send lb s3 "req" blue
+then send s1 lb "" green
+send s2 lb "" green
+send s3 lb "" green
+
+> Server 2 gets slow, and its answers lag behind.
+quote Machines degrade gradually rather than failing
+send lb s1 "req" blue
+send lb s2 "req" blue
+send lb s3 "req" blue
+then send s1 lb "" green
+send s3 lb "" green
+then send s2 lb "late" orange
+then paint s2 orange
+set n "server 2 is slow"
+
+> The balancer stops sending it real requests. Servers 1 and 3 take them.
+quote stop routing live traffic to it
+set n "server 2 is on probation"
+send lb s1 "req" blue
+send lb s3 "req" blue
+
+> It still gets copies of requests. Their answers are timed, then dropped.
+quote keep sending shadow requests
+send lb s1 "req" blue
+send lb s2 "copy" grey
+then send s1 lb "" green
+then send s2 lb "slow" orange
+then set o "answer to the copy: thrown away"
+
+> Later a copy comes back fast: server 2 is well again.
+quote restore it when its shadow latencies recover
+set o ""
+send lb s2 "copy" grey
+then send s2 lb "fast" green
+then paint s2 teal
+set n "the copy shows it has recovered"
+
+> It gets real requests again. Without the copies nobody would have known.
+quote restore it when its shadow latencies recover
+set n ""
+send lb s1 "req" blue
+send lb s2 "req" blue
+send lb s3 "req" blue
+then send s2 lb "fast" green
+then set p "copies are the way back in"

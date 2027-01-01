@@ -1,0 +1,123 @@
+# Gradient accumulation: 8 small batches, then one step
+writer llm-z14
+page llm/fine_tuning/fine_tuning.md
+stage 3.6 5 100
+example 1 2 8 count of small batches added so far
+h text 2.3,0.8 "32 examples, 4 in each column"
+t cells 2.3,2.1 blue "_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _" side=30 tall=22
+mb bar 2.3,4.15 orange w=150 0 "work data" "     "
+gd dot 1.4,2.9 gold hidden
+box value 1.4,3.2 gold "grad sum: none"
+W value 3.35,3.2 grey "weights: old"
+m text 2.3,4.65 ""
+n text 2.3,5.05 ""
+
+> 32 examples at once do not fit: the GPU memory holds only 4.
+quote accumulate the gradients from 8 micro-batches before stepping the optimizer
+fill mb 1
+set mb "full!"
+paint mb red
+then set m "32 examples need 8 times the memory"
+
+> So 4 go in. Their working data fills the memory. The pass back gives a gradient.
+quote Your GPU can only hold 4 examples at once
+fill mb 0
+set mb ""
+paint mb orange
+set m ""
+then paint t[0,0]+t[1,0]+t[2,0]+t[3,0] orange
+fill mb 1
+set mb "4 in"
+
+> The gradient goes into one sum, and the working data is thrown away.
+quote Activations are freed after each micro-batch's backward pass
+send t[3,0] box "gradient" gold
+then set box "grad sum: 1 of 8"
+set n "green: already in the sum"
+paint t[0,0]+t[1,0]+t[2,0]+t[3,0] green
+fill mb 0
+set mb "free"
+
+> The next 4 are added to the same sum. The sum does not get bigger in memory.
+quote only the gradient buffer persists, and its size depends on parameter count
+paint t[0,1]+t[1,1]+t[2,1]+t[3,1] orange
+fill mb 1
+set mb "4 in"
+then send t[3,1] box "gradient" gold
+then set box "grad sum: 2 of 8"
+paint t[0,1]+t[1,1]+t[2,1]+t[3,1] green
+fill mb 0
+set mb "free"
+
+> Batches 3 to 8 go the same way, one after another. The weights have not moved.
+quote Backward passes performed before one `optimizer.step()
+math 4 * 8 = 32
+example 3 5 6 7 the running count of batches in the sum
+set mb ""
+paint t[0,2]+t[1,2]+t[2,2]+t[3,2] orange
+fill mb 1
+then move gd t[3,2]
+then show gd
+then move gd 1.4,2.9
+then hide gd
+set box "grad sum: 3 of 8"
+paint t[0,2]+t[1,2]+t[2,2]+t[3,2] green
+fill mb 0
+then paint t[0,3]+t[1,3]+t[2,3]+t[3,3] orange
+fill mb 1
+then move gd t[3,3]
+then show gd
+then move gd 1.4,2.9
+then hide gd
+set box "grad sum: 4 of 8"
+paint t[0,3]+t[1,3]+t[2,3]+t[3,3] green
+fill mb 0
+then paint t[0,4]+t[1,4]+t[2,4]+t[3,4] orange
+fill mb 1
+then move gd t[3,4]
+then show gd
+then move gd 1.4,2.9
+then hide gd
+set box "grad sum: 5 of 8"
+paint t[0,4]+t[1,4]+t[2,4]+t[3,4] green
+fill mb 0
+then paint t[0,5]+t[1,5]+t[2,5]+t[3,5] orange
+fill mb 1
+then move gd t[3,5]
+then show gd
+then move gd 1.4,2.9
+then hide gd
+set box "grad sum: 6 of 8"
+paint t[0,5]+t[1,5]+t[2,5]+t[3,5] green
+fill mb 0
+then paint t[0,6]+t[1,6]+t[2,6]+t[3,6] orange
+fill mb 1
+then move gd t[3,6]
+then show gd
+then move gd 1.4,2.9
+then hide gd
+set box "grad sum: 7 of 8"
+paint t[0,6]+t[1,6]+t[2,6]+t[3,6] green
+fill mb 0
+then paint t[0,7]+t[1,7]+t[2,7]+t[3,7] orange
+fill mb 1
+then move gd t[3,7]
+then show gd
+then move gd 1.4,2.9
+then hide gd
+set box "grad sum: 8 of 8"
+paint t[0,7]+t[1,7]+t[2,7]+t[3,7] green
+fill mb 0
+
+> Now one step: the sum moves the weights once, and it is emptied.
+quote before one `optimizer.step()`
+send box W "one step" gold
+then set W "weights: new"
+paint W green
+set box "grad sum: none"
+
+> Same update as a batch of 32, in this recipe. The price is time: 8 passes back.
+quote the update is then statistically identical to a batch of 32 you could never fit
+quote 8 sequential backwards per step
+set m "like one batch of 32"
+set n "memory of 4, but 8 passes"

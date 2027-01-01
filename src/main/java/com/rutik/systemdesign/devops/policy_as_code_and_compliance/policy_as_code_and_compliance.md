@@ -283,6 +283,8 @@ spec:
 
 **In plain terms.** "Admission checks a change once, at the moment it happens; audit re-checks everything that already exists, on a fixed clock."
 
+<!-- clip audit-finds-the-object-the-gate-never-saw -->
+
 ```
 worst-case detection delay = audit-interval           (drift appeared just after a pass)
 average detection delay    = audit-interval / 2

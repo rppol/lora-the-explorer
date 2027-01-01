@@ -480,6 +480,8 @@ spec:
 
 This closes the "shares a kernel with a stranger" gap the namespace rung leaves open (§4.1's table): the taint keeps other pods out, and the affinity keeps the tenant's own pods in. The taint alone is not a lock, because any tenant can write the toleration `tenant=mlgrid` into its own Deployment. So the policy engine (§3) also rejects a pod whose `tenant` toleration does not match the `tenant` label of its namespace, or that tolerates every taint (`operator: Exists` with no key). It does **not** close the CRD/control-plane gap; a node-pool tenant still shares the fleet's one API server, one etcd, and one set of CRDs with every namespace tenant. The cost is the ~43% bin-packing premium computed in §2 — paid specifically for kernel isolation, nothing else.
 
+<!-- clip toleration-alone-pins-nothing -->
+
 When the dedicated pool is a GPU pool, the taint-and-toleration lock decides *which tenant* lands on the node; how that tenant's Pods then claim whole GPUs, MIG slices or time-sliced shares is a device-allocation question (device plugin versus DRA `ResourceClaim`s), covered in [cross_cutting/dra_and_device_plugins.md](cross_cutting/dra_and_device_plugins.md). A shared GPU pool across tenants needs that layer to be right, because a time-sliced GPU gives no memory isolation between the tenants sharing it.
 
 ### 4.6 vCluster — closing the control-plane and CRD gap

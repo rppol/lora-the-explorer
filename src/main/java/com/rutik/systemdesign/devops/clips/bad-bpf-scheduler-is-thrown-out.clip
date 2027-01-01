@@ -1,0 +1,73 @@
+# A broken custom scheduler is thrown out
+writer devops-z10
+page devops/linux_and_os_fundamentals/linux_and_os_fundamentals.md
+stage 3.6 50 10
+F gear 1,6 blue h=30 "fair" "Linux"
+Y gear 3.55,27 purple hidden h=30 "yours" "BPF"
+W gear 3.55,39 teal hidden h=30 "watchdog" "kernel"
+T cells 2.3,19 blue "A B C" side=70 tall=28
+tl text 0.75,19 "ready:"
+C server 2.3,32 grey h=30 "CPU"
+w bar 2.3,39 orange hidden w=120 0/30 "C waits" "0 s"
+c text 2.3,44.5 ""
+o text 2.3,46.5 ""
+lg text 0.6,49 left "orange: waiting too long"
+example 30 the watchdog limit in seconds
+example 15 half of the limit
+example 5 10 20 25 steps of the 30 second count
+example 0 the wait starts at zero
+
+> Three tasks wait for the CPU. The fair scheduler of Linux gives each a turn.
+quote returns every task to the fair scheduler
+send F T "turn" blue
+then send T[0] C "A" blue
+then send T[1] C "B" blue
+then send T[2] C "C" blue
+
+> You load your own scheduler, and all the tasks move over to it.
+quote Loading one moves all `SCHED_NORMAL`, `SCHED_BATCH`, `SCHED_IDLE` and `SCHED_EXT` tasks onto it
+show Y
+then send Y T "" purple
+then paint T purple
+dim F
+
+> It gives turns to A and B. A bug means it never picks C.
+quote leaves a runnable task unscheduled past its watchdog timeout
+send T[0] C "A" purple
+then send T[1] C "B" purple
+then send T[0] C "A" purple
+then send T[1] C "B" purple
+
+> C could run but waits. A watchdog counts the time.
+quote leaves a runnable task unscheduled past its watchdog timeout (30 s at most)
+paint T[2] orange
+show w+W
+then fill w 5/30
+count w 0..5 "# s"
+then fill w 10/30
+count w 5..10 "# s"
+then fill w 15/30
+count w 10..15 "# s"
+send T[0] C "A" purple
+send T[1] C "B" purple
+
+> At 30 s at most, the kernel throws your scheduler out.
+quote the kernel unloads it
+fill w 20/30
+count w 15..20 "# s"
+then fill w 25/30
+count w 20..25 "# s"
+then fill w 30/30
+count w 25..30 "# s"
+then send W Y "unload" red
+then dim Y
+
+> Every task goes back to the fair scheduler. C gets its turn.
+quote returns every task to the fair scheduler
+show F
+then send F T "all back" blue
+then paint T blue
+then send T[2] C "C" blue
+then hide w+W
+set c "C ran, and the machine lives"
+set o "before: C waited up to 30 s"

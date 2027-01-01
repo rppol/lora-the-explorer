@@ -336,6 +336,8 @@ feature. `COUNT(s.task_id)` excludes that row from the task count. `SUM(s.usd)` 
 **Broken.** A team swaps the answer model for one at 30% lower price per call and reports a 30%
 saving. The dashboard tracks cost per call.
 
+<!-- clip cheaper-call-costlier-success -->
+
 **What happened.** The cheaper model asks more clarifying questions and fails more tool calls, so
 calls per conversation rise from 3.8 to 4.9 and resolution falls from 62% to 55%.
 
@@ -511,6 +513,8 @@ Input tokens at step `k` are about `3,000 + 1,500 x k`. Summed over `n` steps th
 A tool that returns the same error keeps the model retrying until the context is nearly full; a
 nightly job that relaunched 600 such runs spent $13,500 before anyone looked.
 
+<!-- clip run-budget-says-no-before-the-call -->
+
 **Fixed: a run budget with reservation.**
 
 ```python
@@ -592,6 +596,8 @@ SLO sweep in §6.3, which also measures prefill throughput:
 
 Prefill and decode share batched steps, so these weights approximate GPU time; version them like
 the price table and re-measure when the engine, model or GPU changes.
+
+<!-- clip other-teams-usage-moves-your-bill -->
 
 **Who pays for idle.** A 16-GPU shared pool at `G = $14.24` costs 16 x 730 x $14.24 = $166,323 a
 month and runs at 55% goodput utilization. Three teams have weighted usage shares of 52%, 30% and

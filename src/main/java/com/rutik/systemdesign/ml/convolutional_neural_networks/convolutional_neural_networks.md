@@ -307,6 +307,8 @@ Depthwise handles per-channel spatial filtering; pointwise mixes channels —
 splitting the two is what makes MobileNet ~8-9× cheaper: cost is `3·3·Cin + Cin·Cout`
 versus `3·3·Cin·Cout` for a standard conv (ratio `1/Cout + 1/9`).
 
+<!-- clip filter-split-into-space-then-channels -->
+
 **Feature-map size shrinks stage by stage:**
 
 ```mermaid
@@ -709,6 +711,8 @@ A 1x1 convolution mixes information across channels at each spatial location, ac
 **Q: What are dilated (atrous) convolutions and when would you use them?**
 **Short:** Dilated convolutions insert gaps between kernel taps to exponentially grow the receptive field without added parameters or lost spatial resolution, as used in DeepLab segmentation.
 Dilated convolutions insert gaps between kernel taps to enlarge the receptive field without adding parameters or reducing spatial resolution. A 3x3 kernel with dilation 2 covers a 5x5 region but still uses only 9 weights, so stacking them with doubling dilation rates (1, 2, 4, 8) grows the receptive field exponentially while keeping full-resolution feature maps. This is essential for dense prediction tasks like semantic segmentation (DeepLab), where downsampling would destroy the pixel-level detail the output needs.
+
+<!-- clip taps-spread-to-see-further -->
 
 ---
 

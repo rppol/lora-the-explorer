@@ -60,6 +60,8 @@ See also: [Design a GPU Fleet Driver and Engine Upgrade Campaign](../../mlops/ca
 | **Blue-green node pool** | Create a full new pool, cordon the old one, drain in batches with soak time, delete the old pool when done | Up to 2x the pool for the duration | Fast: uncordon the old pool | Large or sensitive pools where you want an instant way back |
 | **Blue-green cluster** | Build a new cluster at the target version, deploy everything via GitOps, shift traffic, retire the old cluster | A whole second cluster | Fast: shift traffic back | Several minors behind, CNI or major add-on changes, or a control plane you cannot roll back |
 
+<!-- clip uncordon-takes-you-back -->
+
 ### Control-plane upgrade by deployment model
 
 | Model | Who upgrades the control plane | Rollback |
@@ -326,11 +328,15 @@ pluto detect-files -d ./manifests --target-versions k8s=v${TARGET}.0 || exit 1
 aws eks list-insights --cluster-name prod-eu-1 --filter categories=UPGRADE_READINESS
 ```
 
+<!-- clip applies-fail-the-morning-after -->
+
 **Pitfall 2 — A PodDisruptionBudget that allows zero disruptions.** A single-replica admin service with `minAvailable: 1` sits on one of 30 nodes. Every other node drains in minutes; that node waits 15 minutes and the EKS update fails with `PodEvictionFailure`. FIX: two replicas and `maxUnavailable: 1`, or accept the brief outage for genuinely single-instance services; audit with `kubectl get pdb -A` for `ALLOWED DISRUPTIONS 0` before every upgrade. Forcing the drain hides the problem until the next one.
 
 **Pitfall 3 — An admission webhook that rejects the new API server.** A policy webhook with `failurePolicy: Fail` matches all resources, and its server was built against an old client library. After the API server upgrade it receives a resource version it cannot decode and rejects every matching write. FIX: upgrade policy engines to versions that support the target minor before the control plane step, use `matchPolicy: Equivalent`, and scope webhook rules to the resources they actually validate.
 
 **Pitfall 4 — Surge capacity that does not exist.** A 16-node `p5.48xlarge` pool on a capacity reservation sized exactly to 16 is upgraded with the default surge strategy. The surge node never launches, and the update fails on node creation. FIX: the minimal strategy (or `maxSurge=0`), scheduled with the training team, after a checkpoint.
+
+<!-- clip surge-node-has-nowhere-to-launch -->
 
 **Pitfall 5 — Falling two years behind.** A team falls about six minors behind. Catching up takes six control-plane steps and six sets of changes, and on EKS months of extended-support charges. FIX: build a new cluster at the current minor, deploy from Git, and shift traffic, then commit to upgrading every minor.
 

@@ -1,0 +1,63 @@
+# Quality alert: why did nobody get paged for six hours?
+writer mlops-z2
+page mlops/ai_incident_response_and_reliability/ai_incident_response_and_reliability.md
+stage 3.6 5.2 100
+example 0 1 2 7 8 10 40 59 the clock times of the timeline
+example 0.5 0.7 how full the drawn box is during the night
+T clock 0.9,0.85 purple h=34 "time"
+tm value 2.2,0.85 purple "01:59"
+S server 3.6,0.85 green h=34 "answers"
+Q bar 2.4,1.95 blue w=150 0 "checked" ""
+bad bar 2.4,3.6 red w=150 0 "wrong" ""
+B bell 2.4,2.95 grey h=34 "alert"
+U users 0.9,4.3 gold h=34 hidden "customers"
+H user 2.6,4.3 grey h=34 hidden "support"
+o text 2.3,4.75 ""
+o2 text 2.3,5.05 ""
+
+> A quality alert counts checked answers. It needs 400 in the last 6 hours.
+quote minimum of 400 judged turns in the 6-hour window
+send S Q "" blue
+then fill Q 0.5
+then set Q "under 400"
+
+> At 02:00 a bad search index goes live, and answers turn wrong.
+quote Nightly pipeline promotes index snapshot `idx-0912`
+set tm "02:00"
+then paint S red
+
+> At night few answers are checked: 40 to 90 an hour. The count stays under 400.
+quote judged sample 40-90 turns an hour
+send S Q "40-90/h" blue
+then fill Q 0.7
+then set Q "under 400"
+send B Q "look?" grey
+then send Q B "not yet" grey
+
+> At 07:40 customers have already told support. The alert is still silent.
+quote Support reports two customers told that water damage
+set tm "07:40"
+then show U+H
+send U H "wrong!" gold
+
+> In the morning many answers arrive. At 08:10 the window holds enough.
+quote 6-hour quality page fires
+send S Q "many" blue
+then fill Q 1
+then set Q "enough"
+set tm "08:10"
+
+> The alert reads it: 19.5% of answers are wrong, over a budget of 6%.
+quote 19.5% failing against a 6% budget
+send Q B "look" blue
+then fill bad 0.195
+then set bad "19.5%"
+then paint B red
+set B "paged"
+
+> It rang 6 hours after the fault. The data was right, there was just too little.
+quote 6-hour quality page fires: 19.5% failing
+math 8 - 2 = 6
+set o "bad from 02:00, paged at 08:10"
+set o2 "customers told support first, at 07:40"
+expect 1 B red

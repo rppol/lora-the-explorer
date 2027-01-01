@@ -1359,6 +1359,8 @@ Cost of NOT recalibrating -- the incident, in one line of arithmetic:
     answers a day, landing entirely on the newest and largest accounts.
 ```
 
+<!-- clip threshold-recut-keeps-the-premium-share -->
+
 **Why the deviation band exists.** Without the `abs(deviation) > 0.10` guard, the router would re-cut
 its threshold on every single request, chasing sampling noise and making routing non-reproducible
 between two identical queries seconds apart. The band is what separates "the world changed" from

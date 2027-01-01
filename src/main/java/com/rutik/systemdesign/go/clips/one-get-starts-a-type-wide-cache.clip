@@ -1,0 +1,87 @@
+# One Get of a Secret caches every Secret in the cluster
+writer go-z1
+page go/case_studies/design_a_kubernetes_controller.md
+stage 3.6 5.4 100
+example 1 2 3 4 5 6 7 8 squares stand for all the Secrets
+example 180 6200 bar full at six point two gigabytes
+math 180 / 6200 = 0.029
+W gear 0.9,1 blue h=36 "controller" ""
+A server 3.7,1 grey h=36 "API server" ""
+C cells 2.3,2.55 grey "_ _ _ _ _ _ _ _" side=40 tall=36 "client cache for Secrets"
+r bar 2.4,3.6 blue w=170 1/34 "memory" "180 MB    "
+m text 2.3,4.4 ""
+n text 2.3,4.85 ""
+
+> A controller asks its client for one Secret, to read a password.
+quote to read a database password
+send W C "Get one Secret"
+expect 1 W blue
+
+> The cache holds no Secrets yet, so it asks the API server for all of them.
+quote starts an informer for **every type you read**, cluster-wide, on first use
+send C A "list all"
+
+> 41,000 Secrets stream in. Memory grows from 180 MB to 6.2 GB.
+quote That one line began caching all 41,000 Secrets in the cluster. RSS went from 180 MB to 6.2 GB
+send A C "41,000" orange
+then paint C[0..7] orange
+set r ""
+fill r 1
+then set r "6.2 GB"
+set m "41,000 Secrets cached"
+then send C W "the one" teal
+
+> The pod is OOM killed. It restarts with an empty cache and lists them again.
+quote the pod OOMKilled, restarted, re-listed 41,000 Secrets
+fail W
+set W "OOMKilled"
+paint C[0..7] grey
+set r ""
+fill r 1/34
+then set r "180 MB"
+set m ""
+then heal W blue
+set W "restarted"
+then send C A "list all"
+then send A C "41,000" orange
+then paint C[0..7] orange
+set r ""
+fill r 1
+then set r "6.2 GB"
+
+> It loops. The API server sends a 3 GB list every 90 seconds.
+quote the API server served a 3 GB list to a crashlooping pod every 90 seconds
+fail W
+set W "OOMKilled"
+paint C[0..7] grey
+set r ""
+fill r 1/34
+then set r "180 MB"
+set m "90 s later"
+then heal W blue
+set W "restarted"
+then send C A "list all"
+then send A C "3 GB" orange
+then paint C[0..7] orange
+set r ""
+fill r 1
+then set r "6.2 GB"
+then fail W
+set W "OOMKilled"
+set m "3 GB list every 90 s"
+
+> Start again with a field selector: cache only Secrets of your own type.
+quote scope the cache. Only Secrets we actually own are cached.
+paint C[0..7] grey
+set r ""
+fill r 1/34
+then set r "180 MB"
+heal W blue
+set W "restarted"
+set m ""
+then send C A "our type only"
+then send A C "ours" green
+then paint C[0] green
+set m "only our own Secrets are cached"
+set n "before: 6.2 GB"
+expect 1 C green

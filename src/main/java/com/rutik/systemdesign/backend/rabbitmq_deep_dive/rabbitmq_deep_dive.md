@@ -78,6 +78,8 @@ Exchanges can also bind to *other exchanges* (exchange-to-exchange bindings), wh
 
 **Streams are the reason "RabbitMQ cannot replay" is a false statement about the product.** It is a true statement about classic and quorum queues, which is a different sentence.
 
+<!-- clip read-removes-or-moves-a-mark -->
+
 ### Delivery-guarantee strategies
 
 | Strategy | Publisher side | Consumer side | Guarantee |
@@ -478,6 +480,8 @@ AMQP 0-9-1 has real transactions: `tx.select`, then publishes and acks, then `tx
 
 The mechanism explains the number. A `tx.commit` is a **synchronous round trip that fsyncs**: the publisher blocks until the broker has durably committed everything in the transaction and replied `tx.commit-ok`. There is no pipelining and no batching across transactions, so the achievable rate is bounded by `1 / (network RTT + fsync latency)` — with a 1 ms RTT and a 3 ms fsync that is about 250 messages per second per channel regardless of how fast the broker is. Confirms invert this: publish continuously, let acks stream back out of order and in batches, and the rate is bounded by throughput rather than latency.
 
+<!-- clip send-and-wait-or-keep-sending -->
+
 Two further limitations make transactions the wrong default even when the rate is acceptable. They are **per channel**, so they cannot span a publish and a database write; and they do **not** span multiple RabbitMQ nodes, so they are not distributed transactions. If you need atomicity between your database and your broker, the answer is the [transactional outbox](../messaging_patterns/messaging_patterns.md), not `tx.select`.
 
 ### The mandatory flag, `basic.return`, and alternate exchanges
@@ -501,6 +505,8 @@ channel.queueBind("orders.unrouted.q", "orders.unrouted", "");
 ```
 
 Choose one for each exchange. `mandatory` tells the publisher immediately; the alternate exchange keeps the payload for forensics. A message that goes through an alternate exchange counts as routed, so the `mandatory` flag returns nothing for it. Note the interaction with confirms: an unroutable message is still **acked** by the broker, because "I took responsibility and decided it goes nowhere" is a successful outcome from the protocol's point of view. A confirm listener alone will never tell you about a routing-key typo.
+
+<!-- clip accepted-and-routed-nowhere -->
 
 ### Consumer acknowledgements: ack, nack, reject, and the `multiple` flag
 

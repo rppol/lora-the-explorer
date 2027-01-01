@@ -1,0 +1,61 @@
+# Kafka: the next commit jumps over a failed message
+writer fastapi-z3
+page fastapi/message_queues_and_event_driven/message_queues_and_event_driven.md
+stage 3.6 44 10
+r gear 2.3,6 blue h=30 "consumer"
+Q cells 2.3,19 grey "4 5 6" side=60 tall=34 below "messages in the partition"
+bm mark 1.34,26 gold "committed"
+m text 2.3,34 ""
+n text 2.3,39 ""
+example 4 5 6 message numbers of this example
+example 1 second of waiting, as in the code
+
+> A consumer takes messages 4, 5, 6 in turn. A done one moves the bookmark.
+quote Commit AFTER successful processing
+send Q[0] r "4" blue
+then paint Q[0] green
+then move bm 1.98,26
+
+> Message 5 fails. The bookmark stays before it. So far all is well.
+quote at-least-once
+send Q[1] r "5" blue
+then paint Q[1] red
+paint r red
+then set m "5 failed: no commit"
+
+> But the consumer has already read on. It takes 6, and 6 works.
+quote Rewind, or the next commit() moves past this message
+set m ""
+send Q[2] r "6" blue
+then paint Q[2] green
+paint r blue
+
+> The commit lands behind 6. It jumps over 5, and 5 never comes again.
+quote the next commit() moves past this message and loses it
+send r Q[2] "commit" gold
+then move bm 3.26,26
+set m "bookmark behind 6: 5 is lost"
+
+> Start again. After the fault the consumer steps back to 5 and waits 1 s.
+quote consumer.seek(TopicPartition(msg.topic, msg.partition), msg.offset)
+quote await asyncio.sleep(1)
+set m ""
+paint Q[1..2] grey
+move bm 1.98,26
+then send Q[1] r "5" blue
+then paint Q[1] red
+paint r red
+then send r Q[1] "seek" gold
+then set m "wait 1 s"
+
+> It tries 5 again, and only then takes 6. Nothing is jumped over.
+quote Rewind, or the next commit() moves past this message and loses it
+set m ""
+send Q[1] r "5 again" blue
+then paint Q[1] green
+paint r blue
+then move bm 2.62,26
+then send Q[2] r "6" blue
+then paint Q[2] green
+then move bm 3.26,26
+set n "no rewind: 5 lost. Rewind: none lost"

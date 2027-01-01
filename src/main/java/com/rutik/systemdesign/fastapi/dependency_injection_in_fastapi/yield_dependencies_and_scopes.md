@@ -383,6 +383,8 @@ async def read_data(conn: asyncpg.Connection = Depends(get_conn)):
     return await conn.fetchval("SELECT count(*) FROM records")
 ```
 
+<!-- clip new-pool-for-every-request -->
+
 **Why it matters**: At 100 req/s the broken version creates and destroys 100 pools per second. Each pool opens 5–20 TCP connections to Postgres. That is 500–2000 TCP handshakes per second instead of 5–20 persistent connections. The fix reduces Postgres connection load by 99%.
 
 The `~500 ms` used throughout this section is an illustrative round number, not a published
@@ -908,6 +910,8 @@ See Section 6.3 for the complete BROKEN → FIX example. Creating a connection p
 ### Pitfall 4: Swallowing exceptions in teardown
 
 **Symptom**: Route handler raises `ValueError`; client receives a 500 with no trace of the real error, and the log shows `FastAPIError: Response not awaited.` instead.
+
+<!-- clip swallowed-error-leaves-no-reply -->
 
 **Cause**: A bare `except:` or `except Exception: pass` after `yield` swallows the exception. The handler never produced a response, and now no exception is propagating either, so FastAPI detects the impossible state and raises `FastAPIError` — you lose the original `ValueError` entirely, which is worse than the 500 you would otherwise have got.
 

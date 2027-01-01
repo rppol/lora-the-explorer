@@ -1,0 +1,86 @@
+# Tasks that share one AsyncSession collide
+writer fastapi-z1
+page fastapi/async_database_sqlalchemy/async_database_sqlalchemy.md
+stage 3.6 5.4 100
+example 1 2 3 three tasks and users, in this example
+t1 gear 0.9,0.9 blue h=34 "task 1" ""
+t2 gear 2.3,0.9 blue h=34 "task 2" ""
+t3 gear 3.7,0.9 blue h=34 "task 3" ""
+s value 2.3,2.5 grey "one session"
+s1 value 0.9,2.5 teal hidden "session 1"
+s2 value 2.3,2.5 teal hidden "session 2"
+s3 value 3.7,2.5 teal hidden "session 3"
+db database 2.3,4.1 purple h=36 "database"
+m text 2.3,4.95 ""
+
+> Three users must be read. Three tasks start together, all on one session.
+quote broken_concurrent_reads
+link t1 s
+link t2 s
+link t3 s
+
+> Task 1 comes first. The session starts to open a connection for it.
+quote session.execute(select(User).where(User.id == uid))
+send t1 s
+then send s db "connect" blue
+then set m "task 1: opening a connection"
+then 
+> Task 2 and task 3 come in the same moment. The session refuses them.
+quote concurrent operations are not permitted
+send t2 s
+send t3 s
+then send s t2 red
+send s t3 red
+then paint t2 red
+paint t3 red
+then set m "2 and 3: InvalidRequestError"
+then link s db
+
+> Start again. Each task opens its own session, with its own connection.
+quote use separate sessions per concurrent task
+unlink t1 s
+unlink t2 s
+unlink t3 s
+unlink s db
+hide s
+set m ""
+paint t2+t3 blue
+show s1+s2+s3
+then link t1 s1
+link t2 s2
+link t3 s3
+then link s1 db
+link s2 db
+link s3 db
+
+> Three queries go out side by side, and three answers come back.
+quote return await asyncio.gather(*[fetch_one(uid) for uid in ids])
+send s1+s2+s3 db
+then send db s1+s2+s3 green
+then set m "all three are done"
+then 
+> Other way: one session, one query after the other. Slower, but right.
+quote or use sequential execution
+unlink t1 s1
+unlink t2 s2
+unlink t3 s3
+unlink s1 db
+unlink s2 db
+unlink s3 db
+hide s1+s2+s3
+set m ""
+show s
+then link s db
+link t1 s
+link t2 s
+link t3 s
+then send t1 s
+then send s db
+then send db s green
+then send t2 s
+then send s db
+then send db s green
+then send t3 s
+then send s db
+then send db s green
+then set m "one session: one query at a time"

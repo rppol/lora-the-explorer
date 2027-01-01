@@ -848,6 +848,8 @@ page 2 were already on page 1 (duplicates). If 5 rows of page 1 are deleted inst
 passes over 5 rows that the reader never saw (missed). Cursor pagination uses a keyset condition
 (`WHERE (created_at, id) < (cursor_ts, cursor_id)`) that avoids both.
 
+<!-- clip offset-page-shifts -->
+
 ### Pitfall 3: Single-instance rate limiting with in-process storage
 
 ```python
@@ -873,6 +875,8 @@ limiter = Limiter(
 With 4 Gunicorn workers each having an independent in-process counter, a user can send
 4× the intended limit (one full limit per worker before hitting the cap). Under Kubernetes
 with 10 pods, the multiplier is 10×.
+
+<!-- clip each-worker-hands-out-the-full-quota -->
 
 The multiplier has a formula, and it multiplies rather than adds:
 

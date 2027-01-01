@@ -1,0 +1,64 @@
+# DeepSeek-V2 keeps a small latent, not full keys and values
+writer llm-z14
+page llm/foundations_and_architecture/attention_mechanisms.md
+stage 3.6 5 100
+example 1 2 3 past tokens drawn in this picture
+h text 2.3,0.8 "stored for one token in one layer"
+k bar 2.3,1.4 red w=170 0 "full K, V" "      "
+c bar 2.3,1.85 green w=170 0 "latent" "      "
+s cells 2.3,3 grey "_ _ _ _ _" side=60 tall=36 "memory: past tokens"
+N value 0.95,4.2 purple "new token"
+r bar 2.75,4.2 teal w=110 0 "rebuilt" "      "
+m text 2.3,4.85 ""
+n text 2.3,5.25 ""
+
+> A plain model stores keys and values: 32,768 numbers per token, per layer.
+quote Total = 32,768 values
+fill k 1
+set k "32,768"
+set m "with 128 heads, DeepSeek-V2 size"
+
+> Token after token fills the memory with these big entries.
+quote Standard KV Cache (MHA, H=128 heads, d_head=128)
+set s[0] "32,768"
+paint s[0] red
+then set s[1] "32,768"
+paint s[1] red
+then set s[2] "32,768"
+paint s[2] red
+
+> Start again with MLA. A token is pressed into 512 numbers, plus 64 for place.
+quote c: [d_c] = [512] values
+quote k_rope: [d_h^R] = [64] values
+math 512 + 64 = 576
+set s[0..2] ""
+paint s[0..2] grey
+fill c 576/32768
+set c "576"
+set m "512 latent + 64 position"
+
+> Only these small entries are stored: about 57 times less for each token.
+quote (~57× reduction)
+math 32768 / 576 = 56.9
+set s[0] "576"
+paint s[0] green
+then set s[1] "576"
+paint s[1] green
+then set s[2] "576"
+paint s[2] green
+then set m "about 57 times less per token"
+
+> A new token looks back: a latent is read and spread out to full K and V.
+quote At attention time: decompress c → K, V via learned up-projections W_K, W_V.
+send N s[0] "look back" purple
+then send s[0] r "decompress" teal
+then fill r 1
+set r "32,768"
+
+> The rebuilt K and V are used and thrown away. The memory keeps only latents.
+quote Per token per layer stored
+send r N "used" teal
+then fill r 0
+set r ""
+set m "stored: 576 per token"
+set n "full K, V would be 32,768"

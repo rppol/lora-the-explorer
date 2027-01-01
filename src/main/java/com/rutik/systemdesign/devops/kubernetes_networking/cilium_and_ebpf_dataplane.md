@@ -269,6 +269,8 @@ spec:
 
 The L3/L4 half is pure eBPF. The L7 half is not, and this is the part worth being precise about: **an L7 rule transparently redirects the flow to a per-node Envoy proxy**, because parsing HTTP requires a parser and a parser is not something the verifier will accept in the datapath. So an L7 rule costs a userspace hop that an L4 rule does not. Use L7 where you need method/path granularity; do not blanket every policy with it and then be surprised by the latency profile.
 
+<!-- clip web-rule-detours-through-a-proxy -->
+
 `toFQDNs` works only because the DNS egress rule above lets Cilium's DNS proxy observe the resolution and populate the ipcache with the answer. Leave the DNS rule out and the policy blocks the lookup itself. Allow port 53 but leave out its `rules.dns` block, and the lookup works, the proxy never sees the answer, and the FQDN rule silently matches nothing. Both are common first-day mistakes.
 
 <!-- clip name-rule-needs-to-see-the-dns-answer -->

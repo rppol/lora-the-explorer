@@ -1,0 +1,136 @@
+# The traces still join. Why are the request counts now too low?
+writer devops-z12
+page devops/observability_tracing_and_otel/opentelemetry_deep_dive.md
+stage 3.6 4.6 100
+math 4 / 2 = 2
+math 2 * 2 = 4
+math 2 * 1 = 2
+example 1 2 3 4 the four requests of this drawing
+example 0 nothing counted yet
+A server 0.9,1.75 blue h=30 "service A" "keeps 1 in 2"
+G gateway 2.3,1.75 grey hidden h=30 "gateway"
+n text 2.3,2.3 ""
+B server 3.6,1.75 blue h=30 "service B"
+r cells 1.1,2.75 blue hidden "1 2 3 4" side=24 tall=22 below "requests"
+id value 0.9,0.75 blue hidden "id"
+th value 0.9,1.15 purple hidden "th:8"
+X trash 2.3,2.8 grey hidden h=24 "dropped" ""
+S cells 3.5,2.75 green hidden "_ _" side=40 tall=24 below "B's spans"
+c bar 2.35,3.45 green w=120 0 "counted" "0 of 4"
+lg text 0.55,3.85 left "id: traceparent. th:8: tracestate, kept 1 in 2"
+o1 text 0.55,4.15 left ""
+o2 text 0.55,4.4 left ""
+
+> 4 requests reach A. It keeps 2 of them: one in two.
+quote ot=th:8 T = 0x80000000000000 keep 50% adjusted count 2
+show r
+then dim r[1]
+dim r[3]
+
+> Each kept request sends 2 headers: the id, and th:8, which says "1 in 2".
+quote tracestate: ot=th:<hex>
+show S
+show id
+show th
+then move id 3.6,0.75
+move th 3.6,1.15
+then show S[0]
+set S[0] "x2"
+fill c 2/4
+set c "2 of 4"
+then move id 0.9,0.75
+move th 0.9,1.15
+then move id 3.6,0.75
+move th 3.6,1.15
+then show S[1]
+set S[1] "x2"
+fill c 4/4
+set c "4 of 4"
+
+> B sees th:8, so each span stands for 2 requests: 2 x 2 = 4. Right.
+quote ot=th:8 T = 0x80000000000000 keep 50% adjusted count 2
+set o1 "with th:8: 2 spans x 2 = 4 requests"
+paint S[0..1] gold
+
+> Now a gateway stands between them. It keeps the id and drops unknown headers.
+quote A gateway or WAF strips unknown headers.
+hide id+th
+move id 0.9,0.75
+move th 0.9,1.15
+set o1 "before: 4 of 4"
+set S[0..1] ""
+paint S[0..1] green
+fill c 0
+set c "0 of 4"
+paint c grey
+show G
+show X
+then show id
+show th
+then move id 2.3,0.75
+move th 2.3,1.15
+then move th X
+then hide th
+then move id 3.6,0.75
+
+> The trace still joins, so all looks well. But B never learns "1 in 2".
+quote Traces still connect, so nothing looks broken
+show S[0]
+set S[0] "x1"
+fill c 1/4
+set c "1 of 4"
+
+> Both spans now count as 1. The store says 2 requests, but there were 4.
+quote span-derived rates quietly become wrong
+move id 0.9,0.75
+then move id 2.3,0.75
+then move id 3.6,0.75
+then show S[1]
+set S[1] "x1"
+fill c 2/4
+set c "2 of 4"
+paint c red
+then set o2 "header lost: 2 x 1 = 2, not 4"
+
+> Fix: send a test request through all hops and check for both headers.
+quote assert on `tracestate` in the same synthetic end-to-end test
+set o1 "test: id arrived, tracestate?"
+move id 0.9,0.75
+move th 0.9,1.15
+then show th
+then move id 2.3,0.75
+move th 2.3,1.15
+then move th X
+then hide th
+then move id 3.6,0.75
+then set o1 "test: tracestate missing at B"
+paint o1 red
+
+> Let the gateway pass tracestate, and test again: the counts are right.
+quote Verify `tracestate` survives every hop
+set n "passes both"
+paint o1 grey
+set o1 ""
+set S[0..1] ""
+set o2 ""
+fill c 0
+set c "0 of 4"
+paint c green
+move id 0.9,0.75
+move th 0.9,1.15
+then show th
+then move id 3.6,0.75
+move th 3.6,1.15
+then show S[0]
+set S[0] "x2"
+fill c 2/4
+set c "2 of 4"
+then move id 0.9,0.75
+move th 0.9,1.15
+then move id 3.6,0.75
+move th 3.6,1.15
+then show S[1]
+set S[1] "x2"
+fill c 4/4
+set c "4 of 4"
+then set o2 "both headers arrive: 2 spans x 2 = 4"

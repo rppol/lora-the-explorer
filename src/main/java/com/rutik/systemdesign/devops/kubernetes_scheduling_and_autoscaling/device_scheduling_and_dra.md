@@ -101,6 +101,8 @@ A claim's `spec.devices.requests[]` entry sets **exactly one** of two fields —
 | **Binding conditions** | `DRADeviceBindingConditions` — GA in 1.38 | Delays committing the Pod to the node until an external resource (a fabric-attached device, a composable-infrastructure allocation) reports ready, instead of binding and then failing to start. |
 | **Extended resource bridge** | `DRAExtendedResource` — GA in 1.37 | A legacy `nvidia.com/gpu: 2` request is satisfied from DRA devices when the DeviceClass opts in. The migration lever. |
 
+<!-- clip taint-one-card-not-the-node -->
+
 ---
 
 ## 5. Architecture Diagrams
@@ -283,6 +285,8 @@ spec:
 
 `partitionN` is the ID of the N-GPU NVSwitch partition that holds the card. NVIDIA's driver publishes it only when its `FabricManagerPartitioning` gate is on (Alpha and off by default in v0.5) and Fabric Manager runs with `FABRIC_MODE=1`. A Pod that takes all eight GPUs of an eight-GPU node uses `partition8`.
 
+<!-- clip four-cards-must-share-one-partition -->
+
 ### Prioritized alternatives — GA in 1.36
 
 ```yaml
@@ -298,6 +302,8 @@ spec:
 ```
 
 A job that would otherwise sit Pending behind H100 scarcity runs on two A100s instead. The scheduler does not compare the options for quality — it takes the first that fits.
+
+<!-- clip first-choice-full-so-take-the-next -->
 
 ### Inspecting what actually happened
 

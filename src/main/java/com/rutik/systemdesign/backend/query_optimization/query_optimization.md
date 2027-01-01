@@ -632,6 +632,8 @@ SELECT * FROM pg_prepared_statements;
 
 **Eager loading causing Cartesian product**: Loading a User with both orders (100 per user) and tags (20 per user) via JOIN FETCH produces 100 * 20 = 2,000 duplicate rows per user. Hibernate deduplicates them in memory, but the query transferred 2,000 rows where you needed 120. Use separate queries with IN for multiple collections.
 
+<!-- clip two-lists-multiply-the-rows -->
+
 **N+1 hidden by LazyInitializationException fix**: When Hibernate throws LazyInitializationException (session closed, lazy collection accessed), the common "fix" is changing fetch to EAGER. This solves the exception but creates a permanent N+1 (now eager-loading the collection everywhere, even when not needed). The right fix is JOIN FETCH or EntityGraph scoped to the query that needs the data.
 
 **Query inside a loop**: Even without ORM, a query inside a for loop is N+1:

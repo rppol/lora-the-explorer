@@ -1,0 +1,83 @@
+# Data was deleted. Which service did it?
+writer devops-z9
+page devops/kubernetes_security/workload_identity_and_federation.md
+stage 3.6 4.3 100
+example 1 2 3 11 three services of the eleven are drawn
+k text 2.3,0.62 "11 services, 3 drawn, one shared key"
+a pod 0.75,1.25 blue h=36 "billing"
+b pod 0.75,2.25 blue h=36 "search"
+c pod 0.75,3.25 blue h=36 "reports"
+C cloud 2.05,2.25 grey h=44 "cloud"
+L cells 3.35,2.25 grey "_|_|_|_" side=88 tall=30 "log: who called"
+U user 2.05,3.5 grey hidden h=30 "you"
+lg text 2.3,4.05 "blue: a call. red: the bad call. orange: restart"
+o1 text 2.3,4.28 ""
+
+> 11 services share one access key. Each of them calls the cloud with it.
+quote mounted into eleven Deployments that share one credential
+send a C "read" blue
+send b C "read" blue
+send c C "read" blue
+
+> Each call writes a line in the log, and every line has the same name.
+quote CloudTrail attributes every call to the same principal
+send C L[0] "" blue
+then set L[0] "key A"
+then send C L[1] "" blue
+then set L[1] "key A"
+then send C L[2] "" blue
+then set L[2] "key A"
+
+> Then a bad call deletes data. Its log line has that same name too.
+quote so the audit trail cannot answer "which service did this"
+send c C "delete" red
+then send C L[3] "" red
+then set L[3] "key A"
+paint L[3] red
+
+> Who did it? Any of them. A new key means a restart of all 11.
+quote rotating it means
+quote coordinating eleven restarts.
+show U
+then send U a "restart" orange
+send U b "restart" orange
+send U c "restart" orange
+then paint a orange
+paint b orange
+paint c orange
+
+> Start again: now each service has a role of its own.
+quote one identity per workload via EKS Pod Identity.
+hide U
+paint a blue
+paint b blue
+paint c blue
+set L[0] ""
+set L[1] ""
+set L[2] ""
+set L[3] ""
+paint L[3] grey
+set k "11 services, 3 drawn, one role each"
+
+> The same calls come, and each log line has its own name.
+quote One role per service, so CloudTrail attributes calls correctly
+send a C "read" blue
+send b C "read" blue
+send c C "read" blue
+then send C L[0] "" blue
+then set L[0] "billing"
+then send C L[1] "" blue
+then set L[1] "search"
+then send C L[2] "" blue
+then set L[2] "reports"
+
+> The bad call says reports. Only that role is closed, and the others go on.
+quote so CloudTrail attributes calls correctly
+send c C "delete" red
+then send C L[3] "" red
+then set L[3] "reports"
+paint L[3] red
+then show U
+then send U c "close role" red
+then paint c red
+set o1 "one role each: the log names the caller"

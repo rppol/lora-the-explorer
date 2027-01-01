@@ -1,0 +1,75 @@
+# GPU memory: one long request ends all 47 chats
+writer llm-z13
+page llm/deployment_and_mlops/deployment_and_mlops.md
+stage 3.6 4.7 100
+example 10 cells in each full row, forty seven cells in all
+U user 0.95,2 teal h=32 "47 users" ""
+R gear 2.45,1.05 grey hidden h=32 "length limit" ""
+x value 1.15,1.05 orange hidden "20,000 tokens"
+G server 3.5,2 purple h=38 "GPU server" ""
+b bar 2.3,2.9 blue w=130 0 "GPU, 80 GB" "empty    "
+m text 2.3,3.25 ""
+c cells 2.3,4.1 grey hidden "_ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _" side=18 tall=17
+cl text 2.3,4.95 ""
+
+> A GPU has 80 GB. The model and its work space take 48 GB before any request.
+quote fixed floor             = 48 GB
+fill b 48/80
+set b "48 GB"
+set m "fixed: model and work space"
+
+> 47 chats arrive. Each needs room for its past tokens, the KV cache.
+quote dropping all 47 concurrent requests
+quote at peak KV cache        = 30 GB
+send U G "47 chats" teal
+then show c
+then paint c green
+then set cl "47 chats running, one square each"
+fill b 78/80
+set b "78 GB"
+set m "48 GB fixed + 30 GB KV cache"
+
+> All goes well. Only 2 GB are free.
+quote 78 GB / 80 GB = 97.5% utilization
+math 80 - 78 = 2
+send G U "tokens" green
+set m "free: 2 GB"
+
+> A request of 20,000 tokens comes. It needs 6.55 GB of KV cache.
+quote Add one 20,000-token request at 320 KiB per token: 6.55 GB of KV.
+show x from U
+set m "needs 6.55 GB, free 2 GB"
+
+> It is let in all the same. Memory runs out and the process dies, with all chats.
+quote OOM-killed the serving process, dropping all 47 concurrent requests on that node
+move x G
+then hide x
+fill b 1
+set b "84.55 GB"
+paint b red
+set m "78 + 6.55 = 84.55 GB, over 80 GB"
+quote 78 + 6.55 = 84.55 GB, above GPU capacity.
+then fail G
+then paint c red
+set cl "all 47 chats cut off"
+
+> Start again with a length limit between users and server. It says no.
+quote Set per-request context length limits
+heal G
+paint G purple
+fill b 78/80
+set b "78 GB"
+paint b blue
+set m "free: 2 GB"
+paint c green
+set cl "47 chats running, one square each"
+then show R
+move x 1.15,1.05
+then show x from U
+then send R x "no" red
+then paint x red
+
+> The 47 chats run on. Only the one long request is turned away.
+quote Set per-request context length limits
+send G U "tokens" green
+set cl "47 still running. Before: all 47 cut off"

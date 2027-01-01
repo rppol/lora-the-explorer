@@ -1,0 +1,58 @@
+# Key-value separation: stop rewriting large values
+writer go-z1
+page go/case_studies/design_an_embedded_kv_store.md
+stage 3.6 5.6 100
+example 0 1 2 3 levels drawn of the six
+l0 text 0.9,0.8 "level 0"
+l1 text 0.9,1.7 "level 1"
+l2 text 0.9,2.6 "level 2"
+L cells 2.3,3.8 grey "_ _ _" side=90 tall=36
+lt text 2.3,4.3 "value log: only appended"
+k value 1.9,0.8 blue "key"
+v value 2.9,0.8 orange "value 1 KiB"
+p value 2.9,0.8 teal hidden "pointer"
+m text 2.3,4.65 ""
+n text 2.3,5.05 ""
+o text 2.3,5.45 ""
+
+> Each entry has a small key and a large value. New ones land in the top level.
+quote values are the overwhelming majority of those bytes
+quote 24-byte keys and 1 KiB values
+set m "3 of 6 levels drawn"
+
+> A full level is merged into the next, and key and value are written again.
+quote an LSM rewrites every byte it holds once per level
+move k 1.9,1.7
+move v 2.9,1.7
+then set m "value written again"
+
+> Level after level. In the page's case each byte is written about 25 times.
+quote x 25 (WAL + flush + 6 levels)
+move k 1.9,2.6
+move v 2.9,2.6
+then set m "classic: about 25 writes per byte"
+
+> Start again. The value is appended once to a log and stays there.
+quote Store the value once in an append-only log
+move k 1.9,0.8
+move v 2.9,0.8
+set m ""
+then move v L[0]
+expect 1 v orange
+
+> The tree keeps the key and a 12-byte pointer. Only these move down.
+quote put a 12-byte pointer in the LSM instead
+show p from v
+then move k 1.9,1.7
+move p 2.9,1.7
+then move k 1.9,2.6
+move p 2.9,2.6
+set m "the value does not move"
+
+> A read takes one more jump, into the log. Writes per byte: 3.4, not 25.
+quote The price is a second random read
+quote Effective write amplification: 178 / 53 = 3.4x   (against 25x)
+send p L[0] "read"
+then set m "separated: 3.4 writes per byte"
+set n "classic: 25"
+set o "price: a second read on a cache miss"

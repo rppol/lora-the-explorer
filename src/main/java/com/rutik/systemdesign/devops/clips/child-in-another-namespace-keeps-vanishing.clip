@@ -1,0 +1,57 @@
+# Why does this ConfigMap keep disappearing?
+writer devops-z8
+page devops/kubernetes_operators_and_crds/kubernetes_operators_and_crds.md
+stage 3.6 4.5 100
+O gear 2.1,0.85 blue h=38 "operator"
+t1 text 1.05,1.45 "namespace prod"
+t2 text 3.2,1.45 "namespace monitoring"
+K cells 1.0,1.95 green hidden "ConfigMap" side=88 tall=30
+C cells 3.25,1.95 blue hidden "ConfigMap" side=88 tall=30
+P cells 1.0,2.7 purple "PostgresCluster" side=96 tall=30 below "the owner"
+E cells 3.25,2.95 grey "_" side=88 tall=30 below "no owner here"
+G trash 1.8,3.8 grey h=36 "collector"
+lg text 2.3,4.28 "purple: owner. blue: child. green: safe. red: gone"
+o1 text 2.3,4.54 ""
+
+> The operator writes a ConfigMap in monitoring. It names its owner in prod.
+quote sets its `PostgresCluster` in `prod` as the owner of a ConfigMap it writes in a shared `monitoring` namespace
+show C from O
+
+> The cleaner, the garbage collector, reads who owns the ConfigMap.
+quote The garbage collector cannot resolve a namespaced owner in another namespace
+send G C "owner?" grey
+then send C G "in prod" blue
+
+> It looks for that owner in the ConfigMap's own namespace. It is not there.
+quote cannot resolve a namespaced owner in another namespace
+send G E "here?" grey
+then send E G "no" red
+then paint E red
+
+> So it treats the owner as gone, and deletes the ConfigMap.
+quote treats the reference as absent, and deletes the ConfigMap
+send G C "delete" red
+then paint C red
+then dim C
+
+> The operator finds it missing and makes it again. The cleaner deletes it again.
+quote The operator recreates it on the next reconcile, and the ConfigMap disappears again.
+show C from O
+paint C blue
+then send G C "delete" red
+then paint C red
+then dim C
+
+> Start again: the ConfigMap goes into prod, the namespace of its owner.
+quote put children in the owner's namespace, or use a cluster-scoped owner
+hide C
+paint E grey
+show K from O
+paint K blue
+
+> The cleaner looks for the owner here and finds it, so the ConfigMap stays.
+quote put children in the owner's namespace
+send G P "here?" grey
+then send P G "yes" green
+then paint K green
+set o1 "keep a child in the namespace of its owner"

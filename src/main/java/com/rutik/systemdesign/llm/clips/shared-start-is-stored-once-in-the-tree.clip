@@ -1,0 +1,75 @@
+# Radix tree: prompts that start alike share one stored stem
+writer llm-z15
+page llm/inference_and_decoding/inference_and_decoding.md
+example 1 2 3 4 7 parts counted from the three requests drawn
+math 2 + 2 + 3 = 7
+example 0 parts stored at the start
+stage 3.6 35 10
+A user 0.90,6.0 blue h=34 "A" ""
+B user 0.90,11.5 green h=34 "B" ""
+C user 0.90,17.0 orange h=34 "C" ""
+sys value 2.60,6.0 grey hidden "system prompt"
+tr value 1.95,16.0 grey hidden "translate"
+su value 3.35,16.0 grey hidden "summarize"
+pa value 3.35,23.0 grey hidden "the paper"
+g dot 0.90,5.0 gold hidden
+leg text 2.30,2.5 "colour of a part: who computed it"
+c text 2.30,28.0 "stored parts: 0"
+m text 2.30,31.0 ""
+n text 2.30,33.5 ""
+
+> Request A: system prompt and "translate". The model computes and stores both.
+quote SGLang (Zheng et al., LMSYS) takes prefix caching further
+show g
+then move g 1.90,6.0
+then show sys
+paint sys blue
+set c "stored parts: 1"
+then move g 1.30,16.0
+then hide g
+show tr
+link sys tr
+paint tr blue
+set c "stored parts: 2"
+
+> Request B starts with the same system prompt: found in the tree, not recomputed.
+quote Any new request shares KV blocks for all matching prefix tokens.
+move g 0.90,11.5
+then show g
+then move g 1.90,6.0
+set m "B reuses the system prompt"
+paint m green
+
+> Where its text differs, a new branch grows. Only that part is computed.
+quote "Summarize: " → [request B KV blocks]
+set m ""
+move g 2.65,16.0
+then hide g
+show su
+then link sys su
+paint su green
+set c "stored parts: 3"
+
+> Request C starts like B and goes on: it reuses two parts and adds a tip.
+quote "The paper discusses..." → [request C KV blocks]
+move g 0.90,17.0
+then show g
+then move g 1.90,6.0
+then move g 2.75,16.0
+set m "C reuses 2 parts"
+paint m green
+then hide g
+show pa
+link su pa
+paint pa orange
+set c "stored parts: 4"
+
+> 4 parts hold all three requests. With no tree it would be 2 + 2 + 3 = 7.
+quote Radix tree structure (indexed by token sequences)
+set m "no tree: 7 parts, with tree: 4"
+paint m gold
+
+> Nobody marked where the shared part ends. The tree finds it by itself.
+quote automatic, fine-grained prefix reuse without explicit API breakpoints
+set n "shared starts are stored once"
+paint n green

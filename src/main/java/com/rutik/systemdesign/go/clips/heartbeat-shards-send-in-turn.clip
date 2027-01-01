@@ -1,0 +1,91 @@
+# A million ping timers that started together
+writer go-z1
+page go/case_studies/design_a_realtime_websocket_fanout.md
+stage 3.6 6.5 100
+math 30 / 6 = 5
+example 43 groups of the 256 in one five second slice
+example 4 of the clocks are drawn
+example 0 5 10 15 20 25 30 six slices of five seconds of one round
+math 1000000 / 6 = 166667
+math 1000000 / 30 = 33333
+S server 0.9,1 blue h=36 "server" ""
+U user 3.7,1 grey h=36 "phones" "1,000,000"
+m text 2.3,2.55 ""
+k1 clock 1.1,1.85 gold h=28 hidden
+k2 clock 1.9,1.85 gold h=28 hidden
+k3 clock 2.7,1.85 gold h=28 hidden
+k4 clock 3.5,1.85 gold h=28 hidden
+kl text 2.3,2.2 ""
+h text 2.3,3.1 "pings in each 5 s of one 30 s round"
+a bar 2.4,3.6 orange w=160 0 "0-5 s" "          "
+b bar 2.4,4.0 orange w=160 0 "5-10 s" "          "
+c bar 2.4,4.4 orange w=160 0 "10-15 s" "          "
+d bar 2.4,4.8 orange w=160 0 "15-20 s" "          "
+e bar 2.4,5.2 orange w=160 0 "20-25 s" "          "
+f bar 2.4,5.6 orange w=160 0 "25-30 s" "          "
+n text 2.3,6.25 ""
+
+> After a restart a million phones reconnect within a few seconds.
+quote after a restart, every connection is established within the same
+send U S "reconnect"
+then set m "all connected at about the same time"
+
+> Each connection gets its own 30 s ping timer, and all start together.
+quote one ticker per connection
+show k1+k2+k3+k4
+set kl "4 timers of 1,000,000 drawn"
+set m "1,000,000 timers, in step"
+
+> So the pings leave in one wall, then nothing, and the wall comes back.
+quote all 1M tickers fire within those same few seconds
+paint k1+k2+k3+k4 red
+send S U "1,000,000 pings" red
+then paint a red
+fill a 1
+then set a "1,000,000"
+then set a ""
+fill a 0
+paint k1+k2+k3+k4 gold
+then paint k1+k2+k3+k4 red
+send S U "1,000,000 pings" red
+then fill a 1
+then set a "1,000,000"
+set n "every 30 s the same wall"
+
+> Start again: 256 groups of connections, with one ticker for each group.
+quote 256 tickers instead of 1,000,000
+set a ""
+fill a 0
+paint a orange
+set n ""
+paint k1+k2+k3+k4 gold
+set m "256 tickers"
+set kl "4 of 256 group clocks drawn"
+
+> Each group starts a bit later than the one before, across the 30 s.
+quote Offset each shard by i/256 of the interval
+set n "each bar: about 43 groups, 166,667 pings"
+paint k1 orange
+send S U "group pings"
+then fill a 1/6
+then paint k2 orange
+send S U "group pings"
+then fill b 1/6
+then paint k3 orange
+send S U "group pings"
+then fill c 1/6
+then paint k4 orange
+send S U "group pings"
+then fill d 1/6
+then paint k1 orange
+send S U "group pings"
+then fill e 1/6
+then paint k2 orange
+send S U "group pings"
+then fill f 1/6
+
+> Now pings flow steadily: about 33,000 each second, not a million at once.
+quote pings spread evenly over 30 seconds
+quote at 33,000/sec
+set m "about 33,000 pings each second"
+set n "before: 1,000,000 within a few seconds"

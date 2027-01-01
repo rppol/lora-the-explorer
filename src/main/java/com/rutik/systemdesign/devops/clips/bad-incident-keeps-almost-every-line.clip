@@ -1,0 +1,66 @@
+# Log sampling: in a bad incident almost every line is kept
+writer devops-z11
+page devops/observability_logging/observability_logging.md
+example 100 99 90 89 lines in one batch of this drawing
+example 0 1 2 minutes and counts
+math 99 / 10 = 10
+math 1 + 10 = 11
+math 100 - 89 = 11
+math 99 - 90 = 9
+math 90 + 10 / 10 = 91
+math 91 / 11 = 8
+math 0.01 + 0.99 / 10 = 0.109
+math 0.9 + 0.1 / 10 = 0.91
+stage 3.6 37 10
+h text 2.3,2.0 "each batch here: 100 lines"
+A server 0.8,8.0 blue h=34 "app" ""
+F gear 2.3,8.0 grey h=34 "filter" ""
+S database 3.9,8.0 grey h=34 "store" ""
+t text 2.3,14.0 "share of lines that arrive"
+s bar 2.3,17.0 teal w=220 0 "" ""
+u text 2.3,21.5 "room used in the store, same time each"
+r bar 2.3,24.5 orange w=220 0 "" ""
+lg text 2.3,29.0 "blue: good lines. red: error lines"
+o text 2.3,32.0 ""
+n text 2.3,35.0 ""
+
+> The app writes log lines. Most are good, very few are errors: here 1 in 100.
+quote error rate   errors kept   status <400 kept          retained
+send A F "99 good" blue
+then send A F "1 error" red
+
+> The filter keeps 1 good line in 10 and every error line.
+quote `rate = 10` keeps 1 in 10
+send F S "10 good" blue
+then send F S "1 error" red
+then set o "thrown away: 89 good lines"
+
+> So with 1% errors, about 11 of 100 lines arrive. The store fills slowly.
+quote 1%          0.010       0.99 / 10 = 0.099   0.109
+fill s 0.11
+then set s "11%"
+then fill r 0.11
+then set r "slow"
+
+> An incident starts: 90 of 100 lines are errors. All of them pass the filter.
+quote a service in a bad incident approaches 100% retention
+set o ""
+fill s 0
+then set s ""
+send A F "10 good" blue
+then send A F "90 error" red
+then send F S "1 good" blue
+then send F S "90 error" red
+then set o "thrown away: 9 good lines"
+
+> Now 91 of 100 lines arrive, and the store fills about 8 times faster.
+quote retained_fraction = error_rate + (1 - error_rate) x (1 / sample_rate)
+fill s 0.91
+then set s "91%"
+then fill r 0.91
+then set r "fast"
+
+> No error line is lost. That is the aim, so plan the room and money for it.
+quote exactly when
+set n "an incident needs about 8 times the room"
+paint n gold

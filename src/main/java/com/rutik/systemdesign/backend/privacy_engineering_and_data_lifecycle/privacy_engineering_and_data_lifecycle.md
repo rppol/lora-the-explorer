@@ -621,6 +621,8 @@ String id = pseudonymizer.token(email.trim().toLowerCase(java.util.Locale.ROOT))
 
 **Erasure that missed the vendor.** The in-house pipeline deleted from all internal stores, but the CRM vendor kept the contact, and the vendor's next sync re-created the user in the internal marketing table. Fix: vendor handlers call the vendor's delete API with the request id, record the vendor's confirmation, and the sync job checks a suppression list of erased subject ids before inserting.
 
+<!-- clip erased-name-comes-back-with-the-sync -->
+
 **Logs as the largest PII store.** Request-body logging at `DEBUG` was enabled during an incident and never turned off. Six weeks of logs held full names, addresses and tokens for every request. Erasure could not reach them, and the logs were readable by 300 engineers. Fix: structured logging with a field deny-list enforced in the logging library, a CI test that fails if a known PII field name appears in a log statement, and log retention shorter than the response window.
 
 **Consent checked at collection, ignored at use.** A user withdrew marketing consent in settings, but the weekly export to the email platform appended new opt-ins and never removed withdrawals. The user kept receiving email for four months. Fix: purpose filtering at every read, and replace-not-append audience syncs (§6.8).

@@ -1,0 +1,70 @@
+# Webhooks: sign the raw bytes, not a rewritten copy
+writer backend-z6
+page backend/webhooks_and_event_delivery/webhooks_and_event_delivery.md
+stage 3.6 46 10
+S server 1.1,5 blue h=28 "sender"
+R server 3.5,5 purple h=28 "receiver"
+st text 1.1,12 "body as sent"
+b cells 1.1,15 blue "id total" side=44 tall=28
+code value 1.1,22 gold hidden "a1f9"
+rt text 3.5,12 "raw bytes"
+rb cells 3.5,15 blue hidden "id total" side=44 tall=28
+ot text 3.5,25 ""
+ob cells 3.5,28 teal hidden "_ _" side=44 tall=28
+mine value 3.5,35 red hidden "7c2e"
+n text 2.3,40 ""
+o text 2.3,43.5 ""
+example 1 2 these field names and codes are examples
+example 7 2 digits inside these example codes
+example 401 the answer to a bad signature
+
+> The sender runs the exact bytes of the body and a secret through HMAC.
+quote The sender computes its HMAC over the exact byte sequence it transmitted.
+show code from b
+set n "the code fits these bytes only"
+
+> Body and code travel to the receiver, which holds the same secret.
+quote The sender computes its HMAC over the exact byte sequence it transmitted.
+set n ""
+send S R "body + code" blue
+then show rb
+move code 2.3,15
+
+> The receiver first reads the body into an object, and writes it out again.
+quote hands verification a JSON object that gets re-serialized
+set ot "written out again"
+show ob
+then set ob[0] "total"
+then set ob[1] "id"
+set n "same data, other order"
+
+> HMAC over the new text gives another code, so a true message is refused.
+quote the bytes being hashed are no longer the bytes the sender signed
+show mine from ob
+then move mine 2.3,28
+set n "a1f9 is not 7c2e"
+paint ob[0..1] red
+then send R S "refused" red
+
+> Start again. This time the receiver stamps the bytes exactly as they came.
+quote The practical fix is to capture and hash the raw request body before any parsing
+hide ob+mine
+set ot ""
+set n ""
+then show mine from rb
+set mine "a1f9"
+paint mine green
+then move mine 2.3,22
+set n "a1f9 is a1f9"
+
+> The codes match, and only now is the body read into an object.
+quote before any parsing middleware
+set n ""
+paint code+mine green
+then send R S "ok" green
+then set ot "now parse"
+show ob
+set ob[0] "id"
+set ob[1] "total"
+paint ob[0..1] teal
+set n "verify the raw bytes first, then parse"

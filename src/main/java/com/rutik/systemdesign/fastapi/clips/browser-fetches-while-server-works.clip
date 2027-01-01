@@ -1,0 +1,66 @@
+# 103 Early Hints: load CSS and JS while the page builds
+writer fastapi-z1
+page fastapi/caching_and_performance/caching_and_performance.md
+stage 3.6 5.2 100
+example 1 2 the two files of the page
+br user 0.9,1.4 blue h=40 "browser" ""
+sv server 3.7,1.4 green h=40 "server" ""
+work bar 2.4,2.7 orange w=160 0 "server builds" "      "
+fb bar 2.4,3.05 teal w=160 0 "files load" "      "
+css value 1.05,3.5 grey hidden "app.css"
+js value 2.0,3.5 grey hidden "app.js"
+m text 2.3,4.3 ""
+n text 2.3,4.8 ""
+
+> A browser asks for a page. The server needs 300 ms to build it.
+quote When an HTML page takes 300 ms to build
+send br sv "GET page"
+then fill work 1
+then set work "300 ms"
+set br "waits"
+
+> The page comes. Only now the browser sees it needs two files, and asks.
+quote the browser sits idle until the first byte
+send sv br "page"
+then show css+js
+set br "needs 2 files"
+then send br sv "get files"
+
+> They come, and only then is the page shown. Two waits, one after the other.
+quote lets it fetch the CSS and JS during those 300 ms
+send sv br "files"
+fill fb 1
+then paint css+js green
+set br "shows page"
+set m "build, then fetch"
+
+> Start again. The server first sends 103: you will need these two files.
+quote send_early_hints
+hide css+js
+paint css+js grey
+set work ""
+fill work 0
+fill fb 0
+set br "waits"
+set m ""
+then send br sv "GET page"
+then send sv br "103" teal
+then show css+js
+set br "has hints"
+
+> The browser fetches the files while the server still builds the page.
+quote A 103 response sent before
+send br sv "get files"
+then send sv br "files"
+fill work 1
+fill fb 1
+then set work "300 ms"
+paint css+js green
+
+> The page comes, the files are there, and it shows at once.
+quote It needs server support and is a silent no-op without it
+quote Hypercorn over HTTP/2 and HTTP/3
+send sv br "page"
+then set br "shows page"
+then set m "needs server support: HTTP/2 or HTTP/3"
+set n "before: build, then fetch. Now: at once"

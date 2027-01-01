@@ -1,0 +1,66 @@
+# Record and replay: why is the test green and production broken?
+writer mlops-z1
+page mlops/agent_tool_and_mcp_server_lifecycle/agent_tool_and_mcp_server_lifecycle.md
+stage 3.6 4.4 100
+T gear 0.95,1.05 blue h=34 "test"
+S server 3.65,1.05 green h=34 "CRM 7.0.3"
+tape value 1.6,2.4 grey "tape: ......"
+v text 0.95,1.8 ""
+A robot 2.3,3.55 purple h=36 hidden "agent, live"
+J clock 3.65,3.4 gold hidden h=34 "nightly job"
+fresh value 1.6,2.95 gold hidden "text: new"
+o text 2.3,4.15 ""
+
+> A test calls the real server once. The answer is saved on a tape.
+quote A recording made against `crm@7.0.3` keeps passing
+quote Record mode calls the real server once and writes a cassette
+send T S "call" blue
+then send S tape "old text" green
+then set tape "tape: old"
+paint tape blue
+
+> From now on the test asks only the tape. It passes: green.
+quote replay mode serves the cassette
+send T tape "call" blue
+then send tape T "old" green
+then set v "green"
+paint v green
+
+> The CRM team ships 7.1.0, with a new error text.
+quote keeps passing after the CRM team ships `7.1.0` with a new error text
+name S "CRM 7.1.0"
+paint S gold
+set v ""
+
+> The test asks the tape again. The tape has the old text, so it stays green.
+quote which also means it cannot see the server change
+send T tape "call" blue
+then send tape T "old" green
+then set v "green"
+
+> The live agent calls the server. It gets a new text that it does not know.
+quote The agent's self-correction depended on the old text
+show A
+then send A S "call" purple
+then send S A "new text" gold
+then paint A red
+set o "test: green. live agent: lost"
+
+> One fix: a nightly job also calls the real server, on staging.
+quote run a nightly live job against staging that diffs fresh responses against the cassette shape
+set o ""
+paint A purple
+dim A
+name S "staging 7.1.0"
+show J
+then send J S "call" gold
+then send S J "new" gold
+then show fresh from J
+
+> Tape and fresh answer differ: the job turns red. Replay alone stays green.
+quote diffs response shapes and error texts against the cassette
+paint tape red
+paint fresh red
+then paint J red
+set o "nightly diff: tape old, server new"
+expect 2 tape+fresh red

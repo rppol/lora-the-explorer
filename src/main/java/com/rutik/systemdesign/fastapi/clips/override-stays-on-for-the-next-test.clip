@@ -1,0 +1,88 @@
+# dependency_overrides: a fake database stays plugged in
+writer fastapi-z2
+page fastapi/dependency_injection_in_fastapi/dependency_injection_in_fastapi.md
+stage 3.6 44 10
+A gear 0.95,5 blue h=28 "test A"
+B gear 3.65,5 teal h=28 "test B" "expects []"
+app server 2.3,15 purple h=30 "app"
+sl text 0.65,21.5 left "get_db gives:"
+K cells 2.3,25 grey "real" side=76 tall=28
+real database 1.15,35 green h=28 "test database" "empty"
+fake database 3.45,35 orange h=28 hidden "fake A" "A data"
+fakeB database 3.65,19 orange h=28 hidden "fake B" "empty"
+n text 2.3,43 ""
+example 1 2 the first and the second test
+
+> The app gets its database through a dependency. Test A plugs in a fake one.
+quote `dependency_overrides` is a mutable dict on the `app` singleton
+show fake
+send A K[0] "override" blue
+then set K[0] "fake A"
+paint K[0] orange
+
+> Test A passes and ends. It does not take the fake out.
+quote No cleanup — override persists
+send A app "GET /users" blue
+then send app fake "query" purple
+then send fake app "users" orange
+then paint A green
+set n "test A: green. The fake is still in"
+
+> Test B expects an empty list. The app asks test A's fake and B fails.
+quote Still using fake_db_a from test_a — wrong database state
+set n ""
+send B app "GET /users" teal
+then send app fake "query" purple
+then send fake app "users" orange
+then send app B "users" orange
+then paint B red
+set n "test B: red, through no fault of its own"
+
+> Run alone, test B is green. So people hunt for the bug in the wrong test.
+quote Tests that set overrides without clearing them poison subsequent tests
+set n "B alone, in a fresh run:"
+dim A
+paint fake grey
+set K[0] "real"
+paint K[0] grey
+then send B app "GET /users" teal
+then send app real "query" purple
+then send real app "[]" green
+then send app B "[]" green
+then paint B green
+
+> Start again. A fixture plugs the fake in, and takes it out also after a failure.
+quote use a yield fixture that resets overrides unconditionally
+quote always reset, even if test raises
+set n ""
+paint B teal
+show A
+paint fake orange
+set K[0] "fake A"
+paint K[0] orange
+then send A app "GET /users" blue
+then send app fake "query" purple
+then send fake app "users" orange
+then paint A green
+set K[0] "real"
+paint K[0] grey
+set n "fixture after test A: override cleared"
+paint fake grey
+then paint fakeB grey
+show fakeB
+
+> Test B gets its own fresh fake, sees an empty list, and that is cleared too.
+quote app.dependency_overrides[get_db] = override_get_db
+set n ""
+paint fakeB orange
+set K[0] "fake B"
+paint K[0] orange
+then send B app "GET /users" teal
+then send app fakeB "query" purple
+then send fakeB app "[]" green
+then send app B "[]" green
+then paint B green
+set K[0] "real"
+paint K[0] grey
+paint fakeB grey
+then set n "each test sets its override and clears it"

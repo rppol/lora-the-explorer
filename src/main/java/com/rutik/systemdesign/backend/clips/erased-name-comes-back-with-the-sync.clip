@@ -1,0 +1,58 @@
+# Erasure: the vendor's sync brings the name back
+writer backend-z5
+page backend/privacy_engineering_and_data_lifecycle/privacy_engineering_and_data_lifecycle.md
+stage 3.6 40 10
+er gear 1.1,5 purple h=28 "erase job"
+v server 3.5,5 orange h=28 "CRM vendor"
+vc cells 3.5,12.5 orange "user7" side=60 tall=24
+sy gear 2.3,18 blue h=28 "sync job"
+m cells 2.3,31 teal "user7" side=60 tall=24 "our table"
+sl cells 1.1,18 grey hidden "_" side=70 tall=24 "erased ids"
+n text 2.3,36.5 ""
+example 7 the id of the person in this example
+
+> A person is in our table, and a vendor holds a copy.
+quote the CRM vendor kept the contact
+set n "the vendor syncs into our table"
+
+> The person asks to be erased. The job deletes only from our own stores.
+quote The in-house pipeline deleted from all internal stores
+set n ""
+send er m "delete" purple
+then set m[0] ""
+
+> At night the vendor syncs, and the erased person is back in our table.
+quote the vendor's next sync re-created the user in the internal marketing table
+send vc sy "user7" orange
+then send sy m "insert" blue
+then set m[0] "user7"
+paint m[0] red
+set n "back again"
+
+> Start again. The job also tells the vendor to delete, and gets a receipt.
+quote vendor handlers call the vendor's delete API with the request id, record the vendor's confirmation
+set n ""
+paint m[0] teal
+then send er m "delete" purple
+send er vc "delete" purple
+then set m[0] ""
+set vc[0] ""
+then send vc er "done" green
+then set n "receipt saved"
+
+> The id also goes on a list of erased people, which the sync job reads.
+quote the sync job checks a suppression list of erased subject ids before inserting
+set n ""
+show sl
+then send er sl "7" purple
+then set sl[0] "7"
+
+> A late export still has the person. The sync job asks the list: 7 is erased.
+quote the sync job checks a suppression list of erased subject ids before inserting
+show v
+set n "an old export file arrives"
+send v sy "user7" orange
+then send sy sl "7?" blue
+then send sl sy "listed" red
+then set n "not inserted: user7 stays erased"
+paint n green

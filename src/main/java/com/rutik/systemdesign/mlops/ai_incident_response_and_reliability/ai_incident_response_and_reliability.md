@@ -934,6 +934,8 @@ turns a day, RAG over 1.2 million policy and claims documents, two write tools (
 tripwire on any other customer's data in output. Compliance classified it as not high-risk under
 the EU AI Act: it informs and opens claims but does not decide eligibility.
 
+<!-- clip night-sample-too-small-to-page -->
+
 **Timeline (UTC, 2026-09-12).**
 
 | Time | Event |

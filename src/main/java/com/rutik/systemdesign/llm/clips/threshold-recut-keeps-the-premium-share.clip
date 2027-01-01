@@ -1,0 +1,102 @@
+# Model router: move the cut when the scores slide
+writer llm-z17
+page llm/llm_routing_and_model_selection/llm_routing_and_model_selection.md
+example 20 dots, one for each twentieth of the traffic in this example
+math 3480 / 10000 * 100 = 34.8
+math 2100 / 10000 * 100 = 21.0
+math 3500 / 10000 * 100 = 35
+math 35 - 21 = 14
+math 4 / 20 * 100 = 20
+math 35 / 100 * 20 = 7
+math 0.10 * 100 = 10
+stage 3.6 30 10
+sm value 1.25,3.5 blue "small model"
+bg value 3.35,3.5 gold "big model"
+h text 2.3,6.3 "score of each question: low to high"
+ax bar 2.3,12 grey w=320 0 "" ""
+t mark 2.61,11.8 orange "cut 0.60"
+d0 dot 0.94,8.3 blue hidden
+d1 dot 1.09,10 blue hidden
+d2 dot 1.25,8.3 blue hidden
+d3 dot 1.4,10 blue hidden
+d4 dot 1.56,8.3 blue hidden
+d5 dot 1.68,10 blue hidden
+d6 dot 1.8,8.3 blue hidden
+d7 dot 1.93,10 blue hidden
+d8 dot 2.05,8.3 blue hidden
+d9 dot 2.14,10 blue hidden
+d10 dot 2.3,8.3 blue hidden
+d11 dot 2.42,10 blue hidden
+d12 dot 2.52,8.3 blue hidden
+d13 dot 2.7,10 gold hidden
+d14 dot 2.86,8.3 gold hidden
+d15 dot 2.98,10 gold hidden
+d16 dot 3.14,8.3 gold hidden
+d17 dot 3.29,10 gold hidden
+d18 dot 3.48,8.3 gold hidden
+d19 dot 3.66,10 gold hidden
+c text 2.3,19 ""
+sh bar 2.65,22 gold w=150 0 "to the big model" ""
+tg text 2.3,24.3 "target: 35%"
+n text 2.3,27 ""
+ck text 2.3,29.3 ""
+
+> Each dot is a question. Right of the line, at 0.60, it goes to the big model.
+quote threshold : 0.60
+show d0+d1+d2+d3+d4+d5+d6+d7+d8+d9+d10+d11+d12+d13+d14+d15+d16+d17+d18+d19
+
+> As planned, about 35% of the questions go to the big model.
+quote scores >= 0.60      = 3,480 of 10,000  = 34.8% premium
+fill sh 0.348
+set sh "35%"
+set c "7 dots of 20"
+
+> New customers bring hard questions. Scored low, only 21% go to the big model.
+quote enterprise queries arrive; the classifier underscores them
+set c ""
+move d0 0.9,8.3
+move d1 1.03,10
+move d2 1.15,8.3
+move d3 1.28,10
+move d4 1.4,8.3
+move d5 1.52,10
+move d6 1.65,8.3
+move d7 1.77,10
+move d8 1.9,8.3
+move d9 1.99,10
+move d10 2.08,8.3
+move d11 2.14,10
+move d12 2.21,8.3
+move d13 2.3,10
+move d14 2.42,8.3
+move d15 2.52,10
+move d16 2.7,8.3
+move d17 2.98,10
+move d18 3.29,8.3
+move d19 3.6,10
+then paint d13+d14+d15 red
+paint d16+d17+d18+d19 gold
+set n "red: hard question, sent to the small model"
+quote scores >= 0.60      = 2,100 of 10,000  = 21.0% premium
+then fill sh 0.21
+set sh "21%"
+set c "4 dots of 20"
+
+> A check sees the share is 14 points off target. Its limit is 10.
+quote is |−0.140| > 0.10? = YES              -> recalibrate
+set ck "35 - 21 = 14, over the limit of 10"
+
+> It sorts the last 10,000 scores and puts the line where 35% lie above: 0.48.
+quote sorted_scores[6500] = 0.48
+set ck "sorted: the top 3,500 lie above 0.48"
+move t 2.24,11.8
+then set t "cut 0.48"
+
+> 35% go to the big model again. Hold the share fixed, not the score.
+quote Pinning the routing *rate* instead of the routing *score*
+paint d13+d14+d15 gold
+then fill sh 0.35
+set sh "35%"
+set c "7 dots of 20"
+set n "gold: to the big model"
+set ck "cut: 0.48, before: 0.60"

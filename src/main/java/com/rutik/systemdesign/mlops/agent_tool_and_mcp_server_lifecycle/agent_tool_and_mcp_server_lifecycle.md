@@ -416,6 +416,8 @@ class Cassette:
 
 An unrecorded call in replay mode is the useful signal: the agent did something different from the recorded run, either a new tool, new arguments, or an extra step. The gate does not treat that as a test failure by itself. It reruns that task in a sandbox against a live staging server and scores the trajectory.
 
+<!-- clip replay-stays-green-after-the-server-changed -->
+
 Cassettes rot. A recording made against `crm@7.0.3` keeps passing after the CRM team ships `7.1.0` with a new error text. Two habits keep them honest: re-record on every pinned version bump, and run a nightly live job against staging that diffs fresh responses against the cassette shape.
 
 ### 6.6 Trajectory eval as a gate
@@ -635,6 +637,8 @@ Most teams replay in the per-PR gate and run live nightly.
 **Deprecated forever.** A tool marked deprecated stayed in the listing for nine months because one rarely used agent still pinned it, and its presence kept confusing the main agent, which sometimes chose the old tool. Fix: per-agent allowlists so the deprecated tool is listed only to agents that pin it, and a removal date that blocks the deprecated agent's own release until it bumps.
 
 **Name collisions across servers.** Two servers each exposed `search`. The aggregated listing had two tools with one name and the model picked one at random. The spec says aggregating clients should prefix tool names with a server identifier and should not rely on `serverInfo.name` being unique. Fix: prefix with the catalog name from the agent config.
+
+<!-- clip bad-header-tag-drops-the-tool-on-http -->
 
 **The tool that vanished on HTTP only.** A server team tagged a `region` parameter and a `retry_ratio` parameter of type `number` with `x-mcp-header` so their WAF could route by both. The spec forbids the annotation on `number` parameters, and Streamable HTTP clients must drop a tool with an invalid annotation. Every remote agent lost the tool; the team's own tests ran over stdio, where clients may ignore the annotation, and stayed green. Fix: run contract tests over every transport the server serves, and alert when a client logs a rejected tool definition.
 

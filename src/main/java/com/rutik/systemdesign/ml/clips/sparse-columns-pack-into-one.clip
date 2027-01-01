@@ -1,0 +1,74 @@
+# LightGBM EFB: three sparse columns become one
+writer ml-z8
+page ml/ensemble_methods/xgboost_lightgbm.md
+stage 36 40 10
+example 1 2 3 4 5 6 the rows of the page code
+example 0 1 the zeros and ones of the three columns
+math 1000 / 100 = 10
+ha text 5,3 "A"
+hb text 11,3 "B"
+hc text 17,3 "C"
+hd text 24,3 ""
+ho text 30,3 "bundle"
+a cells 5,14 grey "0|_|0|0|_|0" side=34 tall=24
+b cells 11,14 grey "_|0|0|_|0|0" side=34 tall=24
+c cells 17,14 grey "0|0|_|0|0|_" side=34 tall=24
+o cells 30,14 grey "_|_|_|_|_|_" side=34 tall=24
+d cells 24,14 grey hidden "_|0|0|0|0|0" side=34 tall=24
+x cells 24,7 red hidden "1" side=34 tall=24
+m0 cells 11,7.0 purple "1" side=34 tall=24
+m1 cells 5,9.8 blue "1" side=34 tall=24
+m2 cells 17,12.6 orange "1" side=34 tall=24
+m3 cells 11,15.4 purple "1" side=34 tall=24
+m4 cells 5,18.2 blue "1" side=34 tall=24
+m5 cells 17,21.0 orange "1" side=34 tall=24
+r text 1.1,25.4 left ""
+r2 text 1.1,28 left ""
+r3 text 1.1,30.6 left ""
+r4 text 1.1,33.2 left ""
+
+> 3 columns, 6 rows. Most cells are 0, and each row has a 1 in one column only.
+quote If two columns are never non-zero on the same row, they were never really two columns
+set r "to find a cut, read all 3 columns"
+expect 1 m0 purple
+
+> The 1s of A move into one new column, and stay 1.
+quote Bundled:          [2, 1, 3, 2, 1, 3]      (1 = A is active, 2 = B, 3 = C)
+move m1 30,9.8
+move m4 30,18.2
+then set m1[0] "1"
+set m4[0] "1"
+set r "A is written as 1"
+
+> B's 1s move in as 2, and C's 1s as 3. No row needs two of them.
+quote (1 = A is active, 2 = B, 3 = C)
+move m0 30,7.0
+move m3 30,15.4
+then set m0[0] "2"
+set m3[0] "2"
+then move m2 30,12.6
+move m5 30,21.0
+then set m2[0] "3"
+set m5[0] "3"
+then set r "B is written as 2, C as 3"
+
+> The new column reads 2, 1, 3, 2, 1, 3. Nothing is lost.
+quote Bundled:          [2, 1, 3, 2, 1, 3]
+hide a+b+c
+hide ha+hb+hc
+set r "the number says which column had the 1"
+then set r2 "now 1 column is read, not 3"
+
+> A 4th column has a 1 in row 1, already taken. It needs another bundle.
+quote "conflict" | A row where two candidate features are non-zero together. The reason a bundle may be refused
+show d+x
+set hd "D"
+then move x 33.8,7
+set r3 "D and B are both non-zero on row 1"
+
+> Wide sparse data shrinks: in one case 1,000 columns become 100.
+quote A one-hot dataset with 1,000 sparse columns that pack into 100 bundles
+hide d+x
+set hd ""
+set r3 ""
+set r4 "1,000 columns become 100: 10x less work"

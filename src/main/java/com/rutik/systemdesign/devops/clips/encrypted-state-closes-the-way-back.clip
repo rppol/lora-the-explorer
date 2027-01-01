@@ -1,0 +1,60 @@
+# You can switch back to Terraform any time. Which step ends that?
+writer devops-z13
+page devops/terraform_advanced_and_alternatives/terraform_advanced_and_alternatives.md
+stage 3.6 3.6 100
+T server 0.9,1.0 purple h=34 "Terraform" ""
+F file-text 2.3,1.0 blue h=38 "state file" "clear"
+O server 3.65,1.0 green hidden h=34 "OpenTofu" ""
+K key 3.65,2.1 gold hidden h=26 "key" ""
+n text 2.3,2.4 ""
+o1 text 0.55,3.05 left ""
+o2 text 0.55,3.3 left ""
+
+> Terraform writes the state file and reads it back.
+quote Terraform cannot read state OpenTofu encrypted
+send T F "write" purple
+then send F T "read" blue
+
+> The team swaps in OpenTofu. It reads the same file and works.
+quote Migration is largely swapping the binary and re-running `init`
+dim T
+show O
+then send F O "read" blue
+then send O F "write" green
+
+> Now encryption is turned on, and OpenTofu writes the file locked with a key.
+quote OpenTofu has client-side state and plan encryption
+show K
+then send O F "write" gold
+then set F "encrypted"
+paint F gold
+
+> OpenTofu has the key, so it opens the file and works.
+quote adopted OpenTofu-only features like client-side state encryption
+send F O "read + key" gold
+then set n "OpenTofu: opens it"
+
+> Terraform tries to read the file and cannot. The way back is shut.
+quote Terraform cannot read state OpenTofu encrypted
+show T
+set n ""
+then send F T "locked" red lost
+then paint T red
+then set o1 "encrypted state: Terraform cannot read it"
+
+> To go back, first turn encryption off: OpenTofu writes the file in clear.
+quote switching back means removing them first
+set n "encryption off"
+set o1 "before: Terraform could not read it"
+paint T purple
+then send O F "write" green
+then set F "clear"
+paint F blue
+dim K
+
+> Then Terraform reads it again.
+quote switching back means removing them first
+dim O
+send F T "read" blue
+then set n "back on Terraform"
+set o1 "encrypted: one way. remove it first to go back"

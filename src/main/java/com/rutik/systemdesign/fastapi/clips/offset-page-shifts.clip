@@ -1,0 +1,94 @@
+# Offset pages: a new post makes one post show twice
+writer fastapi-z1
+page fastapi/api_design_and_versioning/api_design_and_versioning.md
+stage 3.6 5.4 100
+example 1 2 3 4 5 6 7 small pages of three posts in this example
+h text 1.25,0.75 "feed, newest on top"
+s text 3.2,0.75 "the reader saw"
+p7 value 1.1,1.3 blue hidden "post 7"
+p6 value 1.1,1.3 blue "post 6"
+p5 value 1.1,1.8 blue "post 5"
+p4 value 1.1,2.3 blue "post 4"
+p3 value 1.1,2.85 blue "post 3"
+p2 value 1.1,3.35 blue "post 2"
+p1 value 1.1,3.85 blue "post 1"
+bd text 1.1,2.58 "- - page 1 ends - -"
+a value 3.2,1.3 green hidden "post 6"
+b value 3.2,1.8 green hidden "post 5"
+c value 3.2,2.3 green hidden "post 4"
+d value 3.2,2.85 red hidden "post 4"
+e value 3.2,3.35 green hidden "post 3"
+f value 3.2,3.85 green hidden "post 2"
+g value 3.2,2.85 green hidden "post 3"
+i value 3.2,3.35 green hidden "post 2"
+j value 3.2,3.85 green hidden "post 1"
+m text 2.3,4.65 ""
+n text 2.3,5.15 ""
+
+> A feed, newest first. The reader gets page 1: the first 3 posts.
+quote computed at query time, not bound to a stable position
+set m "page 1: LIMIT 3"
+show a from p6
+show b from p5
+show c from p4
+expect 3 a+b+c green
+
+> While the reader reads, a new post lands on top. All others slide down by one.
+quote With newest first, if 5 new rows are
+set m "one new row is inserted"
+move p1 1.1,4.35
+then move p2 1.1,3.85
+then move p3 1.1,3.35
+then move p4 1.1,2.85
+then move p5 1.1,2.3
+then move p6 1.1,1.8
+then show p7
+
+> Page 2 means: skip 3 rows. The count starts at the top, so the border stays.
+quote SQL `OFFSET n` is
+set m "page 2: OFFSET 3"
+paint p7 grey
+paint p6 grey
+paint p5 grey
+then set n "skipped: post 7, 6, 5"
+
+> Post 4 slid past the border, so the reader sees it again.
+quote were already on page 1 (duplicates)
+paint p4 red
+show d from p4
+then show e from p3
+then show f from p2
+then set n "post 4 came twice"
+
+> Start again with a bookmark: "what comes after post 4?".
+quote Cursor pagination uses a keyset condition
+hide d+e+f+p7+bd
+set m ""
+set n ""
+paint p4+p5+p6+p7 blue
+move p6 1.1,1.3
+move p5 1.1,1.8
+move p4 1.1,2.3
+move p3 1.1,2.85
+move p2 1.1,3.35
+move p1 1.1,3.85
+then paint p4 gold
+then set m "bookmark: gold, on post 4"
+
+> A new post lands. The bookmark moves down with its post, not with a number.
+quote uses a keyset condition
+move p1 1.1,4.35
+then move p2 1.1,3.85
+then move p3 1.1,3.35
+then move p4 1.1,2.85
+then move p5 1.1,2.3
+then move p6 1.1,1.8
+then show p7
+
+> Page 2 is what comes after the bookmark: 3, 2 and 1. No post twice.
+quote WHERE (created_at, id) < (cursor_ts, cursor_id)
+show g from p3
+then show i from p2
+then show j from p1
+then set n "6 posts seen, each once"
+expect 6 a+b+c+g+i+j green

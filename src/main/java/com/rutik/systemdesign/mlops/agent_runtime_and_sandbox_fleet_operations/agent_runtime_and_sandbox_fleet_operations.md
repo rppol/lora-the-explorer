@@ -544,6 +544,8 @@ Isolation of the code is half the problem. The other half is what a compromised 
 
 One caveat belongs on the template review checklist: the default-deny ingress posture also blocks sidecar ports (a mesh proxy, a metrics agent), so health checks fail until you allow them.
 
+<!-- clip real-key-stays-at-the-proxy -->
+
 **Credential brokering pattern (a design, not a product feature).** Warm pods are created before any user is known, so Kubernetes identity at pod creation cannot be per user. The project lists per-claim identity association as planned work, not shipped. Treat the sandbox as holding no durable identity and hand it capabilities per session:
 
 1. The sandbox calls an internal egress proxy for every authenticated destination, presenting only a per-session token.
@@ -776,6 +778,8 @@ spec:
 
 <!-- clip watch-events-stuck-pool-stops-refilling -->
 
+<!-- clip expired-claim-stays-in-etcd -->
+
 **Retained corpses.** Raw claims default to `shutdownPolicy: Retain`, so after the controller deletes the Sandbox with its Pod and Service, the claim remains with `Ready=False`. A bare `Sandbox` with its own timer remains too. At 100,000 sessions a day that is 100,000 dead claims a day, or about 1 GB of etcd growth a day for bare Sandboxes at about 10 KB each. The informer cache grows as well, and list calls get slower until claim latency rises. Fix: `Delete` in every claim template, a janitor for stragglers, an alert on the count of claims with reason `ClaimExpired`, and one on `agent_sandboxes{expired="true"}`, which counts only Sandboxes.
 
 **One snapshot, many secrets.** A team snapshotted a warmed sandbox after it logged in to an internal service, then restored 500 clones from it. Each clone held the same session token and the same random seed, the service saw one identity from 500 places, and a revocation killed all of them at once. Firecracker's guidance is that resuming from the same snapshot more than once is insecure unless uniqueness is re-established, and VMGenID only re-seeds the kernel PRNG. Fix: snapshot after boot and before any secret or per-session state exists, keep the template snapshot secret-free, and bind identity after restore.
@@ -785,6 +789,8 @@ spec:
 **An open router.** The sandbox router's default authorizer is `AllowAll`, so any caller that can reach the router and knows or guesses an `X-Sandbox-ID` can talk to that sandbox, and the IP-class check is the only SSRF defense. Fix: a custom authorizer or sandbox-scoped v2 tokens, rate limits at the gateway, and no router exposure outside the platform network.
 
 **Identity churn from unique labels.** On a Cilium-based dataplane every sandbox pod with a unique label set gets its own identity, so a fleet creating 80 pods per second creates identities at the same rate and the identity allocator becomes a control-plane hotspot. Fix: the cluster-wide label exclusion in §6.9, with the all-exclusions rule, and one namespace policy in place of per-template policies.
+
+<!-- clip git-reset-leaves-the-last-user -->
 
 **Recycling a sandbox between tenants.** To skip the claim cost, a service kept one sandbox per user and reset it with `git checkout .` between tasks. Files in `/tmp`, background processes, shell history and cached credentials survived the reset. Recycling is defensible for one trust domain with a verified reset (the RL SDK scopes it to same-image tasks of one run). Across tenants the unit of reuse is the node image, never the sandbox.
 

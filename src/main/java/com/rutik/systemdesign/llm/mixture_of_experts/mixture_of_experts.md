@@ -438,6 +438,8 @@ The word doing the work is *ideal*. Capacity is budgeted against the uniform ass
   forward pass SUCCEEDS. Latency looks normal. Nothing is logged.
 ```
 
+<!-- clip late-tokens-skip-the-full-expert -->
+
 That last line is the whole reason this parameter is dangerous. A 7% drop rate at `capacity_factor = 1.0` is not a crash, it is a quiet accuracy tax that shows up only as a downstream eval regression weeks later. Note also that the drop rate is measured against the **1024 total slots**, not against E2's 200 — so a single overloaded expert out of eight can still poison a meaningful share of the batch.
 
 The factor is a dial between two costs — memory you reserve vs. tokens you silently
@@ -722,6 +724,8 @@ With capacity_factor=1.0, significant fractions of tokens are silently dropped a
 The auxiliary loss enforces load balance on training data distribution. At inference with different data (e.g., a model trained on English receives code queries), routing can become unbalanced even if it was balanced during training. Expert load imbalance causes some GPUs to be idle while others are bottlenecked, reducing throughput. Monitor per-expert utilization in production dashboards.
 
 **Monitoring is the detection, not the fix.** The production remedy is to stop assuming one expert lives on exactly one GPU. DeepSeek's **Expert Parallelism Load Balancer (EPLB)**, open-sourced alongside V3/R1, duplicates the heavy-loaded experts and then heuristically packs the duplicates across GPUs so that per-GPU load evens out. The extra copies are called **redundant experts**: you spend memory (`num_redundant_experts` additional expert replicas beyond an equal split) to buy back the throughput that an idle GPU was costing you.
+
+<!-- clip hot-expert-gets-a-twin-on-an-idle-gpu -->
 
 EPLB ships two policies, and which one you want depends on the phase:
 

@@ -1,0 +1,81 @@
+# Min-p: the bar to pass falls when the model is unsure
+writer llm-z16
+page llm/inference_and_decoding/inference_and_decoding.md
+example 0.005 0.01 0.02 0.04 0.05 0.06 0.07 0.08 0.09 0.10 heights of the drawn rows, marked as example
+example 1 2 3 4 5 7 8 counts of rows and tokens drawn
+example 0.62 0.14 0.09 0.06 0.04 0.02 0.01 0.005 0.004 0.031 shares of the walked example and the drawn rows
+example 6 the sixth word drawn here
+stage 3.6 33 10
+h text 2.30,2.1 "next-token chances, model is sure"
+b0 bar 2.50,5.5 blue w=200 0.9538 "Paris" "0.62"
+b1 bar 2.50,8.3 blue w=200 0.2154 "Lyon" "0.14"
+b2 bar 2.50,11.1 blue w=200 0.1385 "Nice" "0.09"
+b3 bar 2.50,13.9 blue w=200 0.0923 "Marseille" "0.06"
+b4 bar 2.50,16.7 blue w=200 0.0615 "Toulouse" "0.04"
+b5 bar 2.50,19.5 blue w=200 0.0308 "Nantes" "0.02"
+b6 bar 2.50,22.3 blue w=200 0.0154 "tail 1" "0.01"
+b7 bar 2.50,25.1 blue w=200 0.0077 "tail 2" "0.005"
+th mark 1.60,25.5 gold
+tl text 2.30,30.5 "min-p bar: 5% of the best = 0.031"
+n text 2.30,32.7 ""
+
+> The model is sure: Paris has 0.62. The other tokens are small beside it.
+quote Paris          0.62         0.62
+quote vocabulary sorted descending
+
+> Min-p sets its bar at 5% of the best, 0.031. Five tokens reach it.
+quote threshold = 0.05 x p_max = 0.05 x 0.62 = 0.031
+quote keep every p_i >= 0.031
+paint b0+b1+b2+b3+b4 green
+then paint b5+b6+b7 grey
+set n "5 kept"
+expect 5 b0+b1+b2+b3+b4 green
+
+> Elsewhere the model is unsure: the best has only 0.10, and the row is flat.
+quote say `p_max` drops to 0.10 because the model is genuinely unsure
+set n ""
+set tl "bar from before: 0.031"
+paint b0+b1+b2+b3+b4+b5+b6+b7 blue
+set h "model is unsure (example row)"
+name b0 "word 1"
+fill b0 0.1538
+set b0 "0.10"
+name b1 "word 2"
+fill b1 0.1385
+set b1 "0.09"
+name b2 "word 3"
+fill b2 0.1231
+set b2 "0.08"
+name b3 "word 4"
+fill b3 0.1077
+set b3 "0.07"
+name b4 "word 5"
+fill b4 0.0923
+set b4 "0.06"
+name b5 "word 6"
+fill b5 0.0769
+set b5 "0.05"
+name b6 "word 7"
+fill b6 0.0615
+set b6 "0.04"
+name b7 "word 8"
+fill b7 0.0062
+set b7 "0.004"
+
+> The bar hangs on the best token, so it sinks along: to 0.005.
+quote Min-p's threshold auto-drops to `0.05 × 0.10 = 0.005`
+move th 1.52,25.5
+then set tl "min-p bar: 5% of the best = 0.005"
+
+> Now many small tokens reach it: 7 of the 8 drawn here may be picked.
+quote widening in proportion
+paint b0+b1+b2+b3+b4+b5+b6 green
+then paint b7 grey
+set n "min-p keeps 7 here, 5 before"
+expect 7 b0+b1+b2+b3+b4+b5+b6 green
+
+> Top-k with k = 2 keeps two tokens in both cases, flat or not.
+quote Top-k still keeps exactly 2
+paint b2+b3+b4+b5+b6+b7 grey
+set n "top-k: 2 and 2. min-p: 5, then 7"
+paint n gold

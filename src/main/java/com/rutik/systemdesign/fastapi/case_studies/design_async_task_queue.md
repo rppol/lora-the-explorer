@@ -371,6 +371,8 @@ redelivery both see the key absent, both proceed, and the customer gets two emai
 `SET key 1 NX EX 172800` collapses both steps into one server-side operation: it returns a truthy
 value for exactly one caller and `None` for every other, so only one worker ever does the work.
 
+<!-- clip check-then-set-sends-two-mails -->
+
 ```python
 # ── src/tasks/helpers.py ──────────────────────────────────────────────────────
 import json

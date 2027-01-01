@@ -493,6 +493,8 @@ env:
 
 **Pitfall 2 — `helm upgrade` without `--rollback-on-failure`, leaving a half-applied release.** A plain `helm upgrade` does not wait for the Pods, so with a bad image or a failing readiness probe it reports success while the new Pods fail. With `--wait` the upgrade fails, but the objects it changed stay changed. FIX: `--rollback-on-failure` waits for readiness and auto-rolls-back on failure; preview with `helm diff` first.
 
+<!-- clip failed-upgrade-is-half-applied -->
+
 **Pitfall 3 — Unpinned chart/subchart versions.** `helm install jetstack/cert-manager` without a version pulls "latest," so the same command yields different results over time and pulls unreviewed changes (supply-chain risk). FIX: pin `--version`, vendor dependencies, and review chart contents.
 
 **Pitfall 4: A `pre-install` migration hook that needs a Secret from the same chart.** The migration Job works on every upgrade in staging, then the first install into a new prod namespace hangs until `--timeout` and fails. `pre-install` hooks run after rendering but before Helm creates any of the release's normal resources, so the `db-credentials` Secret the Job mounts does not exist yet. The pod sits in `CreateContainerConfigError`.

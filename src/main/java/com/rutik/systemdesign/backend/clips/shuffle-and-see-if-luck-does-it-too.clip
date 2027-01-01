@@ -1,0 +1,154 @@
+# Is the step real? Mix the points and see
+writer backend-z5
+page backend/performance_regression_detection/performance_regression_detection.md
+stage 3.6 38 10
+ht text 2.3,1.5 "run times, oldest first"
+cut mark 2.29,7.5 grey hidden "cut"
+p1 value 0.75,5 blue "10"
+p2 value 1.19,5 blue "11"
+p3 value 1.63,5 blue "10"
+p4 value 2.07,5 blue "11"
+p5 value 2.51,5 orange "19"
+p6 value 2.95,5 orange "20"
+p7 value 3.39,5 orange "19"
+p8 value 3.83,5 orange "20"
+s text 2.3,15 ""
+ax cells 2.3,29 grey "1 2 3 4 5 6 7 8 9" side=30 tall=20 "score of the best cut"
+d1 dot 1.28,25 grey hidden
+d2 dot 0.94,25 grey hidden
+d3 dot 1.62,25 grey hidden
+d4 dot 1.28,22.5 grey hidden
+real mark 3.66,19 red hidden "ours"
+n text 2.3,35.5 ""
+example 10 11 12 13 14 15 16 19 20 run times of this example
+example 1 2 3 4 5 6 7 8 9 scores of this example
+
+> The run times jump. The best cut into two parts scores 9.
+quote def best_split(series, min_seg=5):
+set s "best cut of this row: score 9"
+show cut
+show real
+
+> Could luck do that? Mix the same eight points at random and cut again.
+quote how often does shuffled data produce a split this good?
+hide cut
+set ht "mixed at random"
+move p1 1.63,5
+move p2 2.51,5
+move p3 3.39,5
+move p4 1.19,5
+move p5 3.83,5
+move p6 0.75,5
+move p7 2.07,5
+move p8 2.95,5
+then set s "best cut of the mix: score 2"
+then show d1
+
+> Mix again and again, and keep the best score of each mix.
+quote for _ in range(permutations):
+then move p1 2.95,5
+move p2 1.63,5
+move p3 3.83,5
+move p4 0.75,5
+move p5 2.07,5
+move p6 3.39,5
+move p7 1.19,5
+move p8 2.51,5
+then set s "score of this mix: 1"
+show d2
+then move p1 1.19,5
+move p2 3.39,5
+move p3 2.07,5
+move p4 2.51,5
+move p5 0.75,5
+move p6 1.63,5
+move p7 3.83,5
+move p8 2.95,5
+then set s "score of this mix: 3"
+show d3
+then move p1 3.83,5
+move p2 0.75,5
+move p3 2.51,5
+move p4 1.63,5
+move p5 2.95,5
+move p6 1.19,5
+move p7 3.39,5
+move p8 2.07,5
+then set s "score of this mix: 2"
+show d4
+
+> None of these mixes comes near 9. Luck does not explain this step.
+quote if q >= observed_q:
+set s "4 mixes shown, the code does 1000"
+paint real green
+set n "ours is far outside the heap: real"
+
+> A noisy row: its best cut scores 3. Is this one real?
+quote def is_significant(series, observed_q, min_seg=5, permutations=1000, alpha=0.05):
+hide d1+d2+d3+d4+real
+set ht "run times, oldest first"
+move d2 1.96,25
+set n ""
+move p1 0.75,5
+move p2 1.19,5
+move p3 1.63,5
+move p4 2.07,5
+move p5 2.51,5
+move p6 2.95,5
+move p7 3.39,5
+move p8 3.83,5
+paint p1+p2+p3+p4+p5+p6+p7+p8 blue
+set p1 "10"
+set p2 "14"
+set p3 "11"
+set p4 "12"
+set p5 "13"
+set p6 "16"
+set p7 "12"
+set p8 "15"
+set s "best cut of this row: score 3"
+then move real 1.62,15
+paint real red
+then show real
+
+> Its mixes often score 3 or more. Luck does this too, so no alarm.
+quote return (hits + 1) / (permutations + 1) < alpha
+set ht "mixed at random"
+set s ""
+then move p1 2.07,5
+move p2 2.95,5
+move p3 0.75,5
+move p4 3.39,5
+move p5 1.19,5
+move p6 3.83,5
+move p7 1.63,5
+move p8 2.51,5
+then set s "score of this mix: 2"
+show d1
+then move p1 3.39,5
+move p2 1.63,5
+move p3 2.95,5
+move p4 1.19,5
+move p5 3.83,5
+move p6 2.51,5
+move p7 0.75,5
+move p8 2.07,5
+then set s "score of this mix: 3"
+show d3
+then move p1 1.19,5
+move p2 3.83,5
+move p3 2.07,5
+move p4 2.95,5
+move p5 1.63,5
+move p6 0.75,5
+move p7 2.51,5
+move p8 3.39,5
+then set s "score of this mix: 4"
+show d2
+then set n "ours is inside the heap: no alarm"
+
+> Rule: a step is real only if under 5 in 100 mixes score as well.
+quote permutations=1000, alpha=0.05
+math 0.05 * 100 = 5
+set s "score 9 was real, score 3 is noise"
+set n "alpha = 0.05"

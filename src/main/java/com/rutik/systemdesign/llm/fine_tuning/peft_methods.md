@@ -279,6 +279,8 @@ Compare the same `l=10` under prompt tuning, which learns one prefix at the inpu
 
 **What the depth buys, and what it costs.** Per-layer prefixes let the task conditioning re-assert itself at every depth instead of being diluted as the signal propagates, which is why prefix tuning outperforms prompt tuning on mid-sized models. The bill arrives as KV cache: 320 entries of permanently-resident cache per sequence, present on every request, that no amount of merging can remove.
 
+<!-- clip same-strip-once-or-at-every-layer -->
+
 ### 6.3 Prompt Tuning (Lester et al. 2021)
 
 Learn soft prompt tokens prepended to the input embedding layer only (not all layers):

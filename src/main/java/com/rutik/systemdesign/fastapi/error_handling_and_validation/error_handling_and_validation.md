@@ -642,6 +642,8 @@ async def clean_validation_handler(request: Request, exc: RequestValidationError
     return JSONResponse(status_code=422, content={"detail": clean_errors})
 ```
 
+<!-- clip missing-field-sends-the-password-back -->
+
 ### 6.5 Status code breakdown
 
 - **422 Unprocessable Entity** — Pydantic validation failed on the request input. Always a

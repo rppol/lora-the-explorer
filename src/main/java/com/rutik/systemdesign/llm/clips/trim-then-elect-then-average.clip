@@ -1,0 +1,104 @@
+# TIES merging: trim, elect a sign, then average
+writer llm-z17
+page llm/knowledge_distillation_and_model_merging/knowledge_distillation_and_model_merging.md
+example -0.3 0.05 numbers of the walked example of the page
+example 1 2 3 4 5 the five places of the walked example
+math (-0.5 + 0.4) / 2 = -0.05
+math 0.5 - 0.4 = 0.1
+stage 3.6 36 10
+h text 2.3,1.5 "what A and B changed in 5 weights"
+p1 text 1.45,3.2 "1"
+p2 text 1.95,3.2 "2"
+p3 text 2.45,3.2 "3"
+p4 text 2.95,3.2 "4"
+p5 text 3.45,3.2 "5"
+na text 0.85,5.3 "A"
+a cells 2.45,5.3 blue "+0.2 0.0 -0.5 +0.3 0.0" side=46 tall=22
+nr text 0.85,13 "merged"
+r cells 2.45,13 grey "_ _ _ _ _" side=46 tall=22
+nb text 0.85,20.7 "B"
+b cells 2.45,20.7 purple "-0.1 +0.1 +0.4 -0.3 0.0" side=46 tall=22
+m cells 2.45,5.3 grey "1.0 2.0 3.0 4.0 5.0" side=46 tall=22 hidden
+nm text 0.85,5.3 "base" hidden
+no text 0.85,27 "out" hidden
+v2 value 1.95,20.7 grey "+0.1" hidden
+v3 value 2.45,20.7 grey "+0.4" hidden
+v1 value 1.45,20.7 grey "-0.1" hidden
+v4 value 2.95,20.7 grey "-0.3" hidden
+d text 2.3,31 ""
+w text 2.3,34 ""
+
+> Two models changed the same five weights. Which change should stay?
+quote delta_A = [+0.2, 0.0, -0.5, +0.3, 0.0]
+paint a blue
+paint b purple
+
+> The plain way is the average. At place 3, -0.5 and +0.4 nearly cancel.
+quote Resolves sign conflicts between task vectors
+send a[2] r[2] "-0.5" blue
+send b[2] r[2] "+0.4" purple
+then set r[2] "-0.05"
+paint r[2] red
+set d "(-0.5 + 0.4) / 2 = -0.05"
+
+> Start again. Trim: each model keeps its largest 60%. B's +0.1 falls out.
+quote Step 1: TRIM (keep top 60% by magnitude, lower index wins a tie)
+set r[2] ""
+paint r[2] grey
+set d "60% of 5 places: the 3 largest stay"
+then set b[1] "0.0"
+show v2
+show no
+then move v2 1.95,27
+
+> Elect at place 3: size 0.5 beats 0.4, so minus wins. The +0.4 goes out.
+quote |-0.5| > |+0.4| -> elected sign = negative
+paint a[2] gold
+set d "place 3: 0.5 against 0.4, minus wins"
+then set b[2] ""
+show v3
+then move v3 2.45,27
+
+> At place 1, +0.2 beats -0.1. At place 4 it is a tie: plus, by the page's rule.
+quote Position 1: A=+0.2, B=-0.1 -> sum=+0.1 -> elected sign = positive
+quote tie, pick positive (convention)
+paint a[0]+a[3] gold
+set d "0.2 against 0.1: plus. A tie at 4: plus."
+then set b[0]+b[3] ""
+show v1+v4
+then move v1 1.45,27
+move v4 2.95,27
+
+> Merge: average only what has the winning sign. Here one value at each place.
+quote Step 3: MERGE (average values matching elected sign)
+set d "merged: +0.2, 0, -0.5, +0.3, 0"
+send a[0] r[0] "+0.2" gold
+send a[2] r[2] "-0.5" gold
+send a[3] r[3] "+0.3" gold
+then set r[0] "+0.2"
+set r[1] "0"
+set r[2] "-0.5"
+set r[3] "+0.3"
+set r[4] "0"
+paint r gold
+
+> Add it to the base. Place 3 keeps A's skill: the average had only -0.05.
+quote Result = base + merged_delta = [1.2, 2.0, 2.5, 4.3, 5.0]
+hide a+na+b+nb+no+v1+v2+v3+v4
+set d ""
+then show m+nm
+then send m[0] r[0]
+send m[1] r[1]
+send m[2] r[2]
+send m[3] r[3]
+send m[4] r[4]
+then set r[0] "1.2"
+set r[1] "2.0"
+set r[2] "2.5"
+set r[3] "4.3"
+set r[4] "5.0"
+paint r green
+set nr "new"
+set h "TIES: trim, elect, average"
+set d "place 3: 3.0 - 0.5 = 2.5"
+set w "plain average would give 3.0 - 0.05"

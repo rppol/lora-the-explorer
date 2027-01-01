@@ -1,0 +1,86 @@
+# The hub is down. What do the clusters do?
+writer devops-z11
+page devops/multi_cluster_and_fleet_management/multi_cluster_and_fleet_management.md
+example 1 2 versions and cluster numbers in this drawing
+stage 3.6 40 10
+U user 0.85,5.5 grey h=32 "you"
+H server 2.3,5.5 purple h=36 "hub" "wants v1"
+A robot 1.1,17.0 blue h=34 "agent 1" "no copy"
+B robot 3.0,17.0 blue h=34 "agent 2" "no copy"
+e value 1.1,26.0 blue "app: --"
+f value 3.0,26.0 blue "app: --"
+W user 1.95,25.4 grey hidden h=30 "someone"
+k text 2.6,26.0 ""
+p pod 1.1,33.0 green hidden h=30 "v1"
+q pod 3.0,33.0 green hidden h=30 "v1"
+c1 text 1.1,37.0 "cluster 1"
+c2 text 3.0,37.0 "cluster 2"
+n text 2.05,39.3 ""
+
+> Pull way: each agent asks the hub for the wanted state and keeps a copy.
+quote an agent in the workload plane pulling from the management plane (pull)
+send A H "fetch" blue
+send B H "fetch" blue
+then send H A "v1" purple
+send H B "v1" purple
+then set A "copy: v1"
+set B "copy: v1"
+
+> Each agent gives its cluster the app, and the cluster starts the pods.
+quote Agents keep reconciling the last state
+send A e "v1" blue
+send B f "v1" blue
+then set e "app: v1"
+set f "app: v1"
+then show p from e
+show q from f
+
+> The hub goes down. The pods go on.
+quote Clusters keep running if the hub is down.
+fail H
+set H "down"
+
+> Someone deletes the app in cluster 2, and its pods go with it.
+quote Agents keep reconciling the last state
+show W
+then send W k "delete" red
+then set f "deleted"
+paint f red
+then fail q
+
+> Agent 2 still has the copy, so it puts the app back. No hub is needed.
+quote Agents keep reconciling the last state
+hide W
+then send B f "v1" blue
+then set f "app: v1"
+paint f blue
+then heal q green
+
+> You want v2. The hub is down, so no cluster hears of the change.
+quote new changes stop
+set n ""
+send U H "v2" orange lost
+then set n "no news"
+paint n orange
+
+> The hub is back. The agents fetch v2, and both clusters change.
+quote keeps reconciling the last known state if the hub is down
+heal H purple
+set H "wants v1"
+set n ""
+then send U H "v2" orange
+then set H "wants v2"
+then send A H "fetch" blue
+send B H "fetch" blue
+then send H A "v2" purple
+send H B "v2" purple
+then set A "copy: v2"
+set B "copy: v2"
+then send A e "v2" blue
+send B f "v2" blue
+then set e "app: v2"
+set f "app: v2"
+then name p "v2"
+name q "v2"
+then set n "a dead hub stops news, not work"
+paint n green

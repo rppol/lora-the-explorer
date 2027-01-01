@@ -1,0 +1,83 @@
+# DARE merging: dropping most changes leaves fewer clashes
+writer llm-z17
+page llm/knowledge_distillation_and_model_merging/knowledge_distillation_and_model_merging.md
+example -1 1 -10 10 9 the signs and sizes drawn for the changes in this example
+example 20 10 11 weights, signs and change sizes of 1 drawn in this example
+example 2 17 1 places where chance kept a change in this example
+example 3 7 14 places drawn in this example
+math 1 / (1 - 0.9) = 10
+math 2 * 10 = 20
+math 0.1 * 0.1 = 0.01
+math 0.01 * 100 = 1
+stage 3.6 37 10
+h text 2.3,1.2 "what two models changed in the same 20 weights"
+na text 2.3,2.9 "model A (code)" hidden
+a1 cells 2.3,4.8 blue "+1 -1 +1 +1 -1 +1 -1 -1 +1 +1" side=30 tall=20 hidden
+a2 cells 2.3,11.6 blue "-1 +1 +1 -1 +1 -1 +1 +1 -1 -1" side=30 tall=20 hidden
+nb text 2.3,19.8 "model B (maths)" hidden
+b1 cells 2.3,22 purple "-1 -1 +1 -1 +1 +1 +1 -1 -1 +1" side=30 tall=20 hidden
+b2 cells 2.3,25 purple "+1 +1 -1 +1 +1 +1 -1 +1 -1 +1" side=30 tall=20 hidden
+s bar 2.7,29.5 gold w=120 1 "A: all changes" "20"
+c text 2.3,33 ""
+d text 2.3,35.5 ""
+
+> Model A learned code, model B maths. Both changed the same 20 weights.
+quote Compute task vector: delta = fine_tuned - base
+show na+a1+a2
+then show nb+b1+b2
+
+> Lay B on A: at 11 places out of 20 the two pull in opposite ways.
+quote interference between task vectors
+hide nb
+move b1 2.3,7.1
+move b2 2.3,13.9
+set h "in each pair: A on top, B below"
+then paint a1[0]+a1[3]+a1[4]+a1[6]+a1[8]+a2[0]+a2[2]+a2[3]+a2[5]+a2[6]+a2[9] red
+paint b1[0]+b1[3]+b1[4]+b1[6]+b1[8]+b2[0]+b2[2]+b2[3]+b2[5]+b2[6]+b2[9] red
+set c "red: + against - at one place"
+
+> Start again. By chance, 9 of 10 changes are taken out of each row.
+quote Bernoulli(1 - p), where p = drop rate (typically 0.7-0.9)
+quote At p = 0.9 with independent masks
+paint a1+a2 blue
+paint b1+b2 purple
+set c ""
+set h "what two models changed in the same 20 weights"
+move b1 2.3,22
+move b2 2.3,25
+then show nb
+set a1[0]+a1[1]+a1[3]+a1[4]+a1[5]+a1[6]+a1[7]+a1[8]+a1[9] ""
+set a2[0]+a2[1]+a2[2]+a2[4]+a2[5]+a2[6]+a2[7]+a2[8]+a2[9] ""
+set b1[0]+b1[1]+b1[2]+b1[3]+b1[4]+b1[5]+b1[7]+b1[8]+b1[9] ""
+set b2[0]+b2[1]+b2[2]+b2[4]+b2[5]+b2[6]+b2[7]+b2[8]+b2[9] ""
+fill s 2/20
+set s "2"
+
+> Those that stay count 10 times: on average the whole change stays as big.
+quote delta_dare = delta * m / (1 - p)
+quote p = 0.9` -> multiply survivors by 10
+quote restores the total in expectation
+set a1[2] "+10"
+set a2[3] "-10"
+set b1[6] "+10"
+set b2[3] "+10"
+paint a1[2]+a2[3]+b1[6]+b2[3] gold
+fill s 1
+set s "20"
+set d "gold: kept, now 10 times as strong"
+
+> Lay B on A again. Most places now hold no clash: one model, or none.
+quote now it touches far fewer parameters
+hide nb
+move b1 2.3,7.1
+move b2 2.3,13.9
+set h "in each pair: A on top, B below"
+then set c "2 places: one model. 17 places: none."
+set d ""
+
+> Only 1 place gets both here, 1 in 100 on average. Both skills fit in one.
+quote DARE p = 0.9     : 0.10 x 0.10 =   1%
+paint a2[3]+b2[3] red
+then paint a1[2]+b1[6] green
+set c "merged: 1 clash. Before dropping: 11."
+set d "green: goes in with no clash"

@@ -1,0 +1,87 @@
+# Retries: the same bad scans fail every time
+writer llm-z15
+page llm/inference_and_decoding/constrained_decoding_and_structured_outputs.md
+example 10 8 2 dots drawn in this example, not to scale
+example 187 the underestimate factor on the page
+example 0 parse failures with the mask
+example 1 2 3 the number of each retry
+stage 3.6 37 10
+M server 1.20,6.5 purple h=34 "model" ""
+P server 3.40,6.5 green h=34 "program reads it" ""
+h text 2.30,12.5 "failed answers (6.8%), 1 dot = many"
+d1 dot 0.95,16.5 red
+d2 dot 1.25,16.5 red
+d3 dot 1.55,16.5 red
+d4 dot 1.85,16.5 red
+d5 dot 2.15,16.5 red
+d6 dot 2.45,16.5 red
+d7 dot 2.75,16.5 red
+d8 dot 3.05,16.5 red
+b1 dot 3.35,16.5 red
+b2 dot 3.65,16.5 red
+r text 2.30,19.5 ""
+D user 2.30,29.0 orange h=36 "desk: people" ""
+c text 2.30,34.5 ""
+n text 2.30,36.7 ""
+
+> A model reads documents. 6.8% of its answers cannot be read by the program.
+quote 6.8% first-pass parse failures
+
+> The plan: each retry is a fresh throw of a die, so nearly all pass in time.
+quote The geometric model is the right first estimate
+set r "plan: each retry fails only 6.8% again"
+
+> So the plan says: about 25 documents a month are left for people.
+quote ~25 docs/month of 1.2M
+move d1+d2+d3+d4+d5+d6+d7+d8+b1 3.40,6.5
+then hide d1+d2+d3+d4+d5+d6+d7+d8+b1
+then move b2 2.30,25.0
+set c "plan: about 25 a month"
+
+> Start again with what happens. Most failed ones are easy and pass a retry.
+quote Real failures cluster on a subset of inputs
+set c ""
+set r ""
+hide b2
+then move b2 3.65,16.5
+then show d1+d2+d3+d4+d5+d6+d7+d8+b1+b2
+move d1 0.95,16.5
+move d2 1.25,16.5
+move d3 1.55,16.5
+move d4 1.85,16.5
+move d5 2.15,16.5
+move d6 2.45,16.5
+move d7 2.75,16.5
+move d8 3.05,16.5
+move b1 3.35,16.5
+then set r "retry 1"
+move d1+d2+d3+d4+d5+d6+d7+d8 3.40,6.5
+then hide d1+d2+d3+d4+d5+d6+d7+d8
+
+> The bad scans go back again, retry 2 and retry 3, and fail each time.
+quote the same hard documents failing over and over
+set r "retry 2"
+move b1 1.20,6.5
+move b2 1.20,6.5
+then move b1 3.35,16.5
+move b2 3.65,16.5
+then set r "retry 3"
+move b1 1.20,6.5
+move b2 1.20,6.5
+then move b1 3.35,16.5
+move b2 3.65,16.5
+
+> They land on the desk: 4,800 a month, 187 times the plan.
+quote 4,800 documents to a human queue where independence predicted 25
+set r ""
+move b1 2.05,25.0
+move b2 2.55,25.0
+then set c "4,800 a month, plan said 25"
+paint c red
+
+> One fix: a mask lets the model write only legal JSON, so none fails to parse.
+quote Constrained decoding is attractive here precisely because it makes both columns exactly zero
+hide b1+b2
+set c "no mask: 4,800 a month on the desk"
+set n "with the mask: 0 parse failures"
+paint n green

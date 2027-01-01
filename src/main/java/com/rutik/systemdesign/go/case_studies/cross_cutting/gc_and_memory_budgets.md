@@ -496,6 +496,8 @@ gap := processRSS() - managed // total minus released, from §6.4
 
 The pitfall is subtler: pooling **variable-size** buffers makes memory worse. A pool that gets a 32 MB buffer returned to it will hand that 32 MB buffer to a caller who needs 4 KB, and hold it. The classic symptom is RSS that ratchets upward and never comes down.
 
+<!-- clip pool-keeps-the-outlier-buffer -->
+
 ```go
 // BROKEN -- the pool converges on the largest buffer ever seen.
 bufPool.Put(buf) // buf may be 32 MB after one pathological request

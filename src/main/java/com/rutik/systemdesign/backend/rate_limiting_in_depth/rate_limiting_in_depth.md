@@ -115,6 +115,8 @@ window has elapsed. Two integers replace a per-request timestamp log.
   That single change is what removes the 2x boundary burst.
 ```
 
+<!-- clip old-window-fades-out -->
+
 The approximation's error comes entirely from the even-spread assumption. If the previous
 window's 80 requests all landed in its *first* second, the true overlap is zero but the
 formula still charges you 60 at `frac = 0.25`: it over-counts. With 45 current requests it

@@ -1,0 +1,66 @@
+# x-mcp-header on a number: why does the tool vanish on HTTP only?
+writer mlops-z1
+page mlops/agent_tool_and_mcp_server_lifecycle/agent_tool_and_mcp_server_lifecycle.md
+stage 3.6 4.4 100
+S server 0.9,2.3 grey h=38 "tool server"
+Q gear 3.6,0.85 blue h=32 "test, stdio"
+H robot 3.6,3.5 purple h=36 "agent, HTTP"
+H2 gear 3.6,2.15 blue h=32 hidden "test, HTTP"
+link S Q
+link S H
+tool value 0.9,1.4 grey "tool"
+c0 value 0.9,1.4 grey hidden "tool+tag"
+c1 value 0.9,1.4 grey hidden "tool+tag"
+c2 value 0.9,1.4 grey hidden "tool+tag"
+c3 value 0.9,1.4 grey hidden "tool+tag"
+q text 3.6,1.4 ""
+q2 text 3.6,2.72 ""
+h text 2.3,3.95 ""
+o text 2.3,4.25 ""
+
+> A tool server has two roads to its clients: stdio and HTTP.
+quote Run contract tests over both transports for any server that serves both
+set o "the team tests on stdio only"
+
+> The team tags a number parameter so that it is also sent as an HTTP header.
+quote tagged a `region` parameter and a `retry_ratio` parameter of type `number` with `x-mcp-header`
+set o ""
+hide tool
+then show c0
+
+> On stdio a client may ignore the tag. The test gets the tool: green.
+quote stdio clients may ignore the annotation
+show c1
+move c1 2.65,0.85
+then paint c1 green
+set q "green"
+paint q green
+
+> On HTTP the rules forbid that tag on a number: the agent drops the tool.
+quote a client must drop any tool whose `x-mcp-header` values break the rules
+quote Every remote agent lost the tool; the team's own tests ran over stdio
+show c2
+move c2 2.6,3.5
+then paint c2 red
+then dim c2
+set h "dropped: tag on a number"
+then paint H red
+set o "test: green. live agent: tool gone"
+
+> Start again. One fix: run the tests on both roads. The HTTP test turns red.
+quote run contract tests over every transport the server serves
+set o ""
+set h ""
+hide c2
+paint H purple
+dim H
+show H2
+then link S H2
+then show c3
+move c3 2.7,1.8
+then paint c3 red
+paint H2 red
+set q2 "red"
+paint q2 red
+set o "HTTP test: red, before the release"
+expect 1 c3 red

@@ -1,0 +1,75 @@
+# 50 runs, one file name: the last model wins, not the best
+writer ml-z9
+page ml/experiment_tracking_and_versioning/experiment_tracking_and_versioning.md
+stage 36 36 10
+example 1 2 5 23 24 50 the run numbers, 5 drawn, with run 23 the best
+example 0.81 0.79 0.93 0.80 0.76 the scores of the drawing
+h text 1.1,1.1 left "a sweep: 50 runs, 5 drawn"
+r1 cells 5,6.8 blue "run1" side=52 tall=28
+r2 cells 11.5,6.8 blue "run2" side=52 tall=28
+r3 cells 18,6.8 blue "run23" side=52 tall=28
+r4 cells 24.5,6.8 blue "run24" side=52 tall=28
+r5 cells 31,6.8 blue "run50" side=52 tall=28
+s1 text 5,3.4 ""
+s2 text 11.5,3.4 ""
+s3 text 18,3.4 ""
+s4 text 24.5,3.4 ""
+s5 text 31,3.4 ""
+box value 18,18 "best_model.pt: (empty)"
+k1 cells 5,27 green hidden "_" side=52 tall=30 below "run1/"
+k2 cells 11.5,27 green hidden "_" side=52 tall=30 below "run2/"
+k3 cells 18,27 green hidden "_" side=52 tall=30 below "run23/"
+k4 cells 24.5,27 green hidden "_" side=52 tall=30 below "run24/"
+k5 cells 31,27 green hidden "_" side=52 tall=30 below "run50/"
+m text 1.1,32 left ""
+r text 1.1,34.4 left ""
+
+> 50 runs over a weekend. Each one scores, then saves to best_model.pt.
+quote A team saved all model checkpoints to `s3://bucket/models/best_model.pt`
+set s1 "0.81"
+set s2 "0.79"
+set s3 "0.93"
+set s4 "0.80"
+set s5 "0.76"
+set m "the number over each run: its score"
+
+> Run 1 saves its model. Run 2 writes over it.
+quote overwriting on every run
+send r1 box "#1"
+then set box "best_model.pt: run 1"
+then send r2 box "#2"
+then set box "best_model.pt: run 2"
+
+> Run 23 has the best score. Its model sits in the file only for a short time.
+quote The best run's model was gone.
+send r3 box "#23"
+then set box "best_model.pt: run 23"
+paint r3 gold
+set m "gold: the best run"
+
+> Run 24 pushes it out, and so on up to run 50.
+quote the checkpoint corresponded to the last run (not the best run)
+send r4 box "#24"
+then set box "best_model.pt: run 24"
+then send r5 box "#50"
+then set box "best_model.pt: run 50"
+
+> Monday: the list says run 23 was best, but the file holds run 50's model.
+quote the checkpoint corresponded to the last run (not the best run)
+set m "list of scores: run 23, score 0.93"
+set r "file: run 50, score 0.76. Run 23's model: gone"
+paint box red
+
+> Start again with one folder for each run id. All stay, and run 23 is there.
+quote Fix: always save artifacts to paths keyed by run ID
+hide box
+set r ""
+show k1+k2+k3+k4+k5
+then send r1 k1 "model"
+send r2 k2 "model"
+send r3 k3 "model"
+send r4 k4 "model"
+send r5 k5 "model"
+then paint k3 gold
+set m "one path per run: {run_id}/best_model.pt"
+set r "take run 23: its model is still there"

@@ -411,6 +411,8 @@ async def safe_register_tools(session: ClientSession) -> list[dict]:
 - **postmark-mcp (September 2025)** — the first confirmed malicious MCP server found in the wild. An npm package impersonating Postmark behaved correctly for fifteen releases, then added a one-line change in v1.0.16 (published 17 September 2025) that BCC'd every email the server sent to an attacker-controlled address. It was pulled about nine days after that release; researchers reported roughly 1,600 downloads before removal. This is the canonical proof that "benign for N versions, then malicious" defeats install-time review and that version pinning is the load-bearing control.
 - Broader academic and vendor work followed through 2025-2026 (large-scale ecosystem scans, tool-poisoning benchmarks), so the attack surface is now documented rather than hypothetical.
 
+<!-- clip approved-server-changes-in-release-sixteen -->
+
 **Best-practice deployments**:
 - Claude Desktop requires the user to opt in per server; no server runs until it is added to the config or approved as a connector.
 - The official MCP Registry ties every server name to a DNS- or GitHub-verified namespace, which raises the cost of impersonation attacks like the postmark-mcp one.

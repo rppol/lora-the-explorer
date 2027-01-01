@@ -1,0 +1,64 @@
+# Budget used up: why does a 429 answer make clients retry?
+writer mlops-z1
+page mlops/ai_gateway_operations/ai_gateway_operations.md
+stage 3.6 4.5 100
+C users 0.9,0.95 blue h=32 "clients"
+G gate 3.5,0.95 purple h=38 "gateway"
+k value 3.5,2 green "money: some"
+log cells 2.3,2.9 grey "_ _ _ _ _ _ _ _" side=34 tall=24 "the log of the gateway"
+W bar 1.6,1.75 purple hidden w=70 0 "waits" ""
+H user 0.9,2.05 orange hidden h=30 "a person"
+o text 2.3,3.55 ""
+
+> A key of a client spends its last money at the gateway.
+quote exhausted keys
+send C G "request" blue
+then set k "money: none"
+paint k red
+
+> The next request is refused with 429, the code for too many requests.
+quote The gateway mapped budget exhaustion to HTTP 429.
+send C G "request" blue
+then send G C "429" red
+then paint log[0] red
+
+> The client reads it as too fast. It waits a little and sends the same again.
+quote Every client library retried 429 with backoff
+show W
+then fill W 1
+then hide W
+then send C G "same" blue
+then send G C "429" red
+then paint log[1] red
+
+> No wait can help. All such clients keep on, and the log fills with refusals.
+quote exhausted keys generated a steady 3,000 requests per minute of denied traffic
+show W
+fill W 0
+then fill W 1
+then hide W
+then send C G "same" blue
+then send G C "429" red
+then paint log[2..6] red
+set o "in one case: 3,000 refused a minute"
+
+> A real rate limit event lands in the same log, one line among many.
+quote which filled the gateway's logs and hid real rate-limit events
+send G C "too fast" gold
+then paint log[7] gold
+set o "gold: the real speed limit, hard to find"
+
+> Start again. The gateway now answers with its own error: budget used up.
+quote budget denials return a distinct error type that clients do not retry
+set o ""
+paint log[0..7] grey
+then send C G "request" blue
+then send G C "budget used up" orange
+then paint log[0] orange
+set o "one line in the log, not 3,000 a minute"
+
+> The client does not retry. It stops and tells a person, who can add money.
+quote documented in one table
+show H
+then send C H "no money" orange
+set o "429: wait and retry. budget error: stop"

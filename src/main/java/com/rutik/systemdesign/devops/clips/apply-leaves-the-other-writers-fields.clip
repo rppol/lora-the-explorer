@@ -1,0 +1,66 @@
+# Who undid the autoscaler's new replica count?
+writer devops-z8
+page devops/kubernetes_operators_and_crds/kubernetes_operators_and_crds.md
+stage 3.6 4.15 100
+example 1 2 3 8 image versions and replica counts of this drawing
+O gear 1.05,1.0 blue h=40 "operator"
+H gear 3.65,2.5 orange h=40 "autoscaler"
+t1 text 2.3,1.75 "the object"
+f cells 2.3,2.5 blue "image:v1|replicas:3|note:hi" side=80 tall=30
+t2 text 1.08,1.75 "operator's plan"
+p cells 1.08,2.5 blue hidden "image:v2|replicas:3|note:hi" side=80 tall=30
+w0 text 3.4,2.16 blue hidden "operator"
+w1 text 3.4,2.5 orange hidden "autoscaler"
+w2 text 3.4,2.84 grey hidden "a person"
+lg text 2.3,3.6 "blue: operator. orange: autoscaler. red: lost"
+o1 text 2.3,3.95 ""
+paint t2 blue
+paint f[2] grey
+paint p[2] grey
+
+> One object with 3 fields. The operator has set the image to v1.
+quote sends only the fields the operator has an opinion on
+send O f[0] "v1" blue
+
+> The autoscaler raises replicas from 3 to 8.
+quote overwrite fields other actors own (an HPA's `replicas`
+send H f[1] "8" orange
+then set f[1] "replicas:8"
+paint f[1] orange
+
+> With Update, the operator lays its own plan over the whole object.
+quote `Update` sends the whole object
+show p
+then send p[0] f[0] "" blue
+send p[1] f[1] "" blue
+send p[2] f[2] "" blue
+then set f[0] "image:v2"
+paint f[0] blue
+set f[1] "replicas:3"
+paint f[1] red
+expect 1 f red
+
+> The image is v2, but replicas fell back to 3. The autoscaler's work is gone.
+quote tends to overwrite fields other actors own (an HPA's `replicas`
+
+> Start again with server-side apply: each field has the name of its owner.
+quote records ownership in `metadata.managedFields`
+set f[0] "image:v1"
+set f[1] "replicas:8"
+paint f[1] orange
+hide H
+show w0+w1+w2
+hide p
+expect 1 f orange
+
+> Now only the image is sent. replicas is the autoscaler's, so it stays 8.
+quote Server-side apply sends only the fields the operator has an opinion on
+set p[1] ""
+set p[2] ""
+paint p[1] grey
+paint p[2] grey
+show p
+then send p[0] f[0] "v2" blue
+then set f[0] "image:v2"
+set o1 "apply sends only its own fields, the rest stays"
+expect 1 f orange "replicas:8"

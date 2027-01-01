@@ -50,6 +50,8 @@ category with n = 5,000 rows, raw mean 0.80: (4,000 + 2) / 5,020 = 0.797
 
 A category seen 5 times keeps only a fifth of its raw signal, one seen 5,000 times keeps almost all of it, so `m` is the number of rows at which a category's own mean and the global mean get equal weight. Smoothing fixes the variance, not the leak in principle 1: the encoding must still be computed out of fold for training rows (scikit-learn's `TargetEncoder.fit_transform` cross-fits and also chooses the shrinkage by empirical Bayes when `smooth="auto"`).
 
+<!-- clip small-category-leans-on-the-average -->
+
 ---
 
 ## 4. Types / Architectures / Strategies

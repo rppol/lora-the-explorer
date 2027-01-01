@@ -232,6 +232,8 @@ In `HasMoneyState.selectProduct()` — the state that has context about balance.
 
 `Inventory.restock(code, quantity)` is implemented at the inventory layer, but `VendingMachine` has no method that reaches it, so an empty slot stays empty. The machine itself is not stuck: `refund()` takes it from `OUT_OF_STOCK` back to `IDLE`, and the other products still sell. The fix is a `VendingMachine.restock(code, qty)` method that calls `inventory.restock()`. If a customer is waiting in `OUT_OF_STOCK` at that moment, the method moves the machine to `HAS_MONEY`, because the coins are still inside. A jump to `IDLE` would strand them, since `IdleState.refund()` answers "No money to refund". Keep `restock` off the `VendingMachineState` interface, as `ATMContext.refillCash()` is kept off `ATMStateHandler`: restocking is a technician action and not a button of the customer.
 
+<!-- clip one-empty-slot-locks-the-machine -->
+
 **Q: `ProductSelectedState.dispense()` doesn't dispense anything itself — what's actually happening in that call?**
 **Short:** it switches the state to Dispensing, then re-invokes `machine.dispense()`, which now resolves differently.
 

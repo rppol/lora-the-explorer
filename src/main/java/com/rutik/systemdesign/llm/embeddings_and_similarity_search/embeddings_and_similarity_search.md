@@ -153,6 +153,8 @@ The model already knows this. Training on it is wasted compute. Now swap in one 
 
 **This single comparison is why hard negatives dominate embedding quality.** A 0.05 difference in similarity between the positive and the hardest negative moved the loss from 0.000007 to 0.313. Easy negatives are already crushed by the exponential and contribute nothing; only candidates that come close to the positive produce gradient. Mining a handful of near-miss negatives per example is worth more than thousands of random ones.
 
+<!-- clip near-miss-takes-the-probability -->
+
 **What τ controls.** Temperature sets how brutally the exponential punishes the runner-up. Re-run the hard-negative case with `τ = 0.5` instead of `0.05` and `P(positive)` falls from 0.731 to about 0.415 (`e^1.8 / (e^1.8 + e^1.7 + e^0.6 + e^0.2)` = 6.05 / 14.57) — a softer, flatter distribution that spreads gradient across many candidates. Small tau produces sharp, confident, well-separated embeddings but can destabilize early training; large tau trains smoothly but leaves the space poorly separated. The 0.01-0.1 band is where almost every published recipe lands.
 
 **SimCSE (2021)**: Uses the same sentence passed through the model twice with different dropout masks as a positive pair — extremely simple and effective self-supervised approach.

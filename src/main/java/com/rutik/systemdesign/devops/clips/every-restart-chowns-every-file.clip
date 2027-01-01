@@ -1,0 +1,63 @@
+# Why does a pod with a big disk start so slowly?
+writer devops-z10
+page devops/kubernetes_storage_and_state/kubernetes_storage_and_state.md
+stage 3.6 44 10
+p text 2.3,2.5 "fsGroupChangePolicy: Always"
+K gear 2.1,9 purple h=30 "kubelet"
+R cells 3.5,9 grey "root" side=80 tall=28 below "top folder"
+F cells 2.3,22 grey "f f f f f f" side=46 tall=28 below "6 files drawn, there are 50M"
+P pod 0.8,9 grey h=30 "pod"
+c text 2.3,41.5 ""
+lg text 0.6,43.7 left "orange: pod waits, green: right group, running"
+example 6 drawn files stand for all
+example 2 3 the second and third start
+math 50 * 1000000 = 50000000
+
+> The kubelet sets the group on every file of the disk, the top folder last.
+quote makes the kubelet walk the whole volume and `chown`/`chmod` every file on each mount
+quote no recursive chown of 50M files on every restart
+paint P orange
+send K F[0] "chown" purple
+then paint F[0] green
+then send K F[1] "" purple
+then paint F[1] green
+then send K F[2] "" purple
+then paint F[2] green
+then send K F[3] "" purple
+then paint F[3] green
+then send K F[4] "" purple
+then paint F[4] green
+then send K F[5] "" purple
+then paint F[5] green
+then send K R[0] "" purple
+then paint R[0] green
+
+> Only at the end does the pod start.
+quote makes the kubelet walk the whole volume and `chown`/`chmod` every file on each mount
+send K P "start" green
+then paint P green
+
+> The pod restarts. Every file already has the right group.
+quote on each mount
+paint P orange
+then set c "every file: right group"
+
+> Still the kubelet walks over all of them again, and the pod waits.
+quote the default `Always` makes the kubelet walk the whole volume
+set c ""
+send K R[0]+F[0..5] "" purple
+then set c "same work at each start"
+
+> Start again with OnRootMismatch. The kubelet looks at the top folder only.
+quote `OnRootMismatch` checks only the volume root
+set p "fsGroupChangePolicy: OnRootMismatch"
+set c ""
+paint P orange
+send K R[0] "group?" purple
+then send R[0] K "right" green
+
+> Right group on top, which was set last: no walk. The pod starts at once.
+quote skips the walk when it already matches
+send K P "start" green
+then paint P green
+set c "before: walk all files at every start"

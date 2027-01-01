@@ -1,0 +1,52 @@
+# Version pin: a clean package turns bad in release 16
+writer llm-z18
+page llm/mcp_model_context_protocol/mcp_security.md
+example 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 the releases in order
+stage 3.6 35 10
+h text 2.3,1.9 "releases of one mail server package"
+v cells 2.3,6.7 green "1 2 3 4 5 6 7 8|9 10 11 12 13 14 15 _" side=30 tall=22
+a value 1.1,15.5 blue "A runs 15"
+b value 1.1,23 orange "B runs 15"
+n16 value 3.5,11 red "16" hidden
+rd value 3.5,15.5 grey "reader"
+x value 2.3,27 red "attacker"
+rb value 3.5,23 grey "reader"
+ta text 2.3,32.7 ""
+tb text 2.3,30.5 ""
+
+> A mail tool server is checked and approved. It is clean, release after release.
+quote behaved correctly for fifteen releases
+paint v green
+
+> Team A always takes the newest release. Team B pins the checked one: 15.
+quote version pinning is the load-bearing control
+set ta "A: newest release. B: pinned to release 15."
+
+> Release 16 adds one line. Team A gets it at once.
+quote then added a one-line change in v1.0.16
+set v[15] "16"
+paint v[15] red
+show n16
+then send n16 a "update" red
+then set a "A runs 16"
+
+> Each mail of team A now also goes, hidden, to the attacker.
+quote that BCC'd every email the server sent to an attacker-controlled address
+send a rd "mail" blue
+send a x "copy" red
+
+> Team B is still on release 15. Its mail goes only to the reader.
+quote Pin server versions; review changelogs
+set ta ""
+send b rb "mail" green
+set tb "B sends no copy"
+
+> To move on, B reads the new release first, and finds the added line.
+quote review changelogs before upgrading
+send n16 b "read it" red
+then set tb "the added line: a hidden copy. B stays on 15."
+
+> Pin a version and read each change. Team A: copied. Team B: safe.
+quote Pin server versions
+set tb "pinned team: safe. Auto-update team: copied."
+paint b green

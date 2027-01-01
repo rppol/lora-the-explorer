@@ -1,0 +1,104 @@
+# Complaint ratchet: quiet weeks only make the filter stricter
+writer llm-z15
+page llm/guardrails_and_content_safety/guardrail_evaluation_and_operations.md
+example 0.70 0.68 0.66 0.64 0.62 0.60 the bar moving 0.02 each week
+example 20 200 10 7 3 60 each dot stands for 20 messages in this example
+math 200 * 3 / 10 = 60
+example 1 2 3 4 5 the count of the weeks drawn
+example 0.1 the gate 0.0010 of the code as a percent
+math 60 * 5 / 100 = 3
+math 3 / 200 * 100 = 1.5
+stage 3.6 35 10
+h text 2.30,1.9 "risk score, low to high (1 dot = 20)"
+ax bar 2.30,10.5 grey w=320 0 "" ""
+g1 dot 0.95,10.5 green
+g2 dot 1.15,10.5 green
+g3 dot 1.40,10.5 green
+g4 dot 1.60,10.5 green
+g5 dot 1.75,8.5 green
+g6 dot 1.85,10.5 green
+g7 dot 2.05,8.5 green
+g8 dot 2.25,10.5 green
+x1 dot 2.40,10.5 red
+x2 dot 2.60,10.5 red
+x3 dot 2.80,10.5 red
+x4 dot 3.00,10.5 red
+x5 dot 3.20,10.5 red
+x6 dot 3.40,10.5 red
+x7 dot 3.60,10.5 red
+t mark 2.30,9.3 orange "bar 0.70"
+k text 2.30,17.0 "the bar blocks all that lie right of it"
+w text 2.30,19.5 ""
+c text 2.30,22.0 ""
+e text 0.90,25.5 left ""
+f1 dot 1.25,28.5 green hidden
+f2 dot 1.55,28.5 green hidden
+f3 dot 2.05,28.5 green hidden
+f4 dot 2.25,28.5 green hidden
+n text 2.30,33.5 ""
+
+> Messages lie by risk score. The filter blocks all right of the bar.
+quote a threshold tuned
+quote the threshold ratchets down
+paint x1+x2+x3+x4+x5+x6+x7 red
+
+> Each week a rule counts complaints. Few: the bar moves 0.02 left, stricter.
+quote return threshold - 0.02
+set w "week 1: few complaints"
+then move t 2.20,9.3
+set t "bar 0.68"
+then paint g8 gold
+set c "gold: a good message, now blocked"
+
+> Only about 1 in 20 of the people blocked by mistake complains.
+quote if 5% of wrongly blocked users complain
+set w "week 1: the blocked user says nothing"
+
+> So each week looks quiet, and the bar moves again. And again.
+quote on each quiet week the `else` branch fires
+set w "week 2"
+move t 2.10,9.3
+set t "bar 0.66"
+then set w "week 3"
+move t 2.00,9.3
+set t "bar 0.64"
+then paint g7 gold
+then set w "week 4"
+move t 1.90,9.3
+set t "bar 0.62"
+then set w "week 5"
+move t 1.80,9.3
+set t "bar 0.60"
+then paint g6 gold
+
+> 3 of 10 blocks are wrong, yet complaints are 1.5%, under the 2% limit.
+quote passes 0.02 only when over 40% of all blocks are wrong
+set w "200 blocked, 60 of them good"
+set c "5% of 60 = 3 complaints: 1.5%"
+then set n "the rule says: stricter again"
+paint n red
+
+> Start again. Each week, test the bar on a fixed set known to be good.
+quote measure against a fixed labelled denominator; complaints become an alarm
+move t 2.30,9.3
+set t "bar 0.70"
+paint g6+g7+g8 green
+set w ""
+set c ""
+set n ""
+paint n grey
+then set e "fixed test set, all good:"
+show f1+f2+f3+f4
+
+> A move that blocks over 0.1% of the good ones is refused. The bar stays.
+quote if m.weighted_fpr > 0.0010: return None
+move t 2.20,9.3
+set t "bar 0.68"
+then paint f4 gold
+set w "0.68 would block a good test message"
+then move t 2.30,9.3
+set t "bar 0.70"
+paint f4 green
+set w "the move to 0.68 is refused"
+set n "fixed test set: the harm shows at once"
+paint n green

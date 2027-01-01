@@ -1,0 +1,67 @@
+# Rollback: why does moving only the model back break answers?
+writer mlops-z2
+page mlops/ai_release_engineering/ai_release_engineering.md
+stage 3.6 4.4 100
+example 1 3 the parts of the drawn bundle
+old cells 2.5,1.05 blue "llm-a idx-old v14" side=66 tall=30
+srv cells 2.5,2.15 grey "llm-a idx-old v14" side=66 tall=30
+new cells 2.5,3.25 grey "llm-b idx-new v15" side=66 tall=30
+t1 text 0.6,1.05 left "old"
+t2 text 0.6,2.15 left "serving"
+t3 text 0.6,3.25 left "new"
+d dot 3.95,3.25 green hidden "live"
+hd text 2.5,0.65 "model, index, prompt"
+o text 2.3,3.85 ""
+o2 text 2.3,4.2 ""
+
+> A bundle is model, index and prompt, tested together. The old one is live.
+quote A team released a bundle with a new embedding model, a rebuilt index and a new answer prompt.
+paint srv[0..2] blue
+
+> The new bundle was also tested together: new model, index and prompt.
+quote a new embedding model, a rebuilt index and a new answer prompt
+paint new[0..2] gold
+
+> The release moves all three parts to the new bundle.
+quote after_release:   {model: llm-b@sha256:9c41, embedder: emb-v4, index: idx-2026-10-14, prompt: v15}
+send new[0] srv[0] "" gold
+send new[1] srv[1] "" gold
+send new[2] srv[2] "" gold
+then paint srv[0..2] gold
+set srv[0] "llm-b"
+set srv[1] "idx-new"
+set srv[2] "v15"
+
+> The new model is slow. The team moves only the model back.
+quote triggered a rollback.
+send old[0] srv[0] "" blue
+then paint srv[0] blue
+set srv[0] "llm-a"
+
+> Now v15 asks for source marks that llm-a does not write: sources fall off.
+quote Prompt v15 referenced
+quote citation formats that `llm-a` did not follow, and answers lost their citations for 40 minutes.
+paint srv[0] red
+paint srv[2] red
+set o "this mix was never tested"
+set o2 "answers without sources for 40 minutes"
+
+> One fix: a single pointer names which whole bundle is live. Point it back.
+quote rollback is a flag write to the previous bundle digest
+set o ""
+set o2 ""
+show d
+then move d 3.95,1.05
+
+> All parts move as one to the old bundle, and the sources are back.
+quote served after rollback: {model: llm-a, embedder: emb-v3, index: idx-2026-09-30, prompt: v14}
+send old[0] srv[0] "" blue
+send old[1] srv[1] "" blue
+send old[2] srv[2] "" blue
+then paint srv[0..2] blue
+set srv[0] "llm-a"
+set srv[1] "idx-old"
+set srv[2] "v14"
+set o "roll back the bundle, not one part"
+set o2 "a part alone makes an untested mix"
+expect 3 srv blue

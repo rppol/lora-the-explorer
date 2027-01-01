@@ -1,0 +1,94 @@
+# Nearly all changes take hours. Why does the average say 37 hours?
+writer devops-z6
+page devops/developer_experience_metrics/developer_experience_metrics.md
+stage 3.6 3.5 100
+math (2 + 3 + 3 + 4 + 5 + 6 + 8) / 7 = 4.43
+example 4.4 4.43 rounded to one digit
+math (31 + 30 + 72) / 9 = 14.78
+example 14.8 14.78 rounded to one digit
+math (133 + 240) / 10 = 37.3
+example 0 10 20 30 40 the marks of the hour line
+example 37 31 133 running sums of the ten values
+T text 2.3,0.8 "lead time of each change, in hours"
+X cells 1.98,2.1 grey "_" side=266 tall=3
+br text 3.48,2.1 "//"
+Y cells 3.78,2.1 grey "_" side=38 tall=3
+k0 text 0.65,2.3 "0"
+k1 text 1.35,2.3 "10"
+k2 text 2.05,2.3 "20"
+k3 text 2.75,2.3 "30"
+k4 text 3.45,2.3 ""
+d1 dot 0.79,1.98 blue hidden
+d2 dot 0.86,1.98 blue hidden
+d3 dot 0.86,1.83 blue hidden
+d4 dot 0.93,1.98 blue hidden
+d5 dot 1,1.98 blue hidden
+d6 dot 1.07,1.98 blue hidden
+d7 dot 1.21,1.98 blue hidden
+d8 dot 2.75,1.98 blue hidden
+d9 dot 3.65,1.98 red hidden
+d10 dot 3.9,1.98 red hidden
+n8 text 2.75,1.75 hidden "30"
+n9 text 3.65,1.75 hidden "72"
+n10 text 3.9,1.75 hidden "240"
+me value 0.96,1.3 gold hidden "mean 4.4 "
+md value 0.93,2.75 green hidden "median 4 "
+list text 2.3,3.25 ""
+m text 2.3,3.5 ""
+lg text 0.6,3.8 left "gold: mean (sum / count). green: median (middle)"
+
+> Seven changes, and the hours from commit to production for each one.
+quote lead times (h): 2, 3, 3, 4, 5, 6, 8, 30, 72, 240
+set list "2, 3, 3, 4, 5, 6, 8"
+show d1
+then show d2
+then show d3
+then show d4
+then show d5
+then show d6
+then show d7
+expect 7 d1+d2+d3+d4+d5+d6+d7 blue
+
+> Their mean is 4.4 and their median 4 hours: both sit among the dots.
+quote lead times (h): 2, 3, 3, 4, 5, 6, 8, 30, 72, 240
+show me
+then show md
+
+> Two slower changes arrive: 30 and 72 hours. The mean runs to the right.
+quote lead times (h): 2, 3, 3, 4, 5, 6, 8, 30, 72, 240
+set list "2, 3, 3, 4, 5, 6, 8, 30, 72"
+show d8
+show n8
+then show d9
+show n9
+then move me 1.69,1.3
+set me "mean 14.8"
+move md 1.0,2.75
+set md "median 5"
+
+> One branch waited ten days: 240 hours. The mean jumps to 37.3.
+quote mean   = 373 / 10           = 37.3 h   (pulled up by one 10-day change)
+set list "2, 3, 3, 4, 5, 6, 8, 30, 72, 240"
+show d10
+show n10
+then move me 3.26,1.3
+set me "mean 37.3"
+move md 1.035,2.75
+set md "median 5.5"
+math (5 + 6) / 2 = 5.5
+
+> No change took about 37 hours. The mean shows something that does not exist.
+quote mean   = 373 / 10           = 37.3 h
+set m "no dot at 37.3"
+paint me red
+
+> The median stays at 5.5: half of the changes were faster, half were slower.
+quote lead times (h): 2, 3, 3, 4, 5, 6, 8, 30, 72, 240
+set m "median: 5 changes below, 5 above"
+paint md green
+
+> Report both: the median, and the slow tail. The old branch is a problem too.
+quote **Why median and p90.**
+set m "median 5.5 h, and the tail: 30, 72, 240 h"
+paint d8+d9+d10 red
+expect 3 d8+d9+d10 red

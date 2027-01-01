@@ -401,6 +401,8 @@ Key behaviours of the scheduler, all from the propagation policy reference:
 - **`clusterAffinities` (plural)** lists ordered groups with fallback: try the first group, move to the next only if it cannot satisfy scheduling. `overflowAffinities` inside a term fills the primary group first and overflows only the remainder, for example from an on-premises GPU cluster to cloud GPU clusters, reclaiming from the cloud first when load falls. Overflow needs capacity awareness, so `Duplicated` and static weights are not supported with it.
 - **Cluster taints.** `karmadactl taint clusters foo dedicated=special-user:NoSchedule`, with `clusterTolerations` in the policy, works like node taints for clusters.
 
+<!-- clip ten-candidates-are-not-two-copies -->
+
 **Failure handling has a gap people miss.** Karmada marks a cluster `Ready=False` after `--cluster-failure-threshold` (default 30 s) of unreachability or an unhealthy endpoint, and `Unknown` when it has not heard from a pull-mode cluster for `--cluster-monitor-grace-period` (default 40 s); status is refreshed every 10 s by default. When `Ready` is `False` or `Unknown`, Karmada adds `cluster.karmada.io/not-ready` or `cluster.karmada.io/unreachable` with effect **`NoSchedule`**, which stops *new* scheduling there. It does **not** add `NoExecute` on its own: eviction and rescheduling of what is already running starts only when a `NoExecute` taint exists that the policy does not tolerate, and you add one with the cluster taint management feature. The eviction also needs two switches on `karmada-controller-manager`: `--feature-gates=Failover=true` (the gate is beta and off by default) and `--enable-no-execute-taint-eviction=true` (default `false`). Rescheduled workloads still obey `clusterAffinity` and `spreadConstraints`, and a `Duplicated` workload reschedules only if the number of new candidate clusters is at least the number of failed ones.
 
 <!-- clip dark-cluster-keeps-its-workload -->
@@ -788,6 +790,8 @@ These are reference setups from the projects' and providers' own documentation, 
 | Failure when the hub is down | New changes stop | Agents keep reconciling the last state; new changes stop |
 | Operational cost | Simplest | One agent per cluster to upgrade and monitor |
 
+<!-- clip hub-goes-down-clusters-keep-running -->
+
 **Placement tool.**
 
 | Need | Pick | Why |
@@ -899,7 +903,11 @@ manifestWorkTemplate:
 
 **Pitfall 5: a cluster that no wave touches.** With Argo CD `RollingSync`, an Application that matches no step is excluded from the rolling sync, and autosync is forced off on every generated Application. A cluster file with a `wave` value that no step lists, such as `"5"` in §6.6, is therefore never upgraded, and nothing fails: the version histogram just keeps one straggler for a year. (A file with no `wave` at all fails loudly, because `missingkey=error` stops the template.) FIX: check in CI that each file in `clusters/*.json` has a `wave` that a step lists, and alert on the "clusters not at the fleet target minor" query from §6.8.
 
+<!-- clip cluster-without-a-wave-is-never-touched -->
+
 **Pitfall 6: two minors of Cilium between clusters in a mesh.** Upgrading cluster A from 1.18 to 1.20 while cluster B stays on 1.18 breaks the one-minor rule for connected clusters. FIX: walk the mesh through every minor: all clusters to 1.19 (one at a time), then all to 1.20, never leaving two connected clusters two minors apart. `maxConnectedClusters` cannot be walked like this: it must be identical everywhere and is fixed at install, so a change means new clusters.
+
+<!-- clip mesh-upgrade-walks-one-minor-at-a-time -->
 
 **Pitfall 7: Istio DNS for a service with no local Pods.** A client in cluster 2 calls `checkout.shop.svc.cluster.local`, and the lookup fails because cluster 2 has no `Service` named `checkout`, even though the mesh knows the endpoints. FIX: create the Kubernetes `Service` (or a `ServiceEntry` with DNS proxying) in every cluster that consumes the service, automated by the same GitOps that deploys the rest, or use the MCS API's `clusterset.local` name.
 

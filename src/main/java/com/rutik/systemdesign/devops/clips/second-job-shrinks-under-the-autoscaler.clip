@@ -1,0 +1,77 @@
+# Why did the autoscaler remove pods under load?
+writer devops-z9
+page devops/kubernetes_scheduling_and_autoscaling/kubernetes_scheduling_and_autoscaling.md
+stage 3.6 4.15 100
+math 7 * 700 / 5 = 980
+math 700 * 100 / 1000 = 70
+math 700 * 100 / 1400 = 50
+example 1000 1400 1960 requests of 1,000m, 1,400m and 1,960m in this drawing
+example 2 5 7 pod counts of this drawing
+mt text 2.3,0.68 "CPU use / request"
+b bar 2.25,1.0 blue w=80 0.7 "" "70%"
+H gear 0.85,1.0 grey h=34 "HPA" "goal 70%"
+V gear 3.7,1.0 purple h=34 "VPA" "sizes pods"
+W cells 2.3,2.35 blue "pod pod pod pod pod pod pod" side=38 tall=34
+u text 2.3,2.8 "each pod uses 700m"
+rq text 2.3,3.08 "request: 1,000m"
+lg text 2.3,3.8 "blue: pods and CPU meter. purple: VPA. red: removed"
+o1 text 2.3,4.05 ""
+
+> Pods use 700m of a 1,000m request. HPA reads 70%, and this is its goal.
+quote HPA's CPU utilization is a percentage of the **request**
+send b H "" blue
+expect 7 W blue
+
+> VPA finds that pods need more room and raises the request to 1,400m.
+quote adjusts Pod *requests/limits* (right-sizing).
+send V W "1,400m" purple
+then set rq "request: 1,400m"
+
+> The use did not change, but the meter falls to 50%.
+quote percentage of the **request**
+fill b 0.5
+set b "50%"
+
+> HPA thinks that there are too many pods, and takes 2 away.
+quote HPA scales replicas on CPU utilization.
+send b H "" blue
+then send H W[0] "" red
+send H W[1] "" red
+then paint W[0..1] red
+then dim W[0..1]
+expect 5 W blue
+
+> The same load goes to the 5 pods left, so each one uses more.
+quote HPA's CPU utilization is a percentage of the **request**
+hide W[0..1]
+set u "each pod uses 980m"
+fill b 0.7
+set b "70%"
+
+> VPA sees more use and raises the request again. The two can loop.
+quote Don't combine with HPA on same metric
+send V W "1,960m" purple
+then set rq "request: 1,960m"
+fill b 0.5
+set b "50%"
+
+> Start again: HPA counts requests per second, and CPU is left to VPA.
+quote Don't scale replicas and requests on the same signal
+set u "each pod uses 700m"
+set rq "request: 1,000m"
+fill b 0.7
+set b "70%"
+show W[0..1]
+paint W[0..1] blue
+send W[0] H "req/s" grey
+then set H "req/s"
+expect 7 W blue
+
+> VPA makes the pods bigger, and the number of pods stays.
+quote Don't combine with HPA on same metric
+send V W "1,400m" purple
+then set rq "request: 1,400m"
+fill b 0.5
+set b "50%"
+set o1 "do not scale count and size on the same signal"
+expect 7 W blue

@@ -266,6 +266,8 @@ The `100x` here and the paper's "up to ~100× faster mask generation" are the sa
 
 **What breaks without the context-dependent bucket.** You cannot simply precompute everything. Whether `}` is legal depends on brace depth, which the compile-time cache cannot know — the same grammar state means different things at nesting depth 1 and depth 4. Drop the runtime stack and the engine either rejects legal closes or accepts unbalanced ones, which is precisely the unbounded-nesting limitation that regex/DFA backends carry (§6.2, Q3).
 
+<!-- clip stack-counts-braces-that-a-depth-limit-cannot -->
+
 ### 6.4 llguidance: lexer over the token trie
 
 llguidance (the engine behind Microsoft Guidance) splits the grammar classically into lexer (regex-level) and parser (Earley over lexemes), and computes masks by walking the *token trie* — the prefix tree of all vocabulary byte strings — against the lexer's DFA, so shared token prefixes are checked once. It needs no expensive compilation step (~no warm-up) and sustains ~50μs per token, which is why it backs the `guidance` backend in vLLM and is attractive when schemas are dynamic per-request and you can't amortize compile time.
@@ -273,6 +275,8 @@ llguidance (the engine behind Microsoft Guidance) splits the grammar classically
 ### 6.5 Jump-forward decoding and the token-boundary trap
 
 When the automaton's state admits exactly one legal continuation string (structural boilerplate like `", "next_field": `), SGLang appends it without forward passes — on JSON-heavy outputs with long key names this yields up to ~2–3× throughput. The trap: the forced string was chosen at the *character* level, and naively continuing generation can leave the sequence mid-token relative to the model's canonical tokenization (`{"name": "` may canonically tokenize with the opening quote glued to what follows). Engines re-tokenize the boundary ("token healing": back up to the last unambiguous token and let the model re-emit the boundary) — without it, the model sees token sequences it never saw in training and quality drops on the very next field.
+
+<!-- clip forced-text-lands-off-the-token-edge-and-healing-steps-back -->
 
 The same boundary problem appears at the prompt/generation seam (Guidance's original token-healing use case) and is the deep reason character-level grammars and BPE vocabularies are awkward partners: one string, many tokenizations, but the model has strong priors only for the canonical one.
 
@@ -527,6 +531,8 @@ Three layers. Parse rate (count truncated or interrupted outputs as incomplete).
 **Stated plainly.** "Run the retry arithmetic from §1 against these measurements and it under-predicts both the cost and the leakage — because document failures are not independent coin flips, they are the same hard documents failing over and over."
 
 This is the most useful thing in the v1 numbers. The geometric model is the right first estimate, but it assumes each retry is a fresh draw at the same `p`. Real failures cluster on a subset of inputs (bad scans, unusual layouts), so the tail is far heavier than `(1-p)^k` predicts — and the tail is what staffs your manual queue.
+
+<!-- clip retries-fail-on-the-same-documents -->
 
 | Symbol | What it is |
 |--------|------------|

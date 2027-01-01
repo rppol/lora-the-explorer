@@ -645,6 +645,8 @@ At a 99.95% SLO, a 14x burn for one hour uses 0.42 downtime minutes, or 1.94% of
 
 GPU memory is the most constrained resource in LLM serving. A single OOM crash kills all in-flight requests on that node. Serving-engine-level memory mechanics (PagedAttention, KV block management, preemption) are covered in [vLLM Deep Dive](../vllm_deep_dive/vllm_deep_dive.md).
 
+<!-- clip one-long-request-takes-all-47-down -->
+
 ```
 GPU Memory Budget (A100 80GB serving LLaMA 3 70B in INT4):
   Model weights (INT4):    ~35-40 GB

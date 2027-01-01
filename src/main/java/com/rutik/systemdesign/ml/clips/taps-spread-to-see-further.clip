@@ -1,0 +1,100 @@
+# Dilated convolution: 9 numbers that see a wider area
+writer ml-z8
+page ml/convolutional_neural_networks/convolutional_neural_networks.md
+stage 36 42 10
+example 9 25 numbers in a 3 by 3 and in a 5 by 5 filter
+example 1 2 4 8 the dilation rates of the page
+math 5 * 5 = 25
+math 2 * 1 + 1 = 3
+math 2 * 2 + 1 = 5
+math 2 * 4 + 1 = 9
+math 2 * 8 + 1 = 17
+a cells 18,19.6 grey "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=16 tall=16
+s cells 18,19.6 grey hidden "_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _" side=30 tall=30
+x cells a[3,13] red hidden "_" side=16 tall=16
+t0 cells a[7,7] gold "_" side=16 tall=16
+t1 cells a[7,8] gold "_" side=16 tall=16
+t2 cells a[7,9] gold "_" side=16 tall=16
+t3 cells a[8,7] gold "_" side=16 tall=16
+t4 cells a[8,8] gold "_" side=16 tall=16
+t5 cells a[8,9] gold "_" side=16 tall=16
+t6 cells a[9,7] gold "_" side=16 tall=16
+t7 cells a[9,8] gold "_" side=16 tall=16
+t8 cells a[9,9] gold "_" side=16 tall=16
+l1 text 1.1,1.2 left "picture: 17 by 17 pixels"
+l2 text 1.1,37.8 left "gold: the 9 numbers of the filter"
+l3 text 1.1,40.2 left ""
+
+> A filter with 9 numbers lies on a picture. It sees 3 by 3 pixels.
+quote For a single 3x3 conv with stride 1, RF=3x3.
+set l3 "sees 3 by 3, with 9 numbers"
+expect 1 t4 gold
+
+> One way to see more: shrink the picture. But a small thing gets lost.
+quote where downsampling would destroy the pixel-level detail the output needs
+show x
+set l3 "red: a small thing, 1 pixel"
+then
+then hide a+t0+t1+t2+t3+t4+t5+t6+t7+t8
+hide x
+show s
+set l1 "picture shrunk to half: 8 by 8"
+set l2 ""
+set l3 "the 1 pixel thing is gone"
+
+> Or take a 5 by 5 filter. Now it costs 25 numbers instead of 9.
+quote Larger kernels (7x7) or strided convolutions grow the RF faster, at the cost of more parameters or spatial resolution.
+hide s
+show a
+set l1 "picture: 17 by 17 pixels"
+then paint a[6,6]+a[6,7]+a[6,8]+a[6,9]+a[6,10]+a[7,6]+a[7,7]+a[7,8]+a[7,9]+a[7,10]+a[8,6]+a[8,7]+a[8,8]+a[8,9]+a[8,10]+a[9,6]+a[9,7]+a[9,8]+a[9,9]+a[9,10]+a[10,6]+a[10,7]+a[10,8]+a[10,9]+a[10,10] gold
+set l2 "gold: the numbers of the filter"
+set l3 "5 by 5 = 25 numbers"
+
+> Start again. The 9 numbers move apart, with one empty pixel between them.
+quote A 3x3 kernel with dilation 2 covers a 5x5 region but still uses only 9 weights
+paint a[6,6]+a[6,7]+a[6,8]+a[6,9]+a[6,10]+a[7,6]+a[7,7]+a[7,8]+a[7,9]+a[7,10]+a[8,6]+a[8,7]+a[8,8]+a[8,9]+a[8,10]+a[9,6]+a[9,7]+a[9,8]+a[9,9]+a[9,10]+a[10,6]+a[10,7]+a[10,8]+a[10,9]+a[10,10] grey
+set l3 ""
+show t0+t1+t2+t3+t4+t5+t6+t7+t8
+set l2 "gold: the 9 numbers of the filter"
+then move t0 a[6,6]
+move t1 a[6,8]
+move t2 a[6,10]
+move t3 a[8,6]
+move t4 a[8,8]
+move t5 a[8,10]
+move t6 a[10,6]
+move t7 a[10,8]
+move t8 a[10,10]
+then set l3 "dilation 2: sees 5 by 5, still 9 numbers"
+
+> The next layer spreads its 9 numbers 4 apart, the one after it 8 apart.
+quote stacking them with doubling dilation rates (1, 2, 4, 8)
+set l3 ""
+move t0 a[4,4]
+move t1 a[4,8]
+move t2 a[4,12]
+move t3 a[8,4]
+move t4 a[8,8]
+move t5 a[8,12]
+move t6 a[12,4]
+move t7 a[12,8]
+move t8 a[12,12]
+then set l3 "dilation 4: this layer spans 9 by 9"
+then
+then set l3 ""
+move t0 a[0,0]
+move t1 a[0,8]
+move t2 a[0,16]
+move t3 a[8,0]
+move t4 a[8,8]
+move t5 a[8,16]
+move t6 a[16,0]
+move t7 a[16,8]
+move t8 a[16,16]
+then set l3 "dilation 8: this layer spans 17 by 17"
+
+> Each layer reaches about twice as far, and the picture keeps its full size.
+quote grows the receptive field exponentially while keeping full-resolution feature maps
+set l3 "dilation 1, 2, 4, 8: spans 3, 5, 9, 17, 9 numbers each"
+then set l1 "the picture is still 17 by 17 pixels"

@@ -438,6 +438,8 @@ Three details carry the design:
 
 ### 6.4 Roll back the bundle, not the artifact
 
+<!-- clip half-rollback-serves-an-untested-mix -->
+
 A team released a bundle with a new embedding model, a rebuilt index and a new answer prompt. A
 latency regression in the answer model triggered a rollback.
 

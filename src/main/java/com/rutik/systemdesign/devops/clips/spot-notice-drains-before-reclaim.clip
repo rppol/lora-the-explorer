@@ -1,0 +1,82 @@
+# A 2 minute warning: what does it buy?
+writer devops-z5
+page devops/cloud_cost_optimization_finops/cloud_cost_optimization_finops.md
+stage 3.6 46 10
+u user 2.3,4 blue h=30 "requests"
+A server 1.1,29 blue h=30 "Spot node"
+B server 3.5,29 green h=30 "other node"
+p pod 0.7,17 blue h=30 "pod 1"
+q pod 1.6,17 blue h=30 "pod 2"
+r pod 3.1,17 green hidden h=30 "new 1"
+t pod 3.9,17 green hidden h=30 "new 2"
+H gear 2.3,24 purple hidden h=30 "handler"
+T bar 2.3,38.5 orange w=220 1/1 "time left" "120 s"
+C cloud 2.3,33 orange h=30 "cloud"
+c text 2.3,41.5 ""
+o text 2.3,43.5 ""
+lg text 0.6,45.5 left "orange: warned, red: gone or cut off"
+example 2 two pods on each node
+example 0 the clock at zero
+example 1 the time bar starts full
+example 30 seconds left while the grace time runs
+
+> Pods run on a cheap Spot node. The cloud warns: it takes it back in 120 s.
+quote terminationGracePeriodSeconds: 90   # < 120s Spot warning
+send u p "" blue
+send u q "" blue
+then send C A "120 s" orange
+then paint A orange
+set c "interruption notice"
+
+> Nobody listens. At zero the node goes, with its pods and their open requests.
+quote reclaimed with 2 minutes' notice and goes down
+set c ""
+send u p "" blue
+send u q "" blue
+then fill T 0/1
+set T "0 s"
+then fail A
+paint p+q red
+set c "requests cut off"
+
+> Go back. A handler hears the notice and closes the node to new pods.
+quote the Node Termination Handler watches for it and cordons plus drains the node
+heal A orange
+paint p+q blue
+fill T 1/1
+set T "120 s"
+set c ""
+show H
+send C H "120 s" orange
+then send H A "cordon" purple
+then set c "node closed to new pods"
+
+> It asks the pods to leave. New ones start elsewhere and take new requests.
+quote rescheduling pods onto other capacity
+set c ""
+send H p "" purple
+send H q "" purple
+then show r+t
+then send u r "" green
+send u t "" green
+then fill T 3/4
+set T "90 s"
+
+> The old pods have up to 90 s to finish their open requests. Then they stop.
+quote terminationGracePeriodSeconds: 90
+set c "open requests finish"
+send u p "" blue
+send u q "" blue
+then send p u "done" green
+send q u "done" green
+then fill T 1/4
+set T "30 s"
+then dim p+q
+
+> At zero the node goes. It is empty, and no request was dropped.
+quote no dropped requests
+fill T 0/1
+set T "0 s"
+then dim A
+set c "the node left empty"
+set o "before: pods and requests lost"

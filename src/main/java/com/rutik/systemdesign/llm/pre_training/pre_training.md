@@ -452,6 +452,8 @@ The Pile (EleutherAI):
 
 **Effective batch size and gradient accumulation**: no GPU can hold a 4M-token batch, so the batch is assembled in pieces and the gradients are summed before a single optimizer step:
 
+<!-- clip eight-micro-batches-then-one-step -->
+
 ```
   tokens_per_gpu_step = micro_batch_sequences x sequence_length
   effective_tokens    = tokens_per_gpu_step x num_gpus x grad_accum_steps

@@ -1,0 +1,72 @@
+# Speculation tree: a second branch survives a wrong first guess
+writer llm-z16
+page llm/inference_and_decoding/speculative_decoding.md
+example 1 5 8 words drawn in the chain and the tree
+example 2 words kept on the second branch
+stage 3.6 39 10
+k1 value 0.86,6.5 blue "of"
+k2 value 1.56,6.5 blue "France"
+k3 value 2.30,6.5 blue "is"
+k4 value 2.98,6.5 blue "Paris"
+k5 value 3.66,6.5 blue "."
+r value 2.30,5.0 grey hidden "start"
+t1 value 1.40,12.0 blue hidden "of"
+t2 value 3.10,12.0 teal hidden "in"
+t3 value 1.00,19.0 blue hidden "France"
+t4 value 1.90,19.0 blue hidden "the"
+t5 value 3.10,19.0 teal hidden "Europe"
+t6 value 1.00,26.0 blue hidden "is"
+t7 value 1.90,26.0 blue hidden "lies"
+t8 value 1.00,33.0 blue hidden "Paris"
+G server 3.50,29.5 purple h=34 "big model" ""
+n text 2.30,35.5 ""
+pw bar 2.40,38.0 purple w=160 0 "one pass" ""
+
+> A small model guesses 5 words in a row. The big model checks them in one pass.
+quote Linear K-token speculation verifies ONE chain
+send G k1+k2+k3+k4+k5 ""
+then fill pw 1
+
+> The first word is wrong. All that hang on it fall too.
+quote discard x_i and all subsequent draft tokens
+paint k1 red
+then paint k2+k3+k4+k5 red
+then dim k1+k2+k3+k4+k5
+set n "the pass adds only 1 word, the big model's"
+
+> Start again. Now it guesses a tree: two first words, each with followers.
+quote Tree speculation verifies MULTIPLE chains in ONE pass
+set n ""
+fill pw 0
+hide k1+k2+k3+k4+k5
+show r
+then show t1+t2
+link r t1
+link r t2
+then show t3+t4+t5
+link t1 t3
+link t1 t4
+link t2 t5
+then show t6+t7
+link t3 t6
+link t4 t7
+then show t8
+link t6 t8
+
+> The big model checks all 8 in one pass. Each word sees only its own branch.
+quote each node attends only
+then fill pw 1
+then paint t1+t2+t3+t4+t5+t6+t7+t8 purple
+
+> Here the first branch fails at once, and all of it falls.
+quote Accept the LONGEST valid
+paint t1 red
+then paint t3+t4+t6+t7+t8 red
+then dim t1+t3+t4+t6+t7+t8
+
+> The second branch is right. Its words stay, and the text goes on from there.
+quote path from root
+paint t2 green
+then paint t5 green
+set n "2 draft words kept, the chain kept none"
+paint n green

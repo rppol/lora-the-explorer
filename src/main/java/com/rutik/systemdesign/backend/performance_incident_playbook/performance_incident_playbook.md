@@ -286,6 +286,8 @@ echo "captured to $OUT - now mitigate"
 
 Everything in that script is **perishable**. A rollback restarts the JVM and the thread dump is gone. Killing the blocking session empties `pg_stat_activity`. Scaling out changes the pool statistics. Post-incident, the difference between "root cause: lock contention on `inventory`, supported by sampled sessions on `wait_event_type = Lock`" and "root cause: unknown, rolled back the flag" is usually these twelve seconds.
 
+<!-- clip facts-gone-with-the-restart -->
+
 ### 6.3 Walking the triage tree
 
 Each rung, with the concrete query and what a negative result eliminates.

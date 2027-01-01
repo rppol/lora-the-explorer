@@ -1,0 +1,77 @@
+# Meeting clash check: one look at the last start is enough
+writer lld-z6
+page lld/system_design_problems/MeetingScheduler.md
+stage 3.6 27 10
+h text 2.3,2.7 "one room, meetings that never overlap"
+a bar 1.02,14.5 blue w=32 1 "" ""
+b bar 1.5,14.5 blue w=32 1 "" ""
+c bar 2.06,14.5 blue w=48 1 "" ""
+c2 bar 2.42,14.5 red w=40 1 hidden "" ""
+d bar 3.1,14.5 blue w=32 1 "" ""
+e bar 3.58,14.5 blue w=32 1 "" ""
+ta text 0.9,16.7 "8:00"
+tb text 1.38,16.7 "9:30"
+tc text 1.86,16.7 "11:00"
+td text 2.98,16.7 "14:30"
+te text 3.46,16.7 "16:00"
+end text 1.84,12.1 ""
+nw bar 2.62,8.5 gold w=32 1 "" ""
+nt text 2.62,6.3 "new: 13:00-14:00"
+m mark 1.02,17.1 orange hidden ""
+n text 2.3,24.5 ""
+example 8 9 30 11 12 14 16 meeting times chosen for this one example
+example 13 00 14 the new meeting, from 13 to 14
+example 12 30 the end of the third meeting
+
+> A room has five meetings that never overlap. A new one wants 13:00 to 14:00.
+quote intervals in one calendar never overlap
+
+> The slow way looks at every meeting in turn: five looks.
+quote O(log n), no scan
+example 5 looks, one for each meeting
+show m
+then move m 1.5,17.1
+then move m 2.22,17.1
+then move m 3.1,17.1
+then move m 3.58,17.1
+then set n "5 looks"
+
+> Start again. Jump to 14:00, the new end, and go left to the last meeting start.
+quote one `TreeMap.lowerEntry(slot.end)` lookup
+set n ""
+move m 2.78,17.1
+then move m 1.86,17.1
+then paint c gold
+
+> Only this one is checked. It ends at 12:30, before the new start: no clash.
+quote If `M` ends at or before the new slot's start, they all do
+set end "ends 12:30"
+then move nw 2.62,14.5
+move nt 2.82,12.9
+then paint nw green
+paint nt green
+set n "1 look: free"
+
+> All that start earlier end even sooner, so none of them needs a look.
+quote Every other meeting that starts before the new slot's end ends no later than `M` does
+dim a+b
+
+> Another day that meeting runs until 13:30. The same one look finds the clash.
+quote If `M` ends at or before the new slot's start, they all do, and nothing overlaps
+example 1 look, the single meeting that is checked
+example 13 30 a later end for the third meeting
+show a+b
+move nw 2.62,8.5
+move nt 2.62,6.3
+paint nw gold
+paint nt grey
+set end ""
+set n ""
+then show c2 from c
+set end "ends 13:30"
+then move nw 2.62,13.1
+move nt 2.82,11.3
+then paint c red
+paint nw red
+set n "1 look: clash, refused"
+paint n red

@@ -1,0 +1,67 @@
+# Why is the namespace stuck in Terminating?
+writer devops-z8
+page devops/kubernetes_architecture/kubernetes_architecture.md
+stage 3.6 4.5 100
+U user 0.85,0.9 blue h=34 "you"
+K gear 1.0,2.15 blue h=44 "controller" "of namespaces"
+G1 server 3.4,0.95 grey h=40 "core group"
+G2 server 3.4,2.15 grey h=40 "apps group"
+G3 server 3.4,3.35 grey h=40 "metrics group" "metrics-server"
+N cells 1.4,3.4 purple "ConfigMap Deployment" side=78 tall=28 below "namespace shop"
+st text 1.4,4.05 ""
+lg text 2.3,4.28 "green: answers. red: dead. purple: in the namespace"
+o1 text 2.3,4.54 ""
+
+> You delete a namespace. A controller must first find all that lives in it.
+quote the namespace controller must list every API group to find what to delete
+send U K "delete" blue
+then set st "Terminating"
+
+> It asks an API group what it has there, and deletes what the answer names.
+quote the namespace controller must list every API group to find what to delete
+send K G1 "what?" blue
+then send G1 K "ConfigMap" green
+then send K N[0] "delete" blue
+then set N[0] ""
+paint N[0] grey
+
+> The next group answers too, and its object is deleted.
+quote list every API group
+send K G2 "what?" blue
+then send G2 K "Deployment" green
+then send K N[1] "delete" blue
+then set N[1] ""
+paint N[1] grey
+
+> The metrics group is dead. The question to it gets no answer.
+quote Its API group returns errors while the core API keeps working
+fail G3
+set G3 "dead"
+then send K G3 "what?" blue wait
+
+> The controller cannot know what is left there, so it keeps asking.
+quote and one group does not answer
+send K G3 "what?" blue wait
+then send K G3 "what?" blue wait
+
+> All else is gone, yet the namespace stays in Terminating.
+quote Namespace deletion hangs in `Terminating`
+send K U "not yet" orange
+then paint st orange
+set o1 "one dead API group holds the whole delete"
+
+> Repair the metrics server, or remove its entry if you no longer use it.
+quote kubectl get apiservices | grep False
+set o1 ""
+send U G3 "repair" green
+then heal G3 green
+set G3 "running"
+
+> It asks again and hears that nothing is there. Now the namespace goes.
+quote the namespace controller must list every API group
+send K G3 "what?" blue
+then send G3 K "nothing" green
+then dim N
+set st "deleted"
+paint st green
+set o1 "one dead API group can block any namespace delete"

@@ -1,0 +1,71 @@
+# Webhook replay: a valid signature says not when
+writer fastapi-z3
+page fastapi/http_clients_and_external_apis/http_clients_and_external_apis.md
+stage 3.6 44 10
+p server 0.95,10 blue h=30 "payments" "has the secret"
+s server 3.65,10 purple h=30 "shop" "has the secret"
+x user 2.3,25 orange h=28 "attacker"
+mt text 2.3,1.5 "signed text: body"
+M cells 2.3,4 grey "_" side=170 tall=22
+ck text 3.35,19.5 ""
+T text 2.3,33 ""
+c text 3.2,25 "paid orders: 0"
+n text 2.3,39 ""
+example 0 1 2 3 4 the count of orders the shop takes
+example 400 the status of a refused webhook
+
+> The payment service sends "order paid", signed. The shop checks it: fits.
+quote verifying signature but not checking timestamp
+send p s "order paid" blue
+then set M[0] "order paid + sig"
+set ck "sig fits"
+then set c "paid orders: 1"
+
+> An attacker has a copy. Change it, and the signature no longer fits.
+quote An attacker who captures a valid webhook
+set ck ""
+send p x "copy" orange
+then send x s "changed" red
+then set ck "sig wrong"
+paint x red
+
+> He need not change it. An hour later the same copy still fits.
+quote can replay it indefinitely
+set ck ""
+paint x orange
+set T "one hour later"
+then send x s "same copy" orange
+then set ck "sig fits"
+set c "paid orders: 2"
+
+> He sends it again and again, and the shop takes each one as real.
+quote replay it indefinitely
+send x s "same copy" orange
+then set c "paid orders: 3"
+then send x s "same copy" orange
+then set c "paid orders: 4"
+paint s red
+
+> Start again. The time of sending is now inside the signed text.
+quote payload = f"{timestamp}.".encode() + body
+set T ""
+set ck ""
+set c "paid orders: 0"
+set M[0] ""
+paint s purple
+set mt "signed text: time + body"
+then send p s "paid, t=noon" blue
+then set M[0] "noon + order paid"
+set c "paid orders: 1"
+
+> An hour later the copy is older than 5 minutes: refused. A new t breaks the sig.
+quote reject events older than 5 minutes (300 seconds)
+set T "an hour after noon, limit: 300 s"
+then send x s "t=noon" orange
+then set ck "too old"
+send s x "400" red
+then send x s "new t" orange
+then set ck "sig wrong"
+send s x "400" red
+then set T "old t: too old. New t: sig wrong"
+set n "a signature proves who, the time proves when"

@@ -1,0 +1,76 @@
+# Prometheus and pushed samples: the late value is refused
+writer devops-z11
+page devops/observability_metrics_prometheus/observability_metrics_prometheus.md
+example 10 00 01 02 03 04 09 20 clock times in this drawing
+stage 3.6 41 10
+S server 2.3,5.0 blue h=34 "scraper" ""
+A server 0.9,5.0 teal hidden h=34 "collector A" ""
+B server 3.7,5.0 purple hidden h=34 "collector B" ""
+P text 2.3,33.0 "Prometheus, no late window"
+p0 text 1.06,20.4 ""
+p1 text 1.68,20.4 ""
+p2 text 2.3,20.4 ""
+p3 text 2.92,20.4 ""
+p4 text 3.54,20.4 ""
+r cells 2.3,23.0 grey "_ _ _ _ _" side=60 tall=36 below "one series, in time order"
+x value 2.92,30.0 red hidden "10:03"
+y value 1.06,30.0 red hidden "09:20"
+n text 2.3,36.0 ""
+m text 2.3,39.0 ""
+
+> One scraper brings the values in order. Each one goes to the end of the row.
+quote one scraper, one clock, monotonically increasing timestamps
+send S p0 "10:00" blue
+then set r[0] "10:00"
+paint r[0] green
+then send S p1 "10:01" blue
+then set r[1] "10:01"
+paint r[1] green
+then send S p2 "10:02" blue
+then set r[2] "10:02"
+paint r[2] green
+
+> Now two collectors push instead. Each one batches and retries on its own.
+quote several Collector replicas batch and retry independently
+hide S
+show A+B
+
+> Collector B is fast and brings 10:04. It goes to the end of the row.
+quote samples for the same series arrive out of sequence
+send B p4 "10:04" purple
+then set r[4] "10:04"
+paint r[4] green
+
+> A had to try again and brings 10:03 now. The row is past it: refused.
+quote Prometheus's TSDB rejects them by default
+send A p3 "10:03" teal
+then show x from p3
+paint r[3] red
+set n "refused: the graph has a hole at 10:03"
+paint n red
+
+> Start again with a window of 30 minutes for late values.
+quote out_of_order_time_window: 30m
+hide x
+set n ""
+set r[4] ""
+paint r[3..4] grey
+set P "Prometheus, window 30 min"
+
+> 10:04 comes first, then 10:03. It is inside the window and fills its place.
+quote makes those samples land instead of
+send B p4 "10:04" purple
+then set r[4] "10:04"
+paint r[4] green
+then send A p3 "10:03" teal
+then set r[3] "10:03"
+paint r[3] green
+
+> A value older than the window, 09:20 here, is still refused.
+quote Setting a window (30 minutes covers most Collector retry behaviour)
+send A p0 "09:20" teal
+then show y from p0
+set m "older than 30 min: refused"
+paint m red
+then set n "late is fine, but only inside the window"
+paint n green

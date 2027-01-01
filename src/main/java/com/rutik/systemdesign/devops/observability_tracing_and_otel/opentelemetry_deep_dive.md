@@ -446,6 +446,8 @@ Four things about this pipeline surprise people:
 - **`BatchSpanProcessor`'s queue is bounded and drops on overflow** (Java default: 2,048 spans, scheduled delay 5s, max export batch 512, export timeout 30s). Dropping is correct. The counter to alarm on is `otel.sdk.span.processor.spans` with `error.type` set — a nonzero rate means your export path is slower than your span production and no amount of backend capacity will fix it.
 - **`SimpleSpanProcessor` exports on the thread that called `end()`.** It is in every quick-start tutorial and belongs in none of them: one slow export becomes one slow request.
 
+<!-- clip dropped-span-still-passes-the-id -->
+
 ### 6.3 The Span, field by field
 
 An OTLP `Span` message is the following, and the field list is worth memorising because every one of them is a query dimension in some backend:
@@ -704,6 +706,8 @@ The global propagator is composite and configurable with `OTEL_PROPAGATORS`, def
 - The leftmost member is the most recent writer; a system that mutates its own entry moves it to the front.
 
 OTel's consistent probability sampling lives in this header under the `ot` key (`ot=th:8;rv:abcdef01234567`), which is why an intermediary that strips or truncates `tracestate` silently downgrades your sampling from consistent to independent. That is a real risk: some CDNs, WAFs and API gateways drop unknown headers by default. Verify `tracestate` survives every hop, not just `traceparent`.
+
+<!-- clip stripped-tracestate-loses-the-threshold -->
 
 ### 6.16 Baggage, and why it is a footgun
 

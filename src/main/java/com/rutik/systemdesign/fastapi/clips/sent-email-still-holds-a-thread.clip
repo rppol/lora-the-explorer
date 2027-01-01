@@ -1,0 +1,67 @@
+# BackgroundTasks: the mail still holds a thread
+writer fastapi-z3
+page fastapi/routing_and_request_handling/routing_and_request_handling.md
+stage 3.6 44 10
+u user 0.95,6 blue h=28 "shoppers"
+app server 2.3,6 purple h=30 "app"
+l user 3.65,6 teal h=28 "list page"
+T cells 2.3,29 grey "_ _ _ _ _ _ _ _" side=34 tall=34 below "40 threads, each box = 5"
+q cells 0.95,11.5 gold hidden "_" side=80 tall=24
+wk gear 0.95,20 green h=24 beside hidden "worker"
+n text 2.3,41 ""
+example 5 8 threads in one box and the boxes
+example 1 one order and one mail
+
+> A shopper orders. The answer leaves at once, the mail is sent afterwards.
+quote after the response is sent, so the event loop stays free
+send u app "order" blue
+then send app u "ok" green
+
+> The mail takes one of the 40 threads for 500 ms. Nobody notices.
+quote It does hold one of the 40 anyio
+quote thread tokens for 500 ms
+send app T[0] "1 mail" orange
+then set T[0] "1"
+paint T[0] orange
+
+> 40 orders come in a burst. 40 answers go out fast, and 40 mails take all.
+quote a burst of 40 slow sends stalls
+send u app "40 orders" blue
+then send app u "40 ok" green
+set T[0] ""
+paint T[0] grey
+then send app T "40 mails" orange
+then set T[0..7] "5"
+paint T[0..7] orange
+set n "all 40 threads hold a mail"
+
+> A list page needs a thread too. None is free, so it waits.
+quote sync routes share that pool
+set n ""
+send l app "list?" teal
+then send app T[7] "needs one" teal
+then paint l red
+then set n "the list page waits for a mail to end"
+
+> Start again. Mails go into a queue, and a separate worker sends them.
+quote For SMTP at that latency, offload to Celery/ARQ
+set n ""
+paint l teal
+set T[0..7] ""
+paint T[0..7] grey
+show q+wk
+then send u app "40 orders" blue
+then send app u "40 ok" green
+send app q "40 mails" gold
+then set q[0] "40 mails"
+paint q[0] gold
+then send q[0] wk "" gold
+
+> The threads stay free, and the list page is answered at once.
+quote offload to Celery/ARQ
+send l app "list?" teal
+then send app T[7] "thread" teal
+then set T[7] "1"
+paint T[7] teal
+then send app l "list" green
+then set n "before: 40 mails held all 40 threads"

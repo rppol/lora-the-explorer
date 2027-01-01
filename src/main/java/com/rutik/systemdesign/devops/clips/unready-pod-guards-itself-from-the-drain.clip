@@ -1,0 +1,53 @@
+# A broken pod that may not be removed
+writer devops-z10
+page devops/kubernetes_workloads_and_objects/kubernetes_workloads_and_objects.md
+stage 3.6 44 10
+d user 0.8,6 blue h=30 "drain"
+G cells 2.6,6 grey "healthy:1|needed:2" side=120 tall=26 below "budget (PDB)"
+p pod 1,22 green h=30 "pod 1" "node Y"
+q pod 2.3,22 red h=30 "pod 2" "node Y"
+r pod 3.6,22 red h=30 "pod 3" "node X"
+c text 2.3,32 ""
+o text 2.3,35 ""
+b text 2.3,37.5 ""
+lg text 0.6,40 left "green: healthy, red: crashing or refused"
+example 3 replicas, 2 crashing, 2 needed healthy
+example 1 2 3 names of the pods and the healthy count
+
+> 3 replicas, 2 must be healthy. Pods 2 and 3 crash all the time: only 1 is.
+quote already below its budget
+quote `CrashLoopBackOff`
+
+> Node X is to be emptied. The drain asks: may pod 3 go?
+quote `kubectl drain`
+send d G "evict 3?" blue
+
+> The budget counts healthy pods: 1 of 2 needed. No.
+quote refuses to evict such a Pod while the application is already below its budget
+paint G[0] red
+then send G d "no" red
+then set c "refused: below the budget"
+
+> It asks again and again. A pod that does no work holds the node.
+quote so one broken replica can hold the whole node
+send d G "evict 3?" blue
+then send G d "no" red
+then send d G "evict 3?" blue
+then send G d "no" red
+then set c "node X is stuck"
+
+> Start again with AlwaysAllow: a running pod that is not ready may always go.
+quote lets Running-but-unhealthy Pods be evicted regardless of the budget
+set c ""
+paint G[0] grey
+set o "unhealthyPodEvictionPolicy: AlwaysAllow"
+
+> The drain asks, and the answer is yes. Node X is empty.
+quote `unhealthyPodEvictionPolicy: AlwaysAllow`
+send d G "evict 3?" blue
+then send G d "yes" green
+then send d r "evict" blue
+then dim r
+then set c "AlwaysAllow: node X is empty"
+set b "before: a broken pod held node X"
+

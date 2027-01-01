@@ -1,0 +1,60 @@
+# Failover on every error triples bad requests
+writer fastapi-z1
+page fastapi/case_studies/design_llm_gateway_fastapi.md
+stage 3.6 5.4 100
+example 400 the status of a bad request
+example 5 stands for the server error codes
+example 1 2 3 the three providers and calls
+team user 0.9,0.9 grey h=34 "team" ""
+gw gear 0.9,2.6 blue h=38 "gateway" ""
+a server 3.5,1.1 green h=34 "A"
+b server 3.5,2.6 green h=34 "B"
+c server 3.5,4.1 green h=34 "C"
+m text 2.3,4.85 ""
+n text 2.3,5.25 ""
+
+> Provider A is down, so the gateway sends the request on to B. That is right.
+quote retried the next provider on **any** exception
+quote FAILOVER_STATUS = {429, 500, 502, 503, 504}
+fail a
+set a "down"
+then send gw a "call"
+then send a gw "503" red
+then send gw b "call"
+then send b gw "ok" green
+
+> A is back. A team sends a broken request, and A answers 400: cannot read it.
+quote During an outage a
+heal a green
+set a ""
+then send team gw "broken" orange
+then send gw a "broken" orange
+then send a gw "400" red
+then set n "400: the request itself is wrong"
+
+> The gateway takes that for a fault of A and sends the same to B and C.
+quote against all three providers
+send gw b "same" orange
+then send b gw "400" red
+then send gw c "same" orange
+then send c gw "400" red
+
+> One bad request made three calls. Many of them push providers to their limits.
+quote tripling the load on two healthy providers
+set m "1 request, 3 calls, 3 errors"
+
+> Start again. The gateway looks at the kind of error first.
+quote The fix is the
+set m ""
+set n "retry only on 429 and 5xx"
+then send team gw "broken" orange
+then send gw a "broken" orange
+then send a gw "400" red
+then set gw "reads 400"
+
+> A 400 goes straight back to the sender. Only provider errors move on.
+quote a 4xx that is not 429 fails identically everywhere
+send gw team "400" red
+then set gw ""
+set m "1 request, 1 call"
+set n "before: 3 calls. Retry on 429 and 5xx"

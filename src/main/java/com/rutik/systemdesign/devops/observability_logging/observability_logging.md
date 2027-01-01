@@ -381,6 +381,8 @@ you need every error line. That is the term working as designed: drop it and you
 sampling away one in ten stack traces, making the cheapest possible pipeline also useless for
 the debugging it exists to support.
 
+<!-- clip bad-incident-keeps-almost-every-line -->
+
 ---
 
 ## 7. Real-World Examples

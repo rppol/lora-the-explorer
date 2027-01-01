@@ -1,0 +1,64 @@
+# Speculative decoding: accept or correct gives the big model's shares
+writer llm-z16
+page llm/inference_and_decoding/speculative_decoding.md
+math 0.5 * 0.6 = 0.3
+math 0.2 + 0.1 = 0.3
+math 0.2 + 0.05 = 0.25
+math 0.1 + 0.05 = 0.15
+example 0 2 an empty tray and two of five tries
+example 3 5 three passes out of five, which is 60%
+stage 3.6 35 10
+h text 2.30,1.9 "top: what comes out. grey: big model"
+a bar 2.20,5.0 blue w=200 1 "of" "0.50"
+A bar 2.20,6.8 grey w=200 0.6 "" "0.30"
+b bar 2.20,10.5 blue w=200 0.4 "in" "0.20"
+B bar 2.20,12.3 grey w=200 0.6 "" "0.30"
+c bar 2.20,16.0 blue w=200 0.4 "at" "0.20"
+C bar 2.20,17.8 grey w=200 0.5 "" "0.25"
+d bar 2.20,21.5 blue w=200 0.2 "near" "0.10"
+D bar 2.20,23.3 grey w=200 0.3 "" "0.15"
+t bar 2.20,28.5 gold w=200 0 "tray" "0.00"
+n text 2.30,32.5 ""
+
+> The small model wants "of" too much: 0.50, where the big model wants 0.30.
+quote oversold `"of"` (0.50 vs the target's 0.30)
+paint a gold
+
+> "of" passes only 3 times in 5. The other 2 in 5 land in a tray.
+quote accept 60% of the time
+fill a 0.6
+set a "0.30"
+fill t 0.4
+set t "0.20"
+then paint a green
+
+> The other three words always pass, so they still come out too seldom.
+quote always accept
+paint b+c+d red
+set n "in, at and near are too low"
+paint n red
+
+> The tray is shared out only where something is missing, never back to "of".
+quote "of" can never be the correction
+set n ""
+paint n grey
+fill t 0.2
+set t "0.10"
+fill b 0.6
+set b "0.30"
+paint b green
+then fill t 0.1
+set t "0.05"
+fill c 0.5
+set c "0.25"
+paint c green
+then fill t 0
+set t "0.00"
+fill d 0.3
+set d "0.15"
+paint d green
+
+> Now all four bars match the big model. No error is left.
+quote makes the two paths sum back to `p`
+set n "accept + correct = exactly the big model"
+paint n green

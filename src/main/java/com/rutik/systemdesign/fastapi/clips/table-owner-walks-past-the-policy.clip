@@ -1,0 +1,108 @@
+# Row-level security: the table owner walks past it
+writer fastapi-z2
+page fastapi/case_studies/design_multi_tenant_saas_api.md
+stage 3.6 44 10
+T cells 2.3,5 grey "A B C A B C" side=46 tall=28 below "tasks table: rows of companies A, B, C"
+gt text 2.3,14 "policy: show only your company's rows"
+gate cells 2.3,18 gold "_" side=310 tall=30
+v1 value T[0] blue hidden "A"
+v2 value T[1] orange hidden "B"
+v3 value T[2] purple hidden "C"
+v4 value T[3] blue hidden "A"
+v5 value T[4] orange hidden "B"
+v6 value T[5] purple hidden "C"
+got text 0.65,34 left hidden "rows above: the answer"
+u user 2.3,37.5 blue h=28 "user of A" "plain login"
+app server 2.3,37.5 teal h=28 hidden "the app" "owner login"
+n text 2.3,43 ""
+example 3 100 rows of companies in this small table
+
+> The table holds every company's rows. A database policy hides the foreign ones.
+quote The application connects as the table owner, and RLS silently does nothing
+set n "this policy is called row-level security (RLS)"
+
+> A plain user of company A asks. The policy holds back all rows of B and C.
+quote Table owners normally bypass row security as well
+set n ""
+show got
+send u gate "my tasks?" blue
+then show v1+v2+v3+v4+v5+v6
+then move v1 1.2,18
+move v2 1.565,18
+move v3 2.055,18
+move v4 2.545,18
+move v5 3.035,18
+move v6 3.525,18
+then move v1 1.2,31
+move v4 2.545,31
+paint v2+v3+v5+v6 grey
+expect 2 v1+v4 blue
+
+> Now the app asks for company A. It logged in as the owner of the table.
+quote because the application role owns the tables
+hide v1+v2+v3+v4+v5+v6
+hide u
+show app
+then move v1 T[0]
+move v2 T[1]
+move v3 T[2]
+move v4 T[3]
+move v5 T[4]
+move v6 T[5]
+paint v2+v5 orange
+paint v3+v6 purple
+then send app gate "my tasks?" teal
+
+> The policy does not act for the owner. All rows come out, and no error shows.
+quote Table owners normally bypass row security as well
+set gt "policy: not applied to the table owner"
+paint gate grey
+then show v1+v2+v3+v4+v5+v6
+then move v1 1.2,18
+move v2 1.565,18
+move v3 2.055,18
+move v4 2.545,18
+move v5 3.035,18
+move v6 3.525,18
+then move v1 1.2,31
+move v2 1.565,31
+move v3 2.055,31
+move v4 2.545,31
+move v5 3.035,31
+move v6 3.525,31
+then set n "rows of B and C reach company A: no error"
+paint v2+v3+v5+v6 red
+
+> Start again. FORCE binds the owner too, and the app gets a login owning nothing.
+quote ALTER TABLE tasks FORCE ROW LEVEL SECURITY
+quote connect as a role that is neither owner nor BYPASSRLS
+hide v1+v2+v3+v4+v5+v6
+set n ""
+set gt "policy with FORCE: binds the owner too"
+paint gate gold
+name app "the app"
+set app "own login"
+then move v1 T[0]
+move v2 T[1]
+move v3 T[2]
+move v4 T[3]
+move v5 T[4]
+move v6 T[5]
+paint v2+v5 orange
+paint v3+v6 purple
+
+> The same question now brings the rows of company A only.
+quote assert that a row belonging to tenant B is invisible
+send app gate "my tasks?" teal
+then show v1+v2+v3+v4+v5+v6
+then move v1 1.2,18
+move v2 1.565,18
+move v3 2.055,18
+move v4 2.545,18
+move v5 3.035,18
+move v6 3.525,18
+then move v1 1.2,31
+move v4 2.545,31
+paint v2+v3+v5+v6 grey
+then set n "the app's login must not own the tables"
+expect 2 v1+v4 blue

@@ -1,0 +1,124 @@
+# Traceroute: each try gets one router further
+writer backend-z5
+page backend/osi_model_and_networking/osi_model_and_networking.md
+stage 3.6 33 10
+me laptop 0.8,11 blue h=28 "you"
+a server 1.4,11 teal h=26 "R1"
+b server 2,11 teal h=26 "R2"
+c server 2.6,11 teal h=26 "R3"
+d server 3.2,11 teal h=26 "R4"
+t server 3.8,11 purple h=26 "target"
+p value 0.8,3.5 blue hidden "TTL 1"
+q value 1.4,18 orange hidden "I am R1"
+lt text 2.3,23 "route found"
+L cells 2.3,27 grey "_ _ _ _ _" side=54 tall=24
+n text 2.3,31.5 ""
+example 1 2 3 4 5 the counters and routers of this example
+
+> Which routers are on the way? Your packet carries a counter, called TTL.
+quote Traceroute exploits TTL: sends packets with TTL=1, then TTL=2, etc.
+show p
+set n "every router takes one off the TTL"
+
+> With TTL 1, R1 counts to 0, drops the packet and tells you its address.
+quote when it reaches 0, sends ICMP TTL Exceeded back, revealing that router's IP
+set n ""
+move p 1.4,3.5
+then set p "TTL 0"
+paint p red
+then hide p
+show q
+then move q 0.8,18
+then hide q
+set L[0] "R1"
+
+> With TTL 2 the packet gets past R1, and R2 is the one that answers.
+quote sends packets with TTL=1, then TTL=2, etc.
+move p 0.8,3.5
+set p "TTL 2"
+paint p blue
+then show p
+then move p 1.4,3.5
+then set p "TTL 1"
+then move p 2,3.5
+then set p "TTL 0"
+paint p red
+then hide p
+move q 2,18
+set q "I am R2"
+then show q
+then move q 0.8,18
+then hide q
+set L[1] "R2"
+
+> R3 passes packets on but never answers: *** stands for three silent tries.
+quote Each router decrements TTL
+example 3 tries for each TTL, as traceroute does by default
+move p 0.8,3.5
+set p "TTL 3"
+paint p blue
+paint c grey
+then show p
+then move p 1.4,3.5
+then set p "TTL 2"
+then move p 2,3.5
+then set p "TTL 1"
+then move p 2.6,3.5
+then set p "TTL 0"
+paint p red
+then hide p
+then set L[2] "***"
+
+> TTL 4 passes the silent R3, and R4 answers.
+quote sends packets with TTL=1, then TTL=2, etc.
+move p 0.8,3.5
+set p "TTL 4"
+paint p blue
+then show p
+then move p 1.4,3.5
+then set p "TTL 3"
+then move p 2,3.5
+then set p "TTL 2"
+then move p 2.6,3.5
+then set p "TTL 1"
+then move p 3.2,3.5
+then set p "TTL 0"
+paint p red
+then hide p
+move q 3.2,18
+set q "I am R4"
+then show q
+then move q 0.8,18
+then hide q
+set L[3] "R4"
+
+> TTL 5 reaches the target, and the target answers.
+quote sends packets with TTL=1, then TTL=2, etc.
+move p 0.8,3.5
+set p "TTL 5"
+paint p blue
+then show p
+then move p 1.4,3.5
+then set p "TTL 4"
+then move p 2,3.5
+then set p "TTL 3"
+then move p 2.6,3.5
+then set p "TTL 2"
+then move p 3.2,3.5
+then set p "TTL 1"
+then move p 3.8,3.5
+then hide p
+move q 3.8,18
+set q "target"
+paint q green
+then show q
+then move q 0.8,18
+then hide q
+set L[4] "target"
+paint t green
+
+> Each TTL went one step further, so the answers in order are your route.
+quote Each router decrements TTL; when it reaches 0, sends ICMP TTL Exceeded back
+paint L[0..1] green
+paint L[3..4] green
+set n "*** = a router that stays silent"

@@ -1,0 +1,100 @@
+# The cost saver removes a busy training node
+writer devops-z10
+page devops/ml_platform_and_gpu_infrastructure/gpu_scheduling_and_inference_ops.md
+stage 3.6 44 10
+K gear 2.3,3.5 purple h=30 "Karpenter"
+N server 1.3,11 blue h=30 "node A"
+M server 3.3,11 blue h=30 "node B"
+A cells 1.3,18 teal "job:1GPU" side=90 tall=28
+B cells 3.3,18 grey "_" side=90 tall=28
+bl text 3.3,21 "1 GPU free"
+h text 2.3,33.5 "job of 6 h: hour 0"
+J cells 2.3,29 grey "_ _ _" side=60 tall=28 below "saved, each 2 h"
+m text 1.6,14.5 hidden "do-not-disrupt"
+c text 2.3,37 ""
+o text 2.3,40.5 ""
+example 6 2 the job of six hours with a save every two hours
+example 0 1 2 3 4 hours on the clock
+example 1 one GPU for the job and one free GPU in this example
+
+> A training job runs on node A. Node B has a GPU free.
+quote node running a multi-hour training job
+paint A teal
+set c "training job runs"
+
+> Every 2 hours the job saves its work.
+quote a 6-hour training job with checkpoints every 2 hours
+set c ""
+then set h "job of 6 h: hour 2"
+then send A J[0] "save" teal
+then set J[0] "0-2 h"
+paint J[0] teal
+
+> At hour 3, Karpenter asks: do node A's pods fit elsewhere? It skips CPU use.
+quote Karpenter does not measure how busy a node is
+set h "job of 6 h: hour 3"
+then send K B "fits?" purple
+then send B K "yes" green
+then set c "by requests: 1 GPU fits on B"
+
+> So the default policy removes node A, and the job restarts on node B.
+quote removes or replaces a node when its Pods
+set c ""
+send K N "remove" red
+then fail N
+send A B "restart" red
+then set A[0] ""
+paint A grey
+set B[0] "job:1GPU"
+paint B teal
+set bl "1 GPU"
+then set h "job of 6 h: back to hour 2"
+set c "the hour since the save is lost"
+
+> Start again, with do-not-disrupt on the training pod.
+quote Set `karpenter.sh/do-not-disrupt: "true"` on training Pods
+set c ""
+heal N blue
+set A[0] "job:1GPU"
+paint A teal
+set B[0] ""
+paint B grey
+set bl "1 GPU free"
+set J[0] ""
+paint J[0] grey
+set h "job of 6 h: hour 0"
+show m
+
+> At hour 2 the job saves again. At hour 3, Karpenter comes by.
+quote a 6-hour training job with checkpoints every 2 hours
+set h "job of 6 h: hour 2"
+then send A J[0] "save" teal
+then set J[0] "0-2 h"
+paint J[0] teal
+then set h "job of 6 h: hour 3"
+
+> It sees the mark and leaves node A alone.
+quote annotate training Pods `karpenter.sh/do-not-disrupt: "true"` so consolidation skips them
+send K N "remove?" purple
+then send N K "marked" gold
+
+> The job runs on, saves at hour 4 and at hour 6, and ends.
+quote a 6-hour training job with checkpoints every 2 hours
+set h "job of 6 h: hour 4"
+then send A J[1] "save" teal
+then set J[1] "2-4 h"
+paint J[1] teal
+then set h "job of 6 h: hour 6"
+then send A J[2] "save" teal
+then set J[2] "4-6 h"
+paint J[2] teal
+
+> Now node A is empty, and it can go.
+quote set the training NodePool to `consolidationPolicy: WhenEmpty` so it only reclaims genuinely idle nodes
+set A[0] ""
+paint A grey
+hide m
+send K N "remove" green
+then dim N+A
+then set c "with do-not-disrupt: nothing lost"
+set o "before: moved at hour 3, 1 h lost"

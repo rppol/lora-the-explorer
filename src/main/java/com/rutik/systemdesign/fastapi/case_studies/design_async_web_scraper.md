@@ -259,6 +259,8 @@ class DomainRateLimiter:
 
 Two separate controls, and they are separate on purpose. The `asyncio.Semaphore(5)` caps how many requests are *open at once* against one host; the `_min_interval` sleep caps how *often* a new one starts, at one per 200 ms.
 
+<!-- clip all-five-read-the-same-last-time -->
+
 The reason `slot()` is a context manager rather than an `acquire()` call is the whole point. If the semaphore is released as soon as the pacing sleep finishes — which is what an `async with sem:` block that returns before the fetch does — it caps nothing at all, because the fetch it is supposed to be limiting has not started yet. Concurrency then settles at `fetch_latency / _min_interval`: at this system's own upper-bound fetch latency of 2 s and 200 ms pacing, that is **10** simultaneous connections to a host advertised as capped at 5. Hold the slot across the fetch and the cap is real.
 
 <!-- clip slot-freed-before-the-fetch-starts -->

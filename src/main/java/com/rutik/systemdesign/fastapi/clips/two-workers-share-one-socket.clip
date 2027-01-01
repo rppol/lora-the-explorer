@@ -1,0 +1,60 @@
+# preload_app: two workers talk on one database line
+writer fastapi-z3
+page fastapi/production_deployment_and_scaling/production_deployment_and_scaling.md
+stage 3.6 44 10
+M server 2.3,5 purple h=30 "main process" "loads the app"
+so value 2.3,21 grey hidden "one socket"
+w1 gear 0.95,21 blue h=30 hidden "worker 1" ""
+w2 gear 3.65,21 orange h=30 hidden "worker 2" ""
+db database 2.3,35 teal h=34 "database"
+n text 2.3,42 ""
+example 1 2 the two workers
+example 7 9 the users of this example
+
+> The main process loads the app and uses one database line, which stays open.
+quote When preload_app=True, this runs in the master Gunicorn process
+show so
+then link M so
+then link so db
+
+> It copies itself into two workers. Both copies hold the same line.
+quote After fork(), all workers share the same file descriptor
+show w1+w2
+then link w1 so
+link w2 so
+
+> Worker 1 asks for user 7, worker 2 for user 9, into the same line.
+quote Multiple workers writing to the same socket causes corrupted responses
+send w1 so "user 7?" blue
+send w2 so "user 9?" orange
+then send so db "7? 9?" grey
+
+> The answers come back on it. Who reads first takes what is there: wrong rows.
+quote Multiple workers writing to the same socket causes corrupted responses
+send db so "7, 9" teal
+then send so w2 "user 7" blue
+then send so w1 "user 9" orange
+then paint w1+w2 red
+set n "each got the other one's user"
+
+> Start again. The main process opens nothing before it copies itself.
+quote open connections inside lifespan, after fork
+set n ""
+unlink M so
+unlink so db
+unlink w1 so
+unlink w2 so
+hide so
+paint w1 blue
+paint w2 orange
+
+> Each worker opens its own line after the copy. Each answer finds its asker.
+quote This runs AFTER fork in each worker's event loop: safe
+link w1 db
+link w2 db
+then send w1 db "user 7?" blue
+send w2 db "user 9?" orange
+then send db w1 "user 7" blue
+send db w2 "user 9" orange
+then paint w1+w2 green
+set n "open after fork: one line per worker"

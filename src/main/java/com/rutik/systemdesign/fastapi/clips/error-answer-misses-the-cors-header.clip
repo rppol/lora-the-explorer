@@ -1,0 +1,55 @@
+# CORS: an error made outside the layer gets no stamp
+writer fastapi-z3
+page fastapi/middleware_and_lifecycle/middleware_and_lifecycle.md
+stage 3.6 44 10
+br laptop 0.9,9 blue h=34 "browser" ""
+lg gear 2.2,9 orange h=30 "login" "check"
+cr gear 2.95,9 green h=30 "CORS" "layer"
+ap server 3.75,9 purple h=30 "app"
+cr2 gear 2.2,27 green h=30 hidden "CORS" "outermost"
+lg2 gear 2.95,27 orange h=30 hidden "login" "check"
+br2 laptop 0.9,27 blue h=34 hidden "browser" ""
+ap2 server 3.75,27 purple h=30 hidden "app"
+see text 2.3,17 ""
+n text 2.3,37 ""
+m text 2.3,41 ""
+example 200 the status of a good answer
+
+> Layers wrap the app. On its way out an answer gets the CORS stamp: readable.
+quote Register CORSMiddleware last
+send br lg "GET" blue
+then send lg cr "GET" blue
+then send cr ap "GET" blue
+then send ap cr "200" blue
+then send cr lg "stamp" green
+then send lg br "stamp" green
+then set see "browser: may read it"
+
+> Without a login, the outer check answers 401 at once. It skips the CORS layer.
+quote If CORSMiddleware is not the outermost layer
+set see ""
+send br lg "no login" blue
+then send lg br "401" red
+set m "no stamp: the CORS layer never saw it"
+
+> The browser hides the answer and reports a CORS error, not the 401.
+quote causing the browser to report a CORS
+then paint br red
+then set see "browser shows: CORS error"
+set m "the developer looks at the wrong place"
+
+> Start again with the CORS layer outermost.
+quote Register CORSMiddleware last (outermost)
+set see ""
+set m "before: the 401 passed no CORS layer"
+hide br+lg+cr+ap
+show br2+cr2+lg2+ap2
+
+> Now the 401 walks out through it, gets its stamp, and the page can read it.
+quote an error response from
+example 401 the login check as the inner middleware that answers
+send br2 cr2 "no login" blue
+then send cr2 lg2 "no login" blue
+then send lg2 cr2 "401" red
+then send cr2 br2 "401 + stamp" green
+then set n "browser shows: 401, please log in"

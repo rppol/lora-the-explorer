@@ -1,0 +1,95 @@
+# Slow, but nothing was killed
+writer devops-z10
+page devops/linux_and_os_fundamentals/linux_and_os_fundamentals.md
+stage 3.6 48 10
+h text 2.3,2.5 "memory limit 1 Gi, each box 0.1 Gi"
+M cells 2.3,8 blue "a b c d e f g h i j _" side=27 tall=30 below "in memory"
+s0 text 0.75,10.5 ""
+s1 text 1.06,10.5 ""
+s2 text 1.37,10.5 ""
+s3 text 1.68,10.5 ""
+s4 text 3.85,10.5 ""
+D cells 2.3,18 grey "_" side=40 tall=30 below "on disk"
+P bar 2.3,28 orange w=180 0/100 "PSI some" "0%"
+k value 1.2,34 gold "killed: 0"
+l value 3.3,34 grey "slowest: 1x"
+c text 2.3,40 ""
+o text 2.3,43 ""
+lg text 0.6,46 left "orange: waiting for the disk, or slowed by it"
+example 11 the working set in boxes of 0.1 Gi
+example 2 the p99 latency doubled on the page
+example 10 boxes fit the limit of 1 Gi
+example 0.1 size of one box
+example 1.2 the raised limit
+example 23 the some avg10 value of the page
+math 11 * 0.1 = 1.1
+
+> A container has a 1 Gi limit. Its pages fit.
+quote `memory.max` at 1 Gi
+hide M[10]
+set c "10 boxes fit"
+
+> The program needs 1.1 Gi in turn. One page goes out to make room.
+quote working set is 1.1 Gi
+set c "11th page wanted"
+send s0 D[0] "" teal
+then set D[0] "a"
+set M[0] "k"
+
+> Soon it needs page a again. It waits for the disk, and page b goes out.
+quote some task waited 2.3 s on page reclaim and refaults
+set c "program waits for page a"
+paint c orange
+send s1 D[0] "" teal
+then set D[0] "b"
+fill P 5/100
+count P 0..5 "#%"
+then send D[0] s1 "" orange
+then set M[1] "a"
+paint M[1] orange
+set c ""
+paint c grey
+
+> Pages go round. PSI, the share of time a task waits, climbs to 23%.
+quote `some avg10=23.00`
+send s2 D[0] "" teal
+then send D[0] s2 "" orange
+then set D[0] "c"
+set M[2] "b"
+paint M[2] orange
+fill P 10/100
+count P 5..10 "#%"
+then send s3 D[0] "" teal
+then send D[0] s3 "" orange
+then set D[0] "d"
+set M[3] "c"
+paint M[3] orange
+fill P 23/100
+count P 10..23 "#%"
+
+> No kill, CPU looks normal, yet the slowest answers take twice as long.
+quote `memory.events` shows `oom_kill 0`, CPU utilization looks normal, and p99 latency has doubled
+set l "slowest: 2x"
+paint l orange
+set c "no kill, but slow"
+
+> If it lasts, an alert on the 5-minute mean rings, before any kill.
+quote rate(container_pressure_memory_waiting_seconds_total{container="api"}[5m]) > 0.10
+set c "alert: 5-minute mean above 10%"
+
+> Raise the limit. All pages fit, and the meter falls.
+quote Only PSI shows that the limit is already costing time
+set h "memory limit 1.2 Gi, each box 0.1 Gi"
+set c ""
+show M[10]
+then send D[0] s4 "" blue
+then set M[10] "d"
+set D[0] ""
+paint M[1..3] blue
+then fill P 0/100
+then set P "0%"
+paint P orange
+set l "slowest: 1x"
+paint l grey
+then set c "no waiting"
+set o "before: 23% pressure, slowest answers doubled"

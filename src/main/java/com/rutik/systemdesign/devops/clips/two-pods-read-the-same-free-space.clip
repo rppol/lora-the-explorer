@@ -1,0 +1,70 @@
+# Two pods read the same free space
+writer devops-z10
+page devops/kubernetes_storage_and_state/kubernetes_storage_and_state.md
+stage 3.6 44 10
+pb text 2.3,1.5 "published board"
+S gear 0.9,4 purple h=30 "scheduler"
+v value 2.3,4 gold "B: 120 Gi"
+x pod 1,14 blue h=30 "pod 2"
+y pod 3.4,14 teal h=30 "pod 3"
+D cells 1.5,25 grey "_ _ _ _ _ _" side=28 tall=30 below "disk of node B"
+a text 3.4,28.3 "node A"
+af value 3.4,25 grey "200 Gi free"
+c text 2.3,33 ""
+o text 2.3,36 ""
+lg text 0.6,40 left "each box of node B: 20 Gi"
+example 2 3 numbers of the two pods
+example 6 boxes of 20 Gi each
+example 200 300 node A after the first pod took 100 Gi of 300
+math 6 * 20 = 120
+math 300 - 100 = 200
+
+> Node B has 120 Gi free, and the published board says 120 Gi.
+quote free capacity and maximum volume size start at the same value on each node: A = 300 Gi, B = 120 Gi, C = 80 Gi
+send D v "120 free" gold
+
+> Pod 2 wants 100 Gi. The scheduler reads 120 and puts it on B.
+quote the published value for B is still 120 Gi
+send v S "120" gold
+then send S x "to B" blue
+then set c "pod 2 goes to B"
+
+> The disk of pod 2 is made. Only 20 Gi are left on B.
+quote the first CreateVolume succeeds, B has 20 Gi left
+set c ""
+paint D[0..4] blue
+set D[0..4] "p2"
+then set c "20 Gi left"
+
+> Pod 3 wants 100 Gi too. The board is old, still 120, so it goes to B as well.
+quote both pass the filter on B
+send v S "120" gold
+then send S y "to B" teal
+then set c "B has 20, the board says 120"
+
+> The disk of pod 3 does not fit, so making it fails.
+quote the second CreateVolume fails
+send y D[5] "100 Gi" teal
+then send D[5] y "no" red
+then set c "no room for 100 Gi"
+
+> Pod 3 is not stuck: the scheduler forgets node B and chooses again.
+quote the scheduler resets the node choice and tries again
+set c ""
+send y S "retry" purple
+then set c "node choice is reset"
+
+> Only now the board is updated: node B has 20 Gi.
+quote the published value for B is still 120 Gi
+send D v "20 free" gold
+then set v "B: 20 Gi"
+
+> Pod 3 goes to node A, which has room.
+quote cost: one failed provisioning call and a retry, not a stuck Pod
+send S y "to A" teal
+then set c ""
+then set af "100 Gi free"
+then set c "one failed call and a retry"
+set o "before: pod 3 chose B on old data"
+example 100 what is left on A after pod 3
+math 200 - 100 = 100

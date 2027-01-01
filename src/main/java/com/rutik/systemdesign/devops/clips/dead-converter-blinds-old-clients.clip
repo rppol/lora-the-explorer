@@ -1,0 +1,65 @@
+# The conversion webhook is down. Who goes blind?
+writer devops-z8
+page devops/kubernetes_operators_and_crds/kubernetes_operators_and_crds.md
+stage 3.6 4.4 100
+example 1 2 two copies of the converter in this drawing
+N laptop 0.85,1.1 blue h=38 "new client" "asks v2"
+O laptop 0.85,2.65 orange h=38 "old client" "asks v1"
+A server 2.2,1.85 grey h=46 "API server"
+S database 3.6,0.95 grey h=40 "store" "keeps v2"
+T gear 3.6,2.65 purple h=38 "converter" "a webhook"
+U gear 2.9,3.4 purple hidden h=38 "copy 2"
+lg text 2.3,4.15 "blue: v2. orange: v1. red: fails"
+o1 text 2.3,4.4 ""
+
+> Objects are stored as v2. A new client that asks v2 gets them straight.
+quote Requests, lists and watches in the storage version succeed without it.
+send N A "v2?" blue
+then send A S "read" blue
+then send S A "v2" blue
+then send A N "v2" blue
+
+> An old client asks v1, so the API server has the converter translate it.
+quote The API server needs the webhook only when the requested version differs from the stored encoding of an object.
+send O A "v1?" orange
+then send S A "v2" blue
+then send A T "v2" blue
+then send T A "v1" orange
+then send A O "v1" orange
+
+> The converter crashes.
+quote Your conversion webhook is down.
+fail T
+set T "dead"
+
+> The new client asks again, and it works as before.
+quote Requests, lists and watches in the storage version succeed without it.
+send N A "v2?" blue
+then send S A "v2" blue
+then send A N "v2" blue
+
+> The old client gets an error. It cannot list or watch at all.
+quote still uses `v1` cannot list or watch the resource
+send O A "v1?" orange
+then send A T "v2" blue
+then send A O "error" red
+then paint O red
+
+> One fix: run two copies. One dies, and the other one translates.
+quote Run the conversion webhook with two or more replicas
+paint O orange
+show U
+set U ""
+send O A "v1?" orange
+then send A U "v2" blue
+then send U A "v1" orange
+then send A O "v1" orange
+
+> Later, move old clients to v2. Then they do not need the converter at all.
+quote move clients to the storage version
+paint O blue
+set O "asks v2"
+then send O A "v2?" blue
+then send S A "v2" blue
+then send A O "v2" blue
+set o1 "only clients of other versions need the converter"

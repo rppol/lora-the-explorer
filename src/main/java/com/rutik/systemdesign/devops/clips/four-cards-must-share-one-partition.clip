@@ -1,0 +1,80 @@
+# Four cards are free. Why does the pod not start?
+writer devops-z9
+page devops/kubernetes_scheduling_and_autoscaling/device_scheduling_and_dra.md
+stage 3.6 4.25 100
+example 1 2 3 4 5 6 7 8 card numbers and the two jobs that already run in this drawing
+S gear 2.3,0.85 grey h=38 "scheduler"
+a cells 1.35,2.15 grey "1 2 3 4" side=34 tall=34 below "NVLink partition 1"
+b cells 3.25,2.15 grey "5 6 7 8" side=34 tall=34 below "NVLink partition 2"
+p2 text 3.25,1.88 ""
+J pod 2.3,3.2 blue h=38 "your job" "wants 4"
+D wrench 2.3,1.4 purple hidden h=34 "driver"
+rl text 2.3,3.88 ""
+lg text 2.3,4.08 "gold: other jobs. blue: yours. green: runs. red: fails"
+o1 text 2.3,4.34 ""
+
+> One node has 8 cards, in two NVLink partitions of 4 with fast links inside.
+quote A Pod that takes all eight GPUs of an eight-GPU node uses `partition8`.
+quote `partitionN` is the ID of the N-GPU NVSwitch partition that holds the card.
+expect 8 a+b grey
+
+> Other jobs already use 2 cards, both in partition 1.
+quote Without it the 4 GPUs can come from two NVLink partitions of the
+example 2 two cards that other jobs hold in this drawing
+paint a[0] gold
+paint a[1] gold
+
+> Your job asks for 4 cards with no more rules, and gets 2 from each group.
+quote Without it the 4 GPUs can come from two NVLink partitions of the
+send J S "4?" blue
+then send S a[2] "" blue
+send S a[3] "" blue
+send S b[0] "" blue
+send S b[1] "" blue
+then paint a[2] blue
+paint a[3] blue
+paint b[0] blue
+paint b[1] blue
+expect 2 b blue
+
+> The driver cannot join cards of two partitions, so the pod does not start.
+quote The driver then fails to prepare the claim, and the Pod
+show D
+then send D a[3] "join?" purple
+send D b[0] "join?" purple
+then fail J
+set J "no start"
+paint a[2] red
+paint a[3] red
+paint b[0] red
+paint b[1] red
+
+> Start again with a rule: all 4 cards must have the same partition value.
+quote All 4 devices must report the SAME value for this attribute.
+hide D
+heal J blue
+set J "wants 4"
+paint a[2] grey
+paint a[3] grey
+paint b[0] grey
+paint b[1] grey
+set rl "rule: same gpu.nvidia.com/partition4"
+
+> Partition 1 has only 2 free cards, so the scheduler passes it by.
+quote constraints:
+quote All 4 devices must report the SAME value for this attribute.
+send J S "4?" blue
+then send S a[2] "2 free" grey
+then send a[2] S "no" red
+
+> Partition 2 has 4 free cards. The job takes them, and the pod starts.
+quote A Pod that takes all eight GPUs of an eight-GPU node uses `partition8`.
+send S p2 "all 4" blue
+then paint b[0] blue
+paint b[1] blue
+paint b[2] blue
+paint b[3] blue
+then paint J green
+set J "starts"
+set o1 "ask for one partition, or the cards may be split"
+expect 4 b blue

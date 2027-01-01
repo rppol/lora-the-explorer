@@ -1,0 +1,77 @@
+# On-policy distillation: the teacher marks the student's own path
+writer llm-z16
+page llm/knowledge_distillation_and_model_merging/knowledge_distillation_and_model_merging.md
+example 1 2 3 4 5 steps of one answer, drawn as dots
+stage 3.6 35 10
+T server 0.90,4.5 purple h=34 "teacher" ""
+h text 2.70,4.5 "line: the teacher's text"
+p1 text 0.90,13.5 ""
+p2 text 1.60,13.5 ""
+p3 text 2.30,13.5 ""
+p4 text 3.00,13.5 ""
+p5 text 3.70,13.5 ""
+q3 text 2.30,18.5 ""
+q4 text 3.00,23.5 ""
+q5 text 3.70,28.5 ""
+s dot 0.90,13.5 gold
+lg text 2.30,34.0 "gold dot: the student"
+k text 1.90,26.0 ""
+n text 1.90,31.0 ""
+link p1 p2 "" blue
+link p2 p3 "" blue
+link p3 p4 "" blue
+link p4 p5 "" blue
+
+> A teacher model writes texts. The student learns to follow such a path.
+quote the student trains on sequences the teacher (or a dataset)
+move s 1.60,13.5
+then move s 2.30,13.5
+then move s 0.90,13.5
+
+> Writing alone, the student makes a small slip and leaves the path.
+quote the student conditions on its *own* earlier tokens
+move s 1.60,13.5
+then move s 2.30,18.5
+then paint s red
+
+> It never saw this place in training, and each step leads further away.
+quote puts it in a state the training data never showed it
+move s 3.00,23.5
+then move s 3.70,28.5
+set k "nothing taught it to recover"
+paint k red
+
+> Start again. The student writes its own text, slip and all.
+quote the student samples completions
+set k ""
+paint k grey
+move s 0.90,13.5
+paint s gold
+then move s 1.60,13.5 trail
+then move s 2.30,18.5 trail
+then move s 3.00,23.5 trail
+
+> The teacher scores each word of it: from here, go back this way.
+quote the teacher scores every token of those samples
+send T q3 "here" green
+then link q3 p4 "" green
+then send T q4 "here" green
+then link q4 p5 "" green
+
+> The student learns the way back from the places where its own slips lead.
+quote on the states the
+move s 0.90,13.5
+set k "training pulls it to the green ways"
+paint k green
+
+> Next time it slips again, and it finds the way back to the path.
+quote pulls the student toward the teacher
+set k ""
+move s 1.60,13.5
+then move s 2.30,18.5
+paint s red
+then move s 3.00,13.5
+paint s green
+then move s 3.70,13.5
+set n "learn on your own path, teacher marks it"
+paint n green

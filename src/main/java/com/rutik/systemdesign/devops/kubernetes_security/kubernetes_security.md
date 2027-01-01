@@ -337,9 +337,13 @@ plugins:
 
 Put a policy and its binding in the same file so they reload together. Use the manifest path for the few policies a compromised cluster-admin must not be able to switch off, such as a policy that blocks edits to the API-stored admission objects themselves; keep team-owned policies in the API, where `kubectl apply` and GitOps manage them.
 
+<!-- clip policy-deleted-still-enforced-from-file -->
+
 ### KMS v2 envelope encryption — why it replaced v1
 
 KMS v1 called out to the external KMS plugin on **every** Secret write to encrypt a fresh Data Encryption Key (DEK), and it needed a configurable DEK cache (`cacheSize`) to keep read latency and KMS API cost bounded. **KMS v2** removes that tradeoff structurally: it generates one 32-byte random **DEK seed** on API server startup, has the KMS encrypt it once, and does both again only when the KMS plugin reports the remote Key Encryption Key (KEK) has rotated — not on every write. Each individual write still gets its own unique derived key (via HKDF-Expand from that seed, keyed by a per-write random nonce), so no two Secrets ever share literal key material, but deriving a key from an in-memory seed is a cheap, deterministic, memoized CPU operation rather than a network call — which is also why KMS v2 has **no `cacheSize` knob**: there is nothing sized to tune, the seed just lives in memory until the next KEK rotation.
+
+<!-- clip kms-asked-once-not-per-write -->
 
 ```yaml
 apiVersion: apiserver.config.k8s.io/v1

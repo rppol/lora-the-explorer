@@ -447,6 +447,8 @@ Basic sends nothing encrypted on port 5985. Certificate auth takes the client ce
 
 **The double-hop problem.** NTLM, Basic and certificate sessions cannot authenticate from the target to a third machine. A task on `web01` that reads `\\fileserver\share` fails with access denied, although the same user can read the share from a desktop. Three fixes, in order of preference: Kerberos with delegation enabled on the account, `become` (runas) so the task runs with a local logon token, or a scheduled task. CredSSP also works but carries the credential risk above.
 
+<!-- clip login-stops-at-the-second-server -->
+
 **PowerShell DSC is the Windows-native declarative layer.** Windows PowerShell DSC (built into Windows PowerShell 5.1) uses the Local Configuration Manager (LCM), an agent that applies MOF documents and can pull them from a pull server, which makes it Puppet-shaped. Microsoft DSC v3 is a separate, cross-platform tool: the `dsc` CLI reads YAML or JSON configuration documents, has no LCM and no pull server, and can still run existing PowerShell DSC resources through adapters. v3.0.0 went GA on 2025-03-12, and v3.3.0 on 2026-09-17.
 
 ```yaml
@@ -532,6 +534,8 @@ The task adds one line to a clean file, and re-runs report changed=0. `lineinfil
 **Pitfall 2 — Mutable servers drift into snowflakes.** Years of one-off SSH fixes leave each host subtly unique; nobody can reproduce a server, and an outage is undebuggable. FIX: move to immutable infrastructure — bake the host with Packer (provisioned by your playbook), deploy via an auto-scaling group, and forbid SSH-and-edit; "fixes" become new images.
 
 **Pitfall 3 — `--check` lies for shell/command tasks.** A playbook reported "no changes" in check mode but broke production, because `command`/`shell` tasks can't be accurately simulated. FIX: prefer real modules over `shell`, mark unavoidable commands with `changed_when`/`check_mode`, and stage on a canary host before the whole fleet.
+
+<!-- clip check-mode-passes-and-the-run-breaks -->
 
 **Pitfall 4 — Plaintext secrets in playbooks/recipes committed to Git.** A database password sits in a `vars.yml` in the repo. FIX: use Ansible Vault for encryption at rest and, better, pull secrets at runtime from Vault/Secrets Manager via lookups (see [secrets_management](../secrets_management/secrets_management.md)) so the secret of record lives outside the CM repo.
 

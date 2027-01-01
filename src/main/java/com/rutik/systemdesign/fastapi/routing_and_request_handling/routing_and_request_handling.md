@@ -1461,3 +1461,5 @@ async def get_order(order_id: Annotated[int, Path(ge=1)]) -> OrderOut: ...
    after the response is sent, so the event loop stays free. It does hold one of the 40 anyio
    thread tokens for 500 ms, and sync routes share that pool, so a burst of 40 slow sends stalls
    every sync route. For SMTP at that latency, offload to Celery/ARQ.)
+
+<!-- clip sent-email-still-holds-a-thread -->

@@ -1,0 +1,67 @@
+# WebSocket auth: do not add the socket before the check
+writer fastapi-z2
+page fastapi/case_studies/design_realtime_chat_fastapi.md
+stage 3.6 46 10
+s user 0.95,6 orange h=28 "stranger" "got 0"
+b user 3.65,6 blue h=28 "Ben" "member"
+S server 2.3,16 purple h=30 "chat server"
+wl text 1.15,29.5 "waiting outside"
+W cells 0.95,25 grey "_" side=78 tall=28
+L cells 2.65,34 teal "Ben _ _" side=56 tall=28 below "room list: who gets messages"
+d user 3.65,23 green h=28 hidden "Dia" "a member"
+k text 2.3,40 ""
+n text 2.3,44 ""
+example 0 1 messages the stranger has received
+
+> A stranger opens a line to the chat. He has shown no proof of who he is.
+quote complete the WebSocket handshake unauthenticated
+send s S "open" orange
+
+> A single connect() accepts the line and puts it into the room list at once.
+quote a single `connect()` that accepts the handshake *and* inserts into the registry
+send S L[1] "add" teal
+then set L[1] "stranger"
+paint L[1] orange
+
+> While the server waits for proof, Ben writes. Every line in the list gets it.
+quote puts an unauthenticated socket into the room's broadcast set for the full length
+send b S "msg" blue
+then send S s "msg" blue
+send S b "msg" blue
+then set s "got 1"
+paint s red
+
+> No proof comes, and he is thrown out. But he has already read along.
+quote sends an error frame and closes the connection if auth fails or the timeout elapses
+send S s "closed" red
+set L[1] ""
+paint L[1] teal
+then set n "too late: 1 message has leaked"
+
+> Start again. Step one: accept the line. It waits outside the room list.
+quote the endpoint calls `websocket.accept()` itself
+set n "before: 1 message leaked"
+set s "got 0"
+paint s orange
+send s S "open" orange
+then send S W[0] "accept" orange
+then set W[0] "stranger"
+paint W[0] orange
+
+> Dia shows proof. Only after token and membership pass is she added.
+quote only calls `manager.register()` once membership has been proven
+show d
+then send d S "token" green
+then set k "server: token ok, member ok"
+then send S L[1] "add" teal
+then set L[1] "Dia"
+
+> Ben writes: members get it. The stranger gets nothing and is closed.
+quote verify the token, then verify `(user_id, room_id)` against the membership table
+set k ""
+send b S "msg" blue
+then send S b+d "msg" blue
+then send S s "closed" red
+set W[0] ""
+paint W[0] grey
+then set n "unchecked lines get 0 messages, before: 1"

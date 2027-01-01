@@ -1,0 +1,63 @@
+# Muon: one strong direction no longer rules the step
+writer llm-z15
+page llm/foundations_and_architecture/training_dynamics.md
+example 1 2 two directions drawn as an example
+stage 3.6 33 10
+h text 2.30,2.1 "one weight matrix, 2 directions (example)"
+o text 1.20,20.5 ""
+a text 3.50,20.5 ""
+b text 1.20,15.5 ""
+la text 2.30,20.5 ""
+lb text 1.20,9.5 ""
+na text 2.70,22.1 "direction 1"
+nb text 1.28,11.5 left "direction 2"
+r dot 1.20,20.5 gold hidden
+m dot 1.20,20.5 green hidden
+s text 2.30,24.5 ""
+v1 value 1.10,28.5 purple hidden "matrix"
+v2 value 2.30,28.5 grey hidden "embeddings"
+v3 value 3.35,28.5 grey hidden "norms"
+u text 1.10,32.3 ""
+w text 2.82,32.3 ""
+
+> One update of a weight matrix points several ways. Here, two of them.
+quote no single direction in the weight matrix is allowed to dominate a step
+link o a blue
+link o b blue
+set s "one arrow is long, one is short"
+
+> Taken as it is, the step goes almost all along the long one.
+quote treats every parameter as an independent scalar
+quote no single direction in the weight matrix is allowed to dominate a step
+show r
+then move r 3.50,17.3 trail
+then paint r red
+set s "the weights hardly move along direction 2"
+
+> Go back. Muon first levels the update: the long arrow shrinks, the short grows.
+quote orthogonalizes it with a few Newton-Schulz iterations
+hide r
+unlink o a
+unlink o b
+set s ""
+then link o la green
+link o lb green
+set na "direction 1"
+set s "same two ways, now about equally long"
+
+> Now the step moves the weights both ways alike.
+quote applies that orthogonalized matrix as the update
+show m
+then move m 2.30,9.5 trail
+then set s "no direction rules the step"
+paint s green
+
+> Only weight matrices get this. Embeddings and norms stay with AdamW.
+quote so the embedding table, the LM head, and every 1-D parameter
+show v1+v2+v3
+then move v1 1.10,29.7
+move v2 2.30,29.7
+move v3 3.35,29.7
+set u "Muon"
+paint u green
+set w "AdamW"

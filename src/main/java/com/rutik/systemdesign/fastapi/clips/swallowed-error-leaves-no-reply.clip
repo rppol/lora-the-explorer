@@ -1,0 +1,60 @@
+# A teardown that swallows the error hides the cause
+writer fastapi-z2
+page fastapi/dependency_injection_in_fastapi/yield_dependencies_and_scopes.md
+stage 3.6 44 10
+cl user 0.95,6 blue h=28 "client"
+fw server 2.3,6 purple h=30 "FastAPI" "framework"
+cu gear 2.3,18 teal h=28 "cleanup" "of get_db"
+h gear 2.3,31 blue h=28 "handler"
+lg text 2.3,39 "log:"
+e text 2.3,42 ""
+n text 3.5,18 ""
+db database 0.95,18 green h=28 "database"
+example 500 the status the client gets in both runs
+
+> A handler fails with ValueError: bad amount. The error climbs up.
+quote Route handler raises `ValueError`
+send h cu "ValueError" red
+then paint h red
+set n "caught here"
+
+> The session cleanup catches it, rolls the changes back and then just ends.
+quote A bare `except:` or `except Exception: pass` after `yield` swallows
+send cu db "rollback" orange
+then set n "no raise"
+paint cu orange
+
+> Nothing goes on up: the framework gets no answer and no error.
+quote no exception is propagating either
+set n "nothing goes up"
+
+> FastAPI sees this and raises its own error. The client gets a 500.
+quote FastAPI detects the impossible state and raises `FastAPIError`
+set n ""
+paint fw red
+then send fw cl "500" red
+
+> The log shows only FastAPIError. The real cause, the ValueError, is lost.
+quote you lose the original `ValueError` entirely
+set e "FastAPIError: Response not awaited"
+paint e red
+set n "ValueError: lost"
+
+> Start again. The cleanup rolls back and then raises the error on.
+quote always re-raise after compensation
+set e ""
+set n ""
+paint fw purple
+paint cu teal
+paint h blue
+then send h cu "ValueError" red
+then send cu db "rollback" orange
+then send cu fw "ValueError" red
+set n "raise: passed on"
+
+> The client still gets a 500, and now the log names the real cause.
+quote propagate the exception after cleanup
+send fw cl "500" red
+set e "ValueError: bad amount"
+paint e green
+set n "before: cause lost"

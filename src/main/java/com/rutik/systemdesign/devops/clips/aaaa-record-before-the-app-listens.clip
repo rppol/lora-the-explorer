@@ -1,0 +1,61 @@
+# DNS gives IPv6 now. Why do some clients fail?
+writer devops-z8
+page devops/kubernetes_networking/ipv6_and_dual_stack.md
+stage 3.6 4.15 100
+D globe 2.5,0.9 grey h=38 "DNS" "IPv4"
+S gear 3.5,0.9 grey h=36 "Service"
+C4 laptop 0.9,1.95 blue h=36 "IPv4 client"
+C6 laptop 0.9,3.15 blue h=36 "IPv6 client"
+d cells 2.55,2.55 blue "v4|none" side=40 tall=34
+P pod 3.55,2.55 grey h=44 "app" "0.0.0.0"
+lg text 2.3,3.8 "blue: a request or an open door. green: served. red: failed"
+o1 text 2.3,4.05 ""
+paint d[1] grey
+
+> An app listens on 0.0.0.0, the IPv4 door only. An IPv4 client is served.
+quote A server bound to `0.0.0.0` accepts IPv4 only
+send C4 D "name?" blue
+then send D C4 "IPv4" blue
+then send C4 d[0] "hello" blue
+then send d[0] C4 "reply" green
+
+> The Service now gets an IPv6 address too, and DNS names both.
+quote two sets of DNS records
+send S D "+IPv6" blue
+then set D "IPv4, IPv6"
+
+> An IPv6 client takes the new address, and its packet reaches the pod.
+quote the IPv6 address is reachable and nothing answers
+send C6 D "name?" blue
+then send D C6 "IPv6" blue
+then send C6 d[1] "hello" blue
+
+> The app has no IPv6 door, so the connection is refused.
+quote the IPv6 address is reachable and nothing answers
+send d[1] C6 "refused" red
+then paint d[1] red
+paint C6 red
+
+> IPv4 clients still work, so many people do not see the fault.
+quote accepts IPv4 only
+send C4 d[0] "hello" blue
+then send d[0] C4 "reply" green
+
+> Start again, and first make the app listen on :: which opens both doors.
+quote bind to `::` (or the dual-stack equivalent for the runtime)
+set D "IPv4"
+paint C6 blue
+set P "::"
+then send P d[1] "open" blue
+then set d[1] "v6"
+paint d[1] blue
+
+> Only then does IPv6 go into DNS. Now both kinds of client are served.
+quote bind to `::` (or the dual-stack equivalent for the runtime)
+send S D "+IPv6" blue
+then set D "IPv4, IPv6"
+then send C4 d[0] "hello" blue
+send C6 d[1] "hello" blue
+then send d[0] C4 "reply" green
+send d[1] C6 "reply" green
+set o1 "open the app's door before DNS names the address"

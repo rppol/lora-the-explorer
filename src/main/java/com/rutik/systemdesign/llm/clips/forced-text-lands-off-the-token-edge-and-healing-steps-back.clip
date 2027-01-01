@@ -1,0 +1,74 @@
+# Jump-forward decoding: forced text can end in the middle of a token
+writer llm-z15
+page llm/inference_and_decoding/constrained_decoding_and_structured_outputs.md
+math 1 + 1 + 1 + 1 = 4
+example 2 3 the speed factor the page gives
+stage 3.6 30 10
+h text 2.30,1.9 "tokens of one JSON answer"
+M server 1.40,7.5 purple h=34 "model" ""
+E server 3.20,7.5 blue h=34 "engine" ""
+T cells 2.30,17.5 grey "_ _ _ _ _ _" side=54 tall=34
+p0 text 0.85,15.2 ""
+p1 text 1.43,15.2 ""
+p2 text 2.01,15.2 ""
+p3 text 2.59,15.2 ""
+p4 text 3.17,15.2 ""
+p5 text 3.75,15.2 ""
+k text 2.30,22.0 ""
+k2 text 2.30,24.5 ""
+n text 2.30,28.0 ""
+
+> A model fills a JSON form. It has just closed the name Ann.
+quote When the automaton's state admits exactly one legal continuation string
+send M p0 "“Ann”"
+then set T[0] "“Ann”"
+paint T[0] purple
+
+> Only one text is legal now, so the engine adds it at once, with no model pass.
+quote SGLang appends it without forward passes
+send E p1
+send E p2
+send E p3
+send E p4
+then set T[1] ","
+set T[2] "“city"
+set T[3] "”:"
+set T[4] "“"
+paint T[1..4] blue
+set k "4 tokens, no model work"
+paint k green
+
+> But the last sign, a quote, normally comes glued to the word after it.
+quote may canonically tokenize with the opening quote glued to what follows
+set k "normally one token: “Par"
+paint k grey
+paint T[4] gold
+
+> After a lone quote the model sees a pattern it never learned, and slips.
+quote the model sees token sequences it never saw in training
+send M p5 "next"
+then set T[5] "??"
+paint T[5] red
+set k2 "quality drops on this field"
+paint k2 red
+
+> Go back before the slip. The engine takes the lone quote off: token healing.
+quote back up to the last unambiguous token and let the model re-emit the boundary
+set k2 ""
+set k "one step back"
+send E p4
+send E p5
+then set T[4] ""
+paint T[4] grey
+set T[5] ""
+paint T[5] grey
+
+> The model writes this spot itself: quote and word as one token.
+quote let the model re-emit the boundary
+send M p4 "“Par"
+then set T[4] "“Par"
+paint T[4] purple
+set k "the usual token again"
+paint k green
+then set n "jump ahead, then step back one token"
+paint n green

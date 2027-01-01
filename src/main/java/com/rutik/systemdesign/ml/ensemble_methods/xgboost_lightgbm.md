@@ -258,6 +258,8 @@ Feature C (binary): [0, 0, 1, 0, 0, 1]
 
 The encoding above is doing exactly that for binary columns. Features with more bins get a range each: with two bins per feature, A takes 1-2, B takes 3-4 and C takes 5-6, so a single integer says both *which feature* fired and *what it held*. Nothing is lost because, by construction, no row needed to say two things at once.
 
+<!-- clip sparse-columns-pack-into-one -->
+
 | Symbol | What it is |
 |--------|------------|
 | "mutually exclusive" | At most one of the group is non-zero on any given row. One-hot columns are the pure case |

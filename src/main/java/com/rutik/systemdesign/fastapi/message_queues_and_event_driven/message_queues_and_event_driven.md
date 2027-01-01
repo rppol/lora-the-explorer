@@ -341,6 +341,8 @@ async def consume_orders() -> None:
         await consumer.stop()
 ```
 
+<!-- clip next-commit-swallows-the-failed-message -->
+
 ### 6.3 FastAPI Lifespan Integration
 
 ```python

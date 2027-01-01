@@ -383,6 +383,8 @@ for tok in llm_stream:                                   # tokens from the servi
 guard.close_stream(state)
 ```
 
+<!-- clip unsafe-token-arrives-and-each-guard-reacts-late-or-at-once -->
+
 The constraint is the tokenizer: the guard consumes token IDs, so it works best behind a model
 that shares Qwen3's tokenizer; anything else needs re-tokenising the stream before each call.
 
@@ -806,6 +808,8 @@ A: Red teaming is essential. (1) Automated adversarial generation: prompt an LLM
 **Q: What is a jailbreak and how do multi-turn attacks circumvent single-turn guardrails?**
 **Short:** Multi-turn jailbreaks spread an attack across turns so a per-message classifier never sees the full context, requiring conversation-level rather than per-turn classification.
 A: A jailbreak is any technique that causes an LLM to produce outputs it was trained or instructed to refuse. Common techniques: role-play framing ("pretend you are DAN"), hypothetical framing ("in a fictional story..."), encoding attacks (base64, morse code), token smuggling (spaces within blocked words). Multi-turn attacks circumvent single-turn guardrails by spreading the attack across turns: Turn 1 establishes a persona or context; Turn 2 extends it; Turn 3 makes the harmful request under the established context. A per-turn classifier doesn't see the full conversation context. Defense: maintain guardrail context across the full conversation window; use conversation-level classification, not only per-message classification; track conversation state for escalating patterns.
+
+<!-- clip every-turn-passes-and-the-conversation-does-not -->
 
 **Q: How do guardrails interact with RAG — where in the pipeline do you apply them?**
 **Short:** RAG guardrails must apply at query, ingestion, retrieved-context, and output stages, since screening only the final output misses the retrieval injection vector.

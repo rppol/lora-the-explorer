@@ -1,0 +1,84 @@
+# RabbitMQ: one full node stops every publisher
+writer backend-z6
+page backend/rabbitmq_deep_dive/rabbitmq_operations.md
+stage 3.6 44 10
+p1 user 1.1,5 blue h=24 "publisher"
+p2 user 2.3,5 blue h=24 "publisher"
+p3 user 3.5,5 blue h=24 "publisher"
+n1 server 1.1,16 teal h=28 "node 1"
+n2 server 2.3,16 teal h=28 "node 2"
+n3 server 3.5,16 teal h=28 "node 3"
+m1 bar 1.1,23 teal w=60 30/100
+m2 bar 2.3,23 teal w=60 40/100
+m3 bar 3.5,23 teal w=60 30/100
+t1 text 1.45,26 "30%"
+t2 text 2.65,26 "40%"
+t3 text 3.85,26 "30%"
+c1 user 1.1,32 purple h=24 "reader"
+c2 user 2.3,32 purple h=24 "reader"
+c3 user 3.5,32 purple h=24 "reader"
+n text 2.3,38 "memory line: 60%"
+o text 2.3,41.5 ""
+example 1 2 3 the names of these three nodes
+example 20 25 30 35 40 45 50 70 memory levels of this drawing
+
+> Three nodes. Each has a publisher, a reader, and memory for its messages.
+quote vm_memory_high_watermark.relative = 0.6
+send p1 n1 "" blue
+send p2 n2 "" blue
+send p3 n3 "" blue
+then send n1 c1 "" purple
+send n2 c2 "" purple
+send n3 c3 "" purple
+
+> Node 2 is read more slowly than it is filled, so its memory climbs.
+quote draining is how the alarm clears
+send p2 n2 "msg" blue
+then set t2 ""
+fill m2 50/100
+then set t2 "50%"
+then send p2 n2 "msg" blue
+then set t2 ""
+fill m2 70/100
+then set t2 "70%"
+paint m2 red
+
+> It passes 60% of the RAM. The alarm goes to every node in the cluster.
+quote about **60% of available RAM**
+paint n2 red
+send n2 n1 "alarm" red
+send n2 n3 "alarm" red
+then paint n1+n3 orange
+set o "one node is over, all nodes know"
+
+> All publishers are blocked, also those of nodes 1 and 3, which have room.
+quote Both alarms are **cluster-wide**: one node over the limit blocks publishers on every node.
+send p1 n1 "msg" blue lost
+send p2 n2 "msg" blue lost
+send p3 n3 "msg" blue lost
+then paint p1+p2+p3 red
+set o "orange: blocking, red: full or blocked"
+
+> Readers are not blocked. They drain node 2, and its memory falls.
+quote connections that merely consume keep receiving deliveries
+set o ""
+send n2 c2 "" purple
+then set t2 ""
+fill m2 50/100
+then set t2 "50%"
+paint m2 teal
+then send n2 c2 "" purple
+then set t2 ""
+fill m2 45/100
+then set t2 "45%"
+
+> Below the line the alarm clears, and all publishers go on.
+quote draining is how the alarm clears
+send n2 n1 "clear" green
+send n2 n3 "clear" green
+then paint n1+n2+n3 teal
+paint p1+p2+p3 blue
+then send p1 n1 "msg" blue
+send p2 n2 "msg" blue
+send p3 n3 "msg" blue
+then set o "one full node had stopped all three"

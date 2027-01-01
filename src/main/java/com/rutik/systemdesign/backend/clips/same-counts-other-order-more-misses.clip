@@ -1,0 +1,153 @@
+# Same keys, other order: the cache hits vanish
+writer backend-z6
+page backend/workload_characterization_and_load_modelling/workload_characterization_and_load_modelling.md
+stage 3.6 47 10
+at text 2.3,2 "row 1: repeats close together"
+in1 cells 2.3,7 blue "A A B B C C" side=36 tall=26
+c1 cells 1.5,14 teal "_ _" side=40 tall=34
+h1 text 3.1,14 "LRU cache, hits: 0"
+bt text 2.3,23 "row 2: repeats far apart"
+in2 cells 2.3,28 blue "A B C A B C" side=36 tall=26
+c2 cells 1.5,35 teal "_ _" side=40 tall=34
+h2 text 3.1,35 "LRU cache, hits: 0"
+k text 2.3,43 "red: miss, green: hit"
+n text 2.3,45.5 ""
+t0 value in1[0] blue hidden "A"
+t1 value in1[1] blue hidden "A"
+t2 value in1[2] blue hidden "B"
+t3 value in1[3] blue hidden "B"
+t4 value in1[4] blue hidden "C"
+t5 value in1[5] blue hidden "C"
+u0 value in2[0] blue hidden "A"
+u1 value in2[1] blue hidden "B"
+u2 value in2[2] blue hidden "C"
+u3 value in2[3] blue hidden "A"
+u4 value in2[4] blue hidden "B"
+u5 value in2[5] blue hidden "C"
+c3 value c2[0] grey hidden "C"
+a3 value c2[1] grey hidden "A"
+a1 value c1[0] grey hidden "A"
+a2 value c2[0] grey hidden "A"
+b2 value c2[1] grey hidden "B"
+example 1 2 3 4 5 6 these six reads are an example
+example 0 no hit yet
+
+> Two runs read the same keys A, B and C twice each. The cache holds two.
+quote real users re-request the same key within seconds
+set n "same counts, other order"
+
+> Row 1: A misses and is kept. The next A is a hit. So is the second B.
+quote so the same key hits a warm cache entry three times
+set n ""
+then show t0
+then move t0 c1[0]
+then paint t0 red
+paint in1[0] red
+then hide t0
+set c1[0] "A"
+then show t1
+then move t1 c1[0]
+then paint t1 green
+then move t1 in1[1]
+then hide t1
+paint in1[1] green
+set h1 "LRU cache, hits: 1"
+then show t2
+then move t2 c1[1]
+then paint t2 red
+paint in1[2] red
+then hide t2
+set c1[1] "B"
+then show t3
+then move t3 c1[1]
+then paint t3 green
+then move t3 in1[3]
+then hide t3
+paint in1[3] green
+set h1 "LRU cache, hits: 2"
+
+> C pushes out A, the oldest, and the next C hits: 3 hits of 6.
+quote LRU exploits that recency
+show t4
+then move t4 c1[0]
+then paint t4 red
+paint in1[4] red
+then show a1
+set c1[0] ""
+then move a1 1.5,19
+then hide a1
+then hide t4
+set c1[0] "C"
+then show t5
+then move t5 c1[0]
+then paint t5 green
+then move t5 in1[5]
+then hide t5
+paint in1[5] green
+set h1 "LRU cache, hits: 3"
+
+> Row 2: A, B and C all miss, and C pushes A out of the cache.
+quote An independent draw spreads those three accesses
+show u0
+then move u0 c2[0]
+then paint u0 red
+paint in2[0] red
+then hide u0
+set c2[0] "A"
+then show u1
+then move u1 c2[1]
+then paint u1 red
+paint in2[1] red
+then hide u1
+set c2[1] "B"
+then show u2
+then move u2 c2[0]
+then paint u2 red
+paint in2[2] red
+then show a2
+set c2[0] ""
+then move a2 1.28,40
+then hide a2
+then hide u2
+set c2[0] "C"
+
+> Now A comes back, but it is gone. It pushes out B, which is needed next.
+quote any that fall after eviction become misses
+show u3
+then move u3 c2[1]
+then paint u3 red
+paint in2[3] red
+then show b2
+set c2[1] ""
+then move b2 1.72,40
+then hide b2
+then hide u3
+set c2[1] "A"
+
+> B and C miss in the same way. No hit at all.
+quote any that fall after eviction become misses
+show u4
+then move u4 c2[0]
+then paint u4 red
+paint in2[4] red
+then show c3
+set c2[0] ""
+then move c3 1.28,40
+then hide c3
+then hide u4
+set c2[0] "B"
+then show u5
+then move u5 c2[1]
+then paint u5 red
+paint in2[5] red
+then show a3
+set c2[1] ""
+then move a3 1.72,40
+then hide a3
+then hide u5
+set c2[1] "C"
+set h2 "LRU cache, hits: 0"
+
+> Same counts, 3 hits against 0. A load test must keep the order of real users.
+quote Because it destroys temporal locality
+set n "row 1: 3 of 6 hit. Row 2: 0 of 6"

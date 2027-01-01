@@ -1,0 +1,65 @@
+# Model swap: why can a cheaper call make each talk dearer?
+writer mlops-z1
+page mlops/ai_cost_engineering_and_unit_economics/ai_cost_engineering_and_unit_economics.md
+stage 3.6 4.9 100
+example 100 talks in each row of this drawing
+example 1.6 1.60 1.88 the totals of the page rounded to cents
+math 100 - 62 = 38
+math 100 - 55 = 45
+math 0.38 * 4 = 1.52
+math 0.45 * 4 = 1.80
+h1 text 0.6,0.7 left "old model: $0.0173 a call"
+c1 bar 2.4,1.05 blue w=150 0 "calls" ""
+s1 bar 2.4,1.4 green w=150 0 "solved" ""
+p1 bar 2.4,1.75 red w=150 0 "to person" ""
+t1 bar 2.4,2.1 blue w=150 0 "cost" ""
+h2 text 0.6,2.75 left "new model: $0.0121 a call"
+c2 bar 2.4,3.1 gold w=150 0 "calls" ""
+s2 bar 2.4,3.45 green w=150 0 "solved" ""
+p2 bar 2.4,3.8 red w=150 0 "to person" ""
+t2 bar 2.4,4.15 gold w=150 0 "cost" ""
+o text 2.3,4.75 ""
+
+> A team moves to a model whose call costs 30% less, and reports a 30% saving.
+quote cost per call                     $0.0173          $0.0121     (-30%)
+quote A team swaps the answer model for one at 30% lower price per call and reports a 30%
+show h1
+show h2
+
+> But the new model needs more calls in a talk: 4.9 instead of 3.8.
+quote calls per conversation rise from 3.8 to 4.9
+fill c1 38/60
+set c1 "3.8"
+then fill c2 49/60
+set c2 "4.9"
+
+> So the model cost of a talk is nearly the same: $0.0657 and $0.0593.
+quote model cost per conversation       $0.0657          $0.0593
+fill t1 0.0657/2
+set t1 "$0.0657"
+then fill t2 0.0593/2
+set t2 "$0.0593"
+
+> It also solves fewer talks: 55 of 100 instead of 62.
+quote resolution falls from 62% to 55%
+fill s1 62/100
+set s1 "62 of 100"
+then fill s2 55/100
+set s2 "55 of 100"
+
+> Each unsolved talk goes to a person, at $4: 38 in 100 before, 45 now.
+quote 0.38 x $4        0.45 x $4
+quote total cost per conversation       $1.6033          $1.8769     (+17.1%)
+fill p1 38/100
+set p1 "38 of 100"
+fill t1 1.6033/2
+set t1 "$1.60"
+then fill p2 45/100
+set p2 "45 of 100"
+fill t2 1.8769/2
+set t2 "$1.88"
+
+> With all costs, a talk is 17.1% dearer with the model that is cheaper per call.
+quote total cost per conversation       $1.6033          $1.8769     (+17.1%)
+set o "cost of one talk: $1.88, before $1.60"
+paint t2 red

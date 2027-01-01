@@ -1,0 +1,72 @@
+# Vending machine: one empty slot puts the whole machine out of stock
+writer lld-z7
+page lld/system_design_problems/VendingMachine.md
+example 1.50 0.75 0 prices from the sample run and the money left
+stage 3.6 39 10
+u user 1.04,6.5 blue h=36 "customer" ""
+st value 3.16,6.5 teal "OUT_OF_STOCK"
+sl text 3.16,3.3 "machine state"
+m text 3.16,10.3 ""
+P cells 2.3,19.5 grey "Coke Chips Water Candy" side=70 tall=40
+pr text 1.19,23.3 "A1 $1.50"
+pr2 text 1.93,23.3 "B1 $1.00"
+pr3 text 2.67,23.3 "C1 $0.75"
+pr4 text 3.41,23.3 "D1 sold out"
+tgt text 3.41,16.4 ""
+tr cells 2.3,30.5 grey "_" side=80 tall=40 below "tray"
+ch value P[1] gold hidden "Chips"
+c value 1.04,6.5 gold hidden "$1.00"
+x value 3.16,10.3 red hidden "no"
+n text 2.3,36.5 ""
+example 1 one coin of one dollar
+
+> A customer puts in $1.00. The machine waits for a choice.
+quote Coin inserted: $1.00. Total balance: $1.00
+set st "HAS_MONEY"
+show c
+then move c 3.16,10.3
+then hide c
+set m "money: $1.00"
+
+> He picks D1, the Candy. That slot is empty.
+quote Item 'D1' is out of stock
+send u tgt "D1"
+then paint P[3] red
+
+> The machine moves its one state to OUT_OF_STOCK.
+quote HAS_MONEY → OUT_OF_STOCK
+set st "OUT_OF_STOCK"
+paint st red
+
+> He picks Chips, which are there. The state says no.
+quote every action's meaning depends entirely on `currentState`
+send u st "B1?"
+then send st u "no" red
+
+> Only a refund leaves this state. He takes his $1.00 back.
+quote `refund()` takes it from `OUT_OF_STOCK` back to `IDLE`
+set m ""
+show c
+set c "$1.00"
+then move c 1.04,13.5
+set st "IDLE"
+paint st teal
+paint P[3] grey
+
+> He pays again and picks B1. Now the Chips fall into the tray.
+quote the other products still sell
+move c 3.16,10.3
+then hide c
+set m "money: $1.00"
+set st "HAS_MONEY"
+then send u P[1] "B1"
+then show ch
+set m "money: $0.00"
+then move ch tr[0]
+then set st "IDLE"
+
+> One other way: sold out belongs to slot D1, so the state need not change.
+quote with `Inventory` holding the products and their stock
+set n "one other way: mark only slot D1 sold out"
+paint P[3] red
+set m ""

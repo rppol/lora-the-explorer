@@ -1,0 +1,90 @@
+# One session for all: a rollback eats another request
+writer fastapi-z2
+page fastapi/dependency_injection_in_fastapi/dependency_injection_in_fastapi.md
+stage 3.6 46 10
+a user 0.95,7 blue h=28 "request A" "an order"
+b user 3.65,7 orange h=28 "request B"
+S cells 2.3,18 grey "_ _" side=56 tall=30
+P cells 1.15,18 grey hidden "_ _" side=46 tall=30
+T cells 3.45,18 grey hidden "_" side=56 tall=30
+db database 2.3,33 purple h=32 "database"
+saved cells 2.3,39 purple "_ _" side=56 tall=28 below "saved rows"
+sl text 0.65,22 left "one shared session"
+pl text 0.65,22 left hidden "A's session"
+tl text 3.5,22 hidden "B's session"
+k text 2.3,3 "A1, A2: the two halves of one order"
+n text 2.3,44 ""
+example 1 2 the two halves of the order of A
+
+> The app makes one Session when it starts. All requests use that one.
+quote created once at import time
+link a S[0]
+link b S[1]
+
+> Request A adds the first half of an order. Nothing is saved yet.
+quote Concurrent requests corrupt each other
+send a S[0] "A1" blue
+then set S[0] "A1"
+paint S[0] blue
+
+> B adds a row, fails and rolls back. A's half is thrown away too.
+quote stale transaction state bleeds between requests
+example 1 one transaction holds the rows of both requests
+send b S[1] "B row" orange
+then set S[1] "B"
+paint S[1] orange
+then send b S[1] "rollback" red
+then set S[0..1] ""
+paint S[0..1] grey
+
+> A adds its second half and commits. Only this half reaches the database.
+quote Concurrent requests corrupt each other
+send a S[0] "A2" blue
+then set S[0] "A2"
+paint S[0] blue
+then send S[0] db "commit" blue
+then set saved[1] "A2"
+paint saved[1] red
+set S[0] ""
+paint S[0] grey
+then set n "half an order saved, and A sees no error"
+
+> Start again. Each request gets its own session, closed when it ends.
+quote yield dependency creates a fresh session per request
+set n ""
+set saved[1] ""
+paint saved[1] purple
+unlink a S[0]
+unlink b S[1]
+hide S+sl
+show P+T+pl+tl
+then link a P[0]
+link b T
+
+> B adds its row and rolls back. Only B's own session is emptied.
+quote yield dependency creates a fresh session per request
+send a P[0] "A1" blue
+then set P[0] "A1"
+paint P[0] blue
+send b T "B row" orange
+then set T[0] "B"
+paint T[0] orange
+then send b T "rollback" red
+then set T[0] ""
+paint T[0] grey
+
+> A adds its second half and commits. The whole order is saved.
+quote guaranteed, even on exception
+send a P[1] "A2" blue
+then set P[1] "A2"
+paint P[1] blue
+then send P db "commit" blue
+then set saved[0] "A1"
+set saved[1] "A2"
+paint saved[0..1] green
+set P[0..1] ""
+paint P[0..1] grey
+unlink a P[0]
+unlink b T
+then set n "one session per request, closed at the end"
+expect 2 saved green

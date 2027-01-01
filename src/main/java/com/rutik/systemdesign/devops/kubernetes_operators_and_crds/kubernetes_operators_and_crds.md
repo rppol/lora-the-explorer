@@ -327,6 +327,8 @@ err := r.Apply(ctx, sts, client.FieldOwner("pg-operator"), client.ForceOwnership
 
 Three rules make this safe. Send the full intent every time, because a field the manager stops sending is removed if no other manager owns it. Use `ForceOwnership` only for fields the operator must own; it takes them from any other manager, which is right for a controller and wrong for fields a human or an HPA should be able to change. Keep the field manager name stable across releases, because a renamed manager leaves the old one owning fields it will never update again.
 
+<!-- clip apply-leaves-the-other-writers-fields -->
+
 ### Validation ratcheting when tightening a schema
 
 Adding a stricter rule to a served CRD version (say `maxLength: 63` on `spec.dbName`) used to break every existing object that violated it: the next write from the operator, even a status-only label change, failed validation. With **validation ratcheting** (`CRDValidationRatcheting`, beta and on by default in 1.30, GA in 1.33) the API server accepts an update to an invalid object as long as every part that fails validation was not changed by that update. A user who edits `spec.dbName` must fix it; an operator that only touches `spec.replicas` is not blocked. Ratcheting does not cover `allOf`, `oneOf`, `anyOf`, `not`, changes to `required`, `x-kubernetes-list-type`, list map keys, or CEL rules that reference `oldSelf`; those still fail as before.
@@ -678,6 +680,8 @@ Recovery during the outage is `kubectl delete mutatingwebhookconfiguration <name
 
 **Pitfall 6: A cross-namespace ownerReference.** A cluster-wide operator in `pg-operator-system` sets its `PostgresCluster` in `prod` as the owner of a ConfigMap it writes in a shared `monitoring` namespace. The garbage collector cannot resolve a namespaced owner in another namespace, treats the reference as absent, and deletes the ConfigMap. The operator recreates it on the next reconcile, and the ConfigMap disappears again. FIX: put children in the owner's namespace, or use a cluster-scoped owner. For a child that must live elsewhere, use a finalizer on the owner and delete the child explicitly. Find existing cases with `kubectl get events -A --field-selector=reason=OwnerRefInvalidNamespace`.
 
+<!-- clip child-in-another-namespace-keeps-vanishing -->
+
 ---
 
 ## 11. Technologies & Tools
@@ -791,6 +795,8 @@ With `conversion.strategy: Webhook` the API server calls the webhook whenever a 
 **Q: Your conversion webhook is down. What breaks, and what keeps working?**
 **Short:** Every read or write of a non-storage version fails, so informers and clients that use the old version break, while clients that use the storage version keep working.
 The API server needs the webhook only when the requested version differs from the stored encoding of an object. Requests, lists and watches in the storage version succeed without it. Requests in any other served version fail, so a controller, GitOps tool or `kubectl` client that still uses `v1` cannot list or watch the resource. Run the conversion webhook with two or more replicas and a PodDisruptionBudget, move clients to the storage version, and run a `StorageVersionMigration` so that the stored objects all use one version.
+
+<!-- clip dead-converter-blinds-old-clients -->
 
 **Q: Why must an operator's RBAC be scoped to least privilege?**
 **Short:** An operator runs continuously with real privileges, so scoping RBAC to exactly what the reconciler touches limits damage from a bug or compromised image.

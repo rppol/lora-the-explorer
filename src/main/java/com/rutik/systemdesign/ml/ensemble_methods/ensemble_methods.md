@@ -191,6 +191,8 @@ If each voter (model) has accuracy > 0.5 and votes are independent, majority vot
 
 Two things fall out of this table that matter in practice. First, the `p = 0.55` column shows why weak learners need *many* rounds — a barely-better-than-chance stump is useful, but only in bulk. Second, the `p = 0.45` column is the reason you never add a base model to an ensemble without first checking it beats chance on its own: a systematically wrong member does not average out, it actively drags the vote.
 
+<!-- clip many-weak-votes-outvote-the-errors -->
+
 Real base models also violate independence, so treat every number here as an optimistic ceiling. The correlation-adjusted version of exactly this effect is worked through numerically in Section 6.
 
 ---

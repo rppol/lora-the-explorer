@@ -1,0 +1,46 @@
+# Roll back a model: move the name, not the files
+writer ml-z9
+page ml/experiment_tracking_and_versioning/experiment_tracking_and_versioning.md
+stage 36 34 10
+example 1 2 two versions of one model
+h text 1.1,1.4 left "model registry: the shelf of versions"
+v1 cells 9,13 blue "v1" side=90 tall=44
+v2 cells 27,13 purple "v2" side=90 tall=44
+tag value 9,7 "@champion"
+s server 18,26 h=40 beside "server"
+r text 1.1,31 left ""
+r2 text 1.1,33 left ""
+
+> A tag called @champion hangs on version 1. The server asks for the tag.
+quote serving resolves a model by alias URI
+send s v1 "@champion?"
+then send v1 s "v1" green
+then set r "server runs v1"
+
+> Version 2 passes its tests. Only the tag moves over. No file is copied.
+quote Promotion is an alias move
+move tag 27,7
+set r2 "v1 and v2 stay where they are"
+
+> The server asks for the tag again, and now it gets version 2.
+quote Serving infrastructure loads a version by reference
+send s v2 "@champion?"
+then send v2 s "v2" green
+then set r "server runs v2"
+
+> Version 2 makes bad guesses in real use.
+quote rollback is the same move in reverse
+paint v2 red
+set r2 "red: bad guesses"
+
+> So the tag moves back. Version 1 was never touched: nothing to build or copy.
+quote the older version is untouched on disk and `@champion` is simply pointed back at it
+move tag 9,7
+set r2 "only the name moved back"
+
+> The server asks for the tag again and runs version 1 once more.
+quote serving resolves a model by alias URI
+send s v1 "@champion?"
+then send v1 s "v1" green
+then set r "server runs v1 again"
+set r2 "roll back = move the tag"

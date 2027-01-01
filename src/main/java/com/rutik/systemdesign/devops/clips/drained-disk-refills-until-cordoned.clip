@@ -1,0 +1,110 @@
+# You empty a failing disk. Why does Kafka keep filling it?
+writer devops-z7
+page devops/event_streaming_operations/event_streaming_operations.md
+stage 3.6 3.6 100
+example 0 1 2 3 4 5 6 the partitions on each disk in this example
+example 4.3 the Kafka version of the page
+K gear 2.3,0.85 grey h=28 "Kafka" ""
+A cells 1.05,2.3 grey "_|_|_|_|_|_" side=28 tall=18
+C cells 2.3,2.3 grey "_|_|_|_|_|_" side=28 tall=18
+B cells 3.55,2.3 grey "_|_|_|_|_|_" side=28 tall=18
+at text 1.05,3.25 "disk 1: 4"
+ct text 2.3,3.25 "disk 3 fails: 3"
+bt text 3.55,3.25 "disk 2: 4"
+x dot 2.3,1.65 blue hidden
+y dot 2.3,1.85 blue hidden
+z dot 2.3,2.05 blue hidden
+n value 3.3,0.85 purple hidden "new"
+m text 2.3,3.55 ""
+lg text 0.6,3.88 left "blue: partition. purple: new one. gold: closed"
+paint A[0..3] blue
+paint C[0..2] blue
+paint B[0..3] blue
+
+> Disk 3 is failing. Its three partitions must move to disks 1 and 2.
+quote Moving partitions off a broker you plan to remove, or off one failing JBOD disk
+paint ct red
+expect 11 A+C+B blue
+
+> They move off one by one, and disk 3 gets emptier.
+quote Moving partitions off a broker you plan to remove, or off one failing JBOD disk
+show y
+then move y 1.05,2.6
+paint C[1] grey
+set ct "disk 3: 2"
+then hide y
+paint A[4] blue
+set at "disk 1: 5"
+then show z
+then move z 3.55,2.6
+paint C[2] grey
+set ct "disk 3: 1"
+then hide z
+paint B[4] blue
+set bt "disk 2: 5"
+expect 11 A+C+B blue
+
+> A new topic comes. Kafka picks the disk with the fewest partitions: disk 3.
+quote for JBOD it picks the log directory with the fewest partitions
+show n
+set m "fewest: disk 3 with 1"
+send K C "pick" purple
+
+> The new partition lands on the disk that you are emptying.
+quote which is the one you are emptying
+move n 2.3,2.05
+then hide n
+paint C[1] purple
+set ct "disk 3: 2"
+set m "disk 3 fills again"
+expect 1 C purple
+
+> Start again. Kafka 4.3: close disk 3 first with cordoned.log.dirs.
+quote Kafka 4.3 adds `cordoned.log.dirs` (KIP-1066), a per-broker dynamic config that stops new partitions
+paint A[4]+B[4] grey
+set at "disk 1: 4"
+set ct "disk 3: 3"
+set bt "disk 2: 4"
+set m "cordoned.log.dirs: disk 3"
+send K C "closed" gold
+then paint C[0..2] blue
+then set ct "disk 3 closed: 3"
+paint ct gold
+
+> Now the new topic goes to another disk, not to disk 3.
+quote stops new partitions from being placed on the listed directories
+move n 3.3,0.85
+then set n "new"
+show n
+then send K A "pick" purple
+then move n 1.05,2.6
+then hide n
+paint A[4] purple
+set at "disk 1: 5"
+expect 3 C blue
+
+> Move the old partitions away. Disk 3 is empty and stays empty.
+quote It does not move existing replicas, so cordon first, then reassign under a throttle
+show x
+then move x 3.55,2.6
+paint C[0] grey
+set ct "disk 3: 2"
+then hide x
+paint B[4] blue
+set bt "disk 2: 5"
+then show y
+then move y 1.05,2.8
+paint C[1] grey
+set ct "disk 3: 1"
+then hide y
+paint A[5] blue
+set at "disk 1: 6"
+then show z
+then move z 3.55,2.8
+paint C[2] grey
+set ct "disk 3: 0"
+then hide z
+paint B[5] blue
+set bt "disk 2: 6"
+set m "cordon first. before: disk 3 fills again"
+expect 0 C blue

@@ -1,0 +1,81 @@
+# A deleted namespace can take the backup with it
+writer devops-z10
+page devops/kubernetes_storage_and_state/kubernetes_storage_and_state.md
+stage 3.6 44 10
+V user 3.1,3.8 teal hidden h=30 "admin"
+p text 2,2.5 "deletionPolicy: Delete"
+U user 0.8,3.5 blue h=30 "you"
+N cells 2.5,9 blue "database VolumeSnapshot" side=118 tall=28
+nt text 2.5,5.5 "namespace"
+K cells 1.2,20 purple "content" side=110 tall=28 below "cluster-wide object"
+B cells 2.5,31 gold "backup" side=110 tall=28 below "storage system"
+J cells 2.9,20 purple hidden "new" side=100 tall=28 below "content, same backup ID"
+c text 2.3,39 ""
+o text 2.3,42 ""
+example 1 one namespace with one backup
+
+> A database and its snapshot object live in a namespace. The backup is outside.
+quote `VolumeSnapshotContent` (cluster-scoped, the real snapshot, like a PV)
+link N[1] K
+link K B
+
+> Somebody deletes the namespace by mistake. The database and the object go.
+quote an accidental `kubectl delete volumesnapshot` or a deleted namespace destroys the backup
+send U N[0] "delete" red
+then set N[0..1] ""
+paint N[0..1] grey
+
+> The policy is Delete, so the order runs on: the backup is removed too.
+quote With `Delete` the storage-side snapshot is removed along with the content object
+send N[1] K "delete" red
+then set K[0] ""
+paint K[0] grey
+then send K B "delete" red
+then set B[0] ""
+paint B[0] red
+then set c "nothing left to restore"
+
+> Go back. This time the policy is Retain.
+quote With `Retain` both stay
+set c ""
+set p "deletionPolicy: Retain"
+set N[0] "database"
+paint N[0..1] blue
+set N[1] "VolumeSnapshot"
+set K[0] "content"
+paint K[0] purple
+set B[0] "backup"
+paint B[0] gold
+
+> The namespace is deleted again. The database and the object go. That is all.
+quote With `Retain` both stay
+send U N[0] "delete" red
+then set N[0..1] ""
+paint N[0..1] grey
+then unlink N[1] K
+then set c "content and backup stay"
+
+> Later the admin writes a new content object with the ID of the kept backup.
+quote an admin creates a new `VolumeSnapshotContent` with the `snapshotHandle` of the kept one
+set c ""
+set K[0] "old content"
+show V
+then show J from V
+then link J B
+
+> A new snapshot is refused by the old content. It binds to the new one.
+quote The controller refuses to bind a new `VolumeSnapshot` to the old content
+set N[1] "new snapshot"
+paint N[1] blue
+send N[1] K "bind?" blue
+then send K N[1] "no" red
+then link N[1] J
+
+> A new claim restores the data from it. The backup was never touched.
+quote create a new PVC with dataSource referencing this snapshot
+send B J "data" gold
+then send J N[0] "" gold
+then set N[0] "database"
+paint N[0] blue
+set c "Retain: the database is back"
+set o "before: Delete, the backup went too"

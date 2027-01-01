@@ -1,0 +1,85 @@
+# The upgrade failed. Why is the release now half new and half old?
+writer devops-z7
+page devops/helm_and_package_management/helm_and_package_management.md
+stage 3.6 4.0 100
+example 1 2 the versions of the release in this example
+H gear 2.3,0.95 grey h=32 "helm" ""
+a cells 1.1,2.1 blue "_" side=90 tall=34
+b cells 2.3,2.1 blue "_" side=90 tall=34
+c cells 3.5,2.1 blue "_" side=90 tall=34
+set a[0] "config v1"
+set b[0] "service v1"
+set c[0] "pods v1"
+d cells 3.6,0.95 red hidden "_" side=80 tall=34
+T bar 2.3,3.55 orange hidden w=150 0 "waits" ""
+m text 2.3,3.82 ""
+o text 2.3,4.05 ""
+lg text 0.6,4.3 left "blue: old. purple: new. red: not ready"
+
+> A release has a few objects, all in version 1.
+quote a failure in the middle leaves some of them changed
+set m "release: all v1"
+
+> helm upgrade --wait goes from object to object. Two turn to version 2.
+quote With `--wait` the upgrade fails, but the objects it changed stay changed
+set m "helm upgrade --wait to v2"
+send H a "v2" purple
+then set a[0] "config v2"
+paint a purple
+then send H b "v2" purple
+then set b[0] "service v2"
+paint b purple
+expect 2 a+b purple
+
+> The new pods have a bad image. They never get ready: the upgrade fails.
+quote with a bad image or a failing readiness probe
+show d
+set d[0] "pods v2"
+then send H d "v2" purple
+then send d H "not ready" red
+then set m "error: upgrade failed"
+expect 1 d red
+
+> Config and service stay new, the running pods stay old. Nothing goes back.
+quote the objects it changed stay changed
+set m "mixed: new config, old pods"
+paint m red
+expect 1 c blue
+
+> Start again with --rollback-on-failure: Helm waits for the pods.
+quote `--rollback-on-failure` waits for readiness
+paint m grey
+hide d
+set a[0] "config v1"
+paint a blue
+set b[0] "service v1"
+paint b blue
+set m "--rollback-on-failure"
+then send H a+b "v2" purple
+then set a[0] "config v2"
+paint a purple
+set b[0] "service v2"
+paint b purple
+show d
+then send H d "v2" purple
+show T
+then fill T 1/2
+
+> The pods are not ready in time, so Helm takes every object back to version 1.
+quote auto-rolls-back on failure
+fill T 1
+then set T "time out"
+then send H a+b+c "v1" blue
+then set a[0] "config v1"
+paint a blue
+set b[0] "service v1"
+paint b blue
+hide d
+expect 3 a+b+c blue
+
+> The cluster is as before: one version, and it works.
+quote `--rollback-on-failure` waits for readiness and auto-rolls-back on failure
+hide T
+set m "--rollback-on-failure: all back to v1"
+set o "before: new config, old pods"
+expect 3 a+b+c blue

@@ -374,6 +374,8 @@ public class NotificationController {
 }
 ```
 
+<!-- clip old-line-clears-the-new-one -->
+
 ### 6.3 WebSocket Authentication
 
 ```java

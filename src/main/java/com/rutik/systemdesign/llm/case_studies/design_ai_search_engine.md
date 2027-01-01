@@ -933,6 +933,8 @@ The cross-encoder was deployed on CPU-only pods (cost optimization) with 4GB RAM
 
 **What happened:** A breaking news event (major corporate acquisition) generated 800,000 queries within 2 hours. The web retrieval pipeline hit rate limits on the search API (1,000 queries/second contracted cap). The semantic cache returned answers based on pre-acquisition content for 40% of queries, because the cache TTL for "technology company" queries was set at 7 days. Users received confidently stated false information.
 
+<!-- clip older-entries-outlive-the-fact -->
+
 **Fix applied:**
 ```python
 from datetime import timedelta

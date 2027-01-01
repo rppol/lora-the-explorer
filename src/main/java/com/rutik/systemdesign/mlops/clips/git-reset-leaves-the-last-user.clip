@@ -1,0 +1,71 @@
+# Sandbox reuse: what does a git reset leave behind?
+writer mlops-z1
+page mlops/agent_runtime_and_sandbox_fleet_operations/agent_runtime_and_sandbox_fleet_operations.md
+stage 3.6 4.1 100
+example 3 the three things that stay in this drawing
+A users 1.1,0.85 blue h=30 "task A" "first tenant"
+B users 3.5,0.85 gold h=30 "task B" "next tenant"
+R cells 2.3,2.5 grey "_" side=348 tall=112 "one sandbox, used again and again"
+R2 cells 2.3,2.5 grey hidden "_" side=348 tall=112
+r value 1.02,2.3 grey "repo: clean"
+t value 1.99,2.3 blue hidden "/tmp file"
+p value 2.93,2.3 blue hidden "process"
+k value 3.72,2.3 blue hidden "key A"
+g dot 0.72,2.75 purple hidden "git"
+o text 2.3,3.4 ""
+lg text 2.3,3.75 "blue: from task A. red: task B reaches it"
+
+> Task A moves into a sandbox and changes a file of the repo.
+quote a service kept one sandbox per user and reset it with `git checkout .` between tasks
+send A r "edit" blue
+then set r "repo: edit"
+paint r blue
+
+> It also leaves a file in /tmp, a running process and a cached key.
+quote Files in `/tmp`, background processes, shell history and cached credentials survived the reset
+show t+p+k from A
+expect 3 t+p+k blue
+
+> Task A ends. git checkout . puts the file of the repo back.
+quote reset it with `git checkout .` between tasks
+show g
+move g 1.02,2.75
+then set r "repo: clean"
+paint r grey
+
+> git passes the file in /tmp, the process and the key. They all stay.
+quote survived the reset
+move g 1.99,2.75
+then move g 2.93,2.75
+then move g 3.72,2.75
+then hide g
+set o "after the reset: 3 things of task A remain"
+expect 3 t+p+k blue
+
+> Task B, of another tenant, moves in and reads the key of task A.
+quote Across tenants the unit of reuse is the node image, never the sandbox
+send B k "read" gold
+then paint k red
+send k B "key A" red
+set o "reset only: task B has the key of A"
+
+> Start again. One fix: after task A, the whole sandbox is thrown away.
+quote Across tenants the unit of reuse is the node image, never the sandbox
+set o ""
+set r "repo: edit"
+paint r blue
+paint k blue
+then hide r+t+p+k
+fail R
+then dim R
+
+> A new sandbox starts from the same image. Task B finds nothing of task A.
+quote the unit of reuse is the node image, never the sandbox
+hide R
+then show R2
+then paint r grey
+set r "repo: clean"
+show r
+then send B r "read" gold
+set o "new sandbox per tenant: nothing left to read"
+expect 0 t+p+k

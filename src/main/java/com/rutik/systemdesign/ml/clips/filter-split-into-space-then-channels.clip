@@ -1,0 +1,108 @@
+# Depthwise separable convolution: one thick filter, or two thin steps
+writer ml-z8
+page ml/convolutional_neural_networks/convolutional_neural_networks.md
+stage 36 37 10
+example 3 4 a small layer: 3 input layers and 4 output layers, filter 3 by 3
+math 3 * 3 * 3 = 27
+example 0 9 18 30 33 36 39 54 81 108 the running count of multiplications in the drawing
+math 27 * 4 = 108
+math 27 + 3 * 4 = 39
+math 9 * 3 * 256 = 6912
+math 27 + 3 * 256 = 795
+example 6912 795 8.7 the two results for 256 new layers, and their ratio on the page
+h1 text 1.1,1.1 left "input: 3 layers of one picture"
+I0 cells 6,6.8 blue "_ _ _|_ _ _|_ _ _" side=16 "layer 1"
+I1 cells 18,6.8 blue "_ _ _|_ _ _|_ _ _" side=16 "layer 2"
+I2 cells 30,6.8 blue "_ _ _|_ _ _|_ _ _" side=16 "layer 3"
+h2 text 1.1,12.2 left ""
+M0 cells 6,15.4 purple hidden "_" side=44 tall=26
+M1 cells 18,15.4 purple hidden "_" side=44 tall=26
+M2 cells 30,15.4 purple hidden "_" side=44 tall=26
+h3 text 1.1,19.6 left "one place of the output, 4 new layers"
+O0 cells 10.8,22.8 green hidden "_" side=44 tall=26
+O1 cells 15.6,22.8 green hidden "_" side=44 tall=26
+O2 cells 20.4,22.8 green hidden "_" side=44 tall=26
+O3 cells 25.2,22.8 green hidden "_" side=44 tall=26
+cap text 1.1,27.4 left "multiplications for one place:"
+B bar 19,30.4 w=150 orange 0 "block way" "0"
+S bar 19,33 w=150 purple hidden 0 "split way" ""
+r text 1.1,35.6 left ""
+
+> A filter is a block: 3 by 3, and as deep as all layers. It gives one number.
+quote A standard 3x3 conv over C_in channels with C_out filters costs K^2 * C_in * C_out multiply-adds per output location.
+paint I0 gold
+paint I1 gold
+paint I2 gold
+set r "gold: where the filter looks"
+then show O0 from I1
+then fill B 27/108
+set B "27"
+expect 1 O0+O1+O2+O3 green
+
+> Each new layer runs another whole block over the picture. The count climbs.
+quote costs K^2 * C_in * C_out multiply-adds per output location
+show O1 from I1
+then fill B 54/108
+set B "54"
+then show O2 from I1
+then fill B 81/108
+set B "81"
+then show O3 from I1
+then fill B 1
+set B "108"
+
+> Start again. Each input layer gets one flat 3 by 3 filter of its own.
+quote depthwise (one 3x3 filter per input channel: K^2 * C_in cost)
+paint I0+I1+I2 blue
+hide O0+O1+O2+O3
+set r "purple: one flat result for each input layer"
+show S
+set S "0"
+then paint I0 gold
+then show M0 from I0
+fill S 9/108
+set S "9"
+then paint I0 blue
+paint I1 gold
+then show M1 from I1
+fill S 18/108
+set S "18"
+then paint I1 blue
+paint I2 gold
+then show M2 from I2
+fill S 27/108
+set S "27"
+then paint I2 blue
+set h2 "it looks around the place, not into other layers"
+
+> Then a 1 by 1 needle goes through all 3 and mixes them: one per new layer.
+quote followed by pointwise (1x1 conv mixing channels: C_in * C_out cost)
+set r "gold: where the needle reads"
+paint M0+M1+M2 gold
+then show O0 from M1
+fill S 30/108
+set S "30"
+then show O1 from M1
+fill S 33/108
+set S "33"
+then show O2 from M1
+fill S 36/108
+set S "36"
+then show O3 from M1
+fill S 39/108
+set S "39"
+
+> Same 4 outputs: 108 multiplications the block way, 39 the split way.
+quote Total: K^2 * C_in + C_in * C_out.
+paint M0+M1+M2 purple
+set r "4 new layers: 108 against 39"
+
+> With 256 new layers the split way needs about 8.7 times less work.
+quote For K=3 and C_out=256, this is 1/(1/256 + 1/9) = ~8.7x cheaper
+set h3 "one place of the output, now 256 layers (4 drawn)"
+set r ""
+fill B 1
+set B "6,912"
+fill S 795/6912
+set S "795"
+then set r "256 new layers: split way, 8.7 times less work"

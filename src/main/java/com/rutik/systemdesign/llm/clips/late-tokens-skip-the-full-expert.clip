@@ -1,0 +1,87 @@
+# MoE capacity: a full expert lets tokens pass by
+writer llm-z18
+page llm/mixture_of_experts/mixture_of_experts.md
+example 1 2 3 4 5 6 7 8 the eight expert names
+example 128 110 96 the load of the other experts in the drawing
+example 129 the first token over the limit
+math 200 - 128 = 72
+math 72 - 1 = 71
+math 200 - 192 = 8
+math 192 / 128 = 1.5
+stage 3.6 34 10
+v cells 2.3,3.3 blue "E1 E2 E3 E4 E5 E6 E7 E8" side=36 tall=24
+h text 2.3,6.5 "each expert has 128 seats"
+in value 0.95,12.5 grey "tokens"
+x server 2.3,12.5 purple h=38 "expert 2" ""
+out value 3.65,12.5 grey "next"
+t value 0.95,17.5 red "late" hidden
+t2 value 0.95,17.5 red "71 more" hidden
+s bar 2.65,21 purple w=150 0 "seats of E2" ""
+m bar 2.65,23.3 red w=150 0 "went around" ""
+o1 bar 2.65,26 blue w=150 0.86 "E1 (example)" "110 of 128"
+o3 bar 2.65,28.3 blue w=150 0.75 "E3 (example)" "96 of 128"
+n text 2.3,31 ""
+k text 2.3,33.5 ""
+link x out plain
+
+> A router sends tokens to 8 experts. Each expert has 128 seats.
+quote fair share = (512 tokens x 2 experts each) / 8 experts = 1024 / 8 = 128 tokens
+paint v[1] purple
+set n "E2 is expert 2"
+
+> This batch, many want expert 2: 200 tokens. The first 128 take seats.
+quote Expert E2 attracts 200 tokens, not 128
+set n "200 tokens want E2"
+send in x "200"
+then fill s 1
+set s "128 of 128"
+
+> Full. Token 129 finds no seat and goes around the expert.
+quote Tokens arriving after the slots run out are thrown away
+show t
+then move t 2.3,17.5
+then move t 3.65,17.5
+fill m 0.005
+set m "1"
+
+> 71 more go around too. They leave as they came in.
+quote Dropped tokens bypass expert computation and pass through a residual
+hide t
+show t2
+then move t2 2.3,17.5
+then move t2 3.65,17.5
+fill m 0.36
+set m "72"
+set n "no expert work for 72 tokens"
+
+> Experts beside it have empty seats. These tokens may not use them.
+quote Slots per expert. An assignment above this count is dropped
+set k "empty seats in E1 and E3 do not help"
+
+> Nothing stops and no log shows it. Only the answers get a bit worse.
+quote invisible in serving metrics (latency looks fine) but manifests as quality regression
+set n "latency looks fine, quality drops"
+
+> Start again with 1.5 times the seats, 192. Now only 8 go around.
+quote 1.50                192                200           8      8/1024 = 0.8%
+hide t+t2
+set n ""
+set k ""
+fill s 0
+fill m 0
+set s ""
+set m ""
+set h "capacity factor 1.5: 192 seats each"
+fill o1 110/192
+set o1 "110 of 192"
+fill o3 96/192
+set o3 "96 of 192"
+then send in x "200"
+then fill s 1
+set s "192 of 192"
+fill m 0.04
+set m "8"
+
+> The price: memory for seats that often stay empty. Watch the drop rate.
+quote Always monitor dropped token rate in production
+set n "dropped: 72 with 128 seats, 8 with 192"

@@ -1,0 +1,72 @@
+# Eviction per request: a shared prompt stops being shared
+writer llm-z16
+page llm/inference_and_decoding/kv_cache_optimization.md
+example 1 2 3 4 5 6 token places of a prompt drawn as six
+example 100 requests, as a thought example
+stage 3.6 36 10
+A user 1.05,4.5 blue h=34 "request 1" ""
+B user 3.55,4.5 orange h=34 "request 2" ""
+sl text 2.30,15.5 "system prompt, stored once"
+S cells 2.30,12.5 teal "1 2 3 4 5 6" side=44 tall=30
+al text 0.90,18.0 left hidden "copy of request 1"
+R cells 2.30,20.5 blue hidden "1 2 3 4 5 6" side=44 tall=30
+bl text 0.90,24.0 left hidden "copy of request 2"
+T cells 2.30,26.5 orange hidden "1 2 3 4 5 6" side=44 tall=30
+x cells 1.40,20.5 blue hidden "a b" side=44 tall=30
+y cells 3.20,20.5 orange hidden "c d" side=44 tall=30
+n text 2.30,31.5 ""
+m text 2.30,34.0 ""
+
+> Two requests begin with the same system prompt. It is stored once for both.
+quote KV cache for a shared prefix (e.g., a system prompt) being preserved
+send A S "uses"
+send B S "uses"
+
+> To save memory, each request wants to drop tokens that it barely looks at.
+quote based on each request's own attention pattern
+send A S "cut?"
+send B S "cut?"
+
+> Request 1 would drop places 2 and 5. Request 2 would drop places 3 and 4.
+quote retained differently for different requests
+paint S[1]+S[4] blue
+set n "request 1 drops 2 and 5"
+then paint S[2]+S[3] orange
+set m "request 2 drops 3 and 4"
+
+> One row cannot be both. So each request gets its own copy with its own holes.
+quote each request effectively gets its own divergent compressed version
+set n ""
+set m ""
+show al+R
+show bl+T
+dim S+sl
+then set R[1] ""
+set R[4] ""
+set T[2] ""
+set T[3] ""
+paint R[1]+R[4] grey
+paint T[2]+T[3] grey
+
+> Now 2 rows lie in memory. With 100 requests it could be 100 rows.
+quote defeating prefix caching's reuse benefit
+set n "the saving of sharing is gone"
+paint n red
+
+> Start again. One fix: the shared row may not be cut by any request.
+quote exempt the shared prefix from eviction entirely
+set n ""
+paint n grey
+hide al+R+bl+T
+show S+sl
+paint S[0..5] teal
+set sl "shared prompt: never cut"
+
+> Each request cuts only its own part behind it. One shared row for all.
+quote apply only request-independent
+show x+y
+then set x[1] ""
+set y[0] ""
+paint x[1]+y[0] grey
+then set n "shared part stays whole and shared"
+paint n green

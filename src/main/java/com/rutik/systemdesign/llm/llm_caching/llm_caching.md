@@ -467,6 +467,8 @@ invalidation — delete the key when the policy document is edited — which dri
 zero regardless of TTL. Use TTL as the backstop for facts you cannot instrument, not as the primary
 freshness mechanism for facts you can.
 
+<!-- clip older-entries-outlive-the-fact -->
+
 ### Semantic cache (pgvector)
 
 ```python

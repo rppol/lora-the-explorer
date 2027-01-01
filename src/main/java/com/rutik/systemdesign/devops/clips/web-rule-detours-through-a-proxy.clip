@@ -1,0 +1,61 @@
+# One rule reads web requests. What does it cost?
+writer devops-z8
+page devops/kubernetes_networking/cilium_and_ebpf_dataplane.md
+stage 3.6 4.1 100
+example 9090 a second port that the rule of this drawing does not open
+r0 text 2.3,0.66 "rule: only port 8080"
+A pod 0.85,1.45 blue h=42 "gateway"
+K shield-check 2.1,1.45 grey h=40 "eBPF" "in the kernel"
+B pod 3.75,1.45 grey h=42 "checkout"
+E gear 2.1,3.0 grey h=40 "Envoy" "proxy, same node"
+lg text 2.3,3.75 "blue: a request. green: let through. red: refused"
+o1 text 2.3,4.0 ""
+
+> The rule says: only port 8080 is open. The kernel checks that on the way.
+quote port: "8080"
+quote The L3/L4 half is pure eBPF
+send A K "8080" blue
+then paint K green
+then send K B "8080" blue
+then paint B green
+
+> A packet for another port is dropped, right there in the kernel.
+quote The L3/L4 half is pure eBPF
+paint K grey
+paint B grey
+then send A K "9090" blue
+then paint K red
+
+> Now the rule also says: only GET. The kernel cannot read a web request.
+quote parsing HTTP requires a parser and a parser is not something the verifier will accept in the datapath
+paint K grey
+set r0 "rule: port 8080, only GET /api/v1/cart"
+then send A K "GET" blue
+
+> So it turns the request to Envoy, a proxy on the same node as checkout.
+quote an L7 rule transparently redirects the flow to a per-node Envoy proxy
+send K E "GET" blue
+
+> Envoy reads the request. A GET is allowed, and it goes on to checkout.
+quote only these two HTTP routes on it
+paint E green
+then send E B "GET" green
+then paint B green
+
+> A DELETE takes the same detour, and Envoy refuses it.
+quote parsing HTTP requires a parser
+paint B grey
+paint E grey
+then send A K "DELETE" blue
+then send K E "DELETE" blue
+then paint E red
+then send E A "no" red
+
+> Add web rules only where needed. A plain port rule stays on the short way.
+quote Use L7 where you need method/path granularity
+paint E grey
+set r0 "another rule, no web part: only port 8080"
+then send A K "8080" blue
+then send K B "8080" blue
+then paint B green
+set o1 "a web rule costs one extra hop through Envoy"

@@ -1,0 +1,86 @@
+# QK-Clip: a runaway attention score is scaled back after the step
+writer llm-z15
+page llm/foundations_and_architecture/training_dynamics.md
+example 60 80 90 125 150 70 highest scores in this example
+example 0.89 the root of 0.8, rounded
+math 100 / 125 = 0.8
+example 105 the score after one more step here
+example 1 2 two heads drawn in this example
+stage 3.6 34 10
+lim text 2.77,12.3 "limit 100"
+tk mark 2.77,8.0 grey
+s bar 2.30,9.5 blue w=280 0.4 "" ""
+sl text 0.90,7.0 left "head 1, highest score: 60"
+s2 bar 2.30,29.0 teal w=280 0.4667 "" ""
+sl2 text 0.90,26.7 left "head 2, highest score: 70"
+q bar 2.40,18.5 purple w=180 0.5 "W_q size" ""
+k bar 2.40,22.0 purple w=180 0.5 "W_k size" ""
+n text 2.30,32.5 ""
+dq dot 1.90,18.5 purple hidden
+dk dot 2.10,22.0 purple hidden
+
+> An attention head makes its scores from two weight matrices, W_q and W_k.
+quote and rescale the
+quote when the observed
+show dq+dk
+then move dq 1.90,9.5
+move dk 2.10,9.5
+then hide dq+dk
+
+> Training step by step, W_q and W_k grow, and the highest score climbs.
+quote attention logits grow until training diverges
+fill q 0.577
+fill k 0.577
+fill s 0.5333
+set sl "head 1, highest score: 80"
+then fill q 0.612
+fill k 0.612
+fill s 0.6
+set sl "head 1, highest score: 90"
+
+> With no clip it goes on past 100, and training can blow up.
+quote attention logits grow until training diverges
+fill q 0.79
+fill k 0.79
+fill s 1
+paint s red
+set sl "head 1, highest score: 150"
+then set n "no limit: training diverges"
+paint n red
+
+> Go back to the step that passes the limit: here the score is 125.
+quote when the observed
+quote with α typically 0.5
+set n ""
+fill q 0.722
+fill k 0.722
+fill s 0.8333
+set sl "head 1, highest score: 125"
+
+> Right after that step, QK-Clip shrinks both: 0.89 x 0.89 is about 0.8.
+quote a post-update weight clip
+quote with α typically 0.5 (equal split)
+paint n grey
+set n "W_q x 0.89 and W_k x 0.89"
+then fill q 0.645
+fill k 0.645
+fill s 0.6667
+paint s green
+set sl "head 1, highest score: 100"
+
+> Next step: head 1 creeps to 105 and is scaled back. Head 2 is not touched.
+quote QK-Clip touches only the weights
+set n ""
+fill q 0.661
+fill k 0.661
+fill s 0.7
+paint s red
+set sl "head 1, highest score: 105"
+then fill q 0.645
+fill k 0.645
+fill s 0.6667
+paint s green
+set sl "head 1, highest score: 100"
+then paint sl2 green
+set n "after each step: a head over 100 goes back to 100"
+paint n green

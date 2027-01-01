@@ -263,6 +263,8 @@ At attention time: decompress c → K, V via learned up-projections W_K, W_V.
 Compression is learned jointly with the model — not a post-hoc quantization.
 ```
 
+<!-- clip latent-is-kept-keys-are-rebuilt -->
+
 ### Attention Sink — Weight Distribution
 
 ```mermaid

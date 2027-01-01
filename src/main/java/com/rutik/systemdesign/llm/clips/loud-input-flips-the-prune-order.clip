@@ -1,0 +1,89 @@
+# Wanda pruning: a small weight on a loud input matters more
+writer llm-z17
+page llm/knowledge_distillation_and_model_merging/knowledge_distillation_and_model_merging.md
+math 0.90 * 0.05 = 0.045
+math 0.20 * 3.00 = 0.600
+math 0.045 + 0.600 = 0.645
+math 0.600 / 0.045 = 13.33
+stage 3.6 38 10
+h text 2.3,1.2 "two weights feed one sum"
+ia value 1,6 blue "input ?"
+ib value 1,14 purple "input ?"
+wa value 2.15,6 blue "w 0.90"
+wb value 2.15,14 purple "w 0.20"
+o value 3.5,10 gold " not yet "
+no text 3.5,13 "sum"
+k text 2.3,18.5 "size of the weight"
+sa bar 2.5,21 blue w=150 0.9 "A" "0.90"
+sb bar 2.5,23.5 purple w=150 0.2 "B" "0.20"
+kq text 2.3,26.5 "score = size x input (what comes through)"
+pa bar 2.5,29 blue w=150 0 "A" ""
+pb bar 2.5,31.5 purple w=150 0 "B" ""
+d text 2.3,34.5 ""
+e text 2.3,36.8 ""
+link ia wa plain
+link ib wb plain
+link wa o plain
+link wb o plain
+
+> Two weights feed one sum. A is big, 0.90. B is small, 0.20.
+quote weight A           0.90
+send ia wa
+send ib wb
+
+> One must go. Pruning by size alone would cut B, the small one.
+quote Magnitude pruning ranks by |W| : keeps A (0.90), prunes B (0.20)
+set d "by size: cut B"
+paint wb red
+then dim wb
+unlink wb o
+unlink ib wb
+
+> Start again and watch the inputs. A gets only 0.05, B gets 3.00.
+quote weight A           0.90       0.05          0.045
+quote weight B           0.20       3.00          0.600
+set d ""
+show wb
+paint wb purple
+link ib wb plain
+link wb o plain
+then set ia "in 0.05"
+set ib "in 3.00"
+then send ia wa
+send ib wb
+
+> Through comes size x input: 0.045 from A and 0.600 from B.
+quote S_ij = |W_ij| x ||X_j||
+send wa o
+send wb o
+then set o "0.645"
+fill pa 0.075
+fill pb 1
+set pa "0.045"
+set pb "0.600"
+
+> Had B been cut, the sum would fall from 0.645 to 0.045. Nearly all gone.
+quote which is the question you meant to ask all along
+set d "cut by size: sum 0.045 is left"
+dim wb
+unlink wb o
+then set o "0.045"
+
+> Wanda scores by what comes through. B is 13 times higher than A.
+quote contributes `0.600` — 13x more
+show wb
+link wb o plain
+set o "0.645"
+set d ""
+then paint pb green
+paint pa red
+
+> So Wanda cuts A. The sum hardly changes: 0.600 of 0.645 is left.
+quote Wanda ranks by S               : keeps B (0.600), prunes A (0.045) <- right
+paint wa red
+then dim wa
+unlink wa o
+unlink ia wa
+then set o "0.600"
+set d "cut by size: 0.045 left"
+set e "cut by score: 0.600 left"

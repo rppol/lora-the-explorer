@@ -461,7 +461,7 @@ print(gc.get_threshold())   # (2000, 10, 10)
 # individual pauses short; allow gen2 to build up.
 gc.set_threshold(1000, 10, 10)
 
-# Freeze all currently live objects into gen2 so they are never scanned again.
+# Freeze all currently live objects: they move to a permanent generation that is never scanned.
 # Useful after importing all modules (module-level objects will never die).
 gc.freeze()
 print(gc.get_freeze_count())   # number of objects frozen
@@ -987,8 +987,8 @@ memory at a time, relying on refcounting to free each batch immediately.
 - Short-lived, performance-critical loops (e.g., parsing 100 M records) where you
   guarantee no cycles are created.
 - Always re-enable immediately after the loop.
-- Combine with `gc.freeze()` beforehand to lock module-level objects into gen2 so they
-  are never rescanned.
+- Combine with `gc.freeze()` beforehand to move module-level objects to the permanent
+  generation so they are never rescanned.
 
 ### When NOT to use `gc.disable()`:
 - Long-running servers, workers, or any code that processes user-supplied objects with
@@ -1343,13 +1343,17 @@ metadata attached to foreign objects.
 `gc.freeze()` moves every currently tracked object into a permanent generation that the GC
 never scans again. This is useful after full module initialization: all module-level
 objects (class definitions, constants, global dicts) will never be GC'd, so excluding them
-from future scans reduces GC work. In a pre-fork server the second benefit is bigger than
-the first — frozen objects are never traversed, so their refcounts are never written, so
-their pages stay copy-on-write shared with the parent instead of being faulted into every
-worker. No WSGI/ASGI server calls it for you; put it in the preload hook yourself
-(Gunicorn's `post_worker_init`/`when_ready`, or a FastAPI `lifespan` before the first
-request). Practical guidance: call `gc.freeze()` once, after imports and application
-initialization, before serving traffic.
+from future scans reduces GC work. In a pre-fork server there is a second benefit. A GC pass
+writes to the GC header of each object that it visits, and that write makes the worker copy
+the page. Frozen objects are not visited, so a GC pass does not break the copy-on-write
+sharing with the parent. Ordinary use still writes reference counts, so some pages are copied
+anyway. For this benefit the freeze must run in the parent before the fork: start Gunicorn
+with `preload_app = True` and call `gc.freeze()` in the `when_ready` hook, which runs in the
+master before the first worker is forked. `post_worker_init` and a FastAPI `lifespan` run
+inside each worker, after the fork. A freeze there still shortens the GC passes of that
+worker, but it shares nothing. Practical guidance: call `gc.disable()` early in the parent,
+`gc.freeze()` right before the fork, and `gc.enable()` early in each worker, for example in
+`post_fork`.
 
 **Q12: How does the GIL interact with reference counting?**
 **Short:** The GIL keeps `Py_INCREF`/`Py_DECREF` safe since those C integer operations aren't atomic.
@@ -1409,7 +1413,8 @@ variable that needs to be checked afterward).
    compared to the cost of debugging a memory leak caused by uncollected cycles.
 
 2. **Call `gc.freeze()` once after application initialization.** This pins module-level
-   objects and reduces per-request GC scan time, especially in Gunicorn pre-fork workers.
+   objects and reduces per-request GC scan time. In Gunicorn with `preload_app`, call it before
+   the fork (`when_ready`), so workers keep sharing those pages.
 
 3. **Use `weakref.WeakValueDictionary` for module-level object caches.** This prevents
    caches from becoming the only strong reference keeping objects alive indefinitely.

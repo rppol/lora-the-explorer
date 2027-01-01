@@ -1,0 +1,82 @@
+# Each write needs a new key. Must it ask far away?
+writer devops-z9
+page devops/kubernetes_security/kubernetes_security.md
+stage 3.6 4.15 100
+example 0 1 2 3 the Secrets, keys and trips counted in this drawing
+U user 0.75,1.0 blue h=34 "you"
+A server 2.2,1.0 grey h=46 "API server"
+K key 3.7,1.0 purple h=36 "KMS" "far away"
+d value 1.3,2.1 gold hidden "seed"
+k cells 1.3,3.05 grey "_ _ _" side=42 tall=30 below "one key per Secret"
+S database 3.1,3.05 grey h=40 "store"
+n text 2.3,3.88 "trips to the KMS: 0"
+lg text 2.3,4.12 "green: a key. gold: the seed. purple: the far service"
+
+> The API server must lock each Secret with a key of its own before it stores it.
+quote encrypt a fresh Data Encryption Key (DEK)
+send U A "Secret" blue
+
+> Version 1: it sends that key to the far key service to be wrapped, and waits.
+quote KMS v1 called out to the external KMS plugin on **every** Secret write
+set k[0] "key 1"
+paint k[0] green
+send A K "wrap key 1" blue wait
+then send K A "wrapped" purple
+set n "trips to the KMS: 1"
+then send A S "locked" green
+
+> The next Secret takes the same long way. And so does the next.
+quote KMS v1 called out to the external KMS plugin on **every** Secret write
+send U A "Secret" blue
+then set k[1] "key 2"
+paint k[1] green
+send A K "wrap key 2" blue wait
+then send K A "wrapped" purple
+set n "trips to the KMS: 2"
+then send U A "Secret" blue
+then set k[2] "key 3"
+paint k[2] green
+send A K "wrap key 3" blue wait
+then send K A "wrapped" purple
+set n "trips to the KMS: 3"
+
+> Start again, version 2: the server makes one seed and has the KMS wrap it once.
+quote it generates one 32-byte random **DEK seed** on API server startup, has the KMS encrypt it once
+set k[0] ""
+paint k[0] grey
+set k[1] ""
+paint k[1] grey
+set k[2] ""
+paint k[2] grey
+set n "trips to the KMS: 0"
+show d
+then send A K "wrap seed" gold wait
+then send K A "wrapped" purple
+set n "trips to the KMS: 1"
+expect 1 d gold
+
+> For each Secret it now derives a key from the seed, in its own memory.
+quote Each individual write still gets its own unique derived key (via HKDF-Expand from that seed
+send U A "Secret" blue
+then send d k[0] "" gold
+then set k[0] "key 1"
+paint k[0] green
+then send A S "locked" green
+
+> More Secrets come. Each gets a different key, and nothing goes to the KMS.
+quote no two Secrets ever share literal key material
+send d k[1] "" gold
+then set k[1] "key 2"
+paint k[1] green
+then send d k[2] "" gold
+then set k[2] "key 3"
+paint k[2] green
+then send A S "locked" green
+
+> The KMS key is rotated: only now one new seed is made, with one more trip.
+quote again only when the KMS plugin reports the remote Key Encryption Key (KEK) has rotated
+send K A "rotated" purple
+then set d "seed 2"
+send A K "wrap seed" gold wait
+then send K A "wrapped" purple
+set n "2 trips: at the start and at rotation"

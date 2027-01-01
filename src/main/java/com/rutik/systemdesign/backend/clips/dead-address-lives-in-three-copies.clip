@@ -1,0 +1,77 @@
+# Eureka: a dead address lives on in three lists
+writer backend-z6
+page backend/service_mesh_and_service_discovery/service_mesh_and_service_discovery.md
+stage 3.6 46 10
+srv server 2.3,4 teal h=28 "server A"
+et text 1,19 "Eureka list"
+e cells 1,15 purple "A" side=46 tall=28
+ct text 2.3,19 "client copy"
+c cells 2.3,15 blue "A" side=46 tall=28
+lt text 3.6,19 "balancer copy"
+l cells 3.6,15 gold "A" side=46 tall=28
+T bar 2.3,24 orange w=200 0 "time" "  0 s"
+n text 2.3,30 ""
+o text 2.3,34 ""
+p text 2.3,40 ""
+example 0 the moment the server dies
+math 180 + 30 = 210
+math 210 + 35 = 245
+math 180 + 5 + 5 = 190
+math 180 + 5 = 185
+
+> A server's address is kept three times: in Eureka, the client, the balancer.
+quote Registry fetch cache holds it for up to    30 s
+send srv e "heartbeat" teal
+
+> The server dies just after a heartbeat. The balancer still calls it.
+quote The instance dies just after a successful renewal at t=0.
+fail srv
+then send l srv "call" red lost
+
+> At 180 s the lease has run out. Here Eureka drops it at once.
+quote Lease reaches its expiry threshold at     180 s
+set T ""
+fill T 180/245
+then set T "180 s"
+set e[0] ""
+set n "two old copies remain"
+then send l srv "call" red lost
+
+> The client fetches every 30 s, so its copy is clean by 210 s.
+quote How often each client refreshes its local copy of the registry
+set T ""
+fill T 210/245
+then set T "210 s"
+then send e c "fetch" blue
+then set c[0] ""
+set n "one old copy remains"
+then send l srv "call" red lost
+
+> The balancer cache lasts up to 35 s more: calls can go on up to 245 s.
+quote LoadBalancer cache holds it for up to      35 s
+set T ""
+fill T 1
+then set T "245 s"
+then send c l "refresh" gold
+then set l[0] ""
+set n "here: 180 + 30 + 35 = 245 s"
+
+> Go back to 180 s, with 5 s for both copies: up to 180 + 5 + 5 = 190 s.
+quote After cutting BOTH client-side caches to 5 s
+quote so the client must be built to survive a dead endpoint
+fill T 180/245
+then set T "180 s"
+set n ""
+set c[0] "A"
+set l[0] "A"
+then fill T 185/245
+then set T "185 s"
+then send e c "fetch" blue
+then set c[0] ""
+then fill T 190/245
+then set T "190 s"
+then send c l "refresh" gold
+then set l[0] ""
+set n "before: 245 s, now: 190 s"
+set o "Eureka's own cleanup delay comes on top"
+set p "so use a connect timeout and a retry"

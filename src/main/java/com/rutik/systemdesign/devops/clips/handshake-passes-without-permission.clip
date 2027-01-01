@@ -1,0 +1,61 @@
+# Both certificates are real. May this caller call?
+writer devops-z9
+page devops/kubernetes_security/workload_identity_and_federation.md
+stage 3.6 4.15 100
+example 1 2 one allowed caller and one other caller, blog
+C pod 0.8,1.1 blue h=40 "checkout"
+B pod 0.8,2.85 purple h=40 "blog"
+G shield-check 2.1,2.0 grey h=46 "check"
+rl text 2.1,0.75 "rule: AuthorizeAny"
+P server 3.55,2.0 grey h=46 "payments" "moves money"
+L cells 2.1,3.3 grey hidden "checkout" side=110 tall=30 below "allowed names"
+lg text 2.3,3.95 "green: let in. red: refused"
+o1 text 2.3,4.18 ""
+
+> checkout calls payments over mTLS: both sides show a certificate.
+quote verifying an SVID proves who the peer is
+send C G "my cert" blue
+then send P G "my cert" grey
+then paint G green
+
+> Both are real, so the call goes in and the money moves.
+quote A team ships mTLS with SPIFFE, verifies certificates against the trust bundle
+send G P "call" green
+then paint C green
+
+> Now the blog service calls. Its certificate is real too.
+quote `AuthorizeAny()` lets every workload in the trust domain call every other one
+paint G grey
+then send B G "my cert" purple
+then paint G green
+
+> AuthorizeAny asks only "is it real?", so the blog call goes in as well.
+quote `AuthorizeAny()` lets every workload in the trust domain call every other one
+send G P "call" green
+then paint B green
+
+> Start again: after the handshake, ask a second thing. Is this name allowed?
+quote authorization is a separate, mandatory step
+paint B purple
+paint C blue
+paint G grey
+set rl "rule: AuthorizeOneOf"
+show L
+then send G L "name?" grey
+
+> checkout is on the list, so its call goes in.
+quote `AuthorizeOneOf` with an explicit allowlist of SPIFFE IDs
+send C G "my cert" blue
+then send G L "checkout?" grey
+then send L G "yes" green
+then send G P "call" green
+then paint C green
+
+> blog shows a real certificate, but its name is not listed, so it is refused.
+quote Verifying an SVID against the trust bundle answers
+send B G "my cert" purple
+then send G L "blog?" grey
+then send L G "no" red
+then send G B "refused" red
+then paint B red
+set o1 "a real certificate proves who, not what it may do"

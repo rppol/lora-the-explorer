@@ -43,6 +43,8 @@ The usual drivers for IPv6 are Pod IP exhaustion in large IPv4 VPCs, the per-hou
 5. **Translate at the edge, not in the app.** IPv6-only workloads reach IPv4 services through NAT64/DNS64 or a node-level SNAT, not through application changes.
 6. **Applications must listen on IPv6.** A server bound to `0.0.0.0` accepts IPv4 only; bind to `::` (or the dual-stack equivalent for the runtime) or the IPv6 address is reachable and nothing answers.
 
+<!-- clip aaaa-record-before-the-app-listens -->
+
 ---
 
 ## 4. Types / Architectures / Strategies

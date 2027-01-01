@@ -185,6 +185,8 @@ Same logits, three different worlds. T=0 is not a division at all — it is spec
 
 Notice all three cut points differ on the *same* distribution: 4, 2, and 5 tokens. That is the entire argument between the samplers. Now flatten the distribution — say `p_max` drops to 0.10 because the model is genuinely unsure. Top-k still keeps exactly 2 (too narrow, the model had 30 reasonable options). Top-p keeps whatever it takes to reach 0.9, which could be 60 tokens including junk. Min-p's threshold auto-drops to `0.05 × 0.10 = 0.005`, widening in proportion — which is why it is the same parameter that works on both peaked and flat steps.
 
+<!-- clip flatter-row-lets-more-tokens-past-the-cut -->
+
 **Why renormalization exists.** After truncation the surviving probabilities sum to 0.91, not 1.0. Dividing each by 0.91 restores a valid distribution. Skip it and your sampler has a 9% chance of drawing nothing, or — depending on implementation — silently biases toward whichever token the RNG's fallback branch picks.
 
 **Repetition and frequency penalties — reading them in plain English.** Two different formulas that get confused constantly:
@@ -224,6 +226,8 @@ Notice all three cut points differ on the *same* distribution: 4, 2, and 5 token
 ```
 
 **Why the sign branch in the repetition penalty exists.** Dividing a *negative* logit by `r>1` makes it less negative — i.e. it would *reward* the repeated token. The `z_i <= 0 → z_i × r` branch flips to multiplication so the penalty always pushes the logit down. Implementations that forget the branch produce the notorious bug where turning up `repetition_penalty` makes a model repeat itself *more*.
+
+<!-- clip penalty-on-a-negative-logit-must-flip -->
 
 → **Deep dive**: [Sampling & Decoding Strategies](sampling_and_decoding_strategies.md) covers the sampler-ordering gotcha (why identical temperature/top_p values produce different output across inference engines), repetition/presence/frequency penalties, no-repeat-ngram, the DRY sampler, contrastive search vs. contrastive decoding, typical/eta/epsilon/tail-free/Mirostat/XTC sampling, beam search mechanics and cost, and determinism/batch-invariance.
 
@@ -582,6 +586,8 @@ Radix tree structure (indexed by token sequences):
 Any new request shares KV blocks for all matching prefix tokens.
 Match is at block granularity (e.g., 16 tokens per block).
 ```
+
+<!-- clip shared-start-is-stored-once-in-the-tree -->
 
 **Contrast with Anthropic's approach:**
 | | Anthropic Prompt Caching | SGLang RadixAttention |
@@ -1041,10 +1047,9 @@ H2O eviction (dynamic, per-step scoring):
 
 SnapKV eviction (static, one-time pruning after observation):
   [observation window] → identify important tokens → prune
-  [~13K important][~13K recent]  = ~8 GB
-   ^consistently  ^sliding window
-    high attention
-    across all layers
+  [~13K important][~13K recent]  = ~8 GB, then new tokens uncut
+   ^picked by     ^observation window
+    each head
 ```
 
 ---

@@ -1,0 +1,86 @@
+# Cache TTL: answers saved before a change stay wrong
+writer llm-z17
+page llm/llm_caching/llm_caching.md
+example 0 5 12 0.5 1.8 3.2 4.4 4.8 5.6 12.6 days on the time line, chosen for this example
+math 11.8 - 5 = 6.8
+stage 3.6 30 10
+P plot 2.3,12.5 w=320 h=150 x=0..13 y=0..6 tick=1 "days" ""
+doc value 0.95,2.3 gold "policy doc"
+cache value 2.4,2.3 blue "cache"
+user value 3.75,2.3 grey "user"
+e1 curve P "0.5,5 7.5,5" blue hidden
+e2 curve P "1.8,4 8.8,4" blue hidden
+e3 curve P "3.2,3 10.2,3" blue hidden
+e4 curve P "4.4,2 11.4,2" blue hidden
+e5 curve P "4.8,1 11.8,1" blue hidden
+r1 curve P "5,5 7.5,5" red hidden
+r2 curve P "5,4 8.8,4" red hidden
+r3 curve P "5,3 10.2,3" red hidden
+r4 curve P "5,2 11.4,2" red hidden
+r5 curve P "5,1 11.8,1" red hidden
+s1 curve P "0.5,5 1.5,5" blue hidden
+s2 curve P "1.8,4 2.8,4" blue hidden
+s3 curve P "3.2,3 4.2,3" blue hidden
+s4 curve P "4.4,2 5.4,2" blue hidden
+s5 curve P "4.8,1 5.8,1" blue hidden
+q4 curve P "5,2 5.4,2" red hidden
+q5 curve P "5,1 5.8,1" red hidden
+k1 curve P "0.5,5 5,5" blue hidden
+k2 curve P "1.8,4 5,4" blue hidden
+k3 curve P "3.2,3 5,3" blue hidden
+k4 curve P "4.4,2 5,2" blue hidden
+k5 curve P "4.8,1 5,1" blue hidden
+new curve P "5.6,3 12.6,3" green hidden
+chg curve P "5,0 5,5.6" gold hidden
+run curve P "5,0.35 12,0.35" gold hidden
+now dot P:5,0.35 gold "" hidden
+cl text 1.93,21.3 ""
+lg text 2.3,23.3 "each line: one saved answer, from birth to end"
+b7 bar 2.6,25.7 red w=150 0 "wrong a day, 7 days" ""
+b1 bar 2.6,28 red w=150 0 "with 1 day" ""
+
+> A cache keeps each answer for 7 days. Answers are saved on different days.
+quote Assume cache hits have uniformly distributed ages from zero to TTL
+trace e1+e2+e3+e4+e5
+
+> On day 5 the return policy changes. The saved answers do not know it.
+quote A FAQ answer cached 3 months ago no longer reflects
+set cl "day 5: policy changes"
+trace chg
+
+> Still served, now wrong. Each ends by itself, the last 6.8 days after day 5.
+quote A cache entry is wrong if the fact changed at some point between
+show now
+then follow now run
+trace r1+r2+r3+r4+r5
+
+> In an example with 600,000 cached answers a day, 7 days means 64,859 stale.
+quote served-from-cache per day = 1,000,000 x 0.60 = 600,000 responses
+quote 7 days     10.810%             64,859
+set lg "red: served after the change, so wrong"
+fill b7 1
+set b7 "64,859"
+
+> Keep answers 1 day instead: they end sooner. But some stay wrong: 9,890 a day.
+quote 1 day       1.648%              9,890
+hide e1+e2+e3+e4+e5+r1+r2+r3+r4+r5+now+run
+then trace s1+s2+s3+s4+s5
+then trace q4+q5
+fill b1 0.1525
+set b1 "9,890"
+
+> Start again. Now the edit of the policy tells the cache: delete those answers.
+quote delete the key when the policy document is edited
+hide s1+s2+s3+s4+s5+q4+q5
+set lg "each line: one saved answer, from birth to end"
+then trace e1+e2+e3+e4+e5
+then send doc cache "delete" gold
+then hide e1+e2+e3+e4+e5
+trace k1+k2+k3+k4+k5
+
+> The next question gets a new answer. Keep the time limit only as a backstop.
+quote Use TTL as the backstop for facts you cannot instrument
+send user cache "question"
+then send cache user "new" green
+then trace new
+set lg "delete on edit: none wrong. Bars: TTL only"

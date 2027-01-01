@@ -1,0 +1,90 @@
+# Shared GPU pool: why does your bill rise when another team stops?
+writer mlops-z1
+page mlops/ai_cost_engineering_and_unit_economics/ai_cost_engineering_and_unit_economics.md
+stage 3.6 4.6 100
+math 52 * 0.55 = 28.6
+math 30 * 0.55 = 16.5
+math 18 * 0.55 = 9.9
+example 5.5 search drops to a third of its 16.5 percent of the pool
+math 100 - 28.6 - 16.5 - 9.9 = 45
+math 100 - 28.6 - 5.5 - 9.9 = 56
+math 28.6 / 44 * 166323 = 108110
+math 0.56 * 166323 = 93141
+hd text 2.3,0.72 "16 GPUs: $166,323 a month, always"
+a bar 2.2,1.15 blue w=160 0.286 "support" "28.6%"
+b bar 2.2,1.55 gold w=160 0.165 "search" "16.5%"
+c bar 2.2,1.95 green w=160 0.099 "tools" "9.9%"
+i bar 2.2,2.35 grey w=160 0.45 "idle" "45%"
+d dot 3.9,2.35 blue hidden
+m text 2.3,2.85 "upper bars: share of the pool"
+y bar 2.2,3.45 blue w=160 0 "support pays" ""
+p bar 2.2,3.85 grey w=160 0 "platform" ""
+o text 2.3,4.35 ""
+
+> A pool of GPUs costs the same each month. Three teams use some, the rest idles.
+quote A 16-GPU shared pool at `G = $14.24` costs 16 x 730 x $14.24 = $166,323 a
+show a
+show b
+show c
+show i
+
+> Key A: the idle cost is spread over the teams by use. Support pays $86,488.
+quote A: fully loaded by usage
+quote | support | 52% | $86,488 |
+paint d blue
+move d 3.9,2.35
+then show d
+then move d 3.9,3.45
+then then hide d
+fill y 86488/166323
+set y "$86,488"
+
+> Team search stops most of its work. Its share turns into idle GPUs.
+quote Under A a team's rate moves with other teams' usage
+fill b 0.055
+set b "5.5%"
+fill i 0.56
+set i "56%"
+
+> The same cost is spread again. Support did the same work and now pays more.
+quote Under A a team's rate moves with other teams' usage
+paint d blue
+move d 3.9,2.35
+then show d
+then move d 3.9,3.45
+then then hide d
+fill y 108110/166323
+set y "$108,110"
+paint y red
+
+> Start again with key B: teams pay their use, idle goes to the platform team.
+quote B: usage at cost, idle to platform
+quote | platform (idle) | n/a | $0 | $74,845 | $0 |
+fill b 0.165
+set b "16.5%"
+fill i 0.45
+set i "45%"
+paint y blue
+fill y 47568/166323
+set y "$47,568"
+quote | support | 52% | $86,488 | $47,568 |
+then move d 3.9,2.35
+then show d
+then move d 3.9,3.85
+then hide d
+fill p 74845/166323
+set p "$74,845"
+
+> Search stops again. Only the platform line grows, your bill does not move.
+quote B shows idle as one
+fill b 0.055
+set b "5.5%"
+fill i 0.56
+set i "56%"
+then move d 3.9,2.35
+then show d
+then move d 3.9,3.85
+then hide d
+fill p 93141/166323
+set p "$93,141"
+set o "key B: support stays at $47,568"

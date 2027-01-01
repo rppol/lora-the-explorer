@@ -1,0 +1,67 @@
+# In-memory rate limits multiply by the worker count
+writer fastapi-z1
+page fastapi/api_design_and_versioning/api_design_and_versioning.md
+stage 3.6 5.4 100
+example 0 1 2 3 4 four numbered workers whose counters start empty
+math 100 + 1 = 101
+example 429 the status a limiter answers with
+math 100 * 4 = 400
+math 10 * 4 = 40
+math 100 * 40 = 4000
+u user 2.3,0.9 grey h=34 "callers"
+w1 gear 0.9,2.3 blue h=34 "worker 1" "0"
+w2 gear 1.85,2.3 blue h=34 hidden "worker 2" "0"
+w3 gear 2.75,2.3 blue h=34 hidden "worker 3" "0"
+w4 gear 3.7,2.3 blue h=34 hidden "worker 4" "0"
+r database 2.3,3.7 purple hidden h=34 "Redis" "0"
+m text 2.3,4.5 "limit: 100 calls a minute"
+n text 2.3,4.95 ""
+
+> The limit is 100 calls a minute. One process keeps the count and refuses 101.
+quote Using the `100/minute` default limit
+send u w1 "100 calls"
+then set w1 "100"
+then send u w1 "call 101"
+then send w1 u "429" red
+expect 1 w1 blue
+
+> Now 4 workers run in the pod. Each keeps its own counter in its own memory.
+quote With 4 Gunicorn workers each having an independent in-process counter
+set w1 "0"
+show w2+w3+w4
+expect 4 w1+w2+w3+w4 blue
+
+> Calls are spread over them. Each lets 100 through, so 400 get in.
+quote 1 pod,  4 workers                  1 x 4 = 4     100 x  4 =   400
+send u w1+w2+w3+w4 "calls"
+then set w1 "100"
+set w2 "100"
+set w3 "100"
+set w4 "100"
+then set n "4 counters x 100 = 400 passed"
+
+> With 10 such pods there are 40 counters, and 4,000 calls get in.
+quote 10 pods, 4 workers                10 x 4 = 40    100 x 40 = 4,000
+set n "10 pods x 4 = 40 counters: 4,000 passed"
+
+> Start again. All workers add to one shared counter, in Redis.
+quote counters = 1 regardless of pods or workers
+set w1 ""
+set w2 ""
+set w3 ""
+set w4 ""
+set n ""
+show r
+then link w1 r
+link w2 r
+link w3 r
+link w4 r
+
+> Calls come in at any worker. The one counter stops at 100 and refuses the rest.
+quote effective limit = 100/min
+send u w1+w2+w3+w4 "calls"
+then send w1+w2+w3+w4 r
+then set r "100"
+then set r "100: full"
+then send w1 u "429" red
+then set n "one counter: 100 pass, before: 400"

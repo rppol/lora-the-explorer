@@ -1,0 +1,89 @@
+# The drain wait disappears with the shell
+writer devops-z10
+page devops/kubernetes_workloads_and_objects/kubernetes_workloads_and_objects.md
+stage 3.6 46 10
+u user 0.8,5 blue h=30 "users"
+X gear 1.9,5 teal h=30 "proxies"
+L cells 3.5,5 teal "pod-A pod-B" side=44 tall=28 below "route list"
+K gear 0.8,24 purple h=30 "kubelet"
+A pod 2.3,24 blue h=30 "pod-A"
+B pod 3.5,24 blue h=30 "pod-B"
+h text 2.3,29.5 "preStop: sh -c sleep 10"
+W bar 2.3,33.5 orange hidden w=150 0/1 "wait" "0 s"
+c text 2.3,38 ""
+o text 2.3,41 ""
+lg text 0.6,44 left "orange: stopping, red: error"
+example 10 seconds of the wait in the page
+example 0 the wait starts at zero
+example 5 half of the ten seconds
+
+> Pod-A must stop. First its hook runs: sh, sleep 10.
+quote exec: {command: ["sh", "-c", "sleep 10"]}
+send K A "preStop" purple
+then paint A orange
+show W
+
+> In those 10 s the proxies take pod-A off their list.
+quote the 10-second drain delay
+send X L "remove A" teal
+fill W 1/2
+count W 0..5 "# s"
+then fill W 1/1
+count W 5..10 "# s"
+then set L[0] ""
+paint L[0] grey
+
+> Then the stop signal comes. New requests no longer go to pod-A.
+quote the kubelet sends the stop signal
+send K A "SIGTERM" purple
+then dim A
+then send u X "request" blue
+then send X B "to B" blue
+then set c "clean stop"
+
+> The team moves to a small image with no shell. The hook stays the same.
+quote moved to a distroless base
+set c ""
+show A
+paint A blue
+set L[0] "pod-A"
+paint L[0] teal
+fill W 0/1
+set W "0 s"
+
+> The hook looks for sh, finds nothing, and fails.
+quote because the image has no `sh`
+send K A "sh?" purple
+then send A K "no sh" red
+then paint A orange
+set c "FailedPreStopHook"
+
+> The stop signal comes at once. The list still has pod-A: errors.
+quote the app starts to stop while proxies still route to it
+send K A "SIGTERM" purple
+then send u X "request" blue
+then send X A "to A" red lost
+then send X u "error" red
+then set c "error: the app is stopping"
+
+> Start again with the sleep action: the kubelet waits itself, no shell needed.
+quote the kubelet does the sleep itself (stable since 1.34)
+set h "preStop: sleep 10 s"
+set c ""
+show A
+name W "kubelet waits"
+paint A orange
+then send X L "remove A" teal
+fill W 1/2
+count W 0..5 "# s"
+then fill W 1/1
+count W 5..10 "# s"
+then set L[0] ""
+paint L[0] grey
+
+> Then the signal comes, and the list is already clean.
+quote sleep: {seconds: 10}
+send K A "SIGTERM" purple
+then dim A
+then set c "the 10 s are back: no errors"
+set o "before: no shell, no wait"

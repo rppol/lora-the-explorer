@@ -1,0 +1,68 @@
+# A queue removes what you read; a stream keeps it
+writer backend-z5
+page backend/rabbitmq_deep_dive/rabbitmq_deep_dive.md
+stage 3.6 53 10
+qt text 2.3,2 "quorum or classic queue"
+q cells 2.3,8 teal "1 2 3 4 5" side=44 tall=28
+r1 user 0.9,16 blue h=26 "reader 1"
+r2 user 2.4,16 purple h=26 "reader 2"
+st text 2.3,24 "stream"
+s cells 2.3,30 gold "1 2 3 4 5" side=44 tall=28
+A mark 1.34,34.5 blue hidden "r1"
+B mark 1.34,39 purple hidden "r2"
+n text 2.3,47 ""
+m text 2.3,50 ""
+example 1 2 3 4 5 five messages of this example
+
+> The same five messages sit in a queue and in a stream.
+quote An append-only, Raft-replicated log with **non-destructive reads**.
+set n "one reader first"
+
+> Reader 1 takes message 1 from the queue and acks it. The message is gone.
+quote It is a true statement about classic and quorum queues
+quote Processed successfully, remove it
+set n ""
+send q[0] r1 "1" teal
+then send r1 q[0] "ack" green
+then set q[0] ""
+paint q[0] grey
+
+> It takes 1 from the stream: the message stays, only reader 1's mark moves.
+quote Consuming does not delete; retention does.
+show A
+send s[0] r1 "1" gold
+then move A 1.82,34.5
+
+> Message 1 is gone from the queue: reader 2 gets 2. In the stream it gets 1.
+quote Consuming does not delete; retention does.
+send q[1] r2 "2" teal
+then send r2 q[1] "ack" green
+then set q[1] ""
+paint q[1] grey
+show B
+send s[0] r2 "1" gold
+then move B 1.82,39
+
+> Reader 1 goes on to 2 and 3. Reader 2's mark stays where it is.
+quote Consumers attach at an offset, a timestamp, or a relative interval
+send s[1] r1 "2" gold
+then move A 2.3,34.5
+then send s[2] r1 "3" gold
+then move A 2.78,34.5
+
+> Reader 1 finds a bug, rewinds to 2, and reads 2 and 3 again.
+quote can rewind at will
+move A 1.82,34.5
+then send s[1] r1 "2" gold
+then move A 2.3,34.5
+then send s[2] r1 "3" gold
+then move A 2.78,34.5
+
+> Later message 1 is too old and retention drops it. A read never did that.
+quote Consuming does not delete; retention does.
+paint s[0] red
+set n "too old: retention deletes 1"
+then set s[0] ""
+paint s[0] grey
+then set n "queue: read and acked means gone"
+set m "stream: kept until retention drops it"

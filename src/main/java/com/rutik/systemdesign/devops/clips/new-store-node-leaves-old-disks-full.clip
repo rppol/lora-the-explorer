@@ -1,0 +1,86 @@
+# VictoriaMetrics: a new storage node does not empty the old ones
+writer devops-z11
+page devops/observability_metrics_prometheus/observability_metrics_prometheus.md
+example 0 1 2 3 90 95 97 55 50 20 60 disk fill levels and node numbers in this drawing
+stage 3.6 39 10
+V gear 0.85,17.0 grey h=34 "vminsert" ""
+a server 2.0,6.0 blue h=34 "node 1" ""
+b server 2.0,17.0 blue h=34 "node 2" ""
+c server 2.0,28.0 green hidden h=34 "node 3" ""
+fa bar 3.2,6.0 orange w=90 0.9 "" "90%"
+fb bar 3.2,17.0 orange w=90 0.9 "" "90%"
+fc bar 3.2,28.0 green hidden w=90 0 "" "0%"
+n text 2.3,34.0 ""
+m text 2.3,37.0 ""
+
+> vminsert takes in new data and spreads it over two nodes, almost full.
+quote hashes each series over its metric name and labels and spreads it across
+send V a "data" blue
+send V b "data" blue
+
+> You add node 3. Its disk is empty.
+quote adding a `vmstorage` node does not move existing data
+show c+fc
+
+> New data now goes to all three nodes, so the old disks go on filling.
+quote new data is spread over all nodes, old and new
+send V a "data" blue
+send V b "data" blue
+send V c "data" green
+then fill fc 0.2
+fill fa 0.95
+fill fb 0.95
+then set fc "20%"
+set fa "95%"
+set fb "95%"
+
+> No old data moves, so nodes 1 and 2 still fill up, only slower.
+quote The old nodes keep filling, only slower
+send b c "old data?" red lost
+then set fa ""
+set fb ""
+then fill fa 0.97
+fill fb 0.97
+then set fa "97%"
+set fb "97%"
+set n "no old data moves"
+paint n orange
+
+> Room comes back only when retention deletes the oldest data.
+quote until retention removes it
+set n ""
+set fa ""
+set fb ""
+then fill fa 0.6
+fill fb 0.6
+then set fa "60%"
+set fb "60%"
+then set m "retention deleted old data"
+
+> Start again. Node 3 comes while the disks are half full.
+quote a cluster that is full on disk needs headroom added before it is full, not after
+set m ""
+set fa ""
+set fb ""
+set fc ""
+then fill fa 0.5
+fill fb 0.5
+fill fc 0
+then set fa "50%"
+set fb "50%"
+set fc "0%"
+
+> All three take new data, and no disk is near full. Add room early.
+quote needs headroom added before it is full
+send V a "data" blue
+send V b "data" blue
+send V c "data" green
+then fill fc 0.2
+fill fa 0.55
+fill fb 0.55
+then set fc "20%"
+set fa "55%"
+set fb "55%"
+then set n "add the node before the disks are full"
+set m "added late: old disks went on to 97%"
+paint n green

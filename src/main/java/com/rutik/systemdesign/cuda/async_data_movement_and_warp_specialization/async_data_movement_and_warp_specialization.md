@@ -945,8 +945,9 @@ worse under load. Release stage k-1 only after `wgmma.wait_group 1` (or 0) retur
 <!-- clip stage-refilled-while-still-read -->
 
 **6. Skipping `cp.async.commit_group` in tail iterations.** See §6.1. `wait_group N` counts
-groups. Skip the empty commits and the last N tiles are read before they land. It passes when
-`ktiles` is a multiple of the stage count and fails on other shapes.
+groups. Skip the empty commits and the N newest groups (N = S - 2, the last N tiles) are never
+waited for, so they can be read before they land, for every tile count. The code passes when
+those copies happen to land in time, and fails under memory load.
 
 **7. Two CTAs on one SM each allocate 512 TMEM columns.** `tcgen05.alloc` blocks until columns
 are free. A second CTA resident on the same SM waits until the first deallocates, so the two

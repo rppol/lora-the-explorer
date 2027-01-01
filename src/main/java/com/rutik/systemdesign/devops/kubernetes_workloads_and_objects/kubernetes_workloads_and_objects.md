@@ -521,6 +521,8 @@ spec:
   selector: {matchLabels: {app: web}}
 ```
 
+<!-- clip unready-pod-guards-itself-from-the-drain -->
+
 ### `externalTrafficPolicy: Local`
 
 ```yaml
@@ -661,6 +663,8 @@ lifecycle:
 ```
 
 Alert on `FailedPreStopHook` and `FailedPostStartHook` events, since they are the only trace a broken hook leaves.
+
+<!-- clip sh-hook-fails-on-distroless -->
 
 ---
 

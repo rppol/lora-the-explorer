@@ -1,0 +1,90 @@
+# KV offload: park a chat's cache in host RAM, not in the bin
+writer llm-z16
+page llm/inference_and_decoding/kv_cache_optimization.md
+example 655 the KV size that the section gives
+example 0 13 the bar and the clock start at zero
+example 1 2 3 4 four blocks drawn for one long prompt
+stage 3.6 39 10
+U user 0.90,5.0 teal h=34 "user" ""
+gl text 2.40,12.7 "GPU memory"
+G cells 2.40,9.0 grey "_ _ _ _" side=56 tall=44
+hl text 2.40,23.5 "host RAM"
+H cells 2.40,20.0 grey "_ _ _ _" side=56 tall=44
+b0 value 1.50,9.0 teal hidden "KV"
+b1 value 2.10,9.0 teal hidden "KV"
+b2 value 2.70,9.0 teal hidden "KV"
+b3 value 3.30,9.0 teal hidden "KV"
+o0 value 1.50,4.5 orange hidden "new"
+o1 value 2.10,4.5 orange hidden "new"
+o2 value 2.70,4.5 orange hidden "new"
+o3 value 3.30,4.5 orange hidden "new"
+w bar 2.40,29.0 purple w=200 0 "reading" ""
+c text 2.30,32.5 ""
+n text 2.30,35.5 ""
+
+> The GPU reads a 2,000-token prompt and keeps its KV cache in blocks.
+quote Re-prefilling a 2,000-token prefix
+send U G "prompt"
+then fill w 0.5
+then fill w 1
+then show b0+b1+b2+b3
+set n "2,000 tokens = 655 MB of KV"
+then dim U
+
+> Other chats need the room. The simple way: throw the blocks away.
+quote Instead of discarding a completed prefix's blocks when GPU pages run short
+set n "blocks thrown away"
+fill w 0
+paint n red
+hide b0+b1+b2+b3
+then show o0+o1+o2+o3
+then move o0 1.50,9.0
+move o1 2.10,9.0
+move o2 2.70,9.0
+move o3 3.30,9.0
+
+> The user returns, and the GPU must read all 2,000 tokens again.
+quote costs a full compute-bound forward pass over 2,000 tokens
+show U
+set n "the other chats are done"
+paint n grey
+hide o0+o1+o2+o3
+then send U G "again"
+then fill w 0.33
+then fill w 0.67
+then fill w 1
+then show b0+b1+b2+b3
+set c "all 2,000 read a second time"
+paint c red
+
+> Start again. Now the blocks step down into the RAM of the host machine.
+quote the engine copies them down a memory hierarchy
+set c ""
+paint c grey
+fill w 0
+dim U
+move b0 1.50,20.0
+move b1 2.10,20.0
+move b2 2.70,20.0
+move b3 3.30,20.0
+then show o0+o1+o2+o3
+set n "GPU has room, nothing is lost"
+paint n green
+
+> The user returns. The blocks ride the bus back up: 655 MB takes about 13 ms.
+quote over PCIe at ~50 GB/s costs ~13 ms
+show U
+set n "the other chats are done"
+paint n grey
+hide o0+o1+o2+o3
+then send U G "again"
+then move b0 1.50,9.0
+move b1 2.10,9.0
+move b2 2.70,9.0
+move b3 3.30,9.0
+count c 0..13 "bus, 50 GB/s: # ms"
+
+> The answer starts. For a short prompt, reading it again can be quicker.
+quote it pays off precisely on long shared prefixes and loses on short ones
+send G U "answer" green
+then set n "long prompt: offload. Short: re-read"

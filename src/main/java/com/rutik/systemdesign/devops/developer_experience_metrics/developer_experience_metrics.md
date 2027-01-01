@@ -337,6 +337,8 @@ median = (5 + 6) / 2        = 5.5 h
 p90    = between 72 and 240 (one long-lived branch)
 ```
 
+<!-- clip one-old-branch-drags-the-mean -->
+
 The mean says "a day and a half". Most changes took under a working day, and one change waited ten days. Report p50 for the typical change and p90 for the tail, and look at the tail's individual changes: they are usually long-lived branches or blocked reviews.
 
 **Commit time choice.** Git stores an author time and a committer time. A rebase rewrites the committer time and keeps the author time. Pick one, document it, and never mix them. Author time includes time a change sat on a local branch. Committer time after a rebase can be minutes before merge, which hides the queue.

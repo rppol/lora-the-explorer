@@ -1,0 +1,105 @@
+# One file changed. Why does the node load the whole big layer again?
+writer devops-z6
+page devops/container_runtimes_and_oci/oci_image_formats_and_lazy_pulling.md
+stage 3.6 4.0 100
+example 8 1 the files of the big layer and of the small layer in this drawing
+example 2 the two layers of the image
+rt text 0.7,0.75 left "registry"
+nt text 0.7,3.12 left "node"
+S cells 1.05,1.25 blue "_" side=56 tall=24
+sd text 1.05,1.54 "id aa"
+T cells 2.9,1.25 blue "_ _ _ _ _ _ _ _" side=23 tall=24
+td text 2.9,0.98 "big layer of A, id bb"
+U cells 2.9,1.95 grey hidden "_ _ _ _ _ _ _ _" side=23 tall=24
+ud text 2.9,1.67 hidden "big layer of B"
+S2 cells 1.05,3.75 blue "_" side=56 tall=24
+sd2 text 1.05,4.04 "id aa"
+N cells 2.9,3.15 grey "_ _ _ _ _ _ _ _" side=23 tall=24
+M cells 2.9,3.75 blue "_ _ _ _ _ _ _ _" side=23 tall=24
+md text 2.9,4.04 "id bb"
+f text 0.7,4.35 left ""
+Q cells 2.9,1.95 blue hidden "_" side=56 tall=24
+qd text 2.9,1.67 hidden "small layer of B, id qq"
+qd2 text 2.9,3.52 hidden "id qq"
+r0 database 1.57,1.85 blue h=24
+n0 server 1.57,2.85 blue h=24
+Q2 cells 2.9,3.15 grey hidden "_" side=23 tall=24
+set S[0] "small"
+set S2[0] "small"
+hide N
+
+> A node has image A: a small layer and a big layer with many files.
+quote Deduplication is still per compressed blob
+set f "each layer has one id"
+expect 8 M blue
+
+> Image B changes one file in the big layer. All other files are the same.
+quote two images differing by one file in a shared layer
+show U from T
+then paint U[0..7] blue
+paint U[2] orange
+show ud
+set f "orange: the one changed file"
+expect 1 U orange
+expect 7 U blue
+
+> The whole layer gets one id, made from all its bytes. So the id is new: cc.
+quote Deduplication is still per compressed blob
+example 3 the hash is drawn as a short name
+set ud "big layer of B, id cc"
+expect 1 U orange
+
+> The node asks for the layers of B. It has aa. It does not have cc.
+quote two images differing by one file in a shared layer share none of that layer
+send n0 r0 "B?" blue
+then send r0 n0 "aa, cc" blue
+then paint S2 green
+then set f "cc is unknown. purple: must travel"
+paint U[0..1] purple
+paint U[3..7] purple
+expect 1 S2 green
+
+> So all 8 files travel again, although only one of them is new.
+quote share none of that layer
+show N
+send U[0] N[0] ""
+send U[1] N[1] ""
+send U[2] N[2] ""
+send U[3] N[3] ""
+send U[4] N[4] ""
+send U[5] N[5] ""
+send U[6] N[6] ""
+send U[7] N[7] ""
+then paint N[0..1] purple
+paint N[2] orange
+paint N[3..7] purple
+set N[0..7] ""
+set f "B: 8 files travel for 1 changed file"
+expect 7 N purple
+
+> Start again: the file that changes lies in a small layer of its own.
+quote a model update invalidates nothing above it but still forces a fresh 900 MB pull
+hide U
+hide ud
+hide N
+paint S2 blue
+set td "big layer of A and B, id bb"
+show Q
+show qd
+set f "B: same big layer, one own small layer"
+set Q[0] "new"
+paint Q orange
+expect 1 Q orange
+
+> The node has the big layer already. Only the small new layer travels.
+quote two images differing by one file in a shared layer share none of that layer
+send n0 r0 "B?" blue
+then send r0 n0 "aa, bb, qq" blue
+then paint M+S2 green
+then show Q2
+then send Q Q2 "" orange
+then paint Q2 orange
+show qd2
+set f "own layer: 1 file travels. before: 8"
+expect 8 M green
+expect 1 Q2 orange

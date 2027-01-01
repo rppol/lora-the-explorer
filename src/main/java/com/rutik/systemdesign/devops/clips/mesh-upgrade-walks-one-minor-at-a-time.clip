@@ -1,0 +1,81 @@
+# Cilium in a mesh: upgrade every cluster one minor at a time
+writer devops-z11
+page devops/multi_cluster_and_fleet_management/multi_cluster_and_fleet_management.md
+example 0 1 2 minor versions between two joined clusters
+example 3 three clusters in this drawing
+stage 3.6 36 10
+t text 2.3,2.0 "Cilium version in each cluster"
+A server 2.3,8.0 blue h=36 "cluster A" "1.18"
+B server 0.95,23.0 blue h=36 "cluster B" "1.18"
+C server 3.65,23.0 blue h=36 "cluster C" "1.18"
+link A B "0 apart" green plain
+link B C "0 apart" green plain
+link A C "0 apart" green plain
+lg text 2.3,31.0 "green: at most 1 minor apart. red: 2 apart"
+n text 2.3,34.0 ""
+
+> Three joined clusters run Cilium 1.18. Traffic runs between them.
+quote all clusters to 1.19 (one at a time), then all to 1.20
+send A B
+send B C
+send A C
+
+> A jumps to 1.20. Joined clusters may be 1 minor apart: the rule is broken.
+quote Upgrading cluster A from 1.18 to 1.20 while cluster B stays on 1.18
+quote breaks the one-minor rule for connected clusters
+set A "1.20"
+paint A red
+unlink A B
+unlink A C
+then link A B "2 apart" red plain
+link A C "2 apart" red plain
+
+> Go back. A climbs only to 1.19. It is one step above, and the links hold.
+quote walk the mesh through every minor
+set A "1.19"
+paint A blue
+unlink A B
+unlink A C
+then link A B "1 apart" green plain
+link A C "1 apart" green plain
+then send A B
+send A C
+
+> Then B climbs to 1.19, and then C. All are level again.
+quote all clusters to 1.19 (one at a time)
+set B "1.19"
+unlink A B
+unlink B C
+then link A B "0 apart" green plain
+link B C "1 apart" green plain
+then set C "1.19"
+unlink B C
+unlink A C
+then link B C "0 apart" green plain
+link A C "0 apart" green plain
+
+> Now all go to 1.20 in the same way: A, then B, then C.
+quote then all to 1.20
+set A "1.20"
+unlink A B
+unlink A C
+then link A B "1 apart" green plain
+link A C "1 apart" green plain
+then set B "1.20"
+unlink A B
+unlink B C
+then link A B "0 apart" green plain
+link B C "1 apart" green plain
+then set C "1.20"
+unlink B C
+unlink A C
+then link B C "0 apart" green plain
+link A C "0 apart" green plain
+
+> At no time were two joined clusters two minors apart.
+quote never leaving two connected clusters two minors apart
+set n "one minor at a time, one cluster at a time"
+paint n green
+send A B
+send B C
+send A C

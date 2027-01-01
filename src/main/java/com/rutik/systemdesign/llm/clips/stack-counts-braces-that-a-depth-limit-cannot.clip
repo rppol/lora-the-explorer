@@ -1,0 +1,96 @@
+# JSON braces: a stack counts any depth, a fixed set of states does not
+writer llm-z15
+page llm/inference_and_decoding/constrained_decoding_and_structured_outputs.md
+example 1 2 3 4 depths in this example, three states chosen
+stage 3.6 39 10
+M server 2.30,4.5 purple h=34 "model" ""
+sh text 1.30,29.0 "stack"
+p1 value 1.70,4.5 blue hidden "{"
+p2 value 1.70,4.5 blue hidden "{"
+p3 value 1.70,4.5 blue hidden "{"
+p4 value 1.70,4.5 blue hidden "{"
+c value 1.70,4.5 gold hidden "}"
+fh text 3.00,22.7 "regex engine, 3 states"
+S cells 3.00,18.5 grey "1 2 3" side=40 tall=34
+f text 3.00,25.5 ""
+q text 1.30,32.5 ""
+n text 2.30,36.5 ""
+
+> A model writes JSON. Each open brace must be closed later.
+quote JSON's nesting needs a stack
+quote JSON allows arbitrary nesting
+
+> Two braces open: the engine puts a plate on a stack for each one.
+quote maintains a persistent execution stack with rollback
+show p1
+then move p1 1.30,25.0
+then show p2
+then move p2 1.30,21.2
+then set q "may } come? yes"
+paint q green
+
+> A } comes: one plate comes off. The stack knows at each moment if } is legal.
+quote Whether `}` is legal depends on brace depth
+show c
+then move c 1.75,21.2
+then hide c+p2
+set q "1 open: } is legal"
+
+> Start again with a regex engine: a fixed number of states, here three levels.
+quote bounded to a fixed depth during lowering
+hide p1
+set q ""
+then send M S[0] "{"
+then paint S[0] blue
+then send M S[1] "{"
+then paint S[1] blue
+then send M S[2] "{"
+then paint S[2] blue
+
+> A fourth brace has no state, so this legal JSON is refused.
+quote silently bounds legal nesting
+send M S[2] "{ no. 4"
+then set f "no state left: refused"
+paint f red
+
+> The same four braces on the stack: it just takes four plates.
+quote True CFG engines
+move p1 1.70,4.5
+move p2 1.70,4.5
+move c 1.70,4.5
+then show p1
+then move p1 1.30,25.0
+then show p2
+then move p2 1.30,21.2
+then show p3
+then move p3 1.30,17.4
+then show p4
+then move p4 1.30,13.6
+then set q "4 open: still fine"
+
+> Four } come and the stack is empty. One more } is not legal.
+quote rejects legal closes or accepts unbalanced ones
+show c
+then move c 1.75,13.6
+then hide c+p4
+then move c 1.70,4.5
+then show c
+then move c 1.75,17.4
+then hide c+p3
+then move c 1.70,4.5
+then show c
+then move c 1.75,21.2
+then hide c+p2
+then move c 1.70,4.5
+then show c
+then move c 1.75,25.0
+then hide c+p1
+set q "stack empty"
+then move c 1.70,4.5
+then show c
+then move c 1.30,25.0
+then paint c red
+set q "empty: fifth } refused"
+paint q red
+then set n "a stack counts any depth"
+paint n green

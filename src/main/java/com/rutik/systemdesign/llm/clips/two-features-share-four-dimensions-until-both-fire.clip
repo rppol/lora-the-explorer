@@ -1,0 +1,79 @@
+# Superposition: overlapping directions clash if both are on
+writer llm-z18
+page llm/mechanistic_interpretability/mechanistic_interpretability.md
+example 1 0 45 90 135 five directions drawn in two dimensions, at these angles
+example 0.71 the cosine of 45 degrees, rounded
+example 5 2 the counts drawn: five ideas in two dimensions
+math 1 + 0.71 = 1.71
+math 1.00 + 0.71 = 1.71
+math 32 / 65536 * 100 = 0.049
+stage 3.6 33 10
+P plot 2.3,11 w=240 h=190 x=-1.2..1.2 y=-0.3..2 "" ""
+A curve P "0,0 1,0" blue hidden
+B curve P "0,0 0,1" blue hidden
+C curve P "0,0 0.707,0.707" purple hidden
+D curve P "0,0 -0.707,0.707" purple hidden
+E curve P "0,0 -0.985,0.174" purple hidden
+ta text P:1.1,0.05 "A" hidden
+tb text P:0.06,1.12 "B" hidden
+tc text P:0.8,0.8 "C" hidden
+td text P:-0.8,0.8 "D" hidden
+te text P:-1.08,0.25 "E" hidden
+sum curve P "0,0 0.707,1.707" red hidden
+ra bar 2.65,23 blue w=130 0 "read on A" ""
+rb bar 2.65,25.2 blue w=130 0 "read on B" ""
+rc bar 2.65,27.4 purple w=130 0 "read on C" ""
+k text 2.3,29.9 ""
+z text 2.3,32.3 ""
+
+> Two axes give room for two directions at right angles. Each idea has one.
+quote features as `N` *almost*-orthogonal
+trace A+B
+show ta+tb
+
+> More ideas than places: extra arrows go in between, at small angles.
+quote represent far more than `d_model` distinct concepts
+trace C+D+E
+show tc+td+te
+set k "5 ideas in 2 dimensions, an example"
+
+> Idea C is on alone. C reads 1.00. Its neighbours see a smaller shadow.
+quote interference between non-orthogonal features rarely matters
+paint C gold
+set k "C on"
+fill rc 0.5
+set rc "1.00"
+then fill ra 0.355
+fill rb 0.355
+set ra "0.71"
+set rb "0.71"
+
+> Idea B is on alone. B reads 1.00, the shadow on C is 0.71. Still clear.
+quote Two features interfere only when both happen to be on simultaneously
+paint C purple
+paint B gold
+set k "B on"
+fill rb 0.5
+set rb "1.00"
+fill rc 0.355
+set rc "0.71"
+fill ra 0
+set ra "0.00"
+
+> B and C on together: their sum lies between them. Both now read 1.71, not 1.
+quote Two features interfere only when both happen to be on simultaneously
+paint C gold
+set k "B and C on"
+then trace sum
+fill rb 0.855
+set rb "1.71"
+fill rc 0.855
+set rc "1.71"
+fill ra 0.355
+set ra "0.71"
+paint rb+rc red
+
+> In one SAE of the page, only 32 of 65,536 features are on: clashes are rare.
+quote In the SAE trained in 6.1, k = 32 features are active out of d_sae = 65,536
+set z "32 of 65,536 on at once, 0.049%"
+set k "fine while few are on, in thousands of dimensions"

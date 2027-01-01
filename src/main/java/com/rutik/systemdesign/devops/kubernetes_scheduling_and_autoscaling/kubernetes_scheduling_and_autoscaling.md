@@ -299,6 +299,8 @@ spec:
 
 HPA's CPU utilization is a percentage of the **request**, so if you don't set CPU requests, HPA can't compute utilization and won't scale.
 
+<!-- clip second-job-shrinks-under-the-autoscaler -->
+
 #### The HPA replica formula, decoded
 
 ```
@@ -410,6 +412,8 @@ tolerations: [{key: dedicated, operator: Equal, value: gpu, effect: NoSchedule}]
 nodeSelector: {nvidia.com/gpu.present: "true"}
 ```
 
+<!-- clip toleration-alone-pins-nothing -->
+
 ### Karpenter (just-in-time, right-sized nodes)
 
 ```yaml
@@ -476,6 +480,8 @@ This is the same ratio shape as HPA — KEDA is in fact an HPA driving an extern
 ```
 
 The last row is the one to design around. At `maxReplicaCount: 50` and 20 messages per replica, the deepest backlog the pool holds at target is `50 x 20 = 1000` messages. Past that, the formula's answer is discarded and queue age starts climbing without any autoscaler event to alert on — so alert on **message age**, not replica count. Raising `maxReplicaCount` is only safe if whatever the workers write to can absorb 50 concurrent writers.
+
+<!-- clip queue-grows-past-the-replica-cap -->
 
 ### In-place Pod resize (stable since 1.35)
 

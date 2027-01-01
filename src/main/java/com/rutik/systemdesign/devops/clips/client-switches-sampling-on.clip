@@ -1,0 +1,75 @@
+# A stranger's header switches your tracing on
+writer devops-z11
+page devops/observability_tracing_and_otel/observability_tracing_and_otel.md
+example 1 01 10 7 example trace ID, flag and the share that your own sampler keeps
+stage 3.6 39 10
+U user 0.85,5.0 teal h=34 "user" ""
+X user 0.85,18.0 red h=34 "stranger" ""
+E shield 2.15,11.0 grey h=38 "your edge" "trusts header"
+S database 3.75,11.0 grey h=38 "traces" ""
+b bar 2.4,27.0 orange w=220 0 "stored" "empty"
+g cells 3.6,19.0 red hidden "_ _ _" side=20 "trace ID 7"
+n text 2.3,32.0 ""
+m text 2.3,35.5 ""
+
+> Users call your API. The sampler at your edge keeps only a few as traces.
+quote a parent-based sampler obeys
+send U E "request" teal
+then send U E "request" teal
+then send E S "1 of 10" teal
+then fill b 0.1
+then set b "slowly"
+
+> A stranger's header says: sampled. Your edge obeys and stores his request.
+quote A scraper sends `-01` (sampled) on every request, a parent-based sampler obeys
+send X E "sampled" red
+then send E S "kept" red
+then fill b 0.2
+
+> He sends many more, and every one is stored. You pay for all of them.
+quote trace ingest grows by the scraper's request rate
+send X E "sampled" red
+then send E S "kept" red
+then fill b 0.45
+then send X E "sampled" red
+then send E S "kept" red
+then fill b 0.7
+then set b "fast"
+paint b red
+
+> He also puts one trace ID on all his calls. One giant trace grows.
+quote Another client reuses one `trace_id`, and one trace grows to millions of spans
+send X E "ID 7" red
+then send E S "ID 7" red
+then show g
+then set g[0] "7"
+fill b 0.78
+then send X E "ID 7" red
+then send E S "ID 7" red
+then set g[1] "7"
+fill b 0.86
+then send X E "ID 7" red
+then send E S "ID 7" red
+then set g[2] "7"
+fill b 0.94
+set n "one trace with millions of spans"
+paint n red
+
+> Start again. The edge does not follow the header: it starts a new trace.
+quote start a new root span at the edge
+hide g
+set n ""
+fill b 0
+then set b "empty"
+paint b orange
+set E "new trace"
+paint E green
+
+> Your edge decides by its own rule again. The old ID stays only as a link.
+quote keep the inbound context as a span link
+send X E "ID 7" red
+then send E S "1 of 10" teal
+then fill b 0.1
+then set b "slowly"
+set n "kept trace: your ID, with a link to ID 7"
+paint n green

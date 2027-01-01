@@ -65,6 +65,8 @@ The canonical reference is Jeff Dean and Luiz André Barroso, *The Tail at Scale
 | **Selective replication** | Give hot or important partitions extra replicas | Storage and write amplification on the hot set | Popularity is heavily skewed (search, feeds) |
 | **Latency-induced probation** | Detect a slow machine, stop routing live traffic to it, keep sending shadow requests, restore it when its shadow latencies recover | Lost capacity while probated; needs shadow traffic to avoid oscillation | Machines degrade gradually rather than failing |
 
+<!-- clip slow-server-gets-copies-only -->
+
 ### Sources of tail latency that are not load
 
 | Category | Specific source | Typical magnitude |
@@ -267,6 +269,8 @@ And read backwards — what leaf percentile is required for a given parent perce
 Both tables assume independent leaves. Real leaves share racks, top-of-rack switches, a config push, an upstream cache, and a deploy pipeline, so they are often slow on the same requests. Fewer requests then meet a slow leaf: if all 100 leaves slow down together, 1% of requests are slow, not 63.4%. For such leaves, read both tables as an upper limit. What a shared cause does make worse is the number of leaves that are slow at once. More than 5 of 100 independent leaves are slow in 0.05% of requests, but with one cause for all of them it is 1% of requests, and then neither a hedge nor an answer from 95 of 100 shards helps.
 
 **Concrete:** a search tier with 100 shards, each with a 10ms p99, waiting for all shards, sees 63.4% of queries take at least 10ms. Adding partial responses — return when 95 of 100 shards answer — turns the parent's latency from the 100th order statistic into the 95th, which for the same distribution is a fraction of the wait. Google's web search does exactly this, accepting a small completeness loss to cut the tail.
+
+<!-- clip answer-without-the-last-shard -->
 
 ### 6.3 Hedged requests, with a budget
 

@@ -238,6 +238,8 @@ If you control both ends, a broker is strictly better — durable, ordered, repl
 
 The signed content is the event id, timestamp, and raw body, concatenated with dots — sign exactly these bytes, not a re-serialized version of the JSON, or a receiver's independently-serialized copy will never match:
 
+<!-- clip written-again-fails-the-signature -->
+
 ```java
 public final class WebhookSigner {
 

@@ -891,6 +891,8 @@ deploy role owned the tables. The test that would have caught it is one line —
 runtime role, set tenant A's context, and assert that a row belonging to tenant B is invisible.
 Run it in CI against real Postgres, not SQLite.
 
+<!-- clip table-owner-walks-past-the-policy -->
+
 ### `SET` instead of `SET LOCAL` — tenant context surviving into the next request
 
 The mechanism is in Section 5; it belongs here because the symptom is so misleading.

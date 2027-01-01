@@ -1,0 +1,84 @@
+# Body size: count the bytes, not the header
+writer fastapi-z3
+page fastapi/security_hardening_and_owasp/security_hardening_and_owasp.md
+stage 3.6 46 10
+u user 0.95,6 orange h=28 "sender"
+hd gear 2.3,6 gold h=30 "header check" "limit 1 MiB"
+ct gear 2.3,18 green h=30 hidden "byte count" ""
+mem server 3.6,18 purple h=30 "handler" "buffers"
+mb bar 2.4,30 purple w=170 0 "memory" "0 KiB"
+n text 2.3,36 ""
+m text 2.3,40 ""
+o text 2.3,43.5 ""
+math 400 + 400 = 800
+math 800 + 400 = 1200
+example 1 the limit of 1 MiB, as in the page's 1_048_576 bytes
+example 1024 the limit in KiB
+example 0 nothing is buffered yet
+example 1.1 the HTTP version with this rule
+example 5 an honest parcel of five MiB
+
+> A size limit guards the server. Content-Length says how big the body is.
+quote max_body_size=1_048_576
+set n "the header is the sender's own label"
+
+> An honest 5 MiB body is refused by its label. No byte of it is read.
+quote uses the header only as a
+quote answers `413 Content Too Large` before the handler
+set n ""
+send u hd "label: 5 MiB" blue
+then send hd u "413" red
+
+> A chunked upload has no label. The check passes it, and memory fills.
+quote has no `Content-Length`, so a check that only reads the header passes it
+send u hd "no label" orange
+then send hd mem "400 KiB" orange
+then fill mb 400/1600
+then set mb "400 KiB"
+then send hd mem "400 KiB" orange
+then fill mb 800/1600
+then set mb "800 KiB"
+then send hd mem "400 KiB" orange
+then fill mb 1200/1600
+then set mb "1200 KiB"
+then send hd mem "and on" orange
+then fill mb 1
+then set mb "no end"
+paint mb red
+
+> A small label does not help him on HTTP/1.1: only that much is the body.
+quote the server takes
+quote only that many as the body
+set mb ""
+fill mb 0
+paint mb purple
+then send u hd "label: 1 KiB" blue
+then send hd mem "1 KiB" blue
+then fill mb 1/1600
+then set mb "1 KiB"
+
+> Start again with a count behind the check. It adds up each chunk that arrives.
+quote count real bytes as `receive()` yields them
+fill mb 0
+then set mb "0 KiB"
+show ct
+then send u hd "no label" orange
+then send hd ct "400 KiB" orange
+then set ct "400 KiB"
+then send ct mem "pass" green
+then fill mb 400/1600
+then set mb "400 KiB"
+then send hd ct "400 KiB" orange
+then set ct "800 KiB"
+then send ct mem "pass" green
+then fill mb 800/1600
+then set mb "800 KiB"
+
+> The next chunk would make 1200 KiB, over 1024: stopped there, 413.
+quote abort at the one that crosses the cap
+send hd ct "400 KiB" orange
+then set ct "1200 KiB"
+paint ct red
+then send ct u "413" red
+set n "count the bytes; the label only refuses early"
+set o "before: memory filled with no end"

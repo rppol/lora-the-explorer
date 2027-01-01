@@ -300,6 +300,8 @@ def pseudonymize(text: str, spans: list[PIISpan], vault) -> str:
 
 This is the Presidio architecture (recognizers = patterns + NER + checksum validators, plus an anonymizer), and the pseudonymization-with-vault pattern is what lets a support copilot reason over "<PERSON_7>'s second order" while raw identifiers never reach the model, the logs, or the provider.
 
+<!-- clip vault-token-goes-out-and-the-real-value-comes-back -->
+
 ### 6.3 DP-SGD in three lines of intuition
 
 Differentially private SGD clips each example's gradient to a max norm C, adds Gaussian noise calibrated to C and a privacy budget ε, and accounts the budget across steps. The guarantee: the trained model is provably (ε, δ)-insensitive to any single example's presence. The catch at LLM scale: per-example gradient clipping breaks the batched-compute efficiency that makes large training feasible, and at meaningful ε the noise visibly costs perplexity. In practice DP shows up in small/medium *fine-tunes* on sensitive corpora (often DP-LoRA, where only adapter gradients are clipped/noised) — essentially never in frontier pre-training, where dedup + scrubbing + canary gates are the working substitute.

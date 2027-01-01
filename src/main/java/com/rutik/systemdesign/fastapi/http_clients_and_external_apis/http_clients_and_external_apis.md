@@ -1011,6 +1011,8 @@ async def webhook(request: Request):
     return {"ok": True}
 ```
 
+<!-- clip captured-webhook-is-sent-again -->
+
 ### Pitfall 4: aiohttp Session Created Outside Async Context
 
 ```python

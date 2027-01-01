@@ -277,6 +277,8 @@ Snapshots have more moving parts than the other storage objects, and the usual f
 - A snapshot copies the volume at a point in time and knows nothing about the application on it. For a database, flush or quiesce at the application level first if you need an application-consistent copy.
 - Volume **group** snapshots (several PVCs in one point in time) are a separate API, enabled with `--enable-volume-group-snapshots` on the sidecar.
 
+<!-- clip deleted-namespace-takes-the-backups -->
+
 ### Cloning a PVC
 
 A clone is a new PVC whose `dataSource` names an existing PVC. The CSI driver creates a new volume with the source's content, with no snapshot object in between.
@@ -473,6 +475,8 @@ spec:
         fsGroupChangePolicy: OnRootMismatch   # no recursive chown of 50M files on every restart
 ```
 
+<!-- clip every-restart-chowns-every-file -->
+
 ### Finding idle PVCs: the `Unused` condition
 
 A PVC outlives the Deployment or StatefulSet that created it, and with `reclaimPolicy: Retain` nothing ever cleans it up, so deleted apps leave billed volumes behind. Since 1.37 (beta, `PersistentVolumeClaimUnusedSinceTime`, on by default) the PVC protection controller sets condition `Unused=True` (reason `NoPodsUsingPVC`) when the last non-terminal Pod referencing the claim goes away, and flips it to `False` (`PodUsingPVC`) when a Pod uses it again. The condition's `lastTransitionTime` is the idle-since time. Kubernetes deletes nothing; the query is yours:
@@ -543,6 +547,8 @@ Race 2, two volumes in one Pod: Pod 4 asks for 100 Gi + 50 Gi and lands on B
 The docs name the second case as the one that "can fail permanently" and needs manual intervention. For node-local storage, prefer one PVC per Pod, or size each node's pool for the largest Pod's total claim.
 
 <!-- clip first-disk-pins-the-pod-where-the-second-will-not-fit -->
+
+<!-- clip two-pods-read-the-same-free-space -->
 
 ---
 
@@ -795,7 +801,7 @@ The CSI driver's provisioner calls `GetCapacity` per StorageClass and topology s
 
 **Q: What happens to the underlying storage snapshot when you delete a `VolumeSnapshot`, and what protects the source PVC?**
 **Short:** The `deletionPolicy` decides: `Delete` removes the storage snapshot with the `VolumeSnapshotContent`, `Retain` keeps both; a PVC in use as a snapshot source cannot be deleted until the snapshot is ready.
-Deleting a `VolumeSnapshot` triggers the `deletionPolicy` set on the `VolumeSnapshotClass` and copied to the `VolumeSnapshotContent`. With `Delete` the storage-side snapshot is removed along with the content object, so an accidental `kubectl delete volumesnapshot` or a deleted namespace destroys the backup. With `Retain` both stay, and an admin can later bind a new `VolumeSnapshot` to the retained content as a pre-provisioned snapshot using its `snapshotHandle`. Separately, a PVC being snapshotted is protected: if it is deleted while the snapshot is in progress, removal waits until the snapshot is `readyToUse` or aborted. Use `Retain` for snapshots you cannot recreate, and remember that a snapshot of the volume does not know about the application on it, so quiesce or flush the database first when you need an application-consistent copy.
+Deleting a `VolumeSnapshot` triggers the `deletionPolicy` set on the `VolumeSnapshotClass` and copied to the `VolumeSnapshotContent`. With `Delete` the storage-side snapshot is removed along with the content object, so an accidental `kubectl delete volumesnapshot` or a deleted namespace destroys the backup. With `Retain` both stay. To restore, an admin creates a new `VolumeSnapshotContent` with the `snapshotHandle` of the kept one and binds a new `VolumeSnapshot` to it as a pre-provisioned snapshot. The controller refuses to bind a new `VolumeSnapshot` to the old content, because it was dynamically provisioned. Separately, a PVC being snapshotted is protected: if it is deleted while the snapshot is in progress, removal waits until the snapshot is `readyToUse` or aborted. Use `Retain` for snapshots you cannot recreate, and remember that a snapshot of the volume does not know about the application on it, so quiesce or flush the database first when you need an application-consistent copy.
 
 **Q: When would you use `volumeMode: Block`, and what changes in the Pod spec?**
 **Short:** Use it when the app manages a raw device itself, such as a Ceph OSD, a VM disk or a database with its own format; the Pod uses `volumeDevices` with a `devicePath`.

@@ -1,0 +1,96 @@
+# BF16 sum: small adds stop moving it once marks are wide
+writer llm-z14
+page llm/foundations_and_architecture/training_dynamics.md
+stage 3.6 6.4 100
+example 0.031 the gap of 0.03125 rounded for the caption
+math 164 * 0.0625 = 10.25
+example 0.01 one small part sent by each GPU
+example 0 2 4.0 8.0 places of the marks on the line
+example 1 2 numbers of the GPUs drawn
+u1 server 0.9,0.8 blue h=28 "GPU 1" ""
+u2 server 2.3,0.8 blue h=28 "GPU 2" ""
+u3 server 3.7,0.8 blue h=28 "to 1,024" ""
+h text 2.3,1.85 "marks a BF16 number can stand on"
+m1 dot 0.7,2.8 grey
+m2 dot 0.85,2.8 grey
+m3 dot 1,2.8 grey
+m4 dot 1.3,2.8 grey
+m5 dot 1.6,2.8 grey
+m6 dot 2.2,2.8 grey
+m7 dot 2.8,2.8 grey
+m8 dot 4,2.8 grey
+l0 text 0.7,3.15 "0"
+l4 text 2.8,3.15 "4.0"
+S dot 0.7,2.45 gold
+p dot 2.8,2.45 orange hidden
+q1 dot 0.9,1.4 orange hidden
+q2 dot 2.3,1.4 orange hidden
+q3 dot 3.7,1.4 orange hidden
+lg text 2.3,6 "gold: the sum. orange: a part of 0.01"
+ls text 2.3,6.4 "line not to scale"
+bf bar 2.3,3.9 gold w=160 0 "BF16 sum" "     "
+fp bar 2.3,4.42 green hidden w=160 0 "FP32 sum" "     "
+m text 2.3,4.85 ""
+n text 2.3,5.25 ""
+o text 2.3,5.6 ""
+
+> 1,024 GPUs each send a small part, 0.01. Added one by one, in BF16.
+quote AllReduce across 1024 GPUs accumulates gradients in BF16
+set m "here added one at a time"
+show q1 from u1
+show q2 from u2
+show q3 from u3
+then move q1 S
+move q2 S
+move q3 S
+then hide q1+q2+q3
+
+> BF16 keeps few digits: the sum can stand only on marks. Near 0 they are close.
+quote BF16 mantissa: 7 bits
+move S 0.85,2.45
+then move S 1,2.45
+then move S 1.3,2.45
+fill bf 10/100
+set bf "rising"
+
+> Each time the sum doubles, the gap between marks doubles too.
+quote only 128 unique values between consecutive powers of 2
+move S 1.6,2.45
+then move S 2.2,2.45
+then move S 2.8,2.45
+fill bf 39/100
+set bf "4.0"
+set m "gaps grow: 2x, then 4x"
+
+> At 4.0 the next mark is 0.031 away. A part of 0.01 is less than half of that.
+quote only 128 unique values between consecutive powers of 2
+math 4 / 128 = 0.03125
+show p
+then move p 3.1,2.45
+set m "the part is 0.01, the gap is 0.031"
+
+> So each add rounds back to 4.0. The parts that follow change nothing.
+quote many values map to the same BF16 representation
+move p 2.8,2.45
+then hide p
+then set m "stuck at 4.0"
+then show p
+then move p 3.1,2.45
+then move p 2.8,2.45
+then hide p
+
+> Start again in FP32. Its marks are very close, so the sum climbs to 10.24.
+quote # FIXED: Upcast to FP32 for AllReduce
+math 1024 * 0.01 = 10.24
+set m ""
+hide S
+show fp
+then fill fp 1
+set fp "10.24"
+
+> Only at the end is the result rounded to BF16, once.
+quote param.grad.data = grad_fp32.bfloat16()           # downcast result back
+send fp bf "once" green
+then fill bf 1
+set bf "10.25"
+set n "stuck at 4.0 before, now 10.25"

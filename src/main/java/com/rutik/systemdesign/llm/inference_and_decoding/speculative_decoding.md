@@ -143,6 +143,8 @@ The ratio `p/q` is the whole rule. If the target likes the token at least as muc
 
 The draft oversold `"of"` (0.50 vs the target's 0.30), so it survives only 60% of the time; and when it is rejected, the residual assigns it zero mass — the correction step never re-proposes the token you just rejected. That is exactly the bookkeeping that makes the two paths sum back to `p`.
 
+<!-- clip shortfall-goes-to-the-correction -->
+
 ### 5.3 Tree-based verification (Medusa / EAGLE-2 / EAGLE-3 / Sequoia)
 
 ```
@@ -172,6 +174,8 @@ Tree shape (branching factor per depth) is chosen to maximize
 expected accepted tokens per unit of extra verification compute
 — Sequoia formalizes this as a DP over a hardware-aware budget.
 ```
+
+<!-- clip wrong-first-guess-keeps-the-other-branch -->
 
 ### 5.4 EAGLE — feature-level autoregression
 
@@ -226,6 +230,8 @@ n-grams advance multiple positions per real forward pass.
 Speedup comes from SPARE FLOPS during the memory-bound decode
 step, not from a separate model's predictive quality.
 ```
+
+<!-- clip guesses-settle-left-to-right -->
 
 ---
 

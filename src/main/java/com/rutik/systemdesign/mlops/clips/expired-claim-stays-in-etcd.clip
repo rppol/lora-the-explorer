@@ -1,0 +1,78 @@
+# shutdownPolicy Retain: why do ended sandboxes fill up etcd?
+writer mlops-z1
+page mlops/agent_runtime_and_sandbox_fleet_operations/agent_runtime_and_sandbox_fleet_operations.md
+stage 3.6 4.3 100
+example 10 the record places of this drawing
+example 1 9 the live and the dead records of this drawing
+math 100000 * 10 = 1000000
+N server 0.95,0.95 grey h=34 "node"
+T clock 3.6,0.95 purple hidden h=34 "time is up"
+pod pod 0.95,1.75 blue hidden h=34 "pod"
+D cells 2.3,2.65 grey "_ _ _ _ _ _ _ _ _ _" side=26 tall=30 "etcd: one box for each record"
+L dot 1.0,3.1 gold hidden "list"
+o text 2.3,3.5 ""
+o2 text 2.3,3.82 ""
+lg text 2.3,4.13 "blue: live sandbox. red: ended, Ready = False"
+
+> A sandbox starts: a pod on a node, and a record of it in etcd.
+quote A bare `Sandbox` with its own timer remains too.
+show pod from N
+paint D[0] blue
+
+> Its time ends. The pod is deleted and leaves the node.
+quote `Expired` always deletes the Pod and Service
+show T
+then hide pod
+
+> By default the record stays: shutdownPolicy is Retain.
+quote the CRD default is `Retain`, so an expired object stays in etcd until something deletes it
+paint D[0] red
+set o "record kept, Ready = False"
+expect 1 D red
+
+> More come and go. The node holds only the newest pod, etcd holds every record.
+quote At 100,000 sessions a day that is 100,000 dead claims a day
+quote about 1 GB of etcd growth a day
+hide T
+set o ""
+paint D[1] blue
+show pod from N
+then hide pod
+paint D[1] red
+then paint D[2] blue
+show pod from N
+then hide pod
+paint D[2] red
+then paint D[3..8] red
+then paint D[9] blue
+show pod from N
+set o "9 dead records, 1 live"
+expect 9 D red
+
+> A list call now walks past every dead record to reach the live one.
+quote list calls get slower until claim latency rises
+show L
+move L 3.6,3.1
+set o2 "at 100,000 a day: about 1 GB more each day"
+
+> Start again with Delete: pod and record leave together, and etcd stays flat.
+quote Fix: `Delete` in every claim template
+set o ""
+set o2 ""
+hide L+pod
+paint D[0..9] grey
+then paint D[0] blue
+show pod from N
+then hide pod
+paint D[0] grey
+then paint D[0] blue
+show pod from N
+then hide pod
+paint D[0] grey
+then paint D[0] blue
+show pod from N
+then hide pod
+paint D[0] grey
+set o "Delete: nothing piles up in etcd"
+set o2 "with Retain before: 9 dead records"
+expect 0 D red

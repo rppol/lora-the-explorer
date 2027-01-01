@@ -1,0 +1,69 @@
+# A proxy that re-encodes can change the bytes
+writer go-z1
+page go/case_studies/design_a_grpc_edge_proxy.md
+stage 3.6 5.2 100
+example 1 2 3 three fields of the message, in this example
+example 2 1 3 one possible new order
+C user 0.9,0.95 blue h=34 "client" ""
+X gear 2.3,0.95 purple h=34 "proxy" ""
+S server 3.7,0.95 green h=34 "upstream" "verifies"
+in cells 1.15,2.3 blue hidden "1 2 3" side=30 tall=32 below "sent"
+obj cells 2.3,2.3 purple hidden "1 2 3" side=30 tall=32 below "in proxy"
+out cells 3.45,2.3 blue hidden "2 1 3" side=30 tall=32 below "received"
+raw cells 2.3,2.3 teal hidden "bytes" side=90 tall=32 below "in proxy, closed"
+enc value 2.3,3.4 orange hidden "new bytes"
+pl value 2.3,1.6 grey hidden "message plan"
+m text 2.3,4.35 ""
+n text 2.3,4.75 ""
+
+> A request reaches the proxy as bytes. It only has to pass them on.
+quote which is all a proxy needs
+show in
+then send C X "bytes"
+then show obj from in
+set m "fields 1, 2, 3 as the client signed them"
+
+> The usual way decodes them into an object. That needs the message's plan.
+quote It needs a descriptor registry
+show pl
+then move pl 2.3,2.3
+then hide pl
+paint obj[0..2] gold
+then set m "decoded into three open fields"
+
+> It reads no field, then encodes the whole object into bytes again.
+quote The proxy looks at exactly none of this
+quote 24 microseconds and 188 allocations per RPC
+show enc from obj
+set m "no field is read, all are encoded again"
+set n "cost: 24 µs and 188 allocations per call"
+
+> The field order can change. A server that checks a signature then refuses.
+quote a byte-for-byte-identical payload can come out with different field ordering
+send X S "re-encoded" orange
+then show out from obj
+then paint out[0..1] red
+set m "same data, other bytes"
+then paint S red
+set S "refused"
+
+> Start again with a raw codec. It takes the byte buffers and parses nothing.
+quote a codec that moves buffers and parses nothing
+hide out+obj+enc
+paint S green
+set S "verifies"
+set m ""
+set n ""
+then send C X "bytes"
+then show raw from in
+set m "the proxy holds buffers only"
+
+> The same bytes go out, so the signature still matches. No plan, no object.
+quote never learns what the bytes mean
+send X S "same bytes" green
+then set out[0] "1"
+set out[1] "2"
+paint out[0..1] blue
+then show out from raw
+then set S "signature ok"
+set m "sent 1 2 3, received 1 2 3"

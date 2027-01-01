@@ -787,6 +787,8 @@ async def safe_concurrent_reads(ids: list[int]) -> list[User | None]:
     return await asyncio.gather(*[fetch_one(uid) for uid in ids])
 ```
 
+<!-- clip two-tasks-share-one-session -->
+
 ### Pitfall 6: asyncpg behind PgBouncer in transaction mode, unconfigured
 
 Transaction-mode pooling is the standard answer to connection exhaustion, and it is the one

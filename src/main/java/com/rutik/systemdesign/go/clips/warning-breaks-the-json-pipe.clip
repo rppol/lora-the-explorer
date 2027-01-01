@@ -1,0 +1,65 @@
+# One warning on stdout breaks every JSON pipeline
+writer go-z1
+page go/case_studies/design_a_cross_platform_cli_tool.md
+stage 3.6 5 100
+example 1 2 the two streams of the tool
+D gear 0.9,1.4 blue h=36 "dpx tool" ""
+J gear 3.7,1.4 green h=36 "jq" "reads JSON"
+U user 2.3,3.4 grey h=34 "terminal" "a person"
+link D J
+link D U
+so text 2.3,0.62 "stdout (pipe)"
+se text 1.15,2.75 "stderr"
+j value 1.65,0.95 teal hidden "{JSON}"
+w value 1.65,0.95 orange hidden "warning"
+m text 2.3,4.4 ""
+n text 2.3,4.8 ""
+
+> A tool writes JSON to stdout. jq reads it from the pipe and takes the names.
+quote `dpx env list -o json | jq -r '.items[].name'`
+show j from D
+then move j 2.95,0.95
+then hide j
+set m "jq prints the names"
+
+> A new release adds a warning about an old config key, with fmt.Println.
+quote A deprecation notice was added for an old config key
+set m ""
+move j 1.65,0.95
+show w from D
+expect 1 w orange
+
+> fmt.Println writes to stdout, so the warning enters the pipe before the JSON.
+quote `fmt.Println` writes to **stdout**
+move w 2.7,0.95
+then show j from D
+expect 1 w orange
+
+> jq reads the warning, finds no JSON and fails. The error names jq, not dpx.
+quote `parse error: Invalid numeric literal at line 1, column 8`
+quote the error message names `jq`, not `dpx`
+move w 2.95,0.95
+move j 2.2,0.95
+then paint J red
+set J "parse error"
+then set m "jq: parse error"
+
+> In the page's case, 1,100 CI pipelines in 84 repos failed within 40 minutes.
+quote 1,100 CI pipelines across 84 repositories failed within 40 minutes of the release
+set n "1,100 pipelines, 84 repos, 40 minutes"
+
+> Start again. Warnings go to stderr, to the person. stdout carries only JSON.
+quote diagnostics go through the UI, which owns stderr
+hide w+j
+paint J green
+set J "reads JSON"
+set m ""
+set n ""
+move w 1.65,0.95
+move j 1.65,0.95
+then show w from D
+then move w 2.3,2.7
+then show j from D
+then move j 2.95,0.95
+then set m "stdout: data only. stderr: the rest"
+expect 1 w orange

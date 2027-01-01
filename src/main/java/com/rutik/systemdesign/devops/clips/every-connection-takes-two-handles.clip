@@ -1,0 +1,90 @@
+# Too many open files with an idle CPU
+writer devops-z10
+page devops/linux_and_os_fundamentals/linux_and_os_fundamentals.md
+stage 3.6 44 10
+u user 0.8,8 blue h=30 "clients"
+X gear 2.3,8 purple h=30 "proxy"
+s server 3.8,8 teal h=30 "server"
+H bar 2.3,20 orange w=200 20/1024 "handles" ""
+t text 2.3,22.5 "20 of 1,024 in use"
+m bar 2.3,25.5 grey w=200 1/10 "CPU" "low"
+n bar 2.3,29 grey w=200 1/10 "memory" "low"
+Q cells 1,14.5 grey "_" side=88 tall=22 below "accept queue"
+e text 2.7,14.5 ""
+c text 2.3,35 ""
+o text 2.3,38 ""
+lg text 0.6,42 left "orange: handles in use, red: waiting"
+example 20 about twenty handles taken by logs and the like
+example 1 2 one handle to the client and one to the server
+example 21 22 two more handles for one client
+example 524288 the raised limit of the page example
+math (1024 - 20) / 2 = 502
+math 20 + 502 * 2 = 1024
+
+> A proxy may hold 1,024 open handles. About 20 are taken by logs and others.
+quote The default soft `ulimit -n` is often **1024**
+quote fds needed ~= (client conns) + (upstream conns) + listeners + log files + epoll fds
+set c "limit: 1,024"
+
+> Client 1 connects: one handle. The line to the server is one more.
+quote a proxy needs at least two descriptors per connection it brokers
+set c ""
+send u X "connect" blue
+then fill H 21/1024
+set t "21 of 1,024 in use"
+then send X s "connect" teal
+then fill H 22/1024
+set t "22 of 1,024 in use"
+
+> Each further client takes two. With 502 clients the table is full.
+quote A proxy fronting 5000 client connections against the default limit
+send u X "501 more" blue
+then send X s "501 more" teal
+then fill H 222/1024
+set t "222 of 1,024 in use"
+then fill H 422/1024
+set t "422 of 1,024 in use"
+then fill H 622/1024
+set t "622 of 1,024 in use"
+then fill H 822/1024
+set t "822 of 1,024 in use"
+then fill H 1024/1024
+set t "1,024 of 1,024 in use"
+set c "502 clients: full"
+example 222 422 622 822 the bar on its way up
+example 501 clients after the first one
+
+> Client 503 connects. accept() fails with EMFILE, so it stays in the queue.
+quote new connections wait in the accept queue and time out
+set c ""
+send u Q "connect" blue
+then set Q[0] "client 503"
+paint Q red
+then set e "proxy log: EMFILE"
+
+> The client gets no error. It just waits in the queue.
+quote new connections wait in the accept queue and time out
+paint u red
+set c "client 503 is waiting"
+
+> CPU and memory are almost idle. Only this one limit is reached.
+quote `EMFILE`      when open fds reach the soft limit shown by `ulimit -n`
+set c "CPU and memory: fine"
+
+> Start the proxy again with a limit of 524,288. All 503 clients get in.
+quote entrypoint can raise its soft limit up to the hard limit: ulimit -n 524288
+set c ""
+set e ""
+set Q[0] ""
+paint Q grey
+fill H 20/524288
+set t "20 of 524,288 in use"
+paint u blue
+then send u X "503 clients" blue
+then send X s "503 clients" teal
+then fill H 1026/524288
+set t "1,026 of 524,288 in use"
+set c "all 503 are in"
+set o "before: client 503 waited at 1,024"
+example 503 the clients of the example, one more than fit
+math 20 + 503 * 2 = 1026

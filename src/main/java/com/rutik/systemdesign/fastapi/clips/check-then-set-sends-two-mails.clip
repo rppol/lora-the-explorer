@@ -1,0 +1,55 @@
+# Check, then set: two workers send the same mail
+writer fastapi-z1
+page fastapi/case_studies/design_async_task_queue.md
+stage 3.6 5.2 100
+example 0 no mail sent yet
+example 1 2 the two workers and mails
+q server 0.9,0.9 grey h=34 "queue"
+w1 gear 0.9,2.6 blue h=34 "worker 1" ""
+w2 gear 3.7,2.6 orange h=34 "worker 2" ""
+st database 2.3,2.6 purple h=34 "Redis" "no mark"
+cu user 2.3,4.4 green h=34 "customer" "0 mails"
+m text 2.3,5.1 ""
+
+> The queue hands one job out twice: worker 1 and worker 2 each get it.
+quote two workers handed the same at-least-once
+send q w1 "order 1"
+send q w2 "order 1" orange
+
+> Worker 1 asks the store: is this order done? The store says no.
+quote `EXISTS` then `SET` is a check-then-act race
+send w1 st "done?"
+then send st w1 "no"
+
+> Before worker 1 writes its mark, worker 2 asks too. It also gets no.
+quote both see the key absent, both proceed
+send w2 st "done?" orange
+then send st w2 "no" orange
+then set m "both think they are first"
+
+> Both send the mail and write the mark. The customer gets two mails.
+quote the customer gets two emails
+send w1 cu "mail"
+send w2 cu "mail" orange
+then set cu "2 mails"
+paint cu red
+then send w1+w2 st "mark"
+then set st "marked"
+
+> Start again. One command: write the mark only if there is none.
+quote collapses both steps into one server-side operation
+set st "no mark"
+set cu "0 mails"
+paint cu green
+set m "SET key 1 NX EX"
+then send w1 st "SET NX"
+then set st "marked"
+then send w2 st "SET NX" orange
+
+> Worker 1 gets yes, worker 2 gets no. One mail goes out.
+quote returns a truthy
+send st w1 "yes" green
+then send st w2 "no" red
+then send w1 cu "mail"
+then set cu "1 mail"
+set m "one winner, decided by the store"

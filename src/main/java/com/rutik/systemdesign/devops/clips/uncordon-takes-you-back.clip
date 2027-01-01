@@ -1,0 +1,91 @@
+# New nodes look bad. How fast can you go back?
+writer devops-z8
+page devops/kubernetes_architecture/cluster_lifecycle_and_fleet_upgrades.md
+stage 3.6 4.15 100
+math 2 + 2 = 4
+example 2 nodes in each pool of this drawing
+U gear 2.3,0.9 grey h=38 "upgrade"
+O server 1.05,1.7 blue h=44 "old pool" "2 nodes, open"
+N server 3.55,1.7 blue hidden h=44 "new pool" "2 nodes, open"
+a pod 0.75,2.75 blue h=30
+b pod 1.3,2.75 blue h=30
+c pod 0.75,3.3 blue h=30
+d pod 1.3,3.3 blue h=30
+W clock 2.3,2.2 orange hidden h=34 "wait, watch"
+cost text 2.3,3.75 "2 nodes paid"
+lg text 2.3,4.0 "blue: open or running. orange: closed. red: failed"
+o1 text 2.3,4.25 ""
+
+> 4 pods run on an old pool of 2 nodes. It is time to upgrade.
+quote Create a full new pool, cordon the old one
+example 4 pods in this drawing
+expect 4 a+b+c+d blue
+
+> A full new pool comes up beside it. For a while you pay for both.
+quote Up to 2x the pool for the duration
+show N from U
+set cost "4 nodes paid, up to 2x the pool"
+
+> The old pool is closed (cordon): no new pod may come. Its pods run on.
+quote cordon the old one
+send U O "cordon" orange
+then paint O orange
+set O "2 nodes, closed"
+expect 4 a+b+c+d blue
+
+> A first group of pods is drained to the new pool. Then you wait and watch.
+quote drain in batches with soak time
+move a 3.35,2.75
+move b 3.9,2.75
+then show W
+
+> The pods in the new pool fail.
+quote Fast: uncordon the old pool
+hide W
+fail a
+fail b
+then paint N red
+set N "2 nodes, bad"
+
+> Open the old pool, close the new one and drain the pods back. No node is built.
+quote Fast: uncordon the old pool
+send U O "uncordon" blue
+then paint O blue
+set O "2 nodes, open"
+send U N "cordon" orange
+then paint N orange
+set N "2 nodes, closed"
+then heal a blue
+heal b blue
+move a 0.75,2.75
+move b 1.3,2.75
+expect 4 a+b+c+d blue
+
+> Try again with a fixed new pool. The first group moves, and you wait.
+quote drain in batches with soak time
+set N "fixed, open"
+paint N blue
+send U O "cordon" orange
+then paint O orange
+set O "2 nodes, closed"
+move a 3.35,2.75
+move b 3.9,2.75
+then show W
+
+> The next group follows, with a wait after it too.
+quote drain in batches with soak time
+hide W
+then move c 3.35,3.3
+move d 3.9,3.3
+then show W
+expect 4 a+b+c+d blue
+
+> All is well for long enough. Only now is the old pool deleted.
+quote delete the old pool when done
+hide W
+then send U O "delete" grey
+then dim O
+set O "deleted"
+set cost "2 nodes paid"
+set o1 "keep the old pool until you trust the new one"
+expect 1 N blue

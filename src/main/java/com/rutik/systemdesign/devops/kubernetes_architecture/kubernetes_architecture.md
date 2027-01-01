@@ -340,6 +340,8 @@ That trust uses its own certificate authority. `--requestheader-client-ca-file` 
 
 **What breaks when the extension server is down.** Its API group returns errors while the core API keeps working. Two side effects reach further. The HPA cannot read CPU and stops scaling. Namespace deletion hangs in `Terminating`, because the namespace controller must list every API group to find what to delete, and one group does not answer.
 
+<!-- clip dead-apiservice-holds-the-namespace -->
+
 ```bash
 kubectl get apiservices | grep False          # AVAILABLE=False names the broken backend
 kubectl get apiservice v1beta1.metrics.k8s.io \
@@ -523,6 +525,8 @@ sequenceDiagram
 ```
 
 **Streaming lists** (`WatchList`, alpha 1.27, beta 1.32, on by default again from 1.34 after being turned off in 1.33, stable in 1.38). An informer sends a watch with `sendInitialEvents=true&resourceVersionMatch=NotOlderThan` instead of a LIST. The API server streams each existing object as a synthetic `ADDED` event from the watch cache, then a `BOOKMARK` annotated `k8s.io/initial-events-end: "true"`, then normal watch events. Memory per request becomes roughly one object, not the whole collection. In the upstream test with many informers listing large Secrets, API server memory held at about 2 GB with the feature on and climbed to about 20 GB with it off; in the first manual run the server crashed at 16 informers. Clients opt in through client-go's `WatchListClient` gate (on by default since 1.35, locked on in 1.38), and fall back to LIST against a server that does not support it.
+
+<!-- clip relists-pile-up-in-memory -->
 
 ### Coordinated leader election
 

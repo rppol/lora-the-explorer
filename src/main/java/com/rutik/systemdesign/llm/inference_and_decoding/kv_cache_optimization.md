@@ -30,7 +30,7 @@ Senior interviews probe this because **"how much memory does this deployment nee
 1. **KV cache memory is `2 × layers × kv_heads × head_dim × seq_len × bytes_per_element`** — every other number in this file is a consequence of this one formula (Section 6.1).
 2. **KV cache, not model weights, is usually the binding constraint at long context and high concurrency.** Weights are fixed; KV cache scales with `context_length × concurrent_requests`.
 3. **Eviction strategies all rest on the same empirical observation**: attention is highly non-uniform — a small fraction of tokens (recent tokens, and a handful of "heavy hitter" / "sink" tokens) account for most of the attention mass, so most cached K/V entries can be discarded with minimal quality loss.
-4. **Static vs. dynamic eviction is the central design axis**: dynamic methods (H2O) continuously re-rank importance as generation proceeds (adaptive, but adds per-step overhead); static methods (SnapKV) decide once and fix the cache (cheap, but can't react to shifting attention later).
+4. **Static vs. dynamic eviction is the central design axis**: dynamic methods (H2O) continuously re-rank importance as generation proceeds (adaptive, but adds per-step overhead); static methods (SnapKV) prune the prompt once and keep that choice (cheap, but can't react to shifting attention later).
 5. **Architectural KV reduction (GQA/MQA/MLA, cross-layer sharing) happens at *training* time** — it changes what gets cached in the first place. **Eviction and quantization happen at *serving* time** — they operate on a cache that was already going to be the "full" size. These are complementary, not competing, levers.
 6. **Eviction is a lossy approximation; paging (PagedAttention) is a lossless memory-management technique.** Don't confuse "I don't have enough memory for the full cache" (eviction's problem) with "I'm wasting memory on fragmentation/padding within the cache I do have" (paging's problem, covered in [vLLM Deep Dive](../vllm_deep_dive/vllm_deep_dive.md)).
 7. **Cross-layer KV sharing reduces the formula's `layers` term**; GQA/MQA reduce the `kv_heads` term; quantization reduces `bytes_per_element`; eviction reduces `seq_len`. Four independent multiplicative levers on the same formula.
@@ -45,7 +45,7 @@ Senior interviews probe this because **"how much memory does this deployment nee
 | **MLA** (overview — see attention_mechanisms.md) | effective KV size | Low-rank joint compression of K/V into a shared latent | N/A (architecture) | ~15× (93.3% reduction vs DeepSeek 67B, arXiv 2405.04434) | Minimal, requires training |
 | **KV Quantization** (overview — see [optimization_and_quantization](../optimization_and_quantization/optimization_and_quantization.md)) | `bytes_per_element` | INT8/FP8/KIVI quantize cached K/V tensors | N/A (serving-time) | 2× (INT8), 4× (INT4/KIVI) | <1% with calibration |
 | **H2O (Heavy-Hitter Oracle)** | `seq_len` term | Continuously track cumulative attention per token; evict lowest-scoring | Yes | ~80% at a 20% budget | <1% |
-| **SnapKV** | `seq_len` term | One-time observation window, prune, then fixed cache | No (static) | 50-80% | <1% |
+| **SnapKV** | `seq_len` term | One-time observation window, prune the prompt once | No (static) | 50-80% | <1% |
 | **StreamingLLM / attention sinks** | `seq_len` term | Keep first few "sink" tokens + sliding window, evict everything else | No (fixed policy) | Grows with length: 99% at 128K for 1,024 tokens | 2-5% |
 | **Scissorhands** | `seq_len` term | Persistence-of-importance: tokens important once tend to stay important | Yes (cheaper than H2O) | 80% | <1% |
 | **Cross-layer KV sharing (YOCO, CLA)** | `layers` term | Groups of layers share one KV cache instead of each computing its own | N/A (architecture) | 2× (CLA-2); ~`L`× (YOCO — one global cache for the whole model) | Minimal, requires training |
@@ -132,9 +132,9 @@ H2O (dynamic, continuously re-scored, ~20% kept):
    ^ kept       ^ re-evaluated every step — positions change over time
                   as new tokens shift the attention distribution
 
-SnapKV (static, one-time prune after observation window, ~20-50% kept):
+SnapKV (static, one-time prune at the end of prefill, ~20-50% of the prompt kept):
   [important_tokens identified during obs window, FIXED positions] [recent window]
-   ^ once decided, cache layout doesn't change for rest of generation
+   ^ chosen once; later tokens are appended uncut
 
 Scissorhands (dynamic, cheaper re-scoring via persistence heuristic, ~20% kept):
   similar layout to H2O, but re-scoring uses a cheaper "was this token
@@ -477,37 +477,37 @@ class H2OCache:
 ```python
 from __future__ import annotations
 import torch
+import torch.nn.functional as F
 
 
 def snapkv_compress(
-    attention_weights_during_observation: torch.Tensor,  # [obs_window, num_layers, num_heads, cached_tokens]
-    observation_window: int = 256,
+    window_attention: torch.Tensor,  # [num_layers, num_heads, obs_window, earlier_tokens]
     keep_fraction: float = 0.3,
+    pool_kernel: int = 5,
 ) -> torch.Tensor:
     """
     SnapKV's key difference from H2O: instead of continuously re-scoring
-    for the ENTIRE generation, observe attention patterns during a SHORT
-    window at the START of decoding, identify tokens that are
-    "consistently important" across layers/heads during that window,
-    prune ONCE, then decode with a FIXED compressed cache.
+    for the ENTIRE generation, read the attention of the LAST tokens of the
+    prompt (the observation window), at the end of prefill, prune the earlier
+    prompt entries ONCE, then decode; new tokens are appended uncut.
 
-    Returns a boolean mask over cached_tokens: True = keep.
+    Each attention head picks its own positions. The window itself is always kept.
+    `pool_kernel` must be odd: an even one gives a mask that is one too long.
+
+    Returns a boolean mask [num_layers, num_heads, earlier_tokens]: True = keep.
     """
-    # Average attention received by each cached token, across the
-    # observation window, layers, AND heads -- "consistency" = low variance
-    # across layers/heads is implicitly favored by the mean.
-    importance = attention_weights_during_observation.mean(dim=(0, 1, 2))  # [cached_tokens]
-    k = int(importance.numel() * keep_fraction)
-    _, top_indices = torch.topk(importance, k)
-    mask = torch.zeros_like(importance, dtype=torch.bool)
-    mask[top_indices] = True
-    return mask
+    importance = window_attention.sum(dim=2)  # [num_layers, num_heads, earlier_tokens]
+    # Pool over neighbours, so that a kept token keeps the tokens around it.
+    importance = F.max_pool1d(importance, pool_kernel, stride=1, padding=pool_kernel // 2)
+    k = int(importance.shape[-1] * keep_fraction)
+    top_indices = importance.topk(k, dim=-1).indices
+    return torch.zeros_like(importance, dtype=torch.bool).scatter_(-1, top_indices, True)
 
 
 # Cost comparison vs H2O:
 #   H2O:    re-score EVERY decode step -> 5-10% ongoing overhead, fully adaptive
 #   SnapKV: one observation pass (amortized, ~2-5% one-time TTFT overhead)
-#           then ZERO ongoing scoring overhead -- but cache layout is FROZEN,
+#           then ZERO ongoing scoring overhead -- but the choice is FROZEN,
 #           so if attention patterns shift later in a very long generation
 #           (e.g., a new topic introduced at token 100K), SnapKV cannot adapt.
 ```
@@ -731,6 +731,8 @@ This is lossless in a way eviction is not: the bytes that come back are the exac
 
 The economics are the same arithmetic as Section 6.2 run in reverse. Re-prefilling a 2,000-token prefix on Llama-3-70B costs a full compute-bound forward pass over 2,000 tokens; fetching that prefix's `320 KiB/token x 2,000 = 655 MB` of KV over PCIe at ~50 GB/s costs ~13 ms. Whenever the transfer beats the recompute, offloading wins — which is why it pays off precisely on long shared prefixes and loses on short ones.
 
+<!-- clip kv-blocks-step-down-to-host-ram-and-back -->
+
 In vLLM this is the `OffloadingConnector`, configured through `--kv-transfer-config` with `cpu_bytes_to_use` (total pinned host memory across workers), `block_size` (offloaded block size in tokens) and `eviction_policy` (`lru` or `arc`). CPU is the mandatory primary tier; filesystem, S3-compatible object storage via NIXL, and peer-to-peer sharing between vLLM instances over RDMA are optional secondary tiers. Transfers use `cudaMemcpyAsync` and overlap with model compute, so the GPU-core overhead is small. **LMCache** is the richer third-party layer over the same idea — a tiered store spanning GPU, CPU RAM, local SSD and remote backends (Redis/Valkey, S3, NIXL, Mooncake), and notable for reusing cached blocks at *any* position in the prompt rather than only at a shared prefix, using CacheBlend's selective recomputation to keep quality.
 
 Two things to hold onto. First, this is the technique that makes prefix caching survive across requests and across instances — a GPU-only prefix cache is evicted the moment pages are needed, so the hit rate you measure at low load is not the hit rate you get at capacity. Second, it composes with everything else in this file rather than competing: quantize the entries, then offload the quantized entries, and you move half the bytes over PCIe.
@@ -754,7 +756,7 @@ Two things to hold onto. First, this is the technique that makes prefix caching 
 |----------|----------|----------|-----------|
 | Reduce `kv_heads` (GQA/MQA) vs. reduce `seq_len` (eviction) | Architectural (GQA), requires retraining/using a GQA model | Serving-time (eviction), works on any deployed model | Do you control the model, or only the serving config? |
 | Dynamic eviction (H2O, Scissorhands) | Adapts to shifting attention over long generations | More per-step overhead (5-10%) | Generation length and whether topic drift is expected |
-| Static eviction (SnapKV) | Near-zero ongoing overhead | Cache layout frozen after observation window | Is the relevant context established early, or does it emerge later? |
+| Static eviction (SnapKV) | Near-zero ongoing overhead | Prompt is pruned once, at the end of prefill | Is the relevant context established early, or does it emerge later? |
 | StreamingLLM (fixed sink+window) | Unbounded length, constant memory, simplest | Permanently loses mid-context — 2-5% quality loss, can be much worse for recall-heavy tasks | Is the task "keep talking" (streaming chat) or "remember everything" (long-doc QA)? |
 | Cross-layer sharing (YOCO/CLA) | Architectural reduction on the `layers` term (2x for CLA-2, ~Lx for YOCO), composes with GQA | Requires training from scratch; not retrofittable | Greenfield model design vs. serving an existing checkpoint |
 | Eviction vs. quantization vs. both | Either alone often insufficient at 128K+ (Section 6.4) | Combining gives multiplicative reduction | How extreme is the context length / concurrency target? |
@@ -827,8 +829,8 @@ Modern models use GQA/MQA, where the number of *key-value* heads is smaller than
 StreamingLLM's key empirical finding is that LLMs assign disproportionately high attention to the first few tokens of a sequence regardless of their semantic content — hypothesized to be a softmax artifact: since attention weights must sum to 1, early tokens (visible to every later position via the causal mask) become a numerical "dump" the model learned to route otherwise-unneeded attention mass to. A naive sliding window that evicts position 0 once the window fills removes this dump entirely, and because the effect compounds across every layer's softmax, the result isn't gradual degradation — it's a sudden perplexity cliff. The fix (StreamingLLM) costs zero additional memory: permanently retain the first ~4 tokens as "sinks" alongside the sliding window.
 
 **Q5: Compare H2O and SnapKV. When would you choose one over the other?**
-**Short:** H2O continuously re-ranks and evicts tokens for shifting long agentic tasks, while SnapKV prunes once early with near-zero ongoing overhead for document-QA workloads.
-Both exploit the same observation — a small fraction of tokens receive most attention — but differ in when and how often they decide what to keep. H2O continuously tracks cumulative attention scores and re-ranks/evicts at every decode step (dynamic, ~5-10% ongoing overhead, adapts to shifting attention over very long generations). SnapKV observes attention patterns during a short window early in decoding, prunes once based on cross-layer "consistency," and then decodes with a fixed compressed cache (near-zero ongoing overhead, but cannot adapt if important context emerges later). Choose H2O for long agentic loops or multi-stage tasks where what's "important" shifts over time; choose SnapKV for document-QA-style workloads where the important context is established up front and ongoing overhead matters more (e.g., tight TPOT SLAs).
+**Short:** H2O keeps re-ranking and evicting tokens for shifting long agentic tasks, while SnapKV prunes the prompt once with near-zero ongoing overhead for document-QA workloads.
+Both exploit the same observation — a small fraction of tokens receive most attention — but differ in when and how often they decide what to keep. H2O continuously tracks cumulative attention scores and re-ranks/evicts at every decode step (dynamic, ~5-10% ongoing overhead, adapts to shifting attention over very long generations). SnapKV reads the attention of the last prompt tokens at the end of prefill, prunes the earlier prompt entries once, separately for each attention head, and then decodes with new tokens appended uncut (near-zero ongoing overhead, but cannot adapt if important context emerges later). Choose H2O for long agentic loops or multi-stage tasks where what's "important" shifts over time; choose SnapKV for document-QA-style workloads where the important context is established up front and ongoing overhead matters more (e.g., tight TPOT SLAs).
 
 **Q6: What is the "persistence of importance" hypothesis behind Scissorhands, and why does it make eviction cheaper than H2O?**
 **Short:** Scissorhands assumes a token important now stays important soon, so a cheap recent-top-K counter predicts importance nearly as well as H2O's full cumulative bookkeeping.
@@ -847,8 +849,8 @@ PagedAttention is a *lossless* memory-management technique: it eliminates fragme
 Both reduce a multiplicative term in the memory formula — GQA reduces `num_kv_heads` by having multiple query heads share fewer KV heads; cross-layer sharing (CLA, YOCO) reduces the `num_layers` term by having groups of layers share one KV cache (CLA: pairs/groups of adjacent layers, a clean 2× for CLA-2; YOCO: a "self-decoder" with an O(1) constant cache produces one global K/V that the entire "cross-decoder" attends to, so the paper reports roughly `L`× less cache memory — about 80× for a 65B model). The difference is adoption stage: GQA has been standard since Llama-2-70B and is supported by essentially every serving engine. Cross-layer sharing is architecturally invasive — it changes what each layer computes during the forward pass — and must be baked in at pretraining time; it cannot be retrofitted onto an existing checkpoint's serving config the way a KV-quantization flag can. It represents where the field is heading on the `layers` term, but requires training new model families to adopt.
 
 **Q10: A team reports their RAG system's quality degrades on long documents after they enabled "KV cache compression." How would you debug this?**
-**Short:** RAG quality degrading after static eviction usually means SnapKV's early observation window pruned context that a later follow-up question actually needed.
-First question: which compression — static (SnapKV) or dynamic (H2O/Scissorhands)? If static, the likely cause is Common Pitfall #4 — SnapKV's observation window establishes "important" tokens early, but RAG conversations often ask *follow-up* questions whose relevant context wasn't flagged as important during the initial observation window, so it was pruned before the follow-up needed it. Second: check whether the degradation correlates with *where* in the document the answer is — if quality is fine for answers near the document's start/end but bad for answers from the middle, that's consistent with StreamingLLM-style sink+window eviction (mid-context is unconditionally dropped), not H2O/SnapKV (which retain scattered "important" positions throughout). The fix depends on the diagnosis: switch static→dynamic eviction for multi-turn RAG, or switch sink+window→heavy-hitter-based eviction if mid-document recall matters.
+**Short:** RAG quality degrading after static eviction usually means SnapKV's one-time prune at the end of the prompt dropped context that a later follow-up needed.
+First question: which compression — static (SnapKV) or dynamic (H2O/Scissorhands)? If static, the likely cause is Common Pitfall #4 — SnapKV picks the "important" tokens once, from the attention of the last prompt tokens, but RAG conversations often ask *follow-up* questions whose relevant context wasn't flagged as important at that one prune, so it was pruned before the follow-up needed it. Second: check whether the degradation correlates with *where* in the document the answer is — if quality is fine for answers near the document's start/end but bad for answers from the middle, that's consistent with StreamingLLM-style sink+window eviction (mid-context is unconditionally dropped), not H2O/SnapKV (which retain scattered "important" positions throughout). The fix depends on the diagnosis: switch static→dynamic eviction for multi-turn RAG, or switch sink+window→heavy-hitter-based eviction if mid-document recall matters.
 
 **Q11: Why is eviction's "<1% average quality loss" potentially misleading for a specific production use case?**
 **Short:** A benchmark's under-1% average loss hides that a query whose answer sits in an evicted token fails completely, which matters most for needle-in-a-haystack workloads.
@@ -857,6 +859,8 @@ Benchmark averages (LongBench, RULER) aggregate over many queries with varying a
 **Q12: How does KV cache eviction interact with prefix/prompt caching (cross-link)?**
 **Short:** Per-request dynamic eviction like H2O can compress a shared prefix differently per request, defeating prefix caching's reuse unless that prefix is exempted.
 They can conflict. Prefix caching ([llm_caching](../llm_caching/llm_caching.md)) relies on KV cache for a shared prefix (e.g., a system prompt) being preserved *exactly* and *identically* across requests so it can be reused without recomputation. If an eviction policy (especially dynamic, per-request policies like H2O) modifies which tokens of that shared prefix are retained differently for different requests — based on each request's own attention pattern — the "shared" cache is no longer shareable; each request effectively gets its own divergent compressed version, defeating prefix caching's reuse benefit. In practice, this means eviction policies for a multi-tenant deployment with heavy prefix-cache reliance often need to either exempt the shared prefix from eviction entirely, or apply only request-independent (static, prefix-uniform) compression — an interaction that's easy to miss when these two systems are implemented by different teams.
+
+<!-- clip per-request-eviction-splits-the-shared-prefix -->
 
 **Q13: How does speculative decoding interact with KV cache eviction?**
 **Short:** Eviction changes what context the target model attends to during verification, shifting its probabilities from a smaller compressed context versus a full one.
@@ -900,7 +904,7 @@ You trade latency and PCIe bandwidth for capacity: the bytes that come back are 
 
 ## 14. Case Study
 
-**Scenario**: A legal-document-analysis startup serves Llama-3-70B (GQA, 8 KV heads) on 4×H100 80GB and wants to support 128K-context documents (full contracts plus amendments) for up to 8 concurrent analysts. Initial deployment used BF16 weights and BF16 KV cache with no eviction.
+**Scenario** (an invented example, with example figures): A legal-document-analysis startup serves Llama-3-70B (GQA, 8 KV heads) on 4×H100 80GB and wants to support 128K-context documents (full contracts plus amendments) for up to 8 concurrent analysts. Initial deployment used BF16 weights and BF16 KV cache with no eviction.
 
 **v1 measurement** (BF16 weights + BF16 KV, no eviction):
 ```
@@ -948,11 +952,11 @@ Four requests fit with BF16 weights and KV. FP8 weights and KV raise capacity ab
 
 2. **Despite (1) clearing the target, the team ALSO enabled SnapKV** (Section 6.6) for a different reason: legal documents have a clear structure where "important" clauses (definitions, parties, key terms) are referenced repeatedly throughout a long contract, and the observation-window approach identified these consistently — reducing per-request KV further to ~6 GB (about 3.6× smaller), raising theoretical max concurrency to ~40. This headroom was deliberately *not* used to raise the concurrency limit; instead it was reserved to absorb occasional requests exceeding 128K (amended contracts with attached exhibits) without triggering preemption.
 
-3. **Validation against a needle-in-a-haystack eval specific to contract review** (Q11's guidance) — the team constructed a benchmark where a single clause (e.g., an indemnification cap) was placed at varying positions within real 100K+-token contracts, and the model was asked to retrieve and reason about it. SnapKV's observation-window pruning initially scored 94% retrieval accuracy on this benchmark vs. 99% for uncompressed — the 5-point gap was traced to clauses introduced via amendments *appended after* the observation window, which SnapKV's static pruning hadn't seen as "important" yet (Common Pitfall #4 / Q5). 
+3. **Validation against a needle-in-a-haystack eval specific to contract review** (Q11's guidance) — the team constructed a benchmark where a single clause (e.g., an indemnification cap) was placed at varying positions within real 100K+-token contracts, and the model was asked to retrieve and reason about it. SnapKV's observation-window pruning initially scored 94% retrieval accuracy on this benchmark vs. 99% for uncompressed — the 5-point gap was traced to clauses in the original contract body that an amendment or a later question refers back to. The observation window (the last segment of the prompt) gave them little attention, so the one-time prune at the end of prefill had already dropped them. Text appended after the prune is not at risk: its K/V entries enter the cache in full (Common Pitfall #4 / Q5).
 
-4. **Fix for (3)**: switched from pure SnapKV to a hybrid — SnapKV's static pruning for the *original document body* (established early, stable), combined with a small dynamic (Scissorhands-style) budget reserved specifically for *amendment sections appended after the observation window*. Retrieval accuracy on the benchmark recovered to 98%.
+4. **Fix for (3)**: kept SnapKV, but exempted the clause sections that amendments refer back to (definitions, caps, indemnities) from the prune. When an amendment arrives, the full contract is prefilled again with the amendment and the question at the end of the prompt, so the observation window sees what they refer to. Retrieval accuracy on the benchmark recovered to 98%.
 
-**Outcome**: Max concurrent 128K-context requests went from 4 (v1) to a *validated-safe* 8 (v2, with the remaining FP8+SnapKV headroom reserved for over-128K outliers rather than further concurrency increases) — a 2× improvement that exactly met the product requirement, achieved through FP8 (the "near-free" lever) plus a workload-shape-matched hybrid eviction strategy, validated against a recall benchmark specific to the failure mode that mattered (amendment clauses), not generic LongBench scores. The team's retrospective explicitly noted that FP8 alone (lever 1) would have met the numeric target — SnapKV (lever 2) was added for *headroom against outliers*, and its initial 5-point recall regression (lever 3-4) would have shipped silently if validated only against generic benchmarks.
+**Outcome**: Max concurrent 128K-context requests went from 4 (v1) to a *validated-safe* 8 (v2, with the remaining FP8+SnapKV headroom reserved for over-128K outliers rather than further concurrency increases) — a 2× improvement that exactly met the product requirement, achieved through FP8 (the "near-free" lever) plus a prune that exempts the referenced clauses, validated against a recall benchmark specific to the failure mode that mattered (early clauses that a later text refers back to), not generic LongBench scores. The team's retrospective explicitly noted that FP8 alone (lever 1) would have met the numeric target — SnapKV (lever 2) was added for *headroom against outliers*, and its initial 5-point recall regression (lever 3-4) would have shipped silently if validated only against generic benchmarks.
 
 ---
 

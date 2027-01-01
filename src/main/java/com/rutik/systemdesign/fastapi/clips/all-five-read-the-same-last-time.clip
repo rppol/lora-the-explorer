@@ -1,0 +1,106 @@
+# Five tasks read the same last time and fire together
+writer fastapi-z1
+page fastapi/case_studies/design_async_web_scraper.md
+stage 3.6 5.6 100
+math 200 * 5 = 1000
+example 0 1 2 3 4 5 the five tasks in this example
+example 0 200 400 600 800 1000 milliseconds after the last request
+t1 dot 0.8,0.9 blue
+t2 dot 1.2,0.9 blue
+t3 dot 1.6,0.9 blue
+t4 dot 2.0,0.9 blue
+t5 dot 2.4,0.9 blue
+tl text 3.45,0.9 "5 tasks"
+note cells 1.15,2.2 grey "_" side=100 tall=34 below "the note"
+example 0 the last request, at zero
+lk cells 3.4,2.2 grey hidden "_" side=56 tall=34 below "lock"
+b bar 2.4,3.3 orange w=170 0 "waiting" "        "
+site server 2.3,4.4 green h=36 "site" ""
+m text 2.3,5.25 ""
+
+> A site allows one request each 200 ms. A note holds the time of the last one.
+quote self._last_request
+set note[0] "0 ms"
+set m "a request just went out, at 0 ms"
+
+> Five tasks come at once. Each reads the note, and all see the same time.
+quote reads the same _last_request
+send note t1+t2+t3+t4+t5 ""
+
+> Each works out the same wait, 200 ms, and they sleep side by side.
+quote computes the same wait
+fill b 1
+then set b "200 ms"
+set m "all five wait 200 ms"
+
+> They wake together: five requests hit the site in the same moment.
+quote they all fire in the same instant
+move t1 1.5,4.4
+move t2 1.7,4.4
+move t3 2.9,4.4
+move t4 3.1,4.4
+move t5 3.3,4.4
+then paint site red
+set site "5 at once"
+set m "the limit of one per 200 ms is broken"
+
+> Start again with a lock on the note. Task 1 reads, waits, writes and leaves.
+quote The pacing decision must be serialised
+hide t1+t2+t3+t4+t5
+set b ""
+fill b 0
+paint site green
+set site ""
+set m ""
+move t1 0.8,0.9
+move t2 1.2,0.9
+move t3 1.6,0.9
+move t4 2.0,0.9
+move t5 2.4,0.9
+then show t1+t2+t3+t4+t5
+show lk
+then move t1 3.4,2.2
+then send note t1 ""
+then fill b 1
+then set b "200 ms"
+set note[0] "200 ms"
+then move t1 1.5,4.4
+
+> Only then the next one reads. It sees the new time and waits its own 200 ms.
+quote async with self._locks[domain]
+set b ""
+fill b 0
+then move t2 3.4,2.2
+then send note t2 ""
+then fill b 1
+then set b "200 ms"
+set note[0] "400 ms"
+then move t2 1.7,4.4
+
+> So they go out one by one, and the last leaves at 1,000 ms.
+quote one per 200 ms
+set b ""
+fill b 0
+then move t3 3.4,2.2
+then send note t3 ""
+then fill b 1
+then set b "200 ms"
+set note[0] "600 ms"
+then move t3 2.9,4.4
+set b ""
+fill b 0
+then move t4 3.4,2.2
+then send note t4 ""
+then fill b 1
+then set b "200 ms"
+set note[0] "800 ms"
+then move t4 3.1,4.4
+set b ""
+fill b 0
+then move t5 3.4,2.2
+then send note t5 ""
+then fill b 1
+then set b "200 ms"
+set note[0] "1000 ms"
+then move t5 3.3,4.4
+then set m "5 requests, 200 ms apart, before: 5 at once"

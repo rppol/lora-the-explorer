@@ -1,0 +1,72 @@
+# The H100 is taken. Must the job wait?
+writer devops-z9
+page devops/kubernetes_scheduling_and_autoscaling/device_scheduling_and_dra.md
+stage 3.6 4.35 100
+example 1 2 3 a drawing with one H100, two A100 cards and three jobs
+J pod 0.75,1.0 blue h=36 "job 1"
+K pod 0.75,2.15 purple h=36 "job 2"
+L pod 0.75,3.3 gold hidden h=36 "job 3"
+S gear 1.9,2.15 grey h=40 "scheduler"
+c cells 3.3,2.0 grey "H100|A100|A100" side=70 tall=34 "cards"
+w cells 1.95,3.25 purple hidden "H100|2xA100" side=72 tall=30 "wish list"
+lg text 2.3,4.05 "card: its job's colour. grey: free. list: green fits"
+o1 text 2.3,4.3 ""
+
+> Job 1 asks for an H100 card. It is free, so job 1 gets it.
+quote A job that would otherwise sit Pending behind H100 scarcity
+send J S "H100" blue
+then send S c[0] "yours" blue
+then paint c[0] blue
+
+> Job 2 wants an H100 and nothing else. It waits, while both A100s stay free.
+quote sit Pending behind H100 scarcity
+send K S "H100" purple
+then send S c[0] "free?" grey
+then send c[0] S "taken" red
+then paint K orange
+set K "waits"
+
+> Start job 2 again with a list of wishes: first one H100, else two A100.
+quote firstAvailable:                   # ordered; first satisfiable wins
+paint K purple
+set K ""
+show w
+send K S "list" purple
+
+> The scheduler tries wish 1. The H100 is taken.
+quote it takes the first that fits
+send S c[0] "free?" grey
+then send c[0] S "taken" red
+then paint w[0] red
+
+> It goes on to wish 2. Two A100 are free, so job 2 takes both and runs.
+quote A job that would otherwise sit Pending behind H100 scarcity runs on two A100s instead.
+send S c[1] "" purple
+send S c[2] "" purple
+then paint c[1] purple
+paint c[2] purple
+paint w[1] green
+set K "runs"
+
+> Later all cards are free. Job 3 lists two A100 first, then an H100.
+quote ordered; first satisfiable wins
+dim J
+dim K
+set K ""
+paint c[0..2] grey
+set w[0] "2xA100"
+set w[1] "H100"
+paint w[0] gold
+paint w[1] gold
+show L
+then send L S "list" gold
+
+> Wish 1 fits, so job 3 gets two A100. The H100 stays free.
+quote The scheduler does not compare the options for quality
+send S c[1] "" gold
+send S c[2] "" gold
+then paint c[1] gold
+paint c[2] gold
+paint w[0] green
+set o1 "you set the order: the first wish that fits wins"
+expect 2 c gold "A100"

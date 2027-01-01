@@ -1,0 +1,154 @@
+# Outlier ejection stops at maxEjectionPercent
+writer backend-z6
+page backend/service_mesh_and_service_discovery/service_mesh_and_service_discovery.md
+stage 3.6 44 10
+lb text 2.3,2 "balancer: 0 of 10 out, cap 50%"
+b cells 2.3,5 gold "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=14 tall=22
+s1 value 0.68,15 teal "1"
+s2 value 1.04,15 teal "2"
+s3 value 1.4,15 teal "3"
+s4 value 1.76,15 teal "4"
+s5 value 2.12,15 teal "5"
+s6 value 2.48,15 teal "6"
+s7 value 2.84,15 teal "7"
+s8 value 3.2,15 teal "8"
+s9 value 3.56,15 teal "9"
+s10 value 3.92,15 teal "10"
+pt text 2.3,18.5 "in the pool"
+et text 1.1,30.5 "ejected"
+share text 2.3,34 "each takes 1 share of the load"
+n text 2.3,37.5 ""
+o text 2.3,41 "orange: failing now and then, still called"
+link b[0] s1 gold
+link b[2] s2 gold
+link b[4] s3 gold
+link b[6] s4 gold
+link b[8] s5 gold
+link b[10] s6 gold
+link b[12] s7 gold
+link b[14] s8 gold
+link b[16] s9 gold
+link b[18] s10 gold
+example 1 2 3 4 6 7 8 9 the server names of this example
+math 10 / 5 = 2
+math 10 * 0.5 = 5
+example 100 the cap that means no cap
+example 0 nobody is out at the start
+example 4 one of the five is back
+
+> Ten servers share the calls. At most 50% of the pool may be ejected at once.
+quote Hard cap on the fraction of the pool ejected at once, regardless of how many are failing
+quote A pool of 10 instances
+send b[0] s1
+send b[2] s2
+send b[4] s3
+send b[6] s4
+send b[8] s5
+send b[10] s6
+send b[12] s7
+send b[14] s8
+send b[16] s9
+send b[18] s10
+
+> Server 1 sends 5 errors in a row. No timer has to run first.
+quote ejected on the 5th consecutive error, no wait for the sweep
+send s1 b[1] "" red
+then paint s1 red
+
+> So it is ejected at once, for 30 seconds. Nine servers now share the calls.
+quote How long the first ejection lasts.
+quote baseEjectionTime: 30s
+unlink b[0] s1
+then move s1 0.68,27
+set lb "balancer: 1 of 10 out, cap 50%"
+set share "nine share the load now"
+
+> Four more fail and leave. Each of the five left now takes 2 shares.
+quote load per survivor   =  10 / 5    =  2x normal share
+then paint s2+s3+s4+s5 red
+unlink b[2] s2
+unlink b[4] s3
+unlink b[6] s4
+unlink b[8] s5
+then move s2 1.04,27
+move s3 1.4,27
+move s4 1.76,27
+move s5 2.12,27
+set lb "balancer: 5 of 10 out, cap 50%"
+then set share "each takes 2 shares of the load"
+then link b[11] s6 gold
+link b[13] s7 gold
+link b[15] s8 gold
+link b[17] s9 gold
+link b[19] s10 gold
+then send b[11] s6
+send b[13] s7
+send b[15] s8
+send b[17] s9
+send b[19] s10
+
+> A sixth server fails too, but the cap of 50% is reached: it stays in.
+quote max ejected        =  10 x 0.50  =  5
+send s6 b[9] "" red
+then paint s6 orange
+then set n "5 of 10 already out: server 6 stays"
+
+> Start again with no cap: a bad dependency fails all, and all are ejected.
+quote Without it, a bad dependency that makes
+set n ""
+set share ""
+set lb "balancer: 0 of 10 out, cap 100%"
+paint s1+s2+s3+s4+s5+s6 teal
+move s1 0.68,15
+move s2 1.04,15
+move s3 1.4,15
+move s4 1.76,15
+move s5 2.12,15
+then paint s1+s2+s3+s4+s5+s6+s7+s8+s9+s10 red
+unlink b[10] s6
+unlink b[12] s7
+unlink b[14] s8
+unlink b[16] s9
+unlink b[18] s10
+unlink b[11] s6
+unlink b[13] s7
+unlink b[15] s8
+unlink b[17] s9
+unlink b[19] s10
+then move s1 0.68,27
+move s2 1.04,27
+move s3 1.4,27
+move s4 1.76,27
+move s5 2.12,27
+move s6 2.48,27
+move s7 2.84,27
+move s8 3.2,27
+move s9 3.56,27
+move s10 3.92,27
+set lb "balancer: 10 of 10 out, cap 100%"
+set pt "the pool is empty"
+then set share "nobody left to call"
+
+> With the cap at 50%, half stay. After 30 s server 1 is tried again.
+quote Capping at 50% guarantees traffic always has somewhere to go
+quote How often Envoy runs its periodic checks and lets ejected hosts back
+move s6 2.48,15
+move s7 2.84,15
+move s8 3.2,15
+move s9 3.56,15
+move s10 3.92,15
+set lb "balancer: 5 of 10 out, cap 50%"
+set pt "in the pool"
+set share ""
+paint s6+s7+s8+s9+s10 orange
+then link b[10] s6 gold
+link b[12] s7 gold
+link b[14] s8 gold
+link b[16] s9 gold
+link b[18] s10 gold
+then move s1 0.68,15
+paint s1 teal
+set lb "balancer: 4 of 10 out, cap 50%"
+then link b[0] s1 gold
+then send b[0] s1
+then set share "no cap: nobody left. Cap 50%: 5 still get calls"

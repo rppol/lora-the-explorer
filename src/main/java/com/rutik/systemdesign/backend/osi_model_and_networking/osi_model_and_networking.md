@@ -289,6 +289,8 @@ ICMP messages have a type and code:
 
 Traceroute exploits TTL: sends packets with TTL=1, then TTL=2, etc. Each router decrements TTL; when it reaches 0, sends ICMP TTL Exceeded back, revealing that router's IP.
 
+<!-- clip each-try-one-step-further -->
+
 ### 6.3 DNS Resolution Chain
 
 ```mermaid

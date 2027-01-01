@@ -1,0 +1,60 @@
+# Promotion: why does production run a prompt no gate saw?
+writer mlops-z2
+page mlops/case_studies/cross_cutting/ai_release_bundle_and_lineage.md
+stage 3.6 4.7 100
+reg value 2.3,0.8 grey "prod prompt = v12"
+Bd gear 0.9,2.0 purple h=32 "build"
+s value 2.3,2.0 blue hidden "bundle: v12"
+G gate 3.6,2.0 grey h=34 "gate"
+env text 1.05,3.15 ""
+p value 2.3,3.5 gold hidden "bundle: v13"
+U users 3.6,3.5 grey h=34 "users"
+o text 2.3,4.3 ""
+
+> The build asks which prompt the name "production prompt" means: v12.
+quote re-resolved the prompt alias
+send Bd reg "which?" blue
+then send reg Bd "v12" blue
+then show s from Bd
+
+> The gate tests this bundle, with v12, and it passes.
+quote Production ran prompt v13 while the gate had passed v12.
+send s G "test" blue
+then paint G green
+
+> Later, someone moves the name to v13.
+quote Production ran prompt v13
+set reg "prod prompt = v13"
+paint reg gold
+
+> Production has another address inside the bundle, so it must be built again.
+quote Staging and production bundles always had different digests, so promotion rebuilt the bundle for production
+set env "new address"
+then send env Bd "" gold
+
+> This second build asks the name again, and packs v13.
+quote so promotion rebuilt the bundle for production, which re-resolved the prompt alias
+send Bd reg "which?" gold
+then send reg Bd "v13" gold
+then show p from Bd
+
+> Users get v13, which no gate has tested.
+quote Production ran prompt v13 while the gate had passed v12.
+send p U "v13" red
+then paint U red
+paint p red
+set o "tested v12, live v13"
+
+> Start again. One fix: keep addresses outside, and copy the tested bundle.
+quote environment config moved to `envs/<env>/<feature>.yaml`, which references the digest, and promotion copies the digest only.
+set o ""
+hide p
+paint U grey
+set env "address file"
+dim Bd
+then set p "bundle: v12"
+paint p blue
+then show p from s
+then send p U "v12" blue
+then paint U blue
+set o "same bytes in test and live: v12"

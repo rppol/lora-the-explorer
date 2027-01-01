@@ -727,6 +727,8 @@ instances = math.ceil(peak_qps / (usable_qps_per_instance * AZ_SURVIVING))
 
 **Pitfall 3: `CallerRunsPolicy` mistaken for graceful degradation.** The team above first tried `CallerRunsPolicy` on a bounded queue. It made things worse. With a full pool each rejected task ran on the request thread that submitted it, so the request threads filled up and new requests waited in Tomcat's own queue. The metrics of the pool stayed green, and no caller got a 503. In a server whose accept loop submits the task, the *acceptor* thread runs it and accepts no connections meanwhile, so the queue moves into the kernel accept backlog, where no application metric can see it. Use `AbortPolicy` and return an explicit 503; degradation must be visible.
 
+<!-- clip caller-runs-moves-the-line -->
+
 **Pitfall 4: autoscaling on CPU for a latency-bound service.** An API doing 80% of its wall time waiting on a downstream service was autoscaled on 70% CPU. When the downstream slowed from 20ms to 200ms, per-request wall time went from 25ms to 205ms, in-flight concurrency went from 300 to 2,460 by Little's Law, and every thread pool in the fleet filled. CPU *fell* — the pods were doing less work per second because they were blocked — so the HPA **scaled the fleet down** from 44 pods to 26, directly amplifying the incident. Impact: a downstream degradation became a full outage in under 4 minutes. Fix: scale on in-flight concurrency (`http_inflight_requests`, target 7 per pod), which rises when either `λ` or `W` rises, and add a `scaleDown` stabilization window of 300 seconds so the controller cannot remove capacity during a latency event.
 
 <!-- clip blocked-pods-look-idle -->

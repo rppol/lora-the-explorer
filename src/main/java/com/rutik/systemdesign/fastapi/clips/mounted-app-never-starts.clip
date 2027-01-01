@@ -1,0 +1,58 @@
+# A mounted app: its lifespan never runs
+writer fastapi-z3
+page fastapi/serving_llm_and_ai_workloads/mcp_servers_from_fastapi.md
+stage 3.6 44 10
+sv gear 0.95,7 gold h=30 "server"
+pa server 2.3,7 purple h=32 "FastAPI app" ""
+sub server 2.3,25 teal h=32 "MCP app" ""
+cl user 0.95,18 blue h=28 "client"
+pt text 2.3,1.5 "its start: database, settings"
+st text 2.3,33 "its start: session manager"
+mo text 3.25,16 ""
+n text 2.3,39 ""
+m text 2.3,42 ""
+example 1 the first tool call
+
+> Two apps, each with its own start routine. The small one is for MCP tools.
+quote the MCP app's startup never executes
+set n "lifespan: code that runs at start and stop"
+
+> The small app is mounted into the large one. Its address works.
+quote mounts cleanly, starts cleanly
+set n ""
+link pa sub
+set mo "mounted at /mcp"
+
+> The server starts. The start signal reaches the large app and stops there.
+quote Starlette does not
+quote run a mounted sub-application's lifespan
+send sv pa "start" gold
+then paint pa green
+then set m "large: started. Small: never"
+
+> All looks green. The first tool call finds no session manager: an error.
+quote fails on the first tool call
+set m ""
+send cl pa "tool call" blue
+then send pa sub "tool call" blue
+then paint sub red
+set st "no session manager"
+then send sub cl "error" red
+
+> Start again. The large app's start routine also runs the small one's.
+quote hand the mounted app's lifespan to the parent
+paint sub teal
+paint pa purple
+set st "its start: session manager"
+then send sv pa "start" gold
+then paint pa green
+then send pa sub "start" gold
+then paint sub green
+set st "session manager ready"
+
+> Now the signal goes through both, and the first call gets its answer.
+quote the sub-app's startup/shutdown runs
+send cl pa "tool call" blue
+then send pa sub "tool call" blue
+then send sub cl "result" green
+then set n "chain the lifespans of mounted apps"

@@ -238,6 +238,8 @@ version can carry several labels at once (`@champion` for one deployment,
 `@challenger` for another) while `validation_status: passed` records *why* it was
 eligible.
 
+<!-- clip alias-moves-back-to-roll-back -->
+
 **Reproducibility chain — the four axes that must all be pinned**
 
 ```mermaid
@@ -689,6 +691,8 @@ The low end is just a lower prune rate, not a different mechanism — at 40% pru
 
 **Pitfall 5 — Shared artifact directory across experiments**
 A team saved all model checkpoints to `s3://bucket/models/best_model.pt` — overwriting on every run. After a weekend sweep of 50 runs, the checkpoint corresponded to the last run (not the best run). The best run's model was gone. Fix: always save artifacts to paths keyed by run ID: `s3://bucket/models/{run_id}/best_model.pt`. MLflow and W&B do this automatically when you use `mlflow.log_artifact()` or `wandb.log_artifact()`.
+
+<!-- clip last-run-overwrites-the-best-model -->
 
 **Pitfall 6 - Unpinned HPO library changes the sampler under a running study**
 A study that resumes from shared storage after `pip install -U optuna` crosses the Optuna 5.0 boundary: `TPESampler()` with no arguments switches from independent per-parameter densities to `multivariate=True` with `constant_liar=True`, and a multi-objective `create_study()` with no sampler switches from NSGA-II to TPE. Trials before and after the upgrade come from different search policies, so a jump in best-so-far cannot be credited to the trial count. Fix: pin `optuna` in the lock file, construct the sampler with explicit arguments, and log the sampler class and its arguments as run params on the parent run.

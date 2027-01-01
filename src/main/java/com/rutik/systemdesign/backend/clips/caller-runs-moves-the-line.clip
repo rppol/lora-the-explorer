@@ -1,0 +1,93 @@
+# CallerRunsPolicy: the line moves out of sight
+writer backend-z5
+page backend/queueing_theory_for_capacity/queueing_theory_for_capacity.md
+stage 3.6 52 10
+cl user 2.4,3.5 purple h=28 "callers"
+wait cells 0.95,12.5 grey "_ _ _" side=24 tall=22
+wl text 0.95,15.5 "Tomcat queue"
+rt cells 2.4,19 blue "_ _" side=36 tall=28
+rl text 3.6,19 "request threads"
+Q cells 2.4,29 grey "_ _" side=36 tall=28
+qt text 3.6,29 "pool queue"
+W cells 2.4,39 teal "_ _" side=36 tall=28
+wt text 3.6,39 "workers"
+lamp text 0.95,32 "pool metrics"
+st text 0.95,34.8 "green"
+n text 2.3,45.5 ""
+m text 2.3,49 ""
+example 1 2 3 4 5 6 7 8 9 jobs of this small example
+example 503 the status a caller gets when told no
+
+> A request thread takes each call and hands the job to a small pool.
+quote With a full pool each rejected task ran on the request thread that submitted it
+paint st green
+send cl rt[0] "call" purple
+then set rt[0] "j1"
+then send rt[0] Q[0] "" blue
+then set Q[0] "j1"
+set rt[0] ""
+then send Q[0] W[0] "" blue
+then set W[0] "j1"
+paint W[0] orange
+set Q[0] ""
+
+> The pool and its queue fill up: two jobs run, two jobs wait.
+quote With a full pool
+send cl rt[0] "3 calls" purple
+then send rt[0] W[1]+Q[0]+Q[1] "" blue
+then set W[1] "j2"
+set Q[0] "j3"
+set Q[1] "j4"
+paint W[1]+Q[0]+Q[1] orange
+
+> Job 5 is rejected, so the request thread that brought it must run it.
+quote each rejected task ran on the request thread that submitted it
+send cl rt[0] "call 5" purple
+then set rt[0] "j5"
+then send rt[0] Q[0] "j5?" purple
+then send Q[0] rt[0] "full" red
+then paint rt[0] orange
+set m "pool is full: j5 stays on the thread"
+
+> Job 6 comes back too. Now every request thread is busy running a job.
+quote so the request threads filled up
+set m ""
+send cl rt[1] "call 6" purple
+then set rt[1] "j6"
+then send rt[1] Q[1] "j6?" purple
+then send Q[1] rt[1] "full" red
+then paint rt[1] orange
+
+> New calls wait in Tomcat's own queue, and this line grows.
+quote new requests waited in Tomcat's own queue
+send cl wait[1] "more" purple
+then set wait[0] "c7"
+paint wait[0] red
+then set wait[1] "c8"
+paint wait[1] red
+then set wait[2] "c9"
+paint wait[2] red
+set n "the line is now before the request threads"
+
+> The pool metrics stay green, and no caller got a 503. Nothing raises an alarm.
+quote The metrics of the pool stayed green, and no caller got a 503.
+set n "no 503, no red metric"
+paint st green
+
+> Start again with AbortPolicy: the extra job is refused with a 503.
+quote Use `AbortPolicy`
+set n ""
+set wait[0..2] ""
+paint wait[0..2] grey
+set rt[0..1] ""
+paint rt[0..1] blue
+then send cl rt[0] "call 5" purple
+then set rt[0] "j5"
+then send rt[0] Q[0] "j5?" purple
+then send Q[0] rt[0] "full" red
+then send rt[0] cl "503" red
+then set rt[0] ""
+set m "refused at once, and the metric counts it"
+set n "before: a line that no pool metric saw"
+set st "1 rejected"
+paint st red

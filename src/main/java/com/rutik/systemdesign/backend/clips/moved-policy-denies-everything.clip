@@ -1,0 +1,57 @@
+# Ambient mesh: an L7 rule on ztunnel denies all
+writer backend-z6
+page backend/service_mesh_and_service_discovery/ambient_mesh_and_workload_identity.md
+stage 3.6 44 10
+cart server 1,8 blue h=28 "cart"
+order server 3.6,8 teal h=28 "order-service"
+sc gear 2.9,8 purple h=28 "sidecar"
+zt gear 1.7,20 orange h=28 hidden "ztunnel"
+wp gear 2.9,20 green h=28 hidden "waypoint"
+rule text 2.3,29 "rule: allow POST from cart"
+see text 2.3,33 ""
+n text 2.3,38 ""
+o text 2.3,41.5 ""
+example 4 layer four is the transport layer
+
+> Cart calls order-service. A rule allows POST only, checked by a sidecar.
+quote A policy allowing traffic based on an HTTP method or path was fully enforceable under sidecar mode
+send cart sc "POST" blue
+then set see "sidecar reads the request: POST"
+paint sc green
+then send sc order "POST" green
+
+> The namespace moves to ambient. The sidecar goes away, a ztunnel takes over.
+quote Move the same namespace to ambient without deploying a waypoint
+set see ""
+hide sc
+show zt
+
+> ztunnel works at layer 4: it sees who is calling, but not the HTTP method.
+quote ztunnel — which is L4-only — cannot evaluate that condition
+send cart zt "POST" blue
+then set see "ztunnel sees: cart, method unknown"
+
+> It cannot check the rule, so it fails closed: every such call is denied.
+quote any policy carrying an L7 condition and enforced by a ztunnel becomes an implicit `DENY`
+paint zt red
+then send zt cart "denied" red
+then send cart zt "POST" blue
+then send zt cart "denied" red
+set n "the caller is right, and still refused"
+
+> One fix: deploy a waypoint, which reads HTTP, and attach the rule to it.
+quote without deploying a waypoint
+set see ""
+set n ""
+paint zt orange
+show wp
+set rule "rule now on the waypoint"
+
+> The waypoint reads POST, the rule fits, and the call gets through.
+quote without deploying a waypoint
+send cart zt "POST" blue
+then send zt wp "POST" blue
+then set see "waypoint reads the request: POST"
+paint wp green
+then send wp order "POST" green
+then set n "L7 rules need an L7 proxy"

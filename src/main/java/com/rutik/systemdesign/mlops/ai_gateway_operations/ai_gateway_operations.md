@@ -813,6 +813,8 @@ The scenarios below are composites of common incident patterns unless a source i
 
 **Budgets with no database.** An internal tools team ran the LiteLLM proxy without a database and relied on `litellm_settings.max_budget` as its only spend cap. Without a database that global check fails open, so requests kept flowing past the cap, and a runaway batch job spent $11,600 over a weekend. Fix: run every proxy with the database that holds keys and spend, fail readiness when it is unreachable, and fail-closed admission for budgeted keys.
 
+<!-- clip budget-refusal-sent-as-429-loops -->
+
 **429 means retry.** The gateway mapped budget exhaustion to HTTP 429. Every client library retried 429 with backoff, so exhausted keys generated a steady 3,000 requests per minute of denied traffic, which filled the gateway's logs and hid real rate-limit events. Fix: budget denials return a distinct error type that clients do not retry, documented in one table.
 
 **Charge-after-response overshoot.** A batch summarization job launched 500 concurrent streams at the top of a minute. The gateway's TPM limiter charged on completion, admitted all 500, and the shared provider deployment returned 429 to every other team for four minutes. Fix: reserve at admission, settle to `usage`, add a concurrency cap per batch key.
@@ -834,6 +836,8 @@ The scenarios below are composites of common incident patterns unless a source i
 **The upgrade that removed tools.** After upgrading LiteLLM to v1.106.0, stdio MCP servers stopped starting and their tools disappeared from listings. Agents did not fail; they answered without the tools, and task success fell until a support lead noticed. Fix: run the agent trajectory gate on gateway upgrades, and alert when an agent's resolved tool set is smaller than its allowlist.
 
 **Global profile for an EU tenant.** A cost review switched the default Bedrock model id from a geographic profile to a global one for the roughly 10% saving. EU tenants' prompts became eligible for any commercial Region. Fix: residency is a filter on the equivalence map, enforced by a config check, and CloudTrail `inferenceRegion` is audited weekly.
+
+<!-- clip sticky-route-keeps-users-on-the-bad-server -->
 
 **Sticky routing amplifies a bad route.** Session affinity, added to improve prefix-cache hits, kept users on a misconfigured backend for the whole conversation. The share of affected users was far larger than the share of affected requests, as in Anthropic's 2025 routing error. Fix: monitor quality per backend, not just per alias, and make affinity breakable when a backend's error or quality signal degrades.
 
@@ -934,6 +938,8 @@ Routing config changes behavior for every consumer at once, as Anthropic's 2025 
 
 **Q: An alias has two deployments and `allowed_fails: 1`. Why can a brief provider blip take the whole alias down?**
 **Short:** Each deployment that fails more than `allowed_fails` times in a minute is removed for `cooldown_time`, so both cool down at once and requests go to the fallback chain or fail.
+
+<!-- clip both-deployments-cool-at-once -->
 
 Cooldown is a per-deployment circuit breaker. It stops the gateway from sending traffic to an endpoint that is failing, which also stops retry storms from making the provider's recovery slower. The trap is a cooldown that is too aggressive on a small group: with two deployments, `allowed_fails: 1` and a brief provider blip, both cool down and the alias goes to fallback or fails entirely. Size `allowed_fails` to the group's traffic, alert when an alias has more than half its deployments cooling, and make sure the fallback chain has an independent failure domain.
 

@@ -405,6 +405,8 @@ Test a new SCP on an OU that holds one account, and read CloudTrail for denied c
 
 The developer can attach `AdministratorAccess` to a role under `app/`, and the role still does only what `app-boundary` allows. The second statement matters as much as the first, because a developer who can edit `app-boundary` can remove the cap. Scope `iam:PassRole` to `role/app/*` as well, or the developer can hand an older privileged role to a Lambda function.
 
+<!-- clip admin-policy-stays-inside-the-boundary -->
+
 **The resource policy exception.** In the same account, a bucket policy that names an IAM **user** or a role **session** ARN grants access directly, and an implicit deny in the boundary does not stop it. A bucket policy that names the **role** ARN stays limited by the boundary. An explicit `Deny` in the boundary stops all of them, so write hard limits as `Deny` statements.
 
 ### IMDSv2: how an instance gets its role credentials

@@ -392,6 +392,8 @@ The MLP rows are the surprise: `gate/up/down` cost 1.84x an attention adapter ea
 
 Gradient accumulation trades wall-clock for memory. Activations are freed after each micro-batch's backward pass; only the gradient buffer persists, and its size depends on parameter count, not batch size.
 
+<!-- clip eight-micro-batches-then-one-step -->
+
 | Symbol | What it is |
 |--------|------------|
 | `b` | Sequences per forward pass. Bounded by activation memory |

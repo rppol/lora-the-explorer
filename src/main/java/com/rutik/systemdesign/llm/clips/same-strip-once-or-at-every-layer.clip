@@ -1,0 +1,69 @@
+# Prompt tuning adds vectors once, prefix tuning each layer
+writer llm-z14
+page llm/fine_tuning/peft_methods.md
+stage 3.6 5 100
+example 4 layers drawn of the thirty two
+L cells 2.8,2.4 grey "_|_|_|_" side=140 tall=42 "4 of 32 layers"
+T value 3.15,4.35 blue "text"
+s1 value 1.1,4.35 gold hidden "10 new"
+s2 value 1.1,2.63 gold hidden "10 new"
+s3 value 1.1,2.17 gold hidden "10 new"
+s4 value 1.1,1.71 gold hidden "10 new"
+m text 2.3,4.85 ""
+n text 2.3,5.25 ""
+
+> A frozen model is a stack of 32 layers. The text goes in below and climbs up.
+quote keeping most of the model frozen
+quote num_layers` | 32
+move T 3.15,3.09
+then move T 3.15,1.71
+
+> Prompt tuning: 10 learned vectors are put in front of the text, at the bottom.
+quote learns one prefix at the input only: `10 x 4096 = 40,960` parameters
+move T 3.15,4.35
+then show s1
+set m "gold: 10 learned vectors"
+then move s1 2.45,4.35
+then move s1 2.45,3.09
+move T 3.15,3.09
+
+> They climb with the text. Higher up, their effect on the task gets weaker.
+quote diluted as the signal propagates
+move s1 2.45,2.17
+move T 3.15,2.17
+then move s1 2.45,1.71
+move T 3.15,1.71
+then set s1 "faded"
+paint s1 grey
+set m "the effect fades layer by layer"
+
+> Start again with prefix tuning: each layer gets its own 10, as keys and values.
+quote Per-layer prefixes let the task conditioning re-assert itself at every depth
+hide s1
+set m ""
+move T 3.15,4.35
+then set s1 "10 new"
+paint s1 gold
+move s1 1.1,3.09
+then show s1+s2+s3+s4
+set m "one set of 10 for each layer"
+
+> The text climbs, and at each layer it finds fresh ones.
+quote Learn soft prefix tokens prepended to keys and values in each attention layer
+move T 3.15,3.09
+move s1 2.45,3.09
+then move T 3.15,2.63
+move s2 2.45,2.63
+then move T 3.15,2.17
+move s3 2.45,2.17
+then move T 3.15,1.71
+move s4 2.45,1.71
+set m "fresh vectors at every layer"
+
+> Learned numbers: 40,960 for one set of 10, and 2.6M with a set in all 32 layers.
+quote l × d_k per layer (keys) + l × d_v per layer (values) × num_layers
+quote For l=10, d=4096, 32 layers: 10 × 4096 × 2 × 32 = 2,621,440 ≈ 2.6M params
+quote Prefix tuning costs 64× more
+math 2621440 / 40960 = 64
+set m "prompt tuning: 40,960"
+set n "prefix tuning: 2,621,440, 64 times more"

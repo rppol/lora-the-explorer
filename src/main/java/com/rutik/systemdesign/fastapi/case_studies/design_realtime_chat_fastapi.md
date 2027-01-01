@@ -222,6 +222,8 @@ class ConnectionManager:
 
 This is correct for exactly one worker process and silently wrong the instant a second one exists. `self.active` is a plain Python dict living in one process's heap; it has no way to know that pod 2 exists, let alone what it holds. A message sent by a user on pod 1 reaches every connection pod 1 happens to hold and nothing else — not an error, not a dropped-packet log line, just messages that a subset of the room never sees. With a 10-pod deployment splitting connections roughly evenly, ~90% of a room's members see nothing, and because the code path never raises, this ships clean through code review and unit tests that only ever run one process.
 
+<!-- clip message-stops-at-its-own-pod -->
+
 ### 4.2 Fixed Approach: Redis Pub/Sub Fan-Out
 
 ```python
@@ -761,6 +763,8 @@ Passing a JWT as a query parameter (`/ws/room?token=xxx`) is a common shortcut b
 Authentication is not authorization: a valid JWT proves *who* the caller is, not that they belong to the room in the URL path. Without a membership check any authenticated user can open `/ws/{room_id}` for any room and receive its entire live feed. The auth phase therefore does both — verify the token, then verify `(user_id, room_id)` against the membership table — before the connection is registered for fan-out.
 
 The ordering is load-bearing and easy to get wrong, because the natural shape of a `ConnectionManager` is a single `connect()` that accepts the handshake *and* inserts into the registry. That shape puts an unauthenticated socket into the room's broadcast set for the full length of the auth window. Split it: the endpoint calls `websocket.accept()` itself (the client cannot send the auth frame before the handshake completes), and only calls `manager.register()` once membership has been proven.
+
+<!-- clip socket-hears-the-room-before-it-proves-itself -->
 
 ### 5.5 Backpressure and Stale Connection Detection
 

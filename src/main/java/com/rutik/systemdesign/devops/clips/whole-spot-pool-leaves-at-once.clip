@@ -1,0 +1,59 @@
+# All Spot is cheapest. Why pay full price at all?
+writer devops-z5
+page devops/cloud_cost_optimization_finops/cloud_cost_optimization_finops.md
+stage 3.6 42 10
+u user 2.3,4 blue h=30 "requests"
+N cells 2.3,17 blue "S S S S S S S S S S" side=28 tall=30
+M cells 1.85,17 grey hidden "_ _ _ _ _ _ _" side=28 tall=30
+nt text 2.3,21.5 "10 nodes of one type"
+b text 2.3,33 "saves 90%"
+c text 2.3,36 ""
+o text 2.3,38.5 ""
+lg text 0.6,40.5 left "blue: Spot, purple: On-Demand, red: taken"
+math 0.7 * 90 = 63
+example 10 ten drawn nodes of one type
+example 7 3 the 70 to 30 split on ten nodes
+example 90 percent off for Spot in the page
+
+> Ten nodes, all Spot and all of one type. At 90% off the bill is small.
+quote A 90% Spot discount
+send u N "" blue
+expect 10 N blue
+
+> The cloud needs this type back. All ten go at the same time.
+quote if the whole Spot pool for that instance type is withdrawn at once
+paint N red
+expect 10 N red
+
+> Requests find no node. The service is down until new nodes come.
+quote converts a capacity crunch into an outage
+send u N "" red lost
+then set c "service down"
+
+> Start again: 7 Spot nodes and 3 On-Demand nodes. It saves 63%, not 90%.
+quote A 90% Spot discount saves the blended fleet 63%.
+set c ""
+paint N[0..6] blue
+paint N[7..9] purple
+set nt "7 Spot, 3 On-Demand"
+set N[7..9] "O"
+set b "7 of 10 at 90% off: saves 63%"
+
+> The seven go together again. The three stay and take fewer requests.
+quote the 30% On-Demand slice keeps serving
+paint N[0..6] red
+then send u N[7..9] "" blue
+then set c "3 of 10 still serve"
+
+> New nodes come, and the service is whole again.
+quote while replacement capacity is found
+set c ""
+hide N[0..6]
+then show M
+paint M[0..6] blue
+set M[0..6] "S"
+then send u M[0..6] "" blue
+send u N[7..9] "" blue
+then set c "7 new nodes, 3 kept serving all along"
+set o "before: all 10 gone, service down"
+expect 3 N purple

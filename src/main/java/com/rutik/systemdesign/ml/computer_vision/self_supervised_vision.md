@@ -1039,7 +1039,7 @@ from torchvision.transforms import v2
 
 # BROKEN: the ImageNet SSL recipe applied to a (slice-1, slice, slice+1) stack
 broken_aug = v2.ColorJitter(brightness=0.4, contrast=0.4, saturation=0.2, hue=0.1)
-# saturation blends each channel toward a weighted mean of the three (grayscale), hue rotates into
+# saturation blends each channel toward a weighted mean of the three (grayscale), hue rotates the channels into
 # each other: both mix ADJACENT SLICES, so the 3D context the stack encodes is corrupted
 ```
 

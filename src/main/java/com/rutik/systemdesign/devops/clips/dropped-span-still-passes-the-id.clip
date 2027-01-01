@@ -1,0 +1,76 @@
+# The trace is not recorded. Can you still join the logs of two services?
+writer devops-z12
+page devops/observability_tracing_and_otel/opentelemetry_deep_dive.md
+stage 3.6 4.5 100
+example 0 the sampled bit when it is clear
+example 7 the short trace id of this drawing
+example 0 no spans in the store
+example 1 one id for both services
+A server 0.95,1.1 blue h=30 "service A"
+B server 2.35,1.1 blue h=30 "service B"
+D database 3.65,1.1 grey h=32 "traces" "0 spans"
+rq value 0.95,0.65 blue hidden "request"
+s text 0.95,2.5 ""
+sb text 2.35,2.5 ""
+id value 0.95,1.75 blue hidden "id 7"
+bit value 0.95,2.12 grey hidden "recorded 0"
+L cells 2.3,3.1 grey "_|_" side=220 tall=28
+la value 0.95,1.75 blue hidden "A: id 7"
+lb value 2.35,1.75 blue hidden "B: id 7"
+F value 3.65,2.4 gold hidden "id 7?"
+lt text 3.85,3.1 "logs"
+lg text 0.55,4.02 left "recorded 0: send no spans"
+o1 text 0.55,4.22 left ""
+o2 text 0.55,4.4 left ""
+
+> A request reaches service A. Its sampler decides: do not record.
+quote Sampler.shouldSample
+show rq
+then move rq A
+then hide rq
+then set s "record? no"
+
+> A still makes a trace id. The flag "recorded" goes with it as 0.
+quote `DROP` still returns a valid, non-null span
+show id from A
+show bit from A
+
+> A calls B. The header carries the id and the 0.
+quote so `traceparent` still propagates with the sampled bit clear
+move id 2.35,1.75
+move bit 2.35,2.12
+
+> B's sampler follows the flag, so B records nothing either.
+quote a downstream service can still make its own recording decision
+set s ""
+then move bit 2.35,2.5
+then set sb "record? no"
+hide bit
+then set o1 "no spans from A or B go to the store"
+then set o2 ""
+
+> Both still write their logs, and each line carries id 7.
+quote still logs the same `trace_id`
+set sb ""
+move id 0.95,1.75
+then hide id
+show la
+then move la L[0,0]
+show lb from B
+then move lb L[1,0]
+
+> Later B has an error. You search the logs for id 7.
+quote critically, still logs the same `trace_id`
+paint B red
+set B "error"
+then show F
+then send F L "find" gold
+
+> The search finds the lines of A and of B. No span was ever stored.
+quote Sampling never breaks propagation
+hide F
+paint la+lb gold
+then move la 1.5,3.65
+move lb 2.6,3.65
+then set o2 "not recorded, but 1 id joins both logs"
+expect 2 la+lb gold

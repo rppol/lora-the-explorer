@@ -1,0 +1,83 @@
+# All places are booked. How do you upgrade a node?
+writer devops-z8
+page devops/kubernetes_architecture/cluster_lifecycle_and_fleet_upgrades.md
+stage 3.6 4.15 100
+quote A 16-node `p5.48xlarge` pool on a capacity reservation sized exactly to 16
+math 16 + 1 = 17
+math 16 - 1 = 15
+math 16 - 2 = 14
+example 0 1 2 counts of new nodes in this drawing
+n text 2.3,0.66 "16 booked places: 16 old nodes"
+pool cells 2.3,1.08 blue "old old old old old old old old|old old old old old old old old" side=38 tall=26
+p0 text 0.73,1.46 ""
+p1 text 1.15,1.46 ""
+G gear 1.05,2.35 grey h=38 "upgrade"
+R cloud 3.55,2.35 grey h=38 "cloud" "16 booked"
+c bar 2.5,3.0 orange hidden w=100 0 "the wait" ""
+J pod 1.05,3.3 blue hidden h=34 "training job"
+S database 3.55,3.3 grey hidden h=38 "storage" ""
+lg text 2.3,3.94 "blue: old node. green: new node. grey: free. red: failed"
+o1 text 2.3,4.2 ""
+
+> A pool of 16 GPU nodes fills all 16 places booked in the cloud.
+quote A 16-node `p5.48xlarge` pool on a capacity reservation sized exactly to 16
+expect 16 pool blue "old"
+
+> Surge, the default, adds a node before it removes one. So it asks for node 17.
+quote Add `maxSurge` new nodes, cordon and drain old ones, delete them, repeat
+send G R "node 17?" wait
+
+> No place is free. The update waits, then fails, with all 16 nodes still old.
+quote The surge node never launches, and the update fails on node creation.
+send R G "no place" red
+then show c
+then fill c 1
+then fail G
+set G "failed"
+paint c red
+set c "update failed"
+expect 16 pool blue "old"
+
+> Start again, minimal: remove a node first. The job saves its work before that.
+quote the minimal strategy (or `maxSurge=0`), scheduled with the training team, after a checkpoint
+hide c
+heal G grey
+set G ""
+show J+S
+then send J S "checkpoint" blue
+then set S "checkpoint"
+
+> One old node is emptied and removed. 15 are left, and 1 place is free.
+quote Cordon and drain first, then replace
+send G pool[1,0] "drain" grey
+then set pool[1,0] ""
+paint pool[1,0] grey
+set n "15 nodes, 1 free place"
+expect 15 pool blue "old"
+
+> A new node takes the free place. It is 16 again, and 1 of them is new.
+quote Cordon and drain first, then replace
+send G R "add 1"
+then send R p0 "new node" green
+then set pool[1,0] "new"
+paint pool[1,0] green
+set n "16 booked places: 15 old, 1 new"
+expect 1 pool green "new"
+
+> The next old node goes the same way: it is emptied and removed first.
+quote None beyond the pool size
+send G pool[1,1] "drain" grey
+then set pool[1,1] ""
+paint pool[1,1] grey
+set n "15 nodes, 1 free place"
+
+> Again a new node fills the free place. A place number 17 is never needed.
+quote None beyond the pool size
+send G R "add 1"
+then send R p1 "new node" green
+then set pool[1,1] "new"
+paint pool[1,1] green
+set n "16 booked places: 14 old, 2 new"
+set o1 "remove first, then add: no extra place needed"
+expect 2 pool green "new"
+expect 14 pool blue "old"

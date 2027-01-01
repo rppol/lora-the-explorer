@@ -1,0 +1,77 @@
+# Sticky routing: why does one bad server spoil a whole chat?
+writer mlops-z1
+page mlops/ai_gateway_operations/ai_gateway_operations.md
+stage 3.6 4.7 100
+example 0 1 2 3 4 5 18 36 40 the users and the answers of this drawing
+math 18 + 18 + 4 = 40
+U user 0.9,0.95 blue h=28 "user 1"
+V users 3.6,0.95 grey h=28 "other users"
+R gear 2.3,1.35 purple h=30 beside "router"
+A server 0.9,2.65 green h=34 "server A"
+B server 2.3,2.65 green h=34 "server B"
+C server 3.6,2.65 grey h=34 "server C" "wrong setup"
+tie text 2.3,3.15 ""
+qa bar 2.3,3.6 green hidden w=170 0 "A" ""
+qb bar 2.3,3.95 green hidden w=170 0 "B" ""
+qc bar 2.3,4.3 red hidden w=170 0 "C" ""
+all text 2.3,4.62 ""
+
+> A router picks a server for each message. Server C has a wrong setup.
+quote a misconfigured backend
+show C
+paint C red
+
+> The first message of user 1 happens to land on server C. The answer is bad.
+quote Session affinity, added to improve prefix-cache hits
+send U R "message 1" blue
+then send R C "" blue
+then send C R "" red
+then send R U "bad" red
+
+> The router ties this chat to C, so that a cache there can be used again.
+quote added to improve prefix-cache hits
+set tie "tie: user 1 goes to C"
+
+> Messages 2, 3 and 4 follow the tie. Each answer of this chat is bad.
+quote kept users on a misconfigured backend for the whole conversation
+send U R "message 2" blue
+then send R C "" blue
+then send C R "" red
+then send R U "bad" red
+then send U R "message 3" blue
+then send R C "" blue
+then send C R "" red
+then send R U "bad" red
+then send U R "message 4" blue
+then send R C "" blue
+then send C R "" red
+then send R U "bad" red
+then paint U red
+
+> Others are on A and B and notice nothing. All together, 36 of 40 are good.
+quote The share of affected users was far larger than the share of affected requests
+send V R "" blue
+then send R A "" blue
+send R B "" blue
+set all "all servers: 36 of 40 answers good"
+
+> Split by server, the fault shows: A and B are full, C has no good answer.
+quote monitor quality per backend, not just per alias
+set all "good answers by server"
+show qa+qb+qc
+fill qa 18/18
+fill qb 18/18
+fill qc 0
+then set qa "18 of 18"
+set qb "18 of 18"
+set qc "0 of 4"
+
+> One fix: when C looks bad, the router drops the tie and picks another server.
+quote make affinity breakable when a backend's error or quality signal degrades
+set tie "C is bad: tie dropped"
+dim C
+then send U R "message 5" blue
+then send R A "" blue
+then send A R "" green
+then send R U "good" green
+then paint U blue

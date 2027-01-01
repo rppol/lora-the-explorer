@@ -1,0 +1,90 @@
+# Publisher confirms: do not wait for each message
+writer backend-z5
+page backend/rabbitmq_deep_dive/rabbitmq_deep_dive.md
+stage 3.6 52 10
+at text 2.3,2 "row 1: transaction per message"
+p1 server 1,7 blue h=28 "publisher"
+b1 gear 2.6,7 gold h=28 "broker"
+d1 cells 3.6,7 grey "_ _ _" side=22 tall=26 "disk"
+c1 text 2.3,13 "done: 0"
+T1 bar 2.3,16 orange w=160 0 "time" "0 ms"
+bt text 2.3,21.5 "row 2: publisher confirms"
+p2 server 1,28 blue h=28 "publisher"
+b2 gear 2.6,28 gold h=28 "broker"
+d2 cells 3.6,28 grey "_ _ _" side=22 tall=26 "disk"
+c2 text 2.3,35 "done: 0"
+T2 bar 2.3,38 green w=160 0 "time" "0 ms"
+got text 2.6,32 ""
+a value 1.45,28 blue hidden "1"
+b value 1.45,28 blue hidden "2"
+c value 1.45,28 blue hidden "3"
+n text 2.3,43 ""
+m text 2.3,47 ""
+example 0 1 2 3 5 messages of this drawing
+example 1 2 3 the three messages the broker holds
+example 250 messages per second with the times of the page
+example 4 8 ms on the time bars: the three of row 2 share one trip and one disk write
+math 4 + 4 = 8
+math 1 + 3 = 4
+math 1000 / 4 = 250
+
+> Two publishers send to a broker, which must put each message on disk.
+quote the publisher blocks until the broker has durably committed everything
+set n "a commit is a full trip and a disk write"
+
+> Row 1: message 1 goes out with its commit, and the publisher stops to wait.
+quote A `tx.commit` is a **synchronous round trip that fsyncs**
+set n ""
+send p1 b1 "1 + commit" blue
+then set d1[0] "1"
+paint d1[0] gold
+then send b1 p1 "ok" green
+then set c1 "done: 1"
+fill T1 4/8
+then set T1 "4 ms"
+
+> Only now may message 2 leave. The same full wait again.
+quote There is no pipelining and no batching across transactions
+send p1 b1 "2 + commit" blue
+then set d1[1] "2"
+paint d1[1] gold
+then send b1 p1 "ok" green
+then set c1 "done: 2"
+fill T1 1
+then set T1 "8 ms"
+
+> Row 2: messages 1, 2 and 3 leave in a run. None waits for an ok.
+quote publish continuously, let acks stream back out of order and in batches
+show a
+then move a 2.23,28
+then hide a
+set got "holds 1"
+show b
+then move b 2.23,28
+then hide b
+set got "holds 1 2"
+show c
+then move c 2.23,28
+then hide c
+set got "holds 1 2 3"
+
+> The disk takes them together, and one ack for 3 covers all three.
+quote let acks stream back out of order and in batches
+set d2[0] "1"
+set d2[1] "2"
+set d2[2] "3"
+paint d2[0..2] gold
+then send b2 p2 "ack 1-3" green
+then set c2 "done: 3"
+set got ""
+fill T2 4/8
+then set T2 "4 ms"
+set n "row 2: 3 done in 4 ms. row 1: 2 done in 8 ms"
+
+> With a 1 ms trip and a 3 ms disk write, row 1 gets about 250 a second.
+quote with a 1 ms RTT and a 3 ms fsync that is about 250 messages per second per channel
+set n "row 1: 1 ms + 3 ms = 4 ms each"
+set m "1000 / 4 = about 250 a second"
+set at "row 1: about 250 a second"
+set bt "row 2: 3 done in 4 ms, one ack"
+

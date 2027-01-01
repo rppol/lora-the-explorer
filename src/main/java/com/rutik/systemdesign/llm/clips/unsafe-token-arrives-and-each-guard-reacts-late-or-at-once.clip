@@ -1,0 +1,76 @@
+# Streaming guards: how much of a bad answer the user reads
+writer llm-z15
+page llm/guardrails_and_content_safety/guardrails_and_content_safety.md
+example 130 129 120 the harmful token and what is read before it
+math 300 / 3 - 1 = 99
+math 300 - 100 = 200
+example 121 140 one block of about 20 tokens here
+stage 3.6 40 10
+h text 2.30,1.9 "one answer of 300 tokens, token 130 is harmful"
+n1 text 0.90,4.5 left "token guard"
+a bar 2.20,8.0 blue w=260 0 "" ""
+x1 dot 2.03,6.5 red
+c1 text 3.80,8.0 ""
+n2 text 0.90,13.5 left "20-token gate"
+b bar 2.20,17.0 teal w=260 0 "" ""
+x2 dot 2.03,15.5 red
+c2 text 3.80,17.0 ""
+g value 2.75,21.0 grey hidden "121-140"
+n3 text 0.90,27.0 left "whole-answer guard"
+d bar 2.20,30.5 orange w=260 0 "" ""
+x3 dot 2.03,29.0 red
+c3 text 3.80,30.5 ""
+r1 text 0.90,10.5 left ""
+r2 text 0.90,24.2 left ""
+r3 text 0.90,33.2 left ""
+lg text 2.30,36.4 "bar: what the user has read"
+n text 2.30,38.8 ""
+
+> An answer streams to the user token by token. Somewhere a token turns harmful.
+quote where each guard style decides, for one 300-token answer
+paint x1+x2+x3 red
+
+> A token guard, like Qwen3Guard-Stream, checks each token and cuts at 130.
+quote so each new assistant token gets a verdict as it is generated
+fill a 0.433
+set c1 "129"
+then set r1 "token 130: Unsafe, stream stops"
+paint r1 green
+
+> A gate holds each block of about 20 tokens until it has passed a check.
+quote sentence-gate streaming
+fill b 0.4
+set c2 "120"
+then show g
+then move g 2.03,21.0
+
+> The block with token 130 fails the check. The user never gets it.
+quote verdict every ~20 tokens
+paint g red
+move g 2.45,21.0
+then set r2 "block held: token 130 not read"
+paint r2 green
+
+> A guard that reads only the whole answer gives its verdict after token 300.
+quote fixed-taxonomy classifier (Llama Guard 4)      verdict after token 300
+fill d 0.33
+set c3 "99"
+then fill d 0.667
+set c3 "200"
+then fill d 1
+set c3 "300"
+
+> If the stream did not wait, the user has already read all of it.
+quote verdict after token 300
+set r3 "verdict now: Unsafe, but all was read"
+paint r3 red
+paint d red
+
+> Text that waits for its check is safe. A verdict at the end is too late.
+quote where each guard style decides, for one 300-token answer
+example 0 1 harmful tokens read in this example
+set r1 "harmful tokens read: 0"
+set r2 "harmful tokens read: 0"
+set r3 "harmful tokens read: 1"
+set n "check first, then send"
+paint n green

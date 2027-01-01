@@ -1,0 +1,57 @@
+# Credential broker: how does an agent call with a key it never gets?
+writer mlops-z1
+page mlops/agent_runtime_and_sandbox_fleet_operations/agent_runtime_and_sandbox_fleet_operations.md
+stage 3.6 4.2 100
+C gear 1.0,0.75 grey h=28 beside "claim"
+R cells 1.05,2.2 grey "_" side=96 tall=100 "sandbox"
+P gate 2.55,2.05 purple h=38 "proxy"
+S server 3.7,2.05 green h=38 "service"
+tk value 1.05,2.2 blue hidden "token"
+pt value 2.55,1.35 blue hidden "knows token"
+key value 2.55,3.2 gold "real key"
+X user 1.0,3.65 red h=34 hidden "thief"
+x value 1.9,3.65 blue hidden "token"
+o text 2.3,4.05 ""
+
+> The real key stays at a proxy, outside the box where the agent runs.
+quote The proxy, outside the sandbox boundary
+set o "gold: the real key. blue: a session token"
+
+> When the box is claimed, it gets a token for this session only.
+quote The per-session token is minted at claim time
+set o ""
+show tk from C
+show pt from C
+expect 2 tk+pt blue
+
+> The agent calls. It sends the token to the proxy, and never a real key.
+quote The sandbox calls an internal egress proxy for every authenticated destination, presenting only a per-session token.
+send tk P "token" blue
+
+> The proxy checks the token, then sends the call on with the real key.
+quote maps that token to the user and the allowed destination, attaches the real credential
+paint pt green
+then send key P "add" gold
+then send P S "key" gold
+
+> The answer comes back to the box. The real key does not come with it.
+quote a stolen sandbox filesystem contains nothing reusable
+send S P "reply" green
+then send P tk "reply" green
+
+> A thief copies all that is in the box. Only the token leaves with it.
+quote a stolen sandbox filesystem contains nothing reusable
+show X
+then show x from tk
+expect 1 x blue
+
+> The session ends and the proxy drops the token. The copy is now refused.
+quote is revocable by the proxy when the session ends
+set pt "revoked"
+paint pt grey
+paint tk grey
+then send x P "token" blue
+then send P x "refused" red
+then paint x red
+set o "stolen copy: dead. real key: never in the box"
+expect 1 x red

@@ -600,6 +600,8 @@ Deployment frequency (how often you ship), change lead time (commit to productio
 **Short:** A v1 XRD keeps working in v2 because its `scope` defaults to `LegacyCluster`, which supports claims; only the new `Namespaced` and `Cluster` scopes have none.
 Crossplane v2 is backward compatible with v1-style composite resources. An XRD written against `apiextensions.crossplane.io/v1` gets `scope: LegacyCluster`, a cluster-scoped XR that still supports `claimNames` and does not use `spec.crossplane`. An XRD written against the v2 API defaults to `Namespaced`, and neither `Namespaced` nor `Cluster` XRs support claims, so re-creating an XRD under v2 breaks every claim that uses it. Leave existing XRDs on v1 during the upgrade, publish namespaced APIs as new XRDs, and migrate teams one at a time with a deprecation date.
 
+<!-- clip new-scope-cuts-off-every-claim -->
+
 **Q: Explain Team Topologies and how it relates to platform engineering.**
 **Short:** Team Topologies casts the platform team as offering the IDP as-a-service to stream-aligned teams specifically to reduce their cognitive load, not to gatekeep.
 

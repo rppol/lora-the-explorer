@@ -1,0 +1,82 @@
+# Dead addresses in DNS: why a warm connection helps
+writer devops-z11
+page devops/networking_for_devops/networking_for_devops.md
+example 1 2 3 4 address numbers and call numbers in this drawing
+example 0 2 stale ones, and an empty wait clock
+stage 3.6 44 10
+D gear 0.9,5.0 grey h=34 "DNS" "4 addresses"
+C server 0.9,22.0 blue h=36 "client" ""
+a server 3.2,5.0 green h=34 "IP 1" "alive"
+b server 3.2,15.0 green h=34 "IP 2" "alive"
+c server 3.2,25.0 red h=34 "IP 3" "dead"
+d server 3.2,35.0 red h=34 "IP 4" "dead"
+w bar 1.2,33.0 orange w=90 0 "" ""
+wt text 1.2,30.5 "time spent waiting"
+n text 2.3,42.5 ""
+v value 1.5,22.0 blue hidden "call 2"
+y value 1.5,22.0 blue hidden "call 4"
+z value 1.5,22.0 blue hidden "open"
+
+> A name has four addresses. Two are dead, but DNS still gives them out.
+quote Two of the four round-robin IPs are stale
+paint c red
+paint d red
+
+> A new client for each call asks DNS again. Call 1 gets a good address.
+quote The broken code created a new client per request
+send C D "where?" blue
+then send D C "IP 1" grey
+then send C a "call 1" blue
+then send a C "ok" green
+
+> Call 2 asks again and gets a dead one. It waits about 3 s for nothing.
+quote paying the full ~3s timeout
+send D C "IP 3" grey
+then show v
+then move v 2.7,25.0
+then fill w 1
+set w "3 s"
+
+> Call 3 good, call 4 dead: each call throws the dice again.
+quote so roughly half of all calls had an even chance
+hide v
+fill w 0
+set w ""
+send D C "IP 2" grey
+then send C b "call 3" blue
+then send b C "ok" green
+then send D C "IP 4" grey
+then show y
+then move y 2.7,35.0
+then fill w 1
+set w "3 s"
+
+> Start again with a pooled client. It looks up once and keeps the link open.
+quote A pooled client resolves DNS once and reuses warm, already-connected sockets
+hide y
+fill w 0
+set w ""
+send C D "where?" blue
+then send D C "IP 2" grey
+then link C b "open" green plain
+
+> Calls 2, 3 and 4 use the same link. No look-up, no new dice.
+quote keeps reusing that connection instead of re-rolling the DNS dice on every call
+send C b
+then set n "call 2: ok"
+then send C b
+then set n "call 3: ok"
+then send C b
+then set n "call 4: ok"
+
+> A new link can still hit a dead address, so its connect wait is cut to 1 s.
+quote added a short connect timeout so a dead IP fails in 1 s and retries a healthy one
+set n ""
+show z
+then move z 2.7,25.0
+then fill w 0.33
+set w "1 s"
+then hide z
+then send C a "retry" blue
+then set n "keep links open, give up on a connect early"
+paint n green

@@ -682,6 +682,8 @@ first, then every one of the 20 executors holds a full copy, so the memory cost 
 **Pitfall 1 — Training/serving skew (the silent killer)**
 Production incident: a team computed a "days since last purchase" feature in the training pipeline using Python datetime with the server's local timezone (EST). The serving stack was in UTC. During winter, the skew was 5 hours; during daylight saving, 4 hours. The feature values diverged by 0-1 days, degrading model AUC by 3%. Discovered only after 6 weeks when A/B test results were statistically below baseline. Fix: always use UTC timestamps everywhere; store feature logic as versioned shared library used by both training and serving.
 
+<!-- clip clock-zones-move-the-day -->
+
 **Pitfall 2 — Data leakage via improper temporal joins**
 A churn prediction model joined user features computed using the entire history up to TODAY, then filtered training samples to last year. The label (churned next month) was in the past but the features included events from after the label date. Model had 0.91 AUC in validation but 0.64 AUC in production. Fix: implement point-in-time joins — for each training sample at time T, join only features computed from data available before T.
 

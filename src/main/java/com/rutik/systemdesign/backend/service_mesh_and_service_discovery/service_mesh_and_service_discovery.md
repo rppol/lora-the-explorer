@@ -248,6 +248,8 @@ would fail identically. Capping at 50% guarantees traffic always has somewhere t
 accepts that the survivors absorb 2x load as the cheaper failure. Set it to 100 and the breaker
 becomes an amplifier.
 
+<!-- clip ejection-stops-at-half-the-pool -->
+
 **Outlier Detection State Machine (Envoy)**
 
 ```mermaid
@@ -412,6 +414,8 @@ and no client-side setting touches it. This is why the fix in Common Pitfalls pa
 with connect timeouts and retry-on-first-failure — you cannot tune your way to zero staleness in
 a heartbeat-based registry, so the client must be built to survive a dead endpoint rather than
 to never receive one.
+
+<!-- clip dead-address-lives-in-three-copies -->
 
 A shorter lease reduces the time Eureka can tolerate missed heartbeats. A long GC pause or brief network outage can then cause Eureka to evict a healthy instance.
 

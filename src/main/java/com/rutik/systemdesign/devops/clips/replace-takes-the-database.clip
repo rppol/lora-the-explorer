@@ -1,0 +1,69 @@
+# You add one line. Why does Terraform delete the database?
+writer devops-z7
+page devops/infrastructure_as_code_terraform/infrastructure_as_code_terraform.md
+stage 3.6 4.0 100
+F file-code 1,1.15 grey h=32 "code" ""
+T gear 2.3,1.15 grey h=32 "Terraform" ""
+D database 1.5,2.9 blue h=40 "database" "has data"
+N database 3.2,2.9 purple hidden h=40 "new one" ""
+p text 3.2,1.15 ""
+p2 text 2.3,1.95 ""
+m text 2.3,3.75 ""
+o text 2.3,4.0 ""
+lg text 0.6,4.28 left "blue: has data. purple: new. red: destroyed or refused"
+
+> You change the size in the code. The plan shows ~: change in place.
+quote many changes force *replacement* (destroy + recreate), not in-place edits
+send F T "size" blue
+then set p "plan: ~"
+then send T D "resize" blue
+then set m "same database, same data"
+expect 1 D blue
+
+> You add one line: storage_encrypted = true. The plan shows -/+: replace.
+quote adding `storage_encrypted = true` to an existing unencrypted RDS instance *forces replacement*
+set m ""
+set p ""
+send F T "new line" blue
+then set p "plan: -/+"
+paint p red
+
+> Nobody reads that sign. Apply destroys the old database, with its data.
+quote `apply` destroys the production database
+send T D "destroy" red
+then paint D red
+set D "deleted"
+then dim D
+
+> A new one is built: encrypted, and empty.
+quote AWS cannot encrypt a live volume in place
+show N from T
+then set N "empty"
+
+> Go back. Now the block has prevent_destroy: the plan stops with an error.
+quote add `lifecycle { prevent_destroy = true }` to critical stateful resources
+hide N
+set N ""
+show D
+paint D blue
+set D "has data"
+set p ""
+send F T "new line" blue
+then set p "plan: error"
+paint p red
+then send T F "stop" red
+then set m "prevent_destroy: nothing changes"
+expect 1 D blue
+
+> The way through: take a snapshot, and restore it as a new encrypted database.
+quote a snapshot-restore into a new encrypted instance, not an in-place edit
+set p ""
+paint p grey
+set m ""
+show N
+then send D N "snapshot" blue
+then paint N blue
+set N "data, encrypted"
+then set m "then switch the app to the new one"
+set o "-/+ means replace. before: data lost"
+expect 2 D+N blue

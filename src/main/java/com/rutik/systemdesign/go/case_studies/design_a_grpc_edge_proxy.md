@@ -291,6 +291,8 @@ func forwardBroken(p *Proxy, srv any, ss grpc.ServerStream) error {
 
 Three separate defects, and the CPU cost is the least interesting one. It needs a descriptor registry, so a team shipping a new RPC must publish a descriptor before the proxy can route it — the coupling the proxy existed to remove. It fails on any message with an extension or unknown field the descriptor lacks. And it re-encodes, so a byte-for-byte-identical payload can come out with different field ordering, which breaks any upstream that signs or hashes the request body.
 
+<!-- clip raw-grpc-codec-passes-the-buffers -->
+
 #### FIX — a codec that moves buffers and parses nothing
 
 `encoding.CodecV2` is the current codec interface and it is buffer-oriented, which is what makes the zero-copy version possible:

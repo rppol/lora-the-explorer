@@ -1,0 +1,64 @@
+# The login works. Why is the file share denied?
+writer devops-z5
+page devops/configuration_management/configuration_management.md
+stage 3.6 44 10
+a user 0.9,6 blue h=30 "user" "runs Ansible"
+d server 3.6,6 purple h=30 "desktop"
+w server 0.9,22 blue h=30 "web01"
+f database 3.6,22 blue h=30 "fileserver"
+k cells 1.1,29 grey hidden "_" side=108 tall=24
+c text 2.3,34 ""
+o text 2.3,37 ""
+lg text 0.6,40 left "green: allowed, red: denied"
+example 1 one task on one host
+
+> Ansible logs in to web01 with NTLM, a Windows login method. It works.
+quote NTLM, Basic and certificate sessions cannot authenticate from the target to a third machine
+send a w "NTLM" blue
+then paint w green
+then set c "web01: logged in"
+
+> A task on web01 now wants a file from the file server.
+quote A task on `web01` that reads `\\fileserver\share`
+set c ""
+send w f "share?" blue
+
+> web01 holds no password of the user to show. The file server says no.
+quote fails with access denied
+show k
+set k[0] "no password"
+paint k[0] red
+then send f w "denied" red
+then set c "access denied"
+
+> The same user opens the share from a desktop, and it works.
+quote although the same user can read the share from a desktop
+set c ""
+hide k
+paint w blue
+move a 2.5,6
+set a "at a desktop"
+then send a d "" purple
+then send d f "login" purple
+then send f d "file" green
+then set c "same user: allowed"
+
+> Start again with Kerberos and delegation, enabled on the account.
+quote Kerberos with delegation enabled on the account
+set c ""
+move a 0.9,6
+set a "runs Ansible"
+then send a w "Kerberos" green
+then paint w green
+then show k
+set k[0] "user's ticket"
+paint k[0] green
+then set c "web01 may act for the user"
+
+> Now web01 can present the user to the file server, and gets the file.
+quote Kerberos with delegation
+set c ""
+send w f "ticket" green
+then send f w "file" green
+then set c "Kerberos: the file arrives"
+set o "before: NTLM, the file server said no"

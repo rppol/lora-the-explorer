@@ -1,0 +1,77 @@
+# You saved the dashboard in the browser. Why is your change gone?
+writer devops-z13
+page devops/visualization_and_alerting/visualization_and_alerting.md
+stage 3.6 4.3 100
+example 1 2 3 the lines of this drawing
+fi file-text 1.1,0.85 blue h=32 "file in Git" ""
+db database 3.3,0.85 purple h=32 "database" ""
+F cells 1.1,1.9 blue "_|_" side=110 tall=30
+D cells 3.3,1.9 grey "_|_" side=110 tall=30
+Ana user 3.3,3.0 orange h=28 "Ana" ""
+Ben user 1.1,3.0 green h=28 "Ben" ""
+n text 2.3,2.65 ""
+lg text 0.55,3.7 left "line: an alert line. panel: another part"
+o1 text 0.55,3.95 left ""
+o2 text 0.55,4.15 left ""
+set F[0] "line: old"
+set F[1] "panel: old"
+
+> Grafana reads the dashboard file from Git and shows it from its database.
+quote Classic file provisioning loads JSON from disk and treats the files as the source of truth.
+send F D "load" blue
+then set D[0] "line: old"
+set D[1] "panel: old"
+
+> With allowUiUpdates: true, Ana saves a new alert line in the browser.
+quote with it set to `true` the edit is saved to the database only
+send Ana D "save" orange
+then set D[0] "line: Ana's"
+paint D[0] orange
+set n "the file did not change"
+
+> Everyone sees Ana's line, and it helps. But it lives only in the database.
+quote the edit is saved to the database only
+set o1 "Ana's line: in the database, not in Git"
+
+> Days later Ben changes another part, in the file.
+quote the next change to the provisioning file overwrites it
+set n ""
+send Ben F[1] "edit" green
+then set F[1] "panel: Ben's"
+paint F[1] green
+
+> Grafana loads the file and writes the whole dashboard. Ana's line is gone.
+quote the next change to the provisioning file overwrites it
+send F D "load" blue
+then set D[0] "line: old"
+paint D[0] grey
+set D[1] "panel: Ben's"
+paint D[1] green
+then set o1 "file load: Ana's line overwritten"
+paint o1 red
+
+> Start again with Git Sync. Ana's save goes to Git as a commit.
+quote a UI save is written back as a direct commit
+set o1 "before: Ana's line was lost"
+paint o1 grey
+set F[1] "panel: old"
+paint F[1] blue
+set D[1] "panel: old"
+paint D[1] grey
+set db "Git Sync"
+then send Ana D "save" orange
+then set D[0] "line: Ana's"
+paint D[0] orange
+then send D F "commit" orange
+then set F[0] "line: Ana's"
+paint F[0] orange
+
+> Ben then edits the file that already has her line, and Grafana loads it.
+quote Grafana polls it every 60 seconds by default, or reacts within seconds to a webhook
+send Ben F[1] "edit" green
+then set F[1] "panel: Ben's"
+paint F[1] green
+then send F D "load" blue
+then set D[1] "panel: Ben's"
+paint D[1] green
+then set o2 "Git Sync: both changes are kept"

@@ -1,0 +1,61 @@
+# Gate result: why can it not be written into the tested bundle?
+writer mlops-z2
+page mlops/case_studies/cross_cutting/ai_release_bundle_and_lineage.md
+stage 3.6 4.5 100
+example 7 2 the short IDs of this drawing
+B value 0.9,0.9 blue "bundle"
+B2 value 0.9,0.9 red hidden "bundle+ok"
+H gear 2.3,0.9 purple h=30 "hash"
+id value 3.6,0.9 gold hidden "ID: 7f"
+G gate 2.3,2.4 grey h=34 "gate"
+rec value 2.3,3.15 green hidden "7f: passed"
+P server 3.6,3.9 grey h=34 "production"
+o text 1.7,4.2 ""
+
+> A bundle is hashed into an ID. The ID stands for exactly these bytes.
+quote keyed by the original digest
+send B H "bytes" blue
+then show id from H
+
+> The gate tests the bundle with this ID, and it passes.
+quote so the digest in production had never been gated
+send id G "test" gold
+then show rec from G
+then paint G green
+
+> Broken: the pipeline writes "passed" into the bundle itself.
+quote The pipeline wrote `gate.passed: true` back into the bundle after the gate.
+send G B "passed" green
+then hide B
+show B2
+
+> Hashing it again gives another ID, because the bytes changed.
+quote That changed the digest
+send B2 H "bytes" red
+then set id "ID: c2"
+paint id red
+
+> Production gets c2. The test record names 7f: no gate ever saw c2.
+quote so the digest in production had never been gated
+send id P "c2" red
+then paint P red
+set o "production runs c2, record says 7f"
+
+> Start again. The bundle stays closed. The result is kept beside it, naming 7f.
+quote Fix: gate results as OCI referrers and `gate_result` rows keyed by the original digest
+set o ""
+hide B2
+show B
+set id "ID: 7f"
+paint id gold
+paint P grey
+then send G rec "result" green
+then paint rec green
+
+> Production gets 7f and asks for its result. Both IDs agree.
+quote keyed by the original digest
+send id P "7f" gold
+then send P rec "7f?" gold
+then send rec P "passed" green
+then paint P green
+set o "tested ID = live ID"

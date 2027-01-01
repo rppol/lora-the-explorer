@@ -1,0 +1,57 @@
+# Contrastive learning: only a near miss teaches the model
+writer llm-z13
+page llm/embeddings_and_similarity_search/embeddings_and_similarity_search.md
+stage 3.6 4.7 100
+example 0.30 0.20 0.10 0.85 similarity numbers of the walked example
+example 100 the share of the right text drawn as a full bar
+Q value 1.1,2 purple "France?"
+P value 1.1,2.75 green "Paris 0.90"
+e value 3.1,1.2 grey "egg 0.30"
+t value 3.5,2 grey "tax 0.20"
+w value 3.5,3.5 grey "whales 0.10"
+B value 2.3,3 red hidden "Berlin 0.85"
+s bar 2.3,4.05 green w=130 0 "Paris share" "        "
+err text 2.3,4.5 ""
+m text 2.3,4.9 ""
+
+> A text model puts each text on a map. The number says how near it is.
+quote | `sim(a, b)` | Usually cosine similarity
+quote POS  "Paris is the capital"         0.90
+set m "near the question = similar meaning"
+
+> With far wrong texts, the right one gets nearly all the share. Nothing to learn.
+quote P(positive) = 65,659,969 / 65,660,434 = 0.999993
+quote loss = -log(0.999993) = 0.000007
+set m ""
+fill s 1
+set s "0.999993"
+then set err "error: 0.000007, so almost no push"
+
+> Now swap the tax text for a near miss: Berlin lands close to Paris in meaning.
+quote Now swap in one **hard negative**
+set err ""
+dim t
+then hide t
+then show B from t
+
+> It takes a share from the right text, which falls to 0.73.
+quote P(positive) = 65,659,969 / 89,815,332 = 0.7311
+fill s 73/100
+set s "0.73"
+math 73 / 100 = 0.73
+paint s gold
+
+> The error jumps to 0.313. That makes a strong push.
+quote loss = -log(0.7311) = 0.313            <- 45,000x more gradient signal
+set err "error: 0.313, a strong push"
+
+> The push moves Berlin away and Paris closer. The model learns the difference.
+quote Positive:      "Paris is the capital"   → PULL together
+quote Negative:      "Berlin is a great city" → PUSH apart
+set P "Paris"
+set B "Berlin"
+move P 1.1,2.5
+move B 1.9,3.5
+then set s "before: 0.73"
+set err "after the push: share up, error down"
+set m "only the near miss taught something"

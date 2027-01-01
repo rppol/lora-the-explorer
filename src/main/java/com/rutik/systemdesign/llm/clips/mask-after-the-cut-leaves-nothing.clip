@@ -1,0 +1,84 @@
+# Grammar mask after top-p: no token is left
+writer llm-z16
+page llm/inference_and_decoding/sampling_and_decoding_strategies.md
+example 0.38 0.32 0.22 0.06 0.02 0.92 0.75 0.25 shares of five tokens chosen for this example
+example 7 12 0 the two number tokens and the empty count
+example 0.9 1 the top-p value and the full sum
+example 2 tokens that are left in this example
+stage 3.6 30 10
+h text 2.30,2.5 "a number must come next"
+a bar 2.20,6.5 blue w=200 0.38 "The" "0.38"
+b bar 2.20,9.5 blue w=200 0.32 "I" "0.32"
+c bar 2.20,12.5 blue w=200 0.22 "It" "0.22"
+d bar 2.20,15.5 teal w=200 0.06 "7" "0.06"
+e bar 2.20,18.5 teal w=200 0.02 "12" "0.02"
+n text 2.30,23.5 ""
+m text 2.30,26.5 ""
+
+> The model must write a number here, but its favourite tokens are words.
+quote disallowed-token logits
+
+> Wrong order: top-p 0.9 first keeps the best tokens until the sum reaches 0.9.
+quote If top-p or min-p ran first on the *unmasked* distribution
+paint a+b+c green
+set n "0.38 + 0.32 + 0.22 = 0.92"
+
+> All others are cut, the numbers too.
+quote the surviving nucleus could consist entirely of grammar-invalid tokens
+fill d 0
+set d "cut"
+paint d grey
+fill e 0
+set e "cut"
+paint e grey
+
+> Now the grammar mask removes all that is not a number. Nothing is left.
+quote masking them afterward would leave an empty candidate set
+paint a+b+c red
+then fill a 0
+set a "masked"
+fill b 0
+set b "masked"
+fill c 0
+set c "masked"
+then set m "0 tokens left to draw"
+paint m red
+
+> Start again with the mask first. The words fall and the numbers stay.
+quote must run before any truncation step
+set m ""
+paint m grey
+set n ""
+paint a+b+c blue
+fill a 0.38
+set a "0.38"
+fill b 0.32
+set b "0.32"
+fill c 0.22
+set c "0.22"
+fill d 0.06
+set d "0.06"
+paint d teal
+fill e 0.02
+set e "0.02"
+paint e teal
+then fill a 0
+set a "masked"
+paint a grey
+fill b 0
+set b "masked"
+paint b grey
+fill c 0
+set c "masked"
+paint c grey
+
+> Their shares now sum to 1. Top-p keeps both: 0.75 is below 0.9.
+quote must run before any truncation step
+fill d 0.75
+set d "0.75"
+fill e 0.25
+set e "0.25"
+then paint d+e green
+set n "0.75 + 0.25 = 1"
+then set m "mask first, cut second: 2 tokens left"
+paint m green
