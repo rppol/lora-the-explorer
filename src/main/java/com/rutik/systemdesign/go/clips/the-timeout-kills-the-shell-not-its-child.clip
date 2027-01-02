@@ -1,0 +1,72 @@
+# The 5 minute timeout fired. Why is ffmpeg still running?
+writer go-n2
+page go/time_io_and_stdlib_essentials/time_io_and_stdlib_essentials.md
+stage 3.6 34 10
+example 0 1 3 the clock start, one core, about 3 percent of jobs
+G server 0.95,13 blue h=40 "Go service" ""
+S gear 2.75,7 teal h=38 "shell script" "child"
+F gear 2.75,18 orange h=38 "ffmpeg" "grandchild"
+c bar 2.3,24 gold w=150 0 "job time" "0 min"
+o text 2.25,27 ""
+r text 0.65,29 left ""
+l1 text 0.65,31 left "orange: busy. Red: orphan. Grey: killed"
+
+> Go starts a shell script, and the script starts ffmpeg.
+quote A media service ran `ffmpeg` through a shell wrapper
+send G S "start"
+then link G S
+then send S F "start"
+then link S F
+
+> The job passes its 5 minute timeout.
+quote `exec.CommandContext` and a 5
+quote minute timeout
+fill c 1
+then set c "5 min"
+
+> Go kills the process that it started: the shell, and only the shell.
+quote the context kills the wrapper
+send G S "kill" red
+then paint S grey
+unlink G S
+dim S
+
+> ffmpeg is not killed. It keeps one core and its temp file, with no parent.
+quote ffmpeg is a grandchild and survives
+quote pinning one core and holding a temp file
+unlink S F
+paint F red
+set F "orphan"
+set o "1 core and a temp file still taken"
+
+> About 3% of jobs time out. In eleven days: 340 orphans and 210 GB in /tmp.
+quote Over eleven days the node accumulated **340
+quote load average climbed from 4 to 61, `/tmp` filled with **210 GB**
+set o "340 orphans, 210 GB of partial output"
+set r "the node was cordoned"
+
+> Start again with Setpgid: the shell and ffmpeg form one process group.
+quote cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+show S
+paint S teal
+paint F orange
+set F "grandchild"
+fill c 0
+then set c "0 min"
+set o "one group: shell + ffmpeg"
+set r ""
+then link G S
+then link S F
+
+> At 5 minutes Go signals the whole group, so both processes end.
+quote return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+fill c 1
+then set c "5 min"
+then send G S "SIGTERM" red
+send G F "SIGTERM" red
+then paint S+F grey
+unlink G S
+unlink S F
+then set o "group ended, core and file handle free"
+dim S+F
+set r "no orphan left behind"

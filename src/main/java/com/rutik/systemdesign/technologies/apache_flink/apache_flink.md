@@ -835,6 +835,8 @@ the initial parallelism to leave headroom), since raising it later is exactly as
 disruptive as any other incompatible state change, while an unnecessarily high value costs
 only a small, fixed amount of metadata overhead per checkpoint.
 
+<!-- clip key-groups-move-whole-and-run-out -->
+
 ### 6.13 Materialized Tables: one DDL, streaming or batch refresh
 
 A **Materialized Table** `[1.20]` (FLIP-435) is a table defined by a query plus a **freshness**
@@ -1108,6 +1110,8 @@ shifted every downstream operator's *generated* UID. On restore, the savepoint's
 the (old-UID) deduplication operator no longer matched the (new-UID) deduplication operator
 in the running job. Flink stops such a restore by default, but the flag told it to skip the
 state that found no operator, so the deduplication operator started from empty state.
+
+<!-- clip a-new-step-renames-the-state-away -->
 
 **Fix.** Every stateful operator in the job was given an explicit, permanent `.uid()`, the
 script stopped passing `--allowNonRestoredState`, and a

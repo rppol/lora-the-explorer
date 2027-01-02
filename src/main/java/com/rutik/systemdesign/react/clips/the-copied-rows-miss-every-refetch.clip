@@ -1,0 +1,67 @@
+# The data was fetched again: why is the screen still old?
+writer react-n1
+page react/server_state_and_data_fetching/server_state_and_data_fetching.md
+stage 36 38 10
+V server 7,5 h=38
+Vn text 12,5 "server"
+v cells 24,5 grey "open" side=70 tall=24
+vt text 32,5 "order 7"
+C cells 24,14 blue "_" side=70 tall=24
+ct text 7,14 "cache"
+K cells 15,24 purple "_" side=70 tall=24
+kt text 7,24 "useState copy"
+P cells 28,31 grey "_" side=70 tall=24
+pt text 18,31 "screen"
+r1 text 1.1,34.5 left ""
+lg text 1.1,36.5 left "gold: the new row"
+example 7 the number of the order
+
+> A component fetches a row and copies it into useState for the screen.
+quote `const [rows, setRows] = useState(data)` freezes a snapshot
+send v C "fetch"
+then set C[0] "open"
+then send C K "copy"
+then set K[0] "open"
+then send K P "draw"
+then set P[0] "open"
+expect 3 C+K+P
+
+> On the server the order changes: it is paid now.
+quote background refetches then update the cache and not the screen
+set v[0] "paid"
+paint v[0] gold
+
+> A refetch brings the new row into the cache.
+quote background refetches then update the cache
+send v C "refetch" gold
+then set C[0] "paid"
+paint C[0] gold
+
+> useState read the data only once, so the copy and the screen stay old.
+quote freezes a snapshot; background refetches then update the cache and not the screen
+send C K "new row" lost
+then paint K[0] red
+set r1 "cache: paid, screen: open"
+expect 1 P grey "open"
+
+> Start again without the copy. The screen reads the cache during each render.
+quote Derive during render instead
+set r1 ""
+dim K+kt
+set K[0] ""
+paint K[0] purple
+set P[0] "open"
+set C[0] "open"
+paint C[0] blue
+then link C P
+
+> Now the refetch reaches the cache, and the next render shows it.
+quote Derive during render instead, or use `select` to transform inside the query.
+send v C "refetch" gold
+then set C[0] "paid"
+paint C[0] gold
+then send C P
+then set P[0] "paid"
+paint P[0] gold
+set r1 "no copy: cache and screen both say paid"
+expect 2 C+P gold "paid"

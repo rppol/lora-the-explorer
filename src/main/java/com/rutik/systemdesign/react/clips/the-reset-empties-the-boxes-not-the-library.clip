@@ -1,0 +1,62 @@
+# The box is empty: why does the form still complain?
+writer react-n1
+page react/forms_and_validation/forms_and_validation.md
+stage 36 33 10
+h1 text 9,2 "input box (DOM)"
+h2 text 27,2 "form library (RHF)"
+I cells 9,6 blue "ana" side=100 tall=30
+V cells 27,6 purple "ana" side=100 tall=30
+E cells 27,13.5 red "taken!" side=130 tall=28
+S gear 9,16 grey h=34
+St text 9,19.5 "React 19.3"
+r1 text 1.1,24 left ""
+r2 text 1.1,26 left ""
+lg text 1.1,30 left "blue: DOM, purple: library, red: old error (taken)"
+example 19 3 the React version of the page
+
+> A field holds a name. The library keeps its own copy, and an old error.
+quote RHF still holds the old values and errors
+paint V[0] purple
+
+> The form action succeeds, so React resets the fields of the form.
+quote After an action passed to `<form action>` succeeds, React resets the form's uncontrolled fields.
+send S I "reset" green
+then set I[0] ""
+paint I[0] grey
+expect 1 I grey
+
+> The box is empty. The library was not told: old value and old error stay.
+quote Without it, the DOM inputs clear while RHF still holds the old values and errors
+paint E red
+set r1 "box: empty, library: ana and an error"
+expect 1 E red
+
+> So the next keystroke is judged against state that should be gone.
+quote the next keystroke validates against stale state
+set I[0] "b"
+paint I[0] blue
+set r1 ""
+then send I V "key"
+then set V[0] "b"
+then send V E "check"
+set r2 "validated with old state still there"
+
+> Start again. Now the form has onReset, and it calls the library's reset.
+quote `onReset` is the one hook for clearing state the DOM reset cannot reach
+set r1 ""
+set r2 ""
+set I[0] "ana"
+set V[0] "ana"
+paint E red
+then send S I "reset" green
+then set I[0] ""
+paint I[0] grey
+
+> React 19.3 fires the reset event, and onReset clears the library too.
+quote From React 19.3 that reset dispatches the form's `reset` event
+send S V "onReset" green
+then set V[0] ""
+paint V[0] grey
+hide E
+then set r1 "box: empty, library: empty"
+expect 2 I+V grey

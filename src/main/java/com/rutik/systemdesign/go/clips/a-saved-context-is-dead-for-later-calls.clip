@@ -1,0 +1,70 @@
+# One request ends. Why does every later call through the client fail?
+writer go-n1
+page go/context_and_cancellation/context_and_cancellation.md
+stage 3.6 34 10
+example 200 the usual HTTP status of a good answer
+example 1 2 500 the request numbers and the HTTP 500 of the page
+A user 0.95,6 blue h=34 "request 1" ""
+B user 0.95,22 blue hidden h=34 "request 2" ""
+K cells 2.25,14 grey "_" side=78 tall=86
+kl text 2.25,20 "shared client"
+S server 3.55,14 teal h=40 "API" ""
+f text 2.25,8.4 "its ctx field"
+a clock 1.55,6 gold h=24
+b clock 1.55,22 gold hidden h=24
+k text 2.25,23 ""
+r text 0.65,30.4 left ""
+l1 text 0.65,32.4 left "clock: a context. Gold: live. Red: cancelled"
+
+> Each request brings a context. It is cancelled when the request ends.
+quote A generated API client cached the first request's context
+expect 1 a gold
+
+> The client is built once and keeps this first context in a field.
+quote the FIRST caller's context, forever
+move a 2.25,14
+expect 1 a gold
+
+> The first call goes out under that context, and it works.
+quote return c.send(c.ctx, req)
+send A K "call"
+then send K S "call"
+then send S K "200" green
+then send K A "200" green
+
+> Request 1 ends. The context in the field is cancelled with it.
+quote that request finished and its context was cancelled
+dim A
+paint a red
+set k "cancelled"
+
+> Request 2 arrives with its own live context. The client never looks at it.
+quote return c.send(c.ctx, req)
+show B
+show b
+send B K "call"
+
+> The client uses the dead one, so the call fails at once: context canceled.
+quote returned `context.Canceled` immediately
+send K B "canceled" red
+then paint B red
+set r "every later call fails the same way: 500"
+
+> Start again. The client keeps no context. Each call passes its own.
+quote func (c *Client) Do(ctx context.Context, req *Request)
+hide a
+set k ""
+set f "no ctx field"
+set r ""
+paint B blue
+
+> Request 2 sends its context along with the call, and it works.
+quote return c.send(ctx, req)
+move b 2.25,14
+then move b 3.55,10
+send B K "call"
+then send K S "call"
+then send S K "200" green
+then send K B "200" green
+set r "ctx is the first parameter, never a field"
+expect 1 b gold

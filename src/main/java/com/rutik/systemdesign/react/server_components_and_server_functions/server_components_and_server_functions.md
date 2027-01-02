@@ -313,6 +313,8 @@ Props flow from a Server Component into a Client Component through the payload, 
 
 Two rules cover the rest. **Only own enumerable data properties survive** — methods, prototypes and identity do not, so `instanceof` on the client side of a boundary is always false for your own classes. And **getters are evaluated once, at serialization**, so `{ get total() { return this.items.reduce(...) } }` crosses as a frozen number computed on the server; mutate `items` on the client and `total` never changes, silently, with no error.
 
+<!-- clip the-total-crosses-once-and-never-changes -->
+
 The practical shape is a DTO at every boundary: map the ORM row or class instance to a plain object before it crosses, in a function you can type. Deriving those types is [Typing React Components](../typing_react_components/typing_react_components.md).
 
 A Promise is the interesting exception. Passing one lets the server start work and the client await it, which is how a slow widget streams without blocking its siblings:
@@ -460,6 +462,8 @@ export function Likes({ post, like }: { post: Post; like: (id: string) => Promis
 ```
 
 There is no rollback code because there is no rollback: the optimistic value is a render-time overlay, so when the action finishes and the tree re-renders from the server's payload, the overlay simply stops applying. That is materially simpler than the snapshot-and-restore dance a client cache needs — see [Server State and Data Fetching](../server_state_and_data_fetching/server_state_and_data_fetching.md).
+
+<!-- clip the-refused-like-vanishes-with-no-rollback -->
 
 ### 6.7 A Server Function is a public endpoint
 

@@ -1,0 +1,54 @@
+# Feature flags: where the variant is decided
+writer frontend_platform-n1
+page frontend_platform/frontend_delivery_and_observability/frontend_delivery_and_observability.md
+stage 3.6 3.2 100
+W cells 1.5,2 grey "_" side=130 tall=230 "the user's screen"
+A cells 1.5,1.25 blue hidden "hero-A" side=116 tall=40
+B cells 1.5,1.55 purple hidden "hero-B" side=116 tall=100
+btn value 1.5,1.7 gold hidden "Buy button"
+F server 3.4,1.25 grey h=36 "flag service" ""
+S server 3.4,2.6 blue h=36 "your server" ""
+x text 3.05,3.25 ""
+y text 2.3,3.55 ""
+
+> The static page paints at once: the default hero A and a button under it.
+quote the HTML stays static and cacheable
+send S W "HTML" blue
+then show A+btn
+
+> The flags are still on their way. The user reaches for the button.
+quote but the flag payload arrives
+send W F "flags?" purple
+then send F W "use B" purple late
+set x "user aims at Buy"
+
+> 200 to 600 ms later: "use B". Hero B is taller, so the button drops.
+quote 200-600 ms after first paint
+arrive F W
+then hide A
+show B
+move btn 1.5,2.25
+set x "the click misses"
+paint btn red
+
+> Start again. The server asks for the flags before it writes the HTML.
+quote the variant is decided before the HTML is written
+hide B+btn
+move btn 1.5,2.25
+paint btn gold
+set x "before: the page jumped"
+then send S F "flags?" purple
+then send F S "use B" purple
+
+> The first paint is already B. Nothing moves later.
+quote so the first
+send S W "HTML, B" blue
+then show B+btn
+set y "first paint is the last layout"
+
+> The price: for each request, your server asks again and builds new HTML.
+quote cached at the edge with a long max-age
+send S F "flags?" purple
+then send F S "use B" purple
+then paint S gold
+set y "price: one HTML answer for each user"

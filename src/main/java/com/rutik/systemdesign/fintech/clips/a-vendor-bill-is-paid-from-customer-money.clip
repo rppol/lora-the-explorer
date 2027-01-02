@@ -1,0 +1,109 @@
+# The company pays its own bill from users' money. What breaks?
+writer fintech-n6
+page fintech/wallets_stored_value_and_payouts/wallets_stored_value_and_payouts.md
+stage 36 40 10
+example 500 300 200 1000 100 the balances and the bill of this drawing, in dollars
+math 500 + 300 + 200 = 1000
+math 1000 - 200 = 800
+math 800 - 500 = 300
+math 300 - 300 = 0
+ft text 18,2 "FBO account, the pooled users' money"
+F cells 18,6 green "_ _ _ _ _ _ _ _ _ _" side=28 tall=28
+fv text 18,10 "holds 1000"
+lt text 1.1,14 left "ledger: owed to users"
+L cells 13,17.6 grey "Ann:500 Ben:300 Cara:200" side=76 tall=28
+lv text 1.1,21.2 left "owed: 1000"
+V storefront 30,19 purple h=32 beside "" ""
+vt text 30,23 "vendor"
+O cells 8,26 grey "empty" side=100 tall=24
+ot text 8,29 "company account"
+bill value 30,14.4 orange hidden "bill 200"
+mo value 24,6 gold hidden "200"
+s text 1.1,32.4 left ""
+s2 text 1.1,35 left ""
+l1 text 1.1,38 left "one square = 100"
+
+> Users' money sits in one pooled account. It matches the ledger: 1000 and 1000.
+quote pays a vendor invoice from the FBO account "for a day"
+set s "500 + 300 + 200 = 1000, and the account holds 1000"
+expect 10 F green
+
+> A vendor bill of 200 is due, and the company's own account is empty.
+quote because the operating account
+set s ""
+show bill
+then move bill 19,26
+paint O[0] red
+expect 10 F green
+
+> So someone pays the bill "for a day" from the users' account.
+quote A start-up pays a vendor invoice from the FBO account
+hide bill
+show mo
+then hide F[8..9]
+set fv "holds 800"
+then move mo 30,15
+expect 8 F green
+
+> The ledger still says users are owed 1000. The daily check is 200 short.
+quote The daily check now shows a shortfall
+hide mo
+paint fv red
+paint lv red
+set s "check: 800 held, 1000 owed, short 200"
+expect 8 F green
+
+> It breaks the bank agreement. And if users withdraw now: Ann gets her 500.
+quote the platform is in breach of its bank
+set s ""
+set mo "500"
+move mo 18,6
+then show mo
+hide F[3..7]
+then move mo 4.5,17.6
+then hide mo
+set L[0] "Ann:0"
+paint L[0] grey
+set fv "holds 300"
+set lv "owed: 500"
+expect 3 F green
+
+> Ben takes his 300. Nothing is left, and Cara is still owed 200.
+quote Give the operating and customer accounts
+set mo "300"
+move mo 7,6
+then show mo
+hide F[0..2]
+then move mo 13,17.6
+then hide mo
+set L[1] "Ben:0"
+set fv "holds 0"
+set lv "owed: 200"
+paint L[2] red
+set s "Cara's 200 cannot be paid"
+expect 1 L red
+
+> Start again with the fix: only users can be paid from this account.
+quote block payouts from the FBO account to anyone but users.
+set s ""
+show F[0..9]
+set fv "holds 1000"
+set lv "owed: 1000"
+paint fv grey
+paint lv grey
+set L[0] "Ann:500"
+set L[1] "Ben:300"
+paint L[2] grey
+set s2 "permissions: this account pays users only"
+expect 10 F green
+
+> The bill tries to leave and is refused. The account still matches the ledger.
+quote block payouts from the FBO account to anyone but users.
+set mo "200"
+move mo 18,6
+then show mo
+then move mo 25,14
+then paint mo red
+paint vt red
+then set s "1000 held, 1000 owed. Before: short 200"
+expect 10 F green

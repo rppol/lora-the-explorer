@@ -1,0 +1,79 @@
+# The map has many entries. Why do all keys read as the same word?
+writer go-n2
+page go/reflection_and_unsafe/reflection_and_unsafe.md
+stage 3.6 34 10
+example 1 2 3 three four-letter lines drawn for the log file
+F file 0.95,6 blue h=36 "log file" ""
+bt text 2.95,3.6 "one reused buffer"
+B cells 2.95,6.4 orange "_" side=100 tall=36
+k1 cells 1.25,18 grey "_" side=86 tall=34 "key 1"
+k2 cells 2.25,18 grey "_" side=86 tall=34 "key 2"
+k3 cells 3.25,18 grey "_" side=86 tall=34 "key 3"
+r text 0.65,28.4 left ""
+l1 text 0.65,30.6 left "orange: the buffer. Purple: own copy"
+l2 text 0.65,32.4 left "red: wrong key"
+
+> Line 1 is read into the buffer. The zero-copy key only points at it.
+quote using a zero-copy conversion to
+send F B "curl"
+then set B[0] "curl"
+then set k1[0] "curl"
+link k1 B
+
+> Line 2 goes into the same buffer. Key 1 now reads wget too.
+quote the map key aliases a buffer the next iteration overwrites
+send F B "wget"
+then set B[0] "wget"
+set k1[0] "wget"
+paint k1[0] red
+then set k2[0] "wget"
+link k2 B
+expect 1 k1 red
+
+> Line 3 overwrites it again. All three keys read the last line.
+quote entries whose keys were all the
+send F B "deno"
+then set B[0] "deno"
+set k1[0] "deno"
+set k2[0] "deno"
+paint k2[0] red
+set k3[0] "deno"
+paint k3[0] red
+link k3 B
+expect 3 k1+k2+k3 red "deno"
+
+> A lookup for curl finds nothing. The report was badly wrong.
+quote lookups for any earlier value found nothing
+quote claimed one browser had 99.7% market share
+set r "lookup curl: not found. Report: 99.7% one browser"
+
+> Start again. Convert with string(ua), which copies the bytes for each key.
+quote counts[string(ua)]++
+unlink k1 B
+unlink k2 B
+unlink k3 B
+set k1[0] ""
+set k2[0] ""
+set k3[0] ""
+paint k1[0]+k2[0]+k3[0] grey
+set B[0] ""
+set r "each key owns its bytes"
+then send F B "curl"
+then set B[0] "curl"
+then send B k1 "copy" purple
+then set k1[0] "curl"
+paint k1[0] purple
+
+> Later lines change the buffer. Every key keeps its own word.
+quote a retained key must own its bytes
+send F B "wget"
+then set B[0] "wget"
+then send B k2 "copy" purple
+then set k2[0] "wget"
+paint k2[0] purple
+then send F B "deno"
+then set B[0] "deno"
+then send B k3 "copy" purple
+then set k3[0] "deno"
+paint k3[0] purple
+expect 1 k1 purple "curl"

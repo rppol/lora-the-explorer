@@ -1,0 +1,67 @@
+# Leases expire. Why do old database users pile up?
+writer technologies-n3
+page technologies/hashicorp_vault/hashicorp_vault.md
+stage 36 37 10
+V server 6,5 purple h=34
+vt text 6,8 "Vault"
+D database 30,5 grey h=40
+dt text 30,8.5 "PostgreSQL"
+L cells 6,11 purple hidden "lease_1" side=70 tall=24
+u1 cells 30,12 blue hidden "user_1" side=70 tall=26
+t1 cells 30,15 gold hidden "table" side=70 tall=26
+L2 cells 6,14 purple hidden "lease_2" side=70 tall=24
+u2 cells 21,12 blue hidden "user_2" side=70 tall=26
+t2 cells 21,15 gold hidden "table" side=70 tall=26
+n text 18,22 ""
+o text 18,26 ""
+p text 18,29 ""
+l text 18,35 "a lease: when it ends, Vault must drop the user"
+example 1 2 6 the users and leases of this drawing, and the attempts of Vault
+
+> Vault makes a database user with a lease. The user then creates a table.
+quote failed for every dynamic user that still owned a table it had created
+send V D "create user" purple
+then show u1+L
+then show t1 from u1
+expect 1 u1 blue
+
+> The lease ends. Vault sends DROP ROLE for that user.
+quote A naive `DROP ROLE "{{name}}"` revocation statement
+paint L[0] gold
+send V D "DROP ROLE" purple
+
+> PostgreSQL refuses: a role that still owns a table cannot be dropped.
+quote revocation statement failed for every dynamic user
+send D V "owns a table" red
+then paint u1 red
+
+> Vault gives up after 6 attempts. The lease and the user both stay.
+quote Vault gave up after 6 attempts, marked each such lease irrevocable
+send V D "DROP ROLE" purple
+then send D V "refused" red
+then set n "attempts: 6, then irrevocable"
+then paint L[0] red
+
+> Each such user ends the same way, and they pile up in both places.
+quote the database accumulated tens of thousands of undead roles
+set n ""
+show u2+L2
+then show t2 from u2
+then paint u2+L2 red
+set o "in the real case: tens of thousands"
+expect 2 u1+u2 red
+
+> Start again. Fix: the revocation drops what the user owns first, then the user.
+quote `REASSIGN OWNED` / `DROP OWNED` before `DROP ROLE`
+set o ""
+hide u1+u2+t1+t2+L+L2
+then paint u1 blue
+paint L blue
+set L[0] "lease_1"
+then show u1+t1+L
+then send V D "DROP OWNED" purple
+then hide t1
+then send V D "DROP ROLE" purple
+then hide u1
+then hide L
+set o "empty the user, then drop it: nothing stays"

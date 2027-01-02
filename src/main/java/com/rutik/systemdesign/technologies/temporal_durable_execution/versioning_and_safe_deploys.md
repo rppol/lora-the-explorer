@@ -694,6 +694,8 @@ the companies don't publish their internal versioning playbook:
    `workflow.info().get_current_history_length()`) rather than a live version jump, so the replay
    that follows starts from an empty history instead of a near-maximum one.
 
+<!-- clip old-workers-gone-while-runs-are-pinned -->
+
 ---
 
 ## 11. Technologies & Tools

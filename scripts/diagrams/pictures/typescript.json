@@ -58,7 +58,7 @@
 "2b2fyehthhf-r2": {"txt":"file-text","parse":"scene:tree|1","bind":"link|1","check":"list-checks|1","ls":"magnifying-glass|1","sg":"wrench","tsm":"wrench"},
 "2b8gxwyrs3o-r2": {"fn":"function","asg":"plug","cl":"eye-slash","rej":"x-circle","lost":"warning|1"},
 "2bo64nbqxf6-r2": {"val":"brackets-curly","nom":"tag","struct":"list-checks","reject":"x-circle","accept":"check-circle"},
-"2ci2ff451cv-r2": {"m":"steps","db":"database","ky":"pencil-simple|1","pr":"factory|1","pg":"magnifying-glass|1","stale":"hourglass","gen1":"check-circle","gen2":"check-circle","bug":"bug|1"},
+"5er5pwtaqv-r2": {"m":"steps","db":"database","ky":"pencil-simple|1","pr":"factory|1","pg":"magnifying-glass|1","stale":"hourglass","gen1":"check-circle","gen2":"check-circle","bug":"bug|1"},
 "2cz58oyzpax-r2": {"ed":"pencil-simple","bld":"hammer","core":"minus-circle","ui":"arrows-clockwise","app":"list-checks","docs":"minus-circle","done":"flag-checkered"},
 "2d6qn0vkk04-r2": {"s":"scene:service","who":"globe","y1":"-","oap":"file-text","n1":"-","tp":"text-t","edge":"scene:cdn","y2":"-","hn":"code","n2":"-","big":"users","y3":"-","nst":"tag","n3":"-","fst":"list-checks"},
 "2dnwixikwk9-r2": {"p":"signpost","out":"upload-simple|1","co":"tree-structure|1","inp":"download-simple|1","contra":"swap|1","both":"-","inv":"equals|1","meth":"function","bi":"arrows-left-right|1"},

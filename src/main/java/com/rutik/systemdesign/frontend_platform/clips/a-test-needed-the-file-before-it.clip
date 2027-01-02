@@ -1,0 +1,56 @@
+# A test that needs the file before it
+writer frontend_platform-n1
+page frontend_platform/frontend_testing_and_ci/frontend_testing_and_ci.md
+stage 3.6 3.5 100
+w1 text 1.4,0.85 "worker 1"
+w2 text 3.2,0.85 "worker 2, shard 3"
+C1 cells 1.4,2.85 grey "empty" side=110 tall=36 "module cache"
+C2 cells 3.2,2.85 grey "empty" side=110 tall=36 "module cache"
+A value 1,1.4 blue "file A"
+B value 1.8,1.4 purple "file B"
+x text 2.3,3.5 ""
+y text 2.3,3.8 ""
+
+> In this suite, files in one worker share a module cache. A runs first.
+example 1 2 3 numbers of the workers and the shard
+quote a module-level cache that the previous file had filled
+move A 1.4,1.9
+then set C1[0] "user data"
+paint C1[0] blue
+
+> B runs next, finds the data A left, and passes. It did so for a year.
+quote A suite that always ran files in one order passed for a year
+move A 1,1.4
+then move B 1.4,1.9
+then send C1 B "data" blue
+then paint B green
+set x "file B passes"
+
+> CI splits the work into shards. B moves to another worker.
+quote Sharding moved one file to a
+paint B purple
+set x ""
+then move B 3.2,1.4
+
+> There the cache is empty, so B fails. Only this shard is red.
+quote a test that fails only on shard 3
+move B 3.2,1.9
+then send C2 B "nothing" red
+then paint B red
+set x "fails only on shard 3"
+
+> Fix: reset the state after each test, and let B fill what it needs.
+quote reset module state in `afterEach`
+paint B purple
+set C1[0] "empty"
+paint C1[0] grey
+set x "before: B needed file A"
+then send B C2 "fill" purple
+then set C2[0] "user data"
+paint C2[0] purple
+
+> B reads its own data and passes, on any worker and in any order.
+quote rather than relying on file order
+send C2 B "data" purple
+then paint B green
+set y "each test sets up itself"

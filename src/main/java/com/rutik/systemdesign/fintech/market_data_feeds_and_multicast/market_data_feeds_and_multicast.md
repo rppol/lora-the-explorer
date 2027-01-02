@@ -532,6 +532,8 @@ Without the `blockLength` skip, the version 1 decoder would read the version 2 m
 as the next message header. Test every decoder against messages from a newer schema to catch this
 bug.
 
+<!-- clip the-old-decoder-skips-by-block-length -->
+
 ### 6.5 Joining late: snapshot plus buffered messages
 
 A handler that starts late, or falls too far behind, rebuilds from a snapshot:
@@ -735,6 +737,8 @@ assigns locate codes each day, starting at 1, with no promise that a code maps t
 tomorrow. Orders for one stock landed in another stock's book until the first Stock Directory
 messages were compared. Build the map from the day's Stock Directory messages only.
 
+<!-- clip yesterdays-stock-code-fills-the-wrong-book -->
+
 ### 10.4 Re-requests faster than the line skew
 
 A handler sent a retransmission request the moment it saw any gap. Line B usually filled line A's
@@ -750,6 +754,8 @@ A handler ignored packets with message count 0. In a quiet pre-open period line 
 handler could not tell a dead line from a quiet market for minutes. A heartbeat carries the next
 expected sequence number. Track the time since the last packet on each line, heartbeats included,
 and alarm per line.
+
+<!-- clip a-dead-line-looks-like-a-quiet-market -->
 
 ---
 

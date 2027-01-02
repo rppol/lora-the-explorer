@@ -847,6 +847,8 @@ The incidents below are illustrative. They apply this design's numbers to known 
 
 **Per-event rounding gave away 400.00 a month per customer.** A team priced API calls at 0.0004 each and rounded each event to cents. For 6 months, every metered line billed 0.00. 2,000 customers averaged 1 million calls a month, so the loss was about 400.00 x 2,000 x 6 = 4.8 million. Nobody noticed because the usage page showed the right quantities. The fix was rating on aggregates (§4.3) and a reconciliation that compares `quantity x unit price` with the line amount for every line.
 
+<!-- clip a-million-cheap-calls-bill-as-zero -->
+
 **Customers anchored on the 31st drifted to the 28th.** The period code added one month to the last period end. After February, about 6% of subscriptions (those anchored on the 29th to 31st) billed on the 28th. The drift moved billing dates earlier, so customers asked why charges arrived early. The fix computed every boundary from the anchor (§4.4) and issued credits for any service that the drift cut short.
 
 **A support tool edited 1,200 finalized invoices.** An internal admin page let support agents "fix" invoice lines. A quarter later, the tax filing differed from the invoice totals by 0.3%, and the auditors could not tie the revenue schedule to the invoices. Rebuilding the trail took 3 weeks. The fix was the database trigger in §4.6, credit notes for every correction, and a read-only admin page.

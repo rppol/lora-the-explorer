@@ -81,7 +81,7 @@ It owns the boundary with the backend. The contracts themselves belong elsewhere
 |----------|-------------------|-------------|
 | Hoist above the boundary | up the tree, to where inputs are known | one round trip per level removed |
 | Parallel start | sideways, all at once | `depth x RTT` collapses to `RTT` |
-| Route loader / `prefetchQuery` | before the component renders | full render time, 60-200 ms |
+| Route loader / `queryClient.query` | before the component renders | full render time, 60-200 ms |
 | Prefetch on hover or route intent | 200-400 ms before the click | the click feels instant |
 | Server Component `await` | off the client entirely | the whole client round trip |
 
@@ -300,6 +300,8 @@ const like = useMutation({
 
 All three lines in `onMutate` are load-bearing. Without `cancelQueries`, a refetch that started before the click lands after the optimistic write and overwrites it with the old value. Without the snapshot in the returned context, `onError` has nothing to restore. Without `onSettled`, a success leaves the guessed value in the cache instead of the server's — which diverges the moment the server computes anything you did not, such as a like count that includes other users' clicks.
 
+<!-- clip an-old-refetch-erases-the-new-like -->
+
 Perceived latency is the payoff: the UI updates in 8 ms instead of the 240 ms round trip. The cost is that a failure rate above roughly 2% makes the reverts themselves the user-visible feature.
 
 ### 6.4 `useSuspenseQuery` and the boundary
@@ -440,15 +442,17 @@ Four fixes, in the order to try them. **Hoist** the query above the boundary, to
 // Hover is a 200-400 ms head start, and a hover that never becomes a click costs one request.
 <Link
   to={`/orders/${id}`}
-  onMouseEnter={() => qc.prefetchQuery({
+  onMouseEnter={() => void qc.query({
     queryKey: orderKey(id), queryFn: () => api.getOrder(id), staleTime: 30_000,
-  })}
+  }).catch(noop)} // noop is exported by @tanstack/react-query
 />
 ```
 
 And **render as you fetch** rather than fetch on render: the route loader or Server Component starts every request the page needs before the components mount, so the render finds the cache warm. Fetch-on-render is the pattern that produces waterfalls by construction, because a request cannot start until its component renders, and its component cannot render until its parent's request finished.
 
-Set `staleTime` on a prefetch or the prefetched entry is stale on arrival and refetched immediately by the component that mounts — a common way to double every request on a hover-prefetch page.
+Set `staleTime` on the query that mounts, not only on the prefetch: a prefetch's `staleTime` does not carry over, so with the default 0 the component refetches the prefetched entry at once — a common way to double every request on a hover-prefetch page.
+
+<!-- clip the-prefetched-data-is-asked-for-again -->
 
 ### 6.9 RSC changes the question
 
@@ -570,6 +574,8 @@ function Results({ q }: { q: string }) {
 
 **Copying query data into `useState`.** `const [rows, setRows] = useState(data)` freezes a snapshot; background refetches then update the cache and not the screen. Derive during render instead, or use `select` to transform inside the query.
 
+<!-- clip the-copied-rows-miss-every-refetch -->
+
 **Invalidating only the detail key.** The list, the counts and the search results are separate entries in a document cache. Use the shared prefix, and prefer key factories so a new key cannot be forgotten.
 
 **Optimistic update without `cancelQueries`.** A refetch that started before the click lands after the optimistic write and silently reverts it, so the UI flickers back and the mutation looks broken despite a 200 response.
@@ -580,7 +586,7 @@ function Results({ q }: { q: string }) {
 
 **`gcTime: Infinity` on big lists.** Every visited page stays in memory forever. A long-lived tab on an admin tool reached 300 MB this way; the fix was the 5-minute default everywhere except three genuinely static lookups.
 
-**Prefetching without `staleTime`.** The prefetched entry is stale on arrival, so the component that mounts refetches immediately and the hover bought nothing while doubling the request count.
+**Prefetching without `staleTime` on the reading query.** The prefetched entry is stale for the component that mounts, so it refetches immediately and the hover doubles the request count. A `staleTime` on the prefetch alone does not stop this.
 
 **Reaching for a client cache on an RSC page.** If the browser never re-reads the data, the cache, its key, its invalidation and its 12 KB are all overhead on a page that had none.
 
@@ -682,7 +688,7 @@ A Server Component awaits data and passes it down as props: no client round trip
 **Q: How does prefetching on hover work and what does it cost?**
 **Short:** Hover intent buys a 200-400 ms head start, which is usually the whole perceived latency of the next navigation.
 
-`prefetchQuery` on `onMouseEnter` warms the cache with the same key the destination will read, so the route renders from cache instead of waiting. Always pass `staleTime` — a prefetched entry with the default 0 is stale on arrival and refetched immediately by the component that mounts, which doubles requests while buying nothing. The cost is requests for hovers that never become clicks, so restrict it to links whose payload is small and whose click-through is high, and consider `onFocus` and touch-start for keyboard and mobile users.
+`void queryClient.query(options).catch(noop)` on `onMouseEnter` warms the cache with the same key the destination will read, so the route renders from cache instead of waiting. Set `staleTime` on the destination's `useQuery` too, or as a default: the prefetch's own value does not carry over, and with the default 0 the mounting component refetches at once, which doubles requests. The cost is requests for hovers that never become clicks, so restrict it to links whose payload is small and whose click-through is high, and consider `onFocus` and touch-start for keyboard and mobile users.
 
 **Q: Why does data refetch when the window regains focus, and should it?**
 **Short:** Background refetch keeps a returning user from acting on data that went stale while they were in another tab, and it happens invisibly because the cached value stays on screen.

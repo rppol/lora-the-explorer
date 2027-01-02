@@ -1,0 +1,78 @@
+# The kill switch cancelled every order. Why is the book full again?
+writer fintech-n4
+page fintech/exchange_architecture_and_determinism/exchange_architecture_and_determinism.md
+stage 36 36 10
+example 1 2 3 orders of this drawing
+R robot 5,8 blue h=30 beside "" ""
+G gate 18,8 grey h=30 beside "" ""
+K hand 31,8 gold h=30 beside "" ""
+rt text 5,4.8 "strategy"
+gt text 18,4.8 "gate: open"
+kt text 31,4.8 "kill switch"
+bl text 1.1,16 left "the book"
+BK cells 18,19 grey "_ _ _" side=64 tall=26
+a cells 5,12 blue hidden "order" side=54 tall=22
+b cells 5,12 blue hidden "order" side=54 tall=22
+c cells 5,12 blue hidden "order" side=54 tall=22
+d cells 5,12 red hidden "order" side=54 tall=22
+e cells 5,12 red hidden "order" side=54 tall=22
+f cells 5,12 red hidden "order" side=54 tall=22
+cl text 1.1,23.5 left ""
+s text 1.1,30.5 left ""
+l1 text 1.1,33.5 left "blue: orders of the strategy"
+
+> A strategy runs wild and fills the book with orders.
+quote The strategy, still running
+show a+b+c
+then move a 11.4,19
+move b 18,19
+move c 24.6,19
+
+> The kill switch cancels every resting order. The book is empty.
+quote A broker's kill switch canceled every resting order for a strategy
+send K BK "cancel all"
+then move a 7,26
+move b 14,26
+move c 21,26
+set cl "cancelled"
+
+> But the switch does not block new orders, and the strategy still runs.
+quote but did not block new ones
+show d+e+f
+then move d 11.4,19
+move e 18,19
+move f 24.6,19
+set l1 "blue: first orders, red: sent after the cancel"
+
+> Within milliseconds the book is full again. Cancelling alone stopped nothing.
+quote sent new orders within milliseconds of the cancels
+set s "3 cancelled, 3 new ones resting"
+
+> Start again. This switch blocks new orders first, then cancels the rest.
+quote A kill switch must block new orders, cancel resting
+set s ""
+hide d+e+f+a+b+c
+set cl ""
+set l1 "blue: orders of the strategy"
+move a 11.4,19
+move b 18,19
+move c 24.6,19
+then show a+b+c
+then send K G "block"
+then set gt "gate: closed"
+paint G red
+then send K BK "cancel all"
+then move a 7,26
+move b 14,26
+move c 21,26
+set cl "cancelled"
+
+> The strategy sends again. The order stops at the closed gate.
+quote block new orders
+send R G "order" red
+set s "the book stays empty"
+
+> The gate stays closed until a person turns the switch off.
+quote and stay on until a person turns it off.
+send R G "order" red
+set s "closed until a person opens it"

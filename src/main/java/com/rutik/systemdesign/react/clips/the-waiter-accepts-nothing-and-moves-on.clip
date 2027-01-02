@@ -1,0 +1,63 @@
+# The test waits for "Saved": why does it not wait at all?
+writer react-n2
+page react/testing_and_frontend_ci/testing_and_frontend_ci.md
+stage 36 31 10
+V server 29,5 h=40
+Vt text 29,9.3 "save, slow reply"
+W gear 8,12 grey h=34
+Wt text 8,8.3 "waitFor"
+S cells 25,16 grey "_" side=100 tall=32
+St text 25,19.4 "screen"
+o cells 29,5 green hidden "Saved" side=60 tall=22
+T cells 8,22 blue "next" side=100 tall=28
+Tt text 8,25.3 "the test"
+r1 text 1.1,28 left ""
+lg text 1.1,30 left "red: ended too early, green: saw Saved"
+example 2 1 the tries of the drawing
+
+> The test saves, then waits for the word "Saved". The reply still travels.
+quote `waitFor` retries on a thrown error.
+paint W gold
+show o
+then move o 33,12.5
+expect 1 S grey
+
+> waitFor calls queryBy. Nothing is there, so queryBy returns null.
+quote `queryBy` returns `null` instead of throwing
+send W S "queryBy"
+then send S W "null" red
+
+> null is no error, so waitFor is done at once. The test goes on too early.
+quote resolves on the first call and waits for nothing
+paint W red
+send W T "done"
+then paint T red
+set r1 "Saved has not arrived, the test moved on"
+expect 1 T red
+
+> Start again with findBy: nothing is there, so the try throws and it waits.
+quote Use `findBy*` to wait for presence
+set r1 ""
+paint T blue
+set Wt "findByText"
+paint W gold
+then send W S "there?"
+then send S W "throw" red
+
+> The reply lands, and Saved appears on the screen.
+quote findBy returns a promise that polls until the element appears
+move o 25,16
+then hide o
+set S[0] "Saved"
+paint S[0] green
+expect 1 S green
+
+> The next try finds it. Only now does the test go on.
+quote findBy returns a promise that polls until the element appears
+send W S "there?"
+then send S W "Saved" green
+then paint W green
+then send W T "done"
+then paint T green
+set r1 "the wait ended after Saved appeared"
+expect 1 T green

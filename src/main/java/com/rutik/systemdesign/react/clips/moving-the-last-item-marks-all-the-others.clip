@@ -1,0 +1,53 @@
+# Move one item to the front: why does React move the other two?
+writer react-n1
+page react/fiber_and_reconciliation/fiber_and_reconciliation.md
+stage 36 24 10
+nt text 1.1,2 left "new list, read left to right:"
+n cells 24,2 blue "C A B" side=44 tall=24
+dt text 1.1,5.6 left "nodes on the page now:"
+a cells 5,9.5 grey "A:0" side=50 tall=30
+b cells 11,9.5 grey "B:1" side=50 tall=30
+c cells 17,9.5 grey "C:2" side=50 tall=30
+m text 18,14 "last kept old place: 0"
+r1 text 18,16.5 ""
+r2 text 18,19 ""
+lg text 1.1,22 left "A:0 = item A at old place 0. green: stays, orange: moved"
+math 1 + 1 = 2
+example 0 1 2 3 the old places of the items and the count of moves
+
+> A list had A, B, C. The new order is C, A, B: only C went to the front.
+quote The set of moves is not always minimal: `A B C` to `C A B` marks `A` and `B`, where moving `C` alone would do.
+paint n[0] blue
+
+> React takes C first. Its old place is 2, not below the mark 0, so C stays.
+quote a reused fiber whose old index is below it must have moved and gets a `Placement` flag
+paint n[0] gold
+set r1 "C: old place 2, mark 0: stays"
+then paint c green
+set m "last kept old place: 2"
+expect 1 c green
+
+> A comes next. Its old place 0 is below 2, so React moves A behind C.
+quote a reused fiber whose old index is below it must have moved and gets a `Placement` flag
+paint n[0] blue
+paint n[1] gold
+set r1 "A: old place 0, below 2: moves"
+then paint a orange
+then move a 23,9.5
+expect 1 a orange
+
+> B has old place 1, also below 2. So B moves too, behind A.
+quote marks `A` and `B`
+paint n[1] blue
+paint n[2] gold
+set r1 "B: old place 1, below 2: moves"
+then paint b orange
+then move b 29,9.5
+expect 2 a+b orange
+
+> The page reads C, A, B after 2 moves. Moving C alone would take 1.
+quote where moving `C` alone would do
+paint n[2] blue
+set r1 "React: 2 moves, A and B"
+set r2 "enough would be: 1 move, C to the front"
+expect 2 a+b orange

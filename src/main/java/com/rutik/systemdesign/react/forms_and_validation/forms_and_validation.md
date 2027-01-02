@@ -501,6 +501,8 @@ Two React 19 hooks finish the submit path. `useFormStatus()` reads the enclosing
 
 Without it, the DOM inputs clear while RHF still holds the old values and errors, and the next keystroke validates against stale state. React 19.3 also includes the `submitter` in `submit` events, so `onSubmit` can tell which of two submit buttons, such as Save draft and Publish, sent the form.
 
+<!-- clip the-reset-empties-the-boxes-not-the-library -->
+
 ### 6.8 Wizards, durability and autosave
 
 Put the step in the URL and the answers in a draft.
@@ -547,6 +549,8 @@ const blocker = useBlocker(form.formState.isDirty);
 ```
 
 The mistake is shipping only the first and testing it by closing the tab. Clicking a nav link inside a single-page application does not unload anything, so the guard that "works" in manual testing protects nothing in the flow where users actually lose data.
+
+<!-- clip the-nav-link-slips-past-the-leave-warning -->
 
 Autosave adds a conflict question the moment two tabs exist. Send the version the edit was based on as an `If-Match` header on every save; a `412 Precondition Failed` means someone else wrote first, and the right response is neither a silent overwrite nor a silent reload — both lose somebody's work — but a UI showing theirs against yours. Debounce autosave at 800-1500 ms and also flush on blur and on step change, so the last thing typed is never the thing that is lost. Last-write-wins is a legitimate choice for a single-user draft and a data-loss bug for anything collaborative; make it a decision rather than a default.
 

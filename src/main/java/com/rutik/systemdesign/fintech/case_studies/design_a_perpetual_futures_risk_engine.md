@@ -813,6 +813,8 @@ The incidents below are illustrative. They apply this design's numbers to known 
 
 **A clock check settled funding twice (illustrative).** A failover promoted a replica 400 ms after an 08:00 boundary. The replica's funding check read its own clock, saw that the boundary had passed and that its "last funding" field was the previous interval (the primary's settlement was still in its unapplied tail), and settled again. 190,000 positions paid funding twice. The fix was the `FundingTick` event and the batch-id primary key, which would have rejected the second batch at the ledger.
 
+<!-- clip the-new-primary-charges-funding-again -->
+
 **ADL tie-break by hash order (illustrative).** The ADL candidate list was built from a `HashMap` keyed by a position object without `hashCode`, so iteration followed identity hash codes, which differ between JVMs. During an ADL event the primary and the standby picked different traders at the same rank. The state hash at the next funding tick did not match, and the standby refused to promote. The fix was a sorted list with the account id as an explicit tie-break, as in the `RiskMath` fence.
 
 **One fund for every market (illustrative).** A single insurance fund backed both majors and newly listed markets. A newly listed token fell 70% in an hour, and liquidations there drew 30% of the shared fund. BTC traders were then nearer to ADL than the BTC market justified. The fix was the per-group fund in section 4.5.

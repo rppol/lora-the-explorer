@@ -922,6 +922,8 @@ explicit field selector `l.Base.Name()` is the whole mechanism. Any design that 
 base class calling into an overridden hook has to be restructured, usually by passing the
 hook in as a function or an interface field.
 
+<!-- clip the-embedded-method-never-calls-back-up -->
+
 **Q: What goes wrong when you embed an interface in a struct and leave the field nil?**
 **Short:** The type satisfies the interface at compile time and panics with a nil dereference the first time the unimplemented method runs.
 

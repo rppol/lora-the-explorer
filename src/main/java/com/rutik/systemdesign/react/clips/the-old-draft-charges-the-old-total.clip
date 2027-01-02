@@ -1,0 +1,66 @@
+# Back after four days: why is the old total charged?
+writer react-n2
+page react/case_studies/design_a_checkout_and_payment_flow.md
+stage 36 36 10
+h1 text 9,2 "cart"
+K cells 9,5.5 blue "82" side=100 tall=30
+Kt text 9,12 "with a promotion"
+D cells 27,5.5 gold hidden "pay-82" side=100 tall=30
+Dt text 27,2 "saved draft"
+P server 27,23 h=40
+Pt text 27,27.3 "payment provider"
+a cells 27,5.5 gold hidden "pay-82" side=100 tall=30
+r1 text 1.1,30 left ""
+r2 text 1.1,32 left ""
+lg text 1.1,34.5 left "gold: the attempt saved for 82"
+math 100 - 18 = 82
+example 82 100 the totals of the drawing, 18 percent apart
+
+> The cart is 82 with a promotion. A payment attempt for 82 is saved.
+quote the draft restored an `attempt` pointing at a payment intent created against a basket that had since lost a promotion
+show D from K
+set Dt "in localStorage"
+expect 1 D gold
+
+> Four days pass. The promotion ends, so the cart now says 100.
+quote A customer returned four days later
+set K[0] "100"
+paint K[0] purple
+set Kt "promotion gone"
+
+> The customer returns. The draft brings the old attempt back and confirms it.
+quote the draft restored an `attempt`
+show a
+then move a 27,23
+then hide a
+send P K "charged 82" red
+set r1 "cart says 100, the provider charged 82"
+expect 1 K purple
+
+> Start again. Now the draft also holds the version of the cart it was made for.
+quote `cartVersion` on the draft so a mismatch discards the attempt
+set r1 ""
+set D[0] "82-v1"
+set Dt "attempt for cart v1"
+set K[0] "100-v2"
+set Kt "cart version v2"
+
+> v1 does not match v2, so the old attempt is thrown away before it can pay.
+quote a mismatch discards the attempt
+send D K "v1?" wait
+then send K D "v2" red
+then paint D red
+then set D[0] ""
+paint D[0] grey
+set Dt "old attempt discarded"
+
+> A new attempt is made from the cart, and it carries 100.
+quote a mismatch discards the attempt
+send K D "new"
+then set D[0] "pay-100"
+paint D[0] green
+set Dt "made from cart v2"
+then send D P "pay 100" green
+set r1 "charged 100: the total of today"
+expect 1 D green
+example 1 2 the versions of the cart

@@ -1,0 +1,71 @@
+# A card terminal is stolen. Why can the thief not read old payments?
+writer fintech-n2
+page fintech/pci_dss_scope_and_tokenization/pci_dss_scope_and_tokenization.md
+stage 36 40 10
+example 1 2 3 4 keys and payments of this drawing
+H lock 30,8.6 purple h=30 beside "" ""
+ht text 30,1.4 "processor HSM"
+bk cells 30,4.4 purple "base-key" side=90 tall=22
+T device-mobile 6,8.6 blue h=32 beside "" ""
+tt text 6,4.4 "terminal"
+k0 cells 6,12 orange hidden "start-key" side=90 tall=22
+k1 cells 3,16 gold hidden "k1" side=40 tall=22
+k2 cells 7.8,16 gold hidden "k2" side=40 tall=22
+k3 cells 12.6,16 gold hidden "k3" side=40 tall=22
+m1 cells 22,23 blue hidden "pay1:k1" side=80 tall=22
+m2 cells 31,23 blue hidden "pay2:k2" side=80 tall=22
+rec text 26.5,26 "messages on the wire"
+Q user 6,31 red h=30 beside "" ""
+qt text 6,34.6 "thief"
+s text 1.1,39.4 left ""
+l1 text 1.1,37 left ""
+
+> The processor makes a start key for this terminal from its base key.
+quote with an initial key derived from a base derivation key and the terminal's identifier
+send H T "start key"
+then show k0 from H
+expect 1 k0 orange "start-key"
+
+> The terminal makes keys for later payments, then erases the start key.
+quote a set of future keys from it and erases it
+show k1+k2+k3 from k0
+then hide k0
+expect 3 k1+k2+k3 gold
+
+> Payment 1 is locked with key 1, then key 1 is erased.
+quote Each transaction uses a fresh key and advances a
+send T H "pay 1"
+then show m1
+then paint k1[0] red
+then hide k1
+
+> Payment 2 uses key 2, which is erased too.
+quote then the terminal discards the used key
+send T H "pay 2"
+then show m2
+then paint k2[0] red
+then hide k2
+expect 1 k1+k2+k3 gold "k3"
+
+> A thief takes the terminal and the recorded messages.
+quote A stolen terminal
+quote reveals nothing about past transactions
+move T 6,25.5
+move k3 11.4,25.5
+then set tt ""
+set rec "thief records these"
+paint m1[0]+m2[0] red
+
+> Key 1 and key 2 are gone, so the thief can open neither old message.
+quote reveals nothing about past transactions
+send Q m1 "open?" red
+then set l1 "no key for pay 1 or pay 2"
+then set s "k3 is for a later payment: it opens neither"
+expect 1 k3 gold
+
+> The processor still can: its HSM works each key out again from the base key.
+quote The base derivation key never leaves the HSM at the processor
+send H m1 "keys again" green
+then paint m1[0]+m2[0] green
+then set l1 "only the processor can read them"
+set s "stolen terminal: old payments stay closed"

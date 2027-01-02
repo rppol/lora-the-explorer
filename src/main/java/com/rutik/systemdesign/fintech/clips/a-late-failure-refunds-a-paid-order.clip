@@ -1,0 +1,91 @@
+# An old "failed" message arrives late. Why is a paid order refunded?
+writer fintech-n5
+page fintech/idempotency_and_exactly_once_money_movement/idempotency_and_exactly_once_money_movement.md
+stage 36 30 10
+P server 4.5,5 blue h=28 beside "" ""
+pt text 4.5,1.8 "provider"
+H server 17,5 blue h=28 beside "" ""
+ht text 17,1.8 "webhook handler"
+S cells 29.5,5 grey "pending" side=76 tall=24
+st text 29.5,2.2 "payment ch_9"
+J gear 29.5,17 purple h=28 beside "" ""
+jt text 29.5,19.8 "fulfillment job"
+U user 4.5,17 blue h=28 beside "" ""
+ut text 4.5,19.8 "customer"
+no value 4.5,5 red hidden "failed"
+ok value 4.5,5 green hidden "succeeded"
+w value 17,5 green hidden "set paid"
+x value 17,5 red hidden "set failed"
+rd value 29.5,5 red hidden "failed"
+rf value 29.5,17 orange hidden "refund"
+s text 1.1,23 left ""
+s2 text 1.1,25.4 left ""
+l1 text 1.1,28.4 left "green: good news, red: bad news or fault"
+
+> The first try of a payment fails. Its "failed" message is slow on the way.
+quote A late `failed` event for a payment that later succeeded on retry
+show no
+then move no 10.8,10.5
+set s "the old failed is still on the way"
+expect 1 no red
+
+> A retry succeeds. That message is fast, and the handler marks ch_9 paid.
+quote A late `failed` event for a payment that later succeeded on retry
+show ok
+then move ok 17,8.5
+then hide ok
+show w
+then move w 29.5,5
+then hide w
+set S[0] "paid"
+paint S[0] green
+expect 1 S green
+
+> Now the old "failed" arrives. It is about the first try only.
+quote It can arrive late, out of order, twice
+move no 17,8.5
+set s ""
+expect 1 S green
+
+> The handler does not check the current state. It writes "failed" over "paid".
+quote A webhook handler sets the state from the payload without checking the current state.
+hide no
+show x
+then move x 29.5,5
+then hide x
+set S[0] "failed"
+paint S[0] red
+expect 1 S red
+
+> The job reads "failed" and gives the money back. The customer had paid.
+quote moves it back to `failed`, and the fulfillment job refunds a paid order.
+show rd
+then move rd 29.5,14
+then hide rd
+show rf
+then move rf 4.5,14
+then set s "a paid order is refunded"
+expect 1 S red
+
+> Start again. The update names which states it may leave. "paid" may not fail.
+quote Every state change is a conditional `UPDATE` that names the states it may leave.
+hide rf
+set s ""
+set S[0] "paid"
+paint S[0] green
+set s2 "allowed: pending to failed. Not: paid to failed"
+show no
+move no 4.5,5
+then move no 10.8,10.5
+expect 1 S green
+
+> The late "failed" arrives again. The update changes no row, and "paid" stays.
+quote A transition outside that list updates zero rows.
+move no 17,8.5
+then hide no
+show x
+then move x 22.5,5
+then paint x grey
+then hide x
+set s "no row changed, no refund"
+expect 1 S green "paid"

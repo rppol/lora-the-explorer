@@ -1,0 +1,85 @@
+# The config server is back. Why does every request still fail?
+writer go-n2
+page go/sync_primitives_and_memory_model/sync_primitives_and_memory_model.md
+stage 3.6 34 10
+example 1 2 500 request numbers and the HTTP 500 of the page
+A user 0.85,8 blue h=34 "request" ""
+G gate 2.15,8 gold h=36 "once" "not done"
+C server 3.55,8 teal h=36 "config server" ""
+V cells 2.15,20 grey "nil" side=120 tall=36 "config"
+H text 3.55,20 ""
+r text 0.65,28.4 left ""
+l1 text 0.65,30.6 left "gold: not done. Purple: done. Red: failing"
+
+> The first request goes through once.Do, which runs the config loader.
+quote Config loading was wrapped in `once.Do`
+send A G "request 1"
+then send G C "load"
+
+> The config server is briefly down, so the loader panics.
+quote the config server was briefly
+quote unreachable, the loader panicked
+fail C
+then send C G "panic" red
+
+> Once counts a call that panicked as done. The config is still nil.
+quote `Once` marked itself done
+paint G purple
+set G "done"
+expect 1 V "nil"
+
+> The config server comes back. Request 2 passes the gate and skips the load.
+quote Every subsequent request
+quote read a `nil` config
+heal C teal
+then send A G "request 2"
+then send G V "skip load"
+then send V A "nil: 500" red
+then paint A red
+
+> The health check pings a static page and passes. This went on for 40 minutes.
+quote 40 minutes, because the
+quote health check only pinged a static endpoint
+set H "health: OK"
+paint H teal
+set r "500s for 40 minutes, no restart"
+
+> Start again with sync.OnceValues. The server is down again.
+quote `sync.OnceValues` re-panics with the same value
+set r "sync.OnceValues"
+set H ""
+paint A blue
+paint G gold
+set G "not done"
+fail C
+
+> Now the load runs at startup. The server is down, so the loader panics.
+quote Load it at startup, outside any `recover`
+send G C "load"
+then send C G "panic" red
+then paint G purple
+set G "done"
+
+> No recover catches it here (net/http would in a handler), so the pod restarts.
+quote the pod crash-loops and Kubernetes restarts it
+heal C teal
+set H "pod restarts"
+paint H red
+
+> The new pod has a fresh once, not done, and an empty config.
+quote Kubernetes restarts it
+set H "new pod"
+paint H teal
+paint G gold
+set G "not done"
+
+> Its load at startup now works. Then a request gets the config.
+quote Load it at startup
+send G C "load"
+then send C V "config" green
+then set V[0] "loaded"
+paint V[0] green
+paint G purple
+set G "done"
+then send V A "config" green
+expect 1 V green "loaded"

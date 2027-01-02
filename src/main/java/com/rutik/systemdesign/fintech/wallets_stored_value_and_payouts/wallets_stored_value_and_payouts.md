@@ -650,12 +650,16 @@ days later a return arrives for a closed account, and nothing re-credits the sel
 money sits unexplained in the FBO account. Keep payouts open until the rail's return window
 passes, and post the re-credit as a new entry.
 
+<!-- clip the-returned-payout-has-nowhere-to-go -->
+
 ### 10.3 Commingling customer money
 
 A start-up pays a vendor invoice from the FBO account "for a day" because the operating account
 is short. The daily check now shows a shortfall, and the platform is in breach of its bank
 agreement and, in the EU, of the safeguarding rules. Give the operating and customer accounts
 different payment permissions, and block payouts from the FBO account to anyone but users.
+
+<!-- clip a-vendor-bill-is-paid-from-customer-money -->
 
 ### 10.4 A ledger the platform cannot see
 

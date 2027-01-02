@@ -1,0 +1,57 @@
+# The connection broke halfway. Why does the report say all is well?
+writer go-n1
+page go/database_sql_and_data_access/database_sql_and_data_access.md
+stage 3.6 34 10
+example 0 the sum before the first row
+example 1 2 3 4 10 20 30 40 100 four row values of this drawing, total 100
+D database 0.95,9 teal h=40 "database" ""
+L gear 2.25,9 blue h=36 "loop" ""
+U user 3.55,9 blue h=36 "caller" ""
+R cells 1.07,18 grey "10 20 30 40" side=22 tall=26
+rt text 1.07,21 "4 rows"
+s text 2.25,18 "sum = 0"
+u text 3.55,18 ""
+e text 2.25,22.4 ""
+r text 0.65,29 left ""
+l1 text 0.65,31 left "teal: row read. Red: error or wrong result"
+
+> A query returns 4 rows. The loop adds each one as rows.Next() gets it.
+quote your function returns whatever it accumulated
+send D L "10"
+then set s "sum = 10"
+paint R[0] teal
+then send D L "20"
+then set s "sum = 30"
+paint R[1] teal
+expect 2 R teal
+
+> The connection drops before row 3 arrives.
+quote If the connection drops, the context is cancelled
+send D L "30" lost
+paint R[2..3] red
+set e "error: connection lost"
+
+> Next() returns false, exactly as it does after the last row.
+quote `Next` stops returning true exactly as it would at the end of the data
+set L "Next: false"
+
+> The loop ends and hands over 30 as the full total. The real total is 100.
+quote the caller writes a partial list back
+send L U "30, ok" red
+then set u "total = 30"
+paint u red
+set r "silent: 30 saved, but 100 was true"
+
+> Start again, and call rows.Err() after the loop.
+quote `rows.Err()` returns the first error that ended the iteration
+set u ""
+set L ""
+set r "after the loop: rows.Err()"
+send D L "30" lost
+
+> Err() holds the error. The request fails and no half total is saved.
+quote or nil if the set was genuinely exhausted
+send L U "error" red
+then set u "no total"
+paint u red
+set r "rows.Err() is not nil: fail the request"

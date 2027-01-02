@@ -342,8 +342,8 @@ already has the requested adapter loaded over one that would have to load it col
 | Prefix-cache overlap | Whether this replica already holds a matching KV prefix for this conversation | Requires reading the request body, which a connection-level load balancer never does |
 | LoRA adapter residency | Whether the requested adapter is already loaded on this replica | Same — internal to the server process |
 
-The EPP's own metrics refresh (Helm-chart default: **10 seconds**) is the freshness bound on
-all of the above — a real gotcha covered in §10.
+The EPP pulls these from each replica every `--refresh-metrics-interval` (default **50 ms**),
+so its view is always a little old — see §10.
 
 **Flow control (the Saturation Detector) is disabled by default.** With it off, a saturated
 pool causes the gateway to immediately reject sheddable requests (any request carrying a
@@ -500,13 +500,13 @@ hundreds of milliseconds to seconds) and exactly the shape where teams still get
 because they benchmarked the *proxy's* overhead, not the EPP's own scoring latency under its
 own load.
 
-**The EPP's metrics refresh interval means routing decisions act on stale state.** With a
-10-second default scrape of KV-cache utilization and queue depth, a burst of traffic that
-saturates a replica in the two seconds after its last scrape is invisible to the picker until
-the next cycle — the EPP will keep sending it "the best" replica by a measurement that is
-already wrong. This is not a bug to file; it is the tradeoff of pull-based metrics versus a
-push-based admission signal, and the mitigation is tuning the scrape interval against actual
-burst timescales, not assuming zero staleness.
+**The EPP routes on the values it pulled last.** It reads each replica's KV-cache utilization
+and queue depth every `--refresh-metrics-interval` (default **50 ms**), and marks values older
+than `--metrics-staleness-threshold` (default 2 s) as stale. A burst that saturates a replica
+between two reads, or while its metrics endpoint answers slowly, is not yet visible to the
+picker. This is the tradeoff of pull-based metrics, not a bug. The chart's 10-second
+`monitoring.interval` is how often Prometheus scrapes the EPP itself, not how often the EPP
+reads the replicas.
 
 **CRD version skew between the Inference Extension and the Gateway API core it depends on.**
 GIE v1.6.0's own dependency manifest pins `sigs.k8s.io/gateway-api` at **1.5.1** for its
@@ -656,8 +656,8 @@ They solve different halves and often compose (see [the parent module's §12](en
 No, and the distinction matters. "Deprecated" implies the resource still exists, still functions, and carries a warning to migrate away from it on the *same* project's own timeline. What actually happened is a **removal plus migration**: `InferenceObjective` no longer exists as a CRD this project ships at all — applying it against a v1.6.0-only cluster fails outright unless llm-d's CRDs are separately installed. Calling that "deprecated" understates the blast radius for anyone auditing a manifest against the current API surface.
 
 **Q: Your `InferencePool` and its EPP are both reporting healthy, but under a traffic spike, requests keep landing on a replica whose KV cache is already full. Why, and what would you check?**
-**Short:** The EPP's metrics scrape is pull-based (10s default) — a burst inside that window is invisible until the next cycle.
-Because the EPP's view of KV-cache utilization and queue depth is pull-based, not real-time — the reference metrics refresh defaults to a 10-second interval. A burst that saturates a replica within that window is invisible to the scorer until the next scrape, so the picker keeps sending traffic to what its last-known state says is the best choice, which is now stale. This is not a health-check failure — both the pool and the EPP genuinely are up — it's the inherent lag of pull-based metrics; the fix is tuning the scrape interval against the workload's actual burst timescale, not treating it as a bug to patch away.
+**Short:** The EPP routes on metrics it pulled last (every 50 ms by default), so a burst or a slow scrape is not yet visible to it.
+Because the EPP's view of KV-cache utilization and queue depth is pull-based, not real-time — `--refresh-metrics-interval` defaults to 50 ms. A burst that saturates a replica between two reads, or while its metrics endpoint is slow to answer, is invisible to the scorer until the next one, so the picker keeps sending traffic to what its last-known state says is the best choice, which is now stale. This is not a health-check failure — both the pool and the EPP genuinely are up — it's the inherent lag of pull-based metrics; check that the interval has not been raised and that the replicas answer their metrics endpoint quickly.
 
 **Q: Does BackendTLSPolicy being in the "standard channel" mean its API is stable and will never change field names?**
 **Short:** No — standard-channel means installed-by-default and considered safe to build on, independent of the type's own version maturity.

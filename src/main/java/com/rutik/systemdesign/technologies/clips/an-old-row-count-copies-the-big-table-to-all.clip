@@ -1,0 +1,74 @@
+# An old row count: why do all Trino workers run out of memory?
+writer technologies-n1
+page technologies/trino/trino.md
+stage 36 36 10
+T database 18,14 teal h=34
+tt text 23,13.5 left "customers"
+tr text 12.8,13.5 right "millions of rows"
+S cells 9,4 grey "_" side=166 tall=24
+set S[0] "stats: a few thousand rows"
+P gear 30,4 purple h=32
+pt text 30,6.6 "planner"
+w1 server 6,23 blue h=32
+w2 server 18,23 blue h=32
+w3 server 30,23 blue h=32
+n1 text 6,25.6 "worker 1"
+n2 text 18,25.6 "worker 2"
+n3 text 30,23.6 hidden "x"
+n4 text 30,25.6 "worker 3"
+m1 bar 6,28 blue w=80 0 "" ""
+m2 bar 18,28 blue w=80 0 "" ""
+m3 bar 30,28 blue w=80 0 "" ""
+d text 29,9 ""
+o text 18,31.5 ""
+p text 18,34 ""
+example 1 2 3 100 the worker numbers of this drawing, and 100 MB is the limit of the page
+
+> The statistics say customers has a few thousand rows. It has millions now.
+quote last analyzed in
+send T S "old count" teal
+
+> The planner trusts the count: a small table. It picks BROADCAST, a full copy.
+quote may choose to broadcast it
+send S P "small" grey
+then set d "plan: BROADCAST"
+
+> So every worker gets the whole table, millions of rows each.
+quote every worker just received a full copy of it
+send T w1+w2+w3 "all" teal
+then fill m1 1
+fill m2 1
+fill m3 1
+
+> The memory of every worker runs out, all at the same time.
+quote exhausting memory across the cluster simultaneously
+paint m1+m2+m3 red
+fail w1+w2+w3
+then set o "one wrong number, every worker hit"
+
+> Start again. Run ANALYZE in PostgreSQL first: the count is now true.
+quote The mitigation is running `ANALYZE` in PostgreSQL
+set o ""
+set d ""
+fill m1+m2+m3 0
+paint m1+m2+m3 blue
+heal w1+w2+w3 blue
+then send T S "ANALYZE" teal
+then set S[0] "stats: millions of rows"
+
+> The planner sees a big table and picks PARTITIONED: split by the join key.
+quote it chooses `PARTITIONED`
+send S P "big" grey
+then set d "plan: PARTITIONED"
+
+> Each worker now holds only its own part, and the query fits.
+quote bounds per-node memory use
+send T w1 "part" teal
+send T w2 "part" teal
+send T w3 "part" teal
+then fill m1 1/3
+fill m2 1/3
+fill m3 1/3
+set o "true count: one part for each worker"
+set p "before: a full copy on each"
+expect 3 w1+w2+w3 blue

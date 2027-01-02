@@ -1273,6 +1273,8 @@ failure threshold.
 
 A weekly billing export wrote a CSV through a `bufio.Writer` with `defer w.Flush()`.
 
+<!-- clip the-last-buffer-fails-after-nobody-looks -->
+
 ```go
 // BROKEN: the deferred flush's error goes nowhere, and on a full disk so does the data.
 w := bufio.NewWriter(f)
@@ -1295,6 +1297,8 @@ been charged.
 
 A media service ran `ffmpeg` through a shell wrapper with `exec.CommandContext` and a 5
 minute timeout.
+
+<!-- clip the-timeout-kills-the-shell-not-its-child -->
 
 ```go
 // BROKEN: the context kills the wrapper. ffmpeg is a grandchild and survives.
@@ -1337,6 +1341,8 @@ version unrepresentable.
 ### Pitfall 6 — the signal that was never delivered
 
 A worker registered SIGHUP for config reload on an unbuffered channel.
+
+<!-- clip a-signal-arrives-while-nobody-listens -->
 
 ```go
 // BROKEN: signal.Notify never blocks, so a signal arriving while nobody is

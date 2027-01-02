@@ -1,0 +1,66 @@
+# Customers buy and sell euros. Why not hedge each trade?
+writer fintech-n6
+page fintech/treasury_liquidity_and_fx_operations/treasury_liquidity_and_fx_operations.md
+stage 36 40 10
+math 9177.64 + 4588.82 = 13766.46
+math 13766.46 + 6000 = 19766.46
+math 13766.46 - 6000 = 7766.46
+example 0 nothing is traded yet
+ct text 8,2 "customers, in one hour"
+b1 value 8,6 blue "buy 9,177.64"
+b2 value 8,11 blue "buy 4,588.82"
+s1 value 8,16 orange "sell 6,000"
+M storefront 29,9 purple h=34 beside "" ""
+mt text 29,2 "market"
+mm text 28,14.6 "each pays a spread"
+tot text 1.1,25 left "traded at the market: EUR 0"
+net value 8,21 green hidden "buy 7,766.46"
+s text 1.1,29 left ""
+s2 text 1.1,31.6 left ""
+l1 text 1.1,35 left "amounts in EUR, blue: bought, orange: sold"
+l2 text 1.1,37.6 left ""
+
+> In one hour, customers buy euros twice and sell euros once.
+quote customers buy and sells every currency they sell
+expect 2 b1+b2 blue
+
+> A job hedges trade by trade: it buys each euro a customer buys, at once.
+quote A hedging job buys every currency customers buy and sells every currency they sell, trade by
+move b1 29,18
+then set tot "traded at the market: EUR 9,177.64"
+then move b2 29,22
+then set tot "traded at the market: EUR 13,766.46"
+expect 2 b1+b2 blue
+
+> It also sells each euro a customer sells. The spread is paid a third time.
+quote flows in opposite directions cancel within the hour
+move s1 29,26
+then set tot "traded at the market: EUR 19,766.46"
+then set s "spread on all 19,766.46 EUR"
+expect 1 s1 orange
+
+> Start again. Netting adds up first: buys 13,766.46 against sells 6,000.
+quote Netting means the
+set s ""
+set tot "traded at the market: EUR 0"
+move b1 8,6
+move b2 8,11
+move s1 8,16
+then move s1 19,11
+expect 2 b1+b2 blue
+
+> The 6,000 sold cancels 6,000 of the buys. Nothing goes to the market for it.
+quote the hedge trades only the net
+hide s1+b1+b2
+then show net
+set net "buy 7,766.46"
+set l2 "green: the net, what is left"
+expect 1 net green
+
+> Only the net goes out, once it passes a threshold: buy EUR 7,766.46.
+quote It buys about 7,766 EUR
+move net 29,18
+then set tot "traded at the market: EUR 7,766.46"
+set s "now: 7,766.46. Before: 19,766.46"
+set s2 "hedge against a threshold and a time limit"
+expect 1 net green

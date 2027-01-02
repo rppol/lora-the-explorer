@@ -1,0 +1,58 @@
+# The line to the venue dies silently. How long does the order stay open?
+writer fintech-n4
+page fintech/fix_protocol_and_order_entry/fix_protocol_and_order_entry.md
+stage 36 35 10
+example 0 the quiet time at the start
+example 20 the margin in percent, assumed as on the page
+example 36 66 seconds: 30 plus a 20% margin, then 30 more
+F server 5,6 blue h=30 beside "" ""
+V storefront 31,6 purple h=30 beside "" ""
+ft text 5,2.8 "firm"
+vt text 31,2.8 "venue"
+o cells 31,11 gold "order" side=56 tall=22
+ot text 31,14 "open"
+k bar 18,19 gold w=240 0 "quiet" "0 s"
+m1 text 19.1,21.5 "36 s"
+m2 text 30,21.5 "66 s"
+x text 18,9 ""
+s text 1.1,25.5 left ""
+l1 text 1.1,28.5 left "venue sends after 30 s of its own silence"
+l2 text 1.1,31 left "margin before it asks: 20% (assumed)"
+
+> Firm and venue send a Heartbeat when quiet for 30 s. An order rests there.
+quote When either side has sent nothing for that long, it sends a `Heartbeat`
+send F V "Heartbeat"
+then send V F "Heartbeat"
+
+> The link dies in silence. Nobody logs out, and the venue hears nothing.
+quote when the link drops without a clean logout
+set x "link is dead"
+paint x red
+then send F V "Heartbeat" red lost
+
+> After 36 s of nothing, 30 plus a margin, the venue sends a TestRequest.
+quote When a side has received nothing for that long plus a margin, it sends a `TestRequest`
+math 30 * 1.2 = 36
+fill k 36/66
+then set k "36 s"
+then send V F "TestRequest" lost
+
+> No answer for another 30 s. At about 66 s the venue's engine disconnects.
+quote No answer within another interval means the link is dead, and the engine disconnects.
+math 36 + 30 = 66
+fill k 1
+then set k "66 s"
+set x "venue disconnects"
+
+> For all 66 s the order stayed open at the venue, and it could still trade.
+quote During that time the venue still holds the firm's orders.
+set s "66 s open, and the firm could not cancel it"
+paint o[0] orange
+
+> With cancel-on-disconnect on, as CME offers, the venue cancels the order.
+quote cancel-on-disconnect, which cancels a session's open orders when the link drops
+set s ""
+paint o[0] red
+set o[0] "gone"
+set ot "cancelled"
+then set s "without it, the order would stay open"

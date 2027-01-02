@@ -278,6 +278,8 @@ The initiator sends `Logon` with `HeartBtInt` (tag 108), the heartbeat interval 
 
 The margin is an engine setting. With `HeartBtInt=30` and an assumed 20% margin, a firm detects a silent dead link in about 36 seconds plus one more interval for the test request, so about 66 seconds. During that time the venue still holds the firm's orders. For that reason venues such as CME offer cancel-on-disconnect, which cancels a session's open orders when the link drops without a clean logout. Know whether each session has it on and which order types it covers.
 
+<!-- clip a-dead-link-leaves-orders-live -->
+
 ### 6.3 Sequence recovery
 
 On each inbound message the engine compares `MsgSeqNum` with the number it expects:
@@ -656,6 +658,8 @@ A trader replaced an order (`A1` to `A2`) and cancelled it at once. The OMS buil
 ### One sequence store, two processes
 
 A blue-green deploy started the new gateway while the old one was still logged on. Both read the same sequence file and sent with the same numbers. The venue saw sequence numbers lower than expected without `PossDupFlag` and logged the session out. Fix: one writer per session, enforced by a lease or a lock, not by deploy discipline. The single-writer pattern is in [Exchange Architecture and Determinism](../exchange_architecture_and_determinism/exchange_architecture_and_determinism.md).
+
+<!-- clip two-gateways-share-one-sequence-number -->
 
 ---
 

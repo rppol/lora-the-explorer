@@ -1,0 +1,67 @@
+# One byte every 40 s. Why does the server never hang up?
+writer go-n1
+page go/net_http_server/net_http_server.md
+stage 3.6 34 10
+example 1 2 3 4 5 6 six connections drawn for the 8,000 of the page
+A user 0.95,8 red h=40 "scanner" ""
+S server 3.55,8 teal h=40 "Go server" ""
+gl text 2.25,15 "one goroutine per connection (6 drawn)"
+G cells 2.25,19 grey "_ _ _ _ _ _" side=46 tall=34
+m bar 2.65,24.6 orange w=140 0 "server memory" ""
+r text 0.65,29.4 left ""
+l1 text 0.65,31.4 left "orange: waiting for the rest of a header"
+
+> The server has no timeouts. A client connects and gets its own goroutine.
+quote with every timeout at zero
+send A S "connect"
+then paint G[0] orange
+fill m 1/8
+expect 1 G orange
+
+> It sends one byte of a header, waits 40 s, then sends one more.
+quote sent one header byte every 40
+send A S "G"
+then set r "40 s of silence, and the server just waits"
+then send A S "E"
+
+> The server needs the whole header before your handler runs. So it waits.
+quote With `ReadHeaderTimeout` unset, none of them ever timed out
+set r "header never complete: no handler, no end"
+expect 1 G orange
+
+> The scanner opens 8,000 such connections. Goroutines and buffers pile up.
+quote a scanner opened 8,000 connections
+paint G[1] orange
+fill m 2/8
+then paint G[2] orange
+fill m 3/8
+then paint G[3] orange
+fill m 4/8
+then paint G[4] orange
+fill m 5/8
+then paint G[5] orange
+fill m 6/8
+set r "8,000 goroutines wait, and each keeps memory"
+expect 6 G orange
+
+> All 8,000 goroutines and their buffers stay while the scanner stays on.
+quote where it stayed: the connections
+paint S orange
+set r "nothing closes them: memory stays taken"
+
+> Start again with ReadHeaderTimeout: 5 s for the whole header.
+quote ReadHeaderTimeout: 5 * time.Second
+paint S teal
+paint G[0..5] grey
+fill m 0
+set r "ReadHeaderTimeout: 5 s"
+
+> After 5 s the header is not complete, so the server closes and frees it all.
+quote ReadHeaderTimeout: 5 * time.Second
+send A S "connect"
+then paint G[0] orange
+then send A S "G"
+then send S A "closed after 5 s" red
+then paint G[0] grey
+set r "slow client cut, goroutine gone"
+expect 6 G grey

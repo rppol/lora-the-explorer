@@ -1,0 +1,78 @@
+# A million API calls at 0.0004 each. Why is the bill 0.00?
+writer fintech-n6
+page fintech/case_studies/design_a_subscription_billing_engine.md
+stage 36 40 10
+math 1000000 * 0.0004 = 400
+math 400 * 2000 * 6 = 4800000
+example 250000 500000 750000 the running count inside the one million calls of the page
+A app-window 5,6 blue h=30 beside "" ""
+at text 5,2 "calls"
+R gear 18,6 purple h=30 beside "" ""
+rt text 18,2 "round to cents"
+M cells 31,6 grey "0.00" side=80 tall=26
+mt text 31,2 "line amount"
+c value 11,6 blue hidden "0.0004"
+n text 31,12 "calls: 0"
+N cells 18,21 grey hidden "0" side=96 tall=26
+nt text 6.5,21 hidden "usage count"
+G gear 18,12 purple hidden h=28 beside "" ""
+s text 1.1,26 left ""
+s2 text 1.1,28.6 left ""
+l1 text 1.1,32 left "price of one call: 0.0004"
+
+> One API call costs 0.0004. That is less than one cent.
+quote A team priced API calls at 0.0004 each and rounded each event to cents.
+show c
+then set s "0.0004 for this call"
+expect 1 c blue
+
+> The team rounds each call to cents before adding. 0.0004 becomes 0.00.
+quote rounded each event to cents
+move c 18,10
+then set c "0.00"
+paint c red
+set s ""
+expect 1 c red
+
+> A million calls later: the count is right, but every call added 0.00 of money.
+quote For 6 months, every metered line billed 0.00.
+quote Nobody noticed because the usage page showed the right quantities.
+move c 31,10
+then hide c
+set M[0] "0.00"
+paint M[0] red
+show N+nt
+set N[0] "250,000"
+then set N[0] "500,000"
+then set N[0] "750,000"
+then set N[0] "1,000,000"
+set n "calls: 1,000,000"
+set s "1,000,000 times 0.00 is still 0.00"
+expect 1 M red
+
+> Start again from the right count. Add first, and do not round single calls.
+quote The fix was rating on aggregates
+set s ""
+set M[0] "0.00"
+paint M[0] grey
+set rt "no rounding yet"
+dim R
+paint N[0] green
+expect 1 N green
+
+> Then price once: 1,000,000 calls times 0.0004 is 400. Round once, at the end.
+quote a reconciliation that compares `quantity x unit price` with the line amount for every line.
+set rt "price, round once"
+show R
+then send N[0] R "1,000,000" green
+then set s "1,000,000 x 0.0004 = 400.00"
+expect 1 N green
+
+> The line says 400.00. Rounding each call had lost that for every customer.
+quote so the loss was about 400.00 x 2,000 x 6 = 4.8 million
+send R M[0] "400.00" green
+then set M[0] "400.00"
+paint M[0] green
+set s "now 400.00. Before: 0.00"
+set s2 "2,000 customers, 6 months: about 4.8 million lost"
+expect 1 M green

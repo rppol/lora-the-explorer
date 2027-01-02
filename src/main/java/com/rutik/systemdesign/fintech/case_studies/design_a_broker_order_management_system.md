@@ -781,6 +781,8 @@ The Knight Capital and Robinhood items cite their sources. The other incidents a
 
 **The order path went down and took cancel with it (Robinhood, March 2020).** FINRA's 2021 action cites harm to millions of customers affected by the March 2020 outages, and $5,213,557.98 of the restitution related to outages. A design where cancel uses the same overloaded path as new orders makes the outage worse for the customer, because the customer cannot reduce risk. In this design, cancel requests skip the buying-power check, have their own queue on each partition, and a "cancel-only" mode turns new-order intake off while cancels keep running.
 
+<!-- clip cancels-wait-behind-new-orders -->
+
 **Resent execution reports doubled 3,000 fills (illustrative).** After a wholesaler session reconnect, the venue resent 40 seconds of execution reports with PossResend set. An early OMS added LastQty per message, as in section 4.1's BROKEN fence, and 3,000 customers saw doubled positions for 4 minutes until drop-copy reconciliation flagged the mismatches. 41 customers sold shares they did not own in that window. The fix was the `(venue, exec_id)` key and the CumQty check, and a replay test that feeds every reconnect capture from production through the apply path twice.
 
 **A fractional inventory row became the bottleneck (illustrative).** The first fractional launch kept inventory in one row per symbol. At the open, 12,000 updates per second on a few symbol rows held row locks long enough that accept p99 went from 30 ms to 2.4 s. The fix was 16 sub-accounts per symbol and a sweep each second, from the hot-account pattern.

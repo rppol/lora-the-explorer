@@ -1,0 +1,95 @@
+# The order system is flooded. Why can't a customer cancel?
+writer fintech-n6
+page fintech/case_studies/design_a_broker_order_management_system.md
+stage 36 40 10
+U user 4,6 blue h=28 beside "" ""
+ut text 4,2 "customer"
+V storefront 31,6 purple h=30 beside "" ""
+vt text 31,2 "market"
+o value 31,9.6 gold hidden "my buy order"
+qt text 18,9 "one queue in the broker"
+Q cells 18,12.6 grey "_ _ _ _" side=46 tall=26
+ct value 4,6 orange hidden "cancel"
+px value 22,6 purple hidden "price"
+st text 18,21 hidden "cancel lane"
+C cells 18,24.6 grey hidden "_" side=60 tall=26
+s text 1.1,30 left ""
+s2 text 1.1,32.6 left ""
+l1 text 1.1,36 left "blue: new order, orange: cancel, gold: resting"
+
+> A customer has a buy order resting at the market. It can still trade.
+quote cancel requests skip the buying-power check
+show o
+set s "the order waits at the market"
+expect 1 o gold
+
+> A flood of new orders fills the broker's queue.
+quote A design where cancel uses the same overloaded path as new orders
+set s ""
+set Q[0] "new"
+paint Q[0] blue
+set Q[1] "new"
+paint Q[1] blue
+set Q[2] "new"
+paint Q[2] blue
+expect 3 Q blue
+
+> The customer wants out and sends a cancel. It joins the back of that queue.
+quote makes the outage worse for the customer, because the customer cannot reduce risk.
+show ct
+then move ct 18,16.4
+then hide ct
+set Q[3] "cancel"
+paint Q[3] orange
+expect 1 Q orange
+
+> The price reaches the order first. It fills while the cancel still waits.
+quote because the customer cannot reduce risk.
+show px
+then move px 31,9.6
+then hide px
+set o "bought"
+paint o red
+set s "filled: the cancel is too late"
+expect 1 o red
+
+> Start again. Cancels get their own queue, beside the queue of new orders.
+quote have their own queue on each partition
+set s ""
+set Q[3] ""
+paint Q[3] grey
+set o "my buy order"
+paint o gold
+move ct 4,6
+then show C+st
+set C[0] ""
+set qt "queue for new orders"
+then show ct
+then move ct 18,28.4
+then hide ct
+set C[0] "cancel"
+paint C[0] orange
+expect 1 C orange
+
+> The cancel passes the waiting new orders and removes the resting order.
+quote cancel requests skip the buying-power check
+set C[0] ""
+paint C[0] grey
+set ct "cancel"
+move ct 25,24.6
+then show ct
+then move ct 31,16
+then hide ct
+set o "canceled"
+paint o green
+set s "canceled before it could fill"
+expect 3 Q blue
+
+> Cancel-only mode: new orders are turned off, and cancels keep running.
+quote a "cancel-only" mode turns new-order intake off while cancels keep running.
+set s ""
+set qt "new orders: off"
+paint qt red
+dim Q
+set s2 "before: the cancel waited behind new orders"
+expect 1 C grey

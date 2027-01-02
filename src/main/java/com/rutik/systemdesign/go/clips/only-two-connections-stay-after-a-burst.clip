@@ -1,0 +1,66 @@
+# The pool allows 50 connections. Why does each burst pay for new ones?
+writer go-n1
+page go/database_sql_and_data_access/database_sql_and_data_access.md
+stage 3.6 34 10
+example 0 no wait before a query with an idle connection
+example 10 20 a burst of 10 drawn for the page's 50
+A server 1.05,6 blue h=40 "search service" ""
+D database 3.45,6 teal h=40 "Postgres" ""
+ql text 2.25,13.4 "10 connections drawn (the page ran 50)"
+C cells 2.25,17 grey "_ _ _ _ _ _ _ _ _ _" side=30 tall=34
+w bar 2.45,23.4 orange w=150 0 "to start" "0 ms"
+r text 0.65,29 left ""
+l1 text 0.65,31 left "blue: running a query. Teal: idle, kept open"
+l2 text 0.65,32.6 left "grey: closed"
+
+> A burst of queries arrives. Each one runs on its own open connection.
+quote A search service ran a 50-connection pool and never touched `SetMaxIdleConns`
+send A D "10 queries"
+then paint C[0..9] blue
+expect 10 C blue
+
+> The burst ends. By default Go keeps 2 idle connections and closes the rest.
+quote of 2 meant that after each burst the pool closed 48 connections
+paint C[0..1] teal
+then paint C[2..9] grey
+set r "2 kept, 8 closed (on the page: 48 of 50)"
+expect 2 C teal
+
+> The next burst comes. Only 2 queries can start at once.
+quote the next burst
+quote reopened them
+set r ""
+send A D "10 queries"
+then paint C[0..1] blue
+expect 2 C blue
+
+> The other 8 must first connect: TCP, TLS and login, about 8 ms.
+quote TCP handshake, TLS handshake, and Postgres authentication, roughly 8 ms
+send A D "TCP + TLS"
+then send D A "login ok" orange
+fill w 8/10
+then set w "8 ms"
+paint C[2..9] blue
+expect 10 C blue
+
+> They finish, and 8 connections are thrown away again. Every burst repeats it.
+quote `db.Stats().MaxIdleClosed` was incrementing 4,000 times a
+paint C[0..1] teal
+then paint C[2..9] grey
+set r "closed after use: 4,000 a minute"
+
+> Fix: SetMaxIdleConns(50), the same as the open limit. Now all stay idle.
+quote Setting `SetMaxIdleConns(50)` to match `MaxOpenConns`
+paint C[0..9] teal
+set r "SetMaxIdleConns = MaxOpenConns"
+fill w 0
+then set w "0 ms"
+expect 10 C teal
+
+> The next burst starts at once. On the page p99 fell from 34 ms to 6 ms.
+quote p99 was 34 ms
+quote 6 ms with no other change
+send A D "10 queries"
+then paint C[0..9] blue
+set r "p99 before: 34 ms. After: 6 ms"
+expect 10 C blue

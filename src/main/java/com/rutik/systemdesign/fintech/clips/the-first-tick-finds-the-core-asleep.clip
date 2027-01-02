@@ -1,0 +1,113 @@
+# A quiet market, then a burst. Why are the first ticks slow?
+writer fintech-n5
+page fintech/low_latency_trading_systems/low_latency_trading_systems.md
+stage 36 31 10
+F server 4,7 blue h=28 beside "" ""
+ft text 4,3.4 "feed"
+C cpu 27,7 green h=34 beside "" ""
+ct text 27,2.6 "trading core"
+cs text 27,11.4 "awake"
+wk bar 27,14 orange hidden w=110 0 "waking up" ""
+t1 value 4,7 blue hidden "tick"
+t2 value 4,7 blue hidden "tick"
+t3 value 4,7 blue hidden "tick"
+dt text 27,18 "ticks handled"
+D cells 27,21 grey "_ _ _" side=36 tall=20
+s text 1.1,25 left ""
+s2 text 1.1,27.4 left ""
+l1 text 1.1,30 left "green: awake, purple: asleep, orange: waits"
+
+> Ticks are price updates. The thread waits for them and wakes to take each one.
+quote ticks arrive in bursts after quiet periods
+show t1
+then move t1 27,7
+then hide t1
+set D[0] "tick"
+paint D[0] blue
+show t2
+then move t2 27,7
+then hide t2
+set D[1] "tick"
+paint D[1] blue
+expect 1 C green
+
+> No ticks arrive, so the thread blocks and the core has nothing to run.
+quote ticks arrive in bursts after quiet periods
+set s "no ticks"
+set cs "idle"
+expect 1 C green
+
+> The idle core drops into deep sleep and slows its clock, to save power.
+quote The idle core had dropped into a deep C-state and lower frequency
+paint C purple
+set cs "deep C-state, low frequency"
+expect 1 C purple
+
+> A burst arrives. The first ticks cannot start, because the core is asleep.
+quote the first ticks after each quiet period paid the exit cost
+set s ""
+set D[0..1] ""
+paint D[0..1] grey
+show t1+t2+t3
+then move t1 19.5,7
+then move t2 15,7
+then move t3 10.5,7
+then paint t1+t2+t3 orange
+expect 3 t1+t2+t3 orange
+
+> First the core must wake up. All three ticks wait for that.
+quote paid the exit cost
+show wk
+then fill wk 1/2
+then fill wk 1
+then paint C green
+set cs "awake"
+then move t1 27,7
+then hide t1
+set D[0] "tick"
+paint D[0] blue
+then move t2 27,7
+then hide t2
+set D[1] "tick"
+paint D[1] blue
+then move t3 27,7
+then hide t3
+set D[2] "tick"
+paint D[2] blue
+set s "the first ticks of the burst were late"
+expect 3 D blue
+
+> Start again with deep sleep off. The thread spins through the quiet time.
+quote disable deep C-states for hot cores in the BIOS or kernel, set the performance governor, and keep the hot thread spinning
+hide wk
+set D[0..2] ""
+paint t1+t2+t3 blue
+paint D[0..2] grey
+set s ""
+move t1 4,7
+move t2 4,7
+move t3 4,7
+set cs "quiet market, still spinning"
+set s2 "deep C-states off, governor: performance"
+expect 1 C green
+
+> The same burst goes straight in. No tick waits for a wake-up.
+quote keep the hot thread spinning
+set cs "awake"
+show t1
+then move t1 27,7
+then hide t1
+set D[0] "tick"
+paint D[0] blue
+show t2
+then move t2 27,7
+then hide t2
+set D[1] "tick"
+paint D[1] blue
+show t3
+then move t3 27,7
+then hide t3
+set D[2] "tick"
+paint D[2] blue
+set s "now: no wait. Before: the core had to wake first"
+expect 3 D blue

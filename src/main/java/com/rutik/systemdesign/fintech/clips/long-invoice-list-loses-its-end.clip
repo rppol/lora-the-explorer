@@ -1,0 +1,106 @@
+# The money arrived in full. Why do two invoices still look unpaid?
+writer fintech-n1
+page fintech/bank_rails_ach_sepa_and_wires/bank_rails_ach_sepa_and_wires.md
+stage 36 44 10
+example 6 4 2 one payment names 6 invoices, the field has room for 4, so 2 are cut
+example 101 102 103 104 105 106 six invoice numbers that one payment pays
+example 4 2 a field with room for four of these numbers, so two are left over
+B bank 6,3.6 blue h=28 beside "" ""
+A database 30,3.6 purple h=28 beside "" ""
+bt text 6,1.4 "payer's bank"
+at text 30,1.4 "payee's system"
+mt text 1.1,8 left "ISO 20022 message: invoices paid"
+S cells 10.8,19 grey "_ _ _ _" side=48 tall=28
+i1 cells 3.0,11 blue "101" side=40 tall=20
+i2 cells 8.2,11 blue "102" side=40 tall=20
+i3 cells 13.4,11 blue "103" side=40 tall=20
+i4 cells 18.6,11 blue "104" side=40 tall=20
+i5 cells 23.8,11 blue "105" side=40 tall=20
+i6 cells 29,11 blue "106" side=40 tall=20
+ft text 1.1,15 left "old internal field, 140 characters"
+c1 cells 3.0,19 blue hidden "101" side=40 tall=20
+c2 cells 8.2,19 blue hidden "102" side=40 tall=20
+c3 cells 13.4,19 blue hidden "103" side=40 tall=20
+c4 cells 18.6,19 blue hidden "104" side=40 tall=20
+ot text 1.1,28 left "open invoices in accounting"
+o1 cells 3.0,34.5 grey "101" side=40 tall=20
+o2 cells 8.2,34.5 grey "102" side=40 tall=20
+o3 cells 13.4,34.5 grey "103" side=40 tall=20
+o4 cells 18.6,34.5 grey "104" side=40 tall=20
+o5 cells 23.8,34.5 grey "105" side=40 tall=20
+o6 cells 29,34.5 grey "106" side=40 tall=20
+st text 1.1,38.5 left ""
+g1 cells 3.0,24 purple hidden "101" side=40 tall=20
+g2 cells 8.2,24 purple hidden "102" side=40 tall=20
+g3 cells 13.4,24 purple hidden "103" side=40 tall=20
+g4 cells 18.6,24 purple hidden "104" side=40 tall=20
+g5 cells 23.8,24 purple hidden "105" side=40 tall=20
+g6 cells 29,24 purple hidden "106" side=40 tall=20
+s text 1.1,42 left ""
+
+> A payment arrives in ISO 20022. Its message names the 6 invoices it pays.
+quote A team translates ISO 20022 into an older internal format
+send B A "payment"
+expect 6 i1+i2+i3+i4+i5+i6 blue
+
+> The old field holds 140 characters, in this drawing 4 numbers. The rest is cut.
+quote with a 140-character remittance
+move i1 3.0,19
+move i2 8.2,19
+move i3 13.4,19
+move i4 18.6,19
+then paint i5[0]+i6[0] red
+then move i5 25.5,19
+then move i6 30.7,19
+then set s "red: cut off, never stored"
+expect 2 i5+i6 red
+
+> Accounting pairs the stored field with its open invoices. Only 4 match.
+quote Invoice numbers get cut, so receivables cannot match payments
+show c1+c2+c3+c4
+then move c1 3.0,31
+move c2 8.2,31
+move c3 13.4,31
+move c4 18.6,31
+then paint o1[0]+o2[0]+o3[0]+o4[0] green
+then paint o5[0]+o6[0] orange
+then set st "green: paid, orange: still looks unpaid"
+expect 4 o1+o2+o3+o4 green
+expect 2 o5+o6 orange
+
+> Start again. The full message is now stored next to the parsed row.
+quote Store the full ISO 20022 message next to the parsed row
+set s ""
+set st ""
+hide i5+i6+c1+c2+c3+c4
+move i1 3.0,11
+move i2 8.2,11
+move i3 13.4,11
+move i4 18.6,11
+paint o1[0]+o2[0]+o3[0]+o4[0]+o5[0]+o6[0] grey
+then move i5 23.8,11
+then move i6 29,11
+paint i5[0]+i6[0] blue
+then show i5+i6
+then send B A "payment"
+then show g1+g2+g3+g4+g5+g6
+set s "purple: the full message, kept"
+then move i1 3.0,19
+move i2 8.2,19
+move i3 13.4,19
+move i4 18.6,19
+hide i5+i6
+expect 6 g1+g2+g3+g4+g5+g6 purple
+
+> Accounting reads the full message, so all 6 invoices find their payment.
+quote Store the full ISO 20022 message next to the parsed row
+move g1 3.0,31
+move g2 8.2,31
+move g3 13.4,31
+move g4 18.6,31
+move g5 23.8,31
+move g6 29,31
+then paint o1[0]+o2[0]+o3[0]+o4[0]+o5[0]+o6[0] green
+then set st "green: paid"
+then set s "full message kept: 6 of 6 match. Before: 4 of 6"
+expect 6 o1+o2+o3+o4+o5+o6 green

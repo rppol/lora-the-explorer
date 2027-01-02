@@ -1,0 +1,69 @@
+# A DashMap insert that waits for its own read lock
+writer rust-n1
+page rust/channels_atomics_and_shared_state/channels_atomics_and_shared_state.md
+stage 36 36 10
+example 0 1 2 3 4 four shards drawn for a map with many shards
+m text 18,2 "a DashMap split into shards, one lock each"
+S cells 18,10 grey "_ _ _ _" side=80 tall=70
+n1 text 6,4.8 "shard 0"
+n2 text 14,4.8 "shard 1"
+n3 text 22,4.8 "shard 2"
+n4 text 30,4.8 "shard 3"
+r value 14,8.4 gold hidden "read"
+x value 22,11.4 green hidden "write"
+T cells 18,26 grey "one_thread" side=130 tall=40
+w value 24,21 red hidden "write?"
+a text 18,30 ""
+o text 18,32 ""
+l1 text 1.1,34.4 left "gold: read lock held by the Ref, red: stuck"
+
+> get(&id) takes the read lock of shard 1. The Ref it returns keeps that lock.
+quote The `Ref` from `get` holds a read lock on its shard.
+send T S[1] "get"
+then show r
+then link T S[1]
+set a "Ref alive: read lock held"
+expect 1 r gold
+
+> insert of another key needs a write lock. In shard 2 it is free, so it works.
+quote `insert` takes the write lock on the target shard
+send T S[2] "insert"
+then show x
+then paint S[2] green
+set o "other shard: the tests pass"
+expect 1 S green
+
+> Start again. This time the other key also belongs to shard 1.
+quote when both keys
+quote hash to the same shard
+hide x
+paint S[2] grey
+set o ""
+then show w from T
+expect 1 w red
+
+> The write waits for every read to end, and that read is its own: stuck.
+quote the thread waits on itself
+quote It deadlocks only on some key pairs, so it passes tests.
+move w 14,11.4
+then paint S[1] red
+send S[1] T "wait" red
+then paint T[0] red
+set o "insert waits for the Ref, the Ref waits for insert"
+expect 1 T red
+
+> One fix: clone the value, drop the Ref, and only then insert.
+quote Clone the value out, let the `Ref` drop, then insert.
+hide w
+paint T[0] grey
+paint S[1] grey
+set o ""
+set a "value cloned out of the Ref"
+then unlink T S[1]
+hide r
+then send T S[1] "insert"
+then show x
+then move x 14,11.4
+then paint S[1] green
+set o "read lock gone first: the insert works"
+expect 1 S green

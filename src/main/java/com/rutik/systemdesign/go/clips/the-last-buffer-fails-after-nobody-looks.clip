@@ -1,0 +1,70 @@
+# The disk was full. Why did the export still report success?
+writer go-n3
+page go/time_io_and_stdlib_essentials/time_io_and_stdlib_essentials.md
+stage 3.6 46 10
+A server 0.95,8 blue h=36 "export job" ""
+D database 3.55,8 teal h=36 "disk" ""
+E server 2.25,38 purple h=36 "billing" ""
+bt text 2.25,21 "bufio.Writer buffer"
+B cells 2.25,17 grey "_ _ _ _" side=34 tall=34
+ft text 2.25,24 "CSV on disk"
+F cells 2.25,27.4 grey "_ _ _ _ _ _" side=34 tall=30
+r text 0.65,43 left ""
+l1 text 0.65,45 left "orange: in the buffer. Teal: on disk. Red: lost"
+
+> Rows go into a buffer in memory. A full buffer is written to the disk.
+quote A weekly billing export wrote a CSV through a `bufio.Writer`
+send A B "rows"
+then paint B[0..3] orange
+then send B D "write"
+then paint F[0..3] teal
+paint B[0..3] grey
+
+> The disk fills up.
+quote The volume filled to 100% during one run
+paint D red
+set D "full"
+
+> The loop ends. The last rows are still in the buffer, not on the disk.
+quote The CSV was missing its final buffer
+send A B "last rows"
+then paint B[0..1] orange
+expect 2 B orange
+
+> The deferred Flush tries to write them. The disk refuses: ENOSPC.
+quote `Flush` returned `ENOSPC`
+send B D "Flush" lost
+then send D B "ENOSPC" red
+then paint B[0..1] red
+
+> The defer throws the error away, and the job exits with success.
+quote the deferred call discarded it, `os.Exit(0)` followed
+set A "exit 0"
+paint A green
+then paint B[0..1] grey
+paint F[4..5] red
+set r "success, but the end of the file is missing"
+
+> Billing reads the file as complete: 61 invoice rows are gone.
+quote the last 3,912 bytes, which was 61 invoice rows
+quote Downstream billing processed the file as complete
+send F E "CSV" teal
+set r "3,912 bytes lost = 61 invoice rows"
+
+> Start again. Call Flush yourself and check its error.
+quote if err := w.Flush(); err != nil {
+paint F[4..5] grey
+set r ""
+set A ""
+paint A blue
+paint B[0..1] orange
+send B D "Flush" lost
+then send D A "ENOSPC" red
+
+> The error reaches the job, so it fails and billing does not take the file.
+quote return fmt.Errorf("flush %s: %w", path, err)
+paint A red
+set A "failed"
+then send F E "CSV" red lost
+set r "a loud failure: fix the disk and run again"
+expect 2 B orange

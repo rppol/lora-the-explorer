@@ -1,0 +1,98 @@
+# The platform saved every card token. Why can a second PSP not charge them?
+writer fintech-n1
+page fintech/build_vs_buy_and_licensing_strategy/build_vs_buy_and_licensing_strategy.md
+stage 36 36 10
+example 1 2 3 three customers, their cards and their tokens
+P app-window 6,11.6 purple h=28 beside "" ""
+A server 29,5.2 blue h=28 beside "" ""
+B server 29,19 blue h=28 beside "" ""
+G lock 18,11.6 gold hidden h=28 beside "" ""
+pt text 6,8.6 "platform"
+at text 29,2.2 "PSP A"
+bt text 29,22.6 "PSP B"
+gt text 16,8.6 hidden "third-party vault"
+C users 6,27.4 blue h=28 beside "" ""
+ut text 6,30.6 "3 customers"
+t1 cells 2.6,15 orange hidden "A1" side=34 tall=20
+t2 cells 6.6,15 orange hidden "A2" side=34 tall=20
+t3 cells 10.6,15 orange hidden "A3" side=34 tall=20
+n1 cells 2,23.6 green hidden "c1" side=34 tall=20
+n2 cells 6,23.6 green hidden "c2" side=34 tall=20
+n3 cells 10,23.6 green hidden "c3" side=34 tall=20
+c1 cells 2,23.6 green "c1" side=34 tall=20
+c2 cells 6,23.6 green "c2" side=34 tall=20
+c3 cells 10,23.6 green "c3" side=34 tall=20
+s text 1.1,32.6 left ""
+l1 text 1.1,34.8 left "green: a card. orange: a token"
+
+> Three customers pay. PSP A keeps their cards and gives the platform 3 tokens.
+quote A platform stored only its PSP's card tokens.
+move c1 24.6,8.4
+move c2 28.8,8.4
+move c3 33,8.4
+then send A P "tokens"
+then show t1+t2+t3
+expect 3 t1+t2+t3 orange
+
+> To charge a customer, the platform sends the token. A finds the card.
+quote only its PSP's card tokens
+send P A "A1"
+then paint c1[0] gold
+then send A P "paid" green
+then paint c1[0] green
+
+> Then PSP A changes its risk rules. The platform must move, fast.
+quote When the PSP changed its risk policy for the
+paint A red
+set at "PSP A: says no"
+
+> It sends a token to PSP B. B does not have that card: the token means nothing.
+quote had no way to charge existing subscribers there
+send P B "A1"
+then send B P "unknown" red
+
+> So all 3 customers have to type their card again, this time for PSP B.
+quote Every customer had to re-enter a card.
+show n1+n2+n3
+then move n1 24.6,27
+move n2 28.8,27
+move n3 33,27
+then set s "to move, 3 of 3 customers typed again"
+
+> Start again. Now a third-party vault keeps the cards and gives the tokens.
+quote use network tokens or a third-party vault from the start
+set s ""
+paint A blue
+set at "PSP A"
+hide t1+t2+t3+n1+n2+n3
+show G+gt
+then move c1 13.8,18
+move c2 18,18
+move c3 22.2,18
+then set t1[0] "V1"
+set t2[0] "V2"
+set t3[0] "V3"
+then send G P "tokens"
+then show t1+t2+t3
+expect 3 c1+c2+c3 green
+
+> To charge, the vault takes the token and sends the card on to PSP A.
+quote a third-party vault
+send P G "V1"
+then paint c1[0] gold
+then send G A "card c1"
+then paint c1[0] green
+then send A G "paid" green
+then send G P "paid" green
+
+> If PSP A says no, the vault sends the same card to PSP B. Nobody types again.
+quote use network tokens or a third-party vault from the start
+paint A red
+set at "PSP A: says no"
+then send P G "V1"
+then paint c1[0] gold
+then send G B "card c1"
+then paint c1[0] green
+then send B G "paid" green
+then send G P "paid" green
+then set s "with a vault: no one typed again. Before: 3 of 3"

@@ -1,0 +1,63 @@
+# A customer has not paid, then downgrades. Why do they get money back?
+writer fintech-n3
+page fintech/subscriptions_billing_and_invoicing/subscriptions_billing_and_invoicing.md
+stage 36 36 10
+example 0 the empty amount or count at the start
+example 40 20 10 dollar prices of the plans in this drawing, and their halves
+U user 6,5 blue h=28 beside "" ""
+B gear 29,5 purple h=28 beside "" ""
+ut text 6,2.2 "customer"
+bt text 29,2.2 "billing"
+il text 1.1,10 left "this month's invoice"
+i cells 27,10 red hidden "$40" side=60 tall=22
+is text 17,10 ""
+cl text 1.1,15 left "credit on the account"
+c cells 27,15 gold hidden "$10" side=60 tall=22
+nl text 1.1,20 left "next invoice"
+n cells 27,20 blue hidden "$20" side=60 tall=22
+m1 text 1.1,25 left ""
+s text 1.1,28.5 left ""
+l1 text 1.1,32 left "red: not paid"
+
+> The invoice for this month is $40. The customer has not paid it.
+quote A customer downgrades while last month's invoice is unpaid
+send B U "invoice"
+then show i
+set is "unpaid"
+
+> Half way through, the customer moves to the $20 plan.
+quote A customer downgrades while last month's invoice is unpaid
+send U B "$20 plan"
+
+> By default Stripe credits the unused half, $20, and charges $10.
+quote Negative prorations are not refunded
+math 40 / 2 = 20
+math 20 / 2 = 10
+math 20 - 10 = 10
+set m1 "credit $20 - charge $10 = $10 credit"
+then show c
+set l1 "red: not paid, gold: credit"
+
+> The credit cuts the next $20 bill to $10. No money ever came in.
+quote a credit for time they never paid for
+math 20 - 10 = 10
+show n
+then move c 27,20
+then set n[0] "$10"
+hide c
+set s "paid so far: $0, and still $10 off"
+
+> Start again. Stripe suggests: no proration while that invoice is unpaid.
+quote suggests disabling
+hide c+n
+set n[0] "$20"
+set m1 ""
+set s ""
+move c 27,15
+send U B "$20 plan"
+then set m1 "proration off: nothing added"
+
+> No credit: the next bill is the full $20, and the $40 is still owed.
+quote suggests disabling
+show n
+set s "no credit for a month that was never paid"

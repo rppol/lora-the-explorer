@@ -1,0 +1,74 @@
+# The hash looks safe. How does an attacker get the whole card number?
+writer fintech-n2
+page fintech/pci_dss_scope_and_tokenization/pci_dss_scope_and_tokenization.md
+stage 36 38 10
+example 41111111 the first 8 digits of the sample card
+example 0 256 the first guess, and SHA-256 by its name
+example 4111 1111 1112 the sample card of the page, and the guess that finds it
+example 10,000 1,000 four unknown digits, and what the check digit rule leaves
+h text 1.1,2 left "stored in the database"
+a cells 8,5 blue "41111111" side=110 tall=22
+q cells 18,5 orange "????" side=70 tall=22
+b cells 27,5 blue "1111" side=70 tall=22
+hs cells 18,9.4 purple "sha256:stored" side=160 tall=22
+A user 6,18 red h=30 beside "" ""
+at text 6,21.4 "attacker"
+n text 22,14.6 ""
+g cells 24,18 gold hidden "0000" side=70 tall=22
+gh cells 24,22 gold hidden "sha256:guess" side=140 tall=22
+res text 24,26 ""
+V lock 31,30 green hidden h=28 beside "" ""
+vt text 31,33.4 hidden "HSM: key stays"
+s text 1.1,36 left ""
+
+> A database keeps 8 first digits, 4 last digits and a SHA-256 of the card.
+quote It stores `sha256(pan)` beside the first 8 and last 4 digits
+
+> Only 4 digits are unknown: 10,000 choices. The check digit rule leaves 1,000.
+quote leaves 4 unknown digits, 10,000 candidates, and the Luhn check cuts that to about 1,000
+set n "10,000 choices"
+paint q[0] red
+then set n "about 1,000 pass Luhn"
+
+> The attacker hashes a guess and compares it with the stored hash. No match.
+quote sha256(guess).equals(storedHash)
+show g
+then show gh from g
+then set res "not equal"
+paint gh[0] red
+
+> It tries the next one. Soon a hash is equal: the guess is the real number.
+quote It prints `recovered 4111111111111111 after 1112 guesses`
+set res ""
+set g[0] "1111"
+paint gh[0] gold
+then set gh[0] "sha256:stored"
+then paint gh[0] green
+set res "equal: card found"
+then move g 18,5
+hide q
+then paint g[0] green
+then set s "card number: 4111 1111 1111 1111"
+
+> Start again. Now the fingerprint is an HMAC, and its key stays in an HSM.
+quote a keyed HMAC whose key lives in the vault's HSM
+hide g+gh
+show q
+set res ""
+set s ""
+set n ""
+paint q[0] orange
+set hs[0] "hmac:stored"
+show V+vt
+
+> The attacker can still make guesses but has no key, so no guess can match.
+quote without the key the candidate space is useless
+set g[0] "1111"
+paint g[0] gold
+move g 24,18
+then show g
+then set gh[0] "hmac:no-key"
+paint gh[0] red
+show gh
+then set res "not equal, even when right"
+set s "keyed: nothing found. Unkeyed: card found"

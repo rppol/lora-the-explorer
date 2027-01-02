@@ -791,6 +791,8 @@ For the aggressor of 7 the floors give 3, 2 and 1 (sum 6). The largest remainder
 0.5, so it gets the last lot: 4, 2, 1. For the aggressor of 20 the cap fills all 10 resting lots,
 and the other 10 lots follow the aggressor's own order type (rest or cancel).
 
+<!-- clip rounded-down-shares-leave-a-lot-behind -->
+
 ### 10.2 The best pointer that did not move
 
 A ladder engine updated the best-ask pointer on fills but not on cancels. When a client canceled
@@ -806,6 +808,8 @@ A venue let a replace that increased size keep the order's place in the queue. T
 lot early, then replaced it to a large size when the price became interesting. The fix: a size
 increase or a price change is a new order with new priority, and the feed must publish it that way
 (ITCH Order Replace gives a new reference number). A size decrease keeps priority.
+
+<!-- clip a-small-order-grows-in-place -->
 
 ### 10.4 Self-trade prevention on the wrong key
 

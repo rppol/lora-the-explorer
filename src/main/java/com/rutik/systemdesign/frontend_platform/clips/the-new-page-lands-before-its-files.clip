@@ -1,0 +1,62 @@
+# Hand deploy to a bucket: the upload order
+writer frontend_platform-n1
+page frontend_platform/frontend_delivery_and_observability/frontend_delivery_and_observability.md
+stage 3.6 4 100
+T cells 2.3,2 grey "index→a1 a1.js _" side=100 tall=34 "bucket"
+U server 2.3,0.95 blue h=34 "deploy job" ""
+V user 2.3,3.35 purple h=34 "visitor" ""
+x text 2.3,4.05 ""
+y text 2.3,4.35 ""
+
+> The bucket holds the old page and its script, a1.js.
+quote A non-atomic `rsync --delete` over the live directory
+expect 1 T grey "a1.js"
+
+> rsync --delete uploads by hand: new index.html lands first, a1.js is gone.
+quote an old `index.html`
+send U T[0] "index→b2" blue
+then set T[0] "index→b2"
+paint T[0] blue
+then set T[1] ""
+
+> A visitor gets the new page. b2.js is still on its way: 404.
+example 404 the status for a file that is not there
+quote 30-90 seconds of the upload
+quote or a new one pointing at assets not yet written
+send U T[2] "b2.js" blue late
+send V T[0] "GET /" purple
+then send T[0] V "index→b2" blue
+then send V T[2] "b2.js?" purple
+then send T[2] V "404" red
+set x "404: the file is not there yet"
+set y "the upload takes 30 to 90 seconds"
+
+> Start again. Upload the new script first, and delete nothing.
+quote sync /assets with --cache-control immutable, NO --delete
+arrive U T[2]
+set T[0] "index→a1"
+paint T[0] grey
+set T[1] "a1.js"
+set x "before: 404 for the new page"
+set y ""
+then send U T[2] "b2.js" blue
+then set T[2] "b2.js"
+paint T[2] blue
+
+> A visitor now gets the old page, and its old script is still there.
+quote put index.html and build.json last
+send V T[0] "GET /" purple
+then send T[0] V "index→a1" grey
+then send V T[1] "a1.js?" purple
+then send T[1] V "a1.js" green
+
+> Put index.html last. The next visitor gets the new page and b2.js.
+quote put index.html and build.json last
+send U T[0] "index→b2" blue
+then set T[0] "index→b2"
+paint T[0] blue
+then send V T[0] "GET /" purple
+then send T[0] V "index→b2" blue
+then send V T[2] "b2.js?" purple
+then send T[2] V "b2.js" green
+set y "files first, index.html last: no gap"

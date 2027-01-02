@@ -1,0 +1,80 @@
+# Someone deletes the last rows of a hash chain. Does the check notice?
+writer fintech-n3
+page fintech/regulatory_reporting_and_audit_trails/regulatory_reporting_and_audit_trails.md
+stage 36 30 10
+example 1 2 3 4 5 row positions in a chain of five rows
+a cells 4,9 blue "1" side=28 tall=34
+b cells 11,9 blue "2" side=28 tall=34
+c cells 18,9 blue "3" side=28 tall=34
+d cells 25,9 blue "4" side=28 tall=34
+e cells 32,9 blue "5" side=28 tall=34
+link a b plain
+link b c plain
+link c d plain
+link d e plain
+al text 18,3 "audit rows: each holds the hash before it"
+v1 text 4,6 ""
+v2 text 11,6 ""
+v3 text 18,6 ""
+v4 text 25,6 ""
+v5 text 32,6 ""
+K lock 18,20 gold hidden h=30 beside "" ""
+kt text 18,23.5 ""
+s text 1.1,26 left ""
+l1 text 1.1,28.5 left "line: a row stores the previous row's hash"
+
+> Five audit rows. Each stores the hash of the row before it: a chain.
+quote It assigns a consecutive chain position under a row lock and hashes each row with the previous hash.
+set v1 "ok"
+set v2 "ok"
+set v3 "ok"
+set v4 "ok"
+set v5 "ok"
+paint a[0]+b[0]+c[0]+d[0]+e[0] green
+set l1 "line: a row stores the hash before it. green: ok"
+expect 5 a+b+c+d+e green
+
+> Someone deletes row 3. Row 4 points at a hash that is not there.
+quote A missing interior row breaks sequence and link checks at the next row.
+unlink b c
+unlink c d
+dim c
+set v3 "deleted"
+then paint d[0] red
+set v4 "broken"
+set s "the check fails at row 4: caught"
+
+> Start again. This time the last two rows, 4 and 5, are deleted.
+quote missing tail, compare a trusted checkpoint
+set s ""
+show c
+set v3 "ok"
+link b c plain
+link c d plain
+paint d[0] green
+set v4 "ok"
+then unlink c d
+unlink d e
+dim d+e
+set v4 "deleted"
+set v5 "deleted"
+
+> The check walks rows 1 to 3. Every link is right: it sees nothing wrong.
+quote All three columns are true for an untouched chain.
+send a b
+then send b c
+then set s "rows 1, 2, 3 are all ok: no alarm"
+
+> A checkpoint was kept elsewhere: the chain had row 5, with this hash.
+quote compare a trusted checkpoint's position and hash against the row at that position
+set s ""
+show K
+set kt "checkpoint: row 5, its hash"
+
+> The check asks for row 5 and finds none: the tail was cut off.
+quote missing tail, compare a trusted checkpoint
+send K e "row 5?" red
+then set v5 "missing"
+paint e[0] red
+set s "only the outside checkpoint shows the loss"
+expect 3 a+b+c green

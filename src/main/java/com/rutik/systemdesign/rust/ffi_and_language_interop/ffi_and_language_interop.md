@@ -881,6 +881,8 @@ so `p` dangles before the C call reads it. rustc's `dangling_pointers_from_tempo
 lint warns about this pattern. Keep the `CString` in a named variable that lives until the
 C call returns, then call `as_ptr()` on it.
 
+<!-- clip string-freed-before-the-c-call -->
+
 ### 10.5 Freeing with the wrong allocator
 
 A C caller freed a string from `counter_version` with `free()`. On Linux with glibc it
@@ -900,11 +902,14 @@ C's `_Bool` is only promised to be 0 or 1 if the C code is correct. 1.99.1 fixed
 in the zero-extension of FFI `bool` return values on x86_64, which shows how fragile this
 corner is.
 
+<!-- clip new-status-jumps-past-the-table -->
+
 ### 10.7 Calling `setenv` while C code reads the environment
 
 A service called `std::env::set_var` at runtime to change a C library's configuration while
-another thread inside the C library called `getenv`. glibc's environment is not
-thread-safe, and the process crashed in `getenv`. In edition 2024, `set_var` and
+another thread inside the C library called `getenv`, and the process crashed in `getenv`.
+The C standard and POSIX give no thread-safety promise, and some C libraries (older glibc,
+musl) can free memory that `getenv` is reading. In edition 2024, `set_var` and
 `remove_var` are `unsafe` `[ed2024]` for this reason. Set the environment before any
 thread starts, or pass configuration to the library through its API.
 
@@ -1093,10 +1098,12 @@ per user action and too slow for a call per pixel or per audio sample. For a hot
 or use the platform's own FFI.
 
 **Q: Why did `std::env::set_var` become `unsafe` in edition 2024?**
-**Short:** C code in the same process can read the environment with `getenv` at the same time, and the C environment is not thread-safe.
+**Short:** C code in the same process can read the environment with `getenv` at the same time, and C and POSIX promise no thread safety.
 
 Rust's own environment access takes a lock, but C libraries call `getenv` directly and do
-not take it. A concurrent `setenv` can free the string `getenv` is reading. Since nothing
+not take it. The C standard and POSIX give no thread-safety promise, and in some C
+libraries (older glibc, musl) a concurrent `setenv` can free memory that `getenv` is
+reading. Since nothing
 in Rust can see what C code does, the call needs the caller's promise that no other thread
 reads the environment. Set variables before spawning threads, or pass configuration
 through the C library's API.

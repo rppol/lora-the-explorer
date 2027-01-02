@@ -663,6 +663,8 @@ the shell is served from cache before the network is ever consulted; and `/app.j
 unhashed name, so the same URL must serve different bytes over time — the one case where
 cache-first is guaranteed wrong.
 
+<!-- clip the-cached-shell-never-asks-again -->
+
 ```js
 // FIX: version the cache, network-first the navigation, cache-first only hashed URLs.
 const V = "shell-2026-09-03-b41f";

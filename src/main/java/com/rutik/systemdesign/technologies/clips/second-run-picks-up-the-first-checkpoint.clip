@@ -1,0 +1,64 @@
+# Why does a new training run start where an old one stopped?
+writer technologies-n1
+page technologies/ray_distributed_computing/ray_distributed_computing.md
+stage 36 36 10
+A server 6,5 blue h=34
+at text 6,7.6 "run A"
+an text 6,11 "name: run"
+B server 30,5 orange hidden h=34
+bt text 30,7.6 hidden "run B"
+bn text 30,11 hidden "name: run"
+D database 18,17 grey h=40
+dt text 18,20.3 "storage_path/run"
+c1 cells 5,24 blue hidden "step_1000" side=84 tall=24
+c2 cells 5,27 blue hidden "step_2000" side=84 tall=24
+k cells 5,27 blue hidden "step_2000" side=84 tall=24
+s text 29,19 hidden "step 0"
+sa text 8,13 ""
+o text 18,31 ""
+p text 18,34 ""
+example 0 1000 2000 the training steps of this drawing
+
+> Run A trains and saves checkpoints under the storage path and its name.
+quote two experiments both use `name="run"` with the same
+show c1 from A
+then show c2 from A
+then set sa "done at step 2000"
+expect 2 c1+c2 blue
+
+> Run B starts later with new settings, but nobody changed the name.
+quote the second silently resumes the first's checkpoint
+show B+bt+bn
+
+> B looks in the same folder and finds a checkpoint there.
+quote storage_path`; the second silently resumes
+send B D "my folder?" orange
+then send D B "step_2000" blue
+then show s
+set s "step 2000"
+
+> So B starts with the weights of A at step 2000. No error tells you.
+quote silently resumes the first's checkpoint
+show k
+then move k 31,16
+then paint B red
+set s "starts at step 2000"
+set o "new run, old weights, no error"
+
+> Start again. Give every run a name of its own.
+quote FIX: a unique `name` per run
+hide s
+set o ""
+hide k
+paint B orange
+set bn "name: run-b"
+set dt "storage_path"
+
+> B looks for run-b, finds nothing and starts at step 0.
+quote a unique `name` per run
+send B D "run-b?" orange
+then send D B "empty" grey
+then show s
+set s "starts at step 0"
+set o "one name per run, or the old one is resumed"
+expect 2 c1+c2 blue

@@ -806,17 +806,19 @@ database.
 
 ## 10. Common Pitfalls
 
-### The unclosed `rows` that leaked 25 connections in 90 seconds
+### The unclosed `rows` that leaked 25 connections in under a minute
 
 Read all result sets to EOF or call `Rows.Close`. A cancellable query context can also
 close the rows. If you scan into `RawBytes` and stop early, call `Close` even after cancellation.
 
 An orders service had one handler with an early `return` inside a `rows.Next()` loop, on a
-validation branch that fired for roughly 1 in 400 rows. Each hit permanently removed one
+validation branch that fired for roughly 1 in 400 requests. Each hit permanently removed one
 connection from a 25-connection pool. At 180 requests/second the pool was empty in
-90 seconds, every subsequent query blocked in the pool queue until its 3-second context
+about 55 seconds, every subsequent query blocked in the pool queue until its 3-second context
 deadline, and the service returned 504 for everything — including endpoints that never
 touched that table. It looked exactly like a database outage, and the database was idle.
+
+<!-- clip an-early-return-keeps-the-connection-out -->
 
 ```go
 // BROKEN
@@ -905,6 +907,8 @@ against a database in the same AZ. p50 latency was 11 ms and p99 was 34 ms for a
 database executed in 1.2 ms. `db.Stats().MaxIdleClosed` was incrementing 4,000 times a
 minute, which is the tell. Setting `SetMaxIdleConns(50)` to match `MaxOpenConns` took p99 to
 6 ms with no other change.
+
+<!-- clip only-two-connections-stay-after-a-burst -->
 
 ### `defer tx.Rollback()` written as if it were an error
 
@@ -1024,7 +1028,7 @@ closes it implicitly, which is why the bug hides: the happy path works. An early
 `break` or an early `return` inside the loop does not, so a validation branch that fires
 rarely bleeds one connection per occurrence. A cancellable query context can also close the rows. If you stop after scanning into
 `RawBytes`, call `Close` even after cancellation. With `MaxOpenConns(25)`, no context, and a branch hit once
-in 400 rows at 180 requests per second, the pool is empty in about 90 seconds and every
+in 400 requests at 180 requests per second, the pool is empty in about 55 seconds and every
 query in the process then blocks until its context deadline. The diagnostic signature is
 `db.Stats().InUse` pinned at the maximum while the database reports almost no active
 queries. Always `defer rows.Close()` on the line after the error check, and enable
@@ -1040,6 +1044,8 @@ the database or renders it to a user as complete. This is worse than an error be
 silent and it propagates. `rows.Err()` returns the first error that ended the iteration, or
 nil if the set was genuinely exhausted, and it is a two-line check.
 `rowserrcheck` in `golangci-lint` enforces it repo-wide.
+
+<!-- clip a-broken-read-looks-like-the-end -->
 
 **Q: What is the default value of `SetMaxOpenConns` and why is that dangerous?**
 **Short:** The default is 0, which means unlimited — a Go service under load will open connections until the database itself starts refusing them.

@@ -1,0 +1,57 @@
+# You paid at the bank: why is your cart empty?
+writer react-n2
+page react/case_studies/design_a_checkout_and_payment_flow.md
+stage 36 36 10
+B server 28,6.5 h=40
+Bt text 28,2 "bank"
+U cells 8,18 blue "browser" side=100 tall=30
+k cells 8,23 gold "cookie" side=70 tall=24
+kt text 8,26 "cart cookie, Lax"
+S server 28,18 h=40
+St text 33.5,18 "shop"
+P cells 28,26 grey "_" side=130 tall=30
+Pt text 28,29.3 "return page"
+r1 text 1.1,32 left ""
+lg text 1.1,34.5 left "gold: the cookie, red: held back or missing"
+example 3 the security step at the bank
+
+> You leave the shop for your bank. Your browser keeps the cart cookie.
+quote The return is a cross-site navigation from the bank's origin to yours.
+send U B "pay"
+expect 1 k gold
+
+> You approve the payment. The money is taken.
+quote after the payment had authorized
+send B S "authorized" green
+then set r1 "the bank has taken the money"
+
+> The bank sends you back with a POST from its own site. Lax holds the cookie.
+quote Lax does not send cookies on a cross-site POST.
+send B U "go back"
+then send U S "POST" red
+then paint k red
+set r1 "the cookie stays in the browser"
+
+> The shop sees no cart cookie, so it shows an empty basket. You have paid.
+quote so the return page loaded with no cart cookie
+send S P "no cart" red
+then set P[0] "empty-cart"
+paint P[0] red
+expect 1 P red
+
+> Start again with a GET return. Lax allows that, so the cookie goes along.
+quote A session cookie set `SameSite=Lax` *is* sent on a top-level GET navigation
+set r1 ""
+set P[0] ""
+paint P[0] grey
+paint k gold
+then send B U "go back"
+then send U S "GET + cookie" gold
+
+> The shop reads the cookie from the request and shows your paid order.
+quote insist on a GET return from the provider
+send S P "cart found" green
+then set P[0] "your-order"
+paint P[0] green
+set r1 "GET return: cookie sent, order shown"
+expect 1 P green

@@ -1,0 +1,60 @@
+# The widget is hidden: why can the user still read the numbers?
+writer react-n2
+page react/case_studies/design_a_dashboard_with_server_components.md
+stage 36 36 10
+h1 text 1.1,1.7 left "server"
+D cells 7,5 blue "margins" side=90 tall=30
+V cells 27,5 grey "fetch" side=90 tall=30
+Vt text 27,2 "server parent"
+h2 text 1.1,27 left "browser of a user without the finance role"
+H cells 10,19 grey "_" side=130 tall=34
+Ht text 10,23 "page source"
+W cells 28,19 grey "_" side=100 tall=34
+Wt text 28,23 "widget"
+r1 text 1.1,30 left ""
+r2 text 1.1,32 left ""
+lg text 1.1,34.5 left "blue: the margin numbers, red: exposed"
+example 28800 users without the role
+quote 28,800 users without the finance role
+
+> A server component fetches the margins and passes them to a Client Component.
+quote were fetched by a server parent and passed as props to a Client Component
+send V D "query"
+then send D V "rows" blue
+
+> The props travel to the browser, inside the page that the server sends.
+quote props crossing that boundary are serialised into the RSC payload whether the component renders them or not
+send V H "props"
+then set H[0] "margins"
+paint H[0] blue
+expect 1 H blue
+
+> The widget checks the role in the browser. No finance role, so nothing shows.
+quote // BROKEN: the check is a client-side conditional render.
+send H W "props"
+then set W[0] "hidden"
+paint W[0] grey
+
+> Yet the numbers sit in the page source. View source, and you can read them.
+quote readable with view-source by any of the 28,800 users without the finance role
+paint H[0] red
+set r1 "hidden on screen, readable in view-source"
+expect 1 H red
+
+> Start again. Now the role is checked on the server, right at the fetch.
+quote // FIX: the check is where the fetch is, and there is no fetch without it.
+set r1 ""
+set H[0] ""
+paint H[0] grey
+set W[0] ""
+then set V[0] "role?"
+paint V[0] gold
+
+> No role, so the query never runs, and no number can cross to the browser.
+quote there is no fetch without it
+set V[0] "no-role"
+paint V[0] red
+send V D "query" lost
+then send V H "no data"
+set r1 "not fetched, so not in the page"
+expect 1 H grey

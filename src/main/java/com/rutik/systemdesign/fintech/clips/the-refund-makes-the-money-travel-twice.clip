@@ -1,0 +1,70 @@
+# Nothing was in stock. Why is the shopper still waiting for $100?
+writer fintech-n1
+page fintech/card_payments_lifecycle/card_payments_lifecycle.md
+stage 36 36 10
+example 100 an order of $100
+example 1 2 the count of transactions that the shop pays for
+B bank 6,5.6 blue h=30 beside "" ""
+S storefront 30,5.6 purple h=30 beside "" ""
+W database 12,20 gold h=28 beside "" ""
+bt text 6,2.4 "shopper's bank"
+st text 30,2.4 "shop"
+wt text 12,23 "stock"
+bm text 6,9.4 "account"
+sm text 30,15 "paid to shop"
+m cells 6,12 blue "$100" side=62 tall=24
+d text 18,14.8 ""
+ft text 1.1,26 left "payments that clear:"
+f1 cells 24,26 orange hidden "capture" side=60 tall=22
+f2 cells 31,26 orange hidden "refund" side=60 tall=22
+s text 1.1,30.4 left ""
+l1 text 1.1,33 left "blue: the shopper's money, free to use"
+l2 text 1.1,35 left ""
+
+> A shopper orders for $100. The shop captures at checkout. No money moves yet.
+quote A store that
+send S B "capture $100"
+
+> That night the capture clears, and $100 moves from the shopper to the shop.
+quote A store that captures at checkout
+quote Every capture creates an obligation that clearing
+move m 30,12
+then paint m[0] purple
+then show f1
+
+> Only then does the shop check the stock. There is none.
+quote captures at checkout and refunds failed orders
+send S W "in stock?"
+then send W S "no" red
+
+> The money has cleared. Only a refund is left: a second transaction.
+quote After clearing, the only way back is a refund, which is a new credit transaction
+send S B "refund $100"
+then show f2
+then move m 18,12
+
+> The refund takes days to reach the shopper, who waits all that time.
+quote its own delay before the cardholder sees the money
+set d "days pass"
+then move m 6,12
+then paint m[0] blue
+then set s "no goods, 2 transactions paid, days of waiting"
+expect 2 f1+f2 orange
+
+> Start again. This time checkout only authorizes: $100 is held, not moved.
+quote Before capture, cancel with a reversal: the hold drops and no clearing record
+set s ""
+set d ""
+hide f1+f2
+then send S B "authorize $100"
+then paint m[0] orange
+set l2 "orange: held for the shop, still in the account"
+
+> Stock fails again. The shop sends a reversal, and the hold drops.
+quote cancel with a reversal: the hold drops
+send S W "in stock?"
+then send W S "no" red
+then send S B "reversal" green
+then paint m[0] blue
+then set s "nothing cleared, no refund to wait for"
+expect 1 m blue "$100"

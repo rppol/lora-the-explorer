@@ -1,0 +1,89 @@
+# One task runs for 4 hours. How does salt split one hot key?
+writer technologies-n2
+page technologies/apache_spark/apache_spark.md
+stage 36 38 10
+h text 18,2 "rows by user"
+u1 cells 4,6 blue "bob" side=52 tall=24
+u2 cells 18,6 red "bot bot bot bot bot bot" side=30 tall=24
+u3 cells 32,6 teal "ann" side=52 tall=24
+t1 server 6,17 grey h=32
+t2 server 18,17 grey h=32
+t3 server 30,17 grey h=32
+m1 text 6,20 "task 1"
+m2 text 18,20 "task 2"
+m3 text 30,20 "task 3"
+c1 value 6,23 grey "rows: 0"
+c2 value 18,23 grey "rows: 0"
+c3 value 30,23 grey "rows: 0"
+k1 cells 6,25.6 red hidden "2" side=28 tall=20
+k2 cells 18,25.6 red hidden "2" side=28 tall=20
+k3 cells 30,25.6 red hidden "2" side=28 tall=20
+R server 18,31 purple hidden h=32
+rt text 18,34 hidden "second step: join"
+o text 18,36.5 ""
+example 0 1 2 3 4 6 the row counts of this drawing, chosen here
+
+> Here the job cannot combine rows early, so one task gets all rows of one user.
+quote A load-testing bot used one user ID for 2 billion events
+send u1 t1 "bob" blue
+send u2 t2 "bot" red
+send u3 t3 "ann" teal
+then set c1 "rows: 1"
+set c2 "rows: 6"
+set c3 "rows: 1"
+
+> The small tasks finish. Task 2 runs on alone, for 4 hours in the real job.
+quote The last task runs for 4 hours and spills 600 GB.
+set m1 "task 1: done"
+set m3 "task 3: done"
+paint t1+t3 green
+then paint t2 red
+set m2 "task 2: still running"
+
+> Start again. Give each bot row a random salt number, here 0, 1 or 2.
+quote by `(user_id, salt)` with a random salt of 0 to 31
+hide u1+u3
+paint t1+t2+t3 grey
+set c1+c2+c3 "rows: 0"
+set m1 "task 1"
+set m2 "task 2"
+set m3 "task 3"
+math 6 / 3 = 2
+then set u2[0] "bot0"
+set u2[1] "bot1"
+set u2[2] "bot2"
+set u2[3] "bot0"
+set u2[4] "bot1"
+set u2[5] "bot2"
+
+> Now the key is user plus salt, so the bot's rows spread over three tasks.
+quote by `(user_id, salt)`
+send u2 t1 "bot0" red
+send u2 t2 "bot1" red
+send u2 t3 "bot2" red
+then hide u2
+set c1 "rows: 2"
+set c2 "rows: 2"
+set c3 "rows: 2"
+
+> Each task works on its own part of the bot.
+quote the job aggregates in two steps
+set m1 "bot0: 2"
+set m2 "bot1: 2"
+set m3 "bot2: 2"
+paint t1+t2+t3 green
+
+> A second step groups by user only and joins the three part results: 6.
+quote then by `user_id`
+quote The stage now finishes in 7 minutes
+quote Bot traffic is filtered before the aggregation
+math 2 + 2 + 2 = 6
+show R+rt
+then show k1+k2+k3
+then move k1 15,31
+move k2 18,31
+move k3 21,31
+then hide k1+k2+k3
+then set rt "bot: 6"
+set o "on the page: bot filtered, hot users salted: 7 min"
+expect 1 R purple

@@ -1,0 +1,67 @@
+# Streaming text: a letter cut between two chunks
+writer frontend_platform-n2
+page frontend_platform/http_in_the_browser_and_fetch/http_in_the_browser_and_fetch.md
+stage 3.6 4 100
+N cells 2.3,1.1 grey "63 61 66 C3 A9" side=52 tall=34 "the bytes of café: é takes two"
+H cells 2.3,2.6 grey "_" side=70 tall=34 "decoder holds"
+T cells 2.3,3.6 grey "_ _ _ _ _" side=46 tall=34 "text on screen"
+c1 value 1.2,1.75 blue hidden "63 61 66 C3"
+c2 value 3.5,1.75 purple hidden "A9"
+h value 2.3,2.6 gold hidden "C3"
+x text 2.3,4.15 ""
+
+> The word café arrives as bytes. The network cuts inside the é.
+quote a UTF-8 character can split across two
+example 63 61 66 C3 A9 the UTF-8 bytes of the word café
+paint N[0..3] blue
+paint N[4] purple
+show c1+c2
+
+> Decode each chunk alone: half an é is not a letter. It becomes a sign.
+quote decoding each `Uint8Array` independently produces a replacement
+move c1 2.3,2.6
+then set T[0] "c"
+set T[1] "a"
+set T[2] "f"
+set T[3] "�"
+paint T[3] red
+then hide c1
+
+> The second half is alone too, so it also becomes a sign.
+quote produces a replacement
+move c2 2.3,2.6
+then set T[4] "�"
+paint T[4] red
+then hide c2
+set x "é is lost: two signs"
+
+> Start again with a stream decoder, TextDecoderStream.
+quote The stream decoder holds the partial sequence across reads.
+set T[0] ""
+set T[1] ""
+set T[2] ""
+set T[3] ""
+set T[4] ""
+paint T grey
+set x "before: two signs"
+move c1 1.2,1.75
+then show c1
+move c2 3.5,1.75
+then show c2
+
+> It gives out c, a, f and holds the lone C3 until more bytes come.
+quote The stream decoder holds the partial sequence across reads.
+move c1 2.3,2.6
+then set T[0] "c"
+set T[1] "a"
+set T[2] "f"
+then hide c1
+show h
+
+> A9 arrives. C3 and A9 join, and é comes out whole.
+quote The stream decoder holds the partial sequence across reads.
+move c2 2.3,2.6
+then hide c2+h
+then set T[3] "é"
+paint T[3] green
+set x "before: two signs, now: é"

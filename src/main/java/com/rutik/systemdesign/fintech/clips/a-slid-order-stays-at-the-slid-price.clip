@@ -1,0 +1,49 @@
+# A post-only buy is moved down to rest. What if the price then runs away?
+writer fintech-n5
+page fintech/market_microstructure_and_order_types/market_microstructure_and_order_types.md
+stage 36 36 10
+example 100.01 100.02 100.05 100.10 the prices of this drawing, as ticks of 0.01 in the code of the page
+h1 text 10,2 "best ask (seller)"
+h2 text 27,2 "my post-only buy"
+ask value 10,18 red "100.02"
+o value 27,11 gold hidden "buy 100.05"
+want text 27,8.4 ""
+s text 1.1,27 left ""
+s2 text 1.1,29.4 left ""
+l1 text 1.1,32 left "post-only: rest in the book, never take"
+l2 text 1.1,34.4 left "higher on screen = higher price"
+
+> A post-only buy at up to 100.05 arrives. A seller already offers 100.02.
+quote A post-only buy that would cross the best ask must not take liquidity.
+show o
+set want "my limit: 100.05"
+expect 1 o gold
+
+> It would trade at once. This venue moves it to one tick below the ask: 100.01.
+quote slides it to one tick below the best ask
+move o 27,20.5
+set o "buy 100.01"
+then set s "it rests and waits"
+expect 1 o gold "buy 100.01"
+
+> The price runs up. The best ask moves to 100.10.
+quote the best ask then moves away
+move ask 10,5
+set ask "100.10"
+set s ""
+expect 1 ask red "100.10"
+
+> The buy stays at 100.01, far below, though the trader was willing to pay 100.05.
+quote the order rests at a price the trader never chose.
+set s "left behind: 100.01, not 100.05"
+paint o orange
+expect 1 o orange "buy 100.01"
+
+> Some venues reprice it when the ask moves, up to the original limit, 100.05.
+quote slide reprice the order again, up to its original limit, when the ask moves
+paint o gold
+move o 27,11
+set o "buy 100.05"
+then set s "repriced to 100.05, still under the ask of 100.10"
+set s2 "a venue without this leaves it at 100.01"
+expect 1 o gold "buy 100.05"

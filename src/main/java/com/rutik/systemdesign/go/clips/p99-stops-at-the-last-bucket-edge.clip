@@ -1,0 +1,64 @@
+# Calls now take 40 s. Why does the p99 on the dashboard stop at 10 s?
+writer go-n2
+page go/observability_and_opentelemetry/observability_and_opentelemetry.md
+stage 3.6 34 10
+example 0.3 300 the 300 ms p99 of the page, also shown in seconds
+example 1 2 3 4 5 6 bucket edges and box counts of this drawing
+G gear 2.25,5 blue h=34 "payment calls" ""
+B cells 2.25,16 grey "_ _ _ _" side=70 tall=44
+e0 text 0.91,21.4 "up to 0.3 s"
+e1 text 1.8,21.4 "up to 1 s"
+e2 text 2.69,21.4 "up to 10 s"
+e3 text 3.58,21.4 "over 10 s"
+m mark B[0] gold "p99"
+v text 2.25,23.6 "p99 shown: 0.3 s"
+al text 2.25,26 "alert: p99 above 15 s (quiet)"
+r text 0.65,30 left ""
+l1 text 0.65,32.4 left "teal: fast calls. Orange: slow. Red: 40 s"
+
+> A histogram only counts calls per box. p99 was 300 ms, and the top edge 10 s.
+quote boundaries ending at 10 seconds, chosen when p99
+send G B[0] "300 ms" teal
+then paint B[0] teal
+expect 1 B teal
+
+> The provider slows down. Calls land in higher boxes, and the p99 climbs.
+quote A downstream provider degraded
+send G B[2] "slower" orange
+then paint B[2] orange
+then move m B[2]
+set v "p99 shown: up to 10 s"
+
+> Now calls take 40 s. Every one falls in the last box, which has no top edge.
+quote every one of them landed in the `+Inf` bucket
+send G B[3] "40 s" red
+then paint B[3] red
+then send G B[3] "40 s" red
+expect 1 B red
+
+> The box keeps no times. So the p99 can only give the last edge: 10 s.
+quote the computed p99 pinned at exactly **10 seconds and
+move m B[3]
+then move m B[2]
+set v "p99 shown: 10 s. Real: 40 s"
+
+> The alert waits for more than 15 s, so it never fires. Customers report it.
+quote the alert on "p99 above 15 seconds"
+quote true impact was only discovered from customer reports
+set al "10 s is under 15 s: the alert stays quiet"
+
+> One fix: an exponential histogram. Its boxes widen their range to fit the data.
+quote Switching that instrument to `AggregationBase2ExponentialHistogram{MaxSize: 160, MaxScale: 20}`
+quote made the range self-adapting
+set e3 "around 40 s"
+paint B[3] grey
+set r "no fixed top edge any more"
+then send G B[3] "40 s" red
+then paint B[3] red
+
+> The p99 moves to 40 s, above 15 s, and the alert fires.
+quote real latencies moved to 40 seconds
+move m B[3]
+set v "p99 shown: 40 s"
+set al "40 s is above 15 s: the alert fires"
+paint al red

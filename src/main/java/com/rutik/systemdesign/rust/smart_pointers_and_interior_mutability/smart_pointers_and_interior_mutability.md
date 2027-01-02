@@ -670,6 +670,8 @@ subscribed another handler while an event was being delivered. `emit` was still 
 "RefCell already borrowed". It passed tests because no test subscribed from inside a handler.
 The fix is to collect what you need, drop the guard, then call out:
 
+<!-- clip handler-subscribes-while-the-list-is-borrowed -->
+
 ```rust
 use std::cell::RefCell;
 use std::rc::Rc;

@@ -1,0 +1,65 @@
+# The token is valid. Why does the API say invalid issuer?
+writer technologies-n1
+page technologies/keycloak_identity_and_access_management/keycloak_identity_and_access_management.md
+stage 36 37 10
+K server 18,5.5 purple h=34
+kt text 18,8 "Keycloak"
+kh text 18,1.5 "no hostname set"
+B user 4.5,16 blue h=30
+bt text 4.5,18.4 "browser"
+J gear 31.5,16 teal h=30
+jt text 31.5,18.4 "backend job"
+A server 18,27 orange h=34
+at text 18,29.5 "API"
+w text 18,31.3 "expects: login.example.com"
+t1 value 8.4,21.5 blue hidden "iss: login.example.com"
+t2 value 27.6,21.5 teal hidden "iss: keycloak.iam.svc"
+o text 18,34 ""
+l text 18,36 "iss: the issuer name written into a token"
+example 1 2 the two ways into Keycloak
+
+> A browser logs in by the public name. Keycloak writes that name in the token.
+quote browser traffic got `https://login.example.com/realms/acme`
+send B K "public name" blue
+then show t1 from K
+
+> The API expects this name as the issuer, so it accepts the token.
+quote Tokens work from the browser
+move t1 8.4,25
+then paint t1 green
+then set o "browser: accepted"
+expect 1 t1 green
+
+> A backend job calls Keycloak by its internal name. The token takes that name.
+quote internal traffic got `http://keycloak.iam.svc:8080/realms/acme` in `iss`
+set o ""
+hide t1
+then send J K "internal name" teal
+then show t2 from K
+
+> Same Keycloak, but another issuer name. The API refuses the token.
+quote gets tokens that every API rejects with "invalid issuer"
+move t2 27.6,25
+then paint t2 red
+then send A J "invalid issuer" red
+then set o "job: refused"
+expect 1 t2 red
+
+> Fix: set the hostname option. The issuer no longer follows the request.
+quote `hostname=https://login.example.com` fixes the issuer for every request
+set o ""
+hide t2
+set kh "hostname = login.example.com"
+paint K green
+set t2 "iss: login.example.com"
+
+> The job asks again. Its token has the public name, and the API accepts it.
+quote Internal callers now reach
+send J K "log in" teal
+then paint t2 teal
+move t2 27.6,21.5
+then show t2 from K
+then move t2 27.6,25
+then paint t2 green
+then set o "fixed hostname: one issuer on both paths"
+expect 1 t2 green

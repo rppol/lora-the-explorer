@@ -1,0 +1,53 @@
+# A 28-day window hides a fix for weeks
+writer frontend_platform-n2
+page frontend_platform/web_performance_and_core_web_vitals/web_performance_and_core_web_vitals.md
+stage 3.6 3.6 100
+D cells 2.3,1.5 red "_ _ _ _ _ _ _|_ _ _ _ _ _ _|_ _ _ _ _ _ _|_ _ _ _ _ _ _" side=30 tall=28 "the field window: 28 days"
+m text 2.3,2.9 "p75 in the window: over 2.5 s"
+o text 2.3,3.3 ""
+x text 2.3,3.75 ""
+
+> The field figure covers the last 28 days of visits. All of them were slow.
+quote 28-day CrUX window is below 2.5 seconds
+expect 28 D red
+
+> You ship a fix. One new fast day comes in, and one old day leaves.
+quote the 28-day window means your own RUM is the only
+example 1 1 the first day after the fix
+paint D[3,6] green
+set o "your own RUM, day 1: fast"
+
+> After 8 days, 8 days are fast and 20 still slow. The p75 reads slow.
+quote eight days after a deploy
+paint D[3,5] green
+then paint D[3,4] green
+then paint D[3,3] green
+then paint D[3,2] green
+then paint D[3,1] green
+then paint D[3,0] green
+then paint D[2,6] green
+math 28 - 8 = 20
+expect 8 D green
+expect 20 D red
+
+> Teams conclude that the fix did nothing, and revert it. Too early.
+quote nothing" eight days after a deploy and revert it
+set x "do not revert on this number"
+paint m red
+
+> Wait: after 28 days only new visits are left, and the p75 is under 2.5 s.
+quote a deploy takes four
+quote is below 2.5 seconds
+set x ""
+paint D[2,0]+D[2,1]+D[2,2]+D[2,3]+D[2,4]+D[2,5] green
+then paint D[1,0]+D[1,1]+D[1,2]+D[1,3]+D[1,4]+D[1,5]+D[1,6] green
+then paint D[0,0]+D[0,1]+D[0,2]+D[0,3]+D[0,4]+D[0,5]+D[0,6] green
+then set m "p75 in the window: under 2.5 s"
+paint m green
+expect 28 D green
+
+> Your own measurements showed it on the first day.
+quote your own RUM is the only
+example 1 1 the first day after the fix
+set o "your own RUM showed it on day 1"
+set x "read RUM for a same-day answer"

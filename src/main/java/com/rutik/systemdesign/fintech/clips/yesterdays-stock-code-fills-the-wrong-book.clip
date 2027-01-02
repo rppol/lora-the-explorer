@@ -1,0 +1,80 @@
+# The stock map was saved on Monday. Why do orders land in the wrong book?
+writer fintech-n5
+page fintech/market_data_feeds_and_multicast/market_data_feeds_and_multicast.md
+stage 36 32 10
+example 7 the stock locate code of this drawing
+X server 6,4.5 blue h=28 beside "" ""
+xt text 6,1.4 "exchange"
+xm text 6,8 "today: 7 = AAA"
+mt text 22,2.4 "saved map file"
+M cells 22,5 grey "_" side=92 tall=24
+d value 6,4.5 gold hidden "7 = AAA"
+o value 6,4.5 blue hidden "order 7"
+at text 9,14 "AAA book"
+bt text 27,14 "BBB book"
+A cells 9,19 grey "_" side=140 tall=70
+B cells 27,19 grey "_" side=140 tall=70
+s text 1.1,25.6 left ""
+s2 text 1.1,28 left ""
+l1 text 1.1,30.6 left "in this example: code 7, stocks AAA and BBB"
+
+> Feed messages name a stock by a number. Monday: 7 means AAA. The map is saved.
+quote A firm cached the ITCH stock locate to symbol map in a file and reused it the next morning.
+show d
+then move d 22,5
+then hide d
+set M[0] "7 = AAA"
+paint M[0] gold
+expect 1 M gold "7 = AAA"
+
+> Tuesday the exchange hands out the numbers again. Now 7 means BBB.
+quote assigns locate codes each day, starting at 1, with no promise that a code maps to the same symbol
+set xm "today: 7 = BBB"
+expect 1 M gold "7 = AAA"
+
+> An order for BBB arrives. The message is filed by its number, 7, alone.
+quote ITCH also identifies an instrument by a stock locate code
+show o
+then move o 19,8.6
+set s "sent for BBB, code 7"
+expect 1 o blue
+
+> The old map says 7 is AAA. The BBB order goes into the book of AAA.
+quote Orders for one stock landed in another stock's book
+move o 9,12
+then hide o
+set A[0] "order 7 (BBB)"
+paint A[0] red
+paint M[0] red
+set s "a BBB order sits in the AAA book"
+expect 1 A red
+
+> Start again. Each day the exchange first sends its directory: number and stock.
+quote Build the map from the day's Stock Directory messages only.
+set s ""
+set A[0] ""
+paint A[0] grey
+set M[0] ""
+paint M[0] grey
+set mt "map built today"
+move d 6,4.5
+set d "7 = BBB"
+move o 6,4.5
+paint o blue
+then show d
+then move d 22,5
+then hide d
+set M[0] "7 = BBB"
+paint M[0] green
+expect 1 M green "7 = BBB"
+
+> The same order with 7 now goes into the book of BBB.
+quote index an array by it, and rebuild the array every day from the Stock Directory messages
+show o
+then move o 19,8.6
+then move o 27,12
+then hide o
+set B[0] "order 7 (BBB)"
+paint B[0] green
+set s "built from today: right book. Saved file: wrong"
+expect 1 B green

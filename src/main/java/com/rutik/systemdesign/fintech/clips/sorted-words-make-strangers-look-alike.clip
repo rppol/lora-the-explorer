@@ -1,0 +1,80 @@
+# Sorting name words fixes order. Why do two strangers now score 0.906?
+writer fintech-n2
+page fintech/kyc_aml_and_sanctions_screening/kyc_aml_and_sanctions_screening.md
+stage 36 38 10
+example 1.000 0.906 scores of the page's Java code
+h text 1.1,2 left "same person, two spellings"
+a1 cells 6,6 blue "LOPEZ," side=72 tall=22
+a2 cells 15,6 blue "Jose" side=72 tall=22
+a3 cells 24,6 blue "Maria" side=72 tall=22
+b1 cells 6,10 purple "Jose" side=72 tall=22
+b2 cells 15,10 purple "Maria" side=72 tall=22
+b3 cells 24,10 purple "Lopez" side=72 tall=22
+r text 1.1,18 left ""
+s1 text 6,14 hidden "iva = iva"
+s2 text 15,14 hidden "pet = pet"
+s text 1.1,25 left ""
+l1 text 1.1,29 left ""
+
+> One list says LOPEZ, Jose Maria. The payment says Jose Maria Lopez.
+quote LOPEZ, Jose Maria
+
+> The matcher lowercases both and sorts the words into a fixed order.
+quote A practical matcher normalizes first
+set a1[0] "lopez"
+set a2[0] "jose"
+set a3[0] "maria"
+set b1[0] "jose"
+set b2[0] "maria"
+set b3[0] "lopez"
+then move a2 6,6
+move a1 15,6
+then move b3 15,10
+move b2 24,10
+then set r "both read: jose lopez maria"
+
+> Now the two lines are equal. Score 1.000: the sort did its job.
+quote Normalization alone fixes the accents, the order and the comma.
+paint a1[0]+a2[0]+a3[0]+b1[0]+b2[0]+b3[0] green
+then set r "score 1.000: a true hit"
+expect 6 a1+a2+a3+b1+b2+b3 green
+
+> Start again with two different people: Ivan Petrov and Petra Ivanova.
+quote "Ivan Petrov" and "Petra Ivanova"
+set h "two different people"
+set r ""
+paint a1[0]+a2[0] blue
+paint b1[0]+b2[0] purple
+hide a3+b3
+move a1 6,6
+move a2 15,6
+move b1 6,10
+move b2 15,10
+set a1[0] "Ivan"
+set a2[0] "Petrov"
+set b1[0] "Petra"
+set b2[0] "Ivanova"
+
+> Same steps: lowercase, sort. Petra Ivanova flips to ivanova petra.
+quote Token sorting also creates false positives
+set a1[0] "ivan"
+set a2[0] "petrov"
+set b1[0] "petra"
+set b2[0] "ivanova"
+then move b2 6,10
+move b1 15,10
+
+> Now ivan sits over ivanova and petrov over petra. The starts match.
+quote both sort to tokens that start "iva" and "pet"
+paint a1[0]+b2[0] gold
+then show s1
+paint a2[0]+b1[0] gold
+then show s2
+expect 4 a1+a2+b1+b2 gold
+
+> The score is 0.906, a false hit. A birth date or country can clear it.
+quote Ivan Petrov" and "Petra Ivanova" score 0.906
+quote Production matchers add more inputs to cut false
+set r "score 0.906: strangers flagged"
+set s "gold: same first letters in the same place"
+then set l1 "add date of birth or country to clear it"

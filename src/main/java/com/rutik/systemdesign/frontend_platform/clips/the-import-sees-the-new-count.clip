@@ -1,0 +1,45 @@
+# ESM import and CommonJS copy of one count
+writer frontend_platform-n2
+page frontend_platform/javascript_language_semantics/javascript_language_semantics.md
+stage 3.6 3.7 100
+S cells 2.3,0.95 gold "0" side=80 tall=38 "count in counter.js"
+C cells 1.2,2.4 grey "_" side=80 tall=38 "CommonJS copy"
+E cells 3.4,2.4 grey "_" side=80 tall=38 "ESM import"
+r cells 2.3,3.4 grey "_ _" side=90 tall=34 "what each file logs"
+x text 2.3,3.95 ""
+
+> CommonJS copies the value at require time. This file now owns a 0.
+quote CommonJS copies the value at `require` time
+send S C "0" blue
+then set C[0] "0"
+paint C[0] blue
+
+> An ESM import is a view of the exporter's variable, not a copy.
+quote an ESM import is a read-only *view* onto the exporter's binding
+link E S purple
+set E[0] "view"
+paint E[0] purple
+
+> bump() adds one to the count in counter.js.
+quote export const bump = () => { count++; };
+set x "bump()"
+then set S[0] "1"
+
+> The CommonJS file logs its own copy: still 0.
+quote so its translation of the first example logs `0`
+set x ""
+send C r[0] "0" blue
+then set r[0] "0"
+paint r[0] red
+
+> The ESM file looks through its view at the variable: 1.
+quote // 1 — a LIVE binding, not a copy
+send S E "1" gold
+then send E r[1] "1" purple
+then set r[1] "1"
+paint r[1] green
+
+> The view is read-only: count = 5 in the importer throws.
+quote count = 5 in app.js throws
+send E S "5" red lost
+then set x "count = 5: TypeError"

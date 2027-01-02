@@ -1111,6 +1111,8 @@ of them landed in the `+Inf` bucket, so the computed p99 pinned at exactly **10 
 stopped moving**. The dashboard looked bad but stable, the alert on "p99 above 15 seconds"
 never fired, and the true impact was only discovered from customer reports.
 
+<!-- clip p99-stops-at-the-last-bucket-edge -->
+
 Switching that instrument to `AggregationBase2ExponentialHistogram{MaxSize: 160, MaxScale: 20}`
 via a `View` made the range self-adapting. If the backend requires explicit buckets, the rule
 is that the top boundary must exceed your **timeout**, not your p99 — a bucket beyond the

@@ -1,0 +1,73 @@
+# You renamed it: why is the old name still there?
+writer react-n1
+page react/meta_frameworks_and_routing/meta_frameworks_and_routing.md
+stage 36 36 10
+D cells 27,5 blue "Old" side=70 tall=28
+Dt text 27,2 "database"
+C cells 27,16 blue "Old" side=70 tall=28
+Ct text 27,19.3 "cache"
+P cells 8,16 grey "_" side=70 tall=28
+Pt text 8,19.3 "page after rename"
+A cells 8,5 grey "rename" side=90 tall=28
+r1 text 1.1,25 left ""
+r2 text 1.1,27 left ""
+lg text 1.1,31 left "green: new name, red: old name shown"
+lg2 text 1.1,33 left "orange: marked stale (old)"
+example 2 9 the screen of the drawing
+
+> The database and the cache both say Old. You submit a rename to New.
+quote so the user submits a rename and sees the old name for one render
+paint A gold
+
+> The action writes New to the database. The cache still holds Old.
+quote after a Server Action mutates data
+send A D "New" green
+then set D[0] "New"
+paint D[0] green
+
+> revalidateTag, given a profile, only marks the cache entry as stale.
+quote `revalidateTag` marks the cache stale
+send A C "stale"
+then paint C[0] orange
+set r1 "revalidateTag(tag, profile): marked stale"
+
+> The page read takes the stale Old at once. The user sees the old name.
+quote the response being streamed back may already have read the old value
+send P C "read"
+then send C P "Old"
+then set P[0] "Old"
+paint P[0] red
+
+> The fresh New reaches the cache in the background, too late for this screen.
+quote sees the old name for one render
+send D C "refresh" green
+then set C[0] "New"
+paint C[0] green
+set r2 "cache: New, screen: Old"
+expect 1 P red "Old"
+
+> Start again with updateTag. The write is done, and the entry expires.
+quote updateTag("categories");                 // read-your-writes: this request sees it now
+set r1 ""
+set r2 ""
+set C[0] "Old"
+paint C[0] blue
+set P[0] ""
+paint P[0] grey
+then send A C "expire" red
+then set C[0] ""
+paint C[0] grey
+set r1 "updateTag(tag): the old entry is gone"
+
+> Now the read has to wait for the database, and the screen shows New.
+quote `updateTag` makes the current request see its own write
+send P C "read" wait
+then send C D "read"
+then send D C "New" green
+then set C[0] "New"
+paint C[0] green
+then send C P "New" green
+then set P[0] "New"
+paint P[0] green
+set r2 "cache: New, screen: New"
+expect 1 P green "New"

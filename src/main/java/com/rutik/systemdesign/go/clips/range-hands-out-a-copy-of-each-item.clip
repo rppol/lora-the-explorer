@@ -1,0 +1,69 @@
+# The loop sets Active to false. Why is every user still active?
+writer go-n3
+page go/go_fundamentals_and_idioms/go_fundamentals_and_idioms.md
+stage 3.6 34 10
+example 0 1 2 the three index values
+example 1 2 3 three users drawn
+ut text 2.25,4.4 "users"
+U cells 2.25,8.4 teal "on on on" side=70 tall=40
+V cells 2.25,21 orange hidden "on" side=70 tall=40
+vt text 2.25,26 ""
+I mark U[0] orange hidden "i"
+r text 0.65,30 left ""
+l1 text 0.65,32.4 left "teal: active. Orange: the loop's copy"
+
+> Three users are active. The loop should switch every one of them off.
+quote func deactivateAll(users []User) {
+expect 3 U teal "on"
+
+> range copies user 1 into the loop variable v.
+quote // BROKEN — v is a copy of each element
+show V
+then send U[0] V "copy"
+set vt "v, a copy of user 1"
+
+> v.Active = false changes the copy. The slice is not touched.
+quote writes to the loop variable, discarded next iteration
+set V[0] "off"
+paint V[0] grey
+expect 3 U teal "on"
+
+> Each next turn gets its own fresh copy in v, and each change is thrown away.
+quote discarded next iteration
+send U[1] V "copy"
+then set V[0] "on"
+paint V[0] orange
+set vt "v, a copy of user 2"
+then set V[0] "off"
+paint V[0] grey
+then send U[2] V "copy"
+then set V[0] "on"
+paint V[0] orange
+set vt "v, a copy of user 3"
+then set V[0] "off"
+paint V[0] grey
+set r "the loop ends: all three still active"
+
+> Start again. Range over the index and write users[i].
+quote // FIX — index into the slice, or range over pointers
+hide V
+show I
+set vt "i = 0"
+set r "users[i].Active = false"
+
+> Now each write lands in the slice itself.
+quote users[i].Active = false
+set U[0] "off"
+paint U[0] grey
+then move I U[1]
+set vt "i = 1"
+then set U[1] "off"
+paint U[1] grey
+then move I U[2]
+set vt "i = 2"
+then set U[2] "off"
+paint U[2] grey
+then hide I
+set vt ""
+set r "all three are off"
+expect 3 U grey "off"

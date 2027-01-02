@@ -1,0 +1,68 @@
+# WebSocket heartbeat in a hidden tab
+writer frontend_platform-n2
+page frontend_platform/realtime_in_the_browser/realtime_in_the_browser.md
+stage 3.6 3.4 100
+T browser 0.95,1.2 blue h=34 "tab" ""
+P cells 2.3,1.2 grey "proxy" side=70 tall=36
+S server 3.65,1.2 grey h=36 "server" ""
+q bar 2.3,2.35 gold w=130 0 "quiet time" "0 s"
+x text 2.3,3.1 ""
+y text 2.3,3.45 ""
+
+> The tab keeps a socket open through a proxy that cuts quiet lines at 30 s.
+example 0 0 the quiet time before anything happens
+quote many corporate proxies use 30 s
+link T P blue
+link P S blue
+set x "socket: OPEN"
+
+> While you watch, a ping goes every 25 s and the quiet time starts again.
+quote **Why 25 seconds.**
+fill q 5/6
+count q 6..25 "# s"
+example 6 25 the seconds of quiet count up to the next ping
+then send T P "ping" blue
+then send P S "ping" blue
+then fill q 0
+then set q "0 s"
+example 0 25 the quiet time starts at nothing and grows to the ping gap
+
+> You leave. Hidden for 5 minutes, the tab may run that timer once a minute.
+quote After 5 minutes hidden
+paint T grey
+set x "socket: OPEN, tab hidden 5 min"
+set y "next ping: after 60 s"
+math 1 * 60 = 60
+
+> The next ping is too far away. The quiet time reaches 30 s first.
+quote longer than the 25-second heartbeat
+fill q 1
+count q 11..30 "# s"
+example 11 30 the seconds of quiet count up to the cut
+then paint q red
+
+> The proxy cuts the line. The tab gets no word and still says OPEN.
+quote a proxy cuts the stream, and the tab
+unlink T P
+unlink P S
+paint P red
+set x "tab still says: OPEN"
+set y ""
+
+> You come back. On visibilitychange the page checks the old socket.
+quote re-validate on `visibilitychange`
+example 0 0 a new socket has no quiet time yet
+paint T blue
+then send T P "check" purple lost
+
+> No answer comes, so the page opens a new socket.
+quote re-validate on `visibilitychange`
+example 0 0 a new socket has no quiet time yet
+paint P grey
+fill q 0
+then set q "0 s"
+paint q gold
+link T P blue
+link P S blue
+then set x "socket: new, and OPEN"
+set y "check it when the tab returns"

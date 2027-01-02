@@ -679,13 +679,17 @@ content, configuration and tool version, so the next build redoes only what chan
 | Vite 8 | dependency pre-bundle cache in `node_modules/.vite` only | module-level persistent cache named as a future capability |
 
 ```js
-// BROKEN: the cache key ignores the config file, so a changed alias or loader option keeps
-// serving modules compiled with the old setting until someone deletes the cache folder
+// BROKEN: a script that calls webpack() itself tracks neither this file nor what it imports,
+// so an edited local plugin can keep serving old output. webpack-cli tracks the file by itself.
 module.exports = { cache: { type: "filesystem" } };
 
-// FIX: make the config (and anything it imports) part of the cache key
+// FIX: track the config file, and put each value read from outside it into cache.version
 module.exports = {
-  cache: { type: "filesystem", buildDependencies: { config: [__filename] } },
+  cache: {
+    type: "filesystem",
+    buildDependencies: { config: [__filename] },
+    version: `${process.env.API_URL}`,
+  },
 };
 ```
 
@@ -988,12 +992,13 @@ importer. Use import maps for small apps and plugin hosts, or as a bundler outpu
 stable names to hashed chunks.
 
 **Q: Why can a persistent build cache produce a wrong bundle, and how do you prevent it?**
-**Short:** The cache key can miss an input such as the config file, so changed settings keep serving old compiled modules; add the config to the key and version the cache.
+**Short:** The cache key can miss an input, such as an env value a loader reads, so old output is served; list it in cache.version and track the config file.
 
-webpack's `cache: { type: "filesystem" }` keys entries on file content, but it treats the
-config as an input only when you list it in `buildDependencies.config`. Without that, a new
-alias or loader option is ignored until someone deletes the cache folder. In CI, restore the
-cache keyed on the lockfile and config hashes. Rspack's persistent cache cut its 10k-module
+webpack's `cache: { type: "filesystem" }` checks the files it knows about. `webpack-cli` adds
+the config file to `cache.buildDependencies` by itself, but a script that calls `webpack()`
+must list it in `buildDependencies.config`. An input outside the module graph, such as an env
+value, belongs in `cache.version`. Without that, the old output is served until someone deletes
+the cache folder. In CI, restore the cache keyed on the lockfile and config hashes. Rspack's persistent cache cut its 10k-module
 benchmark from 3.1 s cold to 1.4 s, and Turbopack caches `next dev` work on disk by default
 since Next.js 16.1.
 

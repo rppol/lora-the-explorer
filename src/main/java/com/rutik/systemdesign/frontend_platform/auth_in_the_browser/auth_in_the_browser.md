@@ -682,8 +682,8 @@ the logout (§6.10) and have the receiving tab reset immediately.
 ### Pitfall 4: refreshing on a timer instead of on demand
 
 A `setInterval` refresh keeps a session alive for a user who closed the laptop three hours
-ago, and it drifts under background throttling — Chromium clamps timers in hidden tabs to
-roughly one per minute. Refresh on a `401`, or when a request starts within 60 seconds of
+ago, and it drifts under background throttling — after 5 minutes hidden Chromium can clamp a
+repeating timer to one run per minute. Refresh on a `401`, or when a request starts within 60 seconds of
 expiry.
 
 ### Pitfall 5: `sessionStorage` treated as safe storage

@@ -558,6 +558,8 @@ An activity is a plain function the worker executes at-least-once, whose *result
 
 **The one people get wrong: `ScheduleToStart`.** It reads like a safety net — "don't let this sit in the queue forever" — so it gets set to something like 30 seconds across the board. Then a routine deploy drains the worker fleet for 45 seconds and thousands of queued activities fail simultaneously. Worse, `ScheduleToStart` is **deliberately not retried**: retrying would only put the task back on the same backed-up queue, so Temporal treats it as a routing/capacity failure rather than a transient one. The correct posture is: **always set `StartToClose`; leave `ScheduleToStart` unset** unless you are deliberately detecting a mis-routed task queue, and then alert on the *metric* instead (§6.18).
 
+<!-- clip queue-timer-ends-while-workers-restart -->
+
 **The default retry policy** applies to every activity unless you override it:
 
 ```text
@@ -1698,6 +1700,8 @@ Temporal's advantages in 2026 are maturity, five first-class SDKs, an MIT licenc
 14. **Sticky-cache thrash after a scale-down.** An autoscaler halves the worker fleet at 2am. Every cached execution's next task misses the sticky cache, the survivors replay thousands of long histories, CPU pins at 100%, latency explodes, and the incident is filed as "Temporal outage". **Fix:** scale down gradually, size the sticky cache (Go 10,000 / Java 600 defaults), and alert on `sticky_cache_miss`.
 15. **PII in plaintext in the Web UI.** Card numbers and addresses passed as workflow input, visible to everyone with UI access and stored unencrypted in the Service. **Fix:** a payload codec plus a codec server (§6.19), and pass references rather than documents.
 16. **`terminate` used as routine cleanup.** An operator script terminates "stuck" workflows nightly. No compensation runs, so inventory stays reserved and payments stay authorised. **Fix:** `cancel` by default; reserve `terminate` for genuinely wedged executions, and make the difference part of the runbook.
+
+<!-- clip terminate-skips-the-undo-steps -->
 
 ---
 

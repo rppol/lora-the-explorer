@@ -1,0 +1,62 @@
+# Only 200 MB is live. Why is the 512 Mi pod killed?
+writer go-n3
+page go/build_deployment_and_supply_chain/build_deployment_and_supply_chain.md
+stage 3.6 34 10
+example 0 310 an empty bar and a heap size below the goal
+math 200 * 2 = 400
+example 120 320 430 500 520 memory outside the heap chosen to make the sum pass 512
+P pod 1.05,7 blue h=38 "ingest pod" "limit 512Mi"
+G gear 3.45,7 purple h=36 "collector" ""
+h bar 2.3,17 teal w=150 0 "heap" "0 MB"
+o bar 2.3,22 grey w=150 0 "total in pod" ""
+s text 2.25,26 ""
+r text 0.65,30 left ""
+l1 text 0.65,32.4 left "a full bar is the 512 Mi limit"
+
+> The pod has a 512 Mi limit, and about 200 MB of its heap is live data.
+quote A JSON-heavy ingest service with a `512Mi` limit
+quote Heap profiles showed only
+quote ~200 MB live
+fill h 200/512
+then set h "200 MB"
+fill o 320/512
+
+> With GOGC=100 the next collection waits until the heap has doubled.
+quote the GC's normal 2x growth to the `GOGC=100` goal
+fill h 400/512
+fill o 500/512
+then set h "400 MB"
+set s "goal: 200 x 2 = 400 MB"
+
+> Heap plus other memory passes the limit first, and the pod is OOMKilled.
+quote put total mapped memory over the cgroup limit
+fill o 1
+set s "400 + other memory is over 512"
+paint P red
+then set P "OOMKilled"
+paint h red
+
+> Start again with GOMEMLIMIT=435MiB, a target below the limit.
+quote Setting `GOMEMLIMIT=435MiB` eliminated the kills
+paint P blue
+set P "GOMEMLIMIT"
+paint h teal
+fill h 200/512
+then set h "200 MB"
+fill o 320/512
+set s "collect before the total reaches 435 MiB"
+
+> As the total gets near 435 MiB, the collector runs early.
+quote Setting `GOMEMLIMIT=435MiB`
+fill h 310/512
+fill o 430/512
+then set h "310 MB"
+then send G P "collect now"
+then fill h 200/512
+fill o 320/512
+then set h "200 MB"
+expect 1 P blue
+
+> The kills stopped. The price was more GC work: CPU from 4% to 7% at peak.
+quote GC CPU rose from 4% to 7% at peak
+set s "GC CPU: 4% before, 7% after. No kills"

@@ -923,6 +923,8 @@ fresh variable and eliminates the bug, but the semantics are selected by the `go
 `go.mod` per module, so an unmigrated internal module, a vendored dependency, or a pre-2024 code
 sample still behaves the old way.
 
+<!-- clip every-goroutine-reads-the-last-shard -->
+
 ### Pitfall 5 — `WaitGroup.Add` inside the goroutine
 
 ```go

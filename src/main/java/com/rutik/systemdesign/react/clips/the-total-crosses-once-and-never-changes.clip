@@ -1,0 +1,65 @@
+# The list grew: why does the total not move?
+writer react-n1
+page react/server_components_and_server_functions/server_components_and_server_functions.md
+stage 36 36 10
+h1 text 1.1,1.7 left "server"
+I cells 9,5 blue "10 20" side=50 tall=28
+It text 9,2.3 "items"
+T cells 27,5 purple "sum" side=70 tall=28
+Tt text 27,2.3 "total: a getter"
+G cells 18,14.5 grey "serialize" side=120 tall=28
+h2 text 1.1,18.5 left "client"
+J cells 12,22 blue hidden "10 20 _" side=50 tall=28
+Jt text 12,25 ""
+U cells 27,22 gold hidden "30" side=70 tall=28
+Ut text 27,25 ""
+n cells 31,30 green hidden "5" side=44 tall=24
+r1 text 1.1,32.2 left ""
+lg text 1.1,34.8 left "purple: a rule, gold: a fixed number"
+math 10 + 20 = 30
+math 30 + 5 = 35
+example 10 20 5 35 item prices and a new item of the drawing
+
+> The server builds an object: a list of items, and a getter that adds them up.
+quote `{ get total() { return this.items.reduce(...) } }`
+paint I[0..1] blue
+
+> To cross to the client it is serialized. The getter runs once, right there.
+quote getters are evaluated once, at serialization
+send I G "items"
+then send T G "run it"
+then paint G gold
+set r1 "the getter runs: 10 + 20 = 30"
+
+> Only data arrives: the items, and the number 30. The rule stays behind.
+quote crosses as a frozen number computed on the server
+paint G grey
+show J
+set Jt "items"
+then show U from G
+set Ut "total: a number"
+set r1 ""
+expect 1 U gold "30"
+
+> The client adds an item of 5. The list grows, and the total does not move.
+quote mutate `items` on the client and `total` never changes, silently, with no error
+show n
+then move n 17,22
+then hide n
+set J[2] "5"
+set r1 "items add up to 35, total still says 30"
+expect 1 U gold "30"
+
+> One fix: send no total. The client adds up the items at each render.
+quote The practical shape is a DTO at every boundary
+hide U
+set Ut ""
+set r1 ""
+then move U 29,30
+set U[0] ""
+paint U purple
+then show U
+then send J U "add"
+then set U[0] "35"
+set r1 "total: 35, worked out on the client"
+expect 1 U purple "35"

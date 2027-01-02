@@ -1,0 +1,94 @@
+# Payouts go out all weekend. Why does the money run out on Sunday?
+writer fintech-n3
+page fintech/real_time_payments_and_open_banking/real_time_payments_and_open_banking.md
+stage 36 31 10
+example 50 100 200 250 300 dollar amounts of this drawing: each block is $50, and a normal day pays $100
+T bank 4,5 blue h=28 beside "" ""
+D lock 16,5 grey h=28 beside "" ""
+U user 31,23.5 purple h=28 beside "" ""
+tt text 4,2.2 "your bank"
+dt text 16,2.2 "wire: open"
+ut text 31,26.5 "sellers"
+day text 31,5 "Friday"
+al text 1.1,9.4 left "payout account"
+P cells 18,12 grey "_ _ _ _ _ _" side=40 tall=24
+pl text 1.1,16.2 left "paid out to sellers"
+Q cells 18,19 grey "_ _ _ _ _ _" side=40 tall=24
+a cells 8,12 blue hidden "$50" side=36 tall=20
+b cells 12,12 blue hidden "$50" side=36 tall=20
+c cells 16,12 blue hidden "$50" side=36 tall=20
+d cells 20,12 blue hidden "$50" side=36 tall=20
+e cells 24,12 blue hidden "$50" side=36 tall=20
+f cells 28,12 blue hidden "$50" side=36 tall=20
+x cells 4,8.4 blue hidden "$250" side=44 tall=20
+z cells 31,23.5 red hidden "$50" side=36 tall=20
+s text 1.1,23 left ""
+l1 text 1.1,29 left "blue: money for payouts"
+
+> Friday: before the cut-off, a wire puts $250 in the payout account.
+quote A payout platform funds its instant payouts from an account that it tops up by wire
+math 5 * 50 = 250
+show a+b+c+d+e from T
+expect 5 a+b+c+d+e blue
+
+> Saturday: a promotion doubles payouts. $200 leaves instead of $100.
+quote A promotion on a Saturday doubles payouts
+math 2 * 100 = 200
+set day "Saturday"
+set dt "wire: closed"
+paint D red
+move a 8,19
+move b 12,19
+move c 16,19
+move d 20,19
+
+> The team wires $250 more. Wires run on banking days only, so it waits.
+quote such as a Fedwire transfer or an ACH credit from another bank, run only on banking days
+show x
+then move x 12.5,5
+
+> Sunday: sellers ask for $100. Only $50 is left, so half of it fails.
+quote the account runs dry on Sunday, and payouts
+math 250 - 200 = 50
+set day "Sunday"
+move e 24,19
+then show z
+then move z 33.5,19
+set s "$50 paid, $50 failed (red)"
+
+> Monday: the wire goes through. It is too late for Sunday.
+quote payouts fail until Monday.
+set day "Monday"
+set dt "wire: open"
+paint D grey
+then move x 16,12
+
+> Start again. Forecast the weekend and wire $300 before Friday's cut-off.
+quote Forecast weekend outflows, prefund before the Friday cut-off
+math 200 + 100 = 300
+set s ""
+set day "Friday"
+hide z+x
+hide a+b+c+d+e
+move a 8,12
+move b 12,12
+move c 16,12
+move d 20,12
+move e 24,12
+then show a+b+c+d+e+f from T
+expect 6 a+b+c+d+e+f blue
+
+> Saturday takes $200, Sunday $100. Every payout goes out.
+quote Forecast weekend outflows, prefund before the Friday cut-off
+math 6 * 50 = 300
+set day "Saturday"
+set dt "wire: closed"
+paint D red
+move a 8,19
+move b 12,19
+move c 16,19
+move d 20,19
+then set day "Sunday"
+move e 24,19
+move f 28,19
+then set s "$300 in, $300 paid. Before: $50 failed"

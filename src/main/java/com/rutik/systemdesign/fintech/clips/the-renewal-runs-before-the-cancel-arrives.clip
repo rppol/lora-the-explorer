@@ -1,0 +1,67 @@
+# A customer cancels before the renewal. Why are they still charged?
+writer fintech-n4
+page fintech/disputes_chargebacks_and_refunds/disputes_chargebacks_and_refunds.md
+stage 36 38 10
+example 10 the monthly price of this drawing, in dollars
+U user 5,6 blue h=28 beside "" ""
+B gear 31,6 purple h=28 beside "" ""
+K bank 18,23 purple h=28 beside "" ""
+ut text 5,3 "customer"
+bt text 31,3 "billing"
+kt text 18,26.2 "card issuer"
+plan text 20,5 "plan: active"
+m cells 5,9.8 blue hidden "cancel" side=56 tall=22
+c clock 18,13 grey h=28 beside "" ""
+ct text 18,15.8 "renewal not due"
+f cells 18,28.8 blue "$10" side=44 tall=22
+s text 1.1,33 left ""
+l1 text 1.1,36 left "blue: from the customer"
+
+> The customer sends a cancel by email. It needs a day to reach billing.
+quote Customers cancelled by email, the cancellation reached the billing system a day later
+show m
+then move m 12,9.8
+
+> The renewal date comes first. Billing still sees an active plan.
+quote and the renewal ran in between.
+set ct "renewal is due"
+paint c orange
+then send c B
+
+> So billing charges the card for one more month.
+quote renewal ran in between.
+send B K "charge $10"
+then move f 31,12.6
+
+> A day after it was sent, the cancel arrives. The charge is already made.
+quote the cancellation reached the billing system a day later
+move m 24,9.8
+then hide m
+set plan "plan: cancelled"
+set s "cancelled, but $10 already taken"
+
+> The customer disputes the charge, and the bank takes the $10 back.
+quote Each one became a 13.2 Cancelled Recurring Transaction dispute.
+set s ""
+send U K "dispute"
+then send K B "13.2"
+then move f 18,28.8
+set s "dispute 13.2: Cancelled Recurring"
+
+> Start again. One fix: write the cancel down the moment the customer asks.
+quote The fix also needs the support queue to write the cancellation at
+set s ""
+set plan "plan: active"
+set ct "renewal not due"
+paint c grey
+move m 5,9.8
+then show m
+then move m 20,8.4
+then set plan "plan: cancel asked"
+
+> At renewal, billing checks for a cancel, finds it and charges nothing.
+quote decide at charge time against the cancellation source of truth
+set ct "renewal is due"
+paint c orange
+then send c B
+then set s "no charge, no dispute"

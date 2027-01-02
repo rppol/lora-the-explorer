@@ -1,0 +1,71 @@
+# A fifth C status jumps past a four-row table
+writer rust-n1
+page rust/ffi_and_language_interop/ffi_and_language_interop.md
+stage 36 38 10
+example 0 1 2 3 4 status values counted from zero
+C cells 7,3.6 grey "C_library" side=110 tall=34
+cn text 24,3.6 "sends 0 to 3"
+tn text 20,8 "jump table of the match"
+T cells 14,15 grey "row0|row1|row2|row3" side=90 tall=28
+g text 24,21.6 "past the table"
+v value 7,8.4 blue hidden "2"
+A cells 29,15 grey "_" side=90 tall=60 "match arms"
+X cells 29,29 grey "_" side=90 tall=40 "outside the fn"
+t cells 14,27.4 teal hidden "TryFrom" side=90 tall=30
+u value 7,27.4 blue hidden "4"
+o text 18,32.6 ""
+l1 text 1.1,35 left "blue: the status number from C"
+l2 text 1.1,36.8 left "green: code ran, red: undefined behavior"
+
+> Rust declares 4 statuses, so the match jumps through a table with 4 rows.
+quote declared on the Rust side as a fieldless
+quote `#[repr(C)]` enum with 4 variants
+quote a `match` jumped through
+expect 4 T grey
+
+> C sends 2. The program reads row 2 and jumps to the code of that arm.
+quote a `match` jumped through
+show v from C
+then move v 7,16.4
+then send T[2,0] A "jump" green
+then paint A[0] green
+expect 1 A green
+
+> A new library version adds a fifth status. The Rust enum does not change.
+quote A new library version added a fifth status.
+hide v
+paint A[0] grey
+then set cn "sends 0 to 4"
+
+> Status 4 arrives. There is no row 4, so here it reads what lies past the table.
+quote code received a discriminant it did not declare, which is UB
+set v "4"
+move v 7,8.4
+then show v
+then move v 14,22.4
+expect 1 v blue
+
+> Those bytes are used as an address. Here the jump leaves the function.
+quote a `match` jumped through
+quote a table to an address outside the function.
+send v X[0] "jump" red
+then paint X[0] red
+set o "UB: no fixed result, here a wild jump"
+expect 1 X red
+
+> Start again: take the status as c_int, a plain number, and check it first.
+quote Declare foreign enum returns as `c_int`
+quote convert with `TryFrom`
+hide v+g
+paint X[0] grey
+set o ""
+then show t
+
+> TryFrom has no match for 4, so the value goes to an error arm you wrote.
+quote map unknown values to an error
+show u
+then move u 6,27.4
+then send t A[0] "error" green
+then paint A[0] green
+set o "unknown value 4: handled as an error"
+expect 1 A green

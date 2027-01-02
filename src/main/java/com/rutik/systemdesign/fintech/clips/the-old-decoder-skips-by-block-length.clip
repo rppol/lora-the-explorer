@@ -1,0 +1,76 @@
+# A message grew a new field. How does an old reader still find the next one?
+writer fintech-n5
+page fintech/market_data_feeds_and_multicast/market_data_feeds_and_multicast.md
+stage 36 30 10
+math 16 + 8 = 24
+example 1 2 the two schema versions of the code on the page
+t1 text 1.1,2 left "version 1 stream"
+A cells 18,11 grey "header price qty header price qty" side=54 tall=28
+p mark A[0] blue "reads"
+bl text 18,6 ""
+s text 1.1,18 left ""
+s2 text 1.1,21 left ""
+l1 text 1.1,28 left "an old reader, built for version 1: price and qty"
+hide A[0..5]
+B cells 18,11 grey hidden "header price qty orderId header price qty" side=46 tall=28
+
+> Each message starts with a header. Its blockLength says how long the body is.
+quote message header carries `blockLength` (the size of the fixed block)
+show A[0..5]
+set bl "blockLength = 16 bytes: price 8, qty 8"
+paint A[0] gold
+paint A[3] gold
+expect 2 A gold
+
+> The old reader reads price and qty, and hops 16 bytes: the next header.
+quote b.position(body + blockLength);
+paint A[1..2] blue
+then move p A[3]
+then set s "lands on a header: right"
+expect 2 A blue
+
+> Version 2 adds orderId at the end of the body. The body is now 24 bytes.
+quote When a later schema version appends a field to the fixed block, `blockLength` grows
+hide A[0..5]
+hide p
+set s ""
+then show B
+then set t1 "version 2 stream"
+then set bl "blockLength = 24: price 8, qty 8, orderId 8"
+paint B[0] gold
+paint B[4] gold
+paint B[3] purple
+expect 2 B gold
+
+> A reader that always hops 16 bytes stops too soon, on the new orderId.
+quote A decoder that hard-codes the old block size reads the new field as the next
+show p
+move p B[0]
+then paint B[1..2] blue
+then move p B[3]
+expect 1 p blue
+
+> It reads the orderId as a header. From here on, every field is garbage.
+quote would read the version 2 message's `orderId`
+paint B[3] red
+paint B[4..6] red
+set s "orderId read as a header: wrong"
+expect 4 B red
+
+> Go back. This reader takes the hop from the header: 24, not a fixed 16.
+quote an older decoder uses it to find where the next part starts
+set s ""
+move p B[0]
+paint B[4] gold
+paint B[5..6] grey
+paint B[1..3] grey
+paint B[3] purple
+then paint B[1..2] blue
+set s2 "hop = blockLength from the header = 24"
+expect 2 B gold
+
+> It skips the field it does not know and lands on the next header.
+quote skip what v1 does not know
+move p B[4]
+then set s "24 from the header: right. Fixed 16: garbage"
+expect 2 B gold

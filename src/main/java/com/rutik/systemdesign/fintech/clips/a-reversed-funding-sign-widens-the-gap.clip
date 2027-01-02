@@ -1,0 +1,63 @@
+# Every funding payment balances. Why does the price drift further away?
+writer fintech-n2
+page fintech/margin_liquidation_and_derivatives_risk/margin_liquidation_and_derivatives_risk.md
+stage 36 40 10
+example 100 101 102 103 prices of this drawing, index and contract
+example 1 a funding payment of $1 in each period
+math 1 - 1 = 0
+example 3 the gap of this drawing after two more periods
+L user 5,5 blue h=30 beside "" ""
+S user 31,5 purple h=30 beside "" ""
+L2 user 11,8.6 blue hidden h=30 beside "" ""
+lt text 5,1.6 "longs (buyers)"
+sht text 31,1.6 "shorts (sellers)"
+p3 text 5,13 "$103"
+p2 text 5,17 "$102"
+p1 text 5,21 "$101"
+p0 text 5,25 "index $100"
+ix cells 20,25 green "index" side=190 tall=20
+c cells 20,21 orange "contract" side=130 tall=20
+r text 1.1,30 left "rate is positive: the contract is above the index"
+z text 1.1,33 left ""
+s text 1.1,36 left ""
+
+> The contract trades at $101, above the index at $100. The rate is positive.
+quote funding pushed the price further from the index instead of toward it
+set r "rate is positive: the contract is above the index"
+
+> The right rule: longs pay shorts. Buying gets costly, so the price drops back.
+quote a test per contract that a positive rate debits longs
+send L S "$1" green
+then move c 20,22.8
+then move c 20,21
+then move c 20,22.8
+set r ""
+set s "contract meets the index"
+
+> Start again with the sign reversed: shorts pay longs.
+quote longs received and shorts paid, the opposite of the contract's rule
+set s ""
+set r "rate is positive: the contract is above the index"
+move c 20,21
+then send S L "$1" red
+then set z "booked with the sign flipped"
+
+> Being long now pays, so more buyers come. The gap grows.
+quote so funding pushed the price further from the index
+show L2
+then move c 20,17
+then send S L "$1" red
+then move c 20,13
+expect 1 c orange "contract"
+
+> Each payment has a matching receipt, so the books balance: +$1 and -$1 is 0.
+quote The books still balanced, because every payment had a matching receipt
+set s "reconciliation: +1 - 1 = 0, no alarm"
+paint ix[0] green
+then send S L "$1" red
+
+> A check that the gap shrinks after funding would catch this.
+quote a market-level monitor that the premium shrinks after each funding
+set s "monitor: gap went from $1 to $3: alarm"
+paint c[0] red
+set z "a positive rate must take money from longs"

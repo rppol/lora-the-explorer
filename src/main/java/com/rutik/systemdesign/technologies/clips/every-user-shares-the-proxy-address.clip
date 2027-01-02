@@ -1,0 +1,77 @@
+# Why do quiet users hit a rate limit they never used?
+writer technologies-n3
+page technologies/envoy_proxy/envoy_proxy.md
+stage 36 43 10
+A user 5,7 red h=30
+at text 5,2 "noisy"
+B user 18,7 blue h=30
+bt text 18,2 "ann"
+C user 31,7 teal h=30
+ct text 31,2 "bob"
+L server 18,17 grey h=34
+lt text 22,17 left "load balancer"
+E gear 18,26 purple h=34
+et text 22,26 left "Envoy"
+k text 8,26 "hops: 0"
+h text 18,31 "requests counted per client IP"
+l1 value 18,34 grey hidden "balancer: 0 of 5"
+r1 value 6,34 red hidden "noisy: 0 of 5"
+r2 value 18,37 blue hidden "ann: 0 of 5"
+r3 value 30,34 teal hidden "bob: 0 of 5"
+o text 18,40 ""
+p text 18,41.5 ""
+example 0 1 2 3 4 5 429 the request counts and a limit of 5 chosen here
+
+> Users reach Envoy through a load balancer. Envoy limits requests per client IP.
+quote Every rate limit keyed on client IP
+show l1
+expect 1 l1
+
+> With 0 trusted hops, Envoy takes the balancer as the client. All count as one.
+quote collapsed onto the upstream load
+quote `xff_num_trusted_hops` was left at `0`
+send A+B+C L "GET"
+then send L E "GET"
+then set l1 "balancer: 3 of 5"
+
+> The noisy user sends more, and fills the one shared counter.
+quote one noisy tenant throttled the entire platform
+send A L "GET" red
+then send L E "GET" red
+then set l1 "balancer: 4 of 5"
+then send A L "GET" red
+then send L E "GET" red
+then set l1 "balancer: 5 of 5"
+then paint l1 red
+
+> Now ann sends one request and is refused, though she sent almost nothing.
+quote one noisy tenant throttled the entire platform
+send B L "GET" blue
+then send L E "GET" blue
+then send E L "429" red
+then send L B "429" red
+then set o "one counter for everyone"
+
+> Start again. Count the balancer as 1 trusted hop: Envoy reads the real IP.
+quote count the trusted proxies in front in `xff_num_trusted_hops`
+set o ""
+set k "hops: 1"
+hide l1
+then show r1+r2+r3
+
+> Each request keeps its user's address and fills its own counter.
+quote verify the access log shows real client IPs
+send A L "GET" red
+send B L "GET" blue
+send C L "GET" teal
+then send L E "+ real IP"
+then set r1 "noisy: 1 of 5"
+set r2 "ann: 1 of 5"
+set r3 "bob: 1 of 5"
+then send A L "GET" red
+then send L E "GET" red
+then set r1 "noisy: 5 of 5"
+then paint r1 red
+then send E L "429" red
+then send L A "429" red
+then set o "only the noisy user is limited"

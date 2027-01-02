@@ -701,11 +701,15 @@ Qualifying prior transactions must be more than 120 days before the dispute, so 
 never existed. Retain device ID, IP, login and shipping address per transaction for at least 365
 days.
 
+<!-- clip the-evidence-is-deleted-before-it-counts -->
+
 ### 10.6 Recurring billing after cancellation
 
 Customers cancelled by email, the cancellation reached the billing system a day later, and the
 renewal ran in between. Each one became a 13.2 Cancelled Recurring Transaction dispute. §14 shows
 the query and its fix.
+
+<!-- clip the-renewal-runs-before-the-cancel-arrives -->
 
 ---
 

@@ -1,0 +1,77 @@
+# The firm's own check says green. Why do 30 shares never arrive?
+writer fintech-n1
+page fintech/ccp_clearing_and_settlement/ccp_clearing_and_settlement.md
+stage 36 40 10
+example 10 20 30 40 four buy trades, by number of shares
+math 10 + 20 + 30 + 40 = 100
+math 100 - 30 = 70
+example 4 30 four trades, and the one of 30 shares is rejected
+F storefront 8,4.6 purple h=28 beside "" ""
+H server 28,4.6 gold h=28 beside "" ""
+ft text 8,1.4 "firm"
+ht text 28,1.4 "clearing house"
+bt text 8,9 "firm's own trades"
+ct text 28,9 "cleared at the CCP"
+t1 cells 3,12 blue "10" side=30 tall=20
+t2 cells 6.6,12 blue "20" side=30 tall=20
+t3 cells 10.2,12 blue "30" side=30 tall=20
+t4 cells 13.8,12 blue "40" side=30 tall=20
+c1 cells 22.6,12 gold hidden "10" side=30 tall=20
+c2 cells 26.2,12 gold hidden "20" side=30 tall=20
+c3 cells 29.8,12 gold hidden "30" side=30 tall=20
+c4 cells 33.4,12 gold hidden "40" side=30 tall=20
+xt text 8,17 "expected"
+x cells 8,20 purple hidden "100" side=70 tall=24
+yt text 8,26 "compared with"
+y cells 8,29 purple hidden "100" side=70 tall=24
+zt text 28,17 hidden "shares delivered"
+z cells 28,20 gold hidden "70" side=70 tall=24
+s text 1.1,35 left ""
+
+> A firm books 4 buy trades, 100 shares, and sends them to the clearing house.
+quote A firm computed its expected net obligations itself
+send F H "4 trades"
+then show c1+c2+c3+c4
+expect 4 c1+c2+c3+c4 gold
+
+> The clearing house rejects the 30. That trade is never novated: no CCP contract.
+quote a trade was rejected by the CCP and never novated
+paint c3[0] red
+then set ct "one trade rejected"
+
+> The firm adds up its own trades: 100. It compares that with the same trades.
+quote compared them with its own trade
+show x from t2
+then show y from t3
+
+> 100 equals 100, so the check is green. Both numbers came from one source.
+quote Both sides came from the same data, so they always matched
+paint x[0]+y[0] green
+set s "green, but both come from the firm's books"
+expect 2 x+y green
+
+> At settlement only 70 arrive. The 30 rejected shares never come.
+quote rejected by the CCP and never novated
+send H F "delivery"
+then show z+zt
+expect 1 z gold "70"
+
+> Start again. Now the firm compares its 100 with the statement of the CCP.
+quote reconcile your expected obligations against the CCP's and CSD's statements
+set s ""
+hide z+zt
+hide y
+paint x[0] purple
+set yt "the CCP's statement"
+then send H F "statement"
+then show y
+then set y[0] "70"
+paint y[0] gold
+expect 1 y gold "70"
+
+> 100 against 70 is a break. The trade of 30 is found before settlement.
+quote the record of what was cleared and settled
+paint x[0]+y[0] red
+then send F H "where is the 30?"
+then set s "break of 30 seen now. Before: found at delivery"
+expect 2 x+y red

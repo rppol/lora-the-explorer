@@ -948,15 +948,21 @@ backoff up to 60 seconds, killed again, forever, because OOM kills ignore `max_r
 an accurate `memory=` request, set `max_retries=0` for tasks that must not loop, enable cgroup v2
 resource isolation, and read the kill reason from the raylet logs.
 
+<!-- clip memory-kill-retries-past-the-limit -->
+
 **10. The autoscaler that never scales.** BROKEN: worker pods have 1 logical CPU each and an actor
 asks for `num_cpus=2`; the demand is infeasible on any node shape the autoscaler can add, so nothing
 happens. FIX: size worker groups to the largest request, check `ray status` for the pending demand,
 and remember that an "idle" node still holding referenced or spilled objects is not scaled down.
 
+<!-- clip four-idle-cpus-cannot-take-a-two-cpu-actor -->
+
 **11. Reusing a Train run name.** BROKEN: two experiments both use `name="run"` with the same
 `storage_path`; the second silently resumes the first's checkpoint. Also `max_failures` defaults to
 0, so the first node loss ends the run. FIX: a unique `name` per run (the docs suggest an id the
 submitter generates), `FailureConfig(max_failures=3)`, and checkpoints reported every epoch or N steps.
+
+<!-- clip second-run-picks-up-the-first-checkpoint -->
 
 **12. Serve rollouts that shed capacity or break paths.** BROKEN: a rolling update with the default
 stop-then-start drops capacity during the roll; overload returns 503 so the load balancer ejects

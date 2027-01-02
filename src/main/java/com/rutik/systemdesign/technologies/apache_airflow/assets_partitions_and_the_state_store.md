@@ -607,6 +607,8 @@ The fix that stuck was procedural, not technical: producer teams now publish the
 URIs from a single Python constants module other teams import, rather than copy-pasting a
 string from documentation.
 
+<!-- clip one-missing-letter-makes-two-assets -->
+
 **The bundle version pin that meant a "fixed" DAG never deployed.** A team debugging a
 recurring failure changed `tracking_ref` from `main` to a specific commit SHA during an
 incident, to freeze the exact code while they investigated — a reasonable move. The

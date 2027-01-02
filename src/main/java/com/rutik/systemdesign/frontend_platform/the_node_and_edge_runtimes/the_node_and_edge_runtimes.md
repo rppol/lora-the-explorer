@@ -712,6 +712,8 @@ app.post("/orders", async (req, res) => {
 process.on("unhandledRejection", (err) => { log.fatal({ err }); process.exitCode = 1; });
 ```
 
+<!-- clip a-lost-audit-write-kills-the-process -->
+
 The process-level handler is for logging, not for recovery: after an unexpected rejection the
 process state is unknown, so log, stop taking traffic and let the orchestrator restart it.
 The lint rule `@typescript-eslint/no-floating-promises` catches the missing `await` at review

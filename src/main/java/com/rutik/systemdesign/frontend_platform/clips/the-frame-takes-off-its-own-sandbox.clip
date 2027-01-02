@@ -1,0 +1,49 @@
+# A sandbox that the frame can take off
+writer frontend_platform-n1
+page frontend_platform/browser_security_and_the_client_threat_model/browser_security_and_the_client_threat_model.md
+stage 3.6 3.35 100
+F cells 2.3,1.05 grey "allow-scripts allow-same-origin" side=140 tall=34 "sandbox on the iframe element, in your page"
+B cells 2.3,2.65 gold "_" side=210 tall=90
+D value 2.3,2.65 blue "frame script"
+x text 2.3,3.4 "gold: limits on the loaded document"
+y text 2.3,3.65 ""
+
+> A frame from your own site, in a sandbox with two tokens.
+quote src="/renderer" sandbox="allow-scripts allow-same-origin"
+expect 2 F
+
+> Same origin plus scripts: the frame script reaches its own iframe element.
+quote lets the frame reach its own
+send D F "find me" red
+
+> It removes the sandbox attribute. The loaded document keeps its limits.
+quote remove the sandbox attribute
+send D F "remove" red
+then set F[0] "removed"
+set F[1] "removed"
+paint F red
+
+> The frame loads again. The new document starts with no limits.
+quote remove the sandbox attribute
+send F D "reload" purple
+then hide B
+set D "new doc"
+paint D red
+set x "no limits left"
+
+> Start again with no allow-same-origin: the frame gets an opaque origin.
+quote Scripts run in an opaque origin
+set F[0] "allow-scripts"
+set F[1] ""
+paint F[0] green
+paint F[1] grey
+show B
+set D "frame script"
+paint D blue
+set x "gold: limits on the loaded document"
+set y "before: with both tokens, no limits left"
+
+> Now the reach to your page stops at a wall, and the sandbox stays.
+quote or the parent DOM
+send D F "find me" red lost
+set y "one token less: it holds. Before: no limits left"

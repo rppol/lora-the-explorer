@@ -1,0 +1,66 @@
+# The mark passed the danger point. Why did the engine do nothing?
+writer fintech-n2
+page fintech/margin_liquidation_and_derivatives_risk/margin_liquidation_and_derivatives_risk.md
+stage 36 40 10
+example 20 60000 a long at 20 times leverage from 60,000 dollars
+example 57,286.43 57,286.4 57,286.42 57,286.5 prices of the page, and the next tick up
+example 57,000 56,900 100 the price where the margin is gone, one price below it, and the gap in dollars
+math 57000 - 56900 = 100
+h text 1.1,2 left "a 20x long from $60,000. Prices, not to scale"
+r1 text 5,8 "57,286.5"
+r2 text 5,12 "57,286.43"
+r3 text 5,16 "57,286.42"
+r4 text 5,20 "57,286.4"
+r5 text 5,27 "57,000"
+r1n text 33,8 ""
+ex text 33,12 "true limit"
+pub text 33,20 hidden "published"
+r5n text 31,27 "margin gone"
+m mark 15,5.2 blue "mark"
+trig cells 24,12 orange "trigger" side=70 tall=20
+G gear 6,33 purple h=28 beside "" ""
+F bank 30,33 gold h=28 beside "" ""
+gt text 6,36.6 "engine"
+ft text 30,36.6 "insurance fund"
+s text 1.1,39 left ""
+
+> The engine must close this long once the mark price reaches 57,286.43.
+quote the exact price is 57,286.43
+set ex "true limit"
+
+> The venue rounds to the tick, to the nearest one. The trigger slides down.
+quote rounded them to the tick with `HALF_EVEN`
+move trig 24,20
+then set ex "true limit"
+show pub
+
+> The mark falls to 57,286.42: under the true limit, but above the trigger.
+quote A mark of 57,286.42 left the position below MM
+move m 15,13.2
+then send G m "close?"
+then set gt "engine: not yet"
+paint m red
+
+> The price drops past 57,000 before the next check. The fund pays the gap.
+quote On a fast move these positions went past bankruptcy before the next trigger
+move m 15,26.5
+then send F G "pays $100" red
+then set s "at 56,900 the margin is gone: fund pays $100"
+
+> Start again. Round a long's trigger up, to 57,286.5.
+quote rounds a long's trigger up
+set s ""
+set pub ""
+set gt "engine"
+paint m blue
+move m 15,2.8
+then move trig 24,8
+set r1n "published"
+
+> Now 57,286.42 is under the trigger, so the engine closes the position in time.
+quote tests that one tick past the published price is below MM
+move m 15,13.2
+then send G m "close" green
+then paint m green
+set gt "engine: closed"
+set s "rounded up: fund pays nothing. Before: $100"

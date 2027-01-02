@@ -698,14 +698,19 @@ A deadlocked goroutine holding a hot lock takes the whole service down within se
 `defer` the unlock on the line after the lock, and only unlock manually when you have
 measured the `defer` overhead and can point at the benchmark.
 
+<!-- clip an-early-return-leaves-the-lock-held -->
+
 ### 10.6 A `sync.Once` that swallowed a failure
 
 Config loading was wrapped in `once.Do`. On one deployment the config server was briefly
 unreachable, the loader panicked, and `Once` marked itself done. Every subsequent request
 read a `nil` config and returned 500s until the pod was restarted — 40 minutes, because the
 health check only pinged a static endpoint. `sync.OnceValues` re-panics with the same value
-on every later call, which would have crash-looped the pod in seconds and let Kubernetes
-reschedule it. **A loud failure that restarts is better than a quiet one that serves errors.**
+on every later call, so each failure is loud. Load it at startup, outside any `recover`
+(`net/http` recovers a panic in a handler), and the pod crash-loops and Kubernetes restarts it.
+**A loud failure that restarts is better than a quiet one that serves errors.**
+
+<!-- clip once-marks-a-failed-load-as-done -->
 
 ---
 

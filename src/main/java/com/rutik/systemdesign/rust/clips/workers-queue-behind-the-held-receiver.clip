@@ -1,0 +1,95 @@
+# Four workers, one Receiver: why only one job runs
+writer rust-n1
+page rust/channels_atomics_and_shared_state/channels_atomics_and_shared_state.md
+stage 36 40 10
+example 1 2 3 4 four drawn jobs stand for the 16 jobs of the page
+q text 18,1.8 "jobs waiting in the channel"
+L cells 18,11.6 grey "_" side=120 tall=34
+W cells 18,25 grey "_ _ _ _" side=80 tall=84
+j1 value 9,4.6 blue "job1"
+j2 value 15,4.6 blue "job2"
+j3 value 21,4.6 blue "job3"
+j4 value 27,4.6 blue "job4"
+lk text 18,8.4 "Receiver behind a Mutex"
+k value 18,11.6 gold "key"
+n1 text 6,31 "worker 1"
+n2 text 14,31 "worker 2"
+n3 text 22,31 "worker 3"
+n4 text 30,31 "worker 4"
+d1 dot 6,18 orange hidden
+d2 dot 14,18 orange hidden
+d3 dot 22,18 orange hidden
+d4 dot 30,18 orange hidden
+c text 18,33.8 ""
+o text 18,35.8 ""
+l1 text 1.1,37.6 left "gold: the lock key, green: runs a job"
+l2 text 1.1,39.2 left "orange dot: a worker that waits for the lock"
+
+> 4 workers share 1 Receiver. Only the one with the lock key may take a job.
+quote Each worker holds the lock only for recv.
+quote for _ in 0..4 {
+set c "while let Ok(job) = rx.lock()..recv()"
+expect 4 W grey
+
+> Worker 1 gets the key and takes job 1. In this line the guard stays alive.
+quote while let Ok(job)
+move k 6,22.6
+then move j1 6,27
+then paint W[0] green
+expect 1 W green
+
+> So worker 1 runs the job with the key. The 3 others can only wait.
+quote workers do not hold the lock while they work.
+show d2 from W[1]
+show d3 from W[2]
+show d4 from W[3]
+then paint W[1..3] orange
+set o "1 of 4 workers runs"
+expect 3 W orange
+
+> Job 1 ends and the key moves on. Still 1 job runs at a time.
+quote while let Ok(job)
+hide j1
+paint W[0] grey
+then move k 18,11.6
+then move k 14,22.6
+hide d2
+then move j2 14,27
+then paint W[1] green
+show d1 from W[0]
+paint W[0] orange
+expect 1 W green
+
+> Start again with let next = ...; The guard now drops at that semicolon.
+quote The `let next = ...;` statement drops the guard before the job runs
+hide d1+d3+d4
+paint W grey
+then move k 18,11.6
+move j2 15,4.6
+then show j1
+then move j1 9,4.6
+set c "let next = rx.lock()..recv();  then run"
+set o ""
+
+> Worker 1 takes job 1 and gives the key back before it runs the job.
+quote drops the guard before the job runs
+move k 6,22.6
+then move j1 6,27
+then move k 18,11.6
+then paint W[0] green
+expect 1 W green
+
+> So the next 3 take a job while worker 1 still runs. All 4 work at once.
+quote so workers do not hold the lock while they work.
+move k 14,22.6
+then move j2 14,27
+then paint W[1] green
+move k 22,22.6
+then move j3 22,27
+then paint W[2] green
+move k 30,22.6
+then move j4 30,27
+then paint W[3] green
+then move k 18,11.6
+set o "4 of 4 workers run. before: 1 of 4"
+expect 4 W green

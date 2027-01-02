@@ -1,0 +1,57 @@
+# The card was replaced. Why does one shop still charge it?
+writer fintech-n1
+page fintech/card_payments_lifecycle/card_payments_lifecycle.md
+stage 36 38 10
+example 1111 4444 9000 the ends of the old card, the new card and the token
+I bank 18,5.2 blue h=30 beside "" ""
+it text 18,2 "card issuer"
+k1 cells 6,5.2 blue "card:1111" side=80 tall=22
+k2 cells 6,5.2 green hidden "card:4444" side=80 tall=22
+T shield 29,19 gold h=30 beside "" ""
+tt text 20,18 "token service"
+map text 20,20.6 "9000 = 1111"
+A storefront 6,29 purple h=28 beside "" ""
+B storefront 29,29 purple h=28 beside "" ""
+a text 6,32 "shop A saves"
+b text 29,32 "shop B saves"
+ak cells 6,34.6 blue "card:1111" side=80 tall=20
+bk cells 29,34.6 gold "token:9000" side=80 tall=20
+s text 18,37 ""
+
+> Shop A saves the card number. Shop B saves a network token for the same card.
+quote A network token is a network-issued substitute for a PAN
+send T B "token 9000"
+then paint map gold
+
+> The issuer replaces the card: 1111 is closed, and 4444 takes its place.
+quote When the issuer replaces a card
+hide k1
+then show k2
+
+> Shop A sends the old number. The issuer declines it.
+quote a stored credential keeps working
+send A I "1111?"
+then send I A "declined" red
+then paint ak[0] red
+then set a "shop A: declined"
+
+> The issuer tells the token service, which can point the token at the new card.
+quote the token service can keep the token
+send I T "now 4444"
+then set map "9000 = 4444"
+then paint map green
+
+> Shop B sends its token. The token service turns it into 4444 for the issuer.
+quote keep the token pointing at the new card
+send B T "9000"
+then send T I "4444?"
+
+> The issuer approves. Nobody typed a new number at shop B.
+quote keeps working without the cardholder
+quote typing a new number
+send I T "yes" green
+then send T B "approved" green
+then paint bk[0] green
+then set b "shop B: approved"
+then set s "shop A needs a card updater"
+expect 1 bk green "token:9000"

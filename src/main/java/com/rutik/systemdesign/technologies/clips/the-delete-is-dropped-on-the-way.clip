@@ -1,0 +1,57 @@
+# A row is deleted. Why does search still show it?
+writer technologies-n3
+page technologies/debezium_change_data_capture/debezium_change_data_capture.md
+stage 36 32 10
+dt text 7,3 "table in PostgreSQL"
+kt text 29,3 "search index"
+a1 cells 7,6 blue "cup" side=60 tall=24
+a2 cells 7,9 blue "pen" side=60 tall=24
+a3 cells 7,12 blue hidden "hat" side=60 tall=24
+b1 cells 29,6 teal "cup" side=60 tall=24
+b2 cells 29,9 teal "pen" side=60 tall=24
+b3 cells 29,12 teal "_" side=60 tall=24
+G gear 18,10 purple h=34
+gt text 18,13 "transform"
+gm text 18,15 "mode: drop"
+n text 18,20 ""
+o text 18,25 ""
+p text 18,28 ""
+
+> Rows of a table are copied into a search index, through a transform on the way.
+quote Rows deleted in PostgreSQL remain in the search index forever.
+show a3
+then send a3 G "insert" blue
+then send G b3 "insert" teal
+then set b3[0] "hat"
+expect 3 b1+b2+b3 teal
+
+> Now a row is deleted in the table. The delete event starts its way.
+quote the delete event
+dim a2
+then send a2 G "delete" red
+
+> The mode is drop, so the transform throws the whole event away.
+quote `drop` makes the delete event **disappear entirely**
+send G b2 "delete" red lost
+then set n "event thrown away"
+expect 1 b2 teal
+
+> No error and no metric. The index still shows the deleted row.
+quote There is no error and no metric; the delete simply never reaches the sink.
+set o "pipeline: healthy. index: wrong"
+paint b2 red
+
+> Start again with mode tombstone: a delete becomes a key with an empty value.
+quote **`tombstone`** (the default) for a compacted topic or a sink that understands null-as-delete
+set gm "mode: tombstone"
+set n ""
+set o ""
+paint b2 teal
+then send a2 G "delete" red
+then send G b2 "empty" red
+
+> The sink reads the empty value as "delete", and the row leaves the index.
+quote a sink that understands null-as-delete
+hide b2
+set o "drop: the row stays. tombstone: it goes"
+expect 2 b1+b3 teal

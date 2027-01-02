@@ -617,6 +617,8 @@ Permanent lockout turns a password-spraying attack into a denial of service agai
 targeted account. Temporary lockout with growing waits, plus a rate limit at the edge, is the
 usual production choice.
 
+<!-- clip wrong-guesses-lock-out-the-owner -->
+
 ### 6.12 Observability and events
 
 The management port serves `/health/ready` and `/health/live` (for Kubernetes probes) and
@@ -763,6 +765,8 @@ which applies differences to an existing realm, and kept `KeycloakRealmImport` o
 bootstrapping an empty environment. A drift check exports the realm nightly and diffs it with
 Git.
 
+<!-- clip import-skips-the-realm-that-exists -->
+
 ### 10.4 The issuer that changed with the network path
 
 **Symptom.** Tokens work from the browser. A backend job calling Keycloak through an internal
@@ -775,6 +779,8 @@ internal traffic got `http://keycloak.iam.svc:8080/realms/acme` in `iss`.
 **Fix.** `hostname=https://login.example.com` fixes the issuer for every request, and
 `proxy-headers=xforwarded` lets the ingress pass scheme and port. Internal callers now reach
 the same hostname. A smoke test compares `iss` across both paths after every deploy.
+
+<!-- clip token-takes-the-name-of-the-door -->
 
 ### 10.5 Token headers larger than the proxy limit
 

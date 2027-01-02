@@ -1,0 +1,64 @@
+# The control plane is down. Why does only one proxy fail?
+writer technologies-n3
+page technologies/envoy_proxy/envoy_proxy.md
+stage 36 36 10
+G gear 18,4 purple h=34
+gt text 22,4 left "control plane"
+P1 server 7,17 blue h=34
+p1t text 7,20.5 "proxy 1"
+P2 server 29,17 teal h=34
+p2t text 29,20.5 "proxy 2"
+c1 cells 7,24 blue hidden "routes" side=70 tall=26
+c2 cells 29,24 teal hidden "routes" side=70 tall=26
+U user 18,30 grey h=30
+ut text 18,33 "caller"
+example 1 2 the numbers of the two proxies
+o text 18,35.4 ""
+
+> The control plane sends the routes to two Envoy proxies, and they keep them.
+quote Envoy restarts, gets no xDS response
+send G P1+P2 "routes" purple
+then show c1+c2
+expect 2 c1+c2
+
+> The control plane goes down. Both proxies still pass calls with what they hold.
+quote a *running* Envoy survives a control-plane outage indefinitely
+fail G
+set gt "down"
+then send U P1 "call"
+send U P2 "call"
+then send P1 U "ok" green
+send P2 U "ok" green
+
+> A node is replaced, and proxy 2 starts fresh. Its routes are gone.
+quote The control plane is down during a node replacement.
+set o "proxy 2 has restarted"
+hide c2
+
+> It asks for its config and gets no answer.
+quote gets no xDS response
+send P2 G "config?" teal lost
+then set c2[0] "empty"
+then show c2
+then paint c2 red
+
+> A call to proxy 2 finds no route and fails. Proxy 1 still works.
+quote every request is `NR`
+send U P2 "call"
+then send P2 U "NR" red
+then send U P1 "call"
+then send P1 U "ok" green
+set o "running: survives. restarting: does not"
+
+> Fix: run more control plane replicas, so a restarted proxy finds one.
+quote run the control plane with more replicas than you think you need
+set o ""
+heal G purple
+set gt "a second replica"
+then send P2 G "config?" teal
+then send G P2 "routes" purple
+then set c2[0] "routes"
+then paint c2 teal
+then send U P2 "call"
+then send P2 U "ok" green
+set o "a restart needs a control plane that answers"

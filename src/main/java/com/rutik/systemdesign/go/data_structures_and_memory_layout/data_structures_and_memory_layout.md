@@ -745,6 +745,8 @@ full-day incident review. If the consumer must also be prevented from *reading* 
 A document-indexing service cached the title of every processed file. RSS climbed to **11.4 GB** while
 `len(cache)` was 180 and the heap profile attributed almost all of it to `os.ReadFile`.
 
+<!-- clip a-short-title-keeps-the-whole-file -->
+
 ```go
 // BROKEN — the title slice keeps the whole file's array reachable
 func title(path string) ([]byte, error) {
@@ -774,6 +776,8 @@ RSS after the fix: **62 MB**. The diagnostic that found it was `go tool pprof -i
 can name" and "bytes retained" is the signature of this bug.
 
 ### Pitfall 3: `append` inside a function that the caller cannot see
+
+<!-- clip the-callee-append-never-reaches-the-caller -->
 
 ```go
 // BROKEN — the caller's slice is unchanged when append reallocates

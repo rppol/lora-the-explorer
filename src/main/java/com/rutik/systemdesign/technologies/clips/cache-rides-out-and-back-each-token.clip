@@ -1,0 +1,88 @@
+# An LLM keeps a KV cache. Why does it matter where it lives?
+writer technologies-n1
+page technologies/intel_openvino/intel_openvino.md
+stage 36 30 10
+H laptop 6,4 blue h=34
+ht text 6,6.4 "app"
+V cpu 30,4 orange h=34
+vt text 30,6.4 "device"
+k1 cells 27.4,14 teal hidden "K1" side=24 tall=24
+k2 cells 30,14 teal hidden "K2" side=24 tall=24
+k3 cells 32.6,14 teal hidden "K3" side=24 tall=24
+t cells 6,10 gold hidden "token" side=46 tall=22
+n text 18,19.5 "cache blocks carried: 0"
+o text 18,23 ""
+p text 18,25.5 ""
+l text 18,28.5 "K: a block of the KV cache, saved work for one token"
+example 0 1 2 3 the three tokens of this drawing, and no block at the start
+math 1 + 2 + 1 = 4
+math 4 + 2 + 3 = 9
+
+> A stateless model keeps no cache. Token 1 goes in, and block K1 comes out.
+quote passed in and out
+show t
+then move t 30,10
+then show k1 from V
+then move k1 3.4,14
+then hide t
+set n "cache blocks carried: 1"
+expect 1 k1 teal
+
+> Token 2: the app sends K1 back in with it. Two blocks come out.
+quote as tensors every token
+set t "token"
+move t 6,10
+then show t
+then move t 30,10
+move k1 27.4,14
+then show k2 from V
+then move k1 3.4,14
+move k2 6,14
+then hide t
+set n "cache blocks carried: 4"
+expect 1 k2 teal
+
+> Token 3: two blocks go in, three come out. The load grows with each token.
+quote round-tripping a growing KV cache through input/output tensors every token
+move t 6,10
+then show t
+then move t 30,10
+move k1 27.4,14
+move k2 30,14
+then show k3 from V
+then move k1 3.4,14
+move k2 6,14
+move k3 8.6,14
+then hide t
+set n "cache blocks carried: 9"
+expect 1 k3 teal
+
+> Start again with a stateful model: the cache is state inside the device.
+quote lives in device memory as model state
+hide k1+k2+k3
+set n "cache blocks carried: 0"
+move t 6,10
+then show t
+then move t 30,10
+then move k1 27.4,14
+then show k1 from V
+then hide t
+expect 1 k1 teal
+
+> Token 2 and 3: only the token travels. The cache grows where it is used.
+quote instead of being passed in and out
+move t 6,10
+then show t
+then move t 30,10
+move k2 30,14
+then show k2 from V
+then hide t
+then move t 6,10
+then show t
+then move t 30,10
+move k3 32.6,14
+then show k3 from V
+then hide t
+set o "stateless: 9 blocks carried for 3 tokens"
+set p "stateful: 0 blocks carried"
+expect 3 k1+k2+k3 teal

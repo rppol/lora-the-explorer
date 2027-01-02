@@ -1,0 +1,90 @@
+# A new gateway starts beside the old one. Why does the venue log out?
+writer fintech-n4
+page fintech/fix_protocol_and_order_entry/fix_protocol_and_order_entry.md
+stage 36 36 10
+example 7 8 9 10 11 sequence numbers of this drawing
+O server 5,5 blue h=30 beside "" ""
+N server 5,21 purple h=30 hidden beside "" ""
+S database 5,13 gold h=30 beside "" ""
+V storefront 31,11 grey h=30 beside "" ""
+ot text 5,2 "old gateway"
+nt text 5,24.2 ""
+st text 12,13 "next: 7"
+vt text 31,7.8 "venue"
+ex text 31,14.4 "expects 7"
+lk lock 18,21.5 gold h=30 hidden beside "" ""
+lt text 18,24.6 ""
+a cells 10,5 blue hidden "7" side=34 tall=22
+b cells 10,5 blue hidden "8" side=34 tall=22
+c cells 10,5 blue hidden "9" side=34 tall=22
+d cells 10,21 purple hidden "9" side=34 tall=22
+e cells 10,21 purple hidden "10" side=34 tall=22
+s text 1.1,28 left ""
+l1 text 1.1,31 left "next: the number in the shared file"
+
+> The old gateway sends messages 7 and 8. The venue now expects 9.
+quote one writer per session, enforced by a lease or a lock
+show a
+then move a 25,11
+then hide a
+set ex "expects 8"
+then show b
+then move b 25,11
+then hide b
+set ex "expects 9"
+set st "next: 9"
+
+> A deploy starts the new gateway. It reads the same file: next is 9.
+quote A blue-green deploy started the new gateway while the old one was still logged on.
+show N
+set nt "new gateway"
+then send S N "9" purple
+then show d
+
+> The old one is still logged on. It sends 9, and the venue expects 10.
+quote Both read the same sequence file and sent with the same numbers.
+show c
+then move c 25,11
+then hide c
+set ex "expects 10"
+set st "next: 10"
+
+> The new one sends its 9 too: lower than expected, with no PossDupFlag.
+quote The venue saw sequence numbers lower than expected without `PossDupFlag`
+move d 25,11
+then paint d[0] red
+set s "9 again, and 10 was expected"
+
+> So the venue logs the session out. Neither gateway can trade now.
+quote logged the session out
+send V O "Logout" red
+then send V N "Logout" red
+set s "session logged out"
+
+> Start again. One lease: only its holder may send. The old one has it.
+quote enforced by a lease or a lock
+set s ""
+hide d
+set ex "expects 9"
+set st "next: 9"
+show lk
+set lt "lease: old"
+move d 10,21
+then send N lk "send?"
+then send lk N "not yet" red
+
+> The old one sends 9 and stops. The lease moves on, and the new one sends 10.
+quote one writer per session, enforced by a lease or a lock, not by deploy discipline
+show c
+then move c 25,11
+then hide c
+set ex "expects 10"
+set st "next: 10"
+then set lt "lease: new"
+paint lk purple
+then send S N "10" purple
+then show e
+then move e 25,11
+then set ex "expects 11"
+set st "next: 11"
+set s "one writer at a time: no repeated number"

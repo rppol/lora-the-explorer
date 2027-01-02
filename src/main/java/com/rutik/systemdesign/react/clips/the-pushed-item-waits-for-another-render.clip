@@ -1,0 +1,71 @@
+# You pushed an item: why does the screen show it much later?
+writer react-n1
+page react/react_fundamentals_and_the_render_model/react_fundamentals_and_the_render_model.md
+stage 36 31 10
+at text 1.1,1.7 left "state: the array"
+A cells 16,5 blue "tea milk _" side=50 tall=26
+j cells 31,5 gold hidden "jam" side=48 tall=26
+N cells 16,10 green hidden "tea milk jam" side=50 tall=26
+R gear 9,19 grey h=34
+Rt text 9,22.5 "React compares"
+S cells 26,16.5 grey "tea milk _" side=40 tall=26
+St text 26,19.8 "screen"
+U user 21,25 grey h=28
+Ut text 23.5,25 left ""
+r1 text 1.1,28 left ""
+lg text 1.1,30 left "gold: pushed in place, green: new array"
+example 3 2 the items on the screen before and after
+
+> The state is an array with two items. The screen shows both.
+quote `items.push(x); setItems(items)` passes the same array reference
+paint A[0..1] blue
+
+> The code pushes jam into that array and hands the same array to React.
+quote `items.push(x); setItems(items)` passes the same array reference
+show j
+then move j 21,5
+then hide j
+set A[2] "jam"
+paint A[2] gold
+then send A R "same array" wait
+expect 1 A gold "jam"
+
+> React finds the same array, so it says no change. Nothing renders.
+quote `Object.is` reports no change, and nothing renders
+send R A "no change" red
+then paint R red
+set r1 "the screen still shows 2 items"
+expect 2 S[0..1] grey
+
+> Later a click opens a menu. That render reads the array: jam appears late.
+quote The edit shows up later, at a random time, when something else makes the parent render.
+set Ut "opens a menu"
+send U R "click"
+then paint R grey
+then send A R "reads"
+then send R S "3 items"
+then set S[2] "jam"
+paint S[2] gold
+set r1 "jam showed up only with the next render"
+expect 1 S gold
+
+> Start again. Now the code makes a new array with jam in it.
+quote Use `setItems([...items, x])`
+hide N
+set A[2] ""
+paint A[2] blue
+set S[2] ""
+paint S[2] grey
+set Ut ""
+set r1 ""
+then show N from A
+expect 3 N green
+
+> React sees a different array, so it renders at once. The screen has 3 items.
+quote Use `setItems([...items, x])` or `setItems((is) => [...is, x])`.
+send N R "new array"
+then paint R green
+send R S "render"
+then set S[2] "jam"
+paint S[2] green
+set r1 "new array: jam is on the screen at once"

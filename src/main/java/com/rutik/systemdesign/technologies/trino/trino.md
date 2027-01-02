@@ -563,6 +563,8 @@ to full-scan, every worker just received a full copy of it.
 `EXPLAIN` (§6.10) run before scheduling this as a recurring report is the way to catch this before
 production does.
 
+<!-- clip an-old-row-count-copies-the-big-table-to-all -->
+
 ### 6.10 Reading the plan: EXPLAIN, EXPLAIN ANALYZE, and query time limits
 
 `EXPLAIN` accepts a `TYPE` (`LOGICAL` — deprecated in favor of `DISTRIBUTED`; `DISTRIBUTED`
@@ -859,6 +861,8 @@ single innocent, unrelated large query can be killed because it happened to have
 allocation on the same nodes a smaller, badly-behaved query pushed into low memory first. Teams
 that don't understand this policy's selection criterion end up chasing the wrong query in the
 postmortem.
+
+<!-- clip the-biggest-query-dies-not-the-cause -->
 
 **Small-files death on object storage.** A CDC-fed or frequently-committed Iceberg table without
 a matched compaction cadence accumulates enough small files and manifest entries that Trino's

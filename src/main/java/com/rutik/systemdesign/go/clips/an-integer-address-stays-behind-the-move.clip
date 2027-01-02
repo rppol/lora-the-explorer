@@ -1,0 +1,68 @@
+# The stack moves. Why does an address kept as a number still point back?
+writer go-n2
+page go/reflection_and_unsafe/reflection_and_unsafe.md
+stage 3.6 34 10
+ot text 1.35,6.4 "goroutine stack (old)"
+nt text 3.15,6.4 "bigger copy"
+O cells 1.35,10 blue "hits" side=104 tall=44
+N cells 3.15,10 blue hidden "hits" side=104 tall=44
+p cells 2.55,22 gold "pointer" side=96 tall=34
+u cells 1.0,22 orange hidden "uintptr" side=96 tall=34 "just a number"
+r text 0.65,29 left ""
+l1 text 0.65,31 left "gold: a pointer. Orange: a number. Red: wrong write"
+
+> A shard sits on the goroutine's stack, and a real pointer points at it.
+quote The shard was on the goroutine stack
+link p O
+
+> The code stores the same address in a uintptr variable, which is a number.
+quote the address exists as an integer across two statements
+show u
+set r "both hold address A"
+then link u O
+
+> The stack needs room, so Go copies it to a new, bigger place.
+quote a goroutine's stack GROWS BY COPYING
+quote so a stack growth between the two statements was possible but rare
+show N from O
+then dim O
+set ot "old stack, free for reuse"
+
+> The runtime rewrites the real pointer. It cannot see an address in a number.
+quote runtime rewrites every real pointer it finds in the old stack. It cannot rewrite
+unlink p O
+link p N
+set r "the number still says A"
+expect 1 u orange
+
+> The code turns the number back into a pointer and writes to the old place.
+quote The result was a write
+quote through a stale address
+show O
+send u O "write" red
+then paint O red
+then set r "it corrupts whatever was placed there since"
+expect 1 O red
+
+> Start again. Do the sum in one expression with unsafe.Add.
+quote // FIX: one expression, and unsafe.Add says so structurally.
+hide u+N
+unlink p N
+unlink u O
+paint O blue
+show O
+set ot "goroutine stack (old)"
+set r "no loose number is ever stored"
+link p O
+
+> Now the stack is copied, and the only address is a pointer that moves too.
+quote unsafe.Add(unsafe.Pointer(s), unsafe.Offsetof(s.hits))
+show N from O
+then dim O
+unlink p O
+then link p N
+then send p N "write" green
+then paint N green
+set ot "old stack, free for reuse"
+set r "the write lands in the new copy"
+expect 1 N green

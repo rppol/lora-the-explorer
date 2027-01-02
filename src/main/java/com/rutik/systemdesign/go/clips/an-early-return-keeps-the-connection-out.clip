@@ -1,0 +1,84 @@
+# The database is idle. Why does every request now time out?
+writer go-n1
+page go/database_sql_and_data_access/database_sql_and_data_access.md
+stage 3.6 34 10
+example 3 504 the deadline and the status that the page names
+example 1 2 3 4 5 a pool of 5 drawn for the page's pool of 25
+H gear 1.05,6 blue h=36 "handler" ""
+D database 3.45,6 teal h=40 "database" ""
+pl text 2.25,13 "free in the pool (5 drawn, 25 on the page)"
+P cells 2.25,16.4 grey "_ _ _ _ _" side=46 tall=34
+K cells 2.25,23 grey "_ _ _ _ _" side=46 tall=34
+hl text 2.25,26.4 "held and never given back"
+q text 2.25,28.6 ""
+r text 0.65,30.6 left ""
+l1 text 0.65,32.6 left "teal: free. Blue: in use. Red: leaked"
+
+> The pool holds open connections. Each query borrows one and gives it back.
+quote from a 25-connection pool
+paint P[0..4] teal
+expect 5 P teal
+
+> A handler borrows one and reads rows with rows.Next().
+quote for rows.Next() {
+paint P[4] grey
+paint K[0] blue
+send H D "query"
+then send D H "rows"
+
+> One row is bad. The handler returns inside the loop and never closes rows.
+quote return nil, ErrBadSKU        // rows leaks: the connection never returns
+set H "returns early"
+paint K[0] red
+expect 1 K red
+
+> Each such request takes one more connection for good.
+quote Each hit permanently removed one
+send H D "query"
+paint P[3] grey
+then paint K[1] red
+then send H D "query"
+paint P[2] grey
+then paint K[2] red
+then send H D "query"
+paint P[1] grey
+then paint K[3] red
+then send H D "query"
+paint P[0] grey
+then paint K[4] red
+expect 5 K red
+
+> The pool is empty. New queries wait until their deadline, then get a 504.
+quote every subsequent query blocked in the pool queue until its 3-second context
+set H "waiting"
+paint H orange
+set q "next query: waits 3 s, then 504"
+
+> It looks like a database outage, but the database is idle.
+quote It looked exactly like a database outage, and the database was idle.
+set D "idle"
+set r "the database has nothing to do"
+
+> Start again with defer rows.Close() right after the query.
+quote Read all result sets to EOF or call `Rows.Close`
+set D ""
+set q ""
+set r "fix: defer rows.Close()"
+paint H blue
+set H ""
+paint K[0..4] grey
+paint P[0..4] teal
+expect 5 P teal
+
+> The same bad row: it returns early, and Close runs on the way out.
+quote or call `Rows.Close`
+paint P[4] grey
+paint K[0] blue
+send H D "query"
+then send D H "rows"
+then send H D "Close" green
+then paint K[0] grey
+paint P[4] teal
+set H "returns early"
+set r "the connection is back in the pool"
+expect 5 P teal

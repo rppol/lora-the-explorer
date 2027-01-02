@@ -1,0 +1,59 @@
+# A stock splits 2-for-1. Why does an old buy order fill at once?
+writer fintech-n5
+page fintech/market_microstructure_and_order_types/market_microstructure_and_order_types.md
+stage 36 36 10
+example 210 105 the price before the split of this drawing, and half of it
+example 10 20 shares of this drawing
+math 210 / 2 = 105
+math 200 / 2 = 100
+math 10 * 2 = 20
+mt text 9,2 "market price"
+lt text 27,2 "waiting buy order"
+m value 9,5 blue "210"
+o value 27,7 gold "10 shares at 200"
+s text 1.1,30 left ""
+s2 text 1.1,32.4 left ""
+l1 text 1.1,35 left "higher on screen = higher price"
+
+> The order says: buy 10 shares at 200 or lower. The price is 210, so it waits.
+quote A broker kept GTC buy limits through a 2-for-1 stock split without changing them.
+set s "210 is above 200: no trade"
+expect 1 o gold
+
+> Overnight the stock splits 2-for-1: each share becomes two, at half the price.
+quote A GTC buy at 200 on a stock that splits 2-for-1 is now far above the market
+set s ""
+move m 9,26
+set m "105"
+expect 1 m blue
+
+> This broker does not change the order. It still says 10 shares at 200.
+quote without changing them
+set s "old limit 200, new price 105"
+paint o red
+expect 1 o red
+
+> At the open, 105 is far below 200. The order fills at once.
+quote on a stock that now traded near 100 filled at once, far above the client's intent.
+set s ""
+move o 27,26
+then set o "bought at 105"
+set s "bought at once. The client wanted a dip, to half of 200"
+expect 1 o red
+
+> Go back. Before the open, halve the price and double the shares: 20 at 100.
+quote adjust price and quantity by the ratio, or cancel and notify
+set s ""
+set o "10 shares at 200"
+paint o gold
+move o 27,7
+
+then move o 27,27
+then set o "20 shares at 100"
+expect 1 o gold
+
+> Now the price, 105, is still above the limit of 100. The order waits, as meant.
+quote The step must run before the open.
+set s "105 is above 100: no trade, the order waits"
+set s2 "without the change: filled at once"
+expect 1 o gold

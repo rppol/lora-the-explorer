@@ -658,6 +658,8 @@ The result can differ in the last bits and can differ between builds. Use these 
 statistics and ML kernels, not for money or for results that must be bit-for-bit
 reproducible.
 
+<!-- clip strict-float-sum-waits-for-each-add -->
+
 ### 6.10 `Arc` contention
 
 `Arc::clone` is an atomic increment and `drop` is an atomic decrement on the same counter.

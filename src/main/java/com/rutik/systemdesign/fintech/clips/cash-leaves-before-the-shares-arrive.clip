@@ -1,0 +1,82 @@
+# A customer sold shares and took the cash. Why is the broker $5,000 short?
+writer fintech-n1
+page fintech/ccp_clearing_and_settlement/ccp_clearing_and_settlement.md
+stage 36 40 10
+example 5000 100 a sale of 100 shares for $5,000
+example 0 the broker loses nothing in the second run
+example 1 one day from trade date to settlement date
+U user 5,4.6 blue h=28 beside "" ""
+K storefront 18,4.6 purple h=28 beside "" ""
+H server 30,4.6 gold h=28 beside "" ""
+O storefront 30,25 gold h=28 beside "" ""
+ut text 5,1.4 "customer"
+kt text 18,1.4 "broker"
+ht text 30,1.4 "clearing house"
+ot text 30,28.4 "old broker"
+sh cells 30,21.4 orange "100" side=84 tall=22
+sn text 30,31 "shares in transfer"
+d text 30,9 "trade day"
+own text 16.5,12 "broker's own cash"
+m cells 16.5,15 purple "$5,000" side=66 tall=22
+wt text 5,12 hidden "withdrawable"
+w cells 5,15 blue hidden "$5,000" side=66 tall=22
+ct text 5,19.6 "to customer"
+ut2 text 5,35 hidden "unsettled"
+un cells 5,32 orange hidden "$5,000" side=66 tall=22
+s text 1.1,37.6 left ""
+
+> A customer sells 100 shares for $5,000. The shares are still on their way over.
+quote the delivery then failed because the shares were still in transfer from another broker
+send U K "sell 100"
+then send K H "sell 100"
+
+> The broker adds $5,000 to the withdrawable balance on trade day.
+quote A retail broker credited sale proceeds to the customer's withdrawable balance at execution.
+show wt+w
+expect 1 w blue
+
+> The customer takes it out the same day. The broker pays from its own cash.
+quote A customer sold, withdrew the proceeds the same day
+send U K "withdraw" 
+then move m 5,23
+then dim w
+
+> One day later, at settlement, the shares are not there. Delivery fails.
+quote the delivery then failed because the shares were still in transfer
+set d "1 day later"
+then send H K "shares?"
+then send K H "none" red
+then paint sh[0] red
+
+> No shares, no cash from the sale. The broker paid $5,000 it never received.
+quote The firm had paid out cash it never received.
+set s "broker: $5,000 out, nothing in"
+paint m[0] red
+
+> Start again. Now the sale lands in an unsettled balance first.
+quote separate trade-date and settlement-date balances in the ledger
+set s ""
+set d "trade day"
+paint sh[0] orange
+paint m[0] purple
+hide w
+hide wt
+move m 16.5,15
+then send U K "sell 100"
+then send K H "sell 100"
+then show un+ut2
+expect 1 un orange
+
+> The customer asks to withdraw. Only settled cash can leave, so the answer is no.
+quote make only settled cash withdrawable
+send U K "withdraw"
+then send K U "not settled" red
+
+> Delivery fails again. This time the broker's $5,000 never left.
+quote Fix: separate trade-date and settlement-date balances
+set d "1 day later"
+then send H K "shares?"
+then send K H "none" red
+then paint sh[0] red
+then set s "broker lost $0. Before: $5,000 out"
+expect 1 m purple "$5,000"

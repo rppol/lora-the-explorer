@@ -1,0 +1,79 @@
+# Nobody touched the row. Why does the tamper alarm ring?
+writer fintech-n3
+page fintech/regulatory_reporting_and_audit_trails/regulatory_reporting_and_audit_trails.md
+stage 36 36 10
+example 9 4 30 the London and New York clock times of the row, 09:30 and 04:30
+example 1 3 7 9 5 00 made-up short hash values of this drawing
+W server 6,5 blue h=28 beside "" ""
+C server 30,5 purple h=28 beside "" ""
+wt text 6,2.2 "writer"
+ct text 30,2.2 "checker"
+D database 18,12 grey h=30 beside "" ""
+dt text 18,15.2 "row: 09:30 UTC"
+x cells 6,19 blue hidden "09:30+00:00" side=104 tall=24
+y cells 30,19 purple hidden "04:30-05:00" side=104 tall=24
+xl text 6,22 ""
+yl text 30,22 ""
+h cells 6,25 blue hidden "a1f3" side=60 tall=24
+k cells 30,25 purple hidden "7c9e" side=60 tall=24
+sl text 18,22.6 ""
+r text 18,29 ""
+s text 1.1,32 left ""
+l1 text 1.1,34.5 left "hash: a short fingerprint of the exact bytes"
+
+> An audit row records an order at 09:30 UTC. Both sides will read it.
+quote The hash is only useful if the writer and every later checker build the same bytes.
+send D W
+send D C
+
+> The writer turns it into text in London time, hashes it and stores that.
+quote String writer = "order.new|" + at.atZone(ZoneId.of("Europe/London")).format(fmt);
+show x
+set xl "London time"
+then show h
+then move h 18,19.5
+then set sl "stored hash"
+
+> Later the checker writes the same instant in New York time.
+quote String checker = "order.new|" + at.atZone(ZoneId.of("America/New_York")).format(fmt);
+show y
+set yl "New York time"
+then show k
+
+> Other bytes give another hash: a tamper alarm on an untouched row.
+quote tamper alarm on an untouched row
+move k 18,26
+then set r "a1f3 is not 7c9e: ALARM"
+paint h[0]+k[0] red
+set s "same instant, different text"
+
+> Start again: both sides write the time in UTC, in one fixed format.
+quote Instant.toString is UTC ISO-8601
+set s ""
+set r ""
+set sl ""
+set xl "UTC"
+set yl "UTC"
+hide h+k
+paint h[0] blue
+paint k[0] purple
+set x[0] "09:30Z"
+set y[0] "09:30Z"
+move h 6,25
+move k 30,25
+
+> The bytes are the same, so the hashes are equal, and the check passes.
+quote assert hash(a).equals(hash(b));
+set h[0] "e4b1"
+set k[0] "e4b1"
+show h
+then move h 18,19.5
+then set sl "stored hash"
+then show k
+then move k 18,26
+then set r "e4b1 is e4b1: match"
+paint h[0]+k[0] green
+
+> Fix the field order and number format too, not only the time zone.
+quote field order, the time zone (UTC), the timestamp format, the number format and the charset
+set s "one canonical form: same row, same bytes"

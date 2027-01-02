@@ -602,6 +602,8 @@ straight to version 3 got the version 2 store but never the version 3 index, and
 that index threw `NotFoundError`. The cumulative `switch` with fall-through in 6.1 runs each step
 once, in order, from any starting version. Test it from every shipped version.
 
+<!-- clip a-skipped-release-misses-the-index -->
+
 ### Pitfall 4: 300 cached images, 2 GB of quota
 
 A service worker runtime-cached third-party product images fetched with `no-cors`. Each opaque

@@ -523,9 +523,13 @@ A strategy logged each decision with a formatted string through a synchronous ap
 
 A host passed every benchmark under constant load and was slow in production, where ticks arrive in bursts after quiet periods. The idle core had dropped into a deep C-state and lower frequency, and the first ticks after each quiet period paid the exit cost. Fix: disable deep C-states for hot cores in the BIOS or kernel, set the performance governor, and keep the hot thread spinning.
 
+<!-- clip the-first-tick-finds-the-core-asleep -->
+
 ### A hot thread on the wrong socket
 
 After a hardware swap the card moved to a PCIe slot on socket 1, and the startup script still pinned the hot threads to socket 0. Every packet crossed the socket interconnect, and every buffer lived in remote memory. Fix: derive the pinning from the card's NUMA node at startup (`/sys/class/net/<if>/device/numa_node`) instead of hard-coding core numbers.
+
+<!-- clip every-packet-crosses-the-socket-link -->
 
 ---
 

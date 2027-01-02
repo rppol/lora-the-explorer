@@ -323,6 +323,8 @@ stored can never be re-audited, while sanitizing at render means a library upgra
 existing rows retroactively. Allowlist, never denylist. And never edit the string afterwards —
 mutation-XSS depends on the parser and the serializer disagreeing about the same bytes.
 
+<!-- clip a-row-cleaned-at-save-misses-the-fix -->
+
 **The native sanitizer.** The HTML Sanitizer API, specified in the WHATWG HTML standard,
 moves this job into the parser. `Element.setHTML(html, { sanitizer })` parses the string,
 applies the configuration, and inserts the result in one step, so there is no string left over
@@ -483,6 +485,8 @@ the target, so name the origin for anything private.
 <iframe src="/renderer" sandbox="allow-scripts allow-same-origin"></iframe>
 ```
 
+<!-- clip the-frame-takes-off-its-own-sandbox -->
+
 Tokens are additive: `sandbox=""` denies everything, and `allow-scripts`, `allow-forms`,
 `allow-popups`, `allow-modals`, `allow-downloads` and `allow-top-navigation-by-user-activation`
 each grant one capability back. The broken pair is safe only for a document you fully trust,
@@ -618,6 +622,8 @@ document.head.append(s);                       // loads the attacker's script
 const raw = Object.hasOwn(window, "__APP_CONFIG__") ? window.__APP_CONFIG__ : null;
 const scriptUrl = typeof raw?.scriptUrl === "string" ? raw.scriptUrl : "/static/widget.js";
 ```
+
+<!-- clip an-injected-link-answers-for-a-missing-setting -->
 
 Two markup patterns give the attacker more than one level of control. Two elements with the
 same `id` make `window.x` an `HTMLCollection`, so `x.y` can select the element whose `name`

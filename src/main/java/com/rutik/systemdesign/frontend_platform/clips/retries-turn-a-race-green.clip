@@ -1,0 +1,80 @@
+# Test retries: how a race passes CI
+writer frontend_platform-n1
+page frontend_platform/frontend_testing_and_ci/frontend_testing_and_ci.md
+stage 3.6 3.7 100
+T cells 2.3,1 purple "race-test" side=160 tall=34
+R cells 2.3,1.8 grey "_ _ _" side=70 tall=34
+jt text 2.3,0.65 "blocking job"
+v value 3.35,1.4 grey hidden "passed"
+U user 3.7,0.95 grey h=32 "users" ""
+M cells 2.3,3.35 grey "_ _ _" side=70 tall=32
+x text 2.3,4.05 ""
+m text 2.3,3.7 "flaky marks, this test, 7 days"
+
+> This test has a race inside. It fails 40% of the time.
+example 1 2 runs of the drawn test
+quote A test that fails 40% of the time
+send T R[0] "run" purple
+then set R[0] "fail"
+paint R[0] red
+
+> retries: 2 runs it again. It fails again.
+quote passes 93.6% of runs with
+send T R[1] "retry" purple
+then set R[1] "fail"
+paint R[1] red
+
+> The third try is lucky, and the run is green. The race ships to users.
+quote so the race it is detecting ships
+send T R[2] "retry" purple
+then set R[2] "pass"
+paint R[2] green
+then show v
+paint v green
+then move v 3.7,1.55
+then paint U red
+set x "40% fail, yet 93.6% of runs pass"
+quote passes 93.6% of runs
+
+> So keep the result. Playwright calls this "flaky", and you record it.
+quote Record every `flaky` result per test ID
+send R M[0] "flaky" gold
+then set M[0] "flaky"
+paint M[0] gold
+
+> Two more flaky runs within 7 days, and each one gets a mark.
+quote When a test is flaky 3 times in 7 days
+set R[0] ""
+set R[1] ""
+set R[2] ""
+paint R[0..2] grey
+then send T R[0] "run" purple
+then set R[0] "fail"
+paint R[0] red
+then send T R[1] "retry" purple
+then set R[1] "pass"
+paint R[1] green
+then send R M[1] "flaky" gold
+then set M[1] "flaky"
+paint M[1] gold
+then set R[0] ""
+set R[1] ""
+set R[2] ""
+paint R[0..2] grey
+then send T R[0] "run" purple
+then set R[0] "fail"
+paint R[0] red
+then send T R[1] "retry" purple
+then set R[1] "pass"
+paint R[1] green
+then send R M[2] "flaky" gold
+then set M[2] "flaky"
+paint M[2] gold
+
+> The third mark moves the test out of the blocking job, with an owner.
+quote tag it `@quarantine` and open an issue with an owner
+move T 2.3,2.55
+then set T[0] "quarantine"
+paint T gold
+set jt "blocking job: test is gone"
+set x "quarantine with an owner: now it gets fixed"

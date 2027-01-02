@@ -1,0 +1,72 @@
+# IndexedDB upgrade: a step that one user skips
+writer frontend_platform-n1
+page frontend_platform/client_storage_and_indexeddb/client_storage_and_indexeddb.md
+stage 3.6 3.3 100
+K cells 2,1.55 grey "add-store add-index" side=96 tall=36
+h text 2.3,0.72 "upgrade code of release 3"
+c1 text 1.52,1.15 "if old is 1"
+c2 text 2.48,1.15 "if old is 2"
+ua text 1,2.6 "user A"
+ub text 1,3.35 "user B"
+A cells 2.25,2.6 grey "store _" side=62 tall=32
+B cells 2.25,3.35 grey "_ _" side=62 tall=32
+va text 3.5,2.6 "version 2"
+vb text 3.5,3.35 "version 1"
+a value 1,2.35 blue hidden "old 2"
+b value 1,3.1 purple hidden "old 1"
+x text 2.3,3.68 ""
+
+> Release 3 arrives. User A has version 2 of the database, user B version 1.
+quote A user upgrading from version 1
+show a+b
+
+> A is at 2, so the index step runs for A. A gets the index.
+quote Version 3 code had `if (oldVersion === 2) createIndex(...)`.
+move a 2.48,1.97
+then set A[1] "index"
+paint A[1] green
+set va "version 3"
+then hide a
+
+> B runs the store step and gets the store.
+quote straight to version 3 got the version 2 store
+move b 1.52,1.97
+then set B[0] "store"
+
+> Then the index step asks for 2. B came from 1, so B passes it by.
+quote but never the
+move b 3.7,1.97
+then set vb "version 3"
+paint B[1] red
+
+> A query on that index fails: NotFoundError.
+quote every query on
+hide b
+set x "query"
+then set B[1] "none"
+set x "NotFoundError for B"
+
+> Start again for B with a switch. Each case falls through to the next one.
+quote The cumulative `switch` with fall-through
+set c1 "case 1"
+set c2 "case 2"
+set B[0] ""
+set B[1] ""
+paint B grey
+set vb "version 1"
+set x "before: user B had no index"
+move b 1,3.1
+then show b
+
+> B enters at case 1, gets the store, falls into case 2 and gets the index.
+quote once, in order, from any starting version
+move b 1.52,1.97
+then set B[0] "store"
+then move b 2.48,1.97
+then set B[1] "index"
+paint B[1] green
+set vb "version 3"
+
+> Every starting version now runs each step it misses, in order.
+quote once, in order, from any starting version
+hide b

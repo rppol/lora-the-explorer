@@ -641,8 +641,11 @@ async function getInvoice(id: string): Promise<Invoice> {
 }
 ```
 
-The fix moves the failure from `invoice-view.tsx:41` to the fetch call, and the message names
-the endpoint and the missing path instead of a property on `undefined`.
+The fix moves the failure from `invoice-view.tsx:41` to the fetch call: a 500 throws `HttpError`
+with the status, and a 200 with the wrong shape throws `ContractError` naming the endpoint and the
+missing path.
+
+<!-- clip a-bad-reply-breaks-far-from-the-fetch -->
 
 ### Pitfall 2: declaring the type and the schema separately
 

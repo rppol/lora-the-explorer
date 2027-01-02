@@ -1,0 +1,59 @@
+# Trino runs out of memory. Why is the wrong query killed?
+writer technologies-n1
+page technologies/trino/trino.md
+stage 36 32 10
+K gear 18,5 purple h=32
+kt text 20.5,5 left "memory killer"
+mt text 18,18.8 "memory of one worker"
+M cells 18,15 grey "_ _ _ _ _ _ _ _ _ _" side=30 tall=36
+a1 cells 3.2,15 blue hidden "A" side=26 tall=30
+a2 cells 6.6,15 blue hidden "A" side=26 tall=30
+a3 cells 10,15 blue hidden "A" side=26 tall=30
+a4 cells 13.4,15 blue hidden "A" side=26 tall=30
+a5 cells 16.8,15 blue hidden "A" side=26 tall=30
+a6 cells 20.2,15 blue hidden "A" side=26 tall=30
+b1 cells 23.6,15 orange hidden "B" side=26 tall=30
+b2 cells 27,15 orange hidden "B" side=26 tall=30
+b3 cells 30.4,15 orange hidden "B" side=26 tall=30
+b4 cells 33.8,15 orange hidden "B" side=26 tall=30
+b5 cells 16.8,15 orange hidden "B" side=26 tall=30
+b6 cells 20.2,15 orange hidden "B" side=26 tall=30
+o text 18,23 ""
+p text 18,26 ""
+l text 18,30 "A: a large, steady query. B: a small query that grows"
+
+> Query A is large and steady. It has run for a while and does its job.
+quote large query can be killed because it happened to have a large
+show a1+a2+a3+a4+a5+a6
+expect 6 a1+a2+a3+a4+a5+a6 blue
+
+> Query B starts small, then grows fast.
+quote a smaller, badly-behaved query pushed into low memory
+show b1
+then show b2
+then show b3
+
+> With the last block taken, the worker is out of memory. It is blocked.
+quote on the nodes
+show b4
+then set o "worker blocked: no memory left"
+
+> The killer asks one thing: which query uses the most memory here?
+quote picks whichever query is using the most memory
+send K a3 "6 blocks" blue
+send K b2 "4 blocks" orange
+
+> It kills A, the bigger one, although B caused the trouble.
+quote which is not necessarily the query that caused the pressure
+send K a3 "kill" red
+then hide a1+a2+a3+a4+a5+a6
+set o "killed: A. Caused by: B"
+
+> B goes on growing into the free room, so look for who grew, not who died.
+quote end up chasing the wrong query in the
+show b6
+then show b5
+set p "biggest is not the same as guilty"
+expect 6 b1+b2+b3+b4+b5+b6 orange
+math 6 + 4 = 10
+math 4 + 2 = 6

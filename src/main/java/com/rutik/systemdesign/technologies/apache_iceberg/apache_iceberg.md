@@ -930,6 +930,8 @@ The practical effect on the §8.8 decision: XTable makes the format choice **les
 
 **Fix.** The backfill wrote to a **branch** (§6.13) as one single append commit. That does not touch `main`, so the streaming writer had no contention. After validation, `CALL catalog.system.cherrypick_snapshot('db.orders', <snapshot_id>)` added the files of that snapshot to the current `main` in one commit. A `fast_forward` would have failed here, because the streamer had moved `main` since the fork. Where a branch cannot be used, collect the backfill into a few large commits; an append that loses the race only rebuilds its metadata. Raising `commit.retry.num-retries` for the lower-priority job helps, but raising it for both jobs only makes the collision take longer to resolve.
 
+<!-- clip many-small-commits-starve-the-streaming-writer -->
+
 **The alert.** Commit-retry-count metrics (most engines expose these per write) trending up is the earliest signal, well before outright failures start.
 
 ### 10.4 `remove_orphan_files` deleted live data because the safety window was overridden
@@ -994,9 +996,11 @@ The practical effect on the §8.8 decision: XTable makes the format choice **les
 
 ### 10.10 A debugging session's `set_current_snapshot` call was never reverted
 
-**Symptom.** A production dashboard quietly serves data that is eleven days stale, with no error, no failed job, and every upstream pipeline reporting healthy — discovered only when an analyst notices a number that should have changed and hasn't.
+**Symptom.** A production dashboard is quietly missing eleven days of changes: older and later data show, the days between do not. There is no error, no failed job, and every upstream pipeline reports healthy — discovered only when an analyst notices a number that should include those days and doesn't.
 
 **Cause.** An engineer investigating a data-quality question two weeks earlier had used `CALL catalog.system.set_current_snapshot('db.orders', snapshot_id => <old_id>)` to inspect the table's state as of a specific past point, intending it as a temporary, local debugging step. `set_current_snapshot` does not create a session-scoped view — it moves the table's actual `main` ref (§6.12) for every reader, permanently, until something moves it again. The engineer's investigation concluded, but nothing ever pointed `main` back at the live snapshot, and the CDC sink's own commits — which build on whatever `main` currently is — continued landing on top of that old point, silently forking the table's effective history away from what every dashboard assumed it was tracking.
+
+<!-- clip a-pointer-set-back-leaves-days-behind -->
 
 **Fix.** `main` was restored to the correct current snapshot, and the standing rule adopted afterward was procedural: any investigative use of `set_current_snapshot` against a production table's `main` ref is forbidden. `ALTER TABLE db.orders CREATE BRANCH debug_investigation AS OF VERSION <old_id>` gives the same point-in-time view under its own name, and a forgotten branch does not affect the readers of `main`. Where a read-only look at history is all that's needed, `VERSION AS OF` / `TIMESTAMP AS OF` (§6.12) is strictly safer than either — it can never move anything, because it isn't a write.
 

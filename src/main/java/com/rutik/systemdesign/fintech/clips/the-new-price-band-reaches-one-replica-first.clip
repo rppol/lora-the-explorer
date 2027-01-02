@@ -1,0 +1,84 @@
+# An operator raises a price cap. Why do two replicas split for good?
+writer fintech-n4
+page fintech/exchange_architecture_and_determinism/exchange_architecture_and_determinism.md
+stage 36 35 10
+example 100 110 105 price caps and an order price of this drawing
+example 51 52 53 input numbers of this drawing
+G gear 18,4 purple h=28 beside "" ""
+gt text 18,1.2 "sequencer"
+F file-text 18,16 gold h=28 beside "" ""
+ft text 18,19.2 "file: cap 100"
+A server 5,16 blue h=28 beside "" ""
+B server 31,16 blue h=28 beside "" ""
+at text 5,19.2 "A: cap 100"
+bt text 31,19.2 "B: cap 100"
+o cells 18,8 blue hidden "105" side=48 tall=22
+oa cells 18,8 blue hidden "105" side=48 tall=22
+ob cells 18,8 blue hidden "105" side=48 tall=22
+ol text 27,8 ""
+ra text 5,25 ""
+rb text 31,25 ""
+s text 1.1,29 left ""
+l1 text 1.1,32.5 left "cap: the highest price that an engine accepts"
+
+> Two replicas get the same inputs in order, and both cap prices at 100.
+quote An operator raised a price band by editing a file.
+send G A "51"
+send G B "51"
+
+> An operator edits the file to 110. Replica A's watcher reads it first.
+quote Each replica's file watcher reloaded it at a
+set ft "file: cap 110"
+paint F red
+then send F A "reload"
+then set at "A: cap 110"
+
+> Order 52, priced 105, arrives now, before B has reloaded.
+quote One replica accepted an order that the other rejected
+set ol "order 52"
+show oa+ob
+then move oa 5,22
+move ob 31,22
+
+> A accepts it and B rejects it. Their books are now different.
+quote input on the replicas diverged
+set ol ""
+paint oa[0] green
+paint ob[0] red
+set ra "accepted"
+set rb "rejected"
+set s "one order, two answers"
+
+> B reloads a moment later. Too late: order 52 is already decided.
+quote input on the replicas diverged
+send F B "reload"
+then set bt "B: cap 110"
+set s "the caps match again, the books do not"
+
+> Start again. Now the new cap is input 52, sent by the sequencer.
+quote configuration changes go through the sequencer as inputs
+set s ""
+set ra ""
+set rb ""
+hide oa+ob+F+ft
+paint oa[0]+ob[0] blue
+set at "A: cap 100"
+set bt "B: cap 100"
+move oa 18,8
+move ob 18,8
+then send G A "52: cap 110"
+send G B "52: cap 110"
+then set at "A: cap 110"
+set bt "B: cap 110"
+
+> Order 53 at 105 comes after it on both, so both accept it.
+quote configuration changes go through the sequencer as inputs
+set ol "order 53"
+show oa+ob
+then move oa 5,22
+move ob 31,22
+then paint oa[0]+ob[0] green
+set ol ""
+set ra "accepted"
+set rb "accepted"
+set s "the change has one place in the stream"

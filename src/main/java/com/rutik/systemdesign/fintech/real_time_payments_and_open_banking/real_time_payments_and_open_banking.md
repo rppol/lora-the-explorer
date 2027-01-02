@@ -653,6 +653,8 @@ days. A promotion on a Saturday doubles payouts, the account runs dry on Sunday,
 fail until Monday. Forecast weekend outflows, prefund before the Friday cut-off, and alert at a
 floor. The treasury module owns the sizing.
 
+<!-- clip payouts-run-dry-on-sunday -->
+
 ### 10.5 Treating a return request as money
 
 Support marks a wrong-payee case as "refunded" when the bank sends the return request. The

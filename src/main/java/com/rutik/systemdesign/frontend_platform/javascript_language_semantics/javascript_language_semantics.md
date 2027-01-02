@@ -369,6 +369,8 @@ let tdz = 2;
 const makeCounter = () => { let n = 0; return { inc: () => ++n, get: () => n }; };
 ```
 
+<!-- clip three-callbacks-read-one-box -->
+
 `let` in a `for` head is specified to create a **fresh binding per iteration**, copying the
 previous value forward before the update expression runs (`CreatePerIterationEnvironment`), while
 `var` has one function-scoped binding all three closures share. The same mechanism gives
@@ -505,6 +507,8 @@ bindings are still in their TDZ, while a `function` declaration survives. Static
 the payoff — what defeats it is dynamic access (`lib[name]`), barrel re-exports and unprovable side
 effects; set `"sideEffects": false`, per
 [Modules, Bundling and the Build Pipeline](../modules_bundling_and_the_build_pipeline/modules_bundling_and_the_build_pipeline.md).
+
+<!-- clip the-import-sees-the-new-count -->
 
 ### 6.10 Errors: `cause`, `AggregateError`, realms, `Error.isError`
 

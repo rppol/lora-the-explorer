@@ -597,6 +597,8 @@ React never warns here, because a unique-but-wrong key is indistinguishable from
 
 **Mutating state in place.** `items.push(x); setItems(items)` passes the same array reference, `Object.is` reports no change, and nothing renders. Use `setItems([...items, x])` or `setItems((is) => [...is, x])`.
 
+<!-- clip the-pushed-item-waits-for-another-render -->
+
 **Defining a component inside another component.** A new function identity every render means a new element `type` every render, so the child is destroyed and remounted with fresh state on every keystroke. Hoist it to module scope.
 
 <!-- clip inner-component-is-rebuilt-on-each-key -->

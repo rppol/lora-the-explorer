@@ -1,0 +1,72 @@
+# 5,000 tasks, each with its own copy of a 2 MB table
+writer rust-n1
+page rust/closures_and_iterators/closures_and_iterators.md
+stage 36 38 10
+T cells 18,6 teal "table" side=90 tall=44
+tn text 28.5,6 "2 MB"
+K cells 18,20 grey "_ _ _ _ _" side=62 tall=54
+kn text 18,24.6 "tasks: each box stands for 1,000"
+c1 value 4.8,20 purple hidden "copy"
+c2 value 11.4,20 purple hidden "copy"
+c3 value 18,20 purple hidden "copy"
+c4 value 24.6,20 purple hidden "copy"
+c5 value 31.2,20 purple hidden "copy"
+m bar 19,29 red w=180 0 "memory" "0 GB"
+o text 18,33.6 ""
+l1 text 1.1,36.6 left "purple: a full copy, arrow: a shared pointer"
+example 0 nothing is copied yet
+math 5000 * 2 = 10000
+math 5 * 8 = 40
+math 3 * 2 = 6
+math 4 * 2 = 8
+math 5000 * 8 = 40000
+
+> In this example a server spawns a task per request. It holds a 2 MB table.
+quote A server spawned a task per request with `move` closures
+quote 2 MB lookup table
+expect 1 T teal
+
+> Each move closure captures its own clone, so 1,000 tasks hold 2 GB.
+quote captured a clone of a 2 MB lookup table.
+math 1000 * 2 = 2000
+show c1 from T
+then fill m 1/5
+then set m "2 GB"
+expect 1 c1 purple
+
+> Every new request copies the whole table again, and memory grows with it.
+quote captured a clone of a 2 MB lookup table.
+math 1000 * 2 * 3 = 6000
+show c2 from T
+then fill m 2/5
+then set m "4 GB"
+then show c3 from T
+then fill m 3/5
+then set m "6 GB"
+
+> At 5,000 requests at once the copies take 10 GB.
+quote At 5,000 concurrent requests that was 10 GB.
+math 1000 * 2 * 4 = 8000
+show c4 from T
+then fill m 4/5
+then set m "8 GB"
+then show c5 from T
+then fill m 1
+then set m "10 GB"
+expect 1 m red
+
+> Start again with Arc: the table is built once and stays in one place.
+quote the table in `Arc` made each capture 8 bytes.
+hide c1+c2+c3+c4+c5
+fill m 0
+then set m "2 MB"
+
+> Each task now captures an 8 byte pointer to the same table.
+quote made each capture 8 bytes.
+link K[0] T
+link K[1] T
+link K[2] T
+link K[3] T
+link K[4] T
+then set o "5,000 pointers: 40 KB, plus 2 MB. before: 10 GB"
+expect 5 K grey

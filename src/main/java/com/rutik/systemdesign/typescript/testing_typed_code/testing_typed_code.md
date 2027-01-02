@@ -440,6 +440,8 @@ call that returns an object and asserts nothing. The suite reports green having 
 nothing at all. Confirm the wiring by breaking one assertion deliberately and watching it
 fail — a type suite that has never failed has never been verified to run.
 
+<!-- clip type-tests-pass-without-a-check -->
+
 ### 6.8 Keeping type tests fast
 
 Type tests are checked by `tsc`, so they cost checker time, and a heavily generic test file

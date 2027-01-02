@@ -1,0 +1,68 @@
+# The CString dies before C reads the path
+writer rust-n1
+page rust/ffi_and_language_interop/ffi_and_language_interop.md
+stage 36 36 10
+example 0 1 a path chosen to show the bytes
+c value 6,6 teal hidden "CString"
+H cells 27,6 grey "_" side=120 tall=40 "heap memory"
+p value 6,18 orange hidden "p"
+F cells 27,26 grey "C_call" side=110 tall=40
+s text 18,30.6 ""
+o text 18,32.6 ""
+l1 text 1.1,34.6 left "teal: owner of the bytes, orange: a raw address"
+
+> CString::new copies the path to the heap. The CString owns those bytes.
+quote `let p = CString::new(path)?.as_ptr();`
+show c
+then send c H[0]
+then set H[0] "/etc/app"
+then link c H[0] "owns"
+expect 1 c teal
+
+> as_ptr gives p the address of the bytes. p owns nothing.
+quote `let p = CString::new(path)?.as_ptr();`
+show p
+then link p H[0] "address"
+expect 1 p orange
+
+> At the semicolon the CString drops and frees the bytes. p still points there.
+quote drops the `CString` at the end of the statement
+unlink c H[0]
+hide c
+then paint H[0] red
+set H[0] "freed"
+set s "p dangles"
+expect 1 H red
+
+> Now the C call gets p, follows it, and reads memory that was freed.
+quote so `p` dangles before the C call reads it.
+send p F[0] "p"
+then send F[0] H[0] "read" red
+then paint F[0] red
+set o "C reads freed memory"
+expect 1 F red
+
+> Start again: let c = CString::new(path)?; gives the CString a name.
+quote Keep the `CString` in a named variable that lives until the
+unlink p H[0]
+hide p
+paint F[0] grey
+paint H[0] grey
+set H[0] "/etc/app"
+set s ""
+set o ""
+set c "c"
+then show c
+then link c H[0] "owns"
+then show p
+then link p H[0] "address"
+
+> c lives past the C call, so its bytes are still there when C reads.
+quote lives until the
+quote C call returns, then call `as_ptr()` on it.
+send p F[0] "p"
+then send F[0] H[0] "read"
+then send H[0] F[0] "/etc/app" green
+then paint F[0] green
+set o "c still alive: C reads the path"
+expect 1 F green

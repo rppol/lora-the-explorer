@@ -1,0 +1,74 @@
+# You liked a post: why does the number jump back?
+writer react-n1
+page react/server_state_and_data_fetching/server_state_and_data_fetching.md
+stage 36 30 10
+S server 30,7 h=40
+Sn text 30,2.6 "server"
+Sv text 30,12 "likes: 10"
+C cells 7,7 blue "10" side=50 tall=30
+Ct text 7,3.6 "cache, on screen"
+o cells 30,15.5 gold hidden "10" side=40 tall=22
+U user 7,19 grey h=28
+Ut text 9.2,19 left ""
+r1 text 1.1,23.5 left ""
+r2 text 1.1,25.5 left ""
+lg text 1.1,28.5 left "gold: the reply of the old read"
+math 10 + 1 = 11
+example 240 10 the likes before the click
+
+> The app starts a refetch: a fresh read of the post. It is slow to come back.
+quote a refetch that started before the click
+send C S "read"
+then show o
+then move o 19,15.5
+expect 1 o gold "10"
+
+> You click like. The cache shows 11 at once, and the change goes to the server.
+quote Optimistic updates apply the change before the server answers
+quote the UI updates in 8 ms instead of the 240 ms round trip
+set Ut "click: like"
+send U C
+then set C[0] "11"
+paint C[0] green
+send C S "like" green
+then set Sv "likes: 11"
+
+> Now the old reply lands. It carries 10, and it writes over your 11.
+quote lands after the optimistic write and overwrites it with the old value
+set Ut ""
+move o 7,7
+then hide o
+set C[0] "10"
+paint C[0] red
+set r1 "the server has 11, the screen says 10"
+expect 1 C red "10"
+
+> Start again. The old read is on its way once more.
+quote Without `cancelQueries`, a refetch that started before the click
+set r1 ""
+set Sv "likes: 10"
+paint C[0] blue
+set C[0] "10"
+then send C S "read"
+then show o
+then move o 19,15.5
+
+> On the click, cancelQueries drops that read before the 11 is written.
+quote await qc.cancelQueries({ queryKey: ["posts", postId] });        // stop in-flight refetches
+set Ut "click: like"
+send U C
+then paint o grey
+dim o
+set r2 "cancelQueries: the old reply is ignored"
+then set C[0] "11"
+paint C[0] green
+send C S "like" green
+then set Sv "likes: 11"
+expect 1 C green "11"
+
+> The screen keeps 11, and the server has 11 too.
+quote stop in-flight refetches
+hide o
+set Ut ""
+set r1 "screen 11, server 11: the click stays"
+expect 1 C green "11"

@@ -639,6 +639,8 @@ Venues differ in the last step. Some spread a loss across all profitable traders
 
 A venue computed liquidation prices correctly and then rounded them to the tick with `HALF_EVEN`. For a 20x long from 60,000 with a 0.5% MM rate (illustrative), the exact price is 57,286.43, which rounded down to 57,286.4. A mark of 57,286.42 left the position below MM, but above its published liquidation price, so the engine did not act. On a fast move these positions went past bankruptcy before the next trigger, and the insurance fund paid the difference.
 
+<!-- clip the-mark-falls-between-two-triggers -->
+
 ```java
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -684,9 +686,13 @@ public class LiqRoundFixed {
 
 A new venue booked funding as "the account receives size x mark x rate". With a positive rate, longs received and shorts paid, the opposite of the contract's rule, so funding pushed the price further from the index instead of toward it. The books still balanced, because every payment had a matching receipt, so no reconciliation caught it. Fix: a test per contract that a positive rate debits longs, plus a market-level monitor that the premium shrinks after each funding.
 
+<!-- clip a-reversed-funding-sign-widens-the-gap -->
+
 ### Open orders not counted in the margin check
 
 The pre-trade check compared each new order's IM with the account's free margin, without subtracting IM held by resting orders. A trader placed 20 orders that each passed. When they all filled in a fast market, the account opened far beyond its collateral and was bankrupt at the next mark. Fix: hold IM for every resting order and release it on cancel or fill.
+
+<!-- clip resting-orders-fill-past-the-collateral -->
 
 ### A floating mark on replay
 

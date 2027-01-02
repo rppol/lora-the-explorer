@@ -486,6 +486,8 @@ Three rules keep prerendering correct:
 3. Expect Chrome to skip speculation when Save-Data is on, when Energy Saver is on with a low
    battery, when memory is low, or when the user has turned off "Preload pages".
 
+<!-- clip a-prerender-signs-the-user-out -->
+
 Speculation Rules ship in Chromium. Other browsers ignore the `<script type="speculationrules">`
 element, so it is a safe progressive enhancement. The server side, including the
 `Sec-Purpose` header and how to refuse a prerender, is in
@@ -590,6 +592,8 @@ competing with the LCP image on the constrained networks where p75 users live. B
 nobody — a mean hides exactly the users you are graded on. Relatedly, teams conclude "the fix did
 nothing" eight days after a deploy and revert it: the 28-day window means your own RUM is the only
 same-day signal.
+
+<!-- clip the-fix-hides-behind-old-days -->
 
 ---
 

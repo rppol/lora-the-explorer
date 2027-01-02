@@ -757,6 +757,8 @@ longer than 64 bytes, and every test used shorter inputs. Miri checks only execu
 They added tests at the boundary sizes and Miri reported an out-of-bounds read on the
 first run.
 
+<!-- clip short-inputs-never-reach-the-unsafe-path -->
+
 **Mocks that froze the design.** A service had 400 tests built on `mockall` expectations
 of exact call order against its storage trait. A refactor that batched two reads into one
 broke 120 tests while the behavior stayed correct. The team replaced most of them with an

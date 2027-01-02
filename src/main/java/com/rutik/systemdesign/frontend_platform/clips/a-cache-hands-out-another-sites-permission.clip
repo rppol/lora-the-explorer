@@ -1,0 +1,52 @@
+# CORS behind a shared cache: Vary: Origin
+writer frontend_platform-n1
+page frontend_platform/cors_cookies_and_the_same_origin_model/cors_cookies_and_the_same_origin_model.md
+stage 3.6 3.2 100
+T cells 2.3,1.9 grey "_|_" side=100 tall=44 "shared cache"
+A browser 1,1.1 blue h=32 "site A" ""
+B browser 1,2.2 purple h=32 "site B" ""
+S server 3.65,1.9 grey h=36 "API" ""
+x text 2.3,3.25 ""
+y text 2.3,3.55 ""
+
+> Site A calls the API. The cache has no answer yet, so it asks the API.
+quote A shared cache stores the response for the first origin that asked
+send A T[0] "GET" blue
+then send T[0] S "GET" blue
+
+> The API allows A. The cache keeps that answer and passes it on.
+quote A shared cache stores the response for the first origin that asked
+send S T[0] "allow A" blue
+then set T[0] "allow A"
+paint T[0] blue
+then send T[0] A "allow A" blue
+
+> Site B asks for the same URL. The cache sends the copy that names A.
+quote and serves it to the
+send B T[0] "GET" purple
+then send T[0] B "allow A" red
+
+> The browser of B sees the wrong origin and blocks the read: a CORS error.
+quote whose origin does not match
+paint B red
+set x "B: CORS error, because A came first"
+
+> Start again with Vary: Origin. The cache keeps one copy for each origin.
+quote Always `Vary: Origin` on a CORS response.
+paint B purple
+set T[0] "allow A"
+set x "before: B got the copy for A"
+set y "Vary: Origin"
+
+> B asks. The copy for A does not match, so the request goes to the API.
+quote Always `Vary: Origin` on a CORS response.
+send B T[1] "GET" purple
+then send T[1] S "GET" purple
+
+> The API allows B. Both sites now read their own copy.
+quote Always `Vary: Origin` on a CORS response.
+send S T[1] "allow B" purple
+then set T[1] "allow B"
+paint T[1] purple
+then send T[1] B "allow B" green
+then paint B green

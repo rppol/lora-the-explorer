@@ -1,0 +1,69 @@
+# The job backs up every shard. Why is most of the data missing?
+writer go-n3
+page go/concurrency_patterns_and_pitfalls/concurrency_patterns_and_pitfalls.md
+stage 3.6 34 10
+example 1.22 the Go version that the page names
+example 1 2 3 three shards drawn for the 24 of the page
+it text 2.25,3.4 "one variable: shard (before Go 1.22)"
+S cells 2.25,7.4 orange "_" side=110 tall=36
+A gear 1.05,20 blue h=34 "goroutine 1" ""
+B gear 2.25,20 blue h=34 "goroutine 2" ""
+C gear 3.45,20 blue h=34 "goroutine 3" ""
+u text 2.25,27 ""
+r text 0.65,30.4 left ""
+l1 text 0.65,32.6 left "orange: shared variable. Purple: own copy"
+
+> The loop puts shard 1 in the variable and starts a goroutine that reads it.
+quote for _, shard := range shards {
+set S[0] "shard 1"
+link A S
+
+> It goes on: shard 2, shard 3. The same variable is written each time.
+quote Because every goroutine read the same
+set S[0] "shard 2"
+link B S
+then set S[0] "shard 3"
+link C S
+
+> The goroutines run only now. All of them read shard 3.
+quote all N goroutines see whatever the loop left behind
+unlink A S
+unlink B S
+unlink C S
+then send S A "shard 3"
+send S B "shard 3"
+send S C "shard 3"
+then set u "3 uploads, all of shard 3"
+expect 1 S orange "shard 3"
+
+> On the page 21 of 24 copied the last shard, and the job reported success.
+quote roughly 21 of 24 goroutines backed up the **last** shard
+quote the job exited 0 and logged 24 finished backups
+set r "found five weeks later, in a restore drill"
+quote undetected for five weeks
+
+> Start again with shard := shard inside the loop. Each turn gets its own.
+quote shard := shard
+set it "shard := shard (or go 1.22 in go.mod)"
+set S[0] ""
+paint S grey
+set u ""
+set r ""
+
+> Each goroutine now holds the value of its own turn.
+quote gives each iteration a
+quote fresh variable
+set S[0] "shard 1"
+then send S A "own: 1" purple
+then set A "has shard 1"
+paint A purple
+then set S[0] "shard 2"
+then send S B "own: 2" purple
+then set B "has shard 2"
+paint B purple
+then set S[0] "shard 3"
+then send S C "own: 3" purple
+then set C "has shard 3"
+paint C purple
+set u "3 uploads, 3 different shards"
+expect 3 A+B+C purple

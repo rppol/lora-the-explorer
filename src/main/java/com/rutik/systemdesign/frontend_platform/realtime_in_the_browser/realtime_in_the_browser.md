@@ -525,10 +525,12 @@ addEventListener("pageshow",  (e) => { if (e.persisted) connect(); });
 addEventListener("online", () => { if (ws.readyState !== WebSocket.OPEN) connect(); });
 ```
 
-**Hidden tabs.** `setInterval` is clamped to roughly once per minute in a hidden Chromium tab,
-longer than the 25-second heartbeat — the ping stops, a proxy cuts the stream, and the tab
+**Hidden tabs.** After 5 minutes hidden, Chromium can clamp a repeating `setInterval` to once per
+minute, longer than the 25-second heartbeat — the ping comes too late, a proxy cuts the stream, and the tab
 wakes to a socket that is OPEN and dead. Either close when hidden and reconnect on return, or
 keep it and re-validate on `visibilitychange`.
+
+<!-- clip the-hidden-tab-pings-too-late -->
 
 **Mobile.** Wi-Fi to cellular changes the source IP, so the socket dies the instant the switch
 completes and no event fires. `navigator.onLine` reports a local interface, not reachability,
@@ -910,7 +912,7 @@ describe, flush every 50 ms, and clear the map without sending when `bufferedAmo
 the high-water mark. On receive, batch into one `requestAnimationFrame` paint.
 
 **Q: What goes wrong with a realtime connection in a hidden tab?**
-**Short:** A hidden tab still holds the socket while its timers are clamped to about once a minute, so the heartbeat stops firing and a proxy quietly cuts the connection.
+**Short:** A hidden tab still holds the socket but after 5 minutes hidden its timers can drop to once a minute, so the heartbeat comes too late and a proxy cuts the line.
 
 The tab wakes to a socket that reports OPEN and delivers nothing — the same silent death the
 heartbeat existed to catch. Two valid designs: close on `visibilitychange` to hidden and

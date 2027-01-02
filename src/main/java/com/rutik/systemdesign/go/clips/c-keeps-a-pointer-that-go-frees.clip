@@ -1,0 +1,79 @@
+# C saved a pointer to Go memory. Why does it later write over other data?
+writer go-n1
+page go/cgo_and_ffi/cgo_and_ffi.md
+stage 3.6 34 10
+G gear 1.05,5 blue h=34 "Go code" ""
+C gear 3.45,5 teal h=34 "C decoder" ""
+K gear 2.25,26 purple h=34 "Go collector" ""
+ht text 1.15,19.6 "Go heap"
+H cells 2.25,16 grey "_ _" side=104 tall=44
+p text 3.15,11 ""
+r text 0.65,31.4 left ""
+l1 text 0.65,33 left "blue: pixels. Orange: new. Red: ruined. Green: safe"
+
+> Go holds an image buffer, pixels, on its heap.
+quote An image service passed `&pixels[0]` to a C decoder
+set H[0] "pixels"
+paint H[0] blue
+link G H[0]
+
+> Go passes &pixels[0] to C. C stores the address in its own context.
+quote stored the pointer in its context
+send G C "&pixels[0]"
+then link C H[0]
+set p "C saved the address"
+
+> The call returns and Go is done with pixels. Only C still has the address.
+quote for a later `finish()` call
+unlink G H[0]
+expect 1 H blue
+
+> The collector cannot see into C. It finds no Go user and frees the buffer.
+quote the GC freed the buffer
+send K H[0] "free"
+then set H[0] ""
+paint H[0] grey
+set r "no Go pointer left, so the memory is free"
+
+> Go reuses the memory for a new value.
+quote Go reused the
+set r ""
+send G H[0] "user data" orange
+then set H[0] "user data"
+paint H[0] orange
+
+> finish() follows the saved address and writes rows over the new value.
+quote `finish()` wrote decoded rows into it
+set p ""
+unlink C H[0]
+then send C H[0] "rows" red
+then set H[0] "ruined"
+paint H[0] red
+expect 1 H red
+
+> Start again. This time Go pins pixels with runtime.Pinner before the call.
+quote The fix was `runtime.Pinner`
+set p ""
+set H[0] "pixels"
+paint H[0] blue
+link G H[0]
+set r "pinned: not freed, not moved, until Unpin"
+then send G C "&pixels[0]"
+then link C H[0]
+set p "C saved the address"
+
+> Go is done again. The collector must leave the pinned buffer alone.
+quote around the buffer for the span of both calls
+unlink G H[0]
+then send K H[0] "free?"
+then send H[0] K "pinned" gold
+expect 1 H blue
+
+> finish() writes into its own buffer. Only then does Unpin let it go.
+quote around the buffer for the span of both calls
+send C H[0] "rows" green
+then set H[0] "rows in"
+paint H[0] green
+then unlink C H[0]
+set r "pinned from the first call until after finish()"
+expect 1 H green

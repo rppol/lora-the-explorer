@@ -1,0 +1,103 @@
+# Keys chosen to collide in a hasher with no seed
+writer rust-n1
+page rust/collections_and_strings/collections_and_strings.md
+stage 36 36 10
+example 1 2 3 4 5 6 12 21 six keys in twelve slots as a simple one-slot-at-a-time model
+h text 18,2 "FxHashMap: no seed"
+S cells 18,16 grey "_ _ _ _ _ _ _ _ _ _ _ _" side=24 tall=34
+st text 11,20.4 hidden "start"
+a dot 11,6 red hidden
+b dot 11,6 red hidden
+c dot 11,6 red hidden
+d dot 11,6 red hidden
+e dot 11,6 red hidden
+f dot 11,6 red hidden
+p dot 5.4,6 blue hidden
+q dot 16.6,6 blue hidden
+r dot 27.8,6 blue hidden
+n text 18,24.6 ""
+t text 18,27 ""
+o text 18,29.4 ""
+l1 text 1.1,32 left "blue: normal key, red: crafted key"
+l2 text 1.1,34 left "model: a taken slot sends the key one slot on"
+math 1 + 2 + 3 + 4 + 5 + 6 = 21
+
+> Normal keys start at different slots, so each insert takes 1 step.
+quote moved a header-keyed cache to `FxHashMap`
+show p+q+r
+then move p 5.4,16
+move q 16.6,16
+move r 27.8,16
+set n "1 step for each insert"
+
+> With no seed, an attacker can work out offline keys that share one start slot.
+quote FxHash has no seed, so colliding keys are easy to compute offline.
+hide p+q+r
+set n "6 crafted keys, all start at one slot"
+then show st
+
+> The first one finds the start slot free: 1 step.
+quote colliding keys are easy to compute offline
+show a
+then move a 11,16
+set t "this insert: 1 step"
+
+> The next finds it taken and walks on. Each later key walks one slot further.
+quote made every insert probe a long run of slots.
+show b
+then move b 11,12
+then move b 13.8,12
+then move b 13.8,16
+set t "this insert: 2 steps"
+then show c
+then move c 11,12
+then move c 16.6,12
+then move c 16.6,16
+set t "this insert: 3 steps"
+
+> Key 6 walks past all 5 before it. Together the 6 inserts took 21 steps.
+quote crafted header values made every insert probe a long run of slots.
+show d
+then move d 11,12
+then move d 19.4,12
+then move d 19.4,16
+set t "this insert: 4 steps"
+then show e
+then move e 11,12
+then move e 22.2,12
+then move e 22.2,16
+set t "this insert: 5 steps"
+then show f
+then move f 11,12
+then move f 25,12
+then move f 25,16
+set t "this insert: 6 steps"
+then set n "6 inserts: 21 steps"
+expect 6 a+b+c+d+e+f red
+
+> Start again with the default hasher. Its random seed hides where keys land.
+quote Moving back to the default
+quote hasher, or a seeded one, closed it.
+hide a+b+c+d+e+f+st
+set h "default HashMap: random seed"
+set n ""
+set t ""
+
+> The same 6 keys now spread out in this example, and inserts stay short.
+quote Moving back to the default
+move a 2.6,6
+move b 8.2,6
+move c 13.8,6
+move d 19.4,6
+move e 25,6
+move f 30.6,6
+then show a+b+c+d+e+f
+then move a 30.6,16
+move b 5.4,16
+move c 22.2,16
+move d 2.6,16
+move e 16.6,16
+move f 11,16
+set n "6 inserts: 6 steps"
+set o "before, with no seed: 21 steps"
+expect 6 a+b+c+d+e+f red

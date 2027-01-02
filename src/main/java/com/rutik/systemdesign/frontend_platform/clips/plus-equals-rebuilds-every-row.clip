@@ -1,0 +1,72 @@
+# innerHTML += throws away every old row
+writer frontend_platform-n2
+page frontend_platform/the_dom_and_web_apis/the_dom_and_web_apis.md
+stage 3.6 3.4 100
+h value 1.15,0.85 gold "listener"
+A cells 1.15,1.35 blue "row-1" side=90 tall=30
+B cells 1.15,1.85 blue "row-2" side=90 tall=30
+C cells 1.15,2.35 grey "_" side=90 tall=30
+s cells 3.25,1.85 grey "_" side=150 tall=34 "the HTML as one text"
+w value 3.25,2.35 green hidden "row-3"
+x text 2.3,3.1 ""
+y text 2.3,3.5 ""
+
+> A list has two rows. Row 1 has a click listener.
+quote at 500 rows, 500 serializations
+example 1 2 3 row numbers in this example
+
+> += first reads the whole list out as one text.
+quote `+=` reads `innerHTML` (serialize the whole subtree)
+send A s "read" purple
+then send B s "read" purple
+then set s[0] "row-1,row-2"
+paint s[0] purple
+
+> It adds the new row to that text.
+quote concatenates, then writes
+set s[0] "row-1,row-2,row-3"
+
+> It writes the text back: old rows are destroyed, the listener with them.
+quote destroy every
+hide h
+paint A[0] red
+paint B[0] red
+set A[0] ""
+set B[0] ""
+set x "old rows destroyed"
+
+> Three new rows are built from the text. None has the listener.
+quote child and reparse
+send s A "row-1" purple
+then set A[0] "new-1"
+paint A[0] purple
+then send s B "row-2" purple
+then set B[0] "new-2"
+paint B[0] purple
+then send s C "row-3" purple
+then set C[0] "new-3"
+paint C[0] purple
+
+> Do that for 500 rows, one at a time, and it takes 1,240 ms.
+quote 500 rows: 1,240 ms
+set x "each += rebuilds all rows before it"
+set y "500 rows with +=: 1,240 ms"
+
+> Fix: make only the new nodes and append once. Old rows stay. 500 rows: 5 ms.
+quote 500 rows: 5 ms
+set y "before: 1,240 ms. Append: 5 ms"
+set x "old rows are not touched"
+paint A[0] blue
+set A[0] "row-1"
+paint B[0] blue
+set B[0] "row-2"
+set C[0] ""
+paint C[0] grey
+show h
+set s[0] ""
+paint s[0] grey
+then show w
+then move w C[0]
+then hide w
+paint C[0] green
+set C[0] "row-3"

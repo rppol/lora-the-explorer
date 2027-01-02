@@ -248,6 +248,8 @@ for (let i = 0; i < items.length; i++) document.body.append(items[i].cloneNode(t
 for (const el of [...document.querySelectorAll(".item")]) document.body.append(el.cloneNode(true));
 ```
 
+<!-- clip the-list-grows-under-the-loop -->
+
 ### 6.3 Batching insertion with a `DocumentFragment`
 
 A `DocumentFragment` lives outside the document, so mutating it triggers no style, layout or
@@ -760,6 +762,8 @@ list.append(frag);
 `+=` reads `innerHTML` (serialize the whole subtree), concatenates, then writes (destroy every
 child and reparse) — at 500 rows, 500 serializations of a growing list, each pass destroying
 every listener and every bit of focus state below it.
+
+<!-- clip plus-equals-rebuilds-every-row -->
 
 ### Pitfall 3: listeners that outlive their nodes
 

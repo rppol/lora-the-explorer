@@ -650,6 +650,8 @@ user's bank settles. A fraud ring opens accounts with stolen bank credentials, b
 withdraws, and the real account holders sign WSUDs. The R10 returns arrive weeks later. The
 app treated settlement as finality.
 
+<!-- clip the-return-lands-after-the-money-left -->
+
 ```java
 // BROKEN
 import java.time.LocalDate;
@@ -794,6 +796,8 @@ field and a 35-character name field. Invoice numbers get cut, so receivables can
 payments, and the originator address is dropped, which breaks the Travel Rule duty for
 transfers of $3,000 or more. Store the full ISO 20022 message next to the parsed row, and
 widen the internal fields before the cutover, not after.
+
+<!-- clip long-invoice-list-loses-its-end -->
 
 ### 10.5 Treating a reversal as a general undo
 

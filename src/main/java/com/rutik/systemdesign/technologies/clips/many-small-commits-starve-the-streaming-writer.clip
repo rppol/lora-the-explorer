@@ -1,0 +1,78 @@
+# Why does a backfill stop the streaming writer from committing?
+writer technologies-n2
+page technologies/apache_iceberg/apache_iceberg.md
+stage 36 37 10
+mt text 18,2 "table pointer: main"
+P value 18,4.5 gold "snapshot 10"
+S server 6,15 blue h=34
+st text 6,17.8 "streaming writer"
+B server 30,15 orange h=34
+bt text 29,17.8 "backfill, 64 tasks"
+n text 6,20 "failed retries: 0"
+Q value 15,15 orange hidden "snapshot 10"
+o text 18,30 ""
+p text 18,33 ""
+example 0 1 2 3 4 10 11 12 13 14 15 16 17 18 the snapshot numbers of this drawing and the count of retries
+
+> The streaming writer builds its commit on snapshot 10 of the table.
+quote a table that also receives continuous streaming writes
+send P S "10" blue
+
+> A small backfill commit lands first, and the pointer moves.
+quote each committed their own small batch
+quote the backfill ran as 64 parallel tasks
+send B P "commit" orange
+then set P "snapshot 11"
+
+> The writer asks to move 10. The pointer is at 11, so it loses and rebuilds.
+quote The streaming writer re-read the table, rebuilt its metadata and tried again
+send S P "from 10?" blue
+then send P S "no" red
+then send P S "11" blue
+
+> While it rebuilds, the next backfill commit lands. It loses again.
+quote but another backfill commit had already landed
+send B P "commit" orange
+then set P "snapshot 12"
+then send S P "from 11?" blue
+then send P S "no" red
+then set n "failed retries: 1"
+
+> This goes on. After 4 retries, the default, the streaming writer gives up.
+quote used up `commit.retry.num-retries` (default 4)
+send B P "commit" orange
+then set P "snapshot 13"
+then send S P "retry" blue
+then set n "failed retries: 2"
+then send B P "commit" orange
+then set P "snapshot 14"
+then send S P "retry" blue
+then set n "failed retries: 3"
+then send B P "commit" orange
+then set P "snapshot 15"
+then send S P "retry" blue
+then set n "failed retries: 4"
+then fail S
+
+> Start again. The backfill writes to a side branch, not to main.
+quote The backfill wrote to a **branch**
+heal S blue
+set n "failed retries: 0"
+set P "snapshot 10"
+show Q
+then send B Q "one commit" orange
+then set Q "its branch"
+
+> Now no rival moves main, and the streaming commit goes through.
+quote so the streaming writer had no contention
+send S P "from 10?" blue
+then send P S "yes" green
+then set P "snapshot 11"
+
+> Last, one cherry-pick adds the whole backfill to main in one commit.
+quote added the files of that snapshot to the current `main` in one commit
+send Q P "cherry-pick" orange
+then set P "snapshot 12"
+then paint P green
+set o "many small commits on main: the stream loses"
+set p "one commit from a branch: both get through"

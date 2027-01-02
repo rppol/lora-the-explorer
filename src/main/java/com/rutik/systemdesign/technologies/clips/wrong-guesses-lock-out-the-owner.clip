@@ -1,0 +1,74 @@
+# Can wrong passwords lock the real owner out?
+writer technologies-n1
+page technologies/keycloak_identity_and_access_management/keycloak_identity_and_access_management.md
+stage 36 36 10
+X user 4,12 red h=30
+xt text 4,14.5 "attacker"
+a1 cells 18,6 blue "ann" side=50 tall=24
+a2 cells 18,12 blue "bob" side=50 tall=24
+a3 cells 18,18 blue "cy" side=50 tall=24
+f1 text 18,8.5 "0 fails"
+f2 text 18,14.5 "0 fails"
+f3 text 18,20.5 "0 fails"
+O user 32,12 green h=30
+ot text 32,14.5 "ann herself"
+cl text 30,3 "permanent lockout"
+w text 18,24 ""
+o text 18,28 ""
+p text 18,30.5 ""
+l text 18,34 "red box: the account is locked"
+example 0 10 50 the counts of fails and seconds in this drawing
+
+> An attacker tries wrong passwords on three accounts. Each miss is counted.
+quote password-spraying attack
+quote Max login failures
+send X a1+a2+a3 "guess" red
+then set f1+f2+f3 "10 fails"
+
+> At 30 failures, the default limit, each account locks.
+quote | Max login failures | 30 |
+send X a1+a2+a3 "guess" red
+then set f1+f2+f3 "30 fails"
+then paint a1[0]+a2[0]+a3[0] red
+expect 3 a1+a2+a3 red
+
+> Now the owner types the right password. It is refused: the account is locked.
+quote Permanent lockout turns a password-spraying attack into a denial of service
+send O a1 "right one" green
+then send a1 O "locked" red
+then paint O red
+
+> Waiting does not help. A permanent lock stays until an admin lifts it.
+quote | Permanent lockout | Off |
+set w "one day later: still locked"
+paint O green
+then send O a1 "right one" green
+then send a1 O "locked" red
+then paint O red
+expect 3 a1+a2+a3 red
+
+> Start again with temporary lockout. The same guesses lock the accounts.
+quote Temporary lockout with growing waits
+set cl "temporary lockout"
+set w ""
+paint O green
+paint a1[0]+a2[0]+a3[0] blue
+set f1+f2+f3 "0 fails"
+then send X a1+a2+a3 "guess" red
+then set f1+f2+f3 "30 fails"
+then paint a1[0]+a2[0]+a3[0] red
+
+> The attacker moves on. The wait, 60 s at first, runs out and the lock opens.
+quote | Wait increment | 60 seconds |
+dim X
+count w 50..60 "waited # s"
+then paint a1[0]+a2[0]+a3[0] blue
+expect 3 a1+a2+a3 blue
+
+> The owner gets in. A temporary lock slows guessing and ends by itself.
+quote Temporary lockout with growing waits, plus a rate limit at the edge
+send O a1 "right one" green
+then send a1 O "welcome" green
+set o "permanent: the owner stays out"
+set p "temporary: the owner waits, then gets in"
+expect 1 O green

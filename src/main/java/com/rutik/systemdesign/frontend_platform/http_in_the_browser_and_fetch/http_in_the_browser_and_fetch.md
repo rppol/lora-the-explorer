@@ -317,6 +317,8 @@ needs no separate `reader.cancel()`.
 network chunks, and decoding each `Uint8Array` independently produces a replacement
 character at the seam. The stream decoder holds the partial sequence across reads.
 
+<!-- clip a-letter-is-cut-between-two-chunks -->
+
 The win is first paint, not total time. A 3-second model response rendered on completion
 has a 3,000 ms perceived latency; rendered incrementally, first text appears at around
 250 ms. The full UI pattern — backpressure, cancellation, partial-message state — is in

@@ -1,0 +1,79 @@
+# The job says success every day. How does a listed payee still get paid?
+writer fintech-n2
+page fintech/kyc_aml_and_sanctions_screening/kyc_aml_and_sanctions_screening.md
+stage 36 40 10
+example 2026-01-28 the day the old list closed
+example 1 one new name in this drawing
+O database 6,6 gold h=30 beside "" ""
+N database 30,6 green h=30 beside "" ""
+J gear 18,17 purple h=30 beside "" ""
+ot text 6,2.6 "old OFSI list"
+nt text 30,2.6 "UK Sanctions List"
+jt text 18,20.4 "daily job"
+K cells 18,25 grey "_ _" side=72 tall=28
+A cells 6,10.4 blue hidden "Name-A" side=66 tall=22
+X cells 30,10.4 purple hidden "Name-X" side=70 tall=22
+kt text 18,28.2 "names we screen"
+P user 6,33 blue h=28 beside "" ""
+G gate 30,33 gold h=28 beside "" ""
+pt text 6,36.6 "pays Name-X"
+gt text 30,36.6 "screening"
+s text 18,39 ""
+
+> Each day a job pulls new names from the list, and the payee screen uses them.
+quote The UK feed pointed at the OFSI Consolidated List
+send J O "new names?"
+then send O J "1 name" green
+then show A
+then move A 14.4,25
+then set jt "daily job: success"
+
+> On 2026-01-28 the old list closed. Updates now go to the UK Sanctions List.
+quote closed when the UK Sanctions List became
+set ot "old list: closed"
+paint O grey
+set jt "daily job"
+
+> A new name, Name-X, lands only on the new list.
+quote the single source on 2026-01-28
+show X
+
+> The job asks the old feed, gets nothing new, and still reports success.
+quote The job kept running and reported success with zero new
+send J O "new names?"
+then send O J "nothing" 
+then set jt "daily job: success"
+
+> So a payment to Name-X passes the screen: we never learned the name.
+quote The job kept running and reported success
+send P G "pay X"
+then send G P "passed" red
+then set s "a listed payee was paid"
+
+> One fix: raise an alert on the time since each list last changed.
+quote Alert on list freshness (time since the last change per list)
+set s ""
+set jt "daily job: success"
+set gt "screening"
+then send J O "new names?"
+then send O J "nothing"
+then set kt "old list unchanged: alert" 
+
+> The alert fires, so the team points the job at the new list.
+quote Alert on list freshness
+set s "alert: old list has not changed"
+then set s "job now reads the UK Sanctions List"
+set ot "old list: closed"
+set jt "daily job"
+then send J N "new names?"
+then send N J "1 name" green
+then move X 21.6,25
+set kt "names we screen"
+
+> Now the screen knows Name-X, and the payment is held.
+quote Alert on list freshness
+set jt "daily job: success"
+send P G "pay X"
+then send G P "held" red
+then set s "freshness alert: held. Before: paid"
+expect 1 X purple "Name-X"

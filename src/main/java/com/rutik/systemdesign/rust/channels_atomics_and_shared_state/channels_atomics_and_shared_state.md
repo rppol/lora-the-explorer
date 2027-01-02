@@ -633,6 +633,8 @@ fn main() {
 
 The `let next = ...;` statement drops the guard before the job runs, so workers do not hold the lock while they work. With crossbeam-channel, `rx.clone()` per worker replaces the `Arc<Mutex<..>>`.
 
+<!-- clip workers-queue-behind-the-held-receiver -->
+
 ### 10.2 A non-`Send` value through a channel
 
 ```rust
@@ -694,6 +696,8 @@ if let Some(user) = sessions.get(&id) {
 ```
 
 The `Ref` from `get` holds a read lock on its shard. `insert` takes the write lock on the target shard, and when both keys hash to the same shard, the thread waits on itself. It deadlocks only on some key pairs, so it passes tests. Clone the value out, let the `Ref` drop, then insert.
+
+<!-- clip map-insert-waits-for-its-own-read -->
 
 ### 10.7 Two actors that call each other
 

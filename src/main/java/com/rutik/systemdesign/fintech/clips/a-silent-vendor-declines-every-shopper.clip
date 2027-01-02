@@ -1,0 +1,85 @@
+# The fraud vendor goes quiet. Why is every shopper turned away?
+writer fintech-n2
+page fintech/fraud_and_risk_scoring/fraud_and_risk_scoring.md
+stage 36 40 10
+example 40 2 40 minutes of outage as the page tells it, and 2 payments hit here
+example 20 80 200 three payments of this drawing
+example 50 the degraded mode of the page: approve below $50
+S storefront 5,4.6 blue h=28 beside "" ""
+P gear 18,4.6 purple h=28 beside "" ""
+V server 31,4.6 gold h=28 beside "" ""
+st text 5,1.4 "shop"
+pt text 18,1.4 "risk policy"
+vt text 31,1.4 "score vendor"
+p1 cells 3,9 blue "$20" side=40 tall=22
+p2 cells 7.6,9 blue "$80" side=40 tall=22
+p3 cells 12.2,9 blue "$200" side=40 tall=22
+rule text 18,14 ""
+k bar 18,11 orange hidden w=100 0 "wait" ""
+at text 5,19 "approved"
+xt text 18,19 "step-up check"
+dt text 31,19 "declined"
+s text 1.1,32 left ""
+l1 text 1.1,35 left "step-up: the shopper proves who they are"
+
+> A shop asks a risk score for each payment. The vendor answers, and $20 passes.
+quote Vendor score
+send S P "$20?"
+then send P V "score?"
+then send V P "low risk" green
+then send P S "approve" green
+then move p1 5,23
+expect 2 p2+p3 blue
+
+> The vendor has an incident and stops answering.
+quote The vendor score timed out during the vendor's incident
+fail V
+then set vt "vendor: down"
+
+> The next payment asks and waits, until the policy gives up: timeout.
+quote The vendor score timed out
+send S P "$80?"
+then send P V "score?" lost
+then show k
+then fill k 1
+then set k "timeout"
+
+> The policy reads no score as high risk. It declines $80, and then $200 too.
+quote treated "no score" as
+set rule "no score = high risk"
+send P S "decline" red
+then move p2 31,23
+then paint p2[0] red
+then send S P "$200?"
+then send P V "score?" lost
+then send P S "decline" red
+then move p3 31,26
+then paint p3[0] red
+then set s "every payment declined for 40 min (illustrative)"
+expect 2 p2+p3 red
+
+> Start again. The team wrote a fallback in advance: approve below $50.
+quote "approve below $50 and step up above" is a reasonable degraded mode
+set s ""
+hide k
+move p1 3,9
+move p2 7.6,9
+move p3 12.2,9
+paint p2[0]+p3[0] blue
+set rule "no score: under $50 ok"
+then send S P "$20?"
+then send P V "score?" lost
+then send P S "approve" green
+then move p1 5,23
+
+> $80 and $200 are above $50, so the shopper gets one extra check, not a no.
+quote "approve below $50 and step up above" is a reasonable degraded mode
+set rule "no score: over $50, check"
+send S P "$80?"
+then send P S "prove it"
+then move p2 18,23
+then send S P "$200?"
+then send P S "prove it"
+then move p3 18,26
+then set s "none declined. Before: 2 of 2 declined"
+expect 2 p2+p3 blue

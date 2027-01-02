@@ -1,0 +1,64 @@
+# The server said no: who removes the extra like?
+writer react-n1
+page react/server_components_and_server_functions/server_components_and_server_functions.md
+stage 36 31 10
+S server 28,6 h=40
+St text 28,10.5 "server: 5 likes"
+B cells 9,13 blue "5" side=70 tall=34
+Bt text 9,16.8 "real value"
+O cells 9,7 gold hidden "6" side=70 tall=28
+Ot text 9,4 ""
+U user 27,22 grey h=28
+Ut text 29.5,22 left ""
+r1 text 1.1,26 left ""
+lg text 1.1,29.5 left "blue: from the server, gold: temporary overlay"
+example 5 6 the likes before and after one click
+math 5 + 1 = 6
+
+> The page shows 5 likes: the value that the server sent.
+quote useOptimistic(post.likes, (n: number, d: number) => n + d)
+paint B blue
+
+> You click. A temporary 6 covers the 5, and the request goes to the server.
+quote rendering a provisional value that React discards automatically when the action settles
+set Ut "click: like"
+send U B
+then show O
+set Ot "on screen: 6"
+send B S "like"
+expect 1 O gold "6"
+
+> The server refuses and returns normally. It keeps 5 and answers.
+quote the optimistic value is a render-time overlay
+set Ut ""
+send S B "done, 5"
+then set St "server: 5, refused"
+
+> The action ends, so the overlay stops applying. The 5 was there all along.
+quote so when the action finishes and the tree re-renders from the server's payload, the overlay simply stops applying
+hide O
+set Ot ""
+set r1 "on screen: 5, and no rollback code ran"
+expect 1 B blue "5"
+
+> Start again, and this time the server says yes and writes 6.
+quote There is no rollback code because there is no rollback
+set Ot ""
+set r1 ""
+set St "server: 5 likes"
+set Ut "click: like"
+send U B
+then show O
+set Ot "on screen: 6"
+send B S "like"
+then set St "server: 6 likes"
+
+> New page data carries 6. The overlay goes, and 6 stays: now it is real.
+quote the tree re-renders from the server's payload
+set Ut ""
+send S B "data: 6" green
+then set B[0] "6"
+then hide O
+set Ot ""
+set r1 "the overlay is gone, the real value is 6"
+expect 1 B blue "6"

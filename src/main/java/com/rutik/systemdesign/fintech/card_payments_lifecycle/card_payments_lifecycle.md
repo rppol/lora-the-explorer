@@ -404,6 +404,8 @@ its own processing fees and its own delay before the cardholder sees the money. 
 captures at checkout and refunds failed orders pays for two transactions and holds the
 customer's money for days. That is the cost a capture-on-fulfilment design avoids.
 
+<!-- clip the-refund-makes-the-money-travel-twice -->
+
 ### 6.4 Clearing, settlement and funding
 
 Clearing is the exchange of transaction details between acquirer and issuer through the network,
@@ -506,6 +508,8 @@ as one merchant or one device. When the issuer replaces a card, the token servic
 token pointing at the new card, so a stored credential keeps working without the cardholder
 typing a new number. A token transaction carries a cryptogram: the Visa rules name the Token
 Authentication Verification Value (TAVV) in the authorization request.
+
+<!-- clip the-token-follows-the-new-card -->
 
 Visa reported more than 10 billion tokens issued since the 2014 launch (release of 2024-06-04).
 Mastercard committed in June 2024 to 100% e-commerce tokenization in Europe by 2030.

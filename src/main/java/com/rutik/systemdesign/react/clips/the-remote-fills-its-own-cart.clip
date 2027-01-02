@@ -1,0 +1,66 @@
+# Three items in the cart: why does the badge show 0?
+writer react-n2
+page react/case_studies/design_a_micro_frontend_platform.md
+stage 36 36 10
+h1 text 9,2 "shell header: badge"
+h2 text 27,2 "cart remote"
+G cells 9,5.5 blue "0" side=100 tall=30
+A cells 9,17 blue "_ _ _" side=34 tall=30
+At text 9,20.5 "the shell's store"
+B cells 27,17 purple hidden "_ _ _" side=34 tall=30
+Bt text 27,20.5 ""
+R cells 27,5.5 purple "Add" side=90 tall=30
+r1 text 1.1,25 left ""
+r2 text 1.1,27 left ""
+lg text 1.1,34 left "blue: shell, purple: remote, gold: items"
+example 0 1 2 3 the items in the cart
+
+> The shell makes a cart store. The badge in the header reads it.
+quote The shell created the cart store
+send G A "reads"
+
+> The store library is not shared, so the remote makes a second store.
+quote the cart remote imported the same package and got its own module instance, so it created a **second** store
+show B from R
+set Bt "a second store"
+
+> You add 3 items. The remote puts them into its own store.
+quote the badge in the header read from the shell's store and the cart page wrote to the remote's
+send R B "3 items" gold
+then set B[0] "tea"
+paint B[0] gold
+then set B[1] "milk"
+paint B[1] gold
+then set B[2] "jam"
+paint B[2] gold
+expect 3 B gold
+
+> The badge reads the shell's store, which is empty. No error anywhere.
+quote The badge showed 0 while the cart held three items
+send G A "count?"
+then send A G "0" red
+then paint G red
+set r1 "3 items in one store, badge reads the other"
+expect 1 G red
+
+> Start again with the library shared: the remote gets the shell's store.
+quote `singleton: true`, `strictVersion: true`
+set r1 ""
+paint G blue
+dim B+Bt
+then send R A "same store"
+
+> The same 3 items now land where the badge reads, so it shows 3.
+quote The badge showed 0 while the cart held three items
+send R A "3 items" gold
+then set A[0] "tea"
+paint A[0] gold
+then set A[1] "milk"
+paint A[1] gold
+then set A[2] "jam"
+paint A[2] gold
+then send A G "3" green
+then set G[0] "3"
+paint G[0] green
+set r1 "one shared store: the badge shows 3"
+expect 3 A gold

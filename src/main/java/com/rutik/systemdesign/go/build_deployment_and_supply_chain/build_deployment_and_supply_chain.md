@@ -1061,6 +1061,8 @@ entirely; GC CPU rose from 4% to 7% at peak, which was a trade the team took imm
 [The Runtime and Garbage Collector](../the_runtime_and_garbage_collector/the_runtime_and_garbage_collector.md)
 for why the limit is soft and what a death spiral looks like.
 
+<!-- clip the-heap-doubles-past-the-pod-limit -->
+
 ### 10.5 `Shutdown()` called immediately on SIGTERM
 
 A deploy of 30 replicas produced a reliable spike of ~2,400 HTTP 502s per rollout. The server was

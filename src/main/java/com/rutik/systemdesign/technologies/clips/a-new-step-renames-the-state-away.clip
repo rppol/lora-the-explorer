@@ -1,0 +1,81 @@
+# A logging step is added. Why do duplicates get through?
+writer technologies-n2
+page technologies/apache_flink/apache_flink.md
+stage 36 38 10
+s cells 5,6 blue "source" side=64 tall=34
+m cells 13.5,6 grey hidden "log_map" side=64 tall=34
+d cells 22,6 purple "dedup" side=64 tall=34
+k cells 31,6 blue "sink" side=64 tall=34
+i text 13.5,9.5 "id-2"
+i2 text 24,9.5 left hidden "id-3"
+q dot 5,2.5 gold hidden
+T cells 30.5,16 gold "seen:_A" side=100 tall=30
+tt text 30.5,19.5 "state of dedup"
+D database 7,26 teal h=34
+dt text 7,29.5 "savepoint"
+v cells 19,26 teal hidden "id-2:_seen_A" side=130 tall=30
+o text 18,33 ""
+p text 18,36 ""
+example 2 3 the positions in the graph, used as IDs in this drawing
+
+> Without uid(), dedup gets an ID from its place in the graph. It has seen A.
+quote Flink had been generating
+quote IDs from each operator's position in the graph
+math 1 + 1 = 2
+move d 13.5,6
+
+> A savepoint stores its state under that ID, and the job is stopped.
+quote done via savepoint
+send T D "id-2" gold
+then show v from D
+
+> A new logging step goes in before dedup. Dedup moves, and its ID changes.
+quote had added a new logging-only `map()` step upstream
+move d 22,6
+then hide i
+set T[0] "empty"
+show m
+then show i2
+
+> On restore, the state for id-2 finds no operator. The flag says: skip it.
+quote the flag told it to skip the state
+send v d "id-2?" teal
+then send d v "I am id-3" red
+then dim v
+set o "--allowNonRestoredState: no error"
+
+> Dedup starts empty, and A passes through a second time.
+quote so the deduplication operator started from empty state
+set o ""
+move q 5,2.5
+then show q
+then move q 13.5,2.5
+then move q 22,2.5
+then move q 31,2.5
+then paint q red
+then paint k red
+set p "the duplicate got through"
+
+> Start again with .uid("dedup"): the name stays when the graph changes.
+quote explicit `.uid()` calls
+set p ""
+hide q
+paint k blue
+set i2 "uid: dedup"
+set v[0] "dedup:_seen_A"
+show v
+
+> Now the state finds its owner, and the second A is stopped.
+quote That generated ID is derived from the operator's position
+send v d "dedup" teal
+then set T[0] "seen:_A"
+paint q gold
+move q 5,2.5
+then show q
+then move q 13.5,2.5
+then move q 22,2.5
+then hide q
+then paint d green
+set p "the second A is dropped"
+set o "give every stateful operator a fixed uid"
+expect 1 k blue

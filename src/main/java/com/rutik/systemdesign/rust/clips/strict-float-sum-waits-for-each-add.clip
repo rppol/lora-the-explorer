@@ -1,0 +1,139 @@
+# A strict float sum cannot split into lanes
+writer rust-n1
+page rust/performance_and_zero_cost_abstractions/performance_and_zero_cost_abstractions.md
+stage 36 40 10
+example 1 2 3 4 5 6 7 8 10 12 eight sample numbers and four lanes, as the compiler may choose
+N cells 18,4 grey "_ _ _ _ _ _ _ _" side=34 tall=36
+Q cells 18,14 grey hidden "0 0 0 0" side=60 tall=34
+T cells 18,23 teal "0" side=80 tall=34
+v1 value 4.7,4 blue "1"
+v2 value 8.5,4 blue "2"
+v3 value 12.3,4 blue "3"
+v4 value 16.1,4 blue "4"
+v5 value 19.9,4 blue "5"
+v6 value 23.7,4 blue "6"
+v7 value 27.5,4 blue "7"
+v8 value 31.3,4 blue "8"
+qn text 3,14 hidden "lanes"
+tt text 25.5,23 "total"
+k text 18,26.8 ""
+r1 text 18,28.8 hidden "one at a time"
+r2 text 18,33.4 hidden "the two ones first"
+X cells 10,31 grey hidden "16777216" side=90 tall=24
+Y cells 10,35.6 grey hidden "16777216" side=90 tall=24
+p1 value 23,31 blue hidden "1"
+p2 value 28,31 blue hidden "1"
+p3 value 23,35.6 blue hidden "1"
+p4 value 28,35.6 blue hidden "1"
+l1 text 1.1,38.4 left "blue: an f32 waiting to be added"
+example 0 the total and the lanes start empty
+math 1 + 2 + 3 + 4 + 5 = 15
+math 1 + 2 + 3 + 4 + 5 + 6 = 21
+math 1 + 2 + 3 + 4 + 5 + 6 + 7 = 28
+math 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 = 36
+math 1 + 5 = 6
+math 2 + 6 = 8
+math 3 + 7 = 10
+math 4 + 8 = 12
+
+> sum_strict must add in order: one number into one total, then the next.
+quote `sum_strict` must add in order
+move v1 18,23
+then hide v1
+set T[0] "1"
+then move v2 18,23
+then hide v2
+set T[0] "3"
+set k "2 turns"
+
+> The other 6 wait their turn, so 8 numbers need 8 turns.
+quote That ordering forbids LLVM from splitting the sum into SIMD lanes.
+move v3 18,23
+then hide v3
+set T[0] "6"
+then move v4 18,23
+then hide v4
+set T[0] "10"
+then move v5 18,23
+then hide v5
+set T[0] "15"
+then move v6 18,23
+then hide v6
+set T[0] "21"
+then move v7 18,23
+then hide v7
+set T[0] "28"
+then move v8 18,23
+then hide v8
+set T[0] "36"
+set k "8 turns, one after another"
+expect 1 T teal "36"
+
+> Start again with algebraic_add. It lets the compiler regroup the additions.
+quote tells the compiler it may reassociate
+set T[0] "0"
+set k ""
+move v1 4.7,4
+move v2 8.5,4
+move v3 12.3,4
+move v4 16.1,4
+move v5 19.9,4
+move v6 23.7,4
+move v7 27.5,4
+move v8 31.3,4
+then show v1+v2+v3+v4+v5+v6+v7+v8
+then show Q+qn
+
+> It may then use 4 lanes: 4 numbers are added in one turn.
+quote so `sum_relaxed` can vectorize.
+move v1 9,14
+move v2 15,14
+move v3 21,14
+move v4 27,14
+then hide v1+v2+v3+v4
+set Q[0] "1"
+set Q[1] "2"
+set Q[2] "3"
+set Q[3] "4"
+set k "turn 1"
+then move v5 9,14
+move v6 15,14
+move v7 21,14
+move v8 27,14
+then hide v5+v6+v7+v8
+set Q[0] "6"
+set Q[1] "8"
+set Q[2] "10"
+set Q[3] "12"
+set k "turn 2"
+
+> At the end the 4 lane totals are joined into one total.
+quote so `sum_relaxed` can vectorize.
+send Q[0..3] T[0]
+then set T[0] "36"
+set k "2 turns in lanes, then one join"
+expect 1 T teal "36"
+
+> But order changes float results. Near 16777216 an f32 moves in steps of 2.
+quote because `(a + b) + c` and `a + (b + c)` can round
+quote differently.
+math 16777216 + 1 = 16777217
+math 16777216 + 1 + 1 = 16777218
+show r1+X+p1+p2
+then move p1 12,31
+then hide p1
+then move p2 12,31
+then hide p2
+then show r2+Y+p3+p4
+then move p3 28,35.6
+then hide p3
+set p4 "2"
+then move p4 12,35.6
+then hide p4
+set Y[0] "16777218"
+
+> So use it for statistics or ML, not for money or bit-for-bit results.
+quote Use these methods for
+quote statistics and ML kernels, not for money or for results that must be bit-for-bit
+set k "lanes: 2 turns and a join, before: 8 turns"
+expect 1 T teal "36"

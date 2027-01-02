@@ -432,6 +432,8 @@ Retries are therefore necessary for throughput and useless as information, unles
 result is recorded. Google reported in 2016 that 1.5% of its test runs were flaky and that 84%
 of pass-to-fail transitions in post-submit involved a flaky test.
 
+<!-- clip retries-turn-a-race-green -->
+
 Playwright reports a test that failed and then passed as `flaky`, distinct from `passed`.
 The policy that works:
 
@@ -633,6 +635,8 @@ A suite that always ran files in one order passed for a year. Sharding moved one
 different worker, and a module-level cache that the previous file had filled was now empty. The
 symptom is a test that fails only on shard 3. Run `--sequence.shuffle` in Vitest weekly, keep
 `isolate: true`, and reset module state in `afterEach` rather than relying on file order.
+
+<!-- clip a-test-needed-the-file-before-it -->
 
 ---
 

@@ -1,0 +1,101 @@
+# Why does one Spark job write so many tiny files?
+writer technologies-n2
+page technologies/apache_spark/apache_spark.md
+stage 36 36 10
+h text 18,2 "3 write tasks, each with rows of every date"
+t1 server 6,6 grey h=30
+t2 server 18,6 grey h=30
+t3 server 30,6 grey h=30
+F1 cells 6,24 grey "_" "folder d1" side=100 tall=50
+F2 cells 18,24 grey "_" "folder d2" side=100 tall=50
+F3 cells 30,24 grey "_" "folder d3" side=100 tall=50
+a1 cells 3,10.5 blue "d1" side=26 tall=22
+b1 cells 6,10.5 orange "d2" side=26 tall=22
+c1 cells 9,10.5 teal "d3" side=26 tall=22
+a2 cells 15,10.5 blue "d1" side=26 tall=22
+b2 cells 18,10.5 orange "d2" side=26 tall=22
+c2 cells 21,10.5 teal "d3" side=26 tall=22
+a3 cells 27,10.5 blue "d1" side=26 tall=22
+b3 cells 30,10.5 orange "d2" side=26 tall=22
+c3 cells 33,10.5 teal "d3" side=26 tall=22
+W1 cells 6,24 blue hidden "d1" side=80 tall=30
+W2 cells 18,24 orange hidden "d2" side=80 tall=30
+W3 cells 30,24 teal hidden "d3" side=80 tall=30
+n text 18,30 "files: 0"
+o text 18,33 ""
+p text 18,35.2 ""
+example 0 1 2 3 6 9 the tasks, dates and files counted in this drawing
+
+> Task 1 writes what it holds: one small file into each of the 3 folders.
+quote Each task wrote a file into almost every table partition.
+move a1 3.2,24
+move b1 15.2,24
+move c1 27.2,24
+then set n "files: 3"
+
+> Tasks 2 and 3 do the same. 3 tasks and 3 folders make 9 small files.
+quote Each task wrote a file into almost every table partition.
+math 3 * 3 = 9
+move a2 6,24
+move b2 18,24
+move c2 30,24
+then set n "files: 6"
+then move a3 8.8,24
+move b3 20.8,24
+move c3 32.8,24
+then set n "files: 9"
+expect 9 a1+a2+a3+b1+b2+b3+c1+c2+c3
+
+> In the real job, 200 tasks and 200 folders make about 40,000 files a day.
+quote spark.sql.shuffle.partitions=200
+quote about 40,000 new files a day
+math 200 * 200 = 40000
+set o "200 x 200 = 40,000 small files"
+
+> Start again. Repartition by date first, so all rows of a date go to one task.
+quote Repartition by the table's partition columns before the write
+set h "3 write tasks"
+set o ""
+set n "files: 0"
+move a1 3,10.5
+move b1 6,10.5
+move c1 9,10.5
+move a2 15,10.5
+move b2 18,10.5
+move c2 21,10.5
+move a3 27,10.5
+move b3 30,10.5
+move c3 33,10.5
+then move a2 6,10.5
+move a3 9,10.5
+move b1 15,10.5
+move b2 18,10.5
+move b3 21,10.5
+move c1 27,10.5
+move c2 30,10.5
+move c3 33,10.5
+
+> Here each task now writes one larger file, into one folder.
+quote so each table partition
+quote gets few, large files
+move a1 3.2,24
+move a2 6,24
+move a3 8.8,24
+move b1 15.2,24
+move b2 18,24
+move b3 20.8,24
+move c1 27.2,24
+move c2 30,24
+move c3 32.8,24
+then hide a1+a2+a3+b1+b2+b3+c1+c2+c3
+show W1+W2+W3
+set n "files: 3, each with all rows of its date"
+
+> The real job dropped to about 600 files a day, 200 to 500 MB each.
+quote Daily new files dropped to
+quote about 600, at 200 to 500 MB each
+set o "before: 40,000 files a day, most under 2 MB"
+set p "after: about 600, at 200 to 500 MB"
+expect 1 W1 blue
+expect 1 W2 orange
+expect 1 W3 teal

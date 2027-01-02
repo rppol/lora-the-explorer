@@ -1,0 +1,100 @@
+# max_retries is 3. Why does Ray start this task again forever?
+writer technologies-n1
+page technologies/ray_distributed_computing/ray_distributed_computing.md
+stage 36 31 10
+G gear 32,11 purple h=30
+gt text 30.5,13.8 "memory monitor"
+T cells 18,11 blue hidden "task" side=70 tall=30
+mr text 18,4 "max_retries = 3"
+M bar 18,17 blue w=240 0 "" ""
+mn text 12,14.8 "memory of the node"
+F cells 28.8,17 red "_" side=2 tall=26
+ft text 28.8,19.5 "95%"
+k text 18,22.5 "kills: 0"
+w text 18,25 ""
+o text 18,28.5 ""
+math 0.95 * 100 = 95
+example 0 1 2 3 4 5 the kills counted in this drawing, and the retry limit chosen here
+
+> A task is set to retry at most 3 times. It needs more memory than the node has.
+quote a task that always exceeds memory
+show T
+then fill M 1/2
+
+> Its memory grows. Past 95% of the node, Ray's memory monitor acts.
+quote | `RAY_memory_usage_threshold` | 0.95 |
+fill M 39/40
+then paint M red
+expect 1 T blue
+
+> The monitor kills the task, and the memory is free again.
+quote is killed, retried with
+send G T "kill" red
+then paint T red
+set k "kills: 1"
+fill M 0
+paint M blue
+then dim T
+
+> Ray waits and starts it again. The same task grows the same way: killed again.
+quote backoff up to 60 seconds, killed again
+set w "waiting..."
+then paint T blue
+show T
+then set w ""
+fill M 39/40
+then paint M red
+then send G T "kill" red
+then paint T red
+set k "kills: 2"
+fill M 0
+paint M blue
+then dim T
+
+> The wait grows, up to 60 s, but the retries go on past the limit of 3.
+quote forever, because OOM kills ignore `max_retries`
+set w "wait: longer, at most 60 s"
+then paint T blue
+show T
+then fill M 39/40
+then send G T "kill" red
+then paint T red
+set k "kills: 3"
+fill M 0
+then dim T
+then paint T blue
+show T
+then fill M 39/40
+then send G T "kill" red
+then paint T red
+set k "kills: 4"
+fill M 0
+then dim T
+then paint T blue
+show T
+then fill M 39/40
+then send G T "kill" red
+then paint T red
+set k "kills: 5, and no end"
+fill M 0
+then dim T
+
+> Start again with max_retries = 0, the setting for tasks that must not loop.
+quote set `max_retries=0` for tasks that must not loop
+set w ""
+set k "kills: 0"
+set mr "max_retries = 0"
+paint T blue
+show T
+then fill M 39/40
+then paint M red
+
+> One kill, and the task fails for good. The error reaches you.
+quote set `max_retries=0` for tasks that must not loop
+send G T "kill" red
+then paint T red
+set k "kills: 1"
+fill M 0
+paint M blue
+set o "0 retries: it fails once, no loop"
+expect 1 mr

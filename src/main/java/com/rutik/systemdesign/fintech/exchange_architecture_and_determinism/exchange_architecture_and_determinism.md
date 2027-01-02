@@ -578,6 +578,8 @@ A venue's engine kept each gateway's sessions in a `HashMap` keyed by a `Session
 The primary and the replica emitted the same cancels in a different order, so the market data
 sequence numbers disagreed, and subscribers that switched lines saw different books.
 
+<!-- clip two-replicas-cancel-in-two-orders -->
+
 ```java
 // BROKEN
 import java.util.ArrayList;
@@ -651,6 +653,8 @@ slightly different moment. One replica accepted an order that the other rejected
 input on the replicas diverged. The fix: configuration changes go through the sequencer as inputs,
 and the engine never reads files after startup.
 
+<!-- clip the-new-price-band-reaches-one-replica-first -->
+
 ### 10.3 The kill switch that only canceled
 
 A broker's kill switch canceled every resting order for a strategy but did not block new ones. The
@@ -658,6 +662,8 @@ strategy, still running, sent new orders within milliseconds of the cancels. Kni
 2012 loss (more than $460 million in about 45 minutes) is the public example of what a runaway
 router does when nothing stops new orders. A kill switch must block new orders, cancel resting
 ones, and stay on until a person turns it off.
+
+<!-- clip cancelled-orders-come-straight-back -->
 
 ### 10.4 A replay with the wrong code
 

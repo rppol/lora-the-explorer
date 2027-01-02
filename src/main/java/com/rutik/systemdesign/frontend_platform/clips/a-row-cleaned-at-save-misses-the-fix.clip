@@ -1,0 +1,65 @@
+# Sanitize HTML: at save, or at render?
+writer frontend_platform-n1
+page frontend_platform/browser_security_and_the_client_threat_model/browser_security_and_the_client_threat_model.md
+stage 3.6 3.3 100
+D cells 1.2,2 grey "_" side=120 tall=38 "database row"
+S cells 3.4,2 grey "old" side=120 tall=38 "sanitizer rules"
+P browser 2.3,3.15 blue h=34 "the page" ""
+c value 1.1,0.95 red "bad tag"
+u value 3.6,0.95 green hidden "upgrade"
+r value 1.1,0.95 red hidden "bad tag"
+was text 2.3,3.65 ""
+
+> A comment with a bad tag arrives. In this example old rules let it through.
+quote a value cleaned by an old configuration and
+move c 3.4,2.42
+
+> Sanitized at save: what the old rules passed is now stored in the row.
+quote stored can never be re-audited
+move c 1.2,2
+
+> Later the sanitizer library gets a fix. The stored row does not pass it again.
+quote a library upgrade protects
+show u
+then move u 3.4,2.42
+then hide u
+set S[0] "fixed"
+paint S[0] green
+
+> The page reads the row as it is. The bad tag runs.
+quote a value cleaned by an old configuration and
+send D P "bad tag" red
+then paint P red
+set P "tag runs"
+
+> Start again with old rules. This time store the comment raw.
+quote Sanitize **once, at render time**, never on save
+hide c
+paint P blue
+set P ""
+set S[0] "old"
+paint S[0] grey
+set was "cleaned at save, the tag ran"
+then show r
+then move r 1.2,2
+
+> The same fix arrives. The old row is still raw.
+quote sanitizing at render means a library upgrade protects
+show u
+then move u 3.4,2.42
+then hide u
+set S[0] "fixed"
+paint S[0] green
+
+> At render a copy goes through the fixed rules. The tag is removed.
+quote Sanitize **once, at render time**, never on save
+send D S "bad tag" red
+then send S P "clean" green
+then paint P green
+set P "safe"
+
+> The row is still raw, so the next fix will reach it too.
+quote a library upgrade protects
+set was "at save the tag ran, at render it is safe"
+then send D S "bad tag" red
+then send S P "clean" green

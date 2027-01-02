@@ -1,0 +1,76 @@
+# A handler that subscribes while emit borrows the list
+writer rust-n1
+page rust/smart_pointers_and_interior_mutability/smart_pointers_and_interior_mutability.md
+stage 36 40 10
+example 0 1 2 two handlers drawn in the list
+ln text 10,2 "subscribers (RefCell)"
+L cells 10,6 grey "h1 h2" side=60 tall=36
+h3 cells 19.4,6 teal hidden "h3" side=50 tall=36
+rn text 28,2 "borrows out"
+R cells 28,6 grey "0" side=40 tall=36
+E cells 7,20 grey "emit" side=100 tall=40
+H cells 28,20 grey "handler_1" side=100 tall=40
+g value 3.6,10 gold hidden "guard"
+k cells 7,29 blue hidden "h1 h2" side=50 tall=32
+kn text 7,32.6 hidden "copy owned by emit"
+o text 18,35 ""
+l1 text 1.1,38 left "gold: the read borrow, red: panic"
+
+> The bus keeps its handlers in a RefCell, which counts borrows at run time.
+quote An event bus kept its subscriber list in `RefCell<Vec<Box<dyn Fn(&Bus, &str)>>>`.
+expect 1 R grey
+
+> emit borrows the list, and holds that borrow while it calls handler 1.
+quote `emit` was still holding
+quote `subscribers.borrow()`
+send E L "borrow"
+then show g
+then move g 3.6,15.6
+set R[0] "1"
+then send E H[0] "event"
+expect 1 g gold
+
+> Handler 1 subscribes a new handler, so it asks for a mutable borrow.
+quote subscribed another handler while an event was being delivered.
+send H[0] R[0] "borrow_mut?"
+then paint R[0] red
+
+> 1 borrow is still out, so the RefCell says no and the program panics.
+quote so `subscribe` called `borrow_mut()` and the process panicked with
+quote "RefCell already borrowed"
+send R[0] H[0] "no" red
+then paint H[0] red
+paint E[0] red
+set o "panic: RefCell already borrowed"
+expect 1 H red
+
+> Start again: emit clones the Rc handles and gives the borrow back at once.
+quote Clone the Rc handles, then release the borrow before running user code.
+hide g
+paint H[0] grey
+paint E[0] grey
+paint R[0] grey
+set R[0] "0"
+set o ""
+then link E L "borrow"
+set R[0] "1"
+then show k from L
+show kn
+then set R[0] "0"
+unlink E L
+expect 1 R grey
+
+> It calls handler 1 from its own copy. No borrow is out now.
+quote let handlers: Vec<Handler> = self.subscribers.borrow().clone();
+send E H[0] "event"
+expect 1 R grey
+
+> Now subscribe gets its mutable borrow and adds h3 to the list. No panic.
+quote The fix is to collect what you need, drop the guard, then call out
+send H[0] R[0] "borrow_mut?"
+then set R[0] "1"
+then paint R[0] green
+then show h3 from H
+then set R[0] "0"
+set o "borrow given back first: h3 is added"
+expect 1 h3 teal

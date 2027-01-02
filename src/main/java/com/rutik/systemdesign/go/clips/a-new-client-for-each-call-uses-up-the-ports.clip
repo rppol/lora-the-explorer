@@ -1,0 +1,70 @@
+# Each charge builds its own HTTP client. Why do the ports run out?
+writer go-n1
+page go/http_clients_and_resilience/http_clients_and_resilience.md
+stage 3.6 34 10
+example 1 2 3 4 5 6 six ports drawn for the 28,232 of the page
+A server 1.05,7 blue h=40 "payments" ""
+B server 3.45,7 teal h=40 "bank API" ""
+pl text 2.25,14.4 "ports (6 drawn, 28,232 real)"
+P cells 2.25,18 grey "_ _ _ _ _ _" side=42 tall=34
+n text 2.25,23 ""
+r text 0.65,29 left ""
+l1 text 0.65,31 left "grey: free port. Orange: open, never used again"
+l2 text 0.65,32.6 left "teal: open and reused"
+
+> Call 1 makes a new client and Transport. It must connect and do TLS first.
+quote A payments service constructed a client inside its call helper
+send A B "TCP + TLS"
+then send B A "ready"
+then send A B "charge"
+then paint P[0] blue
+
+> The client is dropped, but its connection stays open and holds its port.
+quote each dropped `Transport` kept its connection open
+paint P[0] orange
+set n "1 charge, 1 handshake, 1 port held"
+expect 1 P orange
+
+> Calls 2, 3 and 4 have empty pools too. Each takes one more port.
+quote a private, permanently empty pool
+send A B "TLS + charge"
+then paint P[1] orange
+then send A B "TLS + charge"
+then paint P[2] orange
+then send A B "TLS + charge"
+then paint P[3] orange
+set n "4 charges, 4 handshakes, 4 ports held"
+expect 4 P orange
+
+> At 1,400 calls a second, 84,000 sockets pile up. The ports run out.
+quote 1,400/s times 60 seconds is 84,000 sockets against 28,232 ephemeral ports
+send A B "TLS + charge"
+then paint P[4] orange
+then send A B "TLS + charge"
+then paint P[5] orange
+set n "no free port"
+then send A B "next charge" lost
+then set r "dial tcp: cannot assign requested address"
+expect 6 P orange
+
+> Start again. Build one client at startup and share it.
+quote return &Service{http: &http.Client{Transport: tr, Timeout: 5 * time.Second}}
+paint P[0..5] grey
+set r "one shared client"
+set n ""
+
+> The first call connects. Every later call reuses that open connection.
+quote handshake rate to under 5/second
+send A B "TCP + TLS"
+then paint P[0] teal
+then send A B "charge 1"
+then send A B "charge 2"
+then send A B "charge 3"
+set n "3 charges, 1 handshake, 1 port"
+expect 1 P teal
+
+> On the page the fix took p99 from 340 ms to 58 ms.
+quote p99 latency was 340 ms
+quote took p99 to 58 ms
+set r "p99 before: 340 ms. After: 58 ms"
+expect 1 P teal

@@ -1131,6 +1131,8 @@ minutes of total outage on the public API.
 
 A metrics library read a counter out of a fixed-layout struct by computing its address.
 
+<!-- clip an-integer-address-stays-behind-the-move -->
+
 ```go
 // BROKEN: the address exists as an integer across two statements.
 func counterAddr(s *shard) *uint64 {
@@ -1144,7 +1146,7 @@ func counterAddr(s *shard) *uint64 {
 }
 ```
 
-**Impact.** The shard was heap-allocated and the function was called from a deep call chain,
+**Impact.** The shard was on the goroutine stack and the function was called from a deep call chain,
 so a stack growth between the two statements was possible but rare. The result was a write
 through a stale address roughly once every **4 to 9 days** under production load, corrupting
 whatever object had since been placed there. The symptoms were four distinct panics in four
@@ -1157,6 +1159,8 @@ the exact line.
 
 An analytics job counted distinct user agents from a log file using a zero-copy conversion to
 avoid an allocation per line.
+
+<!-- clip a-reused-buffer-changes-the-map-keys -->
 
 ```go
 // BROKEN: the map key aliases a buffer the next iteration overwrites.

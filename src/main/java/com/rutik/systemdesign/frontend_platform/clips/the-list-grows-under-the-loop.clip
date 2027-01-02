@@ -1,0 +1,95 @@
+# A live collection grows under the loop
+writer frontend_platform-n2
+page frontend_platform/the_dom_and_web_apis/the_dom_and_web_apis.md
+stage 3.6 3 100
+L cells 2.3,1.3 grey "item item item _ _ _" side=52 tall=36 "the items in the page"
+i mark L[0] orange "loop"
+v1 value 1,1.3 purple hidden "item"
+v2 value 1.54,1.3 purple hidden "item"
+v3 value 2.08,1.3 purple hidden "item"
+v4 value 1,1.3 purple hidden "item"
+v5 value 1.54,1.3 purple hidden "item"
+v6 value 2.08,1.3 purple hidden "item"
+n text 2.3,2.1 "live list: length 3"
+x text 2.3,2.55 ""
+
+> Three items. getElementsByClassName gives a live list of them.
+quote **some collections are live**
+paint L[0..2] blue
+example 1 2 3 4 5 6 item counts in this example
+expect 3 L blue "item"
+
+> The loop copies item 1 to the end. The live list has it too: length 4.
+quote turns an innocent `for` loop into an infinite one
+show v1
+then move v1 1,0.75
+then move v1 2.62,0.75
+then move v1 2.62,1.3
+then hide v1
+then set L[3] "item"
+paint L[3] purple
+set n "live list: length 4"
+then move i L[1]
+
+> Item 2 is copied: length 5. The mark moves on, and so does the end.
+quote turns an innocent `for` loop into an infinite one
+show v2
+then move v2 1.54,0.75
+then move v2 3.16,0.75
+then move v2 3.16,1.3
+then hide v2
+then set L[4] "item"
+paint L[4] purple
+set n "live list: length 5"
+then move i L[2]
+
+> The end stays 3 items ahead of the mark, so the loop never stops.
+quote turns an innocent `for` loop into an infinite one
+show v3
+then move v3 2.08,0.75
+then move v3 3.7,0.75
+then move v3 3.7,1.3
+then hide v3
+then set L[5] "item"
+paint L[5] purple
+set n "live list: length 6"
+then move i L[3]
+set x "length minus position: still 3"
+math 6 - 3 = 3
+
+> Start again with querySelectorAll: a fixed list of the 3 first items.
+quote **no** — a static snapshot
+set L[3] ""
+set L[4] ""
+set L[5] ""
+paint L[3..5] grey
+move i L[0]
+set n "fixed list: length 3"
+set x "before: no end"
+
+> The loop copies each of the 3, then stops. The page has 6 items.
+quote **no** — a static snapshot
+show v4
+then move v4 1,0.75
+then move v4 2.62,0.75
+then move v4 2.62,1.3
+then hide v4
+then set L[3] "item"
+paint L[3] purple
+then move i L[1]
+show v5
+then move v5 1.54,0.75
+then move v5 3.16,0.75
+then move v5 3.16,1.3
+then hide v5
+then set L[4] "item"
+paint L[4] purple
+then move i L[2]
+show v6
+then move v6 2.08,0.75
+then move v6 3.7,0.75
+then move v6 3.7,1.3
+then hide v6
+then set L[5] "item"
+paint L[5] purple
+set x "the loop ends, 6 items"

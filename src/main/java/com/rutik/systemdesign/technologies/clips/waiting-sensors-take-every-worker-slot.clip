@@ -1,0 +1,76 @@
+# All workers are busy. Why does no Airflow task make progress?
+writer technologies-n2
+page technologies/apache_airflow/apache_airflow.md
+stage 36 36 10
+mt text 18,3 "4 worker slots"
+s1 cells 4.5,7 grey "_" side=76 tall=36
+s2 cells 13.5,7 grey "_" side=76 tall=36
+s3 cells 22.5,7 grey "_" side=76 tall=36
+s4 cells 31.5,7 grey "_" side=76 tall=36
+q1 cells 4.5,14 orange hidden "sensor" side=64 tall=26
+q2 cells 13.5,14 orange hidden "sensor" side=64 tall=26
+q3 cells 22.5,14 orange hidden "sensor" side=64 tall=26
+q4 cells 31.5,14 orange hidden "sensor" side=64 tall=26
+W cells 18,20 blue hidden "writer" side=64 tall=26
+wt text 18,22.8 hidden "writes the file; waits for a slot"
+F database 31,23 grey h=30
+ft text 31,26 "no file yet"
+T gear 5,26 purple hidden h=30
+tt text 7,28.6 hidden "triggerer"
+o text 18,32 ""
+l text 18,34.5 "sensor: a task that waits for something to appear"
+example 1 2 3 4 the slots of this drawing
+
+> Sensors wait for a file. In poke mode, each one holds a slot while it waits.
+quote Dozens of poke sensors each hold a worker slot
+show q1+q2+q3+q4
+then move q1 4.5,7
+move q2 13.5,7
+move q3 22.5,7
+move q4 31.5,7
+expect 4 q1+q2+q3+q4 orange
+
+> The task that writes the file is ready. There is no free slot for it.
+quote the tasks they wait for can never acquire a slot to run
+show W+wt
+expect 1 W blue
+
+> The sensors keep checking. No file comes, because the writer cannot run.
+quote total deadlock, no error
+send s1 F "file?" orange
+send s4 F "file?" orange
+then send F s4 "no" grey
+then set o "frozen: no error, no progress"
+
+> Start again with deferrable sensors: each hands its wait to the triggerer.
+quote Fix: deferrable mode (0 slots)
+set o ""
+show T+tt
+move q1 5,26
+move q2 5,26
+move q3 5,26
+move q4 5,26
+then hide q1+q2+q3+q4
+then set tt "triggerer: 4 waits"
+
+> All slots are free, so the writer takes one and writes the file.
+quote deferrable mode (0 slots)
+move W 4.5,7
+set wt ""
+then send s1 F "file" blue
+then set ft "file is there"
+then paint F green
+
+> The triggerer sees the file and wakes the sensors. They take slots and finish.
+quote deferrable mode (0 slots)
+send F T "there" green
+then set tt "triggerer"
+then hide W
+then show q1+q2+q3+q4
+then move q1 4.5,7
+move q2 13.5,7
+move q3 22.5,7
+move q4 31.5,7
+then paint q1[0]+q2[0]+q3[0]+q4[0] green
+set o "waiting should not hold a worker slot"
+expect 4 q1+q2+q3+q4 green

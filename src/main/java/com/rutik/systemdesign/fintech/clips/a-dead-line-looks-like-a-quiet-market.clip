@@ -1,0 +1,108 @@
+# No data is arriving. Is the market quiet, or is the line dead?
+writer fintech-n5
+page fintech/market_data_feeds_and_multicast/market_data_feeds_and_multicast.md
+stage 36 36 10
+example 5 10 seconds of silence and the alarm limit of this drawing
+X server 4,8 blue h=28 beside "" ""
+xt text 4,3 "exchange"
+H cpu 31,8 blue h=28 beside "" ""
+ht text 31,3 "handler"
+at text 17.5,3.2 "line A"
+bt text 17.5,10.8 "line B"
+cut text 17.5,5 hidden "broken"
+a1 value 7,5 blue hidden "data"
+b1 value 7,13 blue hidden "data"
+a0 value 7,5 purple hidden "0 msgs"
+b0 value 7,13 purple hidden "0 msgs"
+ba bar 16,19 orange w=170 0 "A silent" "0 s"
+bb bar 16,23 orange w=170 0 "B silent" "0 s"
+al text 18,26 ""
+s text 1.1,29 left ""
+s2 text 1.1,31.4 left ""
+l1 text 1.1,34.2 left "blue: data, purple: heartbeat"
+
+> The exchange sends each update on two lines, A and B.
+quote Venues send the same stream on two multicast groups over separate paths.
+show a1+b1
+then move a1 27,5
+move b1 27,13
+then hide a1+b1
+expect 0 a1+b1 blue
+
+> The market goes quiet: only heartbeats come, and this handler throws them away.
+quote A handler ignored packets with message count 0
+quote In a quiet pre-open period
+set s "heartbeats thrown away: both look silent"
+show a0+b0
+then move a0 27,5
+move b0 27,13
+then hide a0+b0
+fill ba 1/2
+fill bb 1/2
+then set ba "5 s"
+set bb "5 s"
+expect 2 ba+bb orange
+
+> Now line A breaks. The handler sees the same as before: silence on both.
+quote the handler could not tell a dead line from a quiet market for minutes
+show cut
+paint cut red
+then set s "A is dead, but both lines look the same"
+move a0 7,5
+move b0 7,13
+then show a0+b0
+then move a0 14,5
+move b0 27,13
+then hide a0+b0
+fill ba 1
+fill bb 1
+then set ba "10 s"
+set bb "10 s"
+expect 2 ba+bb orange
+
+> Start again: now the handler times each line's last packet, heartbeats too.
+quote A MoldUDP64 heartbeat is a packet with message count 0
+quote Track the time since the last packet on each line, heartbeats included
+hide cut
+set s ""
+fill ba 0
+fill bb 0
+then set ba "0 s"
+set bb "0 s"
+move a0 7,5
+move b0 7,13
+then show a0+b0
+then move a0 27,5
+move b0 27,13
+then hide a0+b0
+expect 2 ba+bb orange
+
+> Line A breaks. B's heartbeats arrive, but A's are lost on the way.
+quote A heartbeat carries the next expected sequence number. Track the time since the last packet on each line
+show cut
+move a0 7,5
+move b0 7,13
+then show a0+b0
+then move a0 14,5
+move b0 27,13
+then hide a0+b0
+fill ba 1/2
+then set ba "5 s"
+move a0 7,5
+move b0 7,13
+then show a0+b0
+then move a0 14,5
+move b0 27,13
+then hide a0+b0
+fill ba 1
+then set ba "10 s"
+expect 1 bb orange
+
+> A is silent too long and B is not. The handler raises an alarm on A.
+quote and alarm per line
+set al "ALARM on A"
+paint al red
+paint ba red
+set s "heartbeats: A is dead. The market is only quiet."
+set s2 "before: nobody could tell"
+expect 1 ba red

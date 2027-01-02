@@ -1,0 +1,61 @@
+# The card field sits in an iframe. How do the digits still leak?
+writer fintech-n2
+page fintech/pci_dss_scope_and_tokenization/pci_dss_scope_and_tokenization.md
+stage 36 40 10
+example 4111 the start of the shopper's card number
+P server 6,6 green h=30 beside "" ""
+X user 30,6 red h=30 beside "" ""
+pt text 6,2.4 "payment provider"
+xt text 30,2.4 "attacker"
+pg text 1.1,23.6 left "shop page"
+fr cells 18,19 green "card-field-in-frame" side=200 tall=40
+fk cells 18,19 red hidden "fake-card-field" side=200 tall=40
+U user 18,27 blue h=28 beside "" ""
+ut text 18,30.4 "shopper"
+T file-text 18,6 purple h=28 beside "" ""
+tt text 18,2.4 "tag script"
+s text 1.1,35 left ""
+l1 text 1.1,38 left "the shop page cannot read inside the frame"
+
+> The card field is a frame from the provider. The digits go straight to it.
+quote The frame keeps the PAN out of the merchant's DOM.
+send U fr "4111..."
+then send fr P "4111..." green
+
+> A tag script on the shop page is changed by an attacker.
+quote a compromised tag manager on
+send X T "new code" red
+then paint T red
+then set tt "changed script"
+
+> It draws a look-alike card field on top of the real frame.
+quote drawing a fake card form over the frame
+send T fr "draw" red
+then hide fr
+show fk
+expect 1 fk red
+
+> The shopper types into the fake one. The digits fly to the attacker.
+quote from drawing a fake card form over the frame
+set l1 "the fake is part of the shop page, not the frame"
+send U fk "4111..."
+then send fk X "4111..." red
+then set s "the iframe did not help"
+
+> Start again. The page pins the script's hash and keeps a short script list.
+quote reviewed script list, CSP and SRI
+set s ""
+hide fk
+show fr
+paint T purple
+set tt "tag script"
+set l1 "the browser checks each script's hash (SRI)"
+
+> The attacker changes it again. The hash differs, so the browser blocks it.
+quote reviewed script list, CSP and SRI
+send X T "new code" red
+then paint T grey
+set tt "blocked: hash"
+send U fr "4111..."
+then send fr P "4111..." green
+then set s "only the provider got it. Before: the attacker"

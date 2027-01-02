@@ -1,0 +1,78 @@
+# The bank file never arrives. Why does everything still look fine?
+writer fintech-n3
+page fintech/reconciliation_and_settlement_files/reconciliation_and_settlement_files.md
+stage 36 31 10
+example 0 the empty amount or count at the start
+example 2 the two alarms of this drawing
+example 41 42 43 sequence numbers of this drawing
+B bank 5,6 blue h=28 beside "" ""
+M gear 30,6 purple h=28 beside "" ""
+bt text 5,3 "bank"
+mt text 30,3 "matcher"
+day text 18,3 "Monday"
+st text 30,9.8 "breaks: 0"
+C cells 18,21 grey hidden "_ _ _" side=60 tall=28
+f1 cells 5,10 blue hidden "41" side=38 tall=22
+f2 cells 5,10 blue hidden "42" side=38 tall=22
+f3 cells 5,10 blue hidden "43" side=38 tall=22
+cl text 7,16.5 ""
+d1 text 12,24.5 ""
+d2 text 18,24.5 ""
+d3 text 24,24.5 ""
+s text 1.1,27.5 left ""
+l1 text 1.1,30 left "each day the bank sends one numbered file"
+
+> Monday: statement file 41 reaches the matcher. It finds no breaks.
+quote A statement that did not arrive and a statement
+show f1
+then move f1 24,6
+
+> Tuesday: file 42 gets lost on the way.
+quote A statement that did not arrive and a statement
+hide f1
+set day "Tuesday"
+show f2
+then move f2 15,10
+then paint f2[0] red
+set s "file 42 is lost"
+
+> The matcher got nothing, so it finds no breaks: like a quiet day.
+quote A statement that did not arrive and a statement
+dim f2
+set st "breaks: 0"
+set s "no file, and no alarm"
+
+> Add a calendar of expected files: one slot for each day.
+quote Only the expected-files calendar can tell them
+set s ""
+set cl "expected files"
+show C
+set d1 "Mon"
+set d2 "Tue"
+set d3 "Wed"
+hide f2
+then show f1
+move f1 12,21
+paint f1[0] green
+
+> Tuesday's slot stays empty, so the calendar says: a file is missing.
+quote Check that every expected file arrived
+paint C[1] red
+set d2 "Tue: missing"
+then set st "1 alarm"
+
+> Wednesday's file is 43. After 41 comes 42, so the number warns too.
+quote File or statement sequence number is last + 1
+math 41 + 1 = 42
+set day "Wednesday"
+show f3
+then move f3 24,6
+then set st "43 after 41: skip"
+paint f3[0] orange
+then move f3 24,21
+paint f3[0] green
+
+> Now a lost file can no longer pass as a quiet day.
+quote Only the expected-files calendar can tell them
+set st "2 alarms"
+set s "the empty Tue slot and the skipped number tell"

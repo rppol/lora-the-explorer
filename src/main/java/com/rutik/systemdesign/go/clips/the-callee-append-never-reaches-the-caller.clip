@@ -1,0 +1,58 @@
+# The function appends a tag. Why does the caller still see none?
+writer go-n3
+page go/data_structures_and_memory_layout/data_structures_and_memory_layout.md
+stage 3.6 34 10
+example 0 1 the length before and after one append
+mt text 1.05,4.4 "caller: tags"
+H cells 1.18,8 blue "len=0 cap=2" side=58 tall=34
+ct text 3.35,4.4 "addTag: its own copy"
+K cells 3.35,8 orange hidden "len=0 cap=2" side=58 tall=34
+at text 2.25,25 "the array, 2 slots"
+A cells 2.25,21 grey "_ _" side=80 tall=40
+r text 0.65,30 left ""
+l1 text 0.65,32.4 left "blue: caller's header. Orange: the copy"
+
+> A slice is a small header: a pointer to an array, a length and a capacity.
+quote tags := make([]string, 0, 2)
+link H A
+
+> Calling addTag copies the header. Both copies point at the same array.
+quote func addTag(tags []string, t string) {
+show K
+then send H K "copy"
+then link K A
+
+> append writes "a" into the array and raises len in the copy only.
+quote tags = append(tags, t) // local header only
+send K A[0] "a" orange
+then set A[0] "a"
+set K[0] "len=1"
+expect 1 H "len=0"
+
+> The function returns and the copy is gone. The caller still says len 0.
+quote the elements really are written into the caller
+unlink K A
+hide K
+set K[0] "len=0"
+set r "the a is in the array, but len=0 hides it"
+expect 1 A "a"
+
+> Start again: addTag returns the new slice.
+quote return append(tags, t)
+set A[0] ""
+set r "fix: tags = addTag(tags, t)"
+show K
+then send H K "copy"
+then link K A
+then send K A[0] "a" orange
+then set A[0] "a"
+set K[0] "len=1"
+
+> The caller stores the returned header, so its len is 1 too.
+quote return the slice, which is why every append-like stdlib function does
+send K H "return" green
+then set H[0] "len=1"
+then unlink K A
+dim K
+set r "the caller sees the tag"
+expect 1 H "len=1"

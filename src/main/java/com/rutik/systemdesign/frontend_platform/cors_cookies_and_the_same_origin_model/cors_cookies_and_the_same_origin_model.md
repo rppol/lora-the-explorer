@@ -639,6 +639,8 @@ A shared cache stores the response for the first origin that asked and serves it
 next, whose origin does not match — producing a CORS error that appears and disappears with
 cache state. Always `Vary: Origin` on a CORS response.
 
+<!-- clip a-cache-hands-out-another-sites-permission -->
+
 ---
 
 ## 11. Technologies & Tools

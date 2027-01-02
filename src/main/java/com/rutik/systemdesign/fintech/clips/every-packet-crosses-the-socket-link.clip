@@ -1,0 +1,76 @@
+# The network card moved. Why does every packet take a detour?
+writer fintech-n5
+page fintech/low_latency_trading_systems/low_latency_trading_systems.md
+stage 36 36 10
+A cells 8,13 grey "_" side=120 tall=150
+B cells 28,13 grey "_" side=120 tall=150
+at text 8,3.8 "socket 0"
+bt text 28,3.8 "socket 1"
+it text 18,11 "socket link"
+T gear 8,7.4 green h=28 beside "" ""
+tt text 8,10.2 "hot thread"
+mt text 8,18 "memory: its buffers"
+N value 8,24.6 purple "network card"
+p value 8,32 blue hidden "packet"
+c value 28,24.6 gold hidden "node 1"
+sc text 1.1,30 left "script pins: socket 0"
+s text 1.1,33.4 left ""
+
+> Card, hot thread and its buffers sit on socket 0. A packet goes straight up.
+quote The network card sits on socket 0's PCIe lanes, so the hot threads and their memory sit on node 0 too.
+link B[0] A[0]
+show p
+move p 8,24.6
+then move p 8,13
+expect 1 p blue
+
+> A hardware swap puts the card into a slot that belongs to socket 1.
+quote After a hardware swap the card moved to a PCIe slot on socket 1
+hide p
+move p 28,32
+move N 28,24.6
+expect 1 N purple
+
+> The startup script has the core number written in. It still pins to socket 0.
+quote the startup script still pinned the hot threads to socket 0.
+set sc "script pins: socket 0 (old)"
+paint sc red
+expect 1 T green
+
+> Each packet now crosses the socket link to reach the thread and its buffers.
+quote Every packet crossed the socket interconnect, and every buffer lived in remote memory.
+show p
+move p 28,24.6
+then move p 28,13
+then move p 8,13
+then set s "every packet takes the long way"
+expect 1 p blue
+
+> The fix: at startup the script asks the card which socket (node) it is on.
+quote derive the pinning from the card's NUMA node at startup
+hide p
+set s ""
+move p 28,32
+show c
+then move c 28,30
+then move c 15,30
+then hide c
+set sc "script reads the card: node 1"
+paint sc green
+expect 1 N purple
+
+> It pins the thread to socket 1, and the buffers are made there too.
+quote instead of hard-coding core numbers
+set sc "script pins: node 1, read from the card"
+then move T 28,7.4
+move tt 28,10.2
+move mt 28,18
+expect 1 T green
+
+> A packet stays on socket 1 again, and the socket link is not used.
+quote A hot thread on socket 1 would cross the socket interconnect for every packet.
+show p
+move p 28,24.6
+then move p 28,13
+then set s "now: no crossing. Before: every packet crossed"
+expect 1 p blue

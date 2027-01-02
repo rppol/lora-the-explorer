@@ -1,0 +1,102 @@
+# Seven lots split by size. Why does one of them go missing?
+writer fintech-n6
+page fintech/order_books_and_matching_engines/order_books_and_matching_engines.md
+stage 36 36 10
+math 7 * 5 / 10 = 3.5
+math 7 * 3 / 10 = 2.1
+math 7 * 2 / 10 = 1.4
+math 5 + 3 + 2 = 10
+math 3 + 2 + 1 = 6
+math 7 - 6 = 1
+math 10 - 6 = 4
+math 3.5 - 3 = 0.5
+math 4 + 2 + 1 = 7
+at text 1.1,6 left "order 1: 5"
+bt text 1.1,11 left "order 2: 3"
+ct text 1.1,16 left "order 3: 2"
+A cells 17,6 grey "_ _ _ _ _" side=24 tall=24
+B cells 14.6,11 grey "_ _ _" side=24 tall=24
+C cells 13.4,16 grey "_ _" side=24 tall=24
+qa text 27,6 left ""
+qb text 27,11 left ""
+qc text 27,16 left ""
+d1 dot 11,23 purple hidden
+d2 dot 13,23 purple hidden
+d3 dot 15,23 purple hidden
+d4 dot 17,23 purple hidden
+d5 dot 19,23 purple hidden
+d6 dot 21,23 purple hidden
+d7 dot 23,23 purple hidden
+in text 1.1,23 left ""
+s text 1.1,28 left ""
+s2 text 1.1,30.6 left ""
+l1 text 1.1,34 left "one square or dot = 1 lot, purple: from the seller"
+
+> Three buy orders wait at one price: 5, 3 and 2 lots. Together 10 lots.
+quote Orders of 5, 3 and 2 lots
+set s "resting: 10 lots"
+expect 10 A+B+C grey
+
+> A sell of 7 lots arrives. This venue splits it in proportion to order size.
+quote an aggressor of 7
+set s ""
+show d1+d2+d3+d4+d5+d6+d7
+set in "sell 7"
+expect 7 d1+d2+d3+d4+d5+d6+d7 purple
+
+> Order 1 has 5 of the 10 lots, so its share of the 7 is 3.5, and so on.
+quote the shares are 3.5, 2.1 and 1.4
+set qa "share 3.5"
+then set qb "share 2.1"
+then set qc "share 1.4"
+expect 7 d1+d2+d3+d4+d5+d6+d7 purple
+
+> A lot cannot be cut, so every share is rounded down: 3, 2 and 1 lots.
+quote the floors are 3, 2 and 1
+set qa "3.5 gives 3"
+set qb "2.1 gives 2"
+set qc "1.4 gives 1"
+then move d1 A[0]
+move d2 A[1]
+move d3 A[2]
+move d4 B[0]
+move d5 B[1]
+move d6 C[0]
+then hide d1+d2+d3+d4+d5+d6
+paint A[0..2] purple
+paint B[0..1] purple
+paint C[0] purple
+expect 6 A+B+C purple
+
+> Only 6 lots traded. The 7th is left over, though 4 resting lots are still free.
+quote one lot of the 7 is lost although 10 lots rest.
+set in "left over: 1"
+set s "3 + 2 + 1 = 6 of 7 traded"
+expect 1 d7 purple
+expect 4 A+B+C grey
+
+> The broken venue stops here. The 7th lot is canceled or rests as a new order.
+quote The leftover either rested as a new order on the other side or was
+move d7 29,23
+then dim d7
+set s2 "the sell of 7 got only 6"
+
+> One fix: give it to the order whose share lost the most, order 1 with 0.5.
+quote The largest remainder is order 0's
+set s2 ""
+set s ""
+show d7
+paint qa gold
+then move d7 A[3]
+then hide d7
+paint A[3] purple
+set qa "3 + 1 = 4 lots"
+set in ""
+expect 7 A+B+C purple
+
+> All 7 lots trade: 4, 2 and 1. Before, only 6 did.
+quote so it gets the last lot: 4, 2, 1
+set qb "2 lots"
+set qc "1 lot"
+set s "4 + 2 + 1 = 7 of 7 traded. Before: 6 of 7"
+expect 7 A+B+C purple

@@ -574,6 +574,8 @@ middle of the struct. After the deploy every cached session failed to decode, an
 users were logged out. Use `to_vec_named`, or prefix every blob with a version and read old
 versions explicitly.
 
+<!-- clip inserted-field-shifts-old-cached-sessions -->
+
 ### 10.5 Recursion limit disabled for "large documents"
 
 Someone enabled `unbounded_depth` and called `disable_recursion_limit` to fix an error on a

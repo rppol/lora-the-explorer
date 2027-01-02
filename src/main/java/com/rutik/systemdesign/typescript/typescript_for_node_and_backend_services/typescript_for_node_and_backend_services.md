@@ -433,7 +433,7 @@ flowchart LR
     ky --> stale(["stale unless someone<br/>edits the interface"])
     pr --> gen1(["fresh if generate<br/>runs in CI"])
     pg --> gen2(["fresh, checked against<br/>the real database"])
-    stale --> bug(["row.legacy_id<br/>types fine,<br/>is undefined"])
+    stale --> bug(["row.legacy_id<br/>types fine,<br/>fails at run time"])
     class m,db src
     class ky,pr,pg step
     class gen1,gen2 ok
@@ -483,6 +483,8 @@ The response is already sent when the write rejects, so the rejection becomes an
 `void auditLog.write(...).catch(logger.error)` to state the fire-and-forget deliberately. The
 cost of type-aware linting for a whole repository is covered by
 `../../frontend_platform/linting_formatting_and_code_quality/linting_formatting_and_code_quality.md`.
+
+<!-- clip a-lost-audit-write-kills-the-process -->
 
 **Request context without a parameter.** `AsyncLocalStorage` carries a typed store across every
 `await` in the request, which is also how OpenTelemetry propagates span context:
@@ -780,8 +782,10 @@ becomes the only file allowed to touch `process.env`.
 
 A `DROP COLUMN legacy_ref` shipped on a Tuesday; the Prisma client was regenerated locally by
 the author but the CI image cached `node_modules` and reused a client generated 6 days earlier.
-`order.legacy_ref` type-checked, was `undefined` at runtime, and was written into an export CSV
-as the literal string `undefined` for 41,000 rows.
+The type check passed, and in production each query that read all columns of `order`, which is
+Prisma's default, failed with error `P2022`: the column does not exist in the database.
+
+<!-- clip the-build-checks-an-old-client -->
 
 Run generation inside the CI job that applies migrations, then fail the build on a dirty
 working tree (`git diff --exit-code`). Generated code that is committed but not verified is
@@ -880,10 +884,11 @@ introspect the real database, which is the only approach that cannot disagree wi
 how much raw SQL you want; wire the generation into CI whichever you pick.
 
 **Q: What failure do all database typing approaches share?**
-**Short:** Generated database types are a snapshot, so a migration that drops a column leaves the type still asserting a field the database no longer returns.
+**Short:** Generated database types are a snapshot, so after a migration drops a column the type still asserts it, and the fault shows only at run time.
 
-`row.legacy_ref` type-checks against a client generated six days ago and is `undefined` at
-runtime — the same defect as an `as` cast, arrived at honestly. It is worse than an ungenerated
+`row.legacy_ref` type-checks against a client generated six days ago and fails only at run
+time: a stale Prisma client's query errors with `P2022`, and a `selectAll()` on a hand-written
+Kysely interface returns `undefined`. It is the same defect as an `as` cast, arrived at honestly. It is worse than an ungenerated
 type because it looks reviewed. Run generation in the job that applies migrations and fail the
 build on a dirty tree with `git diff --exit-code`.
 

@@ -698,6 +698,8 @@ defer costs about 1 ns instead of a heap allocation per iteration.
 
 ### Pitfall 3: mutating the range copy and wondering why nothing changed
 
+<!-- clip range-hands-out-a-copy-of-each-item -->
+
 ```go
 // BROKEN — v is a copy of each element
 type User struct {

@@ -758,6 +758,8 @@ END $$;
 
 Every state change goes through `advance`, which allows only the transitions in the state machine.
 
+<!-- clip a-late-failure-refunds-a-paid-order -->
+
 ### 10.3 Treating "not found" as "did not happen"
 
 A resolver queries the PSP right after a timeout, gets "not found", marks the payment failed and

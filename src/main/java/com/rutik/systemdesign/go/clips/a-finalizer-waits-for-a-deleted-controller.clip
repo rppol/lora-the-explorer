@@ -1,0 +1,68 @@
+# You delete an object. Why does it stay in Terminating for hours?
+writer go-n3
+page go/case_studies/design_a_kubernetes_controller.md
+stage 3.6 34 10
+example 1 2 two objects drawn for the 900 of the page
+C server 2.25,6 blue h=40 "controller" ""
+A pod 1.25,18 teal h=38 "object 1" "finalizer"
+B pod 3.25,18 teal h=38 "object 2" "finalizer"
+k text 2.25,26 ""
+r text 0.65,30 left ""
+l1 text 0.65,32.4 left "teal: alive. Orange: Terminating. Red: stuck"
+
+> Each object carries a finalizer: delete it only after cleanup is done.
+quote 900 CRs still existed with `finalizers: ["platform.example.com/cleanup"]`
+quote A finalizer is a promise that *some process* will do cleanup
+expect 2 A+B teal
+
+> On a delete, the controller cleans up and removes the finalizer.
+quote reconcile does nothing but remove its own finalizer
+send C A "cleanup"
+then set A "no finalizer"
+paint A orange
+then dim A
+set k "object 1 is gone"
+
+> Now someone deletes the controller first.
+quote deleted its Deployment, its CRD, and its RBAC in one PR
+dim C
+set k "controller deleted"
+set C "gone"
+
+> Delete object 2: it turns to Terminating and waits for the finalizer.
+quote Delete the process and the promise can never be kept
+paint B orange
+set B "Terminating"
+set k "nobody will remove the finalizer"
+
+> Kubernetes has no timeout, so the object and its namespace stay stuck.
+quote Kubernetes has no timeout for this, deliberately
+quote namespace deletion blocks on every object in it
+paint B red
+set r "on the page: 4,100 namespaces, eleven hours"
+quote sat in `Terminating` for eleven hours
+quote 4,100 namespaces
+
+> Start again in the right order: the controller is still running.
+quote Decommissioning an operator is a three-step sequence and the steps do not commute
+show A
+set A "finalizer"
+paint A teal
+show C
+set C "running"
+paint B teal
+set B "finalizer"
+set k ""
+set r ""
+
+> Step 1: it removes its finalizer from every object. Then it is deleted.
+quote remove its own finalizer from every CR
+quote *Then* delete the CRD, the Deployment, and the RBAC
+send C A "remove"
+send C B "remove"
+then set A "no finalizer"
+set B "no finalizer"
+then dim C
+set C "gone"
+set r "no finalizer left, so every delete finishes"
+expect 2 A+B teal

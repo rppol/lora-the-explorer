@@ -1,0 +1,60 @@
+# The price changes while a usage event is on its way. Which price counts?
+writer fintech-n3
+page fintech/subscriptions_billing_and_invoicing/subscriptions_billing_and_invoicing.md
+stage 36 34 10
+example 4 8 the two bills in dollars, 400 calls at 1 cent and at 2 cents
+p1 text 9,2.5 "2 cents a call"
+p2 text 27,2.5 "1 cent a call"
+dv text 18,2.5 "|"
+dl text 18,5 "Nov 15"
+T cells 18,8 grey "_ _" side=158 tall=22
+ul text 29,11.5 "when it happened"
+u cells 7,8 blue hidden "400" side=50 tall=20
+ud text 7,5 ""
+R cells 18,17 grey "_ _" side=158 tall=22
+rl text 1.1,20.5 left "when billing got it"
+e cells 7,8 purple hidden "400" side=44 tall=20
+ed text 27,14 ""
+s text 18,25 ""
+r text 18,28 ""
+l1 text 18,32 "blue: the calls, purple: the event on its way"
+
+> The price changes on November 15: 2 cents a call before, 1 cent after.
+quote The price change on November 15 applies to the 600 units used after it and not to the 400 used
+paint T[0] gold
+then paint T[1] green
+set l1 "gold: old price, green: new price"
+
+> On November 3 a customer makes 400 calls. The event is stuck on the way.
+quote ('ev-1', 'cus_a', 'api_calls', 400, '2026-11-03 10:00Z'),
+show u
+set ud "Nov 3: calls"
+set l1 "blue: the calls, purple: the event on its way"
+then show e
+then move e 14,13
+
+> It reaches billing only on November 20, after the price change.
+quote Events that arrive after a price change get the new price for usage
+example 20 the arrival day of this drawing, after the change on the 15th
+move e 27,17
+then set ed "arrived Nov 20"
+
+> Rated by arrival, each call costs 1 cent: $4. That is the wrong price.
+quote Rating by arrival time.
+math 400 * 1 = 400
+set s "by arrival: 400 x 1 cent = $4"
+paint e[0] red
+set l1 "red: priced by the wrong day"
+
+> Go back. Rate by when the calls happened, November 3: the old price.
+quote Rate by `occurred_at`
+set s ""
+send e u "Nov 3" green
+then paint e[0] green
+set l1 "green: priced by the day of the calls"
+
+> 400 calls at 2 cents make $8, even though the event came late.
+quote makes that true even when an
+math 400 * 2 = 800
+set s "by event time: 400 x 2 cents = $8"
+set r "by arrival it was $4"

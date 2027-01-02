@@ -1316,6 +1316,8 @@ type changes and cardinality changes in a couple of hundred milliseconds. Field 
 be renamed freely for protobuf, but doing so changes the generated Go identifier and the JSON
 name, so it is a source-level break even when it is a wire-level no-op.
 
+<!-- clip a-used-field-number-reads-old-data-as-new -->
+
 **Q: Why is there a 4 MiB default receive limit and what do you do when a message exceeds it?**
 **Short:** It is a denial-of-service guard, and the right response is usually pagination or streaming rather than raising it.
 

@@ -507,7 +507,9 @@ of 1024 requests in front of one HTTP/2 connection.
 
 `Endpoint::timeout` and `Request::set_timeout` look alike and are not. The endpoint timeout
 is a local timer on the client only. The tonic source says it "does **not** set the timeout
-metadata (`grpc-timeout` header)". Only `set_timeout` tells the server.
+metadata (`grpc-timeout` header)". Only `set_timeout` tells the server how long it has. When the
+endpoint timer fires, hyper resets the HTTP/2 stream and the server drops the handler future, but
+a task that the handler spawned and a SQL query that already runs go on.
 
 ### 6.8 `Status`, codes and rich details
 
@@ -796,12 +798,13 @@ treatment of guards across awaits is in
 ### The client timeout the server never saw
 
 A checkout service set `Endpoint::timeout(Duration::from_millis(500))` and assumed the
-inventory service would stop work at 500 ms. It did not. The server never received
-`grpc-timeout`, so each abandoned call kept a database connection for up to 10 s, the
-server's own ceiling. During a slow-database incident, clients gave up at 500 ms and retried,
-and the server ran four copies of every query until the pool hit its limit. The fix was
-`req.set_timeout(..)` on each request, which sends the header. Keep the endpoint timeout as a
-local backstop.
+inventory service would stop all work at 500 ms. The stream reset did drop the handler future, but
+the handler had moved its query into `tokio::spawn`, and a spawned task does not stop with its
+handler. The server never received `grpc-timeout`, so nothing in the task knew the limit. During a
+slow-database incident, clients gave up at 500 ms and retried, and the server ran four copies of
+every query until the pool hit its limit. The fix had two parts: `req.set_timeout(..)` on each
+request, which sends the header, and a query that runs inside the handler with a statement timeout
+taken from that budget. Keep the endpoint timeout as a local backstop.
 
 ### A two-step write cut in half by the server timeout
 
@@ -860,12 +863,14 @@ and a roots feature explicitly, and test the TLS path in CI against a real certi
 ## 12. Interview Questions with Answers
 
 **Q: A client sets a 500 ms timeout but the tonic server keeps working for seconds after the client gives up. What is wrong?**
-**Short:** The client used Endpoint::timeout, a local timer that never sends grpc-timeout, so the server has no deadline except its own ceiling.
+**Short:** The work is detached: a stream reset drops only the handler future, and Endpoint::timeout sends no grpc-timeout that spawned tasks or SQL could obey.
 
-tonic has two timeouts that look alike. `Endpoint::timeout` (and `Channel` built from it)
-starts a timer on the client and cancels the local future, but the tonic source states it
-does not set the `grpc-timeout` metadata. `Request::set_timeout` writes that header, and the
-server's `GrpcTimeout` layer reads it. Set the deadline per request with `set_timeout`, and
+When the client gives up, hyper resets the HTTP/2 stream and the server drops the handler future.
+Work that the handler moved into `tokio::spawn` or `spawn_blocking`, and a SQL query that already
+runs in the database, goes on. Nothing bounds it, because tonic has two timeouts that look alike.
+`Endpoint::timeout` starts a timer on the client only, and the tonic source states it does not set
+the `grpc-timeout` metadata. `Request::set_timeout` writes that header, and the server's
+`GrpcTimeout` layer reads it. Set the deadline per request with `set_timeout`, and
 keep the endpoint timeout only as a backstop. Then check the server: its effective timeout is
 the smaller of the header and `Server::timeout`.
 
@@ -1079,7 +1084,7 @@ had abandoned. Memory on the gateway grew by 1.4 GB in ten minutes.
 **Diagnosis.**
 
 1. The gateway used `Endpoint::timeout(200 ms)` on each channel. Pricing never saw a
-   deadline, so its work continued after the gateway gave up.
+   deadline. The stream reset dropped its handlers, but the queries they had started went on.
 2. Each upstream used one `Channel` to a ClusterIP Service, so fraud traffic stuck to the pods
    chosen at connect time.
 3. The fanout spawned three tasks per request, each with its own `Channel::connect` call,

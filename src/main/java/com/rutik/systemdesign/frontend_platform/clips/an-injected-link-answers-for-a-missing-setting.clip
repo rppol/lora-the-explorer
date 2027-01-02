@@ -1,0 +1,57 @@
+# DOM clobbering: a link takes the place of a setting
+writer frontend_platform-n1
+page frontend_platform/browser_security_and_the_client_threat_model/browser_security_and_the_client_threat_model.md
+stage 3.6 3.9 100
+K cells 2.3,3 blue "app-code" side=120 tall=34
+Z cells 1.2,0.95 grey "id+href" side=118 tall=34 "sanitizer keeps"
+L cells 1.2,2 grey "_" side=132 tall=34 "in the page"
+W cells 3.4,2 grey "unset" side=118 tall=34 "window.appConfig"
+D cells 1.25,3.9 green "/static/widget.js" side=140 tall=34 "default"
+E server 2.3,0.85 red h=34 "attacker host" ""
+O server 3.4,3.9 blue h=34 "own server" ""
+a value 2.3,1.34 red hidden "a id=appConfig"
+
+> An attacker posts a link with an id. This sanitizer allows id and href.
+quote An element with an `id` becomes a property of `window`
+show a
+then move a 1.4,1.34
+
+> The link lands in the page, so window.appConfig now points at it.
+quote An element with an `id` becomes a property of `window`
+move a 1.4,2
+then set W[0] "link"
+paint W[0] red
+link W L red
+
+> The app code reads window.appConfig. It never set it, but it is not empty.
+quote the global lookup finds the <a> element when appConfig was never defined
+send K W "read" purple
+then send W K "the link" red
+then dim D
+
+> The link as a string is its href, so the script loads from the attacker.
+quote an <a> stringifies to its href
+unlink W L
+then send K E "load href" purple
+then send E K "x.js" red
+then paint K red
+set K[0] "runs-x.js"
+
+> Fix: read only a value you made, with Object.hasOwn. A link does not count.
+quote read only values you created, and check their type
+paint K blue
+set K[0] "app-code"
+set W[0] "not-read"
+paint W[0] grey
+show D
+then send K W "own?" purple
+then send W K "no" blue
+math 1 + 0 = 1
+
+> So the default is used, and the app loads its own widget.js.
+quote typeof raw?.scriptUrl === "string"
+send D K "path" green
+then send K O "load" purple
+then send O K "file" green
+then paint K green
+set K[0] "own-script"

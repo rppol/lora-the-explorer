@@ -1,0 +1,82 @@
+# One key was missing. Why does every later call hang?
+writer go-n2
+page go/sync_primitives_and_memory_model/sync_primitives_and_memory_model.md
+stage 3.6 34 10
+example 1 2 3 4 four calls drawn in order
+A gear 0.95,8 blue h=34 "call 1" ""
+B gear 0.95,16 blue h=34 "call 2" ""
+C gear 0.95,24 blue h=34 "call 3" ""
+L lock 2.55,8 green h=44 "mutex" "open"
+M cells 3.55,22 teal "cache" side=70 tall=44
+p text 2.45,27 ""
+r text 0.65,30 left ""
+l1 text 0.65,32.4 left "green: open. Red: held. Orange: waiting"
+
+> Call 1 locks, finds its key, unlocks and returns. All is well.
+quote func (c *Cache) Fetch(k string)
+send A L "Lock"
+then paint L red
+set L "held"
+then send A M "get k"
+then send A L "Unlock"
+then paint L green
+set L "open"
+
+> Call 2 locks and asks for a key that is not in the cache.
+quote v, ok := c.m[k]
+send B L "Lock"
+then paint L red
+set L "held"
+then send B M "get x"
+then send M B "missing" orange
+
+> It returns the error at once. That path jumps over the Unlock.
+quote return zero, ErrMissing // <- lock still held
+set p "return ErrMissing, no Unlock"
+dim B
+expect 1 L red
+
+> The next call waits for the lock. Nobody is left to open it.
+quote The next Lock deadlocks forever.
+paint C orange
+send C L "Lock"
+set p "the holder has returned"
+
+> More calls join the queue, and the service stops within seconds.
+quote A deadlocked goroutine holding a hot lock takes the whole service down within seconds
+name A "call 4"
+paint A orange
+send A L "Lock"
+set r "every new call waits for ever"
+
+> Start again. Put defer c.mu.Unlock() on the line right after Lock.
+quote // FIX: defer immediately after Lock, before any branch exists.
+paint A+C blue
+name A "call 1"
+show B
+paint L green
+set L "open"
+set p "defer Unlock"
+set r ""
+then send B L "Lock"
+then paint L red
+set L "held"
+then send B M "get x"
+then send M B "missing" orange
+
+> The same early return now runs the deferred Unlock, and call 3 gets in.
+quote defer c.mu.Unlock()
+send B L "Unlock"
+then paint L green
+set L "open"
+dim B
+then send C L "Lock"
+then paint L red
+set L "held"
+then send C M "get k"
+then send C L "Unlock"
+then paint L green
+set L "open"
+set p ""
+set r "every path unlocks"
+expect 1 L green

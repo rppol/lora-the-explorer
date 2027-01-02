@@ -1,0 +1,76 @@
+# The change is in Git and the job is green. Why is it not live?
+writer technologies-n1
+page technologies/keycloak_identity_and_access_management/keycloak_identity_and_access_management.md
+stage 36 38 10
+G database 6,4 teal h=32
+gt text 6,6.3 "file in Git"
+g1 cells 6,9 teal "URI-1" side=66 tall=22
+g2 cells 6,11.4 orange hidden "URI-2" side=66 tall=22
+J gear 18,4 purple h=32
+jt text 18,6.3 "import job"
+K server 30,4 blue h=32
+kt text 30,6.3 "Keycloak"
+rt text 30,8 hidden "realm acme"
+r1 cells 30,10.5 blue hidden "URI-1" side=66 tall=22
+r2 cells 30,13 orange hidden "URI-2" side=66 tall=22
+U user 28,27 grey h=30
+ut text 28,29.3 "new-domain login"
+o text 18,32 ""
+p text 18,34.2 ""
+C gear 18,12 green hidden h=32
+ct text 18,14.8 hidden "config-cli"
+example 1 2 the numbers of the two redirect URIs here
+l text 18,36.4 "redirect URI: an address a login may return to"
+
+> First deploy: there is no realm yet, so the import creates it from the file.
+quote Realm import, through the Operator CR or `--import-realm`
+send G J "file" teal
+then send J K "create" purple
+then show r1+rt
+set o "job: success"
+expect 1 r1 blue
+
+> Later, someone adds a redirect URI to the file in Git.
+quote A redirect URI added in the realm JSON in Git
+set o ""
+show g2
+expect 1 g2 orange
+
+> The job imports again. The realm exists already, so the whole import is skipped.
+quote already exists.
+quote Import skipped
+send G J "file" teal
+then send J K "import" purple
+then send K J "exists: skipped" orange
+
+> The job still finishes, so it reports success. The realm has not changed.
+quote The CR showed success because the import Job finished.
+set o "job: success"
+set p "realm: still no URI-2"
+expect 1 r1 blue
+
+> A login from the new domain fails.
+quote Logins from the new domain fail
+send U r1 "redirect" orange
+then send r1 U "bad redirect_uri" red
+then paint U red
+
+> Fix: config-cli compares the file with the realm and applies what differs.
+quote which applies differences to an existing realm
+set o ""
+set p ""
+show C+ct
+then send g2 C "file" teal
+then send C r1 "URI-2" green
+then show r2
+expect 1 r2 orange
+
+> The login passes now. Import is kept for an empty environment only.
+quote kept `KeycloakRealmImport` only for
+paint U grey
+send U r2 "redirect" orange
+then send r2 U "ok" green
+then paint U green
+set o "import: only creates a missing realm"
+set p "config-cli: also changes one that exists"
+expect 1 U green

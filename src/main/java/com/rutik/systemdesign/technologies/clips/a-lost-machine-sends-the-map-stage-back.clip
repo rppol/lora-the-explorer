@@ -1,0 +1,78 @@
+# An executor dies. Why does Spark run finished tasks again?
+writer technologies-n2
+page technologies/apache_spark/apache_spark.md
+stage 36 37.5 10
+E1 server 8,6 blue h=34
+e1t text 8,8.8 "executor 1"
+E2 server 28,6 orange h=34
+e2t text 28,8.8 "executor 2"
+f1 cells 8,14.5 blue hidden "file_A" side=70 tall=26
+f2 cells 28,14.5 orange hidden "file_B" side=70 tall=26
+d1 text 8,11.4 "on its own disk"
+d2 text 28,11.4 "on its own disk"
+R gear 18,25 purple h=32
+rt text 18,27.8 "reducer"
+S gear 28,25 green hidden h=30
+st text 28,27.8 hidden "shuffle service"
+C gear 3.5,23 purple hidden h=30
+ct text 3.5,25.8 hidden "driver"
+fa cells 10.5,31 blue hidden "slice_A" side=70 tall=24
+fb cells 25.5,31 orange hidden "slice_B" side=70 tall=24
+o text 18,34 ""
+p text 18,36 ""
+example 1 2 the numbers of the executors in this drawing
+
+> Two map tasks run. Each writes its shuffle file to its own executor's disk.
+quote Shuffle files live on the executor's local disk
+show f1 from E1
+show f2 from E2
+expect 1 f1 blue
+expect 1 f2 orange
+
+> The map stage is done. The reducer first pulls its slice from file A.
+quote A reducer fetches its byte range from every map output
+send f1 R "slice A" blue
+then show fa from f1
+
+> Executor 2 dies before the second fetch. Its file goes with it.
+quote Lose the executor and you lose its map
+fail E2
+dim f2
+set e2t "executor 2: lost"
+
+> The reducer asks for slice B and gets nothing.
+quote map output, and the DAGScheduler
+send R f2 "B?" orange lost
+then set o "slice B is gone"
+
+> So Spark runs that finished map task again, here on executor 1.
+quote the DAGScheduler re-runs the map stage tasks that produced it
+set o ""
+show C+ct
+then send C f1 "run B again" purple
+then show f2 from E1
+then move f2 17,14.5
+set d1 "now holds both"
+expect 1 f2 orange
+
+> Only then can the reducer fetch the slice.
+quote A reducer fetches its byte range
+send f2 R "slice B" orange
+then show fb from f2
+expect 1 fb orange
+
+> Start again. With a shuffle service, the node serves the files after an exit.
+quote A per-node service (port 7337) serves files after the executor exits
+set d1 "on its own disk"
+move f2 28,14.5
+hide fb+C+ct
+heal E2 orange
+set e2t "executor 2"
+show S+st
+then fail E2
+set e2t "executor exits"
+then show f2
+send S f2 "read" green
+then send S R "slice B" orange
+set o "file on the executor: lose it, compute again"
+set p "served by the node: the file stays readable"

@@ -1,0 +1,73 @@
+# One call for a quick look. Why do 11 days of data vanish?
+writer technologies-n2
+page technologies/apache_iceberg/apache_iceberg.md
+stage 36 32 10
+h text 9,1.6 "snapshots of db.orders"
+A cells 5,11 blue "old" side=50 tall=28
+B cells 14,11 blue "day_1" side=50 tall=28
+C cells 22,11 blue "..." side=50 tall=28
+D cells 30,11 blue "day_11" side=50 tall=28
+N1 cells 14,19 teal hidden "new_1" side=50 tall=28
+N2 cells 22,19 teal hidden "new_2" side=50 tall=28
+M value 31,5 gold "main"
+E user 5,26 orange h=30
+et text 5,28.6 "engineer"
+R server 19,5 green h=30
+rt text 16.5,5 right "dashboard"
+q dot 22,22.5 green hidden
+W gear 17,26 teal hidden h=30
+wt text 17,28.8 hidden "CDC sink"
+o text 18,31 ""
+example 1 2 11 the snapshot names of this drawing, and the 11 days of the page
+
+> The dashboard reads the table through main, which points at the latest snapshot.
+quote `set_current_snapshot` does not create a session-scoped view
+send M R "read" green
+
+> An engineer wants to look at old data, and moves main to an old snapshot.
+quote to inspect the table's state as of a specific past point
+send E A "main: here" orange
+then move M 5,7
+
+> He finishes and leaves. Nothing moves main back.
+quote nothing ever pointed `main` back at the live snapshot
+dim E
+
+> The sink keeps writing. It builds on whatever main is now: the old snapshot.
+quote the CDC sink's own commits
+show W+wt
+then show N1 from W
+then link A N1
+then move M 14,23
+then show N2 from W
+then move M 22,23
+
+> Readers follow main. The 11 days between are not in its history.
+quote silently forking the table's effective history
+show q
+then move q 14,22.5
+then move q 5,14.5
+then hide q
+then dim B+C+D
+set o "missing: 11 days. Every job is green"
+expect 3 A+N1+N2
+
+> Go back. For a look, make a branch: its own name, and main does not move.
+quote CREATE BRANCH debug_investigation
+set o ""
+hide N1+N2+W+wt
+unlink A N1
+show B+C+D
+move M 31,5
+show E
+then send E A "branch here" orange
+then show N1
+then set N1[0] "debug"
+then paint N1 orange
+then link A N1
+
+> main stays on the latest data, even if the branch is forgotten.
+quote a forgotten branch does not affect the readers of `main`
+send M R "read" green
+set o "look with a branch, never move main"
+expect 4 A+B+C+D blue

@@ -1,0 +1,60 @@
+# terminate or cancel: why does stock stay reserved?
+writer technologies-n3
+page technologies/temporal_durable_execution/temporal_durable_execution.md
+stage 36 36 10
+S gear 5,6 red h=30
+st text 5,9 "cleanup script"
+W server 20,6 blue h=34
+wt text 23,6 left "workflow"
+I database 8,24 teal h=34
+it text 8,27 "stock"
+P database 30,24 purple h=34
+pt text 30,27 "payment"
+i cells 8,30 teal hidden "reserved" side=84 tall=26
+p cells 30,30 purple hidden "authorized" side=84 tall=26
+o text 18,34 ""
+
+> A workflow reserves stock, then authorizes a payment. Both are now held.
+quote No compensation runs, so inventory stays reserved and payments stay authorised.
+send W I "reserve" teal
+then show i
+then send W P "authorize" purple
+then show p
+expect 1 i teal
+
+> It is waiting. A nightly script finds it "stuck" and sends terminate.
+quote An operator script terminates "stuck" workflows nightly.
+send S W "terminate" red
+
+> The workflow ends at once. Its undo code never runs.
+quote No compensation runs
+fail W
+set wt "terminated"
+
+> Nobody releases anything: the stock and the money stay held.
+quote inventory stays reserved and payments stay authorised
+paint i+p red
+set o "ended, but still held"
+expect 2 i+p red
+
+> Start again, and send cancel instead. The workflow code receives it.
+quote **Fix:** `cancel` by default
+set o ""
+heal W blue
+set wt "workflow"
+paint i teal
+paint p purple
+then send S W "cancel" gold
+
+> The code runs its undo steps: release the payment, then the stock.
+quote `cancel` by default
+send W P "release" gold
+then hide p
+then send W I "release" gold
+then hide i
+
+> Then the workflow closes, and nothing is left held.
+quote reserve `terminate` for genuinely wedged executions
+set wt "cancelled, closed"
+paint W grey
+set o "cancel: undo runs. terminate: it does not"

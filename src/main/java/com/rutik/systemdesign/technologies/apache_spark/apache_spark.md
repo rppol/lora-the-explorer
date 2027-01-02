@@ -374,6 +374,8 @@ Shuffle files live on the executor's local disk. Lose the executor and you lose 
 output, and the DAGScheduler re-runs the map stage tasks that produced it. Four mechanisms
 protect them:
 
+<!-- clip a-lost-machine-sends-the-map-stage-back -->
+
 | Mechanism | How | Where |
 |---|---|---|
 | External shuffle service | A per-node service (port 7337) serves files after the executor exits | YARN, standalone |
@@ -678,16 +680,20 @@ pod limit. Lost executors with no stack trace now mean "check overhead" in the r
 
 ### 10.3 One user ID that ran for four hours
 
-**Symptom.** A `groupBy("user_id")` stage finishes 11,999 of 12,000 tasks in 6 minutes. The
-last task runs for 4 hours and spills 600 GB.
+**Symptom.** A `sum("amount").over(Window.partitionBy("user_id"))` stage finishes 11,999 of
+12,000 tasks in 6 minutes. The last task runs for 4 hours and spills 600 GB.
 
 **Cause.** A load-testing bot used one user ID for 2 billion events. AQE skew handling splits
 skewed partitions in sort-merge joins only. It does nothing for an aggregation or a window
-function keyed on one hot value.
+function keyed on one hot value. A built-in count or sum is partially aggregated on the map side,
+but a window, `collect_list` and `applyInPandas` need every row of the key in one task.
 
 **Fix.** Bot traffic is filtered before the aggregation using a known-bot list. For keys that
-are hot by nature, the job aggregates in two steps: by `(user_id, salt)` with a random salt of
+are hot by nature, the window sum becomes a `groupBy` sum that is joined back to the rows,
+and the job aggregates in two steps: by `(user_id, salt)` with a random salt of
 0 to 31, then by `user_id`. The stage now finishes in 7 minutes.
+
+<!-- clip salt-splits-the-one-hot-user -->
 
 ### 10.4 The "small" broadcast that killed the driver
 
@@ -713,6 +719,8 @@ into 200 date and region partitions. Each task wrote a file into almost every ta
 **Fix.** Repartition by the table's partition columns before the write so each table partition
 gets few, large files, and schedule compaction on the table format. Daily new files dropped to
 about 600, at 200 to 500 MB each.
+
+<!-- clip every-task-drops-a-file-in-every-folder -->
 
 ### 10.6 Real-Time Mode that never made progress
 
@@ -812,7 +820,7 @@ Related reading: [data pipelines and processing](../../ml/data_pipelines_and_pro
 
 **Q: A groupBy stage finishes all but one task in minutes and the last task runs for hours. AQE skew handling is on. Why does it not help?**
 **Short:** AQE splits skewed partitions only for sort-merge joins, not for aggregations or window functions, so a hot key in a groupBy needs filtering or two-step salted aggregation.
-AQE's skew optimization detects partitions larger than 5x the median and above 256 MB at a join's shuffle boundary, splits them, and replicates the matching side. A `groupBy` or a window keyed on one hot value has nothing to replicate: every row for that key must meet in one task. Find the key first (the stage's task-level metrics in the Spark UI show the outlier's input size). If it is junk, such as a bot or a `NULL` placeholder, filter it. If it is real, aggregate by `(key, salt)` with a small random salt, then aggregate the partial results by `key`.
+AQE's skew optimization detects partitions larger than 5x the median and above 256 MB at a join's shuffle boundary, splits them, and replicates the matching side. An aggregation or a window keyed on one hot value has nothing to replicate. A window, `collect_list` or `applyInPandas` needs every row of that key in one task, while a built-in count or sum combines rows on the map side first. Find the key first (the stage's task-level metrics in the Spark UI show the outlier's input size). If it is junk, such as a bot or a `NULL` placeholder, filter it. If it is real and part results can be merged, aggregate by `(key, salt)` with a small random salt, then aggregate the partial results by `key`.
 
 **Q: After upgrading to Spark 4.0, jobs that ran for years fail with CAST_INVALID_INPUT and DIVIDE_BY_ZERO. What changed and how do you fix it?**
 **Short:** Spark 4.0 turned ANSI SQL mode on by default, so bad casts and 1/0 raise errors, not NULL, and overflow no longer wraps. try_cast and try_divide give NULL where intended.

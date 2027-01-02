@@ -1,0 +1,99 @@
+# A wallet has $50 and a $20 hold. Why does it end at -$20?
+writer fintech-n1
+page fintech/double_entry_ledger_design/double_entry_ledger_design.md
+stage 36 40 10
+example 10 each block is $10 of the wallet's $50
+math 50 - 20 = 30
+math 30 - 50 = -20
+example 0 an empty hold or wallet
+H storefront 6,4.6 orange h=28 beside "" ""
+S storefront 30,4.6 purple h=28 beside "" ""
+ht text 6,1.4 "holds $20"
+st text 30,1.4 "second shop"
+W app-window 18,11 blue h=28 beside "" ""
+wt text 18,14 "wallet check"
+b1 cells 10,18 blue "$10" side=34 tall=22
+b2 cells 14,18 blue "$10" side=34 tall=22
+b3 cells 18,18 blue "$10" side=34 tall=22
+b4 cells 22,18 blue "$10" side=34 tall=22
+b5 cells 26,18 blue "$10" side=34 tall=22
+o1 cells 10,24 red hidden "-$10" side=34 tall=22
+o2 cells 14,24 red hidden "-$10" side=34 tall=22
+to text 29,27.8 hidden "paid to second shop"
+cp text 5,21 hidden "captured"
+p text 1.1,29 left "posted: $50"
+h text 1.1,31.4 left "held: $0"
+a text 1.1,33.8 left "available: $50"
+l1 text 1.1,36.4 left "blue: in the wallet. orange: held"
+s text 1.1,38.8 left ""
+
+> A wallet has $50. A shop places a $20 hold: posted stays $50.
+quote A customer with 50.00 and an open 20.00 hold
+send H W "hold $20"
+then paint b4[0]+b5[0] orange
+set h "held: $20"
+set a "available: $30"
+expect 2 b4+b5 orange
+
+> A second shop asks for $50. The check reads posted, sees $50 and says yes.
+quote A wallet checks spend against the ledger balance.
+send S W "$50?"
+then set wt "posted 50 >= 50"
+then send W S "yes" green
+
+> So all $50 leaves the wallet, the held $20 with it.
+quote spend 50.00 again
+move b1 25,22
+move b2 29,22
+move b3 33,22
+move b4 27,25
+move b5 31,25
+then show to
+then set p "posted: $0"
+set a "available: -$20"
+
+> Then the hold captures its $20. The money is gone: the wallet is at -$20.
+quote when the hold captures, the wallet goes to -20.00.
+send H W "capture $20"
+then show o1+o2
+set wt "wallet check"
+then set p "posted: -$20"
+set h "held: $0"
+then set s "the same $20 was spent twice"
+expect 2 o1+o2 red
+
+> Start again. Now the check reads available: posted $50 minus the $20 hold.
+quote The spend check reads available balance
+hide o1+o2+to
+set s ""
+move b1 10,18
+move b2 14,18
+move b3 18,18
+move b4 22,18
+move b5 26,18
+paint b4[0]+b5[0] blue
+set p "posted: $50"
+set a "available: $50"
+set wt "wallet check"
+then send H W "hold $20"
+then paint b4[0]+b5[0] orange
+set h "held: $20"
+set a "available: $30"
+
+> $50 is more than $30, so the second shop is refused.
+quote assert !canSpend(w, 5_000);
+send S W "$50?"
+then set wt "30 < 50"
+then send W S "no" red
+
+> The hold captures its own $20. The wallet ends at $30, not below zero.
+quote The spend check reads available balance
+send H W "capture $20"
+then move b4 2.6,18
+move b5 6.2,18
+show cp
+set wt "wallet check"
+then set p "posted: $30"
+set h "held: $0"
+then set s "available check: ends at $30. Before: -$20"
+expect 3 b1+b2+b3 blue

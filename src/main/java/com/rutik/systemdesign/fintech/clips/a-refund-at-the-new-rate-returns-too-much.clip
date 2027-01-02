@@ -1,0 +1,67 @@
+# The tax rate rose after the sale. Why does a refund return too much?
+writer fintech-n4
+page fintech/tax_for_payment_engineers/tax_for_payment_engineers.md
+stage 36 31 10
+example 100 19 20 1 amounts in dollars and rates in percent, both examples of this drawing
+U user 5,6 blue h=28 beside "" ""
+S storefront 18,6 purple h=28 beside "" ""
+J database 31,6 gold h=28 beside "" ""
+ut text 5,3 "customer"
+st text 18,3 "shop"
+jt text 31,3 "tax held"
+rate text 18,13.8 "tax rate: 19%"
+n cells 3.4,11 blue "$100" side=46 tall=22
+t cells 8.2,11 blue "$19" side=38 tall=22
+o cells 18,16 purple "$1" side=34 tall=22
+ot text 18,19 "shop's own money"
+rec text 31,16 ""
+s text 1.1,23.5 left ""
+r text 1.1,26 left ""
+l1 text 1.1,29.5 left "blue: paid by the customer, purple: the shop's"
+
+> A $100 sale at a 19% rate: $19 of tax is held to pay to the state.
+quote taxCharged = BigDecimal.valueOf(net).multiply(new BigDecimal("0.19"))
+math 100 * 19 = 1900
+move n 18,11
+move t 31,11
+
+> Later the rate rises to 20%. Then the customer returns the goods.
+quote After a rate increase, refunds returned more tax than the customer had paid.
+set rate "tax rate: 20%"
+paint rate orange
+then send U S "return"
+
+> The system multiplies by the rate of the refund day: $20 of tax.
+quote A billing system refunded tax by multiplying the refund amount by the rate on the refund date.
+math 100 * 20 = 2000
+set s "$100 x 20% = $20 tax to send back"
+
+> $119 came in, but $120 goes back. The shop adds $1 of its own.
+quote refunds returned more tax than the customer had paid
+math 100 + 19 = 119
+math 100 + 20 = 120
+move n 3.4,11
+move t 8.2,11
+move o 12,11
+then paint o[0] red
+set ot ""
+set r "red: tax that was never collected"
+
+> Start again. The sale stored the tax that it charged: $19.
+quote because the stored amount already reflects it
+set s ""
+set r ""
+move o 18,16
+then paint o[0] purple
+set ot "shop's own money"
+move n 18,11
+move t 31,11
+then set rec "stored: $19"
+
+> The refund reads that row and sends back exactly $19. Nothing is lost.
+quote The fix reverses a share of the stored tax.
+send J S "$19" green
+then move t 8.2,11
+move n 3.4,11
+set rec "reversed: $19"
+then set s "$119 in, $119 back. Before: $120 back"

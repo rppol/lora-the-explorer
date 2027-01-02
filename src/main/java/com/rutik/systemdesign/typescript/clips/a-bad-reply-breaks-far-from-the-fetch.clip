@@ -1,0 +1,50 @@
+# as Invoice: the error body travels inward
+writer typescript-n1
+page typescript/runtime_validation_and_parse_dont_validate/runtime_validation_and_parse_dont_validate.md
+stage 3.6 4.2 100
+A server 1,1 grey h=36 "API" ""
+F cells 2.6,1 purple "fetch" side=90 tall=36 "boundary"
+l1 cells 2.6,2.05 grey "service" side=90 tall=34
+l2 cells 2.6,3.05 grey "view-model" side=90 tall=34
+R cells 2.6,4.05 grey "render" side=90 tall=34
+x text 2.3,4.55 ""
+
+> The API fails with a 500. The body says: error, db timeout.
+quote a 500 body: { error: "db timeout" }
+send A F "500" red
+
+> as Invoice renames the body and checks nothing. It goes inward.
+quote no check runs, and res.ok is never consulted
+set F[0] "as"
+paint F[0] gold
+then send F l1 "error body" red
+then paint l1[0] gold
+
+> The layers in between accept it, because its type says Invoice.
+quote crashes three layers away
+send l1 l2 "Invoice" gold
+then paint l2[0] gold
+then send l2 R "Invoice" gold
+
+> renderInvoice reads inv.lines. It is undefined, and this line crashes.
+quote TypeError: Cannot read properties of undefined
+quote at renderInvoice (invoice-view.tsx:41)
+set R[0] "inv.lines"
+then paint R[0] red
+set x "invoice-view.tsx:41, far from the fetch"
+
+> Start again. Check res.ok at the fetch, before anything reads the body.
+quote the boundary function is the only place that touches unknown
+paint l1[0]+l2[0] grey
+set R[0] "render"
+paint R[0] grey
+set F[0] "res.ok"
+paint F[0] purple
+set x "before: crash in the render code"
+
+> The 500 stops at the fetch call, as an HTTP error with status 500.
+quote if (!res.ok) throw new HttpError(res.status, await res.text());
+send A F "500" red
+then paint F[0] red
+set F[0] "throws"
+set x "at the fetch: HttpError 500. Before: render"

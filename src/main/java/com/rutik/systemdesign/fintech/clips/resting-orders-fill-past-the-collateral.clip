@@ -1,0 +1,74 @@
+# Every order passed the check. Why is the account bankrupt?
+writer fintech-n2
+page fintech/margin_liquidation_and_derivatives_risk/margin_liquidation_and_derivatives_risk.md
+stage 36 40 10
+example 1 2 11 the numbers of the orders in this drawing
+example 18 0 900 the orders after the second, and the free money after each
+example 100 1,000 2,000 an order needs $100 and the account has $1,000 free
+math 20 * 100 = 2000
+math 10 * 100 = 1000
+T user 5,4.6 blue h=28 beside "" ""
+G gear 18,4.6 purple h=28 beside "" ""
+M database 31,4.6 gold h=28 beside "" ""
+tt text 5,1.4 "trader"
+gt text 18,1.4 "margin check"
+mt text 31,1.4 "order book"
+k bar 18,11 green w=180 1 "free" "$1,000"
+p cells 18,18 grey "_ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _" side=30 tall=22
+pt text 18,14.4 "resting orders, each needs $100"
+s text 1.1,28 left ""
+l1 text 1.1,38 left ""
+
+> The trader has $1,000 free. An order needs $100, and the check says yes.
+quote compared each new order's IM with the account's free margin
+send T G "order 1"
+then send G M "yes" green
+then paint p[0] blue
+expect 1 p blue
+
+> A resting order takes nothing from the free $1,000. So the next one passes too.
+quote without subtracting IM held by resting orders
+send T G "order 2"
+then send G M "yes" green
+then paint p[1] blue
+
+> The trader sends 20 orders. Each one is checked against the full $1,000.
+quote A trader placed 20 orders that each passed.
+send T G "18 more"
+then send G M "yes" green
+then paint p[2..19] blue
+expect 20 p blue
+
+> The market moves and all 20 fill: they need $2,000, twice what was free.
+quote When they all filled in a fast market
+paint p[0..19] red
+then set k "$1,000"
+set s "20 x $100 = $2,000 needed, $1,000 free: bankrupt"
+expect 20 p red
+
+> Start again. Now the check holds $100 for each resting order.
+quote Fix: hold IM for every resting order and release it on cancel or fill.
+set s ""
+paint p[0..19] grey
+send T G "order 1"
+then fill k 0.9
+then set k "$900"
+then send G M "yes" green
+then paint p[0] blue
+
+> Orders 2 to 10 pass the same way. Each takes its $100, and the free bar empties.
+quote hold IM for every resting order
+send T G "2 to 10"
+then fill k 0
+then set k "$0"
+then send G M "yes" green
+then paint p[1..9] blue
+expect 10 p blue
+
+> Order 11 finds nothing free and is refused. All 10 fills are covered.
+quote hold IM for every resting order and release it on cancel or fill.
+math 10 * 100 = 1000
+send T G "order 11"
+then send G T "no" red
+then set s "10 orders held $1,000. Before: 20 needed $2,000"
+expect 10 p blue

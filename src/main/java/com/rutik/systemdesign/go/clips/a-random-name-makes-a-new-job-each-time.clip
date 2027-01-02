@@ -1,0 +1,61 @@
+# One backup was asked for. Why are there hundreds of Jobs?
+writer go-n3
+page go/case_studies/design_a_kubernetes_controller.md
+stage 3.6 34 10
+example 7 2 9 3 three reconciles drawn with made-up suffixes and hash
+O file 0.95,8 blue h=36 "backup object" ""
+C server 2.25,8 teal h=40 "controller" ""
+A server 3.55,8 purple h=40 "API server" ""
+jt text 2.25,15.6 "Jobs"
+J cells 2.25,19.4 grey "_ _ _" side=110 tall=36
+s text 2.25,25 ""
+r text 0.65,30 left ""
+l1 text 0.65,32.4 left "orange: a Job that runs a backup"
+
+> The controller reconciles one object and creates a Job for it.
+quote The reconciler created a backup `Job` with `GenerateName: "backup-"`
+send O C "reconcile"
+then send C A "create"
+then set J[0] "backup-x7"
+paint J[0] orange
+expect 1 J orange
+
+> A node drain runs the same reconcile again. The object did not change.
+quote A node drain triggered ~15 reconciles per CR
+send O C "again"
+then send C A "create"
+then set J[1] "backup-k2"
+paint J[1] orange
+
+> With a random suffix, the API server cannot know that the Job exists.
+quote it makes "does this already exist?" unanswerable
+send O C "again"
+then send C A "create"
+then set J[2] "backup-p9"
+paint J[2] orange
+set s "3 reconciles, 3 Jobs"
+expect 3 J orange
+
+> About 15 reconciles for each of 23 objects ended in 340 Jobs.
+quote 23 CRs were affected; 340 Jobs landed
+set s "23 objects, about 15 runs each: 340 Jobs"
+
+> Start again. Build the name from the object and a hash of its spec.
+quote name := fmt.Sprintf("backup-%s-%s", cc.Name, specHash(cc.Spec.Backup)[:8])
+set J[0..2] ""
+paint J[0..2] grey
+set s "name = backup-3fa9"
+then send O C "reconcile"
+then send C A "create"
+then set J[0] "backup-3fa9"
+paint J[0] orange
+
+> The next reconcile asks for the same name and gets AlreadyExists.
+quote The second Create returns
+quote AlreadyExists, which is the success case, not an error.
+send O C "again"
+then send C A "create"
+then send A C "AlreadyExists" gold
+then set s "AlreadyExists counts as success"
+set r "one object, one Job, however often it runs"
+expect 1 J orange

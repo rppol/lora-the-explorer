@@ -1,0 +1,87 @@
+# The bank still has all the money. Why can no user get their share?
+writer fintech-n1
+page fintech/build_vs_buy_and_licensing_strategy/build_vs_buy_and_licensing_strategy.md
+stage 36 40 10
+example 3 100 250 150 the three users of this drawing and what each pays in
+math 100 + 250 + 150 = 500
+U1 user 5,4.6 blue h=26 beside "" ""
+U2 user 18,4.6 blue h=26 beside "" ""
+U3 user 31,4.6 blue h=26 beside "" ""
+n1 text 5,1.4 "Ann"
+n2 text 18,1.4 "Bo"
+n3 text 31,1.4 "Cy"
+B bank 30.6,21 gold h=30 beside "" ""
+bt text 30.4,24.4 "partner bank"
+M database 5,21 purple h=30 beside "" ""
+mt text 5,24.4 "middleware"
+m1 cells 5,27.6 purple hidden "Ann:$100" side=62 tall=20
+m2 cells 5,30.2 purple hidden "Bo:$250" side=62 tall=20
+m3 cells 5,32.8 purple hidden "Cy:$150" side=62 tall=20
+d1 cells 5,8 blue "$100" side=46 tall=20
+d2 cells 18,8 blue "$250" side=46 tall=20
+d3 cells 31,8 blue "$150" side=46 tall=20
+pool cells 30.6,27.6 blue hidden "$500" side=66 tall=22
+P app-window 18,15 gold h=30 beside "" ""
+pt text 11,15 "platform"
+p1 cells 18,19.6 purple hidden "Ann:$100" side=66 tall=20
+p2 cells 18,22.2 purple hidden "Bo:$250" side=66 tall=20
+p3 cells 18,24.8 purple hidden "Cy:$150" side=66 tall=20
+s text 1.1,36 left ""
+l1 text 1.1,38.4 left "blue: money. purple: who owns what"
+
+> Three users pay in. The bank keeps it all in one account: $500.
+quote A licensed bank holds customer funds in an FBO account.
+move d1 30.6,27.6
+move d2 30.6,27.6
+move d3 30.6,27.6
+then hide d1+d2+d3
+show pool
+
+> A middleware company keeps the record of who owns what part.
+quote sub-ledger that maps the pooled balance to users
+send P M "who owns what"
+then show m1+m2+m3
+expect 3 m1+m2+m3 purple
+
+> Then the middleware goes dark, and its record goes with it.
+quote Consumers had no access
+fail M
+then dim m1+m2+m3
+then set mt "went dark"
+
+> The platform asks the bank. The bank has one total, $500, not who owns what.
+quote so you can reconcile
+send P B "whose money?"
+then send B P "total $500" red
+
+> Ann, Bo and Cy ask for their money, and all three have to wait.
+quote Consumers had no access
+send U1+U2+U3 P "mine?"
+then send P U1+U2+U3 "wait" red
+then set s "no record of the split: users wait"
+
+> Start again. Now the platform also keeps its own ledger, one line per user.
+quote Keep your own ledger per user, even if middleware keeps one too.
+set s ""
+heal M
+paint M purple
+set mt "middleware"
+show m1+m2+m3
+then show p1+p2+p3
+expect 3 p1+p2+p3 purple
+
+> The middleware goes dark again. The platform still knows each share.
+quote Keep your own ledger per user
+fail M
+then dim m1+m2+m3
+then set mt "went dark"
+
+> It checks its 3 lines against the bank: $100 + $250 + $150 = $500. They match.
+quote Reconcile per bank and per user against bank statements daily
+send P B "statement?"
+then send B P "total $500"
+then paint p1[0]+p2[0]+p3[0] green
+then paint pool[0] green
+then set l1 "green: the ledger matches the bank"
+then set s "own ledger: all 3 shares known. Before: none"
+expect 3 p1+p2+p3 green

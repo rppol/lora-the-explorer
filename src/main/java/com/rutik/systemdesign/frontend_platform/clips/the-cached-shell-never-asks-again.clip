@@ -1,0 +1,54 @@
+# Service worker: a cache-first page that never updates
+writer frontend_platform-n2
+page frontend_platform/pwa_service_workers_and_offline/pwa_service_workers_and_offline.md
+stage 3.6 3.6 100
+B browser 0.95,1.2 blue h=34 "the page" ""
+W cells 2.3,1.2 purple "worker" side=80 tall=36
+S server 3.65,1.2 grey h=36 "server" ""
+K cells 2.3,2.6 grey "_ _" side=88 tall=36
+v text 3.65,0.65 "has build-1"
+k text 2.3,3.05 "the worker's cache"
+x text 2.3,3.4 ""
+y text 2.3,3.75 ""
+
+> The first visit stores the page and the script of build 1 in the cache.
+quote index.html precached and served cache-first
+send S K[0] "page 1" blue
+then set K[0] "page-1"
+paint K[0] blue
+then send S K[1] "app 1" blue
+then set K[1] "app-1"
+paint K[1] blue
+example 1 2 the two builds in this story
+
+> The team deploys build 2 on the server.
+quote Every deploy after this
+set v "has build-2"
+paint S green
+
+> The user reloads. The worker finds the page in its cache and answers.
+quote the shell is served from cache before the network is ever consulted
+send B W "GET" blue
+then send W K[0] "get" purple
+then send K[0] W "page 1" blue
+then send W B "page 1" blue
+
+> Days later it is the same. Nothing reaches the server: still build 1.
+quote invisible until the browser evicts the origin
+send B W "GET" blue
+then send K[0] W "page 1" blue
+then send W B "page 1" blue
+set x "the server is never asked"
+
+> Fix: for the page itself, ask the network first.
+quote network-first the navigation
+set x "before: still build 1"
+send B W "GET" blue
+then send W S "GET" purple
+
+> The server answers with build 2, and the user gets it.
+quote network-first the navigation
+send S W "page 2" green
+then send W B "page 2" green
+then paint B green
+set y "network first: build 2 on reload"

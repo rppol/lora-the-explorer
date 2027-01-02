@@ -1,0 +1,89 @@
+# A platform pays its sellers on sale day. Where does the hole come from?
+writer fintech-n3
+page fintech/psps_acquirers_issuers_and_networks/psps_acquirers_issuers_and_networks.md
+stage 36 30 10
+example 100 3 20 77 23 dollar amounts of this drawing
+A bank 5,5 blue h=28 beside "" ""
+P gear 18,5 purple h=28 beside "" ""
+S storefront 31,5 purple h=28 beside "" ""
+at text 5,2.2 "acquirer"
+pt text 18,2.2 "platform"
+st text 31,2.2 "seller"
+c cells 5,10 blue hidden "$100" side=60 tall=22
+w cells 18,10 blue "$100" side=60 tall=22
+cl text 5,12.8 "card money"
+wl text 18,12.8 "own cash"
+fee cells 5,10 red hidden "$3" side=34 tall=22
+dsp cells 5,10 red hidden "$20" side=34 tall=22
+h cells 18,18 red hidden "$23" side=60 tall=22
+ht text 18,20.8 ""
+ft text 5,20.8 ""
+s text 1.1,24 left ""
+l1 text 1.1,27 left "blue: money"
+l2 text 1.1,29 left ""
+
+> A card sale of $100. The money is still at the acquirer.
+quote A platform paid sellers on capture day.
+show c
+
+> The platform pays the seller $100 that same day, from its own cash.
+quote A platform paid sellers on capture day.
+set wl ""
+move w 31,10
+then set wl "paid out"
+move wl 31,12.8
+
+> Days later, a $3 fee and a $20 dispute come off the card money.
+quote Card funding arrived later, net of fees and disputes.
+math 100 - 3 - 20 = 77
+show fee+dsp
+set c[0] "$77"
+move fee 3.2,18
+move dsp 7.4,18
+then set ft "fee, dispute"
+set l2 "red: taken off, or missing"
+
+> Only $77 arrives. The platform paid out $100, so it is $23 short.
+quote The difference was an unplanned loan to every seller
+math 100 - 77 = 23
+set cl ""
+move c 18,10
+then show h
+set ht "short"
+then set s "paid out $100, got back $77"
+expect 1 h red
+
+> The seller leaves. Nobody is left to pay the $23 back: a loss.
+quote a seller that left with a negative balance was a loss
+fail S
+set st "seller left"
+set ht "lost"
+
+> Start again. This time the platform waits for the card money.
+quote Card funding arrived later, net of fees and disputes.
+heal S purple
+set st "seller"
+hide h
+set ht ""
+set ft ""
+set s ""
+set l2 ""
+hide fee+dsp
+set c[0] "$100"
+move c 5,10
+set cl "card money"
+move w 18,10
+set wl "own cash"
+move wl 18,12.8
+
+> $77 arrives first. Then the platform pays the seller $77: no hole.
+quote Card funding arrived later, net of fees and disputes.
+math 77 - 77 = 0
+set c[0] "$77"
+set cl ""
+move c 18,18
+set ht "funding"
+then move c 31,18
+set ht ""
+then set s "got $77, paid $77. Before: $23 short"
+set ft ""

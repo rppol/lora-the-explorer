@@ -1,0 +1,57 @@
+# An unhandled rejection stops the whole process
+writer typescript-n1
+page typescript/typescript_for_node_and_backend_services/typescript_for_node_and_backend_services.md
+stage 3.6 3.7 100
+P cells 2.3,1.55 grey "_" side=170 tall=124 "one Node process"
+r1 value 2.3,1.18 blue "request 1"
+r2 value 2.3,1.55 blue "request 2"
+r3 value 2.3,1.92 blue "request 3"
+U user 0.95,3.1 blue h=30 "client" ""
+D database 3.65,3.1 grey h=34 "audit log" ""
+x text 2.3,3.7 ""
+y text 2.3,4.05 ""
+
+> Three requests are inside one Node process.
+quote the rejection becomes an
+example 1 2 3 three requests in flight
+expect 3 r1+r2+r3
+
+> Request 1 starts the audit write with no await, and answers the client at once.
+quote auditLog.write({ route: "/orders", user: req.user.id });
+send P D "write" purple late
+then send P U "ok" green
+then hide r1
+
+> Later the write fails. No handler waits for this error.
+quote The response is already sent when the write rejects
+arrive P D
+then paint D red
+then send D P "rejects" red
+
+> By default Node 24 and 26 then kill the process. Requests 2 and 3 die.
+quote on Node **26** and **24 LTS** the default
+quote `--unhandled-rejections=throw` kills the process
+paint P red
+then paint r2 red
+paint r3 red
+set x "process gone, 2 requests lost"
+
+> Start again. Now add a catch: void write().catch(log).
+quote `void auditLog.write(...).catch(logger.error)`
+set x "before: 2 requests lost"
+paint P grey
+paint D grey
+show r1
+paint r2 blue
+paint r3 blue
+then send P D "write" purple
+then send P U "ok" green
+then hide r1
+
+> The write fails again. The catch logs it, and requests 2 and 3 live on.
+quote `void auditLog.write(...).catch(logger.error)`
+paint D red
+then send D P "rejects" red
+then set y "catch: error logged"
+paint r2 green
+paint r3 green

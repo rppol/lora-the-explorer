@@ -447,6 +447,8 @@ best ask then moves away, the order rests at a price the trader never chose. Som
 slide reprice the order again, up to its original limit, when the ask moves. That reprice is
 an engine event and must be sequenced like any other.
 
+<!-- clip a-slid-order-stays-at-the-slid-price -->
+
 ### 6.5 Auctions in the session
 
 A call auction runs at the open, at the close and after a halt. During the collection period
@@ -658,6 +660,8 @@ A broker kept GTC buy limits through a 2-for-1 stock split without changing them
 on a stock that now traded near 100 filled at once, far above the client's intent. GTC orders
 need a corporate-action step: adjust price and quantity by the ratio, or cancel and notify. The
 step must run before the open.
+
+<!-- clip an-old-limit-fills-after-the-split -->
 
 ---
 

@@ -1,0 +1,98 @@
+# One strong login, then a big transfer. Why must it ask again?
+writer fintech-n6
+page fintech/strong_customer_authentication_and_3ds/strong_customer_authentication_and_3ds.md
+stage 36 36 10
+example 89 950 the two amounts of the code on the page, in euros here
+U user 5,5 blue h=28 beside "" ""
+ut text 5,1.6 "customer"
+W server 18,5 blue h=28 beside "" ""
+wt text 18,1.6 "wallet server"
+Y storefront 31,5 purple h=28 beside "" ""
+yt text 31,1.6 "new payee"
+fl cells 18,12 grey "SCA:no" side=96 tall=24
+pk value 5,5 green hidden "passkey"
+big value 5,19 orange hidden "EUR 950"
+bt text 5,22.4 hidden "to new payee"
+tk value 5,5 gold hidden "89, shop"
+used value 5,19 blue hidden "EUR 89"
+u2 value 5,19 blue hidden "EUR 89"
+s text 1.1,27 left ""
+s2 text 1.1,29.6 left ""
+l1 text 1.1,32.6 left "SCA: strong customer authentication"
+
+> The customer logs in with a passkey. The server notes: strongly authenticated.
+quote A wallet marked the session as strongly authenticated after login with a passkey.
+show pk
+then move pk 18,8.6
+then hide pk
+set fl[0] "SCA: yes"
+paint fl[0] green
+expect 1 fl green
+
+> Later a transfer of EUR 950 to a payee never seen before arrives.
+quote A later transfer of a different amount to a different payee went through on that flag.
+show big+bt
+then move big 18,19
+move bt 18,22.4
+expect 1 big orange
+
+> The server reads only the flag, not amount or payee. The 950 goes out.
+quote return s.scaDone();                             // ignores amount and payee
+hide bt
+move fl 18,15.6
+then move big 31,8.8
+set s "950 left on a login approval"
+paint fl[0] red
+expect 1 big orange
+
+> Start again. This time the customer approves one amount and one payee.
+quote The fix ties each authentication to one amount and one payee
+set s ""
+hide big
+hide fl
+move big 5,19
+then show tk
+then move tk 18,12
+then set s "ticket: EUR 89, to one shop"
+expect 1 tk gold
+
+> The EUR 950 transfer arrives. It does not match the ticket, so it stops.
+quote checks both at execution
+show big+bt
+then move big 18,19
+move bt 18,22.4
+then paint big red
+paint tk gold
+set s "950 is not 89, new payee is not the shop"
+expect 1 big red
+
+> The server asks the customer for a new check, for this amount and this payee.
+quote // amount and payee must match
+send W U "check 950?" gold
+then set s2 "nothing is paid until the customer approves"
+expect 1 big red
+
+> The EUR 89 payment to the shop matches. It runs once, and the ticket is used.
+quote consumes the authentication once.
+hide big+bt
+set s ""
+set s2 ""
+set yt "shop"
+show used
+then move used 18,19
+then paint used green
+then move used 31,8.8
+paint tk grey
+set s "89 matches the ticket: paid, ticket used"
+expect 1 tk grey
+
+> The same EUR 89 sent again finds the ticket used. One check, one payment.
+quote // one authentication, one payment
+set s ""
+show u2
+then move u2 18,19
+then paint u2 red
+paint tk red
+set s "89 was paid once. The second try is refused"
+set s2 "before: one login let 950 out"
+expect 1 u2 red

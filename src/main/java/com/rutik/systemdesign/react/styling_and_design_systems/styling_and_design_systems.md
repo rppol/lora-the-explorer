@@ -580,6 +580,8 @@ export function Badge({ className, children }: BadgeProps) {
 
 **Building a class name from a runtime value.** Every static-extraction system scans your source for complete class strings, so a name assembled at render time is never generated.
 
+<!-- clip the-built-class-name-has-no-rule -->
+
 ```tsx
 // BROKEN: the build sees the template literal, never the string "text-red-500".
 // The element renders with a class that has no matching rule anywhere.

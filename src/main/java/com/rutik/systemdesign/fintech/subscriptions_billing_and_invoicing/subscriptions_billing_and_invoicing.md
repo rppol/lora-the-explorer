@@ -427,6 +427,8 @@ The price change on November 15 applies to the 600 units used after it and not t
 before it. Rating by `occurred_at` and not by `received_at` is what makes that true even when an
 event arrives late.
 
+<!-- clip the-late-event-gets-the-new-price -->
+
 ### 6.4 Immutable invoices and credit notes
 
 The database enforces immutability, so no code path, migration or support tool can edit a
@@ -734,6 +736,8 @@ reason, and the tax engine and the revenue schedule each get a record of it.
   system, a billing outage locks out paying customers.
 - **One invoice number per draft.** Numbers taken at draft time leave gaps when drafts are
   discarded, and finance has to explain each gap.
+
+<!-- clip an-unpaid-month-turns-into-credit -->
 
 ---
 

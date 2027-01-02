@@ -659,6 +659,8 @@ Every payout came out a few cents short of the bank credit, and the team added a
 tolerance to make the breaks go away. The tolerance then hid a real fee change for a month. The
 incident is illustrative.
 
+<!-- clip a-wide-tolerance-swallows-a-fee-change -->
+
 ```java
 // BROKEN
 public class MajorUnitsBroken {
@@ -752,6 +754,8 @@ that finds two candidates for one bank line writes neither and opens a manual br
   in suspense during an audit (illustrative). Age every suspense item and report the total.
 - **Using the PSP's reporting time zone as if it were UTC.** Daily totals then disagree every day
   by the charges made near midnight. §14 walks through this case.
+
+<!-- clip a-missing-statement-looks-like-a-quiet-day -->
 
 ---
 

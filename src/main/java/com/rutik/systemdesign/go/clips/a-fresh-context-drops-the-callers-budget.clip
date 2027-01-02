@@ -1,0 +1,87 @@
+# The caller gave up after 2 s. Why is the database pool still full?
+writer go-n1
+page go/context_and_cancellation/context_and_cancellation.md
+stage 3.6 36 10
+example 0 10 a clock at the start, and 10 connections per drawn box
+A server 0.95,6 blue h=40 "checkout" ""
+B server 2.25,6 teal h=40 "inventory" ""
+D database 3.55,6 teal h=40 "Postgres" ""
+c bar 2.45,15 blue w=150 0 "checkout" "0 s"
+i bar 2.45,19 orange w=150 0 "inventory" "0 s"
+bl text 2.25,12 "how long each one waits"
+P cells 2.25,26 grey "_ _ _ _ _" side=46 tall=30
+pl text 2.25,29.6 "pool of 50, one box = 10"
+r text 0.65,32 left ""
+l1 text 0.65,33.6 left "teal: a query someone waits for"
+l2 text 0.65,35.2 left "red: a query nobody waits for"
+
+> Checkout calls inventory and waits at most 2 s. Inventory queries Postgres.
+quote A checkout service promised clients a 2-second p99
+link A B "reserve"
+then link B D "query"
+paint P[0] teal
+
+> Inventory made its own context with 30 s. The caller's 2 s is not in it.
+quote its own context with a fresh 30-second timeout, ignoring the inbound deadline
+fill i 1
+then set i "30 s"
+expect 1 P teal
+
+> Postgres is slow. At 2 s checkout gives up and leaves.
+quote the checkout service timed
+fill c 2/30
+then set c "2 s"
+unlink A B
+paint A grey
+
+> Inventory never hears it. The query goes on and keeps its connection.
+quote inventory kept every abandoned request running for the
+paint P[0] red
+expect 1 P red
+
+> Checkout retries. Each try starts one more query that it will not wait for.
+quote at 2 seconds and retried
+paint A blue
+send A B "retry"
+then paint P[1] red
+then send A B "retry"
+then paint P[2] red
+then send A B "retry"
+then paint P[3] red
+then send A B "retry"
+then paint P[4] red
+expect 5 P red
+
+> All 50 connections are taken by queries that nobody reads.
+quote its Postgres pool of 50
+quote was fully occupied by queries for requests nobody was reading
+send A B "new call"
+then send B A "no connection" red
+set r "the incident grew from 4 minutes to 51"
+quote extended from 4 minutes to 51
+
+> Start again. Inventory now builds its context from r.Context().
+quote context.WithTimeout(r.Context(), 30*time.Second)
+paint P[0..4] grey
+unlink B D
+set r "30 s is now only a ceiling"
+fill i 2/30
+fill c 0
+then set i "2 s"
+set c "0 s"
+then link A B "reserve"
+then link B D "query"
+paint P[0] teal
+
+> Checkout leaves at 2 s. The cancel reaches Postgres and the slot is free.
+quote Deriving from `r.Context()`
+quote the handler simply gets 1.8 seconds
+fill c 2/30
+then set c "2 s"
+unlink A B
+paint A grey
+then unlink B D
+then send B D "cancel" orange
+then paint P[0] grey
+set r "caller gone, query stopped, connection free"
+expect 5 P grey

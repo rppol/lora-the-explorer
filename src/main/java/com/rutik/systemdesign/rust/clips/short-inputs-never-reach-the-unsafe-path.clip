@@ -1,0 +1,73 @@
+# Miri is green, and the unsafe branch never ran
+writer rust-n1
+page rust/testing_fuzzing_and_miri/testing_fuzzing_and_miri.md
+stage 36 38 10
+example 0 1 8 32 65 100 sample input lengths around the 64 bytes of the page
+F cells 18,10 grey "len_>_64?" side=110 tall=36 "one function"
+A cells 8,23 grey "_" side=120 tall=60 "safe code"
+U cells 28,23 grey "_" side=120 tall=60 "unsafe SIMD"
+bug text 28,28 "hidden bug"
+a value 4,14 blue hidden "8_B"
+b value 4,14 blue hidden "32_B"
+c value 4,14 blue hidden "100_B"
+d value 4,14 blue hidden "64_B"
+e value 10,14 blue hidden "65_B"
+link F A
+link F U
+m text 18,31 ""
+n text 18,33 ""
+l1 text 1.1,36 left "blue: an input, its number is its length in bytes"
+
+> Inputs of up to 64 bytes take safe code. Longer ones take an unsafe fast path.
+quote fast path that ran only on inputs
+quote longer than 64 bytes
+expect 1 F grey
+
+> Every test input here is short, so each one goes to the safe side.
+quote every test used shorter inputs
+show a
+then move a 18,14
+then move a 5,23.6
+then show b
+then move b 18,14
+then move b 11,23.6
+expect 2 a+b blue
+
+> Miri finds nothing, because Miri only checks code that runs.
+quote A team added Miri to CI and saw green
+quote Miri checks only executed code.
+paint A[0] green
+set m "Miri: green. unsafe path: 0 tests"
+expect 1 A green
+
+> A user sends 100 bytes. That is the first input to reach the unsafe code.
+quote longer than 64 bytes
+show c
+then move c 18,14
+then move c 28,23.6
+then paint U[0] red
+set n "the bug runs for the first time, outside Miri"
+expect 1 U red
+
+> Start again and add tests at the edge: 64 bytes and 65 bytes.
+quote They added tests at the boundary sizes
+hide a+b+c
+paint U[0] grey
+paint A[0] grey
+set m ""
+set n ""
+then show d+e
+
+> 64 still goes left. 65 goes right, and now Miri runs the unsafe code.
+quote longer than 64 bytes
+move d 18,14
+then move d 8,23.6
+then move e 18,14
+then move e 28,23.6
+
+> There Miri reports the read out of bounds, in CI and not at a user.
+quote Miri reported an out-of-bounds read
+paint U[0] red
+set m "Miri: out-of-bounds read"
+set n "one test past 64 bytes found it"
+expect 1 U red

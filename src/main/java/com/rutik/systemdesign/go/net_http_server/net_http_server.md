@@ -929,10 +929,12 @@ proposes an event loop.
 
 ## 10. Common Pitfalls
 
-### Pitfall 1 — the zero-value `Server` that ran out of memory
+### Pitfall 1 — the zero-value `Server` that never hung up
 
 A public API was deployed as `http.ListenAndServe(":8080", mux)`, which constructs a
 `Server` with every timeout at zero.
+
+<!-- clip a-slow-header-holds-a-goroutine-for-good -->
 
 ```go
 // BROKEN
@@ -958,8 +960,8 @@ func main() {
 **Quantified impact**: a scanner opened 8,000 connections and sent one header byte every 40
 seconds on each. With `ReadHeaderTimeout` unset, none of them ever timed out. The pod's
 file-descriptor limit of 65,536 was not reached, but the Go runtime's connection goroutines
-and their read buffers took RSS from 400 MB to 3.1 GB, and the pod was `OOMKilled` on a 4 GB
-limit every 6 to 9 minutes for two days. Total cost of the fix: four lines. The scanner was
+and their read buffers took RSS from 400 MB to about 600 MB, where it stayed: the connections
+never closed. Total cost of the fix: four lines. The scanner was
 not even hostile — it was a security team's own asset-discovery tool with an aggressive
 concurrency setting.
 

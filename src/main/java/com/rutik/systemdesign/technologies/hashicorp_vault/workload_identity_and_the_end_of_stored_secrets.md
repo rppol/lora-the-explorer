@@ -633,6 +633,8 @@ your environment (§4.1) before adding a broker to sit between them.
   retire the others; running more than one for the same workload is complexity with no
   corresponding security gain.
 
+<!-- clip a-condition-in-the-wrong-field-lets-any-repo-in -->
+
 ---
 
 ## 11. Technologies & Tools

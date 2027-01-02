@@ -484,11 +484,13 @@ Those wrap data-encryption keys. Data keys encrypt PANs. Rotating a data key re-
 slice of the vault. Rotating the master key re-wraps a few hundred keys, not a billion PANs.
 
 DUKPT (derived unique key per transaction) is the terminal-side pattern. The terminal is loaded
-with an initial key derived from a base derivation key and the terminal's identifier. Each
-transaction derives a fresh key from it and advances a counter, then the terminal discards the
-used key. The base derivation key never leaves the HSM at the processor. A stolen terminal
+with an initial key derived from a base derivation key and the terminal's identifier. It derives
+a set of future keys from it and erases it. Each transaction uses a fresh key and advances a
+counter, then the terminal discards the used key. The base derivation key never leaves the HSM at the processor. A stolen terminal
 reveals nothing about past transactions or other terminals. The cipher details are in
 [Cryptography Fundamentals](../../cs_fundamentals/cryptography_fundamentals/cryptography_fundamentals.md).
+
+<!-- clip the-terminal-burns-each-key -->
 
 ### 6.7 What you may log
 
@@ -667,6 +669,8 @@ public class KeyedPanFingerprint {
 The fingerprint still dedupes cards, and the brute force now needs the key, which never leaves
 the HSM.
 
+<!-- clip a-few-guesses-give-back-the-card-number -->
+
 ### 10.2 The CVC kept "for retries"
 
 A team stores the CVC in the payment-attempt table so a soft decline can be retried later with
@@ -681,6 +685,8 @@ The frame keeps the PAN out of the merchant's DOM. It does not stop a compromise
 the parent page from drawing a fake card form over the frame. That gap is why SAQ A gained the
 script criterion in January 2025 (§6.5). Treat the hosting page as security-sensitive: a short,
 reviewed script list, CSP and SRI, and no marketing tags on the checkout route.
+
+<!-- clip a-fake-form-covers-the-card-frame -->
 
 ### 10.4 The support channel that opened a new entry point
 
@@ -832,8 +838,9 @@ PINs or terminal keys.
 **Q: How does DUKPT protect a fleet of card terminals?**
 **Short:** Each transaction uses a key derived for that transaction and then discarded, so a stolen terminal exposes no past keys and no other terminal's keys.
 
-The terminal holds an initial key derived from a base derivation key and its own identifier.
-Every transaction derives a fresh key and advances a counter. The base derivation key stays in
+The terminal is loaded with an initial key derived from a base derivation key and its own
+identifier, derives future keys from it and erases it. Every transaction uses a fresh key and
+advances a counter. The base derivation key stays in
 the processor's HSM, which can derive any terminal's transaction key from the key serial number
 in the message. Never load the base derivation key into a terminal.
 

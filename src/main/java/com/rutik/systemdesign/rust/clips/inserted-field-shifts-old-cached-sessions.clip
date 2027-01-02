@@ -1,0 +1,87 @@
+# A new struct field breaks every old positional blob
+writer rust-n1
+page rust/serde_and_serialization/serde_and_serialization.md
+stage 36 40 10
+example 1 2 3 4 7 one session with sample values
+bn text 18,2 "session in the cache"
+B cells 18,6 grey "_ _ _" side=80 tall=36
+F cells 18,21 grey "_ _ _" side=80 tall=40
+G cells 18,21 grey hidden "_ _ _ _" side=80 tall=40
+v1 value 10,6 blue "7"
+v2 value 18,6 blue "ana"
+v3 value 26,6 blue "3"
+sn text 18,16 "struct in the code: 3 fields"
+f1 text 10,25 "id"
+f2 text 18,25 "name"
+f3 text 26,25 "visits"
+g1 text 6,25 hidden "id"
+g2 text 14,25 hidden "admin"
+g3 text 22,25 hidden "name"
+g4 text 30,25 hidden "visits"
+n1 value 10,6 blue hidden "id=7"
+n2 value 18,6 blue hidden "name=ana"
+n3 value 26,6 blue hidden "visits=3"
+d value 14,21 teal hidden "false"
+o text 18,30 ""
+p text 18,32 ""
+l1 text 1.1,35 left "blue: a value from the cached blob"
+l2 text 1.1,37 left "red: wrong type for the field, teal: a default"
+
+> to_vec stores the session as 3 values in order. No field names are stored.
+quote cached sessions with `rmp_serde::to_vec` (positional arrays)
+set o "rmp_serde::to_vec"
+expect 3 v1+v2+v3 blue
+
+> The old code reads them in the same order, so each value fits its field.
+quote (positional arrays)
+move v1 10,21
+then move v2 18,21
+then move v3 26,21
+then paint F green
+expect 3 F green
+
+> A deploy puts a new field, admin, in the middle. The cache keeps the old blob.
+quote inserted a field in the
+quote middle of the struct
+hide v1+v2+v3+F+f1+f2+f3
+set sn "struct after the deploy: 4 fields"
+then show G+g1+g2+g3+g4
+then move v1 10,6
+move v2 18,6
+move v3 26,6
+then show v1+v2+v3
+
+> Values still go by position: ana lands in admin, which wants true or false.
+quote (positional arrays)
+quote inserted a field in the
+move v1 6,21
+then paint G[0] green
+then move v2 14,21
+then paint G[1] red
+move v3 22,21
+then paint G[2] red
+expect 2 G red
+
+> So decoding fails, for every cached session: 2 million users were logged out.
+quote After the deploy every cached session failed to decode, and 2 million
+quote users were logged out.
+set p "decode error: 2 million users logged out"
+expect 2 G red
+
+> Start again with to_vec_named: each value is stored with its field name.
+quote Use `to_vec_named`
+hide v1+v2+v3
+paint G grey
+set o "rmp_serde::to_vec_named"
+set p ""
+then show n1+n2+n3
+
+> Values find their field by name. The new field needs a default or an Option.
+quote Use `to_vec_named`
+move n1 6,21
+then move n2 22,21
+then move n3 30,21
+then show d
+then paint G green
+set p "old named blob reads, admin takes its default"
+expect 4 G green

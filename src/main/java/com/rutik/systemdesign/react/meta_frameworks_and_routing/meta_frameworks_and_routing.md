@@ -222,7 +222,7 @@ app/
 | `not-found.tsx` | the UI for `notFound()` and unmatched URLs | |
 | `route.ts` | an HTTP handler exporting `GET`, `POST` and so on | cannot coexist with `page.tsx` in one folder |
 | `template.tsx` | like a layout, but **remounts** on every navigation | for enter animations and per-navigation effects |
-| `default.tsx` | the fallback for an unmatched parallel slot | required or a hard refresh 404s the slot |
+| `default.tsx` | the fallback for an unmatched parallel slot | required for every slot in Next.js 16, or the build fails |
 
 Dynamic segments arrive as a Promise, because request-scoped data is async in Next.js 15 and later:
 
@@ -301,7 +301,7 @@ export default function FeedLayout({
 }
 ```
 
-`@modal` is a named slot, not a URL segment. The `(..)` prefix means "intercept a route one level up in the path". A client-side navigation from the feed matches the intercepting route and renders the modal over the still-mounted grid; a hard load of the same URL finds nothing to intercept and renders the full page. `default.tsx` is mandatory — without it, a refresh on a URL that does not fill the slot produces a 404 for the whole route rather than an empty slot.
+`@modal` is a named slot, not a URL segment. The `(..)` prefix means "intercept a route one level up in the path". A client-side navigation from the feed matches the intercepting route and renders the modal over the still-mounted grid; a hard load of the same URL finds nothing to intercept and renders the full page. `default.tsx` is mandatory: Next.js 16 fails the build for a parallel slot that has none.
 
 ### 6.4 Data loading: two conventions, one goal
 
@@ -351,7 +351,7 @@ Next.js 16 removed `experimental.ppr` and `experimental.dynamicIO` and replaced 
 
 ```ts
 // lib/catalog.ts
-import { unstable_cacheLife as cacheLife, unstable_cacheTag as cacheTag } from "next/cache";
+import { cacheLife, cacheTag } from "next/cache";
 
 export async function getCategories() {
   "use cache";
@@ -380,6 +380,8 @@ export async function renameCategory(id: string, name: string) {
 ```
 
 `revalidateTag()` taking a `cacheLife` profile as a mandatory second argument is a genuine breaking change, and a one-argument call from a Next.js 15 codebase is a type error. `updateTag()` is the one that solves a long-standing annoyance: after a Server Action mutates data, `revalidateTag` marks the cache stale but the response being streamed back may already have read the old value, so the user submits a rename and sees the old name for one render. `updateTag` makes the current request see its own write. `after()` moves non-blocking work — analytics, logging, cache warming — off the response path without a floating promise the runtime might kill.
+
+<!-- clip the-renamed-item-still-shows-its-old-name -->
 
 **Navigation is the other half of the model.** Next.js 16.4 recommends Cache Components as two flags, `cacheComponents: true` and `partialPrefetching: true`. With Partial Prefetching (16.3), the router extracts a loading shell from any route's cached UI and Suspense fallbacks and prefetches it, so a click paints at once instead of waiting on the server. Two 16.4 APIs tune the cost: `export const ensureStatic = "navigation"` on a layout fails the build if a page beneath it would render at request time, and `await navigation()` from `next/cache` keeps a component's cached content out of every prefetch until the user actually navigates. The rendering-side mechanics are in [Rendering Strategies, Hydration and SEO](../rendering_strategies_hydration_and_seo/rendering_strategies_hydration_and_seo.md).
 
@@ -648,7 +650,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
 **A database call in `proxy.ts`.** It runs on prefetches, on image requests that slip past the matcher, and on every navigation. Measure it as cost-per-navigation multiplied by the number of prefetchable links on screen, not as one request.
 
-**A missing `default.tsx` for a parallel slot.** Client navigation works, then a hard refresh 404s the entire route because the slot has nothing to render. It is a one-line file returning `null` and it is not optional.
+**A missing `default.tsx` for a parallel slot.** Next.js 16 fails the build, because a hard load could not tell what the slot should render. The file can be one line that returns `null`, or one that calls `notFound()` to get the old 404.
 
 **Reaching for `template.tsx` to reset state.** It remounts on every navigation, which re-runs effects and re-fetches. If the state should reset per URL, the state belongs in the URL.
 
@@ -714,7 +716,7 @@ React preserves component state by position in the element tree, so a component 
 **Q: How do parallel and intercepted routes solve the modal-URL problem?**
 **Short:** Intercepting a route renders it as a modal over the current page while the URL points at the full page, so a share or refresh lands on the real thing.
 
-A `@modal` folder is a named parallel slot arriving as a prop on the layout alongside `children`, and a `(..)photo/[id]` route inside it intercepts `/photo/912` when the navigation comes from the feed. Client-side, the grid stays mounted with its scroll intact and the modal renders over it; a cold load of the same URL has nothing to intercept and renders the full page instead. This gets you a shareable URL, a working back button and an in-place modal at once, where a `isModalOpen` boolean gets you none of the three. The mandatory piece people forget is `default.tsx` returning `null` — without it a hard refresh 404s the whole route rather than leaving the slot empty.
+A `@modal` folder is a named parallel slot arriving as a prop on the layout alongside `children`, and a `(..)photo/[id]` route inside it intercepts `/photo/912` when the navigation comes from the feed. Client-side, the grid stays mounted with its scroll intact and the modal renders over it; a cold load of the same URL has nothing to intercept and renders the full page instead. This gets you a shareable URL, a working back button and an in-place modal at once, where a `isModalOpen` boolean gets you none of the three. The mandatory piece people forget is `default.tsx` returning `null`: Next.js 16 fails the build when a slot has none.
 
 **Q: How does a loader-based router avoid request waterfalls?**
 **Short:** Loaders for every matched route start concurrently as soon as the URL matches, so a three-deep chain costs one round trip instead of three.
@@ -780,7 +782,7 @@ Astro 7 — released 2026-06-22, with a Rust compiler and Rust Markdown pipeline
 - Keep `proxy.ts` free of I/O: cookie checks, locale decisions and redirects only, since it runs on every prefetch.
 - Hoist sibling queries so they start together, and pass an unawaited promise into a `<Suspense>` boundary when one branch is slow.
 - Name a `cacheLife` profile and a `cacheTag` for every `"use cache"` scope, and pair a mutation's `revalidateTag` with `updateTag` when the same response must show the write.
-- Give every parallel slot a `default.tsx`, or a hard refresh 404s the whole route.
+- Give every parallel slot a `default.tsx`. Next.js 16 fails the build without it.
 - Reach for `template.tsx` only for enter animations; if state should reset per URL, move it to the URL.
 - Negotiate locale on the server, load exactly one message catalog by dynamic import, and format with `Intl` rather than a dependency.
 - Never put `"use client"` on a layout — extract a small providers file and keep the layout on the server.

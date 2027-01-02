@@ -1,0 +1,85 @@
+# A small EU seller passes EUR 10,000. Which state gets the VAT now?
+writer fintech-n4
+page fintech/tax_for_payment_engineers/tax_for_payment_engineers.md
+stage 36 38 10
+example 6,000 3,500 800 200 the sales of this drawing, in EUR without VAT
+example 0 the count at the start of a year
+example 100 one more small sale in the next year, in EUR
+U user 5,16 blue h=28 beside "" ""
+S storefront 5,6 purple h=28 beside "" ""
+H bank 31,6 blue h=28 beside "" ""
+B bank 31,16 purple h=28 beside "" ""
+st text 5,2.5 "seller, state A"
+ut text 5,19.4 "buyers, B"
+ht text 31,2.5 "state A"
+bt text 31,19.4 "state B"
+v1 cells 5,10 blue hidden "VAT" side=34 tall=20
+v2 cells 5,10 blue hidden "VAT" side=34 tall=20
+v3 cells 5,10 purple hidden "VAT" side=34 tall=20
+v4 cells 5,10 purple hidden "VAT" side=34 tall=20
+v5 cells 5,10 purple hidden "VAT" side=34 tall=20
+k bar 18,27 gold w=170 0 "sales" "EUR 0"
+mk text 23.7,29.5 "line: 10,000"
+ly text 1.1,32.2 left ""
+s text 1.1,34.2 left ""
+l1 text 1.1,36.6 left "blue: VAT for state A, purple: for state B"
+
+> A seller in state A ships to buyers in state B. First sale: EUR 6,000.
+quote An EU-wide threshold of EUR 10,000 applies
+send U S "order"
+then fill k 6/12
+then set k "EUR 6,000"
+then show v1
+then move v1 28,10
+expect 1 v1+v2+v3+v4+v5 blue
+
+> EUR 3,500 more makes 9,500. Not over 10,000, so VAT stays in state A.
+quote while their total is at most the threshold in each of the two years
+math 6,000 + 3,500 = 9,500
+send U S "order"
+then fill k 95/120
+then set k "EUR 9,500"
+then show v2
+then move v2 34,10
+expect 2 v1+v2 blue
+
+> A sale of EUR 800 makes 10,300: this one crosses the line.
+quote counted without VAT over the current and the preceding calendar year
+math 9,500 + 800 = 10,300
+send U S "order"
+then fill k 103/120
+then set k "EUR 10,300"
+paint k orange
+
+> From that sale on, VAT is due in the buyer's state, here B.
+quote When the seller cannot use the threshold, VAT is due in the customer's Member State.
+show v3
+then move v3 28,22.4
+
+> The next sale is only EUR 200. Its VAT goes to state B too.
+quote When the seller cannot use the threshold, VAT is due in the customer's Member State.
+math 10,300 + 200 = 10,500
+send U S "order"
+then fill k 105/120
+then set k "EUR 10,500"
+then show v4
+then move v4 34,22.4
+expect 2 v3+v4 purple
+
+> New year, the count starts at 0. But last year was over 10,000.
+quote while their total is at most the threshold in each of the two years
+fill k 0
+then set k "EUR 0"
+paint k gold
+hide v1+v2+v3+v4
+set ly "last year: EUR 10,500, over the line"
+
+> So a sale of EUR 100 still sends its VAT to state B.
+quote in each of the two years
+send U S "order"
+then fill k 1/120
+then set k "EUR 100"
+then show v5
+then move v5 31,25
+set s "one year over the line holds for the next too"
+expect 1 v3+v4+v5 purple

@@ -865,6 +865,8 @@ return r.Status().Update(ctx, &cc)
 
 **Why it is so bad.** A finalizer is a promise that *some process* will do cleanup. Delete the process and the promise can never be kept. Kubernetes has no timeout for this, deliberately: silently dropping a finalizer would mean silently leaking a cloud resource.
 
+<!-- clip a-finalizer-waits-for-a-deleted-controller -->
+
 **The fix, and the order.** Decommissioning an operator is a three-step sequence and the steps do not commute:
 
 1. Ship a controller version whose reconcile does nothing but remove its own finalizer from every CR.
@@ -901,6 +903,8 @@ Client: client.Options{Cache: &client.CacheOptions{
 **What happened.** The reconciler created a backup `Job` with `GenerateName: "backup-"`, letting the API server append a random suffix. Every reconcile created a new Job. A node drain triggered ~15 reconciles per CR over ten minutes; 23 CRs were affected; 340 Jobs landed, each pulling a 2 GB image and each writing the same S3 prefix. The cluster ran out of pod IPs in that namespace's subnet.
 
 **Why `GenerateName` is the trap.** It is the correct API for a user creating an object interactively and the wrong one for a controller, because it makes "does this already exist?" unanswerable. A controller's create must be **deterministic**:
+
+<!-- clip a-random-name-makes-a-new-job-each-time -->
 
 ```go
 // BROKEN -- a new Job on every reconcile.

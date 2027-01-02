@@ -526,6 +526,8 @@ The working shape is a quarantine. Playwright reports a test that failed and the
 - a non-blocking job runs `--grep @quarantine` and posts the result as a comment;
 - each quarantined spec gets an owner and a 14-day expiry, after which it is fixed or deleted. A quarantine with no expiry is a graveyard, and a graveyard is where a real bug hides.
 
+<!-- clip retries-turn-a-race-green -->
+
 Two more gates belong on the merge, and neither is an assertion:
 
 - **Visual regression.** Playwright's `toHaveScreenshot()` is built in and free but stores baselines in your repo and is sensitive to font rendering across OSes, so pin the browser version and generate baselines in the same container CI uses. Chromatic and Percy host the baselines and add review workflow, at a per-snapshot cost. Either way, scope it to a component gallery rather than full pages: a full-page baseline changes on every copy edit.
@@ -610,6 +612,8 @@ expect(await screen.findByRole("status")).toHaveTextContent("Preparing export");
 ```
 
 **`queryBy` inside `waitFor` without an assertion.** `waitFor` retries on a thrown error. `queryBy` returns `null` instead of throwing, so `waitFor(() => screen.queryByText("Saved"))` resolves on the first call and waits for nothing. With an `expect` around it the callback does throw and retry, but it is a longer `findBy*` with a worse message. Use `findBy*` to wait for presence, and `queryBy*` only to assert absence.
+
+<!-- clip the-waiter-accepts-nothing-and-moves-on -->
 
 **Asserting absence immediately after an action.** `expect(screen.queryByRole("dialog")).not.toBeInTheDocument()` right after a close click fails while an exit animation or a pending request still holds the dialog, so the test is flaky. The same line after an action that must not open a dialog passes before the app had time to open one. Use `await waitFor(() => expect(...).not.toBeInTheDocument())` for the first, and for the second wait for a positive fact, such as the saved message, before you assert absence.
 

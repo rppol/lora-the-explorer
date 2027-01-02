@@ -1,0 +1,74 @@
+# Why can a Flink job not scale past a number set at the start?
+writer technologies-n2
+page technologies/apache_flink/apache_flink.md
+stage 36 36 10
+h text 18,2 "maxParallelism = 8: keys live in 8 groups"
+g1 cells 3,14 blue "g1" side=36 tall=26
+g2 cells 7,14 blue "g2" side=36 tall=26
+g3 cells 11,14 blue "g3" side=36 tall=26
+g4 cells 15,14 blue "g4" side=36 tall=26
+g5 cells 21,14 teal "g5" side=36 tall=26
+g6 cells 25,14 teal "g6" side=36 tall=26
+g7 cells 29,14 teal "g7" side=36 tall=26
+g8 cells 33,14 teal "g8" side=36 tall=26
+n text 18,20 "2 tasks: 4 groups each"
+t9 cells 13.5,28 grey hidden "task_9" side=58 tall=26
+t10 cells 22.5,28 grey hidden "task_10" side=58 tall=26
+o text 18,32 ""
+p text 18,34.5 ""
+ta text 9,17 "task 1"
+tb text 27,17 "task 2"
+example 1 2 3 4 5 6 7 8 9 10 the group and task numbers of this drawing, 8 groups chosen here
+
+> Each key belongs to one of 8 groups. 2 tasks hold 4 groups each.
+quote internally partitioned into a fixed number of **key groups**
+math 8 / 2 = 4
+expect 8 g1+g2+g3+g4+g5+g6+g7+g8
+
+> Rescale to 4 tasks. Whole groups move, no key is hashed again: 2 each.
+quote not individual keys
+math 8 / 4 = 2
+hide ta+tb
+move g1 3,9
+move g2 6.7,9
+move g3 12,9
+move g4 15.7,9
+move g5 21,9
+move g6 24.7,9
+move g7 30,9
+move g8 33.7,9
+paint g3[0]+g4[0] purple
+paint g5[0]+g6[0] teal
+paint g7[0]+g8[0] gold
+set n "4 tasks: 2 groups each"
+
+> At 8 tasks, each one holds a single group. There is nothing left to split.
+quote there would be
+set n "8 tasks: 1 group each"
+move g1 2.6,14
+move g2 7,14
+move g3 11.4,14
+move g4 15.8,14
+move g5 20.2,14
+move g6 24.6,14
+move g7 29,14
+move g8 33.4,14
+paint g1[0]+g2[0]+g3[0]+g4[0]+g5[0]+g6[0]+g7[0]+g8[0] grey
+
+> Ask for 10 tasks: 2 of them would get no group. Flink refuses.
+quote a job cannot be rescaled beyond however many key groups exist
+math 10 - 8 = 2
+show t9+t10
+then paint t9+t10 red
+set o "10 tasks, 8 groups: refused"
+
+> These 8 groups never run on more than 8 tasks, unless you rewrite the state.
+quote a job started with `maxParallelism: 32`
+quote cannot later run at parallelism 64
+hide t9+t10
+set o "the ceiling is fixed with the state"
+
+> So pick maxParallelism well above any size you expect, at the first start.
+quote set `maxParallelism` generously above any
+set p "a high value costs little, a low one is a wall"
+expect 8 g1+g2+g3+g4+g5+g6+g7+g8

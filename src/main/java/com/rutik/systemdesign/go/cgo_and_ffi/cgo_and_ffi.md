@@ -45,8 +45,8 @@ step off their movable desk onto a fixed one at the bridge entrance (the M's sys
 then cross. Their building pass (the P) stays with them at entry. A colleague can take it
 later so the Go building keeps running. A
 pointer to a Go desk handed over at the bridge is only valid while the visitor stands there,
-unless `runtime.Pinner` holds the desk in place — the facilities team may move an unpinned
-desk the second they turn around.
+unless `runtime.Pinner` holds the desk in place — once no Go worker uses an unpinned desk,
+the facilities team may give it to someone else.
 
 **Why it matters**: nearly every cgo production incident is one of three shapes, and all
 three are visible in that image. A team crosses the bridge once per row instead of once per
@@ -595,13 +595,16 @@ minutes. Free explicitly inside the loop, or hoist a single reusable C buffer ou
 ### 10.3 C retained a Go pointer — a corruption bug that took eleven days
 
 An image service passed `&pixels[0]` to a C decoder that stored the pointer in its context
-struct for a later `finish()` call. It worked in tests and in staging. Under production
-load the GC grew the goroutine stack between the two calls, the stack was copied to a new
-address, and `finish()` wrote decoded rows into freed memory. The symptom was a 0.02%
+struct for a later `finish()` call. It worked in tests and in staging. The buffer was on
+the Go heap, where the collector does not move objects, but after the first call returned
+only C held its address. Under production load the GC freed the buffer, Go reused the
+memory, and `finish()` wrote decoded rows into it. The symptom was a 0.02%
 rate of corrupted thumbnails and one unreproducible crash per day, with no Go stack. Rule 1
 is unenforceable at runtime — `cgocheck` cannot see into C. The fix was `runtime.Pinner`
 around the buffer for the span of both calls, and a comment on the boundary function stating
 the lifetime contract in one sentence.
+
+<!-- clip c-keeps-a-pointer-that-go-frees -->
 
 ### 10.4 `&s[0]` on an empty slice — a panic on the empty-input path
 
@@ -693,7 +696,7 @@ points at must contain no Go pointers itself; Go may not store a Go pointer into
 and an exported Go function may not return a Go pointer. `cgocheck` catches the third
 reliably and the second on the way in, but nothing in the process can observe C stashing
 your pointer in a static struct. That is why rule one produces the bugs that reach
-production: the GC later moves the goroutine stack or reclaims the object, and C writes into
+production: the GC later reclaims the object and Go reuses its memory, and C writes into
 memory that now belongs to something else. Copy with `C.CBytes`, or pin with
 `runtime.Pinner` when copying is genuinely the bottleneck.
 

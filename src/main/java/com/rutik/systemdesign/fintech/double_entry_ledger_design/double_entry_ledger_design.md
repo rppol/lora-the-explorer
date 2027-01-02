@@ -799,6 +799,8 @@ UPDATE posting SET amount_minor = 200
 A wallet checks spend against the ledger balance. A customer with 50.00 and an open 20.00 hold can
 spend 50.00 again, and when the hold captures, the wallet goes to -20.00.
 
+<!-- clip the-held-money-gets-spent-twice -->
+
 ```java
 // BROKEN
 public class SpendBroken {

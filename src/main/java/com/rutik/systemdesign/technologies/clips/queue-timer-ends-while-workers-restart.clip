@@ -1,0 +1,78 @@
+# A 45 s deploy. Why do queued activities fail for good?
+writer technologies-n3
+page technologies/temporal_durable_execution/temporal_durable_execution.md
+stage 36 36 10
+qt text 13,2 "task queue"
+Q cells 13,6 grey "_ _ _" side=50 tall=30
+t1 cells 8,6 blue hidden "T1" side=40 tall=24
+t2 cells 13,6 blue hidden "T2" side=40 tall=24
+t3 cells 18,6 blue hidden "T3" side=40 tall=24
+S clock 30,6 gold h=34
+s text 30,9 "0 s in queue"
+m text 13,10.5 "ScheduleToStart = 30 s"
+W server 13,21 green h=36
+wt text 13,24 "workers"
+o text 18,29 ""
+p text 18,32 ""
+example 0 1 2 3 29 the tasks of this drawing, and a time just before the limit
+
+> Activities wait in a queue and workers take them. Here they may wait 30 s.
+quote so it gets set to something like 30 seconds across the board
+show t1
+then move t1 13,21
+then hide t1
+
+> A deploy takes the workers away, for 45 s.
+quote a routine deploy drains the worker fleet for 45 seconds
+fail W
+set wt "deploying, 45 s"
+
+> New tasks pile up. Nobody takes them, and their time in the queue runs.
+quote drains the worker fleet for 45 seconds
+show t1
+move t1 8,6
+then show t2
+then show t3
+then set s "29 s in queue"
+expect 3 t1+t2+t3 blue
+
+> At 30 s they all fail. This timeout is never retried.
+quote `ScheduleToStart` is **deliberately not retried**
+set s "30 s: timed out"
+paint S red
+then paint t1+t2+t3 red
+then hide t1+t2+t3
+then set o "3 activities failed"
+
+> The workers are back 15 s later, to an empty queue.
+quote thousands of queued activities fail simultaneously
+math 45 - 30 = 15
+heal W green
+set wt "workers, back"
+set p "nothing left to run"
+
+> Start again with no ScheduleToStart. The tasks wait for the whole deploy.
+quote leave `ScheduleToStart` unset
+set o ""
+set p ""
+set m "ScheduleToStart unset"
+set s "0 s in queue"
+paint S gold
+fail W
+set wt "deploying, 45 s"
+then paint t1+t2+t3 blue
+then show t1+t2+t3
+then set s "45 s in queue"
+
+> The new workers take them all, and every activity runs.
+quote always set `StartToClose`
+heal W green
+set wt "workers, back"
+then move t1 13,21
+then hide t1
+then move t2 13,21
+then hide t2
+then move t3 13,21
+then hide t3
+set o "waiting is not failing"
+set p "bound the run with StartToClose instead"

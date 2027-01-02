@@ -376,6 +376,8 @@ attributes, transliteration tables for common scripts, phonetic keys, and a stop
 suffixes such as "llc" and "ltd". A secondary attribute that clearly differs (a different
 year of birth) is a documented reason to auto-clear.
 
+<!-- clip sorted-words-make-strangers-look-alike -->
+
 ### 6.3 Ownership and the 50 Percent Rule
 
 KYB gives you an ownership graph: people and entities as nodes, equity stakes as edges. The 50
@@ -486,6 +488,8 @@ The CTR rule already treats multiple cash transactions as one when the instituti
 are by or for the same person and they total more than $10,000 in one business day (31 CFR
 1010.313(b)). Aggregate known same-day activity across branches and people acting for the same
 person. Monitor for structuring across business days and for links the CTR check does not know.
+
+<!-- clip small-cash-deposits-slip-under-each-day -->
 
 An alert goes to an analyst. The analyst closes it with a reason or escalates it to a case. A
 case that finds suspicion leads to a SAR. The SAR deadline counts from initial detection, so the
@@ -732,6 +736,8 @@ The UK feed pointed at the OFSI Consolidated List, which closed when the UK Sanc
 the single source on 2026-01-28. The job kept running and reported success with zero new
 entries. Alert on list freshness (time since the last change per list), not only on job
 failures.
+
+<!-- clip the-old-list-feed-goes-quiet -->
 
 ---
 

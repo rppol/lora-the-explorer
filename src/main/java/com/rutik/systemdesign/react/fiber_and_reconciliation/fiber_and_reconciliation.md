@@ -409,6 +409,8 @@ flowchart LR
 
 The first pass is the common case: append, or change one item's props, and the loop never breaks, so no `Map` is allocated. The second pass runs only when a key differs before the end of the list: a reorder, or an insertion or removal in the middle. `lastPlacedIndex` is a monotonic watermark — a reused fiber whose old index is below it must have moved and gets a `Placement` flag; everything else stays put, which is how React avoids repositioning every node after an insertion. The set of moves is not always minimal: `A B C` to `C A B` marks `A` and `B`, where moving `C` alone would do.
 
+<!-- clip moving-the-last-item-marks-all-the-others -->
+
 ### 6.7 Why index-as-key corrupts state
 
 ```mermaid

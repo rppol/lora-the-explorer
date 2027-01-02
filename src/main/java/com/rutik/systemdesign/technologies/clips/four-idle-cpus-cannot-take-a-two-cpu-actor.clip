@@ -1,0 +1,66 @@
+# 4 CPUs are free. Why does an actor that needs 2 never start?
+writer technologies-n1
+page technologies/ray_distributed_computing/ray_distributed_computing.md
+stage 36 37 10
+S gear 5,4 purple h=30
+st text 5,6.4 "autoscaler"
+A cells 18,5 orange hidden "CPU CPU" side=40 tall=28
+at text 18,8 hidden "actor: num_cpus=2"
+p1 cells 4.5,17 blue "CPU" side=40 tall=28
+p2 cells 13.5,17 blue "CPU" side=40 tall=28
+p3 cells 22.5,17 blue "CPU" side=40 tall=28
+p4 cells 31.5,17 blue "CPU" side=40 tall=28
+w1 text 4.5,19.8 "pod 1"
+w2 text 13.5,19.8 "pod 2"
+w3 text 22.5,19.8 "pod 3"
+w4 text 31.5,19.8 "pod 4"
+X cells 18,27 grey hidden "CPU" side=40 tall=28
+xt text 18,30 hidden "a new pod would be: 1 CPU"
+N cells 18,27 grey hidden "CPU CPU" side=40 tall=28
+nt text 18,30 hidden "new group: 2 CPUs per pod"
+o text 18,33 ""
+p text 18,35.5 ""
+example 1 2 3 4 the pod names of this drawing, 4 pods chosen here
+
+> Four worker pods have 1 CPU each. All four are idle.
+quote worker pods have 1 logical CPU each
+expect 4 p1+p2+p3+p4 blue
+
+> An actor arrives that needs 2 CPUs. Both must be in one pod.
+quote an actor asks for `num_cpus=2`
+show A+at
+
+> It fits in no pod. Two free CPUs in two pods cannot be added together.
+quote the demand is infeasible on any node shape
+move A 4.5,12.5
+then paint A red
+then move A 13.5,12.5
+then move A 22.5,12.5
+then move A 31.5,12.5
+then move A 18,5
+then set o "free: 4 CPUs, in one pod at most 1"
+
+> Can a new pod help? It would have 1 CPU too, so the autoscaler adds none.
+quote on any node shape the autoscaler can add, so nothing
+show X+xt
+then paint X red
+then hide X+xt
+then set p "no pod added, the actor waits"
+
+> Fix: add a worker group as large as the largest request.
+quote size worker groups to the largest request
+show N+nt
+set p ""
+set o ""
+
+> The actor now fits in one pod, and it starts.
+quote size worker groups to the largest request
+paint A orange
+hide at
+move A 18,23.5
+then paint N green
+then hide A
+then set N[0] "actor"
+then set N[1] "actor"
+set o "size pods for the biggest request, not the total"
+expect 2 N green

@@ -1,0 +1,62 @@
+# You dragged a date range: why does Back hardly move?
+writer react-n2
+page react/case_studies/design_a_dashboard_with_server_components.md
+stage 36 36 10
+h1 text 9,2 "dates under the pointer"
+h2 text 27,2 "browser history"
+P cells 10,6 grey "1 2 3 4" side=42 tall=28
+m mark P[0] gold "drag"
+H0 cells 27,28 grey "home" side=140 tall=26
+H1 cells 27,24.7 blue "dash-1" side=140 tall=26
+H2 cells 27,21.4 orange hidden "dash-2" side=140 tall=26
+H3 cells 27,18.1 orange hidden "dash-3" side=140 tall=26
+H4 cells 27,14.8 orange hidden "dash-4" side=140 tall=26
+r1 text 1.1,31.5 left ""
+lg text 1.1,34 left "orange: one entry for a day that you only crossed"
+example 1 2 3 4 5 the days of a short drag, and its entries
+example 31 history entries of a one month drag
+quote A one-month drag produced 31 history entries
+
+> You are on the dashboard. You drag over days to pick a range.
+quote Dragging across a date range fired `router.push` on every `pointermove` that crossed a day boundary.
+expect 1 H1 blue
+
+> Each new day under the pointer calls push: one more entry on the history.
+quote fired `router.push` on every `pointermove` that crossed a day boundary
+move m P[1]
+then show H2
+then move m P[2]
+then show H3
+then move m P[3]
+then show H4
+expect 3 H2+H3+H4 orange
+
+> Back removes one entry only. You are still on the dashboard, one day less.
+quote the back button became unusable
+dim H4
+set r1 "one Back: still the dashboard, at day 3"
+expect 2 H2+H3 orange
+
+> A drag over one month makes 31 entries. Three days here stand for that.
+quote A one-month drag produced 31 history entries and 31 server renders
+set r1 "one month: 31 entries, 31 server renders"
+
+> Start again. While you drag, the app keeps the range to itself: no history.
+quote keep the dragged range in component state while the pointer is down
+set r1 ""
+hide H2+H3+H4
+move m P[0]
+then move m P[1]
+then move m P[2]
+then move m P[3]
+set r1 "range 1 to 4: held in the component"
+expect 1 H1 blue
+
+> Let go: one push. One Back now returns to the range that you had before.
+quote call `push` once on `pointerup`
+hide m
+show H2
+set H2[0] "dash-1-to-4"
+paint H2 blue
+then set r1 "one drag, one entry, one Back"
+expect 2 H1+H2 blue

@@ -685,6 +685,8 @@ as tensors every token. This is why `optimum-intel` exports LLMs **stateful by
 default**: round-tripping a growing KV cache through input/output tensors every token
 would dominate the runtime. `query_state()` / `reset_state()` manage it.
 
+<!-- clip cache-rides-out-and-back-each-token -->
+
 ### 6.18 NNCF Post-Training Quantization (INT8)
 
 ```python

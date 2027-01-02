@@ -1,0 +1,62 @@
+# One button is removed: why does Tab skip the whole toolbar?
+writer react-n2
+page react/accessible_component_patterns/accessible_component_patterns.md
+stage 36 30 10
+I cells 5,9 grey "link" side=56 tall=30
+A cells 12,9 grey "Bold" side=56 tall=30
+B cells 19,9 blue "Italic" side=56 tall=30
+C cells 26,9 grey "Link" side=56 tall=30
+Z cells 33,9 grey "next" side=50 tall=30
+n1 text 12,12 "-1"
+n2 text 19,12 "0"
+n3 text 26,12 "-1"
+tb text 19,5 "toolbar"
+f dot 5,15.5 gold "focus"
+r1 text 1.1,21 left ""
+r2 text 1.1,23 left ""
+lg text 1.1,27 left "blue: tabIndex 0, gold dot: keyboard focus"
+lg2 text 1.1,29 left "-1: Tab does not stop there"
+math 1 + 2 = 3
+
+> A toolbar has 3 buttons. One has tabIndex 0, and the others have -1.
+quote exactly one item carries `tabIndex={0}`, every other carries `tabIndex={-1}`
+paint B blue
+expect 1 B blue
+
+> Tab enters the toolbar at that button, and one more Tab leaves it.
+quote a composite widget is **one tab stop**
+move f 19,15.5
+then move f 33,15.5
+set r1 "Tab: link, Italic, next"
+
+> The button with the 0 is removed. No button has the 0 now.
+quote removing that item leaves the whole group with no tab stop at all
+set r1 ""
+move f 5,15.5
+then dim B
+dim n2
+set n2 ""
+expect 2 A+C grey
+
+> Tab comes again. It finds no stop, so it jumps over the toolbar.
+quote no rendered item carries `tabIndex={0}`, so Tab skips the toolbar or list entirely, and nothing warns
+move f 33,15.5
+then paint A+C red
+set r1 "Tab: link, next. The toolbar is skipped"
+expect 2 A+C red
+
+> One fix: give the 0 to the next button when the active one goes.
+quote clamp the active index whenever the item list changes: move it to the next item
+paint A+C grey
+set r1 ""
+move f 5,15.5
+then paint C blue
+set n3 "0"
+expect 1 C blue
+
+> Now Tab stops in the toolbar again.
+quote move it to the next item
+move f 26,15.5
+set r1 "Tab: link, Link, and then on to next"
+set r2 "the toolbar has its one stop back"
+expect 1 C blue

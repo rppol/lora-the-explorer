@@ -587,6 +587,8 @@ public class SessionScaFixed {
 }
 ```
 
+<!-- clip one-login-covers-a-different-payment -->
+
 **Treating 1A as a hard decline.** A merchant's payment service mapped every decline to "card
 declined" and stopped. Customers whose issuer wanted SCA saw a failure instead of a challenge.
 Map 1A to an authentication state and run 3DS.

@@ -517,7 +517,7 @@ export function FilterBar({ regions }: { regions: Region[] }) {
 }
 ```
 
-Three details are load-bearing. `startTransition` keeps the *previous* dashboard on screen and interactive while the new one streams, instead of tearing it down to skeletons — the old numbers stay readable, dimmed by `aria-busy`, which is what makes a 600 ms round trip acceptable. `useOptimistic` keeps the checkbox in the state the user just put it in; without it the input snaps back for the duration of the request and the control feels broken. And `router.replace` rather than `push` for *rapid* changes: dragging a date range across twelve days should not put twelve entries in the history stack. The date picker uses `replace` while dragging and one `push` on commit, so back returns to the previous *chosen* range rather than the previous frame of a drag (§9.5 is what happens when it does not).
+Three details are load-bearing. `startTransition` keeps the *previous* dashboard on screen and interactive while the new one streams, instead of tearing it down to skeletons — the old numbers stay readable, dimmed by `aria-busy`, which is what makes a 600 ms round trip acceptable. `useOptimistic` keeps the checkbox in the state the user just put it in; without it the input snaps back for the duration of the request and the control feels broken. And a *rapid* change must not write history at all while it is in progress: the date picker keeps the dragged range in component state and calls `router.push` once on commit, so back returns to the previous *chosen* range. `replace` during the drag would overwrite that previous range before the push (§9.5 is what happens when it does not).
 
 Server-side, the page reads them and hands them down. In Next.js 16 `searchParams` is a Promise:
 
@@ -630,6 +630,8 @@ export function DashboardGrid({ role, marginData, cohortData }: Props) {
 ```
 
 The widget does not render. The data is in the page. `marginData` and `cohortData` were fetched by a server parent and passed as props to a Client Component, and **props crossing that boundary are serialised into the RSC payload whether the component renders them or not** — they are in the inline flight chunks in the HTML, readable with view-source by any of the 28,800 users without the finance role. The React DevTools props panel shows them too. This is the failure mode that makes RSC's serialisation rules a security topic rather than an ergonomics one, and the payload is the artefact to inspect ([Server Components and Server Functions](../server_components_and_server_functions/server_components_and_server_functions.md)).
+
+<!-- clip the-hidden-widget-still-ships-its-numbers -->
 
 ```tsx
 // FIX: the check is where the fetch is, and there is no fetch without it.
@@ -774,7 +776,7 @@ The measured p50 for a filter change here is **380 ms** to a fully repainted fas
 | Back and forward | correct by construction | needs a history integration nobody maintains |
 | Server render is a pure function of the URL | yes, so it is cacheable | no |
 | Cost per change | a round trip | a re-render |
-| Rapid changes | need `replace` while dragging, `push` on commit | free |
+| Rapid changes | need local state while dragging, one `push` on commit | free |
 
 The shareability requirement decided this before performance entered the conversation. It is also what makes §4.5's caching possible at all: a cache key needs a complete, stable description of the request, and the URL *is* one.
 
@@ -909,7 +911,9 @@ The finance variant of the revenue widget was given `cacheLife("hours")` during 
 
 ### 9.5 The date picker that pushed 43 history entries
 
-Dragging across a date range fired `router.push` on every `pointermove` that crossed a day boundary. A one-month drag produced 31 history entries and 31 server renders; the worst observed session logged **43 entries and 2.6 MB of RSC payload for one range selection**, and the back button became unusable — an analyst pressing it 43 times to leave the page. The fix was `replace` while the pointer is down and a single `push` on `pointerup`, plus a 120 ms debounce, taking one range selection to **one history entry and one render**.
+Dragging across a date range fired `router.push` on every `pointermove` that crossed a day boundary. A one-month drag produced 31 history entries and 31 server renders; the worst observed session logged **43 entries and 2.6 MB of RSC payload for one range selection**, and the back button became unusable — an analyst pressing it 43 times to leave the page. The fix was to keep the dragged range in component state while the pointer is down and call `push` once on `pointerup`, plus a 120 ms debounce, taking one range selection to **one history entry and one render**.
+
+<!-- clip each-day-dragged-adds-a-back-step -->
 
 ---
 

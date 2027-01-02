@@ -1,0 +1,90 @@
+# The shop goes bankrupt before it ships. Who pays the shoppers back?
+writer fintech-n3
+page fintech/psps_acquirers_issuers_and_networks/psps_acquirers_issuers_and_networks.md
+stage 36 30 10
+example 0 the empty amount or count at the start
+example 200 50 150 dollar amounts of this drawing: two orders of $100, and a reserve of $50
+U user 5,5 blue h=28 beside "" ""
+I bank 18,5 blue h=28 beside "" ""
+A bank 31,5 purple h=28 beside "" ""
+S storefront 18,17 purple h=28 beside "" ""
+ut text 5,2.2 "shoppers"
+it text 18,2.2 "card issuer"
+at text 31,2.2 "acquirer"
+sh text 21,17 left "shop"
+m cells 5,9.5 blue "$200" side=60 tall=22
+q cells 31,9.5 purple "$200" side=60 tall=22
+ql text 31,12.3 "own money"
+g text 18,22.5 ""
+m1 cells 5,9.5 blue hidden "$150" side=60 tall=22
+m2 cells 5,9.5 blue hidden "$50" side=44 tall=22
+rl text 31,22.5 ""
+s text 1.1,26 left ""
+l1 text 1.1,28.5 left "blue: money of the shoppers"
+
+> Shoppers pay $200 now for goods that the shop will send later.
+quote Merchant goes bankrupt before delivering goods
+move m 18,21.5
+then set g "goods: not sent yet"
+move g 18,24.3
+
+> The shop spends the money and goes bankrupt. Nothing was sent.
+quote Merchant goes bankrupt before delivering goods
+fail S
+set sh "bankrupt"
+set m[0] "$0"
+set g "spent"
+
+> The shoppers ask their card issuer for their money back.
+quote Down the chain as above
+send U I "dispute"
+
+> The issuer charges it back to the acquirer, and the shoppers get $200.
+quote Acquirer, through chargebacks it cannot pass down
+set l1 "blue: money of the shoppers, purple: of the acquirer"
+send I A "chargeback"
+then move q 18,9.5
+set ql ""
+then move q 5,9.5
+
+> The acquirer turns to the shop for $200. There is nothing to take.
+quote Acquirer, through chargebacks it cannot pass down
+send A S "$200?" red
+then set s "the acquirer loses $200"
+
+> Start again. The acquirer keeps $50 of the sale as a reserve.
+quote Merchant agreement and acquirer reserve
+math 150 + 50 = 200
+heal S purple
+set sh "shop"
+set s ""
+set g ""
+hide m
+move q 31,9.5
+set ql "own money"
+show m1+m2
+then move m1 18,21.5
+move m2 31,19.5
+then set g "goods: not sent yet"
+set rl "reserve"
+
+> The shop fails again. The shoppers dispute, and it is charged back.
+quote Merchant goes bankrupt before delivering goods
+fail S
+set sh "bankrupt"
+set m1[0] "$0"
+set g "spent"
+send U I "dispute"
+then send I A "chargeback"
+
+> The reserve pays $50 and the acquirer $150. Without reserve: $200.
+quote Merchant agreement and acquirer reserve
+math 200 - 50 = 150
+set q[0] "$150"
+set ql ""
+move q 18,9.5
+move m2 18,12
+set rl ""
+then move q 5,9.5
+move m2 5,12
+then set s "the acquirer loses $150 of the $200"

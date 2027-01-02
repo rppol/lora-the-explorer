@@ -635,6 +635,8 @@ explicitly, or move the body into its own function.
 A checkout service promised clients a 2-second p99. The inventory service it called created
 its own context with a fresh 30-second timeout, ignoring the inbound deadline.
 
+<!-- clip a-fresh-context-drops-the-callers-budget -->
+
 ```go
 // BROKEN -- inside the inventory service's handler
 func (h *Handler) Reserve(w http.ResponseWriter, r *http.Request) {
@@ -664,6 +666,8 @@ of it.
 ### Pitfall 3 — the context stored in a struct
 
 A generated API client cached the first request's context on the client object.
+
+<!-- clip a-saved-context-is-dead-for-later-calls -->
 
 ```go
 // BROKEN

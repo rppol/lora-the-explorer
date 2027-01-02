@@ -362,6 +362,8 @@ If you must deploy to a bucket by hand, **ordering recovers most of atomicity**:
 }
 ```
 
+<!-- clip the-new-page-lands-before-its-files -->
+
 **Preview deploys** apply the same machinery per branch: every push builds and publishes to its
 own immutable URL (`pr-482.preview.example.com`) with `X-Robots-Tag: noindex` and, if the app is
 not public, an access gate. The value is that review happens against the real artifact — real
@@ -397,6 +399,8 @@ evaluate on the server and inline the result; bootstrap from a cached payload in
 possible, render a skeleton of the *correct height* until flags resolve so at least CLS stays
 under 0.1. Never hide the whole page behind the flag fetch — that converts a flicker into 600 ms
 of blank screen, which is strictly worse for LCP.
+
+<!-- clip a-late-flag-swaps-the-hero-after-paint -->
 
 Two costs that get forgotten. **Bundle cost:** a flag that switches between two implementations
 ships both, so a flag guarding a 60 KB checkout rewrite costs every user 60 KB until the loser is

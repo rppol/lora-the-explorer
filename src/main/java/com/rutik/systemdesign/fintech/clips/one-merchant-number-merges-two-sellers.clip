@@ -1,0 +1,79 @@
+# Two acquirers, one merchant number. Whose money is it?
+writer fintech-n3
+page fintech/psps_acquirers_issuers_and_networks/psps_acquirers_issuers_and_networks.md
+stage 36 30 10
+example 0 the empty amount or count at the start
+example 120 75 the minor units of the page, 12_000 and 7_500, read as dollars
+E bank 4.9,6 blue h=28 beside "" ""
+W bank 4.9,17 blue h=28 hidden beside "" ""
+et text 4.9,2.8 "acquirer East"
+wt text 4.9,20.4 hidden "acquirer West"
+A storefront 31.5,6 purple h=28 beside "" ""
+B storefront 31.5,17 purple h=28 hidden beside "" ""
+at text 31.5,2.8 "seller one"
+bt text 31.5,20.4 hidden "seller two"
+r1 text 18,6 "row 4451"
+r2 text 18,17 ""
+t text 21.5,14.4 "balance: $0"
+u text 18,23.8 ""
+a cells 4.5,10 blue "$120" side=44 tall=22
+b cells 4.9,23 purple hidden "$75" side=44 tall=22
+s text 1.1,26 left ""
+q text 21.5,10 ""
+l1 text 1.1,28.5 left "blue: money of seller one"
+
+> Acquirer East sends $120 for merchant number 4451: seller one.
+quote new Funding("acq-east", "4451", 12_000)
+send E r1 "4451"
+then move a 15.6,9.5
+then set t "balance: $120"
+
+> The platform adds acquirer West. West gave 4451 to another seller.
+quote Both acquirers had issued the same number to different sellers.
+show W+B+b
+show wt+bt
+set l1 "blue: money of seller one, purple: of seller two"
+
+> West sends $75 for 4451. The table looks at the number only: same row.
+quote A platform added a second acquirer and kept its
+math 120 + 75 = 195
+send W q "4451"
+then move b 20.4,9.5
+then set t "balance: $195"
+
+> In this example the row is seller one's. All $195 goes there.
+quote The payout job merged the two sellers' balances.
+move a 29,10
+move b 34,10
+set t "balance: $0"
+then set s "seller one got $195, seller two got nothing"
+set bt "seller two: $0"
+
+> Start again. Key each row by the acquirer and the number.
+quote The fix keys every merchant identifier by the party that issued it.
+set s ""
+set bt "seller two"
+move a 4.5,10
+move b 4.9,23
+set r1 "East, 4451"
+set r2 "West, 4451"
+set t "balance: $0"
+set u "balance: $0"
+
+> Now the same number fills two rows: $120 and $75.
+quote payable.merge(f.merchant(), f.amountMinor(), Long::sum)
+quote assert payable.size() == 2
+send E r1 "4451"
+send W r2 "4451"
+then move a 18,9.5
+move b 18,20.5
+then set t "balance: $120"
+set u "balance: $75"
+
+> Each seller gets their own money. Before: one seller got all $195.
+quote two sellers paid as one
+move a 31.5,10
+move b 31.5,23.6
+set t "balance: $0"
+set u "balance: $0"
+set s "seller one $120, seller two $75"

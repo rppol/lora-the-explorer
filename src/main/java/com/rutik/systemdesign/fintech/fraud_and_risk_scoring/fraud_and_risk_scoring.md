@@ -666,6 +666,8 @@ The vendor score timed out during the vendor's incident, and the policy treated 
 "high risk". The merchant declined every payment for 40 minutes (illustrative). A missing input
 needs a degraded policy, decided in advance and tested.
 
+<!-- clip a-silent-vendor-declines-every-shopper -->
+
 ---
 
 ## 11. Technologies & Tools

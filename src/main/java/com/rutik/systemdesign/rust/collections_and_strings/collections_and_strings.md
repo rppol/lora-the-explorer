@@ -743,6 +743,8 @@ The cases below are illustrative. Their numbers show scale and do not come from 
 - **Lossy paths.** A backup tool converted every path with `to_string_lossy()` and later reopened
   the converted string. Files with non-UTF-8 names were replaced with U+FFFD and silently skipped.
 
+<!-- clip crafted-keys-walk-one-long-run -->
+
 ---
 
 ## 11. Technologies & Tools

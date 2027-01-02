@@ -1,0 +1,47 @@
+# Type tests that check nothing
+writer typescript-n1
+page typescript/testing_typed_code/testing_typed_code.md
+stage 3.6 3.4 100
+F cells 2.3,0.95 purple "wrong-assertion" side=160 tall=36 "a type test file"
+S cells 1.2,2.1 grey "strip-types" side=110 tall=36 "Vitest"
+C cells 3.4,2.1 grey "off" side=110 tall=36 "typecheck"
+R cells 2.3,3.1 grey "no-result" side=140 tall=36 "report"
+a value 1.2,2.65 gold hidden "empty call"
+x text 2.3,3.75 ""
+
+> This test file asserts a wrong type. By default typecheck is not enabled.
+quote Without `typecheck.enabled`
+expect 1 F purple
+
+> Vitest strips the types. What is left is a call that checks nothing.
+quote executes `expectTypeOf(...)` as a
+send F S "test" purple
+then show a
+set S[0] "stripped"
+paint S[0] gold
+
+> The call runs, asserts nothing, and the report is green.
+quote The suite reports green having tested
+then move a 2.3,2.55
+then hide a
+then set R[0] "passes"
+paint R[0] green
+set x "green, with nothing tested"
+
+> Start again with typecheck enabled: the checker reads the types.
+quote include: ["**/*.test-d.ts"],
+set x "before: green, nothing tested"
+set R[0] "no-result"
+paint R[0] grey
+set S[0] "strip-types"
+paint S[0] grey
+set C[0] "on"
+paint C[0] green
+then send F C "types" purple
+
+> The checker sees the wrong type, and the run goes red.
+quote and watching it
+send C R "error" red
+then set R[0] "fails"
+paint R[0] red
+set x "now a wrong type fails the run"

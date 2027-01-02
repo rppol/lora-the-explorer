@@ -469,6 +469,8 @@ Finally, choose the politeness level by consequence, not by urgency of feeling. 
 
 The ARIA Authoring Practices rule is that a composite widget is **one tab stop**. A toolbar with 14 buttons that are each a tab stop forces a keyboard user through 14 presses to reach the content after it; the same toolbar with a roving `tabindex` costs one. The mechanism is small: exactly one item carries `tabIndex={0}`, every other carries `tabIndex={-1}`, and arrow keys move both the index and DOM focus.
 
+<!-- clip the-removed-button-takes-the-only-tab-stop -->
+
 ```tsx
 export function useRovingFocus(count: number, orientation: "horizontal" | "vertical" = "horizontal") {
   const [active, setActive] = useState(0);

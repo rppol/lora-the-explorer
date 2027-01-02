@@ -1,0 +1,86 @@
+# Goroutines are cheap. Why did a file scan need thousands of threads?
+writer go-n3
+page go/goroutines_and_the_scheduler/goroutines_and_the_scheduler.md
+stage 3.6 34 10
+example 1 2 3 4 5 6 8 six threads drawn for the thousands of the page
+G cells 2.25,6 blue "g g g g g g" side=40 tall=30 "goroutines"
+tl text 0.65,14.4 left "OS threads"
+T cells 2.25,18 grey "T1 T2 _ _ _ _" side=46 tall=34
+D database 0.95,28 teal h=34 "files" ""
+N server 3.55,28 teal h=34 "network" ""
+m text 2.25,25 "2 threads"
+r text 0.65,31.4 left ""
+l1 text 0.65,33.2 left "teal: running. Purple: parked. Red: stuck in a file read"
+
+> Many goroutines share a few OS threads.
+quote Goroutines were cheap, so nobody bounded them
+paint T[0..1] teal
+expect 2 T teal
+
+> A network read parks only the goroutine. Its thread runs other work.
+quote regular-file reads are not on the netpoller
+send T[1] N "net read"
+then paint G[0] purple
+
+> A file read blocks the whole thread until the disk answers.
+quote so each concurrent read parks an M
+send T[0] D "file read"
+then paint T[0] red
+paint G[1] red
+expect 1 T red
+
+> The runtime starts a new thread, so the other goroutines can go on.
+quote `sysmon` spawns a fresh one to keep the P busy
+set T[2] "T3"
+paint T[2] teal
+set m "3 threads"
+
+> Each further read holds one more thread, and one more thread is made.
+quote each concurrent read parks an M
+send T[1] D ""
+then paint T[1] red
+paint G[2] red
+set T[3] "T4"
+paint T[3] teal
+send T[2] D ""
+then paint T[2] red
+paint G[3] red
+set T[4] "T5"
+paint T[4] teal
+send T[3] D ""
+then paint T[3] red
+paint G[4] red
+set T[5] "T6"
+paint T[5] teal
+set m "6 threads drawn"
+
+> Over 10,000 reads at once need more threads than Go allows: the program dies.
+quote More than 10,000 reads blocked at once
+set m "over 10,000 threads"
+set r "past 10,000 threads Go kills the program"
+quote runtime: program exceeds 10000-thread limit
+
+> Start again with a semaphore: at most 64 file reads at a time.
+quote sem := make(chan struct{}, 64) // 64 concurrent blocking reads
+paint T[0..1] teal
+paint T[2..5] grey
+set T[2..5] ""
+paint G[0..5] blue
+set m "2 threads"
+set r "64 slots (2 drawn)"
+send T[0] D ""
+then paint T[0] red
+paint G[0] red
+send T[1] D ""
+then paint T[1] red
+paint G[1] red
+set T[2] "T3"
+paint T[2] teal
+set m "3 threads"
+
+> The others wait as goroutines, which cost no thread. Threads fell to 71.
+quote threads 10,000+ → 71
+paint G[2..5] orange
+set m "71 threads"
+set r "orange: waiting for a slot"
+expect 4 G orange

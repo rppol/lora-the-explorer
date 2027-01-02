@@ -1,0 +1,83 @@
+# Cilium's agent restarts. Why do old calls still go through?
+writer technologies-n1
+page technologies/cilium/cilium.md
+stage 36 32 10
+D database 5,4 grey h=32
+dt text 5,6 "API server"
+G gear 18,4 purple h=32
+gt text 21,4 left "cilium-agent"
+r1 cells 9,14.5 grey "_" side=100 tall=26
+r2 cells 22,14.5 grey "_" side=100 tall=26
+mt text 15.5,18.6 "map in the kernel"
+C pod 4,19 blue h=32
+ct text 4,21.2 "caller"
+A pod 33,13 blue h=32
+at text 33,15.4 "pod A"
+B pod 33,22 teal hidden h=32
+bt text 33,24.4 hidden "pod B"
+q dot 4,16.2 gold hidden
+o text 18,27.5 ""
+l text 18,30 "gold dot: a packet. red: it finds no entry"
+example 1 2 the order of the two runs
+
+> The agent writes where pod A is into a map that the kernel holds.
+quote BPF maps and programs are **pinned**
+send D G "pod A" blue
+then send G r1 "write" purple
+then set r1[0] "pod A: here"
+
+> Each packet to A reads that map in the kernel. The agent is not on the way.
+quote existing, already-programmed flows
+show q
+then move q 9,16.9
+then move q 29,14.5
+then hide q
+expect 1 A blue
+
+> The agent restarts. The map stays, so a packet to A still gets through.
+quote keep forwarding through the kernel unaffected by an agent restart or crash
+fail G
+set gt "restarting"
+then move q 4,16.2
+then show q
+then move q 9,16.9
+then move q 29,14.5
+then hide q
+expect 1 A blue
+
+> Now pod B is scheduled. Nobody writes its entry into the map.
+quote scheduled during the gap
+show B+bt
+then send D G "pod B" teal lost
+set o "the news of B waits for the agent"
+
+> So a packet to B finds nothing in the map. B cannot be reached yet.
+quote won't be reflected in the BPF maps until the agent finishes re-syncing
+move q 4,16.2
+then show q
+then move q 22,16.9
+then paint q red
+then paint r2[0] red
+set r2[0] "no entry for B"
+
+> The agent returns, reads the API server again and writes B's entry.
+quote until the agent finishes re-syncing its view
+hide q
+heal G purple
+set gt "cilium-agent"
+set o ""
+then send D G "pod B" teal
+then send G r2 "write" purple
+then set r2[0] "pod B: here"
+then paint r2[0] grey
+
+> Now B gets packets. Old calls never stopped. Only new things waited.
+quote new pods took longer than expected to become
+paint q gold
+move q 4,16.2
+then show q
+then move q 22,16.9
+then move q 29,22
+then hide q
+set o "agent down: old entries work, new ones wait"
+expect 1 B teal

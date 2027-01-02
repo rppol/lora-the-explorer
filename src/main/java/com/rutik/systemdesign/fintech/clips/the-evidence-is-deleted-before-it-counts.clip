@@ -1,0 +1,73 @@
+# The shop keeps 90 days of data. Why can it never prove an old payment?
+writer fintech-n4
+page fintech/disputes_chargebacks_and_refunds/disputes_chargebacks_and_refunds.md
+stage 36 33 10
+example 2 two earlier payments of the same customer
+top text 18,2 "age of a payment, in days"
+K cells 29.3,8 green "_" side=72 tall=26
+B cells 13,8 grey "_" side=200 tall=26
+kt text 29.3,5 "data kept"
+bt text 13,5 ""
+m1 text 2.6,12 "365"
+m2 text 22.6,12 "120"
+m3 text 26.4,12 "90"
+m4 text 33.3,12 "today"
+p cells 27.8,15.5 blue "pay" side=34 tall=22
+q cells 31.8,15.5 blue "pay" side=34 tall=22
+d cells 27.8,19 green "data" side=34 tall=22
+e cells 31.8,19 green "data" side=34 tall=22
+x cells 33,15.5 red hidden "!" side=30 tall=26
+s text 1.1,24 left ""
+r text 1.1,27 left ""
+l1 text 1.1,31 left "green: device and IP data still stored"
+
+> A customer pays twice. The shop stores device and IP data for 90 days.
+quote stored only the last 90 days of device and IP data
+paint d[0]+e[0] green
+set s "the two payments are new: data is there"
+
+> Days pass. Each payment ages past 90 days, and its data is deleted.
+quote stored only the last 90 days of device and IP data
+set s ""
+move p 8,15.5
+move d 8,19
+move q 16,15.5
+move e 16,19
+then set d[0] "gone"
+set e[0] "gone"
+paint d[0]+e[0] red
+set l1 "green: data stored, red: data deleted"
+
+> Now the customer disputes a new payment as fraud.
+quote The merchant wanted to use CE3.0
+show x
+set s "!: the dispute, today"
+
+> Visa's CE3.0 needs two earlier payments, over 120 and at most 365 days old.
+quote Qualifying prior transactions must be more than 120 days before the dispute
+quote more than 120 and not more than 365 calendar days before the dispute
+paint B[0] gold
+set bt "counts as evidence"
+set s ""
+
+> Both payments sit in that range, but their data is gone. No proof.
+quote never existed
+send p B "?"
+send q B "?"
+set s "two payments, no data: nothing to show"
+
+> Go back. This time the shop keeps the data for 365 days.
+quote Retain device ID, IP, login and shipping address per transaction for at least 365
+set s ""
+paint B[0] green
+set bt "kept and counts"
+set d[0] "data"
+set e[0] "data"
+paint d[0]+e[0] green
+
+> The dispute comes, and two old payments still have their data to match.
+quote with a matching device ID or
+send p B "data" green
+send q B "data" green
+then set s "two old payments with data: evidence"
+set r "with 90 days there was none"

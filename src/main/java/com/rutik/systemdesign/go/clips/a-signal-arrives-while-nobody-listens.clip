@@ -1,0 +1,63 @@
+# A SIGHUP was sent. Why did the worker never reload?
+writer go-n2
+page go/time_io_and_stdlib_essentials/time_io_and_stdlib_essentials.md
+stage 3.6 34 10
+example 2 the second signal of this drawing
+O server 0.95,9 blue h=36 "OS signal" ""
+L gear 3.55,9 teal h=36 "reload loop" "waiting"
+ct text 2.25,22 "channel, no buffer"
+C cells 2.25,18 grey "_" side=70 tall=36
+n text 2.25,25.4 ""
+r text 0.65,28.4 left ""
+l1 text 0.65,30.6 left "teal: waiting. Orange: busy. Red: lost"
+
+> With no buffer, a signal passes only if the loop is waiting right now.
+quote A worker registered SIGHUP for config reload on an unbuffered channel
+send O L "SIGHUP"
+then paint L orange
+set L "reloading"
+
+> A second SIGHUP comes while the loop is still busy reloading.
+quote the reload loop was busy roughly 70% of
+send O C "SIGHUP 2"
+
+> Notify never waits. No receiver and no room, so the signal is thrown away.
+quote signal.Notify never blocks, so a signal arriving while nobody is
+paint C[0] red
+set C[0] "lost"
+expect 1 C red
+
+> The loop is free again and waits, but nothing is there. No reload happens.
+quote silently did nothing
+paint L teal
+set L "waiting"
+set C[0] ""
+paint C[0] grey
+set n "SIGHUP 2 was lost: old certificate stays"
+set r "on the page: 10 of 14 pods kept an expired one"
+quote applied to 4 of 14 pods, and the other 10 served an expired certificate
+
+> Start again with make(chan os.Signal, 1): one slot to wait in.
+quote sigs := make(chan os.Signal, 1)
+set ct "channel, buffer of 1"
+set C[0] ""
+paint C[0] grey
+set n ""
+set r ""
+paint L orange
+set L "reloading"
+then send O C "SIGHUP"
+then set C[0] "SIGHUP"
+paint C[0] gold
+
+> The loop finishes, takes the waiting signal and reloads.
+quote sigs := make(chan os.Signal, 1)
+paint L teal
+set L "waiting"
+then send C L "SIGHUP"
+set C[0] ""
+paint C[0] grey
+then paint L orange
+set L "reloading"
+set n "the signal was kept until the loop was ready"
+expect 1 L orange

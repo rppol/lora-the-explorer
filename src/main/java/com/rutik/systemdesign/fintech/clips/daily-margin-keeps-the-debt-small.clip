@@ -1,0 +1,90 @@
+# A member goes bust. Why is only one day of its loss left unpaid?
+writer fintech-n1
+page fintech/ccp_clearing_and_settlement/ccp_clearing_and_settlement.md
+stage 36 38 10
+example 10 20 30 40 a loss of $10 on each of four days, in this drawing
+math 10 * 4 = 40
+example 20 30 what B has received after two and three evenings
+example 0 1 2 3 4 the days of this drawing, and $0 unpaid at the start
+A user 5,5.6 blue h=28 beside "" ""
+C server 18,5.6 gold h=28 beside "" ""
+B user 31,5.6 purple h=28 beside "" ""
+at text 5,2.4 "A: loses"
+ct text 18,2.4 "CCP"
+bt text 31,2.4 "B: gains"
+d text 18,11 "day 0"
+gt text 31,9 "got: $0"
+k bar 18,17 red w=170 0 "not yet paid" "$0"
+m1 cells 5,25 blue hidden "$10" side=40 tall=20
+p1 cells 31,25 blue hidden "$10" side=40 tall=20
+s text 1.1,32 left ""
+l1 text 1.1,35 left "each day the price move costs A $10"
+
+> A bet on a price falls daily: A loses $10 a day to B. Nobody pays daily.
+quote members with losses pay, members with gains receive
+quote Daily VM keeps losses from piling up across days.
+set d "day 1"
+then fill k 0.25
+then set k "$10"
+then set d "day 2"
+then fill k 0.5
+then set k "$20"
+then set d "day 3"
+then fill k 0.75
+then set k "$30"
+then set d "day 4"
+then fill k 1
+then set k "$40"
+
+> A goes bust on day 4. The CCP still owes B, and has a $40 hole to fill.
+quote the CCP owes
+quote moves the change in value as VM
+fail A
+set at "A: bust"
+then send C B "owes $40"
+then set s "no daily margin: $40 unpaid"
+
+> Start again. Now the CCP takes VM each evening, from A, and passes it to B.
+quote Each day the CCP marks every open position to a settlement price
+heal A
+set at "A: loses"
+set s ""
+fill k 0
+then set k "$0"
+set d "day 1"
+then fill k 0.25
+then set k "$10"
+then send A C "$10"
+then send C B "$10"
+then set gt "got: $10"
+then fill k 0
+then set k "$0"
+
+> Day 2 and day 3 are the same: the loss appears and is paid that evening.
+quote Daily VM keeps losses from piling up across days.
+set d "day 2"
+then fill k 0.25
+then set k "$10"
+then send A C "$10"
+then send C B "$10"
+then set gt "got: $20"
+then fill k 0
+then set k "$0"
+then set d "day 3"
+then fill k 0.25
+then set k "$10"
+then send A C "$10"
+then send C B "$10"
+then set gt "got: $30"
+then fill k 0
+then set k "$0"
+
+> A goes bust on day 4. Only that day's $10 is unpaid. The rest is with B.
+quote Daily VM keeps losses from piling up across days.
+set d "day 4"
+then fill k 0.25
+then set k "$10"
+then fail A
+set at "A: bust"
+then send C B "owes $10"
+then set s "daily margin: $10 unpaid. Without it: $40"

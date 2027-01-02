@@ -875,6 +875,8 @@ for a payments API — you make `POST` idempotent rather than refusing to retry 
 
 A payments service constructed a client inside its call helper because it needed mutual TLS.
 
+<!-- clip a-new-client-for-each-call-uses-up-the-ports -->
+
 ```go
 // BROKEN
 func (s *Service) charge(ctx context.Context, body []byte) error {
@@ -898,8 +900,9 @@ func NewService(mtls *tls.Config) *Service {
 mutual-TLS handshakes per second. Mutual TLS with RSA-2048 client certificates costs roughly
 1.5 ms of CPU per handshake, so 1,400/s consumed about 2.1 CPU-seconds per wall-clock second
 — two full cores doing nothing but handshakes, on 4-core pods. p99 latency was 340 ms against
-a 60 ms budget. Then the sockets ran out: 1,400/s times 60 seconds of `TIME_WAIT` is 84,000
-sockets against 28,232 ephemeral ports, and the service began returning
+a 60 ms budget. Then the sockets ran out: each dropped `Transport` kept its connection open,
+because a zero `IdleConnTimeout` never closes it, until the server did after 60 seconds idle.
+1,400/s times 60 seconds is 84,000 sockets against 28,232 ephemeral ports, and the service began returning
 `dial tcp: cannot assign requested address` for 20 to 40 seconds at a time. Three lines of
 change took p99 to 58 ms and handshake rate to under 5/second.
 

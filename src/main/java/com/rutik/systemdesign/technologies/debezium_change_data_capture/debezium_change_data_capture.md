@@ -1643,6 +1643,8 @@ The split is worth internalising because it predicts the triage path. A "where d
 
 **Cause.** `ExtractNewRecordState` was configured with `delete.tombstone.handling.mode: drop` — copied from a blog post about an append-only sink. `drop` makes the delete event **disappear entirely**. There is no error and no metric; the delete simply never reaches the sink.
 
+<!-- clip the-delete-is-dropped-on-the-way -->
+
 **Fix.** Choose the mode for the sink you have: **`tombstone`** (the default) for a compacted topic or a sink that understands null-as-delete; **`rewrite`** for a soft-delete flag, which adds `__deleted: "true"` and the `before` values; **`rewrite-with-tombstone`** for both. Remember the connector-level `tombstones.on.delete` (default `true`) must also be on, or the SMT has no tombstone to work with. And note that `drop.tombstones` and `delete.handling.mode` were **removed `[3.2.0.Beta1]`** (DBZ-6068) — a runbook naming either is describing a version you are not running.
 
 **The alert.** A periodic row-count reconciliation between source and sink. Absolute equality is unrealistic under lag; a persistent and growing gap is the signal.

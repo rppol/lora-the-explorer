@@ -1,0 +1,85 @@
+# An expired exchange rate is accepted. Whose clock did the server trust?
+writer fintech-n6
+page fintech/treasury_liquidity_and_fx_operations/treasury_liquidity_and_fx_operations.md
+stage 36 38 10
+example 10000 the dollars of this drawing, the amount the code of the page uses for the loss
+math 0.917764 * 10000 = 9177.64
+math 0.906751 * 10000 = 9067.51
+math 9177.64 - 9067.51 = 110.13
+example 15 00 10 30 the clock times of the code of the page, and of this drawing
+P device-mobile 5,5 blue h=30 beside "" ""
+pt text 5,1.6 "modified app"
+S server 24,5 blue h=30 beside "" ""
+st text 24,1.6 "FX server"
+ck text 32,5 "15:00:00"
+ckt text 32,2.6 "its clock"
+ex text 26,9 "expiry 15:00:30"
+rate text 24,11.6 "market: 0.917764"
+q value 24,5 gold hidden "0.917764"
+m value 8,14 orange hidden "I say 15:00:10"
+pay cells 12,21 grey "_" side=128 tall=24
+payt text 12,18.4 "you get"
+mk cells 27,21 grey "_" side=128 tall=24
+mkt text 27,18.4 "worth today"
+s text 1.1,27 left ""
+s2 text 1.1,29.6 left ""
+l1 text 1.1,33 left "in this example: 10,000 USD converted to EUR"
+
+> The server offers a rate: 0.917764 EUR per dollar, good until 15:00:30.
+quote new Quote(new BigDecimal("0.917764"), Instant.parse("2026-11-06T15:00:30Z"))
+show q
+then move q 5,9
+expect 1 q gold
+
+> 20 minutes later the market rate has fallen by 1.2%, to 0.906751.
+quote The currency has moved 1.2%.
+set ck "15:20:00"
+set rate "market: 0.906751"
+paint rate red
+expect 1 q gold
+
+> The app sends "accept" and its own time, an old one: 15:00:10.
+quote A modified client sends an old timestamp and accepts a quote 19 minutes and 30 seconds after
+show m
+then move m 14.4,9
+expect 1 m orange
+
+> The server compares that time with the expiry. 15:00:10 is earlier: accepted.
+quote return clientSaysNow.isBefore(q.expiresAt());        // trusts the client clock
+paint m red
+set s "app time 15:00:10 is before 15:00:30: yes"
+expect 1 m red
+
+> It trades at the old rate: EUR 9,177.64 for 10,000 USD. Today that buys less.
+quote lossPer10k = q.rate().subtract(market).multiply(new BigDecimal("10000"))
+set s ""
+set pay[0] "EUR 9,177.64"
+paint pay[0] gold
+set mk[0] "EUR 9,067.51"
+paint mk[0] grey
+then set s "server loses EUR 110.13 per 10,000 USD"
+expect 1 pay gold
+
+> Start again. The app's time is ignored. The server reads its own clock.
+quote The fix reads the server clock
+hide m
+set s ""
+set pay[0] ""
+paint pay[0] grey
+set mk[0] ""
+move m 8,14
+set m "accept"
+paint m blue
+then show m
+then move m 14.4,9
+expect 1 m blue
+
+> Its clock says 15:20:00, past 15:00:30. The old quote is refused.
+quote return serverClock.instant().isBefore(q.expiresAt());
+math 20 * 60 - 30 = 1170
+paint ck red
+paint ex red
+then paint m red
+set s "refused: 19 min 30 s after expiry"
+set s2 "before: accepted, server lost EUR 110.13"
+expect 1 m red

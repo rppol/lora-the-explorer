@@ -642,6 +642,8 @@ public class QuoteExpiry {
 }
 ```
 
+<!-- clip the-old-quote-still-trades -->
+
 ### 10.2 Converting with `double`
 
 A conversion service multiplies amounts as `double` and casts to `long`. The binary error
@@ -702,6 +704,8 @@ date.
 A hedging job buys every currency customers buy and sells every currency they sell, trade by
 trade, even though flows in opposite directions cancel within the hour. Spread costs double.
 Net first, and hedge the net position against a threshold and a time limit.
+
+<!-- clip opposite-trades-cancel-before-the-hedge -->
 
 ---
 

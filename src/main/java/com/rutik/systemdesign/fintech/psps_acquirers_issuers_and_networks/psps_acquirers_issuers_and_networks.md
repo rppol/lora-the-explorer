@@ -342,6 +342,8 @@ The issuer's duties to the consumer come from law (Reg E and Reg Z in the US). T
 mechanics that move the loss to the acquirer are in
 [Disputes, chargebacks and refunds](../disputes_chargebacks_and_refunds/disputes_chargebacks_and_refunds.md).
 
+<!-- clip chargebacks-climb-when-the-shop-folds -->
+
 ### 6.3 Identifiers and their scope
 
 | Identifier | Issued by | Unique within | Used for |
@@ -445,6 +447,8 @@ the acquirer or the PSP that funds you.
 merchant table keyed by MID. Both acquirers had issued the same number to different sellers. The
 payout job merged the two sellers' balances. The pattern below is illustrative.
 
+<!-- clip one-merchant-number-merges-two-sellers -->
+
 ```java
 // BROKEN
 import java.util.HashMap;
@@ -507,6 +511,8 @@ onto each transaction.
 **Paying sellers before funding.** A platform paid sellers on capture day. Card funding arrived
 later, net of fees and disputes. The difference was an unplanned loan to every seller, and a
 seller that left with a negative balance was a loss.
+
+<!-- clip sellers-are-paid-before-the-card-money-arrives -->
 
 **Treating a webhook from the PSP as the settlement.** The PSP event says what the PSP recorded.
 The acquirer funding file says what was paid, net of fees. The bank statement says what cash

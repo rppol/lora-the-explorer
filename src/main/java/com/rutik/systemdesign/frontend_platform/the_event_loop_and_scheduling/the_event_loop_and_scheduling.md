@@ -555,6 +555,8 @@ clock minutes behind: intensive throttling had reduced the interval to once per 
 tick, plus a resync on `visibilitychange` — the interval became a repaint trigger rather than
 the source of truth.
 
+<!-- clip a-tick-counter-falls-behind-in-a-hidden-tab -->
+
 ---
 
 ## 8. Tradeoffs

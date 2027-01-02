@@ -289,6 +289,8 @@ All three columns are true for an untouched chain. An edit that leaves the old h
 `row_ok`. A missing interior row breaks sequence and link checks at the next row. To find a
 missing tail, compare a trusted checkpoint's position and hash against the row at that position.
 
+<!-- clip the-cut-off-tail-passes-the-chain-check -->
+
 ### 6.2 Anchoring
 
 The chain head (`pos`, `hash`) is published on a schedule (hourly is a common assumption) to a
@@ -653,6 +655,8 @@ public class CanonicalHash {
 The hash is only useful if the writer and every later checker build the same bytes. Fix the
 field order, the time zone (UTC), the timestamp format, the number format and the charset, and
 store the canonical-form version with the row.
+
+<!-- clip same-row-two-different-hashes -->
 
 ### 10.3 The SAR clock started at the wrong event
 

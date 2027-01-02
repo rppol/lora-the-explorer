@@ -1,0 +1,57 @@
+# The repository rule is written. Why can any repo get the token?
+writer technologies-n3
+page technologies/hashicorp_vault/workload_identity_and_the_end_of_stored_secrets.md
+stage 36 37 10
+vt text 18,2 "Vault role deploy-prod"
+k1 cells 7,10 green "issuer" side=76 tall=28
+k2 cells 18,10 green "audience" side=76 tall=28
+k3 cells 29,10 grey "_" side=76 tall=28
+n text 29,5 "not checked"
+m text 26.5,6.8 "claim_mappings: repository"
+A server 7,22 blue h=34
+at text 7,25 "our repo"
+B server 29,22 red hidden h=34
+bt text 29,25 hidden "a stranger's repo"
+o text 18,30 ""
+p text 18,33 ""
+
+> The role checks the issuer and the audience. The repository is only copied.
+quote `bound_issuer` and `bound_audiences` correct
+quote condition lives in `claim_mappings` instead of `bound_claims`
+
+> Our job shows its token from GitHub. Both checks pass and it gets a Vault token.
+quote `token.actions.githubusercontent.com`
+send A k1 "JWT" blue
+then send k1 A "token" green
+
+> A stranger's job asks for the same audience. Any repo on GitHub may do that.
+quote any GitHub Actions job anywhere that requests the matching audience
+show B+bt
+then send B k3 "JWT" red
+
+> Issuer right, audience right. Its repository is noted as metadata, not tested.
+quote the security
+quote condition lives in `claim_mappings`
+paint m red
+
+> So Vault hands the stranger a deploy-prod token.
+quote holding a `deploy-prod` token it never
+send k3 B "token" red
+then set o "a stranger holds deploy-prod"
+
+> Fix: move the repository into bound_claims. It becomes a third check.
+quote Fix: `bound_claims` on `repository` and `ref` at
+set o ""
+set m "bound_claims: repository"
+paint m green
+set n "checked"
+then set k3[0] "repo"
+then paint k3 green
+
+> Now the stranger's token fails that check and gets nothing.
+quote `bound_claims` on `repository`
+send B k3 "JWT" red
+then paint k3 red
+then send k3 B "denied" red
+then set o "copied is not checked"
+set p "a condition belongs in bound_claims"

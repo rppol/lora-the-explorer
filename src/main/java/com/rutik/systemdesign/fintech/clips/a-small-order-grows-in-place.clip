@@ -1,0 +1,73 @@
+# A replace can make an order bigger. Why must it lose its place in the queue?
+writer fintech-n5
+page fintech/order_books_and_matching_engines/order_books_and_matching_engines.md
+stage 36 34 10
+example 1 100 50 30 20 order sizes of this drawing
+math 50 + 30 + 20 = 100
+math 50 + 30 = 80
+example 0 nothing is left of an order
+ft text 4,3 "front"
+bk text 31,3 "back"
+T value 6,7 gold "T holds 1"
+A value 16,7 blue hidden "Ann: 50"
+B value 26,7 blue hidden "Ben: 30"
+in value 6,20 purple hidden "sell 100"
+s text 1.1,25 left ""
+s2 text 1.1,27.4 left ""
+l1 text 1.1,30 left "lots still waiting to buy, front trades first"
+l2 text 1.1,32.4 left "gold: trader T, blue: others, purple: incoming sell"
+
+> Trader T posts 1 lot early, just to hold the front place.
+quote Traders posted one lot early
+set s "T holds the first place with 1 lot"
+expect 1 T gold
+
+> Ann and Ben join later with real size. They stand behind T.
+quote then replaced it to a large size when the price became interesting
+set s ""
+show A
+then show B
+expect 2 A+B blue
+
+> The price gets good. T replaces 1 lot with 100, and this venue keeps the place.
+quote A venue let a replace that increased size keep the order's place in the queue.
+set T "T: 100"
+then set s "100 lots, still first"
+expect 1 T gold "T: 100"
+
+> A sell of 100 arrives. T takes all of it. Ann and Ben get nothing.
+quote replaced it to a large size when the price became interesting
+set s ""
+show in
+then move in 6,11
+then hide in
+set T "T: 0"
+then set s "T got 100, Ann 0, Ben 0"
+expect 2 A+B blue
+
+> Start again. The fix: a size increase is a new order, so T goes to the back.
+quote a size increase or a price change is a new order with new priority
+set s ""
+set T "T holds 1"
+move in 6,20
+then set T "T: 100"
+then move T 16,12
+move A 6,7
+then move B 16,7
+then move T 26,7
+expect 1 T gold "T: 100"
+
+> The same sell of 100: Ann gets 50, Ben 30, and T only the last 20.
+quote A size decrease keeps priority.
+show in
+then move in 6,11
+set in "sell 50"
+set A "Ann: 0"
+then move in 16,11
+set in "sell 20"
+set B "Ben: 0"
+then move in 26,11
+then hide in
+set T "T: 80"
+then set s "got: Ann 50, Ben 30, T 20. Before: T got 100"
+expect 1 T gold "T: 80"

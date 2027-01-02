@@ -1,0 +1,95 @@
+# The exchange must show reserves for what it owes. How can it owe less?
+writer fintech-n4
+page fintech/crypto_custody_and_onchain_operations/crypto_custody_and_onchain_operations.md
+stage 36 36 10
+example -60 the balance of the fake account
+example 0 an empty slot of the tree
+example 70 30 75 60 120 the balances and the reserves of this drawing, in coins
+T cells 18,5 grey "?" side=80 tall=26
+L cells 9,12 grey "?" side=70 tall=26
+R cells 27,12 grey "?" side=70 tall=26
+a cells 4.5,19 blue "70" side=60 tall=26
+b cells 13.5,19 blue "30" side=60 tall=26
+c cells 22.5,19 blue "75" side=60 tall=26
+g cells 31.5,19 grey "0" side=60 tall=26
+link a L plain
+link b L plain
+link c R plain
+link g R plain
+link L T plain
+link R T plain
+tt text 18,2 "total owed"
+an text 4.5,22 "Alice"
+bn text 13.5,22 "Bob"
+cn text 22.5,22 "Carol"
+gn text 31.5,22 "empty"
+rt text 29,2 "reserves"
+r cells 29,5 gold "120" side=60 tall=26
+s text 1.1,26 left ""
+u text 1.1,28.5 left ""
+l1 text 1.1,33 left "a sum tree: each box adds the two below it"
+
+> An exchange owes three customers. Their balances are added up a tree.
+quote A Merkle sum tree over customer net balances per asset.
+send a L
+send b L
+send c R
+then set L[0] "100"
+set R[0] "75"
+then send L T
+send R T
+then set T[0] "175"
+math 70 + 30 = 100
+math 100 + 75 = 175
+
+> It owes 175 coins but holds only 120. The proof would show it is short.
+quote Proof that the custodian controls on-chain addresses holding at least that
+math 175 - 120 = 55
+paint T[0] orange
+set s "short by 55"
+
+> So it adds a fake account with a balance of -60.
+quote An exchange that inserts a fake account with a large negative
+set s ""
+set g[0] "-60"
+set gn "fake"
+paint g[0] red
+set l1 "red: a fake account"
+
+> The sums shrink to 115. Now reserves of 120 seem to cover everything.
+quote balance lowers the total it must back with reserves
+math 75 - 60 = 15
+math 100 + 15 = 115
+send g R
+then set R[0] "15"
+then send R T
+then set T[0] "115"
+paint T[0] green
+set s "reserves 120, total 115: looks solvent"
+
+> Bob checks his path: 30 + 70 + 15 is 115. Every number he sees is positive.
+quote can check that their balance is in the tree and the tree total is the published
+math 30 + 70 + 15 = 115
+set s ""
+send b L
+then send L T
+then send R T
+then set u "Bob: 30 + 70 + 15 = 115, included"
+paint b[0] green
+
+> One fix: refuse any negative balance. The fake account is thrown out.
+quote builds a sum tree, rejects negative leaves
+set u ""
+paint b[0] blue
+set g[0] "0"
+set gn "refused"
+send g R
+then set R[0] "75"
+then send R T
+then set T[0] "175"
+paint T[0] orange
+
+> The true total, 175, is back. Reserves of 120 are 55 short, and it shows.
+quote The non-negative check matters.
+math 175 - 120 = 55
+set s "owes 175, holds 120: short by 55"

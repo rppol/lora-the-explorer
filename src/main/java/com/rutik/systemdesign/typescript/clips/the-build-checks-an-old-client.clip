@@ -1,0 +1,55 @@
+# A cached Prisma client passes an old type check
+writer typescript-n1
+page typescript/typescript_for_node_and_backend_services/typescript_for_node_and_backend_services.md
+stage 3.6 4 100
+D cells 1.2,1.1 blue "legacy_ref" side=110 tall=36 "database column"
+S cells 3.4,1.1 blue "legacy_ref" side=110 tall=36 "schema file"
+G cells 3.4,2.2 blue "legacy_ref" side=110 tall=36 "client in CI cache"
+T cells 1.2,2.2 grey "waiting" side=110 tall=36 "type check"
+C cells 1.2,3.15 gold "inv.legacy_ref" side=120 tall=36 "your code"
+x text 2.3,3.7 ""
+y text 2.3,4.1 ""
+
+> Database, schema file and generated client all know legacy_ref.
+quote A `DROP COLUMN legacy_ref` shipped on a Tuesday
+expect 3 D+S+G blue "legacy_ref"
+
+> A migration drops the column. The author regenerates the client only locally.
+quote the Prisma client was regenerated locally by
+set D[0] "dropped"
+paint D[0] red
+then set S[0] "removed"
+paint S[0] grey
+
+> CI reuses the cached client, 6 days old. The type check passes.
+quote reused a client generated 6 days earlier
+send C T "reads" gold
+send G T "types" blue
+then set T[0] "passes"
+paint T[0] green
+set x "client is 6 days old"
+
+> Production asks for the column. The database has none: Prisma reports P2022.
+quote failed with error `P2022`
+send G D "SELECT" purple
+then send D G "no column" red
+then paint G[0] red
+set y "the column does not exist"
+
+> Start again. This time CI generates the client after the migration.
+quote Run generation inside the CI job that applies migrations
+set x "before: check passed, production failed"
+set y ""
+set T[0] "waiting"
+paint T[0] grey
+then send S G "generate" purple
+then set G[0] "removed"
+paint G[0] grey
+
+> The code still reads legacy_ref, so now the build fails, not production.
+quote Run generation inside the CI job that applies migrations
+send C T "reads" gold
+send G T "types" blue
+then set T[0] "fails"
+paint T[0] red
+set y "caught in CI"

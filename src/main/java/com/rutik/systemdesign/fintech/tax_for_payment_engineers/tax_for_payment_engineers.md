@@ -422,7 +422,8 @@ portal states:
 
 - An EU-wide threshold of EUR 10,000 applies, counted without VAT over the current and the
   preceding calendar year. It covers telecommunications, broadcasting and electronic services, and
-  intra-EU distance sales of goods.
+  intra-EU distance sales of goods. From 2027-01-01 (Directive (EU) 2025/516), goods sales count
+  only when the goods leave from the supplier's own Member State.
 - A supplier established in only one Member State applies the VAT rules of that Member State to
   these sales while their total is at most the threshold in each of the two years. The supplier can
   opt for the customer's Member State instead, and the option binds it for two calendar years.
@@ -432,6 +433,8 @@ portal states:
   domestic VAT return.
 - The Import One Stop Shop (IOSS) covers distance sales of low-value goods imported into the EU in
   consignments not exceeding EUR 150.
+
+<!-- clip one-sale-moves-the-vat-abroad -->
 
 For a B2B sale of services to a business in another Member State, the general rule is the reverse
 charge: the supplier issues an invoice without VAT and the customer accounts for the VAT. The
@@ -603,6 +606,8 @@ A billing system refunded tax by multiplying the refund amount by the rate on th
 After a rate increase, refunds returned more tax than the customer had paid. The incident is
 illustrative.
 
+<!-- clip a-refund-at-the-new-rate-returns-too-much -->
+
 ```java
 // BROKEN
 import java.math.BigDecimal;
@@ -773,7 +778,8 @@ not only aggregated balances.
 **Short:** VAT is due in the customer's Member State when the seller opts for destination VAT or cannot use the EU-wide EUR 10,000 threshold.
 
 The rules changed on 2021-07-01. The threshold covers telecommunications, broadcasting and
-electronic services, and intra-EU distance sales of goods. A seller established in only one Member
+electronic services, and intra-EU distance sales of goods. From 2027-01-01 goods sales count only
+when dispatched from the seller's own Member State. A seller established in only one Member
 State uses its home VAT rules below it, unless it opts for destination VAT. The seller can declare
 destination VAT through the One Stop Shop instead of registering in each country. The system needs
 the customer's location evidence, the seller's running EU cross-border total and its choice, and the

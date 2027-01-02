@@ -1,0 +1,55 @@
+# The form had a leave warning: why did a link still lose it?
+writer react-n1
+page react/forms_and_validation/forms_and_validation.md
+stage 36 34 10
+bx text 1.1,1.7 left "one browser tab, one single-page app"
+F cells 10,7 blue "draft" side=130 tall=34
+Ft text 10,3.8 "form page"
+G cells 27,7 grey hidden "settings" side=110 tall=34
+R gear 10,17.5 grey h=34
+Rt text 16,17.5 left ""
+D cells 10,25 gold "guard" side=140 tall=30
+Dt text 10,28.3 "beforeunload, at the tab door"
+Q cells 31,25 grey hidden "close" side=60 tall=26
+r1 text 1.1,31 left ""
+lg text 1.1,33 left "gold: a guard, red: stopped here"
+example 1 2 the run of the drawing
+
+> A form is half filled. A beforeunload guard stands at the door of the tab.
+quote Unsaved-changes guards come in two flavours
+paint D gold
+
+> Close the tab: the page would unload, so the guard stops it and asks you.
+quote Full-page unload: the browser shows its own generic message
+show Q
+then move Q 21,25
+then set r1 "tab close: stopped, the browser asks"
+
+> Now click a nav link. The app swaps the page inside the tab: no unload.
+quote Clicking a nav link inside a single-page application does not unload anything
+hide Q
+set r1 ""
+then set Rt "router: new route"
+send F R "link"
+then show G
+then hide F
+set Ft ""
+set r1 "the form is gone, the guard never ran"
+expect 1 G grey
+
+> Start again. A second guard sits at the router: a blocker.
+quote In-app navigation: the router never unloads the page, so beforeunload never fires.
+hide G
+show F
+set Ft "form page"
+set r1 ""
+set Rt "router + blocker"
+paint R gold
+
+> Now the link stops at the router, and the typed text stays.
+quote const blocker = useBlocker(form.formState.isDirty);
+send F R "link"
+then paint R red
+then send R F "stay?" red
+set r1 "two kinds of leaving need two guards"
+expect 1 F blue

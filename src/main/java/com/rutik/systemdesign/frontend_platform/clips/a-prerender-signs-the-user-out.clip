@@ -1,0 +1,48 @@
+# A prerender rule that runs the logout link
+writer frontend_platform-n2
+page frontend_platform/web_performance_and_core_web_vitals/web_performance_and_core_web_vitals.md
+stage 3.6 3.4 100
+U user 0.95,1.2 blue h=34 "you" "signed in"
+L cells 2.3,0.95 grey "Logout" side=80 tall=34
+M cells 2.3,1.85 grey "Shoes" side=80 tall=34
+S server 3.65,1.2 grey h=36 "server" ""
+k value 3.65,2.3 green "session"
+x text 2.3,2.9 ""
+y text 2.3,3.3 ""
+
+> A rule says: prerender every link of this site when the pointer rests on it.
+quote "where": { "and": [
+set x "rule: prerender /*, moderate"
+
+> Your pointer rests on Logout for 200 ms. You do not click.
+quote 200ms pointer hover
+send U L "hover" purple
+then paint L[0] purple
+
+> Chrome fetches and renders /logout in the background.
+quote or fully renders (`prerender`) them in the background
+send L S "GET" purple
+
+> The GET runs on the server, and it ends your session.
+quote A `GET` with a side effect runs during the prerender.
+hide k
+paint S red
+set x "session ended, with no click"
+set U "signed out"
+
+> You click Shoes, and you get the sign-in page.
+quote A `GET` with a side effect runs during the prerender.
+send U M "click" blue
+then send M S "GET" blue
+then send S M "sign in" red
+
+> Fix: exclude /logout in the rule. A rest on it now sends nothing.
+quote { "not": { "href_matches": "/logout" } }
+set x "before: signed out by a hover"
+set y "rule: /*, but not /logout"
+paint S grey
+show k
+set U "signed in"
+send U L "hover" purple
+then set L[0] "Logout"
+paint L[0] green

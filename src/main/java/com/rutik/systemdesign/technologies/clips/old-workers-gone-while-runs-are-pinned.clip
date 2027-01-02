@@ -1,0 +1,59 @@
+# Free workers, waiting task. Why does this run stop moving?
+writer technologies-n3
+page technologies/temporal_durable_execution/versioning_and_safe_deploys.md
+stage 36 36 10
+a1 cells 5,4 orange "run_1" side=60 tall=24
+a2 cells 12,4 orange "run_2" side=60 tall=24
+zt text 8.5,7 "asleep, pinned to v1"
+A gear 30,5.5 grey h=30
+at text 30,1.4 "autoscaler"
+W1 server 7,17 orange h=36
+w1t text 7,12.5 "v1 workers"
+W2 server 29,17 blue h=36
+w2t text 29,12.5 "v2 workers"
+q cells 18,27 grey "_" side=80 tall=28
+qt text 18,30 "task queue of v1"
+t cells 18,12 orange hidden "task" side=60 tall=24
+o text 18,33 ""
+p text 18,35 ""
+example 0 1 2 the versions and runs of this drawing, and no replica
+
+> Version 2 takes new runs. 2 old runs stay pinned to version 1, and sleep.
+quote A handful of pinned executions
+expect 2 a1+a2 orange
+
+> The queue of v1 is empty, so the autoscaler removes the v1 workers.
+quote An autoscaler keyed purely on task-queue backlog depth
+send q A "empty" grey
+then send A W1 "scale to 0" red
+then fail W1
+set w1t "v1: 0 replicas"
+
+> Later a timer wakes run 1. Its task goes into the queue of v1.
+quote had tasks queue silently with no poller to serve them
+paint a1 gold
+set zt "run 1 wakes"
+then show t from a1
+then move t 18,27
+
+> The v2 workers are free, but a pinned run may not move to them.
+quote no poller to serve them
+send q W2 "task" red lost
+
+> The task waits. Nothing fails and no alert fires.
+quote nothing failed,
+set o "no error, no alert: run 1 has stopped"
+paint t red
+
+> Fix: keep the v1 workers until the status of v1 reads Drained.
+quote until its `DrainageStatus` reads Drained
+set o ""
+heal W1 orange
+set w1t "v1 workers, back"
+then paint t orange
+move t 7,17
+then hide t
+then paint a1 green
+set zt "run 1 goes on"
+set o "empty queue is not the same as drained"
+set p "scale v1 to 0 only when it reads Drained"

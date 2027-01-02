@@ -1,0 +1,69 @@
+# You fetched it on hover: why is it fetched again on click?
+writer react-n1
+page react/server_state_and_data_fetching/server_state_and_data_fetching.md
+stage 36 33 10
+L cells 6,4 blue "order" side=70 tall=24
+Lt text 6,7 "link"
+S server 31,13 h=40
+Sn text 31,17.2 "server"
+C cells 18,13 grey "_" side=100 tall=26
+Ct text 6,13 "cache"
+F text 1.1,16.3 left ""
+P cells 18,21 grey hidden "page" side=100 tall=26
+Pt text 6,21 ""
+n text 1.1,25.5 left "requests: 0"
+r1 text 1.1,27.5 left ""
+lg text 1.1,31 left "green: fresh, orange: stale (old)"
+example 0 1 2 30 the count of requests and a fresh time in seconds
+
+> The pointer rests on a link, so the app fetches the order before the click.
+quote Hover is a 200-400 ms head start
+paint L[0] gold
+send L S "prefetch"
+then set n "requests: 1"
+send S C "data"
+then set C[0] "order"
+set F "stale at once: staleTime is 0"
+paint C[0] orange
+expect 1 C orange
+
+> You click. The page opens and shows the cached order at once.
+quote the component refetches the prefetched entry at once
+paint L[0] blue
+show P
+set Pt "page"
+then send C P "cached"
+then set P[0] "order"
+
+> But the entry is stale, so the page asks the server for it a second time.
+quote a prefetch's `staleTime` does not carry over, so with the default 0 the component refetches the prefetched entry at once
+send P S "again" red
+then set n "requests: 2"
+set r1 "one hover and one click: 2 requests"
+
+> Start again. Now the page's own query trusts the data for 30 seconds.
+quote Set `staleTime` on the query that mounts
+quote staleTime: 30_000,
+hide P
+set Pt "staleTime: 30 s"
+set C[0] ""
+paint C[0] grey
+set F ""
+set n "requests: 0"
+set r1 ""
+then send L S "prefetch"
+then set n "requests: 1"
+send S C "data"
+then set C[0] "order"
+set F "fresh for 30 s"
+paint C[0] green
+expect 1 C green
+
+> On the click the data is still fresh, so the page takes it and asks nobody.
+quote Set `staleTime` on the query that mounts, not only on the prefetch
+show P
+then send C P "cached"
+then set P[0] "order"
+paint P[0] green
+set r1 "one hover and one click: 1 request"
+expect 1 C green

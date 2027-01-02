@@ -1,0 +1,78 @@
+# Two copies of an engine get the same input. Why do their outputs differ?
+writer fintech-n4
+page fintech/exchange_architecture_and_determinism/exchange_architecture_and_determinism.md
+stage 36 34 10
+example 1 2 7 8 session ids and output message numbers of this drawing
+G gear 18,4 purple h=28 beside "" ""
+gt text 18,1.2 "input: gateway lost"
+A server 8,10 blue h=28 beside "" ""
+B server 28,10 blue h=28 beside "" ""
+at text 8,13 "primary"
+bt text 28,13 "replica"
+am text 1.1,16 left "order in its map"
+a1 cells 5.5,19 blue "S1" side=40 tall=22
+a2 cells 10.5,19 gold "S2" side=40 tall=22
+b1 cells 25.5,19 gold "S2" side=40 tall=22
+b2 cells 30.5,19 blue "S1" side=40 tall=22
+OA cells 8,25 grey "_ _" side=44 tall=26
+OB cells 28,25 grey "_ _" side=44 tall=26
+n7 text 18,25 ""
+x1 cells 5.5,19 blue hidden "S1" side=40 tall=22
+x2 cells 10.5,19 gold hidden "S2" side=40 tall=22
+y1 cells 25.5,19 gold hidden "S2" side=40 tall=22
+y2 cells 30.5,19 blue hidden "S1" side=40 tall=22
+s text 1.1,29.5 left ""
+l1 text 1.1,32 left "S1, S2: two sessions with resting orders"
+
+> A gateway drops. Both engines must cancel the orders of its sessions.
+quote When a gateway dropped, the engine cancelled the orders of each session in map order.
+send G A "cancel"
+send G B "cancel"
+
+> Each keeps the sessions in a hash map, and the two maps differ in order.
+quote The identity hash codes of the two sets of `Session` objects differ
+paint a1[0]+b2[0] blue
+set s "same sessions, other bucket order"
+
+> Each cancels in map order: the primary S1 first, the replica S2 first.
+quote The primary and the replica emitted the same cancels in a different order
+set s ""
+set n7 "7 and 8"
+show x1+y1
+then move x1 5.8,25
+move y1 25.8,25
+then show x2+y2
+then move x2 10.2,25
+move y2 30.2,25
+
+> So message 7 says S1 on one line and S2 on the other. The books differ.
+quote so the market data sequence numbers disagreed
+paint x1[0]+y1[0] red
+set n7 "7: S1 or S2?"
+set s "a subscriber that switches lines sees another book"
+
+> Start again. Both keep the sessions sorted by id.
+quote map by the session id in a sorted map.
+set s ""
+set n7 ""
+hide x1+x2+y1+y2
+move x1 5.5,19
+move x2 10.5,19
+move y1 25.5,19
+move y2 30.5,19
+move b2 25.5,19
+move b1 30.5,19
+paint x1[0] blue
+paint y1[0] gold
+
+> Same input, same order, same numbers: message 7 is S1 on both lines.
+quote map by the session id in a sorted map.
+set n7 "7 and 8"
+show x1+y2
+then move x1 5.8,25
+move y2 25.8,25
+then show x2+y1
+then move x2 10.2,25
+move y1 30.2,25
+then paint x1[0]+y2[0] green
+set s "sorted by id: both outputs match"

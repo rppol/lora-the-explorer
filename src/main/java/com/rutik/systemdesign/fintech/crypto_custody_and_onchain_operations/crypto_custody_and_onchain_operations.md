@@ -478,6 +478,8 @@ The non-negative check matters. An exchange that inserts a fake account with a l
 balance lowers the total it must back with reserves, and a plain sum tree cannot see that. The
 code below builds a sum tree, rejects negative leaves, and checks a customer's path:
 
+<!-- clip a-negative-account-shrinks-the-total -->
+
 ```java
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;

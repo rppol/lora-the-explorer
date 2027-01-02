@@ -1,0 +1,77 @@
+# One remote fails: why is the whole page white?
+writer react-n2
+page react/case_studies/design_a_micro_frontend_platform.md
+stage 36 36 10
+h1 text 1.1,1.7 left "six remotes on the CDN"
+a cells 5,5 purple "1" side=44 tall=28
+b cells 11,5 purple "2" side=44 tall=28
+c cells 17,5 purple "3" side=44 tall=28
+d cells 23,5 purple "4" side=44 tall=28
+e cells 29,5 purple "5" side=44 tall=28
+f cells 33.9,5 purple "6" side=30 tall=28
+W cells 18,14 grey "Promise.all" side=130 tall=30
+h2 text 14,21 "the page"
+p1 cells 5,25 grey "_" side=44 tall=28
+p2 cells 11,25 grey "_" side=44 tall=28
+p3 cells 17,25 grey "_" side=44 tall=28
+p4 cells 23,25 grey "_" side=44 tall=28
+p5 cells 29,25 grey "_" side=44 tall=28
+p6 cells 33.9,25 grey "_" side=30 tall=28
+r1 text 1.1,31 left ""
+r2 text 1.1,33 left ""
+lg text 1.1,35 left "green: loaded, red: failed, gold: fallback, grey: empty"
+example 1 2 3 4 5 6 the numbers of the six remotes
+math 6 - 1 = 5
+
+> The shell asks for all six remotes at start and waits for every one of them.
+quote awaited all six remotes at boot with `Promise.all`
+send W a+b+c+d+e+f
+expect 6 p1+p2+p3+p4+p5+p6 grey
+
+> Five arrive fine. The sixth answers with error 503.
+quote One remote's CDN path returned 503
+send a+b+c+d+e W green
+then paint a+b+c+d+e green
+paint f red
+then send f W "503" red
+
+> One failure rejects the whole wait, so the five good ones are never shown.
+quote `Promise.all` rejected, the boot promise rejected, nothing rendered
+paint W red
+dim a+b+c+d+e
+set r1 "nothing rendered: a white page"
+expect 6 p1+p2+p3+p4+p5+p6 grey
+
+> In the incident, every user saw that white page for 9 minutes.
+quote **100% of users saw a blank white page for 9 minutes**
+set r1 "white page: all users, 9 minutes"
+
+> Start again. Each remote now loads alone, inside its own error boundary.
+quote per-remote boundaries with route-scoped lazy loading
+set r1 ""
+hide W
+set r2 "each remote has its own boundary"
+show a+b+c+d+e
+then paint a+b+c+d+e green
+
+> Five show up. The failed one leaves a fallback card in its own place.
+quote per-remote boundaries
+send a p1
+send b p2
+send c p3
+send d p4
+send e p5
+then set p1[0] "1"
+paint p1[0] green
+set p2[0] "2"
+paint p2[0] green
+set p3[0] "3"
+paint p3[0] green
+set p4[0] "4"
+paint p4[0] green
+set p5[0] "5"
+paint p5[0] green
+then set p6[0] "!"
+paint p6[0] gold
+set r1 "5 remotes work, 1 shows a fallback card"
+expect 5 p1+p2+p3+p4+p5 green

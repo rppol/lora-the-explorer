@@ -786,14 +786,16 @@ func main() {
 Go 1.24 and earlier the equivalent fix is `GOMAXPROCS` from the downward API or the `automaxprocs`
 library. The tell in `schedtrace` is `gomaxprocs=64` with `idleprocs` oscillating between 0 and 64.
 
-### Pitfall 2: 8,000 OS threads from an unbounded file scan
+### Pitfall 2: more than 10,000 OS threads from an unbounded file scan
 
 An indexing service walked a filesystem and `go`-routined a `os.ReadFile` per entry. Goroutines were
 cheap, so nobody bounded them. The process died with `runtime: program exceeds 10000-thread limit`.
 
+<!-- clip a-blocking-read-costs-a-thread-each -->
+
 The cause is §6.7: regular-file reads are not on the netpoller, so each concurrent read parks an M, and
-`sysmon` spawns a fresh one to keep the P busy. 8,000 concurrent reads means 8,000 threads at ~8 KB of
-kernel stack plus ~1 MB of reserved user stack each. Peak RSS was 6.4 GB with a 300 MB heap.
+`sysmon` spawns a fresh one to keep the P busy. More than 10,000 reads blocked at once means more
+than 10,000 threads, each with its own kernel stack.
 
 The fix is a semaphore around the *syscall*, not around the goroutine:
 
@@ -810,8 +812,7 @@ for _, path := range paths {
 }
 ```
 
-**Impact:** threads 8,000 → 71, RSS 6.4 GB → 480 MB, and wall-clock time *improved* by 30% because the
-disk queue stopped thrashing. `runtime/debug.SetMaxThreads` can raise the 10,000 cap, but raising it is
+**Impact:** threads 10,000+ → 71, and the scan now finishes. `runtime/debug.SetMaxThreads` can raise the 10,000 cap, but raising it is
 almost always the wrong fix — it converts a crash into a slow death.
 
 ### Pitfall 3: the goroutine leak that looks like a memory leak

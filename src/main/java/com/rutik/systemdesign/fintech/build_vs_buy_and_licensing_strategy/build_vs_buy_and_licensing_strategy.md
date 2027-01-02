@@ -435,6 +435,8 @@ The engineering lessons:
 - Know which bank holds which user's funds at every moment, including after sweeps between
   banks.
 
+<!-- clip the-middle-ledger-goes-dark -->
+
 **Own licenses, US.** Money transmission is licensed by the states. CSBS reports that 31
 states have enacted the Money Transmission Modernization Act in full or in part, as of September
 2026. A model law adopted in part still leaves per-state differences, so the compliance
@@ -625,6 +627,8 @@ A platform stored only its PSP's card tokens. When the PSP changed its risk poli
 platform's industry, the platform needed a second PSP within weeks and had no way to charge
 existing subscribers there. Every customer had to re-enter a card. Ask for PAN migration rights
 in the contract, or use network tokens or a third-party vault from the start.
+
+<!-- clip the-saved-card-token-works-at-one-psp -->
 
 ### 10.3 Treating a compliant PSP as compliance
 

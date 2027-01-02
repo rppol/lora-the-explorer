@@ -815,6 +815,8 @@ The cases below are illustrative. Their numbers show scale and do not come from 
   called 40 of them per quote. Converting the fixed set of rules to an enum with a `match` let the
   compiler inline them. See the dispatch-cost sub-file for when that trade is worth it.
 
+<!-- clip every-task-carries-its-own-table -->
+
 ---
 
 ## 11. Technologies & Tools

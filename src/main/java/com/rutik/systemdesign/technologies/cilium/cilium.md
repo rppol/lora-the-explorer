@@ -1029,17 +1029,18 @@ version together as one upgrade unit**, verify `cilium status` on a canary node 
 kernel bump before rolling it fleet-wide, and never treat a node-image upgrade as
 Cilium-independent just because Cilium's own Helm values didn't change.
 
-**Conntrack/BPF map exhaustion drops connections silently.** The connection-tracking maps have
+**A full conntrack map throws out live entries silently.** The connection-tracking maps have
 fixed default ceilings — `bpf-ct-global-tcp-max` defaults to **524,288** entries and
 `bpf-ct-global-any-max` to **262,144** — sized either as flat numbers or, via
-`bpf-map-dynamic-size-ratio`, as a fraction of node memory. A node running well past the
-connection-count envelope those defaults were sized for starts silently dropping new
-connections once the map is full, with the failure surfacing as intermittent connection
-resets or timeouts that look like an application problem long before anyone thinks to check
-`cilium bpf ct list` or the drop-reason metrics. The lesson: **size `bpf-ct-global-*-max`
+`bpf-map-dynamic-size-ratio`, as a fraction of node memory. They are LRU hash maps: when one
+is full, a new connection takes the place of the least recently used entry. An old, quiet
+connection loses its state and its replies can stop arriving, which shows as intermittent
+hangs or timeouts that look like an application problem long before anyone thinks to check
+`cilium bpf ct list`, map pressure or the drop-reason metrics (`CT: Map insertion failed`
+appears when inserts themselves fail). The lesson: **size `bpf-ct-global-*-max`
 (and the paired `bpf-nat-global-max`, which cannot exceed two-thirds of the combined TCP+any
-CT table size) for your connection-churn ceiling before you scale out, not after** a node
-starts silently dropping traffic at its default limit.
+CT table size) for your connection-churn ceiling before you scale out, not after** live
+connections start losing their entries at the default limit.
 
 **What actually happens when `cilium-agent` restarts.** BPF maps and programs are **pinned**
 to the BPF filesystem (`bpffs`) independently of the userspace agent process — this is a
@@ -1051,6 +1052,8 @@ during the gap won't be reflected in the BPF maps until the agent finishes re-sy
 of the API server — so "the agent restarted" reads to an operator as "nothing broke," while
 "a deploy landed during an agent restart and new pods took longer than expected to become
 reachable" is the actual, more subtle symptom to watch for.
+
+<!-- clip agent-stops-and-old-calls-go-on -->
 
 **kube-proxy-replacement partial-mode confusion.** Under the old three-value string
 (`strict`/`probe`/`partial`), `partial` let a team keep kube-proxy running for Service types
@@ -1180,8 +1183,8 @@ The instant any `CiliumNetworkPolicy` or `CiliumClusterwideNetworkPolicy` matche
 `kubeProxyReplacement: false` doesn't mean "Cilium does nothing for Services" — it still eBPF-accelerates in-cluster ClusterIP load balancing, and an operator can independently flip on individual pieces like socket-based LB or session affinity via their own flags while leaving kube-proxy running for the rest. This is the direct descendant of the old string-based `partial` mode's confusion: whenever two systems are both entitled to program state for the same Service, whichever one last wrote its rule wins for that specific packet path, and the inconsistency tracks exactly which node's kube-proxy iptables rules raced against which node's Cilium BPF programs. The fix is to read the full feature matrix for the combination in use rather than assuming boolean-false cleanly delegates "everything else" to kube-proxy, and in most cases to just commit to `kubeProxyReplacement: true` once any individual eBPF feature is needed, removing the coexistence risk entirely.
 
 **Q: `bpf-ct-global-tcp-max` is left at its default and the node has been handling a steadily growing connection rate for months — one day, connections start silently failing. What's the mechanism, and what should have caught it earlier?**
-**Short:** The connection-tracking map filled — the default is 524,288 TCP entries — and new connections are silently dropped once it's full.
-`bpf-ct-global-tcp-max` defaults to 524,288 and `bpf-ct-global-any-max` to 262,144; these are fixed ceilings (or a memory-ratio-derived ceiling via `bpf-map-dynamic-size-ratio`) on how many concurrent connections a node's BPF conntrack map can track. Once the map is full, new connections are dropped at the kernel level with no application-visible error beyond a timeout or reset — it looks exactly like a flaky upstream service, not a capacity ceiling, unless someone thinks to check `cilium bpf ct list` or the drop-reason metrics. The earlier catch is proactive: size the map for the connection-churn ceiling the workload will reach before it gets there, and alert on BPF map utilization the same way you'd alert on disk or memory, rather than waiting for a symptom that reads as an application bug.
+**Short:** The connection-tracking map filled (default 524,288 TCP entries); it is LRU, so new entries push out old ones and live connections lose their state.
+`bpf-ct-global-tcp-max` defaults to 524,288 and `bpf-ct-global-any-max` to 262,144; these are fixed ceilings (or a memory-ratio-derived ceiling via `bpf-map-dynamic-size-ratio`) on how many concurrent connections a node's BPF conntrack map can track. The maps are LRU hash maps, so once one is full each new connection pushes out the least recently used entry: an old, quiet connection loses its state and its replies can stop arriving, with no application-visible error beyond a hang or timeout — it looks exactly like a flaky upstream service, not a capacity ceiling, unless someone thinks to check `cilium bpf ct list` or the drop-reason metrics. The earlier catch is proactive: size the map for the connection-churn ceiling the workload will reach before it gets there, and alert on BPF map utilization the same way you'd alert on disk or memory, rather than waiting for a symptom that reads as an application bug.
 
 **Q: `cilium-agent` on a node crashes and restarts. Do the pods on that node lose connectivity while it's down?**
 **Short:** No — BPF maps and programs are pinned to bpffs independently of the agent process, so already-established flows keep forwarding.
@@ -1257,7 +1260,7 @@ Most Gateway API implementations solve routing and nothing else, so a team migra
 
 **Q: Why is `bpf.lbMapMax`'s default of 65,536 entries a number worth knowing before a large LoadBalancer-heavy deployment, not just an internal implementation detail?**
 **Short:** It caps the combined count of LB service, backend and affinity entries in the BPF map — a fleet with many Services and high backend churn can exhaust it.
-`bpf.lbMapMax` sizes the BPF maps backing Cilium's own Service load-balancing state — the service table, backend table and session-affinity table together — and 65,536 is the out-of-the-box ceiling regardless of cluster size. A platform running a large number of LoadBalancer/NodePort Services with frequent backend churn (rolling deploys, autoscaling) can approach or exceed that ceiling well before any other resource constraint becomes visible, and the failure mode is the same class as conntrack exhaustion: new Service programming silently fails to take effect rather than erroring loudly. The practical guidance is the same pattern as `bpf-ct-global-*-max` — size it for the Service and backend count you expect to reach, as a deliberate Helm override, rather than discovering the default ceiling in production.
+`bpf.lbMapMax` sizes the BPF maps backing Cilium's own Service load-balancing state — the service table, backend table and session-affinity table together — and 65,536 is the out-of-the-box ceiling regardless of cluster size. A platform running a large number of LoadBalancer/NodePort Services with frequent backend churn (rolling deploys, autoscaling) can approach or exceed that ceiling well before any other resource constraint becomes visible, and the failure differs from conntrack: the service and backend maps are not LRU, so when one is full new Service or backend entries fail to be written and traffic does not reach them. The practical guidance is the same pattern as `bpf-ct-global-*-max` — size it for the Service and backend count you expect to reach, as a deliberate Helm override, rather than discovering the default ceiling in production.
 
 **Q: What actually determines whether `cilium-operator` being down is an emergency or a non-event?**
 **Short:** It's a non-event for existing traffic — the operator does no per-packet work — but an emergency for anything needing new IPAM allocation or identity garbage collection.
@@ -1365,7 +1368,7 @@ Cilium's IPsec key rotation deliberately keeps the old and new key both valid si
 
 - **Pair every default-deny policy with explicit DNS and `kube-apiserver` allowances, in the same commit, never as a follow-up.** This is the single highest-frequency incident pattern in production Cilium deployments (§6.5, §10) and it is entirely preventable by treating the pairing as one atomic change.
 - **Stage new or changed NetworkPolicy in audit mode and watch `hubble_policy_verdicts_total{action="audit"}` / `hubble observe --verdict AUDIT` before enforcing.** A policy that would have broken something shows up as audited verdicts in the staging window instead of as a production outage.
-- **Size `bpf-ct-global-tcp-max`, `bpf-ct-global-any-max`, `bpf-nat-global-max` and `bpf.lbMapMax` for your connection-churn and Service-count ceiling before scaling out, not after a node starts silently dropping traffic at its default limit.**
+- **Size `bpf-ct-global-tcp-max`, `bpf-ct-global-any-max`, `bpf-nat-global-max` and `bpf.lbMapMax` for your connection-churn and Service-count ceiling before scaling out, not after a full map at its default limit starts to break traffic.**
 - **Treat the Cilium version and the node kernel/image version as one upgrade unit.** Verify `cilium status` reports full feature coverage (BPF host routing, complete kube-proxy replacement) on a canary node before rolling either change fleet-wide.
 - **Prefer native routing over tunnel mode wherever the underlying fabric genuinely supports it**, and treat that choice as coupled to a specific, verified fabric guarantee (BGP-advertised routes or confirmed L2 adjacency) rather than a one-time setup decision that stays correct through every future topology change.
 - **Commit to `kubeProxyReplacement: true` rather than mixing individually-enabled feature flags with a coexisting kube-proxy**, once any single eBPF Service feature is needed — the coexistence path is exactly where the historic `partial`-mode confusion still lives (§10).

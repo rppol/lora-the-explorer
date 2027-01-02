@@ -524,6 +524,8 @@ still revealed by find-in-page and anchor links**, and it remains in the DOM, so
 stages it skips — belongs to
 [the rendering pipeline](../browser_architecture_and_the_rendering_pipeline/browser_architecture_and_the_rendering_pipeline.md).
 
+<!-- clip skipped-rows-grow-as-they-scroll-in -->
+
 ### 6.10 Selectors, scope and positioning that replace JavaScript
 
 Five features moved work from JavaScript and naming conventions into the cascade. Check the

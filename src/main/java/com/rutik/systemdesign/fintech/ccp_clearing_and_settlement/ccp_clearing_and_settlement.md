@@ -249,6 +249,8 @@ Each gross trade is two settlement legs (a delivery and a receipt), so 6 trades 
 
 Each day the CCP marks every open position to a settlement price and moves the change in value as VM: members with losses pay, members with gains receive. Daily VM keeps losses from piling up across days. The SQL below stores positions and two days of settlement prices and computes each member's VM. Prices are integer cents, quantities are signed (long positive, short negative).
 
+<!-- clip daily-margin-keeps-the-debt-small -->
+
 ```sql
 CREATE TABLE ccp_position (
     member   text   NOT NULL,
@@ -476,9 +478,13 @@ Money types and rounding are in [Money Representation and Currency](../money_rep
 
 A retail broker credited sale proceeds to the customer's withdrawable balance at execution. A customer sold, withdrew the proceeds the same day, and the delivery then failed because the shares were still in transfer from another broker. The firm had paid out cash it never received. Fix: separate trade-date and settlement-date balances in the ledger, and make only settled cash withdrawable. Unsettled proceeds can still count toward buying power under the firm's own risk rules, which is a separate decision.
 
+<!-- clip cash-leaves-before-the-shares-arrive -->
+
 ### Reconciling to your own netting instead of the CCP's
 
 A firm computed its expected net obligations itself and compared them with its own trade records. Both sides came from the same data, so they always matched, including on the day a trade was rejected by the CCP and never novated. Fix: reconcile your expected obligations against the CCP's and CSD's statements, which are the record of what was cleared and settled. Matching strategies and break handling are in [Reconciliation and Settlement Files](../reconciliation_and_settlement_files/reconciliation_and_settlement_files.md).
+
+<!-- clip both-records-miss-the-same-trade -->
 
 ### Margin call against a funding cut-off
 

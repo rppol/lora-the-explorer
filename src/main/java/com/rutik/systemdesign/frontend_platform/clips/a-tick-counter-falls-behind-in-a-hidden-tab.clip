@@ -1,0 +1,73 @@
+# A countdown that counts ticks
+writer frontend_platform-n2
+page frontend_platform/the_event_loop_and_scheduling/the_event_loop_and_scheduling.md
+stage 3.6 3.4 100
+r cells 1.4,1.2 gold "600" side=90 tall=40 "time really left, s"
+c cells 3.2,1.2 blue "600" side=90 tall=40 "the page shows, s"
+t value 3.2,2.3 purple hidden "tick"
+x text 2.3,2.9 ""
+y text 2.3,3.3 ""
+
+> The page takes 1 off the counter at each tick of a one-second timer.
+quote decremented a counter with
+example 1 1 each tick takes one off
+example 600 599 598 an auction with 600 seconds left
+show t
+then move t 3.2,1.65
+then set r[0] "599"
+set c[0] "599"
+then hide t
+move t 3.2,2.3
+then show t
+then move t 3.2,1.65
+then set r[0] "598"
+set c[0] "598"
+then hide t
+
+> The tab is hidden. After 5 minutes hidden, a tick comes once a minute.
+quote intensive throttling had reduced the interval to once per minute after
+example 5 5 minutes hidden before ticks come once a minute
+example 298 298 after 5 minutes both have lost 300 seconds
+set x "5 minutes pass, then the tab is slowed"
+then set r[0] "298"
+set c[0] "298"
+math 598 - 300 = 298
+
+> Now 60 s pass for each tick, but the counter drops by only 1.
+quote came back to a
+example 1 1 one off for each tick
+math 298 - 1 = 297
+set r[0] "238"
+move t 3.2,2.3
+then show t
+then move t 3.2,1.65
+then set c[0] "297"
+then hide t
+then set r[0] "178"
+move t 3.2,2.3
+then show t
+then move t 3.2,1.65
+then set c[0] "296"
+then hide t
+math 298 - 60 = 238
+math 238 - 60 = 178
+math 298 - 2 = 296
+
+> You come back. The page shows 296 s, but only 178 s are left.
+quote a clock minutes behind
+example 2 2 118 seconds are about 2 minutes
+paint c[0] red
+set x "behind by about 2 minutes"
+math 296 - 178 = 118
+
+> Fix: at each tick, compute the end time minus now. The first tick is right.
+quote compute `endsAt - Date.now()` on each
+set x "before: shows 296, left 178"
+move t 3.2,2.3
+then show t
+then move t 3.2,1.65
+then send r c "end - now" purple
+then set c[0] "178"
+paint c[0] green
+then hide t
+set y "ticks only repaint, they do not count"

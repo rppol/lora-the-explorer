@@ -1,0 +1,64 @@
+# The class is on the element: why is the text not red?
+writer react-n2
+page react/styling_and_design_systems/styling_and_design_systems.md
+stage 36 39 10
+st text 1.1,1.7 left "your source file"
+A cells 9,4.5 blue "text-green-500" side=150 tall=30
+B cells 27,4.5 purple "text-${status}-500" side=160 tall=30
+G gear 18,14 grey h=34
+Gt text 18,17 "build scan"
+ct text 18,19.5 "built CSS file"
+C cells 9,23 grey "_" side=150 tall=30
+D cells 27,23 grey "_" side=150 tall=30
+E cells 18,33 grey hidden "text-red-500" side=140 tall=30
+Et text 30,33 ""
+r1 text 1.1,36 left ""
+lg text 1.1,38 left "green, red: has a rule. grey: none. orange: not whole"
+example 500 -500 the shade in the class names
+
+> The build scans your source for complete class names and writes their rules.
+quote Every static-extraction system scans your source for complete class strings
+send G A "scan"
+then paint G gold
+
+> It reads a whole name, so a rule for it goes into the CSS.
+quote scans your source for complete class strings
+send A C "copy" green
+then set C[0] "text-green-500"
+paint C[0] green
+
+> A name that is joined at run time is not whole, so no rule is written.
+quote a name assembled at render time is never generated
+send G B "scan"
+then paint B orange
+set r1 "text-red-500 is nowhere in the source"
+expect 1 B orange
+
+> The app runs and builds text-red-500. The CSS has no rule: plain text.
+quote The element renders with a class that has no matching rule anywhere.
+set r1 ""
+show E
+set Et "the element"
+then send E D "rule?"
+then send D E "none" red
+then set Et "plain, not red"
+expect 1 E grey
+
+> One fix: list the whole names in the source. The scan copies each one.
+quote // FIX: a lookup of complete literals, which extraction can see.
+set B[0] "text-red-500"
+paint B[0] blue
+set Et ""
+then send B D "copy" green
+then set D[0] "text-red-500"
+paint D[0] red
+expect 1 D red
+
+> Now the same lookup finds a rule, and the text turns red.
+quote const statusClass = { ok: "text-green-500", warn: "text-amber-500", err: "text-red-500" } as const;
+send E D "rule?"
+then send D E "red" red
+then paint E red
+set Et "now red"
+set r1 "write class names whole"
+expect 1 E red

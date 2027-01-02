@@ -1,0 +1,96 @@
+# A backup takes over just after 08:00. Why is funding charged twice?
+writer fintech-n6
+page fintech/case_studies/design_a_perpetual_futures_risk_engine.md
+stage 36 40 10
+example 1000 10 990 980 the balance and the funding of one trader in this drawing, in USDT
+math 1000 - 10 = 990
+math 990 - 10 = 980
+example -10 the charge of one funding
+example 00 08 16 the three funding times of a day
+A server 6,6 blue h=32 beside "" ""
+at text 6,2 "primary"
+an text 6,10.4 "last: 00:00"
+B server 30,6 blue h=32 beside "" ""
+bt text 30,2 "replica"
+bn text 30,10.4 "last: 00:00"
+D database 18,20 gold h=32 beside "" ""
+dt text 18,24.4 "ledger"
+bal text 18,27 "trader: 1000"
+lg text 18,2.2 hidden "event log"
+tick value 18,6 purple hidden "tick 08:00"
+c1 value 6,13 orange hidden "-10"
+ck text 30,12.6 hidden "clock: past 08:00"
+c2 value 30,15 orange hidden "-10"
+rec value 6,6 green hidden "done 08:00"
+s text 1.1,31 left ""
+s2 text 1.1,33.6 left ""
+l1 text 1.1,37 left "funding: a fee, charged at 00:00, 08:00, 16:00"
+
+> At 08:00 the primary charges funding. The trader's balance goes to 990.
+quote A failover promoted a replica 400 ms after an 08:00 boundary.
+set an "08:00: due"
+show c1
+then move c1 18,16
+then hide c1
+set bal "trader: 990"
+set an "last: 08:00"
+expect 1 D gold
+
+> The primary tells the replica it is done. That record is still on the way.
+quote the primary's settlement was still in its unapplied tail
+show rec
+then move rec 15,6
+expect 1 rec green
+
+> The primary dies before the record lands. The replica takes over after 08:00.
+quote A failover promoted a replica 400 ms after an 08:00 boundary.
+fail A
+set an "dead"
+then dim rec
+set bt "new primary"
+
+> Its clock says 08:00 has passed, and its note says not done. It charges again.
+quote saw that the boundary had passed and that its "last funding" field was the previous interval
+show ck
+then show c2
+then move c2 18,16
+then hide c2
+set bal "trader: 980"
+paint bal red
+set s "one funding, charged twice"
+set bn "last: 08:00"
+expect 1 bal red
+
+> Start again, charged once. Now a logged tick, and a batch id as ledger key.
+quote The fix was the `FundingTick` event and the batch-id primary key
+set s ""
+hide ck
+set bal "trader: 990"
+paint bal grey
+heal A
+set at "primary"
+set bt "replica"
+set an "last: 08:00"
+set bn "last: 00:00"
+hide rec
+show lg
+then show tick
+then move tick 30,14
+set s "ledger key: BTC 08:00, already used"
+expect 1 tick purple
+
+> The replica takes over and sends the same batch id. The ledger rejects it.
+quote which would have rejected the second batch at the ledger.
+quote 190,000 positions paid funding twice
+fail A
+set an "dead"
+set bt "new primary"
+set bn "replays the tick"
+then hide tick
+show c2
+set c2 "-10"
+then move c2 24,17
+then paint c2 red
+set s "same batch id: rejected, balance stays 990"
+set s2 "before: 190,000 positions paid twice"
+expect 1 c2 red

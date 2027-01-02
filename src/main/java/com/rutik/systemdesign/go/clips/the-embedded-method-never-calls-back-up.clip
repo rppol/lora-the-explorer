@@ -1,0 +1,51 @@
+# Loud has its own Name(). Why does Greet still print the Base name?
+writer go-n1
+page go/interfaces_methods_and_embedding/interfaces_methods_and_embedding.md
+stage 3.6 34 10
+U user 0.85,13 blue h=34 "caller" ""
+lt text 2.85,3.4 "Loud (outer type)"
+N cells 2.85,8 orange "Name()" side=84 tall=34
+G cells 1.95,21 blue "Greet()" side=84 tall=34
+M cells 3.55,21 blue "Name()" side=84 tall=34
+bt text 2.85,25.4 "Base, embedded inside Loud"
+o text 1.05,27 ""
+r text 0.65,30 left ""
+l1 text 0.65,32 left "orange: Loud's method. Blue: Base's methods"
+
+> Base has Greet() and Name(). Loud embeds Base and declares its own Name().
+quote If `Loud` declares its own `Name()`, `Loud.Name` wins
+expect 1 N orange
+
+> A direct call to loud.Name() gets Loud's method.
+quote for callers of `Loud`
+send U N "Name()"
+then send N U "Loud" orange
+then set o "got: Loud"
+
+> loud.Greet() is forwarded to Base. Its receiver is the Base value only.
+quote compiler-generated forwarding methods
+set o ""
+send U G "Greet()"
+set r "Greet's receiver is a Base"
+
+> Inside Greet, b.Name() calls Base.Name. Loud is out of reach.
+quote a `Base` method that calls `b.Name()` still calls `Base.Name`
+send G M "b.Name()"
+then send M G "Base"
+then send G U "hi, Base"
+then set o "got: hi, Base"
+set r "no pointer leads from Base back to Loud"
+
+> One fix: Greet takes an interface, and you pass it the outer value.
+quote hook in as a function or an interface field
+set o ""
+set r "fix: Greet(n Namer), and pass loud in"
+send U G "Greet(loud)"
+
+> Now Greet calls Name() on what it was given, so Loud's method runs.
+quote usually by passing the
+send G N "n.Name()"
+then send N G "Loud" orange
+then send G U "hi, Loud" green
+then set o "got: hi, Loud"
+expect 1 N orange
