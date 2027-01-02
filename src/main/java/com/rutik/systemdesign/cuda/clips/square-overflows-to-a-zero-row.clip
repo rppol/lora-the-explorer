@@ -1,0 +1,72 @@
+# How does one big number erase a whole row?
+writer cuda-z2
+page cuda/case_studies/ship_one_kernel_across_nvidia_amd_and_apple.md
+stage 3.6 4.4 100
+example 0 1 2 3 sample values of a row
+math 300 * 300 = 90000
+example 0.013 0.007 0.02 the drawn row times its small factor, rounded
+example 65504 the largest FP16 number, from the page
+R cells 2.3,0.8 blue "2 1 300 3" side=60 tall=34 below "one row of numbers"
+s bar 1.6,2.3 orange w=90 0 "squares" ""
+m text 1.6,2.75 "FP16 max 65,504"
+i cells 3.4,3.3 grey "_" side=100 tall=34 below "1 / root of mean"
+r1 text 2.3,3.9 ""
+r2 text 2.3,4.15 ""
+
+> The kernel squares every number and adds up the squares. One number is 300.
+quote sets eight channels of every row to 300
+paint R[2] gold
+then send R s "" orange
+
+> 300 x 300 is 90,000, past the FP16 end of 65,504: the sum is infinite.
+quote 300 * 300 -> inf
+fill s 1
+then set s "infinite"
+paint s red
+
+> One over the root of infinity is 0.
+quote rsqrt(inf) = 0
+send s i "" red
+then set i[0] "0"
+paint i red
+
+> The whole row is multiplied by this 0: every number becomes 0.
+quote every row becomes all zeros
+send i R "" red
+then set R[0] "0"
+set R[1] "0"
+set R[2] "0"
+set R[3] "0"
+paint R red
+then set r1 "FP16 square: the row is lost"
+
+> Start again: turn the numbers into FP32 before the square. 90,000 now fits.
+quote FIX: upcast at the load; FP32 for every intermediate
+set R[0] "2"
+set R[1] "1"
+set R[2] "300"
+set R[3] "3"
+paint R blue
+fill s 0
+then set s ""
+paint s orange
+set i[0] ""
+paint i grey
+set r1 ""
+set m "FP32: more room"
+set r2 "before, FP16: the row became 0"
+then send R s "" orange
+then fill s 1/10
+then set s "fits"
+
+> The factor is small but not 0, so the row keeps its shape.
+quote FP32 for every intermediate
+send s i "" green
+then set i[0] "small, not 0"
+paint i green
+then send i R "" green
+then set R[0] "0.013"
+set R[1] "0.007"
+set R[2] "2"
+set R[3] "0.02"
+paint R green

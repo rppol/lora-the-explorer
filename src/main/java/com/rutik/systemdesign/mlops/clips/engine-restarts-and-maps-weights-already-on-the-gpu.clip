@@ -1,0 +1,68 @@
+# vllm preload: the engine restarts, the weights stay
+writer mlops-z8
+page mlops/model_storage_loading_and_cold_start/model_storage_loading_and_cold_start.md
+stage 3 10 40
+dm server 1.083,1.5 purple h=34 hidden "cache daemon" ""
+en server 2.917,1.5 blue h=34 "engine" ""
+g cells 2,5 grey "_" side=110 tall=34 "GPU memory"
+hr value 2,7.25 grey "host memory"
+dk value 2,9 grey "disk"
+w value 2,9 teal hidden "weights"
+g2 cells 3.042,7.25 grey "_" side=80 tall=34 hidden "new node"
+m text 2,10.125 ""
+
+> An engine loads weights from disk, through host memory, to the GPU: slow.
+quote skips both weight fetch and GPU load
+show w
+then move w 2,7.25
+then move w 2,5
+then set m "the engine owns them"
+
+> The engine crashes, and the GPU memory of its process is freed.
+quote An engine crash
+fail en
+then hide w
+set m ""
+
+> The new engine has to walk the whole way again.
+quote skips both weight fetch and GPU load
+heal en blue
+move w 2,9
+then show w
+then move w 2,7.25
+then move w 2,5
+
+> Start again with vllm preload: a daemon loads the weights and holds them.
+quote The weight cache daemon keeps the weights in GPU memory
+hide w
+then show dm
+move w 2,9
+then show w
+then move w 2,7.25
+then move w 2,5
+then set m "the daemon holds them"
+
+> The engine gets CUDA IPC handles, pointers to that memory, and serves.
+quote hands CUDA IPC handles to engines over a Unix socket
+send dm en "handle" gold
+then link en g "maps"
+
+> The engine crashes, but the weights stay: they belong to the daemon.
+quote the daemon must outlive the engine
+fail en
+unlink en g
+expect 1 w teal
+
+> The new engine sends its fingerprint. It matches, so it maps them and serves.
+quote the engine sends the daemon a fingerprint to compare
+heal en blue
+then send en dm "fingerprint" blue
+then send dm en "handle" gold
+then link en g "maps"
+set m "no fetch, no GPU load"
+paint m green
+
+> A new node has no copy yet: there the full load still happens.
+quote does nothing for a brand-new node
+show g2
+set m "restart: fast. new node: full load"

@@ -1,0 +1,81 @@
+# GPU: constant memory is fast. When is it slower than global?
+writer cuda-z3
+page cuda/cuda_memory_model_and_hierarchy/cuda_memory_model_and_hierarchy.md
+stage 3.6 3.5 100
+example 0 1 2 3 4 5 6 7 8 the entry and lane numbers of the 8 lanes drawn for 32
+tt text 2.3,0.75 "table in constant memory"
+T cells 2.3,1.15 purple "e0 e1 e2 e3 e4 e5 e6 e7" side=40 tall=30
+Gm cells 2.3,1.15 green hidden "e0 e1 e2 e3 e4 e5 e6 e7" side=40 tall=30
+W cells 2.3,1.15 green hidden "e0 e1 e2 e3 e4 e5 e6 e7" side=40 tall=30
+L cells 2.3,2.7 grey "0 1 2 3 4 5 6 7" side=40 tall=30
+ll text 2.3,3.1 "8 lanes drawn, a warp has 32"
+n text 2.3,3.5 "fetches: 0"
+r text 2.3,3.8 ""
+
+> A warp is 32 threads that step together. Here all of them want entry 3.
+quote All 32 lanes name the same address; one fetch serves every lane
+paint T[3] gold
+
+> One fetch is enough: constant memory sends that entry to every lane at once.
+quote All 32 lanes name the same address
+send T[3] L[0..7] "" gold
+then paint L[0..7] gold
+set n "fetches: 1"
+expect 8 L gold
+
+> Start again. Now each lane wants its own entry, from e0 to e7 here.
+quote `d_table[threadIdx.x]`, every lane a different index
+paint L[0..7] grey
+paint T[3] purple
+set n "fetches: 0"
+
+> Each new address needs its own fetch, and they go one after the other.
+quote the unit replays, one per distinct address
+send T[0] L[0] "" gold
+then paint L[0] gold
+set n "fetches: 1"
+send T[1] L[1] "" gold
+then paint L[1] gold
+set n "fetches: 2"
+send T[2] L[2] "" gold
+then paint L[2] gold
+set n "fetches: 3"
+send T[3] L[3] "" gold
+then paint L[3] gold
+set n "fetches: 4"
+send T[4] L[4] "" gold
+then paint L[4] gold
+set n "fetches: 5"
+send T[5] L[5] "" gold
+then paint L[5] gold
+set n "fetches: 6"
+send T[6] L[6] "" gold
+then paint L[6] gold
+set n "fetches: 7"
+send T[7] L[7] "" gold
+then paint L[7] gold
+set n "fetches: 8"
+
+> With all 32 lanes the warp waits for 32 fetches in place of 1.
+quote fetches issued            = 32
+set n "fetches for 32 lanes: 32"
+paint n red
+
+> Start again with the table in global memory, where the entries lie side by side.
+quote those 32 consecutive
+paint L[0..7] grey
+hide T
+show Gm
+set tt "table in global memory"
+paint n grey
+set n "fetches: 0"
+
+> One line of 128 bytes holds all 32 entries, and they arrive together.
+quote four such sectors make up one 128-byte L1 cache line
+math 32 * 4 = 128
+show W from Gm
+then move W 2.3,2.7
+then hide W
+paint L[0..7] green
+set n "one 128-byte line"
+set r "same address: constant. Side by side: global"

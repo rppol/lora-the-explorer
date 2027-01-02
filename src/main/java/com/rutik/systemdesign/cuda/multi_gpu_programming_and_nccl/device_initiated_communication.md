@@ -233,6 +233,8 @@ SM occupancy on an 8-GPU node, 132 SMs/GPU (illustrative allocation):
 
 *This is the same asymmetry the parent module's ring-vs-naive comparison makes for host-launched collectives (its Section 5 "naive everyone-sends-to-everyone" arithmetic) — one-shot IS that naive shape, issued from device code instead of host code, and it inherits the identical scaling problem. One-shot still wins on latency (a single round) for messages small enough that the byte cost barely matters; two-shot wins the moment `N` or `size` grows enough that the byte cost dominates the round-trip savings, exactly mirroring the message-size crossover the parent module's Section 4.4 walks for ring vs. tree.*
 
+<!-- clip one-shot-traffic-grows-with-ranks -->
+
 ---
 
 ## 6. How It Works — Detailed Mechanics
@@ -535,6 +537,8 @@ float result = gathered[tid];       // may read stale data -- no barrier between
 ```
 
 A one-sided `put()` is exactly that — one-sided. There is no implicit synchronization the way a host-launched collective's stream-ordering provides; a thread on the receiving side that reads before every writer has reached the same point sees a torn or stale value, and this bug is nondeterministic (it depends on scheduling), which makes it far worse to debug than the host-launched mismatched-collective deadlock in the parent module's Section 10 — that one hangs loudly, this one produces silently wrong numbers.
+
+<!-- clip reader-beats-the-put -->
 
 ```cpp
 // FIX -- an explicit barrier session separates "writes issued" from "safe to read"

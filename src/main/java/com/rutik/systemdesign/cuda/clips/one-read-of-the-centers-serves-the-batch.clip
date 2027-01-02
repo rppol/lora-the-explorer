@@ -1,0 +1,84 @@
+# GPU search: why wait for 16 queries?
+writer cuda-z1
+page cuda/case_studies/build_a_gpu_ann_search_kernel.md
+stage 3.6 4.8 100
+example 1 2 numbers of the queries that come alone
+math 4 * 25 = 100
+math 30 + 9 = 39
+math 100 / 16 = 6.25
+example 0 counters that start empty
+math 100 + 100 = 200
+math 25 + 25 = 50
+math 50 + 25 = 75
+C cells 1.15,1.65 blue "25|25|25|25" side=70 tall=26 below "centers, MB"
+q1 value 3.25,1.65 teal hidden "query 1"
+q2 value 3.25,1.65 teal hidden "query 2"
+Q cells 3.25,1.65 teal hidden "_ _ _ _|_ _ _ _|_ _ _ _|_ _ _ _" side=22 tall=22 "16 queries"
+n cells 3.25,2.9 grey "0" side=80 tall=30 below "MB read"
+t bar 2.3,3.55 orange w=160 0 "read" "0 us"
+s bar 2.3,3.85 purple w=160 0 "scan" "0 us"
+e bar 2.3,4.15 teal w=160 0 "per query" "0 MB"
+r1 text 2.3,4.45 ""
+r2 text 2.3,4.68 ""
+
+> One search scores all 65,536 centers: 100 MB of reads for a single query.
+quote The coarse step reads all 65,536 FP16
+show q1
+then send C q1 "" blue
+then set n[0] "100"
+fill t 30/39
+fill e 1
+then set t "30 us"
+set e "100 MB"
+
+> Then the short scan of the chosen lists: 9 us. The read took far longer.
+quote about 30 us, for every single query, before the 9 us scan starts
+fill s 9/39
+then set s "9 us"
+
+> The next query comes alone, so all 100 MB are read again.
+quote for every single query
+hide q1
+fill t 0
+then set t "0 us"
+fill s 0
+then set s "0 us"
+show q2
+then send C q2 "" blue
+then set n[0] "200"
+fill t 30/39
+then set t "30 us"
+then set r1 "one at a time: 100 MB for each query"
+
+> Start again. This time 16 queries wait and go together.
+quote Batching even 16 queries
+hide q2
+set n[0] "0"
+fill t 0
+fill e 0
+then set e ""
+then set t "0 us"
+set r1 ""
+set r2 "before: 100 MB for each query"
+hide s+e
+then show Q
+
+> The centers are read one time, and each tile meets all 16 queries.
+quote even 16 queries reads the centers once for all 16
+send C[0] Q "" blue
+then set n[0] "25"
+then send C[1] Q "" blue
+then set n[0] "50"
+then send C[2] Q "" blue
+then set n[0] "75"
+then send C[3] Q "" blue
+then set n[0] "100"
+fill t 30/39
+then set t "30 us"
+
+> So each query pays a sixteenth of the read.
+quote cuts that step's cost per query 16x
+show e
+then fill e 1/16
+then set e "6.25 MB"
+set r1 "16 together: 100 MB for all, 1/16 each"

@@ -1,0 +1,73 @@
+# Canary analysis: both queries read the whole fleet
+writer mlops-z8
+page mlops/progressive_delivery_for_model_servers/progressive_delivery_for_model_servers.md
+stage 3 10 40
+q1 value 2.917,1.5 orange "canary query"
+q2 value 1.167,1.5 blue "stable query"
+s cells 2,4.25 blue "_ _ _ _ _ _ _ _ _ _" side=30
+k text 2,5.375 "9 old pods, 1 new (slower) pod"
+r1 bar 2,6.5 orange w=170 0 "new" ""
+r2 bar 2,7.625 blue w=170 0 "old" ""
+m text 2,8.875 ""
+n text 2,9.875 ""
+
+> 9 old pods and 1 new pod serve llama-70b. The new one is slower.
+quote a canary with a 40% slower kernel path
+quote both versions served the name llama-70b
+example 9 1 10 a fleet of nine old pods and one new pod
+paint s[9] orange
+expect 9 s blue
+
+> The canary query asks by model_name. All 10 pods carry that name.
+quote filtered TTFT by model_name
+send q1 s[4] "llama-70b" orange
+then paint s[0..9] gold
+then fill r1 0.6
+then set r1 "fleet"
+
+> The stable query asks by the same name, so it reads the same 10 pods.
+quote Both queries returned the fleet-wide p95
+send q2 s[4] "llama-70b" blue
+then fill r2 0.6
+then set r2 "fleet"
+
+> The two p95 values are equal: the ratio is 1.0, under the limit of 1.15.
+quote the ratio read 1.0
+quote successCondition: result[0] <= 1.15
+set m "ratio 1.0: pass"
+paint m green
+
+> So the slow version is promoted to every pod.
+quote a canary with a 40% slower kernel path promoted to 100%
+paint s[0..9] orange
+set m "slow version at 100%"
+set k "all 10 pods new"
+paint m red
+expect 10 s orange
+
+> Go back. Fix: a version label on each series, and each query filters by it.
+quote Fix: a version label copied in by the scrape config
+paint s[0..8] blue
+set k "9 old pods, 1 new (slower) pod"
+set m ""
+fill r1 0
+then set r1 ""
+fill r2 0
+then set r2 ""
+then send q1 s[9] "new only" orange
+then send q2 s[4] "old only" blue
+
+> Now each bar reads its own pods. The new one is clearly slower.
+quote Fix: a version label copied in by the scrape config
+example 0.84 bar of the new pod drawn 40 percent longer than the old one
+fill r1 0.84
+fill r2 0.6
+then set r1 "slow"
+set r2 "normal"
+
+> The ratio is about 1.4, over 1.15: the release stops.
+quote successCondition: result[0] <= 1.15
+example 1.4 if p95 rises as much as the slower kernel path, 40 percent
+set m "ratio about 1.4: stop"
+paint m red
+set n "limit: 1.15"

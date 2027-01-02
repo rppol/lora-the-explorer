@@ -550,6 +550,8 @@ if __name__ == "__main__":
 
 On 39,746 listings of 2,000 products, the grouping recovers exactly 2,000 groups, each holding one product. A query that returns 10 copies of one product before collapsing returns 10 distinct products after. The threshold is the risk: too low and variants (the same shirt in blue and in green) merge into one group and the user cannot reach the variant they photographed; too high and re-shot photos stay separate. Set it from a labeled sample of pairs and check precision and recall per category, because the right threshold differs between fashion and electronics (see [Model Calibration and Thresholding](cross_cutting/model_calibration_and_thresholding.md)). In production the all-pairs range search runs on candidate pairs from the ANN index plus metadata blocking (same brand, same title tokens), not on the full catalog.
 
+<!-- clip one-threshold-merges-the-colors -->
+
 ### 4.6 Model versions and the re-embedding migration
 
 An embedding model change moves every vector to a new space. The new space can be better and still incompatible: a v2 query against a v1 index matches nothing, and both produce unit vectors of the same size, so nothing fails loudly. The migration therefore has a fixed shape:
@@ -778,6 +780,8 @@ Grouping at index time stores one vector per product group, which shrinks the in
 **Pitfall 4: Grouping threshold set on one category.** (Illustrative composite.) A threshold of 0.92 tuned on electronics merged color variants in fashion: a navy and a black dress landed in one group. 12% of fashion queries for a specific color showed the wrong color as the only offer. Fix: per-category thresholds set from labeled pairs, and a color attribute check before merging. Lesson: a similarity threshold is a calibration problem, and calibration differs by category.
 
 **Pitfall 5: Hard negatives that were positives.** (Illustrative composite.) Hard negatives were mined as "top results the user did not click". Many of them were the same product from another seller, so the model learned to push identical products apart. Exact-match recall fell 6 points after retraining. Fix: exclude candidates in the same product group from the negative pool, and audit a sample of mined negatives by hand before each training run. Lesson: a non-click is not a label of difference.
+
+<!-- clip other-sellers-copy-is-pushed-away -->
 
 **Pitfall 6: The stale delta index.** (Illustrative composite.) The daily rebuild failed silently for 4 days, the delta index grew to 80M images, and its flat scan pushed p99 latency from 140 ms to 900 ms. Fix: delta index size and age alerts, an HNSW delta index instead of a flat one, and a rebuild job that fails loudly. Lesson: the fallback path for freshness becomes the bottleneck when the main path stops.
 

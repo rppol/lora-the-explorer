@@ -194,6 +194,10 @@ def find_peak_element(arr: List[int]) -> int:
     return lo
 ```
 
+<!-- clip always-walk-uphill -->
+
+<!-- clip one-half-is-always-in-order -->
+
 ---
 
 ## 4. Annotated Walkthrough

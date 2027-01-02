@@ -1,0 +1,54 @@
+# Why did the new model look much better than it is?
+writer mlops-z4
+page mlops/case_studies/design_an_on_device_model_delivery_system.md
+example 5 the right end of the gain scale in points
+math 4 + 4 = 8
+stage 3.6 4.4 100
+h text 2.3,0.7 "N = newer phone, o = older phone"
+A cells 2.3,1.25 blue "N N N N o o o o" side=28 tall=28 "gets model"
+B cells 2.3,2.05 grey "N N N N o o o o" side=28 tall=28 "holdout"
+g bar 2.5,3.0 green w=150 0 "gain" ""
+s text 2.3,3.55 ""
+s2 text 2.3,3.9 ""
+s3 text 2.3,4.25 ""
+
+> A fair draw splits the phones. Both groups have newer and older phones.
+quote The intention-to-treat comparison on assigned arms
+set s "the draw: both groups look alike"
+
+> The 1.7 GB download starts. After 48 hours mostly newer phones have it.
+quote Phones that finish a 1.7 GB download
+quote in the first 48 hours are newer
+set s ""
+paint A[0..3] green
+set s "done: the N phones. Still loading: o"
+
+> An analyst compares only those with the whole holdout: 4.1 points better.
+quote compared "phones that finished the download" against the
+quote reported a 4.1-point rise
+dim A[4..7]
+paint B gold
+then fill g 4.1/5
+then set g "4.1 points"
+
+> But they are another crowd: newer, on fast Wi-Fi, charged at night.
+quote on fast Wi-Fi and charged at night: a different population.
+set s "4 newer phones against a mixed group"
+
+> Go back. Count every phone that was drawn, finished or not.
+quote gates read assigned arms only
+show A[4..7]
+paint A blue
+paint B grey
+fill g 0
+then set g ""
+set s "8 against 8, as drawn"
+
+> The groups are alike again, and the gain is only 0.6 points.
+quote showed a 0.6-point rise
+paint A gold
+paint B gold
+then fill g 0.6/5
+then set g "0.6 points"
+set s2 "compare the groups as drawn: 0.6"
+set s3 "finishers only: 4.1"

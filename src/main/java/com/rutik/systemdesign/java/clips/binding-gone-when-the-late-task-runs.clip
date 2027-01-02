@@ -1,0 +1,71 @@
+# ScopedValue: why does a task sent off on its own find no tenant?
+writer java-z2
+page java/case_studies/design_structured_concurrency_aggregator.md
+stage 36 43 10
+rt text 2,2 left "run(): tenant bound for this call"
+Fr cells 11,8 gold "acme" side=120 tall=40
+Sc cells 27,17.5 grey hidden "_" side=130 tall=120
+sl text 27,25.5 hidden "scope: waits for both"
+F value 27,14 blue hidden "forked task"
+A value 27,27 purple hidden "audit task"
+xt text 27,30.5 hidden "own thread"
+t1 text 2,34 left ""
+t2 text 2,37 left ""
+t3 text 2,40 left ""
+
+> run() binds the tenant "acme" for as long as this one call lasts.
+quote `ScopedValue` bindings are scoped to the *call*
+paint Fr[0] gold
+
+> A task forked in a scope inside the call can read the tenant.
+quote This worked correctly
+show F from Fr
+then send F Fr "tenant?"
+then send Fr F "acme" green
+
+> One audit task is sent off with submit(), on a thread of its own.
+quote raw `Executors.newVirtualThreadPerTaskExecutor().submit(...)` for one "fire-and-forget" audit
+show A from Fr
+show xt
+
+> run() returns at once, and the binding of this call ends.
+quote outside any scope
+dim F
+paint Fr[0] grey
+then set Fr[0] "ended"
+set rt "run() has returned"
+
+> The audit task asks for the tenant and gets an error. It never had the binding.
+quote A thread started that way inherits no `ScopedValue` binding
+send A Fr "tenant?"
+then send Fr A "error" red
+then paint A red
+set t1 "submit(): no binding, even while run() is open"
+
+> Start again: fork the audit task inside the scope, like the others.
+quote only `StructuredTaskScope.fork()` passes bindings on
+hide A+xt
+set Fr[0] "acme"
+set rt "run(): tenant bound for this call"
+set t1 ""
+paint Fr[0] gold
+show Sc+sl+F
+then move A 27,21
+then show A from Fr
+paint A blue
+
+> The scope waits for it, so the binding stays while the task reads it.
+quote only `StructuredTaskScope.fork()` passes bindings on
+send A Fr "tenant?"
+then send Fr A "acme" green
+then paint A green
+
+> Only when both tasks are done does the scope close, and then run() ends.
+quote `ScopedValue` bindings are scoped to the *call*
+dim F+A
+then dim Sc
+set sl "scope: closed"
+then paint Fr[0] grey
+set Fr[0] "ended"
+set rt "run() has returned"
+then set t2 "fork in a scope: the audit gets acme"

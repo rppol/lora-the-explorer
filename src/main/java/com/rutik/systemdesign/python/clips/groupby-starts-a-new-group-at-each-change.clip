@@ -1,0 +1,59 @@
+# A, B, A: why does groupby make three groups?
+writer python-z4
+page python/iterators_and_generators/iterators_and_generators.md
+example 3 2 three groups unsorted, two sorted
+stage 3.6 38 10
+h text 2.3,2.5 "input, orange: the item groupby reads"
+I cells 2.3,8 blue "A B A" side=60 tall=30
+G cells 2.3,25 grey "_ _ _" side=80 tall=32 below "groups"
+o text 2.3,34 ""
+
+> groupby reads the row from the left. A opens the first group.
+quote only groups consecutive equal-key elements
+paint I[0] orange
+then send I[0] G[0] "A"
+then set G[0] "A"
+paint G[0] blue
+
+> B is not equal to A. The group closes, and a new one opens.
+quote yields consecutive groups
+paint I[0] blue
+paint I[1] orange
+then send I[1] G[1] "B"
+then set G[1] "B"
+paint G[1] teal
+
+> The last A differs from B before it, so it opens a third group.
+quote produces three groups
+paint I[1] blue
+paint I[2] orange
+then send I[2] G[2] "A"
+then set G[2] "A"
+paint G[2] orange
+set o "3 groups: A, B, A"
+
+> Start again, and sort the input first. The two A's are now neighbours.
+quote Always sort by the key before calling `groupby`
+set o ""
+set G[0..2] ""
+paint G[0..2] grey
+paint I[2] blue
+set I[1] "A"
+set I[2] "B"
+
+> Both A's go into one group, and B into the next: two groups.
+quote Always sort by the key before calling `groupby`
+paint I[0] orange
+then send I[0] G[0] "A"
+then set G[0] "A"
+paint G[0] blue
+then paint I[0] blue
+paint I[1] orange
+then send I[1] G[0] "A"
+then set G[0] "A,A"
+then paint I[1] blue
+paint I[2] orange
+then send I[2] G[1] "B"
+then set G[1] "B"
+paint G[1] teal
+then set o "sorted: 2 groups. Unsorted: 3."

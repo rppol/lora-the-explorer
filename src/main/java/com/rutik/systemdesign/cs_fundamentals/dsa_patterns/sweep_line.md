@@ -143,6 +143,8 @@ def concurrency_profile(intervals: list[tuple[int, int]], limit: int) -> list[in
 [1, 2, 3, 1, 0, 0]
 ```
 
+<!-- clip two-marks-and-one-running-total -->
+
 Both forms answer the same question. Reach for the array whenever the coordinate space is bounded and dense (minutes in a day, 0-1000 kilometre markers); reach for the event queue whenever coordinates are sparse, huge, or not integers.
 
 ---

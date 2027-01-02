@@ -1,0 +1,61 @@
+# KServe autoSelect: a new runtime takes services at restart
+writer mlops-z8
+page mlops/model_serving_platforms/kserve_deep_dive.md
+stage 3 9 40
+ra value 1.25,2.375 blue "old Triton: A"
+rb value 2.75,2.375 orange hidden "new Triton: B"
+pr text 1.25,1.25 "auto-select"
+pb text 2.75,1.25 ""
+s cells 2,5.5 blue "_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _" side=30
+k text 2,7.25 "23 ONNX services. blue: on A, orange: on B"
+m text 2,8.125 ""
+n text 2,9.125 ""
+
+> 23 ONNX services name no runtime. Each gets the highest-priority one: A.
+quote 23 ONNX services that did not name a runtime
+send ra s[3] "A" blue
+set pr "highest priority"
+expect 23 s blue
+
+> An admin adds runtime B with a higher priority. Running pods do not change.
+quote A cluster admin added a ClusterServingRuntime for a new Triton version
+show rb
+set pr "lower priority"
+set pb "highest priority"
+expect 23 s blue
+
+> Later one pod restarts and the choice is made again. Now B wins.
+quote On the next pod restart
+send rb s[4] "B" orange
+then paint s[4] orange
+
+> Restart after restart, all 23 move to B, though nobody edited them.
+quote 23 ONNX services that did not name a runtime moved to it
+paint s[0..3] orange
+paint s[5..22] orange
+expect 23 s orange
+
+> 4 of the 23 cannot load their model in B, because an opset changed. They fail.
+quote 4 failed to load because of an opset change
+paint s[2]+s[9]+s[17]+s[20] red
+set m "4 of 23 are down"
+paint m red
+expect 4 s red
+
+> Start again. One fix: every service writes runtime: A in its spec.
+quote Fix: runtime: in every production predictor.
+hide rb
+set pb ""
+set pr ""
+set m ""
+paint s[0..22] blue
+then set n "each spec: runtime: A"
+
+> B arrives and pods restart, but all 23 stay on A.
+quote Fix: runtime: in every production predictor.
+show rb
+set pb "not named by them"
+send ra s[4] "A" blue
+set m "23 of 23 still run on A"
+paint m green
+expect 23 s blue

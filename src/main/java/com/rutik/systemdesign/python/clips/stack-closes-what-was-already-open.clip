@@ -1,0 +1,65 @@
+# File 3 of 5 cannot open. Who closes the first two?
+writer python-z3
+page python/context_managers_and_exceptions/context_managers_and_exceptions.md
+example 1 2 3 5 five files, and the third one is missing
+example 0 no file is left open
+stage 3.6 54 10
+F cells 2.3,8 blue "a.csv b.csv c.csv d.csv e.csv" side=64 tall=30 below "the 5 files"
+K cells 2.3,27 grey "_ _" side=90 tall=30 below "ExitStack: last in, first out" hidden
+e value 2.3,34 red hidden "error"
+C value 2.3,43 blue "caller"
+o text 2.3,48 ""
+o2 text 2.3,51 ""
+lg text 2.3,2.5 "gold: open, red: fails, blue: not open"
+
+> Without a stack: the code opens a.csv, then b.csv, one by one.
+quote stack.enter_context(open(p, "r", encoding="utf-8"))
+paint F[0] gold
+then paint F[1] gold
+set o "no stack: a and b are open"
+
+> c.csv is missing. The open fails, and the error leaves the function.
+quote the two handles already on the stack
+paint F[2] red
+then show e from F[2]
+then move e 2.3,34
+then set o "no stack: nobody closes a and b"
+
+> Start again with ExitStack. Each open file is pushed on the stack.
+quote with ExitStack() as stack:
+hide e
+paint F[0..2] blue
+set o ""
+show K
+then paint F[0] gold
+then send F[0] K[0] "push"
+then set K[0] "close_a"
+paint K[0] gold
+then paint F[1] gold
+then send F[1] K[1] "push"
+then set K[1] "close_b"
+paint K[1] gold
+expect 2 K gold
+
+> c.csv fails again. d.csv and e.csv are never opened.
+quote the remaining ones were never opened
+paint F[2] red
+then show e from F[2]
+then move e 2.3,34
+
+> The stack unwinds: it closes b first, because b was pushed last.
+quote LIFO: out closes first
+send K[1] F[1] "close"
+then paint F[1] blue
+set K[1] ""
+paint K[1] grey
+
+> Then a. Nothing stays open, and the error goes on to the caller.
+quote unwind normally
+send K[0] F[0] "close"
+then paint F[0] blue
+set K[0] ""
+paint K[0] grey
+then send e C "raise" red
+then set o2 "with ExitStack: 0 files left open"
+set o "without it: a and b stayed open"

@@ -1,0 +1,73 @@
+# Roads cost 0 or 1: how does one queue stay in order?
+writer cs_fundamentals-z8
+page cs_fundamentals/dsa_patterns/shortest_path.md
+stage 36 31 10
+example 0..1 the two road costs of this kind of graph
+A cells 5,8 blue "A" side=34 tall=28
+B cells 31,8 blue "B" side=34 tall=28
+C cells 5,17 blue "C" side=34 tall=28
+D cells 31,17 blue "D" side=34 tall=28
+link A B
+link A C
+link C D
+link D B
+w1 text 18,6.6 "cost 1"
+w2 text 8.4,12.5 "cost 0"
+w3 text 18,18.8 "cost 0"
+w4 text 27.4,12.5 "cost 0"
+dA text 5,5 "0"
+dB text 31,5 "?"
+dC text 5,20.4 "?"
+dD text 31,20.4 "?"
+hq text 1.2,23.4 left "queue, front on the left:"
+Q cells 18,26 grey "_" side=300 tall=32
+qA cells 6,26 teal hidden "A" side=38 tall=22
+qC cells 6,26 teal hidden "C=0" side=38 tall=22
+qB cells 11,26 orange hidden "B=1" side=38 tall=22
+qD cells 6,26 teal hidden "D=0" side=38 tall=22
+qN cells 6,26 teal hidden "B=0" side=38 tall=22
+l1 text 1.2,29.4 left ""
+
+> Roads cost 0 or 1. Find the cheapest way from A to each place.
+quote graph[u] = list of (v, weight) where weight in {0, 1}.
+show qA
+expect 4 A+B+C+D blue
+
+> A goes out. B costs 1: to the back. C costs 0: to the front.
+quote dq.appendleft(v)  # 0-weight: same "layer", process next
+quote dq.append(v)      # 1-weight: next "layer"
+hide qA
+paint A green
+then show qB from B
+set dB "1"
+then show qC from C
+set dC "0"
+
+> C goes out. D costs 0 more, so it goes to the front, ahead of B.
+quote 0-weight: same "layer", process next
+hide qC
+paint C green
+move qB 11,26
+then show qD from D
+set dD "0"
+
+> D goes out. Its road to B is free: B is 0 now, and goes in front again.
+quote if nd < dist[v]:
+hide qD
+paint D green
+then show qN from B
+set dB "0"
+then paint qB red
+set l1 "red: an old entry, B is cheaper now"
+
+> B goes out with 0, the cheapest way. The old entry is still behind.
+quote u = dq.popleft()
+hide qN
+paint B green
+then move qB 6,26
+
+> The old entry comes last. It finds nothing cheaper and changes nothing.
+quote if nd < dist[v]:
+then hide qB
+set l1 "the front is always the cheapest: no heap needed"
+expect 4 A+B+C+D green

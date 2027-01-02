@@ -1,0 +1,114 @@
+# Forward secrecy: can a key stolen later open an old recording?
+writer cs_fundamentals-z4
+page cs_fundamentals/cryptography_fundamentals/cryptography_fundamentals.md
+stage 36 34 10
+example 1 3 one year between the recording and the theft
+h text 18,1.3 "old way: TLS 1.2 with RSA key exchange"
+A user 4,6 blue h=30
+at text 4,9 "client"
+B server 32,6 purple h=30
+bt text 32,9 "server"
+E eye 3,22 red h=28
+et text 3,25 "listener"
+tape cells 21,23.5 grey "_|_|_" side=190 tall=30
+tl text 21,29.2 "the listener's recording"
+sk value 24.5,6 purple "server key"
+ak value 5,12 blue hidden "session key"
+bk value 31,15 blue hidden "session key"
+lk value 5,12 gold hidden "locked key"
+lc value 5,12 gold hidden "locked key"
+d value 5,15 teal hidden "locked data"
+dc value 5,15 teal hidden "locked data"
+pa value 5,12 orange hidden "temp a"
+pb value 31,12 orange hidden "temp b"
+sg value 24.5,6 purple hidden "signature"
+k value 24.5,6 red hidden "server key"
+y text 18,31 ""
+z text 18,33.2 ""
+dd value 5,15 teal hidden "locked data"
+
+> The client makes the session key and sends it, locked with the server key.
+quote TLS 1.2 with RSA key exchange (sending the AES key encrypted with the server's long-term RSA key)
+show ak
+then show lk+lc from ak
+move lk 24,12
+move lc 21,20.5
+then move lk 31,12
+then hide lk
+show bk
+expect 1 bk blue
+
+> The data goes over under that key. The listener copies every byte, still locked.
+quote Even if an attacker records all traffic and later steals the server's certificate private key
+show d+dc
+move d 31,18
+move dc 21,23.5
+expect 1 dc teal "locked data"
+
+> 1 year on the server key is stolen. It opens the session key, and so the data.
+quote compromise of a long-term private key does not compromise past session recordings
+hide d+ak+bk
+set y "1 year later"
+show k from sk
+move k 7,18
+then set lc "session key"
+then paint lc red
+then set dc "data read!"
+then paint dc red
+then set z "RSA key exchange: the old recording is open"
+expect 3 tape+lc+dc+k red
+
+> Start again with TLS 1.3. Each side makes a temporary key pair for this session.
+quote each TLS session generates a new temporary key pair, derives a session key
+hide lc+dc+k
+set y ""
+set z "before: the server key opened the recording"
+set h "TLS 1.3: ephemeral ECDH"
+show pa from A
+show pb from B
+expect 2 pa+pb orange
+
+> Public halves cross over and both sides get one key. Temp keys are destroyed.
+quote derives a session key, then discards the private key
+set lk "public a"
+set lc "public a"
+paint lc gold
+paint dc teal
+set d "public b"
+set dc "public b"
+move lk 5,12
+move lc 5,12
+move d 31,12
+move dc 31,12
+then show lk+lc from pa
+then show d+dc from pb
+move lk 31,15
+move lc 21,20.5
+move d 5,15
+move dc 21,23.5
+then show ak+bk
+then hide lk+d
+then hide pa+pb
+then show dd from ak
+move dd 21,26.5
+expect 2 ak+bk blue
+expect 0 pa+pb
+
+> The server key only signs. It locks nothing that is on the recording.
+quote TLS 1.3 achieves this by using ephemeral ECDH
+show sg from sk
+move sg 13,12
+then set z "server key: a signature that proves who the server is"
+expect 1 sg purple
+
+> The session ends and the keys are gone. The stolen server key opens nothing.
+quote they cannot decrypt past sessions because each session used a unique ephemeral ECDH private key that no longer exists
+hide ak+bk+sg
+set y "1 year later"
+show k from sk
+move k 7,18
+then move k 21,17
+then paint k grey
+then set z "TLS 1.3: the old recording stays locked"
+expect 1 lc gold
+expect 1 k grey

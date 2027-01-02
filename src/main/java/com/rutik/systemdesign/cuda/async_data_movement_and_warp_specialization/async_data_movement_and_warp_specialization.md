@@ -378,6 +378,8 @@ commits a group on every iteration, even when there is nothing left to load. An 
 trivially complete. If the tail iterations skip the commit, `wait_group 2` counts the wrong
 groups and the last tiles are read before they land.
 
+<!-- clip skipped-commit-counts-wrong-groups -->
+
 The Python side expresses the same pipeline as a compiler hint. Triton software-pipelines the
 loads of a `tl.range` loop into `num_stages` stages and emits `cp.async` on Ampere:
 
@@ -558,9 +560,12 @@ triton.set_allocator(lambda size, align, stream: torch.empty(size, device="cuda"
 
 Block of 384 threads: warpgroup 0 is the producer, warpgroups 1 and 2 are consumers. The
 producer gives registers back, the consumers take them. With `__launch_bounds__(384, 1)` the
-average budget is 65536 / 384 = 170 registers per thread. After `setmaxnreg`, the split is
-128 x 40 + 256 x 232 = 64512 registers, which fits in 65536. These are the numbers CUTLASS's
+budget is 65536 / 384 = 170.7 registers, rounded down to a multiple of 8, so 168 per thread
+(384 x 168 = 64512). After `setmaxnreg`, the split is 128 x 40 + 256 x 232 = 64512 registers,
+the same total. These are the numbers CUTLASS's
 Hopper cooperative kernel uses (`LoadRegisterRequirement = 40`, `MmaRegisterRequirement = 232`).
+
+<!-- clip producer-hands-registers-to-consumers -->
 
 ```cuda
 constexpr int S = 4;                      // stages
@@ -909,6 +914,8 @@ mbar_wait(&sm.empty[s], (k / S) & 1);        // k < S: waits for phase 0, nobody
 mbar_wait(&sm.empty[s], ((k / S) & 1) ^ 1);
 ```
 
+<!-- clip both-wait-on-the-first-lap -->
+
 CUTLASS encodes this in its pipeline state: the producer start state has phase 1.
 
 **2. `expect_tx` does not match the bytes TMA delivers.** A kernel computed the expected bytes
@@ -1191,6 +1198,8 @@ On the last row band, TMA wrote the full 128-row box (rows 4000 to 4095 zero-fil
 performed complete-tx for 16384 bytes of A. The barrier expected 4096 + 16384 = 20480 bytes and
 received 32768. The first completion of 16384 left 4096 and the second one left -12288. The
 tx-count was never zero, so the phase never completed. Every warp in the last row band spun in `try_wait`, and the launch timed out.
+
+<!-- clip announced-bytes-too-few -->
 
 ```cuda
 // FIX: the box is always full, so the byte count is a constant

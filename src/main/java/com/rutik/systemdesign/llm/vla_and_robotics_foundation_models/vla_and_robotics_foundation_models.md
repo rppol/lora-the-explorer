@@ -667,6 +667,8 @@ The left column is why OpenVLA-style binning degrades as control frequency rises
 per second, the more each token copies its neighbor. The right column spends tokens only where the
 trajectory changes.
 
+<!-- clip copying-the-last-bin-already-scores-well -->
+
 ```python
 import numpy as np
 from scipy.fft import dct, idct

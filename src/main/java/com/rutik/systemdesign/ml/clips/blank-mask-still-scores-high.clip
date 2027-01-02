@@ -1,0 +1,103 @@
+# A model finds nothing. How can 81% of its pixels still be right?
+writer ml-z6
+page ml/computer_vision/image_segmentation.md
+stage 36 31 10
+example 81 91 94 88 0.73 rounded shares and the Dice value of the page
+example 60 56 4 12 removed two or four pixels at a time, the counts computed from the page numbers
+hd text 9,2 "true spot: 12"
+hp text 27,2 "the model marks"
+t cells 9,11.5 grey "_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _" side=15 tall=15
+p cells 27,11.5 grey "_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _" side=15 tall=15
+a text 1.1,21.5 left ""
+d text 1.1,24 left ""
+r text 1.1,27 left ""
+l1 text 1.1,29.4 left "one box: one pixel of a 64 pixel tile"
+
+> A tile of 64 pixels. A sick spot covers 12 of them.
+quote An 8x8 = 64-pixel tile with one small lesion. Ground truth marks 12 pixels
+paint t[2,2] orange
+paint t[2,3] orange
+paint t[2,4] orange
+paint t[2,5] orange
+paint t[3,2] orange
+paint t[3,3] orange
+paint t[3,4] orange
+paint t[3,5] orange
+paint t[4,2] orange
+paint t[4,3] orange
+paint t[4,4] orange
+paint t[4,5] orange
+expect 12 t orange
+
+> The model marks 10 pixels, 8 on the spot. Right: 58 of 64, which is 91%.
+quote the model predicts 10; they overlap on 8
+quote pixel accuracy = (8 + 50) / 64              = 0.9063
+math 8 + 50 = 58
+math 58 / 64 * 100 = 90.6
+paint p[2,2] blue
+paint p[2,3] blue
+paint p[2,4] blue
+paint p[2,5] blue
+paint p[3,2] blue
+paint p[3,3] blue
+paint p[3,4] blue
+paint p[3,5] blue
+paint p[5,2] blue
+paint p[5,3] blue
+then set a "right pixels: 58 of 64, 91%"
+set d "overlap score (Dice): 0.73"
+expect 10 p blue
+
+> Now the marks go. First the 2 wrong ones: the right pixels even go up.
+quote correct background (TN) = 64 - 8 - 2 - 4 = 50
+math 58 + 2 = 60
+math 60 / 64 * 100 = 93.75
+math 2 * 8 / 20 = 0.8
+then paint p[5,2] grey
+then paint p[5,3] grey
+then set a "right pixels: 60 of 64, 94%"
+set d "overlap score (Dice): 0.80"
+expect 8 p blue
+
+> Then the 8 marks on the spot go too, until nothing is marked at all.
+quote Predict all-background on this tile
+math 60 - 4 = 56
+math 2 * 4 / 16 = 0.5
+math 64 - 12 = 52
+math 52 / 64 * 100 = 81.3
+paint p[2,2] grey
+paint p[2,3] grey
+paint p[2,4] grey
+paint p[2,5] grey
+then set a "right pixels: 56 of 64, 88%"
+set d "overlap score (Dice): 0.50"
+then paint p[3,2] grey
+paint p[3,3] grey
+paint p[3,4] grey
+paint p[3,5] grey
+then set a "right pixels: 52 of 64, 81%"
+set d "overlap score (Dice): 0"
+expect 0 p blue
+
+> With nothing marked, 81% are still right: all the empty background counts.
+quote accuracy still shows 81.3% while Dice collapses to 0
+math 64 - 12 = 52
+math 52 / 64 * 100 = 81.3
+set a "right pixels: 52 of 64, 81%"
+
+> Dice looks only at the two marked areas. Nothing is marked, so it is 0.
+quote both ignore the true negatives entirely
+then paint t[2,2] red
+paint t[2,3] red
+paint t[2,4] red
+paint t[2,5] red
+paint t[3,2] red
+paint t[3,3] red
+paint t[3,4] red
+paint t[3,5] red
+paint t[4,2] red
+paint t[4,3] red
+paint t[4,4] red
+paint t[4,5] red
+set r "red: the 12 sick pixels, all missed"
+expect 12 t red

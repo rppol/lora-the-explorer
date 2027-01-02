@@ -1,0 +1,57 @@
+# A fluent, wrong answer and no error: how?
+writer mlops-z5
+page mlops/distributed_inference_and_disaggregation/distributed_inference_and_disaggregation.md
+example 16 8 bits per number in the two formats
+stage 3.6 4.4 100
+U user 3.5,3.2 teal h=34 "user" ""
+P pod 1.0,1.0 blue h=34 "prefill" "writes BF16"
+D pod 3.5,1.0 green h=34 "decode" "reads BF16"
+s text 2.3,3.75 ""
+s2 text 2.3,4.2 ""
+R gateway 2.0,2.5 purple h=34 hidden "router" ""
+
+> One pod reads the prompt and hands notes, the KV cache, to another pod.
+quote every request
+send P D "BF16 notes" blue
+then send D U "answer" green
+
+> A rolling update moves decode to an FP8 image. Prefill still writes BF16.
+quote A rolling update moved the decode Deployment to an
+quote FP8-KV image while the prefill Deployment still wrote BF16 KV
+set D "decode FP8"
+paint D gold
+
+> The BF16 notes reach the new pod, and it reads the bits as FP8.
+quote decoded from a cache it read as the wrong dtype
+send P D "BF16 notes" blue
+then paint D red
+set s "BF16 notes read as FP8: wrong values"
+
+> The answer is smooth nonsense. No request fails, so no alarm rings.
+quote Output was fluent and
+quote For 12 minutes every request
+quote wrong; no request failed
+send D U "nonsense" red
+then set s2 "12 minutes, no error shows"
+
+> Start again. Both roles are updated as one, and each pod wears its format.
+quote Fix: roll both roles as one object
+quote and KV dtype in routing labels
+set s ""
+set s2 ""
+paint D green
+set D "decode BF16"
+then set P "prefill FP8"
+set D "decode FP8"
+paint P gold
+paint D gold
+
+> The router pairs only pods with equal labels, so the notes are read right.
+quote so the EPP pairs only
+quote matching pods
+show R
+then send R P "" gold
+send R D "" gold
+then send P D "notes" gold
+then send D U "answer" green
+then set s "equal formats, one rollout"

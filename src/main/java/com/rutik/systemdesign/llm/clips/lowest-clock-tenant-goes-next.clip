@@ -1,0 +1,62 @@
+# Fair GPU queue: the lowest virtual clock goes next
+writer llm-z10
+page llm/case_studies/design_llm_fine_tuning_platform.md
+stage 3.6 4.9 100
+example 0 the clocks start at nothing
+example 8 1 2 10 GPU-hours of one job, and the clock scale
+a value 0.95,0.9 blue "A: 100 jobs"
+b value 0.95,1.9 teal "B: few jobs"
+c value 0.95,2.9 orange hidden "C: was idle"
+ba bar 2.5,0.9 blue w=100 0 "clock" "0 h"
+bb bar 2.5,1.9 teal w=100 0 "clock" "0 h"
+bc bar 2.5,2.9 orange hidden w=100 0 "clock" "0 h"
+S server 1,4.1 grey h=34 "scheduler"
+G graphics-card 2.9,4.1 purple h=38 "GPU"
+pick value 3.62,0.9 gold hidden "lowest"
+t text 2.3,4.85 ""
+
+> A sends 100 training jobs, B only a few. A's jobs are big, B's are small.
+quote one tenant submitting 100 jobs should not starve others
+set t "A job: 8 GPU-hours. B job: 1"
+
+> Each has a clock that counts the GPU-hours it used. No plan weights here.
+quote advances by GPU-hours consumed / tier weight
+set t "clocks start at 0"
+
+> Both clocks are 0, a tie. Say A goes first: its clock jumps far ahead.
+quote Scheduler picks the job from the tenant with the lowest virtual clock
+set t ""
+show pick
+then send S G "run A" green
+then fill ba 8/10
+set ba "8 h"
+hide pick
+
+> Now B's clock is lower. So B's job goes next, and its clock moves only a little.
+quote Scheduler picks the job from the tenant with the lowest virtual clock
+move pick 3.62,1.9
+then show pick
+then send S G "run B" green
+then fill bb 1/10
+set bb "1 h"
+
+> B is still lower, so its next job goes too.
+quote heavy users get throttled, light users get priority
+send S G "run B" green
+then fill bb 2/10
+set bb "2 h"
+
+> C comes back after a break. Its clock is still 0, so it would go first a lot.
+quote A tenant that was idle restarts at the lowest clock among active tenants
+show c+bc
+set t "C's old clock: 0 h"
+then move pick 3.62,2.9
+
+> So C's clock is set to the lowest one at work, B's 2 h. No free turns.
+quote A tenant that was idle restarts at the lowest clock among active tenants
+send S bc "2 h" orange
+then fill bc 2/10
+set bc "2 h"
+hide pick
+set t "lowest clock goes next: A 8 h, B 2 h, C 2 h"
+paint t green

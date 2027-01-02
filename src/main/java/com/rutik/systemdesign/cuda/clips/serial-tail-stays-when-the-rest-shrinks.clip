@@ -1,0 +1,62 @@
+# Why do 4 GPUs barely beat 1 GPU here?
+writer cuda-z2
+page cuda/case_studies/port_a_cpu_pipeline_to_gpu.md
+stage 3.6 4.7 100
+math 15120 - 756 = 14364
+math 100 - 5 = 95
+example 0 5 the ported share and the serial share of the page
+math 756 + 15 + 1 = 772
+math 756 + 4 + 1 = 761
+math 15120 / 756 = 20
+example 1 2 3 4 numbers of the GPUs and overhead of about 1 s
+a value 0.8,0.8 green hidden "GPU 1"
+b value 1.8,0.8 green hidden "GPU 2"
+c value 2.8,0.8 green hidden "GPU 3"
+d value 3.8,0.8 green hidden "GPU 4"
+p bar 2.3,1.55 blue w=160 14364/15120 "95% part" "14,364 s"
+s bar 2.3,1.95 red w=160 756/15120 "5% part" "756 s"
+t text 2.3,2.35 "total 15,120 s"
+z text 2.3,2.9 ""
+e bar 2.3,3.3 blue hidden w=160 0 "95% part" ""
+f bar 2.3,3.7 red hidden w=160 0 "5% part" ""
+r1 text 2.3,4.25 ""
+r2 text 2.3,4.5 ""
+
+> On the CPU: 95% of the run can move to a GPU. The last 5%, 756 s, stays on CPU.
+quote the remaining 756 s of serial
+set t "total 15,120 s, on the CPU"
+
+> One GPU does the 95% part in about 15 s. The run drops to 772 s.
+quote 756 + 14.8 + 1 ~= 772 s
+show a
+then fill p 15/15120
+then set p "15 s"
+set t "15 + 756 + 1 s overhead = 772 s"
+
+> Zoom in, a full bar is now 772 s: almost all of it is the 5% part.
+quote 756 + 14.8 + 1 ~= 772 s
+set z "zoomed: a full bar is 772 s"
+then show e+f
+then fill e 15/772
+fill f 756/772
+then set e "15 s"
+set f "756 s"
+
+> Three more GPUs split the 15 s into about 4 s. The run is 761 s.
+quote no number of GPUs divides it
+show b
+show c
+show d
+then fill e 4/772
+then set e "4 s"
+set p "4 s"
+set t "4 + 756 + 1 s overhead = 761 s"
+
+> Even with that part at 0, 756 s stay: at most 20 times faster than the CPU.
+quote cannot beat 20x end-to-end speedup
+fill e 0
+then set e "0 s"
+set p "0 s"
+set t "756 s, before overhead"
+set r1 "1 GPU: 772 s. 4 GPUs: 761 s"
+set r2 "limit: 756 s, 20x"

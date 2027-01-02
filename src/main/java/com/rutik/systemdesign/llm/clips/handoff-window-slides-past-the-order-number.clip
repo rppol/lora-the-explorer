@@ -1,0 +1,73 @@
+# Bot handoff: the last 5 turns do not hold the order number
+writer llm-z10
+page llm/case_studies/design_customer_support_bot.md
+stage 3.6 5.1 100
+example 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 turn numbers of the chat
+tn cells 2.3,1.3 grey "1 2 3 4 5 | _ _ _ _ _ | _ _ _ _ _" side=58 tall=34 "turns of the chat"
+card cells 2.3,2.85 grey "_ _" side=120 tall=34 "summary card" below
+C user 0.9,4.4 teal h=34 "customer"
+B robot 2.3,3.75 purple h=34 "bot"
+H user 3.4,4.4 blue h=34 "person"
+o value tn[0,1] orange hidden "order no."
+s value tn[1,2] gold hidden "store credit"
+t text 2.3,4.95 ""
+
+> A customer chats with a bot. In turn 2 comes the order number.
+quote A customer had mentioned their order number in turn 2
+send C B "order no." orange
+then set tn[0,1] "order"
+paint tn[0,1] orange
+set t "the order number is in turn 2"
+
+> In turn 8 comes the wish: store credit.
+quote their preferred resolution (store credit) in turn 8
+set t ""
+set tn[1,0] "6"
+set tn[1,1] "7"
+set tn[1,2] "8"
+send C B "store credit" gold
+then set tn[1,2] "credit"
+paint tn[1,2] gold
+
+> The chat goes on to turn 15. The frame of the last 5 turns moves along.
+quote The handoff context was constructed from the last 5 conversation turns.
+quote order number in turn 2 (13 turns ago)
+math 2 + 13 = 15
+set tn[1,3] "9"
+set tn[1,4] "10"
+paint tn[1,0]+tn[1,1]+tn[1,3]+tn[1,4] blue
+then paint tn[1,0]+tn[1,1]+tn[1,3]+tn[1,4] grey
+set tn[2,0] "11"
+set tn[2,1] "12"
+set tn[2,2] "13"
+set tn[2,3] "14"
+set tn[2,4] "15"
+paint tn[2,0]+tn[2,1]+tn[2,2]+tn[2,3]+tn[2,4] blue
+set t "blue: the last 5 turns"
+
+> The bot hands over to a person. Only the blue frame goes along.
+quote The handoff context was constructed from the last 5 conversation turns.
+send B H "turns 11-15" blue
+then set t "turns 2 and 8 stay behind"
+
+> So the person asks for the order number. The customer has to say it all again.
+quote asking the customer to repeat their order number
+send H C "order no.?" red
+then set t "asked again: a 1-star review"
+
+> Start again. The whole chat is read, and order and wish go onto a card.
+quote explicitly extract structured entities from the full conversation
+set t ""
+paint tn teal
+then paint tn[0,1] orange
+paint tn[1,2] gold
+set t "teal: read"
+then show o+s
+then move o card[0]
+move s card[1]
+expect 1 o orange
+
+> The card goes to the person. Nothing has to be asked twice.
+quote as structured fields alongside the narrative summary
+send B H "card" green
+then set t "last 5 turns: asks again. card: no repeat"

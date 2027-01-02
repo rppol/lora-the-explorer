@@ -1,0 +1,62 @@
+# After a restart, why did a hidden post show up again?
+writer mlops-z5
+page mlops/deployment_targets_and_serving_patterns/deployment_targets_and_serving_patterns.md
+example 1 2 3 post 7, one post of this drawing
+example 7 the number of the post
+stage 3.6 4.4 100
+J gear 2.3,1.9 purple h=34 "stream job" ""
+M robot 3.5,0.95 blue h=34 "model" ""
+U user 1.15,0.95 teal h=34 "users" ""
+P value 1.15,2.9 blue "post 7: shown"
+L cells 2.3,3.8 grey "_" side=190 tall=34 below "output log, by event id"
+l text 2.3,3.8 "empty"
+s text 2.3,4.35 ""
+
+> A job asks a model about each post. For post 7 the answer is: hide.
+quote A content-moderation stream job called an LLM classifier.
+send J M "post 7?" blue
+then send M J "hide" red
+then send J P "hide" red
+then set P "post 7: hidden"
+paint P red
+then send P U "hidden" red
+
+> The job stops and goes back to its last checkpoint, so post 7 comes again.
+quote checkpoint restore, 3% of replayed events got a different label
+fail J
+set s "restart from the checkpoint"
+then heal J
+
+> Asked again, the model now says: fine. Users see the hidden post come back.
+quote 3% of replayed events got a different label
+quote users saw posts hidden, then
+set s ""
+send J M "post 7?" blue
+then send M J "fine" green
+then send J P "show" green
+then set P "post 7: shown"
+paint P green
+then send P U "shown" green
+then set s "3% of replayed events got another label"
+
+> Start again. Now the job writes each answer into a log, under the event id.
+quote Fix: output log keyed by event id, read before calling the model.
+set s ""
+set P "post 7: shown"
+paint P blue
+send J M "post 7?" blue
+then send M J "hide" red
+then send J L "event: hide" purple
+then set l "this event: hide"
+paint L purple
+send J P "hide" red
+then set P "post 7: hidden"
+paint P red
+
+> After the restart the job reads the log first. The model is not asked.
+quote read before calling the model
+fail J
+then heal J
+then send J L "this event?" purple
+then send L J "hide" red
+then set s "same answer as before, no flip"

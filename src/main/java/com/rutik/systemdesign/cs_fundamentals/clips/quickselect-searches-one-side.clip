@@ -1,0 +1,57 @@
+# Quickselect: why is one side never looked at again?
+writer cs_fundamentals-z9
+page cs_fundamentals/dsa_patterns/top_k_elements.md
+stage 36 25 10
+example 1..6 the six values and their six places
+p text 1.2,3 left "place:"
+n cells 20,3 grey "1 2 3 4 5 6" side=34 tall=20
+c3 cells 10.5,7 blue "3" side=30 tall=28
+c2 cells 14.3,7 blue "2" side=30 tall=28
+c1 cells 18.1,7 blue "1" side=30 tall=28
+c5 cells 21.9,7 blue "5" side=30 tall=28
+c6 cells 25.7,7 blue "6" side=30 tall=28
+c4 cells 29.5,7 blue "4" side=30 tall=28
+want cells 25.7,11 gold hidden "want" side=34 tall=20
+c text 18,14.6 ""
+l1 text 1.2,18 left ""
+l2 text 1.2,20.4 left ""
+
+> Find the second largest of 6 cards. Sorted, it would stand at place 5.
+quote only recurses into the side containing the k-th
+math 6 - 1 = 5
+show want
+expect 6 c1+c2+c3+c4+c5+c6 blue
+
+> Take 4 as the divider. Smaller cards go to its left, larger to its right.
+quote a partial Quicksort
+paint c4 purple
+then move c4 21.9,11
+then move c6 25.7,7
+move c5 29.5,7
+then move c4 21.9,7
+then paint c4 green
+set c "4 stands at place 4 for good"
+set l1 "purple: divider, green: in its final place"
+
+> Place 5 is on the right of 4. The left three cards are dropped, unsorted.
+quote only recurses into the side containing the k-th
+move want 25.7,11
+set c "5 is more than 4: go right"
+then dim c3+c2+c1+c4
+
+> On the right, 6 is the divider. 5 is smaller, so 6 goes to place 6.
+quote a partial Quicksort
+paint c6 purple
+then set c "5 is smaller than 6"
+then move c6 25.7,11
+then move c5 25.7,7
+then move c6 29.5,7
+then paint c6 green
+
+> Place 5 holds the 5. That is the answer.
+quote achieves average `O(n)`
+paint c5 green
+set c "place 5 holds 5: done"
+set l1 "the left three cards were never sorted"
+set l2 "each split throws one side away: average O(n)"
+expect 2 c5+c6 green

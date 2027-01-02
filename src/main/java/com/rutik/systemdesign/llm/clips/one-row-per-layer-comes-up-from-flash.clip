@@ -1,0 +1,62 @@
+# Gemma 3n: how does a 5B model fit on a phone?
+writer llm-z21
+page llm/small_language_models_and_edge_ai/small_language_models_and_edge_ai.md
+stage 3.6 43 10
+example 1..3 the three layers drawn
+example 1..3 three layers stand for all layers
+example 2 5 rows of a table drawn for one token of the language
+F cells 2.3,9.5 blue "L1|L2|L3" side=110 tall=36 "fast memory: layers 1 to 3"
+A cells 1.1,30.5 orange "_|_|_" side=90 tall=24 below "table 1"
+B cells 2.3,30.5 orange "_|_|_" side=90 tall=24 below "table 2"
+C cells 3.5,30.5 orange "_|_|_" side=90 tall=24 below "table 3"
+r1 value 1.1,30.5 orange hidden "row 1"
+r2 value 2.3,30.5 orange hidden "row 2"
+r3 value 3.5,30.5 orange hidden "row 3"
+k value 1.1,19.5 purple hidden "token"
+e text 2.3,39 ""
+f text 2.3,41.5 ""
+
+> Gemma 3n E2B has over 5B values. That is too many for the fast memory.
+quote E2B has over 5B raw parameters
+set f "in the file: over 5B values"
+expect 3 F blue
+
+> A large part are tables, one per layer. They stay on storage or in CPU memory.
+quote Each transformer layer has its own embedding table
+quote cached on fast storage or CPU RAM
+set e "per-layer tables: storage or CPU RAM"
+expect 3 A orange
+
+> A token comes. Layer 1 needs only its own row, and that thin strip moves up.
+quote each token needs only one row per layer
+quote looked up, not multiplied
+show k
+then paint A[1] gold
+then show r1
+move r1 3.35,5.4
+expect 1 k purple
+
+> Layer 2 runs next, and its row comes up. The row before is not kept.
+quote each token needs only one row per layer
+move k 1.1,15.5
+then paint B[1] gold
+hide r1
+then show r2
+move r2 3.35,9.4
+expect 1 k purple
+
+> The same for layer 3. Only rows cross, never a whole table.
+quote needed rows are fetched as each layer runs
+move k 1.1,13.5
+then paint C[1] gold
+hide r2
+then show r3
+move r3 3.35,13.4
+expect 1 k purple
+
+> So the fast memory carries a load of 1.91B, not over 5B.
+quote runs with an effective load of 1.91B
+hide k
+set f "fast memory: 1.91B, file: over 5B"
+set e "tables stay outside, one row at a time"
+expect 3 F blue

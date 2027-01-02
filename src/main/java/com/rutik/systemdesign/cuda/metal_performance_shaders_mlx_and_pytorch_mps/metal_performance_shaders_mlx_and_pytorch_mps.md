@@ -671,6 +671,8 @@ lib.row_max(x, out, x.shape[1])
 lib.row_max(x, out, x.shape[1], threads=out.numel())
 ```
 
+<!-- clip first-tensor-sets-the-thread-count -->
+
 The `constant long&` matches PyTorch's default of binding a Python `int` as a 64-bit integer; use `arg_casts="int32"` with `constant int&` if you want 32 bits.
 
 **5. `float64` on MPS.** Code ported from SciPy that creates `torch.float64` tensors fails with `TypeError: Cannot convert a MPS Tensor to float64 dtype`, and `PYTORCH_ENABLE_MPS_FALLBACK=1` does not help because "tensors with double-precision types cannot be allocated or copied to MPS in the first place." Move the double-precision computation to the CPU explicitly, or reformulate in `float32` with compensated summation (see [Debugging, Correctness and Numerics](../debugging_correctness_and_numerics/debugging_correctness_and_numerics.md)).

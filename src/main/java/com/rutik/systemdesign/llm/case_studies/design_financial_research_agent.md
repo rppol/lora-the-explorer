@@ -500,6 +500,8 @@ class XBRLFactExtractor:
 
 Every numeric claim the LLM produces must be traceable to a source chunk or XBRL fact. Unverified numbers block the response from delivery. The value alone is not enough: with hundreds of facts in the store, a wrong number is often within 1% of some unrelated fact. The LLM therefore returns a typed claim for each number, and the verifier compares it only with facts for the same company, metric, and period.
 
+<!-- clip wrong-number-passes-because-some-fact-is-close -->
+
 ```python
 from __future__ import annotations
 

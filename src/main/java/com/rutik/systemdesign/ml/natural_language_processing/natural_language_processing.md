@@ -376,6 +376,8 @@ flowchart LR
 
 Filters of width 2/3/4 act as learnable n-gram detectors; max-pool-over-time keeps each filter's strongest activation regardless of position, making the model position-invariant to phrases like "highly recommend".
 
+<!-- clip filter-keeps-its-loudest-spot -->
+
 ### Model Selection — Data vs Latency Tradeoff
 
 ```mermaid

@@ -234,6 +234,8 @@ Request count on `eu-central` rose 1.5x, but prefill work rose about 2.7x becaus
 sessions arrived with no cached prefixes. Sizing failover headroom on request counts alone
 underestimates the load.
 
+<!-- clip moved-chats-arrive-with-cold-caches -->
+
 ### 5.4 Maximum steady utilization that survives one region loss
 
 ```mermaid
@@ -546,6 +548,8 @@ dedicated-deployment tier for tenants who need a latency clause.
 **Fail-back storm.** After `eu-west` recovered, the gateway moved all sessions back at once. Every
 moved session paid a second cold prefill and `eu-west` TTFT spiked for 15 minutes. Fix: fail back
 new sessions first, and let existing sessions finish where they are.
+
+<!-- clip fail-back-moves-everyone-twice -->
 
 **Weights pulled cross-region at scale-up.** Nodes in `eu-central` pulled 140 GB from `eu-west`
 object storage. When `eu-west` failed, scale-up in `eu-central` failed with it. Fix: regional

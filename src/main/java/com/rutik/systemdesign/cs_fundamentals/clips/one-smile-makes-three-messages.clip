@@ -1,0 +1,57 @@
+# SMS: how does one emoji make three messages?
+writer cs_fundamentals-z3
+page cs_fundamentals/character_encoding_deep_dive/character_encoding_deep_dive.md
+stage 36 28 10
+example 150 152 a text of 150 plain letters, then the same with one emoji
+example 0 7 empty parts at the start, and 7 bits for each plain letter
+math 150 + 2 = 152
+math 152 - 70 = 82
+math 67 + 67 + 18 = 152
+E bar 11,13 teal w=110 150/160 "text" "150 of 160 used"
+Ph cells 33,13 grey "phone" side=50 tall=30
+F1 bar 11,6 teal hidden w=110 0/67 "part 1" "0 of 67 used"
+F2 bar 11,13 teal hidden w=110 0/67 "part 2" "0 of 67 used"
+F3 bar 11,20 teal hidden w=110 0/67 "part 3" "0 of 67 used"
+m text 18,25 "7 bits for each letter"
+k text 18,27 ""
+
+> A message holds 140 bytes. With 7 bits per letter, that is room for 160.
+quote a single SMS segment is 140
+quote 160 is just what 140 bytes works out to
+then
+
+> 150 plain letters fit into one message. You pay for 1.
+quote 150-char message, plain ASCII    ->  fits in 1 segment (150 <= 160)   = 1 billed
+send E Ph "1" green
+then set k "billed: 1"
+
+> Add one emoji: every letter now needs 16 bits, so room falls to 70 units.
+quote entire message switches to 16-bit units
+set m "16 bits for each unit"
+set k "room: 70 units, the emoji takes 2"
+set E "152 in room for 70"
+fill E 1
+paint E red
+
+> So the text is cut. Each part gives 6 bytes to its number: 67 units remain.
+quote since 6 bytes are reserved per
+hide E
+then show F1+F2+F3
+set k "152 units to place"
+
+> The 152 units fill three parts: 67, 67 and 18.
+quote ceil(152 / 67) = 3 parts
+fill F1 67/67
+then set F1 "67 of 67 used"
+then fill F2 67/67
+then set F2 "67 of 67 used"
+then fill F3 18/67
+then set F3 "18 of 67 used"
+set k "152 units placed"
+
+> All three are sent. One emoji turned 1 billed message into 3.
+quote One emoji can more than double the number of
+send F1 Ph "1" green
+send F2 Ph "2" green
+send F3 Ph "3" green
+then set k "billed: 3, before: 1"

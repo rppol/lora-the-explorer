@@ -663,6 +663,8 @@ spec:
   is Ready at about 240 s. The scale controller asks for 34 groups, keeps the first 32 that reach
   Ready, and deletes the remaining two, using the 4 spare nodes per region from §1.
 
+<!-- clip slow-disk-sets-the-p100 -->
+
 ### 4.6 Pre-seeding and the RDMA option
 
 **Pre-seeding.** When a bundle enters canary in region A, the pre-seed controller pins its

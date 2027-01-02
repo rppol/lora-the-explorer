@@ -1,0 +1,82 @@
+# Why learn from old steps again, in random order?
+writer ml-z15
+page ml/reinforcement_learning/reinforcement_learning.md
+stage 36 35 10
+at text 2,2 left "room A: steps"
+S cells 18,19.5 grey hidden "_" side=320 tall=28
+a cells 9,5 blue "A A A A" side=36 tall=20
+bt text 22,2 left "room B: steps"
+b cells 27,5 orange "B B B B" side=36 tall=20
+sh text 2,16.5 left hidden "store"
+At text 9,25.5 "knows room A"
+Bt text 27,25.5 "knows room B"
+A bar 9,28 blue w=110 0 "" ""
+Bb bar 27,28 orange w=110 0 "" ""
+Q cells 18,11 purple "learner" side=90 tall=22
+l1 text 2,32.5 left ""
+l2 text 2,34.3 left ""
+
+> Steps that follow each other look alike. Each one teaches "room A".
+quote High temporal correlation between consecutive samples
+quote train on consecutive
+send a[0] Q "" blue
+fill A 1/4
+then send a[1] Q "" blue
+fill A 2/4
+then send a[2] Q "" blue
+fill A 3/4
+then send a[3] Q "" blue
+fill A 1
+
+> In room B all steps pull the other way, and room A fades.
+quote Each update overwrites weights optimized for the previous transition
+send b[0] Q "" orange
+fill Bb 1/4
+fill A 3/4
+then send b[1] Q "" orange
+fill Bb 2/4
+fill A 2/4
+then send b[2] Q "" orange
+fill Bb 3/4
+fill A 1/4
+then send b[3] Q "" orange
+fill Bb 1
+fill A 0
+
+> Start again. Each step first goes into a big store, and none learns yet.
+quote Sample uniformly from the replay buffer (1M transitions)
+fill A 0
+fill Bb 0
+show sh+S
+then move a 10,19.5
+then move b 26,19.5
+
+> Draw by chance from the store. One lesson holds steps from both rooms.
+quote Sample uniformly from the replay buffer
+quote Each minibatch contains diverse
+send a[1] Q "" blue
+send b[2] Q "" orange
+fill A 1/4
+fill Bb 1/4
+then send a[3] Q "" blue
+send b[0] Q "" orange
+fill A 2/4
+fill Bb 2/4
+
+> The pulls are mixed, and the learner keeps both rooms.
+quote experience replay breaks correlation
+send a[0] Q "" blue
+send b[3] Q "" orange
+fill A 3/4
+fill Bb 3/4
+then send a[2] Q "" blue
+send b[1] Q "" orange
+fill A 1
+fill Bb 1
+
+> The store must be big: one trading agent found 1K places far too few.
+quote replay buffer was too small (1K transitions)
+quote effectively training on sequential data
+set l1 "a trading agent: 1K places were too few"
+quote Increasing replay buffer to 500K
+set l2 "500K places, plus a target network: stable"

@@ -468,6 +468,8 @@ if (threadIdx.x < 16) {
 // the 16 that did are now waiting for arrivals that will never come: deadlock
 ```
 
+<!-- clip sixteen-threads-wait-for-arrivals-that-never-come -->
+
 ### 6.2 `atomicAdd` / `atomicCAS` — indivisible read-modify-write
 
 ```cuda
@@ -492,6 +494,8 @@ __device__ float atomicMaxFloat(float *addr, float value) {
     return __int_as_float(old);
 }
 ```
+
+<!-- clip losing-cas-goes-round-again -->
 
 ```python
 from numba import cuda

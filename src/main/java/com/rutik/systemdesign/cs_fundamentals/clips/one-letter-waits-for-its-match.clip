@@ -1,0 +1,75 @@
+# Is one word hidden in another, in order?
+writer cs_fundamentals-z9
+page cs_fundamentals/dsa_patterns/two_pointers.md
+stage 36 25 10
+s cells 18,7 blue "a b c d e" side=38 tall=28
+t cells 18,14 grey "a e b c d" side=38 tall=28
+i cells 9.6,3.6 orange hidden "i" side=24 tall=20
+j cells 9.6,17.6 purple hidden "j" side=24 tall=20
+u cells 18,7 blue hidden "a c e" side=38 tall=28
+v cells 18,14 grey hidden "a b c d e" side=38 tall=28
+c text 18,21 ""
+l1 text 1.2,23.4 left "top: the word we look for, bottom: the long word"
+
+> Are the letters a b c d e inside aebcd, in this order?
+quote i reaching len(s) means s is a subsequence of t.
+expect 5 s blue
+
+> The bottom mark j moves each time. The top mark i moves only on a match.
+quote Advance j always; advance i only when s[i] == t[j].
+show i+j
+then paint s[0]+t[0] green
+then move i 13.8,3.6
+move j 13.8,17.6
+
+> i waits for b. The letter e is not b, so only j moves past it.
+quote Advance j always
+set c "b or e? no match"
+then move j 18,17.6
+set c "i waits for b"
+
+> b, c and d match: both marks move each time.
+quote advance i only when s[i] == t[j]
+set c ""
+paint s[1]+t[2] green
+then move i 18,3.6
+move j 22.2,17.6
+then paint s[2]+t[3] green
+then move i 22.2,3.6
+move j 26.4,17.6
+then paint s[3]+t[4] green
+then move i 26.4,3.6
+move j 30.6,17.6
+expect 4 s green
+
+> The long word is at its end, and i still waits for e. So the answer is no.
+quote i reaching len(s) means s is a subsequence
+paint s[4] red
+paint t[1] gold
+set c "its e came before its turn: no"
+expect 1 s red "e"
+
+> Start again with ace in abcde. a matches a, both marks move.
+quote Advance j always; advance i only when s[i] == t[j].
+example 3 5 a second pair of words, of three and five letters
+set c ""
+hide s+t+i+j
+then show u+v
+move i 13.8,3.6
+move j 9.6,17.6
+then show i+j
+then paint u[0]+v[0] green
+then move i 18,3.6
+move j 13.8,17.6
+
+> j passes b, c matches, j passes d, e matches: all of ace is found.
+quote i reaching len(s) means s is a subsequence of t.
+then move j 18,17.6
+then paint u[1]+v[2] green
+then move i 22.2,3.6
+move j 22.2,17.6
+then move j 26.4,17.6
+then paint u[2]+v[4] green
+set c "the top word is used up: yes"
+then hide i+j
+expect 3 u green

@@ -1,0 +1,61 @@
+# Remove the 2nd node from the end: how to do it in one walk?
+writer cs_fundamentals-z7
+page cs_fundamentals/dsa_patterns/fast_and_slow_pointers.md
+stage 3.6 2.8 100
+example 1 2 3 4 5 the nodes of this chain, removing the 2nd from the end
+d cells 0.8,1.7 grey "d" side=18 tall=22
+n1 cells 1.4,1.7 blue "1" side=18 tall=22
+n2 cells 2,1.7 blue "2" side=18 tall=22
+n3 cells 2.6,1.7 blue "3" side=18 tall=22
+n4 cells 3.2,1.7 blue "4" side=18 tall=22
+n5 cells 3.8,1.7 blue "5" side=18 tall=22
+F dot 0.8,1.1 orange "fast"
+S dot 0.8,2.2 purple "slow"
+g text 2.3,0.7 "d: a helper node in front of the chain"
+r text 2.3,2.8 ""
+r2 text 2.3,3.14 ""
+link d n1
+link n1 n2
+link n2 n3
+link n3 n4
+link n4 n5
+
+> Remove the 2nd node from the end of a chain. Its length is unknown.
+quote def remove_nth_from_end
+quote dummy = ListNode(0, head)
+expect 1 n4 blue
+
+> Fast goes 2 steps ahead first. Slow waits at the helper.
+quote advance fast n steps first
+move F 1.4,1.1
+then move F 2,1.1
+set r "gap: 2 nodes"
+
+> Both walk one step at a time, for two rounds. The gap stays 2.
+quote move both until fast hits the last node
+move F 2.6,1.1
+move S 1.4,2.2
+then move F 3.2,1.1
+move S 2,2.2
+
+> Fast reaches the last node, 5. Slow stands on 3.
+quote move both until fast hits the last node
+move F 3.8,1.1
+move S 2.6,2.2
+then set r "slow stands just before node 4"
+paint n4[0] red
+
+> The arrow of node 3 jumps over 4 to 5. Node 4 is out of the chain.
+quote slow is now the node BEFORE the target
+unlink n3 n4
+unlink n4 n5
+then move n4 3.2,2.5
+then link n3 n5
+set r2 "3 now points at 5"
+
+> One walk, no count. The helper also covers the case that node 1 must go.
+quote dummy = ListNode(0, head)
+quote return dummy.next
+set r "one walk, the 2nd from the end is gone"
+set r2 "node 1 has a node before it too: d"
+expect 1 n4 red

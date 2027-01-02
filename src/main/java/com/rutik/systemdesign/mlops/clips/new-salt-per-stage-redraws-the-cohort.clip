@@ -1,0 +1,68 @@
+# Staged rollout: why did the first test phones leave?
+writer mlops-z4
+page mlops/case_studies/design_an_on_device_model_delivery_system.md
+example 5 one phone that stays green in the drawing
+stage 3.6 4.2 100
+H gear 1.3,0.8 purple h=34 "hash" ""
+k text 2.9,0.8 "word: release"
+C cells 2.3,2.1 green "_ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _" side=22 tall=22 below "first group: each square is about 87 phones"
+d bar 2.5,3.1 blue w=150 0 "days in test" ""
+s text 2.3,3.6 ""
+s2 text 2.3,3.95 ""
+
+> A hash of phone and word picks the 1% that gets the new model first.
+quote A team used a stage name in the salt.
+quote broken: 1% cohort 2094
+math 2094 / 24 = 87
+send H C "1%" purple
+then set s "2,094 phones in the first group"
+fill d 1/3
+then set d "1 day"
+
+> At 5% the word changes, so every phone gets a new number.
+quote At the 1% to 5% step
+set k "word: release-5%"
+paint k gold
+then send H C "new draw" gold
+
+> Only 90 of the 2,094 stay. The others go back to the old model.
+quote still treated at 5%: 90
+paint C grey
+paint C[0,5] green
+set s "stayed in the test: 90 of 2,094"
+fill d 0
+then set d ""
+
+> A memory leak needs three days to show. Too few phones stay that long.
+quote The smaller continuous cohort missed a memory leak that took three days to appear
+quote and the leak reached the 25% stage
+example 3 the three days of the page
+fill d 1
+then set d "3 days"
+then set s2 "leak missed, it reaches the 25% stage"
+
+> Start again with one word for the whole release: numbers do not change.
+quote Fix: one salt per release, nested
+paint C green
+set s ""
+set s2 ""
+fill d 0
+then set d ""
+set k "word: release"
+paint k grey
+send H C "1%" purple
+then fill d 1/3
+then set d "1 day"
+
+> At 5% the line moves, not the numbers. The first group stays in.
+quote The fixed version nests every stage inside the next one
+send H C "5%" purple
+then set s "all first phones stay, new ones only join"
+
+> After three days the leak shows, and the release can stop.
+quote took three days to appear
+example 3 the three days of the page
+fill d 1
+then set d "3 days"
+then paint C[0,5] red
+then set s2 "one word: the leak is seen. New word: missed"

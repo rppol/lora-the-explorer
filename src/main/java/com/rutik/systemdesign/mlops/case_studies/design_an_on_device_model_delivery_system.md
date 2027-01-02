@@ -390,6 +390,8 @@ server that is a routing change. On phones, 96% of the early cohort swaps back t
 fixed 10% holdout that the gates compare against. The holdout is released last, after the 90%
 stage has held for seven days. The controller then sets the stage to 100%.
 
+<!-- clip new-salt-per-stage-redraws-the-cohort -->
+
 The salt changes per release, not per stage. Reusing one salt across releases would put the
 same unlucky 1% of users first in line for every release, which concentrates risk on them and
 biases the early read toward whatever is special about that slice.
@@ -857,6 +859,8 @@ hours. Retries and abandoned partial chunks added 6.1 PB of egress across the wa
 plan. Fix: stable slots in local charging windows, regional tickets, and exponential backoff
 with jitter on 429 (section 4.4).
 
+<!-- clip stage-flip-packs-the-downloads-into-ten-minutes -->
+
 **Kill switch that overloaded the cloud.** A tone-rewrite adapter produced off-tone answers on
 one SoC family. On-call killed all local inference fleet-wide. Cloud QPS went from 1,500 to
 4,100 in 40 minutes, the pool needed 25 minutes to add GPUs, p95 rose from 1.2 s to 9 s and 22%
@@ -864,12 +868,16 @@ of cloud requests failed for 35 minutes, for all four features, to fix one featu
 SoC family. Fix: kill by feature and by class first, a written shed order, and 30% reserved
 burst in the cloud pool (section 10).
 
+<!-- clip full-local-kill-floods-the-cloud-pool -->
+
 **Exposed-only analysis.** An analyst compared "phones that finished the download" against the
 holdout and reported a 4.1-point rise in accepted replies. Phones that finish a 1.7 GB download
 in the first 48 hours are newer, on fast Wi-Fi and charged at night: a different population.
 The intention-to-treat comparison on assigned arms showed a 0.6-point rise. The product review
 nearly approved a cloud spend cut sized on the larger number. Fix: gates read assigned arms only;
 exposure rate is a separate metric.
+
+<!-- clip finishers-are-not-a-fair-sample -->
 
 **Adapter on the wrong base.** During a base upgrade, a summarize adapter trained on the new
 base was published to the old-base manifest because both shared a feature name. Phones on the

@@ -1,0 +1,98 @@
+# H100 green contexts: 20 SMs become 24, and a group is lost
+writer cuda-z5
+page cuda/streams_events_and_concurrency/green_contexts_and_sm_partitioning.md
+stage 3.6 4.3 100
+example 4 SMs in one small box of the picture
+h text 2.3,0.6 "ask: 6 groups"
+N cells 2.3,0.95 blue "20 20 20 20 20 20" side=40 tall=26
+m text 2.3,1.35 "asked: 120 of 132 SMs"
+P cells 2.3,2.25 grey "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=6 tall=26 below "H100: 132 SMs, one box is 4"
+g1 value 0.65,1.75 green hidden "g1"
+g2 value 1.25,1.75 teal hidden "g2"
+g3 value 1.85,1.75 green hidden "g3"
+g4 value 2.45,1.75 teal hidden "g4"
+g5 value 3.05,1.75 green hidden "g5"
+g6 value 3.65,1.75 orange hidden "g6"
+code value 0.9,3.5 purple "code"
+n value 3.5,3.5 grey "nbGroups: 6"
+x value 2.15,3.5 grey hidden "groups[5]"
+dr value 3.5,2.8 teal hidden "driver"
+s text 2.3,4.05 ""
+
+> An H100 has 132 SMs. The code asks for 6 groups of at least 20 SMs each.
+quote requests 6 green-context tiers of >= 20 SMs each on an H100
+math 6 * 20 = 120
+expect 6 N blue
+
+> The driver grants SMs in steps of 8 here, so it rounds each 20 up to 24.
+quote each group is guaranteed >= 20 SMs, rounded UP
+quote to 24 (the nearest legal multiple of 8 on CC 9.0)
+set N[0] "24"
+set N[1] "24"
+set N[2] "24"
+set N[3] "24"
+set N[4] "24"
+set N[5] "24"
+paint N gold
+set m "6 x 24 = 144 SMs, the chip has 132"
+math 6 * 24 = 144
+
+> Five groups of 24 fit: 120 SMs are taken.
+quote 6 groups x 24 SMs = 144 SMs, more than the H100's 132
+math 5 * 24 = 120
+show g1
+move g1 0.95,2.25
+then hide g1
+paint P[0..5] green
+then show g2
+move g2 1.55,2.25
+then hide g2
+paint P[6..11] teal
+then show g3
+move g3 2.15,2.25
+then hide g3
+paint P[12..17] green
+then show g4
+move g4 2.75,2.25
+then hide g4
+paint P[18..23] teal
+then show g5
+move g5 3.35,2.25
+then hide g5
+paint P[24..29] green
+set s "120 taken"
+
+> 12 SMs are left, too few for 24. There is no group 6.
+quote can only create 5, not 6
+math 132 - 120 = 12
+show g6
+then move g6 3.75,1.95
+then paint g6 red
+set s "12 left, group 6 needs 24"
+expect 3 P grey
+
+> The driver writes 5 back into nbGroups, with no error, and the code skips it.
+quote overwrites nb_groups with 5
+hide g6
+set s "no error, no warning"
+show dr
+then send dr n "5"
+then set n "nbGroups: 5"
+paint n gold
+
+> The code still loops to 6: tenant 6 gets a group nobody filled.
+quote groups[5], which the driver never touched
+show x
+then send code x red
+then paint x red
+set s "undefined behaviour: garbage group"
+paint code red
+
+> Start again. The code reads the count that came back and builds 5 groups.
+quote read back nb_groups (how many were ACTUALLY created)
+set s ""
+hide x
+send n code "5"
+then paint code purple
+set s "fixed: 5 groups of 24, not 6 of 20"
+paint n green

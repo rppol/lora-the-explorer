@@ -1,0 +1,53 @@
+# Can binary search work on a sorted row that was cut?
+writer cs_fundamentals-z8
+page cs_fundamentals/dsa_patterns/modified_binary_search.md
+stage 36 21.5 10
+example 0..7 the values of the row in the example
+example 3 the looks of the traced search
+a cells 18,3.4 blue "4 5 6 7 0 1 2" side=36 tall=28
+L cells 6,7 teal hidden "left" side=46 tall=20
+M cells 18,9.6 gold hidden "mid" side=36 tall=20
+R cells 30,12.2 teal hidden "right" side=46 tall=20
+c text 18,15 "look for 0"
+l1 text 1.2,17.6 left ""
+l2 text 1.2,20 left ""
+
+> A sorted row was cut, and its two parts changed places. Where is 0?
+quote Search in a rotated sorted array with no duplicates. O(log n).
+expect 7 a blue
+
+> Look at the middle, 7. From the left end, 4 up to 7 is in order.
+quote if arr[lo] <= arr[mid]:               # left half [lo..mid] is sorted
+show L+M+R
+then paint a[0..3] teal
+set l1 "teal: the half that is in order"
+
+> Is 0 from 4 to 7? No. So the whole left half goes away.
+quote if arr[lo] <= target < arr[mid]:
+quote lo = mid + 1
+set c "0 is not between 4 and 7"
+then dim a[0..3]
+move L 22,7
+move M 26,9.6
+set l1 ""
+
+> The rest is 0 1 2. The middle is 1, and 0 up to 1 is in order.
+quote mid = lo + (hi - lo) // 2
+set c "look for 0"
+paint a[4..5] teal
+set l1 "teal: the half that is in order"
+
+> 0 lies in there. So the part from the middle to the right goes away.
+quote hi = mid - 1
+set c "0 is between 0 and 1"
+then dim a[5..6]
+move R 22,12.2
+move M 22,9.6
+set l1 ""
+
+> One card is left: 0. Three looks in a row of 7.
+quote if arr[mid] == target:
+set c "found 0 with 3 looks"
+paint a[4] green
+set l2 "one half is always in order, and it can say yes or no"
+expect 1 a green "0"

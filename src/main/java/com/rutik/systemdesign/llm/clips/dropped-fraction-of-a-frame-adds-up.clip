@@ -1,0 +1,135 @@
+# Avatar video: a dropped part of a frame adds up to drift
+writer llm-z9
+page llm/case_studies/design_avatar_video_platform.md
+stage 3.6 4.5 100
+example 90 pictures in one 3 second piece, 30 a second
+math 90 + 1 = 91
+example 0 the counts and bars start at nothing
+v cells 2.55,1 grey "_ _ _" side=66 tall=34 "voice, in pictures"
+p cells 2.55,2 grey "_ _ _" side=66 tall=34 "pictures made"
+vn value 0.85,1 blue "voice"
+pn value 0.85,2 orange "video"
+m text 1.7,3 red "0"
+mt text 2.6,3 left "pictures dropped"
+d1 value 1.89,2 red hidden "0.39"
+d2 value 2.55,2 red hidden "0.39"
+d3 value 3.21,2 red hidden "0.39"
+g bar 2.3,3.7 red w=200 0 "gap" "0 s"
+t text 2.3,4.4 ""
+
+> One piece of voice lasts 3.013 s. At 30 pictures a second it needs 90.39.
+quote a TTS chunk whose real duration
+quote is 3.013s needs 90.39 frames
+math 3.013 * 30 = 90.39
+set v[0] "90.39"
+paint v[0] blue
+
+> The program makes only whole pictures: 90. The rest of 0.39 is dropped.
+quote the renderer used `int()` and dropped 0.39 frames every segment
+set p[0] "90"
+paint p[0] orange
+then show d1
+then move d1 1.7,3
+then hide d1
+set m "0.39"
+fill g 1/100
+set g "0.013 s"
+set t "too small to see"
+
+> The next pieces start where the last ended. So the gap grows each time.
+quote dropped 0.39 frames every segment
+set v[1] "90.39"
+paint v[1] blue
+then set p[1] "90"
+paint p[1] orange
+then show d2
+then move d2 1.7,3
+then hide d2
+set m "0.78"
+fill g 2/100
+set g "0.026 s"
+then set v[2] "90.39"
+paint v[2] blue
+then set p[2] "90"
+paint p[2] orange
+then show d3
+then move d3 1.7,3
+then hide d3
+set m "1.17"
+fill g 3/100
+set g "0.039 s"
+set t ""
+math 1.17 / 30 = 0.039
+math 2 * 0.39 = 0.78
+math 0.39 / 30 = 0.013
+math 0.78 / 30 = 0.026
+math 3 * 0.39 = 1.17
+
+> After 100 pieces 39 pictures are missing: 1.3 s. The video ends too early.
+quote Across 100 segments (a 5-minute video) that is 39 dropped frames = 1.3 seconds of drift at 30 fps
+set m "39"
+fill g 1
+set g "1.3 s"
+set t "100 pieces, 5 minutes"
+math 100 * 0.39 = 39
+math 39 / 30 = 1.3
+
+> Start again. The rest of 0.39 is kept and carried into the next piece.
+quote fractional remainder carries into the next segment
+set v[0..2] ""
+paint v[0..2] grey
+set p[0..2] ""
+paint p[0..2] grey
+set m "0"
+set mt "carried over"
+paint m green
+fill g 0
+set g "0 s"
+set t ""
+then set v[0] "90.39"
+paint v[0] blue
+then set p[0] "90"
+paint p[0] orange
+then show d1
+then paint d1 green
+then move d1 1.7,3
+then hide d1
+set m "0.39"
+fill g 1/100
+set g "0.013 s"
+then set v[1] "90.39"
+paint v[1] blue
+then set p[1] "90"
+paint p[1] orange
+then show d2
+then paint d2 green
+then move d2 1.7,3
+then hide d2
+set m "0.78"
+fill g 2/100
+set g "0.026 s"
+
+> With the third piece the rests pass 1. So one more picture is made: 91.
+quote exact rational arithmetic
+set v[2] "90.39"
+paint v[2] blue
+then show d3
+then paint d3 green
+then move d3 1.7,3
+then hide d3
+set m "1.17"
+then set p[2] "91"
+paint p[2] green
+set m "0.17"
+fill g 17/3900
+set g "0.006 s"
+math 1.17 - 1 = 0.17
+expect 1 p green "91"
+
+> The two tracks stay together. The rest never grows past one picture.
+quote fractional remainder carries into the next segment
+set g "0.006 s"
+math 0.17 / 30 = 0.0057
+example 0.006 the carried 0.17 picture, in seconds
+set t "100 pieces: dropped 39 (1.3 s). carried: under 1"
+expect 3 v blue

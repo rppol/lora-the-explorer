@@ -872,6 +872,8 @@ Router z-loss (introduced in ST-MoE) penalizes large router logits by adding a t
 
 DeepSeek-V3 replaces the load-balancing auxiliary loss with a per-expert bias that affects top-k selection. The combining weights use the original affinity scores. A controller nudges each expert's bias up when it is under-utilized and down when over-utilized, steering token assignment toward balance without injecting a gradient that fights the task loss. This matters because the classic auxiliary loss is a tax on quality: it pulls routing toward uniformity even when the task would benefit from mild specialization, so setting alpha too high measurably degrades task performance. The bias-based scheme achieves balance while letting the language-modeling gradient shape routing freely, which is one reason DeepSeek-V3 reached strong quality at 671B/37B-active scale. The tradeoff is added controller machinery and a hyperparameter for the bias update rate.
 
+<!-- clip bias-moves-the-pick-not-the-weights -->
+
 ---
 
 ## 13. Best Practices

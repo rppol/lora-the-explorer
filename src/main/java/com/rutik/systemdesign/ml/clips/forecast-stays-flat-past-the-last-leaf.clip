@@ -1,0 +1,56 @@
+# Hotter than ever. Why does the tree not go up?
+writer ml-z16
+page ml/supervised_learning/decision_trees.md
+stage 36 34 10
+yl text 2,2 left "up: power use. right: heat"
+P plot 18,15 w=320 h=220 x=0..12 y=0..12 tick=12 "" ""
+d1 dot P:1,1.5 grey
+d2 dot P:2,2.5 grey
+d3 dot P:3,3 grey
+d4 dot P:4,4 grey
+d5 dot P:5,5 grey
+d6 dot P:6,5.5 grey
+d7 dot P:7,7 grey
+d8 dot P:8,7.5 grey
+h1 dot P:9,8.5 red hidden
+h2 dot P:10,9.5 red hidden
+h3 dot P:11,10.5 red hidden
+s curve P blue hidden "0.5,2 2.5,2 2.5,3.5 4.5,3.5 4.5,5.25 6.5,5.25 6.5,7.25 8.5,7.25"
+f curve P blue hidden "8.5,7.25 11.5,7.25"
+g curve P green hidden "0.5,1.1 11.5,11"
+cut cells 23.6,15 purple hidden "_" side=2 tall=220
+ct text 23.4,28 hidden "hottest in August"
+l1 text 2,30.5 left ""
+l2 text 2,32.8 left ""
+
+> Each dot is a day of August. The hotter the day, the more power is used.
+quote predicted September demand using August training data
+set l1 "grey: the days the tree learned from"
+
+> A tree cuts the heat into parts. Each part answers with the mean of its days.
+quote predict the mean (or mode) of training samples in each leaf
+trace s
+set l2 "blue: the tree's answer, a staircase"
+
+> The last stair ends at the hottest day that the tree has seen.
+quote the maximum value seen in August
+show cut+ct
+
+> In September a heat wave comes, and the real use goes on rising.
+quote A heat wave in September pushed temperatures above the maximum value seen in August.
+set l1 "red: the days of the heat wave"
+show h1
+then show h2
+then show h3
+
+> The tree has no stair out there. It repeats the last one, and the gap grows.
+quote The tree's prediction was the leaf mean from the hottest training examples
+trace f
+then set l2 "the tree stays flat: far too low"
+
+> A straight line learned from the August days goes on upward.
+quote A linear regression would extrapolate by following the fitted line.
+trace g
+set l1 "green: a straight line, blue: the tree"
+set l2 "a tree never answers above its highest leaf"
+quote they cannot extrapolate beyond seen ranges

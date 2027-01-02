@@ -1,0 +1,55 @@
+# GPU pipeline: how can copies stop costing time?
+writer cuda-z2
+page cuda/case_studies/port_a_cpu_pipeline_to_gpu.md
+stage 3.6 4.1 100
+example 0 1 2 parts drawn of the 8
+A cells 1.1,1.0 grey "_" side=110 tall=44 "buffer A"
+B cells 3.5,1.0 grey "_" side=110 tall=44 "buffer B"
+H cells 2.3,2.7 grey "_ _ _" side=76 tall=36 below "host memory: parts 0, 1, 2"
+l text 2.3,3.45 "gold: GPU computes. blue: copy to the host"
+r1 text 2.3,3.7 ""
+r2 text 2.3,3.92 ""
+
+> With one buffer the GPU computes part 0, then waits while it is copied out.
+quote copy-every-step
+dim B
+set A[0] "part 0"
+paint A gold
+then paint A blue
+send A H[0] "" blue
+then set H[0] "0"
+paint H[0] blue
+then set r1 "during the copy the GPU stands idle"
+
+> Start again with two buffers, A and B. Part 0 is computed in A.
+quote double-buffered
+set H[0] ""
+paint H grey
+set r1 ""
+show B
+set A[0] "part 0"
+paint A gold
+set r2 "before: compute, then wait for the copy"
+
+> Part 1 is computed in B while part 0 travels from A to the host.
+quote payoffs) overlap with the CURRENT shard's kernel
+paint A blue
+set B[0] "part 1"
+paint B gold
+then send A H[0] "" blue late
+
+> Part 2 needs A, so the host waits for A's copy to end and saves part 0.
+quote This buffer still holds shard N-2. Wait for its copy
+arrive A H[0]
+then set H[0] "0 saved"
+paint H[0] green
+
+> Part 2 runs in A while B goes home: the copies hide behind the computing.
+quote payoffs) overlap with the CURRENT shard's kernel
+set A[0] "part 2"
+paint A gold
+paint B blue
+then send B H[1] "" blue
+then set H[1] "1"
+paint H[1] blue
+set r1 "2 buffers: the GPU computes with no gap"

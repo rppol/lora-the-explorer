@@ -1,0 +1,48 @@
+# You pinned 2.31.0. How can it bring new code?
+writer python-z4
+page python/packaging_and_project_tooling/supply_chain_and_publishing.md
+example 2 the files of the release in this drawing
+stage 3.6 48 10
+T gear 0.95,4 red h=28 "thief" "has a token" hidden
+P gear 3.6,4 blue h=28 "install" "pins 2.31.0"
+W cells 2.3,21 blue "sdist wheel _" side=84 tall=32 below "release 2.31.0 on PyPI"
+L value 3.5,33 gold "lock: 2 hashes" hidden
+o text 2.3,41 ""
+o2 text 2.3,45 ""
+
+> An old release, 2.31.0, has two files. Your project pins that version.
+quote popular package's `2.31.0`
+send P W[1] "get"
+then set o "installs wheel, as always"
+
+> Before July 2026 a thief with a token could add a file to that old release.
+quote until July 2026 a maintainer could add
+quote with a stolen token
+set o ""
+show T
+then send T W[2] "upload" red
+then set W[2] "new"
+paint W[2] red
+
+> The next install takes the new wheel, which fits better. Nothing was changed.
+quote without a version bump to review
+send P W[2] "get" red
+then set o "bad code, same version number"
+
+> One guard: a lock file with hashes. The new file has no hash there: refused.
+quote A lock file with hashes rejects such a file
+set o ""
+show L
+then send P W[2] "get"
+then send W[2] L "hash?"
+then paint L red
+then set o "no such hash in the lock: refused"
+
+> PyPI now also rejects new files for any release older than 14 days.
+quote PyPI now rejects new files for any release older than 14 days
+set o ""
+hide L
+set W[2] ""
+paint W[2] grey
+then send T W[2] "upload" red lost
+then set o "release older than 14 days: upload refused"

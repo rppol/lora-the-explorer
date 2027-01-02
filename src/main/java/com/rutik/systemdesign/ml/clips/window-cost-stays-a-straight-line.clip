@@ -1,0 +1,65 @@
+# Each patch looks at each patch. What does a larger picture cost?
+writer ml-z7
+page ml/computer_vision/vision_transformers.md
+stage 36 38 10
+example 2 8 4 16 64 a small grid, windows of 2 patches
+ps cells 6,8 blue "_ _" side=24 tall=20
+pb cells 6,14 blue hidden "_ _ _ _|_ _ _ _" side=24 tall=20
+T cells 24,14 grey hidden "_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _" side=17 tall=17
+w1 cells 17.7,7.7 green hidden "_ _|_ _" side=17 tall=17
+w2 cells 21.9,11.9 purple hidden "_ _|_ _" side=17 tall=17
+w3 cells 26.1,16.1 orange hidden "_ _|_ _" side=17 tall=17
+w4 cells 30.3,20.3 blue hidden "_ _|_ _" side=17 tall=17
+pl text 1.1,24.5 left "left: the picture in patches"
+tl text 1.1,26.7 left "right: one square for each pair scored"
+r text 1.1,30 left ""
+r2 text 1.1,33 left ""
+r3 text 1.1,36 left ""
+
+> Each patch of a picture looks at each patch: 2 patches, 4 scores.
+quote the total collapses to linear in `n`
+show w1
+math 2 * 2 = 4
+then set r "2 patches: 2 x 2 = 4 scores"
+expect 4 w1 green
+
+> The picture grows to 4 times the patches. The work grows 16 times.
+quote 2.9x the pixels (224 -> 384) costs 8.6x the attention.
+math 8 * 8 = 64
+math 64 / 4 = 16
+set r ""
+hide ps+w1
+then show pb
+then show T
+then set r "8 patches: 8 x 8 = 64 scores"
+
+> Start again with windows of 2 patches. A patch looks only inside its own.
+quote a token can only see its own 49-token window
+set r ""
+hide T
+then show w1
+then paint pb[0,0] green
+paint pb[0,1] green
+set r "one window: a small table of 4"
+
+> Each window has its own small table. The rest of the big table stays empty.
+quote those small matrices shrink quadratically while their count grows only linearly
+math 4 * 4 = 16
+show T
+dim T
+then show w2+w3+w4
+paint pb[0,2] purple
+paint pb[0,3] purple
+paint pb[1,0] orange
+paint pb[1,1] orange
+then set r "4 windows x 4 = 16 scores, not 64"
+set r2 "4 times the patches, 4 times the work"
+
+> At 3,136 patches, windows of 49 save 64 times. But no look past the edge.
+quote windowed total        64 x 2401 = 3136 x 49 =       153,664
+quote speedup               3136 / 49             =         64.0x
+math 3136 * 3136 = 9834496
+math 3136 * 49 = 153664
+set r "3,136 patches, all: 9,834,496 scores"
+set r2 "windows of 49: 153,664, that is 64x less"
+set r3 "price: a patch sees only its own window"

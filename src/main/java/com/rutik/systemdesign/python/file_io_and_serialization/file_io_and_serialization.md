@@ -998,6 +998,8 @@ with open("out.csv", "w", newline="", encoding="utf-8") as f:
 
 ### Pitfall 5 — Forgetting `buf.seek(0)` on BytesIO
 
+<!-- clip read-after-write-finds-nothing -->
+
 ```python
 # BROKEN: writes data then reads from current position (EOF) → returns b""
 buf = io.BytesIO()
@@ -1014,6 +1016,8 @@ content = buf.read()    # b"important data"
 ---
 
 ### Pitfall 6 — `Path.rename()` vs `Path.replace()` cross-device
+
+<!-- clip rename-stops-at-the-disk-edge -->
 
 ```python
 # BROKEN: rename() raises OSError: [Errno 18] EXDEV if src and dst are on

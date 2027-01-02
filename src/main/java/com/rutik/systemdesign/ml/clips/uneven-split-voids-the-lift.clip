@@ -1,0 +1,73 @@
+# A/B test: check the split before the lift
+writer ml-z11
+page ml/ml_system_design/ab_testing_for_ml.md
+stage 36 36 10
+example 1 2 3 a few users stand for a million in the drawing
+h text 1.1,1.4 left "users. green: new phone. orange: old phone"
+A text 9,4 "group A: old model"
+B text 27,4 "group B: new model"
+a0 dot 18,8 green
+a1 dot 18,8 orange
+a2 dot 18,8 green
+a3 dot 18,8 orange
+b0 dot 18,8 green
+b1 dot 18,8 orange
+b2 dot 18,8 green
+b3 dot 18,8 orange
+SA bar 20,16 w=140 blue 0 "A users" ""
+SB bar 20,19 w=140 purple 0 "B users" ""
+CA bar 20,24 hidden w=140 blue 0 "A buys" ""
+CB bar 20,27 hidden w=140 purple 0 "B buys" ""
+r text 1.1,31 left ""
+r2 text 1.1,33.6 left ""
+
+> A coin sends users to two groups, half and half, with the same phone mix.
+quote the readout trusts the 50/50 split
+move a0 5,8
+move a1 8,8
+move a2 11,8
+move a3 14,8
+move b0 22,8
+move b1 25,8
+move b2 28,8
+move b3 31,8
+then fill SA 1/2
+fill SB 1/2
+then set SA "50%"
+set SB "50%"
+
+> The new version crashes on some old phones. Those users are never counted.
+quote a crash in one arm) removed users non-randomly
+paint B red
+then move b3 31,12
+then dim b3
+set r "crashed: dropped from group B"
+
+> Of the users counted, A now has 52% and B has 48%.
+quote A 52/48 split on 1M users
+fill SA 52/100
+fill SB 48/100
+then set SA "52%"
+set SB "48%"
+
+> Say new phones buy more. B then looks better, though the model did no good.
+quote The broken readout reports a clean lift anyway.
+paint B grey
+show CA+CB
+then fill CA 1/2
+fill CB 6/10
+set r2 "B keeps more new phones: a false win"
+
+> Start again with a gate before any result: is the split really half and half?
+quote gate every readout on a sample-ratio-mismatch test
+hide CA+CB
+set r "gate: compare 52/48 with 50/50"
+set r2 ""
+
+> On 1M users this gap is no accident: the readout stops until the cause is found.
+quote A 52/48 split on 1M users gives a chi-square of 1,600 against an expected 50/50, so p is effectively 0
+quote fix assignment before reading metrics
+set r "chi-square 1,600, p near 0: STOP"
+paint A red
+paint B red
+set r2 "no lift is read. Find why users vanished."

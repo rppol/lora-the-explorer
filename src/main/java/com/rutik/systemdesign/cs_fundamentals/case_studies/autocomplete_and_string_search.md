@@ -148,6 +148,8 @@ def naive_search(text: str, pattern: str) -> list[int]:
 
 The text position i never goes back. After a mismatch the same character can be compared again, but the total number of character comparisons is bounded by 2 * (n + m) in the worst case.
 
+<!-- clip word-measures-itself -->
+
 <!-- clip slide-the-word-not-the-text -->
 
 **Failure function (LPS array) construction:**
@@ -590,6 +592,8 @@ If users can add new searches at runtime, the trie must update frequencies. For 
 
 Allow suggestions where the prefix differs by at most 1 edit (typo tolerance). Approach: DFS through the trie with an edit distance budget, maintaining a row of the DP table at each node. This is how spell checkers work — the trie eliminates most branches early (if the current path has already exceeded the edit budget, prune).
 
+<!-- clip one-row-for-each-letter -->
+
 ### Variation 3 — Aho-Corasick for Multi-Pattern Substring Search
 
 Build a trie from all patterns. Add failure links (analogous to KMP's failure function but across the trie). One left-to-right pass through the text visits all pattern nodes reachable from each text position in O(1) amortized time. Total: O(sum(m_i) + n + total_matches). Used in:
@@ -863,6 +867,8 @@ A radix trie merges nodes that have only one child into multi-character edge lab
 **Q: How does Aho-Corasick extend KMP to handle multiple patterns?**
 Aho-Corasick builds a trie from all patterns, then adds failure links analogous to KMP's failure function. The failure link at each trie node points to the longest proper suffix of the current node's string that is also a prefix of some pattern. One left-to-right scan of the text follows trie edges on matches and failure links on mismatches, exactly like KMP but over the combined trie. Total preprocessing: O(sum of pattern lengths). Scan: O(n + total output). Used in anti-virus, IDS, and multi-keyword text filtering.
 
+<!-- clip one-walk-finds-all-words -->
+
 **Q: How would you add deletion support to a trie?**
 Mark the terminal node's `is_end = False` and decrement frequency. Then, optionally, prune upward: if a node has no children and is not a terminal, it can be removed. The tricky part is that pruning requires either a parent pointer or a recursive post-order traversal. In practice, most interview implementations omit deletion; for production, lazy deletion (just clear `is_end`) is sufficient for correctness, with periodic compaction for memory reclamation.
 
@@ -886,6 +892,8 @@ A suffix array is a sorted array of all suffixes of a text T. Building it takes 
 
 **Q: What is a DAWG (Directed Acyclic Word Graph) and how does it differ from a trie?**
 A DAWG (also called a minimal automaton or CDAWG) merges not only common prefixes (like a trie) but also common suffixes. Two nodes that have identical subtrees are collapsed into one. For a dictionary of English words, the DAWG can be 10–20x smaller than the equivalent trie because many word endings ("-ing", "-ed", "-tion") are shared. The tradeoff: construction is more complex (requires a canonicalization step after each insert); lookup is the same O(L). The DAWG was introduced for exactly this purpose by Appel and Jacobson's 1988 Scrabble program, and word-game solvers and mobile keyboard dictionaries still use DAWG-family encodings to fit a full lexicon in a small memory footprint.
+
+<!-- clip same-endings-kept-once -->
 
 **Q: How does an autocomplete system handle prefix queries on a trie when the subtree is huge (millions of completions)?**
 For nodes near the root (short prefixes like "a", "the"), the completion subtree may contain millions of words. DFS over the entire subtree is O(millions) — unacceptable. The standard solution is to cache the top-k completions at every trie node, computed at build time or incrementally updated on insert. With k = 10, the cache at each node is a fixed-size list of (frequency, word) pairs. A query takes O(prefix_length) to reach the node, then O(1) to return the cached list. The cache update on insert is O(k * depth) — bounded by the word length. This is the approach used by Elasticsearch's completion suggester and Solr's SuggestComponent.

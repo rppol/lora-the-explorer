@@ -345,6 +345,8 @@ if len(items) > 0:             # works but verbose
 
 ### 6.3 EAFP vs LBYL
 
+<!-- clip file-is-gone-between-the-check-and-the-open -->
+
 ```python
 import os
 

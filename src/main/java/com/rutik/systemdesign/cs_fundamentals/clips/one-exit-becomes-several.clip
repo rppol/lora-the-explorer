@@ -1,0 +1,72 @@
+# Nested virtualization: why is one exit of the inner VM so slow?
+writer cs_fundamentals-z6
+page cs_fundamentals/virtualization_and_containers_from_first_principles/virtualization_and_containers_from_first_principles.md
+stage 3.6 3.6 100
+example 1 one trip down and one trip up
+t0 text 2.3,0.75 "one floor below"
+a cells 1.5,1.4 blue "guest" side=110 tall=34
+c cells 1.5,2.4 grey hidden "L1" side=110 tall=34
+z cells 1.5,3.4 orange "host" side=110 tall=34
+ta text 2.9,1.4 "the VM"
+tc text 2.9,2.4 hidden "your hypervisor"
+tz text 2.9,3.4 "hypervisor"
+o dot 0.75,1.4 red hidden ""
+r text 2.3,3.95 ""
+
+> A normal VM: the guest needs help, exits down to the hypervisor, and returns.
+quote configurable events cause a **VM exit** to the hypervisor in **root mode**
+show o
+then move o 0.75,3.4
+then move o 0.75,1.4
+set r "1 trip down, 1 trip up"
+expect 1 a blue
+
+> Now run a VM inside a VM. Your hypervisor L1 sits on the cloud's L0.
+quote a guest hypervisor on top of the cloud's hypervisor
+quote an L2 guest runs under an L1 hypervisor that is itself a guest of L0
+set r ""
+hide o
+set t0 "three floors"
+set a[0] "L2"
+set z[0] "L0"
+set ta "microVM"
+set tz "cloud hypervisor"
+show c+tc
+
+> L2 exits. The CPU does not go to L1: it lands in L0.
+quote Hardware supports only one real root mode, so when L2 exits, L0 takes the exit
+show o
+then move o 0.75,3.4
+set r "the exit lands in L0"
+
+> L0 passes it up to L1, which has to handle it.
+quote emulates enough of L1's hypervisor behaviour to deliver it, lets L1 handle it
+move o 0.75,2.4
+set r "L0 delivers it to L1"
+
+> L1 does privileged work of its own. That exits to L0 again, and back.
+quote lets L1 handle it (which exits again for its own privileged operations)
+set r "L1's own work exits too"
+move o 0.75,3.4
+then move o 0.75,2.4
+
+> L1 wants to resume L2. Only L0 can really start it, so down once more.
+quote and re-enters L2
+set r "resume: ask L0"
+move o 0.75,3.4
+
+> L0 starts L2. One small exit became several trips through the floors.
+quote Each guest VM exit becomes an exit to L0, emulation of the L1 hypervisor, and re-entry
+move o 0.75,1.4
+then set r "one exit of L2, several trips"
+
+> So exit-heavy work slows sharply. For microVM fleets, use bare metal.
+quote exit-heavy workloads slow sharply. Use bare-metal instances for microVM fleets
+hide o+z+tz
+set t0 "bare metal: two floors"
+set a[0] "guest"
+set c[0] "host"
+paint c orange
+set tc "your hypervisor"
+set r "microVM fleets: bare metal, no L0 below you"
+expect 1 a blue

@@ -547,6 +547,8 @@ difficulty that never quite tops the threshold rides inside one long patch and r
 global step it cannot afford — precisely the failure mode fixed-size patching has by construction
 (Pitfall 10.2).
 
+<!-- clip entropy-spike-opens-a-new-patch -->
+
 Scaling that to real text: BLT measures ~4.5 bytes/patch under its learned entropy model, so the
 8,192-byte document from Section 6.2 becomes `8,192 / 4.5 = 1,820.4` patch positions against 2,048
 BPE tokens — `1,820.4 / 2,048 = 0.89x` the sequence the expensive model attends over. The 4x

@@ -805,6 +805,8 @@ Additive in log-odds, multiplicative in odds, and neither in probability. Gettin
 
 The odds ratio is constant down that middle column; the probability change is not. This is the numeric version of the S-curve in Section 5.5 — the sigmoid is steepest at `p = 0.5` and flattens in both tails, so the same coefficient buys the most probability where the model is most uncertain. It is precisely why "a one-unit increase in X raises churn probability by 0.3" is never a valid sentence, while "it multiplies the odds of churn by 1.35" is true at every baseline.
 
+<!-- clip same-coefficient-moves-the-middle-most -->
+
 **Where this shows up in the case study.** Section 14 reports the top-3 features by absolute coefficient magnitude, and that ranking is only meaningful because `StandardScaler` put every feature on the same scale first. Compare raw, unscaled coefficients and you are comparing "per dollar" against "per year" — a large coefficient may just mean the feature has small units.
 
 ---

@@ -729,6 +729,8 @@ That choice is not cosmetic; it changes the dendrogram. Single linkage lets one 
 
 The same four points, the same metric, two completely different 2-cluster answers — decided entirely by the linkage argument. Single linkage chained `C` onto `{A, B}` because `B` happens to sit `2.2` away; complete linkage refused because `A` is `4.0` away and, under its rule, the whole cluster is only as close as its worst member. Report the linkage you used alongside any dendrogram; without it the tree is uninterpretable.
 
+<!-- clip linkage-rule-changes-which-pair-merges -->
+
 ---
 
 ## 7. Real-World Examples

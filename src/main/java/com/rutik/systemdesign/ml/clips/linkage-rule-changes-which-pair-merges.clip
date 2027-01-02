@@ -1,0 +1,70 @@
+# Four points, two answers: what does "near" mean?
+writer ml-z16
+page ml/unsupervised_learning/unsupervised_learning.md
+stage 36 33 10
+example 1 2 the numbers of the two rules
+ab cells 7.6,10 green hidden "_" side=100 tall=34
+abc cells 12,10 green hidden "_" side=188 tall=42
+cd cells 26.4,10 orange hidden "_" side=156 tall=34
+A cells 4,10 blue "A" side=24 tall=20
+B cells 11.2,10 blue "B" side=24 tall=20
+C cells 20,10 blue "C" side=24 tall=20
+D cells 32.8,10 blue "D" side=24 tall=20
+va text 4,14.5 "0"
+vb text 11.2,14.5 "1.8"
+vc text 20,14.5 "4"
+vd text 32.8,14.5 "7.2"
+a2 dot 4,19 grey hidden
+b2 dot 11.2,19 grey hidden
+c2 dot 20,19 grey hidden
+c3 dot 20,19 grey hidden
+d3 dot 32.8,19 grey hidden
+rl text 2,3 left ""
+l1 text 2,25 left ""
+l2 text 2,28 left ""
+l3 text 2,31 left ""
+
+> Four points on a line. The closest two, A and B, join first, at 1.8.
+quote A = 0.0    B = 1.8    C = 4.0    D = 7.2
+quote the smallest pairwise distance is A-B = 1.8
+show ab
+set l1 "A and B are one group"
+
+> Rule 1 asks for the nearest member of the group. For C that is B: 2.2.
+quote single   (min pair)        2.2              5.4             3.2      {A,B}+C
+set rl "rule 1: nearest members (single)"
+show b2+c2
+then link b2 c2 "2.2"
+quote Nearest-neighbor rule. One close pair is enough to merge
+
+> C to D is 3.2. Since 2.2 is less, C joins A and B.
+quote min(4.0, 2.2) = 2.2  beats  3.2   -> C is absorbed by {A,B}
+show c3+d3
+then link c3 d3 "3.2"
+then hide ab
+show abc
+set l1 "groups: A, B, C together, and D alone"
+paint D orange
+
+> Go back. Rule 2 asks for the farthest member. For C that is A: 4.
+quote complete (max pair)        4.0              7.2             3.2      C + D
+unlink b2 c2
+hide abc+b2
+show ab
+paint D blue
+set rl "rule 2: farthest members (complete)"
+set l1 "A and B are one group"
+then show a2
+then link a2 c2 "4"
+
+> 4 is more than the 3.2 from C to D. So now C joins D.
+quote max(4.0, 2.2) = 4.0  loses to 3.2 -> C pairs off with D instead
+show cd
+paint C orange
+paint D orange
+set l1 "groups: A with B, and C with D"
+
+> Same points, other rule, other groups. So always say which rule you used.
+quote Report the linkage you used alongside any dendrogram
+set l2 "rule 1: A B C | D"
+set l3 "rule 2: A B | C D"

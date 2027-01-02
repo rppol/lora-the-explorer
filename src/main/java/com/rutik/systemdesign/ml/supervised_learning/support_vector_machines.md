@@ -1006,3 +1006,5 @@ samples lets the validation folds' labels choose the features they are later sco
 McLachlan (PNAS, 2002, "Selection bias in gene extraction on the basis of microarray gene-expression data")
 showed this external selection can drive the estimated error close to zero even when there is no signal.
 A quick check: shuffle `y` and rerun both lines; the fixed pipeline falls to chance, the broken one does not.
+
+<!-- clip genes-picked-first-find-signal-in-noise -->

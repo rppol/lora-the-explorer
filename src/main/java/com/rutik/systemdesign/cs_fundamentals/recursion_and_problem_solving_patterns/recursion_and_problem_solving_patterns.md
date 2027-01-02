@@ -147,6 +147,8 @@ pending arithmetic, any wrapping expression, any `finally` block? If yes, it is 
     to finish the multiplications  without TCO: still 5 frames
 ```
 
+<!-- clip last-call-needs-no-frame -->
+
 **Why CPython refuses to do this, and what to do instead.** Guido van Rossum has rejected TCO in CPython
 deliberately: eliminating frames destroys the traceback, and a readable stack trace was judged more
 valuable than the optimisation. Java's HotSpot does not perform it either (it would break `StackWalker`

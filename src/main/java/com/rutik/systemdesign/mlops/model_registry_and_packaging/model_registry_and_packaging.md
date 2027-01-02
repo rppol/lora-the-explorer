@@ -698,6 +698,8 @@ the original 40 stayed on the old version. Click-through dropped 3% on the new p
 dashboards averaged it into noise for a day. Fix: alias writes only from CI, and serving logs
 the resolved version and digest at load so a mixed fleet shows up in one query.
 
+<!-- clip server-starts-with-the-wrong-tokenizer -->
+
 **Weights without the tokenizer.** A platform team copied only `*.safetensors` into the prod
 bucket for an SFT model, because their sync job filtered on extension. The server fell back to
 the base model's tokenizer from a cache. The fine-tune had added 12 special tokens; outputs

@@ -753,6 +753,8 @@ wrong; no request failed. Fix: roll both roles as one object (DisaggregatedSet o
 StormService), put the model digest and KV dtype in routing labels so the EPP pairs only
 matching pods, and add a canary probe that compares a fixed prompt's output across P/D pairs.
 
+<!-- clip rollout-mixes-kv-types -->
+
 **Round-robin over prefix caches.** A support bot with a 3,000-token system prompt and four
 replicas behind a ClusterIP Service saw a 26% prefix hit rate, near 1/4. Moving to an
 `InferencePool` with a prefix scorer took it to 93% and cut TTFT p50 from 620 ms to 140 ms on

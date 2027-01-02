@@ -751,6 +751,8 @@ p95 page latency from 1.8 s to 40 ms.
 checkpoint restore, 3% of replayed events got a different label, and users saw posts hidden, then
 shown, then hidden. Fix: output log keyed by event id, read before calling the model.
 
+<!-- clip replay-flips-a-hidden-post -->
+
 ---
 
 ## 11. Technologies & Tools

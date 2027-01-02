@@ -1,0 +1,89 @@
+# JAX scan: one block to compile, not 48
+writer ml-z11
+page ml/jax_and_xla/jax_and_xla.md
+stage 36 33 10
+example 1 2 3 4 5 the few layers and weight sets that are drawn
+h text 1.1,1.4 left "48 layers, one block each. Only the weights differ."
+src cells 6,6 blue "block" side=48 tall=26
+co server 29,6.8
+cot text 29,10.4 "compiler"
+c0 cells 6,6 purple hidden "block" side=48 tall=26
+c1 cells 6,6 purple hidden "block" side=48 tall=26
+c2 cells 6,6 purple hidden "block" side=48 tall=26
+c3 cells 6,6 purple hidden "block" side=48 tall=26
+c4 cells 6,6 purple hidden "block" side=48 tall=26
+cm mark 6,13 orange hidden "compiling"
+j text 1.1,18.6 left ""
+T bar 19,21.6 w=150 orange 0 "compile wait" ""
+x value 3.5,25 green hidden "data"
+bk cells 14,25 green hidden "block" side=48 tall=26
+w1 cells 26,25 gold hidden "w1" side=40 tall=24
+w2 cells 26,29 gold hidden "w2" side=40 tall=24
+w48 cells 31,29 gold hidden "w48" side=40 tall=24
+r text 1.1,31.8 left ""
+
+> A model has 48 equal layers. Only the weights differ.
+quote A Python loop over 48 layers
+paint src[0] blue
+set j "jaxpr: the program that goes to the compiler"
+
+> A Python loop puts one more copy of the block in that program for each layer.
+quote puts 48 copies of the block into the jaxpr
+show c0
+then move c0 6,13
+then show c1
+then move c1 12,13
+then show c2
+then move c2 18,13
+then show c3
+then move c3 24,13
+then show c4
+then move c4 30,13
+then set r "5 drawn here, 48 in the model"
+
+> The compiler works through every copy, so the wait grows with each layer.
+quote compile time grows with depth
+show cm
+then paint c0[0] green
+fill T 1/5
+then move cm 12,13
+then paint c1[0] green
+fill T 2/5
+then move cm 18,13
+then paint c2[0] green
+fill T 3/5
+then move cm 24,13
+then paint c3[0] green
+fill T 4/5
+then move cm 30,13
+then paint c4[0] green
+fill T 1
+then set T "long"
+
+> Start again with scan: the weights of all layers are stacked into one pile.
+quote `lax.scan` over stacked weights
+hide c0+c1+c2+c3+c4+cm
+fill T 0
+then set T ""
+set r "one pile of weights, 48 entries"
+show w1+w2+w48
+
+> The compiler now gets a single block and translates it once.
+quote compiles the block once
+show c0
+then move c0 18,13
+then paint c0[0] green
+fill T 1/5
+then set T "short"
+
+> At run time data passes this block 48 times, with the next weights each time.
+quote lax.scan(lambda carry, p: (body(carry, p), None), h, stacked)
+set r "same compiled code in all 48 rounds"
+show x+bk
+then move w1 20,25
+move x 8,25
+then hide w1
+then move w2 20,25
+then hide w2
+then move w48 20,25
+then move x 33,25

@@ -799,6 +799,8 @@ def route_request(conversation: Conversation, request: CompletionRequest) -> Inf
 
 **Prevention:** Model KV cache hit rate separately for different conversation patterns (linear vs. branching vs. regeneration). Set pool-level capacity based on the worst-case hit rate for that pool's expected traffic mix.
 
+<!-- clip edit-drops-the-cache-after-it -->
+
 ---
 
 ## 10. Capacity Planning

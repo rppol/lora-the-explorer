@@ -834,6 +834,8 @@ and were re-generated. Re-render cost is bounded by GPU time, not headline numbe
 seconds and $1.30/GPU-hour, each re-render is ~$0.012, so 180,000 re-renders is ~$2,150 — worth
 computing rather than quoting, because the intuitive estimate runs several times high.
 
+<!-- clip dropped-fraction-of-a-frame-adds-up -->
+
 **Pitfall 2: Abuse enforcement is a product surface, not a policy document**
 *(Illustrative composite. The specific "HeyGen Biden campaign deepfake" story that circulates in
 system-design write-ups is not supported by the public record — the January 2024 Biden robocall was

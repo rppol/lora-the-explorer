@@ -636,6 +636,8 @@ The OneRec report measures this at 3 levels of 8,192 codes: reconstruction loss 
 RQ-VAE's levels 2 and 3, and higher token entropy at every level. The few collisions in the toy run
 above are what the uniqueness token, or a wider last level, exists for.
 
+<!-- clip unused-code-never-comes-back -->
+
 ### Worked Example: How Many Collisions to Expect Before Training
 
 "The address space is bigger than the catalogue" does not mean "no collisions". If `n` items landed on
@@ -1094,6 +1096,8 @@ popular overlaps appear again among the incumbent's top candidates, so the ranke
 items. The fixed merge keeps exactly 25 generative slots (5% of 500), spends them on listings the
 incumbent did not already retrieve, and passes 500 distinct candidates. The injection fraction is now a
 real, auditable rollout knob, which is the property Phase 4's gradual increase depends on.
+
+<!-- clip generative-list-takes-the-front-slots -->
 
 **What the memory arithmetic actually saves**: The atomic-ID embedding table for 50M items at `latent_dim=32` costs `50,000,000 x 32 = 1,600,000,000` floats. The RQ-VAE codebooks for this design cost `(1024 + 512 + 256) x 32 = 57,344` floats total — a roughly 27,900x smaller floating-point table, because the codebooks are shared across the whole catalogue rather than allocated per item. A `50M x 3` integer semantic-ID lookup table is still needed and still grows with catalogue size, but integers are far cheaper to store and update than a 32-float row per item, and unlike a FAISS index this table needs no approximate-nearest-neighbor structure to rebuild — a straight key-value write suffices.
 

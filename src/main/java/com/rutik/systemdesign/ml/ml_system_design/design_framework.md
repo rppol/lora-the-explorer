@@ -975,3 +975,5 @@ def fit_fixed(df: pd.DataFrame) -> lgb.LGBMRanker:
 ```
 
 Nothing errors in the broken version as long as the sizes sum to the row count, which they always do, so the only symptom is an NDCG@10 that never approaches the 0.65 target. LambdaRank also needs non-negative integer relevance grades, so the continuous `watch_time_ratio` is thresholded at the 0.3 from Step 2 (or bucketed into a few grades) before training.
+
+<!-- clip ranker-groups-cut-the-wrong-rows -->

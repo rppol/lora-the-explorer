@@ -1,0 +1,49 @@
+# PyTorch: you gave the graph new data. Why does it read the old?
+writer cuda-z3
+page cuda/cuda_graphs/cuda_graphs.md
+stage 3.6 3.6 100
+N value 2.3,0.9 purple "static_input"
+A cells 1.4,1.9 blue "old" side=74 tall=34
+B cells 3.2,1.9 grey hidden "new" side=74 tall=34
+al text 0.85,1.9 "A"
+bl text 3.75,1.9 hidden "B"
+R value 1.4,3.05 orange "read A"
+rl text 1.4,3.45 "recorded graph"
+out text 3.1,3.05 ""
+lg text 2.3,3.85 "the graph keeps an address, not a name"
+
+> The name static_input points to buffer A. The graph records the address of A.
+quote memory address captured at `torch.cuda.graph(...)` time
+link N A
+link R A
+
+> New data is in buffer B. The code line moves the name there, not the graph.
+quote `static_input = new_batch` rebinds the name to a different underlying
+show B+bl
+then unlink N A
+paint B[0] green
+then link N B
+
+> The graph runs. It reads the address it kept, A, and gets the old data.
+quote the graph still reads the original memory address
+send R A "read" grey
+then send A out "old" red
+then set out "result from old data"
+paint out red
+expect 1 out red
+
+> Start again. The name stays on A, and copy_ puts the new data into A.
+quote Always `static_input.copy_(new_batch)`.
+set out ""
+unlink N B
+then link N A
+then send B A "copy_" green
+then set A[0] "new"
+paint A[0] green
+
+> The graph runs again, reads the same address A and finds the new data there.
+quote Always `static_input.copy_(new_batch)`.
+send R A "read" grey
+then send A out "new" green
+then set out "result from new data"
+paint out green

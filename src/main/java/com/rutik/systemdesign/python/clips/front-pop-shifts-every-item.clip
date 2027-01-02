@@ -1,0 +1,83 @@
+# list.pop(0) takes one item. Why is it so slow on a long list?
+writer python-z3
+page python/collections_and_data_structures/collections_and_data_structures.md
+example 1 2 3 4 5 6 the six items of this small example
+example 5 4 the moves of the first two pops of six items
+math 100000 * 99999 / 2 = 4999950000
+math 5 + 4 = 9
+stage 3.6 34 10
+h text 2.3,2.5 "list: items stay packed at the front"
+S cells 2.3,10 grey "_ _ _ _ _ _" side=46 tall=34
+a value S[0] blue "a"
+b value S[1] blue "b"
+c value S[2] blue "c"
+d value S[3] blue "d"
+e value S[4] blue "e"
+f value S[5] blue "f"
+m mark S[0] orange hidden "start"
+o text 2.3,19 ""
+n text 2.3,23 ""
+t text 2.3,30 ""
+
+> A list holds six items. The first one is at the front.
+quote queue: list[int] = list(range(100_000))
+set o "moves so far: 0"
+
+> pop(0) takes the first item out. A gap is left at the front.
+quote item = queue.pop(0) # Shifts
+move a 2.3,28
+then hide a
+set t "popped: a"
+
+> All 5 others move one place left to close the gap. That is 5 moves.
+quote Shifts 100,000 → 99,999 → ... elements left each time
+move b S[0]
+then move c S[1]
+then move d S[2]
+then move e S[3]
+then move f S[4]
+then set o "moves so far: 5"
+
+> The next pop(0) does it again, now with 4 moves. Each pop moves all the rest.
+quote Shifts 100,000 → 99,999 → ... elements left each time
+move b 2.3,28
+then hide b
+set t "popped: a, b"
+then move c S[0]
+then move d S[1]
+then move e S[2]
+then move f S[3]
+then set o "moves so far: 5 + 4 = 9"
+
+> Start again with a deque. It keeps a mark where the queue starts.
+quote from collections import deque
+hide a+b+c+d+e+f
+set o "moves so far: 0"
+set t ""
+set h "deque: the start can move"
+then move a S[0]
+move b S[1]
+move c S[2]
+move d S[3]
+move e S[4]
+move f S[5]
+then show a+b+c+d+e+f
+show m
+
+> Two popleft() calls take a and b. Only the mark moves, no other item does.
+quote item = queue_d.popleft() # Constant time
+move a 2.3,28
+then hide a
+set t "popped: a"
+then move m S[1]
+then move b 2.3,28
+then hide b
+set t "popped: a, b"
+then move m S[2]
+set o "moves so far: 0"
+
+> With 100,000 items, list.pop(0) makes about 5 billion moves in all.
+quote on 100,000 items shifts
+quote about **5 billion** moves
+set o "list: about 5 billion moves for 100,000 pops"
+set n "deque: one small step per pop"

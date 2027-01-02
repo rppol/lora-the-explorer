@@ -1,0 +1,77 @@
+# shell=True: why does a folder name run as a command?
+writer python-z5
+page python/stdlib_datetime_and_logging/stdlib_datetime_and_logging.md
+stage 3.6 45 10
+example 1..3 the items of the argument list
+U user 1.05,5.5 grey h=36 "user"
+P gear 2.3,5.5 blue h=36 "program"
+H terminal 3.35,20.5 orange h=40 "shell"
+a value 1.05,11.5 purple hidden "; rm -rf ~"
+c value 2.3,13.5 orange hidden "ls ; rm -rf ~"
+x value 2.3,20.5 blue hidden "ls"
+y value 2.3,20.5 red hidden "rm -rf ~"
+L gear 1.25,32.5 blue hidden h=34 "ls runs"
+M gear 3.35,32.5 red hidden h=34 "rm runs"
+F folder 2.3,39 green hidden h=34 "home folder"
+A cells 1.2,14 blue hidden "ls" side=44 tall=36 below "item 1"
+B cells 1.78,14 blue hidden "-la" side=44 tall=36 below "item 2"
+C cells 3.15,14 purple hidden "x" side=130 tall=36 below "item 3: one name"
+e text 2.3,43.5 ""
+
+> A program lists a folder. The user gives the name: "; rm -rf ~".
+quote def list_directory(user_input: str) -> str:
+quote user_input = "; rm -rf ~"
+show a from U
+then move a 2.3,11.5
+expect 1 a purple
+
+> The program glues the name after "ls " and hands one line to the shell.
+quote f"ls {user_input}",
+quote shell=True with user-supplied input
+hide a
+show c from P
+then move c 2.3,20.5
+expect 1 c orange
+
+> The shell treats ";" as the end of a command. So one line is two commands.
+quote shell never interprets metacharacters
+quote user_input = "; rm -rf ~"
+hide c
+show x
+show y
+then move x 1.25,27
+move y 3.35,27
+expect 1 y red
+
+> Both run. The second one deletes the home folder of the program's user.
+quote runs `rm` as a second command, which deletes the home folder
+show F
+show L
+show M
+then hide x+y
+then send M F "delete" red
+then paint F red
+set e "the user typed a command, not a name"
+expect 1 F red
+
+> Start again with a list. No shell runs, and the name stays one item.
+quote pass arguments as a list; shell never interprets metacharacters
+hide L+M+F
+set e ""
+dim H
+then set H "not used"
+show A from P
+show B from P
+show C from P
+set C[0] "; rm -rf ~"
+expect 1 C purple
+
+> ls gets the 3 items. It looks for a folder with that name and runs nothing else.
+quote `target` is passed as a single argv element
+quote they are passed verbatim as the third argument to `ls`
+show L
+then send A L blue
+send B L blue
+send C L "one name" purple
+then set e "no such folder: nothing deleted"
+expect 1 L blue

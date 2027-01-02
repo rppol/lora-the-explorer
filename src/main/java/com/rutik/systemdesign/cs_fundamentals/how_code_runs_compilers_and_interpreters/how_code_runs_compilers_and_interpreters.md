@@ -551,6 +551,8 @@ Register allocation is assigning each temporary to a physical register. When mor
     t3 -> [rbp-8]        ; SPILLED -- no free register, stored to the stack instead
 ```
 
+<!-- clip two-drawers-for-four-values -->
+
 Deciding which temporaries can share a register is graph coloring: build an interference graph where two temporaries are connected if their live ranges overlap, then try to color it with *k* colors, one per available register. General graph coloring is NP-complete, so real compilers use heuristics rather than an exact solver — Chaitin's algorithm and Briggs' optimistic-coloring refinement are the classic named approaches taught in every compilers course.
 
 ### 6.6 CPython Bytecode — A Concrete `dis` Walkthrough
@@ -617,6 +619,8 @@ A hot *loop* inside a method that has only been called once cannot wait for an i
 <!-- clip counter-swaps-the-engine -->
 
 Speculation can be wrong. If a call site the JIT devirtualized under the assumption "this is always a `Dog`" is later reached with a `Cat`, the compiled code's assumption breaks. The runtime must **deoptimize** (V8 calls this a "bailout"): discard the compiled frame, reconstruct an equivalent interpreter frame from it, and resume in the interpreter — possibly recompiling a more conservative, polymorphism-aware version later. HotSpot exposes this via `-XX:+PrintCompilation` and `-Xlog:deoptimization=debug`; V8 exposes the same idea via `--trace-deopt`. V8 itself runs a four-tier pipeline for the same reasons: **Ignition** (a bytecode interpreter), **Sparkplug** (a non-optimizing baseline JIT added in Chrome 91 specifically to close the gap between "cheap bytecode" and "slow-to-produce, fully optimized code"), **Maglev** (a fast optimizing compiler between Sparkplug and TurboFan, since Chrome 117), and **TurboFan** (the optimizing tier that does the same profile-guided speculation as C2).
+
+<!-- clip one-cat-stops-the-fast-road -->
 
 The three paragraphs above are really one state machine — a method moves between execution tiers as its invocation and loop back-edge counts cross thresholds, with deoptimization as the safety valve back to the interpreter whenever a speculative bet turns out wrong:
 
@@ -742,6 +746,8 @@ $ ./prog
 The same class of error shows up when a definition exists but in a library that was never linked — `undefined reference to 'sqrt'` even though `<math.h>` declares it, because on many toolchains `sqrt`'s definition lives in `libm`, not automatically linked; the fix is `gcc main.c -o prog -lm`.
 
 What the linker actually does: it merges every object file's sections (`.text`, `.data`, `.bss`, `.rodata`) into one output layout, builds one global symbol table across all inputs, resolves every undefined symbol against a definition found in another object file or library, and **relocates** every reference that assumed an address it did not yet know — a `.rela.text` entry says, in effect, "at this byte offset, once you know where symbol X finally lives in the output, patch in its address." Static linking does all of this once, at build time; dynamic linking defers the same resolution to load time (or later) via an extra layer of indirection, the Procedure Linkage Table and Global Offset Table, so that a shared library's own `.text` section can stay byte-for-byte identical — and therefore shareable read-only across every process using it — regardless of which process is calling it or from where.
+
+<!-- clip empty-address-gets-filled-in -->
 
 ### 6.9 The Loader
 

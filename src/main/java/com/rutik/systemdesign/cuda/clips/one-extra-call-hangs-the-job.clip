@@ -1,0 +1,83 @@
+# NCCL: one extra call on one rank hangs the job
+writer cuda-z5
+page cuda/multi_gpu_programming_and_nccl/multi_gpu_programming_and_nccl.md
+stage 3.6 3.4 100
+example 0 1 2 3 4 ranks, one per GPU, four as an example
+A cells 2.3,1.05 grey "_ _ _ _" side=70 tall=34
+a text 2.3,0.7 "AllReduce: all four must come"
+B cells 2.3,2.7 grey "_ _ _ _" side=70 tall=34
+t0 value 1.25,1.9 blue "rank 0"
+t1 value 1.95,1.9 blue "rank 1"
+t2 value 2.65,1.9 blue "rank 2"
+t3 value 3.35,1.9 blue "rank 3"
+d1 value 1.95,3.15 teal hidden "data"
+d2 value 2.65,3.15 teal hidden "data"
+d3 value 3.35,3.15 teal hidden "data"
+b text 2.3,3.5 "Broadcast: all four must come"
+s text 2.3,3.75 ""
+
+> A shared call such as AllReduce needs every rank. Each one takes its seat.
+quote NCCL collectives are synchronization barriers across every rank in the communicator
+move t0 1.25,1.05
+move t1 1.95,1.05
+move t2 2.65,1.05
+move t3 3.35,1.05
+expect 4 t0+t1+t2+t3 blue
+
+> All four are there, so the sum runs and every rank goes on.
+quote ncclAllReduce(sendbuf, recvbuf, N, ncclFloat, ncclSum, comm, stream);
+paint A green
+then paint A grey
+move t0 1.25,1.9
+move t1 1.95,1.9
+move t2 2.65,1.9
+move t3 3.35,1.9
+
+> In this bug only rank 0 has one more call in its branch: a broadcast.
+quote BROKEN -- rank 0 takes a different branch than every other rank
+move t0 1.25,2.7
+then paint t0 gold
+set s "gold: a rank that waits"
+expect 1 t0 gold
+
+> The others never make that call. Rank 0 waits for seats that stay empty.
+quote blocks indefinitely waiting for a peer that will never show up
+paint B[1..3] red
+set s "red: a rank that never comes"
+expect 3 B red
+
+> Their next AllReduce finds rank 0 missing too. All wait, and no error appears.
+quote it produces no error — only silence
+move t1 1.95,1.05
+move t2 2.65,1.05
+move t3 3.35,1.05
+then paint t1+t2+t3 gold
+paint A[0] red
+set s "the job hangs: no error, only silence"
+expect 4 t0+t1+t2+t3 gold
+
+> Start again. Every rank makes the same calls: first all four meet in AllReduce.
+quote every rank calls the exact same sequence of collectives, unconditionally
+paint A grey
+paint B grey
+paint t0+t1+t2+t3 blue
+set s ""
+move t0 1.25,1.05
+then paint A green
+then paint A grey
+move t0 1.25,1.9
+move t1 1.95,1.9
+move t2 2.65,1.9
+move t3 3.35,1.9
+
+> Then all four call the broadcast. Only the data comes from rank 0, the root.
+quote ALL ranks call this,
+quote even non-root ranks
+move t0 1.25,2.7
+move t1 1.95,2.7
+move t2 2.65,2.7
+move t3 3.35,2.7
+then paint B green
+then show d1+d2+d3
+set s "fix: all ranks make the same calls in the same order"
+expect 4 B green

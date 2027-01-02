@@ -416,6 +416,8 @@ landed exactly. No exchange argument exists here: swapping the optimal
 solution's first `7` for greedy's `10` makes the answer strictly worse, which
 is precisely the step-3 failure to watch for.
 
+<!-- clip big-coin-strands-four -->
+
 **Why this matters more than the complexity.** Greedy's `O(n log n)` is a real
 win over DP's `O(n * amount)` — but only when greedy is *correct*. An
 `O(n log n)` wrong answer is worth nothing. Run the exchange argument first;
@@ -700,6 +702,8 @@ dips below zero proves that no station up to and including that point can be
 the start (any later start has even less cumulative slack at that point) — so
 you can safely advance the candidate start past it without losing the true
 answer. This single pass replaces an O(n^2) "try every start" brute force.
+
+<!-- clip empty-tank-moves-the-start -->
 
 **Q: Why does the Candy problem need TWO passes instead of one?**
 **Short:** Each child's requirement depends on both neighbors at once, so a left-to-right pass and a right-to-left pass each enforce one direction, and taking the max satisfies both.

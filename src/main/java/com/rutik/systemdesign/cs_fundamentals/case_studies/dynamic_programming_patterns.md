@@ -298,6 +298,8 @@ capacity, which is exactly what a rolling array has to keep correct for the item
 
 **Transition**: `dp[i][j] = dp[i-1][j] + dp[i][j-1]` (came from above or from the left).
 
+<!-- clip each-square-adds-two-roads -->
+
 **Space optimisation**: Each row depends only on the row above and the current row. You can compress to a 1-D array of length `n` and update it in place, left to right, for each row. This reduces space from O(m*n) to O(n).
 
 ---

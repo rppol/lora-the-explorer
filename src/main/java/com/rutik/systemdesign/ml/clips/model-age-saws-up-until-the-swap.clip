@@ -1,0 +1,54 @@
+# Model refresh: the floor is the label delay
+writer ml-z11
+page ml/ml_system_design/ml_system_design.md
+stage 36 40 10
+example 0 12 24 36 48 hours on the drawing of two days
+h text 1.1,1.4 left "age of the serving model, over two days"
+P plot 19,11 w=250 h=140 x=0..48 y=0..26 tick=12 "hours" "age, hours"
+D curve P gold hidden "0,0 24,24 24.1,0 48,24"
+H curve P green hidden "0,0 1,1 1.1,0 2,1 2.1,0 3,1 3.1,0 4,1 4.1,0 5,1 5.1,0 6,1 6.1,0 7,1 7.1,0 8,1 8.1,0 9,1 9.1,0 10,1 10.1,0 11,1 11.1,0 12,1 12.1,0 13,1 13.1,0 14,1 14.1,0 15,1 15.1,0 16,1 16.1,0 17,1 17.1,0 18,1 18.1,0 19,1 19.1,0 20,1 20.1,0 21,1 21.1,0 22,1 22.1,0 23,1 23.1,0 24,1 24.1,0 25,1 25.1,0 26,1 26.1,0 27,1 27.1,0 28,1 28.1,0 29,1 29.1,0 30,1 30.1,0 31,1 31.1,0 32,1 32.1,0 33,1 33.1,0 34,1 34.1,0 35,1 35.1,0 36,1 36.1,0 37,1 37.1,0 38,1 38.1,0 39,1 39.1,0 40,1 40.1,0 41,1 41.1,0 42,1 42.1,0 43,1 43.1,0 44,1 44.1,0 45,1 45.1,0 46,1 46.1,0 47,1 47.1,0 48,1"
+ad server 5,27 hidden
+adt text 5,30.6 hidden "ad shown"
+ck clock 18,27 hidden
+ckt text 18,30.6 hidden "wait for click"
+tr cells 30,27 grey hidden "_" side=40
+trl text 30,30.6 hidden "training data"
+lb value 22,27 orange hidden "label"
+mo value 24,33 purple hidden "model"
+r text 1.1,36.5 left ""
+r2 text 1.1,39 left ""
+
+> A new model goes live, age zero. With each hour it gets older.
+quote The age of the model just before the next swap, i.e. the worst case
+trace D
+set r "one new model a day: up to 24h old"
+quote T = 24h (daily full)    : max staleness 24h
+
+> A swap every 24 hours drops the age to zero. A swap each hour keeps it tiny.
+quote T =  1h (hourly delta)  : max staleness  1h
+trace H
+set r "gold: daily. green: hourly, never over 1h old"
+
+> Why not every 15 minutes? A shown ad waits about an hour for its click.
+quote Labels arrive roughly an hour late because the click attribution window has to close first
+quote pushing `T` to 15 minutes only trims the `T` part
+show ad+ck+tr+adt+ckt+trl
+then send ad ck "ad" orange
+set r "the click window: about 1h"
+set r2 "why not a swap every 15 minutes?"
+
+> Only then does the label move into the training data.
+quote Labels arrive roughly an hour late
+show lb
+then move lb tr[0]
+set r2 "newest label: about 1h old"
+
+> Even a model swapped every 15 minutes has seen no click from the last hour.
+quote the newest label is still about 1h old, so data age never drops below that
+show mo
+then move mo 24,27
+
+> Faster swaps cannot go below that hour. First the labels must come sooner.
+quote The refresh cadence is bounded below by label latency, not by compute
+set r "floor: the label delay, about 1h"
+set r2 "to go lower, shorten the wait for labels"

@@ -1,0 +1,75 @@
+# Two threads see 9 of 10 connections: why do they not both open the tenth?
+writer java-z1
+page java/case_studies/design_connection_pool.md
+stage 36 43 10
+example 9 10 a pool with a limit of 10 and 9 connections open
+example 11 one more than the limit, which the pool must never reach
+nt text 18,2.5 "poolSize (limit 10)"
+n value 18,6 gold "9"
+A gear 5,11 blue h=30
+at text 5,14.2 "thread A"
+a value 5,17.2 grey hidden "9"
+B gear 31,11 purple h=30
+bt text 31,14.2 "thread B"
+b value 31,17.2 grey hidden "9"
+pt text 2,20 left "connections"
+C cells 18,23.5 grey "c c c c c c c c c ..." side=29 tall=30
+wl text 2,29 left "waiting line"
+W cells 27,29.5 grey "_" side=48 tall=34
+k cells 33,23.5 blue hidden "c10" side=30 tall=28
+d dot 31,11 orange hidden
+t1 text 2,35 left ""
+t2 text 2,37.5 left ""
+t3 text 2,40 left ""
+
+> 9 of 10 connections are open. Threads A and B both need one.
+quote multiple threads may simultaneously find the pool empty and below `maxSize`
+paint C[0..8] blue
+
+> Both read 9 and keep that number with them. Both want to write 10.
+quote int current = poolSize.get();
+send n A "9"
+send n B "9"
+then show a+b
+
+> Compare and set: "write 10 only if it is still 9". It is, so A wins the slot.
+quote if (poolSize.compareAndSet(current, current + 1)) {
+send a n "9→10"
+then set n "10"
+paint n green
+then send n A "ok" green
+then set C[9] "new"
+paint C[9] green
+set t1 "A opens connection number 10"
+
+> B asks the same. But the number is 10 now, not 9, so the write is refused.
+quote CAS missed (another thread incremented first); retry the loop
+send b n "9→10"
+then send n B "no" red
+then paint B red
+paint n gold
+
+> B reads again and sees 10: the pool is full. So B waits in line.
+quote if (current >= maxSize) break;          // at cap; fall through to wait
+send n B "10"
+then set b "10"
+then paint B orange
+show d from B
+then move d W[0]
+hide b
+set t2 ""
+then set bt "thread B waits"
+set t1 "10 connections, never 11"
+
+> A gives its connection back, and B gets it. Nothing new is opened.
+quote wait for a released connection (blocking)
+hide d
+set C[9] "..."
+paint C[9] grey
+show k from C[9]
+then move k W[0]
+set bt ""
+then move k 25,11
+then paint B purple
+set bt "thread B"
+set t2 "B got connection 10 from A"

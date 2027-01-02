@@ -1,0 +1,85 @@
+# New text, old memory: why is the label mixed up?
+writer ml-z15
+page ml/recurrent_neural_networks/recurrent_neural_networks.md
+stage 36 28 10
+example 0 1 2 two texts, and a memory that starts at zero
+dt text 2,2 left "text 1: football"
+M cells 18,12.5 grey "_ _ _ _" side=40 tall=26
+w1 cells 5,5 blue "goal" side=50 tall=20
+w2 cells 11,5 blue "team" side=50 tall=20
+x1 cells 5,5 orange hidden "oven" side=50 tall=20
+x2 cells 11,5 orange hidden "salt" side=50 tall=20
+mt text 18,9.5 "the network's memory"
+G cells 18,19.5 grey "label" side=90 tall=24
+l1 text 2,24 left ""
+l2 text 2,26.5 left "blue: football. orange: cooking."
+
+> A network reads a text word by word. Its memory fills with football.
+quote reset hidden state at the start of each sequence
+quote LSTM hidden state not reset between independent sequences
+move w1 13.9,12.5
+then hide w1
+paint M[0..1] blue
+then move w2 22,12.5
+then hide w2
+paint M[2..3] blue
+
+> The text ends, and the network gives its label.
+quote A text classification system
+send M G "read out" blue
+then set G[0] "sport"
+paint G blue
+
+> Text 2 is about cooking. In this system, the memory was not emptied.
+quote packed multiple documents into a single batch without resetting the LSTM hidden state between documents
+set dt "text 2: cooking"
+set G[0] "label"
+paint G grey
+show x1+x2
+
+> The new words meet the old memory. Half of it is still football.
+quote Hidden state from document N leaked into document N+1.
+move x1 13.9,12.5
+then hide x1
+paint M[0] orange
+then move x2 18,12.5
+then hide x2
+paint M[1] orange
+
+> So the label for the cooking text is mixed up from both texts.
+quote Hidden state from document N leaked into document N+1.
+send M G "read out" red
+then set G[0] "mixed up"
+paint G red
+set l1 "text 2 was read with text 1 still inside"
+
+> Start again. Before each new text, set the memory to zero.
+quote Fix: reset hidden state at the start of each sequence
+set l1 ""
+set G[0] "label"
+paint G grey
+paint M[0..3] grey
+set M[0] "0"
+set M[1] "0"
+set M[2] "0"
+set M[3] "0"
+show x1+x2
+move x1 5,5
+move x2 11,5
+
+> The cooking text starts with an empty memory and gets its own label.
+quote explicitly set `h_0 = torch.zeros(...)`
+move x1 13.9,12.5
+then hide x1
+set M[0] ""
+set M[1] ""
+set M[2] ""
+set M[3] ""
+paint M[0..1] orange
+then move x2 22,12.5
+then hide x2
+paint M[2..3] orange
+then send M G "read out" orange
+then set G[0] "cooking"
+paint G orange
+set l1 "memory at zero first: no football left"

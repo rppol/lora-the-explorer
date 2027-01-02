@@ -1,0 +1,73 @@
+# Cuckoo filter: both rooms are full. Where does the new item go?
+writer cs_fundamentals-z5
+page cs_fundamentals/probabilistic_and_streaming_structures/probabilistic_and_streaming_structures.md
+stage 36 33 10
+example 1 2 3 4 5 6 six rooms, one place each, chosen for the picture
+h text 18,2 "6 rooms. Each item may live in 2 of them."
+T cells 18,15 grey "_ _ _ _ _ _" side=52 tall=40
+n1 text 4.8,19.5 "1"
+n2 text 10.1,19.5 "2"
+n3 text 15.4,19.5 "3"
+n4 text 20.7,19.5 "4"
+n5 text 26,19.5 "5"
+n6 text 31.3,19.5 "6"
+a value 4.8,15 blue "a"
+b value 10.1,15 purple "b"
+c value 15.4,15 teal "c"
+d value 18,6 orange hidden "d"
+oa value 4.8,23 blue "a: or 3"
+ob value 11,26.5 purple "b: or 5"
+oc value 15.4,23 teal "c: or 6"
+od value 4.8,23 orange hidden "d: or 2"
+s text 18,30.5 ""
+
+> a, b and c are in. Each one also knows one other room that it may use.
+quote in one of two candidate buckets of a cuckoo hash table
+paint a blue
+expect 1 a blue
+
+> d arrives. Its two rooms are 1 and 2, and both are taken.
+quote if both candidate buckets for a new fingerprint are full
+show d
+then move d 7.4,10
+then set s "rooms 1 and 2 hold a and b"
+
+> d takes room 1 and throws a out.
+quote evict one existing fingerprint
+move a 4.8,10
+move oa 24,26.5
+move d 4.8,15
+then show od
+set s "a has no room now"
+expect 1 d orange
+
+> a goes to its other room, 3. c lives there, so c has to leave.
+quote and re-insert *it* into its own alternate bucket
+move c 15.4,10
+move oc 31.3,26.5
+move a 15.4,15
+then move oa 15.4,23
+set oa "a: or 1"
+set s "now c has no room"
+
+> c goes to its other room, 6. It is empty, and all is settled.
+quote repeating (with a bounded retry count) until everything settles
+move c 31.3,15
+then move oc 31.3,23
+set oc "c: or 3"
+then set s "all 4 have a room"
+expect 4 a+b+c+d
+
+> A look-up checks only 2 rooms. To find a, look in rooms 1 and 3.
+quote Stores a short `f`-bit **fingerprint** of each element
+quote in one of two candidate buckets
+paint T[0] gold
+paint T[2] gold
+set s "a is in room 3: found in 2 looks"
+expect 2 T gold
+
+> The moves have a limit. If it is reached, the table is too full and must grow.
+quote repeating (with a bounded retry count) until everything settles
+paint T[0] grey
+paint T[2] grey
+set s "full rooms push on, at most a set number of times"

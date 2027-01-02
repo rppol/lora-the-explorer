@@ -1,0 +1,68 @@
+# Device plugin deleted: why does a busy GPU node report 0 GPUs?
+writer devops-z1
+page devops/case_studies/cross_cutting/dra_and_device_plugins.md
+stage 36 40 10
+example 8 the GPUs of the node on the page
+example 6 2 six cards in use and two free in this drawing
+example 0 1 no card reported, and one new pod
+P gear 5,4 purple h=34
+Pt text 5,7.4 "GPU plugin"
+K gear 18,4 blue h=34
+Kt text 18,7.4 "kubelet"
+S gear 31,4 grey h=34
+St text 31,7.4 "scheduler"
+cnt value 18,11 green "node: 8 GPUs"
+G cells 18,19 grey "P P P P P P _ _" side=38 tall=34 below "GPUs of the node"
+n value 31,26 blue hidden "P"
+nt text 31,28.6 hidden "new pod"
+o1 text 1.2,33 left ""
+lg text 1.2,35.6 left "gold: held by a running pod (P), blue: a new pod"
+lg2 text 1.2,37.6 left "red: the count the scheduler reads is wrong"
+paint G[0..5] gold
+link P K ""
+
+> A plugin tells the kubelet that the node has 8 GPUs. Running pods hold 6.
+quote is streaming `ListAndWatch` responses
+send P K "8 GPUs" purple
+expect 6 G gold "P"
+
+> Someone deletes the plugin. Its line to the kubelet is cut.
+quote The kubelet loses the `ListAndWatch` stream
+unlink P K
+dim P+Pt
+
+> The count drops to 0. The pods keep their 6 GPUs and work on.
+quote allocatable nvidia.com/gpu -> 0.
+quote But the running Pods keep their devices
+set cnt "node: 0 GPUs"
+paint cnt red
+
+> A new pod needs 1 GPU. The scheduler reads 0, so the pod waits.
+quote drops the node's allocatable `nvidia.com/gpu` to zero
+show n+nt
+then send S cnt "free?" blue
+then send cnt S "0" red
+set o1 "the new pod waits, although 2 cards are idle"
+
+> Go back to before the delete. The plugin runs, and the node shows 8.
+quote never scale it to zero on a node with running GPU Pods
+set o1 ""
+hide n+nt
+show P+Pt
+then link P K ""
+then send P K "8 GPUs" purple
+then set cnt "node: 8 GPUs"
+paint cnt green
+
+> So update the plugin in place, never remove it. A new pod gets a free card.
+quote Upgrade the plugin in place with a rolling update
+show n+nt
+then send S cnt "free?" blue
+then send cnt S "yes" green
+then hide nt
+then move n G[6]
+then hide n
+set G[6] "P"
+paint G[6] gold
+then set o1 "never scale the plugin to zero under GPU pods"
+expect 7 G gold "P"

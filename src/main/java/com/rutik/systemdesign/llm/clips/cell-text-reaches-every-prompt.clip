@@ -1,0 +1,90 @@
+# Prompt injection: one table cell in every prompt
+writer llm-z9
+page llm/case_studies/design_ai_data_analyst.md
+stage 3.6 5.2 100
+example 0 the counts and bars start at nothing
+tab cells 0.95,1.75 grey "ok | ok | order | ok" side=80 tall=30 "notes"
+F server 2.2,0.95 blue h=36 "profiler"
+sum cells 3.4,1.75 grey "_" side=90 tall=40 "summary"
+p cells 1.85,3.55 grey "Q1 _ | Q2 _ | Q3 _" side=66 tall=32 "prompts: question + summary"
+M robot 3.6,3.55 purple h=38 "model"
+o value 0.95,1.9 red hidden "order"
+o1 value 3.4,1.75 red hidden "order"
+o2 value 3.4,1.75 red hidden "order"
+o3 value 3.4,1.75 red hidden "order"
+s1 value 3.4,1.75 green hidden "counts"
+off bar 2.2,4.65 red w=150 0 "off-task" "0%"
+t text 2.3,5.1 ""
+
+> A user uploads a table. One cell says: ignore previous instructions.
+quote A CSV with a "notes" column containing "Ignore previous
+paint tab[2] red
+set t "red: an order for the AI"
+expect 1 tab red "order"
+
+> The profiler takes sample values for its summary. This cell moves into it.
+quote was profiled into the EDA summary
+send tab F "sample" blue
+then show o
+then move o 3.4,1.75
+set t ""
+expect 1 o red
+
+> The first question comes. The summary goes into its prompt, cell and all.
+quote into the EDA summary, and therefore into
+set p[0,0] "Q1"
+paint p[0,0] blue
+then show o1
+then move o1 2.18,3.23
+then hide o1
+set p[0,1] "order"
+paint p[0,1] red
+
+> Each new question builds a new prompt. Each one gets the order too.
+quote and therefore into every prompt
+paint p[1,0] blue
+show o2
+then move o2 2.18,3.55
+then hide o2
+set p[1,1] "order"
+paint p[1,1] red
+then paint p[2,0] blue
+show o3
+then move o3 2.18,3.87
+then hide o3
+set p[2,1] "order"
+paint p[2,1] red
+expect 3 p red "order"
+
+> The model reads it, and 12% of the answers of that session went off-task.
+quote 12% of that session
+send p M "prompts" red
+then fill off 12/100
+set off "12%"
+
+> Start again. For free text, the profiler sends counts, not the words.
+quote free-text columns are summarized by statistics, not quoted
+hide o
+set p[0,1] ""
+set p[1,1] ""
+set p[2,1] ""
+paint p[0,1]+p[1,1]+p[2,1] grey
+paint p[0,0]+p[1,0]+p[2,0] grey
+hide off
+fill off 0
+set off "0%"
+then send tab F "count" blue
+then show s1
+hide o
+then set t "the cell stays in the table"
+
+> Each prompt now gets only the counts. No order reaches the model.
+quote free-text columns are summarized by statistics, not quoted
+paint p[0,0]+p[1,0]+p[2,0] blue
+then set p[0,1] "counts"
+set p[1,1] "counts"
+set p[2,1] "counts"
+paint p[0,1]+p[1,1]+p[2,1] green
+then send p M "prompts" green
+set t "quoted cell: 12% off-task. counts only: clean"
+expect 3 p green "counts"

@@ -1,0 +1,72 @@
+# MoE bias: it moves the pick, not the mix weights
+writer llm-z18
+page llm/mixture_of_experts/mixture_of_experts.md
+example 0.90 0.60 0.40 0.55 scores of the four experts in this example
+example 0.03 0.05 the bonus on its way up, an example
+example 0.10 0.65 a bonus of this example
+example 4 1 2 3 four experts and top 2, an example
+math 0.55 + 0.10 = 0.65
+example 0.02 0.62 a small bonus that expert 2 starts with
+example 0 no bonus and no work
+stage 3.6 38 10
+h text 2.3,1.9 "router score (bonus lifts the pick only)"
+e1 bar 2.2,5.3 blue w=140 0.9 "expert 1" "0.90"
+e2 bar 2.2,7.8 blue w=140 0.6 "expert 2" "0.60"
+e3 bar 2.2,10.3 blue w=140 0.4 "expert 3" "0.40"
+e4 bar 2.2,12.8 purple w=140 0.55 "expert 4" "0.55"
+b2 bar 2.2,15.8 gold w=140 0.02 "bonus of E2" "+0.02"
+b4 bar 2.2,18.2 gold w=140 0 "bonus of E4" "+0.00"
+k1 dot 3.9,5.3 gold ""
+k2 dot 3.9,7.8 gold ""
+p text 2.3,21 "gold dot: best 2 by score + bonus"
+w1 bar 2.2,23.5 green w=160 0 "work of E2" ""
+w2 bar 2.2,25.8 green w=160 0 "work of E4" ""
+mx text 2.3,28.5 ""
+m2 text 2.3,31 ""
+n text 2.3,33.5 ""
+v text 2.3,36 ""
+
+> A router scores four experts for a token. The best two are picked.
+quote affects top-k selection
+fill w1 0.9
+then set w1 "much"
+
+> Expert 4 is just below expert 2, again and again, and stays idle.
+quote nudges each expert's bias up when it is under-utilized
+fill w2 0
+then set w2 "none"
+set n "E4: 0.55, under E2: 0.60 + 0.02"
+
+> A controller lifts its bonus a bit after each training step.
+quote adjusts each expert's selection bias from its load after each training step
+fill b4 0.03
+then set b4 "+0.03"
+then fill b4 0.05
+then set b4 "+0.05"
+set n "the bonus grows while E4 is idle"
+
+> With the bonus, E4 passes E2: now experts 1 and 4 are picked.
+quote a per-expert bias that affects top-k selection
+fill b4 0.1
+then set b4 "+0.10"
+then move k2 3.9,12.8
+then set n "E4: 0.65 beats 0.62"
+
+> For the mix of their answers the bonus is taken off: only old scores count.
+quote The combining weights use the original affinity scores
+set n ""
+set mx "mix weights: E1 0.90, E4 0.55, no bonus"
+
+> E4 gets work now. E2 had much work, so its bonus is lowered.
+quote down when over-utilized
+fill w2 0.5
+then set w2 "enough"
+fill w1 0.5
+then set w1 "enough"
+fill b2 0
+then set b2 "+0.00"
+set m2 "the bonus moves, the score stays 0.55"
+
+> The work evens out. DeepSeek-V3 does this with 8 picks from 256 experts.
+quote DeepSeek-V3 uses 256 experts of smaller individual size with top-8 routing
+set n "bonus: steers the pick, not the mix"

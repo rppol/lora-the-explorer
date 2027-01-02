@@ -874,6 +874,8 @@ Huffman assigns shorter bit codes to higher-frequency symbols. It is optimal amo
 **Short:** It replaces 4 sub-multiplications with 3 via (a+b)(c+d)-ac-bd=ad+bc, giving T(n)=3T(n/2)+O(n) = O(n^1.585) instead of O(n^2).
 Naive multiplication of two n-digit numbers: n² multiply-and-add operations. Karatsuba's insight: break each number into two halves (high and low digits). Instead of 4 multiplications of n/2-digit numbers (still O(n²)), use 3 multiplications via algebraic identity: (a+b)(c+d) - ac - bd = ad + bc. T(n) = 3T(n/2) + O(n) → O(n^log_2(3)) ≈ O(n^1.585). Used in GMP (GNU Multiple Precision) for large integer arithmetic in cryptography.
 
+<!-- clip three-areas-in-place-of-four -->
+
 **Q7: How do you count inversions in an array in O(n log n)?**
 **Short:** Piggyback on merge sort — each time a right-subarray element is placed early, it's inverted with every remaining left element, summed during merge.
 Piggyback on merge sort. An inversion is a pair (i, j) with i < j and arr[i] > arr[j]. During the merge step: when an element from the right subarray is placed before all remaining left subarray elements, the number of inversions is the count of remaining left elements. This can be accumulated during the merge pass. Total inversions = left inversions + right inversions + split inversions (counted during merge). O(n log n) — same as merge sort.

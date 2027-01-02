@@ -173,6 +173,8 @@ class MedianFinderBrute:
 
 ### Variant 1 — Top K Frequent: Min-Heap of Size k
 
+<!-- clip the-count-is-the-shelf-number -->
+
 **Key insight:** A min-heap of size k is a "tournament bracket" that always evicts the weakest competitor. For any new element, if its frequency beats the current minimum in the heap, the minimum is evicted and the new element enters. After processing all distinct elements, the heap contains exactly the k most frequent.
 
 **Heap approach: O(n log k)**

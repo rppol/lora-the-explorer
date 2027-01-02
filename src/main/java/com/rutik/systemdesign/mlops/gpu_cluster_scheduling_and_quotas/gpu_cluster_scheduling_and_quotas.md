@@ -302,6 +302,8 @@ Loss is (minutes since checkpoint + restart minutes) x GPUs / 60. The same evict
 or 589 GPU-hours depending only on when it happens, which is why victim selection should read
 checkpoint age.
 
+<!-- clip victim-just-past-a-checkpoint-costs-least -->
+
 ---
 
 ## 6. How It Works - Detailed Mechanics
@@ -460,6 +462,8 @@ half-lives (weeks) punish a team for one big run long after it ended. Pick 3 to 
 it with a nominal floor, so fair share decides only who gets the
 capacity above the floors.
 
+<!-- clip old-usage-fades-by-half-each-week -->
+
 Kueue's preemption-based fair sharing weights each queue's borrowed share by
 `fairSharing.weight` and preempts from the queue furthest above its share.
 
@@ -584,6 +588,8 @@ The NVIDIA device plugin exposes MIG in two strategies.
 |---|---|---|---|
 | `single` | Every GPU on the node uses the same profile | `nvidia.com/gpu` | A `1g.10gb` slice is counted as one "GPU". Quota and chargeback that price `nvidia.com/gpu` as an H100 charge seven times the hardware for a node of 1g slices |
 | `mixed` | Profiles can differ per GPU | `nvidia.com/mig-1g.10gb`, `nvidia.com/mig-3g.40gb`, ... | Each profile is its own resource. The ClusterQueue must list each in `coveredResources` with its own `nominalQuota` and price |
+
+<!-- clip one-card-starts-counting-as-seven -->
 
 For `single`, give MIG nodes their own `ResourceFlavor` keyed on the MIG config label
 (`nvidia.com/mig.config: all-1g.10gb`) so the quota and the price of a "GPU" on that flavor are
@@ -808,6 +814,8 @@ The job holds its quota and 60 pods' GPUs while 4 pods wait, blocking jobs behin
 if not all pods are ready, and use Topology Aware Scheduling with a required level so admission
 checks shape, not just count. Volcano and KAI avoid the state by binding the gang in the
 scheduler.
+
+<!-- clip free-cards-scattered-across-nodes -->
 
 **Q: A node pool was switched to MIG all-1g.10gb with the single strategy. What breaks in quota and chargeback?**
 **Short:** Under the single strategy each slice is advertised as nvidia.com/gpu, so quota and billing count a 1g.10gb slice as a whole H100.

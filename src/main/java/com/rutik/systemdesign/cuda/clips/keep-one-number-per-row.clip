@@ -1,0 +1,74 @@
+# Flash attention: how to go back without the table
+writer cuda-z1
+page cuda/case_studies/build_a_flash_attention_kernel.md
+stage 3.6 4.2 100
+example 4 4 tiles drawn for the table
+T cells 1.2,1.65 grey "_ _ _ _|_ _ _ _|_ _ _ _|_ _ _ _" side=24 tall=24 below "all scores, N x N"
+L cells 2.25,1.65 grey "_|_|_|_" side=34 tall=24 below "L per row"
+X cells 3.4,1.65 grey "_" side=70 tall=70 below "tile on the chip"
+Q value 3.05,2.85 blue "Q"
+K value 3.7,2.85 blue "K"
+g value 3.4,0.7 teal "gradients"
+m text 1.4,2.85 "Q and K: in memory"
+r1 text 2.3,3.4 ""
+r2 text 2.3,3.65 ""
+r3 text 2.3,3.9 ""
+
+> Forward: Q times K makes one tile of scores on the chip, then P, the weights.
+quote saved from the forward pass
+send Q X "" blue
+send K X "" blue
+then set X[0] "scores"
+then set X[0] "P"
+paint X gold
+
+> Saving every tile would fill memory: this table grows with N x N.
+quote reintroduces exactly the `O(N^2)` memory
+paint T red
+then set r1 "saved table: N x N numbers"
+
+> Instead each row keeps one number L. The tiles are dropped.
+quote stores only the scalar-per-row logsumexp
+paint T grey
+dim T
+set r1 ""
+send X L "" green
+then set L[0] "L"
+set L[1] "L"
+set L[2] "L"
+set L[3] "L"
+paint L[0..3] green
+then set X[0] ""
+paint X grey
+
+> Back: the chip loads one tile of Q and one of K and multiplies them again.
+quote recomputes `S_ij`/`P_ij` inside the backward kernel's own tile loop
+send Q X "" blue
+send K X "" blue
+then set X[0] "scores"
+
+> With the L of these rows, the scores become the same P as before.
+quote exact: L_i already
+send L[0] X "" green
+then set X[0] "P"
+paint X gold
+
+> P is used for the gradients and dropped.
+quote dv_j += p_ij.transpose(-2, -1) @ do_i
+send X g "" gold
+then set X[0] ""
+paint X grey
+
+> The next tile comes the same way. In memory only the column L stayed.
+quote stores only the scalar-per-row logsumexp
+send Q X "" blue
+send K X "" blue
+then set X[0] "scores"
+then send L[1] X "" green
+then set X[0] "P"
+paint X gold
+then send X g "" gold
+then set X[0] ""
+paint X grey
+set r1 "way back: computed again, never saved"
+set r2 "memory: N numbers L, not N x N"

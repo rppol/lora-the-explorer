@@ -1,0 +1,79 @@
+# Most water between two walls: which mark should move?
+writer cs_fundamentals-z9
+page cs_fundamentals/dsa_patterns/two_pointers.md
+stage 36 30 10
+example 2..7 the wall heights of this example
+example 1..4 the widths between two walls
+example 15 12 8 3 the four areas of the walk
+math 2 * 4 = 8
+math 5 * 3 = 15
+math 6 * 2 = 12
+math 3 * 1 = 3
+math 5 * 4 / 2 = 10
+w0 cells 6,11 blue "2" side=24 tall=24
+w1 cells 12,8 blue "7" side=24 tall=84
+w2 cells 18,10.4 blue "3" side=24 tall=36
+w3 cells 24,8.6 blue "6" side=24 tall=72
+w4 cells 30,9.2 blue "5" side=24 tall=60
+L cells 6,14.2 orange hidden "L" side=26 tall=20
+R cells 30,14.2 purple hidden "R" side=26 tall=20
+a1 cells 18,17.6 teal hidden "8" side=236 tall=24
+a2 cells 21,19 teal hidden "15" side=176 tall=60
+a3 cells 18,19 teal hidden "12" side=116 tall=72
+a4 cells 15,17.9 teal hidden "3" side=56 tall=30
+c text 18,23.6 ""
+best text 18,26 ""
+l1 text 1.2,28.4 left ""
+
+> Five walls, one place apart. Which two hold the most water?
+quote opposite ends
+expect 5 w0+w1+w2+w3+w4 blue
+
+> Take the outer two. Water stands as high as the shorter one: 2, times width 4.
+quote always move the pointer at the *shorter* boundary
+show L+R
+then show a1
+set c "2 x 4 = 8"
+set best "best so far: 8"
+set l1 "teal box: the water, width times height"
+
+> Moving the taller wall cannot help: width shrinks, height stays at most 2.
+quote that's the only one that could improve the area
+paint w0 red
+set c "the left wall limits the water"
+
+> So the shorter one, left, moves. Now height 5, width 3: 15.
+quote always move the pointer at the *shorter* boundary
+hide a1
+paint w0 blue
+dim w0
+then move L 12,14.2
+then show a2
+set c "5 x 3 = 15"
+set best "best so far: 15"
+
+> Now the right wall is shorter, so it moves: height 6, width 2: 12.
+quote the pointer at the *shorter* boundary
+hide a2
+dim w4
+then move R 24,14.2
+then show a3
+set c "6 x 2 = 12"
+
+> Again the right one moves: height 3, width 1: 3.
+quote the pointer at the *shorter* boundary
+hide a3
+dim w3
+then move R 18,14.2
+then show a4
+set c "3 x 1 = 3"
+
+> The marks meet. The best is 15, found with 4 looks in place of 10 pairs.
+quote that's the only one that could improve the area
+hide a4+L+R
+set c "best area: 15"
+set best "4 looks, not 10 pairs"
+set l1 "always move the shorter wall"
+show w4
+then paint w1+w4 green
+expect 2 w1+w4 green

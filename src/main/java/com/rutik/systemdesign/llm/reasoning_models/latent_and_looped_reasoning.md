@@ -382,6 +382,8 @@ Huginn's zero-shot inference features (paper §6), none of which needed special 
 | **Continuous-CoT warm start** | Start the next token from the previous token's final state instead of random noise | 1 to 2 fewer steps on average to converge |
 | **Self-speculative decoding** | Draft `N` tokens with few iterations, verify with more iterations, reuse the drafting states | No separate draft model ([Speculative Decoding](../inference_and_decoding/speculative_decoding.md)) |
 
+<!-- clip output-settles-and-the-token-leaves -->
+
 <!-- clip a-deep-token-borrows-a-shallower-cache-entry -->
 
 ```python

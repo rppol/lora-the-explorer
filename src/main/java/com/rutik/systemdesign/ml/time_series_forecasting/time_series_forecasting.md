@@ -977,6 +977,8 @@ ARIMA assumes a fixed data-generating process. During COVID-19, retail series un
 
 Training an LSTM with seq_len=30, horizon=1 and then iterating predictions to forecast 30 steps ahead (multi-step with recursive strategy) causes error accumulation. Each prediction is fed back as input; errors compound multiplicatively. Fix: train with the exact forecast horizon you need at inference time (direct multi-output strategy), accepting that you need separate models for different horizons.
 
+<!-- clip model-echoes-itself-and-drifts -->
+
 ### Pitfalls specific to foundation models
 
 Three failure modes have no analogue in a model you fitted yourself: declaring a win on a **scale-free

@@ -1,0 +1,74 @@
+# A video is uploaded at noon. How can search find it before tonight's rebuild?
+writer ml-z5
+page ml/case_studies/design_recommendation_engine.md
+stage 36 31 10
+example 1 3 12 a few videos stand for millions
+U user 18,3.5 grey h=30
+Ul text 21,3.5 left "viewer"
+lt text 3,10.3 left "large index"
+L cells 12,14 blue "v v v v v v|v v v v v v" side=29 tall=22
+st text 29,22.4 hidden "small index"
+S cells 29,19 grey hidden "_ _ _" side=32 tall=22
+N cells 12,17.9 grey hidden "_ _ _ _ _ _" side=29 tall=22
+v1 cells 31,4 orange hidden "new" side=29 tall=22
+v2 cells 31,4 orange hidden "new" side=29 tall=22
+v3 cells 31,4 orange hidden "new" side=29 tall=22
+R cells 7,3.5 grey hidden "_ _" side=34 tall=22
+a cells L[1] blue hidden "v" side=34 tall=22
+ol text 7,6.2 hidden "one result list"
+b cells S[0] orange hidden "new" side=34 tall=22
+r text 1.1,26 left ""
+l1 text 1.1,29 left "v: a video. blue: old, orange: uploaded today"
+
+> A large index of all videos is built at night. By day it does not change.
+quote Full index rebuild nightly to consolidate.
+show L
+expect 12 L blue
+
+> At noon a video is uploaded. A search of the large index does not find it.
+quote New videos added to the catalog need to be indexed immediately or they will never be retrieved.
+show v1
+then send U L "?" gold
+then send L U "old" blue
+then set r "the new video is in no index: not found"
+
+> Start again. A small index stands beside it. The new video drops in at once.
+quote new items are added to a small in-memory HNSW shard
+set r ""
+show S+st
+then move v1 S[0]
+expect 1 v1 orange
+
+> A search asks both. Each gives its best, and the two lists become one.
+quote search both FAISS IVF (existing items) and HNSW shard (new items), merge top-K from both
+show R
+show ol
+send U L "?" gold
+send U S "?" gold
+then show a
+show b
+then move a R[0]
+move b R[1]
+then set r "the new video is in the result"
+then send R U "" blue
+expect 1 b orange
+
+> More videos come in during the day, and the small index grows.
+quote This ensures new videos get retrieval exposure within minutes of upload.
+hide R+a+b+ol
+set r ""
+show v2
+then move v2 S[1]
+then show v3
+then move v3 S[2]
+expect 3 v1+v2+v3 orange
+
+> At night they all move into the large index. The small one is empty again.
+quote fold the shard in at the nightly full rebuild
+show N
+then move v1 N[0]
+then move v2 N[1]
+then move v3 N[2]
+then set r "a video is found within minutes of its upload"
+expect 3 v1+v2+v3 orange
+expect 3 S grey

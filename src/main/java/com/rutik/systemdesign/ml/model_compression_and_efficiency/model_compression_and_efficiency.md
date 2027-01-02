@@ -639,6 +639,8 @@ def count_parameters(model: nn.Module) -> int:
 
 **Stated plainly.** "Structured pruning shrinks the file by exactly the fraction you removed. Unstructured pruning shrinks it by much less, because a zero you deleted still costs you an address telling the machine where the surviving numbers went."
 
+<!-- clip deleted-zeros-still-need-an-address -->
+
 That asymmetry is the single most misunderstood point in pruning. "80% sparse" sounds like "5x smaller" and is almost never 5x on disk.
 
 | Symbol | What it is |

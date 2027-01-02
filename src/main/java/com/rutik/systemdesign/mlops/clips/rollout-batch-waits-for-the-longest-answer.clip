@@ -1,0 +1,64 @@
+# GRPO: the trainer waits for the longest rollout
+writer mlops-z8
+page mlops/training_infrastructure_operations/training_infrastructure_operations.md
+stage 3 10 40
+h text 2,1.5 "16 rollouts of one batch"
+s cells 2,3 grey "_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _" side=32
+side value 1.167,5.375 orange hidden "part done"
+tr server 2.833,6.375 purple h=34 "trainer" ""
+idle bar 2,7.625 grey w=170 0 "idle" ""
+m text 2,8.875 ""
+n text 2,9.875 ""
+
+> The trainer updates after a batch of 16 rollouts (model answers) is done.
+quote generated 16 rollouts per prompt with a 32K-token budget
+paint s[0..15] blue
+
+> Most end early, under 4K tokens. One goes on toward its 32K limit.
+quote Most rollouts ended under 4K tokens, but each batch waited for the longest
+paint s[0..4] green
+paint s[6..15] green
+paint s[5] orange
+expect 15 s green
+
+> The trainer waits for the last one: it is idle about 60% of the time.
+quote The trainer pool sat idle about 60% of the time
+fill idle 0.6
+then set idle "60%"
+
+> The long one ends, the batch goes to the trainer, and the next batch repeats it.
+quote each batch waited for the longest
+paint s[5] green
+then send s[12] tr "16 done" green
+
+> Start again, with a cap on generation for each batch.
+quote capping generation per batch
+paint s[0..15] blue
+fill idle 0
+then set idle ""
+set m "cap per batch"
+
+> At the cap the long one stops; what it has is set aside. 15 go on.
+quote with partial rollouts carried to the next batch
+math 16 - 1 = 15
+paint s[0..4] green
+paint s[6..15] green
+paint s[5] orange
+then show side from s[5]
+paint s[5] grey
+then send s[12] tr "15 done" green
+
+> The next batch picks the part up and carries on from where it stopped.
+quote with partial rollouts carried to the next batch
+paint s[0..15] blue
+move side 1.25,3
+then paint s[0] orange
+hide side
+
+> With this cap and an asynchronous trainer, idle time fell under 15%.
+quote brought trainer idle under 15%
+quote Moving to an asynchronous design with a one-version staleness bound
+fill idle 0.15
+then set idle "under 15%"
+set m "cap + async: idle under 15%"
+paint m green

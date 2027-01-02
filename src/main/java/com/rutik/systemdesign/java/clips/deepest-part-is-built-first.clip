@@ -1,0 +1,64 @@
+# DI container: in what order does it build the parts of one object?
+writer java-z2
+page java/case_studies/design_di_container_java.md
+stage 36 43 10
+u gear 18,3.5 blue h=28
+ct text 21,3.5 left "startup: Injector.build()"
+O value 10,12 grey "OrderService"
+P value 10,21 grey "PaymentService"
+L value 10,30 grey "Logger"
+st text 27,11 "store of built objects"
+S cells 27,21 grey "...|...|..." side=110 tall=34
+rq users 31,34 blue hidden h=26
+rt text 24,34 hidden "request"
+t1 text 2,36 left ""
+t2 text 2,38.5 left ""
+l1 text 2,41.5 left "orange: waits for a part, green: built"
+
+> At startup the container starts to build OrderService.
+quote Eagerly resolve all singletons at startup
+quote recursive constructor-parameter resolution + cycle detection; calls `@PostConstruct` after each instance is created
+send u O "build"
+then paint O orange
+
+> Its constructor needs a PaymentService. So the container goes down one level.
+quote T instance = (T) createInstance(binding);
+send O P "needs"
+then paint P orange
+
+> That one needs a Logger, so it goes down once more.
+quote recursive constructor-parameter resolution
+send P L "needs"
+
+> Logger needs nothing. It is built, its start method runs, and it is stored.
+quote // 5. @PostConstruct lifecycle
+paint L green
+then send L S[2] "keep"
+then set S[2] "Logger"
+paint S[2] green
+
+> The Logger goes back up into PaymentService, which can be built now.
+quote invokePostConstruct(instance);
+send L P "Logger" green
+then paint P green
+then send P S[1] "keep"
+then set S[1] "Payment"
+paint S[1] green
+expect 2 S green
+
+> PaymentService goes up into OrderService, the last one to be built.
+quote // 6. Cache if singleton
+send P O "Payment" green
+then paint O green
+then send O S[0] "keep"
+then set S[0] "Order"
+paint S[0] green
+
+> All three are singletons and stored. A request later only reads the store.
+quote // 1. Check singleton cache first (O(1))
+show rq+rt
+then send rq S[2] "get" wait
+then send S[2] rq "Logger" green
+then set t1 "built bottom up: Logger, Payment, Order"
+set t2 "each request: read from the store"
+expect 3 S green

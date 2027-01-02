@@ -118,6 +118,8 @@ Compare with Java's single-inheritance model in `../../java/core_language/core_l
 
 ### Attribute Lookup Order
 
+<!-- clip instance-entry-hides-a-method-but-not-a-property -->
+
 The interpreter walks a fixed four-step order for every `obj.attr` read, checking data descriptors before the instance `__dict__` and non-data descriptors after it:
 
 ```mermaid

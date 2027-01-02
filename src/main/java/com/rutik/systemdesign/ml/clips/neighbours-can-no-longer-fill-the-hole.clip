@@ -1,0 +1,134 @@
+# Why hide 3 of every 4 patches, and not just a few?
+writer ml-z6
+page ml/computer_vision/self_supervised_vision.md
+stage 36 36 10
+example 16 4 12 2 14 7 a photo as 16 patches
+T cells 18,11 blue "_ _ _ _|_ _ _ _|_ _ _ _|_ _ _ _" side=40 tall=34
+h0 cells 15.8,5.3 blue hidden "_" side=40 tall=34
+h1 cells 11.4,9.1 blue hidden "_" side=40 tall=34
+h2 cells 20.2,16.7 blue hidden "_" side=40 tall=34
+h3 cells 24.6,12.9 blue hidden "_" side=40 tall=34
+E cells 10,23.5 purple hidden "_" side=140 tall=30
+k0 cells 11.4,5.3 blue hidden "_" side=28 tall=24
+k1 cells 15.8,5.3 blue hidden "_" side=28 tall=24
+k2 cells 11.4,9.1 blue hidden "_" side=28 tall=24
+k3 cells 24.6,16.7 blue hidden "_" side=28 tall=24
+Et text 10,26.4 hidden "encoder"
+D cells 28,23.5 purple hidden "decoder" side=74 tall=30
+r text 1.1,28 left ""
+r2 text 1.1,30.4 left ""
+l1 text 1.1,32.6 left "?: hidden, blue: open, green: painted"
+l2 text 1.1,34.8 left "red: hidden, with no open neighbour"
+
+> A photo is cut into patches. The model must fill in the hidden ones.
+quote reconstructs pixel values of all masked patches
+expect 16 T blue
+
+> Hide only a few. Each hole has neighbours on all sides, and colour flows in.
+quote At a 15% mask ratio (BERT's setting) a patch can be reconstructed by copying its neighbours
+paint T[1,1] grey
+set T[1,1] "?"
+paint T[2,2] grey
+set T[2,2] "?"
+then show h0+h1+h2+h3
+then move h0 15.8,9.1
+move h1 15.8,9.1
+move h2 20.2,12.9
+move h3 20.2,12.9
+then hide h0+h1+h2+h3
+paint T[1,1] blue
+paint T[2,2] blue
+set T[1,1] ""
+set T[2,2] ""
+then set r "easy copying: nothing about the thing is learned"
+
+> Start again and hide 3 of every 4 patches: 12 of 16.
+quote simply copying nearby pixel values is insufficient when 3 of every 4 patches are missing
+math 16 * 3 / 4 = 12
+set r ""
+paint T[0,2] grey
+set T[0,2] "?"
+paint T[0,3] grey
+set T[0,3] "?"
+paint T[1,1] grey
+set T[1,1] "?"
+paint T[1,2] grey
+set T[1,2] "?"
+paint T[1,3] grey
+set T[1,3] "?"
+paint T[2,0] grey
+set T[2,0] "?"
+paint T[2,1] grey
+set T[2,1] "?"
+paint T[2,2] grey
+set T[2,2] "?"
+paint T[2,3] grey
+set T[2,3] "?"
+paint T[3,0] grey
+set T[3,0] "?"
+paint T[3,1] grey
+set T[3,1] "?"
+paint T[3,2] grey
+set T[3,2] "?"
+expect 4 T blue
+
+> Most holes now have no open neighbour. Colour from the side cannot reach them.
+quote At 75%, with 3 of every 4 patches gone, local copying has nothing left to copy from
+paint T[0,3] red
+paint T[1,2] red
+paint T[1,3] red
+paint T[2,1] red
+paint T[2,2] red
+paint T[3,0] red
+paint T[3,1] red
+then set r "red: 7 holes with no open neighbour"
+expect 7 T red
+
+> Only the 4 open patches go through the large encoder, so training is cheaper.
+quote Encoder**: standard ViT processes only the 25% visible patches
+quote Encoding only the 25% visible patches makes MAE pretraining ~3× cheaper
+set r ""
+show E+Et
+show k0+k1+k2+k3
+then move k0 5.4,23.5
+move k1 8.6,23.5
+move k2 11.8,23.5
+move k3 15,23.5
+then set r "encoder reads 4 of 16 patches"
+set r2 "the 12 hidden ones never enter it"
+
+> A small decoder takes what the encoder found and paints the hidden patches.
+quote takes the encoder output for visible tokens and learned mask tokens, and reconstructs pixel values of all masked patches
+quote the only way to fill the gaps is to represent what the object actually is
+hide k0+k1+k2+k3
+set r ""
+set r2 ""
+show D
+then send E D "codes" purple
+then send D T[3,1] "" green
+then paint T[0,2] green
+set T[0,2] ""
+paint T[0,3] green
+set T[0,3] ""
+paint T[1,1] green
+set T[1,1] ""
+paint T[1,2] green
+set T[1,2] ""
+paint T[1,3] green
+set T[1,3] ""
+paint T[2,0] green
+set T[2,0] ""
+paint T[2,1] green
+set T[2,1] ""
+paint T[2,2] green
+set T[2,2] ""
+paint T[2,3] green
+set T[2,3] ""
+paint T[3,0] green
+set T[3,0] ""
+paint T[3,1] green
+set T[3,1] ""
+paint T[3,2] green
+set T[3,2] ""
+set r "green: painted from what the model knows"
+expect 12 T green

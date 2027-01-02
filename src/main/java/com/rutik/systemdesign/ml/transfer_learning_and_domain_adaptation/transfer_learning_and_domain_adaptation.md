@@ -844,6 +844,8 @@ A shuffled-labels control is the cheap cross-check: fit the same classifier on r
 
 **Pitfall 5 - TENT on the wrong stream.** Entropy minimization on a stream with batch size 4 and bursts of a single class drove predictions toward that class; once a model assigns the same label to everything, entropy is minimal and the loss rewards the collapse. This is the documented SAR failure mode (small batches, online imbalanced label shift, mixed shifts, with noisy large-gradient samples causing collapsed trivial solutions). Use batches of 64 where possible, shuffle across the stream, keep `Tent.reset()` wired to an entropy or prediction-histogram monitor, and prefer forward-only BN recalibration when you cannot guarantee batch quality.
 
+<!-- clip single-class-burst-narrows-the-model -->
+
 **Pitfall 6 - DANN under label shift.** In the parcel example of Section 14, damaged parcels make up 4% of source traffic and 11% of target traffic. If the source already predicts the correct mix, exact feature alignment makes the classifier predict damage for only 4% of target parcels. At least 7 in 100 target parcels must then be damaged parcels predicted as intact. Zhao et al. give a joint error lower bound for this tradeoff. Check the class mix and per-class recall before aligning features.
 
 <!-- clip forced-overlap-pushes-common-points-into-the-rare-class -->

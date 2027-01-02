@@ -1,0 +1,91 @@
+# HAMT: how can a node store only the children that exist and still find one?
+writer cs_fundamentals-z6
+page cs_fundamentals/spatial_and_persistent_data_structures/spatial_and_persistent_data_structures.md
+stage 3.6 2.2 100
+example 0..8 bit and place numbers of the 8 bit example, a real node has 32 bits
+t text 2.3,0.68 "bitmap: which children exist (bit 0 on the left)"
+b cells 2.3,1.22 grey "0 1 0 0 1 1 0 1" side=34 tall=30
+i text 0.97,0.94 "0"
+i1 text 1.35,0.94 "1"
+i2 text 1.73,0.94 "2"
+i3 text 2.11,0.94 "3"
+i4 text 2.49,0.94 "4"
+i5 text 2.87,0.94 "5"
+i6 text 3.25,0.94 "6"
+i7 text 3.63,0.94 "7"
+s cells 2.3,1.8 grey "_ _ _ _ _" side=50 tall=34
+p0 text 1.22,2.08 "place 0"
+p1 text 1.76,2.08 "1"
+p2 text 2.3,2.08 "2"
+p3 text 2.84,2.08 "3"
+p4 text 3.38,2.08 "4"
+c1 cells 1.22,1.8 blue "c1" side=40 tall=24
+c4 cells 1.76,1.8 blue "c4" side=40 tall=24
+c5 cells 2.3,1.8 blue "c5" side=40 tall=24
+c7 cells 2.84,1.8 blue "c7" side=40 tall=24
+c3 cells 1.76,1.8 purple hidden "c3" side=40 tall=24
+n mark b[0] orange hidden ""
+r text 2.3,2.36 ""
+r2 text 2.3,2.56 ""
+
+> Only 4 of 8 children exist, so only 4 are stored, side by side.
+quote a dense array holding only those children
+quote children at 1, 4, 5, 7
+expect 4 c1+c4+c5+c7 blue
+
+> Where is child 5? First test bit 5. It is 1, so the child exists.
+quote test bit f of the bitmap
+paint b[5] gold
+set r "bit 5 is 1: child 5 is here"
+
+> Count the ones below bit 5. The first one is at bit 1.
+quote compute the array position as the number of set bits below f
+show n
+then move n b[1]
+then paint b[1] green
+set r "ones below bit 5: 1"
+
+> The next one is at bit 4. That makes two.
+quote compute the array position as the number of set bits below f
+move n b[4]
+then paint b[4] green
+set r "ones below bit 5: 2"
+expect 2 b green
+
+> Two ones, so child 5 sits at place 2. No empty places to search.
+quote fragment 5 is slot 2
+paint p2 gold
+then paint c5[0] gold
+set r2 "2 ones below bit 5 = place 2"
+
+> Now child 3. Bit 3 is 0: it does not exist. The answer is known at once.
+quote absent: would be inserted at slot 1
+hide n
+paint b[1]+b[4] grey
+paint b[5] grey
+paint c5[0] blue
+set r2 ""
+paint p2 grey
+paint b[3] red
+set r "bit 3 is 0: no child 3"
+
+> Add child 3. One 1 is below bit 3, so it belongs at place 1.
+quote absent: would be inserted at slot 1
+show n
+then move n b[1]
+then paint b[1] green
+set r "ones below bit 3: 1, so place 1"
+
+> The new copy of the node moves c4, c5, c7 one on and puts c3 at place 1.
+quote Insert and delete path-copy exactly like the vector
+hide n
+move c7 3.38,1.8
+then move c5 2.84,1.8
+then move c4 2.3,1.8
+then show c3
+then set b[3] "1"
+paint b[3] purple
+paint b[1] grey
+set r "a node stores 5 children for 5 ones"
+set r2 "ones below a bit = its place"
+expect 5 c1+c3+c4+c5+c7

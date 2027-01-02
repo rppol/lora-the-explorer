@@ -960,6 +960,8 @@ from provider and vector-store logs:
 The alias had not moved (the team called an alias, but the returned id was the same snapshot),
 which removed one suspect. Two remained.
 
+<!-- clip four-runs-name-the-changed-artifact -->
+
 **Bisect.** Running the 1,200-case eval set on four combinations:
 
 | Index | refunds-mcp | Pass rate |

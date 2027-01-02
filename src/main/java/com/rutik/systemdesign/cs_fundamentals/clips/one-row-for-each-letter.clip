@@ -1,0 +1,78 @@
+# Typo search: how does a trie skip whole branches?
+writer cs_fundamentals-z2
+page cs_fundamentals/case_studies/autocomplete_and_string_search.md
+stage 36 33 10
+example 0..3 numbers of the edit table for the typed word cat, checked by a program
+h text 26,1.6 "typed: cat"
+H cells 26,4.4 grey "· c a t" side=30 tall=24
+R cells 8.5,8.5 grey "•" side=30 tall=26
+c cells 5,16 blue "c" side=30 tall=26
+a cells 5,23 blue "a" side=30 tall=26
+r cells 5,30 blue "r" side=30 tall=26
+d cells 12,16 blue "d" side=30 tall=26
+o cells 12,23 blue "o" side=30 tall=26
+g cells 12,30 blue "g" side=30 tall=26
+link R c
+link c a
+link a r
+link R d
+link d o
+link o g
+W dot 2,8.5 gold
+T0 cells 26,8.5 blue "0 1 2 3" side=30 tall=24
+T1 cells 26,16 blue hidden "1 0 1 2" side=30 tall=24
+T2 cells 26,23 blue hidden "2 1 0 1" side=30 tall=24
+T3 cells 26,30 blue hidden "3 2 1 1" side=30 tall=24
+U1 cells 26,16 blue hidden "1 1 2 3" side=30 tall=24
+U2 cells 26,23 blue hidden "2 2 2 3" side=30 tall=24
+n text 26,12.4 "one typo allowed"
+m text 26,19.6 ""
+k text 26,26.6 ""
+
+> The tree holds car and dog. You typed cat, and 1 typo is allowed.
+quote Allow suggestions where the prefix differs by at most 1 edit (typo tolerance)
+then
+
+> Step to c: one new row. It holds the edits from each start of cat to c.
+quote maintaining a row of the DP table at each node
+move W 2,16
+then show T1 from T0
+then paint T1[1] green
+set n "smallest: 0, go on"
+
+> Step to a: again one row, made from the row above it.
+quote DFS through the trie with an edit distance budget
+move W 2,23
+then show T2 from T1
+then paint T2[2] green
+set m "smallest: 0, go on"
+
+> Step to r. The last number, 1, is within the budget: car is offered.
+quote Allow suggestions where the prefix differs by at most 1 edit
+move W 2,30
+then show T3 from T2
+then paint T3[3] green
+paint r[0] green
+set k "offer: car"
+
+> Go back to the start. The rows of car go away, only the first row stays.
+quote DFS through the trie
+hide T1+T2+T3
+set n ""
+set m ""
+then move W 2,8.5
+
+> Down d, then o. In the o row, every number is 2 or more: over the budget.
+quote the trie eliminates most branches early
+move W 9,16
+then show U1 from T0
+then move W 9,23
+then show U2 from U1
+then paint U2[0..3] red
+set m "smallest: 2, more than 1"
+
+> Numbers cannot shrink further down, so the branch is cut. g is never visited.
+quote if the current path has already exceeded the edit budget, prune
+dim g
+set k "cut: g is skipped, car was offered"
+paint o[0] red

@@ -1,0 +1,67 @@
+# One ticket, two right labels: why does softmax lose one?
+writer ml-z13
+page ml/natural_language_processing/text_classification.md
+stage 36 36 10
+example 45 45 10 70 22 8 made-up shares of the softmax case
+example 60 80 10 85 made-up yes chances of the sigmoid case
+example 100 3 one pot of 100 percent and three labels
+example 50 the threshold of each label
+lead text 1.1,1.7 left "ticket: about billing AND about login"
+mode text 1.1,5 left "softmax: one pot of 100%"
+n0 text 1.1,10 left "billing"
+n1 text 1.1,15 left "login"
+n2 text 1.1,20 left "other"
+b0 bar 19,10 blue w=200 0.45 "" "45%"
+b1 bar 19,15 purple w=200 0.45 "" "45%"
+b2 bar 19,20 grey w=200 0.1 "" "10%"
+th cells 19,14.8 gold "_" side=2 tall=128
+thl text 19.9,23 left "bar to pass: 50%"
+s text 1.1,27 left "sum: 100%"
+info text 1.1,30 left ""
+info2 text 1.1,33 left ""
+
+> Both labels are right. With softmax they share one pot of 100%.
+quote a K-class softmax when documents can carry several labels
+expect 1 b0+b1+b2 blue
+
+> The model sees more signs of billing. Billing rises, so login must fall.
+quote forces the labels to compete for one probability budget
+fill b0 0.7
+fill b1 0.22
+fill b2 0.08
+then set b0 "70%"
+set b1 "22%"
+set b2 "8%"
+
+> Only billing passes the bar at 50%. The second right label is lost.
+quote so only the single top label ever fires
+paint n0 green
+paint n1 red
+set info "tagged: billing only. login is lost"
+
+> Start again with a sigmoid per label: each has its own yes or no question.
+quote use K independent sigmoids
+set mode "sigmoids: 3 separate questions"
+set info ""
+paint n0 grey
+paint n1 grey
+fill b0 0.6
+fill b1 0.8
+fill b2 0.1
+then set b0 "60%"
+set b1 "80%"
+set b2 "10%"
+set s "the sum can be any number"
+
+> Billing gets more signs. It rises, and login does not move at all.
+quote threshold each label independently
+fill b0 0.85
+then set b0 "85%"
+
+> Both pass the bar, so both are tagged. A label no longer steals from another.
+quote threshold each label independently
+paint n0 green
+paint n1 green
+set info "tagged: billing and login"
+set info2 "softmax gave billing only"
+expect 2 n0+n1 green

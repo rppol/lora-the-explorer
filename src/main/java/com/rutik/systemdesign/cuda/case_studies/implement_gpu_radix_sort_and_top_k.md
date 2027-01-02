@@ -410,6 +410,8 @@ __global__ void stable_scatter(const uint32_t* __restrict__ keys_in,
 }
 ```
 
+<!-- clip lanes-rank-themselves-before-scatter -->
+
 Why this is stable: rounds run in input order, warps are scanned in warp order inside a round, and
 lanes are ranked in lane order inside a warp. Input index `base + r * 256 + tid` grows in exactly
 that order, so equal digits leave in input order. `__match_any_sync` needs compute capability 7.0
@@ -521,6 +523,8 @@ Two constraints come with this design and both are easy to miss.
 - **The count field is finite.** 30 bits holds about 1.07 billion. CUB's Onesweep dispatcher
   processes the input in portions of just under 2^28 keys (`PORTION_SIZE` in
   `dispatch_radix_sort.cuh`) and runs the look-back per portion.
+
+<!-- clip waiting-tiles-fill-every-sm -->
 
 The paper uses 8-bit digits, so a 32-bit key takes 4 digit passes plus the upfront histogram, which
 is the 9.66 GB of section 2. Look-back and scan theory are in the
@@ -661,6 +665,8 @@ seen so far, spread across lanes in registers, plus a small per-lane queue of ne
 candidate worse than the current k-th value is rejected with one comparison and never touches the
 queue. When any lane's queue is full, the warp merges the queues into the kept set with a bitonic
 sort that uses `__shfl_xor_sync`.
+
+<!-- clip warp-keeps-the-best-k-in-registers -->
 
 | Property | Radix select | Warp select |
 |---|---|---|

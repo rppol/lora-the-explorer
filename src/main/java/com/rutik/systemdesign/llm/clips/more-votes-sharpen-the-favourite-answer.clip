@@ -1,0 +1,98 @@
+# Self-consistency: when does voting make answers worse?
+writer llm-z21
+page llm/reasoning_models/reasoning_models.md
+stage 3.6 43 10
+example 63 87 the two vote shares in percent, rounded
+example 1..10 ten tries drawn as ten dots
+M robot 2.3,5 purple h=40 "model"
+R cells 1.4,19.5 green "_ _|_ _|_ _|_ _" side=30 tall=30 below "right answer"
+X cells 3.2,19.5 red "_ _|_ _|_ _|_ _" side=30 tall=30 below "same wrong answer"
+d0 dot 1.4,10.5 blue hidden
+d1 dot 1.6,10.5 blue hidden
+d2 dot 1.8,10.5 blue hidden
+d3 dot 2,10.5 blue hidden
+d4 dot 2.2,10.5 blue hidden
+d5 dot 2.4,10.5 blue hidden
+d6 dot 2.6,10.5 blue hidden
+d7 dot 2.8,10.5 blue hidden
+d8 dot 3,10.5 blue hidden
+d9 dot 3.2,10.5 blue hidden
+one bar 2.35,32 grey w=130 0 "one try" ""
+ten bar 2.35,35 blue w=130 0 "vote of 10" ""
+forty bar 2.35,38 purple w=130 0 "vote of 40" ""
+e text 2.3,41.5 ""
+
+> Self-consistency: ask one question 10 times, then take the most common answer.
+quote Generate multiple reasoning chains and vote
+quote Generate N=10 chains with temperature=0.8
+show d0+d1+d2+d3+d4+d5+d6+d7+d8+d9
+expect 10 d0+d1+d2+d3+d4+d5+d6+d7+d8+d9 blue
+
+> On this kind of question it is right 6 times in 10. The right side wins.
+quote With `p = 0.60` and `N = 10`, the majority is correct whenever at least 6 chains are correct
+move d0 R[0,0]
+move d1 X[0,0]
+move d2 R[0,1]
+move d3 R[1,0]
+move d4 X[0,1]
+then move d5 R[1,1]
+move d6 X[1,0]
+move d7 R[2,0]
+move d8 X[1,1]
+move d9 R[2,1]
+then paint d0+d2+d3+d5+d7+d9 green
+paint d1+d4+d6+d8 red
+expect 6 d0+d2+d3+d5+d7+d9 green
+
+> Over many such votes, 10 tries are right 63% of the time, and 40 tries 87%.
+quote 0.60    10        0.633       +3.3
+quote 0.60    40        0.870      +27.0
+quote `0.600 -> 0.633`
+example 60 40 the right and wrong shares of one try in percent
+fill one 0.6
+fill ten 0.633
+fill forty 0.87
+then set one "60%"
+set ten "63%"
+set forty "87%"
+expect 6 d0+d2+d3+d5+d7+d9 green
+
+> Start again with a hard question. Here one try is right only 4 times in 10.
+quote With `p = 0.40` a single sample is right 40% of the time
+fill one 0
+fill ten 0
+hide forty
+then set one ""
+set ten ""
+hide d0+d1+d2+d3+d4+d5+d6+d7+d8+d9
+then move d0 X[0,0]
+move d1 X[0,1]
+move d2 X[1,0]
+move d3 X[1,1]
+move d4 X[2,0]
+move d5 X[2,1]
+move d6 R[0,0]
+move d7 R[0,1]
+move d8 R[1,0]
+move d9 R[1,1]
+paint d0+d1+d2+d3+d4+d5 red
+paint d6+d7+d8+d9 green
+then show d0+d1+d2+d3+d4+d5+d6+d7+d8+d9
+expect 4 d6+d7+d8+d9 green
+
+> The vote of 10 is right only 17% of the time: worse than one try at 40%.
+quote the majority of ten samples is right only 16.6% of the time
+quote 0.40    10        0.166
+example 40 17 the two shares in percent, rounded
+fill one 0.4
+fill ten 0.166
+then set one "40%"
+set ten "17%"
+set e "voting sharpens the favourite answer"
+expect 6 d0+d1+d2+d3+d4+d5 red
+
+> Worst case drawn: all wrong answers agree. Scattered ones make voting do better.
+quote The table assumes every wrong chain agrees on the *same* wrong answer
+quote the correct answer only needs a *plurality*, not a majority
+set e "check accuracy before you pay for votes"
+expect 6 d0+d1+d2+d3+d4+d5 red

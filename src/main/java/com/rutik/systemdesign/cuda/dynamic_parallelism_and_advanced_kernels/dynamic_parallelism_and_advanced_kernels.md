@@ -1389,6 +1389,8 @@ void solverTimestep(float* d_grid, int width, int height, float errorThreshold) 
 }
 ```
 
+<!-- clip compacted-list-turns-21000-launches-into-one -->
+
 ### Metrics: before vs. after
 
 | Metric | Per-cell dynamic parallelism | Compact + flat child grid |

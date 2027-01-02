@@ -1,0 +1,72 @@
+# Stencil edge: one limit that is one too high
+writer cuda-z1
+page cuda/case_studies/accelerate_2d_convolution_and_stencil.md
+stage 3.6 5 100
+example 0 1 2 3 4 5 6 7 rows of a picture with 6 rows
+math 6 - 1 = 5
+c cells 2.9,1.0 grey "row=min(row,6)" side=140 tall=30 "the limit, height 6"
+O cells 1.2,1.0 grey "_ _" side=44 tall=30 "output 4, 5"
+S cells 2.3,2.2 grey "_ _ _ _" side=70 tall=30
+I cells 2.0,3.8 blue "0 1 2 3 4 5" side=36 tall=30 below "picture rows"
+X cells 3.6,3.8 grey "?" side=56 tall=30 below "past the end"
+l text 2.3,4.4 "middle row: the block at the lower edge"
+r1 text 2.3,4.68 ""
+r2 text 2.3,4.9 ""
+
+> A block at the lower edge copies rows 4 and 5, and 2 border rows below them.
+quote every block on the bottom edge
+send I[4] S[0] "" blue
+send I[5] S[1] "" blue
+then set S[0] "row 4"
+set S[1] "row 5"
+set S[2] "wants 6"
+set S[3] "wants 7"
+
+> Row 6 does not exist. The code limits the row number to height, which is 6.
+quote clamp does NOT catch it: min(max(gr, 0), height) == height
+send S[2] c "" orange
+then send c S[2] "6" red
+then send S[3] c "" orange
+then send c S[3] "6" red
+
+> Both reads go to row 6, past the end of the picture, and bring other data.
+quote reads one row past the buffer on the
+send X S[2] "" red
+send X S[3] "" red
+then set S[2] "other data"
+set S[3] "other data"
+paint S[2..3] red
+
+> The filter mixes it into rows 4 and 5: wrong pixels, often with no crash.
+quote produce a subtly wrong pixel instead of a crash
+send S[2] O[0] "" red
+send S[3] O[1] "" red
+then paint O orange
+set r1 "limit 6: rows 4, 5 wrong"
+
+> Start again with the limit height - 1. Rows 6 and 7 both become 5.
+quote FIX: clamp the upper bound to height - 1
+set c[0] "row=min(row,5)"
+set c "the limit, height - 1"
+set S[2] "wants 6"
+set S[3] "wants 7"
+paint S[0..1] grey
+paint S[2..3] grey
+paint O grey
+set r1 ""
+set r2 "before, limit 6: read past the end"
+then send S[2] c "" orange
+then send c S[2] "5" green
+then send S[3] c "" orange
+then send c S[3] "5" green
+
+> The last real row is read again, and the edge is right.
+quote int cr = min(max(gr, 0), height - 1);           // FIX
+send I[5] S[2] "" green
+send I[5] S[3] "" green
+then set S[2] "row 5"
+set S[3] "row 5"
+paint S[2..3] green
+then paint O green
+set r1 "limit 5: every read is in the picture"
+expect 2 S green "row 5"

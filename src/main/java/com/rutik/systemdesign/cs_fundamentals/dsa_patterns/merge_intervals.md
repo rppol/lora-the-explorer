@@ -263,6 +263,8 @@ Phase 3: while i < n:
 Final: [[1,5], [6,9]]
 ```
 
+<!-- clip new-block-swallows-its-neighbours -->
+
 Expected output for `intervals = [[1,3],[6,9]]`, `new_interval = [2,5]` is `[[1,5],[6,9]]` — matches. The single pass correctly identified that `[1,3]` overlaps `[2,5]` (merging into `[1,5]`), while `[6,9]` does not (`6 > 5`).
 
 ---

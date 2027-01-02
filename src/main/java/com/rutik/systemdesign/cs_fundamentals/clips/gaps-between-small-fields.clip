@@ -1,0 +1,80 @@
+# The same three fields: why is one struct 24 bytes and the other 16?
+writer cs_fundamentals-z5
+page cs_fundamentals/how_code_runs_compilers_and_interpreters/abis_linking_and_wasm.md
+stage 36 33 10
+example 9 byte number of d in struct b
+example 0 8 16 first byte of each row of 8
+example 1 bytes of a char
+h text 18,2 "struct a { char c; long l; char d; };"
+r0 text 3.5,9 "0"
+r1 text 3.5,12 "8"
+r2 text 3.5,15 "16"
+rt text 18,31.5 "each box is 1 byte, a row is 8 bytes"
+T cells 20,12 grey "_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _" side=34 tall=28
+l value 20,24 purple hidden "long l: 8 bytes"
+s text 18,21 ""
+u text 18,24.5 ""
+v text 18,29 ""
+
+> A char takes 1 byte. Struct a puts c on byte 0.
+quote struct a { char c; long l; char d; };   /* sizeof == 24 */
+set T[0,0] "c"
+then paint T[0,0] blue
+expect 1 T blue
+
+> l is a long of 8 bytes. It may start only at a multiple of 8, so not at byte 1.
+quote the compiler must insert 7 padding bytes after `c` to align `l` to 8
+show l
+then move l 11.5,6.2
+then paint T[0,1] red
+expect 1 T red
+
+> So l slides down to byte 8 and fills the whole row.
+quote to align `l` to 8
+move l 20,12
+then hide l
+paint T[0,1]+T[0,2]+T[0,3]+T[0,4]+T[0,5]+T[0,6]+T[0,7] orange
+then paint T[1,0]+T[1,1]+T[1,2]+T[1,3]+T[1,4]+T[1,5]+T[1,6]+T[1,7] purple
+set T[1,3] "l"
+then set s "7 padding bytes: empty, but paid for"
+expect 8 T purple
+expect 7 T orange
+
+> d lands on byte 16. The tail is padded too, up to the next multiple of 8.
+quote then pad the tail to a multiple of the strictest member's alignment
+set T[2,0] "d"
+then paint T[2,0] blue
+then paint T[2,1]+T[2,2]+T[2,3]+T[2,4]+T[2,5]+T[2,6]+T[2,7] orange
+set s "struct a: 24 bytes, 14 of them padding"
+math 7 + 7 = 14
+math 24 - 10 = 14
+expect 14 T orange
+
+> Start again with the long first. l fills bytes 0 to 7.
+quote struct b { long l; char c; char d; };   /* sizeof == 16 */
+set h "struct b { long l; char c; char d; };"
+set s "before: struct a, 24 bytes"
+set T[0,0] ""
+set T[1,3] ""
+set T[2,0] ""
+paint T[0,0]+T[0,1]+T[0,2]+T[0,3]+T[0,4]+T[0,5]+T[0,6]+T[0,7]+T[1,0]+T[1,1]+T[1,2]+T[1,3]+T[1,4]+T[1,5]+T[1,6]+T[1,7]+T[2,0]+T[2,1]+T[2,2]+T[2,3]+T[2,4]+T[2,5]+T[2,6]+T[2,7] grey
+then set T[0,3] "l"
+paint T[0,0]+T[0,1]+T[0,2]+T[0,3]+T[0,4]+T[0,5]+T[0,6]+T[0,7] purple
+expect 8 T purple
+
+> c lands on 8 and d on 9. Only the tail is padded, up to 16.
+quote Both hold the same three fields.
+set T[1,0] "c"
+paint T[1,0] blue
+then set T[1,1] "d"
+paint T[1,1] blue
+then paint T[1,2]+T[1,3]+T[1,4]+T[1,5]+T[1,6]+T[1,7] orange
+then dim T[2,0]+T[2,1]+T[2,2]+T[2,3]+T[2,4]+T[2,5]+T[2,6]+T[2,7]
+expect 6 T orange
+
+> Same fields, other order: 16 bytes, not 24. C never reorders them for you.
+quote A C compiler is **forbidden** from reordering fields
+set s ""
+set u "struct b: 16 bytes. struct a: 24 bytes"
+set v "orange: padding. Big fields first wastes less"
+expect 2 T blue

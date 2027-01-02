@@ -692,8 +692,12 @@ A seq2seq translation model trained with 100% teacher forcing generated accurate
 **War story 3 — Bidirectional LSTM used for streaming:**
 A production system used bidirectional LSTM for audio-to-text transcription. In offline evaluation, accuracy was 94%. In production streaming mode, the system buffered 30 seconds of audio before processing (backward LSTM needed the full segment). Latency was 30 seconds + inference time, making it useless for real-time subtitles. Fix: replace with unidirectional LSTM or add a streaming Transformer with sliding attention window.
 
+<!-- clip backward-pass-waits-for-the-last-frame -->
+
 **War story 4 — LSTM hidden state not reset between independent sequences:**
 A text classification system packed multiple documents into a single batch without resetting the LSTM hidden state between documents. Hidden state from document N leaked into document N+1. Validation accuracy was 82%, suspiciously high — investigation revealed the model was memorizing document order in the training set. Fix: reset hidden state at the start of each sequence (pass `None` as initial state to `nn.LSTM` or explicitly set `h_0 = torch.zeros(...)`).
+
+<!-- clip state-leaks-into-the-next-document -->
 
 ```python
 # BROKEN: hidden state leaks across sequences

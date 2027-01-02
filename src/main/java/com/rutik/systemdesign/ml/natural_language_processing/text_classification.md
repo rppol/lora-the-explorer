@@ -790,6 +790,8 @@ print(classification_report(y_test, preds))       # look at spam recall, not acc
 
 Training a K-class softmax when documents can carry several labels forces the labels to compete for one probability budget, so only the single top label ever fires. Fix: use K independent sigmoids with `BCEWithLogitsLoss` (binary relevance), and threshold each label independently.
 
+<!-- clip softmax-labels-fight-sigmoids-do-not -->
+
 ### Pitfall 4: no smoothing in Naive Bayes
 
 A single unseen (word, class) pair drives `P(w | c) = 0`, which zeroes the whole product and makes the class impossible regardless of other evidence. Always keep `alpha` at a small positive value (`MultinomialNB(alpha=1.0)` by default); never set `alpha=0`.

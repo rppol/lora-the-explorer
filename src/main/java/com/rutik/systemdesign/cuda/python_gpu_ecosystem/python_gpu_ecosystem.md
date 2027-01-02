@@ -852,7 +852,7 @@ fused_ext = load(
 
 def block(x, bias, residual):
     v = fused_ext.fused_bias_gelu(x, bias)   # opaque pybind11 call -- no schema, no fake impl
-    return v + residual                      # would fuse WITH the line above if Dynamo could see through it
+    return v + residual                      # the graph breaks before this line
 
 compiled_block = torch.compile(block)
 x = torch.randn(4096, 1024, device="cuda")
@@ -873,7 +873,7 @@ out = compiled_block(x, bias, residual)
 #   Compiled region 2: [+ residual]                     -- separate compiled kernel
 ```
 
-The bias-add-plus-GELU kernel and the residual-add were written to be one fusion opportunity, but the graph break severs them: `torch.compile` still runs, but it compiles two small kernels on either side of an eager call instead of the single fused kernel the whole point of using `torch.compile` was to get. The profile shows three kernel launches and two extra HBM round trips for the intermediate `v` where a fully traceable graph would show one — the "compiled" model can end up no faster, or even slower, than eager mode once the extra launches are counted, and nothing in the source code looks wrong.
+The graph break cuts the program in two: `torch.compile` compiles the code on each side of an eager call, so no fusion can reach across the call. The "compiled" model can end up no faster than eager mode, and nothing in the source code looks wrong. Registering the op removes the break, but a `custom_op` stays opaque: Inductor runs its kernel as it is and never fuses the residual add into it. For a Triton kernel, `torch.library.triton_op` lets Inductor see and optimize the kernel.
 
 **FIX — register the same kernel with `torch.library.custom_op` so Dynamo can trace through it:**
 

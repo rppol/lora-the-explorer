@@ -1,0 +1,81 @@
+# Write a temp file, rename it, crash. Why is the config empty?
+writer cs_fundamentals-z4
+page cs_fundamentals/file_systems_and_persistent_storage/file_systems_and_persistent_storage.md
+stage 36 36 10
+mt text 18,4.5 "memory: lost when the power fails"
+M cells 18,9.5 gold "_|_" side=250 tall=30
+dt text 18,18.5 "disk: survives"
+D cells 18,23.5 grey "_|_" side=250 tall=30
+P gear 2.8,9.5 blue h=30
+t value 5,9.5 orange hidden "new text"
+nm value 5,9.5 purple hidden "new name"
+Z value 18,14.5 red hidden "no power"
+r text 18,30 ""
+u text 18,33.5 ""
+
+> config.json lies safe on the disk with its old text.
+quote # BROKEN: the rename can become durable before the data. After a crash,
+set D[0] "config.json: old text"
+expect 1 D grey "config.json: old text"
+
+> The program writes the new text to a temp file. It is in memory only.
+quote with open("config.json.tmp", "w") as f:
+show t from P
+then move t 18,8
+then hide t
+set M[0] "config.json.tmp: new text"
+
+> It renames the temp file to config.json. That change is in memory too.
+quote os.rename("config.json.tmp", "config.json")
+show nm from P
+then move nm 18,11
+then hide nm
+set M[1] "rename tmp to config.json"
+
+> The disk may take the name change first. The text is still waiting in memory.
+quote the rename can become durable before the data
+show nm
+move nm 18,22
+then hide nm
+set D[0] "config.json: empty"
+then paint D[0] red
+set M[1] ""
+expect 1 D red "config.json: empty"
+
+> The power fails. The text is lost: the right name now points at an empty file.
+quote config.json can exist with the new inode and empty contents.
+show Z
+fail P
+then set M[0] ""
+set r "no fsync: config.json can be empty"
+expect 1 D red "config.json: empty"
+
+> Start again with fsync: the new text goes to the disk first.
+quote The data must be fsynced **before** the rename, or the rename can become durable first and expose an empty file.
+hide Z
+heal P
+set r "before: an empty config.json"
+set D[0] "config.json: old text"
+paint D[0] grey
+set M[0] "config.json.tmp: new text"
+then move t 18,8
+then show t
+then move t 18,25
+then hide t
+set D[1] "config.json.tmp: new text"
+expect 1 D grey "config.json.tmp: new text"
+
+> Then rename, then fsync of the folder. A crash leaves the old or the new text.
+quote The **directory** must be fsynced after the rename
+move nm 18,11
+then show nm
+then move nm 18,22
+then hide nm
+set D[0] "config.json: new text"
+paint D[0] green
+set D[1] ""
+set M[0] ""
+then show Z
+fail P
+then set u "with fsync: old text or new text, never empty"
+expect 1 D green "config.json: new text"

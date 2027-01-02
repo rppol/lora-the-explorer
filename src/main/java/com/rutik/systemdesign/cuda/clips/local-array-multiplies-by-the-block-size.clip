@@ -1,0 +1,71 @@
+# GPU: a local array of 1 KB. Why is it 256 KB, and slow?
+writer cuda-z3
+page cuda/cuda_memory_model_and_hierarchy/cuda_memory_model_and_hierarchy.md
+stage 3.6 4.0 100
+example 4 64 the four drawn thread boxes of 64 threads each
+ct text 2.3,0.7 "on the GPU chip"
+H value 2.3,1.05 purple "int hist[256]: 1 KB"
+T cells 2.3,1.65 blue "64 64 64 64" side=70 tall=30 "one block: 256 threads"
+S value 2.3,2.55 green hidden "one shared array: 1 KB"
+mt text 0.6,3.9 left "GPU memory"
+L cells 1.4,3.5 grey "_ _" side=70 tall=32
+L2 cells 3.2,3.5 grey "_ _" side=70 tall=32
+out value 2.3,4.15 grey hidden "out: 256 sums"
+n text 2.3,4.4 ""
+
+> The code declares one array of 256 counters, 1 KB. Four bytes for each counter.
+quote 256 ints x 4 bytes = 1 KB PER THREAD
+math 256 * 4 / 1024 = 1
+paint H purple
+
+> Local means private: each of the 256 threads gets its own copy, 256 KB in all.
+quote it got *replicated 256 times*
+quote 256 KB of *local* memory traffic per block
+math 256 * 1 = 256
+send T[0] L[0] "" purple
+send T[1] L[1] "" purple
+send T[2] L2[0] "" purple
+send T[3] L2[1] "" purple
+then set L[0] "64 KB"
+set L[1] "64 KB"
+set L2[0] "64 KB"
+set L2[1] "64 KB"
+paint L[0..1] red
+paint L2[0..1] red
+set n "256 copies in GPU memory: 256 KB"
+math 64 * 1 = 64
+
+> A count that misses the cache makes the long trip: 400 to 800 cycles.
+quote memory (~global DRAM)
+example 400 800 the usual cycle range of a trip to GPU memory
+send T[0] L[0] "" red
+send T[1] L[1] "" red
+send T[2] L2[0] "" red
+send T[3] L2[1] "" red
+set n "each trip: 400 to 800 cycles"
+
+> Start again with one array in shared memory, on the chip, for the whole block.
+quote 1 KB total for the WHOLE BLOCK, on-chip
+set L[0] ""
+set L[1] ""
+set L2[0] ""
+set L2[1] ""
+paint L[0..1] grey
+paint L2[0..1] grey
+set n ""
+show S
+
+> All threads count in this one array with short trips of 20 to 30 cycles.
+quote ONE 256-bin array per block (on-chip, ~20-30 cycles)
+send T[0] S "" green
+send T[1] S "" green
+send T[2] S "" green
+send T[3] S "" green
+set n "each trip: 20 to 30 cycles"
+
+> At the end the block adds its 256 sums to the result in GPU memory, once.
+quote one global write per bin per BLOCK
+show out
+then send S out "" gold
+then paint out gold
+set n "1 KB on the chip, not 256 KB far away"

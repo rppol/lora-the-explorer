@@ -271,6 +271,8 @@ Note that `sum(2..5)` uses `P[6]`, not `P[5]`. The `+1` on the right index is wh
 - **2D prefix sum (summed-area table)** — `prefix[i][j] = sum of all cells (0,0) to (i-1,j-1)`; range query via inclusion-exclusion: `prefix[r2+1][c2+1] - prefix[r1][c2+1] - prefix[r2+1][c1] + prefix[r1][c1]` ([Range Sum Query 2D - Immutable (LC 304)](https://leetcode.com/problems/range-sum-query-2d-immutable/))
 - **Binary array tricks** — "max subarray with equal 0s and 1s": map `0 -> -1`, then "subarray sums to 0" finds equal counts ([Contiguous Array (LC 525)](https://leetcode.com/problems/contiguous-array/))
 
+<!-- clip equal-remainders-mark-a-stretch -->
+
 ---
 
 ## 7. Problem Bank

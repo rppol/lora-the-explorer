@@ -1,0 +1,69 @@
+# PATE: how can a student learn without seeing private data?
+writer ml-z14
+page ml/privacy_preserving_ml/privacy_preserving_ml.md
+stage 36 40 10
+example 5 250 five of the 250 teachers are drawn
+example 4 1 3 2 made-up vote counts for this drawing
+example 0 the counters start at zero
+example 0.3 -0.2 made-up noise on the two counts
+lead text 1.1,1.7 left "5 of 250 teachers drawn"
+D cells 18,5 teal "part1 part2 part3 part4 part5" side=66 tall=22
+T cells 18,11 blue hidden "t_1 t_2 t_3 t_4 t_5" side=66 tall=24
+q cells 4,18 grey hidden "photo" side=60 tall=26
+h1 text 1.1,24 left "cat votes"
+h2 text 1.1,28 left "dog votes"
+c bar 18,24 green w=140 0 "" "0"
+d bar 18,28 orange w=140 0 "" "0"
+S cells 31,18 purple hidden "student" side=70 tall=26
+nz text 29,24 left ""
+nz2 text 29,28 left ""
+info text 1.1,33 left ""
+info2 text 1.1,37 left ""
+
+> Private records are cut into parts. Each part trains one teacher alone.
+quote Partition the private data into disjoint shards
+show T from D
+then set info "no teacher sees another part"
+
+> A public photo with no label comes in, and each teacher votes.
+quote each teacher votes; aggregate with
+show q
+then send T[0] c "" green
+send T[2] c "" green
+send T[3] c "" green
+send T[4] c "" green
+send T[1] d "" orange
+then fill c 0.8
+then set c "4"
+fill d 0.2
+then set d "1"
+
+> Noise is added to the counts, and only the winner is told to the student.
+quote add Laplace/Gaussian noise to the vote counts
+set info "counts plus noise: cat still wins"
+set nz "+0.3"
+set nz2 "-0.2"
+show S
+then send c S "cat" green
+
+> Teachers agree strongly, so a little noise cannot change the winner.
+quote When teachers agree strongly, a little noise doesn't change the answer
+set info "cat 4, dog 1: clear winner"
+
+> Remove one person's data: only 1 teacher can change its vote. Still cat.
+quote No teacher shares data with another.
+set nz ""
+set nz2 ""
+paint D[3]+T[3] red
+then send T[3] d "" orange
+then fill c 0.6
+then set c "3"
+fill d 0.4
+then set d "2"
+then set info "cat 3, dog 2: still cat"
+
+> The student learns from such labels only. Only the student is given out.
+quote never touched private data directly
+dim D+T
+set info2 "ship the student. it never saw a private record"
+paint S[0] gold

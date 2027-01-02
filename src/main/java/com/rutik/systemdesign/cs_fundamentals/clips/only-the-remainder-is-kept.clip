@@ -1,0 +1,71 @@
+# How can three states tell if a number of any length divides by 3?
+writer cs_fundamentals-z6
+page cs_fundamentals/theory_of_computation/theory_of_computation.md
+example 101101 1 2 3 4 5 6 11 22 45 the input, its six bits, and the remainders of the table on the page
+stage 3.6 3.6 100
+bits cells 2.3,1 blue "1 0 1 1 0 1" side=38 tall=28
+m mark bits[0] orange hidden "read"
+n text 2.3,1.6 "number read so far: 0"
+s0 cells 1.1,2.6 green "0" side=54 tall=40
+s1 cells 2.3,2.6 grey "1" side=54 tall=40
+s2 cells 3.5,2.6 grey "2" side=54 tall=40
+l text 2.3,3.06 "state = remainder after division by 3"
+o dot 1.1,2.2 gold "you"
+r text 2.3,3.5 "new = (2 × old + bit), then keep the remainder"
+r2 text 2.3,3.8 ""
+
+> Is 101101 divisible by 3? Read one bit at a time. Remember only one of 3 states.
+quote binary numbers divisible by 3
+quote Three states are necessary and sufficient
+expect 1 s0 green
+
+> Bit 1: the number is 1. It leaves remainder 1, so the dot goes to state 1.
+quote reading bit `b` from remainder `r` gives new remainder `(2r + b) mod 3`
+show m
+set n "number read so far: 1"
+then move o 2.3,2.2
+set r2 "old 0, bit 1: 2 × 0 + 1 = 1, remainder 1"
+
+> Bit 0 doubles the number to 2. Remainder 2.
+quote appending a bit doubles the value and adds the bit
+move m bits[1]
+then set n "number read so far: 2"
+set r2 "old 1, bit 0: 2 × 1 + 0 = 2, remainder 2"
+then move o 3.5,2.2
+
+> Bit 1: the number is 5. Remainder 2 again, so the dot stays.
+quote appending a bit doubles the value and adds the bit
+move m bits[2]
+then set n "number read so far: 5"
+set r2 "old 2, bit 1: 2 × 2 + 1 = 5, remainder 2"
+then move o 3.5,1.9
+then move o 3.5,2.2
+
+> Bit 1: now 11. Still remainder 2. The 11 itself is not kept.
+quote the only fact that matters about the past is the current remainder
+move m bits[3]
+then set n "number read so far: 11"
+set r2 "old 2, bit 1: 2 × 2 + 1 = 5, remainder 2"
+then move o 3.5,1.9
+then move o 3.5,2.2
+
+> Bit 0: now 22. Remainder 1.
+quote appending a bit doubles the value and adds the bit
+move m bits[4]
+then set n "number read so far: 22"
+set r2 "old 2, bit 0: 2 × 2 + 0 = 4, remainder 1"
+then move o 2.3,2.2
+
+> Bit 1: now 45. Remainder 0, the green state: yes, 3 divides 45.
+quote a remainder of 0 means the number read so far is divisible by 3
+move m bits[5]
+then set n "number read so far: 45"
+set r2 "old 1, bit 1: 2 × 1 + 1 = 3, remainder 0"
+then move o 1.1,2.2
+expect 1 s0 green
+
+> The number can grow forever. The machine still needs only 3 states.
+quote a DFA can do bounded modular arithmetic on an input of unbounded length using *constant* memory
+hide m
+set r "45 has 6 bits: memory used = 1 of 3 states"
+set r2 "a million bits: still 1 of 3 states"

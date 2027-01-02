@@ -1,0 +1,65 @@
+# LRU cache: why look a second time after loading outside the lock?
+writer java-z2
+page java/case_studies/design_lru_cache_java.md
+stage 36 43 10
+example 2 the two threads of the drawing
+example 1 one value is stored for key k
+A gear 5,7 blue h=30
+at text 5,3.4 "thread A"
+B gear 31,7 purple h=30
+bt text 31,3.4 "thread B"
+ct text 18,10.4 "cache, key k"
+C cells 18,14.5 grey "..." side=90 tall=34
+lk value 18,5 gold "lock"
+D database 18,32 grey h=34
+dt text 18,36 "database"
+va value 4,13 blue hidden "v from A"
+vb value 32,13 purple hidden "v from B"
+t1 text 2,39 left ""
+t2 text 2,41.5 left ""
+
+> A takes the lock, finds no key k, and gives the lock back.
+quote It does not stop duplicate loads: every thread that misses before the first insert calls the DB.
+move lk 11,5
+then send A C "k?"
+then send C A "no"
+then move lk 18,5
+
+> B does the same a moment later: the key is still not there.
+quote synchronized (lock) {
+move lk 25,5
+then send B C "k?"
+then send C B "no"
+then move lk 18,5
+
+> Both go to the database. The lock is free, so other keys are not held up.
+quote V loaded = loader.get();                  // outside lock: may be slow
+send A D "load k"
+send B D "load k"
+then show va from D
+show vb from D
+
+> A is back first. It takes the lock, looks again, and stores its value.
+quote V existing = cache.get(key);          // re-check: another thread may have loaded
+move lk 11,5
+then send A C "k?"
+then send C A "no"
+then move va 18,14.5
+then hide va
+set C[0] "v from A"
+paint C[0] blue
+then move lk 18,5
+
+> B comes back with its own copy. It takes the lock and looks again.
+quote another thread may have loaded
+move lk 25,5
+then send B C "k?"
+
+> The key is there now. So B drops its copy and takes the stored value.
+quote if (existing != null) { hits.incrementAndGet(); return existing; }
+send C B "v from A" green
+dim vb
+then move lk 18,5
+set t1 "2 trips to the database"
+set t2 "1 value stored, both threads use it"
+expect 1 C blue

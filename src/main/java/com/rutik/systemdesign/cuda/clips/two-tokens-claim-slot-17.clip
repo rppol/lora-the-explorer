@@ -1,0 +1,65 @@
+# MoE routing: how can two tokens take one place?
+writer cuda-z2
+page cuda/case_studies/optimize_moe_expert_parallel_dispatch.md
+stage 3.6 3.9 100
+example 17 18 19 places and counter values from the page's example
+example 1 the step of the counter
+math 17 + 1 = 18
+example 2 the tokens drawn
+math 18 + 1 = 19
+K cells 2.3,0.9 grey "17" side=70 tall=34 "next free place"
+A value 0.7,2.1 purple "A"
+B value 3.9,2.1 teal "B"
+P cells 2.3,3.1 grey "_ _" side=70 tall=34 below "places 17 and 18 of one expert"
+r text 2.3,3.75 ""
+
+> Threads A and B each have a token for one expert. Both read the counter: 17.
+quote can read the same
+send K A "17" purple
+send K B "17" teal
+
+> Both then write back 18, one step on: neither saw the other.
+quote cursor value before either writes back
+send A K "18" purple
+send B K "18" teal
+then set K[0] "18"
+
+> A puts its token in place 17. B puts its token there too: A's is gone.
+quote so both claim slot 17
+send A P[0] "" purple
+then set P[0] "A"
+paint P[0] purple
+then send B P[0] "" teal
+then set P[0] "B"
+paint P[0] red
+
+> Place 18 stays empty. The expert's list is one token short.
+quote and the expert's row count is now one short
+paint P[1] red
+then set r "no atomic: one token lost"
+
+> Start again with atomicAdd: read and add are one step. A gets 17, B waits.
+quote silently overwrites the other
+set K[0] "17"
+set P[0] ""
+set P[1] ""
+paint P grey
+set r ""
+then send A K "add 1" purple
+send B K "add 1" teal late
+paint B gold
+then send K A "17" purple
+set K[0] "18"
+
+> Only then comes B's turn: it gets 18. Both tokens are in the list.
+quote silently overwrites the other
+arrive B K
+then send K B "18" teal
+then paint B teal
+set K[0] "19"
+then send A P[0] "" purple
+send B P[1] "" teal
+then set P[0] "A"
+set P[1] "B"
+paint P green
+set r "atomic: 2 tokens in. before: 1"

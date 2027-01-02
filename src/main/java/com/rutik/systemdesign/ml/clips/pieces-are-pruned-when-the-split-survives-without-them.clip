@@ -1,0 +1,65 @@
+# Unigram tokenizer: which word pieces can be thrown away?
+writer ml-z13
+page ml/natural_language_processing/tokenization_deep_dive.md
+stage 36 38 10
+lead text 1.1,1.7 left "pieces, each with a probability"
+p cells 17.5,5.2 grey "0.30 0.25 0.10 0.09 0.08 0.07 0.06 0.03 0.02" side=34 tall=20
+v cells 17.5,8 blue "low est e s w t lo we o" side=34 tall=26
+wl text 1.1,28 left "best split of 'lowest':"
+s cells 14,23 grey "_ _ _ _" side=54 tall=28
+sum text 1.1,30.8 left ""
+info text 1.1,32.4 left ""
+info2 text 1.1,35 left ""
+
+> A large box of word pieces. The word "lowest" must be built from them.
+quote low 0.30   est 0.25   e 0.10   s 0.09   w 0.08   t 0.07   lo 0.06   we 0.03   o 0.02
+quote Segmenting `lowest` against a toy piece vocabulary
+expect 9 v blue
+
+> The most likely split is low + est. Its log score is -2.590.
+quote low|est     log stays  -2.590
+send v[0] s[0] "" gold
+send v[1] s[1] "" gold
+then set s[0] "low"
+set s[1] "est"
+paint s[0]+s[1] gold
+then set sum "log score -2.590"
+
+> Test: take "lo" out. The best split is still low + est. Nothing is lost.
+quote delete "lo"   -> best split is still low|est     log stays  -2.590   loss = 0.000
+dim v[6]
+then set info "without 'lo': loss 0.000"
+
+> Put it back, take "est" out. Now it needs low + e + s + t, far less likely.
+quote delete "est"  -> best split becomes low|e|s|t    log falls  -8.574   loss = 5.984
+show v[6]
+then dim v[1]
+send v[2] s[1] "" red
+send v[3] s[2] "" red
+send v[5] s[3] "" red
+then set s[1] "e"
+set s[2] "s"
+set s[3] "t"
+paint s[1]+s[2]+s[3] red
+then set sum "log score -8.574"
+set info2 "without 'est': loss 5.984"
+
+> So "est" must stay and "lo" may go. The loss says how much a piece is needed.
+quote "lo" is free to prune; "est" is load-bearing.
+show v[1]
+set s[1] "est"
+set s[2] ""
+set s[3] ""
+paint s[1] gold
+paint s[2]+s[3] grey
+set sum "log score -2.590"
+paint v[1] green
+
+> Each round drops the worst ~20% of pieces, until the box has the wanted size.
+quote drops the worst ~20%, re-runs EM on what remains
+paint v[6]+v[7] red
+then dim v[6]+v[7]
+dim p[6]+p[7]
+set info "lo and we: loss 0.000, dropped"
+set info2 "est: loss 5.984, kept"
+expect 1 v green

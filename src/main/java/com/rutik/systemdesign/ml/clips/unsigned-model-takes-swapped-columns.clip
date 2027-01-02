@@ -1,0 +1,66 @@
+# No model signature: columns are read by place
+writer ml-z11
+page ml/mlflow_deep_dive/mlflow_deep_dive.md
+stage 36 34 10
+example 1 2 the first and second place of a column
+example 90 30 0 11 the request and the answers of the page
+h text 1.1,1.4 left "the model learned: amount first, then age"
+s1 cells 12,18 grey "_" side=80 tall=30
+s2 cells 24,18 grey "_" side=80 tall=30
+am cells 6,7 blue "amount:90" side=76 tall=26
+ag cells 16,7 orange "age:30" side=76 tall=26
+rq text 27,7 "request"
+l1 text 12,21.4 "1st input: amount"
+l2 text 24,21.4 "2nd input: age"
+an value 32.5,18 grey "?"
+sg cells 18,12.5 green hidden "amount age" side=64
+r text 1.1,26 left ""
+r2 text 1.1,29 left ""
+r3 text 1.1,32 left ""
+
+> A request brings amount 90, then age 30. The model answers 1, which is right.
+quote amount, age -> [1]  correct
+move am s1[0]
+move ag s2[0]
+then set an "1"
+paint an green
+
+> Another team changes its code. The same two values now come in the other order.
+quote A downstream service was refactored and started building its request
+set an "?"
+paint an grey
+move am 16,7
+move ag 6,7
+
+> The model fills its inputs by place: 30 becomes the amount, and it answers 0.
+quote the pyfunc consumed the frame positionally and returned confident, wrong classes
+move ag s1[0]
+move am s2[0]
+then set an "0"
+paint an red
+set r "wrong answer, and no error"
+
+> Nothing raised an alarm, and this went on for 11 days.
+quote the bug was found 11 days later
+set r2 "found 11 days later, by a person"
+
+> Start again. The model now carries a signature: a list of its column names.
+quote # FIX -- log the signature.
+set an "?"
+paint an grey
+set r ""
+set r2 ""
+move ag 6,7
+move am 16,7
+then show sg
+set r "signature: amount, then age"
+
+> The swapped request arrives. Names are matched, so the values change places.
+quote named columns
+quote MLflow then reorders columns to the schema
+move am s1[0]
+move ag s2[0]
+then set an "1"
+paint an green
+set r2 "matched by name: 1 again"
+set r3 "before, no signature: 0, silent for 11 days"

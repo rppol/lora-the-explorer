@@ -1,0 +1,50 @@
+# The same push: why does the middle move most?
+writer ml-z16
+page ml/supervised_learning/linear_models.md
+stage 36 34 10
+yl text 2,2 left "up: chance that a customer leaves"
+P plot 18,14 w=300 h=190 x=-4..4 y=0..1 tick=8 "" ""
+S curve P grey "-4,0.018 -3,0.047 -2.5,0.076 -2,0.119 -1.5,0.182 -1,0.269 -0.5,0.378 0,0.5 0.5,0.622 1,0.731 1.5,0.818 2,0.881 2.5,0.924 3,0.953 4,0.982"
+a dot P:-2.197,0.10 blue hidden
+b dot P:0,0.50 orange hidden
+c dot P:2.197,0.90 purple hidden
+xl text 18,25.5 "score (log-odds)"
+l1 text 2,28 left ""
+l2 text 2,30.3 left ""
+l3 text 2,32.6 left ""
+
+> An S curve turns a score into a chance. Three customers stand on it.
+quote the sigmoid is steepest at `p = 0.5` and flattens in both tails
+show a+b+c
+set l1 "blue 10%, orange 50%, purple 90%"
+
+> All get the same push to the right: say one more support call, worth 0.3.
+quote One coefficient, `coef = 0.3`
+set l2 "each score: + 0.3"
+
+> In the middle the curve is steep. This customer climbs from 50% to 57%.
+quote 0.50           1.0000               1.3499            0.5744       +0.0744
+move b P:0.3,0.5744
+then set l1 "blue 10%, orange 57%, purple 90%"
+
+> Near the top the curve is nearly flat: from 90% to only 92%.
+quote 0.90           9.0000              12.1487            0.9239       +0.0239
+move c P:2.497,0.9239
+then set l1 "blue 10%, orange 57%, purple 92%"
+
+> At the bottom it is flat too: from 10% to 13%.
+quote 0.10           0.1111               0.1500            0.1304       +0.0304
+move a P:-1.897,0.1304
+then set l1 "blue 13%, orange 57%, purple 92%"
+
+> So the step in percent depends on where a customer starts.
+quote the same coefficient buys the most probability
+set l2 "gain: blue +3, orange +7, purple +2 points"
+math 13 - 10 = 3
+math 57 - 50 = 7
+math 92 - 90 = 2
+
+> What is the same for all is the factor on the odds, here 1.35.
+quote "it multiplies the odds of churn by 1.35" is true at every baseline
+set l3 "odds = chance / (1 - chance): x 1.35 for all"
+math 1 - 0.5 = 0.5

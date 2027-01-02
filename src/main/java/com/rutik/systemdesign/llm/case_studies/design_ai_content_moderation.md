@@ -758,6 +758,8 @@ judge. With no text to judge, the model accepted the user's argument and restore
 removals in two days, including confirmed hate speech. Fix: the handler loads the original post
 text and labels the appeal reason as data (4.5).
 
+<!-- clip appeal-judge-reads-an-empty-post -->
+
 **Language disparity.** Arabic FP ran at 3.1% against 0.5% for English: Arabic speakers saw 6x the
 over-moderation, and Arabic appeals ran at 4x the English rate per post. Fix: 25% Tier 2 routing for
 Tier C languages, a native-speaker adversarial panel, and per-language FP in the transparency
@@ -773,6 +775,8 @@ Tier 2 decides. During a breaking-news surge the Tier 2 queue backed up from a 5
 lag, and a violent-threat post collected ~240K views before removal. Fix: posts whose Tier 1 top
 category is violent_threat or self_harm are never published under review; they hold for the
 verdict, and Tier 2 consumers autoscale on queue lag rather than CPU.
+
+<!-- clip backed-up-queue-leaves-the-threat-up -->
 
 **Threshold drift after a retrain.** A weekly retrain shifted the score distribution so that 0.95
 meant something different; auto-removals rose 18% overnight with no policy change. Fix: thresholds

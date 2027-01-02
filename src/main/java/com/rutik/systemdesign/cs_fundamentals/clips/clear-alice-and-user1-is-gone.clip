@@ -1,0 +1,96 @@
+# Bloom filter: you delete alice. Why is user1 gone too?
+writer cs_fundamentals-z5
+page cs_fundamentals/probabilistic_and_streaming_structures/probabilistic_and_streaming_structures.md
+stage 36 33 10
+example 7 64 seven of the 64 bits of the filter on the page
+example 0 1 2 bits and counters in one place each
+math 1 + 1 = 2
+h text 18,2 "7 of the 64 bits, by their position"
+al value 7,7 blue "alice"
+us value 29,7 purple "user1"
+T cells 18,16 grey "0 0 0 0 0 0 0" side=44 tall=32
+b4 text 4.6,19.5 "4"
+b8 text 9,19.5 "8"
+b10 text 13.4,19.5 "10"
+b12 text 17.8,19.5 "12"
+b16 text 22.2,19.5 "16"
+b39 text 26.6,19.5 "39"
+b45 text 31,19.5 "45"
+q value 29,7 purple hidden "user1?"
+s text 18,24 ""
+u text 18,28 ""
+
+> A Bloom filter stores a name by switching some bits on. alice sets 4, 8, 12, 16.
+quote `"alice"` sets bits `{4, 8, 12, 16}`
+set T[0] "1"
+set T[1] "1"
+set T[3] "1"
+set T[4] "1"
+paint T[0..1] blue
+paint T[3..4] blue
+expect 4 T blue
+
+> user1 sets 10, 16, 39, 45. Bit 16 was on already: the two names share it.
+quote `"user1"` sets bits `{10, 16, 39, 45}`, sharing bit 16
+set T[2] "1"
+set T[5] "1"
+set T[6] "1"
+paint T[2] purple
+paint T[5..6] purple
+then paint T[4] orange
+set s "bit 16 belongs to both names"
+expect 1 T orange
+
+> Delete alice by switching her four bits off. Bit 16 goes off with them.
+quote clearing `"alice"`'s four bits after "deleting" her also clears bit 16
+dim al
+set T[0] "0"
+set T[1] "0"
+set T[3] "0"
+set T[4] "0"
+paint T[0..1] grey
+paint T[3..4] grey
+set s "bit 16 is now 0"
+
+> Now ask for user1: bit 16 is 0, so the filter says "not here". It is wrong.
+quote so `"user1" in bf` now evaluates `False` even though `"user1"` was never removed
+show q from us
+then move q 22.2,11
+then paint T[4] red
+then set u "false negative: a Bloom filter must never do this"
+expect 1 T red
+
+> Start again with a small counter in each place. Bit 16 holds 2.
+quote The fix is a **counting Bloom filter** (a small counter per slot instead of one bit, decrement instead of clear)
+hide q
+show al
+set u "before: user1 was wrongly refused"
+set s "counters in place of bits"
+set T[0] "1"
+set T[1] "1"
+set T[3] "1"
+set T[4] "2"
+paint T[0..1] blue
+paint T[3] blue
+paint T[4] orange
+expect 1 T orange "2"
+
+> Delete alice: each of her counters drops by 1. Bit 16 still holds 1.
+quote decrement instead of clear
+dim al
+set T[0] "0"
+set T[1] "0"
+set T[3] "0"
+set T[4] "1"
+paint T[0..1] grey
+paint T[3] grey
+paint T[4] purple
+expect 4 T purple "1"
+
+> user1 is still found. Counters make delete safe, at the cost of more memory.
+quote replaces each bit with a small counter (typically 4 bits) so a deletion can decrement instead of just clearing — at 4x the memory
+show q from us
+then move q 22.2,11
+then paint q green
+then set u "user1 found. The price: 4x the memory"
+expect 1 q green

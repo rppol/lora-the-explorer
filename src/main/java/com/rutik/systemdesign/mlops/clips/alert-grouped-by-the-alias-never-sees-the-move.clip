@@ -1,0 +1,72 @@
+# A model-change alert grouped by the alias stays silent
+writer mlops-z8
+page mlops/production_quality_monitoring_and_drift/production_quality_monitoring_and_drift.md
+stage 3 10 40
+app server 1,1.5 blue h=34 "app" ""
+pv server 3,1.5 purple h=34 "provider" ""
+md value 3,3.125 gold "June model"
+h1 text 2,4.25 "the rule counts calls by series"
+a cells 2,5.375 grey "_ _ _ _ _ _" side=44 "series 1"
+b cells 2,7.25 grey "_ _ _ _ _ _" side=44 hidden "series 2"
+al text 2,9 "alert: quiet"
+m text 2,10 ""
+
+> An app asks for the alias "latest". Each answer names the real model: June.
+quote the model the app requests, which is the alias
+example 1 2 the June and August names are made-up model snapshots
+send app pv "latest" blue
+then send pv app "June" gold
+
+> The first rule groups by the name asked for: one series, "latest".
+quote The first rule grouped by the model the app requests
+send app pv "latest" blue
+then set a[0] "latest"
+set a[1] "latest"
+set a[2] "latest"
+paint a[0..2] blue
+
+> The provider moves the alias to an August model. Only the answers change.
+quote when the provider moved the alias
+set md "Aug model"
+paint md orange
+send app pv "latest" blue
+then send pv app "Aug" orange
+
+> The asked name is still "latest": the series goes on, and no alert fires.
+quote it stayed silent when the provider moved the alias
+set a[3] "latest"
+set a[4] "latest"
+set a[5] "latest"
+paint a[3..5] blue
+expect 6 a blue
+
+> Start again. Now the rule groups by the model named in the answer.
+quote FIX: group by the model the provider reports
+set md "June model"
+paint md gold
+set a[0..5] ""
+paint a[0..5] grey
+then send pv app "June" gold
+then set a[0] "June"
+set a[1] "June"
+set a[2] "June"
+paint a[0..2] gold
+
+> After the move, June gets no more calls, and a second series, August, begins.
+quote a new snapshot id is a series unseen for 7 days
+set md "Aug model"
+paint md orange
+send pv app "Aug" orange
+then show b
+then set b[3] "Aug"
+set b[4] "Aug"
+set b[5] "Aug"
+paint b[3..5] orange
+
+> A series not seen in the 7 days before sets off the alert.
+quote a new snapshot id is a series unseen for 7 days
+set al "alert: new model August"
+paint al red
+set m "group by the answer's model name"
+paint m green
+expect 3 b orange

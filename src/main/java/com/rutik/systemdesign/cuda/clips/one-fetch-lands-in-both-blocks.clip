@@ -1,0 +1,98 @@
+# GPU: two blocks need the same tile. Why fetch it twice?
+writer cuda-z3
+page cuda/case_studies/write_a_blackwell_gemm_with_cute_dsl.md
+stage 3.6 3.7 100
+example 0 1 2 the numbers of the two blocks, the tiles and the request count
+ml text 2.3,0.7 "GPU memory: one tile of matrix B"
+M cells 2.3,1.05 purple "B0" side=64 tall=32
+A1 cells 1,2.25 blue "A0" side=46 tall=32
+S1 cells 1.65,2.25 grey "_" side=46 tall=32
+A2 cells 2.95,2.25 blue "A1" side=46 tall=32
+S2 cells 3.6,2.25 grey "_" side=46 tall=32
+n1 text 1.32,2.62 "block 1"
+n2 text 3.28,2.62 "block 2"
+P1 cells 1.32,3.05 grey "_" side=80 tall=26
+P2 cells 3.28,3.05 grey "_" side=80 tall=26
+J value 2.3,2.25 grey hidden "both"
+x1 value 1,2.25 blue hidden "A0"
+y1 value 1.65,2.25 purple hidden "B0"
+x2 value 2.95,2.25 blue hidden "A1"
+y2 value 3.6,2.25 purple hidden "B0"
+t value 2.3,1.05 purple hidden "B0"
+c1 value 2.3,1.7 purple hidden "B0"
+c2 value 2.3,1.7 purple hidden "B0"
+n text 2.3,3.45 "requests for B0: 0"
+no bar 2.6,3.75 orange hidden w=140 0 "two requests" ""
+yes bar 2.6,4 green hidden w=140 0 "one fetch" ""
+
+> Two neighbor blocks, a cluster, each hold an A tile. Both need the same B tile.
+quote with `cluster_shape_mn = (2, 1)`, both CTAs need the same B tile
+paint M[0] purple
+expect 1 M purple "B0"
+
+> With no multicast (one copy to many), block 1 asks for B0 and gets it.
+quote Without multicast each CTA issues its own TMA and requests identical bytes a second time.
+send S1 M "read B0" grey
+then send M S1 "B0" purple
+then set S1[0] "B0"
+paint S1[0] purple
+set n "requests for B0: 1"
+
+> Then block 2 asks for the same tile. It is sent a second time.
+quote requests identical bytes a second time
+send S2 M "read B0" grey
+then send M S2 "B0" purple
+then set S2[0] "B0"
+paint S2[0] purple
+set n "requests for B0: 2"
+expect 1 S2 purple "B0"
+
+> Start again. The two blocks send one request, and it names both as targets.
+quote `cpasync.create_tma_multicast_mask` makes one fetch land in both CTAs' shared memory.
+set S1[0] ""
+set S2[0] ""
+paint S1[0] grey
+paint S2[0] grey
+set n "requests for B0: 0"
+then show J
+then send J M "" grey
+then set n "requests for B0: 1"
+
+> The tile leaves memory once and splits on the way into both blocks.
+quote a single TMA fetch multicasts it into both CTAs' shared memory
+hide J
+show t
+then move t 2.3,1.7
+then hide t
+show c1+c2
+then move c1 S1[0]
+move c2 S2[0]
+then set S1[0] "B0"
+set S2[0] "B0"
+paint S1[0] purple
+paint S2[0] purple
+hide c1+c2
+
+> Each block now multiplies its own A tile with the one B tile it holds.
+quote both CTAs need the same B tile
+show x1 from A1
+show y1 from S1
+show x2 from A2
+show y2 from S2
+then move x1 1.12,3.05
+move y1 1.52,3.05
+move x2 3.08,3.05
+move y2 3.48,3.05
+then set P1[0] "A0 x B0"
+set P2[0] "A1 x B0"
+paint P1[0] green
+paint P2[0] green
+hide x1+y1+x2+y2
+
+> Over one large product, requests for B fall from 8.6 GB to 4.3 GB.
+quote over 2,048 tiles the requests for B fall from 8.6 GB to 4.3 GB
+show no+yes
+then fill no 1
+then set no "8.6 GB"
+then fill yes 1/2
+then set yes "4.3 GB"

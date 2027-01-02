@@ -706,6 +706,8 @@ new number, binary search finds where it *would* extend or improve some
 existing subsequence — `len(tails)` at the end is the LIS length, even though
 `tails` itself is generally NOT a valid subsequence of the input.
 
+<!-- clip smallest-tail-gets-replaced -->
+
 **Q: How do you reconstruct the actual sequence of choices (not just the
 optimal value) from a DP table?**
 **Short:** Either store a parent/choice table alongside `dp` and walk it backward, or re-derive the path by checking which recurrence term matches each `dp` value.
@@ -767,6 +769,8 @@ same minimum, so loop order doesn't change correctness (only minor cache
 behavior). Swapping the loops in Coin Change II would instead count
 *permutations* (ordered sequences) — a different (also valid, but different)
 problem, [Combination Sum IV (LC 377)](https://leetcode.com/problems/combination-sum-iv/).
+
+<!-- clip coins-outside-counts-each-mix-once -->
 
 **Q: Bitmask DP — when is `O(2^n * n^2)` actually a reasonable complexity to
 propose, and what's the giveaway in the problem statement?**

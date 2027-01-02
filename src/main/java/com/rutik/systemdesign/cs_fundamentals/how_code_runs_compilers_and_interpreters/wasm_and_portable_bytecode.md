@@ -251,6 +251,8 @@ Three things a reader should take from it:
 
 A conforming engine rejects a module before executing anything if the operand stack shape does not type-check, if a branch names a label that is not enclosing, if an indirect call's signature does not match the table's declared type, or if a memory access is malformed. This is the direct analogue of JVM bytecode verification, and the difference is the *size of what a validated module can reach*: a verified JVM class can call the entire class library, while a validated Wasm module can reach its own linear memory and its declared imports.
 
+<!-- clip types-on-a-pile-before-the-start -->
+
 The practical consequence is worth stating plainly: **a memory-safety bug in the guest is contained by construction.** A use-after-free inside a Wasm module written in C corrupts that module's own linear memory — which is a real bug producing wrong answers — but it cannot reach the host's heap, because there is no encoding for an address outside the array, and an offset past its end traps. This is why running untrusted C in-process became a reasonable thing to do.
 
 <!-- clip bad-plugin-hits-only-itself -->

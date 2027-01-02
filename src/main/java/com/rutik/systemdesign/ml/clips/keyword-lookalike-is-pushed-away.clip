@@ -1,0 +1,64 @@
+# Which wrong text teaches a search model the most?
+writer ml-z5
+page ml/case_studies/design_semantic_search_engine.md
+stage 36 33 10
+Q cells 8,15 gold hidden "?" side=24 tall=22
+G cells 23,8 green hidden "right" side=46 tall=22
+K cells 19,19 orange hidden "lookalike" side=68 tall=22
+X cells 31,15 grey hidden "other" side=44 tall=22
+Y cells 29,5 grey hidden "other" side=44 tall=22
+Z cells 32,28 grey hidden "other" side=44 tall=22
+P cells 13.5,16.5 red hidden "push" side=40 tall=20
+Bl text 5,3 hidden "word search"
+B cells 5,5.6 purple hidden "BM25" side=50 tall=22
+U user 31,22 grey hidden h=30
+Ul text 31,25 hidden "a person"
+l1 text 1.1,30 left "?: the question, distance on the map: how alike"
+r text 1.1,32 left ""
+
+> On a map: a question, the right text, and a wrong one with the same words.
+quote they share keyword overlap with
+show Q+G+K+X+Y+Z
+then link Q K plain
+set r "the wrong one is the nearest"
+
+> Training pushes wrong texts away. A random one is far already: little changes.
+quote Random negatives (train SBERT by contrasting a query's positive with random other documents)
+set r "push a random text: it hardly moves"
+send Q X "push" red
+then move X 31.6,14.8
+
+> So the model stays as it is, and the lookalike still comes first.
+quote produce a model that fails on adversarial cases where a non-relevant document shares keywords with the query
+set r "the lookalike is still first"
+send Q K "" gold
+then paint K red
+then paint K orange
+
+> Now a word search brings hits. A person marks the ones that do not answer.
+quote Run BM25 retrieval on training queries.
+quote Human-label or LLM-label which BM25 results are truly relevant.
+unlink Q K
+set r ""
+show B+U+Ul+Bl
+then
+then send B G "hit" purple
+send B K "hit" purple
+then send U K "no" red
+then set r "marked: a hard wrong text (a hard negative)"
+paint K red
+
+> This lookalike is close, so the push is strong, and it moves far away.
+quote Non-relevant BM25 results become hard negatives.
+hide B+U+Ul+Bl
+set r "push the lookalike: it moves far"
+show P from Q
+then move K 18,26.5 trail
+then set r "far away now"
+
+> And the right text is pulled closer. It is the nearest one now.
+quote training_triples: list[tuple[str, str, str]],  # (query, positive_doc, hard_negative_doc)
+hide P
+then move G 16,12 trail
+then link Q G "" green plain
+set r "each example: question, right text, hard wrong text"

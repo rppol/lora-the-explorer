@@ -1,0 +1,64 @@
+# Nested scopes: how does a timeout reach the tasks two levels down?
+writer java-z2
+page java/case_studies/design_structured_concurrency_aggregator.md
+stage 36 43 10
+example 2 the two regions of the drawing
+O value 18,5 blue "outer scope"
+P value 7,15 teal "price"
+R value 27,15 teal "recommendations"
+it text 25,31.8 hidden "inner scope: two region tasks"
+E value 19,28 teal "us-east"
+W value 32,28 teal "eu-west"
+example 0 the timer starts at zero
+clk bar 19,34.5 gold w=140 0 "outer time" "0 ms"
+t1 text 2,38.5 left ""
+t2 text 2,41 left ""
+hide E+W
+
+> The outer scope starts two tasks: price and recommendations.
+quote Outer scope forks this as ONE subtask among several
+send O P "start"
+send O R "start"
+
+> The second task opens its own scope and asks two regions at once.
+quote A sub-aggregator that itself fans out, called as one subtask of the outer scope
+show it
+then show E+W
+then send R E "ask"
+send R W "ask"
+
+> The price comes back. Both regions are still working.
+quote priceTask = outer.fork(() -> pricingClient.get(sku));
+send P O "price" green
+then paint P green
+fill clk 1/3
+set clk "100 ms"
+
+> The outer scope allows 300 ms, and that time runs out.
+quote cf.withTimeout(Duration.ofMillis(300)))) {
+fill clk 2/3
+set clk "200 ms"
+then fill clk 1
+set clk "300 ms"
+math 300 / 3 = 100
+math 100 + 100 = 200
+
+> The outer scope sends a stop signal to the recommendations task.
+quote If the OUTER deadline fires while `inner` is still racing its two regions
+send O R "stop" red
+then paint R red
+
+> That task is waiting in its inner scope, which passes the stop to both calls.
+quote regional subtasks before unwinding
+send R E "stop" red
+send R W "stop" red
+then paint E+W red
+
+> join() throws. The inner scope closes, then the outer. Nothing runs on.
+quote a child scope's own try-with-resources guarantees hold
+set it "inner scope: closed"
+dim E+W
+then dim R+P
+then paint O red
+set t1 "one stop signal, two levels down"
+set t2 "no task is left running"

@@ -1,0 +1,60 @@
+# The quota said yes. Why do 4 pods not start?
+writer mlops-z6
+page mlops/gpu_cluster_scheduling_and_quotas/gpu_cluster_scheduling_and_quotas.md
+example 4 cards that one pod needs in this drawing
+example 3 2 free cards on the nodes of this drawing
+example 64 60 0 the pods of the page question, and none placed
+stage 3.6 4.8 100
+K gear 1.0,1.0 purple h=32 "Kueue" ""
+P value 3.4,1.0 blue "64-pod job"
+b bar 2.25,3.75 green w=150 0 "placed" ""
+N cells 2.3,2.4 grey "3 2 3 2 3 3" side=38 tall=34 below "free cards on the nodes that are left"
+s text 2.3,4.25 ""
+s2 text 2.3,4.6 ""
+
+> A 64-pod job asks. The quota counts cards, not where they are, and lets it in.
+quote Quota is a number per flavor
+send P K "64 pods?" blue
+then send K P "yes" green
+
+> 60 pods find a node. Each pod here needs 4 cards.
+quote 60 pods' GPUs while 4 pods wait
+fill b 60/64
+then set b "60 of 64"
+
+> 4 pods find no node: the free cards lie 1 to 3 per node.
+quote the free GPUs are spread 1 to 3 per node.
+send P N[0] "4 cards?" red
+then send N[0] P "only 3" red
+then paint N gold
+set s "16 free cards, no node has 4"
+math 3 + 2 + 3 + 2 + 3 + 3 = 16
+
+> The 60 hold their cards and wait. Jobs behind them wait too.
+quote The job holds its quota and 60 pods' GPUs while 4 pods wait, blocking jobs behind it.
+paint P gold
+set s2 "60 pods idle, the queue is blocked"
+
+> One fix: not all ready after 5 to 15 minutes, so the job is sent back.
+quote with a timeout (5 to 15 minutes) so Kueue evicts and requeues the workload
+send K P "requeue" red
+then fill b 0
+then set b "0 of 64"
+paint N grey
+set s "the 60 give their cards back"
+set s2 ""
+
+> Topology Aware Scheduling admits the job only when all 64 pods have a place.
+quote use Topology Aware Scheduling with a required level so admission
+set N[0] "4"
+set N[1] "4"
+set N[2] "4"
+set N[3] "4"
+paint N[0..3] green
+set s "60 places free again, plus 4 nodes with 4 free"
+then send P K "64 pods?" blue
+then send K P "all 64 fit" green
+then paint P green
+then fill b 1
+then set b "64 of 64"
+set s "check the shape, not only the count"

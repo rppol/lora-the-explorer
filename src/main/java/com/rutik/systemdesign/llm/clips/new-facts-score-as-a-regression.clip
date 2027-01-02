@@ -1,0 +1,78 @@
+# Evals: the rules changed, and the answer key did not
+writer llm-z10
+page llm/case_studies/design_llm_eval_platform.md
+stage 3.6 5 100
+B cells 0.9,1 grey "old" side=70 tall=40 "rule book"
+R robot 2.3,1 purple h=36 "bot"
+ans cells 2.3,2.1 grey "_ _ _ _ _ _ _ _ _" side=36 tall=34 "the bot's answers"
+key cells 2.3,3.7 grey "old old old old old old old old old" side=36 tall=34 "the answer key" below
+T user 3.55,1 teal h=34 "team"
+new value 0.9,1.55 orange hidden "new rule"
+sc bar 2.3,4.35 green w=150 1 "score" "full"
+au text 3.4,2.5 ""
+kd text 3.4,3.45 ""
+t text 2.3,4.85 ""
+
+> A bot reads a rule book and answers. A test compares answers with a key.
+quote A RAG system's golden dataset was created from a Q1 knowledge base version.
+send B R "read" blue
+then set ans[0..8] "old"
+paint ans[0..8] blue
+
+> Book, answers and key agree. All 9 answers pass.
+quote A RAG system's golden dataset was created from a Q1 knowledge base version.
+example 2 9 nine answers drawn so that two of them are 22 percent
+send key ans "same?"
+then paint ans[0..8] green
+paint key[0..8] green
+expect 9 ans green "old"
+
+> Then the rules change, and new pages move into the book.
+quote the KB had been updated with 2024 regulatory changes
+show new
+then move new 0.9,1
+then set B[0] "new"
+paint B[0] orange
+hide new
+
+> The bot answers 2 questions by the new rule. Those answers are right.
+quote The model's correct citations of updated regulations
+send B R "read" orange
+then set ans[7..8] "new"
+paint ans[7..8] orange
+expect 2 ans orange "new"
+
+> But the key still holds the old rule. The 2 right answers fail: 22% less.
+quote "expected" answers still referenced pre-2024 regulations
+quote showed as a 22% eval regression
+paint ans[7..8] red
+paint key[7..8] grey
+fill sc 7/9
+set sc "22% less"
+paint sc red
+math 2 / 9 * 100 = 22
+
+> For 3 weeks the team hunts a bug in the bot. There is none.
+quote Engineering spent 3 weeks diagnosing what they thought was a real regression
+send T R "bug?" orange
+then send R T "none" green
+then set t "3 weeks lost"
+
+> One fix: when answer and key differ, a person looks first. The key gets updated.
+quote human review of examples where candidate and "expected" diverge
+set t ""
+move T 2.3,2.9
+send au T "differ" orange
+then send T kd "new" teal
+then set key[7..8] "new"
+paint key[7..8] green
+
+> With the new key the 2 right answers pass again. The bot never had a bug.
+quote human review of examples where candidate and "expected" diverge
+paint ans[7..8] green
+fill sc 1
+set sc "full"
+paint sc green
+set t "right answers pass again"
+paint t green
+expect 9 key green

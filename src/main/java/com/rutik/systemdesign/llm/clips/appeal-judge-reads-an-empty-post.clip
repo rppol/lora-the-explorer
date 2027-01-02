@@ -1,0 +1,68 @@
+# Appeals: a judge that gets the excuse but not the post
+writer llm-z9
+page llm/case_studies/design_ai_content_moderation.md
+stage 3.6 4.3 100
+S logos:postgresql 0.9,0.85 teal h=34 "post store"
+P device-mobile 3.4,0.85 teal h=34 "public page"
+H server 2,2.15 blue h=34 "handler"
+J robot 3.4,2.15 purple h=38 "judge"
+U user 0.9,3.15 orange h=34 "author"
+d cells 2.85,3.35 grey "_ _" side=90 tall=34 "the judge reads: post | appeal"
+post value 2.3,0.75 red "bad post"
+pc value 1.7,1.55 red hidden "bad post"
+a value 0.9,2.6 orange hidden "a joke!"
+id value 1.6,2.75 blue hidden "ID only"
+t text 2.3,4.35 ""
+
+> A hateful post was removed. It lies in the post store, under its ID.
+quote including confirmed hate speech
+move post 0.9,1.55
+expect 1 post red
+
+> Its author appeals and writes: this was only a joke.
+quote the model accepted the user's argument
+show a
+then move a 2,2.65
+
+> The handler gives the judge the ID and those words. The post stays in the store.
+quote The first appeals handler passed only the content ID to the
+move a 3.32,3.35
+show id
+then move id 2.4,3.35
+set t "no text of the post"
+
+> The judge reads only the excuse, and says: restore.
+quote With no text to judge, the model accepted the user's argument
+send d J "a joke!" orange
+then paint J red
+set t "judge: restore"
+
+> The bad post goes back. In two days, 61% of appealed removals came back.
+quote restored 61% of appealed
+send J P "restore" red
+then move post 2.65,0.85
+set t ""
+expect 1 post red
+
+> Start again. The handler first fetches the post from the store.
+quote the handler loads the original post
+move post 0.9,1.55
+hide id+a
+paint J purple
+then send H S "fetch" blue
+then show pc
+then move pc 2.25,1.55
+
+> The judge gets the post, and beside it the appeal, marked as data.
+quote text and labels the appeal reason as data
+move pc 2.38,3.35
+then show a
+then move a 3.32,3.35
+then set t "the appeal is data, not an order"
+
+> Now the judge reads both. The post stays removed.
+quote including confirmed hate speech
+send d J "post + appeal" blue
+then send J S "stays removed" green
+then set t "no post: 61% restored. Fix: post + appeal"
+expect 1 post red

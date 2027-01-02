@@ -1,0 +1,81 @@
+# Every number comes three times but one: why does XOR fail to find it?
+writer cs_fundamentals-z6
+page cs_fundamentals/dsa_patterns/bit_manipulation.md
+stage 3.6 3.6 100
+example 010 011 001 the three bit forms of 2, 3 and 1
+example 0 1 2 3 4 the bits and column counts of the four numbers
+h text 2.3,0.7 "numbers 2, 2, 3, 2 as three bits"
+l1 text 1.1,1.1 "2"
+l2 text 1.1,1.5 "2"
+l3 text 1.1,1.9 "3"
+l4 text 1.1,2.3 "2"
+a cells 2.3,1.1 blue "0 1 0" side=44 tall=28
+b cells 2.3,1.5 blue "0 1 0" side=44 tall=28
+c cells 2.3,1.9 blue "0 1 1" side=44 tall=28
+d cells 2.3,2.3 blue "0 1 0" side=44 tall=28
+xl text 1.1,2.9 "XOR"
+x cells 2.3,2.9 grey "0 0 0" side=44 tall=28
+y cells 2.3,3.4 grey hidden "0 0 0" side=44 tall=28
+yl text 1.1,3.4 hidden "ones"
+r text 2.3,3.85 ""
+
+> 2 comes three times and 3 once. Which number stands alone?
+quote appears three times and `3` appears once
+expect 12 a+b+c+d blue
+
+> Try XOR: it flips a bit for each 1. First 2 gives 010, the next 2 clears it.
+quote XOR cancels in **pairs**
+paint a[0..2] gold
+then set x[1] "1"
+then paint a[0..2] blue
+then paint b[0..2] gold
+then set x[1] "0"
+then paint b[0..2] blue
+
+> Then 3 gives 011 and the last 2 gives 001. The answer 1 is wrong.
+quote return result = 1   <-- WRONG (expected 3)
+paint c[0..2] gold
+then set x[1] "1"
+set x[2] "1"
+then paint c[0..2] blue
+then paint d[0..2] gold
+then set x[1] "0"
+then paint d[0..2] blue
+then paint x[0..2] red
+set r "001 = 1: three copies do not cancel"
+
+> Start again. Count the ones in each column, one number at a time.
+quote count, per bit position
+set r ""
+set xl ""
+hide x
+show y+yl
+then paint a[0..2] gold
+then set y[1] "1"
+then paint a[0..2] blue
+then paint b[0..2] gold
+then set y[1] "2"
+then paint b[0..2] blue
+
+> After all four, the counts are 0, 4 and 1.
+quote how many of the 32 bits across all
+paint c[0..2] gold
+then set y[1] "3"
+set y[2] "1"
+then paint c[0..2] blue
+then paint d[0..2] gold
+then set y[1] "4"
+then paint d[0..2] blue
+
+> Three copies add 3 to a column. So take away threes: 4 becomes 1.
+quote three copies of every "noise" value contribute a multiple
+paint y[1] gold
+then set y[1] "1"
+set r "4 - 3 = 1, the others are below 3"
+
+> The bits left are 011, which is 3: the number that stands alone.
+quote nonzero **only** for bit positions that are set in the unique element
+set yl "left"
+paint y[0..2] green
+set r "count each column mod 3: 011 = 3"
+expect 3 y green

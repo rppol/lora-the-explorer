@@ -1,0 +1,90 @@
+# Blackwell: a softmax needs a trip out of Tensor Memory
+writer cuda-z6
+page cuda/tensor_cores_and_mixed_precision/tensor_cores_and_mixed_precision.md
+stage 3.6 3.9 100
+h text 2.3,0.65 "Hopper, wgmma"
+TC value 2.3,1.1 purple "Tensor Cores"
+tl text 1.1,2.35 "Tensor Memory"
+T cells 1.1,1.9 grey "_ _ _ _" side=26 tall=30
+rl text 2.5,2.35 "registers"
+R cells 3.3,1.9 grey "_ _ _ _" side=26 tall=30
+TH value 3.4,3.05 teal "threads"
+s text 2.3,3.6 ""
+
+> On Hopper the Tensor Cores leave their sums in registers, where threads work.
+quote any thread can
+send TC R
+then set R[0] "s"
+set R[1] "s"
+set R[2] "s"
+set R[3] "s"
+paint R blue
+then send TH R "softmax"
+then set R[0] "p"
+set R[1] "p"
+set R[2] "p"
+set R[3] "p"
+paint R green
+set s "s: score, p: softmax result"
+
+> On Blackwell the sums go to Tensor Memory, a space outside the registers.
+quote Blackwell added Tensor Memory
+set h "Blackwell, tcgen05"
+set R[0] ""
+set R[1] ""
+set R[2] ""
+set R[3] ""
+paint R grey
+set s ""
+then send TC T
+then set T[0] "s"
+set T[1] "s"
+set T[2] "s"
+set T[3] "s"
+paint T blue
+
+> The threads want a softmax, but only Tensor Cores can work in Tensor Memory.
+quote only the Tensor Cores can operate on TMEM directly
+send TH T "softmax" red lost
+then set s "threads cannot work in there"
+
+> So the scores are first copied out into the registers.
+quote explicit copy to registers and back
+set s ""
+send T R "copy"
+then set R[0] "s"
+set R[1] "s"
+set R[2] "s"
+set R[3] "s"
+paint R blue
+expect 4 R blue
+
+> The threads do the softmax there, as they did on Hopper.
+quote any thread can
+send TH R "softmax"
+then set R[0] "p"
+set R[1] "p"
+set R[2] "p"
+set R[3] "p"
+paint R green
+expect 4 R green
+
+> Then the result must go back to Tensor Memory, for the Tensor Cores.
+quote it is an explicit round trip out of Tensor Memory and back.
+send R T "back" green
+then set T[0] "p"
+set T[1] "p"
+set T[2] "p"
+set T[3] "p"
+paint T green
+set R[0] ""
+set R[1] ""
+set R[2] ""
+set R[3] ""
+paint R grey
+
+> Only now can they start the next product: one softmax cost a round trip.
+quote a non-matmul step is no longer a few instructions
+send T TC "" green
+then paint TC green
+set s "out and back for one softmax"

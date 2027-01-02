@@ -502,6 +502,8 @@ Two threads operate on a single register `x`, initially 0. Each operation is sho
 | write(x, 2) | P1 | t=4 | t=5 | — |
 | read(x) | P2 | t=6 | t=7 | returns 1 |
 
+<!-- clip may-you-move-the-read-back-in-time -->
+
 The second `read` starts at t=6, a full unit *after* `write(x, 2)` already completed at t=5 — in real time, there is no overlap between them at all.
 
 **Is this history linearizable?** No. Linearizability requires each operation's effective point to respect real-time order: since `write(x, 2)` finished before the second `read` even began, that read is REQUIRED to return 2. It returned 1. No placement of instantaneous points that respects real-time non-overlap can produce this result — the history is not linearizable, full stop.

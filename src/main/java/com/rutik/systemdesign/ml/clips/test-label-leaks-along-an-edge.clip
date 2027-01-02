@@ -1,0 +1,71 @@
+# Fraud graph: a random split leaks later facts
+writer ml-z10
+page ml/graph_neural_networks/graph_neural_networks.md
+stage 36 34 10
+example 1 2 the drawing of seven payments
+h text 1.1,1.4 left "payments, oldest left. line: same device"
+p1 value 4,6 grey "p1"
+p2 value 8,14 grey "p2"
+p3 value 13,7 grey "p3"
+p4 value 18,14 grey "p4"
+p5 value 25,6 grey "p5"
+p6 value 28,14 grey "p6"
+p7 value 33,5.6 grey "p7"
+cut cells 21.5,10 gold hidden "_" side=3 tall=130
+tr text 11,18.4 ""
+te text 29,18.4 ""
+a bar 19,23 hidden w=150 green 0 "test score" ""
+b bar 19,26 hidden w=150 orange 0 "in use" ""
+r text 1.1,30 left ""
+r2 text 1.1,32.4 left ""
+
+> Payments are nodes. A random draw picks training rows and test rows.
+quote train_mask[perm[: int(0.8 * data.num_nodes)]] = True
+link p2 p1
+link p2 p3
+link p3 p4
+link p5 p4
+link p7 p6
+then paint p1+p3+p4+p6 blue
+paint p2+p5+p7 purple
+set r "blue: training. purple: test"
+
+> In training each node gets messages from neighbours, test rows too.
+quote message passing reaches test nodes
+math 1 + 1 + 1 + 1 = 4
+send p2 p1
+send p2 p3
+send p5 p4
+send p7 p6
+then set r2 "4 lines carried test data into training"
+
+> p5 was later found to be fraud. Its signs flow into training node p4.
+quote in a fraud graph those neighbours carry signals that only exist because the fraud was later detected
+paint p5 red
+set r2 "red: fraud, found only later"
+then send p5 p4
+
+> The test looks great at 0.97. In use later facts are missing: 0.71.
+quote Result: reported AUC 0.97 on test, deployed AUC 0.71.
+show a+b
+then fill a 97/100
+then set a "0.97"
+then fill b 71/100
+then set b "0.71"
+
+> Start again. A date cuts the graph: train only on what came before.
+quote train on the subgraph that existed before the cutoff
+hide a+b
+set r2 ""
+show cut
+paint p1+p2+p3+p4 blue
+paint p5+p6+p7 purple
+set tr "before the cut: train"
+set te "after: test"
+
+> No line from after the cut is used in training. The test is now like real use.
+quote Building the training graph from nodes before the cutoff removes every edge that production would not have had.
+unlink p5 p4
+unlink p7 p6
+set r "the training graph holds no later fact"
+set r2 "before, random split: 0.97 test, 0.71 in use"

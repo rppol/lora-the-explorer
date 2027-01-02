@@ -1,0 +1,87 @@
+# A weight matters a lot. Why does the code say that it does not matter?
+writer ml-z7
+page ml/continual_learning/continual_learning.md
+stage 36 42 10
+example -3 3 9 4 2 0 two pulls to each side, all of size 3
+l1 cells 5,4 orange "-3" side=34 tall=22
+l2 cells 5,8 orange "-3" side=34 tall=22
+p1 cells 31,4 blue "+3" side=34 tall=22
+p2 cells 31,8 blue "+3" side=34 tall=22
+W cells 18,8 gold "weight" side=58 tall=24
+avg cells 18,18 purple hidden "mean" side=58 tall=24
+b bar 18,24.5 green hidden w=150 0/1 "importance" ""
+old mark 12,28 grey hidden "old place"
+nt cells 18,28 red hidden "new-task" side=72 tall=24
+r text 1.1,36.5 left ""
+r2 text 1.1,39.5 left ""
+l0 text 1.1,1.2 left "each box: one example pulls, left or right"
+
+> A weight matters for an old task. Examples pull it hard, left and right.
+quote for gradients that point in different directions
+send W l1+l2 "" orange
+send W p1+p2 "" blue
+then set r "2 pull left, 2 pull right, all hard"
+
+> How much does it matter? The broken code first takes the mean of the pulls.
+quote squared the gradient of the mean batch loss instead of averaging squared per-example gradients
+math 3 - 3 = 0
+set r ""
+show avg
+then send l1+l2 avg "" orange
+send p1+p2 avg "" blue
+then set avg[0] "0"
+set r "the 3s cancel: mean 0"
+
+> Squared, 0 stays 0. The weight looks unimportant and gets no protection.
+quote The penalty barely constrained anything
+math 0 * 0 = 0
+show b
+then send avg b "0" purple
+then set r "squared mean: 0. no protection"
+
+> A new task drags the weight away. The old task is forgotten.
+quote The penalty barely constrained anything
+hide l1+l2+p1+p2+avg+b
+set r ""
+set r2 ""
+move W 12,28
+then show old
+then show nt
+then move W 24,28
+move nt 31.8,28
+then set r "far from its old place: old task lost"
+
+> Start again. Square each pull first: 9 each. Now nothing can cancel.
+quote per-example gradients
+math 3 * 3 = 9
+math (9 + 9 + 9 + 9) / 4 = 9
+set r ""
+hide old+nt
+move W 18,8
+set avg[0] "mean"
+then show l1+l2+p1+p2
+then set l1[0] "9"
+set l2[0] "9"
+set p1[0] "9"
+set p2[0] "9"
+then show avg
+then send l1+l2 avg "" orange
+send p1+p2 avg "" blue
+then set avg[0] "9"
+then show b
+then fill b 1/1
+set r "mean of squares: 9. the weight is important"
+
+> The weight gets a strong spring. The new task pulls, and it stays close.
+quote The square of an average is not the average of squares
+hide l1+l2+p1+p2+avg
+set r ""
+move W 12,28
+move nt 18,28
+then show old
+then show nt
+then move W 20.5,28
+move nt 28,28
+then link W old "spring" green
+then set r "the spring holds it near its old place"
+set r2 "mean first gave 0, squares first gave 9"

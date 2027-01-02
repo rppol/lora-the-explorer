@@ -1,0 +1,50 @@
+# Differential privacy: why do many answers add up?
+writer ml-z14
+page ml/privacy_preserving_ml/privacy_preserving_ml.md
+stage 36 34 10
+example 0 2 10 20 30 40 50 steps of the meter from 0 to 50
+lead text 1.1,1.7 left "each answer costs 1, by the simple sum"
+db cells 7,8 teal "private_data" side=110 tall=34
+an cells 28,8 grey "answers" side=90 tall=34
+h text 1.1,16 left "budget spent on this data:"
+m bar 17,19 orange w=280 0 "" "0"
+k text 1.1,24 left ""
+info text 1.1,28 left ""
+info2 text 1.1,31 left ""
+
+> Each answer from the private data gets noise. Its price is 1.
+quote Teams set ε = 1 per query
+send db an "noisy" teal
+then fill m 0.02
+then set m "1"
+
+> Looking only at one answer, the team thinks the price is still 1.
+quote believe they still have ε = 1
+set k "team's view: 1"
+
+> But each further answer from the same data is spent too, and the meter climbs.
+quote Every training run, hyperparameter search, and model release on the same data spends budget.
+send db an "noisy" teal
+then fill m 0.04
+then set m "2"
+then send db an "noisy" teal
+then fill m 0.2
+then set m "10"
+
+> After 50 answers the simple sum is 50. The noise protects far less.
+quote run 50 queries
+quote Basic composition gives ε = 50.
+send db an "noisy" teal
+then fill m 0.6
+then set m "30"
+then send db an "noisy" teal
+then fill m 1
+then set m "50"
+then paint m red
+set k "team's view: 1. real total: 50"
+
+> So one meter counts for the whole life of the data. At its limit, stop.
+quote Track it with an accountant across the *entire* data lifetime
+set info "one meter: training, searches, releases"
+send db an "" red lost
+then set info2 "limit reached: no more answers"

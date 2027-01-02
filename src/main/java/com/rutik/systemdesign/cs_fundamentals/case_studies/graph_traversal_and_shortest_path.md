@@ -621,6 +621,8 @@ Non-negative single-source weights route straight to Dijkstra; a negative cycle 
 
 **Cheapest flights within K stops (LeetCode 787):** Dijkstra with a modified state: `(cost, node, stops_remaining)`. Alternatively, Bellman-Ford with exactly K+1 relaxation rounds — K *stops* means at most K+1 *flights*, and running only K rounds is the classic off-by-one, which quotes a fare that is too high or misses the route entirely (it disagreed with a brute-force path enumeration on 351 of 3,000 random instances, while K+1 rounds matched on all of them). The K-stop constraint invalidates the standard Dijkstra "skip stale entries" optimization — you may need to process a node multiple times with different stop counts.
 
+<!-- clip one-round-one-more-flight -->
+
 **Path with minimum effort (LeetCode 1631):** Instead of summing edge weights, minimize the maximum edge weight along the path. Use Dijkstra where `dist[v] = min(dist[v], max(dist[u], effort(u,v)))`.
 
 **Swim in rising water (LeetCode 778):** Minimize the maximum value along a path. Binary search on the answer + BFS/DFS, or Dijkstra.

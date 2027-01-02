@@ -1,0 +1,68 @@
+# Virtual threads: why does a wait loop stop the other threads?
+writer java-z2
+page java/case_studies/design_snowflake_id_generator_java.md
+stage 36 43 10
+example 1 2 3 4 the two carriers and the waiting threads of the drawing
+g1t text 2,8.8 left "carriers"
+k1 gear 11,6 grey h=30
+k2 gear 23,6 grey h=30
+ck clock 17,4 gold h=30
+ckt text 30,2.5 "this ms"
+v1 value 11,11 blue "V1"
+v2 value 23,11 purple "V2"
+wt text 2,16.5 left "waiting virtual threads"
+v3 value 8,20.5 teal "V3"
+v4 value 14,20.5 teal "V4"
+pt text 2,26 left "parked (off the carriers)"
+dn text 30,27 hidden "done"
+r text 2,34 left ""
+t1 text 2,37 left ""
+t2 text 2,40 left ""
+
+> V1 and V2 run on the two real threads. V3 and V4 wait for a free one.
+quote a striped generator (or several independent ones) can spin on every carrier
+paint v1 blue
+
+> Both need a new ID, but the ID numbers for this millisecond are used up.
+quote With sequence exhaustion under
+send v1 ck "next?"
+send v2 ck "next?"
+then send ck v1 "not yet" red
+send ck v2 "not yet" red
+
+> So they ask the clock again and again in a loop. Neither steps off.
+quote A spinning virtual thread never reaches a yield point, so the scheduler cannot unmount it.
+send v1 ck "now?"
+then send ck v1 "no" red
+then send v2 ck "now?"
+then send ck v2 "no" red
+then paint v3+v4 orange
+set r "orange: ready to run, but no free carrier"
+
+> Start again with a short park in the loop: both virtual threads step off.
+quote parkNanos unmounts a virtual thread
+set r ""
+paint v3+v4 teal
+move v1 8,30
+move v2 14,30
+
+> V3 and V4 get on the free carriers and do their work.
+quote the virtual thread unmounts and gives the carrier back
+move v3 11,11
+move v4 23,11
+then paint v3+v4 green
+set t1 "spin: V3 and V4 wait. park: V3 and V4 run"
+
+> The millisecond ends. V3 and V4 leave, and V1 and V2 come back for their IDs.
+quote LockSupport.parkNanos(200_000);
+show dn
+move v3 27,30
+move v4 33,30
+set ckt "next ms"
+then move v1 11,11
+move v2 23,11
+then send v1 ck "next?"
+send v2 ck "next?"
+then send ck v1 "ID" green
+send ck v2 "ID" green
+set t2 "a loop is not a wait: park to step off"

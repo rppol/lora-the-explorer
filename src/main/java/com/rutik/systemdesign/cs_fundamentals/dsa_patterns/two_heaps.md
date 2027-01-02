@@ -417,6 +417,8 @@ def add_num_broken(self, num: int) -> None:
         heapq.heappush(self.left, -val)
 ```
 
+<!-- clip a-wrong-sign-fills-the-wrong-side -->
+
 Trace on the stream `[10, 1, 2]` (correct median after all three should be `2`,
 since sorted `[1, 2, 10]` has middle element `2`):
 

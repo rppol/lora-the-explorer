@@ -913,6 +913,8 @@ A knowledge graph GNN ignored relation types on edges (is-a, works-for, located-
 
 **Pitfall 1 as code: test nodes inside the training graph.**
 
+<!-- clip test-label-leaks-along-an-edge -->
+
 ```python
 # BROKEN: random node masks on one static graph; message passing reaches test nodes
 import torch

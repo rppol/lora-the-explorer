@@ -181,6 +181,8 @@ flowchart LR
 
 This is NVIDIA's own example. Client A's fatal fault is contained to GPUs 0 and 1, because client B spans both. Clients A, B and C all receive the error and must exit. Client D on GPU 2 runs on. The server recreates the contexts on GPUs 0 and 1 once A, B and C have exited, and only then accepts new clients there.
 
+<!-- clip one-fault-spreads-through-the-client-that-spans-two-gpus -->
+
 ---
 
 ## 6. How It Works - Detailed Mechanics

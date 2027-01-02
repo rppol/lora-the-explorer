@@ -1,0 +1,71 @@
+# Async events: why do the handler's log lines have no trace ID?
+writer java-z2
+page java/case_studies/design_event_bus.md
+stage 36 43 10
+A gear 5,4 blue h=30 beside "publisher thread"
+B gear 24,4 purple h=30 beside "handler thread"
+pa text 7,9.5 "A holds"
+pb text 29,9.5 "B holds: nothing"
+id value 7,13 gold hidden "trace-A"
+id2 value 7,13 gold hidden "trace-A"
+ev value 7,21 teal hidden "OrderPlaced"
+lg text 2,28 left "log file"
+L cells 18,33 grey "...|..." side=300 tall=30
+l1 text 2,41 left "gold: the trace ID"
+d1 dot 7,4 gold hidden
+d2 dot 29,4 red hidden
+d3 dot 29,4 gold hidden
+
+> The publisher thread holds the trace ID. Its log line carries it.
+quote MDC.put("traceId", currentTraceId());
+show id
+then show d1
+then move d1 L[0]
+then hide d1
+then set L[0] "trace-A: order placed"
+paint L[0] gold
+
+> It posts an event, and another thread runs the handler.
+quote Async dispatch runs each handler on a different thread than the publisher
+show ev
+then move ev 29,21
+
+> The handler thread looks at what it holds. A ThreadLocal is per thread: nothing.
+quote on this thread; the correlation is lost
+send B pb "trace?"
+then send pb B "none" red
+
+> So its log line goes out with no ID, and nobody can link the two lines.
+quote logs with NO traceId
+show d2
+then move d2 L[1]
+then hide d2
+set L[1] "no ID: processing order"
+paint L[1] red
+
+> Start again. The ID is read first and packed with the event before it leaves.
+quote String traceId = TRACE_ID.isBound() ? TRACE_ID.get() : newTraceId();
+set L[1] "..."
+paint L[1] grey
+set pb "B holds: nothing"
+hide ev
+then show ev
+move ev 7,21
+then show id2 from id
+then move id2 7,18
+
+> The handler thread gets both, and binds the ID for this one call.
+quote () -> ScopedValue.where(TRACE_ID, traceId).run(() -> dispatch(event)),
+move ev 29,21
+move id2 29,18
+then move id2 29,13
+set pb "B holds:"
+
+> Now both log lines carry the same ID.
+quote log.info("processing order, trace={}", TRACE_ID.get());
+show d3
+then move d3 L[1]
+then hide d3
+set L[1] "trace-A: processing order"
+paint L[1] gold
+expect 2 L gold

@@ -1,0 +1,72 @@
+# Strong induction: why do 3 first amounts prove all the others?
+writer cs_fundamentals-z4
+page cs_fundamentals/discrete_math_for_engineers/discrete_math_for_engineers.md
+stage 36 33 10
+example 11 12 13 14 15 16 amounts after the three base cases of the page
+h text 18,1.5 "amounts made from 3 and 5 cent coins"
+b14 value 6,8 green hidden "14 = 3+5+3+3"
+b15 value 18,8 green hidden "15 = 3+3+3+3+3"
+b16 value 30,8 green hidden "16 = 5+5+3+3"
+b11 value 6,14 green hidden "11 = 3+5+3"
+b12 value 18,14 green hidden "12 = 3+3+3+3"
+b13 value 30,14 green hidden "13 = 5+5+3"
+b8 value 6,20 green "8 = 3+5"
+b9 value 18,20 green "9 = 3+3+3"
+b10 value 30,20 green "10 = 5+5"
+gr text 18,23.5 "ground: checked by hand"
+p1 value 6,17 orange hidden "+3"
+p2 value 18,17 orange hidden "+3"
+p3 value 30,17 orange hidden "+3"
+x value 6,27 red hidden "7: no way"
+r text 18,30.5 ""
+
+> Check three amounts by hand: 8, 9 and 10. They are the base cases.
+quote **Base cases**: 8 = 3 + 5, 9 = 3 + 3 + 3, 10 = 5 + 5.
+paint b8+b9+b10 green
+
+> For 11, step back 3 to 8. Take the coins of 8 and add one 3-cent coin.
+quote (k+1)−3 is formable — add one more 3-cent coin to reach k + 1
+show b11 from b8
+then show p1
+move p1 6,14
+then hide p1
+expect 1 b11 green
+
+> 12 stands on 9 in the same way, and 13 stands on 10.
+quote since k + 1 ≥ 11, (k + 1) − 3 ≥ 8
+show b12 from b9
+show b13 from b10
+then show p2+p3
+move p2 18,14
+move p3 30,14
+then hide p2+p3
+expect 6 b8+b9+b10+b11+b12+b13+b14+b15+b16 green
+
+> 14 stands on 11, 15 on 12, 16 on 13, and so on without end.
+quote assume the claim holds for *every* value from 8 through k
+show b14 from b11
+show b15 from b12
+show b16 from b13
+then set r "each amount stands on the one 3 below it"
+expect 9 b8+b9+b10+b11+b12+b13+b14+b15+b16 green
+
+> Take away the foot 10. Then 13 and 16 are no longer proved by this chain.
+quote This needs **strong** induction, not regular induction
+set r ""
+paint b10 red
+then dim b10
+then paint b13 red
+then paint b16 red
+then set r "13 can still be made, but nothing here proves it"
+expect 2 b13+b16 red
+
+> Put 10 back. 7 cannot be made, so the ground starts at 8, and 3 feet carry all.
+quote The largest amount that *cannot* be formed is 7
+set r ""
+show b10
+paint b10 green
+then paint b13+b16 green
+then show x
+then set r "8, 9, 10 by hand, every larger amount by + 3"
+expect 9 b8+b9+b10+b11+b12+b13+b14+b15+b16 green
+expect 1 x red

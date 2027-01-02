@@ -340,6 +340,8 @@ The **depth cap** matters: without it, inserting five identical points splits fo
 
 An R-tree is a B-tree whose keys are **minimum bounding rectangles (MBRs)**. Each node holds between m and M entries (M chosen so a node fills a disk page); a leaf entry is (MBR, object id) and an internal entry is (MBR covering the child, child pointer). A search descends into **every** child whose MBR intersects the query, so overlapping MBRs cost extra paths. Insertion chooses the child whose MBR needs the least enlargement; a full node splits (Guttman's quadratic split picks the two entries that would waste the most area together as seeds). The R\*-tree improves this with overlap-minimising choice of subtree, a margin-based split, and **forced reinsertion** of some entries before splitting, which reorganises the tree incrementally. Static data is best **bulk-loaded** (for example Sort-Tile-Recursive): sort by x, cut into vertical slices, sort each slice by y, pack full nodes, which yields nearly no overlap. A spatial database query is a two-step **filter and refine**: the R-tree returns candidates whose MBRs match, then exact geometry tests remove false positives.
 
+<!-- clip two-boxes-overlap-look-in-both -->
+
 ### Morton and Hilbert keys
 
 ```python
@@ -549,6 +551,8 @@ Clojure's real implementation adds a **tail**: the last up-to-32 elements live i
 ### HAMT: hash map in the same shape
 
 A HAMT node stores a 32-bit **bitmap** of which of its 32 possible children exist, plus a dense array holding only those children. To find hash fragment f (5 bits of the key's hash) in a node, test bit f of the bitmap, and compute the array position as the number of set bits below f:
+
+<!-- clip count-the-ones-to-find-the-seat -->
 
 ```python
 from __future__ import annotations

@@ -859,6 +859,8 @@ lift = treat_conv / treat_n - ctrl_conv / ctrl_n
 
 A 52/48 split on 1M users gives a chi-square of 1,600 against an expected 50/50, so p is effectively 0: the arms are not comparable, because something (a redirect, a bot filter, a crash in one arm) removed users non-randomly. The broken readout reports a clean lift anyway. Make the SRM check a hard gate in the analysis code, not a chart someone may look at.
 
+<!-- clip uneven-split-voids-the-lift -->
+
 ---
 
 ## 11. Technologies & Tools

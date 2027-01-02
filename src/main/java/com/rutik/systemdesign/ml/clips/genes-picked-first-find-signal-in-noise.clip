@@ -1,0 +1,81 @@
+# How can pure noise pass a test?
+writer ml-z16
+page ml/supervised_learning/support_vector_machines.md
+stage 36 35 10
+pt text 2,2 left "200 patients, 3 cancer types, 5 parts"
+p1 cells 5,5 blue "40" side=54 tall=22
+p2 cells 11,5 blue "40" side=54 tall=22
+p3 cells 17,5 blue "40" side=54 tall=22
+p4 cells 23,5 blue "40" side=54 tall=22
+p5 cells 29,5 blue "40" side=54 tall=22
+gt text 2,16 left "20,000 genes, no signal"
+G cells 18,13 grey "_ _ _ _ _ _ _ _" side=38 tall=22
+pk cells 18,19 gold hidden "_ _ _" side=38 tall=22
+kl text 2,19.5 left hidden "picked"
+q cells 18,19 gold hidden "_" side=38 tall=16
+T text 2,24 left ""
+B bar 18,27 green hidden w=300 0 "" ""
+l1 text 2,30 left ""
+l2 text 2,33 left ""
+math 5 * 40 = 200
+math 5 - 1 = 4
+example 1 one part of the five is the test part
+
+> 200 patients and 20,000 genes. Here no gene has anything to do with cancer.
+quote 200 tumor samples, 20,000 gene expression features (d >> n), 3 cancer subtypes
+quote showed this external selection can drive the estimated error close to zero even when there is no signal.
+set l1 "in this case the data is pure noise"
+
+> With so many genes, some fit by luck. Look at all patients and pick those.
+quote some genes separate the subtypes by chance
+quote BROKEN: pick the 5,000 most label-associated genes using all 200 samples, then cross-validate
+send p1+p2+p3+p4+p5 G "" blue
+then paint G[1] gold
+paint G[4] gold
+paint G[6] gold
+then show pk+kl
+set l1 "gold: genes that fit these 200 by luck"
+
+> Only now split: 4 parts to train, 1 part to test.
+quote cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+paint p5 orange
+set l1 "orange: the test part"
+
+> The picked genes fit the test part too: its patients helped to pick them.
+quote lets the validation folds' labels choose the features they are later scored with
+show q
+then move q 29,8
+then set T "right answers on the test part:"
+show B
+then fill B 0.95
+set l2 "nearly all right, from pure noise"
+example 0.95 a nearly full bar for an error close to zero
+
+> Start again: split first, and pick the genes from the 4 training parts only.
+quote FIX: selection is a step of the model, refit inside every training fold
+hide q
+hide B
+set T ""
+fill B 0
+set l2 ""
+paint G[1] grey
+paint G[4] grey
+paint G[6] grey
+hide pk+kl
+set l1 "the test part takes no part in the choice"
+then send p1+p2+p3+p4 G "" blue
+then paint G[0] gold
+paint G[3] gold
+paint G[5] gold
+then show pk+kl
+then move q 18,19
+
+> On the test part the lucky genes fit no more: 1 in 3, which is a guess.
+quote the fixed pipeline falls to chance, the broken one does not.
+quote 3 cancer subtypes
+show q
+then move q 29,8
+then set T "right answers on the test part:"
+show B
+fill B 1/3
+set l2 "about 1 of 3: honest (before: nearly all)"

@@ -1,0 +1,67 @@
+# CUDA: a free GPU. Why does the second kernel never start?
+writer cuda-z3
+page cuda/cuda_toolkit_and_compilation/cuda_toolkit_and_compilation.md
+stage 3.6 3.7 100
+example 0 1 2 the two values of the flag and the two kernels
+ht text 1.2,0.75 "in the program"
+gt text 3.2,0.75 "on the GPU"
+SP cells 3.2,1.25 grey "_" side=100 tall=34
+SC cells 3.2,2.25 grey "_" side=100 tall=34
+F cells 1.7,3.25 grey "0" side=50 tall=32
+P value 1.2,1.25 blue "producer"
+C value 1.2,2.25 purple "consumer"
+fl text 1.7,3.62 "flag"
+w text 1.2,2.65 ""
+n text 2.3,3.95 ""
+
+> With lazy loading, a kernel is put on the GPU only when it is first used.
+quote With lazy loading the driver loads a module, and a kernel, on first
+set n "2 kernels, 2 free places, none loaded yet"
+
+> The producer is launched: loaded, then started. It spins until the flag is 1.
+quote A producer kernel spinning on a flag that
+move P SP[0]
+set n ""
+then send SP F "1 yet?" orange
+then send F SP "no, 0" orange
+then paint P orange
+
+> Now the consumer is launched. It is not loaded yet, and that must come first.
+quote loading a kernel on first
+move C 1.5,2.25
+set w "loading"
+
+> That load can wait for the running kernel to end. The consumer stops here.
+quote launch can serialize execution
+paint C orange
+set w "load waits"
+
+> The producer waits for the flag, and the load waits for the producer: stuck.
+quote so the consumer may never start while the producer
+send SP F "1 yet?" orange
+then send F SP "no, 0" orange
+then set n "deadlock: each one waits for the other"
+paint n red
+
+> Start again and preload: both kernels go on the GPU before the first launch.
+quote Preload both kernels or run with `CUDA_MODULE_LOADING=EAGER`.
+move P 1.2,1.25
+move C 1.2,2.25
+paint P blue
+paint C purple
+set w ""
+paint n grey
+set n "preload both"
+then move P SP[0]
+move C SC[0]
+
+> Both run. The consumer sets the flag, the producer reads 1 and ends.
+quote a consumer kernel in another stream sets
+send SC F "set 1" purple
+then set F[0] "1"
+paint F[0] green
+then send SP F "1 yet?" blue
+then send F SP "yes, 1" green
+then paint P green
+paint C green
+set n "preloaded: the producer ends"

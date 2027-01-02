@@ -807,15 +807,21 @@ p = mlflow.pyfunc.load_model(info.model_uri)
 p.predict(pd.DataFrame([[90.0, 30]]))   # amount, age -> [1]  correct
 p.predict(pd.DataFrame([[30, 90.0]]))   # age, amount -> [0]  WRONG, and no error
 
-# FIX -- log the signature. The same two calls now agree, because named columns
-# are matched to the schema instead of consumed positionally.
+# FIX -- log the signature. X_train must be a DataFrame with columns amount, age, and
+# callers must pass those named columns: they are matched to the schema, not read by place.
 sig = infer_signature(X_train, model.predict(X_train))
 with mlflow.start_run():
-    mlflow.sklearn.log_model(model, name="signed", signature=sig, input_example=X_train.head(3))
+    info = mlflow.sklearn.log_model(model, name="signed", signature=sig, input_example=X_train.head(3))
+
+p = mlflow.pyfunc.load_model(info.model_uri)
+p.predict(pd.DataFrame([{"amount": 90.0, "age": 30}]))
+p.predict(pd.DataFrame([{"age": 30, "amount": 90.0}]))   # reordered by name, same result
 ```
 
-Both predictions above were produced by running the code; the unsigned model returns a
+Both unsigned predictions above were produced by running the code; the unsigned model returns a
 confidently wrong class and logs nothing. There is no metric that goes red for this.
+
+<!-- clip unsigned-model-takes-swapped-columns -->
 
 **What `input_example` triggers at log time.** Passing one is not decoration. MLflow will
 (1) infer a signature from it if you did not supply one, (2) write `input_example.json` and

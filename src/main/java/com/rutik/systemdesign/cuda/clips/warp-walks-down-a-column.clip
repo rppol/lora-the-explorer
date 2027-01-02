@@ -1,0 +1,53 @@
+# GPU matrix read: why is down a column so slow?
+writer cuda-z2
+page cuda/case_studies/optimize_matrix_multiplication_kernel.md
+stage 3.6 4.7 100
+example 0 1 2 3 4 5 6 7 8 lanes drawn of a warp, and one float in each box
+math 8 * 4 = 32
+math 32 * 4 = 128
+H cells 2.5,0.8 purple hidden "0 1 2 3 4 5 6 7" side=26 tall=22
+L cells 0.75,2.5 purple "0|1|2|3|4|5|6|7" side=26 tall=22
+G cells 2.5,2.5 grey "_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _" side=26 tall=22
+l text 2.3,3.86 "left: lanes. grid: memory, row after row"
+k text 2.3,4.09 "box: 4 bytes. drawn row: one 32 byte piece"
+r1 text 2.3,4.36 ""
+r2 text 2.3,4.56 ""
+
+> A warp's lanes run together. Here 8 lanes read down one column, a row each.
+quote row varies across the warp -> 32 different rows
+send L[0] G[0,0] "" purple
+send L[1] G[1,0] "" purple
+send L[2] G[2,0] "" purple
+send L[3] G[3,0] "" purple
+send L[4] G[4,0] "" purple
+send L[5] G[5,0] "" purple
+send L[6] G[6,0] "" purple
+send L[7] G[7,0] "" purple
+
+> Each lane gets its own 32 byte piece and uses only 4 bytes of it.
+quote Each lane fetches its own 32-byte sector and uses
+paint G gold
+then paint G[0,0] green
+paint G[1,0] green
+paint G[2,0] green
+paint G[3,0] green
+paint G[4,0] green
+paint G[5,0] green
+paint G[6,0] green
+paint G[7,0] green
+then set r1 "gold: fetched and thrown away. green: used"
+set r2 "a real warp: 32 lanes, 32 requests"
+
+> Start again with the two indexes swapped: now the lanes walk along one row.
+quote col varies contiguously across the warp
+paint G grey
+set r1 ""
+set r2 "before: one request for each lane"
+dim L
+then show H
+then send H G "" purple
+
+> One request now serves them all: every byte that arrives is used.
+quote ONE 128-byte transaction
+paint G[0,0]+G[0,1]+G[0,2]+G[0,3]+G[0,4]+G[0,5]+G[0,6]+G[0,7] green
+then set r1 "32 lanes: one request of 128 bytes"

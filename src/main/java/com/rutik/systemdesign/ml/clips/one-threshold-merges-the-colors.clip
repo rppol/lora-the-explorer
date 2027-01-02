@@ -1,0 +1,76 @@
+# A navy and a black dress: how can one bar make them one product?
+writer ml-z5
+page ml/case_studies/design_visual_search.md
+stage 36 35 10
+example 1 2 one or two groups
+example 0.97 a stricter bar, chosen for this drawing
+n1 cells 4,8 blue "navy" side=40 tall=20
+n2 cells 13,4 blue "navy" side=40 tall=20
+n3 cells 12,14 blue "navy" side=40 tall=20
+b1 cells 23,14 grey "black" side=40 tall=20
+b2 cells 24,4 grey "black" side=40 tall=20
+b3 cells 33,9 grey "black" side=40 tall=20
+hd text 1.1,2 left "photos of one dress, in two colours"
+bar text 1.1,17 left ""
+grp text 1.1,19.5 left ""
+C cells 17.5,6.5 gold hidden "colour?" side=56 tall=20
+sh text 1.1,23.5 left ""
+R1 cells 8,26.5 grey hidden "_" side=44 tall=24
+R2 cells 13,26.5 grey hidden "_" side=44 tall=24
+r text 1.1,30 left ""
+r2 text 1.1,32.5 left ""
+
+> One dress, in navy and in black, photographed by several shops.
+quote A popular product is sold by many sellers, each with photos of the same item
+expect 3 n1+n2+n3 blue
+
+> A high bar: a line joins only photos that are very alike. Two groups.
+quote Link every pair with cosine >= threshold, then take connected components.
+set bar "join if alike at least 0.97"
+link n1 n2 plain
+link n2 n3 plain
+link b1 b2 plain
+link b2 b3 plain
+then set grp "groups: 2, one place in the results for each"
+
+> The bar goes down to 0.92, set on electronics. More lines inside each group.
+quote A threshold of 0.92 tuned on electronics merged color variants in fashion
+set bar "join if alike at least 0.92"
+link n1 n3 plain
+link b1 b3 plain
+
+> And one line jumps from navy to black. This one line makes one group of all.
+quote a navy and a black dress landed in one group
+link n3 b1 "" red plain
+then set grp "groups: 1"
+
+> The result shows one listing per group. A search for navy gets only black.
+quote At query time the result list keeps the best-ranked listing per group.
+quote 12% of fashion queries for a specific color showed the wrong color as the only offer.
+set sh "search: navy dress. shown:"
+show R1
+then set R1[0] "black"
+set r "12% of colour searches in clothes saw this"
+
+> For clothes: a higher bar, and a colour check before a join. Two groups again.
+quote Fix: per-category thresholds set from labeled pairs, and a color attribute check before merging.
+set R1[0] ""
+set r ""
+set sh ""
+hide R1
+set bar "clothes: a stricter 0.97, and same colour"
+unlink n1 n3
+unlink b1 b3
+show C
+then send n3 C "" blue
+send b1 C ""
+then paint C red
+then unlink n3 b1
+set r "navy and black: not the same, no join"
+then set grp "groups: 2, navy and black"
+show R1+R2
+set sh "search: navy dress. shown:"
+then set R1[0] "navy"
+paint R1[0] blue
+set R2[0] "black"
+set r2 "a navy shopper can reach the navy dress"

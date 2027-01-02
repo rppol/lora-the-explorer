@@ -1,0 +1,54 @@
+# 1.5 times the requests: why 2.7 times the work?
+writer mlops-z5
+page mlops/deployment_targets_and_serving_patterns/multi_region_and_multi_tenant_serving.md
+example 1 750 the right end of the work scale, in thousands of tokens
+example 1.5 2.7 the ratios that the page states, rounded
+stage 3.6 4.5 100
+W server 0.95,0.95 blue h=32 "eu-west" ""
+C server 3.4,0.95 green h=32 "eu-central" ""
+r bar 2.25,2.1 teal w=150 0 "requests" ""
+w bar 2.25,2.5 gold w=150 0 "work" ""
+s text 2.3,3.1 ""
+s2 text 2.3,3.5 ""
+s3 text 2.3,3.9 ""
+s4 text 2.3,4.3 ""
+
+> Two regions serve chats. Each has stored the read text of its own chats.
+quote sessions arrived with no cached prefixes
+set s "prompt: 9,000 tokens, 70% already stored"
+quote 100 req/s x 9,000 prompt tokens x (1 - 0.70) = 270k prefill tok/s
+
+> So eu-central reads only 30%: 100 requests a second make 270k tokens of work.
+quote 100 req/s x 9,000 prompt tokens x (1 - 0.70) = 270k prefill tok/s
+math 100 - 70 = 30
+fill r 100/150
+fill w 270/750
+then set r "100 a second"
+set w "270k"
+
+> eu-west fails, and its 50 requests a second move over to eu-central.
+quote moved from eu-west:  50 req/s
+fail W
+then send W C "50 a second" red
+then fill r 150/150
+then set r "150 a second"
+set s2 "requests: 1.5 times"
+math 100 + 50 = 150
+
+> Nothing of the moved chats is stored here, so each prompt is read in full.
+quote 50 req/s x 9,000 prompt tokens x (1 - 0.00) = 450k prefill tok/s
+set s "moved chats: 0% stored"
+then fill w 720/750
+then set w "720k"
+math 270 + 450 = 720
+
+> The work is 2.7 times as much. Users who never moved now wait too.
+quote p95 went from 0.6 s to 6 s for all EU users, including those never moved
+math 720 / 270 = 2.67
+paint C red
+set s3 "p95 first token: 0.6 s, now 6 s, for all"
+
+> So plan the spare room by tokens to read, not by number of requests.
+quote Fix: size failover
+quote headroom on prefill tokens per second at a 0% hit rate for the moved share.
+set s4 "plan for 720k tokens, not 1.5 times 270k"

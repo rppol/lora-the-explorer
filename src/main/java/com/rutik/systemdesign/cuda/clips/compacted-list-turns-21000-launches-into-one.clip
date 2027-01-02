@@ -1,0 +1,70 @@
+# GPU: one launch for each marked cell. Why is it so slow?
+writer cuda-z4
+page cuda/dynamic_parallelism_and_advanced_kernels/dynamic_parallelism_and_advanced_kernels.md
+stage 3.6 4.3 100
+example 0 1 2 3 4 5 6 7 a drawing of 16 cells with 4 marked, the real grid has about a million
+gt text 2.3,0.72 "cells of the grid, 4 marked"
+G cells 2.3,1.4 grey "_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _" side=36 tall=26
+J value 2.3,3.15 orange "GPU: new jobs"
+L cells 2.3,2.4 blue hidden "c1 c2 c3 c4" side=46 tall=28
+n text 2.3,3.6 "launches: 0"
+o bar 2.6,4.0 red w=130 0 "launch cost" ""
+w bar 2.6,4.3 green w=130 0 "real work" ""
+r text 2.3,4.65 ""
+
+> A GPU kernel checks about a million cells. About 2% need more work: 4 here.
+quote ~98% do nothing further
+quote Host launches ONE parent grid
+math 100 - 98 = 2
+paint G[1,1] gold
+paint G[1,3] gold
+paint G[1,4] gold
+paint G[1,6] gold
+
+> Each marked cell starts a small job of its own. Each start is one launch.
+quote ~20,972 flagged cells each launch their own 8x8 child grid
+send G[1,1] J "" red
+then set n "launches: 1"
+send G[1,3] J "" red
+then set n "launches: 2"
+send G[1,4] J "" red
+then set n "launches: 3"
+send G[1,6] J "" red
+then set n "launches: 4"
+
+> In the real grid that is 20,972 launches at about 5 us: 105 ms in all.
+quote ~5us overhead/launch that is ~105ms of pure overhead
+set n "launches: 20,972"
+then fill o 1
+then set o "105 ms"
+then fill w 18/105
+then set w "18 ms"
+
+> Start again. First move the marked cells into one list with no gaps.
+quote writes flagged cells into a
+quote dense list; ONE flat grid then refines all of them
+set n "launches: 0"
+fill o 0
+fill w 0
+then set o ""
+set w ""
+show L
+send G[1,1] L[0] "" gold
+send G[1,3] L[1] "" gold
+send G[1,4] L[2] "" gold
+send G[1,6] L[3] "" gold
+then paint L[0..3] gold
+
+> One launch now covers the whole list, and its threads share the cells.
+quote 1 launch, not ~21,000.
+send L J "one launch" green
+then set n "launches: 1"
+paint J green
+
+> The work is still 18 ms, and the 105 ms of launch cost is gone.
+quote Total per-timestep time | ~123 ms | ~19-20 ms
+fill w 18/105
+then set w "18 ms"
+set o "about 0"
+set r "per step: ~123 ms before, ~19-20 ms now"
+math 105 + 18 = 123

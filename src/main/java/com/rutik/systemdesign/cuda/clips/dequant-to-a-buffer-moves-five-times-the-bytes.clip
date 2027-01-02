@@ -1,0 +1,61 @@
+# Small weights: why can they cost more than big ones?
+writer cuda-z2
+page cuda/case_studies/optimize_llm_inference_kernels.md
+stage 3.6 4.2 100
+math 1 + 2 + 2 = 5
+math 1 + 2 = 3
+example 0 1 2 boxes counted in this drawing
+M cells 0.9,0.9 blue "INT8" side=44 tall=44 "weights"
+T cells 1,2.5 grey "_ _" side=44 tall=44 below "FP16 buffer"
+X cells 3.6,1.7 grey "_ _" side=44 tall=44 below "on the chip"
+n cells 2.3,3.4 grey "0" side=64 tall=34 below "boxes moved"
+l text 2.3,3.95 "one box: the size of the INT8 weights"
+r text 2.3,4.15 ""
+
+> Kernel 1 reads the small INT8 weights from GPU memory: 1 box moves.
+quote read INT8 (1x) + write FP16 (2x) + read FP16 (2x)
+send M X "" blue
+then set X[0] "INT8"
+set n[0] "1"
+
+> It unpacks them to FP16, twice as big, and writes them back: 2 more boxes.
+quote Kernel 1: dequantize INT8 weights to a temporary FP16 buffer in HBM
+set X[0] "FP16"
+set X[1] "FP16"
+then send X T "" purple
+then set T[0] "FP16"
+set T[1] "FP16"
+set X[0] ""
+set X[1] ""
+set n[0] "3"
+
+> Kernel 2 reads them back: 5 boxes in all. Plain FP16 weights would move 2.
+quote WORSE than just
+send T X "" purple
+then set X[0] "FP16"
+set X[1] "FP16"
+set n[0] "5"
+paint n red
+then set r "two kernels: 5. plain FP16: 2"
+
+> Start again with one fused kernel: 1 box of INT8 moves to the chip.
+quote dequant-in-the-kernel
+set X[0] ""
+set X[1] ""
+set T[0] ""
+set T[1] ""
+set n[0] "0"
+paint n grey
+set r ""
+dim T
+then send M X "" blue
+then set X[0] "INT8"
+set n[0] "1"
+
+> It is unpacked in registers and used at once. Nothing goes back to memory.
+quote dequantizing inside the GEMV kernel itself
+set X[0] "FP16"
+set X[1] "FP16"
+paint X green
+then paint n green
+set r "one kernel: 1. before: 5"

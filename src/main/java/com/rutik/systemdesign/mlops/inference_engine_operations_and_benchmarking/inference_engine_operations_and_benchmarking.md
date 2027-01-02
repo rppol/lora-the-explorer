@@ -513,6 +513,8 @@ for Ollama's defaults on a GPU server: `OLLAMA_NUM_PARALLEL` defaults to 1 per m
 (MLX on Metal picks a memory-based value when it is unset), extra requests queue up to
 `OLLAMA_MAX_QUEUE` (default 512), and beyond that Ollama returns 503.
 
+<!-- clip np-flag-slices-the-shared-context -->
+
 **Context per slot.** The KV layout decides how much context each slot gets. `--kv-unified` is on
 by default only when `-np` is auto; passing any explicit `-np` turns it off unless `--kv-unified` is
 also passed:

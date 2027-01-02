@@ -88,7 +88,7 @@ whose cost is the number of unique addresses per warp, which is why it is brilli
     fetches issued            = 32   (the unit replays, one per distinct address)
     cost                      = 32x the broadcast case
     -> now SLOWER than the same data in global memory, where those 32 consecutive
-       4-byte reads would have coalesced into ONE 128-byte transaction
+       4-byte reads would have coalesced into ONE 128-byte line
 ```
 
 That last line is the trap, and it inverts the intuition people bring from CPUs: the
@@ -96,6 +96,8 @@ divergent pattern is not merely "constant memory failing to help," it is constan
 actively losing to plain global memory. Global memory rewards *contiguous* access across a
 warp; constant memory rewards *identical* access. Handing each the pattern the other one
 likes is a 32x penalty in one direction and a wasted broadcast unit in the other.
+
+<!-- clip divergent-constant-read-replays-per-address -->
 
 ```mermaid
 flowchart LR
@@ -894,6 +896,8 @@ The fix trades 256 KB/block of local-memory traffic for 1 KB/block of shared mem
 because `local` in CUDA means per-thread, and a block has a lot of threads." The whole bug
 is a scope word being read as a performance word, and the cost multiplier is exactly the
 block size.
+
+<!-- clip local-array-multiplies-by-the-block-size -->
 
 | Symbol | What it is |
 |--------|------------|

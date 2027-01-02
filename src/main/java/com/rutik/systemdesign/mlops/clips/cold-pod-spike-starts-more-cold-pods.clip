@@ -1,0 +1,60 @@
+# Ready before warm: scale-out that feeds itself
+writer mlops-z8
+page mlops/model_storage_loading_and_cold_start/model_storage_loading_and_cold_start.md
+stage 3 10 40
+as server 2,1.25 purple h=34 "autoscaler" ""
+p1 pod 1,4.25 green h=36 "warm" ""
+p2 pod 1.75,4.25 orange h=36 hidden "new" ""
+p3 pod 2.5,4.25 orange h=36 hidden "new" ""
+p4 pod 3.125,4.25 orange h=36 hidden "new" ""
+u user 1.75,7.625 teal h=34 "requests" ""
+wu value 2.75,6 gold hidden "warmup"
+bar bar 2,9.25 red w=150 0.2 "p99" "normal"
+m text 2,10.125 ""
+
+> Load rises, and the autoscaler adds a pod.
+quote p99 spiked on every scale-out
+send u p1 "more" teal
+then show p2
+then send as p2 "start" purple
+
+> It is marked ready as soon as /health answers, so real requests go in.
+quote Pods passed readiness as soon as /health answered and took full traffic
+set m "ready: /health answers"
+send u p2 "real" teal
+
+> Memory pools and GPU code are still cold: the first requests are much slower.
+quote The first requests on each new pod ran at several times normal latency
+fill bar 0.9
+then set bar "high"
+
+> p99 jumps, and the autoscaler reads that as more load.
+quote p99 spiked on every scale-out, which triggered more scale-out
+send p2 as "p99 high" red
+
+> It adds more pods. They are cold too, so p99 stays high: a loop.
+quote which triggered more scale-out
+show p3+p4
+then send as p3 "start" purple
+send as p4 "start" purple
+then send u p3 "real" teal
+send u p4 "real" teal
+
+> Start again. Now a new pod first runs warmup requests, before it is ready.
+quote Fix: warmup requests before
+hide p2+p3+p4
+fill bar 0.2
+then set bar "normal"
+set m ""
+then show p2
+then show wu
+then move wu 1.75,6
+then paint p2 green
+set m "ready only after warmup"
+
+> Real requests meet a warm pod: p99 stays normal, and no loop starts.
+quote A pod that is Ready before warmup takes real
+hide wu
+send u p2 "real" teal
+set m "warm first, then ready"
+paint m green

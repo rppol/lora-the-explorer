@@ -1,0 +1,77 @@
+# How can a long bar cost only two marks?
+writer cs_fundamentals-z8
+page cs_fundamentals/dsa_patterns/sweep_line.md
+stage 36 31 10
+example 0..5 the six places of the line
+example 1000000 a long bar, to show the cost
+math 1 + 1 = 2
+math 2 + 1 = 3
+math 3 - 2 = 1
+math 1 - 1 = 0
+math 0 - 1 = -1
+math -1 - 1 = -2
+h text 1.2,2.4 left "place:"
+n cells 20,2.4 grey "0 1 2 3 4 5" side=34 tall=20
+b1 cells 14.3,5.4 blue hidden "0-3" side=110 tall=20
+b2 cells 18.1,8.2 purple hidden "1-4" side=110 tall=20
+b3 cells 18.1,11 teal hidden "2-3" side=34 tall=20
+hm text 1.2,15 left "marks:"
+d cells 20,15 orange "_ _ _ _ _ _" side=34 tall=26
+ht text 1.2,19 left "total:"
+t cells 20,19 green "_ _ _ _ _ _" side=34 tall=26
+W cells 10.5,22.2 gold hidden "walk" side=34 tall=20
+l1 text 1.2,25.8 left ""
+l2 text 1.2,28.2 left ""
+
+> 3 bars on places 0 to 5. A bar from 0 to 3 covers 0, 1 and 2, not 3.
+quote concurrency_profile([(0, 3), (1, 4), (2, 3)], 6)
+quote How many half-open intervals cover each x in range(limit).
+show b1+b2+b3
+
+> Do not add 1 to each place. Bar 0-3 writes +1 at 0 and -1 at 3.
+quote delta[start] += 1
+quote delta[end] -= 1
+paint d[0]+d[3] gold
+then set d[0] "+1"
+set d[3] "-1"
+then paint d[0..5] orange
+
+> Bar 1-4 writes +1 at 1 and -1 at 4: two marks, whatever its length.
+quote delta[start] += 1
+paint d[1]+d[4] gold
+then set d[1] "+1"
+set d[4] "-1"
+then paint d[0..5] orange
+
+> Bar 2-3 writes +1 at 2 and -1 at 3, where a -1 stands already: -2.
+quote delta[end] -= 1                # NOT end + 1
+paint d[2]+d[3] gold
+then set d[2] "+1"
+set d[3] "-2"
+then set d[5] "0"
+paint d[0..5] orange
+
+> One walk from the left keeps a running total: 1, 2, 3.
+quote running += delta[x]
+show W
+then set t[0] "1"
+then move W 14.3,22.2
+then set t[1] "2"
+then move W 18.1,22.2
+then set t[2] "3"
+
+> At place 3 the -2 takes 2 away: 1. Then 0, and 0.
+quote profile.append(running)
+move W 21.9,22.2
+then set t[3] "1"
+then move W 25.7,22.2
+then set t[4] "0"
+then move W 29.5,22.2
+then set t[5] "0"
+
+> The total is 1 2 3 1 0 0. A bar over a million places costs two marks too.
+quote [1, 2, 3, 1, 0, 0]
+hide W
+set l1 "one bar: two marks, one walk adds them all up"
+set l2 "a bar of 1000000 places: still 2 marks"
+expect 6 t green

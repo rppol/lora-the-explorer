@@ -1,0 +1,68 @@
+# Smallest range over 3 lists: which end do you move?
+writer cs_fundamentals-z7
+page cs_fundamentals/dsa_patterns/k_way_merge.md
+stage 3.6 3.5 100
+example 1 7 4 8 5 9 the three lists of this small example
+example 2 3 4 the widths of the spans tried
+t text 2.3,0.7 "one number from each list, narrowest span"
+la text 0.7,1.2 "A"
+lb text 0.7,1.7 "B"
+lc text 0.7,2.2 "C"
+a1 cells 1.1,1.2 blue "1" side=30 tall=24
+a7 cells 2.9,1.2 blue "7" side=30 tall=24
+b4 cells 2,1.7 orange "4" side=30 tall=24
+b8 cells 3.2,1.7 orange "8" side=30 tall=24
+c5 cells 2.3,2.2 purple "5" side=30 tall=24
+c9 cells 3.5,2.2 purple "9" side=30 tall=24
+s1 cells 1.7,2.7 green hidden "_" side=150 tall=10
+s2 cells 2.45,2.7 green hidden "_" side=90 tall=10
+s3 cells 2.6,2.7 green hidden "_" side=90 tall=10
+s4 cells 2.9,2.7 green hidden "_" side=60 tall=10
+r text 2.3,3.2 ""
+r2 text 2.3,3.6 ""
+
+> Three sorted lists, drawn on one number line. Take one number from each.
+quote Smallest Range Covering Elements from K Lists
+expect 2 a1+a7 blue
+
+> Start with the first of each: 1, 4, 5. The span is 1 to 5, width 4.
+quote The candidate range at each step
+paint a1[0]+b4[0]+c5[0] gold
+then show s1
+set r "span 1 to 5, width 4"
+
+> Only a larger minimum can narrow it. Move on in list A, from 1 to 7.
+quote as the range's lower bound
+paint a1[0] grey
+then paint a7[0] gold
+hide s1
+show s2
+set r "span 4 to 7, width 3"
+
+> Now 4 is the smallest, so B moves on, to 8.
+quote Maintain the heap minimum
+paint b4[0] grey
+then paint b8[0] gold
+hide s2
+show s3
+set r "span 5 to 8, width 3"
+
+> Now 5 is the smallest, so C moves on, to 9. Width 2 is the best.
+quote Compare this candidate's width
+paint c5[0] grey
+then paint c9[0] gold
+hide s3
+show s4
+set r "span 7 to 9, width 2: best"
+
+> 7 is the smallest, and list A has no more. Stop.
+quote Maintain the heap minimum
+paint a7[0] red
+set r2 "moving 8 or 9 would only widen it"
+
+> Result: 7 to 9 holds one number of each list.
+quote The candidate range at each step
+paint a7[0]+b8[0]+c9[0] green
+set r "answer: 7 to 9, width 2"
+set r2 "always move the smallest one"
+expect 1 a7 green

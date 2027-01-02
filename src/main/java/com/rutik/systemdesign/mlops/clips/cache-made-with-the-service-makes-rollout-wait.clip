@@ -1,0 +1,68 @@
+# KServe model cache: create it before the service
+writer mlops-z8
+page mlops/model_serving_platforms/kserve_deep_dive.md
+stage 3 9 40
+c value 1.167,1.25 purple "pipeline"
+sv value 2.875,1.25 orange "service"
+nd cells 2,4.25 grey "_ _ _ _ _ _|_ _ _ _ _ _" side=36
+k text 3,2.625 "12 GPU nodes"
+p0 pod 2,7.125 blue h=36 "version 1" ""
+dl bar 2,5.875 teal w=190 0 "copy" ""
+p1 pod 1.25,7.125 grey h=36 hidden "new pod" ""
+p2 pod 2.75,7.125 grey h=36 hidden "new pod" ""
+m text 2,8.5 ""
+n text 2,9.125 ""
+
+> One commit sends two orders together: cache version 2, and start version 2.
+quote one commit, one sync
+example 2 the new version is version 2
+send c nd[2] "cache v2" purple
+send c sv "start v2" orange
+
+> Each of the 12 nodes starts to download the 142 GB model.
+quote re-downloaded 142 GB to 12 nodes during
+fill dl 0.4
+then set dl "142 GB"
+
+> New pods land at once, but the file is not complete: they wait, holding GPUs.
+quote The new service's pods are scheduled while the node agents are
+show p1+p2
+then paint p1+p2 orange
+set m "pods wait, GPUs are held"
+
+> The rollout stands still until the last byte. Only then can the pods start.
+quote so the rollout waits on the download
+fill dl 1
+then paint nd[0..11] teal
+then paint p1+p2 green
+set m "ready, after the whole download"
+
+> Start again. Now the pipeline first sends only the cache order.
+quote the release pipeline creates the cache object for the new version first
+hide p1+p2
+set m ""
+fill dl 0
+then set dl ""
+paint nd[0..11] grey
+then send c nd[2] "cache v2" purple
+
+> The nodes fill while the old version keeps serving.
+quote every node in the group holds it
+example 1 the old version is version 1
+set n "the old pod still serves"
+fill dl 1
+then set dl "142 GB"
+paint nd[0..11] teal
+
+> All 12 hold the files. Only now the service order goes out.
+quote then rolls the service
+send c sv "start v2" orange
+expect 12 nd teal
+
+> The new pods find the model on their node and start, with no wait for a copy.
+quote every node in the group holds it
+show p1+p2
+then paint p1+p2 green
+set n ""
+set m "order: cache first, then service"
+paint m green

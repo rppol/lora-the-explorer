@@ -38,6 +38,8 @@ This module covers paging (the dominant memory management scheme), page table st
 
 **Swap**: A disk partition or file that stores pages evicted from RAM. Reading from SSD swap: ~100 µs. Writing to swap (eviction): ~100 µs. If a process's working set exceeds available RAM, the OS continuously evicts and re-loads pages — "thrashing" — causing order-of-magnitude slowdowns.
 
+<!-- clip one-program-too-many -->
+
 ---
 
 ## 4. Types / Architectures / Strategies

@@ -1,0 +1,136 @@
+# When can a call use the same frame as its caller?
+writer cs_fundamentals-z2
+page cs_fundamentals/recursion_and_problem_solving_patterns/recursion_and_problem_solving_patterns.md
+stage 36 25.4 10
+example 0..5 the calls of fact(4) and the count of live frames
+math 1 * 1 = 1
+math 2 * 1 = 2
+math 3 * 2 = 6
+math 4 * 6 = 24
+math 4 * 1 = 4
+math 3 * 4 = 12
+math 2 * 12 = 24
+h text 9,1.6 "n × fact(n-1)"
+k text 27,1.6 ""
+P cells 9,19 grey hidden "_" side=160 tall=34
+F4 cells 9,19 blue "fact(4) 4×?" side=70 tall=26
+F3 cells 9,15.8 blue hidden "fact(3) 3×?" side=70 tall=26
+F2 cells 9,12.6 blue hidden "fact(2) 2×?" side=70 tall=26
+F1 cells 9,9.4 blue hidden "fact(1) 1×?" side=70 tall=26
+F0 cells 9,6.2 blue hidden "fact(0) 1" side=70 tall=26
+v cells 12.5,6.2 green hidden "1" side=40 tall=20
+T4 cells 9,19 blue hidden "fact(4,1) _" side=70 tall=26
+T3 cells 9,6.2 blue hidden "fact(3,4) _" side=70 tall=26
+T2 cells 9,6.2 blue hidden "fact(2,12) _" side=70 tall=26
+T1 cells 9,6.2 blue hidden "fact(1,24) _" side=70 tall=26
+T0 cells 9,6.2 blue hidden "fact(0,24) _" side=70 tall=26
+Y4 cells 27,19 blue hidden "fact(4,1)" side=100 tall=26
+Y3 cells 27,15.8 blue hidden "fact(3,4)" side=100 tall=26
+Y2 cells 27,12.6 blue hidden "fact(2,12)" side=100 tall=26
+Y1 cells 27,9.4 blue hidden "fact(1,24)" side=100 tall=26
+Y0 cells 27,6.2 blue hidden "fact(0,24)" side=100 tall=26
+c text 9,22.4 "frames: 1"
+d text 27,22.4 ""
+n text 18,24.4 "gold: work that still waits for an answer"
+
+> fact(4) must still multiply by 4 later, so its frame, its memory, stays.
+quote `return n * f(n-1)` | **Not** tail position. The `n *` must wait for the return value
+paint F4[0..1] gold
+then show F3 from F4
+then paint F3[0..1] gold
+set c "frames: 2"
+
+> Every call waits for the next one, so the frames pile up: 5 at fact(0).
+quote 5 frames must ALL stay alive
+show F2 from F3
+then paint F2[0..1] gold
+set c "frames: 3"
+then show F1 from F2
+then paint F1[0..1] gold
+set c "frames: 4"
+then show F0 from F1
+set c "frames: 5"
+expect 6 F4+F3+F2 gold
+
+> Answers run back down. Each frame multiplies, gives 1, 2, 6, 24, and goes.
+quote each dotted arrow pops one on the way back up, carrying the accumulated product
+show v
+then hide F0
+move v F1[1]
+then set F1[1] "1×1"
+paint F1[0..1] blue
+hide v
+set c "frames: 4"
+then set v[0] "1"
+then show v
+then hide F1
+move v F2[1]
+then set F2[1] "2×1"
+paint F2[0..1] blue
+hide v
+set c "frames: 3"
+then set v[0] "2"
+then show v
+then hide F2
+move v F3[1]
+then set F3[1] "3×2"
+paint F3[0..1] blue
+hide v
+set c "frames: 2"
+then set v[0] "6"
+then show v
+then hide F3
+move v F4[1]
+then set F4[1] "4×6"
+paint F4[0..1] blue
+hide v
+set c "frames: 1"
+then set F4[1] "24"
+paint F4[1] green
+
+> Start again. Carry the product in the call: nothing is left to do after it.
+quote return fact(n - 1, n * acc)
+hide F4
+set h "fact(n-1, n × acc)"
+set n "empty cell: nothing waits in this frame"
+then show P
+show T4
+set c "frames: 1"
+
+> So a compiler that reuses frames puts the next call into the same one.
+quote optimise tail calls to reuse the caller's stack frame
+show T3
+then hide T4
+move T3 9,19
+then show T2
+then hide T3
+move T2 9,19
+then show T1
+then hide T2
+move T1 9,19
+
+> The last call has the answer, 24, ready. One frame did all 5 calls.
+quote fact(0, acc=24)     <- returns 24 directly
+quote with TCO: 1 frame, reused 5 times
+show T0
+then hide T1
+move T0 9,19
+then set T0[1] "24"
+paint T0[1] green
+set c "1 frame, reused"
+
+> CPython does not reuse frames: the same code keeps 5. Write a loop there.
+quote without TCO: still 5 frames
+quote Guido van Rossum has rejected TCO in CPython
+set k "CPython"
+show Y4
+set d "frames: 1"
+then show Y3 from Y4
+set d "frames: 2"
+then show Y2 from Y3
+set d "frames: 3"
+then show Y1 from Y2
+set d "frames: 4"
+then show Y0 from Y1
+set d "frames: 5"
+set n "left: frames reused (TCO). right: CPython"

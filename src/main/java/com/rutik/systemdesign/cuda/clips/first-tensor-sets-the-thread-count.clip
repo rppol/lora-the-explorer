@@ -1,0 +1,64 @@
+# PyTorch MPS: 3 rows to sum. Why do 12 threads start?
+writer cuda-z4
+page cuda/metal_performance_shaders_mlx_and_pytorch_mps/metal_performance_shaders_mlx_and_pytorch_mps.md
+stage 3.6 4.3 100
+example 0 1 2 3 4 5 6 7 8 9 10 11 12 a table x of 3 rows and 4 columns, so R*C is 12
+xt text 2.3,0.72 "x: 3 rows, 4 columns, 12 numbers"
+X cells 2.3,1.35 blue "x x x x|x x x x|x x x x" side=30 tall=18
+n text 2.3,4.2 "kernel: one thread for each row"
+T cells 2.3,2.35 purple hidden "0 1 2 3 4 5 6 7 8 9 10 11" side=25 tall=26
+a cells 1.04,3.45 grey "_ _ _" side=25 tall=28
+w cells 2.82,3.45 grey "_ _ _ _ _ _ _ _ _" side=25 tall=28
+al text 1.04,3.85 "out: 3"
+wl text 2.82,3.85 "memory past out"
+r text 2.3,4.55 ""
+
+> The kernel handles one row per thread: 3 rows, so 3 places in the output.
+quote a per-row kernel writes past the end of its output
+paint a[0..2] blue
+
+> With no threads= value, PyTorch counts the first input, x: 12 threads.
+quote With no `threads=`, PyTorch dispatches `numel()` of the first tensor argument.
+show T
+then send X T "" purple
+set n "first tensor is x: 12 numbers, 12 threads"
+math 3 * 4 = 12
+
+> Threads 0, 1 and 2 write the 3 places of the output. That part is right.
+quote R*C threads run and rows >= R write past out
+send T[0] a[0] "" blue
+send T[1] a[1] "" blue
+send T[2] a[2] "" blue
+then paint a[0..2] green
+
+> Threads 3 to 11 run too. They write past the end, into other memory.
+quote Put the big input first and a per-row kernel writes past the end of its output.
+math 12 - 3 = 9
+send T[3] w[0] "" red
+send T[4] w[1] "" red
+send T[5] w[2] "" red
+send T[6] w[3] "" red
+send T[7] w[4] "" red
+send T[8] w[5] "" red
+send T[9] w[6] "" red
+send T[10] w[7] "" red
+send T[11] w[8] "" red
+then paint w[0..8] red
+set r "9 writes past the end"
+
+> Start again, and give the count yourself: threads = the size of out.
+quote With no `threads=`, PyTorch dispatches
+dim T[3..11]
+paint T[0..2] purple
+paint a[0..2] grey
+paint w[0..8] grey
+set r ""
+set n "threads = size of out: 3"
+
+> 3 threads start, each writes its own row, and nothing else is touched.
+quote a per-row kernel
+send T[0] a[0] "" green
+send T[1] a[1] "" green
+send T[2] a[2] "" green
+then paint a[0..2] green
+set r "pass threads= for a per-row kernel"

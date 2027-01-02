@@ -199,6 +199,8 @@ def is_valid_bst(root: Optional[TreeNode]) -> bool:
     return validate(root, float("-inf"), float("inf"))
 ```
 
+<!-- clip two-searches-meet-at-one-node -->
+
 ---
 
 ## 4. Annotated Walkthrough
@@ -704,3 +706,5 @@ so the total work is still `O(n)` time with `O(1)` extra space — the
 tradeoff is that the tree is **temporarily mutated** during the traversal,
 which matters if the interviewer requires the structure to stay read-only
 (e.g., concurrent readers).
+
+<!-- clip a-thread-back-and-then-removed -->

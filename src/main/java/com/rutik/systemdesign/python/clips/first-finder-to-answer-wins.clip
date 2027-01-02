@@ -1,0 +1,64 @@
+# import json: why does your own json.py win?
+writer python-z5
+page python/the_import_system/the_import_system.md
+stage 3.6 42 10
+example 1..2 the order of the two places in the search
+M file 1.1,6.5 blue h=36 "main.py"
+L gear 3.5,6.5 purple h=36 "a library"
+P cells 1.4,23.5 blue "_" side=140 tall=70 below "1. project folder"
+S cells 3.2,23.5 grey "_" side=140 tall=70 below "2. standard library"
+own value 1.4,22 orange "json.py"
+std value 3.2,23.5 green "json"
+q value 1.1,12.5 blue hidden "import json"
+p value 3.5,12.5 purple hidden "import json"
+e text 2.3,33 ""
+l text 2.3,36 ""
+
+> main.py says "import json". Python searches a list of places, in order.
+quote `PathFinder` walks `sys.path` in order and stops at the first match
+quote print(json.dumps({"a": 1}))
+show q from M
+expect 1 own orange
+
+> First comes the folder of your script. It has a json.py, so the search stops.
+quote `sys.path[0]` is the directory containing that script
+quote stops at the first match
+move q 1.4,18
+then paint own red
+set e "first match wins"
+expect 1 own red
+
+> The real json is never reached, so json.dumps is missing: AttributeError.
+quote # AttributeError: module 'json' has no attribute 'dumps'
+set e "AttributeError: no 'dumps'"
+dim std+S
+expect 1 own red
+
+> A library in the same program imports json too. It gets your file as well.
+quote every downstream module that does `import json` gets the shadow
+set e ""
+show p from L
+then move p 1.4,14
+then set e "one wrong module for the whole program"
+expect 1 p purple
+
+> Start again. Rename your file to json_utils.py.
+quote Rename project/json.py to project/json_utils.py
+hide q+p
+set e ""
+paint own orange
+set own "my.py"
+show std+S
+then set P "1. project folder: json_utils.py"
+hide own
+expect 1 std green
+
+> The search finds no json in your folder, goes on, and gets the real one.
+quote `PathFinder` walks `sys.path` in order and stops at the first match
+show q from M
+then move q 1.4,18
+then move q 3.2,18
+then paint std green
+set e "the real json: dumps works"
+set l "never name a file after a library module"
+expect 1 std green

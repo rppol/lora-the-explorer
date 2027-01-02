@@ -1,0 +1,80 @@
+# Compact headers: why does one object shrink and another not?
+writer java-z1
+page java/case_studies/cross_cutting/jvm_tuning_and_gc_for_services.md
+stage 36 41 10
+math 12 + 8 = 20
+math 8 + 8 = 16
+math 12 + 12 = 24
+math 8 + 12 = 20
+math 24 - 16 = 8
+at text 2,3 left "two int fields"
+S cells 18,7 grey "_ _ _ _ _ _" side=50 tall=34
+n0 text 3,10.4 "0"
+n1 text 13,10.4 "8"
+n2 text 23,10.4 "16"
+n3 text 33,10.4 "24 bytes"
+H cells 8,7 purple "head head" side=50 tall=34
+X cells 15.5,7 purple "head" side=50 tall=34
+F1 cells 20.5,7 blue "int" side=50 tall=34
+F2 cells 25.5,7 blue "int" side=50 tall=34
+P cells 30.5,7 orange "pad" side=50 tall=34
+a1 text 2,13.5 left ""
+bt text 2,19 left hidden "three int fields"
+T cells 18,23 grey hidden "_ _ _ _ _ _" side=50 tall=34
+m0 text 3,26.4 hidden "0"
+m1 text 13,26.4 hidden "8"
+m2 text 23,26.4 hidden "16"
+m3 text 33,26.4 hidden "24 bytes"
+I cells 8,23 purple hidden "head head" side=50 tall=34
+Y cells 15.5,23 purple hidden "head" side=50 tall=34
+G1 cells 20.5,23 blue hidden "int" side=50 tall=34
+G2 cells 25.5,23 blue hidden "int" side=50 tall=34
+G3 cells 30.5,23 blue hidden "int" side=50 tall=34
+Q cells 30.5,16 orange hidden "pad" side=50 tall=34
+b1 text 2,29.5 left ""
+l1 text 2,34.5 left "one box: 4 bytes"
+l2 text 2,37 left "purple: header, blue: int field, orange: padding"
+
+> Java ends each object at a multiple of 8 bytes: here at 8, 16 or 24.
+quote HotSpot aligns every object to an 8-byte boundary
+paint n1+n2+n3 gold
+
+> Two int fields: header 12 + fields 8 = 20, so 4 bytes of padding. Size: 24.
+quote Old header (12) + payload (8) = 20  -> rounds up to 24 bytes
+set a1 "size: 24 bytes"
+expect 1 P orange "pad"
+
+> A compact header takes 8 bytes, not 12. So one header box goes.
+quote the object header shrinks from 96 bits to 64 bits
+move X 15.5,15.5
+then hide X
+
+> The fields slide left. The end is now 16, a multiple of 8. Saved: 8 bytes.
+quote New header (8)  + payload (8) = 16  -> already a multiple of 8 -> 16 bytes
+hide P
+then move F1 15.5,7
+move F2 20.5,7
+then set a1 "size: 16 bytes, before: 24"
+paint a1 green
+
+> Three int fields: header 12 + fields 12 = 24. No padding at all.
+quote Old header (12) + payload (12) = 24 -> already a multiple of 8 -> 24 bytes
+show bt+T+m0+m1+m2+m3
+show I+Y+G1+G2+G3
+then set b1 "size: 24 bytes"
+
+> Its header loses a box too, and the three fields slide left. The end is at 20.
+quote New header (8)  + payload (12) = 20 -> rounds up to 24 bytes
+move Y 15.5,31
+then hide Y
+then move G1 15.5,23
+move G2 20.5,23
+move G3 25.5,23
+then set b1 "end at 20: not a multiple of 8"
+
+> So 4 bytes of padding fill up to 24. This object saves nothing.
+quote Saved: 0 bytes (the 4-byte shrink is entirely absorbed by alignment padding)
+show Q
+then move Q 30.5,23
+then set b1 "size: 24 bytes, before: 24"
+paint b1 orange

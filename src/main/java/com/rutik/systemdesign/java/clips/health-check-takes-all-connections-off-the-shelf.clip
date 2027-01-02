@@ -1,0 +1,81 @@
+# Connection pool: why does a borrower wait while good connections are there?
+writer java-z1
+page java/case_studies/design_connection_pool.md
+stage 36 43 10
+example 1 2 3 4 a pool with a limit of 4 connections in this example
+pt text 2,2 left "pool: idle connections, limit 4"
+S cells 15,6 grey "_ _ _ _" side=58 tall=36
+ht text 2,12.5 left "health check (every 30 s)"
+T cells 15,16.5 grey "_ _ _ _" side=58 tall=36
+c1 cells 6.3,6 blue "c1" side=44 tall=28
+c2 cells 12.1,6 blue "c2" side=44 tall=28
+c3 cells 17.9,6 blue "c3" side=44 tall=28
+c4 cells 23.7,6 blue "c4" side=44 tall=28
+c5 cells 6,32 blue hidden "c5" side=44 tall=28
+u users 33,6 blue h=28
+ut text 32.5,9.6 "borrower"
+D database 6,32 grey h=32
+dn text 6,35.5 "database"
+x text 16,24 ""
+t1 text 2,37.5 left ""
+t2 text 2,40 left ""
+
+> A borrower takes a connection from the pool, uses it and brings it back.
+quote `available.poll()` returns immediately
+move c1 33,13.5
+then move c1 6.3,6
+
+> The check starts: it takes all idle connections out of the pool at once.
+quote background executor drains `available` every 30 s
+move c1 6.3,16.5
+move c2 12.1,16.5
+move c3 17.9,16.5
+move c4 23.7,16.5
+
+> A borrower comes. The pool is at its limit and empty, so it has to wait.
+quote conn = available.poll(timeout, unit);
+send u S[3] "?"
+then paint u orange
+set ut "waits"
+
+> Each one gets a test in turn, up to 2 s each. c2, c3 and c4 wait their turn.
+quote calls `isValid(2)` on each
+send c1 D "alive?"
+then send D c1 "yes" green
+then paint c1[0] green
+
+> c1 passes and goes back. The borrower gets it. The others are still out.
+quote requeues live ones
+move c1 6.3,6
+then paint c1[0] blue
+then move c1 33,13.5
+then paint u blue
+set ut "borrower"
+
+> c2 is dead: a new connection takes its place. c3 and c4 pass their tests.
+quote replaces dead connections
+send c2 D "alive?"
+then send D c2 "no" red
+then paint c2[0] red
+set x "c2: dead, closed"
+show c5 from D
+then move c5 12.1,6
+then move c3 14,28
+then paint c3[0] green
+then move c3 17.9,6
+then move c4 14,28
+then paint c4[0] green
+then move c4 23.7,6
+then move c1 6.3,6
+
+> One other way: test one at a time. One is lent at once, two stay ready.
+quote available.drainTo(toCheck);
+hide c2
+set x ""
+move c1 6.3,16.5
+then send c1 D "alive?"
+then send D c1 "yes" green
+then send u S[3] "?"
+then move c5 33,13.5
+then set t1 "all at once: 4 out, a borrower waits"
+set t2 "one at a time: 1 lent, 2 ready, no wait"

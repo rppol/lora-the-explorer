@@ -1,0 +1,62 @@
+# One endpoint per model: 80 machines, 8% busy
+writer mlops-z7
+page mlops/ml_platform_architecture_and_build_vs_buy/ml_platform_architecture_and_build_vs_buy.md
+stage 3 9 40
+t cells 2,3.60 blue "_ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _" side=26
+d0 dot 3.108,4.725 purple hidden ""
+d1 dot 2.358,3.975 purple hidden ""
+d2 dot 1.608,4.725 purple hidden ""
+d3 dot 2.858,3.225 purple hidden ""
+d4 dot 3.108,3.975 purple hidden ""
+d5 dot 1.108,4.725 purple hidden ""
+k text 2,1 "each box = 2 machines"
+g bar 2,6 blue w=190 hidden 0 "GPU" ""
+n text 2,7.4 ""
+m text 2,8.4 ""
+
+> A bank gives a model its own endpoint with 2 machines: one covers for the other.
+quote one per model, each with 2 instances for availability
+hide t[1..39]
+example 1 one model as the first case
+set n "one model: 2 machines"
+
+> It does this for all 40 classic models: 80 machines, 40 boxes.
+quote A bank moved 40 classic models to managed real-time endpoints
+math 40 * 2 = 80
+show t[1..39]
+set n "40 models: 80 machines"
+expect 40 t blue
+
+> On average each GPU is only 8% busy. The rest is paid for and does nothing.
+quote Measured GPU utilization was 8% on
+show g
+then fill g 8/100
+then set g "8% busy"
+
+> Start again with shared machines: models are loaded together on a few.
+quote Fix: multi-model endpoints or a shared serving cluster
+hide g
+set n "models share machines"
+show d0+d1+d2+d3+d4+d5
+then move d0 0.858,2.475
+move d1 1.108,2.475
+move d2 1.358,2.475
+move d3 1.608,2.475
+move d4 1.858,2.475
+move d5 2.108,2.475
+then hide d0+d1+d2+d3+d4+d5
+paint t[0..6] green
+
+> The bank now needs 14 machines, 7 boxes. The other 66 are switched off.
+quote which cut the instance count from 80 to 14
+math 80 - 14 = 66
+math 14 / 2 = 7
+hide t[7..39]
+set n "14 machines, was 80"
+expect 7 t green
+
+> One fix: a shared serving cluster, where each model still scales by itself.
+quote a shared serving cluster with per-model autoscaling
+set m "40 models on 14 machines"
+paint n green
+expect 7 t green

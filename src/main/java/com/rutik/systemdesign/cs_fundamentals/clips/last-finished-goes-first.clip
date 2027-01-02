@@ -1,0 +1,61 @@
+# A walk in depth gives a task order. Why must you turn it round?
+writer cs_fundamentals-z9
+page cs_fundamentals/dsa_patterns/topological_sort.md
+stage 36 29 10
+example 0..2 the three tasks of the chain
+a cells 6,4 blue "0" side=40 tall=30
+b cells 18,4 blue "1" side=40 tall=30
+d cells 30,4 blue "2" side=40 tall=30
+link a b
+link b d
+w dot 6,1.5 purple hidden
+h text 1.2,18.2 left "the list: filled when a task is finished"
+x2 cells 6,15 green hidden "2" side=40 tall=28
+x1 cells 12,15 green hidden "1" side=40 tall=28
+x0 cells 18,15 green hidden "0" side=40 tall=28
+c text 18,21 ""
+l1 text 1.2,23.6 left "arrow: the left task must be done first"
+l2 text 1.2,26 left ""
+
+> Three tasks: 0 before 1, and 1 before 2.
+quote on the chain `0 -> 1 -> 2`
+expect 3 a+b+d blue
+
+> The walk goes down the arrows: 0, then 1, then 2.
+quote dfs(1): visited[1]=True
+show w
+then move w 18,1.5
+then move w 30,1.5
+
+> 2 has nothing after it. It is finished first and goes into the list.
+quote order.append(2)
+paint d green
+then show x2 from d
+then move w 18,1.5
+expect 1 x2 green "2"
+
+> Then 1 is finished, then 0. The list reads 2, 1, 0.
+quote order=[2, 1]
+paint b green
+then show x1 from b
+then move w 6,1.5
+then paint a green
+then show x0 from a
+expect 3 x2+x1+x0 green
+
+> Run it as listed: 2 comes first, but it needs 1. Wrong.
+quote return order  # BUG: this is REVERSE topological order
+hide w
+paint x2 red
+set c "2 needs 1, and 1 has not run"
+expect 1 x2 red "2"
+
+> Turn the list round: 0, 1, 2. Now each task comes before all that need it.
+quote forgetting to **reverse**
+set c ""
+paint x2 green
+then move x2 18,15
+move x0 6,15
+then set c "run order: 0, 1, 2"
+set l2 "a task is finished only after all that come after it"
+expect 3 x0+x1+x2 green

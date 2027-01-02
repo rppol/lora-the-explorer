@@ -1,0 +1,75 @@
+# DARTS collapse: the skip wins by having no weights
+writer ml-z12
+page ml/model_evaluation_and_selection/automl_and_nas.md
+stage 36 34 10
+example 1 2 3 the three operations between two nodes
+h text 1.1,1.4 left "3 ways from node A to node B. bar: share of flow"
+A value 4,12 blue "A"
+B value 33,12 blue "B"
+c1 bar 19,6 w=140 blue 1/3 "conv 1" ""
+c2 bar 19,12 w=140 purple 1/3 "conv 2" ""
+sk bar 19,18 w=140 orange 1/3 "skip" ""
+d dot A orange hidden
+r text 1.1,25 left ""
+r2 text 1.1,28 left ""
+r3 text 1.1,31 left ""
+
+> Between two nodes, operations compete: two convolutions and a skip.
+quote DARTS's cell is a DAG of 7 nodes over 8 candidate operations
+set r "a skip only passes the data on"
+
+> All start with an equal share of the flow.
+quote DARTS replaces the discrete choice of one operation per edge with a softmax over all candidate operations
+set r2 "equal shares"
+
+> The skip has nothing to learn and helps at once. The convs must still learn.
+quote Both are parameter-free, so they train instantly while the convs are still warming up
+show d
+then move d 5,18
+then move d 30,18
+then move d 33,13.5
+set r2 "conv weights: still random at first"
+
+> So the skip looks better and gets a bigger share. The convs get less.
+quote early in the search they look better, their alpha grows
+hide d
+fill sk 1/2
+fill c1 1/4
+fill c2 1/4
+set r2 "rich get richer"
+
+> The gap widens with each round, until the skip takes nearly all.
+quote a rich-get-richer loop can drive a cell to nearly all skip-connects
+fill sk 7/10
+fill c1 3/20
+fill c2 3/20
+then fill sk 9/10
+fill c1 1/20
+fill c2 1/20
+
+> At the end only the strongest is kept: the skip. The net learns very little.
+quote it actually degenerated into an identity function
+dim c1+c2
+set r "kept: skip. The convs are thrown away."
+
+> Start again. One fix, set before the search starts: a penalty on the skip.
+quote or a regularizer penalizing skip dominance
+show c1+c2
+fill sk 1/3
+fill c1 1/3
+fill c2 1/3
+set r "penalty on the skip, from the first round"
+set r2 ""
+set r3 "no penalty: skip took almost all the flow"
+
+> Now the skip cannot run ahead, and the convs get time to learn.
+quote add a skip-connect regularizer
+fill sk 1/4
+fill c1 2/5
+fill c2 7/20
+set r2 "in this drawing, conv 1 takes the lead"
+
+> At the end a conv is the strongest, so a conv is kept.
+quote DARTS replaces the discrete choice of one operation per edge with a softmax over all candidate operations
+dim c2+sk
+set r "kept: conv 1. It has weights that learn."

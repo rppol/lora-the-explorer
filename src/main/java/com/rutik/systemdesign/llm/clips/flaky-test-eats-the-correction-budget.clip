@@ -1,0 +1,116 @@
+# Flaky test: an agent repairs code that was never broken
+writer llm-z9
+page llm/case_studies/design_autonomous_swe_agent.md
+stage 3.6 5.3 100
+example 0 the counts and bars start at nothing
+A robot 0.9,1.1 purple h=40 "agent"
+T server 3.4,1.1 blue h=40 "test" "fails by chance"
+code value 1,1.95 green "right code"
+r cells 2.3,2.8 grey "_ _ _ _ _" side=56 tall=34 "repair rounds"
+m bar 2.3,3.6 red w=150 0 "spent" "$0"
+g cells 2.3,4.45 grey "_ _ _" side=56 tall=34 "guard: three runs"
+t text 2.3,4.95 ""
+
+> The agent wrote code, and the code is right. It sends the code to a test.
+quote attempting to fix the agent's own code changes, which were correct
+move code 3.4,1.95
+expect 1 code green
+
+> This test fails by chance, 40% of the time. This time it says: fail.
+quote failed randomly at a rate of 40%
+send T A "fail" red
+then paint code orange
+set t "the fault is in the test, not in the code"
+
+> The agent thinks its code is wrong. It changes it: about $0.80 a round.
+quote spending about $4 (5 calls at ~$0.80)
+move code 1,1.95
+then set code "changed"
+set r[0] "fail"
+paint r[0] red
+fill m 1/5
+set m "$0.80"
+then move code 3.4,1.95
+math 0.8 * 1 = 0.8
+expect 1 r red "fail"
+
+> It runs up to its limit of 5 rounds. About $4 is gone, for nothing.
+quote ran to its 5-iteration ceiling, spending about $4
+send T A "fail" red
+then set r[1] "fail"
+paint r[1] red
+fill m 2/5
+set m "$1.60"
+then send T A "fail" red
+then set r[2] "fail"
+paint r[2] red
+fill m 3/5
+set m "$2.40"
+then send T A "fail" red
+then set r[3] "fail"
+paint r[3] red
+fill m 4/5
+set m "$3.20"
+then send T A "fail" red
+then set r[4] "fail"
+paint r[4] red
+fill m 1
+set m "$4"
+math 5 * 0.8 = 4
+math 2 * 0.8 = 1.6
+math 3 * 0.8 = 2.4
+math 4 * 0.8 = 3.2
+expect 5 r red "fail"
+
+> Start again with a guard: run the test three times before you act.
+quote The guard starts correction after at least two failures in three runs
+set r[0..4] ""
+paint r[0..4] grey
+fill m 0
+set m "$0"
+set code "right code"
+paint code green
+set t ""
+then move code 3.4,1.95
+then set g[0] "pass"
+paint g[0] green
+then set g[1] "fail"
+paint g[1] red
+then set g[2] "pass"
+paint g[2] green
+
+> One fail of three is not enough. No repair starts, and the code stays.
+quote after at least two failures in three runs
+send T A "1 of 3" green
+then move code 1,1.95
+set t "guard needs 2 fails: no repair"
+expect 1 g red "fail"
+
+> By chance 2 or 3 of 3 can fail. Then the agent still repairs, 35.2% of the time.
+quote this test would still trigger correction 35.2% of the time
+set t ""
+set g[0] "fail"
+paint g[0] red
+then send T A "2 of 3" red
+then move code 1,1.95
+then set code "changed"
+paint code orange
+set r[0] "repair"
+paint r[0] red
+fill m 1/5
+set m "$0.80"
+set t "repair starts anyway: 35.2%"
+expect 2 g red "fail"
+expect 1 r red "repair"
+
+> So the guard helps only a little: 40% to 35.2%. Also keep a list of flaky tests.
+quote Deploy the guard; also add a per-repo flakiness database
+set r[0] ""
+paint r[0] grey
+fill m 0
+set m "$0"
+set code "right code"
+paint code green
+set g[0..2] ""
+paint g[0..2] grey
+set t "no guard 40%, guard 35.2%: add a flaky list"

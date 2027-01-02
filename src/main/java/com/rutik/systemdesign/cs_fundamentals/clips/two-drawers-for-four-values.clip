@@ -1,0 +1,81 @@
+# 2 registers, 4 values: how does that fit, and when not?
+writer cs_fundamentals-z4
+page cs_fundamentals/how_code_runs_compilers_and_interpreters/how_code_runs_compilers_and_interpreters.md
+stage 36 37 10
+example 1 2 one value in slow memory
+math 3 * 4 = 12
+math 12 + 2 = 14
+h text 18,1.5 "t1=3  t2=4  t3=t1*t2  t4=t3+2"
+G gear 18,8 blue h=34
+gt text 18,11.8 "the math unit"
+rt text 18,14.5 "registers: fast"
+R cells 18,18.5 grey "_ _" side=90 tall=34
+an text 13.5,22 "rax"
+bn text 22.5,22 "rbx"
+mt text 18,25.5 "stack in memory: slow"
+S cells 18,29.5 grey "_" side=110 tall=34
+a value 3,8 orange hidden "t1=3"
+b value 33,8 purple hidden "t2=4"
+c value 18,8 green hidden "t3=12"
+d value 18,8 green hidden "t4=14"
+r text 18,33 ""
+u text 18,35.5 ""
+
+> Two registers only: rax and rbx. t1 goes into rax, t2 into rbx.
+quote With only 2 registers available (rax, rbx):
+show a+b
+move a 13.5,18.5
+move b 22.5,18.5
+expect 2 a+b
+
+> t1 and t2 are used here for the last time. So the result t3 can take rax.
+quote t3 -> rax     (t1 is dead after line 3 -- safe to reuse its register)
+move a 14,8
+move b 22,8
+then hide a+b
+show c from G
+then move c 13.5,18.5
+set r "t1 is not needed later, so t3 takes rax"
+expect 1 c green "t3=12"
+
+> t3 is used once more, then rax is free again for t4. Four values, two registers.
+quote t4 -> rax     (t3 is dead after line 4 -- safe to reuse its register)
+move c 18,8
+then hide c
+show d from G
+then move d 13.5,18.5
+set r "4 values fit in 2 registers"
+expect 1 d green "t4=14"
+
+> Start again: now t1 and t2 are needed later too, so both must stay.
+quote Three values (t1, t2, t3) all live at once, but only 2 registers exist:
+hide d
+set r "before: 4 values fitted in 2 registers"
+set h "t3=t1*t2, later code uses t1, t2, t3"
+move a 3,8
+move b 33,8
+set c "t3=12"
+move c 18,8
+then show a+b
+move a 13.5,18.5
+move b 22.5,18.5
+expect 2 a+b
+
+> t3 finds no free register. It is spilled: stored on the stack in memory.
+quote t3 -> [rbp-8]        ; SPILLED -- no free register, stored to the stack instead
+show c from G
+then move c 18,18.5
+then move c 18,29.5
+set u "spill: t3 lives in memory"
+expect 1 c green "t3=12"
+
+> Each later use of t3 has to fetch it from memory. That costs extra time.
+quote the allocator must **spill** one to the stack instead
+set d "t3=12"
+move d 18,29.5
+then show d
+then move d 18,8
+then hide d
+then set u "more live values than registers: 1 lives in slow memory"
+expect 2 a+b
+expect 1 c green "t3=12"

@@ -857,6 +857,8 @@ Fix: model registry with immutable versioned artifacts. Each model version gets 
 
 An upstream data team renamed a column in a Hive table from `user_age_bucket` to `age_bucket`. The feature pipeline had no schema validation. It silently produced a DataFrame with all-NaN values for that feature and logged no error — pandas `.merge()` on mismatched column names produces NaN fill rather than raising. The model received NaN inputs, its imputation was not designed for this pattern, and predictions became biased toward the negative class. Precision dropped 12%. The team discovered it during a quarterly model review, not a real-time alert.
 
+<!-- clip renamed-column-turns-a-feature-empty -->
+
 Fix: Great Expectations suite runs in CI on every data pipeline change. Schema contract specifies required columns, types, null rate <= 1%, and value range. Any upstream schema change that breaks the contract fails the CI pipeline before the feature pipeline is deployed.
 
 The more durable fix moves the check one hop further upstream: a formal data contract (see
@@ -867,6 +869,8 @@ before any pipeline run, rather than after 3 days of degraded production predict
 ### War Story 3: Rollback Not Tested — 2-Hour Outage During Incident
 
 A production model failed a canary: AUC regressed 4%. The runbook said "execute `scripts/rollback.py`". When the on-call engineer ran it during the incident, the script failed because it read the previous model version from an environment variable (`PREV_MODEL_VERSION`) that had been overwritten during the canary promotion step. The rollback script had never been tested end-to-end in the staging environment. The team spent 2 hours manually reconstructing the previous serving config from logs.
+
+<!-- clip rollback-reads-the-overwritten-value -->
 
 Fix: rollback drills are scheduled monthly. The CI pipeline includes a rollback dry-run step that labels a new model version `@challenger`, then immediately runs the rollback script and verifies that the serving config reverts to the pre-promotion state. Rollback is automated via the model registry: repointing the `@champion` alias at the previous version is a single API call, and because an alias is a pointer rather than a state machine, it needs no knowledge of which version was live before.
 

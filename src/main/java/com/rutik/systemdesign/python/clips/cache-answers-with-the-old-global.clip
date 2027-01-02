@@ -1,0 +1,60 @@
+# The global changed. Why is the old answer still returned?
+writer python-z4
+page python/functional_programming/functional_programming.md
+example 5 2 3 10 15 the argument, the two multipliers and the results
+stage 3.6 54 10
+C gear 2.3,4 blue h=30 "your code" ""
+K cells 2.3,19 gold "_ _" side=110 tall=32 below "lru_cache: argument -> result"
+Fn value 2.3,33 blue "value * multiplier"
+g value 2.3,43 teal "global multiplier = 2"
+o text 1.05,11 ""
+o2 text 2.3,51 ""
+
+> scale(5) is called. The cache is empty, so it passes the call on.
+quote @lru_cache(maxsize=128)
+send C K "scale(5)"
+then send K Fn "run"
+
+> The function reads the global 2 and gives 10. The cache keeps 5 -> 10.
+quote return value * _multiplier # reads global
+send g Fn "2"
+then send Fn K "10"
+then set K[0] "5 -> 10"
+then send K C "10"
+
+> Now the global is changed to 3. The cache is not told.
+quote _multiplier = 3
+set g "global multiplier = 3"
+paint g orange
+
+> scale(5) again: the cache finds 5 and answers 10. The right answer is 15.
+quote returns 10 (cached from first call), not 15
+send C K "scale(5)"
+then paint K[0] red
+then send K C "10" red
+then set o "10, not 15"
+
+> Start again with both as arguments. The key is now (5, 2).
+quote pass all dependencies as arguments
+set o ""
+set K[0] ""
+paint K[0] gold
+set g "multiplier = 2"
+paint g teal
+set Fn "value * multiplier"
+then send C K "(5, 2)"
+then send K Fn "run"
+then send Fn K "10"
+then set K[0] "(5, 2) -> 10"
+
+> With 3, the key is (5, 3). Not in the cache, so the function runs: 15.
+quote def scale(value: int, multiplier: int) -> int:
+set g "multiplier = 3"
+paint g orange
+send C K "(5, 3)"
+then send K Fn "run"
+then send Fn K "15"
+then set K[1] "(5, 3) -> 15"
+then send K C "15" green
+then set o "15: right"
+set o2 "all inputs in the key: no stale answer"

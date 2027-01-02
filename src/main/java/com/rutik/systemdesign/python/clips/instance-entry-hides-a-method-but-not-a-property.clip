@@ -1,0 +1,54 @@
+# The object holds "run" and "size". Why is only one of them used?
+writer python-z3
+page python/data_model_and_objects/data_model_and_objects.md
+example 1 2 3 the three places in their fixed order
+stage 3.6 38 10
+L gear 2.3,4 blue h=32 "look up" ""
+A cells 1.05,21 purple "size" side=70 tall=30 below "1. properties"
+B cells 2.3,21 teal "run size" side=48 tall=30 below "2. obj.__dict__"
+C cells 3.55,21 gold "run" side=70 tall=30 below "3. methods"
+o text 2.3,30 ""
+o2 text 2.3,34 ""
+
+> Python looks in three places, always in this order.
+quote walks a fixed four-step order
+set o "class property, then the object, then class method"
+
+> For obj.run it first asks for a property named run. There is none.
+quote DATA DESCRIPTOR for attr?
+set o ""
+send L A "run?"
+then send A L "no" red
+
+> Next is the object itself. It has run, so the search stops here.
+quote obj.__dict__<br/>contains attr?
+send L B[0] "run?"
+then send B[0] L "yes" green
+then paint B[0] green
+set o "obj.run: the object's value wins"
+set o2 "the method in place 3 is never reached"
+
+> For obj.size, place 1 has a property. It wins at once.
+quote property) --> DD
+set o ""
+set o2 ""
+paint B[0] teal
+send L A "size?"
+then send A L "yes" green
+then paint A green
+set o "obj.size: the property wins"
+set o2 "the value in the object is never read"
+
+> For obj.name all three say no: AttributeError.
+quote raise<br/>AttributeError
+set o ""
+set o2 ""
+paint A purple
+then send L A "name?"
+then send A L "no" red
+then send L B "name?"
+then send B L "no" red
+then send L C "name?"
+then send C L "no" red
+then set o "AttributeError"
+set o2 "the object hides a method, never a property"

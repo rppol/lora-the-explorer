@@ -372,6 +372,8 @@ hop = 10 ms between frame starts; window = 25 ms -> 15 ms (60%) overlap
 
 Every point in the middle of the signal is covered by 2-3 overlapping windows, which is why a 1-second clip yields a nominal 100 frames rather than 40 non-overlapping ones — the overlap is what lets short-lived acoustic events (a stop-consonant burst) land fully inside at least one frame.
 
+<!-- clip window-slides-and-stacks-the-spectrogram -->
+
 **Put simply.** The whole front-end is four divisions: "milliseconds become samples by multiplying by the sample rate, the hop sets how many frames per second you get, and the FFT size sets how finely you can tell two frequencies apart."
 
 Every one of these numbers is baked into the trained model. Feature-extraction parameters are model weights in disguise — change the hop from 10 ms to 12.5 ms after training and every frame index the model learned now points at the wrong moment in time.

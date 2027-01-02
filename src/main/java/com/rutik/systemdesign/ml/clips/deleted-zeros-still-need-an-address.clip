@@ -1,0 +1,71 @@
+# Unstructured pruning: each survivor needs an index
+writer ml-z12
+page ml/model_compression_and_efficiency/model_compression_and_efficiency.md
+stage 36 36 10
+example 0 4 16 20 a row of 20 weights with 4 survivors
+h text 1.1,1.4 left "20 weights"
+z cells 18,5 grey "0 _ 0 0 0 0 _ 0 0 0" side=30 tall=24
+y cells 18,8 grey "0 0 0 _ 0 0 0 0 _ 0" side=30 tall=24
+a cells z[1] blue "w" side=30 tall=24
+b cells z[6] blue "w" side=30 tall=24
+c cells y[3] blue "w" side=30 tall=24
+d cells y[8] blue "w" side=30 tall=24
+i1 cells 10,18 orange hidden "at" side=30 tall=24
+i2 cells 15,18 orange hidden "at" side=30 tall=24
+i3 cells 20,18 orange hidden "at" side=30 tall=24
+i4 cells 25,18 orange hidden "at" side=30 tall=24
+k1 cells 8,26 green hidden "w|w|w|w" side=30 tall=20
+k2 cells 13,26 green hidden "w|w|w|w" side=30 tall=20
+k3 cells 18,26 green hidden "w|w|w|w" side=30 tall=20
+k4 cells 23,26 green hidden "w|w|w|w" side=30 tall=20
+k5 cells 28,26 green hidden "w|w|w|w" side=30 tall=20
+r text 1.1,12 left ""
+r2 text 1.1,33 left ""
+r3 text 1.1,35 left ""
+
+> A layer has 20 weights. Pruning sets 16 of them, 80%, to zero.
+quote `0.8` = 80% of weights set to zero
+math 20 - 4 = 16
+math 16 / 20 = 0.8
+set r "blue: the 4 that stay"
+
+> Drop the zeros and the 4 survivors slide together: it looks 5x smaller.
+quote naive claim  : 1 / (1 - 0.80)                            =   5.00x
+hide z+y
+move a 10,15
+move b 15,15
+move c 20,15
+move d 25,15
+math 20 / 4 = 5
+then set r "4 numbers kept, out of 20"
+
+> But where did each one stand? Without its place a number is useless.
+quote a zero you deleted still costs you an address
+set r "which of the 20 places?"
+
+> So each survivor also stores an index, its place. 4 boxes become 8.
+quote INT32 indices: 5,120,000 x 4 bytes
+show i1+i2+i3+i4
+math 4 + 4 = 8
+set r "orange: the place of each number"
+
+> 20 boxes down to 8 is 2.5x smaller, not 5x.
+quote real ratio   : 102.40 / 40.96                            =   2.50x
+math 20 / 8 = 2.5
+set r "8 boxes stored: 2.5x, not 5x"
+
+> Structured pruning cuts whole filters instead. Here each column is a filter.
+quote Structured pruning (dense result):
+hide a+b+c+d+i1+i2+i3+i4
+set r ""
+show k1+k2+k3+k4+k5
+then paint k2 red
+paint k4 red
+
+> The rest is a smaller full block. No places to store: the cut counts in full.
+quote Structured pruning shrinks the file by exactly the fraction you removed.
+hide k2+k4
+then move k3 13,26
+then move k5 18,26
+set r2 "dense block: every box is a weight"
+set r3 "unstructured: 80% zeros gave only 2.5x"

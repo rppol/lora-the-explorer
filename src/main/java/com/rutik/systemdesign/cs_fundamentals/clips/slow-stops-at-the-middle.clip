@@ -1,0 +1,46 @@
+# Fast and slow pointers: how to find the middle without the length?
+writer cs_fundamentals-z7
+page cs_fundamentals/dsa_patterns/fast_and_slow_pointers.md
+stage 3.6 2.7 100
+example 1 2 3 4 5 the nodes of the two chains
+n cells 2.3,1.6 grey "1 2 3 4 _" side=52 tall=32
+f5 cells 3.4,1.6 grey "5" side=52 tall=32
+S dot 1.18,1.2 blue "slow"
+F dot 1.18,2 orange "fast"
+r text 2.3,2.5 ""
+r2 text 2.3,2.84 ""
+
+> Find the middle of a chain of unknown length. Both start at node 1.
+quote S and F both start at node 1
+expect 1 S blue
+
+> Slow makes one hop, fast makes two.
+quote F moves twice as fast
+move S 1.74,1.2
+move F 2.3,2
+
+> Again one hop and two hops. Fast is on the last node and cannot go on.
+quote while fast and fast.next
+move S 2.3,1.2
+move F 3.42,2
+then set r "5 nodes: slow is on 3, the middle"
+
+> Try a chain of four. Both start at node 1 again.
+quote for even length, this is the SECOND middle node
+set r ""
+hide f5
+set n[4] "null"
+move S 1.18,1.2
+move F 1.18,2
+
+> Slow goes to 2, fast to 3.
+quote F moves twice as fast
+move S 1.74,1.2
+move F 2.3,2
+
+> Fast hops twice off the end, slow stands on 3: the second of the two middles.
+quote for even length, this is the SECOND middle node
+move S 2.3,1.2
+move F 3.42,2
+then set r "4 nodes: slow is on 3, the 2nd middle"
+set r2 "one walk, no counting of the length"

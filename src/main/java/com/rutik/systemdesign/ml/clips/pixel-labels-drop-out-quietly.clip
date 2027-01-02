@@ -1,0 +1,84 @@
+# Why did the fine-tuned model find almost nothing?
+writer ml-z6
+page ml/computer_vision/open_vocabulary_and_vision_foundation.md
+stage 36 38 10
+example 1 2 3 4 two boards with a fault and two good ones stand for the dataset
+f1 cells 6,6 orange "x=1000" side=62 tall=22
+f2 cells 6,9.6 orange "x=1000" side=62 tall=22
+g1 cells 6,13.2 blue "empty" side=62 tall=22
+g2 cells 6,16.8 blue "empty" side=62 tall=22
+hd text 1.1,2.6 left "label files"
+K cells 18,11.4 gold "0-1?" side=44 tall=24
+ah text 32,2.6 "set aside"
+th text 32,15.8 "trainer"
+r text 1.1,22 left ""
+r2 text 1.1,24.4 left ""
+tl text 1.1,28 left "orange: board with a fault, blue: good board"
+sc text 1.1,31 left ""
+r3 text 1.1,34 left ""
+
+> Boards with a fault have a label file with a box. Good boards have an empty one.
+quote only the defect-free images with empty label files remained
+quote A held-out set of 300 boards
+expect 2 f1+f2 orange
+expect 2 g1+g2 blue
+
+> The boxes were written in pixels, as 1000 and 500. The trainer expects 0 to 1.
+quote The first export wrote pixel corners straight into the label files
+quote each normalized to
+set r "label in pixels: 1000, 500"
+set r2 "the check: any number above 1 is corrupt"
+
+> A fault board goes to the check. Number above 1: put aside, one warning line.
+quote marks any label file with a coordinate above 1 as
+move f1 K
+then paint f1 red
+paint K red
+then move f1 32,5
+then move f2 K
+then paint f2 red
+then move f2 32,8.6
+set r "warning: corrupt label, image skipped"
+expect 2 f1+f2 red
+
+> So all fault boards leave. The empty files pass the check.
+quote every image with a defect box dropped
+move g1 K
+then paint K green
+then move g1 32,18.4
+then move g2 K
+then move g2 32,22
+set r2 "the trainer gets only good boards"
+
+> The model learns from boards without faults, and scores 0.04 out of 1.
+quote The first RT-DETR run scored 0.04 mAP50 on
+set sc "score on 300 test boards (mAP50): 0.04"
+then paint K grey
+
+> Start again: centre and size, divided by the picture size: 0.498, not 1000.
+quote cx, cy = (x0 + x1) / 2 / img_w
+quote write_label(out, 0, (1000.0, 500.0, 1040.0, 520.0), img_w=2048, img_h=1536)
+math ( 1000 + 1040 ) / 2 / 2048 = 0.498
+set sc ""
+set r ""
+set r2 ""
+move f1 6,6
+move f2 6,9.6
+move g1 6,13.2
+move g2 6,16.8
+paint f1+f2 orange
+then set f1[0] "0.498"
+set f2[0] "0.498"
+then paint K green
+
+> All pass now, and the model learns what a fault is.
+quote The fix added an export-time assertion that every label value lies in 0-1
+move f1 K
+then move f1 32,18.4
+then move f2 K
+then move f2 32,22
+then move g1 K
+then move g1 32,25.6
+then move g2 K
+then move g2 32,29.2
+then set r "values 0 to 1: all 4 images are kept"

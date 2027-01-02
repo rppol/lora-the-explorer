@@ -1149,6 +1149,8 @@ A list evaluates everything eagerly and stores it, while a generator stores only
 
 `tee(it, n)` creates `n` independent iterators from a single iterable. Use it when you need to make multiple passes through a one-pass iterator (generator) without materialising it. The hidden cost: internally, `tee` buffers any elements that one copy has consumed but the other has not yet seen. If one copy races far ahead of the other, the buffer can grow to O(n) in memory — potentially as large as a materialised list. If both copies are consumed in lock-step, the buffer stays small.
 
+<!-- clip fast-copy-makes-tee-hold-the-rows -->
+
 **Q8: What is the generator-based coroutine pattern and how does it relate to `async/await`?**
 **Short:** Generator-based coroutines predate async/await, and await expr is essentially syntactic sugar for yield from expr.
 
@@ -1173,6 +1175,8 @@ No — `len()` raises `TypeError: object of type 'generator' has no len()`, beca
 **Short:** itertools.groupby only groups consecutive equal-key elements, so it silently produces wrong groups on unsorted input.
 
 `groupby(iterable, key)` yields consecutive groups — `(key_value, group_iterator)` pairs for runs of consecutive elements with the same key. The most common mistake is using it on unsorted data: `groupby` only groups consecutive equal-key elements, so `[A, B, A]` produces three groups (`A`, `B`, `A`), not two. Always sort by the key before calling `groupby`. The second common mistake is exhausting the group iterator before moving to the next key — each group iterator becomes invalid when `groupby` advances to the next key, so you must consume or materialise it immediately.
+
+<!-- clip groupby-starts-a-new-group-at-each-change -->
 
 **Q13: Why do `[lambda: i for i in range(3)]` all return `2` when called, and how do you fix it?**
 **Short:** Lambdas built in a loop share one cell and read its final value at call time, so [lambda: i for i in range(3)] all return 2.

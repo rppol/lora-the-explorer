@@ -1,0 +1,59 @@
+# rename() moves a file in one step. Why not to another disk?
+writer python-z2
+page python/file_io_and_serialization/file_io_and_serialization.md
+stage 3.6 38 10
+P gear 2.3,3.5 grey h=30 "program" ""
+A cells 1.2,15 blue "work.tmp" side=120 tall=30 below "names on disk A"
+B cells 3.4,15 grey "_" side=120 tall=30 below "names on disk B"
+D cells 1.2,24 blue "b1 b2 b3" side=40 tall=30 below "bytes on disk A"
+E cells 3.4,24 grey "_ _ _" side=40 tall=30 below "bytes on disk B"
+o text 2.3,32 ""
+o2 text 2.3,35.5 ""
+
+> A disk keeps a list of names. Each name points to the file's bytes on it.
+quote rename is only a metadata operation within one FS
+link A D
+set o "a name, and the bytes it points to"
+
+> A rename on the same disk changes only the name. No byte moves.
+quote rename is only a metadata operation within one FS
+send P A "rename"
+then set A[0] "output.csv"
+then set o "same disk: only the name changes"
+
+> Start again. Now the new place is on disk B. rename() fails: Errno 18.
+quote rename() raises OSError: [Errno 18] EXDEV
+set A[0] "work.tmp"
+set o ""
+then send P A "to B"
+then send A P "EXDEV" red
+then set o "disk B cannot point to bytes on disk A"
+
+> Path.move(), new in Python 3.14, makes the file on B and copies the bytes.
+quote Path.move() [3.14] is the native cross-device answer
+quote copies + unlinks if needed
+set o ""
+send P B "move"
+then set B[0] "output.csv"
+paint B[0] blue
+then link B E
+then send D[2] E[0] "copy"
+then set E[0] "b1"
+paint E[0] blue
+then send D[2] E[0] "copy"
+then set E[1] "b2"
+paint E[1] blue
+then send D[2] E[0] "copy"
+then set E[2] "b3"
+paint E[2] blue
+
+> Then it deletes the old file. The work grows with the size of the file.
+quote copies + unlinks if needed
+send P A "delete" red
+then unlink A D
+then set A[0] ""
+paint A[0] grey
+set D[0..2] ""
+paint D[0..2] grey
+then set o "same disk: rename, no byte moves"
+set o2 "other disk: copy the bytes, then delete"

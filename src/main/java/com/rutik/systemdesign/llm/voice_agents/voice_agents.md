@@ -54,6 +54,8 @@ Twilio, Vonage, LiveKit Cloud, Pipecat for routing phone calls through voice age
 
 OpenAI `gpt-live-1` (GA 2026-09-10, endpoint `v1/live/sessions`) splits the voice agent into two models. The talker listens and speaks at the same time, so it can backchannel and take an interruption without a turn boundary. It does not run the task itself: it delegates reasoning and tool use to a backend agent and voices the result. Two delegation modes, fixed at session creation: Responses delegation, where OpenAI runs a Responses model as the backend, and client delegation, where your application connects any model or agent harness. In both modes your application runs its own function tools, permission checks and confirmations. The talker prompt covers conversation style and when to delegate; business rules live in the backend. Backend work can keep running after the caller interrupts, so your application decides whether to finish or cancel it. Transport is WebRTC (recommended), WebSocket or SIP. Billing is $0.05 per minute of session time, billed per second, plus the backend model's tokens and tool calls.
 
+<!-- clip talker-keeps-talking-while-the-backend-works -->
+
 ---
 
 ## 5. Architecture Diagrams

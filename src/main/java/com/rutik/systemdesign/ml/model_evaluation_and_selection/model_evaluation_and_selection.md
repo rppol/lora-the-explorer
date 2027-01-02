@@ -946,6 +946,8 @@ McNemar's test compares two classifiers on a fixed held-out test set based on th
 **Short:** Selecting the best of many models by test-set score and reporting that same score is selection bias that overestimates true performance.
 If you use the test set to compare 20 models and report the best, you have introduced selection bias. The reported metric is the maximum of 20 noisy estimates rather than an unbiased estimate of the winner's true performance — it overestimates true performance by an amount proportional to the number of models compared and the noise in the estimate. Fix: use cross-validation on the training set for all model comparison decisions; reserve the test set for a single final evaluation after all decisions are made.
 
+<!-- clip best-of-twenty-on-test-flatters-itself -->
+
 **Q: How do you choose the number of folds k in k-fold cross-validation?**
 **Short:** Standard choice is k=5 or k=10, trading lower bias at higher k against higher variance, with LOO-CV for very small datasets.
 Standard choice is k=5 or k=10. Higher k (10) gives a lower-bias estimate (each validation fold is smaller, training set is larger and closer to full data size) but higher variance (more folds, each noisier). Lower k (5) is faster and still gives reasonable estimates for n > 1,000. For small n (< 200), use LOO-CV (which is exactly k = n). For very large n (> 1M), k=3 is often sufficient — the estimate variance is dominated by the model's own noise, not fold size. Time-series splits: k = number of years or quarters depending on forecast horizon.

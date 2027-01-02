@@ -450,6 +450,8 @@ attestation checking is something a consumer opts into, not an automatic install
 
 ### Index-Side: the 14-Day Upload Window
 
+<!-- clip new-wheel-slips-into-an-old-release -->
+
 A PyPI release is a version number with a set of files, and until July 2026 a maintainer could add
 files to any release at any time. That made old, widely pinned versions a target: with a stolen
 token, an attacker could upload a new wheel (say, for a platform or Python version the release

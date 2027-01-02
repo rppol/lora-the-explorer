@@ -1,0 +1,98 @@
+# Moderation: a post that is public while it waits in a queue
+writer llm-z9
+page llm/case_studies/design_ai_content_moderation.md
+stage 3.6 5 100
+example 0 the counts and bars start at nothing
+G server 0.9,0.95 blue h=36 "first check"
+P device-mobile 3.4,0.95 teal h=36 "public page"
+q cells 2,3.15 grey "_ _ _ _ _" side=56 tall=34 "queue; the robot is check 2" below
+R robot 3.7,3.15 purple h=38
+ok value 0.9,1.6 orange hidden "post"
+okc value 0.9,1.6 orange hidden "post"
+th value 0.9,1.6 red hidden "threat"
+thc value 0.9,1.6 red hidden "threat"
+v bar 2.3,3.95 red w=110 0 "views" "0"
+w text 1,4.4 "wait: 5 s"
+t text 2.3,4.8 ""
+
+> A post is unclear to the first check. It goes public, marked "under review".
+quote Borderline posts publish with a marker while
+show ok+okc
+then move ok 3.4,1.6
+set t "marked: under review"
+
+> A copy waits for check 2. The queue is short: after 5 s a bad post is gone.
+quote from a 5 s to a 14-minute
+move okc 3.21,3.15
+then move okc 3.7,3.15
+then hide okc
+then send R P "remove" red
+then hide ok
+set t ""
+
+> Big news: many posts come, and the queue fills up.
+quote During a breaking-news surge the Tier 2 queue backed up
+send G q[2] "posts" orange
+set w "wait: grows"
+then set q[1..4] "post"
+paint q[1..4] orange
+expect 4 q orange "post"
+
+> A post with a threat goes public too. Its copy goes to the end of the queue.
+quote a violent-threat post collected ~240K views before removal
+show th+thc
+then move th 3.4,1.6
+then move thc 0.81,3.15
+expect 1 th red
+
+> The queue moves slowly. Meanwhile the views of the post pile up.
+quote lag, and a violent-threat post collected ~240K views
+set q[1] ""
+paint q[1] grey
+fill v 1/4
+set v "grows"
+then move thc 1.41,3.15
+set q[2] ""
+paint q[2] grey
+fill v 1/2
+then move thc 2.01,3.15
+set q[3] ""
+paint q[3] grey
+fill v 3/4
+set w "waiting ..."
+then move thc 2.61,3.15
+> After 14 minutes the verdict removes the post. About 240K saw it.
+quote from a 5 s to a 14-minute
+quote a violent-threat post collected ~240K views before removal
+set q[4] ""
+paint q[4] grey
+move thc 3.21,3.15
+fill v 1
+set v "240K"
+set w "wait: 14 min"
+then send R P "remove" red
+then hide thc+th
+> Start again. Such a threat does not go public: it is held until the verdict.
+quote are never published under review; they hold for the
+fill v 0
+set v "0"
+set w "wait: long"
+set q[1..4] "post"
+paint q[1..4] orange
+move thc 0.81,3.15
+then show th+thc
+then move th 0.9,2.05
+set t "held at the gate, not public"
+> The queue is as long. The post waits unseen, and no view is counted.
+quote they hold for the
+set q[1] ""
+paint q[1] grey
+then move thc 1.41,3.15
+then set q[2] ""
+paint q[2] grey
+then move thc 2.01,3.15
+then set q[3] ""
+paint q[3] grey
+then move thc 2.61,3.15
+then set t "before: 240K views. held: 0 views"
+expect 1 th red

@@ -1,0 +1,68 @@
+# How does a line of sound become a picture?
+writer ml-z15
+page ml/speech_and_audio_ml/speech_and_audio_ml.md
+stage 36 34 10
+wt text 2,1.6 left "a sound, 55 ms long"
+P plot 15.75,7 w=275 h=60 x=0..55 y=0..10 tick=55 "" ""
+s curve P teal "0,5 2,7 4,3 6,8 8,2 10,6 12,4 14,7 16,3 18,6 20,4 22,6 23.5,5 24,10 25,0 26,10 26.5,5 28,3 30,7 32,4 34,6 36,2 38,7 40,3 42,6 44,4 46,7 48,3 50,6 52,4 55,5"
+k text 14.5,12.2 hidden "click"
+W cells 8.25,15 gold "window" side=125 tall=20
+c1 cells 4.4,24 grey hidden "_|_|_" side=46 tall=20
+c2 cells 9.4,24 grey hidden "_|_|_" side=46 tall=20
+c3 cells 14.4,24 grey hidden "_|_|_" side=46 tall=20
+c4 cells 19.4,24 grey hidden "_|_|_" side=46 tall=20
+n1 text 4.4,28 hidden "1"
+n2 text 9.4,28 hidden "2"
+n3 text 14.4,28 hidden "3"
+n4 text 19.4,28 hidden "4"
+ht text 23,22 left hidden "high tones"
+lt text 23,26 left hidden "low tones"
+l1 text 2,30 left ""
+l2 text 2,32.5 left "gold: the window. bright: much of a tone"
+math 30 + 25 = 55
+example 1 2 3 4 the four stops of the window
+
+> A window 25 ms wide lies on the start of the sound.
+quote window = 25 ms
+quote Frame overlap at 25 ms window / 10 ms hop
+set l1 "one window, one slice of the sound"
+
+> The sound in the window is split into low and high tones: one column.
+quote milliseconds become samples by multiplying by the sample rate
+quote how finely you can tell two frequencies apart
+show c1+n1+ht+lt
+then send W c1 "" gold
+then paint c1[2,0] gold
+paint c1[1,0] gold
+
+> It moves on by 10 ms. It still covers 15 ms of the same sound.
+quote hop = 10 ms between frame starts; window = 25 ms -> 15 ms (60%) overlap
+move W 13.25,15
+set l1 "moved 10 ms, 15 ms shared with the last one"
+then show c2+n2
+then paint c2[2,0] gold
+paint c2[0,0] gold
+
+> A third and a fourth stop add their columns beside the others.
+quote 10 ms between frame starts
+set l1 ""
+move W 18.25,15
+then show c3+n3
+paint c3[1,0] gold
+paint c3[0,0] gold
+then move W 23.25,15
+then show c4+n4
+paint c4[2,0] gold
+paint c4[1,0] gold
+
+> A click at the edge of window 1 lies whole inside windows 2 and 3.
+quote short-lived acoustic events (a stop-consonant burst) land fully inside at least one frame
+show k
+paint c1[0,0] grey
+paint c2[0,0] teal
+paint c3[0,0] teal
+set l1 "teal: the click's high tone, caught whole"
+
+> Columns side by side make the picture: time to the right, tone upward.
+quote a 1-second clip yields a nominal 100 frames rather than 40 non-overlapping ones
+set l1 "time to the right, one column each 10 ms"

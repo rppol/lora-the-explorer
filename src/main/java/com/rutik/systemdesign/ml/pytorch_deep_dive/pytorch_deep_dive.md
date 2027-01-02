@@ -1916,6 +1916,8 @@ raised nothing, and produced a model at chance accuracy. **Fix:** save
 `ddp_model.module.state_dict()`; strip the prefix when loading a legacy file; and never call
 `strict=False` without asserting on the returned `missing_keys` and `unexpected_keys`.
 
+<!-- clip prefix-makes-every-key-miss -->
+
 **Pitfall 8 — `model.half()` instead of autocast.** Someone converted a model to fp16 wholesale
 to save memory. Training produced NaNs within 200 steps. Casting the *model* runs LayerNorm's
 variance, softmax's exponentials and the loss reduction in fp16, all of which autocast

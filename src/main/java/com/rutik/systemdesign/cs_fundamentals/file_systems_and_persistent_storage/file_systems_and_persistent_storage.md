@@ -43,6 +43,8 @@ It deliberately stops at the boundary of the database. How a database builds a w
 
 **The inode is the file; the name is not.** An inode holds everything about a file except its name: type, permissions, owner, size, timestamps, link count, and the map from file offsets to device blocks. A directory is a special file whose contents are `(name, inode number)` entries. A **hard link** is a second directory entry pointing at the same inode; the link count tracks how many names point at it, and the blocks are freed only when the link count and the count of open file descriptors both reach zero. That is why you can `unlink()` a file another process still has open and the space is not reclaimed until it closes it.
 
+<!-- clip name-gone-file-still-here -->
+
 **Block maps vs extents.** The classic Unix inode (ext2/ext3) holds 12 direct block pointers, then one single-, one double- and one triple-indirect pointer. With 4 KiB blocks and 4-byte pointers, that addresses `12 + 1,024 + 1,024^2 + 1,024^3 = 1,074,791,436` blocks, exactly the "Blocks Per File, Block Maps" limit in the ext4 documentation. ext4 replaces this with **extents**: a `(logical block, length, physical block)` record. One initialized extent covers up to 32,768 blocks (128 MiB at 4 KiB), and the inode's 60-byte `i_block` area holds the first four extents directly, so a contiguous 512 MiB file needs no extra metadata block.
 
 **Crash consistency is about ordering, not speed.** A disk guarantees only that a single sector write is atomic. OSTEP's journaling chapter makes the journal commit block a single 512-byte write for exactly this reason. Everything above that is built by ordering writes and inserting flush barriers between them. The canonical journaling protocol: write the journal descriptor and changed blocks, **flush**, write the commit block, **flush**, then checkpoint the blocks to their home locations.
@@ -682,6 +684,8 @@ os.rename("config.json.tmp", "config.json")
 # FIX: fsync the data, replace atomically, fsync the directory (atomic_replace, Section 6).
 atomic_replace("config.json", new_config.encode())
 ```
+
+<!-- clip new-name-before-the-new-text -->
 
 ### Pitfall 3: forgetting the directory fsync on create
 

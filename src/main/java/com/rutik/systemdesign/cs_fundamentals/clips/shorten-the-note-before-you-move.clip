@@ -1,0 +1,88 @@
+# Moving a server to a new IP: why lower the DNS TTL a day before?
+writer cs_fundamentals-z5
+page cs_fundamentals/networking_fundamentals/networking_fundamentals.md
+stage 36 36 10
+example 34 35 last part of the two addresses on the page
+dt text 7,2.5 "your DNS"
+D value 7,6 purple ".34, TTL 24 h"
+rt text 28,2.5 "a resolver's copy"
+R value 28,6 gold ".34, 24 h"
+U user 28,17 blue h=30
+ut text 28,20.5 "a user"
+o server 6,26 teal h=34
+ot text 6,30 "old .34"
+n server 18,26 teal h=34
+nt text 18,30 "new .35"
+j dot 28,17 blue hidden
+j2 dot 28,6 blue hidden
+q value 7,6 purple hidden "answer"
+k bar 14,11 gold hidden w=100 "waited" "24 h"
+s text 18,33 ""
+u text 18,35.2 ""
+
+> A resolver keeps a copy of your address for as long as its TTL says: 24 h.
+quote # DNS record BEFORE deploy: A 93.184.216.34 TTL=86400 (24 hours)
+show q from D
+then move q 28,6
+then hide q
+expect 1 R gold
+
+> Move to .35 and change DNS at once. The resolver does not ask again.
+quote because their resolvers cached the old answer
+set D ".35, TTL 24 h"
+set s "DNS changed, the copy did not"
+
+> So users still go to the old server, for up to 24 h.
+quote most clients are still hitting 93.184.216.34 for up to 24 hours
+show j from R
+then move j 28,17
+then move j 6,26
+then paint o red
+set s "up to 24 h of users on the old server"
+expect 1 o red
+
+> Start again. First change only the TTL to 60 s. The address stays .34.
+quote Step 1: 24+ hours before deploy, lower TTL to 60 s
+hide j
+paint o teal
+set s "before: a 24 h copy sent users to .34"
+set D ".34, TTL 60 s"
+
+> Wait 24 h. The old copy runs out, and the new copy carries the short TTL.
+quote Wait > 24 h for all caches to refresh and pick up the new TTL
+show k
+then fill k 1/2
+then fill k 1
+then dim R
+then set q ".34"
+show q
+move q 7,6
+then move q 28,6
+then hide q
+show R
+then set R ".34, 60 s"
+expect 1 R gold ".34, 60 s"
+
+> Only now move to .35. The copy ends within 60 s, and the resolver asks again.
+quote Maximum propagation delay: 60 seconds (the current TTL)
+hide k
+set D ".35, TTL 60 s"
+then dim R
+set q ".35"
+then show q
+move q 7,6
+then move q 28,6
+then hide q
+show R
+then set R ".35, 60 s"
+expect 1 R gold ".35, 60 s"
+
+> Users follow within 60 s. When all is stable, set the TTL back to 24 h.
+quote After deploy is stable, raise TTL back to 86400 for caching benefits
+show j2
+then move j2 28,17
+then move j2 18,26
+then paint n green
+then set D ".35, TTL 24 h"
+set u "shorten 24 h before, move, then raise again"
+expect 1 n green

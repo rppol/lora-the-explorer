@@ -1,0 +1,99 @@
+# __shfl_up_sync: a running sum across a warp
+writer cuda-z6
+page cuda/warp_level_primitives_and_cooperative_groups/warp_level_primitives_and_cooperative_groups.md
+stage 3.6 4.8 100
+example 0 1 2 3 4 5 6 lane numbers and running sums, 6 lanes drawn
+h text 2.55,0.65 "lanes 0 to 5"
+a cells 2.55,1.15 blue "1 1 1 1 1 1" side=34 tall=30
+z cells 2.55,2.55 grey "_ _ _ _ _ _" side=30 tall=30
+ta text 0.6,1.15 left "before"
+tz text 0.6,2.55 left "after"
+m text 3.45,2.95 "lane 5"
+s text 2.3,4.15 ""
+r text 2.3,4.5 ""
+
+> Each lane holds a 1. Each shall end with the sum of itself and all before it.
+quote Every lane starts with `val = 1`
+expect 6 a blue
+
+> Round 1: each lane adds the value 1 place to its left. Lane 0 stays.
+quote value sitting `offset` lanes behind it
+send a[0] z[1] "" teal
+send a[1] z[2] "" teal
+send a[2] z[3] "" teal
+send a[3] z[4] "" teal
+send a[4] z[5] "" teal
+then set z[0] "1"
+set z[1] "2"
+set z[2] "2"
+set z[3] "2"
+set z[4] "2"
+set z[5] "2"
+paint z blue
+set s "lane 5 has 2"
+
+> Round 2 reaches 2 places to the left. Lanes 0 and 1 keep their value.
+quote they must keep their current value
+set s ""
+set a[0] "1"
+set z[0] ""
+set a[1] "2"
+set z[1] ""
+set a[2] "2"
+set z[2] ""
+set a[3] "2"
+set z[3] ""
+set a[4] "2"
+set z[4] ""
+set a[5] "2"
+set z[5] ""
+paint z grey
+then send a[0] z[2] "" teal
+send a[1] z[3] "" teal
+send a[2] z[4] "" teal
+send a[3] z[5] "" teal
+then set z[0] "1"
+set z[1] "2"
+set z[2] "3"
+set z[3] "4"
+set z[4] "4"
+set z[5] "4"
+paint z blue
+set s "lane 5 has 4"
+
+> Round 3 reaches 4 places. Now every lane has the sum up to itself.
+quote after five doublings, lane `i` has absorbed
+set s ""
+set a[0] "1"
+set z[0] ""
+set a[1] "2"
+set z[1] ""
+set a[2] "3"
+set z[2] ""
+set a[3] "4"
+set z[3] ""
+set a[4] "4"
+set z[4] ""
+set a[5] "4"
+set z[5] ""
+paint z grey
+then send a[0] z[4] "" teal
+send a[1] z[5] "" teal
+then set z[0] "1"
+set z[1] "2"
+set z[2] "3"
+set z[3] "4"
+set z[4] "5"
+set z[5] "6"
+paint z green
+set s "lane 5 has 6: itself and the 5 before it"
+expect 6 z green
+
+> A warp of 32 runs 2 more rounds, 8 and 16 places. Lane 5 has nobody so far.
+quote guard false, val stays          =  6
+math 16 + 8 = 24
+set s "lane 5 stays at 6"
+
+> Lane 31 needs all 5 rounds: its sum grows 2, 4, 8, 16, 32.
+quote same trace at lane 31: 2 -> 4 -> 8 -> 16 -> 32
+set r "lane 31's sum: 2, 4, 8, 16, 32"

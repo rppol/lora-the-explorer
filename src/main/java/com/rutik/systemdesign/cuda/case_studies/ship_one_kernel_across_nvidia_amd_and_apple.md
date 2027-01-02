@@ -888,6 +888,8 @@ On a ROCm build, `torch.cuda.synchronize()` and the `"cuda"` device string work 
 
 **FP16 squares on outlier activations.** The §4.2 BROKEN Triton kernel passed every test built from `torch.randn`. The first real checkpoint had residual-stream channels above 300 in a few layers; 300 squared overflows FP16, the row's mean square became infinite, and the row output became zero. Impact: the affected layers zeroed one token's hidden state per occurrence and generation degraded on long prompts (illustrative). The contract's `outliers` and `sum_overflow` vectors now exist so that no backend can pass without upcasting.
 
+<!-- clip square-overflows-to-a-zero-row -->
+
 **Golden outputs that disagreed by one ulp.** The Apple backend normalized FP32 `h`; the first C++ backend normalized the FP16-rounded `h`. Both were within tolerance of the reference, but a downstream team had built bit-exact golden-output tests on the NVIDIA backend, and the Apple backend failed 100% of them. Impact: a week of investigation into a "Metal precision bug" that did not exist. The fix was a contract clause (FP32 `h`) and a rule that cross-vendor tests use tolerances, never golden bits.
 
 **`num_warps` copied from H100 to MI300X.** An autotuned `num_warps=16` from the H100 was reused on the MI300X: 512 threads on NVIDIA, 1,024 on CDNA. At D = 4096 each thread on CDNA held only 4 values, the reduction tree got deeper, and the kernel reached 61% of the copy baseline instead of 85% (illustrative). The tuning table keyed by backend and device fixed it.

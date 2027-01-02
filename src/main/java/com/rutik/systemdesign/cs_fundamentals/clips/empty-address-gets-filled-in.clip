@@ -1,0 +1,74 @@
+# The compiler does not know where add is. Who fills in the address?
+writer cs_fundamentals-z5
+page cs_fundamentals/how_code_runs_compilers_and_interpreters/how_code_runs_compilers_and_interpreters.md
+stage 36 36 10
+example 0 1040 an example address
+example 2 3 1 two object files
+P cells 18,26 grey "_ _" side=150 tall=34
+mt text 9,2.5 "main.o"
+lt text 27,2.5 "mathutils.o"
+m value 9,6 blue "call ?????"
+n value 9,9.5 orange "fill in: add"
+a value 27,6 purple "code of add"
+L gear 18,16 teal h=34
+lg text 18,19.5 "linker"
+pt text 18,30 "the program file"
+j dot 10.5,23 gold hidden
+r text 18,32.6 ""
+u text 18,35 ""
+
+> main.c is compiled alone. Its call to add has an empty address and a note.
+quote emit a `call` instruction with a placeholder target
+paint m blue
+expect 1 m blue
+
+> mathutils.c is compiled alone too. It holds the code of add.
+quote the individual compilations still succeeded
+paint a purple
+expect 1 a purple "code of add"
+
+> The linker takes both pieces and lays them one behind the other in one file.
+quote it merges every object file's sections
+move m 10.5,26
+then move a 25.5,26
+
+> Only now does add have a place in the file: here 0x1040.
+quote once you know where symbol X finally lives in the output
+set P[1] ""
+show n
+then set a "add 0x1040"
+set r "add lies at 0x1040"
+
+> The linker reads the note and writes where add is into the hole.
+quote patch in its address
+show n
+move n 18,11.5
+then move n 10.5,26
+then hide n
+then set m "call 0x1040"
+set r "the hole is filled"
+expect 1 m blue "call 0x1040"
+
+> The program runs: the call jumps to add, and add(2, 3) returns 5.
+quote printf("%d\n", add(2, 3));
+math 2 + 3 = 5
+show j
+move j 25.5,23
+then move j 10.5,23
+then set u "prints 5"
+
+> Go back and leave mathutils.o out. Nobody has add, and the link fails.
+quote undefined reference to `add'
+hide j
+set u ""
+set r ""
+set m "call ?????"
+move m 10.5,26
+hide a
+dim lt
+show n
+move n 18,11.5
+then paint n red
+then paint m red
+set r "linker error: undefined reference to add"
+expect 1 m red "call ?????"

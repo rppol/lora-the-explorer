@@ -1,0 +1,73 @@
+# Forward-backward: how sure is the tag of one word?
+writer ml-z13
+page ml/natural_language_processing/sequence_labeling_and_crf.md
+stage 36 30 10
+example 0.75 0.2044 0.0456 shares of the page example
+example 1 2 3 three words and three tags, one column of the page example
+example 100 45 3 55 33 bar lengths from exp of the alpha and beta values of the page, scaled to the largest
+lead text 1.1,1.7 left "we ask about the tag of word 2"
+a cells 5,5 grey "word_1" side=70 tall=24
+W cells 18,5 grey "word_2" side=70 tall=24
+c cells 31,5 grey "word_3" side=70 tall=24
+hp text 8,10 left "past"
+hf text 18.5,10 left "future"
+hg text 28,10 left "share"
+t0 text 1.1,13.6 left "O"
+t1 text 1.1,17.6 left "B-PER"
+t2 text 1.1,21.6 left "I-PER"
+p0 bar 11,13.6 blue hidden w=76 0 "" ""
+p1 bar 11,17.6 blue hidden w=76 0 "" ""
+p2 bar 11,21.6 blue hidden w=76 0 "" ""
+f0 bar 21,13.6 purple hidden w=76 0 "" ""
+f1 bar 21,17.6 purple hidden w=76 0 "" ""
+f2 bar 21,21.6 purple hidden w=76 0 "" ""
+g0 cells 31,13.6 grey hidden "_" side=68 tall=22
+g1 cells 31,17.6 grey hidden "_" side=68 tall=22
+g2 cells 31,21.6 grey hidden "_" side=68 tall=22
+info text 1.1,26 left ""
+info2 text 1.1,28.4 left ""
+
+> A model tags each word. How sure is it about word 2? It may be one of 3 tags.
+quote this position is `O` with 75% posterior
+paint W[0] gold
+expect 1 W gold
+
+> A wave from the start reaches word 2. It tells how well each tag fits the past.
+quote Log-mass of all paths from the start that arrive at tag `s` at position `t`
+send a[0] W[0] "" blue
+then show p0+p1+p2
+then fill p0 1
+fill p1 0.45
+fill p2 0.033
+
+> A wave from the end reaches it too: how well each tag fits what comes after.
+quote Log-mass of all paths that continue from tag `s` at `t` to the end of the sentence
+send c[0] W[0] "" purple
+then show f0+f1+f2
+then fill f0 0.55
+fill f1 0.33
+fill f2 1
+
+> I-PER has the longest future bar, but almost no past.
+quote `I-PER` has the *best* future
+paint t2 gold
+
+> Past and future are multiplied for each tag, then shared out to 100%.
+quote `gamma = (alpha x beta) / P(obs)`
+quote this position is `O` with 75% posterior
+quote log_likelihood = logsumexp(-4.2, -5.5, -7.0) = -3.9123
+paint t2 grey
+show g0 from f0
+show g1 from f1
+show g2 from f2
+then set g0[0] "0.75"
+set g1[0] "0.2044"
+set g2[0] "0.0456"
+
+> So word 2 is O, with 75%. Neither wave alone could say how sure that is.
+quote Neither pass alone is a confidence score
+quote this position is `O` with 75% posterior
+paint g0[0] green
+set info "green: O, the most likely tag, 75%"
+set info2 "I-PER: best future, but only 0.0456"
+expect 1 g0+g1+g2 green

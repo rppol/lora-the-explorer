@@ -1,0 +1,53 @@
+# One of two equal jobs must stop. Which one?
+writer mlops-z6
+page mlops/gpu_cluster_scheduling_and_quotas/gpu_cluster_scheduling_and_quotas.md
+example 650 the right end of the loss scale in GPU-hours
+example 59 5 minutes since the last save of the two jobs
+stage 3.6 4.4 100
+S gear 2.3,1.0 purple h=32 "scheduler" ""
+A server 1.0,1.0 blue h=32 "job A" ""
+B server 3.6,1.0 teal h=32 "job B" ""
+a bar 2.25,2.3 red w=150 0 "A would lose" ""
+b bar 2.25,2.7 red w=150 0 "B would lose" ""
+s text 2.3,3.4 ""
+s2 text 2.3,3.85 ""
+
+> Two 512-GPU jobs save now and then. A stop loses unsaved work plus a restart.
+quote when a 512-GPU job is preempted
+quote with a 10-minute restart
+fill a 589/650
+fill b 128/650
+then set a "589 GPU-h"
+set b "128 GPU-h"
+set s "A saved 59 min ago, B 5. Restart: 10 min"
+
+> An urgent job needs one of them. A rule by rank and start time takes A.
+quote Kueue picks victims by
+quote priority and admission time, not checkpoint age
+send S A "stop" red
+then fail A
+then set s "lost: 589 GPU-hours"
+
+> Go back. The other rule reads how old each last save is.
+quote read checkpoint age before choosing a victim
+heal A
+set s ""
+send A S "59 min ago" blue
+send B S "5 min ago" teal
+
+> B has just saved, so stopping B loses the least.
+quote The same eviction costs 128
+quote or 589 GPU-hours depending only on when it happens
+send S B "stop" red
+then paint B gold
+then set s "lost: 128 GPU-hours"
+
+> A runs on and saves. Later B starts again from its save.
+quote Second, read checkpoint age before choosing a victim.
+paint A green
+fill a 0
+then set a "saved"
+then paint B teal
+fill b 0
+then set b "resumed"
+set s2 "by rank alone: 589 lost"

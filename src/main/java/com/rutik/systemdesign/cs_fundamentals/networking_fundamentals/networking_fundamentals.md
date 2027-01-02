@@ -1065,6 +1065,8 @@ def fixed_client(host: str, port: int, n_requests: int) -> None:
 # Step 4: After deploy is stable, raise TTL back to 86400 for caching benefits
 ```
 
+<!-- clip shorten-the-note-before-you-move -->
+
 ---
 
 ## 11. Technologies & Tools
@@ -1100,6 +1102,8 @@ You'll get a partial read. TCP is a byte stream; the OS splits data across segme
 **Q: Why does TIME_WAIT exist, and why can it cause problems in production?**
 **Short:** TIME_WAIT holds a closed socket for 60s so delayed duplicate packets can't corrupt a new connection reusing the same 5-tuple, but it can exhaust ephemeral ports under heavy churn.
 TIME_WAIT ensures delayed duplicates from the closed connection don't corrupt a new connection reusing the same 5-tuple. Linux holds it for a hardcoded 60 s (`TCP_TIMEWAIT_LEN`, not a sysctl). Problem: a service making many short-lived outbound connections exhausts the ~28,000 ephemeral port range. Fixes: connection pooling or HTTP keep-alive first, then a wider `net.ipv4.ip_local_port_range`, or `net.ipv4.tcp_tw_reuse=1`, which lets a new outgoing connection take a port that has been in TIME_WAIT for a second (the default, 2, does this for loopback only). `SO_REUSEADDR` solves another problem: it lets a restarted server bind its listening port while old connections are in TIME_WAIT.
+
+<!-- clip old-packet-in-a-new-call -->
 
 **Q: Why is TCP's 3-way handshake called 1.5 RTTs when it delays the client by only 1 RTT?**
 **Short:** Its three segments take 1.5 RTTs to cross the network, but the client can send data with the third one, so it waits 1 RTT to send and 2 RTTs for the first response byte.

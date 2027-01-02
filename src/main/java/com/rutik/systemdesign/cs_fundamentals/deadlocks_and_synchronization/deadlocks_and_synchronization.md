@@ -660,6 +660,8 @@ def fixed_operation():
 # See ReadWriteLock implementation in §6 — writer_waiting counter blocks new readers.
 ```
 
+<!-- clip readers-never-leave-a-gap -->
+
 ### Pitfall 5 — Forgetting to release on all code paths in complex locking logic
 
 ```python

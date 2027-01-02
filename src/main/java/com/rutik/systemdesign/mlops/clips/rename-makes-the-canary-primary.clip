@@ -1,0 +1,64 @@
+# KServe canary: promote by renaming, with no restart
+writer mlops-z8
+page mlops/model_serving_platforms/kserve_deep_dive.md
+stage 3 10 40
+r server 2,1.25 purple h=34 "route" ""
+main value 1.125,6.125 gold "main: v41"
+can value 2.875,7.05 orange "canary: v42"
+o0 pod 0.75,4.75 blue h=30 "" ""
+o1 pod 1.125,4.75 blue h=30 "" ""
+o2 pod 1.5,4.75 blue h=30 "" ""
+n0 pod 2.5,4.75 orange h=30 "" ""
+n1 pod 2.875,4.75 orange h=30 "" ""
+n2 pod 3.25,4.75 orange h=30 "" ""
+b1 bar 2,8.125 blue w=190 0.9 "v41" "90%"
+b2 bar 2,9.125 orange w=190 0.1 "v42" "10%"
+m text 2,10.125 ""
+
+> Version v41 serves on 3 pods. A canary, v42, runs beside it with 10% of calls.
+quote minReplicas: 3
+quote trafficPercent: 10
+example 3 pods chosen for the canary too
+math 100 - 10 = 90
+send r o1 "90%" blue
+send r n1 "10%" orange
+
+> v42 behaves well, so its share is raised step by step.
+quote Canary --> Canary: raise percent
+example 50 one middle step of the rise
+send r o1 "50%" blue
+send r n1 "50%" orange
+fill b1 0.5
+fill b2 0.5
+then set b1 "50%"
+set b2 "50%"
+
+> To finish, the main entry takes the canary's name: predictor.name: v42.
+quote Promotion without a restart works by renaming the predictor to the canary's name
+send r o1 "50%" blue
+send r n1 "50%" orange
+move main 2.875,6.125
+then set main "main: v42"
+
+> The running v42 Deployment becomes the main one. Its pods are not restarted.
+quote so the existing canary Deployment becomes the primary
+example 0 100 all calls on one side
+send r n1 "all" green
+fill b1 0
+fill b2 1
+then set b1 "0%"
+set b2 "100%"
+expect 3 n0+n1+n2 orange
+
+> Then the canary entry is deleted.
+quote then deleting the canary entry
+hide can
+send r n1 "all" green
+
+> The v41 pods go away. v42 serves all calls, and it never loaded twice.
+quote set predictor.name: v42 with v42's model and delete the canary entry
+hide o0+o1+o2
+send r n1 "all" green
+set m "promoted with no restart"
+paint m green
+expect 3 n0+n1+n2 orange

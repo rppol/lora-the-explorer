@@ -1,0 +1,66 @@
+# Legal AI: the case is real but does not say that
+writer llm-z10
+page llm/case_studies/design_legal_ai_platform.md
+stage 3.6 5 100
+example 0.91 0.40 scores of two made up sentences
+A robot 0.9,1 purple h=34 "AI"
+D server 2.3,1 teal h=34 "law database"
+N server 2,2.75 blue h=34 "support check"
+L user 3.4,4.4 green h=34 "lawyer"
+a value 0.9,1.75 orange hidden "claim A"
+b value 1.8,1.75 orange hidden "claim B"
+c value 2.7,1.75 orange hidden "claim C"
+ta value 0.9,3.7 teal hidden "case A"
+tb value 2,3.7 teal hidden "case B"
+sa text 0.9,4.1 ""
+sb text 2.9,3.5 ""
+t text 2.3,4.9 ""
+
+> An AI writes three claims, each with a court case as proof.
+quote Every factual claim in a legal AI response must be verifiable
+show a+b+c from A
+
+> One check asks the database: does the case exist?
+quote does the cited case/statute actually exist?
+quote statute/case reference does not exist in LexisNexis/Westlaw
+send a+b+c D
+
+> The database answers: A and B exist. C's case does not: it was made up.
+quote statute/case reference does not exist in LexisNexis/Westlaw
+send D a+b "yes" green
+send D c "no" red
+then paint c red
+set t "C: made up (hallucinated)"
+
+> C drops out. If this were the only check, A and B would reach the lawyer.
+quote NLI entailment >= 0.85 AND external API confirms source exists
+move c 3.1,2.4
+set t "A and B: the cases are real"
+
+> The other check reads the case text and scores: does it support the claim?
+quote does the cited source text actually support this claim?
+set t ""
+show ta+tb from D
+then move a 2,2.2
+then move a 0.9,3.25
+then move b 2,2.2
+then move b 2,3.25
+
+> A scores 0.91 and passes. B scores 0.40: a real case that says something else.
+quote NLI_ENTAILMENT_THRESHOLD = 0.85
+quote entailment < 0.70 when the source exists
+set sa "0.91"
+paint a green
+then set sb "0.40"
+paint b red
+
+> B is marked unverified. Only A goes to the lawyer as verified.
+quote UNVERIFIED = "unverified"
+set sb "unverified"
+set sa ""
+then move a 0.9,4.05
+move ta 0.9,4.45
+then move a 2.6,4.05
+move ta 2.6,4.45
+then set t "0.85 needed: A 0.91 passes, B 0.40 does not"
+paint t green

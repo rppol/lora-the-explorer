@@ -1,0 +1,87 @@
+# Rate limiter: why does a clock set back stop the refill?
+writer java-z2
+page java/case_studies/design_rate_limiter_java.md
+stage 36 43 10
+example 1 2 3 the tokens of a small bucket in this example
+wt text 2,2 left "wall clock, later to the right"
+base text 18,8 "|........|........|........|"
+last value 8,5 gold "last"
+now value 8,11 blue "now"
+bt text 2,17 left "bucket"
+K cells 18,20.5 grey "t ... ..." side=52 tall=36
+u users 31,28 blue h=28
+ut text 31,31.5 "requests"
+r text 2,27 left ""
+t1 text 2,34.5 left ""
+t2 text 2,37 left ""
+t3 text 2,39.5 left ""
+paint K[0] green
+
+> The limiter notes the last refill time. As the clock moves on, tokens come.
+quote elapsed = now - last;
+move now 18,11
+then move last 18,5
+set K[1] "t"
+paint K[1] green
+then move now 23,11
+then move last 23,5
+set K[2] "t"
+paint K[2] green
+expect 3 K green "t"
+
+> A time server now sets the clock back by 1.2 s.
+quote A 1.2-second NTP step-back leaves lastRefillMillis 1.2s in the "future".
+move now 11,11
+then set t1 "clock set back 1.2 s: now is before last"
+paint now red
+
+> Requests still take the tokens that are left.
+quote and a request that finds the bucket empty then is wrongly rejected
+send u K "take"
+then set K[2] "..."
+paint K[2] grey
+then send u K "take"
+then set K[1] "..."
+paint K[1] grey
+then send u K "take"
+then set K[0] "..."
+paint K[0] grey
+
+> now - last is below zero, so no token is added. A request is turned away.
+quote if (elapsed <= 0) return;
+move now 15,11
+then send u K "take?"
+then send K u "no" red
+set r "now - last < 0: no refill"
+
+> Only when the clock passes the last mark do tokens come again.
+quote Every refill() call computes elapsed <= 0 and returns immediately until
+move now 28,11
+then paint now blue
+set r ""
+set t1 ""
+then set K[0] "t"
+paint K[0] green
+move last 28,5
+
+> Start again with nanoTime(), a clock that a time server cannot set back.
+quote unaffected by NTP steps
+set t1 ""
+set K[0..2] "t"
+paint K[0..2] green
+move now 14,11
+move last 14,5
+set wt "nanoTime(), later to the right"
+
+> It only moves forward, so each look finds time passed and the refill goes on.
+quote elapsed = now - last;                // always >= 0 in practice
+send u K "take"
+then set K[2] "..."
+paint K[2] grey
+then move now 22,11
+then move last 22,5
+set K[2] "t"
+paint K[2] green
+set t2 "wall clock: refill stopped for 1.2 s"
+set t3 "nanoTime: refill never stops"
+expect 3 K green "t"

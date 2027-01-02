@@ -1,0 +1,117 @@
+# Why is the better ranking model only shown 50 of the products?
+writer ml-z5
+page ml/case_studies/design_search_ranking.md
+stage 36 43 10
+example 0.3 0.4 0.9 1 2 3 4 made-up scores and ranks, 4 dots stand for the top 500
+example 0 no run yet
+example 1000000 a shop with one million products
+m1 brain 3.5,4 blue h=30
+m1l text 3.5,7 "model 1"
+pA cells 11,4 grey "A" side=30 tall=22
+pB cells 17,4 grey "B" side=30 tall=22
+pC cells 23,4 grey "C" side=30 tall=22
+pD cells 29,4 grey "D" side=30 tall=22
+A cells 4,19 blue hidden "A" side=22 tall=20
+B cells 18,10.5 blue hidden "B" side=22 tall=20
+C cells 23,17 blue hidden "C" side=22 tall=20
+D cells 31,12 blue hidden "D" side=22 tall=20
+Q cells 31,4 gold hidden "?" side=26 tall=22
+q cells 11,15 gold hidden "?" side=22 tall=20
+note text 9,2 left ""
+oa cells 9.2,24 grey hidden "A" side=34 tall=22
+ob cells 13,24 grey hidden "B" side=34 tall=22
+oc cells 16.8,24 grey hidden "C" side=34 tall=22
+od cells 20.6,24 grey hidden "D" side=34 tall=22
+tl text 1.1,24 left ""
+sa cells 9.2,27.3 grey hidden "0.4" side=34 tall=22
+sb cells 13,27.3 grey hidden "0.3" side=34 tall=22
+sc cells 16.8,27.3 grey hidden "0.9" side=34 tall=22
+K cells 23,24 gold hidden "top-50" side=50 tall=22
+m2 brain 31,35 purple hidden h=30
+m2l text 31,38 hidden "model 2"
+pair cells 9.2,35 gold hidden "?+A" side=44 tall=22
+r text 1.1,40 left ""
+r2 text 1.1,42 left ""
+
+> Model 1 reads each product alone, at night, and turns it into a point on a map.
+quote This enables precomputing document embeddings offline
+move pA m1
+then show A from m1
+hide pA
+then move pB m1
+then show B from m1
+hide pB
+then move pC m1
+then show C from m1
+hide pC
+then move pD m1
+then show D from m1
+hide pD
+expect 4 A+B+C+D blue
+
+> A question comes. It becomes a point too, and the nearest 500 are there at once.
+quote Output: top-500 candidate products (deduplicated)
+show Q
+then move Q m1
+then show q from m1
+hide Q
+then link q A plain
+link q B plain
+link q C plain
+link q D plain
+set note "these 4 dots stand for the top 500"
+
+> Model 1 never saw the question and a product together, so the order is rough.
+quote A bi-encoder independently encodes the query and document into separate embedding vectors
+set tl "order:"
+show oa from A
+show ob from B
+show oc from C
+show od from D
+then set r "ordered by distance only: A, B, C, D"
+
+> A better model needs one run per product, too slow for all. Only 50 pass.
+quote every (query, document) pair needs its own forward pass
+quote Applied to top-50 candidates when:
+set r "all 1,000,000 products: 1,000,000 runs"
+show m2+m2l
+then move od 29,24
+then show K
+then paint od red
+then dim od
+set r2 "A, B, C stand for the first 50. D: no run"
+
+> Model 2 reads the question and one product as one text. Each pair takes a run.
+quote A cross-encoder takes the concatenation of query and document tokens as a single input
+set r2 ""
+set r "runs of model 2: 0"
+then show pair
+then move pair m2
+then hide pair
+then show sa from m2
+set r "runs of model 2: 1"
+then set pair[0] "?+B"
+move pair 13,35
+then show pair
+then move pair m2
+then hide pair
+then show sb from m2
+set r "runs of model 2: 2"
+then set pair[0] "?+C"
+move pair 16.8,35
+then show pair
+then move pair m2
+then hide pair
+then show sc from m2
+set r "runs of model 2: 3"
+
+> They come back in a new order. The good product C rises to the top.
+quote Cross-encoders score meaningfully higher NDCG but are orders of magnitude slower
+set tl "new:"
+then move oc 9.2,24
+move sc 9.2,27.3
+move oa 13,24
+move sa 13,27.3
+move ob 16.8,24
+move sb 16.8,27.3
+then set r "model 1 finds 500 fast, model 2 reorders 50"

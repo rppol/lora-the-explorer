@@ -1,0 +1,56 @@
+# Why did the test group not show any change?
+writer mlops-z4
+page mlops/case_studies/design_an_embedding_model_migration.md
+example 1 2 the old index and the new index
+stage 3.6 4.4 100
+U user 0.95,2.0 blue h=34 "test group" ""
+C cells 2.8,2.0 gold "_" side=116 tall=34 below "answer cache"
+c text 2.8,2.0 "empty"
+O server 3.5,1.0 blue h=32 "old index" ""
+N server 3.5,3.3 green h=32 "new index" ""
+s text 2.3,4.0 ""
+s2 text 2.3,4.3 ""
+
+> Answers are cached under the question text. The old index wrote this one.
+quote The answer cache was keyed on normalized query text.
+send U C "question A" blue
+then send C O "ask" blue
+then send O C "old answer" blue
+then set c "A: old answer"
+
+> Now this group is switched to the new index.
+quote For the first 2 days of wave 1
+set U "test group"
+name U "switched"
+paint N gold
+then paint N green
+
+> It asks A again. The cache knows the text and gives the old answer.
+quote 22% of queries from cut-over tenants were served from cached v1 answers
+send U C "question A" blue
+then send C U "old answer" gold
+set s "the new index is never asked"
+
+> Question B is not cached, so it does reach the new index.
+quote were served from cached v1 answers
+set s ""
+send U C "question B" blue
+then send C N "ask" green
+then send N U "new answer" green
+
+> So the group's score mixes old and new answers, and the difference fades.
+quote which diluted the canary signal to near zero
+set s "22% of this group's questions: old answers"
+
+> Start again. One fix: the key is the text plus the name of the index.
+quote Adding the space id to the key (§4.6) restored a
+set s ""
+set c "A + old: answer"
+
+> Now "A + new" does not match, so the new index answers. The test sees it.
+quote Adding the space id to the key
+send U C "A + new" blue
+then send C N "no match" purple
+then send N U "new answer" green
+set s "index name in the key: the test is clean"
+set s2 "text only: old answers hid the change"

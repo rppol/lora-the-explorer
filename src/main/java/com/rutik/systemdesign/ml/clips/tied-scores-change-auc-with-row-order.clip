@@ -1,0 +1,83 @@
+# AUC with tied scores must not depend on row order
+writer ml-z11
+page ml/ml_interview_patterns/ml_interview_formats_and_rounds.md
+stage 36 34 10
+example 1 2 3 the running counts of bad rows in the walk
+h text 1.1,1.4 left "4 rows, every score is 0.5"
+g1 value 6,6 green "good"
+b1 value 14,6 red "bad"
+g2 value 22,6 green "good"
+b2 value 30,6 red "bad"
+m mark g1 orange hidden "here"
+n text 1.1,14 left ""
+s text 1.1,17 left ""
+p1 cells 7,23 grey hidden "0.5" side=44 tall=24
+p2 cells 14.5,23 grey hidden "0.5" side=44 tall=24
+p3 cells 22,23 grey hidden "0.5" side=44 tall=24
+p4 cells 29.5,23 grey hidden "0.5" side=44 tall=24
+pl text 18,26.6 hidden "4 pairs of one good and one bad row"
+r text 1.1,29.5 left ""
+r2 text 1.1,32.4 left ""
+
+> Four rows, two good and two bad. The model gives every one of them 0.5.
+quote y = np.array([1, 0, 1, 0]); s = np.array([0.5, 0.5, 0.5, 0.5])
+set n "AUC: does a good row rank above a bad one?"
+
+> Walk the row. At each good one, count the bad ones already passed.
+quote counted, for each positive, the negatives ranked below it
+show m
+set n "good: 0 bad passed"
+then move m b1
+then move m g2
+then set n "good: 1 bad passed"
+then set s "(0 + 1) of 4 pairs = 0.25"
+math 0 + 1 = 1
+math 1 / 4 = 0.25
+math 2 * 2 = 4
+
+> Turn the row round. Same rows, same scores, and the count now gives 0.75.
+quote print(auc_broken(y, s), auc_broken(y[::-1], s))  # 0.25 0.75, depending on row order
+hide m
+set n ""
+set s ""
+move g1 30,6
+move b1 22,6
+move g2 14,6
+move b2 6,6
+then move m b2
+then show m
+then move m g2
+set n "good: 1 bad passed"
+then move m b1
+then move m g1
+then set n "good: 2 bad passed"
+then set s "(1 + 2) of 4 pairs = 0.75"
+math 1 + 2 = 3
+math 3 / 4 = 0.75
+
+> With a tie, a bad row counts fully or not at all, just by where it stands.
+quote a tied negative counts fully or not at all
+hide m
+set n "the order alone moved the score"
+set s "0.25 one way, 0.75 the other"
+
+> Start again: compare each good with each bad, and give a tie half a point.
+quote pairwise form: a tie counts as one half, so row order cannot matter
+set n "2 good x 2 bad = 4 pairs, each a tie"
+set s ""
+show p1+pl
+then show p2
+then show p3
+then show p4
+then set s "(0.5 x 4) of 4 pairs = 0.5"
+math 0.5 * 4 = 2
+math 2 / 4 = 0.5
+
+> Move the rows as you like: the result stays 0.5.
+quote print(auc(y, s), auc(y[::-1], s))  # 0.5 0.5
+move g1 6,6
+move b1 14,6
+move g2 22,6
+move b2 30,6
+set r "half a point per tie: 0.5 in every order"
+set r2 "before: 0.25 or 0.75, by row order"

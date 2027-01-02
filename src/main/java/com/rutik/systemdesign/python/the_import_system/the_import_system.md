@@ -642,6 +642,8 @@ print(json.dumps({"a": 1}))
 
 The fastest diagnostic is `import json; print(json.__file__)` — if it points inside the project tree instead of the standard library, this is the bug.
 
+<!-- clip first-finder-to-answer-wins -->
+
 ### Pitfall 3 — BROKEN: mutable module-level state treated as a singleton across test runs
 
 ```python

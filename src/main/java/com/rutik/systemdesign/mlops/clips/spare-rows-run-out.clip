@@ -1,0 +1,53 @@
+# GPU memory: what happens when the spare rows run out?
+writer mlops-z6
+page mlops/gpu_observability_and_fleet_health/gpu_observability_and_fleet_health.md
+example 2 the spare rows of this drawing
+example 1 4 0 row numbers and the spare count of this drawing
+stage 3.6 4.4 100
+C clock 3.6,1.0 gold h=30 "GPU reset" ""
+R cells 1.6,2.2 blue "r1|r2|r3|r4" side=70 tall=24 below "memory rows"
+S cells 3.3,2.2 grey "s1|s2" side=70 tall=24 below "spare rows"
+g text 2.3,3.8 ""
+s text 2.3,4.2 ""
+
+> A GPU memory bank has a few spare rows. This drawing has 2.
+quote Each memory bank has a small number of spare rows.
+set s "spare rows left: 2"
+
+> Row 2 gets an error and is marked. Nothing moves yet.
+quote uncorrectable error on a row marks it for remap
+paint R[1] red
+set g "row 2: marked"
+
+> At the next GPU reset, row 2's address leads to a spare row.
+quote the remap takes effect at the next GPU reset.
+send C R "reset" gold
+then send R[1] S[0] "remap" gold
+then dim R[1]
+paint S[0] green
+set g "row 2 now lives in s1"
+set s "spare rows left: 1"
+
+> Row 4 fails later, and at the next reset the other spare steps in.
+quote On A100, H100 and later, HBM uses row remapping
+paint R[3] red
+set g "row 4: marked"
+then send C R "reset" gold
+then send R[3] S[1] "remap" gold
+then dim R[3]
+paint S[1] green
+set g "row 4 now lives in s2"
+set s "spare rows left: 0"
+
+> One more row fails, and no spare is left for it.
+quote a small number of spare rows
+paint R[0] red
+set g "row 1: no spare"
+
+> The failed signal shows, and the card leaves the fleet for repair.
+quote DCGM_FI_DEV_ROW_REMAP_FAILED
+quote RMA decision
+set g "row remap failed = 1"
+dim R
+then dim S
+set s "no spare left: replace the card"

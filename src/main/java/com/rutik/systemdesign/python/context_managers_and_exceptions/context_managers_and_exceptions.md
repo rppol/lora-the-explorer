@@ -352,6 +352,8 @@ Key rule: `try` wraps `yield`; `finally` (or `except`) guarantees cleanup.
 
 ### 6.3 `ExitStack` — opening N files at runtime
 
+<!-- clip stack-closes-what-was-already-open -->
+
 ```python
 from contextlib import ExitStack
 from pathlib import Path
@@ -897,6 +899,8 @@ except* TypeError as eg:
 ---
 
 ### Pitfall 7: `return` inside `finally` silently swallows the in-flight exception
+
+<!-- clip return-in-finally-drops-the-error -->
 
 This module's whole mental model is that `__exit__` is a `finally`-equivalent, so it is worth
 knowing the one way a `finally` block can destroy an exception without any `except` in sight.

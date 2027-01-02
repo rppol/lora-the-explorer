@@ -1,0 +1,67 @@
+# sample_limit: why lose a whole scrape on purpose?
+writer devops-z1
+page devops/case_studies/cross_cutting/prometheus_cardinality_and_scale.md
+stage 36 44 10
+example 1 2 3 three targets in this drawing
+example 20 40 the memory of the server, made up for this drawing
+A server 5,5 blue h=32 beside "A"
+B server 18,5 blue h=32 beside "B"
+C server 31,5 blue h=32 beside "C"
+L cells 18,14 gold hidden "_" side=300 tall=16
+Lt text 6,17.2 hidden "limit: 50,000"
+P database 18,23 purple h=36
+Pt text 27,23 "Prometheus"
+m bar 19,30 green w=180 1/10 "memory" ""
+up text 18,34 ""
+o1 text 18,37 ""
+lg text 1.2,40 left "green: fine, red: failed"
+
+> Prometheus fetches the numbers of 3 targets. Its memory rises a little.
+quote Memory is proportional to active series
+send A P "" blue
+send B P "" blue
+send C P "" blue
+then fill m 3/10
+
+> A bad deploy: target B sends 10M series. All go into memory, and it is full.
+quote one bad deploy ships 10M series and OOM-kills the server
+paint B red
+send B P "10M series" red
+then fill m 6/10
+paint m gold
+then fill m 10/10
+paint m red
+then paint P red
+
+> The server is dead. Now none of the 3 targets is watched.
+quote blinding alerting during the incident
+dim A+C
+set up "no monitoring for A, B or C"
+
+> Start again with a limit of 50,000 samples for each fetch.
+quote sample_limit: 50000     # reject the scrape if it exposes > 50k samples
+set up ""
+paint B blue
+paint P purple
+fill m 1/10
+paint m green
+show A+C
+then show L+Lt
+send A P "" blue
+send C P "" blue
+then fill m 3/10
+
+> B sends too much. Past 50,000 its whole scrape is thrown away.
+quote When `sample_limit` is exceeded, the entire scrape is dropped and `up{job="api"}=0`
+paint B red
+send B L "10M series" red
+then paint L[0] red
+then set up "up = 0 for target B"
+
+> A and C are fetched as before, the server lives, and an alert can name B.
+quote a misbehaving target fails loudly instead of silently OOMing the server
+paint L[0] gold
+send A P "" blue
+send C P "" blue
+then set o1 "B loses its scrape. The server stays up"
+expect 1 B red

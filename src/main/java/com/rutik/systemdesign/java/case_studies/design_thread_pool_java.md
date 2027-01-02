@@ -311,6 +311,8 @@ alone to finish. `shutdownNow()` does the opposite: `interruptWorkers()` calls
 `interruptIfStarted()` on **every** worker regardless of the lock, which is precisely why it
 can abort in-flight work. Getting these two backwards is a common misreading of the source.
 
+<!-- clip shutdown-wakes-only-the-idle -->
+
 ---
 
 ### 4.4 Broken pattern — expecting pool growth when core threads are busy

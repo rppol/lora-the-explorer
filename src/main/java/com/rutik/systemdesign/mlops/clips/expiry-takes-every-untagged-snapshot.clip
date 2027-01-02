@@ -1,0 +1,71 @@
+# Snapshot expiry: why is the training data of a model gone?
+writer mlops-z5
+page mlops/dataset_and_label_versioning/dataset_and_label_versioning.md
+example 1 2 3 4 5 6 7 8 day numbers of the snapshots in this drawing
+example 400 the days of the tag in the page
+stage 3.6 4.7 100
+C gear 0.87,0.8 grey h=32 "cleaner"
+M value 1.6,0.8 purple "model"
+S cells 2.2,2.0 blue "_ _ _ _ _ _ _ _" side=34 tall=34
+h text 3.2,2.48 "one snapshot a day"
+p text 2.2,4.2 ""
+A user 2.2,3.5 teal h=34 hidden "auditor"
+o text 2.2,4.55 ""
+
+> Each day a new snapshot of a table joins a row. A snapshot is one saved state.
+quote Snapshot expiry removed it
+set S[0] "d1"
+then set S[1] "d2"
+then set S[2] "d3"
+then set S[3] "d4"
+
+> A model is trained on day 2, and that snapshot ID is noted with the model.
+quote The snapshot id was in the manifest
+send S[1] M "train" purple
+then set p "the model's papers say: d2"
+
+> Days pass. A cleaner takes each snapshot that is older than 5 days.
+quote time travel to an untagged snapshot older than 5 days
+set S[4] "d5"
+then set S[5] "d6"
+then set S[6] "d7"
+then set S[7] "d8"
+then send C S[0] "expire" red
+then dim S[0]
+
+> The model's snapshot goes too. Its ID stays in the papers.
+quote The id survives in your manifest; the bytes do not.
+send C S[1] "expire" red
+then dim S[1]
+then paint p orange
+
+> 11 weeks after the training an auditor asks for the data. It is gone.
+quote A regulator asked for the exact training data of a model trained 11 weeks earlier.
+dim S[2..7]
+show A
+then send A S[1] "d2?" teal
+then send S[1] A "gone" red
+then set o "ID kept, data deleted"
+
+> Start again. The training run puts a tag on its snapshot.
+quote every training run creates an Iceberg tag with `RETAIN` set to the audit window
+set o ""
+show S[0..7]
+paint p grey
+hide A
+then send M S[1] "tag" gold
+then paint S[1] gold
+set p "d2 has a tag: keep 400 days"
+
+> The cleaner takes the others and leaves the tagged one.
+quote keeps exactly the snapshots you need while expiry keeps running for the rest
+send C S[0] "expire" red
+then dim S[0]
+dim S[2..7]
+
+> The auditor asks again and gets the data. A tag holds it, a noted ID does not.
+quote pin training snapshots with a tag that has a RETAIN period
+show A
+then send A S[1] "d2?" teal
+then send S[1] A "data" green
+then set o "an ID alone keeps nothing. tag it"

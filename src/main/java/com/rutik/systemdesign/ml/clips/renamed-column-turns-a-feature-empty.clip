@@ -1,0 +1,63 @@
+# A renamed column empties a feature silently
+writer ml-z12
+page ml/mlops_and_ci_cd/mlops_and_ci_cd.md
+stage 36 36 10
+example 1 2 the order of the two runs drawn
+h text 1.1,1.4 left "table of the data team"
+col cells 9,5 blue "user_age_bucket" side=130 tall=26
+job server 18,16
+jt text 18,20 "feature job asks: user_age_bucket"
+mod server 31,16
+mt text 31,20 "model"
+gate cells 27,5 green hidden "contract" side=70 tall=26
+ch value 4,11 orange hidden "rename"
+r text 1.1,27 left ""
+r2 text 1.1,30 left ""
+r3 text 1.1,33 left ""
+
+> Values flow from a table column through the feature job into the model.
+quote renamed a column in a Hive table from `user_age_bucket`
+send col job "values" green
+then send job mod "values" green
+
+> The team that owns the table renames the column to age_bucket.
+quote from `user_age_bucket` to `age_bucket`
+set col[0] "age_bucket"
+paint col[0] orange
+
+> The job asks for the old name, finds nothing and passes on empty values.
+quote silently produced a DataFrame with all-NaN values for that feature and logged no error
+send job col "old name?" blue
+then send job mod "empty" red
+set r "no error is logged"
+
+> The model still answers, only worse. In this story it went on for 3 days.
+quote No Data Tests — NaN Features Served for 3 Days
+paint mod orange
+set r2 "answers keep coming, quality is down: 3 days"
+
+> Start again before the rename. A contract now lists the columns others use.
+quote Schema contract specifies required columns
+set col[0] "user_age_bucket"
+paint col[0] blue
+paint mod blue
+set r ""
+set r2 ""
+show gate
+set r3 "contract: user_age_bucket must exist"
+
+> The rename is checked in the owner's own build. It is refused there.
+quote the rename fails the producer's own pull request
+show ch
+then move ch 22,5
+then paint gate[0] red
+then move ch 4,11
+set r "build failed: the column is in the contract"
+
+> The column keeps its name, and the values go on flowing.
+quote a contract stops it from becoming bad
+hide ch
+paint gate[0] green
+send col job "values" green
+then send job mod "values" green
+set r2 "before: no check, empty values for 3 days"

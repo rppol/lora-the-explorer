@@ -1276,3 +1276,5 @@ The BERTopic FAQ attributes run-to-run differences to "the stochastic nature of 
 a re-fit on unchanged data can split or merge themes and renumber them, which the volume dashboard reads
 as a spike in one topic and a collapse in another. The seed makes a re-fit on the same data repeatable;
 the monthly re-fit on new data still needs the top-word-overlap alignment described in Phase 4.
+
+<!-- clip refit-renames-topic-12 -->

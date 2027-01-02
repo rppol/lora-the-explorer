@@ -1,0 +1,77 @@
+# Robot actions: why code the curve as a few waves?
+writer llm-z21
+page llm/vla_and_robotics_foundation_models/vla_and_robotics_foundation_models.md
+stage 3.6 44 10
+example 131..132 the bins of the page for one dimension
+example -4 the second wave number of the page
+example 12 the first wave number of the page
+example 1..6 places of the numbers in this drawing
+example 0..10 the time axis of the drawn curve
+example 0..4 the height axis of the drawn curve
+P plot 2.35,10.5 w=300 h=120 x=0..10 y=0..4 tick=5 "time" "arm position"
+S curve P blue hidden "0,1 1,1.1 2,1.4 3,1.9 4,2.4 5,2.8 6,3.0 7,3.0 8,2.9 9,2.7 10,2.6"
+R curve P green hidden "0,1.05 1,1.15 2,1.45 3,1.95 4,2.45 5,2.85 6,3.05 7,3.05 8,2.95 9,2.75 10,2.65"
+s cells 2.3,24.5 blue "131 131 132 132" side=54 tall=36 below "one number per step"
+g value 1.43,30 orange hidden "131"
+f cells 2.3,24.5 purple hidden "12 -4 1 0 0 0" side=46 tall=36 below "waves: slow to fast"
+z value 2.9,24.5 purple hidden "0 0 0"
+a text 2.3,35 ""
+b text 2.3,38 ""
+e text 2.3,41.5 ""
+
+> A robot arm moves smoothly. Each second has 50 steps, each with its own token.
+quote H = 50 steps (1 s at 50 Hz)
+trace S
+then set a "t: 0, 1, 2, 3 ... x: 131, 131, 132, 132"
+expect 4 s blue
+
+> The next number is nearly the last one. So a model that copies is nearly right.
+quote next token ~= previous token
+quote loss is low, signal is weak
+set a "guess: copy the one before"
+show g from s[0]
+then move g 2.01,30
+then paint g green
+then move g 2.59,30
+then paint g orange
+then set g "132"
+then move g 3.17,30
+paint g green
+expect 1 g green
+
+> So it learns little about the task. Faster control makes this worse.
+quote the more steps
+set a "low loss, weak signal"
+expect 1 g green
+
+> Start again. FAST writes the whole curve as a sum of waves, slow and fast.
+quote Run a discrete cosine transform (DCT) over time
+hide g+s
+set a ""
+then show f
+expect 6 f purple
+
+> A smooth curve needs mostly the slow waves. The fast ones round to 0.
+quote Smooth motion
+quote puts almost all energy in the first few low-frequency coefficients
+quote Most high-frequency coefficients become 0
+paint f[3..5] grey
+then set a "12, -4, 1 carry the curve"
+expect 3 f purple
+
+> From these few numbers the curve is drawn again, close to the old one.
+quote round(scale * c)
+trace R
+set b "green: rebuilt from 12, -4, 1"
+expect 3 f purple
+
+> For all 7 action numbers: 350 values become tens of tokens, each one with news.
+quote 50 steps (1 s at 50 Hz) x 7 dims = 350 values
+quote tens of tokens, each one carries information
+set a "350 values to tens of tokens"
+set b ""
+move z f[3]
+then hide f[3..5]
+then show z
+then set e "the run of zeros packs together"
+expect 3 f purple

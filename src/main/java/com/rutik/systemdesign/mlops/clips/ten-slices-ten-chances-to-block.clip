@@ -1,0 +1,61 @@
+# Ten tests at 5% each: how often does luck block?
+writer mlops-z6
+page mlops/evaluation_gates_and_eval_sets/statistics_of_release_gates.md
+math 20 * 0.05 = 1
+math 1 - 0.6 = 0.4
+example 1 2 3 4 5 6 7 8 9 10 the ten user groups of this drawing
+math 20 - 1 = 19
+math 20 - 12 = 8
+stage 3.6 4.3 100
+T cells 2.3,1.1 grey "1 2 3 4 5 6 7 8 9 10" side=27 tall=27
+h text 2.3,0.65 "tests, one per user group"
+C cells 2.3,2.4 green "_ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _" side=27 tall=27 below "20 harmless changes"
+s text 2.3,3.4 ""
+s2 text 2.3,3.8 ""
+
+> 20 harmless changes meet one test with a 5% limit. Luck stops 1 of them.
+quote Ten slices at 5% each
+send T[0] C[3] "" red
+then paint C[3] red
+then paint T[0] gold
+set s "1 test: 19 of 20 pass"
+
+> Now there are ten tests in a row, one for each user group.
+quote Correct for the number of decisions. Ten slices at 5% each
+paint T gold
+set s ""
+
+> Each test can stop a change by luck. Here the next tests stop a few more.
+quote is a 40% family error rate
+send T[1..3] C[6] "" red
+then paint C[6] red
+then send T[4..6] C[8] "" red
+then paint C[8] red
+then paint C[14] red
+
+> Behind test 10, about 12 of 20 are left. Luck stopped about 40%.
+quote is a 40% family error rate
+paint C[0] red
+paint C[11] red
+paint C[17] red
+paint C[19] red
+math 20 * 0.6 = 12
+set s "10 tests: about 8 stopped by luck"
+expect 12 C green
+
+> Start again with a tighter limit for each test: 5% shared by 10, so 0.5%.
+quote Bonferroni | Family-wise error
+paint C green
+set s ""
+paint T teal
+set s2 "one fix: 0.5% per test"
+math 5 / 10 = 0.5
+
+> Now luck stops about 1 change of 20 over all ten tests.
+quote Family-wise error
+math 1 - 0.995 * 0.995 * 0.995 * 0.995 * 0.995 * 0.995 * 0.995 * 0.995 * 0.995 * 0.995 = 0.049
+math 20 * 0.049 = 1
+send T C[3] "" red
+then paint C[3] red
+set s "19 of 20 arrive. Before: about 12"
+expect 19 C green

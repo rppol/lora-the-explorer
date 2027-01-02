@@ -1,0 +1,83 @@
+# Histogram: lanes with the same bin share one atomic
+writer cuda-z6
+page cuda/warp_level_primitives_and_cooperative_groups/warp_level_primitives_and_cooperative_groups.md
+stage 3.6 4.25 100
+example 0 32 atomics and lanes
+example 1 2 3 4 5 6 7 8 9 bins and lanes of the picture, 8 lanes drawn
+h text 2.3,0.65 "the bin each of 8 lanes wants"
+L cells 2.3,0.95 blue "4 4 4 4 4 4 4 9" side=34 tall=30
+H value 2.3,2.7 grey "shared bins"
+c text 2.3,3.15 "atomic adds: 0"
+s text 2.3,3.65 ""
+r text 2.3,4.0 ""
+
+> Every lane adds 1 to its bin with its own atomic: 8 atomics go to memory.
+quote implementation has every thread call
+send L[0] H
+send L[1] H
+send L[2] H
+send L[3] H
+send L[4] H
+send L[5] H
+send L[6] H
+send L[7] H
+then set c "atomic adds: 8"
+
+> Start again. Lanes with the same bin find each other with __match_any_sync.
+quote `__match_any_sync` (Volta+) groups lanes by equal value directly
+set c "atomic adds: 0"
+paint L[0..6] teal
+paint L[7] orange
+set s "one colour per group"
+expect 7 L teal
+
+> In each group the first lane is the leader. It counts the lanes of its group.
+quote int leader = __ffs(mask) - 1;
+quote int count  = __popc(mask);
+paint L[0] gold
+paint L[7] gold
+set s "gold: a leader"
+expect 2 L gold
+
+> Only leaders add: one brings +7, the other +1. That is 2 adds in place of 8.
+quote ONE atomic for every lane sharing this bucket
+math 7 + 1 = 8
+send L[0] H "+7" gold
+then send L[7] H "+1" gold
+then set c "atomic adds: 2"
+
+> Start again with mixed input: here each lane wants a bin of its own.
+quote *uniformly random* bins
+set c "atomic adds: 0"
+set L[0] "1"
+set L[1] "2"
+set L[2] "3"
+set L[3] "4"
+set L[4] "5"
+set L[5] "6"
+set L[6] "7"
+set L[7] "8"
+paint L blue
+set s ""
+
+> Each lane leads a group of one, so all 8 add: nothing is saved.
+quote a 1.06x collapse, i.e. nothing.
+paint L gold
+then send L[0] H
+send L[1] H
+send L[2] H
+send L[3] H
+send L[4] H
+send L[5] H
+send L[6] H
+send L[7] H
+then set c "atomic adds: 8"
+expect 8 L gold
+
+> With 32 lanes: 1.25 bins per warp for sensor data, 30.1 for random data.
+quote input gives ~1.25 distinct bins per warp
+quote = 30.1` distinct bins per warp
+set s "sensor stream on an A100: 41.2 ms to 5.1 ms"
+quote | Kernel time | 41.2 ms | 5.1 ms |
+set c "8 lanes: same bins 2 adds, all different 8"
+set r "worth it only when many lanes agree"

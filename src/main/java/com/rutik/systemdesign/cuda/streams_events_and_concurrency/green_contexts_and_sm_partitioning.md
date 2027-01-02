@@ -417,6 +417,8 @@ The green context sits far right on compute isolation and far bottom on memory i
 5. **Reaching for a green context to solve a cross-process problem.** It has zero effect across an `fork()` or a separate OS process — see MPS (§4.2) for that.
 6. **Assuming the granted partition could ever come back smaller than requested.** `minCount` is a documented floor: `cuDevSmResourceSplitByCount` guarantees each created group at least the requested SM count, aligned up. The real cost of a non-aligned request never lands on group *size* — it lands on group *count*. Requesting more equal-sized groups than a device can host once each is inflated to the aligned size silently creates fewer groups than expected, which is exactly what re-reading `nbGroups` (overwritten in place after the call) catches and a hard-coded loop bound does not.
 
+<!-- clip rounding-up-to-eight-loses-a-whole-group -->
+
 **BROKEN → FIX: assuming `nbGroups` requested is `nbGroups` created**
 
 ```cpp

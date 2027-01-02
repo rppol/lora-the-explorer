@@ -766,6 +766,8 @@ def fetch_records(config: QueryConfig) -> list[dict]:
 
 ### Pitfall 1: Impure Function Inside lru_cache
 
+<!-- clip cache-answers-with-the-old-global -->
+
 ```python
 # BROKEN: function reads mutable global state — cache silently returns stale data
 import time
@@ -818,6 +820,8 @@ ints = list(map(int, strings))
 ```
 
 ### Pitfall 3: Using reduce for Built-in Accumulations
+
+<!-- clip any-stops-and-reduce-walks-on -->
 
 ```python
 from functools import reduce

@@ -1,0 +1,77 @@
+# Nearest leaf: why can a walk by levels stop early?
+writer cs_fundamentals-z9
+page cs_fundamentals/dsa_patterns/tree_bfs.md
+stage 36 31 10
+example 1..4 the levels of this tree
+R cells 20,3 blue "R" side=30 tall=26
+A cells 12,9 blue "A" side=30 tall=26
+E cells 28,9 blue "E" side=30 tall=26
+B cells 8,15 blue "B" side=30 tall=26
+C cells 12,21 blue "C" side=30 tall=26
+link R A plain
+link R E plain
+link A B plain
+link B C plain
+v1 text 1.2,3 left "level 1"
+v2 text 1.2,9 left "level 2"
+v3 text 1.2,15 left "level 3"
+v4 text 1.2,21 left "level 4"
+w dot 17,3 purple hidden
+c text 23,18 ""
+l1 text 1.2,25.6 left "leaf: a node with nothing below"
+l2 text 1.2,27.8 left ""
+l3 text 1.2,30 left ""
+
+> Find the leaf nearest to the root R. A leaf is a node with no child.
+quote minimum depth
+expect 5 R+A+E+B+C blue
+
+> In depth: a walk runs down the left arm first. C is a leaf at level 4.
+quote A naive DFS that returns
+show w
+paint R teal
+then move w 9,9
+then paint A teal
+then move w 5,15
+then paint B teal
+then move w 9,21
+then paint C gold
+set c "a leaf at level 4"
+set l2 "teal: visited, gold: leaf"
+
+> Is there a nearer leaf? It must go on, and finds E at level 2.
+quote non-decreasing depth order
+then move w 31,9
+then paint E gold
+set c "E: level 2, nearer"
+expect 2 C+E gold
+
+> Start again, level by level. Level 1: the root is no leaf.
+quote BFS visits nodes in **non-decreasing depth order**
+hide w
+paint R+A+B+C+E blue
+set c ""
+then show w
+move w 17,3
+then paint R teal
+set c "level 1: no leaf"
+
+> Level 2: A has a child. E has none: a leaf.
+quote the very first leaf it encounters
+set c ""
+move w 9,9
+then paint A teal
+then move w 31,9
+then paint E gold
+set c "level 2: E is a leaf"
+expect 1 E gold
+
+> Stop. The answer is 2, and B and C were never visited.
+quote so you can return immediately
+hide w
+paint E green
+set c "answer: 2"
+dim B+C
+set l2 "teal: visited, green: the nearest leaf"
+set l3 "the first leaf by levels cannot be beaten"
+expect 1 E green

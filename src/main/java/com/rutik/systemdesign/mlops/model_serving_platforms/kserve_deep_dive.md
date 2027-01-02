@@ -249,6 +249,8 @@ stateDiagram-v2
     Promoted --> Stable: remove canary entry
 ```
 
+<!-- clip rename-makes-the-canary-primary -->
+
 Promotion without a restart works by renaming the predictor to the canary's name, so the existing
 canary Deployment becomes the primary, then deleting the canary entry.
 
@@ -410,6 +412,8 @@ it with a pre-staged cache (§6.2): a 140 GB model that comes back from zero thr
 
 ### 6.5 Rolling a multi-node `LLMInferenceService`
 
+<!-- clip surge-group-or-three-quarters-capacity -->
+
 A multi-node service (`worker` set) runs as a LeaderWorkerSet whose default rollout is
 `maxUnavailable: 1`, `maxSurge: 0`: one group at a time goes down and comes back, with no extra
 GPUs. For 4 groups of 2 nodes each:
@@ -565,6 +569,8 @@ defeats the activator's purpose.
 ---
 
 ## 10. Common Pitfalls
+
+<!-- clip new-higher-priority-runtime-takes-services-at-restart -->
 
 **1. Runtime picked by priority, then changed under you.** A cluster admin added a
 `ClusterServingRuntime` for a new Triton version with `autoSelect: true` and a higher `priority` for
@@ -795,6 +801,8 @@ TTFT and an online quality score as the gates.
 | 70B p95 TTFT at peak | 2.9 s | 1.1 s |
 | GPUs held by old revisions after a rollout | up to 8 for 10 minutes | 0 |
 | Autoscaler incidents | 2 silent stalls in the quarter | 0, with `ScalingActive` alerting |
+
+<!-- clip cache-made-with-the-service-makes-rollout-wait -->
 
 **What they would do differently.** Create the `LocalModelCache` for each new model version as part
 of the release pipeline, not by hand: the first version bump re-downloaded 142 GB to 12 nodes during

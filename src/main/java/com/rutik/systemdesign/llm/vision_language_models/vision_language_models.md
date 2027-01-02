@@ -130,7 +130,9 @@ Architecture: a vision encoder (typically a frozen ViT) feeding into an autoregr
 
 **Q-Former (BLIP-2)**: A lightweight learned module with a fixed number of query tokens (32 by default). The query tokens attend to image patch embeddings via cross-attention and extract a compressed, fixed-length visual feature vector. These 32 query outputs then feed into a frozen LLM (OPT-2.7B or FlanT5). The Q-Former is the only trained component; both ViT and LLM are frozen.
 
-Advantage: the frozen LLM preserves text capabilities; the Q-Former is tiny and efficient. Disadvantage: compressing 196 image patches into 32 query tokens loses spatial detail.
+Advantage: the frozen LLM preserves text capabilities; the Q-Former is tiny and efficient. Disadvantage: compressing 256 image patches (224 px, patch size 14) into 32 query tokens loses spatial detail.
+
+<!-- clip thirty-two-queries-squeeze-the-patch-grid -->
 
 **Key models**:
 - BLIP-2 (Salesforce, 2023): Q-Former + frozen OPT/FlanT5
@@ -944,8 +946,8 @@ Pixel shuffle (space-to-depth) reshapes the ViT output so an r x r block of adja
 SigLIP 2 (Google, February 2025) is text-aligned: it keeps SigLIP's sigmoid image-text loss and adds a captioning objective, self-distillation, masked prediction and data curation, ships at 86M, 303M, 400M and 1B, and has NaFlex variants that keep the native aspect ratio, which makes it the default encoder for a VLM, zero-shot classification or image-text retrieval. DINOv3 (Meta, August 2025) is self-supervised on 1.7B images with no text, scaled to a 7B ViT with Gram anchoring to keep dense feature maps sharp, and distilled into ViT-B/L and ConvNeXt sizes; it gives the best frozen features for segmentation, depth, detection and satellite imagery, but it cannot score an image against a caption. A plain CLIP model still works as a VLM encoder (LLaVA uses one), but its contrastive loss supervises only the pooled embedding, so the patch features the LLM actually reads are trained only indirectly; SigLIP 2 adds losses that supervise them. Choose by what the downstream head consumes: text alignment for language, dense features for pixels.
 
 **Q: What is the Q-Former in BLIP-2 and what problem does it solve?**
-**Short:** The Q-Former uses fixed learnable query tokens to cross-attend into ViT patches, compressing 196 variable image tokens into a fixed-length prefix bridging a frozen ViT and LLM.
-The Q-Former is a lightweight transformer module with a fixed set of learnable query tokens (32 by default). The query tokens attend to image patch embeddings via cross-attention, extracting a compressed fixed-length visual representation. The Q-Former bridges a frozen ViT encoder and a frozen LLM (OPT or FlanT5) without requiring either to be modified. The problem it solves: the ViT produces 196 variable-length patch tokens; the LLM expects a fixed-length prefix. Q-Former acts as a learned information bottleneck, compressing 196 image tokens into 32 query outputs. The disadvantage is that this compression loses spatial detail. LLaVA's MLP approach avoids this by passing all patch tokens directly.
+**Short:** The Q-Former uses fixed learnable query tokens to cross-attend into ViT patches, compressing 257 image tokens into a fixed-length prefix bridging a frozen ViT and LLM.
+The Q-Former is a lightweight transformer module with a fixed set of learnable query tokens (32 by default). The query tokens attend to image patch embeddings via cross-attention, extracting a compressed fixed-length visual representation. The Q-Former bridges a frozen ViT encoder and a frozen LLM (OPT or FlanT5) without requiring either to be modified. The problem it solves: the ViT produces 257 tokens (256 patches of 14 x 14 pixels plus CLS); the LLM expects a fixed-length prefix. Q-Former acts as a learned information bottleneck, compressing 257 image tokens into 32 query outputs. The disadvantage is that this compression loses spatial detail. LLaVA's MLP approach avoids this by passing all patch tokens directly.
 
 **Q: When would you choose InternVL2 over LLaVA for production deployment?**
 **Short:** InternVL2 tends to win on college-level MMMU reasoning and multilingual document understanding, while LLaVA offers a larger fine-tuning ecosystem and architectural consistency.

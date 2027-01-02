@@ -502,6 +502,8 @@ Lag budget for a 15-minute p95 SLA:
 
 ### 6.9 ACL sync and permission drift
 
+<!-- clip folder-permission-change-sends-no-content-event -->
+
 Document-level permissions are copied onto each chunk as metadata at index time, then enforced as a filter at query time. The copy is a cache, and it goes stale.
 
 Sources of drift:

@@ -1,0 +1,55 @@
+# UTF-8: how does a reader find the start of a letter?
+writer cs_fundamentals-z3
+page cs_fundamentals/character_encoding_deep_dive/character_encoding_deep_dive.md
+stage 36 27 10
+example 91 91 91 91 a run of four equal bytes in Shift-JIS, two letters of two bytes
+example 0..6 the byte marks and counts of the drawing
+h text 18,1.6 "a, one emoji of 4 bytes, b"
+B cells 18,8 blue "0.. 11110 10 10 10 0.." side=46 tall=34
+n1 text 5.4,11.5 "a"
+n2 text 18,11.5 "emoji"
+n3 text 30.6,11.5 "b"
+W dot 20.5,4.5 gold hidden
+m text 18,14.5 "front bits of each byte"
+S cells 18,19 blue hidden "91 91 91 91" side=46 tall=34
+sl text 18,22.6 ""
+k text 18,25 ""
+
+> UTF-8 marks the front of every byte: a start, or a middle byte, 10.
+quote Every continuation byte matches the bit pattern `10xxxxxx`
+paint B[2..4] teal
+
+> A reader jumps into the text and lands on the third byte of the emoji.
+quote Drop a reader at a random offset
+show W
+paint B[3] gold
+set k "it starts with 10: a middle byte"
+
+> One step back: 10 again, still inside the letter.
+quote walks backward at most 3 bytes to find the lead byte
+move W 15.5,4.5
+paint B[3] teal
+then paint B[2] gold
+
+> One more step: 11110. This is a start, and it says the letter has 4 bytes.
+quote The lead byte's leading bits (`0`, `110`, `1110`, or `11110`) encode how many bytes follow
+move W 10.5,4.5
+paint B[2] teal
+then paint B[1] green
+set k "11110: start of a 4 byte letter"
+
+> So the reader takes all 4 bytes, and goes on with b.
+quote any byte in a UTF-8 stream self-identifies as "start" or "middle" with zero context
+paint B[2..4] green
+set k "at most 3 steps back"
+then move W 30.6,4.5
+then paint B[5] green
+expect 5 B green
+
+> Shift-JIS lacks this: land on a 91, and you cannot tell if it starts a letter.
+quote Shift-JIS lacks, where the same byte value can be a first half or a second half
+hide W
+show S
+set sl "Shift-JIS: every byte looks alike"
+then paint S[2] red
+set k "first half or second half? unknown"

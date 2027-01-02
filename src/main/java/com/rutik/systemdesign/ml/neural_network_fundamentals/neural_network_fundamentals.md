@@ -273,6 +273,8 @@ Step 2, hand the message back through `W2`, then through the ReLU gate:
          = [  0.000000     , 0.334094     ]   <- gradient DIES at the closed gate
 ```
 
+<!-- clip closed-gate-passes-no-blame -->
+
 Step 3, turn that into weight gradients. Each weight's gradient is "message arriving at my neuron" times "input I multiplied":
 
 ```
@@ -607,6 +609,8 @@ def predict(model, x):
 
 **War story 2 — Zero weight initialization causing no learning:**
 A team initialized all linear layer weights to zero "for reproducibility." The model's loss did not decrease over 50 epochs. Because all neurons in each layer produce the same output, all neurons receive identical gradients. All weights update identically. The network never breaks symmetry and remains effectively a single neuron. Fix: use `kaiming_normal_` or `xavier_uniform_`.
+
+<!-- clip zero-weights-keep-neurons-twins -->
 
 **War story 3 — Gradient accumulation without zero_grad:**
 A training script forgot `optimizer.zero_grad()` inside the loop. Gradients accumulated across all batches, so by batch k the gradient was the sum of k per-batch gradients. After 100 batches the gradient norm was roughly 100x larger than expected. The optimizer step moved parameters catastrophically far. Loss spiked to NaN. Fix: always zero gradients at the top of every iteration.
@@ -991,6 +995,8 @@ model.eval()
 with torch.no_grad():
     preds = model(test_features)   # deterministic; same score regardless of batch composition
 ```
+
+<!-- clip same-transaction-scores-change-with-its-batch -->
 
 **Pitfall 2 - Training with raw class imbalance causes model to predict all-legitimate (99.95% of data):**
 ```python

@@ -1,0 +1,72 @@
+# Two people stand close. Must a box that overlaps the best one die?
+writer ml-z6
+page ml/computer_vision/object_detection.md
+stage 36 32 10
+example 0.68 0.39 0.22 0.43 0.51 the overlaps and scores of the page, rounded
+example 0.4 40 a score limit chosen for this drawing
+example 0.57 0.11 B1 against B2, the same shift as B2 against B3
+B2b cells 5.7,7.7 purple "_" side=50 tall=50
+B1b cells 4.7,6.7 orange "_" side=50 tall=50
+Bk cells 4,6 blue "_" side=50 tall=50
+p1 user 3.4,5.8 blue h=24
+p2 user 7.3,9.4 purple h=24
+kl text 12,3 left "blue K: the best box"
+bl1 text 12,5.4 left "orange B1, purple B2"
+bl2 text 12,7.8 left "two people: one in K, one in B2"
+n0 text 1.1,15 left "K"
+n1 text 1.1,18 left "B1"
+n2 text 1.1,21 left "B2"
+s0 bar 11,15 blue w=110 90/100 "" "best"
+s1 bar 11,18 orange w=110 82/100 "" "0.82"
+s2 bar 11,21 purple w=110 71/100 "" "0.71"
+o1 text 25,18 left "overlap 0.68"
+o2 text 25,21 left "overlap 0.39"
+lim cells 11,19.5 red hidden "_" side=3 tall=55
+r text 1.1,26 left ""
+r2 text 1.1,28.6 left ""
+
+> Two people stand close. The model draws the best box K and two that overlap.
+quote One kept box `K = [100, 100, 200, 200]` and three overlapping candidates
+quote B2 — potentially a real second pedestrian
+expect 3 Bk+B1b+B2b
+
+> The hard rule, here strict at 0.30, deletes each box over it. B2 is lost.
+quote threshold 0.30   suppress B1, B2      keep K, B3        aggressive
+quote B1 = [110,110,210,210]    8100      11900   0.6807
+set r "hard rule: overlap over 0.30, delete"
+then dim B1b+B2b+n1+n2+s1+s2+o1+o2+p2
+set r2 "B2, and the second person, are gone"
+
+> Start again. This time a box is not deleted: it only loses points.
+quote Instead of deleting, Soft-NMS multiplies the neighbour's score by its non-overlap `(1 - IoU)`
+show B1b+B2b+n1+n2+s1+s2+o1+o2+p2
+set r "new score = score x (1 - overlap)"
+set r2 ""
+
+> B1 covers most of K, so its score falls from 0.82 to 0.26.
+quote B1               0.82          0.6807         0.2618      heavily punished
+math 0.82 * 0.32 = 0.26
+fill s1 26/100
+set s1 "0.26"
+expect 3 Bk+B1b+B2b
+
+> B2 overlaps K less. It falls from 0.71 to 0.43.
+quote B2               0.71          0.3913         0.4322      survives, demoted
+fill s2 43/100
+set s2 "0.43"
+
+> B2 is now the best box left. It keeps 0.43, and B1, which overlaps it, falls.
+quote lets it keep competing
+math 0.26 * 0.43 = 0.11
+set o1 "with B2: 0.57"
+set o2 "kept"
+then fill s1 11/100
+set s1 "0.11"
+
+> At the end a score limit drops weak boxes. At 0.40, B2 stays and B1 goes.
+quote Nothing is destroyed, so a real object hidden behind a confident neighbour can still clear the final score threshold.
+show lim
+move lim 9.9,19.5
+set r "red line: score limit 0.40 (an example)"
+then dim B1b+n1+s1+o1
+set r2 "B2, the person behind K, is kept"

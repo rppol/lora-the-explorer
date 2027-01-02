@@ -1,0 +1,72 @@
+# LD_PRELOAD: how can a small library see each malloc call?
+writer cs_fundamentals-z5
+page cs_fundamentals/how_code_runs_compilers_and_interpreters/abis_linking_and_wasm.md
+stage 36 34 10
+example 0 1 000 the counter before and after one call
+h text 18,2 "the search goes left to right"
+P value 6,9 blue "program"
+K value 18,9 orange hidden "libcount"
+B value 30,9 purple "libc"
+pt text 6,12.5 "asks"
+kt text 18,12.5 hidden "has malloc"
+bt text 30,12.5 "has malloc"
+q value 6,17 gold hidden "malloc?"
+m value 30,17 green hidden "memory"
+c value 18,22 orange hidden "count: 000"
+s text 18,26 ""
+u text 18,30 ""
+
+> The program asks for malloc. The search goes along the line: libc has it.
+quote ELF symbol lookup is **first-definition-wins** over the global search scope, in load order, with the executable first
+show q from P
+then move q 30,17
+expect 1 q gold
+
+> libc gives the memory back to the program.
+quote in load order, with the executable first
+hide q
+show m from B
+then move m 6,17
+set s "no preload: libc answers"
+
+> Start again with LD_PRELOAD. libcount now stands in front of libc.
+quote it is how `LD_PRELOAD` works
+hide m
+set s "LD_PRELOAD=./libcount.so"
+set c "count: 0"
+then show K+kt+c
+expect 1 K orange
+
+> The search stops at the first malloc it finds: the one in libcount.
+quote **first-definition-wins**
+set q "malloc?"
+move q 6,17
+then show q
+then move q 18,17
+then set c "count: 1"
+expect 1 c orange "count: 1"
+
+> libcount finds the next malloc after itself and passes the call on to libc.
+quote `RTLD_NEXT` means "the next definition after mine in the search order"
+move q 30,17
+set s "RTLD_NEXT: the next malloc after mine"
+
+> The memory goes back to the program, which notices nothing.
+quote count allocations without touching the program
+hide q
+move m 30,17
+then show m
+then move m 18,17
+then move m 6,17
+expect 1 m green
+
+> Each call goes this way. For one run of ls the page counted 218 calls.
+quote mallocs: 218
+hide m
+move q 6,17
+then show q
+then move q 18,17
+then set c "count: 218"
+then move q 30,17
+set u "the first definition wins: libcount sees each call"
+expect 1 c orange "count: 218"

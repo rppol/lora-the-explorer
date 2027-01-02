@@ -1,0 +1,79 @@
+# GPU health: why is a Ready node not a healthy node?
+writer devops-z1
+page devops/case_studies/cross_cutting/gpu_node_lifecycle.md
+stage 36 44 10
+example 1 2 3 the nodes of this drawing
+S gear 18,4 blue h=34
+St text 25,4 "scheduler"
+N1 cells 8,19 grey "_" side=130 tall=132
+t1 text 8,11.5 "node 1"
+N2 cells 28,19 grey "_" side=130 tall=132
+t2 text 28,11.5 "node 2"
+r1 value 8,15.5 green "Ready"
+r2 value 28,15.5 green "Ready"
+r4 value 8,15.5 gold hidden "cordoned"
+g1 value 6,21 purple "GPU"
+g2 value 26,20.2 purple "GPU"
+g4 value 26,23.8 purple "GPU"
+N3 cells 8,19 grey hidden "_" side=130 tall=132
+t3 text 8,11.5 hidden "node 3"
+r3 value 8,15.5 green hidden "Ready"
+g3 value 6,21 purple hidden "GPU"
+D shield-check 6,34.4 grey h=34
+Dt text 6,37.6 "DCGM"
+X gear 30,34 grey h=30
+Xt text 30,37.6 "controller"
+j1 value 18,4 blue hidden "job"
+j2 value 18,4 blue hidden "job"
+j3 value 18,4 blue hidden "job"
+j4 value 18,4 blue hidden "job"
+o1 text 1.2,39.6 left ""
+lg text 1.2,41.6 left "green: Ready or working, red: broken, gold: cordoned"
+
+> 2 nodes are Ready, and jobs go to both.
+quote The kubelet says "Ready" once it registers
+show j1+j2
+then move j1 11.5,21
+move j2 31.5,20.2
+then paint j1+j2 green
+
+> The GPU in node 1 runs hot and throttles: its job is slow. Ready stays green.
+quote thermally throttle, or produce silently wrong results while the node remains kubelet-Ready
+set g1 "hot"
+paint g1 red
+then paint j1 red
+
+> The slow job ends. Ready and GPU count look fine, so node 1 gets a job again.
+quote Kubelet-Ready and DCGM-Healthy are independent signals
+hide j1
+then send S r1 "Ready?" blue
+then send r1 S "yes, 1 GPU" green
+then show j3
+then move j3 11.5,21
+then paint j3 red
+expect 1 j3 red
+
+> DCGM reads the card itself. It sees the throttling, and an alert goes out.
+quote DCGM exports health signals to Prometheus
+send D g1 "read" blue
+then send g1 D "slow" red
+then send D X "alert" red
+
+> A controller cordons the node. The next job goes past it to node 2.
+quote an alert + a remediation controller cordons unhealthy nodes
+send X N1 "cordon" gold
+then hide r1
+show r4
+then show j4
+then move j4 31.5,23.8
+then paint j4 green
+expect 1 j4 green
+
+> Node 1 is drained and replaced with a new node.
+quote cordons and drains the node, and Karpenter replaces it
+hide j3
+then hide r4+g1+N1+t1
+then show N3+r3+g3+t3
+then send D g3 "read" blue
+then send g3 D "ok" green
+then set o1 "Ready: registered. Healthy: the card was read"

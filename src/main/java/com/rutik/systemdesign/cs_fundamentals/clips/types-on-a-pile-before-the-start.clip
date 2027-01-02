@@ -1,0 +1,73 @@
+# How does a Wasm engine refuse bad code before it runs?
+writer cs_fundamentals-z5
+page cs_fundamentals/how_code_runs_compilers_and_interpreters/wasm_and_portable_bytecode.md
+stage 36 36 10
+example 32 bits of the integer type
+example 2 1 cards on the pile
+h text 18,2 "the code of add, read but not run"
+i1 value 7,7 blue "local.get a"
+i2 value 18,7 blue "local.get b"
+i3 value 30,7 blue "i32.add"
+pr value 28,20 grey "promised: i32"
+pt text 14,25.5 "pile of types"
+P cells 14,19 grey "_|_" side=100 tall=34
+a value 7,7 orange hidden "i32"
+b value 18,7 orange hidden "i32"
+res value 30,7 orange hidden "i32"
+f value 18,7 red hidden "f32"
+s text 18,29.5 ""
+u text 18,33 ""
+
+> Before any code runs, the engine walks over it once with types, not values.
+quote A conforming engine rejects a module before executing anything if the operand stack shape does not type-check
+paint i1+i2+i3 blue
+set s "nothing is executed, only checked"
+
+> local.get a puts a card on the pile: i32, a 32-bit integer. No number.
+quote local.get $a
+show a from i1
+then move a 14,20.7
+expect 1 a orange "i32"
+
+> local.get b adds a second i32 card.
+quote local.get $b
+show b from i2
+then move b 14,17.3
+expect 2 a+b orange
+
+> i32.add takes two i32 cards and puts one i32 card back.
+quote i32.add)          ;; stack machine: two operands consumed, one produced
+move b 30,7
+then move a 30,7
+then hide a+b
+show res from i3
+then move res 14,20.7
+expect 1 res orange
+
+> At the end one i32 is left, as the function promised. Valid: now it may run.
+quote (result i32)
+move res 28,23.5
+then paint pr green
+then paint res green
+then set s "valid module"
+expect 1 res green
+
+> Another module: the second instruction puts an f32, a float, on the pile.
+quote if the operand stack shape does not type-check
+hide res
+paint pr grey
+set s "before: a valid module"
+set i2 "local.get f"
+set h "a bad module"
+show a from i1
+then move a 14,20.7
+then show f from i2
+then move f 14,17.3
+expect 1 f red "f32"
+
+> i32.add needs two i32 and finds an f32. The whole module is refused.
+quote rejects a module before executing anything
+move f 30,10
+then paint i3 red
+then set u "refused: no instruction of it has run"
+expect 2 i3+f red

@@ -205,6 +205,8 @@ nothing to do with step t. So an MC-trained PRM learns *promise*, and a human-tr
 you want; if it is verification — proving a chain contains no invalid inference — promise is the
 wrong signal and the `min` aggregator above will not save you.
 
+<!-- clip rollouts-label-promise-not-validity -->
+
 MC annotation also requires a **verifiable gold answer**, which is why every PRM result in the
 literature is on math and code and almost none on open-ended reasoning.
 
@@ -286,6 +288,8 @@ So `0.600 -> 0.633` — a 3.3-point gain, not a miracle. Now sweep `p` and `N` a
 **Where it saturates, and why.** A strict majority can become harder to win when adding one chain creates a tie. At `p = 0.60`, one chain succeeds 60% of the time, and two need both correct, which occurs 36% of the time. From `N = 10` to 40 at `p = 0.80`, accuracy rises from 96.7% to 99.998% for four times the samples. At `p = 0.60`, the same change adds 23.7 percentage points. At 40% single-chain accuracy, ten independent samples reach a correct strict majority just 16.6% of the time. Check the voting rule and gains on the task before paying for more samples.
 
 **Why the `p < 0.5` row is worse than useless.** With `p = 0.40` a single sample is right 40% of the time, but the majority of ten samples is right only 16.6% of the time. Voting is a *sharpening* operator: it drives the outcome toward whatever the model believes most often, so when the model's favourite answer is wrong, voting removes the lucky correct samples that would otherwise have shown up. In production this is the trap — self-consistency reports look great on easy benchmarks and silently degrade the hardest slice of traffic, the exact slice you deployed it for.
+
+<!-- clip more-votes-sharpen-the-favourite-answer -->
 
 **One caveat that makes real numbers better than these.** The table assumes every wrong chain agrees on the *same* wrong answer, which is the pessimistic case. In practice wrong chains scatter across many different wrong answers (10:15am, 10:45am, ... in the block above), so the correct answer only needs a *plurality*, not a majority — the effective threshold drops well below `N/2` and observed gains beat this arithmetic. The table is the floor, not the forecast.
 

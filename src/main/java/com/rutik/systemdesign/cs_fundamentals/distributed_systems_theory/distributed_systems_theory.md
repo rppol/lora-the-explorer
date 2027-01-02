@@ -645,6 +645,8 @@ A service writes through the Raft leader and reads from any replica "because Raf
 
 A replicated job scheduler stores `next_run = now() + interval` inside its state machine. Each replica applies the same log entry at a slightly different wall-clock time, so replicas disagree on `next_run`, and a failover changes the schedule. Fix: the leader computes `next_run` once and puts the value in the log entry.
 
+<!-- clip each-copy-looks-at-its-own-clock -->
+
 ### Pitfall 7: believing the two generals can be beaten with more acknowledgements
 
 An engineer adds "ACK of the ACK" to make two services commit together over an unreliable network. Every extra acknowledgement can itself be lost, so there is always a last message whose loss leaves one side unsure; the Two Generals proof is exactly this induction. The fix is to stop needing simultaneous action: make the operation idempotent and retry until acknowledged (at-least-once plus deduplication), or put a single durable log in the middle as the decider.

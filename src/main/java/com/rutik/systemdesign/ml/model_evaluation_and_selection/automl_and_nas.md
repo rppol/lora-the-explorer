@@ -436,6 +436,8 @@ Two things to read off this. First, the forward pass costs the sum of all five o
 
 **Why `skip` and `zero` in the candidate set cause the famous collapse.** Both are parameter-free, so they train instantly while the convs are still warming up — early in the search they look better, their alpha grows, and a rich-get-richer loop can drive a cell to nearly all skip-connects. The model looks like it converged; it actually degenerated into an identity function. That is Best Practice 6's warning: skip-heavy output means switch to DARTS+/P-DARTS or add a skip-connect regularizer, not "the search found a simple architecture."
 
+<!-- clip free-skip-takes-the-weight-early -->
+
 ### 6.6 Broken → Fix — AutoML data leakage through CV
 
 The most common way an AutoML score comes out 2–4 AUC points too high is fitting preprocessing on the full dataset *before* cross-validation, so every validation fold has already leaked into the scaler/imputer/target-encoder.
@@ -559,6 +561,8 @@ Vanilla DARTS often degenerates: as the supernet trains, `softmax(alpha)` concen
 
 **Pitfall 3 — Weight-sharing rank disorder.**
 One-shot supernets score sub-architectures with shared weights, but the supernet ranking can correlate poorly with true stand-alone accuracy. Reported Kendall tau spans nearly the whole range depending on the supernet and search space — FairNAS notes that a method based on incomplete training reaches an average tau of only 0.474 while FairNAS itself reports 0.9487, and other work finds many one-shot supernets near zero. Do not assume any particular value; measure it on your own space. The "best" supernet architecture may not be the best when trained from scratch. Mitigate with a sampling scheme that trains candidates more evenly (uniform single-path sampling in SPOS, strict fairness sampling in FairNAS), or retrain the top-k candidates standalone before choosing.
+
+<!-- clip supernet-paths-share-one-set-of-weights -->
 
 **Pitfall 4 — AutoML CV leakage (see §6.6).**
 Fitting scalers, imputers, or target encoders on the full dataset before CV inflates scores 2–4 points. Every fit-transform must live inside the CV fold via a Pipeline. This is the number-one reason an AutoML leaderboard score does not reproduce in production.

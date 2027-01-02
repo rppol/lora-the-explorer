@@ -1,0 +1,65 @@
+# Number check: a wrong figure sits near an unrelated fact
+writer llm-z10
+page llm/case_studies/design_financial_research_agent.md
+stage 3.6 4.7 100
+example 4 facts drawn for hundreds of facts
+example 5.00 6.20 6.24 4.10 7.50 figures in billions of dollars, made up for the clip
+A robot 0.9,1 purple h=34 "AI"
+V server 2.3,1 blue h=34 "checker"
+U user 3.4,1 teal h=34 "reader"
+n value 0.9,1.75 orange hidden "$6.24B"
+tag text 2.3,2.68 ""
+f1 value 0.8,3 grey "$4.10B"
+f2 value 1.6,3 grey "$5.00B"
+f3 value 2.5,3 grey "$6.20B"
+f4 value 3.4,3 grey "$7.50B"
+l1 text 0.8,3.4 "C: debt"
+l2 text 1.6,3.4 "A: sales"
+l3 text 2.5,3.4 "B: profit"
+l4 text 3.4,3.4 "D: cost"
+note text 2.3,3.9 "4 facts stand for hundreds"
+t text 2.3,4.4 ""
+
+> An AI writes a number for company A's sales. The number is wrong.
+quote Every numeric claim the LLM produces must be traceable
+show n from A
+
+> The checker looks for any stored fact within 1% of that number.
+quote a wrong number is often within 1% of some unrelated fact
+quote with hundreds of facts in the store
+move n 2.5,2.35
+then send n V "near a fact?" orange
+
+> It finds one: the profit of company B, 0.65% away. The check says verified.
+quote a wrong number is often within 1% of some unrelated fact
+math (6.24 - 6.20) / 6.20 * 100 = 0.65
+paint f3 orange
+then send V n "verified" green
+then paint n green
+
+> So the wrong number goes out to the reader.
+quote Unverified numbers block the response from delivery.
+send V U "sent" red
+then paint U red
+set t "wrong, but verified"
+
+> Start again. Now the number carries a tag: company, metric, period.
+quote The LLM therefore returns a typed claim for each number
+paint U teal
+paint f3 grey
+set t ""
+move n 2.3,2.35
+paint n orange
+then set tag "A, sales, 2026"
+example 2026 the period of this made up claim
+
+> The checker drops every fact with another tag. Only A's sales are left.
+quote compares it only with facts for the same company, metric, and period
+dim f1+l1+f3+l3+f4+l4
+then send n V "near my fact?" orange
+
+> $6.24B is far from $5.00B. The number is blocked.
+quote Unverified numbers block the response from delivery.
+send V n "blocked" red
+then paint n red
+then set t "any fact: passes. same tag: blocked"

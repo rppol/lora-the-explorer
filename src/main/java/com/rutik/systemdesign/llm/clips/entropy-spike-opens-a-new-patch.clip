@@ -1,0 +1,61 @@
+# Byte model: where does a new patch begin?
+writer llm-z21
+page llm/tokenization_and_embeddings/byte_level_and_tokenizer_free.md
+stage 3.6 44 10
+example 1.9 the entropy of byte 7 in the walked example
+example 0..10 the byte places of the walked example
+example 0..2.4 the height of the plot in bits
+P plot 2.35,13.5 w=300 h=190 x=0..10 y=0..2.4 tick=1 "byte" "how hard to guess (bits)"
+H curve P hidden grey "0,1.5 10,1.5"
+C curve P blue hidden "0,0.4 1,0.2 2,0.1 3,2.1 4,0.3 5,0.2 6,0.1 7,1.9 8,0.6 9,1.4 10,0.2"
+l text 0.95,6.7 left ""
+d3 dot P:3,2.1 orange hidden "2.1"
+d7 dot P:7,1.9 purple hidden "1.9"
+d9 dot P:9,1.4 green hidden "1.4"
+B cells 2.3,32.5 grey "0 1 2 3 4 5 6 7 8 9 10" side=28 tall=34 below "11 bytes"
+r text 2.3,38 ""
+e text 2.3,41 ""
+
+> A small model rates each of 11 bytes: how hard is it to guess? In bits.
+quote Eleven bytes, their entropies in bits
+quote H            0.4   0.2   0.1   2.1
+trace C
+expect 11 B grey
+
+> Easy bytes stay together. The first patch starts at byte 0.
+quote boundaries at t = 0, 3, 7, 9
+paint B[0..2] blue
+expect 3 B blue
+
+> Rule one: over 1.5 bits starts a new patch. Bytes 3 and 7 are over the line.
+quote `global_threshold` | The absolute difficulty bar
+quote `1.5` here is illustrative
+trace H
+set l "limit 1.5"
+then show d3
+show d7
+then paint B[3..6] orange
+paint B[7..8] purple
+set r "new patch at 3 and 7"
+expect 4 B orange
+
+> Byte 9 has 1.4 bits. It is under the line, so rule one lets it pass.
+quote entropy is `1.4`, which never crosses the
+show d9
+then paint B[9..10] purple
+set r ""
+expect 4 B purple
+
+> But it is 0.8 above byte 8. Rule two: a jump over 0.5 also starts a patch.
+quote The `+0.8` jump catches it anyway
+quote Jump size that triggers a cut (`theta_r`), `0.5` illustrative
+set r "jump 0.6 to 1.4 = +0.8, over 0.5"
+math 1.4 - 0.6 = 0.8
+then paint B[9..10] green
+expect 2 B green
+
+> 4 patches: hard places start a new one. Limits here are examples.
+quote 4 patches over 11 bytes
+set r "4 patches, cut at 0, 3, 7, 9"
+set e "cut when hard, or when sharply harder"
+expect 3 B blue

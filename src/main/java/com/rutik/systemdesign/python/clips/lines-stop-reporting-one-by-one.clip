@@ -1,0 +1,57 @@
+# A debugger wants one line. Why does every line call it?
+writer python-z4
+page python/debugging_and_introspection/debugging_and_introspection.md
+example 1 2 3 4 five lines of a small loop, one with a breakpoint
+example 1 2 the two rounds shown
+example 8 4 the calls of two rounds of four lines
+math 4 + 4 = 8
+stage 3.6 40 10
+G gear 2.3,4 blue h=32 "debugger" "wants line 3"
+L cells 2.3,22 blue "line_1 line_2 line_3 line_4" side=72 tall=32 below "a loop of four lines"
+n text 2.3,30 ""
+o text 2.3,34 ""
+
+> The debugger wants to stop at line 3. The loop has four lines.
+quote BREAKPOINTS: set[tuple
+paint L[2] orange
+set o "orange: the line with the breakpoint"
+
+> With sys.settrace, every line that runs calls the debugger.
+quote the callback runs on every line of every traced frame
+send L[0..3] G "call"
+then set n "settrace, round 1: 4 calls"
+
+> Round two: 4 more calls. Here that made the loop about 4 times as slow.
+quote a no-op local tracer | 3.4-4.0x
+send L[0..3] G "call"
+then set n "settrace, 2 rounds: 8 calls"
+
+> Start again with sys.monitoring. In round one each line calls.
+quote mon.register_callback(TOOL, mon.events.LINE, on_line)
+set n ""
+set o ""
+then send L[0..3] G "call"
+then set n "monitoring, round 1: 4 calls"
+
+> Lines 1, 2 and 4 get the answer DISABLE. Their event is switched off.
+quote never call me again for this line
+send G L[0] "off"
+then send G L[1] "off"
+then send G L[3] "off"
+then paint L[0..1] grey
+paint L[3] grey
+then set o "grey: switched off, line 3 stays on"
+
+> From round two on, only line 3 calls. The loop runs at about full speed.
+quote lets a tool stop receiving events it does not need
+quote callback returns `DISABLE` | about 1.0x
+send L[2] G "call"
+then set n "monitoring, round 2: 1 call"
+
+> A new breakpoint? restart_events() switches all the lines on again.
+quote mon.restart_events()
+set o ""
+send G L[0..3] "on"
+then paint L[0..1] blue
+paint L[3] blue
+then set n "monitoring: all four lines are on again"

@@ -1,0 +1,102 @@
+# Looped model: when may a token stop looping?
+writer llm-z21
+page llm/reasoning_models/latent_and_looped_reasoning.md
+stage 3.6 42 10
+example 1..6 round counts chosen for this drawing
+example 0..1 shares of the three guesses, chosen for this drawing
+G gear 2.3,5.5 purple h=40 "one block" "of Huginn"
+t value 1,5.5 blue hidden "token 1"
+u value 1,5.5 orange hidden "token 2"
+a bar 2.5,17 blue w=160 0 "word A" ""
+b bar 2.5,20 blue w=160 0 "word B" ""
+c bar 2.5,23 blue w=160 0 "word C" ""
+n text 3.1,12.5 ""
+m text 2.3,27 ""
+o cells 1.5,34.5 blue hidden "_" side=100 tall=36 below "output 1"
+p cells 3.1,34.5 orange hidden "_" side=100 tall=36 below "output 2"
+w value 2.3,17 green hidden "word A"
+x value 2.3,23 green hidden "word C"
+e text 2.3,40.5 ""
+
+> A looped model sends a token through one block many times. Each round guesses.
+quote The same block of layers is applied `r` times before a token is emitted
+show t
+then move t 1.3,12
+then fill a 0.5
+fill b 0.3
+fill c 0.2
+set n "round 1"
+expect 1 t blue
+
+> Easy token: in round 2 the guess hardly moves. The change is under the limit.
+quote Stop iterating when KL between successive output distributions is below `5e-4`
+move t 0.9,12
+then move t 1.3,12
+then fill a 0.52
+fill b 0.29
+fill c 0.19
+set n "round 2"
+then set m "change since last round: under 5e-4"
+expect 1 t blue
+
+> So it stops here. Its word is written after 2 rounds.
+quote sample the token, move on
+hide t
+then show w
+then move w 1.5,34.5
+set e "token 1: 2 rounds"
+set m ""
+expect 1 w green
+
+> A hard token: after 2 rounds the guess still jumps. So it goes round again.
+quote moral scenarios take about 3.5 more steps
+fill a 0
+fill b 0
+fill c 0
+set n ""
+then show u
+then move u 1.3,12
+then fill a 0.4
+fill b 0.35
+fill c 0.25
+set n "round 1"
+then fill a 0.2
+fill b 0.3
+fill c 0.5
+set n "round 2"
+then set m "change: over the limit"
+expect 1 u orange
+
+> Round after round it calms down. In round 6 the change is under the limit.
+quote Stop iterating when KL between successive output distributions is below `5e-4`
+set m ""
+fill a 0.3
+fill b 0.15
+fill c 0.55
+set n "round 3"
+then fill a 0.2
+fill b 0.1
+fill c 0.7
+set n "round 4"
+then fill a 0.17
+fill b 0.08
+fill c 0.75
+set n "round 5"
+then fill a 0.165
+fill b 0.08
+fill c 0.755
+set n "round 6"
+then set m "change: under 5e-4"
+then hide u
+show x
+then move x 3.1,34.5
+expect 1 x green
+
+> So each token gets its own depth. The easy one did not pay for the hard one.
+quote high-school math exits earliest, moral scenarios take about 3.5 more steps
+math 2 + 6 = 8
+math 6 + 6 = 12
+set m ""
+set n ""
+set e "2 + 6 = 8 rounds, not 6 + 6 = 12"
+expect 2 w+x green

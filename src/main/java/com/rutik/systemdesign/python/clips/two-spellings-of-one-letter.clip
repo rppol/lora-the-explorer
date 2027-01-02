@@ -1,0 +1,58 @@
+# Unicode: why is "café" not equal to "café"?
+writer python-z5
+page python/strings_bytes_encoding_and_regex/strings_bytes_encoding_and_regex.md
+stage 3.6 37 10
+A cells 2.3,7.5 blue "c a f é" side=66 tall=46 "first word: 4 code points"
+B cells 2.3,19.5 orange "c a f _ _" side=66 tall=46 below "second word: 5 code points"
+x value 3,19.5 orange "e"
+y value 3.7,19.5 orange "U+0301"
+n value 3,19.5 green hidden "é"
+e text 2.3,28.5 ""
+l text 2.3,31.5 ""
+
+> Both words look like "café" on screen. One has 4 code points, the other 5.
+quote Both render identically
+quote followed by U+0301
+quote len(composed), len(decomposed)            # (4, 5)
+set e "é: U+00E9, or e + U+0301"
+quote one spells `é` as the single code point U+00E9 (LATIN SMALL LETTER E WITH ACUTE)
+expect 1 y orange
+
+> Python compares the code points from the left. c, a and f are equal.
+quote Python compares code points
+set e ""
+paint A[0] green
+paint B[0] green
+then paint A[1] green
+paint B[1] green
+then paint A[2] green
+paint B[2] green
+expect 3 A green
+
+> é against a plain e: not equal. So == says False, on words that look the same.
+quote composed == decomposed                    # False
+paint A[3] red
+paint x red
+then set e "composed == decomposed: False"
+expect 1 x red
+
+> NFC is a normal form: it joins e and its accent into one code point, é.
+quote NFC | Composed (fewest code points)
+set e ""
+paint x orange
+paint A[3] blue
+then move y 3,19.5
+then hide x+y
+hide B[4]
+show n
+then set B "second word: 4 code points after NFC"
+expect 1 n green
+
+> Compare again: 4 code points each, and all equal. Normalize before you compare.
+quote unicodedata.normalize("NFC", decomposed) == composed   # True
+quote The default for storage, comparison, and network interchange
+example 4 the code points of each word after NFC
+paint A[3] green
+then set e "NFC(decomposed) == composed: True"
+set l "without NFC: False"
+expect 4 A green

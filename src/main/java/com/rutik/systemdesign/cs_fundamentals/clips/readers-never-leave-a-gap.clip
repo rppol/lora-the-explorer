@@ -1,0 +1,76 @@
+# Readers and a writer: why can the writer wait for ever?
+writer cs_fundamentals-z3
+page cs_fundamentals/deadlocks_and_synchronization/deadlocks_and_synchronization.md
+stage 36 28 10
+example 1..4 four readers and one writer in this story
+h text 27,1.8 "the shared data"
+P cells 27,11 grey "_" side=150 tall=120
+d text 11,23 "door: open"
+R1 cells 23,7 blue "R1" side=40 tall=30
+R2 cells 31,7 blue "R2" side=40 tall=30
+R3 cells 4,6 blue hidden "R3" side=40 tall=30
+R4 cells 4,17 blue hidden "R4" side=40 tall=30
+W cells 11,11.5 orange hidden "W" side=40 tall=30
+n text 18,25.2 "blue: reader, orange: writer, gold: waits"
+k text 18,27.2 ""
+
+> Readers may share the data. A writer needs it alone. R1 and R2 are reading.
+quote readers-writers implementation
+then
+
+> Writer W arrives. It must wait until no reader is left inside.
+quote A writer waiting while readers hold the lock
+show W
+then paint W gold
+set k "W waits"
+
+> R3 walks in before R1 leaves: readers are allowed, so the room stays full.
+quote continually preempted by new arriving readers
+show R3
+then move R3 23,14
+then move R1 23,21
+then hide R1
+expect 1 W gold
+
+> R4 walks in before R2 leaves. There is never a gap, so W starves.
+quote readers-writers that allows infinite stream of readers to starve writers
+show R4
+then move R4 31,14
+then move R2 31,21
+then hide R2
+set k "W still waits: writer starvation"
+
+> Start again. Now a waiting writer shuts the door to new readers.
+quote FIX: writer preference (once a writer is waiting, block new readers)
+hide R3+R4
+set k ""
+move R1 23,7
+move R2 31,7
+then show R1+R2
+set d "door: shut to new readers"
+then move R3 4,6
+move R4 4,17
+then show R3+R4
+then paint R3+R4 gold
+
+> R1 and R2 finish and leave. Nobody new gets in, so the room empties.
+quote writer_waiting counter blocks new readers
+move R1 23,21
+move R2 31,21
+then hide R1+R2
+
+> W goes in alone and writes.
+quote once a writer is waiting, block new readers
+then move W 27,11
+then paint W orange
+set k "W writes"
+
+> W leaves, the door opens, and R3 and R4 read together again.
+quote FIX: writer preference
+move W 27,21
+then hide W
+set d "door: open"
+set k "the writer was not starved"
+then paint R3+R4 blue
+then move R3 23,14
+move R4 31,14

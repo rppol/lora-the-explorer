@@ -1,0 +1,103 @@
+# Gateway alias: move a model without changing 31 services
+writer mlops-z7
+page mlops/ml_platform_architecture_and_build_vs_buy/ml_platform_architecture_and_build_vs_buy.md
+stage 3 9 40
+s1 pod 0.7,2 blue h=24 "" ""
+s2 pod 0.7,3 blue h=24 "" ""
+s3 pod 0.7,4 blue h=24 "" ""
+s4 pod 0.7,5 blue h=24 "" ""
+s5 pod 0.7,6 blue h=24 "" ""
+s6 pod 0.7,7 blue h=24 "" ""
+gw server 1.85,4.5 gold h=36 hidden "gateway" ""
+m server 3,2.5 purple h=36 "managed" ""
+k server 3,6 teal h=36 hidden "KServe" ""
+h text 1,0.9 "6 of 31 services"
+cnt text 2,8 ""
+n text 2,8.8 ""
+link s1 m ""
+link s2 m ""
+link s3 m ""
+link s4 m ""
+link s5 m ""
+link s6 m ""
+
+> Code in 31 services names the endpoint of a managed platform.
+quote the endpoint name, region and SDK are in 31 services
+example 0 1 2 3 4 5 6 the drawn services, counted one by one
+expect 6 s1+s2+s3+s4+s5+s6 blue
+
+> Now the model must move to KServe.
+quote Moving this model to KServe, or to a second region
+show k
+set cnt "services edited: 0"
+
+> Every service must be edited and deployed again, one after the other.
+quote means editing and redeploying 31
+unlink s1 m
+link s1 k ""
+paint s1 orange
+set cnt "services edited: 1"
+then unlink s2 m
+link s2 k ""
+paint s2 orange
+set cnt "services edited: 2"
+then unlink s3 m
+link s3 k ""
+paint s3 orange
+set cnt "services edited: 3"
+then unlink s4 m
+link s4 k ""
+paint s4 orange
+set cnt "services edited: 4"
+then unlink s5 m
+link s5 k ""
+paint s5 orange
+set cnt "services edited: 5"
+then unlink s6 m
+link s6 k ""
+paint s6 orange
+set cnt "services edited: 6"
+then set cnt "in all: 31 edited and redeployed"
+expect 6 s1+s2+s3+s4+s5+s6 orange
+
+> Go back. First, once, all 31 services switch to one stable name at a gateway.
+quote product code names a stable alias on the internal gateway
+quote 31 services changed from SDK
+unlink s1 k
+unlink s2 k
+unlink s3 k
+unlink s4 k
+unlink s5 k
+unlink s6 k
+hide k
+paint s1+s2+s3+s4+s5+s6 blue
+set cnt ""
+show gw
+then link s1 gw ""
+link s2 gw ""
+link s3 gw ""
+link s4 gw ""
+link s5 gw ""
+link s6 gw ""
+link gw m ""
+set n "the alias: fraud-scorer"
+
+> The platform team starts KServe beside the old endpoint.
+quote The platform team moves the
+show k
+set cnt "services edited: 0"
+
+> Then it turns the alias in the gateway from the old endpoint to KServe.
+quote alias from the managed endpoint to KServe
+unlink gw m
+then link gw k ""
+dim m
+
+> Calls reach KServe now, and none of the 31 services was edited for this move.
+quote alias from the managed endpoint to KServe (shadow, then canary) with no product change
+send s1 gw
+send s6 gw
+then send gw k green
+then set cnt "this move: 0 edited. before: 31"
+paint cnt green
+expect 6 s1+s2+s3+s4+s5+s6 blue

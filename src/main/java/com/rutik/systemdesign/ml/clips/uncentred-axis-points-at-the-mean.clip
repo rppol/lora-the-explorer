@@ -1,0 +1,61 @@
+# PCA without centring: the axis finds the mean
+writer ml-z11
+page ml/linear_algebra_and_calculus/linear_algebra_and_calculus.md
+stage 36 34 10
+example 0 the zero point of the drawing
+h text 1.1,1.4 left "data points, and the zero point 0"
+O dot 10,24 gold
+z text 8.4,22 "0"
+t0 dot 10,14 orange hidden
+tip dot 19,30 green hidden
+p0 dot 18,6.8 blue
+p1 dot 20,7 blue
+p2 dot 22,9.6 blue
+p3 dot 24,10 blue
+p4 dot 26,10.4 blue
+p5 dot 28,13 blue
+p6 dot 30,13.2 blue
+r text 20,19 left ""
+r2 text 20,21.6 left ""
+r3 text 1.1,33 left ""
+
+> A long cloud of points lies far from the zero point.
+quote computes the first principal component as roughly the mean direction
+set r "far from 0"
+
+> We want the axis along the cloud: the direction where the points spread most.
+quote not the direction of maximum variance
+set r "wanted: along the cloud"
+
+> Without centring, the method measures every direction from zero.
+quote A data pipeline skipped `X -= X.mean(axis=0)`
+show t0
+then link O t0
+
+> Its first axis turns to the middle of the cloud, where points sit on average.
+quote PCA via SVD on un-centered data computes the first principal component as roughly the mean direction
+unlink O t0
+hide t0
+then link O p3
+set r "got: the way TO the cloud"
+set r2 "not the way along it"
+
+> Take the mean away from every point: the cloud slides until its middle is at 0.
+quote `X -= X.mean(axis=0)`
+unlink O p3
+set r ""
+set r2 ""
+then move p0 4,20.8
+move p1 6,21
+move p2 8,23.6
+move p3 10,24
+move p4 12,24.4
+move p5 14,27
+move p6 16,27.2
+
+> Now the first axis lies along the cloud, and it says how the points differ.
+quote not the direction of maximum variance
+show tip
+then link O tip
+set r "centred: along the cloud"
+set r3 "not centred: the axis only pointed at the mean"

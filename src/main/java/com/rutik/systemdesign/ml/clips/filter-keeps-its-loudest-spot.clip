@@ -1,0 +1,73 @@
+# TextCNN: why does it not matter where a phrase stands?
+writer ml-z13
+page ml/natural_language_processing/natural_language_processing.md
+stage 36 30 10
+example 1 2 9 made-up filter scores for each pair of words
+example 2 the filter width, one of the sizes 2, 3, 4 of the page
+lead text 1.1,1.7 left "a filter of width 2 reads 2 words at a time"
+A cells 18,5 blue "we highly recommend it" side=80 tall=24
+F cells 10,6.9 gold hidden "_" side=142 tall=6
+a cells 18,9.4 grey "_ _ _" side=80 tall=22
+kl text 1.1,16 left "best score of the row"
+K cells 19,16 grey "_" side=70 tall=24
+kl2 text 1.1,23 left ""
+L cells 28,23 grey hidden "_" side=70 tall=24
+info text 1.1,27.6 left ""
+
+> A filter is a small detector. It slides over the sentence, 2 words at a time.
+quote sizes 2,3,4 → feature maps
+show F
+then set a[0] "1"
+
+> At the pair "highly recommend" the score jumps to 9.
+quote Filters of width 2/3/4 act as learnable n-gram detectors
+move F 18,6.9
+then set a[1] "9"
+paint a[1] gold
+
+> At the next pair it is low again. This filter fires only for its phrase.
+quote "highly recommend"
+move F 26,6.9
+then set a[2] "2"
+
+> Only the highest score of the row is kept. The other places are thrown away.
+quote max-pool-over-time keeps each filter's strongest activation regardless of position
+hide F
+send a[1] K[0] "" gold
+then set K[0] "9"
+paint K[0] gold
+dim a[0]+a[2]
+expect 1 K gold "9"
+
+> A second sentence, with the phrase at its end. The same filter starts again.
+quote regardless of position
+set A[0] "this"
+set A[1] "I"
+set A[2] "highly"
+set A[3] "recommend"
+set a[0] ""
+set a[1] ""
+set a[2] ""
+show a[0]+a[2]
+paint a[0]+a[1]+a[2] grey
+show F
+set kl "row 1 kept"
+set kl2 "row 2 keeps"
+show L
+then move F 10,6.9
+then set a[0] "1"
+then move F 18,6.9
+then set a[1] "2"
+then move F 26,6.9
+then set a[2] "9"
+paint a[2] gold
+
+> The same 9 is kept, from another place. The phrase can stand anywhere.
+quote making the model position-invariant to phrases like "highly recommend"
+hide F
+send a[2] L[0] "" gold
+then set L[0] "9"
+paint L[0] gold
+dim a[0]+a[1]
+then set info "one filter gives one number: 9 both times"
+expect 1 L gold "9"

@@ -923,6 +923,8 @@ def embed(encoder: nn.Module, images: Tensor) -> Tensor:
 
 In train mode a Conv-4 or ResNet-12 BatchNorm layer normalises with the batch statistics, and a support batch of five images of one micro-category has, by construction, that category's mean: subtracting it pushes every new prototype toward the same point, so nearest-prototype routing degrades toward chance without any error. It also updates the running statistics with single-class batches, corrupting the encoder for every later call. `inference_mode` additionally skips autograd bookkeeping on the serving path.
 
+<!-- clip one-class-batch-subtracts-itself -->
+
 ---
 
 ## See Also

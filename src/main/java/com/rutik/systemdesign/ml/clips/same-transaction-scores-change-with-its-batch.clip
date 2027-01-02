@@ -1,0 +1,72 @@
+# Batch norm: why does one payment get two scores?
+writer ml-z14
+page ml/neural_network_fundamentals/neural_network_fundamentals.md
+stage 36 38 10
+example 10 20 30 50 80 90 100 made-up payment amounts
+math (10 + 20 + 30 + 50) / 4 = 27.5
+math (50 + 80 + 90 + 100) / 4 = 80
+example 45 a mean learned in training, made up
+example 0 100 the ends of the amount line
+lead text 1.1,1.7 left "gold: the payment of 50"
+ax cells 18,15 grey "_" side=340 tall=4
+l0 text 1.1,18 left "0"
+l1 text 33,18 left "100"
+p dot 17,15 gold "50"
+a dot 5,15 blue
+b dot 8.2,15 blue
+c dot 11.4,15 blue
+M mark 10.75,13 purple hidden "mean"
+v text 1.1,23 left "model says:"
+r cells 17,23 grey "_" side=90 tall=26
+info text 1.1,29 left ""
+info2 text 1.1,32 left ""
+info3 text 1.1,35 left ""
+
+> A payment of 50 is scored in a batch with small ones: 10, 20, 30.
+quote Score for a single transaction changes based on which batch it's grouped with
+expect 3 a+b+c blue
+
+> In training mode the batch mean is used. 50 lies far right of it: odd.
+quote BatchNorm uses mini-batch statistics
+show M
+then set info "batch mean: 27.5"
+then set r[0] "odd"
+paint r[0] red
+
+> The same 50 comes again, now with large payments: 80, 90, 100.
+quote scores shift per batch
+set r[0] "_"
+paint r[0] grey
+hide M
+set info ""
+move a 27.6,15
+move b 30.8,15
+move c 34,15
+
+> The mean moves right of 50. The same payment now looks normal.
+quote BatchNorm uses batch mean/std
+move M 27.6,13
+then show M
+then set info "batch mean: 80"
+then set r[0] "normal"
+paint r[0] green
+set info2 "same payment, two answers"
+
+> In eval mode the mean is fixed, learned in training. Neighbours do not count.
+quote model.eval()
+set info "fixed mean: 45"
+set info2 ""
+set r[0] "_"
+paint r[0] grey
+move M 16.4,13
+then set r[0] "normal"
+paint r[0] green
+
+> Now 50 gets the same answer in any batch. Serve with eval mode on.
+quote deterministic; same score regardless of batch composition
+move a 5,15
+move b 8.2,15
+move c 11.4,15
+then set info2 "small batch: normal. large batch: normal"
+set info3 "before: odd, then normal"
+expect 1 r green

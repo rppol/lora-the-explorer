@@ -562,9 +562,11 @@ vllm preload --model /models/llama-70b --tensor-parallel-size 4
 vllm serve /models/llama-70b --tensor-parallel-size 4 --load-format ipc_cache
 ```
 
+<!-- clip engine-restarts-and-maps-weights-already-on-the-gpu -->
+
 The weight cache daemon keeps the weights in GPU memory and hands CUDA IPC handles to engines over a
 Unix socket. An engine crash, a config change that does not touch weights, or a rolling restart then
-skips both weight fetch and GPU load. Before mapping, the engine compares a fingerprint (checkpoint
+skips both weight fetch and GPU load. Before mapping, the engine sends the daemon a fingerprint to compare (checkpoint
 metadata hash, architecture, TP and DP layout, dtype, quantization, vLLM version) and falls back to
 a disk load on any mismatch. In the default `zero_copy` mode the engine shares the daemon's
 allocations, so the daemon must outlive the engine; `copy` mode clones the tensors and lets the
@@ -750,6 +752,8 @@ them with mmap and no prefetch. Load took 6 minutes on a file system rated at se
 shipped cache no longer matched, and every pod compiled for 80 s during the canary. The canary's
 scale-out alerts fired and the rollout was rolled back for a problem that was not in the model.
 Fix: rebuild the compile cache in the release job for the new engine version, as part of the bundle.
+
+<!-- clip cold-pod-spike-starts-more-cold-pods -->
 
 **Ready before warm.** Pods passed readiness as soon as `/health` answered and took full traffic.
 The first requests on each new pod ran at several times normal latency while allocators and kernels

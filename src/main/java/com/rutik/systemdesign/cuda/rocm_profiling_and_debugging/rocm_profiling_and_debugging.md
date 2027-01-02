@@ -579,6 +579,8 @@ In PyTorch the equivalent rule is `torch.cuda.synchronize()` before reading a ti
 
 **2. Trusting `rocprof-compute` durations for overlapped code.** A pipeline that overlaps a GEMM on one stream with an all-reduce on another shows both kernels back to back under `rocprof-compute`, because the tool serializes dispatches to attribute counters. Use its counters for "why", and `rocprofv3 --kernel-trace` or `rocprof-sys` for "how long in production".
 
+<!-- clip profiler-lays-overlapped-kernels-end-to-end -->
+
 **3. Scripts broken by a tool upgrade.** After ROCm 10.2.0, a CI job that ran `rocprof-compute profile -d 1 2 3` to select dispatches started writing output into a directory named `1` because `-d` became the output directory. A monitoring script that parsed two-field `amd-smi --csv` error rows broke when a third field appeared. Pin tool versions in CI and read release notes before upgrading.
 
 **4. Zero counters on a Radeon card.** On RDNA 3 and RDNA 4 the `AUTO` performance level gates the perfmon clock in some blocks. Counters come back empty or meaningless until `amd-smi set --perf-level STABLE_STD`.

@@ -1,0 +1,76 @@
+# The log ends at 18:00. Does the world end there?
+writer ml-z15
+page ml/reinforcement_learning/offline_rl.md
+stage 36 31 10
+h1 text 2,2 left "last two moments, pay 1 each"
+r0 cells 8,5 grey "1" side=56 tall=22
+r1 cells 19,5 grey "1" side=56 tall=22
+nx cells 31,5 teal "next" side=56 tall=22
+rl text 0.8,5 left "pay"
+vl text 0.8,11 left "value"
+V0 cells 8,11 grey "?" side=56 tall=22
+V1 cells 19,11 grey "?" side=56 tall=22
+N cells 31,11 teal "50" side=56 tall=22
+cut cells 25,8 red hidden "_" side=6 tall=110
+ct text 25,16.5 hidden "18:00"
+m text 2,20 left "value = own pay + 0.99 x next value"
+l1 text 2,23 left ""
+l2 text 2,26 left ""
+l3 text 2,29 left ""
+
+> A value is a moment's own pay plus 0.99 of all that comes after it.
+quote return r + GAMMA * v_next * (1 - done)
+quote GAMMA = 0.99
+quote v_next = torch.tensor([50.0])
+quote r = torch.tensor([1.0])
+set l1 "the moment after it is worth 50"
+
+> At 18:00 the shift ends. The log is cut and the last row is marked "done".
+quote a dispatch shift ends at 18:00
+quote If the pipeline writes `done = 1` at that cut
+show cut+ct
+dim nx+N
+set l1 "the log stops here: done = 1"
+
+> "Done" means nothing comes after. The 50 does not cross: the value is 1.
+quote every TD target there becomes `r + 0`
+math 1 + 0.99 * 0 = 1
+set l1 "last moment: 1 + 0 = 1"
+set V1[0] "1"
+paint V1[0] red
+
+> The moment before reads that 1, so it looks poor too.
+quote The value of the last decision of each shift is then underestimated
+math 1 + 0.99 * 1 = 1.99
+send V1 V0 "" red
+then set V0[0] "1.99"
+paint V0[0] red
+set l2 "the one before: 1 + 0.99 x 1 = 1.99"
+
+> But the city goes on after 18:00. Only the log has stopped.
+quote because the world did not end at the cut
+show nx+N
+set l3 "a shift end is not a real end"
+
+> Start again with two marks, "ended" and "cut". A cut still adds the 50.
+quote FIX: only a real terminal stops bootstrapping. A truncated row still
+math 1 + 0.99 * 50 = 50.5
+set l2 ""
+set l3 "mark: cut, not ended"
+set V0[0] "?"
+set V1[0] "?"
+paint V0[0]+V1[0] grey
+set l1 ""
+then send N V1 "" green
+then set V1[0] "50.5"
+paint V1[0] green
+set l1 "last moment: 1 + 0.99 x 50 = 50.5"
+
+> Now the true value runs back: 51.0 and 50.5, not 1.99 and 1.
+quote print(td_target_fixed(r, v_next, torch.tensor([0.0]), torch.tensor([1.0])))
+math 1 + 0.99 * 50.5 = 51.0
+send V1 V0 "" green
+then set V0[0] "51.0"
+paint V0[0] green
+set l2 "the one before: 1 + 0.99 x 50.5 = 51.0"
+set l3 "before, with done at the cut: 1.99 and 1"

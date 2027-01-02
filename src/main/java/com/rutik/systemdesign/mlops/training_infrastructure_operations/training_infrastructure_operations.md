@@ -742,6 +742,8 @@ Size the pool from the replacement rate. With about 3 failures a day and a 24-ho
 
 **CUDA OOM retried 20 times by a generic restart policy.** A config change raised the micro-batch, every rank hit CUDA OOM on step 1, and the generic restart policy retried 20 times over 9 hours. Fix: classify OOM and config errors in the trainer, exit with a distinct code, and map that code to `FailJobSet` (§6.3).
 
+<!-- clip rollout-batch-waits-for-the-longest-answer -->
+
 **GRPO trainer idle 60% of the time on long-tail rollouts.** A disaggregated GRPO job generated 16 rollouts per prompt with a 32K-token budget. Most rollouts ended under 4K tokens, but each batch waited for the longest. The trainer pool sat idle about 60% of the time. Moving to an asynchronous design with a one-version staleness bound, and capping generation per batch with partial rollouts carried to the next batch, brought trainer idle under 15%.
 
 **Silent data corruption seen only in the loss curve.** A run showed a sudden loss spike with no error and no NaN. Replaying the same batch on a different node gave a different gradient norm on one rank. The cause was a GPU producing wrong results without an XID. The team rolled back two checkpoints, drained the node, and added a nightly determinism replay of a fixed batch per node.

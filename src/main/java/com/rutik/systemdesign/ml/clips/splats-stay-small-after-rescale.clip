@@ -1,0 +1,75 @@
+# A room of soft blobs is made 3.2 times larger. Why does it fill with holes?
+writer ml-z7
+page ml/computer_vision/three_d_vision_and_neural_rendering.md
+stage 36 36 10
+example 6 2 six blobs of one wall, drawn for this example
+b00 cells 15,9 blue "_" side=32 tall=32
+b01 cells 18,9 blue "_" side=32 tall=32
+b02 cells 21,9 blue "_" side=32 tall=32
+b10 cells 15,12 blue "_" side=32 tall=32
+b11 cells 18,12 blue "_" side=32 tall=32
+b12 cells 21,12 blue "_" side=32 tall=32
+g00 cells 8.399999999999999,5.7 blue hidden "_" side=102 tall=102
+g01 cells 18,5.7 blue hidden "_" side=102 tall=102
+g02 cells 27.6,5.7 blue hidden "_" side=102 tall=102
+g10 cells 8.399999999999999,15.3 blue hidden "_" side=102 tall=102
+g11 cells 18,15.3 blue hidden "_" side=102 tall=102
+g12 cells 27.6,15.3 blue hidden "_" side=102 tall=102
+mk text 1.1,23.5 left ""
+r text 1.1,27 left ""
+r2 text 1.1,29.6 left ""
+r3 text 1.1,32.2 left ""
+l1 text 1.1,34.6 left "blue: a soft blob, placed at its centre"
+
+> A wall made of soft blobs that touch and overlap. It looks solid.
+quote web-viewable digital twins of client buildings
+set r "a wall of soft blobs: it looks solid"
+expect 6 b00+b01+b02+b10+b11+b12 blue
+
+> The model has no real size yet. Markers in the room say: 3.2 times larger.
+quote Two printed markers of known separation (1.000 m) are placed in each room.
+quote so the factor was about 3.2
+set mk "markers: make every length 3.2 times larger"
+
+> All centres move apart. Each one is now at its right place in metres.
+quote multiplied only the Gaussian centres by the marker-derived factor
+set r ""
+then move b00 8.399999999999999,5.7
+move b01 18,5.7
+move b02 27.6,5.7
+move b10 8.399999999999999,15.3
+move b11 18,15.3
+move b12 27.6,15.3
+
+> But each blob stayed as small as before. Gaps open: a cloud of dots.
+quote each Gaussian kept its old size. The room rendered as a sparse cloud of small dots with gaps between them
+set r "size not scaled: holes in the wall"
+
+> A test of distances passes, as the centres are right. Only a look shows it.
+quote Measurements were correct, which is why the bug passed the first measurement test
+link b00 b10 "right" green
+then set r2 "distance between centres: right"
+set r3 "found only when a client opened the viewer"
+
+> Start again. Centres and sizes both grow by 3.2. The wall is closed.
+quote # 3DGS stores scale as log(scale), so a uniform factor s is an addition of log(s)
+unlink b00 b10
+set r ""
+set r2 ""
+set r3 ""
+move b00 15,9
+move b01 18,9
+move b02 21,9
+move b10 15,12
+move b11 18,12
+move b12 21,12
+then
+then hide b00+b01+b02+b10+b11+b12
+show g00 from b00
+show g01 from b01
+show g02 from b02
+show g10 from b10
+show g11 from b11
+show g12 from b12
+then set r "centres x 3.2 and sizes x 3.2: solid again"
+expect 6 g00+g01+g02+g10+g11+g12 blue

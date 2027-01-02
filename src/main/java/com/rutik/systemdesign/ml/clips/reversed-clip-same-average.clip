@@ -1,0 +1,100 @@
+# A door opens or closes. Why can an average of the frames not tell which?
+writer ml-z7
+page ml/computer_vision/video_understanding.md
+stage 36 40 10
+example 1 3 5 7 4 how open the door looks in each frame, made-up scores
+example 0 no frame read yet
+hd text 1.1,2 left "door video, frames in time order. Brain: photo model"
+f1 cells 5,6 blue "shut" side=54 tall=26
+f2 cells 13.6,6 blue "a-bit" side=54 tall=26
+f3 cells 22.2,6 blue "half" side=54 tall=26
+f4 cells 30.8,6 blue "open" side=54 tall=26
+m brain 18,14 purple hidden h=28
+s1 cells 5,20.5 grey hidden "1" side=30 tall=22
+s2 cells 13.6,20.5 grey hidden "3" side=30 tall=22
+s3 cells 22.2,20.5 grey hidden "5" side=30 tall=22
+s4 cells 30.8,20.5 grey hidden "7" side=30 tall=22
+av cells 18,28 gold hidden "avg" side=60 tall=28
+g cells 18,16 purple hidden "? ? ?" side=80 tall=22
+r2 text 1.1,35 left ""
+
+> A door opens in four frames: shut, a bit, half, open.
+quote it cannot tell "opening" from "closing"
+expect 4 f1+f2+f3+f4 blue
+
+> A photo model scores each frame alone. The scores go into one average.
+quote Run a pretrained image network on each sampled frame, then average the per-frame scores
+show m
+then send f1+f2+f3+f4 m "" blue
+then show s1 from m
+show s2 from m
+show s3 from m
+show s4 from m
+then show av
+then move s1 13.4,25.2
+move s2 16.5,25.2
+move s3 19.6,25.2
+move s4 22.7,25.2
+math (1 + 3 + 5 + 7) / 4 = 4
+then set av[0] "4"
+set r2 "opening: average 4"
+
+> Now the door closes: the same four frames come in the other order.
+quote averaging throws away order
+set r2 "before, opening: average 4"
+set av[0] "avg"
+hide s1+s2+s3+s4
+move f1 30.8,6
+move f4 5,6
+move f2 22.2,6
+move f3 13.6,6
+
+> Each frame gets its old score, so the average is 4 again. Which was it?
+quote it cannot tell "opening" from "closing", because averaging throws away order
+math (7 + 5 + 3 + 1) / 4 = 4
+move s4 5,20.5
+move s3 13.6,20.5
+move s2 22.2,20.5
+move s1 30.8,20.5
+then show s1+s2+s3+s4 from m
+then move s4 13.4,25.2
+move s3 16.5,25.2
+move s2 19.6,25.2
+move s1 22.7,25.2
+then set av[0] "4"
+set r2 "opening 4, closing 4: the same average"
+
+> Start again. One fix: a model that compares each frame with the next one.
+quote shifting a fraction of channels one step forward or backward in time
+hide s1+s2+s3+s4+av+m
+set r2 ""
+move f1 5,6
+move f4 30.8,6
+move f2 13.6,6
+move f3 22.2,6
+set hd "a model asks: more open than the frame before?"
+then show g
+then send f1+f2 g[0] "" purple
+send f2+f3 g[1] "" purple
+send f3+f4 g[2] "" purple
+then set g[0] "more"
+set g[1] "more"
+set g[2] "more"
+then set r2 "opening: more, more, more"
+
+> Closing gives "less open" each time. Now the two videos differ.
+quote each frame's features mix with its neighbours
+set g[0] "?"
+set g[1] "?"
+set g[2] "?"
+move f1 30.8,6
+move f4 5,6
+move f2 22.2,6
+move f3 13.6,6
+then send f4+f3 g[0] "" purple
+send f3+f2 g[1] "" purple
+send f2+f1 g[2] "" purple
+then set g[0] "less"
+set g[1] "less"
+set g[2] "less"
+then set r2 "closing: less, less, less. before: 4 and 4"

@@ -365,6 +365,8 @@ This three-part structure — initialization, maintenance, termination — is CL
 
 This needs **strong** induction, not regular induction, because the step for k + 1 relies on the value (k + 1) − 3, which is not always the immediately preceding case k. (The largest amount that *cannot* be formed is 7 — the Frobenius number for coprime 3 and 5 is 3·5 − 3 − 5 = 7 — which is exactly why 8 is the correct base-case floor.)
 
+<!-- clip three-below-holds-me-up -->
+
 ```python
 def can_form_with_3_and_5(n: int) -> bool:
     """dp[i] is True iff i can be formed as a sum of 3s and 5s. The recurrence
@@ -686,6 +688,8 @@ The permission to add dependent things is the entire trick. It is what turns an 
     simulation (2,000 trials) averaged 10,955.9       within 0.3% of the formula
 ```
 
+<!-- clip first-pick-decides-if-they-meet -->
+
 **Why linearity is the load-bearing assumption.** Whether ranks 5 and 6 get compared is heavily entangled with whether 5 and 7 do — they share pivots and share recursion branches. Any tool requiring independence (multiplying probabilities, variance of a sum) would be illegal here, and the analysis would stall. Linearity of expectation asks for nothing: `E[X + Y] = E[X] + E[Y]` holds unconditionally, so you may sum `n(n−1)/2` mutually dependent indicators and still get the exact answer. Note the one thing it does **not** license — `E[X · Y] = E[X] · E[Y]` needs independence and is false in general, which is Section 10, Pitfall 4.
 
 ```python
@@ -742,6 +746,8 @@ Both facts are one-line sanity checks you can run against any graph-algorithm bu
 | `\|E\| = \|V\| − 1` | Connected and acyclic forces exactly this. One more edge → a cycle; one fewer → disconnected |
 | bipartite | Vertices split into two sides with no edge inside a side |
 | odd cycle | The one obstruction to 2-coloring. Alternating colors around it always clashes |
+
+<!-- clip two-colours-clash-on-an-odd-ring -->
 
 **Walk one example with real numbers.** A 4-vertex complete graph, then a 7-vertex tree:
 

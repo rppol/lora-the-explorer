@@ -1,0 +1,65 @@
+# GPU sort: how does a lane find its place?
+writer cuda-z1
+page cuda/case_studies/implement_gpu_radix_sort_and_top_k.md
+stage 3.6 5.2 100
+example 0 1 2 3 4 5 6 7 8 digits, ranks and places of 8 drawn lanes
+example 32 lanes of a real warp
+K cells 2.3,0.9 grey "3a 1a 3b 3c 1b 0a 3d 1c" side=40 tall=30 "lanes 0 to 7: digit, name"
+R cells 2.3,2.3 grey "_ _ _ _ _ _ _ _" side=40 tall=30
+O cells 2.3,3.9 grey "_ _ _ _ _ _ _ _" side=40 tall=30
+l text 2.3,4.45 "middle: rank. bottom: output, places 0 to 7"
+r1 text 2.3,4.7 ""
+r2 text 2.3,4.95 ""
+
+> One match instruction shows each lane which lanes hold its own digit.
+quote Lanes holding the same digit, and how many of them come before this lane.
+paint K[0]+K[2]+K[3]+K[6] gold
+then paint K[1]+K[4]+K[7] teal
+then paint K[5] purple
+
+> Lane 3 counts only matching lanes before it: there are 2. So its rank is 2.
+quote const uint32_t rank_in_warp = __popc(peers & ((1u << lane) - 1));
+send K[0] R[3] "" gold
+send K[2] R[3] "" gold
+then set R[3] "2"
+
+> All lanes do the same at the same time. No lane takes a turn.
+quote warp match instructions compute it without any atomics on the key path
+set R[0] "0"
+set R[1] "0"
+set R[2] "1"
+set R[4] "1"
+set R[5] "0"
+set R[6] "3"
+set R[7] "2"
+
+> Earlier digits come first: digit 0 starts at place 0, 1 at 1, and 3 at 4.
+quote global start of its digit
+set r1 "starts: digit 0 at 0, 1 at 1, 3 at 4"
+
+> Each key goes to the start of its digit plus its rank.
+quote const uint32_t pos = warp_counts[warp][digit] + rank_in_warp;
+send R[0] O[4] "" gold
+send R[1] O[1] "" teal
+send R[2] O[5] "" gold
+send R[3] O[6] "" gold
+send R[4] O[2] "" teal
+send R[5] O[0] "" purple
+send R[6] O[7] "" gold
+send R[7] O[3] "" teal
+then set O[0] "0a"
+set O[1] "1a"
+set O[2] "1b"
+set O[3] "1c"
+set O[4] "3a"
+set O[5] "3b"
+set O[6] "3c"
+set O[7] "3d"
+paint O[4..7] gold
+paint O[1..3] teal
+paint O[0] purple
+
+> Equal digits keep their old order, 3a before 3b, and no atomic was needed.
+quote equal digits leave in input order
+dim O[0..3]
+set r2 "stable: 3a 3b 3c 3d, as they came in"

@@ -1,0 +1,97 @@
+# Karatsuba: how do 3 multiplications do the work of 4?
+writer cs_fundamentals-z2
+page cs_fundamentals/greedy_and_divide_and_conquer/greedy_and_divide_and_conquer.md
+stage 36 35 10
+example 12 34 two small numbers to multiply, cut into their digits
+math 1 * 3 = 3
+math 2 * 4 = 8
+math 1 + 2 = 3
+math 3 + 4 = 7
+math 3 * 7 = 21
+math 21 - 3 = 18
+math 18 - 8 = 10
+math 300 + 100 + 8 = 408
+math 12 * 34 = 408
+h text 18,1.4 "12 × 34"
+c1 text 9.5,3.6 "3"
+c2 text 16.5,3.6 "4"
+r1 text 3.6,8.2 "1"
+r2 text 3.6,13.8 "2"
+G cells 13,11 blue "1×3 1×4|2×3 2×4" side=70 tall=56
+s text 29,6.5 hidden "1 + 2 = 3"
+t text 29,9 hidden "3 + 4 = 7"
+m text 29,13 ""
+A cells 6,20 green hidden "3" side=60 tall=28
+K cells 18,20 grey hidden "3×7" side=60 tall=28
+B cells 30,20 green hidden "8" side=60 tall=28
+an text 6,22.6 hidden "1×3"
+bn text 30,22.6 hidden "2×4"
+a0 text 6,25 ""
+b0 text 30,25 ""
+R cells 18,30 grey hidden "_ _ _" side=60 tall=26
+u1 text 12,32.4 hidden "×100"
+u2 text 18,32.4 hidden "×10"
+u3 text 24,32.4 hidden "×1"
+sum text 32,30 ""
+n text 18,34 "4 fields = 4 multiplications"
+
+> Cut each number in two. The plain way multiplies all four pairs of halves.
+quote use 3 multiplications via algebraic identity: (a+b)(c+d) - ac - bd = ad + bc
+quote Naive multiplication of two n-digit numbers
+then
+
+> The two middle fields are only added up. So only their sum is needed.
+quote (a+b)(c+d) - ac - bd = ad + bc
+paint G[0,1]+G[1,0] gold
+set m "gold: only the sum"
+
+> Two products stay as they are: 1×3 = 3 and 2×4 = 8.
+quote use 3 multiplications via algebraic identity
+paint G[0,0]+G[1,1] green
+set G[0,0] "3"
+set G[1,1] "8"
+then show A+B+an+bn
+set n "multiplications: 2"
+
+> The third adds the halves first: 3 × 7 = 21. That is all four fields at once.
+quote (a+b)(c+d) - ac - bd
+show s
+then show t
+then show K
+then set K[0] "21"
+paint G[0,0]+G[0,1]+G[1,0]+G[1,1] teal
+paint K[0] teal
+set m "teal: in the 21"
+set n "multiplications: 3"
+expect 4 G teal
+
+> Take the 3 and the 8 out of 21. The 10 left is both middle fields.
+quote - ac - bd = ad + bc
+send A K "minus" green
+then set K[0] "18"
+paint G[0,0] green
+then send B K "minus" green
+then set K[0] "10"
+paint G[1,1] green
+then paint G[0,1]+G[1,0] gold
+paint K[0] gold
+set m "gold: 10 together"
+expect 2 G gold
+
+> Put 3, 10 and 8 in their places: 300 + 100 + 8 = 408.
+quote use 3 multiplications via algebraic identity
+show R+u1+u2+u3
+then send a0 R[0] "" green
+send K R[1] "" gold
+then set R[0] "3"
+set R[1] "10"
+then send b0 R[2] "" green
+then set R[2] "8"
+then set R[0] "300"
+set R[1] "100"
+then set sum "= 408"
+
+> 3 products, not 4. Split the halves again and again: n^1.585, not n².
+quote T(n) = 3T(n/2) + O(n)
+quote O(n^log_2(3)) ≈ O(n^1.585)
+set n "3 multiplications, plus some adds"

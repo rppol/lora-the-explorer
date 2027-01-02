@@ -510,6 +510,8 @@ The agent looks like it is optimizing long-horizon value (gamma is close to 1, t
 
 Logs are cut at operational boundaries: a dispatch shift ends at 18:00, a pricing episode is cut at midnight for the daily ETL. If the pipeline writes `done = 1` at that cut, every TD target there becomes `r + 0`, which teaches the Q-function that the state just before the cut is worth almost nothing. The value of the last decision of each shift is then underestimated by the whole discounted future the shift boundary hid.
 
+<!-- clip shift-end-is-not-the-end -->
+
 ```python
 import torch
 

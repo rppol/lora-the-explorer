@@ -1,0 +1,61 @@
+# Cyclic sort: why can two equal numbers make it loop for ever?
+writer cs_fundamentals-z7
+page cs_fundamentals/dsa_patterns/cyclic_sort.md
+stage 3.6 3 100
+example 3 1 the three cards of the page example 3, 1, 1
+example 2 3 the swaps counted and the places of this example
+t text 2.3,0.7 "value v belongs at place v"
+p1 text 1.3,1.1 "place 1"
+p2 text 2.3,1.1 "place 2"
+p3 text 3.3,1.1 "place 3"
+k cells 1.3,1.6 blue "3" side=46 tall=30
+a cells 2.3,1.6 purple "1" side=46 tall=30
+b cells 3.3,1.6 orange "1" side=46 tall=30
+m mark 1.3,2 red "look"
+r text 2.3,2.6 ""
+r2 text 2.3,3 ""
+
+> Three cards: 3, 1, 1. The two 1s are equal, drawn in two colours.
+quote When a duplicate exists
+expect 1 k blue
+
+> At place 1 stands 3. It belongs at place 3, so the two cards swap.
+quote nums[i], nums[correct_index] = nums[correct_index], nums[i]
+set r "3 is not 1: swap with place 3"
+move k 3.3,1.6
+move b 1.3,1.6
+
+> Place 1 holds a 1 now, so look at place 2.
+quote if nums[i] != i + 1
+set r ""
+move m 2.3,2
+
+> Place 2 holds 1, not 2. So the broken code swaps it with place 1.
+quote swaps unconditionally based only on position mismatch
+set r "1 is not 2: swap with place 1"
+move a 1.3,1.6
+move b 2.3,1.6
+
+> The values read 1, 1, 3 as before. So the same test fires again, and again.
+quote Swapping two equal values changes nothing
+move a 2.3,1.6
+move b 1.3,1.6
+then set r2 "swaps at place 2: 2"
+then move a 1.3,1.6
+move b 2.3,1.6
+then set r2 "swaps at place 2: 3, no end"
+
+> Fix: before a swap, ask if the target place holds the same value already.
+quote not checking `nums[i] != nums[correct_index]` before swapping
+set r "the other 1 is already at place 1?"
+set r2 ""
+then paint a[0]+b[0] gold
+
+> It does, so there is no swap. Go on. Place 3 is right, and the loop ends.
+quote not checking `nums[i] != nums[correct_index]` before swapping
+paint b[0] orange
+paint a[0] purple
+set r "yes: same value, no swap"
+then move m 3.3,2
+then set r2 "place 2 holds a 1: the number 2 is missing"
+expect 1 k blue

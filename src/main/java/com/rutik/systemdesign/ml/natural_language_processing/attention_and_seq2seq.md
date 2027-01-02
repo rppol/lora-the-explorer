@@ -683,6 +683,8 @@ The ordering flips between `alpha = 0` and `alpha = 0.6`, which is precisely the
 
 The candidate set went from 5 tokens to 1 with no change to `p` — that adaptivity is the entire advantage over top-k. A fixed `k = 50` would have dragged 49 junk tokens with a combined probability of `0.05` into the peaked step, which is exactly how top-k produces the occasional nonsensical word mid-sentence.
 
+<!-- clip nucleus-shrinks-when-the-model-is-sure -->
+
 ### Encoder-Decoder Transformer for Translation
 
 ```python

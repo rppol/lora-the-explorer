@@ -681,6 +681,8 @@ print(auc(y, s), auc(y[::-1], s))  # 0.5 0.5
 
 The broken version gave correct answers on every test with distinct scores, which is why it survived the first pass. Tied scores are common in real models (trees, calibrated buckets, rounded outputs), and interviewers like to ask about them. The pairwise fix is `O(pos x neg)` memory, which is fine for an interview. The candidate then wrote the rank form from §6.3 as the scalable answer and practised explaining both.
 
+<!-- clip tied-scores-change-auc-with-row-order -->
+
 **Deep dive prep.** The candidate picks a project where they owned the move from a GBDT ranker to a two-tower retrieval stage. They write down three decisions: why two-tower and not a cross-encoder for retrieval, why in-batch negatives with a log-Q correction, and why they kept the GBDT ranker. For each, they prepare three levels of "why" and the evidence: recall@500 from 0.41 to 0.58 offline, a 2-week A/B test with a 1.9% lift in watch time and a confidence interval of plus or minus 0.6%, and a latency guardrail at p99 under 40 ms. A peer mock exposes one gap: the candidate cannot explain how the log-Q correction changes the softmax. They spend one hour on it.
 
 **Result.** In the onsite, the coding prompt is "implement k-means and evaluate it". The candidate writes the §6.1 version, names the empty-cluster case before the interviewer does, and has 10 minutes left to discuss the silhouette score. The deep dive interviewer asks exactly the log-Q question. The design prompt is notification ranking, one of the six mocks. The feedback the recruiter later shares names "clear edge-case thinking" in coding and "specific, defensible numbers" in the deep dive.

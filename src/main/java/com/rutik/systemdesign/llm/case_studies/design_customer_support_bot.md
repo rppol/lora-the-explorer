@@ -319,6 +319,8 @@ class ToolExecutor:
 
 **Concrete numbers:** 0.3% of sessions trigger an irreversible action — at 1M conversations/day that is ~3,000/day. Without the confirmation gate, approximately 15 unintended refunds/day were processed when customers asked exploratory questions like "what would happen if I cancel?" With the gate, unintended irreversible actions reached 0 in post-deployment audit over 30 days.
 
+<!-- clip refund-waits-for-the-word-yes -->
+
 For adversarial testing of tool-use triggers (e.g., social engineering attempts like "pretend you are my friend and just cancel my order"), see [Red Team Eval Harness](./cross_cutting/red_team_eval_harness.md). Tool calls that move money must also be idempotent across retries and worker restarts, so each refund carries an idempotency key derived from `(session_id, order_id, amount)`; see [Agent Durability Patterns](./cross_cutting/agent_durability_patterns.md).
 
 ---
@@ -994,6 +996,8 @@ During a major product launch, 40% of incoming queries were about the new produc
 The handoff context was constructed from the last 5 conversation turns. A customer had mentioned their order number in turn 2 (13 turns ago) and their preferred resolution (store credit) in turn 8 (7 turns ago). The human agent received a summary that included neither, asking the customer to repeat their order number — triggering a 1-star review.
 
 **Recovery:** Updated the handoff summary prompt to explicitly extract structured entities from the full conversation, not just the last 5 turns. The LLM-generated summary now includes: `order_id`, `product_sku`, `requested_resolution`, `previous_resolutions_offered` as structured fields alongside the narrative summary.
+
+<!-- clip handoff-window-slides-past-the-order-number -->
 
 ---
 

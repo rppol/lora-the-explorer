@@ -324,6 +324,8 @@ public class ThreadSafeLruCache<K, V> {
 }
 ```
 
+<!-- clip two-loads-for-one-missing-key -->
+
 ### 4.4 Level 3 — TTL + SoftReference
 
 ```java

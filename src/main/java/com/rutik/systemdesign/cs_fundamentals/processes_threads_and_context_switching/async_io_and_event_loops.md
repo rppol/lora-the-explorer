@@ -114,11 +114,14 @@ interest set into the kernel and only returning what changed.
 
 <!-- clip ask-everyone-or-read-the-short-list -->
 
-**Thundering herd.** When multiple threads or processes share one listening socket and all block
-in `accept()` (or all register the same fd with their own `epoll` instance), a single incoming
-connection can wake every one of them, and all but one immediately find nothing to accept and go
-back to sleep — wasted wakeups that get worse as the worker count grows. `EPOLLEXCLUSIVE` (Linux
-4.5+) tells the kernel to wake only one waiter per event instead of all of them.
+**Thundering herd.** When multiple processes share one listening socket and each watches it with
+its own `epoll` instance, a single incoming connection can wake every one of them, and all but one
+immediately find nothing to accept and go back to sleep — wasted wakeups that get worse as the
+worker count grows. `EPOLLEXCLUSIVE` (Linux 4.5+) tells the kernel to wake one or more waiters per
+event instead of all of them. Processes blocked in a plain `accept()` do not have this problem on
+Linux, which wakes only one of them.
+
+<!-- clip one-guest-wakes-the-whole-house -->
 
 ---
 
@@ -639,6 +642,8 @@ fall to the slow path, calling `futex(uaddr, FUTEX_WAIT, ...)` to actually block
 which the unlocking thread later wakes with `FUTEX_WAKE`. This is why contended and uncontended
 locking have wildly different costs: one is an instruction, the other is a full context switch.
 
+<!-- clip free-lock-needs-no-kernel -->
+
 **Q: What does the vDSO do, and why is `clock_gettime()` not a "real" syscall on Linux?**
 **Short:** The kernel maps time data into the process so clock reads never cross into kernel mode.
 The vDSO (virtual Dynamic Shared Object) is kernel code mapped directly into every process's
@@ -672,11 +677,11 @@ materializing a full multithreaded child that inherits that hazard, which is why
 
 **Q: What is the thundering herd problem in this context, and what fixes it?**
 **Short:** Many workers waking for one event, when only one can actually use it, wastes wakeups.
-When multiple threads or processes block on the same shared listening socket or the same `epoll`
-instance, a single ready event can wake all of them, but only one succeeds in accepting the
+When multiple processes each register the same listening socket with their own `epoll` instance,
+a single ready event can wake all of them (a blocking `accept()` wakes only one), but only one succeeds in accepting the
 connection (or reading the data) — the rest wake up, find nothing, and go back to sleep, at a cost
-that grows with the number of waiters. `EPOLLEXCLUSIVE` (Linux 4.5+) tells the kernel to wake only
-one waiter per event instead of broadcasting to all of them, which is the standard fix for
+that grows with the number of waiters. `EPOLLEXCLUSIVE` (Linux 4.5+) tells the kernel to wake
+one or more waiters per event instead of all of them, which is the standard fix for
 multi-worker servers sharing one listener.
 
 **Q: Why do Android, ChromeOS, and Google's own production servers restrict or disable

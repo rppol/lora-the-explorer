@@ -19,6 +19,8 @@ blocks in any order, on any Streaming Multiprocessor (SM), interleaved with othe
 kernels' blocks — this is what lets the same compiled binary scale from a laptop GPU
 with 20 SMs to a data-center GPU with 132 SMs without recompilation.
 
+<!-- clip blocks-go-to-whichever-sm-is-free -->
+
 This module covers the mechanics every other CUDA topic assumes: function
 qualifiers (`__global__`/`__device__`/`__host__`), the built-in coordinate
 variables, 1D/2D/3D thread and block indexing, `dim3`, the asynchronous nature of
@@ -564,6 +566,8 @@ flowchart LR
 The loop's own `i < n` condition **is** the bounds check — a thread simply
 stops issuing iterations once `i` reaches `n`, so no separate `if` is needed
 inside the loop body.
+
+<!-- clip grid-stride-thread-hops-by-the-total -->
 
 ```cuda
 __global__ void vecAddGridStride(const float* __restrict__ a,

@@ -397,6 +397,8 @@ Complexity is `O((log N)²·log log N·log log log N)` — **polynomial in the n
 - Data has a long confidentiality lifetime. **Harvest-now-decrypt-later** is the real threat: traffic captured today is decryptable when a machine exists, so anything that must stay secret for a decade needs post-quantum key exchange **now**.
 - You are choosing signature algorithms for firmware or long-lived roots of trust, where the certificate outlives the migration window.
 
+<!-- clip recorded-today-read-later -->
+
 **Do NOT apply it when:**
 - Someone claims a quantum computer will break AES-256, hash functions, or NP-complete problems. Grover halves the exponent, which leaves AES-256 at ~2^128 — fine. Nothing known breaks a well-chosen symmetric primitive.
 - The argument is "quantum computers will solve our optimisation problem". `BQP` versus `NP` is open, and no quantum algorithm is known to solve NP-complete problems efficiently.

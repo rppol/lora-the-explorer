@@ -1,0 +1,114 @@
+# Game of Life in place: how does a cell keep two states?
+writer cs_fundamentals-z8
+page cs_fundamentals/dsa_patterns/matrix_traversal.md
+stage 36 30 10
+example 0..1 a cell is dead or alive
+example 2 3 the live neighbours that a dead cell counts here, born only with 3
+c00 cells 8,3.4 grey "0 _" side=30 tall=26
+c01 cells 18,3.4 grey "1 _" side=30 tall=26
+c02 cells 28,3.4 grey "0 _" side=30 tall=26
+c10 cells 8,9.4 grey "0 _" side=30 tall=26
+c11 cells 18,9.4 grey "1 _" side=30 tall=26
+c12 cells 28,9.4 grey "0 _" side=30 tall=26
+c20 cells 8,15.4 grey "0 _" side=30 tall=26
+c21 cells 18,15.4 grey "1 _" side=30 tall=26
+c22 cells 28,15.4 grey "0 _" side=30 tall=26
+d1 dot c11[0] gold hidden
+d2 dot c21[0] gold hidden
+d3 dot c01[0] gold hidden
+x00 cells c00[1] purple hidden "0" side=24 tall=22
+x01 cells c01[1] purple hidden "0" side=24 tall=22
+x02 cells c02[1] purple hidden "0" side=24 tall=22
+x10 cells c10[1] purple hidden "1" side=24 tall=22
+x11 cells c11[1] purple hidden "1" side=24 tall=22
+x12 cells c12[1] purple hidden "1" side=24 tall=22
+x20 cells c20[1] purple hidden "0" side=24 tall=22
+x21 cells c21[1] purple hidden "0" side=24 tall=22
+x22 cells c22[1] purple hidden "0" side=24 tall=22
+w text 18,20 ""
+l1 text 1.2,22.8 left "blue: alive, grey: dead"
+l2 text 1.2,25.2 left ""
+l3 text 1.2,27.6 left ""
+
+> Game of Life: all cells must change at the same time. Three are alive.
+quote Game of Life must compute the *next* board from the *current* one without a second matrix.
+paint c01[0]+c11[0]+c21[0] blue
+expect 3 c01+c11+c21 blue
+
+> Write at once: the top cell has one live neighbour, so it dies now.
+quote must compute the *next* board from the *current* one
+set w "write at once"
+then set c01[0] "0"
+paint c01[0] red
+set l1 "blue: alive, grey: dead, red: written too early"
+
+> Left of the middle counts its live neighbours: 2, not 3. So it is not born.
+quote from the *current* one
+show d1+d2
+then move d1 c10[0]
+move d2 c10[0]
+then hide d1+d2
+paint c10[0] red
+set w "counts 2, the old board has 3: wrong"
+
+> Go back. Give each cell two places: now on the left, next on the right.
+quote Store both states in each cell using 2 bits: bit 0 = current, bit 1 = next.
+set c01[0] "1"
+paint c01[0] blue
+paint c10[0] grey
+set w "now | next"
+set l1 "blue: alive, grey: dead, purple: next state"
+
+> Read only now, write only next. The top cell writes next = 0, now stays 1.
+quote Pass 1 reads bit 0 (untouched)
+move d1 c11[0]
+then show d1
+then move d1 c01[0]
+then hide d1
+show x01
+expect 1 c01 blue "1"
+
+> Left of the middle counts all 3 old ones: it writes next = 1.
+quote Pass 1 reads bit 0 (untouched)
+move d1 c11[0]
+move d2 c21[0]
+then show d1+d2+d3
+then move d1 c10[0]
+move d2 c10[0]
+move d3 c10[0]
+then hide d1+d2+d3
+show x10
+set w "counts 3: born"
+
+> All other cells do the same. The left places still show the old board.
+quote Write `cell |= next << 1` in pass 1
+show x00+x02
+then show x11+x12
+then show x20+x21+x22
+set w "now: old board, next: new board"
+expect 3 c01+c11+c21 blue
+
+> Then one shift: each next moves into now, everywhere at once.
+quote then `cell >>= 1` in pass 2.
+set w "shift"
+then move x00 c00[0]
+move x01 c01[0]
+move x02 c02[0]
+move x10 c10[0]
+move x11 c11[0]
+move x12 c12[0]
+move x20 c20[0]
+move x21 c21[0]
+move x22 c22[0]
+then hide x00+x01+x02+x10+x11+x12+x20+x21+x22
+set c01[0] "0"
+set c21[0] "0"
+set c10[0] "1"
+set c12[0] "1"
+paint c01[0]+c21[0] grey
+paint c10[0]+c12[0] blue
+set w "the three live cells now lie in a row"
+set l1 "blue: alive, grey: dead"
+set l2 "two bits per cell: no second board"
+set l3 "all neighbours counted the old board"
+expect 3 c10+c11+c12 blue

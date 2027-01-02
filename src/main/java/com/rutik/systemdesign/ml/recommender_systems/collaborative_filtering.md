@@ -325,6 +325,8 @@ flowchart TD
 
 ALS freezes one factor matrix and solves the other in closed form, then swaps: each user and each item update is an independent k×k linear solve, so the whole step parallelizes cleanly across Spark workers. Convergence typically takes 10-20 alternations, and pre-computing VᵀV (or UᵀU) once per half-step keeps every per-entity solve cheap.
 
+<!-- clip hold-one-side-and-solve-the-other -->
+
 ### 5.2 Collaborative Filtering Similarity
 
 ```

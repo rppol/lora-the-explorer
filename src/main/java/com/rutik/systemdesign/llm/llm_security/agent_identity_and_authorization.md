@@ -627,6 +627,8 @@ Revoking instance #17 alone — say, its SVID's certificate signing request is d
 rotation, or its agent identity is disabled at the IdP — stops only #17's future token exchanges;
 The other 39 instances are unaffected.
 
+<!-- clip shared-key-takes-forty-agents-down -->
+
 ### Pitfall 2: An agent granted the union of every scope it has ever needed
 
 BROKEN — the easy path during development, that never gets revisited:

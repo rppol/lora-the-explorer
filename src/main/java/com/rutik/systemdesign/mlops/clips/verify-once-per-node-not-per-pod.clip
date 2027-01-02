@@ -1,0 +1,72 @@
+# Verify model files once per node, not in every pod
+writer mlops-z7
+page mlops/ml_supply_chain_security/ml_supply_chain_security.md
+stage 3 10 40
+f value 2,1.2 purple "model files on the node"
+chk text 2,2.6 ""
+fb bar 2,3.1 purple w=190 hidden 0 "check" ""
+mk value 2,4.2 green hidden "marker: digest ok"
+p1 pod 0.95,6.6 grey h=36 "pod A" ""
+p2 pod 2,6.6 grey h=36 hidden "pod B" ""
+p3 pod 3.05,6.6 grey h=36 hidden "pod C" ""
+b1 bar 0.95,7.8 purple w=60 hidden 0 "" ""
+b2 bar 2,7.8 purple w=60 hidden 0 "" ""
+b3 bar 3.05,7.8 purple w=60 hidden 0 "" ""
+k text 2,8.4 "bar = time to hash"
+n text 2,9 ""
+m text 2,9.7 ""
+
+> Pod A starts. It reads every byte of the model to check its hash.
+quote A per-pod verify adds the §6.3 hashing time to every cold start.
+send f p1 "all bytes" purple
+then show b1
+then fill b1 1
+
+> Only after that long check does pod A serve.
+quote adds the §6.3 hashing time to every cold start
+paint p1 green
+set n "pod A serves"
+
+> Pods B and C read the same files again, and each one waits just as long.
+quote adds the §6.3 hashing time to every cold start
+set n ""
+show p2+p3
+then send f p2 "all bytes" purple
+send f p3 "all bytes" purple
+then show b2+b3
+then fill b2 1
+fill b3 1
+then paint p2+p3 green
+
+> Start again: check all bytes once, when the files land on the node.
+quote once when a node's cache is filled
+hide p1+p2+p3+b1+b2+b3
+fill b1+b2+b3 0
+then set chk "checked on arrival"
+show fb
+then fill fb 1
+then set fb "done once"
+
+> The check leaves a marker, filed under the digest of the model image.
+quote write a marker keyed by the OCI manifest digest
+show mk from fb
+
+> Each pod finds the marker and re-hashes only config, tokenizer and template.
+quote the init container check the marker and re-hash only config, tokenizer and chat template
+paint p1+p2+p3 grey
+show p1+p2+p3
+then send mk p1 "ok" green
+send mk p2 "ok" green
+send mk p3 "ok" green
+then show b1+b2+b3
+then fill b1 0.08
+fill b2 0.08
+fill b3 0.08
+then paint p1+p2+p3 green
+set n "all serve after a short check"
+
+> Risk left: a process that can write to the node's image store.
+quote so the residual risk is a process with write access to
+set m "protect write access to the store"
+paint m orange
+expect 3 p1+p2+p3 green

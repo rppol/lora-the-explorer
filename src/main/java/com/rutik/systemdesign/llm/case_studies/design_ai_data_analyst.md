@@ -907,6 +907,8 @@ every prompt. The sandbox had no secrets and no network, so nothing leaked, but 
 session's answers went off-task. Fix: sample values in the schema context are truncated, escaped and
 labelled as data, and free-text columns are summarized by statistics, not quoted.
 
+<!-- clip cell-text-reaches-every-prompt -->
+
 **Runaway query on a live warehouse.** A generated cross join on two 10M-row tables ran for 3 hours
 on the customer's production replica and cost them ~$2,100 in warehouse credits. Fix: the guard in
 4.3 (single SELECT, forced LIMIT, 30 s statement timeout, read-only role) plus an EXPLAIN cost check

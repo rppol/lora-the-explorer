@@ -1,0 +1,58 @@
+# How can a kill switch take down the cloud?
+writer mlops-z4
+page mlops/case_studies/design_an_on_device_model_delivery_system.md
+example 5000 the right end of the load scale of this drawing
+example 1 2 3 4 the four features
+stage 3.6 4.5 100
+S server 2.3,0.98 blue h=34 "cloud pool" ""
+l bar 2.5,3.55 blue w=150 0 "cloud load" ""
+F cells 2.3,2.25 green "f1 f2 f3 f4" side=54 tall=30 below "4 features that run on the phones"
+s text 2.3,4.0 ""
+s2 text 2.3,4.35 ""
+
+> Phones answer most requests themselves. The cloud gets 1,500 a second.
+quote Cloud QPS went from 1,500 to
+fill l 1500/5000
+then set l "1,500"
+
+> One feature writes off-tone answers, on one kind of phone chip only.
+quote A tone-rewrite adapter produced off-tone answers on
+paint F[1] red
+set s "f2 is bad on one kind of chip"
+
+> The big switch: on-call turns off all local models on all phones.
+quote On-call killed all local inference fleet-wide.
+quote Cloud QPS went from 1,500 to
+quote 4,100 in 40 minutes
+paint F grey
+then send F S "" orange
+then fill l 4100/5000
+then set l "4,100"
+set s "all 4 features now ask the cloud"
+
+> New GPUs take 25 minutes. Until then all four features fail often.
+quote the pool needed 25 minutes to add GPUs
+quote of cloud requests failed for 35 minutes
+quote p95 rose from 1.2 s to 9 s and 22%
+paint S red
+send S F "errors" red
+then paint F red
+set s "22% of cloud requests failed, 35 minutes"
+
+> Start again. Switch off only f2, and only on that kind of chip.
+quote Fix: kill by feature and by class first
+paint S blue
+paint F green
+set s ""
+fill l 1500/5000
+then set l "1,500"
+then paint F[1] grey
+set s "only f2 on that chip is off"
+
+> A small extra stream reaches the cloud, which has room. The rest stays local.
+quote kill by feature and by class first
+quote 4,100 in 40 minutes
+send F[1] S "f2" orange
+then fill l 2000/5000
+then set l "a bit more"
+set s2 "narrow switch: small load. All off: 4,100"

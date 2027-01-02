@@ -1,0 +1,65 @@
+# The shopper clicks one lamp. Why does the same lamp from another shop vanish?
+writer ml-z5
+page ml/case_studies/design_visual_search.md
+stage 36 35 10
+example 1 2 4 four results, drawn by hand
+hd text 13,2 left "search results:"
+R cells 22,4.6 grey "A B C D" side=44 tall=24
+Q cells 14,18 gold "?" side=24 tall=22
+A cells 20,13 blue "A" side=26 tall=22
+B cells 20,23.5 blue "B" side=26 tall=22
+C cells 5,21 blue "C" side=26 tall=22
+D cells 8,26.5 blue "D" side=26 tall=22
+U user 4.5,4.6 grey h=28
+Ul text 4.5,8 "shopper"
+K cells 31,18 gold hidden "group?" side=56 tall=22
+l1 text 1.1,29 left "A, B: the same lamp, from shop A and shop B"
+l2 text 1.1,31 left "C, D: other things, ?: photo. Near = alike"
+r text 1.1,33.5 left ""
+
+> A search for a lamp. A and B are the same lamp, from shop A and shop B.
+quote A popular product is sold by many sellers
+expect 4 A+B+C+D blue
+
+> The shopper clicks A. Training pulls A and the search photo together.
+quote Hard negatives were mined as "top results the user did not click".
+send U R[0] "click" green
+then move A 18,16
+
+> The others were not clicked. They are taken as wrong, and B is one of them.
+quote Many of them were the same product from another seller
+paint B+C+D red
+set r "red: taken as a wrong example"
+
+> B is pushed away though it is the same lamp. Later search misses it.
+quote so the model learned to push identical products apart. Exact-match recall fell 6 points after retraining.
+move B 33,26
+move C 2.5,13
+move D 3,26.5
+then set R[1] ""
+then set r "exact-match recall fell 6 points"
+
+> Start again. A check first: A's product group is never pushed.
+quote exclude candidates in the same product group from the negative pool
+move A 20,13
+move B 20,23.5
+move C 5,21
+move D 8,26.5
+set R[1] "B"
+paint B+C+D blue
+set r ""
+show K
+then link A B "same group" plain
+then send K B "keep" green
+set r "B is the same lamp: not a wrong example"
+then paint C+D red
+set r "B is not pushed. C and D are wrong examples"
+
+> B stays where it is. Only the real others are pushed away.
+quote a non-click is not a label of difference
+unlink A B
+hide K
+move A 18,16
+move C 2.5,13
+move D 3,26.5
+then set r "a non-click does not mean different"

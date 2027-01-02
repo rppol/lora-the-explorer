@@ -1071,6 +1071,8 @@ Registers: < 1 ns (0–1 cycle). L1 cache: 1–4 ns (4–12 cycles), 32–64 KB 
 **Short:** Out-of-order execution issues ready instructions regardless of program order, hiding a ~300-cycle L3-miss stall by keeping execution units busy on independent work.
 Out-of-order (OoO) execution: the CPU does not execute instructions in strict program order. Instead, a scheduler (reservation station) tracks which instructions have all their operands ready and issues them to execution units as soon as they are ready, regardless of program order. The reorder buffer (ROB) holds results until they can be committed in program order (ensuring precise exceptions). OoO execution hides memory latency: while an L3-miss load is pending (~300 cycles, the trip to DRAM), the CPU finds other independent instructions to execute, keeping execution units busy. Without OoO, a single L3 miss would stall the pipeline for the whole ~300 cycles.
 
+<!-- clip others-pass-the-waiting-load -->
+
 ---
 
 ## 13. Best Practices
@@ -1084,6 +1086,8 @@ Out-of-order (OoO) execution: the CPU does not execute instructions in strict pr
 **Minimize working-set size.** A smaller working set fits in a faster cache level. Compress data structures (use `int32` instead of `int64` where range permits; use bitfields). Process data in cache-sized chunks (cache-oblivious algorithms, tiling/blocking for matrix operations).
 
 **Loop tiling (cache blocking) for matrix operations.** Instead of traversing an entire N×N matrix row-by-row (which may evict earlier rows from cache before they are reused in a subsequent pass), tile the matrix into B×B blocks where B × B × element_size fits in L2 cache (~256 KB). Process all operations on a block before moving to the next. BLAS libraries (OpenBLAS, MKL) do this automatically.
+
+<!-- clip small-tiles-stay-close -->
 
 **On multi-socket NUMA systems, use numactl.** For latency-critical single-instance services: `numactl --cpunodebind=0 --membind=0`. For throughput services that need all memory: `numactl --interleave=all`. Check NUMA topology with `numactl --hardware` and `lstopo`. Monitor with `numastat`.
 

@@ -1,0 +1,46 @@
+# Zero slope: is it the bottom, or a saddle?
+writer ml-z14
+page ml/optimization_theory/optimization_theory.md
+stage 36 36 10
+example -2 2 curvatures of the saddle example
+example 0.01 0.5 0.9 positions on the drawing, the side step is not to scale
+lead text 1.1,1.7 left "one point, seen along x and along y"
+P plot 9,14 w=150 h=150 x=-1..1 y=-1..1 "along x" ""
+Q plot 27,14 w=150 h=150 x=-1..1 y=-1..1 "along y" ""
+u curve P blue "x*x"
+d curve Q purple "0-x*x"
+b dot P:-0.9,0.81 gold
+k dot Q:0,0 gold hidden
+h text 1.1,26 left "x: curvature +2. y: curvature -2."
+info text 1.1,29 left ""
+info2 text 1.1,32 left ""
+
+> Along x the ground curves up. A ball rolls down to the middle.
+quote f(x, y) = x^2 - y^2
+quote curvatures = (+2, +2)      curvatures = (+2, -2)
+move b P:-0.5,0.25
+then move b P:0,0
+then show k from b
+
+> The slope is zero here, so it stops. Is this the bottom?
+quote gradient at (0,0) = (0,0)
+set info "slope along x and y: 0"
+
+> Along x it looks like a bowl. The slope alone cannot tell which it is.
+quote Same zero gradient, opposite meaning.
+set info "bowl and saddle: slope 0, both"
+
+> A small push comes along y, for example from the noise of small batches.
+quote step to (0, 0.01):
+set info "push of 0.01 sideways (drawn larger)"
+then move k Q:0.2,-0.04
+
+> Along y the ground falls, so it goes on down, faster and faster.
+quote f = -0.0001  (downhill!)
+move k Q:0.5,-0.25
+then move k Q:0.95,-0.9025
+
+> With millions of directions, at least one nearly always goes down.
+quote nearly every point where the gradient vanishes has at least one downhill direction
+set info "flat is not the end: one side step escapes"
+set info2 "x alone would have kept it there"

@@ -112,19 +112,21 @@ Two million parameters cannot be estimated from a few thousand documents — mos
 |--------|------------|
 | `prod_j p_j` | The raw product across features — the quantity that underflows |
 | `sum_j log p_j` | The log-space equivalent — same ordering, no underflow |
-| float64 floor | Roughly `1e-308`; anything smaller rounds to exactly `0.0` |
+| float64 floor | Smallest positive value `4.9e-324`, a subnormal; anything below that becomes exactly `0.0` (precision already drops below `2.2e-308`) |
 
 **Walk one example.** A 200-word document where each word has probability about `0.001`:
 
 ```
-  raw product   : 0.001 ^ 200          = 1e-600     -> below 1e-308, stored as 0.0
+  raw product   : 0.001 ^ 200          = 1e-600     -> below 4.9e-324, stored as 0.0
   log-space sum : 200 x log(0.001)     = -1381.55   -> a perfectly ordinary float
 
-  float64 can represent down to about 1e-308, i.e. log = -709.20
+  float64 goes down to 4.9e-324 (smallest subnormal), i.e. log = -744.44
   the document needed -1381.55, roughly twice as far down as the format reaches
 ```
 
 Once the product hits `0.0`, every class scores `0.0` and argmax picks arbitrarily — the classifier silently degrades to guessing on exactly the long documents it should be most confident about. Working in log space costs nothing and removes the failure entirely.
+
+<!-- clip tiny-factors-fall-through-the-floor -->
 
 ---
 
@@ -314,6 +316,8 @@ log(0) = -infinity                     log(0.0000182) = -10.9   (finite, usable)
 Entire document probability = 0
 (one unseen word kills everything)
 ```
+
+<!-- clip one-unseen-word-zeroes-the-class -->
 
 ### 5.5 Choosing a Naive Bayes Variant
 
@@ -801,7 +805,7 @@ def gaussian_nb_robustness_demo() -> None:
 ## 10. Common Pitfalls
 
 **Pitfall 1 — Zero probability catastrophe without smoothing**
-A Multinomial NB model trained on customer service emails without Laplace smoothing encountered the word "unprecedented" in a test email that had never appeared in training. P("unprecedented" | spam) = 0/N = 0. log(0) = -inf. The entire document's log-probability for the spam class became -inf, regardless of all other features. The model classified every email containing unseen words as "not spam" with probability 1.0. Fix: always set alpha > 0 in MultinomialNB (default alpha=1.0). Never use alpha=0 in production.
+A Multinomial NB model trained on customer service emails without Laplace smoothing encountered the word "unprecedented" in a test email. Ham emails in training had contained it, but no spam email had. P("unprecedented" | spam) = 0/N = 0. log(0) = -inf. The entire document's log-probability for the spam class became -inf, regardless of all other features. The model classified every email containing such words as "not spam" with probability 1.0. Fix: always set alpha > 0 in MultinomialNB (default alpha=1.0). Never use alpha=0 in production.
 
 **Pitfall 2 — Using MultinomialNB with TF-IDF features**
 TF-IDF vectors contain non-integer, non-negative values. MultinomialNB internally interprets features as multinomial counts and is not designed for TF-IDF floats. While sklearn does not raise an error, the probabilistic interpretation is incorrect. Fix: use CountVectorizer (raw counts) with MultinomialNB. For TF-IDF features, use BernoulliNB (binarize=0) or a linear SVM / logistic regression.
@@ -973,7 +977,7 @@ Standard Ridge (Ridge(alpha=1.0)) fixes the regularization strength alpha extern
 **Q: Why is Naive Bayes computed in log space using the log-sum-exp trick?**
 **Short:** Naive Bayes sums log-probabilities instead of multiplying raw ones to avoid numerical underflow.
 
-Multiplying many small per-word probabilities underflows to zero in floating point, so NB sums log-probabilities instead of multiplying raw probabilities. A 200-word document multiplies 200 numbers each around 0.001, giving ~10^-600, which is below the float64 minimum (~10^-308) and rounds to exactly 0 — destroying the class comparison. Taking logs turns the product into a sum of finite negative numbers that never underflows. To recover the normalized probability P(y | x) from log-scores, apply the log-sum-exp trick (subtract the max log-score before exponentiating) for numerical stability.
+Multiplying many small per-word probabilities underflows to zero in floating point, so NB sums log-probabilities instead of multiplying raw probabilities. A 200-word document multiplies 200 numbers each around 0.001, giving ~10^-600, which is below the smallest positive float64 (the subnormal 4.9x10^-324) and rounds to exactly 0 — destroying the class comparison. Taking logs turns the product into a sum of finite negative numbers that never underflows. To recover the normalized probability P(y | x) from log-scores, apply the log-sum-exp trick (subtract the max log-score before exponentiating) for numerical stability.
 
 **Q: What is the difference between var_smoothing in GaussianNB and alpha smoothing in MultinomialNB?**
 **Short:** var_smoothing prevents zero-variance Gaussian features; alpha smooths unseen words in count-based features.
@@ -1086,3 +1090,5 @@ def nightly_update(model: MultinomialNB, emails: list[str], labels: list[int]) -
 ```
 
 `partial_fit` accumulates per-class feature counts by column index, so the index-to-word mapping must never change for the life of the model; hashing guarantees that without storing anything. `norm=None` matters as much as `alternate_sign=False`: the default `norm="l2"` turns each email's counts into fractions, which MultinomialNB accepts without complaint but which are no longer the word counts its likelihoods assume.
+
+<!-- clip refitted-vocabulary-shifts-the-columns -->

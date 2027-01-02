@@ -432,6 +432,8 @@ private void refill() {
 
 `nanoTime()` trades wall-clock meaning for the monotonic guarantee — its absolute value is meaningless and must never be logged as a timestamp or sent across a process boundary (that is precisely why the distributed war story in §9 fixes its bug differently: there the fix is "use one shared clock," here it is "use the one clock that cannot be stepped"). Any duration/elapsed-time computation on a single JVM should default to `nanoTime()`; `currentTimeMillis()` is for telling humans what time it is, not for measuring intervals.
 
+<!-- clip clock-steps-back-refill-stops -->
+
 ---
 
 ## 5. Design Decisions & Tradeoffs

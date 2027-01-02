@@ -1,0 +1,72 @@
+# The drones are 8 pixels, the start boxes 32. What does the model learn?
+writer ml-z6
+page ml/computer_vision/object_detection.md
+stage 36 35 10
+example 0 6 1024 none found, and the share 64 of 1024 pixels
+example 10 5 pixels drawn 3 times as large, the drone and the boxes are squares
+dt text 27,12 left "drone: 8 px"
+an cells 6,12 blue hidden "_" side=96 tall=96
+at text 1.1,3 left "fixed box: 32 px"
+sm cells 6,12 green hidden "_" side=30 tall=30
+dr cells 20,12 orange "_" side=24 tall=24
+r text 1.1,22 left ""
+r2 text 1.1,24.4 left ""
+lb text 1.1,19.5 left "a box learns only if it shares half or more"
+ls bar 19,28 red hidden w=120 80/100 "training error" ""
+r3 text 1.1,31 left ""
+r4 text 1.1,33.4 left ""
+
+> A detector starts from fixed boxes. A box learns only when half is shared.
+quote Anchors only train the boxes they overlap: an anchor that never reaches IoU 0.5
+expect 1 dr orange
+
+> The smallest fixed box is 32 pixels wide. The drone is only 8.
+quote Ship COCO's 32px-and-up anchors onto 8–20px drones
+show an
+expect 1 an blue
+
+> The box slides over the drone. Even with the drone inside, they share only 6%.
+quote A drone detection model used COCO-pretrained anchor sizes
+math 8 * 8 / ( 32 * 32 ) * 100 = 6.25
+then move an 16,12
+then move an 20,12
+then set r "shared: 64 of 1024 pixels, 6%"
+set r2 "less than half: no match"
+
+> Every box is labelled "background". The training error falls and looks good.
+quote labelled background forever and its regression head gets no gradient
+quote the model trains cleanly to a loss that never detects anything
+paint an grey
+set r "label of every box: background"
+set r2 ""
+show ls
+then fill ls 10/100
+
+> In use the model finds no drone at all.
+quote Default anchors (32px+) never matched.
+dim an
+show sm
+move sm 30,28
+hide sm
+set r3 "in use: drones found 0"
+paint dr red
+set dt "drone: missed"
+
+> Start again. Sizes come from the real drones: a 10 pixel box fits and learns.
+quote re-cluster anchor sizes from the training set using k-means on box dimensions before training
+math 8 * 8 / ( 10 * 10 ) * 100 = 64
+hide an+ls
+set r ""
+set r3 ""
+paint dr orange
+set dt "drone: 8 px"
+set at "new box: 10 px"
+set sm ""
+show sm
+move sm 6,12
+then move sm 16,12
+then move sm 20,12
+then set r "shared: 64 of 100 pixels, 64%"
+set r2 "more than half: a match, the box learns"
+then paint sm green
+then set r4 "size the start boxes to your own objects"

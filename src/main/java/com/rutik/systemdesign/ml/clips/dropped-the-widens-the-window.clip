@@ -1,0 +1,48 @@
+# Word2Vec: why throw out "the" before training?
+writer ml-z13
+page ml/natural_language_processing/word_embeddings.md
+stage 36 34 10
+example 2 2 a window of two words on each side, the page uses five
+lead text 1.1,1.7 left "window: 2 words on each side of 'refund'"
+w0 cells 3,10 teal "fee" side=46 tall=28
+w1 cells 8,10 grey "of" side=46 tall=28
+w2 cells 13,10 grey "the" side=46 tall=28
+w3 cells 18,10 gold "refund" side=46 tall=28
+w4 cells 23,10 grey "of" side=46 tall=28
+w5 cells 28,10 grey "a" side=46 tall=28
+w6 cells 33,10 teal "ticket" side=46 tall=28
+W cells 18,13 gold hidden "_" side=246 tall=6
+info text 1.1,19 left ""
+info2 text 1.1,22 left ""
+info3 text 1.1,25 left ""
+
+> Training pairs a word with its neighbours. The window sets who is a neighbour.
+quote A fixed `c = 5` window
+show W
+set info "in the window: of, the, of, a"
+
+> "the", "of" and "a" stand next to everything and teach almost nothing.
+quote co-occur with everything and carry little
+paint w1[0]+w2[0]+w4[0]+w5[0] red
+expect 4 w1+w2+w4+w5 red
+
+> The words that matter, "fee" and "ticket", lie just outside the window.
+quote pulls them inside each other's window
+set info2 "outside: fee, ticket"
+
+> So before training, small words are dropped at random. "the": 1 in 71 stays.
+quote "the" survives about 1 occurrence in 71
+hide w1+w2+w4+w5
+set info ""
+set info2 ""
+
+> The other words slide together and close the holes.
+quote deleting "the" from between two content words pulls them
+move w0 13,10
+move w6 23,10
+
+> The window is as wide as before, and now it holds words that matter.
+quote deleting "the" from between two content words pulls them
+set info "in the window: fee, ticket"
+set info3 "before: of, the, of, a"
+expect 2 w0+w6 teal

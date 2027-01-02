@@ -1,0 +1,62 @@
+# Vulkan: the fence passed and the CPU still reads old data
+writer cuda-z6
+page cuda/vulkan_compute_fundamentals/vulkan_compute_fundamentals.md
+stage 3.6 3.5 100
+example 5 8 values chosen for the picture
+CPU value 0.9,0.7 teal "CPU"
+F value 2.3,0.7 grey "fence"
+GPU value 3.7,0.7 purple "GPU"
+cl text 0.9,2.3 "CPU cache"
+C cells 0.9,1.9 grey "_" side=44 tall=34
+ml text 2.7,2.3 "shared memory"
+M cells 2.7,1.9 blue "5" side=44 tall=34
+s text 2.3,2.6 ""
+r text 2.3,3.1 ""
+
+> The CPU has read the value 5 from shared memory. A copy stays in its cache.
+quote CPU caches may still hold old data
+send M C "5"
+then set C[0] "5"
+paint C blue
+
+> The GPU writes a new value, 8, into the memory. The copy in the cache stays 5.
+quote invalidate after the GPU writes
+send GPU M "8" purple
+then set M[0] "8"
+paint M purple
+
+> The GPU ends with a barrier to the host, then the fence says: work is done.
+quote Dispatch writes, host reads after fence
+quote VK_CHECK(vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX));
+set s "GPU: barrier to host, then the fence"
+send GPU F "done" green
+then paint F green
+then send F CPU "done" green
+
+> The CPU reads. On non-coherent memory the cache may answer with the old 5.
+quote on a non-coherent type, CPU caches may still hold old data
+send C CPU "5" red
+then paint C red
+paint CPU red
+set s "the fence passed, the CPU got 5, not 8"
+
+> Start again after the fence. The CPU now throws its cached copy away.
+quote vkInvalidateMappedMemoryRanges(dev, 1, &r)
+paint CPU teal
+set s "vkInvalidateMappedMemoryRanges"
+send CPU C "drop" teal
+then set C[0] ""
+paint C grey
+
+> Now the cache is empty, so the read has to fetch from the shared memory.
+quote invalidate after the GPU writes
+set s ""
+send M C "8" purple
+then set C[0] "8"
+paint C purple
+
+> The CPU gets 8: host barrier, fence, and an invalidate before the read.
+quote float v = static_cast<float*>(mapped)[0];
+send C CPU "8" green
+then paint CPU green
+set r "host barrier, fence, invalidate, read"

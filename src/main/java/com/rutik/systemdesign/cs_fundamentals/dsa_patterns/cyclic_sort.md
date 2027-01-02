@@ -307,6 +307,8 @@ def cyclic_sort_broken(nums: list[int]) -> None:
             i += 1
 ```
 
+<!-- clip two-equal-values-swap-for-ever -->
+
 ```python
 # FIXED — check whether the value at the destination is ALREADY the
 # same as the value being placed. If so, this is a duplicate and

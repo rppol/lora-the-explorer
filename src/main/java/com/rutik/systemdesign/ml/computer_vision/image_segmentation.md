@@ -103,6 +103,8 @@ flowchart TD
     class d1,d2,d3,d4 mathOp
 ```
 
+<!-- clip edges-cross-on-the-skip-link -->
+
 The dotted skip connections are the whole point: each encoder stage feeds its
 high-resolution features straight into the matching decoder stage, restoring the
 edge detail that downsampling destroyed.
@@ -366,6 +368,8 @@ class FocalLoss(nn.Module):
 ```
 
 That last pair is the reason Dice exists. Pixel accuracy reads 90.6% because 50 of the 64 pixels are easy background the model got for free; Dice reads 0.727 and IoU 0.571 because both ignore the true negatives entirely. Predict all-background on this tile and accuracy still shows 81.3% while Dice collapses to 0. Note also that Dice is always the friendlier number of the two — for the same masks Dice 0.727 versus IoU 0.571 — since Dice weights the overlap twice, so never compare a Dice figure against an IoU figure from another paper.
+
+<!-- clip blank-mask-still-scores-high -->
 
 **The idea behind it.** The combined loss `(1 - w) * CE + w * Dice` is a hedge: "let cross-entropy grade every pixel independently, let Dice grade the shape as a whole, and trust each about half."
 
@@ -816,6 +820,8 @@ Transposed convolution learns its upsampling kernel while bilinear upsampling is
 **Q: Why is sliding-window inference used for large images in segmentation?**
 **Short:** Sliding-window inference processes overlapping crops of a large image and averages predictions in overlaps, trading extra compute for bounded GPU memory.
 Sliding-window inference runs the model on overlapping crops of a large image and stitches the outputs, because a single full-resolution forward pass often exceeds GPU memory. A typical setup uses 50% overlap and averages predictions in the overlapping regions to avoid seams and inconsistent patch boundaries. It trades extra compute — each pixel is processed several times — for bounded memory, and is standard for gigapixel pathology slides and large satellite scenes.
+
+<!-- clip overlapping-windows-average-the-seams -->
 
 ---
 

@@ -1,0 +1,80 @@
+# LoRA adapters: a new version saved over the old one
+writer llm-z10
+page llm/case_studies/design_gpu_inference_platform.md
+stage 3.6 4.6 100
+C user 0.9,1.05 orange h=34 "customer"
+S cells 2.65,1.05 grey "_ _" side=90 tall=34 "store (S3): one place per key"
+rq value 1,2.4 blue "request: v3"
+G cells 2.65,2.4 grey "_" side=120 tall=40 "slot on the GPU" below
+ans cells 2.3,3.7 grey "_ _ _ _ _ _" side=52 tall=34 "the answer, piece by piece"
+lbl text 2.3,4.4 "label on the answer: v3"
+a value 2.2,1.05 green "v3"
+b value 0.8,1.9 orange hidden "v4"
+g value 2.2,1.05 green hidden "v3"
+x value 3.75,3.05 grey hidden "other"
+b2 value 2.2,1.05 orange hidden "v4"
+g2 value 2.2,1.05 green hidden "v3"
+b3 value 0.8,1.9 orange hidden "v4"
+g3 value 2.2,1.05 green hidden "v3"
+
+> An adapter is a small add-on for one customer. A request runs with v3.
+quote in-flight requests that hot-swap v3 out and v3 back in
+quote tenant ACME pushes adapter version v4 while 80 in-flight requests are using v3
+show g
+then move g 2.65,2.4
+then set ans[0..1] "v3"
+paint ans[0..1] green
+
+> The customer uploads v4. It lands on the same key, and v3 is gone there.
+quote If v4 is written to the same S3 key as v3
+show b
+then move b 2.2,1.05
+then hide a
+
+> Another adapter needs the slot on the GPU, so v3 moves out.
+quote hot-swap v3 out and v3 back in
+show x
+then move g 0.8,3.05
+hide g
+then move x 2.65,2.4
+set ans[2] "…"
+
+> The request goes on. The GPU loads from the same key again, and v4 comes up.
+quote will load v4 instead
+hide x
+then show b2
+then move b2 2.65,2.4
+
+> The rest comes from v4. The label still says v3, so no one sees it.
+quote producing outputs with the new adapter's behavior but labeled as v3 responses
+set ans[2..5] "v4"
+paint ans[2..5] red
+expect 4 ans red "v4"
+
+> Start again. Each version gets its own key in the store.
+quote versioned S3 keys — each adapter upload gets a unique version suffix
+hide b+b2
+set ans[0..5] ""
+paint ans[0..5] grey
+then show a
+then show b3
+then move b3 3.1,1.05
+then show g3
+then move g3 2.65,2.4
+then set ans[0..1] "v3"
+paint ans[0..1] green
+
+> After the swap the request gets v3 again, all the way to the end.
+quote Requests always reference an immutable version URI.
+show x
+then move g3 0.8,3.05
+hide g3
+then move x 2.65,2.4
+set ans[2] "…"
+then hide x
+then show g2
+then move g2 2.65,2.4
+then set ans[2..5] "v3"
+paint ans[2..5] green
+set lbl "label and content: both v3. New requests: v4"
+expect 6 ans green "v3"

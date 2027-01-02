@@ -1,0 +1,75 @@
+# City A got a new feature and rose by 9. How much did the feature do?
+writer ml-z5
+page ml/causal_inference_and_ml/causal_inference_and_ml.md
+stage 36 36 10
+P plot 17,14 w=270 h=220 x=0..10 y=34..54
+a0 dot P:2,42 blue
+b0 dot P:2,38 orange
+a1 dot P:2,42 blue hidden
+b1 dot P:2,38 orange hidden
+la curve P blue hidden "2,42 8,51"
+lb curve P orange hidden "2,38 8,44"
+g0 dot P:2,38 grey hidden
+g1 dot P:8,44 grey hidden
+lg curve P grey hidden "2,42 8,48"
+va text P:1.1,42.6 "42"
+vb text P:1.1,37.4 "38"
+va1 text P:9,51.4 hidden "51"
+vb1 text P:9,43.4 hidden "44"
+vg text P:9,48 hidden "48"
+bk cells P:8.4,49.5 green hidden "_" side=3 tall=33
+bt text P:9.4,49.5 hidden "3"
+x0 text P:2,35 "before"
+x1 text P:8,35 "after"
+l1 text 1.1,27 left "blue: city A, got the feature"
+l2 text 1.1,29 left "orange: city B, got nothing"
+r text 1.1,32 left ""
+r2 text 1.1,34.4 left ""
+
+> Two cities before a launch: A stands at 42, B at 38, in conversion percent.
+quote treated        42.0     51.0     +9.0
+quote control        38.0     44.0     +6.0
+expect 1 a0 blue
+expect 1 b0 orange
+
+> City A gets a new feature, and its number goes up to 51: 9 more.
+quote A feature launched in one market, measured as conversion rate in percent
+math 51 - 42 = 9
+show a1
+then move a1 P:8,51 trail
+show va1
+then set r "city A: 51 - 42 = 9 more"
+
+> City B got nothing, but rose to 44: 6 more. So the season lifted both.
+quote The control group's change. The estimate of "what the season did"
+math 44 - 38 = 6
+show b1
+then move b1 P:8,44 trail
+show vb1
+then set r2 "city B: 44 - 38 = 6 more"
+
+> Slide a copy of B's line up to A's start: A without the feature ends at 48.
+quote Parallel trends
+math 42 + 6 = 48
+set r ""
+set r2 ""
+show g0+g1
+then move g0 P:2,42
+move g1 P:8,48
+then trace lg
+show vg
+set r "grey: A without the feature, 42 + 6 = 48"
+
+> What lies between 48 and 51 is the effect of the feature: 3.
+quote DiD  =  (+9.0) - (+6.0)  =  +3.0 pp
+math 51 - 48 = 3
+show bk+bt
+then set r2 "effect: 9 - 6 = 3 (difference-in-differences)"
+
+> Compare only the end and you read 7, only city A and you read 9. Both too high.
+quote post-only comparison   :  51.0 - 44.0  =  +7.0 pp   (off by +4.0)
+quote treated pre/post only  :  51.0 - 42.0  =  +9.0 pp   (off by +6.0)
+math 51 - 44 = 7
+link a1 b1 "" red plain
+set r "red: only the end, 51 - 44 = 7. Only A: 9"
+set r2 "with both subtractions: 3"

@@ -370,6 +370,8 @@ See also: [Tenant Isolation Patterns](./cross_cutting/tenant_isolation_patterns.
 
 Every factual claim in a legal AI response must be verifiable by a human lawyer in under 30 seconds. The citation verifier runs synchronously before returning any response — adding 280 ms per response is correct; presenting an unverified citation is not.
 
+<!-- clip real-case-does-not-say-that -->
+
 ```python
 from __future__ import annotations
 from dataclasses import dataclass, field

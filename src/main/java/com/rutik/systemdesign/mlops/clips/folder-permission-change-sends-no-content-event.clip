@@ -1,0 +1,58 @@
+# Permission drift: a closed folder, an index that never hears
+writer mlops-z8
+page mlops/rag_and_vector_index_lifecycle/rag_and_vector_index_lifecycle.md
+stage 3 10 40
+src server 1,1.5 blue h=34 "drive" ""
+acl value 1,3.25 teal "all may read"
+ix server 3,1.5 purple h=34 "search index" ""
+c cells 3,3.75 teal "all all all" side=34
+ana user 1.083,8 orange h=34 "Ana, sales" ""
+k text 2,9.125 "each box: a share of 50,000 chunks"
+n text 2,10.125 ""
+
+> A drive folder is copied into a search index, with its access list.
+quote Document-level permissions are copied onto each chunk as metadata at index time
+send src ix "text + ACL" teal
+
+> A document is edited: an event carries it to the index.
+quote so a content CDC stream emits nothing
+send src ix "edit event" blue
+
+> Now the folder is restricted to Finance. No document text changes.
+quote A folder shared with "All employees" is restricted to "Finance"
+set acl "Finance only"
+paint acl red
+
+> The content stream sends nothing, so 50,000 chunks keep the old access list.
+quote No document changed, so a content CDC stream emits nothing, and 50,000 chunks keep the old ACL
+set n "content stream: nothing"
+expect 3 c teal
+
+> Ana from sales searches, and gets a piece of a Finance document.
+quote The copy is a cache, and it goes stale
+send ana ix "search" orange
+then send ix ana "secret text" red
+
+> Start again, with a second stream that carries permission changes.
+quote Run a separate permission-sync stream with its own watermark and SLA
+set acl "all may read"
+paint acl teal
+set n ""
+then link src ix "ACL sync"
+
+> The folder is closed, the event flows, and the chunks get the new list.
+quote update chunk payloads
+set acl "Finance only"
+paint acl red
+then send src ix red
+then set c[0] "Fin"
+set c[1] "Fin"
+set c[2] "Fin"
+paint c[0..2] red
+
+> Ana searches again, and the filter drops those chunks: she gets nothing.
+quote then enforced as a filter at query time
+send ana ix "search" orange
+then send ix ana "nothing" green
+set n "sync permissions, not only content"
+paint n green

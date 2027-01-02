@@ -614,6 +614,8 @@ PATE (Papernot et al. 2017) gets DP "for free" from an ensemble and a data split
 
 PATE's elegance: the privacy analysis is *data-dependent* — strong teacher consensus means near-zero privacy cost, so a good ensemble achieves excellent ε with high accuracy, often beating DP-SGD on the same task.
 
+<!-- clip teachers-vote-and-noise-guards-the-tally -->
+
 ### 6.7 The rest of the toolbox
 
 - **Split learning** — cut the network at a layer. The client runs layers 1..k on its raw data and sends only the *activations* ("smashed data") at the cut; the server runs the rest and sends gradients back. Raw features never leave the client, and the server never sees the full model. Weakness: activations can still leak (pair with noise), and it serializes clients unless combined with FL.
@@ -728,6 +730,8 @@ The most common misconception. Noise gives DP only when paired with **bounded se
 ### Pitfall 2: Forgetting composition — the budget silently drains
 
 Teams set ε = 1 per query, run 50 queries, and believe they still have ε = 1. Basic composition gives ε = 50. Every training run, hyperparameter search, and model release on the same data spends budget. Track it with an accountant across the *entire* data lifetime, not per operation, and use RDP to compose tightly.
+
+<!-- clip each-release-drains-the-budget -->
 
 ### Pitfall 3: Federated learning treated as automatic privacy
 

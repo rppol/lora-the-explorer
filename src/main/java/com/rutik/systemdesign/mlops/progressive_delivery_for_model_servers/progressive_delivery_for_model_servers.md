@@ -764,6 +764,8 @@ its first 20 minutes. Fix: a 30-minute pause after each weight change, and a TTF
 restricted to requests with no prefix hit, or after the canary's hit rate is within 10 points of
 stable.
 
+<!-- clip both-queries-read-the-whole-fleet -->
+
 **The analysis that compared nothing.** The AnalysisTemplate filtered TTFT by `model_name`, and
 both versions served the name `llama-70b`. Both queries returned the fleet-wide p95, the ratio
 read 1.0, and a canary with a 40% slower kernel path promoted to 100%. Fix: a version label copied

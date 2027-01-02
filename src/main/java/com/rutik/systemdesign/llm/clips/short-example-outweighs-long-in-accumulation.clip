@@ -1,0 +1,63 @@
+# Gradient accumulation: short texts get too much weight
+writer llm-z10
+page llm/case_studies/design_llm_fine_tuning_platform.md
+stage 3.6 4.2 100
+example 16 the share of one token in batch 2
+example 2 8 10 token counts of the two small batches
+s cells 2.3,0.75 blue "e e" side=38 tall=34 "batch 1" below
+l cells 2.3,3 teal "e e e e e e e e" side=38 tall=34 "batch 2" below
+m1 value 0.9,1.9 grey hidden "mean 1"
+m2 value 3.6,1.9 grey hidden "mean 2"
+J value 2.3,1.9 orange hidden "loss"
+sum value 1.5,1.9 green hidden "sum"
+t text 2.3,3.85 ""
+
+> A batch is too big for the GPU, so it is cut into two: 2 tokens and 8 tokens.
+quote each micro-batch's cross-entropy was averaged over its own non-padded token count
+set t "e = error of one token"
+
+> In the full batch, each of the 10 tokens has the same weight: 1/10.
+quote batches with uneven sequence lengths over-weighted short examples
+set t "fair: every token 1/10"
+set s[0..1] "1/10"
+set l[0..7] "1/10"
+
+> The bug: each small batch first makes its own average.
+quote each micro-batch's cross-entropy was averaged over its own non-padded token count
+set s[0..1] "e"
+set l[0..7] "e"
+set t ""
+then show m1 from s
+then show m2 from l
+
+> The two averages are added with equal say. A short-batch token counts 4 times.
+quote and then summed, so batches with uneven sequence lengths over-weighted short examples
+show J
+then send m1+m2 J orange
+then set s[0..1] "1/4"
+paint s[0..1] red
+set l[0..7] "1/16"
+set t "batch 1: 1/4 per token. batch 2: 1/16"
+math 1 / 2 / 2 = 0.25
+math 1 / 2 / 8 = 0.0625
+math 0.25 / 0.0625 = 4
+
+> Start again. Add up all token errors first, from both small batches.
+quote keep a regression test that compares accumulated and full-batch loss
+hide m1+m2+J
+set s[0..1] "e"
+paint s[0..1] blue
+set l[0..7] "e"
+set t ""
+then show sum
+then send s+l sum green
+
+> Then divide once by all 10 tokens. That equals the full batch again.
+quote compares accumulated and full-batch loss on a fixed mixed-length batch
+move J 3.1,1.9
+then show J
+then send sum J "÷ 10" green
+then paint J green
+set s[0..1] "1/10"
+set l[0..7] "1/10"
+set t "mean of means: 1/4 vs 1/16. one sum: 1/10 each"

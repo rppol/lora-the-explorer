@@ -572,6 +572,8 @@ the staged rollout per adapter uses the release machinery in
 
 An adapter shares GPU, base weights and batch with other tenants. What stays separate:
 
+<!-- clip shared-base-shares-a-prefix-across-tenants -->
+
 - **Weights.** Each adapter has its own slot. A tenant cannot name another tenant's adapter
   because the gateway maps the API key to an allowed adapter list before routing.
 - **Prefix cache.** vLLM's block hash includes the LoRA name and path as extra keys, so KV

@@ -1,0 +1,117 @@
+# A new index is loaded at night. Why does the server need room for two?
+writer ml-z5
+page ml/case_studies/design_recommendation_engine.md
+stage 36 32 10
+example 5 12.8 2.56 4 a server with 12.8 GB, drawn as 5 blocks of 2.56 GB, a little more than the index
+A app-window 4.5,6 grey h=30
+Al text 4.5,2 "questions"
+S server 18,5 grey h=34
+Sl text 18,8 "server"
+F value 31,4 orange hidden "new: 10.24 GB"
+K cells 31,10.4 gold hidden "room?" side=50 tall=22
+lm text 1.1,11.2 left "memory: 12.8 GB"
+M cells 11,14 grey "_ _ _ _ _" side=36 tall=30
+wall cells 21,14 purple "_" side=3 tall=48
+O cells 9,14 blue "old old old old" side=36 tall=30
+n1 cells 19,14 orange hidden "new" side=36 tall=30
+n2 cells 23,14 orange hidden "new" side=36 tall=30
+n3 cells 27,14 orange hidden "new" side=36 tall=30
+n4 cells 31,14 orange hidden "new" side=36 tall=30
+np cells 19,14 orange hidden "_" side=8 tall=30
+lo text 1.1,17.4 left "blue: old index, 10.24 GB"
+ck text 1.1,28.4 left ""
+ck2 text 1.1,30.4 left ""
+W cells 18,23 grey hidden "_ _ _ _ _ _ _ _ _ _" side=28 tall=22
+r cells 18,20 grey hidden "? ? ? ? ? ? ? ? ? ?" side=28 tall=18
+Wl text 1.1,25.6 left ""
+
+> A server holds an index of 10.24 GB in memory and answers questions from it.
+quote 320MB vs 10.24GB uncompressed
+quote serving nodes with only a little more RAM headroom than the index itself
+math 4 * 2.56 = 10.24
+math 5 * 2.56 = 12.8
+send A S "?" gold
+then send S A "ok" green
+expect 4 O blue
+
+> At night a new index comes. The old one must serve until the new one is ready.
+quote loading the new index while still serving requests off the old one
+show F
+send A S "?" gold
+then send S A "ok" green
+
+> The new one loads beside the old. One block is free, and it needs 4.
+quote both indexes lived in RAM simultaneously
+show n1 from F
+then show n2 from F
+then show n3 from F
+then show n4 from F
+then paint n2+n3+n4 red
+set ck "red: past the end of memory"
+then hide F
+expect 3 n1+n2+n3+n4 red
+
+> The system kills the server. 3 of 10 do so at once: 30% of questions fail.
+quote Because 3 of the 10 retrieval nodes of that time failed simultaneously
+quote 30% of traffic had no retrieval backend
+fail S
+hide O+n1+n2+n3+n4
+set ck ""
+set lo ""
+then show W+r
+then paint W[2]+W[5]+W[8] red
+paint r[2]+r[5]+r[8] red
+set ck "3 of 10 servers down: 30% have no search"
+set Wl "top row: questions, bottom: the 10 servers"
+expect 3 W red
+
+> Start again. Before a load, a check asks: is there room for two? No: stop.
+quote Added memory pre-check in rebuild script: abort if available RAM < 2x index size.
+math 2 * 10.24 = 20.48
+hide r
+heal S
+set Wl "the 10 servers"
+paint W[2]+W[5]+W[8] grey
+show O
+set lo "blue: old index, 10.24 GB"
+set ck "the check: 2 x 10.24 = 20.48 GB"
+set ck2 "the server has 12.8 GB: do not load"
+show F
+show K
+then paint K red
+then send K F "stop" red
+send A S "?" gold
+then send S A "ok" green
+expect 4 O blue
+
+> With a smaller index, 0.32 GB, both fit. The new one loads: questions move over.
+quote Switched to the PQ-compressed index (320MB vs 10.24GB uncompressed)
+math 10.24 + 0.32 = 10.56
+set F "new: 0.32 GB"
+set ck "10.24 + 0.32 = 10.56 GB, memory 12.8 GB"
+set ck2 "fits: load"
+then paint K green
+then send K F "go" green
+then show np from F
+then dim F
+send A np "?" gold
+then send np A "ok" green
+
+> Then the old one leaves. The same happens on one server after the other.
+quote Staged rollout: rebuild one node at a time, verify health before proceeding.
+hide O
+set lo "orange: new index, 0.32 GB"
+set ck "check before each load: room for both?"
+set ck2 "green: done, one server at a time"
+hide K+F
+then paint W[0] green
+then paint W[1] green
+then paint W[2] green
+then paint W[3] green
+then paint W[4] green
+then paint W[5] green
+then paint W[6] green
+then paint W[7] green
+then paint W[8] green
+then paint W[9] green
+expect 10 W green

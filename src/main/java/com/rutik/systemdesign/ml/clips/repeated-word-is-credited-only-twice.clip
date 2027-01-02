@@ -1,0 +1,53 @@
+# BLEU: why does "the the the the the" not get a full score?
+writer ml-z13
+page ml/natural_language_processing/nlp_evaluation_and_metrics.md
+stage 36 34 10
+lead text 1.1,1.7 left "reference: the good translation"
+R cells 18,5 blue "the cat sat on the mat" side=54 tall=24
+ml text 1.1,25.5 left "machine output"
+h0 cells 5,21 grey "the" side=56 tall=24
+h1 cells 11.5,21 grey "the" side=56 tall=24
+h2 cells 18,21 grey "the" side=56 tall=24
+h3 cells 24.5,21 grey "the" side=56 tall=24
+h4 cells 31,21 grey "the" side=56 tall=24
+s text 1.1,29 left ""
+s2 text 1.1,32 left ""
+
+> The machine writes "the" 5 times. The reference is a whole sentence.
+quote candidate : the the the the the       (5 tokens, all "the")
+expect 5 h0+h1+h2+h3+h4 grey
+
+> Simple count: is each word somewhere in the reference? Each of the 5 says yes.
+quote a candidate made entirely of one guaranteed-correct word would score 1.0
+send h0+h1+h2+h3+h4 R[0] "" grey
+then paint h0[0]+h1[0]+h2[0]+h3[0]+h4[0] green
+set s "simple count: 5 of 5 = 1.0, for nonsense"
+expect 5 h0+h1+h2+h3+h4 green
+
+> Start again. Now each "the" needs its own seat: a "the" in the reference.
+quote "the" is clipped to count 2 (max occurrences in any reference)
+set s ""
+paint h0[0]+h1[0]+h2[0]+h3[0]+h4[0] grey
+then paint R[0]+R[4] gold
+then set s "gold: 2 seats, one for each 'the'"
+
+> The first two each take a seat. Now both seats are full.
+quote You only get credit for a word as many times as the reference actually used it.
+move h0 4.5,8
+then paint h0[0] green
+then move h1 26.1,8
+then paint h1[0] green
+
+> The other 3 find no free seat, so they get no point.
+math 5 - 2 = 3
+quote Say it a sixth time and the sixth one counts as a mistake.
+paint h2[0]+h3[0]+h4[0] red
+expect 3 h2+h3+h4 red
+
+> Clipped score: 2 of 5 words count, which is 0.4 and not 1.0.
+quote the score goes from 0.40 to a perfect 1.00
+math 2 / 5 = 0.4
+math 5 - 2 = 3
+set s "simple count: 5 of 5 = 1.0"
+set s2 "with clipping: 2 of 5 = 0.4"
+expect 2 h0+h1 green

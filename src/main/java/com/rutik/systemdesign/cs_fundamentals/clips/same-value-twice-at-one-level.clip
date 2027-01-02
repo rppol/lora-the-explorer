@@ -1,0 +1,69 @@
+# Subsets with equal values: how do you list each subset only once?
+writer cs_fundamentals-z6
+page cs_fundamentals/dsa_patterns/backtracking.md
+stage 3.6 3.6 100
+example 12 22 122 subsets of the input, written without spaces
+example 1 2 3 4 5 6 7 8 the subsets counted in this small tree of the input 1, 2, 2
+t text 2.3,0.7 "cards: 1, 2 and a second 2"
+r0 cells 2.3,1.2 blue "{}" side=46 tall=24
+a cells 1.2,1.9 blue hidden "{1}" side=46 tall=24
+b cells 2.4,1.9 blue hidden "{2}" side=46 tall=24
+c cells 3.6,1.9 purple hidden "{2}" side=46 tall=24
+d cells 0.9,2.7 blue hidden "{12}" side=46 tall=24
+e cells 1.6,2.7 purple hidden "{12}" side=46 tall=24
+f cells 2.4,2.7 blue hidden "{22}" side=46 tall=24
+h cells 0.9,3.5 blue hidden "{122}" side=52 tall=24
+r text 2.9,3.4 ""
+r2 text 2.9,3.7 ""
+
+> The input 1, 2, 2 has two equal cards. Each branch adds one later card.
+quote input has duplicates, e.g., `nums = [1, 2, 2]`
+expect 1 r0 blue
+
+> From the empty set, three branches: card 1, the first 2, and the second 2.
+quote In the `for i in range(start,
+show a+b+c
+then link r0 a
+link r0 b
+link r0 c
+set r "purple: made with the second 2"
+
+> Grow every branch. Without a rule the tree lists eight subsets.
+quote how do you avoid generating the same subset twice
+show d+e+f
+then link a d
+link a e
+link b f
+then show h
+then link d h
+then set r2 "8 subsets listed"
+
+> {12} shows up twice and {2} shows up twice: the second 2 repeats the first.
+quote skips choosing the *same value* as a sibling choice
+paint c[0] red
+paint e[0] red
+paint b[0] gold
+paint d[0] gold
+set r "red: repeats the gold one beside it"
+
+> Rule: sort, and at one level skip a card equal to the one before it.
+quote add `if i > start and nums[i] == nums[i-1]: continue`
+unlink r0 c
+unlink a e
+hide c+e
+then paint b[0] blue
+then paint d[0] blue
+set r "the two repeats are never started"
+set r2 "6 subsets listed"
+
+> Lower down the second 2 is still allowed: after the first 2 it gives {22}.
+quote it does NOT prevent using duplicates
+paint f[0] green
+set r "a new level: the skip does not apply"
+
+> Six subsets, each one once: the empty set, 1, 12, 122, 2 and 22.
+quote still generated, just
+paint r0[0]+a[0]+b[0]+d[0]+f[0]+h[0] green
+set r "skip equal siblings, not equal children"
+set r2 "6 subsets, no repeats (8 without)"
+expect 6 r0+a+b+d+f+h green

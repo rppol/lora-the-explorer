@@ -1,0 +1,63 @@
+# ROCm: a counter profiler removes the overlap it shows
+writer cuda-z5
+page cuda/rocm_profiling_and_debugging/rocm_profiling_and_debugging.md
+stage 3.6 3.6 100
+example 1 2 streams, equal kernel lengths chosen for the picture
+h text 2.3,0.65 "real run"
+A cells 2.55,1.0 grey "_ _ _ _ _ _ _ _" side=30 tall=24
+B cells 2.55,1.35 grey "_ _ _ _ _ _ _ _" side=30 tall=24
+a text 0.6,1.0 left "stream 1"
+b text 0.6,1.35 left "stream 2"
+p text 2.3,1.95 "under rocprof-compute"
+C cells 2.55,2.3 grey "_ _ _ _ _ _ _ _" side=30 tall=24
+D cells 2.55,2.65 grey "_ _ _ _ _ _ _ _" side=30 tall=24
+c text 0.6,2.3 left "stream 1"
+d text 0.6,2.65 left "stream 2"
+t text 2.55,3.0 "time, left to right"
+l text 2.3,3.35 "blue: matrix product, orange: all-reduce"
+s text 2.3,3.7 ""
+
+> One GPU has two streams: a matrix product on one, an all-reduce on the other.
+quote A pipeline that overlaps a GEMM on one stream with an all-reduce on another
+paint A[0] blue
+paint B[0] orange
+
+> In the real run they work side by side, so the pair is done early.
+quote A pipeline that overlaps a GEMM on one stream with an all-reduce on another
+paint A[1] blue
+paint B[1] orange
+then paint A[2] blue
+paint B[2] orange
+then paint A[3] blue
+paint B[3] orange
+then set s "side by side: short"
+expect 4 A blue
+expect 4 B orange
+
+> Now rocprof-compute counts hardware events for each kernel. It runs one alone.
+quote because the tool serializes dispatches to attribute counters
+set s ""
+paint C[0] blue
+then paint C[1] blue
+then paint C[2] blue
+then paint C[3] blue
+then set s "the all-reduce is held back"
+expect 4 C blue
+
+> Only then does the all-reduce run. The two stand end to end, with no overlap.
+quote shows both kernels back to back under `rocprof-compute`
+set s ""
+paint D[4] orange
+then paint D[5] orange
+then paint D[6] orange
+then paint D[7] orange
+then set s "end to end: twice as long here"
+expect 4 D orange
+
+> Its counters tell why a kernel is slow. Each one belongs to one kernel.
+quote Use its counters for "why"
+set s "counters per kernel: good, answers why"
+
+> Its times are not the real ones. Take the time from a trace of the normal run.
+quote `rocprofv3 --kernel-trace` or `rocprof-sys` for "how long in production"
+set s "how long? trace the real run: rocprofv3"

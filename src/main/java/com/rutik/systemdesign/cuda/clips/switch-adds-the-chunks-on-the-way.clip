@@ -1,0 +1,84 @@
+# NVLink: can the switch do the adding for the GPUs?
+writer cuda-z4
+page cuda/multi_gpu_programming_and_nccl/multi_gpu_programming_and_nccl.md
+stage 3.6 4.0 100
+example 0 1 2 3 4 10 an example number on each of the four GPUs and their sum
+a value 1.1,1.1 blue "1"
+b value 3.5,1.1 blue "2"
+c value 3.5,3.1 blue "3"
+d value 1.1,3.1 blue "4"
+la text 1.1,0.72 "GPU 0"
+lb text 3.5,0.72 "GPU 1"
+lc text 3.5,3.5 "GPU 2"
+ld text 1.1,3.5 "GPU 3"
+S value 2.3,2.1 purple hidden "switch"
+n text 2.3,3.9 "ring: each GPU passes data on"
+
+> Four GPUs each hold a number, one slice of a buffer. All need the sum.
+quote every GPU has exactly one send-neighbor and one recv-neighbor
+link a b
+link b c
+link c d
+link d a
+
+> Ring: GPU 0 sends to 1, which adds and sends on, and so on round.
+quote bandwidth-optimal
+send a b "1" blue
+then set b "3"
+math 1 + 2 = 3
+then send b c "3" blue
+then set c "6"
+math 3 + 3 = 6
+then send c d "6" blue
+then set d "10"
+paint d green
+math 6 + 4 = 10
+
+> Then the sum goes round once more, so that every GPU has it.
+quote latency scales with `N` (N-1 steps each way)
+send d a "10" green
+then set a "10"
+paint a green
+then send a b "10" green
+then set b "10"
+paint b green
+then send b c "10" green
+then set c "10"
+paint c green
+then set n "ring: 3 steps to add, 3 to hand out"
+
+> Start again with NVLS: a switch in the middle that can add (Hopper and later).
+quote NVLink 4 with Hopper GPUs and later
+unlink a b
+unlink b c
+unlink c d
+unlink d a
+set a "1"
+set b "2"
+set c "3"
+set d "4"
+paint a+b+c+d blue
+set n "NVLS: the switch adds"
+show S
+
+> Each GPU sends only its own number up, all at the same time.
+quote A GPU issues `multimem` PTX store/load-reduce instructions against a multicast address
+send a S "1" blue
+send b S "2" blue
+send c S "3" blue
+send d S "4" blue
+then set S "sum 10"
+paint S green
+
+> The switch sends the sum down to all four at once.
+quote the switch sums the contributions and fans the result back out
+send S a "10" green
+send S b "10" green
+send S c "10" green
+send S d "10" green
+then set a "10"
+set b "10"
+set c "10"
+set d "10"
+paint a+b+c+d green
+set n "no GPU passed on another GPU's data"

@@ -828,6 +828,8 @@ Shared-memory atomics are also serviced by a per-SM atomic unit that is faster t
 the global-memory atomic path, so privatization wins twice: less contention, and the
 contention that remains resolves faster per collision.
 
+<!-- clip bins-move-from-one-queue-to-private-tallies -->
+
 **The idea behind it.** "Instead of every thread in the grid queueing at the same 256
 counters, each block tallies privately and then posts one summary line per bin."
 

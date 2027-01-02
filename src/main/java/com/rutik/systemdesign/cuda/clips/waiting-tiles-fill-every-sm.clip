@@ -1,0 +1,88 @@
+# GPU radix sort: the tile that can never start
+writer cuda-z1
+page cuda/case_studies/implement_gpu_radix_sort_and_top_k.md
+stage 3.6 4.3 100
+example 0 1 2 3 4 5 numbers of blocks and tiles, and 4 places drawn
+P0 cells 0.9,2.4 grey "_" side=56 tall=48
+P1 cells 1.8,2.4 grey "_" side=56 tall=48
+P2 cells 2.7,2.4 grey "_" side=56 tall=48
+P3 cells 3.6,2.4 grey "_" side=56 tall=48
+a value 0.8,1.1 blue "b0"
+b value 1.6,1.1 blue "b1"
+c value 2.2,1.1 blue "b2"
+d value 2.8,1.1 blue "b3"
+e value 3.4,1.1 blue "b4"
+k cells 3.55,3.35 grey "0" side=50 tall=30 hidden below "next tile"
+h text 1.3,3.15 "4 places on the GPU"
+l text 2.3,3.8 "b: block, t: tile. gold: waits. green: ends"
+r1 text 2.3,4 ""
+r2 text 2.3,4.2 ""
+
+> By chance blocks 1 to 4 start first and take all 4 places. b0 must wait.
+quote every SM were full of blocks waiting
+move b P0
+move c P1
+move d P2
+move e P3
+
+> Here tile = block number, and each tile waits for the tile before it.
+quote A tile spins until its predecessor publishes.
+send b a "" gold
+send c b "" gold
+send d c "" gold
+send e d "" gold
+then paint b+c+d+e gold
+
+> Tile 0 is in b0, and b0 needs a place that never gets free: a hang.
+quote the kernel would hang
+paint a gold
+send a P0 "" red lost
+then set r1 "number from the block: hang"
+
+> Start again: a block takes its tile number from a counter when it starts.
+quote take the tile id from a global `atomicAdd` counter as the first action of each block
+move b 1.6,1.1
+move c 2.2,1.1
+move d 2.8,1.1
+move e 3.4,1.1
+paint a+b+c+d+e blue
+set r1 ""
+set r2 "before: number from the block, hang"
+then show k
+then move b P0
+then send k b "0" green
+then set b "t0"
+set k[0] "1"
+
+> The first four blocks to start get tiles 0, 1, 2 and 3, in that order.
+quote so a tile id is
+move c P1
+then set c "t1"
+set k[0] "2"
+then move d P2
+then set d "t2"
+set k[0] "3"
+then move e P3
+then set e "t3"
+set k[0] "4"
+
+> Tile 0 waits for no one. It ends, frees its place, and b0 starts as tile 4.
+quote only handed to a block that is already running
+paint c+d+e gold
+paint b green
+then hide b
+then paint c green
+then move a P0
+then set a "t4"
+set k[0] "5"
+paint a gold
+
+> Each waited-for tile is already running or done, so the line always moves.
+quote a tile id is only handed to a block that is already running
+hide c
+then paint d green
+then hide d
+then paint e green
+then hide e
+then paint a green
+then set r1 "number at the start: every tile ends"

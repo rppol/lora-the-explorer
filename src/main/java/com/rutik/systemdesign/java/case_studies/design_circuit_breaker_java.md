@@ -207,6 +207,8 @@ public class CountBasedSlidingWindow {
 }
 ```
 
+<!-- clip window-drops-the-oldest-call -->
+
 **Note:** The `synchronized` on `record()` is intentional and matches what a production
 implementation does — the read-modify-write on the ring slot must be atomic with the
 adjustment of the running aggregate, or the counts drift from the buffer contents.
@@ -734,6 +736,8 @@ partial outage; 15% of orders delayed.
 which the `Retry` treated as a failure and tried 3 times in all. Net effect: 3× rejected-call rate,
 inflating the `rejectedCalls` counter and causing alerts to fire misleadingly. **Fix:** Correct
 composition: CB outer, Retry inner. `CallNotPermittedException` should not be retried.
+
+<!-- clip retry-knocks-on-an-open-breaker -->
 
 ### Pitfall 3 — Non-thread-safe state transition
 

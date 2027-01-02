@@ -1,0 +1,100 @@
+# Yes or no questions: which order needs fewer of them?
+writer cs_fundamentals-z5
+page cs_fundamentals/information_theory_and_compression/information_theory_and_compression.md
+stage 36 36 10
+example 0 12 3 questions counted so far
+example 8 4 2 1 eight letters in the shares half, quarter, eighth, eighth
+math 8 + 8 = 16
+math 8 + 4 + 2 = 14
+math 14 / 8 = 1.75
+h text 18,2 "8 letters: A half, B a quarter, C and D rare"
+a value 4,8 blue "A"
+b value 8,8 blue "A"
+c value 12,8 blue "A"
+d value 16,8 blue "A"
+e value 20,8 purple "B"
+f value 24,8 purple "B"
+g value 28,8 orange "C"
+i value 32,8 grey "D"
+q text 18,4.6 ""
+k1 text 28,14 hidden "1 question"
+k2 text 7,20 hidden "2 questions"
+k3 text 18,26 hidden "3 questions"
+n value 18,32 teal "0"
+nt text 9,32 "questions asked:"
+s text 18,34.8 ""
+
+> One letter is sent at a time. Each yes or no question about it costs one bit.
+quote entropy is the average number of yes/no questions a perfect strategy needs
+paint a+b+c+d blue
+set s "fewer questions means fewer bits"
+
+> One way: first ask "A or B?", then one more. Each letter needs 2 questions.
+quote split the probability mass roughly in half each time
+set q "question 1: A or B?"
+then move a 4,14
+move b 8,14
+move c 12,14
+move d 16,14
+move e 20,14
+move f 24,14
+move g 28,14
+move i 32,14
+then set n "8"
+then set q "question 2: which one?"
+then move a 4,20
+move b 8,20
+move c 12,20
+move d 16,20
+move e 20,20
+move f 24,20
+move g 28,20
+move i 32,20
+then set n "16"
+set s "always 2 per letter: 16 for 8 letters"
+expect 1 n teal "16"
+
+> Start again. Ask "is it A?" first: half of all letters are done after 1.
+quote weighted toward the likely symbols
+set n "0"
+set s "before: 16 questions"
+move a 4,8
+move b 8,8
+move c 12,8
+move d 16,8
+move e 20,8
+move f 24,8
+move g 28,8
+move i 32,8
+set q "is it A?"
+then set n "8"
+then move a 4,14
+move b 8,14
+move c 12,14
+move d 16,14
+then show k1
+expect 4 a+b+c+d blue
+
+> The other 4 are asked "is it B?". 2 of them are done after 2 questions.
+quote frequent symbols get short codes
+set q "is it B?"
+then move e 20,20
+move f 24,20
+move g 28,20
+move i 32,20
+then set n "12"
+then show k2
+
+> Only C and D need a third question.
+quote frequent symbols get short codes (fewer questions needed to rule out the alternative)
+set q "is it C?"
+then move g 28,26
+move i 32,26
+then set n "14"
+then show k3
+expect 1 n teal "14"
+
+> 14 questions in place of 16. Likely letters get short codes: this saves bits.
+quote frequent symbols get short codes
+set s "likely first: 14 / 8 = 1.75 per letter, before 2"
+expect 1 n teal "14"

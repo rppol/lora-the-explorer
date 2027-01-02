@@ -266,6 +266,8 @@ stored = bcrypt_hash(salt + password)  # bcrypt embeds salt in output
 - With salt: the attacker must compute H(salt + "password123") separately for each row; precomputation is impossible
 - bcrypt, scrypt, Argon2 all include automatic salting and are intentionally slow
 
+<!-- clip one-list-opens-many-doors -->
+
 **Current parameters (OWASP Password Storage Cheat Sheet).** Pick the first one your platform supports:
 
 | Algorithm | Parameters | Notes |
@@ -1271,6 +1273,8 @@ RSA encryption / decryption is computationally expensive — roughly 0.3 ms per 
 **Q: What is forward secrecy and how does ECDH provide it?**
 **Short:** Forward secrecy means a stolen long-term key can't decrypt past sessions, which ephemeral ECDH provides by discarding each session's private key after use.
 Forward secrecy (perfect forward secrecy) means that compromise of a long-term private key does not compromise past session recordings. TLS 1.3 achieves this by using ephemeral ECDH: each TLS session generates a new temporary key pair, derives a session key, then discards the private key. Even if an attacker records all traffic and later steals the server's certificate private key, they cannot decrypt past sessions because each session used a unique ephemeral ECDH private key that no longer exists. TLS 1.2 with RSA key exchange (sending the AES key encrypted with the server's long-term RSA key) does not have forward secrecy.
+
+<!-- clip stolen-key-opens-nothing-old -->
 
 **Q: What is the birthday paradox and how does it apply to hash collision resistance?**
 **Short:** Collisions in an n-bit hash need only about 2^(n/2) random inputs to find with 50% probability, which is why 128-bit MD5 collisions are feasible but 256-bit SHA-256 ones are not.

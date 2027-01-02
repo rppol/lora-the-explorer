@@ -322,6 +322,8 @@ __global__ void buildPermutationBroken(const int* topk_ids, const int* expert_of
 }
 ```
 
+<!-- clip two-tokens-claim-slot-17 -->
+
 The failure mode is what makes this expensive rather than merely wrong. Loss still goes down —
 you have lost a fraction of a percent of tokens, not corrupted the math — and the model trains
 to a slightly worse number that nothing in the pipeline flags. It surfaces weeks later as "our
@@ -928,6 +930,8 @@ losses exist precisely to keep routing near-uniform, and they belong to
 [`llm/mixture_of_experts`](../../llm/mixture_of_experts/mixture_of_experts.md). What the systems
 side owes is the measurement: publish the per-expert histogram so the imbalance is visible rather
 than showing up as unexplained step-time variance.
+
+<!-- clip one-hot-expert-holds-every-rank -->
 
 **Q: You have 12 SMs for dispatch. How do you spend them?**
 

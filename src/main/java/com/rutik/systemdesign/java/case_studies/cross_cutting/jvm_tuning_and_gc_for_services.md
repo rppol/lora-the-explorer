@@ -378,6 +378,8 @@ Object with three int fields (12 bytes of payload):
   Saved: 0 bytes (the 4-byte shrink is entirely absorbed by alignment padding)
 ```
 
+<!-- clip padding-eats-the-saving -->
+
 Work the arithmetic for the object shapes that actually dominate a given heap (a JFR
 allocation profile or `jmap -histo` gives the live class mix) rather than assuming a
 uniform percentage reduction — a heap full of two-field records sees the full win, a heap
@@ -429,6 +431,8 @@ SLO breaches during batch: 22/night -> 0/night
 The fix was never "the heap is too small" — the heap had 5 GB of slack throughout. It was
 a region-size mismatch turning ordinary large allocations into humongous ones, which dragged
 in Young GC pauses at exactly the moment the SLO could least afford it.
+
+<!-- clip big-object-skips-eden -->
 
 ---
 

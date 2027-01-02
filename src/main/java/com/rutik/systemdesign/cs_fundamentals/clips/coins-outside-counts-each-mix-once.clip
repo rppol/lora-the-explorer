@@ -1,0 +1,62 @@
+# Coin change: why must the coin loop be outside to count mixes?
+writer cs_fundamentals-z7
+page cs_fundamentals/dsa_patterns/dynamic_programming.md
+stage 3.6 3.3 100
+example 1 2 3 the coins 1 and 2 and the amount 3 of this small example
+t text 2.3,0.7 "ways to pay 3 with coins 1 and 2"
+h1 text 1.3,1.2 "ways to pay 2"
+h2 text 3.2,1.2 "ways to pay 1"
+a cells 1.3,1.6 blue "1+1" side=54 tall=24
+b cells 1.3,1.96 blue "2" side=54 tall=24
+c cells 3.2,1.6 orange "1" side=54 tall=24
+x cells 1.3,1.6 blue hidden "1+1+1" side=60 tall=24
+y cells 1.3,1.96 blue hidden "2+1" side=60 tall=24
+z cells 3.2,1.6 orange hidden "1+2" side=60 tall=24
+u cells 2.3,1.8 green hidden "1+1+1" side=60 tall=24
+v cells 2.3,2.4 green hidden "1+2" side=60 tall=24
+r text 2.3,3.3 ""
+r2 text 2.3,3.6 ""
+
+> Pay 3 with coins 1 and 2. A mix counts once, whatever the order of its coins.
+quote order doesn't matter
+expect 2 a+b blue
+
+> Amount loop outside: for 3, add a coin 1 to each way that pays 2.
+quote Swapping the loops in Coin Change II
+set r "amount outside"
+show x from a
+show y from b
+then move x 1.3,2.6
+move y 1.3,2.96
+then set h1 "pay 2, then 1"
+
+> And add a coin 2 to the way that pays 1.
+quote Swapping the loops in Coin Change II
+show z from c
+then move z 3.2,2.6
+then set h2 "pay 1, then 2"
+
+> Now 2+1 and 1+2 are counted as two ways. They are the same two coins.
+quote preventing the same combination from being counted in different *orders* as
+paint y[0] red
+paint z[0] red
+set r "amount outside: 3 ways, one too many"
+
+> Start again with the coin loop outside. First only coin 1 may be used.
+quote the outer loop must be over **coins**
+set r ""
+hide a+b+c+x+y+z+h1+h2
+show u
+then set r2 "with coin 1 only: 1 way"
+
+> Then coin 2 joins. It goes after the 1s, and no 1 can follow it.
+quote ensures each coin is "added to the mix" before amounts are computed using it
+show v
+then set r2 "coin 2 added: 2 ways"
+
+> The order is fixed by the loop, so each mix is counted once: 2, not 3.
+quote preventing the same combination
+set r "coins outside: 2 ways, right"
+set r2 "amount outside gave 3"
+expect 1 u green
+expect 1 v green

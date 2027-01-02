@@ -918,6 +918,8 @@ Resolution: enforce the 2x-index-size RAM pre-check and one-node-at-a-time rollo
 
 **Prevention:** Index size monitoring in CI/CD — build pipeline fails if index size increases >20% without an explicit acknowledgment. Staged rollout: rebuild one node at a time, verify health before proceeding.
 
+<!-- clip two-indexes-in-memory-at-the-swap -->
+
 ---
 
 ### Failure 2: Popularity Bias Collapse of New Content Discovery
@@ -1061,6 +1063,8 @@ Offline: NDCG@10 on held-out sessions, Recall@100 from retrieval, coverage (frac
 **Q: What happens if the FAISS index becomes stale as new videos are added?**
 **Short:** Index new videos in a small in-memory HNSW shard searched alongside the main IVF index, merge both top-K lists, and fold the shard in at the nightly full rebuild.
 New videos added to the catalog need to be indexed immediately or they will never be retrieved. Strategy: (1) Near-real-time index updates — new items are added to a small in-memory HNSW shard. At query time, search both FAISS IVF (existing items) and HNSW shard (new items), merge top-K from both. (2) Full index rebuild nightly to consolidate. This ensures new videos get retrieval exposure within minutes of upload.
+
+<!-- clip small-fresh-shard-beside-the-big-index -->
 
 
 **Q: How do you handle the cold start problem for new videos with no interaction data?**

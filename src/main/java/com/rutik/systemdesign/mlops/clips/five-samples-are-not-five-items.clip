@@ -1,0 +1,50 @@
+# Five answers per question: is that five times the evidence?
+writer mlops-z6
+page mlops/evaluation_gates_and_eval_sets/statistics_of_release_gates.md
+example 1 2 3 three questions of this drawing
+example 1.3 a lead of the new model in this drawing, in units of the narrow band
+stage 3.6 4.5 100
+G cells 2.3,1.45 grey "_ _ _|_ _ _|_ _ _|_ _ _|_ _ _" side=24 tall=20 below "3 questions, 5 answers each"
+a bar 2.25,2.9 gold w=150 0 "band" ""
+d bar 2.25,3.3 green w=150 0 "lead" ""
+s text 2.3,3.85 ""
+s2 text 2.3,4.25 ""
+
+> A test asks 3 questions, and the model answers each one 5 times.
+quote When a gate draws k samples per item
+paint G blue
+
+> Answers to one question move together: a hard one is wrong all 5 times.
+quote the k results for one item are
+paint G[0]+G[3]+G[6]+G[9]+G[12] green
+then paint G[1]+G[4]+G[7]+G[10]+G[13] red
+then paint G[2]+G[5]+G[8]+G[11]+G[14] green
+
+> Counted as 15 single tries, the band of luck looks narrow. The lead looks real.
+quote understates the
+math 3 * 5 = 15
+fill a 1/2
+then set a "if 15"
+fill d 1.3/2
+then set d "outside"
+
+> Go back. First make one mean of the 5 answers: one value per question.
+quote the per-item mean first, then treat items as the unit
+set d ""
+fill d 0
+set a ""
+fill a 0
+then dim G[3..14]
+set s "3 values, not 15"
+
+> The honest band is wider: 1.84 times, on the page with rho 0.6.
+quote rho 0.6 the design effect is 3.4 and the true standard error is 1.84 times the naive one
+math 1 + 4 * 0.6 = 3.4
+fill a 1.84/2
+then set a "1.84x"
+
+> The same lead now lies inside the band: it can be luck.
+quote the true standard error is 1.84 times
+fill d 1.3/2
+then set d "inside"
+set s2 "repeats are not new questions"

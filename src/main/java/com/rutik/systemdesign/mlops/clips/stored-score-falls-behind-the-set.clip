@@ -1,0 +1,81 @@
+# The eval set grew. Why were good models blocked?
+writer mlops-z6
+page mlops/evaluation_gates_and_eval_sets/evaluation_gates_and_eval_sets.md
+example 1 2 bar lengths of the scores in this drawing
+stage 3.6 4.4 100
+L server 1.0,1.0 blue h=32 "live" ""
+T value 2.3,1.0 purple "old test set"
+N server 3.6,1.0 green h=32 "new" ""
+a bar 2.25,2.2 blue w=150 0 "live mark" ""
+b bar 2.25,2.6 green w=150 0 "new mark" ""
+g text 2.3,3.2 "gate: may lose 1 point"
+example 1 the gate margin of this drawing before the team raises it
+s text 2.3,3.65 ""
+s2 text 2.3,4.1 ""
+
+> The live model sits the test, and its mark is stored.
+quote A team stored the champion's score in the
+send T L "test" purple
+then send L T "answers" blue
+then fill a 0.8
+then set a "stored"
+
+> Three weeks later 120 harder items join the test.
+quote Three weeks later the eval set gained 120 harder regression items.
+set T "+120 hard"
+paint T gold
+
+> A new model, as good as the live one, scores 3 points lower and is blocked.
+quote challenger now scored 3 points below the stored champion number and was blocked
+send T N "test" gold
+then fill b 0.74
+then set b "3 below"
+then paint N red
+set s "blocked"
+
+> The team loosens the gate: a new model may now lose up to 4 points.
+quote the team raised
+quote the tolerance to 4 points
+set g "gate: may lose 4 points"
+paint g red
+set s ""
+
+> Two releases later a model that is truly 3 points worse gets through.
+quote which let a real 3-point regression through two releases later
+set b ""
+fill b 0
+set a ""
+fill a 0
+then fill a 0.74
+then set a "newer"
+then paint N gold
+name N "worse"
+then send N T "answers" gold
+then fill b 0.68
+then set b "3 below"
+then send T N "passes" red
+then set s "a real loss ships"
+
+> Start again. In each run, both models sit today's test.
+quote re-score the champion on the current set version in every gate run.
+set s ""
+set a ""
+set b ""
+fill a 0
+fill b 0
+set g "gate: may lose 1 point"
+paint g grey
+send T L "test" gold
+send T N "test" gold
+then paint N green
+name N "new"
+then fill a 0.74
+then fill b 0.74
+then set a "today"
+set b "today"
+
+> Equal models come out level, so there is no reason to loosen the gate.
+quote re-score the champion on the current set version in every gate run.
+then send T N "passes" green
+set s "same test for both: no false block"
+set s2 "stored mark: 3 points off"

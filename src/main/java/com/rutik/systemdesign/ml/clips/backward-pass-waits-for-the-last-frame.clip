@@ -1,0 +1,104 @@
+# Why can a two-way network not make live subtitles?
+writer ml-z15
+page ml/recurrent_neural_networks/recurrent_neural_networks.md
+stage 36 31 10
+st text 2,2 left "sound comes in, 5 s in each box"
+p1 cells 4.8,5 teal hidden "1" side=50 tall=24
+p2 cells 10.08,5 teal hidden "2" side=50 tall=24
+p3 cells 15.36,5 teal hidden "3" side=50 tall=24
+p4 cells 20.64,5 teal hidden "4" side=50 tall=24
+p5 cells 25.92,5 teal hidden "5" side=50 tall=24
+p6 cells 31.2,5 teal hidden "6" side=50 tall=24
+F mark p1 blue hidden "forward"
+B value 31.2,12.4 purple hidden "back"
+wt text 2,15 left "words on the screen"
+w1 cells 4.8,18 green hidden "word" side=50 tall=24
+w2 cells 10.08,18 green hidden "word" side=50 tall=24
+w3 cells 15.36,18 green hidden "word" side=50 tall=24
+w4 cells 20.64,18 green hidden "word" side=50 tall=24
+w5 cells 25.92,18 green hidden "word" side=50 tall=24
+w6 cells 31.2,18 green hidden "word" side=50 tall=24
+c text 2,23 left "time: 0 s"
+l1 text 2,26 left ""
+l2 text 2,29 left ""
+example 0 5 10 15 20 25 six boxes of 5 seconds make the 30 seconds of the page
+math 6 * 5 = 30
+example 1 2 3 4 5 6 the numbers of the six boxes of sound
+
+> Somebody speaks. The sound comes in piece by piece.
+quote the system buffered 30 seconds of audio before processing
+show p1
+set c "time: 5 s"
+then show p2
+set c "time: 10 s"
+
+> A forward reader can take each piece as soon as it is there.
+quote replace with unidirectional LSTM
+show F
+then move F p2
+set l1 "blue: reads from the start"
+
+> A backward reader must start at the last piece. That one is not there yet.
+quote backward LSTM needed the full segment
+show B
+set l2 "purple: starts at the end, so it waits"
+
+> So the whole system waits until all 30 seconds are in.
+quote the system buffered 30 seconds of audio before processing
+show p3
+move F p3
+set c "time: 15 s"
+then show p4
+move F p4
+set c "time: 20 s"
+then show p5
+move F p5
+set c "time: 25 s"
+then show p6
+move F p6
+set c "time: 30 s"
+
+> Only now does it read backward, from piece 6 down to piece 1.
+quote backward LSTM needed the full segment
+move B 25.92,12.4
+then move B 15.36,12.4
+then move B 4.8,12.4
+
+> All words come at once, only after 30 seconds. Useless as live subtitles.
+quote Latency was 30 seconds + inference time, making it useless for real-time subtitles.
+show w1+w2+w3+w4+w5+w6
+set c "first word: after more than 30 s"
+
+> Start again with the forward reader only. A word can follow each piece.
+quote replace with unidirectional LSTM
+hide p1+p2+p3+p4+p5+p6+w1+w2+w3+w4+w5+w6+B
+move F p1
+set l2 ""
+set c "time: 0 s"
+then show p1
+set c "time: 5 s"
+then show w1
+then show p2
+move F p2
+set c "time: 10 s"
+then show w2
+
+> Each word now appears soon after it is said, not after 30 seconds.
+quote replace with unidirectional LSTM or add a streaming Transformer
+show p3
+move F p3
+set c "time: 15 s"
+then show w3
+then show p4
+move F p4
+set c "time: 20 s"
+then show w4
+then show p5
+move F p5
+set c "time: 25 s"
+then show w5
+then show p6
+move F p6
+set c "time: 30 s"
+then show w6
+set l1 "forward only: a word after each 5 s piece"

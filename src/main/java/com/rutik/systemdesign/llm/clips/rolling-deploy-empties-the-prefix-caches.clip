@@ -1,0 +1,107 @@
+# Rolling deploy: why a queue grows when new pods come in
+writer llm-z9
+page llm/case_studies/design_ai_companion_platform.md
+stage 3.6 4.5 100
+example 0 the counts and bars start at nothing
+L server 1,1 blue h=36 "load balancer"
+S logos:redis 2.15,0.85 teal hidden h=30 "prompts"
+W pod 3.55,0.85 purple hidden h=30 "new pod"
+cw cells 3.55,1.55 grey hidden "_" side=80 tall=30
+A pod 1.07,2.3 blue h=32 "old pod"
+B pod 1.89,2.3 blue h=32 "old pod"
+C pod 2.71,2.3 blue h=32 "old pod"
+D pod 3.53,2.3 blue h=32 "old pod"
+nA pod 1.07,2.3 purple hidden h=32 "new pod"
+nB pod 1.89,2.3 purple hidden h=32 "new pod"
+nC pod 2.71,2.3 purple hidden h=32 "new pod"
+nD pod 3.53,2.3 purple hidden h=32 "new pod"
+K cells 2.3,3.05 green "prompt prompt prompt prompt" side=80 tall=30 "prefix cache of each pod"
+q cells 2.3,3.85 grey "_ _ _ _" side=80 tall=34 "full reads that wait for a GPU, by wave"
+t text 2.3,4.5 "4 pods stand for a cluster of 200"
+
+> Each pod keeps the prompts it has read, its prefix cache. A chat is quick.
+quote A 200-pod inference cluster was updated with a new model checkpoint via a standard rolling deploy
+quote Each wave flushed the prefix cache for those pods.
+example 4 200 four pods drawn for the whole cluster
+send L A+B+C+D "chat" blue
+expect 4 K green "prompt"
+
+> A new model comes out. In the first wave, an old pod leaves. Its cache is gone.
+quote Each wave flushed the prefix cache for those pods.
+set K[0] ""
+paint K[0] grey
+hide A
+then show nA
+set t "a real deploy: 20 pods in each of 10 waves"
+example 10 20 the wave size and wave count of the page
+
+> Its chats move to the new pod. Each chat has to be read from the start.
+quote every request paid a full prefix encode
+send L nA "chat" blue
+then send L nA "chat" blue
+then set q[0] "2 reads"
+paint q[0] red
+expect 1 q red "2 reads"
+
+> The next waves do the same. Full reads pile up faster than the GPUs do them.
+quote 8 million active sessions were redistributed to cold pods
+quote utilization saturated at 100% MBU and the excess became queue depth
+set K[1] ""
+paint K[1] grey
+hide B
+then show nB
+then send L nB "chat" blue
+then set q[1] "2 reads"
+paint q[1] red
+set K[2] ""
+paint K[2] grey
+hide C
+then show nC
+then send L nC "chat" blue
+then set q[2] "2 reads"
+paint q[2] red
+set K[3] ""
+paint K[3] grey
+hide D
+then show nD
+then send L nD "chat" blue
+then set q[3] "2 reads"
+paint q[3] red
+set t "every wave adds full reads to the queue"
+expect 4 q red "2 reads"
+
+> Start again. A new pod first reads the prompts of 1,000 top bot characters.
+quote replays the top 1,000 characters' system prompts to the new pod before it joins the load balancer
+hide nA+nB+nC+nD
+set q[0..3] ""
+paint q[0..3] grey
+set t "the new pod is not in the load balancer yet"
+set K[0..3] "prompt"
+paint K[0..3] green
+then show A+B+C+D
+then show S+W+cw
+then send S W "warm up" teal
+then set cw[0] "prompt"
+paint cw[0] green
+expect 1 cw green "prompt"
+
+> Only then the old pod leaves, and the warm pod takes its place.
+quote before it joins the load balancer
+hide S
+set K[0] ""
+paint K[0] grey
+hide A
+hide K[0]
+then move W 1.07,2.3
+move cw 1.07,1.55
+then move cw K[0]
+set t ""
+
+> Each chat finds its prompt in the cache. No queue grows. Cost: 3 more minutes.
+quote warm-up adds 3 minutes to deploy time but eliminates cache thrash
+send L W "chat" blue
+then send L W "chat" blue
+then set t "one wave: cold 2 reads wait, warm 0. +3 min"
+paint t green
+math 2 * 4 = 8
+expect 1 cw green "prompt"

@@ -1,0 +1,81 @@
+# Shared memory: how can a worker change data with no copy?
+writer python-z5
+page python/threading_and_multiprocessing/threading_and_multiprocessing.md
+stage 3.6 42 10
+M gear 1.2,5.5 blue h=36 "main"
+W gear 3.4,5.5 purple h=36 "worker"
+A cells 1.2,13.5 blue "1 2 3 4" side=26 tall=30 below "main's array"
+C cells 1.2,13.5 blue hidden "1 2 3 4" side=26 tall=30
+S cells 2.3,30.5 green hidden "_ _ _ _" side=44 tall=40 below "shared block"
+e text 2.3,38.5 ""
+n value 2.3,9.5 orange hidden "name"
+
+> main has an array of 4 numbers. A worker process must double them.
+quote data = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float64)
+quote array[:] = array * 2        # modify in-place, main process sees it
+expect 4 A blue
+
+> Through a pipe, the array is packed, sent, and built again: a full copy.
+quote The pickled array crosses a pipe
+show C
+then move C 3.4,13.5
+set e "1: a copy goes to the worker"
+expect 4 C blue
+
+> The worker doubles its copy, and all of it goes back through the pipe.
+quote a result of the same size crosses it again
+hide C
+then show C
+set C[0] "2"
+set C[1] "4"
+set C[2] "6"
+set C[3] "8"
+then move C 1.2,20.5
+set e "2: a second copy comes back"
+expect 4 C blue
+
+> Start again. main copies the array one time into a block of shared memory.
+quote shared_array[:] = data      # copy once into shared memory
+hide C
+set e ""
+then show S
+then show C
+set C[0] "1"
+set C[1] "2"
+set C[2] "3"
+set C[3] "4"
+move C 1.2,13.5
+then move C S
+then hide C
+set S[0] "1"
+set S[1] "2"
+set S[2] "3"
+set S[3] "4"
+expect 4 S green
+
+> Only the name of the block goes to the worker, not the data.
+quote p = Process(target=worker_shared, args=(shm.name, data.shape, str(data.dtype)))
+show n from M
+then move n 3.4,9.5
+expect 1 n orange
+
+> The worker attaches to the block by name and doubles the numbers in place.
+quote Attach to existing shared memory — no data copy.
+hide n
+then link W S "attached" plain
+then set S[0] "2"
+then set S[1] "4"
+then set S[2] "6"
+then set S[3] "8"
+expect 4 S green
+
+> main reads the same block and sees 2 4 6 8. Then it frees the block: unlink().
+quote print(shared_array)         # [2. 4. 6. 8.] — modified by worker without pickling
+quote must unlink to free OS shared memory
+link M S "reads" plain
+then set e "the data never crossed a pipe"
+then unlink M S
+unlink W S
+then dim S
+set e "only the name was sent. Result: 2 4 6 8"
+expect 4 A blue

@@ -1,0 +1,76 @@
+# Image GPUs: sixty downloads fight over one disk
+writer llm-z10
+page llm/case_studies/design_image_generation_platform.md
+stage 3.6 4.9 100
+example 0 2 the clock starts at nothing, two more fixes
+q cells 2.3,1.2 grey "4 4 4 4 4 | 4 4 4 4 4 | 4 4 4 4 4" side=46 tall=30 "60 requests, 4 in each box"
+disk server 2.3,2.8 blue h=34 "one disk"
+one bar 2.3,3.7 blue w=150 0 "last file" ""
+k text 0.9,2.8 "wait: 0 s"
+o server 3.55,2.8 teal hidden h=34 "node 2"
+s3 server 0.85,2.05 purple hidden h=30 "S3"
+t text 2.3,4.4 ""
+
+> 60 users need 60 different add-on files. None is on this machine's disk.
+quote 60 concurrent users with different LoRA adapters submitted 512px generation
+set t "200 MB per file"
+expect 15 q grey "4"
+
+> All 60 downloads start together. Each writes to the same disk.
+quote 60 simultaneous S3 fetches (200MB each, 12GB total)
+send q disk "60 writes" orange
+then paint q[0..14] blue
+set t "12 GB at once"
+
+> The disk thrashes: the last file needs 45 s, but a request waits only 10 s.
+quote so the slowest fetch took 45 seconds
+quote within the 10s async timeout
+paint disk red
+math 10 / 45 * 100 = 22
+set k "wait: 10 s"
+fill one 22/100
+set one "10 of 45 s"
+
+> 20 files are in by then. The other 40 requests fail.
+quote The fetches that landed within the 10s async timeout served 20 users
+quote the other 40 got generation failures
+math 60 - 40 = 20
+paint q[0..9] red
+then paint q[10..14] green
+set t "red: 40 failed"
+
+> Start again. One fix: only 4 downloads write at a time. The rest wait.
+quote Limit concurrent S3→NVMe writes to 4 per node
+paint q[0..14] grey
+paint disk blue
+hide k
+hide one
+set t ""
+then paint q[1..14] orange
+paint q[0] blue
+then send q disk "4 writes" blue
+set t "orange: waiting"
+
+> 4 files land fast. Then the next 4 write, and the next.
+quote Limit concurrent S3→NVMe writes to 4 per node
+paint q[0] green
+then paint q[1] blue
+send q disk "next 4" blue
+then paint q[1] green
+then paint q[2] blue
+send q disk "next 4" blue
+expect 2 q green
+
+> A second fix: load popular files onto the disk before the rush.
+quote Pre-warm NVMe cache proactively using hourly usage predictions
+show s3
+then send s3 disk "early" purple
+
+> A third fix: send a user to a machine whose disk has the file already.
+quote route to a node that already has the adapter on NVMe
+show o
+then send q o "ask node 2" teal
+then paint q[0..14] green
+set t "before: 40 failed. with three fixes: 0"
+paint t green
+expect 15 q green

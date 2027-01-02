@@ -1,0 +1,86 @@
+# KMP: how is the jump table made from the word alone?
+writer cs_fundamentals-z2
+page cs_fundamentals/case_studies/autocomplete_and_string_search.md
+stage 36 22 10
+example 0..6 letters of the word ababac and the notes in its table
+h text 10.2,2 "the word"
+U cells 10.2,5 blue "a b a b a c" side=28 tall=28
+N cells 10.2,8.6 grey "0 _ _ _ _ _" side=28 tall=26
+nl text 23,8.6 "notes"
+W cells 10.2,13 teal hidden "a b a b a c" side=28 tall=28
+cl text 18,16.4 "teal: a copy of the word, moved right"
+m text 18,18.6 ""
+k text 18,20.8 "note: how much of the word's start ends here"
+
+> The table notes, per letter, how much of the word's start ends right there.
+quote lps[i] = length of the longest proper prefix of pattern[0..i]
+show W
+then
+
+> Lay a copy one letter to the right. b meets a: no match, so the note is 0.
+quote lps[1] = 0  ("AB": "A" is prefix, "B" is suffix — no match)
+move W 13.4,13
+then paint U[1] red
+paint W[0] red
+then set N[1] "0"
+set m "nothing of the start ends at this b"
+
+> Move the copy on. a fits a, b fits b, a fits a: the notes grow 1, 2, 3.
+quote lps[2] = 1  ("ABA": "A" == last char — length 1)
+paint U[1] blue
+paint W[0] teal
+set m ""
+move W 16.6,13
+then paint U[2] green
+paint W[0] green
+then set N[2] "1"
+then paint U[3] green
+paint W[1] green
+then set N[3] "2"
+then paint U[4] green
+paint W[2] green
+then set N[4] "3"
+expect 3 U green
+
+> Now c meets b. The 3 letters before fit, but this one does not.
+quote When a mismatch occurs at position j in the pattern
+paint U[5] red
+paint W[3] red
+set m "3 letters matched, then c is not b"
+
+> Do not start over. The note under letter 3 says 1: keep 1 letter, slide there.
+quote set j = lps[j - 1], continuing from the same text position i
+paint N[2] gold
+then paint U[2..5] blue
+paint W[0..5] teal
+move W 23,13
+then paint U[4] green
+paint W[0] green
+then paint U[5] red
+paint W[1] red
+set m "1 letter kept, c is still not b"
+
+> 1 kept letter fails too. The note under letter 1 says 0: try from the start.
+quote set j = lps[j - 1], continuing from the same text position i
+paint N[2] grey
+set m ""
+paint N[0] gold
+then paint U[4..5] blue
+paint W[0..5] teal
+move W 26.2,13
+then paint U[5] red
+paint W[0] red
+then set N[5] "0"
+set m "c is not a either: the note is 0"
+
+> The table is done: 0 0 1 2 3 0. The search uses it to never step back.
+quote lps = build_failure_function(pattern)
+quote slide pattern forward using failure function
+paint N[0] grey
+paint U[5] blue
+paint W[0] teal
+hide W
+set cl ""
+set m "table: 0 0 1 2 3 0"
+then paint N[0..5] green
+expect 6 N green

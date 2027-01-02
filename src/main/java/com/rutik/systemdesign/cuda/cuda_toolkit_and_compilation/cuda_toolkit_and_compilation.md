@@ -650,6 +650,8 @@ Three ways it bites, all listed in the guide:
   launch can serialize execution, so the consumer may never start while the producer
   spins. Preload both kernels or run with `CUDA_MODULE_LOADING=EAGER`.
 
+<!-- clip lazy-load-keeps-the-consumer-from-starting -->
+
 ### Wiring It Up With CMake
 
 ```cmake

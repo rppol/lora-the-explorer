@@ -1,0 +1,77 @@
+# pytest -n: why does a session fixture run three times?
+writer python-z5
+page python/testing_with_pytest/testing_with_pytest.md
+stage 3.6 42 10
+example 8000..8003 port numbers chosen for this drawing
+example 50001..50003 free ports as the system could give them
+g0 gear 2.3,6.5 blue h=36 "pytest" "one process"
+g1 gear 1.1,6.5 blue hidden h=36 "gw0"
+g2 gear 2.3,6.5 blue hidden h=36 "gw1"
+g3 gear 3.5,6.5 blue hidden h=36 "gw2"
+S cells 2.3,23.5 grey "_" side=100 tall=40 below "port 8000"
+P cells 1.1,32.5 grey hidden "_" side=96 tall=40 below "port 50001"
+Q cells 2.3,32.5 grey hidden "_" side=96 tall=40 below "port 50002"
+R cells 3.5,32.5 grey hidden "_" side=96 tall=40 below "port 50003"
+s1 value 2.3,8.5 green hidden "server"
+s2 value 2.3,8.5 green hidden "server"
+s3 value 2.3,8.5 green hidden "server"
+e text 2.3,39 ""
+
+> With one process, a session fixture starts one test server, on port 8000.
+quote binds a port
+quote a `scope="session"` fixture is created
+show s1 from g0
+then move s1 S[0]
+then set e "all tests use this one server"
+expect 1 s1 green
+
+> Now run with -n 3: three worker processes, and each builds the fixture again.
+quote created **once per worker**, not once per run
+quote starts N new Python processes
+example 3 the number of workers in this drawing
+hide s1+g0
+set e ""
+then show g1+g2+g3
+then show s1
+show s2
+show s3
+move s1 1.1,13.5
+move s2 2.3,13.5
+move s3 3.5,13.5
+expect 3 s1+s2+s3 green
+
+> gw0 takes port 8000. The other two ask for the same port and are refused.
+quote now runs N times concurrently against the same resource
+move s1 S[0]
+then move s2 2.3,20
+then paint s2 red
+paint g2 red
+then move s3 3.35,23.5
+then paint s3 red
+paint g3 red
+then set e "taken: the tests of gw1 and gw2 fail"
+expect 2 s2+s3 red
+
+> Start again. Each worker uses port 0, which means "any free port".
+quote a port of `0` so the OS assigns one
+hide s1+s2+s3
+set e ""
+dim S
+paint g2+g3 blue
+then move s1 1.1,13.5
+move s2 2.3,13.5
+move s3 3.5,13.5
+paint s2+s3 green
+then show s1+s2+s3
+set e "each uses port 0"
+expect 3 g1+g2+g3 blue
+
+> So each server gets a port of its own. Three start, and none clash.
+quote a port of `0` so the OS assigns one
+set e ""
+show P+Q+R
+then move s1 P[0]
+move s2 Q[0]
+move s3 R[0]
+then set e "each worker needs its own resources"
+expect 3 s1+s2+s3 green

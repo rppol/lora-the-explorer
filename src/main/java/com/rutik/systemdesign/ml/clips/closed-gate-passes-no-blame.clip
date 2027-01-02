@@ -1,0 +1,64 @@
+# ReLU: why does a silent neuron learn nothing from an input?
+writer ml-z14
+page ml/neural_network_fundamentals/neural_network_fundamentals.md
+stage 36 43 10
+example 2 two neurons, as by hand
+lead text 1.1,1.7 left "two neurons, each with a ReLU gate"
+in cells 18,5 teal "input" side=60 tall=24
+w1 cells 9,12 blue "weights" side=90 tall=24
+w2 cells 27,12 blue "weights" side=90 tall=24
+z1 cells 9,19 grey "_" side=70 tall=24
+z2 cells 27,19 grey "_" side=70 tall=24
+g1 cells 9,27 grey "gate" side=70 tall=24
+g2 cells 27,27 grey "gate" side=70 tall=24
+o cells 18,35 grey "output" side=80 tall=24
+info text 1.1,39 left ""
+info2 text 1.1,41.2 left ""
+
+> A gate (ReLU) passes a value above zero and turns the rest into zero.
+quote ReLU'(z1) = [ 0 , 1 ]
+send in w1 "" teal
+send in w2 "" teal
+then set z1[0] "-0.2"
+set z2[0] "1.8"
+
+> Neuron 1 gets -0.2: gate shut, 0 goes on. Neuron 2 gets 1.8: gate open.
+quote (z1 = -0.2 -> 0 ;  z1 = +1.8 -> 1)
+set g1[0] "shut"
+set g2[0] "open"
+paint g1[0] red
+paint g2[0] green
+then send g2 o "1.8" green
+send g1 o "0" grey
+set info "shut gate sends 0"
+
+> The answer is off. Blame runs back to both, and passes only the open gate.
+quote dL/dz1 = dL/da1 * ReLU'(z1)
+set info ""
+paint o[0] red
+send o g1 "" red
+send o g2 "" red
+then send g2 z2 "" red
+then send z2 w2 "" red
+
+> Neuron 2's weights move. Neuron 1's weights get zero blame and stay.
+quote gradient DIES at the closed gate
+paint w2[0] gold
+set w2[0] "changed"
+set info "neuron 1: weights unchanged"
+
+> Another input may open this gate. Shut for every input, it never learns again.
+quote the neuron receives no gradient and its weights never update
+set info "always shut = dead neuron"
+dim w1+z1
+
+> One fix, Leaky ReLU: a shut gate still lets through 0.01 of the blame.
+quote `Leaky ReLU(x) = max(0.01x, x)`: small slope for negative inputs, prevents dead neurons.
+show w1+z1
+set g1[0] "0.01"
+paint g1[0] gold
+then send g1 z1 "" red
+then send z1 w1 "" red
+then paint w1[0] gold
+set w1[0] "changed"
+set info "small blame, but not zero: it can recover"

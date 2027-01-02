@@ -1,0 +1,54 @@
+# Two numbers stand alone: how does one bit pull them apart?
+writer cs_fundamentals-z6
+page cs_fundamentals/dsa_patterns/bit_manipulation.md
+stage 3.6 3.6 100
+example 1 2 3 5 the numbers of this example, each in three bits
+example 001 010 011 101 110 the same numbers and their XOR written as bits
+h text 2.3,0.7 "find the two numbers that appear once"
+a cells 1,1.2 blue "1=001" side=52 tall=26
+b cells 1.56,1.2 blue "2=010" side=52 tall=26
+c cells 2.12,1.2 blue "1=001" side=52 tall=26
+d cells 2.68,1.2 blue "3=011" side=52 tall=26
+e cells 3.24,1.2 blue "2=010" side=52 tall=26
+f cells 3.8,1.2 blue "5=101" side=52 tall=26
+x text 2.3,1.7 ""
+y text 2.3,2 ""
+gl text 1.4,2.4 hidden "bit 010 is on"
+gr text 3.2,2.4 hidden "bit 010 is off"
+r text 2.3,3.8 ""
+
+> Here 1 and 2 come twice, but 3 and 5 only once.
+quote XOR everything to get `a ^ b`
+expect 6 a+b+c+d+e+f blue
+
+> XOR all six. The pairs vanish, and only 3 XOR 5 = 110 is left.
+quote XOR everything to get `a ^ b`
+set x "XOR of all = 3 XOR 5 = 110"
+
+> A 1 in 110 means: here 3 and 5 differ. Take the lowest one, 010.
+quote find any set bit in that XOR
+set y "lowest 1 of 110: 010"
+
+> Each number asks: is bit 010 on? The yes group goes left, the rest right.
+quote partition the array into two groups
+show gl+gr
+then move b 1,2.8
+then move d 1.6,2.8
+then move e 1.3,3.2
+then move a 2.8,2.8
+then move c 3.4,2.8
+then move f 3.1,3.2
+
+> Equal numbers answer alike, so each pair is in one group and vanishes there.
+quote Every duplicated value still lands in the same group as its twin
+paint b[0]+e[0] gold
+paint a[0]+c[0] gold
+then hide b+e
+hide a+c
+
+> XOR each group alone. One number is left in each: 3 and 5.
+quote then XOR each group separately
+paint d[0] green
+paint f[0] green
+set r "left 3, right 5: both found"
+expect 2 d+f green

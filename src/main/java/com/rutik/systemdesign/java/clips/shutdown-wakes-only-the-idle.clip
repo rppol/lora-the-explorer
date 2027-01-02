@@ -1,0 +1,72 @@
+# Thread pool: how does shutdown() spare the tasks that are running?
+writer java-z2
+page java/case_studies/design_thread_pool_java.md
+stage 36 43 10
+example 1 2 3 the three workers of the drawing
+s value 30.5,3.5 gold "shutdown()"
+s2 value 30.5,3.5 red hidden "shutdownNow()"
+g1 gear 6,13 blue h=30
+g2 gear 18,13 blue h=30
+g3 gear 30,13 grey h=30
+n1 text 6,16.8 "busy, locked"
+n2 text 18,16.8 "busy, locked"
+n3 text 30,16.8 "idle, asleep"
+qt text 2,23 left "queue"
+Q cells 18,27 grey "...|..." side=110 tall=28
+t1 text 2,36 left ""
+t2 text 2,39 left ""
+
+> Two workers run a task and hold their own lock. The third one sleeps.
+quote acquired around `task.run()` and released after
+paint g1+g2 blue
+
+> shutdown() tries the lock of each worker. A busy one refuses, so it is left.
+quote walks the worker set, `tryLock()`s each
+send s g1 "lock?"
+then send g1 s "no" red
+then send s g2 "lock?"
+then send g2 s "no" red
+
+> The sleeper's lock is free. It gets an interrupt, wakes up and leaves.
+quote interrupts only those it can lock, i.e. only workers parked in `workQueue.take()`
+send s g3 "wake" gold
+then paint g3 gold
+set n3 "leaves"
+then dim g3
+
+> The busy two finish their tasks. The queue is empty, so they leave too.
+quote a worker in the middle of a task is left
+set n1 "done, leaves"
+set n2 "done, leaves"
+paint g1+g2 green
+then dim g1+g2
+set t1 "shutdown(): running tasks finish"
+
+> Start again: all three are busy and two tasks wait. Now call shutdownNow().
+quote `shutdownNow()` does the opposite
+show g1+g2+g3
+paint g1+g2+g3 blue
+set n1 "busy"
+set n2 "busy"
+set n3 "busy"
+set Q[0] "task 4"
+set Q[1] "task 5"
+hide s
+show s2
+example 4 5 the two tasks that wait in the queue of this example
+
+> It interrupts every worker, lock or no lock: running work can be cut off.
+quote on **every** worker regardless of the lock
+send s2 g1 "stop" red
+send s2 g2 "stop" red
+send s2 g3 "stop" red
+then paint g1+g2+g3 red
+set n1 "interrupted"
+set n2 "interrupted"
+set n3 "interrupted"
+
+> And the tasks still in the queue go back to the one who called.
+quote `interruptIfStarted()`
+send Q s2 "back"
+then set Q[0..1] "..."
+set t2 "shutdownNow(): all interrupted, queue returned"

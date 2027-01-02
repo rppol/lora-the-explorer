@@ -734,6 +734,8 @@ These two fixes are complementary but distinct, and the distinction is worth get
 
 Taking `head[j] = argmax_i s(i, j)` independently per token can create cycles ("A's head is B, B's head is A") or multiple roots. Always run a spanning-tree decoder (Chu-Liu/Edmonds) or Eisner, which enforce a single-root, cycle-free tree. Skipping this is the most common bug when hand-rolling a biaffine parser.
 
+<!-- clip best-head-each-makes-a-loop -->
+
 ### Pitfall 3: Forgetting CNF before CKY
 
 ```python

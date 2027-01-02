@@ -1,0 +1,52 @@
+# Finding a peak: why can half of an unsorted row go?
+writer cs_fundamentals-z8
+page cs_fundamentals/dsa_patterns/modified_binary_search.md
+stage 36 23 10
+example 1..6 the heights of the bars in the example
+b0 cells 6,12.1 blue "1" side=34 tall=18
+b1 cells 10.8,11.5 blue "2" side=34 tall=30
+b2 cells 15.6,10.3 blue "4" side=34 tall=54
+b3 cells 20.4,9.1 blue "6" side=34 tall=78
+b4 cells 25.2,9.7 blue "5" side=34 tall=66
+b5 cells 30,10.9 blue "3" side=34 tall=42
+M cells 15.6,14.6 gold hidden "look" side=40 tall=20
+N cells 20.4,17 orange hidden "next" side=40 tall=20
+c text 18,19 ""
+l1 text 1.2,21.4 left ""
+
+> A peak is higher than both neighbours. The bars are not sorted. Find one.
+quote Any index i such that arr[i] > arr[i-1] and arr[i] > arr[i+1]. O(log n).
+expect 6 b0+b1+b2+b3+b4+b5 blue
+
+> Look at the middle, 4, and its right neighbour, 6. The way goes up.
+quote if arr[mid] > arr[mid + 1]:
+show M+N
+set c "4 to 6: up"
+
+> Walking up must end at a top, at the edge at the latest. The left goes away.
+quote lo = mid + 1        # peak is strictly to the right
+dim b0+b1+b2
+set c "a top is on the right of 4"
+
+> The middle of the rest is 5, its neighbour is 3: down. So 3 goes away, 5 stays.
+quote hi = mid            # peak is at mid or to the left
+move M 25.2,14.6
+move N 30,17
+set c "5 to 3: down"
+then dim b5
+
+> Of 6 and 5 the way goes down, so 5 goes away and 6 stays alone.
+quote hi = mid            # peak is at mid or to the left
+move M 20.4,14.6
+move N 25.2,17
+set c "6 to 5: down"
+then dim b4
+hide N
+
+> 6 is a peak. With several peaks you get one of them, not always the highest.
+quote Any index i such that arr[i] > arr[i-1] and arr[i] > arr[i+1].
+paint b3 green
+set c "6 is higher than 4 and than 5"
+set M[0] "peak"
+set l1 "always keep the side where the way goes up"
+expect 1 b3 green "6"

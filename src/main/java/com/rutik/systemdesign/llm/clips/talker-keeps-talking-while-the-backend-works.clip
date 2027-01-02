@@ -1,0 +1,81 @@
+# Full-duplex voice: who stops the old job?
+writer llm-z21
+page llm/voice_agents/voice_agents.md
+stage 3.6 44 10
+example 1..2 two jobs in this drawing
+C user 1.05,5.5 blue h=36 "caller"
+T robot 2.3,5.5 purple h=36 "talker" "gpt-live-1"
+A server 3.55,5.5 orange h=36 "backend" "agent"
+j bar 1.95,19.5 orange w=130 0 "Thursday" ""
+k bar 1.95,23.5 green w=130 0 "Friday" ""
+r value 3.55,12.5 orange hidden "Thursday"
+q value 3.55,12.5 green hidden "Friday"
+app gear 3.55,32.5 grey h=34 "your app"
+e text 2.3,39 ""
+f text 2.3,42 ""
+
+> A caller asks for a flight on Thursday. The talker answers at once.
+quote The talker listens and speaks at the same time
+send C T "Thursday" blue
+then send T C "one moment" purple
+expect 1 T purple
+
+> It hands the task to a backend agent, which does the slow work.
+quote it delegates reasoning and tool use to a backend agent
+send T A "task" purple
+then fill j 0.3
+then set j "running"
+expect 1 A orange
+
+> Meanwhile the talker and the caller go on talking. The job runs on.
+quote so it can backchannel and take an interruption without a turn boundary
+send C T "..." blue
+then send T C "..." purple
+then fill j 0.5
+expect 1 C blue
+
+> The caller cuts in: "No, Friday." The talker hears it at once.
+quote take an interruption without a turn boundary
+send C T "Friday" blue
+then fill j 0.7
+expect 1 T purple
+
+> Nobody told the Thursday job to stop. It runs on in the back.
+quote Backend work can keep running after the caller interrupts
+fill j 0.9
+set e "the talker moved on, the job did not"
+expect 1 A orange
+
+> Without care its result comes back and is read out: the wrong day.
+quote your application decides whether to finish or cancel it
+fill j 1
+then set j "done"
+then show r from A
+then move r 2.3,12.5
+then send T C "Thursday!" red
+set e "read out: the old day"
+expect 1 r orange
+
+> Start again at the cut-in. Your app cancels the old job and starts a new one.
+quote your application decides whether to finish or cancel it
+hide r
+set e ""
+fill j 0.7
+then set j "running"
+then send app A "cancel" red
+then paint j grey
+then set j "cancelled"
+then send app A "Friday" purple
+then fill k 0.5
+then set k "running"
+expect 1 app grey
+
+> The Friday result comes back, and the talker reads it out.
+quote your application runs its own function tools, permission checks and confirmations
+fill k 1
+then set k "done"
+then show q from A
+then move q 2.3,12.5
+then send T C "Friday" green
+set e "cancel stale work in your app"
+expect 1 q green

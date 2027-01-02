@@ -758,6 +758,8 @@ challenger now scored 3 points below the stored champion number and was blocked;
 the tolerance to 4 points, which let a real 3-point regression through two releases later. Fix:
 re-score the champion on the current set version in every gate run.
 
+<!-- clip stored-score-falls-behind-the-set -->
+
 **The judge that changed under the gate.** A gate used a provider alias for its judge. The
 provider moved the alias to a newer snapshot that was stricter on tone. Pass rates fell 6 points
 overnight across every candidate, including the unchanged champion. Fix: pin a snapshot id, and

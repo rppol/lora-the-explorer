@@ -1,0 +1,79 @@
+# Chat editing: why the GPU must read the old chat again
+writer llm-z9
+page llm/case_studies/design_chatgpt.md
+stage 3.6 5.5 100
+example 1 2 3 4 5 6 message and block numbers of this example
+example 0 the counts and bars start at nothing
+c cells 2.3,0.75 blue "1 2 3 4 5 _" side=54 tall=34 "messages of one chat" below
+k1 value 0.95,2.95 green "KV1"
+k2 value 1.49,2.95 green "KV2"
+k3 value 2.03,2.95 green "KV3"
+k4 value 2.57,2.95 green "KV4"
+k5 value 3.11,2.95 green "KV5"
+k6 value 3.65,2.95 green hidden "KV6"
+G graphics-card 0.9,1.95 purple h=38 "GPU 1"
+E graphics-card 3.55,1.95 teal hidden h=38 "GPU for edits"
+u value 3.4,1.95 orange hidden "other chat"
+h bar 2.3,4.45 green w=150 0.78 "work saved" "78%"
+t text 2.3,5.1 ""
+
+> The GPU has read the chat and keeps notes, the KV cache: one block per message.
+quote Each edit invalidates the KV cache from the edit point forward
+expect 5 k1+k2+k3+k4+k5 green
+
+> A new message comes at the end. Only this one is read. Quick.
+quote linear conversation patterns
+set c[5] "6"
+then send c G "read 6" blue
+then show k6
+expect 6 k1+k2+k3+k4+k5+k6 green
+
+> Now the user edits message 3. The blocks before it still fit.
+quote Each edit invalidates the KV cache from the edit point forward
+set c[2] "3b"
+paint c[2] orange
+set t "KV1 and KV2 still fit"
+
+> Each later block was built on the old message 3. So blocks 3 to 6 are no good.
+quote Each edit invalidates the KV cache from the edit point forward
+paint k3+k4+k5+k6 red
+then move k3 2.03,3.55
+move k4 2.57,3.55
+move k5 3.11,3.55
+move k6 3.65,3.55
+then hide k3+k4+k5+k6
+set c[3..5] ""
+set t "the old replies belong to the old branch"
+
+> The GPU must read from message 3 on again. Other chats wait meanwhile.
+quote the model must re-prefill from the branching point, consuming GPU time
+show u
+then move u 2.3,1.95
+move k3 2.03,2.95
+then send c G "read 3b on" orange
+then set k3 "KV3b"
+paint k3 orange
+show k3
+paint G gold
+set t "GPU 1 busy: the other chat waits"
+
+> With 8x more edits, the work saved fell from 78% to 12%.
+quote drop from 78% to 12%
+quote p99 TTFT jumped from 1.1s to 4.7s
+quote the edit rate increased 8×
+fill h 0.12
+set h "12%"
+paint h red
+set t "p99 wait for the first word: 1.1 s to 4.7 s"
+
+> One fix: edits go to their own GPUs, so other chats do not wait behind them.
+quote Route branched conversations to a separate "editing pool"
+show E
+set t ""
+then send c E "edit" orange
+paint G purple
+hide k3
+then move u 1.2,1.95
+then hide u
+paint G green
+set t "GPU 1 reads the other chat. Edits run apart."

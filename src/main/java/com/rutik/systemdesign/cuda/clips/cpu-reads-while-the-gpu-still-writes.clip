@@ -1,0 +1,70 @@
+# Metal: commit() returned. Why are half the numbers old?
+writer cuda-z4
+page cuda/metal_compute_programming/metal_compute_programming.md
+stage 3.6 3.5 100
+example 1 2 3 4 the 4 numbers drawn in the shared buffer
+C cpu 1.1,1.0 grey h=36 "CPU"
+G value 3.5,1.0 purple "GPU"
+bt text 2.3,2.65 "one buffer that both can see"
+B cells 2.3,2.2 grey "old old old old" side=50 tall=30
+n text 2.3,3.05 ""
+r text 2.3,3.45 ""
+
+> CPU and GPU share one buffer. Old numbers from the last run are in it.
+quote zeros, stale data from the last run, or a half-written result
+expect 4 B grey "old"
+
+> The CPU calls commit(). It only hands the work over, and the CPU goes on.
+quote commit() only submits.
+send C G "commit" grey
+then set n "the GPU is working"
+
+> The GPU writes new numbers from the left. This takes time.
+quote a half-written result
+send G B[0] "" purple
+then set B[0] "new"
+paint B[0] green
+send G B[1] "" purple
+then set B[1] "new"
+paint B[1] green
+
+> The CPU reads the whole buffer now: 2 new, 2 old. No error.
+quote The loop reads whatever is in memory right now
+send B[0..3] C "" red
+then set r "read: 2 new, 2 old"
+paint r red
+
+> Start again. After commit() the CPU waits for the signal: completed.
+quote wait (or use a completed handler / shared event), then check status.
+set B[0] "old"
+set B[1] "old"
+paint B[0..1] grey
+set r ""
+paint r grey
+set n "the GPU is working"
+then send C G "commit" grey
+then paint C orange
+set C "waits"
+
+> The GPU fills the buffer to the end and then sends the signal.
+quote guard buffer.status == .completed else
+send G B[0] "" purple
+send G B[1] "" purple
+send G B[2] "" purple
+send G B[3] "" purple
+then set B[0] "new"
+set B[1] "new"
+set B[2] "new"
+set B[3] "new"
+paint B[0..3] green
+set n ""
+then send G C "completed" green
+then paint C grey
+set C ""
+
+> Only now the CPU reads, and all four numbers are new.
+quote print(out[0])
+math 2 + 2 = 4
+send B[0..3] C "" green
+then set r "read: 4 new"
+paint r green

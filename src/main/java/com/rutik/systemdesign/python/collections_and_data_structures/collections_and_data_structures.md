@@ -291,7 +291,7 @@ print(list(d.keys()))  # ["z", "a", "m"] — insertion order
 
 # Collision resolution: open addressing with perturbation.
 # next_slot = (5 * slot + 1 + perturb) % size
-# perturb >>= 5 each step — mixes high bits of hash into probe sequence.
+# perturb >>= 5 runs first in each step, mixing high bits of the hash into the probe.
 
 # Worst-case O(n) — degenerate hash:
 class BadHash:
@@ -302,6 +302,8 @@ bad_keys = [BadHash() for _ in range(1000)]
 bad_dict: dict[BadHash, int] = {k: i for i, k in enumerate(bad_keys)}
 # Lookup now probes all 1000 entries — O(n).
 ```
+
+<!-- clip perturb-splits-two-colliding-keys -->
 
 **Read it like this.** "Never let the table get more than two-thirds full, and when two keys land in the same slot, jump to a new slot computed from the *whole* hash — not just the low bits that already collided."
 
@@ -877,6 +879,8 @@ xychart-beta
 
 ### Pitfall 2: `defaultdict` creates keys on access — breaks key-existence checks
 
+<!-- clip a-read-creates-the-key -->
+
 **BROKEN:**
 ```python
 from collections import defaultdict
@@ -935,6 +939,8 @@ scores = {name: score for name, score in scores.items() if score != 0}
 ---
 
 ### Pitfall 4: Using `list.pop(0)` instead of `deque.popleft()`
+
+<!-- clip front-pop-shifts-every-item -->
 
 ```python
 # BROKEN — O(n) per pop from front:

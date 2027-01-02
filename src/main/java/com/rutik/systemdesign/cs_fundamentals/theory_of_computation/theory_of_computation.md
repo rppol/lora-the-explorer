@@ -158,6 +158,8 @@ stateDiagram-v2
 
 Three states are necessary and sufficient — one per residue class mod 3. This is the same trick behind streaming checksum and CRC computation: a DFA can do bounded modular arithmetic on an input of unbounded length using *constant* memory, because the only fact that matters about the past is the current remainder.
 
+<!-- clip only-the-remainder-is-kept -->
+
 #### Decoding `(2r + b) mod 3`
 
 **The idea behind it.** "Appending one bit to a binary number doubles it and then adds the bit — so if you only ever need the remainder, you only ever need to keep the remainder, and the whole unbounded number can be thrown away as you read it."

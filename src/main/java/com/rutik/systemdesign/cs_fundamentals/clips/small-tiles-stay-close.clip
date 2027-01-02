@@ -1,0 +1,158 @@
+# Loop tiling: why does the same work need fewer loads?
+writer cs_fundamentals-z3
+page cs_fundamentals/computer_architecture_and_memory_hierarchy/computer_architecture_and_memory_hierarchy.md
+stage 36 26 10
+example 0..16 block numbers 1 to 8, their loads counted up to 16, a cache of four places
+h1 text 18,1.8 "memory: 8 blocks, each needed twice"
+M cells 18,5 blue "1 2 3 4 5 6 7 8" side=34 tall=30
+h2 text 18,10.5 "cache: 4 places"
+C cells 18,15 grey "_ _ _ _" side=40 tall=30
+W dot 4.7,8 gold hidden
+n text 18,20 "loads from memory: 0"
+m text 18,23.5 "the oldest leaves first"
+
+> A loop needs all 8 blocks, twice. The small cache holds only 4 of them.
+quote Process all operations on a block before moving to the next.
+then
+
+> First walk: blocks 1 to 4 come in and fill the cache.
+quote Process all operations on a block before moving to the next.
+show W
+then move W 4.7,8
+then move W 11.4,12
+then set C[0] "1"
+paint C[0] gold
+set n "loads from memory: 1"
+then move W 8.5,8
+then move W 15.8,12
+then set C[1] "2"
+paint C[1] gold
+set n "loads from memory: 2"
+then move W 12.3,8
+then move W 20.2,12
+then set C[2] "3"
+paint C[2] gold
+set n "loads from memory: 3"
+then move W 16.1,8
+then move W 24.6,12
+then set C[3] "4"
+paint C[3] gold
+set n "loads from memory: 4"
+
+> 5 to 8 push out 1 to 4, the oldest first. Nothing old is left.
+quote may evict earlier rows from cache before they are reused
+then move W 19.9,8
+then move W 11.4,12
+then set C[0] "5"
+paint C[0] gold
+set n "loads from memory: 5"
+then move W 23.7,8
+then move W 15.8,12
+then set C[1] "6"
+paint C[1] gold
+set n "loads from memory: 6"
+then move W 27.5,8
+then move W 20.2,12
+then set C[2] "7"
+paint C[2] gold
+set n "loads from memory: 7"
+then move W 31.3,8
+then move W 24.6,12
+then set C[3] "8"
+paint C[3] gold
+set n "loads from memory: 8"
+
+> Second walk: block 1 is gone, so load it again. Each block comes anew: 16.
+quote may evict earlier rows from cache before they are reused
+hide W
+then set C[0] "1"
+paint C[0] red
+set n "loads from memory: 9"
+then set C[1] "2"
+paint C[1] red
+set n "loads from memory: 10"
+then set C[2] "3"
+paint C[2] red
+set n "loads from memory: 11"
+then set C[3] "4"
+paint C[3] red
+set n "loads from memory: 12"
+then set C[0] "5"
+paint C[0] red
+set n "loads from memory: 13"
+then set C[1] "6"
+paint C[1] red
+set n "loads from memory: 14"
+then set C[2] "7"
+paint C[2] red
+set n "loads from memory: 15"
+then set C[3] "8"
+paint C[3] red
+set n "loads from memory: 16"
+set m "red: loaded a second time"
+
+> Start again with a tile of 4: finish blocks 1 to 4, both uses, then go on.
+quote tile the matrix into B×B blocks
+set C[0] ""
+set C[1] ""
+set C[2] ""
+set C[3] ""
+paint C[0..3] grey
+set n "loads from memory: 0"
+set m "one tile at a time"
+then show W
+then move W 4.7,8
+then move W 11.4,12
+then set C[0] "1"
+paint C[0] gold
+set n "loads from memory: 1"
+then move W 8.5,8
+then move W 15.8,12
+then set C[1] "2"
+paint C[1] gold
+set n "loads from memory: 2"
+then move W 12.3,8
+then move W 20.2,12
+then set C[2] "3"
+paint C[2] gold
+set n "loads from memory: 3"
+then move W 16.1,8
+then move W 24.6,12
+then set C[3] "4"
+paint C[3] gold
+set n "loads from memory: 4"
+then hide W
+then paint C[0..3] green
+set m "second use of 1 to 4: all found in the cache"
+
+> Then 5 to 8 the same way. Each block is loaded once, and used twice.
+quote Process all operations on a block before moving to the next.
+set m ""
+show W
+then move W 19.9,8
+then move W 11.4,12
+then set C[0] "5"
+paint C[0] gold
+set n "loads from memory: 5"
+then move W 23.7,8
+then move W 15.8,12
+then set C[1] "6"
+paint C[1] gold
+set n "loads from memory: 6"
+then move W 27.5,8
+then move W 20.2,12
+then set C[2] "7"
+paint C[2] gold
+set n "loads from memory: 7"
+then move W 31.3,8
+then move W 24.6,12
+then set C[3] "8"
+paint C[3] gold
+set n "loads from memory: 8"
+then hide W
+then paint C[0..3] green
+set m "second use of 5 to 8: all found"
+
+> 8 loads in place of 16 for the same work. Libraries like MKL do this for you.
+quote BLAS libraries (OpenBLAS, MKL) do this automatically.
+set n "loads: 8, before: 16"

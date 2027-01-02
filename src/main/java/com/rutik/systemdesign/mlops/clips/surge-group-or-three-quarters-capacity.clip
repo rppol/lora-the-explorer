@@ -1,0 +1,111 @@
+# Rolling a multi-node model: one group down, or one spare
+writer mlops-z8
+page mlops/model_serving_platforms/kserve_deep_dive.md
+stage 3 9 40
+h text 2,1.625 "4 copies, each on a pair of nodes"
+g0 cells 0.9,3.25 green "v1 v1" side=34
+g1 cells 1.633,3.25 green "v1 v1" side=34
+g2 cells 2.367,3.25 green "v1 v1" side=34
+g3 cells 3.1,3.25 green "v1 v1" side=34
+sp cells 2,5.5 grey "_ _" side=34 hidden "spare pair"
+cap bar 2,7.125 green w=190 1 "capacity" "100%"
+t text 2,8.25 ""
+m text 2,9.125 ""
+
+> 4 copies of a big model serve. Each copy is a pair of nodes that work together.
+quote For 4 groups of 2 nodes each
+expect 8 g0+g1+g2+g3 green
+
+> By default one pair goes down to load the new version, for 413 s. 3 copies left.
+quote one group at a time goes down and comes back, with no extra
+quote 413 s per group, 4 groups = 27.5 min at 75% capacity
+math 3 / 4 * 100 = 75
+paint g0[0..1] grey
+set g0[0] ""
+set g0[1] ""
+then fill cap 0.75
+then set cap "75%"
+set t "413 s for this pair"
+
+> It returns, and only then pair 2 goes, then 3, then 4. Capacity stays at 75%.
+quote 413 s per group, 4 groups = 27.5 min at 75% capacity
+set g0[0] "v2"
+set g0[1] "v2"
+paint g0[0..1] green
+paint g1[0..1] grey
+set g1[0] ""
+set g1[1] ""
+then set g1[0] "v2"
+set g1[1] "v2"
+paint g1[0..1] green
+paint g2[0..1] grey
+set g2[0] ""
+set g2[1] ""
+then set g2[0] "v2"
+set g2[1] "v2"
+paint g2[0..1] green
+paint g3[0..1] grey
+set g3[0] ""
+set g3[1] ""
+set t "4 x 413 s = 27.5 min at 75%"
+then set g3[0] "v2"
+set g3[1] "v2"
+paint g3[0..1] green
+fill cap 1
+then set cap "100%"
+
+> Go back. Now maxSurge: 1, maxUnavailable: 0, with one spare pair.
+quote can set maxSurge: 1, maxUnavailable: 0 when spare capacity exists
+set g0[0] "v1"
+set g0[1] "v1"
+set g1[0] "v1"
+set g1[1] "v1"
+set g2[0] "v1"
+set g2[1] "v1"
+set g3[0] "v1"
+set g3[1] "v1"
+paint g3[0..1] green
+fill cap 1
+then set cap "100%"
+set t ""
+then show sp
+
+> The new version loads on the spare first. When it is ready, an old pair leaves.
+quote maxSurge: 1, maxUnavailable: 0
+set sp[0] "v2"
+set sp[1] "v2"
+then paint sp[0..1] green
+then paint g0[0..1] grey
+set g0[0] ""
+set g0[1] ""
+
+> The freed pair takes the next new copy, and so on. Four copies always serve.
+quote maxSurge: 1, maxUnavailable: 0
+set g0[0] "v2"
+set g0[1] "v2"
+paint g0[0..1] green
+then paint g1[0..1] grey
+set g1[0] ""
+set g1[1] ""
+then set g1[0] "v2"
+set g1[1] "v2"
+paint g1[0..1] green
+then paint g2[0..1] grey
+set g2[0] ""
+set g2[1] ""
+then set g2[0] "v2"
+set g2[1] "v2"
+paint g2[0..1] green
+then paint g3[0..1] grey
+set g3[0] ""
+set g3[1] ""
+
+> When all 4 are new, the spare pair goes. That pair was the price: up to 16 GPUs.
+quote For large models a surge group can be 16 GPUs
+set g3[0] "v2"
+set g3[1] "v2"
+paint g3[0..1] green
+then hide sp
+set t "100% capacity during the update"
+set m "price: one spare pair while it runs"
+paint m gold

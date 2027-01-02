@@ -1,0 +1,105 @@
+# LRU cache without a lock: how can a list get a loop?
+writer cs_fundamentals-z3
+page cs_fundamentals/case_studies/design_lru_cache.md
+stage 36 28 10
+example 1..2 two threads that both read the same key X
+T1 cells 9,2.5 purple "thread-1" side=70 tall=26
+T2 cells 27,2.5 teal "thread-2" side=70 tall=26
+H cells 4,11 grey "head" side=44 tall=28
+A cells 14,11 blue "A" side=36 tall=28
+X cells 24,11 orange "X" side=36 tall=28
+Z cells 33,11 grey "tail" side=44 tall=28
+link H A
+link A X
+link X Z
+o text 14,7.9 hidden "↻ next = X"
+W dot 4,14.2 gold hidden
+m text 18,20 "arrows: each node's next"
+k text 18,23 ""
+
+> Both threads read X at once. Each must move it to the front, behind head.
+quote BROKEN: Thread-unsafe — concurrent put() corrupts the list
+send T1 X "read" purple
+send T2 X "read" teal
+
+> Thread 1 takes X out. Thread 2 does too: A already points to tail, no change.
+quote Thread 1: _remove(node) — sets prev.next = nxt
+unlink A X
+unlink X Z
+then move X 14,17
+then link A Z
+set k "thread 1: X is out"
+then send T2 A "next = tail" teal
+set k "thread 2 wrote the same: no harm yet"
+
+> Thread 1 puts X behind head: X points to A, and head points to X.
+quote Thread 2: _add_to_front(other) — reads head.next (stale)
+unlink H A
+unlink A Z
+move A 24,11
+then move X 14,11
+then link H X
+link X A
+link A Z
+set k "thread 1: done"
+
+> Thread 2 now reads head.next. It is X itself, not A any more.
+quote reads head.next
+send H T2 "X" teal
+set k "thread 2: head.next is X"
+
+> So it sets X.next to X. The arrow from X now points back at X.
+quote list has a cycle — program hangs
+unlink X A
+then show o from X
+paint X red
+set k "X.next = X"
+
+> A walk over the list now circles on X for ever, and never reaches A.
+quote or list has a cycle
+dim A
+show W
+then move W 14,14.2
+then move W 17,11
+then move W 14,7.8
+then move W 11,11
+then move W 14,14.2
+set k "X, X, X, X... the program hangs"
+
+> Start again with one lock. Thread 2 must wait until thread 1 is done.
+quote FIX: Wrap with a reentrant lock for thread safety
+hide o+W
+show A
+unlink H X
+unlink A Z
+set k ""
+paint X orange
+then move X 24,11
+move A 14,11
+then link H A
+link A X
+link X Z
+then send T2 T1 "wait" gold
+paint T1 purple
+paint T2 gold
+set k "thread 1 holds the lock"
+
+> Thread 1 moves X to the front, whole. Only then thread 2 gets its turn.
+quote class LRUCacheThreadSafe(LRUCache):
+unlink H A
+unlink A X
+unlink X Z
+move X 14,17
+then move A 24,11
+then move X 14,11
+then link H X
+link X A
+link A Z
+then send T1 T2 "unlock" gold
+then paint T2 teal
+send T2 X "same move" teal
+set k "the list is whole"
+show W
+then move W 14,14.2
+then move W 24,14.2
+then move W 33,14.2

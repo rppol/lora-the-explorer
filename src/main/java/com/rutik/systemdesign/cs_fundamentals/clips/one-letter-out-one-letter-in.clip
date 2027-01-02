@@ -1,0 +1,85 @@
+# Rabin-Karp: how does the number of a window move on?
+writer cs_fundamentals-z2
+page cs_fundamentals/graph_and_string_algorithms/graph_and_string_algorithms.md
+stage 36 31 10
+example 3 1 4 1 5 digits of a small text in base 10, the search is for 415
+example 314 141 415 the numbers of the three windows of the text
+math 314 - 300 = 14
+math 14 * 10 = 140
+math 140 + 1 = 141
+math 141 - 100 = 41
+math 41 * 10 = 410
+math 410 + 5 = 415
+h text 18,2 "text"
+T cells 18,5.5 grey "3 1 4 1 5" side=40 tall=30
+l100 text 13,13 "×100"
+l10 text 18,13 "×10"
+l1 text 23,13 "×1"
+w text 31,16 left ""
+a cells 14,5.5 blue hidden "3" side=36 tall=28
+b cells 18,5.5 blue hidden "1" side=36 tall=28
+c cells 22,5.5 blue hidden "4" side=36 tall=28
+d cells 26,5.5 blue hidden "1" side=36 tall=28
+e cells 30,5.5 blue hidden "5" side=36 tall=28
+n text 18,20 ""
+pl text 18,24 "look for"
+p cells 18,26.5 grey "4 1 5" side=40 tall=30
+m text 18,29.8 "base 10 digits, no prime cut, to keep it small"
+
+> The window covers 3 digits. Read as a number, it is 314. We look for 415.
+quote Treat each window of the text as a number written in base 31
+paint T[0..2] gold
+show a+b+c
+then move a 13,16
+move b 18,16
+move c 23,16
+then set n "window: 314"
+
+> Slide one place. The first digit leaves: take 3 × 100 away, 14 is left.
+quote subtract the digit that left
+paint T[0] grey
+move a 5,16
+then dim a
+set n "314 - 300 = 14"
+
+> Shift up: both digits move one place to the left, so 14 becomes 140.
+quote shift everything up one place
+hide a
+move b 13,16
+move c 18,16
+then set n "14 × 10 = 140"
+
+> The new digit comes in at the end: 140 + 1 = 141. No other digit is re-read.
+quote add the digit that arrived. Constant work per position
+paint T[3] gold
+show d
+then move d 23,16
+then set n "140 + 1 = 141"
+
+> Slide again, same three moves: 141 - 100 = 41, then 410, then 415.
+quote subtract the digit that left, shift everything up one place, add the digit that arrived
+paint T[1] grey
+move b 5,16
+then set n "141 - 100 = 41"
+then hide b
+move c 13,16
+move d 18,16
+then set n "41 × 10 = 410"
+then paint T[4] gold
+show e
+then move e 23,16
+then set n "410 + 5 = 415"
+
+> 415 = 415. Numbers can collide when cut by a prime, so compare the digits too.
+quote Two different windows can share a hash
+quote `if text[i:i+m] == pattern` re-verifies on every hit
+set n "same number: 415"
+then paint p[0] green
+paint T[2] green
+then paint p[1] green
+paint T[3] green
+then paint p[2] green
+paint T[4] green
+then set n "digits match: found"
+set m "each slide: one subtract, one shift, one add"
+expect 3 T green

@@ -1,0 +1,90 @@
+# QueueListener: where do the last log lines go?
+writer python-z5
+page python/stdlib_datetime_and_logging/stdlib_datetime_and_logging.md
+stage 3.6 39 10
+example 1..6 six log lines numbered in this drawing
+example 2 6 lines written out of six in this drawing
+B cells 2.3,11.5 blue "_" side=344 tall=160 "process"
+M gear 1.05,9.5 blue h=32 "main()"
+Q cells 2.3,11 blue "_ _ _ _" side=30 tall=34 below "queue"
+T gear 3.62,9.5 green h=32 "listener"
+F cells 2.3,28.5 green "_ _ _ _ _ _" side=34 tall=34 "log file"
+v1 value 1.05,11 blue hidden "1"
+v2 value 1.05,11 blue hidden "2"
+v3 value 1.05,11 blue hidden "3"
+v4 value 1.05,11 blue hidden "4"
+v5 value 1.05,11 blue hidden "5"
+v6 value 1.05,11 blue hidden "6"
+e text 2.3,33.5 ""
+l text 2.3,36.5 ""
+
+> main() puts log lines in a queue. A listener thread writes them to the file.
+quote split "record the event" from "get it to a sink" into two threads
+show v1
+then move v1 2.81,11
+then move v1 F[0]
+then show v2
+then move v2 2.81,11
+then move v2 F[1]
+expect 2 v1+v2 blue
+
+> The disk is slow, so lines wait in the queue. Here 4 lines wait.
+quote grows memory without limit
+quote any record still sitting in the queue was never drained
+example 4 the number of waiting lines in this drawing
+show v3
+then move v3 2.81,11
+then show v4
+then move v4 2.47,11
+then show v5
+then move v5 2.13,11
+then show v6
+then move v6 1.79,11
+set e "4 lines wait"
+expect 4 v3+v4+v5+v6 blue
+
+> main() ends. The process goes, and it takes the queue and the listener with it.
+quote If the process terminates
+quote any record still sitting in the queue was never drained and is simply lost
+fail M
+then fail T
+paint v3+v4+v5+v6 red
+then dim B+Q+M+T+v3+v4+v5+v6
+set e "the 4 lines are lost"
+set l "the file has 2 of 6"
+expect 2 v1+v2 blue
+
+> Start again. This time main() calls listener.stop() before it ends.
+quote Call `listener.stop()` in a `finally` block or an application shutdown hook
+heal M blue
+heal T green
+paint v3+v4+v5+v6 blue
+show B+Q+M+T+v3+v4+v5+v6
+set e ""
+set l ""
+then send M T "stop()" orange
+then paint M grey
+name M "main() waits"
+expect 1 M grey
+
+> main() is held here while the listener writes all lines that wait.
+quote record still sitting in the queue
+move v3 F[2]
+then move v4 F[3]
+move v4 F[3]
+move v5 2.81,11
+move v6 2.47,11
+then move v5 F[4]
+move v6 2.81,11
+then move v6 F[5]
+set e "the queue is empty"
+expect 6 v1+v2+v3+v4+v5+v6 blue
+
+> Only then does stop() return and the process ends. The file has all 6 lines.
+quote until `.stop()` signals it to exit
+paint M blue
+name M "main() ends"
+then dim B+Q+M+T
+set e "with stop(): 6 of 6"
+set l "without stop(): 2 of 6"
+expect 6 v1+v2+v3+v4+v5+v6 blue

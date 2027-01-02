@@ -1,0 +1,55 @@
+# Retry outside a circuit breaker: why is one call refused 3 times?
+writer java-z1
+page java/case_studies/design_circuit_breaker_java.md
+stage 36 42 10
+example 1 2 3 one call of the drawing and its three tries
+example 0 no call is refused yet
+u users 18,3.5 blue h=28
+ct text 22,3.5 left "caller"
+R gear 18,13 purple h=30 beside "Retry" "3 tries in all"
+K gate 18,24 red h=30 beside "circuit breaker" "OPEN: says no"
+S server 18,34 grey h=30 beside "payment service" "gets no call"
+n value 5,19 red "0"
+nt text 5,21.5 "refused"
+t1 text 2,39 left ""
+t2 text 2,41 left ""
+
+> The retry stands outside the breaker. A call goes through it to the breaker.
+quote had `Retry(maxAttempts=3)` wrapping a
+send u R "call"
+then send R K "try"
+
+> The breaker is open: it refuses at once and never calls the service.
+quote When the CB opened, each caller got `CallNotPermittedException` from the CB
+send K R "no" red
+then set n "1"
+
+> The retry takes that "no" for a failure and tries again. Refused again.
+quote which the `Retry` treated as a failure
+send R K "try"
+then send K R "no" red
+then set n "2"
+
+> And a third time. The counter of refused calls now shows 3 for one call.
+quote tried 3 times in all. Net effect: 3× rejected-call rate
+send R K "try"
+then send K R "no" red
+then set n "3"
+
+> Only now does the caller get the error. The alerts fired on that counter.
+quote causing alerts to fire misleadingly
+send R u "error" red
+then set t1 "breaker inside: 1 call, refused 3 times"
+
+> Start again with the breaker outside and the retry inside it.
+quote composition: CB outer, Retry inner.
+set n "0"
+move K 18,13
+move R 18,24
+
+> The breaker says no once. The retry is never reached: the fallback answers.
+quote If CB is OPEN, retry never attempts the call (correct)
+send u K "call"
+then set n "1"
+then send K u "fallback" green
+then set t2 "breaker outside: 1 call, refused once"

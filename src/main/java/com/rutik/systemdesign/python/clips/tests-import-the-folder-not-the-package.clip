@@ -1,0 +1,45 @@
+# The tests pass. Why does the installed package fail?
+writer python-z4
+page python/packaging_and_project_tooling/packaging_and_project_tooling.md
+stage 3.6 40 10
+P gear 2.3,4 blue h=30 "use it" ""
+F cells 1.25,22 blue "code data" side=60 tall=30 below "project folder"
+I cells 3.35,22 grey "code gone" side=60 tall=30 below "installed package"
+o text 2.3,32 ""
+o2 text 2.3,36 ""
+
+> The folder has all the files. The built package lacks one data file.
+quote incorrect package data
+set I[1] ""
+paint I[1] red
+set o "one file did not get into the package"
+
+> pytest runs in the project folder. The import finds the folder first: green.
+quote resolve to the local directory
+set o ""
+send P F "find"
+then paint F green
+then set o "tests pass: they read the folder"
+
+> A user installs the package. Reading that file fails: it is not there.
+quote hiding import errors that would appear in production
+set o ""
+paint F grey
+then send P I "user"
+then paint I red
+then set o "user: error, data is missing"
+
+> Start again with src/. The folder is no longer on the import path.
+quote the project root holds no importable package
+set o ""
+paint I grey
+paint I[1] red
+paint F grey
+then set o "src/mypackage: the import skips it"
+
+> Tests on the built wheel, not editable, fail before the release.
+quote install the built wheel (non-editable) in CI
+send P I "read"
+then paint I red
+then set o "the test fails here, not at the user"
+set o2 "test the wheel: it is what users get"

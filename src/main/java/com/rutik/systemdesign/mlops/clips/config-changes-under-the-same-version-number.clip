@@ -1,0 +1,72 @@
+# A prompt version whose config can still change
+writer mlops-z8
+page mlops/prompt_lifecycle_and_versioning/prompt_lifecycle_and_versioning.md
+stage 3 10 40
+gt value 2,1.5 gold "eval gate"
+hd text 2,3 "version 7"
+tx value 1.25,4.125 blue "text: locked"
+cf value 2.75,4.125 teal "max_tokens 1,200"
+b1 bar 2,6.5 teal w=170 0.3 "output" "p95"
+bill text 2,7.75 ""
+m text 2,8.875 ""
+n text 2,9.875 ""
+
+> Version 7 of a prompt is a text plus a config. It passed the eval gate.
+quote raised max_tokens from 1,200 to
+example 7 a version number chosen for this clip
+send gt hd "passed" green
+then paint tx+cf green
+
+> The text cannot change. In MLflow the model config can still be edited.
+quote model_config can be edited on an
+paint tx blue
+paint cf orange
+set cf "max_tokens 1,200"
+
+> An engineer raises max_tokens to 4,000 on the live version 7.
+quote raised max_tokens from 1,200 to
+quote 4,000 on the production version
+set cf "max_tokens 4,000"
+
+> It is still version 7, so no gate runs: nothing new was registered.
+quote No gate ran because no version was created.
+paint gt grey
+set m "gate: not asked"
+paint m orange
+
+> p95 output grows 2.6 times, and the bill follows.
+quote p95 output length rose 2.6x
+quote 4,000 on the production version
+math 0.3 * 2.6 = 0.78
+fill b1 0.78
+then set b1 "2.6x"
+set bill "monthly bill rises"
+paint bill red
+
+> Go back. Now any edit of a registered version raises a drift alert.
+quote treat any edit to a
+quote 4,000 on the production version
+quote registered version as a drift alert
+set cf "max_tokens 1,200"
+fill b1 0.3
+then set b1 "p95"
+set bill ""
+paint gt gold
+set m ""
+then set cf "max_tokens 4,000"
+paint cf red
+then set n "drift alert: version 7 was edited"
+paint n red
+
+> A config change goes in as a version of its own, so the gate sees it first.
+quote change config only by registering a new version
+quote 4,000 on the production version
+example 8 the next version number
+set n ""
+set m ""
+set cf "max_tokens 4,000"
+paint cf teal
+then set hd "version 8"
+then send hd gt "check" gold
+set m "gate runs before release"
+paint m green

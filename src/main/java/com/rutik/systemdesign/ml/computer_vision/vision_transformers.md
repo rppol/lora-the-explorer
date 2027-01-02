@@ -245,6 +245,8 @@ stage-1 resolution it saves 64x, and at `n = 4096` it saves 83.6x. The cost of t
 that a token can only see its own 49-token window — which is exactly the hole the shifted
 windows (SW-MSA) in alternating blocks are there to patch.
 
+<!-- clip window-cost-stays-a-straight-line -->
+
 ### CLIP (Contrastive Language-Image Pretraining)
 
 CLIP trains a ViT image encoder and a GPT-like text encoder jointly on 400M image-text pairs from the web. The training objective maximizes cosine similarity of matching image-text pairs and minimizes it for non-matching pairs (contrastive loss). The result: a visual encoder whose embedding space is aligned with language. Zero-shot classification: embed the image; embed text prompts ("a photo of a cat"); compute cosine similarity; take argmax. CLIP ViT-L/14@336px achieves 76.2% zero-shot on ImageNet without any fine-tuning on ImageNet labels.
@@ -978,3 +980,5 @@ def search(index: faiss.Index, query_emb: np.ndarray, k: int = 10) -> tuple[np.n
 ```
 
 Unnormalized vectors make a user photo with an unusually large embedding norm match catalog items with large norms rather than the same product, and the recall loss shows up only as "the fine-tuned model looked better offline than in the index". The fix is free at query time, but an index built the broken way has to be rebuilt: normalizing queries alone does not fix stored vectors.
+
+<!-- clip long-vector-wins-until-cut-to-length -->

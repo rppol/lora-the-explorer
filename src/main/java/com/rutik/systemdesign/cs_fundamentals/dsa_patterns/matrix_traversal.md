@@ -69,6 +69,8 @@ cell value (2 bits):  [ next | current ]
 Pass 1 reads bit 0 (untouched);  Pass 2 shifts right to commit bit 1.
 ```
 
+<!-- clip two-states-in-one-cell -->
+
 ---
 
 ## 3. The Template
@@ -288,6 +290,8 @@ wall.
 
   shortest path: (0,0) -> (0,1) -> (0,2) -> (1,2) -> (2,2) -> (2,3) = 5 moves
 ```
+
+<!-- clip wave-reaches-the-target -->
 
 **Why this complexity.** The `visited` guard admits each cell to the queue at
 most once, so there are at most `m · n = 3 × 4 = 12` dequeues. Each dequeue runs

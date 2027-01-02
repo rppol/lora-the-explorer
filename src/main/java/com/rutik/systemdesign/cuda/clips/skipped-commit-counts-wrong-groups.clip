@@ -1,0 +1,62 @@
+# cp.async: why commit a group with nothing in it?
+writer cuda-z1
+page cuda/async_data_movement_and_warp_specialization/async_data_movement_and_warp_specialization.md
+stage 3.6 4.65 100
+example 3 4 5 6 7 8 tiles and steps of an 8 tile loop
+example 2 the number of newest groups that may still be pending
+mem value 2.3,0.85 blue "global memory"
+G cells 2.3,2.1 grey "3 4 5 6 7 _" side=46 tall=36
+M value 2.07,3.2 purple "math"
+l0 text 2.3,3.65 "boxes: copy groups, by tile, oldest left"
+l1 text 2.3,3.9 "green: landed. orange: on its way. gold: waits"
+l2 text 2.3,4.15 "wait 2: only the 2 newest groups may be pending"
+r1 text 2.3,4.4 ""
+r2 text 2.3,4.62 ""
+
+> Each step's copy is one group. The copies of tiles 6 and 7 are still flying.
+quote batches its copies into a group with `commit_group`
+paint G[0..2] green
+send mem G[3] "" orange late
+send mem G[4] "" orange late
+then paint G[3..4] orange
+
+> Step 5 may leave the 2 newest pending. So tile 5 has landed, and math reads it.
+quote `__pipeline_wait_prior(STAGES - 2)`
+send M G[2] "" purple
+then send G[2] M "ready" green
+
+> Nothing is left to load, and this code commits no group for step 5.
+quote If the tail iterations skip the commit
+set G[5] "none"
+
+> So at step 6 the 2 newest are still 6 and 7. The wait passes at once.
+quote `wait_group 2` counts the wrong groups
+move M 2.53,3.2
+then send M G[3] "" purple
+then send G[3] M "go" red
+
+> Math reads the slot of tile 6 while its bytes are still on the way.
+quote the last tiles are read before they land
+paint M red
+then send G[3] M "old" red
+then set r1 "no commit: tile 6 read too early"
+
+> Start again. Step 5 commits an empty group, which is complete at once.
+quote An empty group is trivially complete.
+move M 2.07,3.2
+paint M purple
+set r1 ""
+set r2 "before, no commit: tile 6 read too early"
+then set G[5] "empty"
+paint G[5] green
+
+> Now 7 and the empty group are the newest, so step 6 must wait for tile 6.
+quote commit even when empty: keeps the count right
+move M 2.53,3.2
+then send M G[3] "" purple
+then paint M gold
+then arrive mem G[3]
+then paint G[3] green
+then send G[3] M "go" green
+then paint M green
+then set r1 "empty group: tile 6 lands before the read"

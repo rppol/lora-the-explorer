@@ -586,6 +586,8 @@ assert it in code. Aggregating daily to weekly often fixes it outright: 3 years 
 points and fits in 512 where 1,095 daily points do not. Verify by forecasting a series with a known
 strong annual cycle and confirming the model reproduces it.
 
+<!-- clip short-window-never-sees-last-year -->
+
 ### Pitfall 3: Backtesting a pretrained model on data inside its pretraining corpus
 
 A team evaluated a TSFM on a public electricity-load dataset, measured excellent accuracy, and deployed
@@ -894,6 +896,8 @@ tail the broken release under-ordered by `p90 - p50` per SKU, and the first post
 found the tail's in-stock rate unchanged from the pre-migration baseline, the "no movement" signal that
 led the team to the integration. The fix also widened the PO schema to carry the service level that
 produced each order, so the next audit can see which quantile drove it.
+
+<!-- clip median-order-runs-dry-half-the-time -->
 
 **Where this connects.** The full case study, including feature-store wiring, evaluation cadence and
 rollout mechanics for a production demand-forecasting system, is

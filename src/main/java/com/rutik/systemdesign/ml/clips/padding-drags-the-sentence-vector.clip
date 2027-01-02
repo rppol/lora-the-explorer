@@ -1,0 +1,79 @@
+# Padding: how do empty words move a sentence vector?
+writer ml-z13
+page ml/natural_language_processing/bert_and_pretrained_models.md
+stage 36 40 10
+example 1 2 two words and two paddings, as in the worked example of the page
+lead text 1.1,1.7 left "sentence 1, padded to 4 positions"
+S cells 14,4.6 blue "great film [PAD] [PAD]" side=50 tall=24
+s2t text 1.1,8 left ""
+T cells 14,10.8 blue hidden "nice song [PAD] [PAD]" side=50 tall=24
+R0 dot 5,17 blue hidden
+R1 dot 9,19 blue hidden
+Q0 dot 5,31 blue hidden
+Q1 dot 9,32 blue hidden
+G0 dot 27,25 grey hidden
+G1 dot 31,27 grey hidden
+G2 dot 28.5,28 grey hidden
+G3 dot 32.5,30 grey hidden
+M dot 7,18 gold hidden
+N dot 7,31.5 purple hidden
+k1 text 10.5,16.6 left ""
+k2 text 10.5,31.9 left ""
+kg text 27,33 left ""
+info text 1.1,36 left ""
+info2 text 1.1,38.6 left ""
+
+> A short sentence has 2 real words. It is filled up to 4, like its batch.
+quote 2 real tokens and 2 padding
+paint S[2]+S[3] grey
+expect 2 S grey
+
+> Each position gets a vector, a point. The padding points are far off, not zero.
+quote (still a nonzero vector!)
+show R0+R1 from S
+then show G0+G1 from S
+set k1 "real words"
+set kg "padding points"
+
+> A mean of all 4 points slides away from the real words, toward the padding.
+quote NAIVE MEAN (forgot the mask -- divides by seq_len = 4)
+show M
+then move M 18,22
+then send R0+R1+G0+G1 M "" gold
+then set info "gold: mean of sentence 1, padding counted"
+
+> Another sentence: its padding points land near the first ones. Its mean too.
+quote short sentences can start to look similar to each other
+set s2t "sentence 2"
+show T
+paint T[2]+T[3] grey
+then show Q0+Q1 from T
+show G2+G3 from T
+set k2 "real words"
+then show N
+then move N 18,28.5
+then send Q0+Q1+G2+G3 N "" purple
+then set info2 "purple: mean 2. The two means are now close."
+
+> Start again with a mask: 1 marks a real word, 0 marks padding.
+quote `1` for a real token, `0` for padding
+set S[0] "great 1"
+set S[1] "film 1"
+set S[2] "[PAD] 0"
+set S[3] "[PAD] 0"
+set T[0] "nice 1"
+set T[1] "song 1"
+set T[2] "[PAD] 0"
+set T[3] "[PAD] 0"
+set info "with a mask, 0 means: leave it out"
+set info2 ""
+
+> The padding points drop out. Each mean goes back between its own real words.
+quote average the real tokens and ignore the padding
+quote cosine(correct, naive) =  0.8363
+dim G0+G1+G2+G3+S[2]+S[3]+T[2]+T[3]
+set kg "left out"
+then move M 7,18
+move N 7,31.5
+then set info "masked: each mean sits among its own words"
+set info2 "page example: wrong vs right mean, cosine 0.8363"

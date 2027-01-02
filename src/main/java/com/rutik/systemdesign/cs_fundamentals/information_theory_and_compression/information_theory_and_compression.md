@@ -30,6 +30,8 @@ This module covers the two halves of Shannon's theory (source coding — how few
 
 **Mental model.** Picture playing twenty-questions against a source that emits symbols according to a known distribution. If you ask good questions (split the probability mass roughly in half each time, weighted toward the likely symbols), the expected number of questions to pin down the next symbol is `H(X)` — no strategy beats this on average, and a strategy exists that gets within one question of it (Huffman). This single picture explains why frequent symbols get short codes (fewer questions needed to rule out the alternative) and why a codebook shipped from one source performs badly on another (your fixed question order was optimized for the wrong likely answers).
 
+<!-- clip ask-for-the-likely-one-first -->
+
 **Key insight**: information is *surprise*, not size. A symbol you already expected costs almost nothing to communicate (self-information near 0); a symbol that shocks you costs a lot. Compression works because most real data is not surprising — English text, log files, sensor streams, and column-store data all have structure a model can predict, and prediction is what a compressor sells back to you as saved bits.
 
 ---

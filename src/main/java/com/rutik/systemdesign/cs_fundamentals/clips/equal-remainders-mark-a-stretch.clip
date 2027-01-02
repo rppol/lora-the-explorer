@@ -1,0 +1,82 @@
+# Which stretches have a sum that 5 divides?
+writer cs_fundamentals-z8
+page cs_fundamentals/dsa_patterns/prefix_sum.md
+stage 36 32 10
+example 5 the divisor k of this example
+example 0..4 the five possible remainders of a division by 5
+math 0 + 2 = 2
+math 2 + 3 = 5
+math 5 + 5 = 10
+math 10 + 1 = 11
+math 2 + 3 + 5 = 10
+s0 cells 20,9.8 grey "_" side=190 tall=26
+s1 cells 20,12.8 grey "_" side=190 tall=26
+s2 cells 20,15.8 grey "_" side=190 tall=26
+s3 cells 20,18.8 grey "_" side=190 tall=26
+s4 cells 20,21.8 grey "_" side=190 tall=26
+h text 1.2,2.6 left "cards:"
+a cells 13,2.6 blue "2 3 5 1" side=34 tall=24
+h2 text 1.2,5.8 left "running totals:"
+t0 cells 16,5.8 teal hidden "0" side=30 tall=24
+t1 cells 20,5.8 teal hidden "2" side=30 tall=24
+t2 cells 24,5.8 teal hidden "5" side=30 tall=24
+t3 cells 28,5.8 teal hidden "10" side=30 tall=24
+t4 cells 32,5.8 teal hidden "11" side=30 tall=24
+n0 text 1.2,9.8 left "remainder 0"
+n1 text 1.2,12.8 left "remainder 1"
+n2 text 1.2,15.8 left "remainder 2"
+n3 text 1.2,18.8 left "remainder 3"
+n4 text 1.2,21.8 left "remainder 4"
+c text 18,25 ""
+l1 text 1.2,27.6 left ""
+l2 text 1.2,30 left ""
+
+> Find the stretches of cards whose sum 5 divides. First, add up as you walk.
+quote track `prefix % k` instead of raw `prefix`
+then show t0
+then show t1
+then show t2
+then show t3
+then show t4
+set c "k = 5"
+expect 5 t0+t1+t2+t3+t4 teal
+
+> Each total goes to the shelf of its remainder: 0 to shelf 0, 2 to shelf 2.
+quote Two prefixes with the same remainder mod `k`
+then move t0 13,9.8
+then move t1 13,15.8
+
+> 5 leaves 0, and 0 is there already. So the cards between them, 2 3, sum to 5.
+quote mean the subarray between them has a sum divisible by `k`
+then move t2 17,9.8
+then paint a[0..1] gold
+set c "5 - 0 = 5: the cards 2 3"
+set l1 "gold: the cards between two totals"
+math 5 - 0 = 5
+
+> 10 also leaves 0 and meets two: two more stretches, 2 3 5, and 5 alone.
+quote `(a - b) % k == 0` iff `a % k == b % k`
+paint a[0..1] blue
+set c ""
+then move t3 21,9.8
+then paint a[0..2] gold
+set c "10 - 0 = 10: the cards 2 3 5"
+then
+then paint a[0..1] blue
+set c "10 - 5 = 5: the card 5"
+math 10 - 0 = 10
+math 10 - 5 = 5
+
+> 11 leaves 1. That shelf is empty, so no stretch ends at the last card.
+quote Two prefixes with the same remainder
+paint a[2] blue
+set c ""
+then move t4 13,12.8
+set c "11 has nobody to pair with"
+
+> Three totals on one shelf make 3 pairs. One walk found all the stretches.
+quote Two prefixes with the same remainder mod `k`
+set c "stretches: 2 3, then 2 3 5, then 5"
+set l1 "each pair on one shelf is one stretch"
+set l2 "only the remainder of each total is kept"
+expect 3 t0+t2+t3 teal

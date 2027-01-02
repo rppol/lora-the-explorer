@@ -1,0 +1,73 @@
+# Topic model: why does a refit fake a spike?
+writer ml-z13
+page ml/natural_language_processing/topic_modeling.md
+stage 36 40 10
+example 12 12 40 40 10 10 made-up weekly ticket counts of the two groups
+example 2 two groups of tickets
+example 5 a second topic number
+lead text 1.1,1.7 left "this week's tickets, in 2 groups"
+g1 text 9,6 "refund tickets"
+g2 text 27,6 "login tickets"
+A cells 9,9.4 blue "_ _ _ _" side=34 tall=22
+B cells 27,9.4 purple "_ _" side=34 tall=22
+T cells 9,13.6 gold "topic_12" side=90 tall=24
+U cells 27,13.6 teal "topic_5" side=90 tall=24
+hd text 1.1,19 left "chart: tickets per topic number"
+k12 text 1.1,23 left "topic 12"
+k5 text 1.1,27 left "topic 5"
+c12 bar 17,23 gold w=140 1 "" "40"
+c5 bar 17,27 teal w=140 0.25 "" "10"
+info text 1.1,32 left ""
+info2 text 1.1,35 left ""
+
+> Topic 12 is refund, topic 5 is login. A chart counts each number per week.
+quote assume that "topic 12" means the same thing between runs
+expect 4 A blue
+
+> The model is fitted again on the same tickets, with new random numbers.
+quote topics (and their ids) differ on every fit
+set info "refit: no seed"
+set info2 "the new fit ranks the group sizes another way"
+paint A[0]+A[1]+A[2]+A[3] grey
+paint B[0]+B[1] grey
+then paint A[0]+A[1]+A[2]+A[3] blue
+paint B[0]+B[1] purple
+
+> The groups are the same, but the numbers changed places.
+quote renumber them
+move T 27,13.6
+move U 9,13.6
+then fill c12 0.25
+fill c5 1
+then set c12 "10"
+set c5 "40"
+
+> The chart sees a fall of 12 and a spike of 5. No customer did anything new.
+quote the volume dashboard reads as a spike in one topic and a collapse in another
+set info2 "false alarm"
+
+> With a fixed seed, a refit on the same tickets gives the same numbers again.
+quote The seed makes a re-fit on the same data repeatable
+set info "refit: fixed seed"
+set info2 ""
+move T 9,13.6
+move U 27,13.6
+then fill c12 1
+fill c5 0.25
+then set c12 "40"
+set c5 "10"
+
+> New tickets next month: match each new group to the old one by its top words.
+quote the monthly re-fit on new data still needs the top-word-overlap alignment
+set lead "next month: new tickets"
+set g1 "money, back"
+set g2 "password, reset"
+set T[0] "?"
+set U[0] "?"
+paint T[0]+U[0] grey
+then set info "old top words: refund, money / login, password"
+then set T[0] "topic_12"
+set U[0] "topic_5"
+paint T[0] gold
+paint U[0] teal
+set info2 "shared words: the old number follows the group"

@@ -1,0 +1,63 @@
+# Thundering herd: why can one connection wake all?
+writer cs_fundamentals-z3
+page cs_fundamentals/processes_threads_and_context_switching/async_io_and_event_loops.md
+stage 36 27.5 10
+example 0..4 four workers that wait on one shared socket
+h text 18,1.6 "one listening socket"
+D cells 18,5 grey "door" side=70 tall=30
+G cells 4,5 purple hidden "guest" side=60 tall=26
+w1 cells 5,20 grey "w1" side=44 tall=30 below "epoll"
+w2 cells 13.7,20 grey "w2" side=44 tall=30 below "epoll"
+w3 cells 22.3,20 grey "w3" side=44 tall=30 below "epoll"
+w4 cells 31,20 grey "w4" side=44 tall=30 below "epoll"
+n text 18,24.4 "grey: asleep"
+k text 18,26.4 "wakes: 0"
+
+> Four workers each watch one shared socket with their own epoll, and sleep.
+quote each watches it with its own `epoll` instance
+then
+
+> One connection knocks. The kernel can wake all four, not just one.
+quote a single incoming
+show G
+then send G D "knock" purple
+then send D w1 "" gold
+send D w2 "" gold
+send D w3 "" gold
+send D w4 "" gold
+then paint w1+w2+w3+w4 gold
+set n "gold: awake"
+set k "wakes: 4"
+expect 4 w1+w2+w3+w4 gold
+
+> Only one can take it: w2 gets the guest.
+quote all but one immediately find nothing to accept
+hide G
+then send D w2 "guest" green
+then paint w2 green
+set n "gold: awake, green: served the guest"
+
+> The other three find nothing and go back to sleep: three wakes for nothing.
+quote go back to sleep — wasted wakeups that get worse as the worker count grows
+paint w1+w3+w4 red
+then paint w1+w3+w4 grey
+set n "grey: asleep, green: served the guest"
+set k "wakes: 4, wasted: 3"
+
+> Start again with the EPOLLEXCLUSIVE flag. One connection knocks once more.
+quote `EPOLLEXCLUSIVE` (Linux
+set k "wakes: 0"
+paint w2 grey
+set n "grey: asleep"
+then show G
+then send G D "knock" purple
+
+> The kernel wakes one or more, not all. Here one wakes and takes the guest.
+quote tells the kernel to wake one or more waiters per event instead of all of them
+send D w3 "" gold
+then paint w3 gold
+set k "wakes: 1"
+then hide G
+send D w3 "guest" green
+then paint w3 green
+set n "the others sleep on"

@@ -709,6 +709,8 @@ Fix: reward shaping must account for all behaviors that technically maximize rew
 
 Production incident: A DQN agent for trading showed strong paper-trading performance. In live deployment, it exhibited oscillating Q-values and erratic behavior. Root cause: replay buffer was too small (1K transitions) — the agent was effectively training on sequential data. Increasing replay buffer to 500K and adding a target network with update frequency 1000 steps stabilized training.
 
+<!-- clip replay-buffer-shuffles-away-the-run-of-near-copies -->
+
 ### Pitfall 3: Exploding gradients with long rollout horizons
 
 PPO with rollout length T=2048 and discount gamma=0.999 generates returns up to ~2000 timesteps in the future. The advantage estimator A_t has variance proportional to T^2. Without gradient clipping and advantage normalization, a single large advantage estimate can cause a catastrophic policy update.

@@ -89,6 +89,8 @@ SAM ([Kirillov et al., 2023, arXiv:2304.02643](https://arxiv.org/abs/2304.02643)
 
 SAM 2 ([Ravi et al., 2024, arXiv:2408.00714](https://arxiv.org/abs/2408.00714)) extends the same promptable interface to video with a **streaming memory**: a memory encoder stores features from previously prompted or predicted frames in a memory bank, and a memory attention module conditions each new frame's mask prediction on that bank — so a single prompt on frame 1 (a click, a box) can propagate a mask through an entire video without re-prompting every frame. The paper reports better accuracy than prior video segmentation approaches using 3x fewer human interactions, and reports SAM 2 as more accurate and 6x faster than the original SAM on the image task alone.
 
+<!-- clip one-click-follows-the-object -->
+
 ### D2. Concept segmentation: SAM 3 and SAM 3.1
 
 SAM 3 (Meta, November 2025) changes the prompt from "segment the thing under this click" to "segment every instance of this concept." It accepts a short noun phrase ("yellow school bus"), one or more image exemplar boxes, or both, and returns a mask and a persistent ID for every matching instance in an image or video. It still accepts SAM 2's point, box, and mask prompts for interactive refinement. The model has 848M parameters: a DETR-style detector conditioned on text, geometry, and exemplars, and a SAM 2-style tracker, sharing one vision encoder. A presence head first predicts whether the concept appears at all, which reduces false masks for phrases with no match. Meta reports 75% to 80% of human performance on its SA-Co benchmark of 270K unique concepts. SAM 3.1 (March 2026) adds Object Multiplex, a shared-memory design that tracks many objects jointly in video and runs faster than tracking each object separately.
@@ -629,6 +631,8 @@ The fix added an export-time assertion that every label value lies in 0-1 and th
 per-class box count in the label files matches the count in the pseudo-label database. The
 rerun on the same pseudo-labels reached the accuracy the case study reports; the model had not
 changed, only the coordinates.
+
+<!-- clip pixel-labels-drop-out-quietly -->
 
 **Result**: the served model is RT-DETR-L, not Grounding DINO — inference cost and latency match a purpose-built detector, comfortably inside the 200ms budget, while the training data behind it cost roughly 1,500 human-reviewed images instead of a full manual annotation pass. Grounding DINO and SAM never run in the production loop; their entire contribution is upstream, in the dataset that trained RT-DETR.
 

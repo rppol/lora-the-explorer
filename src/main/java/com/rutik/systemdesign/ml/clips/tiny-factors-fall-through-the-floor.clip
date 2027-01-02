@@ -1,0 +1,75 @@
+# 200 small factors make zero. How can logs help?
+writer ml-z15
+page ml/supervised_learning/bayesian_methods.md
+stage 36 33 10
+wt text 2,2 left "words read: 0"
+sc text 2,4 left "zeros behind the point"
+z0 text 2,8 left "0"
+z1 text 2,15 left "150"
+floor cells 22,23.5 red "_" side=200 tall=8
+fl text 2,23.6 left "floor: 324"
+A dot 17,8 blue
+B dot 27,8 orange
+At text 17,6 "spam"
+Bt text 27,6 "not spam"
+Av text 17,26.5 ""
+Bv text 27,26.5 ""
+La text 17,11 hidden "0"
+Lb text 27,11 hidden "0"
+l1 text 2,29.5 left ""
+l2 text 2,31.8 left ""
+example 0 50 100 150 324 words read in steps, and the zeros of the float floor
+
+> Each word multiplies a score by about 0.001: 3 more zeros each time.
+quote A 200-word document where each word has probability about `0.001`
+move A 17,15
+move B 27,15
+set wt "words read: 50"
+set l1 "50 words: 150 zeros"
+
+> A computer number has a floor, near 324 zeros after the point.
+quote anything below that becomes exactly `0.0`
+move A 17,22
+move B 27,22
+set wt "words read: 100"
+set l1 "100 words: 300 zeros, close to the floor"
+math 100 * 3 = 300
+math 50 * 3 = 150
+
+> At word 108 the product passes the floor and is stored as 0.0.
+quote Once the product hits `0.0`, every class scores `0.0`
+math 108 * 3 = 324
+math 0.001 * 1000 = 1
+move A 17,25
+move B 27,25
+set wt "words read: 108"
+then hide A+B
+set Av "0.0"
+set Bv "0.0"
+set l1 "108 words: 324 zeros"
+
+> Both scores are 0.0, so the choice between the classes is blind.
+quote argmax picks arbitrarily
+set l2 "0.0 against 0.0: no winner"
+
+> Start again with logs: add -6.9 for each word, and do not multiply.
+quote log-space sum : 200 x log(0.001)     = -1381.55   -> a perfectly ordinary float
+math -1381.55 / 200 = -6.9
+set wt "words read: 0"
+set sc "sum of logs"
+hide z0+z1+floor+fl+Av+Bv
+show La+Lb
+set l1 "the same two classes"
+set l2 ""
+
+> After 200 words the sum is about -1381.55, an ordinary number.
+quote a perfectly ordinary float
+set wt "words read: 200"
+set La "-1381.55"
+set Lb "-1450"
+example -1450 a second class with a somewhat lower sum
+
+> -1381.55 is larger than -1450, so "spam" wins. No score has fallen to 0.
+quote Working in log space costs nothing and removes the failure entirely
+paint La green
+set l1 "spam wins: -1381.55 > -1450"

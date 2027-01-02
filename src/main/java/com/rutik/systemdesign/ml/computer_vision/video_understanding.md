@@ -41,11 +41,15 @@ One decision runs through all of them: **which frames you feed the model**. A 10
 
 **Temporal receptive field.** A model can only reason about motion that spans the frames it sees. Eight frames sampled from a 10-second clip are about 1.25 seconds apart. A fast motion (a punch, a slip) can fall between two samples. Eight consecutive frames at 30 fps span 0.27 seconds and miss the start and end of a slow action. The sampling rule is a receptive field choice.
 
+<!-- clip quick-event-falls-between-samples -->
+
 **The sampling contract.** The training sampler and the inference sampler must match in frame count, stride in seconds and resolution. A model trained on 16 frames spread over the whole clip learns a different temporal scale from one tested on 16 consecutive frames. Nothing errors. Accuracy just drops.
 
 **Factorisation saves compute.** Joint space-time operators (a full 3D kernel, full attention over all space-time tokens) cost the most. Splitting them into a spatial part and a temporal part, as R(2+1)D does for convolutions and TimeSformer does for attention, cuts cost a lot with little or no accuracy loss.
 
 **Inflation reuses image pretraining.** I3D showed that a 2D ImageNet filter of size `k x k` can become a 3D filter of size `t x k x k` by repeating it `t` times along time and dividing by `t`. On a video of a still image, the inflated network gives the same output as the original 2D network, so the image weights are a valid starting point.
+
+<!-- clip small-filter-copied-along-time -->
 
 **Two rates for two signals.** SlowFast runs a slow pathway at a low frame rate with many channels for appearance, and a fast pathway at a frame rate `alpha` times higher with a fraction `beta` of the channels for motion. The paper uses `alpha = 8` and `beta = 1/8`. Appearance changes slowly and needs capacity. Motion changes fast and needs temporal resolution.
 
@@ -60,6 +64,8 @@ One decision runs through all of them: **which frames you feed the model**. A 10
 ### A. 2D CNN plus temporal pooling (late fusion, TSN)
 
 Run a pretrained image network on each sampled frame, then average the per-frame scores or features. **Temporal Segment Networks (TSN)** made this the standard sparse baseline: split the video into `K` equal segments, sample one frame at random from each during training, and average the segment scores. The original paper used `K = 3`. This is cheap and uses image pretraining fully, but it cannot tell "opening" from "closing", because averaging throws away order.
+
+<!-- clip reversed-clip-same-average -->
 
 **Temporal Shift Module (TSM)** keeps the 2D cost and adds some temporal modelling by shifting a fraction of channels one step forward or backward in time inside each block, so each frame's features mix with its neighbours at zero extra FLOPs.
 

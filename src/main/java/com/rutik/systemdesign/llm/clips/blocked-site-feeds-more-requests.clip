@@ -1,0 +1,75 @@
+# Research agents: a blocked site gets even more requests
+writer llm-z9
+page llm/case_studies/design_browser_research_agent.md
+stage 3.6 4.7 100
+math 12 - 5 = 7
+example 0 the counts and bars start at nothing
+k cells 2.3,0.75 blue "T T T T T T T T T T T T" side=24 tall=30 "12 research tasks, one topic" below
+L server 2.3,2.25 teal hidden h=34 "limit" "5 a minute"
+R robot 0.75,2.25 orange hidden h=34 "check"
+wv text 3.4,2.25 ""
+S server 2.3,3.7 green h=38 "news site" "open"
+c text 3.3,3.7 grey ""
+t text 2.3,4.65 ""
+
+> 12 research tasks run at once. All ask one news site about one topic.
+quote because 12 concurrent tasks simultaneously searched for the same news topic
+send k S "requests" blue
+expect 12 k blue "T"
+
+> 1,200 requests in 90 seconds. The site shuts its door to all of them.
+quote sent 1,200 requests to a single news site (Reuters) within 90 seconds
+send k S "1,200" red
+then set c "1,200 sent"
+then paint S red
+set S "blocked"
+set t "1,200 requests in 90 s"
+
+> For the next 15 minutes each request comes back empty.
+quote received empty content from Reuters URLs for the next 15 minutes
+send S k "empty" red
+then paint k[0..11] red
+set t "empty pages for 15 minutes"
+
+> A gap check reads each report. Too thin: the task must ask for more.
+quote completeness scores dropped below threshold
+show R
+then send k R "reports" orange
+then send R k "too thin: ask more" orange
+set t ""
+
+> The new requests go to the same site, which stays shut. The loop feeds itself.
+quote gap detector triggered extra iterations
+send k S "ask again" red
+then set c "over 1,200 sent"
+then send S k "empty" red
+set t "more requests, still blocked"
+expect 12 k red "T"
+
+> Start again. One counter for this site is shared by all tasks.
+quote shared across all concurrent tasks in Redis
+paint k[0..11] blue
+paint S green
+set S "open"
+set c ""
+set t ""
+hide R
+then show L
+expect 1 L teal
+
+> It lets 5 requests a minute through. The other 7 must wait their turn.
+quote max 5 requests per minute per domain across all tasks
+send k L "12 tasks" blue
+then paint k[5..11] orange
+set wv "7 wait"
+send L S "5 requests" blue
+then set c "5 sent"
+
+> The site stays open, and pages come back. Orange tasks wait for their turn.
+quote max 5 requests per minute per domain across all tasks
+send S L "pages" green
+then send L k "5 pages" green
+then paint k[0..4] green
+set t "no limit: blocked. 5 a minute: open"
+expect 5 k green "T"
+expect 7 k orange "T"

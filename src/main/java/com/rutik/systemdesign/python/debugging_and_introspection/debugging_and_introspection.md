@@ -312,6 +312,8 @@ current thread on a fatal error, to avoid races.
 
 ### 6.5 `sys.settrace` vs `sys.monitoring` `[3.12]`
 
+<!-- clip lines-stop-reporting-one-by-one -->
+
 ```python
 import sys
 from types import CodeType

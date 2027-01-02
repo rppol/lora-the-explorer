@@ -647,6 +647,8 @@ non-existent branch — DFS solutions for this problem need an explicit check
 for "this node has only one child" to avoid that trap, which BFS sidesteps
 entirely by construction.
 
+<!-- clip the-first-leaf-ends-the-search -->
+
 **Q: How do you link "next" pointers between siblings using only the level-size loop?**
 **Short:** Track a `prev` pointer reset each level and set `prev.next = node` as each node pops, so the BFS queue alone builds the sibling chain.
 Within the per-level loop, maintain a `prev` pointer (reset to `None` at the

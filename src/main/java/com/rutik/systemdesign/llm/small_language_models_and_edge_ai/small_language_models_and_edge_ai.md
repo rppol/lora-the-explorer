@@ -308,6 +308,8 @@ parameters are kept out of accelerator memory, cached on fast storage or CPU RAM
 needed rows are fetched as each layer runs. In the bandwidth terms of §4.6, the bytes streamed per
 token stay close to a 2B model while quality benefits from the extra parameters.
 
+<!-- clip one-row-per-layer-comes-up-from-flash -->
+
 **MatFormer (Matryoshka Transformer).** The feed-forward blocks are trained so that a prefix of each
 block's hidden units is itself a working smaller model. E4B contains E2B: running only the inner
 slice gives the E2B model with no separate checkpoint, and choosing slice widths per layer
@@ -583,7 +585,7 @@ for each token position t:
      a. RMS LayerNorm
      b. QKV projection (INT4 matmul -> FP16)
      c. Rotary Position Embedding (RoPE)
-     d. Grouped Query Attention (GQA) — Phi-3 uses GQA
+     d. Grouped Query Attention (GQA), when the model has fewer KV heads than query heads
      e. KV cache update and retrieval
      f. MLP with SwiGLU activation
   3. Output logit projection
@@ -676,7 +678,7 @@ endpoint on desktops.
 
 ### 6.5 Memory Footprint Calculation
 
-Worked example with Phi-3 Mini (3.8B), kept because its published constants (32 layers, 8 KV heads, head dimension 96) make every line checkable; substitute the `config.json` values of the model you ship:
+Worked example with Phi-3 Mini (3.8B), kept because its published constants (32 layers, 32 KV heads, head dimension 96) make every line checkable; substitute the `config.json` values of the model you ship:
 
 ```
 FP32: 3.8B * 4 bytes = 15.2 GB  (not viable for mobile)
@@ -686,10 +688,10 @@ INT4: 3.8B * 0.5 bytes = 1.9 GB + overhead = ~2.4 GB (viable)
 
 During inference, add:
   KV cache: 2 * n_layers * n_heads_kv * head_dim * context_len * 2 bytes
-  Phi-3 Mini: 2 * 32 * 8 * 96 * 4096 * 2 = ~402 MB at full context
+  Phi-3 Mini: 2 * 32 * 32 * 96 * 4096 * 2 = ~1.61 GB at full context (4k variant)
   Activations: ~200-400 MB peak during forward pass
 
-Total working set for Phi-3 Mini Q4 at 2048 ctx: ~3.2 GB
+Total working set for Phi-3 Mini Q4 at 2048 ctx: ~3.8 GB
 Minimum device RAM recommendation: 6 GB (leaving headroom for OS + app)
 ```
 
@@ -701,7 +703,7 @@ That split is the whole reason on-device chat apps OOM at hour two but never at 
 |--------|------------|
 | leading `2` | One entry for K, one for V. Attention caches both |
 | `n_layers` | Number of transformer blocks. Each keeps its own cache. Phi-3 Mini: 32 |
-| `n_heads_kv` | KV heads *after* GQA sharing. Phi-3 Mini: 8, not the 32 query heads |
+| `n_heads_kv` | KV heads *after* GQA sharing. Phi-3 Mini: 32, one for each query head (no GQA) |
 | `head_dim` | Width of one head's vector. Phi-3 Mini: 96 |
 | `context_len` | Tokens currently in the conversation. The only term that changes at runtime |
 | trailing `2` | Bytes per cached value — the cache stays FP16 even when weights are INT4 |
@@ -711,35 +713,35 @@ That split is the whole reason on-device chat apps OOM at hour two but never at 
 ```
   KV cache = 2 x n_layers x n_heads_kv x head_dim x context_len x 2 bytes
              |       |          |            |          |          |
-            K,V     32       8 (GQA)        96      tokens      FP16
+            K,V     32          32           96      tokens      FP16
 
-  cost per token = 2 x 32 x 8 x 96 x 2 = 98,304 bytes = 98.3 KB per token
+  cost per token = 2 x 32 x 32 x 96 x 2 = 393,216 bytes = 393.2 KB per token
 
-    1,024 ctx  ->  100.7 MB
-    2,048 ctx  ->  201.3 MB
-    4,096 ctx  ->  402.7 MB     <- the "~402 MB at full context" figure above
-    8,192 ctx  ->  805.3 MB
+    1,024 ctx  ->  402.7 MB
+    2,048 ctx  ->  805.3 MB
+    4,096 ctx  ->  1.61 GB      <- the "~1.61 GB at full context" figure above
+    8,192 ctx  ->  3.22 GB      (needs the 128k variant)
 
-  Without GQA (32 KV heads instead of 8) the 4,096 figure is 4x worse:
-    2 x 32 x 32 x 96 x 4096 x 2 = 1.61 GB of cache alone
+  With GQA and 8 KV heads the 4,096 figure would be 4x smaller:
+    2 x 32 x 8 x 96 x 4096 x 2 = 402.7 MB of cache
 ```
 
-Note that `402.7 MB` and `384 MiB` are the same 402,653,184 bytes — device memory tools usually report the MiB number, so the same cache looks smaller there. Now assemble the full working set:
+Note that `805.3 MB` and `768 MiB` are the same 805,306,368 bytes — device memory tools usually report the MiB number, so the same cache looks smaller there. Now assemble the full working set:
 
 ```
   Phi-3 Mini Q4 at 2,048 ctx (1 GB = 10^9 bytes):
     weights (shipped Q4_K_M file)          2.40 GB
-    KV cache at 2,048 tokens               0.20 GB
+    KV cache at 2,048 tokens               0.81 GB
     activations, peak                      0.40 GB
     ----------------------------------------------
-    subtotal                               3.00 GB
-    plus runtime + allocator overhead  ->  ~3.2 GB as quoted above
+    subtotal                               3.61 GB
+    plus runtime + allocator overhead  ->  ~3.8 GB as quoted above
 
-  On a 4 GB phone that leaves ~0.8 GB for the OS and every other running app.
-  On a 6 GB phone it leaves ~2.8 GB -- which is why 6 GB is the recommendation.
+  On a 4 GB phone that leaves ~0.2 GB for the OS and every other running app.
+  On a 6 GB phone it leaves ~2.2 GB -- which is why 6 GB is the recommendation.
 ```
 
-**Why GQA is load-bearing here, not an optimization.** Every term in the cache formula is fixed by the architecture except `n_heads_kv`, and GQA is the only knob that reduces it. Cutting 32 KV heads to 8 turns a 1.61 GB cache into 402.7 MB at 4K context. Without that 4x, Phi-3 Mini's weights plus cache alone would exceed 4 GB before activations are counted, and the model simply would not run on a mid-range phone at usable context lengths.
+**Why the KV head count matters here.** Every term in the cache formula is fixed by the architecture, and GQA lowers only `n_heads_kv`. Phi-3 Mini has 32 KV heads, so its cache is 1.61 GB at 4K context. A model of the same shape with 8 KV heads needs 402.7 MB. With Phi-3 Mini, the Q4 weights plus a full 4K cache already exceed 4 GB before activations are counted, so a mid-range phone must run it with a shorter context or use a model with GQA.
 
 ### 6.6 Thermal and Battery Constraints
 
@@ -860,11 +862,11 @@ A semiconductor manufacturer deploys Phi-3 Mini Q4 on Nvidia Jetson Orin NX (16G
 
 | Format | File Size | RAM Usage | MMLU Score | Tokens/sec (M3 CPU) |
 |---|---|---|---|---|
-| FP16 | 7.6 GB | ~9.5 GB | 68.8% | 12-15 |
-| Q8_0 | 4.1 GB | ~5.2 GB | 68.5% | 25-30 |
-| Q4_K_M | 2.4 GB | ~3.2 GB | 67.8% | 40-50 |
-| Q3_K_M | 1.9 GB | ~2.6 GB | 65.1% | 50-60 |
-| Q2_K | 1.3 GB | ~1.8 GB | 58.3% | 65-75 |
+| FP16 | 7.6 GB | ~10.1 GB | 68.8% | 12-15 |
+| Q8_0 | 4.1 GB | ~5.8 GB | 68.5% | 25-30 |
+| Q4_K_M | 2.4 GB | ~3.8 GB | 67.8% | 40-50 |
+| Q3_K_M | 1.9 GB | ~3.2 GB | 65.1% | 50-60 |
+| Q2_K | 1.3 GB | ~2.4 GB | 58.3% | 65-75 |
 
 Q4_K_M is the practical standard: loses under 1.5% MMLU while cutting file size to 32% of FP16.
 
@@ -918,7 +920,9 @@ A developer includes Phi-3 Mini Q4 (2.4 GB) in their app bundle. App stores impo
 
 ### Pitfall 6: Ignoring KV Cache Growth with Long Contexts
 
-An on-device chat app allows users to maintain long conversations. At 4,096 tokens of context, the KV cache for Phi-3 Mini consumes ~402 MB. At 8,192 tokens (the model's extended context), KV cache hits ~800 MB. Combined with model weights (~2.4 GB) and activations (~300 MB), total RAM usage approaches 3.5 GB — causing OOM kills on 4 GB RAM devices. Fix: implement context windowing (keep last N tokens), summarize older context into a compressed representation, or cap context length and inform the user.
+An on-device chat app allows users to maintain long conversations. At 4,096 tokens of context, the KV cache for Phi-3 Mini consumes ~1.6 GB. At 8,192 tokens (the 128k variant), KV cache hits ~3.2 GB. At 4,096 tokens, with model weights (~2.4 GB) and activations (~300 MB), total RAM usage is about 4.3 GB — causing OOM kills on 4 GB RAM devices. Fix: implement context windowing (keep last N tokens), summarize older context into a compressed representation, or cap context length and inform the user.
+
+<!-- clip chat-grows-the-cache-until-the-app-is-killed -->
 
 ### Pitfall 7: Prompt Injection via On-Device Data
 
@@ -931,7 +935,7 @@ A developer builds an on-device writing assistant that continuously generates su
 **Pitfall 6 in code — cap the context the model sees on-device:**
 
 ```python
-MAX_CONTEXT_TOKENS = 4096  # ~402 MB of KV cache for Phi-3 Mini, per the numbers above
+MAX_CONTEXT_TOKENS = 2048  # ~805 MB of KV cache for Phi-3 Mini, per the numbers above
 
 
 # BROKEN: the whole conversation is re-fed every turn, so the KV cache grows until the OS kills the app
@@ -1083,8 +1087,8 @@ On-device inference prevents user data from being transmitted to external server
 Start with a task-specific evaluation set representing your production distribution — not general benchmarks like MMLU, which may not correlate with your task performance. Run the evaluation at each quantization level (FP16, Q8, Q4_K_M, Q3_K_M) to plot the quality-size tradeoff curve. Measure metrics specific to your task: F1 for classification, ROUGE for summarization, exact match for extraction. Then benchmark throughput, peak memory, and thermal behavior on the actual target hardware device — specifically the P10 (low-end) device in your user base, not your development machine. If quality is insufficient at Q4, evaluate whether fine-tuning on domain data at Q4 recovers the gap before concluding the model is unsuitable.
 
 **Q: What is the role of Grouped Query Attention (GQA) in making SLMs viable for edge deployment?**
-**Short:** GQA shares KV heads across groups of query heads, cutting KV cache memory 4x, like Phi-3 Mini's cache dropping from 1.6GB to 400MB at 4K context.
-Standard Multi-Head Attention (MHA) maintains separate K and V heads for every attention head — for a model with 32 heads, that is 32 separate KV cache entries per token. Grouped Query Attention shares K and V heads across groups of Q heads: for example, 32 Q heads sharing 8 KV heads. This reduces the KV cache size by 4x, which is critical on memory-constrained devices. Phi-3 Mini uses GQA with 32 Q heads and 8 KV heads, reducing KV cache memory from ~1.6 GB to ~400 MB at 4K context. Without GQA, many SLMs would be impractical for long-context on-device inference.
+**Short:** GQA shares KV heads across groups of query heads, cutting KV cache memory 4x, so 8 KV heads in place of 32 take a 4K cache from 1.6GB to 400MB.
+Standard Multi-Head Attention (MHA) maintains separate K and V heads for every attention head — for a model with 32 heads, that is 32 separate KV cache entries per token. Grouped Query Attention shares K and V heads across groups of Q heads: for example, 32 Q heads sharing 8 KV heads. This reduces the KV cache size by 4x, which is critical on memory-constrained devices. For a model shaped like Phi-3 Mini, 8 KV heads in place of 32 reduce the cache from ~1.6 GB to ~400 MB at 4K context. Phi-3 Mini itself does not use GQA: it has 32 KV heads. Without GQA, many SLMs would be impractical for long-context on-device inference.
 
 **Q: How does Ollama differ from running llama.cpp directly, and when would you choose each?**
 **Short:** Ollama is a model manager and local server that runs llama.cpp (and MLX on Apple silicon) underneath; run llama.cpp directly when you need flags Ollama does not expose or want to embed the library.
@@ -1184,7 +1188,7 @@ MOBILE APP ARCHITECTURE
 |  | Core ML (iOS)    |       | - Insufficient RAM       |     |
 |  |                  |       +--------------------------+     |
 |  | 2.4 GB on disk   |                                        |
-|  | ~3.4 GB in RAM   |                                        |
+|  | ~4.4 GB in RAM   |                                        |
 |  +------------------+                                        |
 +--------------------------------------------------------------+
 
@@ -1207,18 +1211,18 @@ Model Cache (~/.ai_assistant/models/)
          |
          v
 Model Loader (lazy, on first AI request)
-  - Load model into memory (~3.4 GB working set at 4,096 tokens)
+  - Load model into memory (~4.4 GB working set at 4,096 tokens)
   - Check available RAM before loading
-  - If RAM < 3.5 GB available: show that the model cannot load
+  - If RAM < 4.5 GB available: load the smaller fallback model
 ```
 
 #### Key Design Decisions
 
 **Model Selection: Phi-3 Mini 3.8B Q4_K_M**
 
-Phi-3 Mini was selected over LLaMA 3.2 3B for two reasons: higher benchmark quality on instruction following and summarization tasks (Phi-3 Mini 3.8B matches LLaMA 3 8B on many tasks), and the MIT license with no usage restrictions. The Q4_K_M working set is about 3.4 GB at 4,096 tokens. Check available RAM before loading on a 4 GB device. The 128K training context (though runtime is limited to 4K on-device to control KV cache) provides good long-document summarization quality even at 4K context via chunking.
+Phi-3 Mini was selected over LLaMA 3.2 3B for two reasons: higher benchmark quality on instruction following and summarization tasks (Phi-3 Mini 3.8B matches LLaMA 3 8B on many tasks), and the MIT license with no usage restrictions. The Q4_K_M working set is about 4.4 GB at 4,096 tokens, so it runs on 6 GB+ devices; 4 GB devices get a smaller fallback model. Check available RAM before loading. The 128K training context (though runtime is limited to 4K on-device to control KV cache) provides good long-document summarization quality even at 4K context via chunking.
 
-For translation, a separate dedicated model was evaluated: NLLB-200 distilled 600M (Meta, 600M parameter encoder-decoder specialized for translation across 200 languages). At about 600 MB Q8, it fits alongside the main model if RAM allows, and outperforms the general Phi-3 Mini at translation with 5x lower inference latency. The architecture uses NLLB-200 when available (flagship devices, 6+ GB RAM) and Phi-3 Mini for translation as fallback on 4 GB devices.
+For translation, a separate dedicated model was evaluated: NLLB-200 distilled 600M (Meta, 600M parameter encoder-decoder specialized for translation across 200 languages). At about 600 MB Q8, it fits alongside the main model if RAM allows, and outperforms the general Phi-3 Mini at translation with 5x lower inference latency. The architecture uses NLLB-200 when available (flagship devices, 6+ GB RAM) and the main model for translation on other devices.
 
 **Platform-Specific Runtime Strategy**
 
@@ -1239,7 +1243,7 @@ iOS:
 
 **Chunked Processing for Long Documents**
 
-Documents up to 10 pages (~5,000-8,000 tokens) exceed the safe on-device context window (4,096 tokens at about 3.4 GB RAM working set). The solution uses a two-pass MapReduce approach:
+Documents up to 10 pages (~5,000-8,000 tokens) exceed the safe on-device context window (4,096 tokens at about 4.4 GB RAM working set). The solution uses a two-pass MapReduce approach:
 
 ```
 SUMMARIZATION PIPELINE (long document)
@@ -1405,7 +1409,7 @@ Gemma 2B (2B parameters) has a smaller RAM footprint (~1.5 GB Q4) but scores not
 On-device fine-tuning (federated learning style) requires gradient computation during inference, consuming 3-5x the memory of inference alone — infeasible on 4 GB devices. Personalization is instead handled through prompt engineering (injecting user preferences into the system prompt) and retrieval-augmented context from the notes index.
 
 **Alternative: Two smaller specialized models instead of one general model**
-Instead of Phi-3 Mini (3.8B) handling all tasks, use: Qwen2.5 1.5B Q4 for summarization/Q&A (~1.0 GB), NLLB-200 600M Q8 for translation (~600 MB). Total: ~1.6 GB RAM vs ~3.4 GB at the main model's full context. The tradeoff is lower quality on open-ended Q&A and summarization (Qwen2.5 1.5B vs Phi-3 Mini 3.8B), but viability on 2-3 GB RAM devices and faster loading. This is the correct architecture for apps targeting mid-range global markets (India, Southeast Asia) where 4 GB+ devices are less common.
+Instead of Phi-3 Mini (3.8B) handling all tasks, use: Qwen2.5 1.5B Q4 for summarization/Q&A (~1.0 GB), NLLB-200 600M Q8 for translation (~600 MB). Total: ~1.6 GB RAM vs ~4.4 GB at the main model's full context. The tradeoff is lower quality on open-ended Q&A and summarization (Qwen2.5 1.5B vs Phi-3 Mini 3.8B), but viability on 2-3 GB RAM devices and faster loading. This is the correct architecture for apps targeting mid-range global markets (India, Southeast Asia) where 4 GB+ devices are less common.
 
 #### Interview Discussion Points
 

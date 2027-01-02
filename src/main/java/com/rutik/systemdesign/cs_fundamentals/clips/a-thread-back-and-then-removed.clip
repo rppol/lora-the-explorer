@@ -1,0 +1,70 @@
+# How can a tree walk find its way back with no stack?
+writer cs_fundamentals-z9
+page cs_fundamentals/dsa_patterns/tree_dfs.md
+stage 36 31 10
+example 1..5 the values of the five nodes
+n4 cells 18,3.4 blue "4" side=30 tall=26
+n2 cells 10,11 blue "2" side=30 tall=26
+n5 cells 28,11 blue "5" side=30 tall=26
+n1 cells 4,19 blue "1" side=30 tall=26
+n3 cells 16,19 blue "3" side=30 tall=26
+link n4 n2 plain
+link n4 n5 plain
+link n2 n1 plain
+link n2 n3 plain
+a1 text 6,19 ""
+a2 text 7.6,12 ""
+w dot 14.6,3.4 gold hidden
+h text 1.2,23.4 left "read so far:"
+o cells 16,25.8 green "_ _ _ _ _" side=34 tall=24
+c text 18,28.4 ""
+l1 text 1.2,30.2 left ""
+
+> A walker with no stack goes left. How will it get back to 4 later?
+quote Morris Traversal threads
+show w
+expect 5 n1+n2+n3+n4+n5 blue
+
+> First it finds the last node left of 4, that is 3, and ties a thread to 4.
+quote rightmost node in the left subtree
+link n3 n4 "thread"
+then move w 14.6,3.4
+set l1 "thread: a borrowed empty link, back up"
+
+> At 2 the same: a thread from 1 back to 2. Then the walker goes down to 1.
+quote temporarily "thread" the tree
+move w 6.6,11
+then link a1 a2
+then move w 1.4,19
+
+> It reads 1, and the thread leads back up to 2.
+quote When traversal later arrives back at `current` via that
+paint n1 green
+set o[0] "1"
+then move w 6.6,11
+
+> It cuts the thread, reads 2, goes right and reads 3.
+quote `predecessor.right = None`
+unlink a1 a2
+paint n2 green
+set o[1] "2"
+then move w 12.6,19
+then paint n3 green
+set o[2] "3"
+
+> The other thread leads to 4: cut, read 4, then go right to 5.
+quote restore the original tree
+move w 14.6,3.4
+then unlink n3 n4
+paint n4 green
+set o[3] "4"
+then move w 24.6,11
+then paint n5 green
+set o[4] "5"
+
+> Read 1 2 3 4 5, and each thread is gone: the tree is as before.
+quote Each thread is created and torn down exactly once
+hide w
+set c "extra memory: one walker, no stack"
+set l1 "while a thread hangs, the tree is changed"
+expect 5 n1+n2+n3+n4+n5 green

@@ -781,6 +781,8 @@ fisher = fisher_diagonal(model, loader, n_samples=1000)    # Section 6.3
 
 The square of an average is not the average of squares: for gradients that point in different directions, the first can be close to zero while the second is large. Using dataset labels instead of sampled labels (the empirical Fisher) is a second, smaller distortion. Neither raises an error, and both only show up as a penalty that does too little.
 
+<!-- clip opposite-gradients-cancel-before-squaring -->
+
 **Pitfall 3 - A FIFO buffer instead of a reservoir.** A stream learner kept "the last 5,000 examples" as its replay memory. After a month, the buffer held only the most recent two weeks, and accuracy on classes that had not appeared since then fell to near zero. A reservoir (or a class-balanced) buffer keeps a sample of the whole history.
 
 <!-- clip fifo-drops-old-reservoir-keeps-all -->

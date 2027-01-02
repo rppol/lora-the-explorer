@@ -861,6 +861,8 @@ print(pipe.score(X_te, y_te))
 
 For a scaler the leak is small; for target encoding, imputation from global statistics or feature selection on all rows it can add several points of AUC. The broken version raises nothing, and the inflated score is the one that goes into the launch review. A Pipeline also makes cross-validation correct, because `cross_val_score` refits every step inside each fold.
 
+<!-- clip scaler-sees-the-test-rows -->
+
 ---
 
 ## 11. Technologies & Tools

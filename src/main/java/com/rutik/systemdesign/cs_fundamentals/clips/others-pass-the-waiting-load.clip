@@ -1,0 +1,61 @@
+# Out-of-order core: who may pass a waiting load?
+writer cs_fundamentals-z3
+page cs_fundamentals/computer_architecture_and_memory_hierarchy/computer_architecture_and_memory_hierarchy.md
+stage 36 34 10
+example 1..5 five instructions in a story, one load and one add that needs it
+M cells 30,3 grey "memory" side=90 tall=30
+h1 text 5,29.4 "in line"
+h2 text 18,29.4 "results"
+h3 text 30,29.4 "left the core"
+l cells 5,10 orange "load-a" side=60 tall=28
+d cells 5,14 blue "add-a" side=60 tall=28
+m cells 5,18 blue "mul" side=60 tall=28
+s cells 5,22 blue "sub" side=60 tall=28
+x cells 5,26 blue "xor" side=60 tall=28
+k text 18,32 ""
+
+> Five instructions in order. load-a reads memory, add-a needs that value.
+quote The reorder buffer (ROB) holds results until they can be committed in program order
+then
+
+> The load misses the caches, about 300 cycles. In strict order, all stand still.
+quote a single L3 miss would stall the pipeline for the whole ~300 cycles
+send l M "read a" orange
+then paint l gold
+paint d+m+s+x gold
+set k "in order: 300 cycles of nothing"
+
+> Start again, out of order: add-a must wait, but the other three pass it.
+quote the CPU finds other independent instructions to execute
+paint m+s+x blue
+set k ""
+then move m 18,18
+then move s 18,22
+then move x 18,26
+then paint m+s+x green
+set k "gold: waiting, green: done"
+expect 3 m+s+x green
+
+> Done early, but they may not leave yet: older ones are not finished.
+quote holds results until they can be committed in program order
+paint m+s+x teal
+set k "teal: done, held in the reorder buffer"
+
+> The value comes back. The load finishes, and then add-a can run.
+quote issues them to execution units as soon as they are ready
+send M l "a" orange
+then paint l green
+then paint d green
+move d 18,14
+set k "green: done"
+
+> Now all five leave in the old order, so errors stay easy to trace.
+quote committed in program order (ensuring precise exceptions)
+move l 31,10
+then move d 31,14
+then move m 31,18
+then move s 31,22
+then move x 31,26
+paint l+d+m+s+x green
+set k "run in any order, leave in program order"
+expect 5 l+d+m+s+x green

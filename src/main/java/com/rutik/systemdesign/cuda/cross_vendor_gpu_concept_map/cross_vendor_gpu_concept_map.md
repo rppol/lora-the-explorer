@@ -579,6 +579,8 @@ partials in 32 lanes, 256 / 64 = 4 in 64 lanes. Vulkan has no such guarantee. Wi
 subgroup the same workgroup produces 64 partials, which do not fit in one 4-wide subgroup. The
 single-thread loop (or a second tree level) is correct for every legal subgroup size.
 
+<!-- clip narrow-subgroup-makes-more-partials-than-lanes -->
+
 ### 6.3 Walk one example: the hardcoded offset on a 64-lane wavefront
 
 ```

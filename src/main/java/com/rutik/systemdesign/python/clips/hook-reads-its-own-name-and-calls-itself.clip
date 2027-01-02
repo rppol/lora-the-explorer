@@ -1,0 +1,59 @@
+# The proxy only forwards a read. Why does it never end?
+writer python-z4
+page python/metaclasses_and_metaprogramming/metaclasses_and_metaprogramming.md
+example 1 2 3 4 the first four of very many calls
+example 42 the size in this example
+example 1 2 3 4 the order of the calls
+stage 3.6 50 10
+C value 1.1,4 blue "your code"
+H value 2.3,14 gold "hook: __getattribute__"
+R value 3.4,4 teal "real object"
+D value 2.3,26 purple hidden "object.__getattribute__"
+S cells 2.3,37 grey "_ _ _ _" side=82 tall=26 below "calls that wait"
+o text 2.3,45 ""
+o2 text 2.3,48 ""
+
+> A proxy stands before a real object. You read proxy.size, the hook runs.
+quote class BadProxy:
+send C H "size?"
+then set S[0] "1: size"
+paint S[0] gold
+
+> To find the real object, the hook reads self.target. That is a read too.
+quote Accessing self.target calls __getattribute__("target")
+send H S[1] "target?" red
+then set S[1] "2: target"
+paint S[1] red
+
+> So the hook runs again, and reads self.target again, and again.
+quote INFINITE RECURSION
+send H S[2] "" red
+then set S[2] "3: target"
+paint S[2] red
+then send H S[3] "" red
+then set S[3] "4: target"
+paint S[3] red
+
+> Python gives up with RecursionError. The real object was never reached.
+quote infinite recursion
+set o "RecursionError, many calls later"
+paint H red
+
+> Start again. For its own names, the hook asks object.__getattribute__.
+quote always route through object.__getattribute__
+set o ""
+set S[0..3] ""
+paint S[0..3] grey
+paint H gold
+show D
+then send C H "size?"
+then send H D "_target?"
+then send D H "found"
+then set o2 "side door: object.__getattribute__, no hook"
+
+> It gets the real object that way, and reads size there. No loop.
+quote return getattr(target, name)
+send H R "size?"
+then send R H "42" green
+then send H C "42" green
+then set o2 "own names: ask object, never self."

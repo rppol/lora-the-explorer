@@ -705,6 +705,8 @@ same hash. The quality review spent two days bisecting template versions that ha
 Fix: hash the full unit (§6.1) and log the model id that actually answered, from the provider
 response, next to it.
 
+<!-- clip config-changes-under-the-same-version-number -->
+
 **Mutable config on an "immutable" version.** In MLflow, `model_config` can be edited on an
 existing version, with no new version number. An engineer raised `max_tokens` from 1,200 to
 4,000 on the production version to fix a truncation bug; p95 output length rose 2.6x and the

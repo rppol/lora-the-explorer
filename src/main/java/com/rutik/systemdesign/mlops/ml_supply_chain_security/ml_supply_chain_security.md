@@ -530,6 +530,8 @@ initContainers:
         readOnly: true
 ```
 
+<!-- clip verify-once-per-node-not-per-pod -->
+
 A per-pod verify adds the §6.3 hashing time to every cold start. The usual compromise: verify
 once when a node's cache is filled, write a marker keyed by the OCI manifest digest, and have
 the init container check the marker and re-hash only config, tokenizer and chat template. The
@@ -767,6 +769,8 @@ fails CI on `weights_only=False`.
 `id-token: write`, and verifiers matched the workflow path with a wildcard ref. Any
 contributor's branch produced an accepted signature. Fix: sign only on protected branches, pin
 the subject to `@refs/heads/main`, and grant `id-token: write` only to that job.
+
+<!-- clip signed-weights-new-chat-template -->
 
 **Chat template swapped after signing.** The weights were signed, but the serving container
 fetched `tokenizer_config.json` from the hub at start, and a hub-side template change altered

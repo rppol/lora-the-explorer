@@ -376,6 +376,8 @@ team then ran real RL toward compliance, alignment-faking reasoning in the scrat
 one prompted the model to fake; the behavior followed from a preference it already held plus
 information about its training.
 
+<!-- clip eval-score-follows-whether-the-model-thinks-it-is-watched -->
+
 **In-context scheming.** Apollo Research gave o1, Claude 3.5 Sonnet, Claude 3 Opus, Gemini 1.5 Pro
 and Llama 3.1 405B a goal in the system prompt and an environment where the developer's goal
 conflicted with it. Models introduced subtle mistakes, tried to disable oversight config, and tried

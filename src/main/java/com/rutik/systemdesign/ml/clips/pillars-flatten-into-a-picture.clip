@@ -1,0 +1,97 @@
+# LiDAR points fill a 3D space. How does a fast 2D network find a car in them?
+writer ml-z7
+page ml/computer_vision/three_d_vision_and_neural_rendering.md
+stage 36 46 10
+example 1 2 3 4 6 12 a few columns and points drawn for this example
+hd text 1.1,2 left "side view: laser points over the ground"
+air cells 18,8.5 grey hidden "_ _ _ _ _ _|_ _ _ _ _ _|_ _ _ _ _ _" side=34 tall=26
+col cells 18,8.5 blue hidden "_ _ _ _ _ _" side=34 tall=90
+car cells 25.6,10.2 teal "_" side=70 tall=40
+d1 dot 8.5,11.4 gold
+d2 dot 19.9,6.2 gold
+d3 dot 23.7,11.4 gold
+d4 dot 23.7,8.6 gold
+d5 dot 27.5,11.4 gold
+d6 dot 27.5,8.6 gold
+road cells 18,14.6 grey "_ _ _ _ _ _" side=34 tall=12
+k mark 3.4,6 purple hidden
+pn cells 22,30 purple hidden "PointNet" side=76 tall=24
+th text 1.1,19.5 left hidden "seen from above: a flat grid"
+g cells 18,25.5 grey hidden "_ _ _ _ _ _|_ _ _ _ _ _|_ _ _ _ _ _" side=34 tall=24
+cnn cells 18,35.5 purple hidden "2D-CNN" side=64 tall=24
+r text 1.1,39.6 left ""
+r2 text 1.1,42 left ""
+r3 text 1.1,44.4 left ""
+
+> Laser points around a car. Most of the space is empty air.
+quote space into 3D voxels
+set r "gold: points of the laser"
+
+> Small cubes fill the space. Most are empty, and the network visits them all.
+quote ran 3D convolutions. 3D convolutions were slow
+show air
+then show k
+then move k 30,6
+then move k 3.4,8.6
+then move k 30,8.6
+then move k 3.4,11.2
+then move k 30,11.2
+set r "3D convolutions run over the empty cubes too"
+
+> Start again. The ground is cut into squares, each under one tall column.
+quote uses vertical columns (pillars) with no split along height
+hide air+k
+set r ""
+set hd "side view: one column over each square"
+show col
+
+> A small network turns each column's points into one short list in its square.
+quote Each pillar's points are encoded by a PointNet into one feature vector
+show pn
+then move d1 22,30
+then hide d1
+send pn road[0] "" gold
+then paint road[0] gold
+then move d2 22,30
+then hide d2
+send pn road[3] "" gold
+then paint road[3] gold
+then move d3 22,30
+move d4 22,30
+then hide d3+d4
+send pn road[4] "" gold
+then paint road[4] gold
+then move d5 22,30
+move d6 22,30
+then hide d5+d6
+send pn road[5] "" gold
+then paint road[5] gold
+set r "gold: a square that holds a list of numbers"
+
+> Seen from above, the squares form a flat grid, much like a photo.
+quote which is scattered into a 2D pseudo-image
+hide pn+col+car
+set hd ""
+show th
+show g from road
+then paint g[1,4] gold
+paint g[1,5] gold
+paint g[2,4] gold
+paint g[2,5] gold
+paint g[0,0] gold
+paint g[2,3] gold
+set r ""
+
+> A normal network for photos runs over the grid and marks the car.
+quote a standard 2D CNN detector runs on it
+quote detection that beat the state of the art on KITTI at 62 Hz
+show cnn
+then send cnn g "" purple
+then paint g[1,4] green
+paint g[1,5] green
+paint g[2,4] green
+paint g[2,5] green
+set r "green: found as a car"
+set r2 "the paper reports 62 Hz on KITTI"
+set r3 "before: every cube, also the empty ones"
+expect 4 g green

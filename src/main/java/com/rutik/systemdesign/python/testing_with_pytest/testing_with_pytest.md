@@ -850,6 +850,8 @@ async def test_rate_limit(
 
 **Do NOT assume `pytest-xdist -n auto` is free.** `-n auto` starts N new Python processes, and a `scope="session"` fixture is created **once per worker**, not once per run — so a session fixture that creates a schema, seeds reference data, binds a port, or writes to a fixed temp path now runs N times concurrently against the same resource, and the failures look like flakiness rather than a config error. Give each worker its own namespace, keyed off the `PYTEST_XDIST_WORKER` environment variable (`gw0`, `gw1`, …): a per-worker database name, a per-worker Redis DB index, a port of `0` so the OS assigns one. Where a step genuinely must happen once for the whole run — a migration, a downloaded fixture corpus — guard it with a file lock on a path derived from `tmp_path_factory.getbasetemp().parent`, which is shared across workers while `tmp_path` is not. Ordering assumptions break too: xdist distributes tests across workers, so any test that depends on an earlier test having run is now a coin flip. Run the suite once with `-p no:randomly -n 0` and once with `-n auto` before trusting either result.
 
+<!-- clip each-worker-builds-its-own-session-fixture -->
+
 ---
 
 ## 10. Common Pitfalls

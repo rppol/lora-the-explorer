@@ -1,0 +1,66 @@
+# Compiled code bets on Dog. What happens when a Cat comes?
+writer cs_fundamentals-z4
+page cs_fundamentals/how_code_runs_compilers_and_interpreters/how_code_runs_compilers_and_interpreters.md
+stage 36 33 10
+it text 18,2 "interpreter: slow, handles any type"
+I cells 18,7 grey "_" side=300 tall=44
+ct text 18,16 "compiled code: fast"
+C cells 18,21 grey "_" side=300 tall=44
+g value 18,25.5 gold hidden "is it a Dog?"
+d1 value 4,21 green hidden "Dog"
+d2 value 4,21 green hidden "Dog"
+c value 4,21 orange hidden "Cat"
+f value 18,21 purple hidden "the frame"
+r text 18,30 ""
+
+> So far only dogs came. The compiler bets on that and adds one small check.
+quote If a call site the JIT devirtualized under the assumption "this is always a `Dog`"
+show g
+
+> Dogs pass the check and run through the fast code.
+quote a monomorphic call site can be devirtualized into a direct call
+show d1
+move d1 18,21
+then move d1 30,21
+then hide d1
+show d2
+move d2 18,21
+then move d2 30,21
+then hide d2
+expect 1 g gold
+
+> A Cat comes. The check fails: the bet of the fast code is broken.
+quote is later reached with a `Cat`, the compiled code's assumption breaks
+show c
+move c 11,21
+then paint g red
+expect 1 g red
+
+> The running call's values move into a new interpreter frame.
+quote discard the compiled frame, reconstruct an equivalent interpreter frame from it
+set r "deoptimize: the fast frame is thrown away"
+show f
+move f 12,7
+move c 5,7
+then dim C
+expect 1 c orange "Cat"
+
+> The same call goes on from that point in the slow code. No work is lost.
+quote and resume in the interpreter
+move f 28,7
+move c 21,7
+set r "same call, same values, now interpreted"
+
+> Later the method may be compiled again, with a check that allows both types.
+quote possibly recompiling a more conservative, polymorphism-aware version later
+hide f+c
+show C
+set g "Dog or Cat?"
+paint g gold
+set r "the next fast version knows both"
+then move c 4,21
+then show c
+then move c 18,21
+then move c 30,21
+then set r "the wider check lets Cat pass"
+expect 1 g gold "Dog or Cat?"

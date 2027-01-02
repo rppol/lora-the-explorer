@@ -1,0 +1,63 @@
+# NCCL device API: you wrote the value. Why is it read as old?
+writer cuda-z4
+page cuda/multi_gpu_programming_and_nccl/device_initiated_communication.md
+stage 3.6 3.6 100
+example 0 1 5 8 the two GPUs, an old value and a new value of this drawing
+a server 1.0,1.0 grey h=36 "GPU 0" "writer"
+b server 3.6,1.0 grey h=36 "GPU 1" "reader"
+v value 1.0,2.1 blue "8"
+wt text 2.3,2.65 "window in GPU 1's memory"
+W cells 2.3,2.2 grey "5" side=60 tall=32
+G value 2.3,1.0 orange hidden "barrier"
+n text 2.3,3.55 ""
+
+> GPU 0 has a new value, 8. It will write it straight into GPU 1's memory.
+quote peerPtr[tid] = myData[tid];         // one-sided write, no acknowledgment
+expect 1 W grey "5"
+
+> It sends the write and goes on. The value is on its way.
+quote A one-sided `put()` is exactly that
+send v W[0] "8" blue late
+set n "no signal says when it has landed"
+
+> GPU 1 reads the window too early and gets the old value, 5.
+quote a thread on the receiving side that reads before
+send b W[0] "read" grey
+then send W[0] b "5" red
+then set b "got 5"
+paint b red
+
+> The write lands now. It is too late, and nothing reported a fault.
+quote nondeterministic (
+arrive v W[0]
+then set W[0] "8"
+paint W[0] blue
+
+> Start again with a barrier: a point where each side waits for the other.
+quote an explicit barrier session separates "writes issued" from "safe to read"
+set W[0] "5"
+paint W[0] grey
+paint b grey
+set b "reader"
+set n ""
+show G
+then send v W[0] "8" blue late
+
+> GPU 1 reaches the barrier and waits there until GPU 0 has arrived too.
+quote an explicit barrier session
+send b G "wait" orange
+then paint b orange
+set b "waits"
+
+> The write lands, GPU 0 reaches the barrier, and only then GPU 1 reads 8.
+quote safe to read
+arrive v W[0]
+then set W[0] "8"
+paint W[0] blue
+then send a G "done" green
+then send G b "go" green
+then paint b grey
+set b "reader"
+then send b W[0] "read" grey
+then send W[0] b "8" green
+then set b "got 8"

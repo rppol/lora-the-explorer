@@ -1,0 +1,93 @@
+# A lost checkpoint: how can two pods get one GPU?
+writer devops-z1
+page devops/case_studies/cross_cutting/dra_and_device_plugins.md
+stage 36 40 10
+example 0 1 2 the two GPUs and pods of this drawing
+example 3 one more pod after the restart
+S gear 3,4 grey h=30 beside "scheduler"
+K gear 17,4 blue h=30 beside "kubelet"
+P gear 31,4 purple h=30
+Pt text 31,7.4 "plugin"
+hl text 8,17.4 "list in memory"
+L cells 8,14 grey "_" side=100 tall=32
+hf text 28,17.4 "checkpoint file"
+F cells 28,14 grey "_" side=100 tall=32
+G cells 18,25 grey "_ _" side=100 tall=68
+g0 text 12.8,29.8 "GPU_0"
+g1 text 23.2,29.8 "GPU_1"
+gn text 18,31.8 "the node offers 2 GPUs"
+a value 18,19 gold hidden "pod 1"
+b value 18,19 blue hidden "pod 2"
+c value 18,19 blue hidden "pod 3"
+o1 text 18,33.4 ""
+lg text 1.2,35.6 left "gold: pod 1, blue: later pods"
+lg2 text 1.2,37.6 left "red: something is wrong"
+
+> The kubelet keeps a list of which pod holds which GPU, and saves it in a file.
+quote records which Pod/container holds which device IDs
+send K L "" blue
+then send L F "save" blue
+
+> Pod 1 comes and gets GPU 0. The list and the file get a line.
+quote The kubelet writes the assignment to `kubelet_internal_checkpoint`
+send S K "pod 1" blue
+then show a
+then move a 12.8,26.7
+then paint G[0] gold
+set L[0] "pod 1: GPU_0"
+then send L F "save" blue
+then set F[0] "pod 1: GPU_0"
+
+> The file breaks. The kubelet restarts, cannot read it, and its list is empty.
+quote the kubelet logs a warning, continues, and leaves the device manager's maps **empty**
+set F[0] "broken"
+paint F[0] red
+then dim K
+then set L[0] ""
+then show K
+then send F L "read fails" red
+
+> The plugin registers again with 2 GPUs. The list says that none is taken.
+quote After it registers, the kubelet counts every card as free
+send P K "2 GPUs" purple
+then set L[0] "empty"
+paint L[0] red
+
+> Pod 2 arrives. To the kubelet GPU 0 looks free, so pod 2 can get it as well.
+quote can give a new Pod a card that a running Pod holds
+show b
+then send S K "pod 2" blue
+then show b
+then move b 12.8,23.3
+then paint G[0] red
+set o1 "2 pods on 1 card"
+set L[0] "pod 2: GPU_0"
+then send L F "save" blue
+then set F[0] "pod 2: GPU_0"
+
+> One fix: drain the node, remove the stale file, and restart the kubelet.
+quote drain the node and restart the kubelet with the stale checkpoint removed
+set o1 "drain"
+move a 5,30
+move b 31,30
+paint G[0] grey
+then hide a+b
+set F[0] ""
+paint F[0] grey
+paint L[0] grey
+then dim K
+set L[0] ""
+then show K
+then send P K "2 GPUs" purple
+
+> The list is true again: the next pod gets a GPU, and it is written down.
+quote the recovery is to drain the node
+set o1 ""
+send S K "pod 3" blue
+then show c
+then move c 12.8,26.7
+then paint G[0] blue
+set L[0] "pod 3: GPU_0"
+then send L F "save" blue
+then set F[0] "pod 3: GPU_0"
+set o1 "lost list: drain, remove the file, restart"

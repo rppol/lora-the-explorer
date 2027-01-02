@@ -310,6 +310,8 @@ interviewer pushes for the optimal complexity and there's no streaming
 requirement — but it has `O(n^2)` worst case without randomized pivots and it
 mutates the input array.
 
+<!-- clip quickselect-searches-one-side -->
+
 **2. Streaming k-th largest (LC 703).**
 The `KthLargest` class above must keep the heap alive *between* `add()`
 calls — this is the strongest signal that a heap (not quickselect, which
@@ -320,6 +322,8 @@ Since frequencies are bounded by `n`, create `n+1` buckets where
 `buckets[f]` holds all values with frequency `f`. Iterate buckets from `n`
 down to `1`, collecting values until you have `k`. This is `O(n)`, strictly
 better than `O(n log k)` — a good "can you do better?" follow-up answer.
+
+<!-- clip the-count-is-the-shelf-number -->
 
 **4. Tie-breaking with custom comparators (Top K Frequent Words, LC 692).**
 When frequencies tie, the problem usually asks for lexicographic order. Since

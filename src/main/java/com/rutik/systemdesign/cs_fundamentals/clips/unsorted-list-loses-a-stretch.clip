@@ -1,0 +1,76 @@
+# Merge intervals without sorting: what gets lost?
+writer cs_fundamentals-z3
+page cs_fundamentals/case_studies/interval_and_scheduling_problems.md
+stage 36 26 10
+example 1..5 the time scale under the spans
+h text 18,1.6 "spans in the order they come"
+a cells 25.5,5 blue "3-5" side=142 tall=24
+b cells 6.75,8.4 blue "1-2" side=68 tall=24
+c cells 18,11.8 blue "2-4" side=142 tall=24
+K cells 25.5,17 gold hidden "3-5" side=142 tall=24
+L cells 10.5,17 red hidden "lost" side=142 tall=24
+B1 cells 6.75,17 gold hidden "1-2" side=68 tall=24
+B2 cells 14.25,17 gold hidden "1-4" side=217 tall=24
+B3 cells 18,17 green hidden "1-5" side=292 tall=24
+n1 text 3,20 "1"
+n2 text 10.5,20 "2"
+n3 text 18,20 "3"
+n4 text 25.5,20 "4"
+n5 text 33,20 "5"
+m text 18,23 "gold: the block being built"
+k text 18,25 ""
+
+> Walk the spans as they come. The first one, 3-5, becomes the block.
+quote intervals = [[3, 5], [1, 2], [2, 4]]
+show K from a
+set k "block: start 3, end 5"
+
+> 1-2 starts before 5, so it counts as overlap. Only the end may grow: still 5.
+quote if curr[0] <= last[1]:
+quote last[1] = max(last[1], curr[1])
+paint b orange
+then move b 6.75,17
+then dim b
+set k "block: start 3, end max(5, 2) = 5"
+
+> 2-4 is the same: 2 is not after 5, and the end max(5, 4) stays 5.
+quote 2 <= 5, extend to `max(5, 4) = 5`
+paint c orange
+then move c 18,14.4
+then dim c
+set k "block: start 3, end max(5, 4) = 5"
+
+> The answer is 3-5. The stretch from 1 to 3 is gone: the start never moves left.
+quote Output `[[3,5]]`, which has lost the range 1..3 entirely
+hide b+c
+show L
+set k "wrong: the spans really cover 1-5"
+
+> Start again, and sort by start first. The spans change places.
+quote sorting is what guarantees it never has to
+hide K+L
+set k ""
+set h "spans sorted by start"
+show b+c
+paint b+c blue
+then move b 6.75,5
+move c 18,8.4
+move a 25.5,11.8
+
+> 1-2 starts the block. 2-4 starts inside it, so the end grows to 4: 1-4.
+quote sorting is what guarantees it never has to
+show B1 from b
+set k "block: 1-2"
+then move c 18,14.4
+then hide c
+hide B1
+show B2
+set k "end grows: max(2, 4) = 4"
+
+> 3-5 starts inside 1-4, so the end grows to 5. The block is 1-5: right.
+quote the span really covers 1..5
+move a 25.5,14.4
+then hide a
+hide B2
+show B3
+set k "sorted first: the block is 1-5, nothing lost"

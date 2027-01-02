@@ -1,0 +1,76 @@
+# Why hang the shorter tree under the taller one?
+writer cs_fundamentals-z9
+page cs_fundamentals/dsa_patterns/union_find.md
+stage 36 33 10
+example 7 nodes, as on the page
+example 0..6 the seven nodes and their names
+example 6 six joins and six hops, from the page
+a0 cells 3,4 blue "0" side=28 tall=26
+a1 cells 8,10 blue "1" side=28 tall=26
+a2 cells 13,4 blue "2" side=28 tall=26
+a3 cells 18,10 blue "3" side=28 tall=26
+a4 cells 23,4 blue "4" side=28 tall=26
+a5 cells 28,10 blue "5" side=28 tall=26
+a6 cells 33,4 blue "6" side=28 tall=26
+b0 cells 18,17 blue "0" side=28 tall=26
+b1 cells 3,25 blue "1" side=28 tall=26
+b2 cells 9,25 blue "2" side=28 tall=26
+b3 cells 15,25 blue "3" side=28 tall=26
+b4 cells 21,25 blue "4" side=28 tall=26
+b5 cells 27,25 blue "5" side=28 tall=26
+b6 cells 33,25 blue "6" side=28 tall=26
+m1 text 1.2,13.4 left "no rule"
+m2 text 1.2,17 left "with the rule"
+w dot 3,1.6 gold hidden
+c text 18,27.6 ""
+l1 text 1.2,29.6 left "arrow: from a node to its parent"
+l2 text 1.2,31.4 left ""
+
+> Two copies of 7 single nodes: one joins with no rule, one with a rule.
+quote degenerates into a linked list
+expect 14 a0+a1+a2+a3+a4+a5+a6+b0+b1+b2+b3+b4+b5+b6 blue
+
+> No rule: the old root always goes under the new node, and a chain grows.
+quote `find` becomes a linear scan
+link a0 a1
+then link a1 a2
+then link a2 a3
+then link a3 a4
+then link a4 a5
+then link a5 a6
+
+> Who is the root of 0? The walk needs 6 hops.
+quote Naive: worst-case chain, `find` walks every node
+show w
+then move w 8,7.6
+then move w 13,1.6
+then move w 18,7.6
+then move w 23,1.6
+then move w 28,7.6
+then move w 33,1.6
+set c "root of 0: 6 hops"
+paint a6 gold
+
+> Now the rule. First, two single nodes: 1 goes under 0. That tree is taller.
+quote Union by rank
+hide w
+set c ""
+link b1 b0
+
+> Each next single node is the shorter tree, so it goes under 0 too.
+quote always attach the smaller tree under the larger
+link b2 b0
+then link b3 b0
+then link b4 b0
+then link b5 b0
+then link b6 b0
+
+> Now each node is 1 hop from the root, after the same 6 joins.
+quote the same structure collapses
+move w 3,22.6
+then show w
+then move w 18,14.6
+then set c "root of 1: 1 hop"
+paint b0 gold
+set l2 "same 6 joins: 6 hops with no rule, 1 hop with it"
+expect 2 a6+b0 gold

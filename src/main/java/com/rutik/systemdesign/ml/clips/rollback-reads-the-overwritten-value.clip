@@ -1,0 +1,65 @@
+# Rollback note was overwritten by the promotion
+writer ml-z12
+page ml/mlops_and_ci_cd/mlops_and_ci_cd.md
+stage 36 40 10
+example 6 7 8 version numbers chosen for this drawing
+h text 1.1,1.4 left "stored model versions"
+v cells 18,5 grey "v6 v7 v8" side=60 tall=28
+s mark v[1] blue "serves"
+note cells 18,16 orange "previous=v6" side=130 tall=26
+nt text 18,13.6 "the rollback note (PREV_MODEL_VERSION)"
+scr server 5,27 hidden
+st text 5,31 hidden "rollback script"
+tag value 18,11.4 gold hidden "champion"
+r text 1.1,35 left ""
+r2 text 1.1,38 left ""
+
+> Version v7 serves. A note says which version was before it: v6.
+quote it read the previous model version from an environment variable
+paint v[1] blue
+
+> v8 is tried. The step that puts it in place also writes over the note.
+quote had been overwritten during the canary promotion step
+move s v[2]
+then set note[0] "overwritten"
+paint note[0] red
+paint v[2] blue
+paint v[1] grey
+
+> v8 is bad: AUC, a quality score, fell 4%. The script reads the note.
+quote A production model failed a canary: AUC regressed 4%
+paint v[2] red
+show scr+st
+then send scr note "previous?" blue
+
+> The note no longer names v7. The script fails: 2 hours of log reading.
+quote The team spent 2 hours manually reconstructing the previous serving config from logs.
+send note scr "no version" red
+then fail scr
+set r "2 hours to rebuild the config from logs"
+
+> Start again. A name tag, champion, hangs on a stored version. No note.
+quote repointing the `@champion` alias at the previous version is a single API call
+hide note+nt+scr+st
+heal scr
+set r ""
+paint v[2] grey
+move s v[1]
+then paint v[1] blue
+show tag
+
+> v8 gets the champion tag. All versions stay stored.
+quote labels a new model version `@challenger`, then immediately runs the rollback script
+move tag 24.4,11.4
+then move s v[2]
+then paint v[2] blue
+paint v[1] grey
+
+> v8 is bad: one call points the tag back at v7.
+quote because an alias is a pointer rather than a state machine
+paint v[2] red
+then move tag 18,11.4
+then move s v[1]
+then paint v[1] blue
+set r "back on v7 with a single call"
+set r2 "before: lost note, 2 hours"

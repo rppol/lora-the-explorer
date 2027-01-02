@@ -272,6 +272,8 @@ merging eight.
 
 ### Why the heap holds k, not N
 
+<!-- clip heap-stays-at-three -->
+
 **Read it like this.** "Only the *head* of each sorted list can
 possibly be the next smallest element — everything behind a head is already
 known to be larger than it, so there is no reason to load it yet."
@@ -578,6 +580,8 @@ The candidate range at each step is `[heap[0][0], current_max]` — both
 endpoints available in O(1) without scanning. Compare this candidate's width
 to the best-so-far and update if smaller.
 
+<!-- clip range-closes-on-three-lists -->
+
 **Q: How is "the n-th ugly number" a k-way merge problem when there's only one input array?**
 **Short:** The "lists" are generated lazily as multiples of the growing result array via three pointers `p2/p3/p5`, making this a k=3 merge with no pre-built input.
 There is no input array — the "lists" are *generated on the fly* as multiples
@@ -587,6 +591,8 @@ growing `result` array; the next ugly number is
 produced that minimum advance by one. This is k-way merge with `k=3` streams
 where each stream's "next element" is computed lazily instead of read from a
 pre-built array.
+
+<!-- clip three-pointers-make-the-next-ugly -->
 
 **Q: Kth Smallest in a Sorted Matrix — heap-based partial merge vs. binary search on the answer: when is each better?**
 **Short:** The heap costs O(k log n) and wins when k is small, while binary search on the answer costs O(n log(max-min)) independent of k and wins when k is large.

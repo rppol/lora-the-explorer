@@ -122,6 +122,8 @@ Finding the cycle START (after slow == fast detected)
 
 **Finding the middle (no cycle case)** — S and F both start at node 1; F moves twice as fast, so when F falls off the end, S sits on the middle.
 
+<!-- clip slow-stops-at-the-middle -->
+
 ```mermaid
 flowchart LR
     classDef io      fill:#61afef,stroke:#2e86c1,color:#1a1a1a,font-weight:bold
@@ -208,6 +210,8 @@ def find_middle(head: ListNode | None) -> ListNode | None:
 ```
 
 ### Fixed-gap two-pointer (kth from end)
+
+<!-- clip fixed-gap-slides-to-the-end -->
 
 ```python
 def remove_nth_from_end(head: ListNode | None, n: int) -> ListNode | None:

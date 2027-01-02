@@ -767,6 +767,8 @@ low storage the system purged it, the app re-downloaded it on cellular, the syst
 again. Users on 64 GB phones saw gigabytes of cellular use in a week. The model moved to
 `Application Support` with backup exclusion, and downloads require Wi-Fi unless the user opts in.
 
+<!-- clip purged-cache-downloads-again-and-again -->
+
 **Two quality levels nobody measured.** A device-first feature fell back to a larger cloud model
 on low-end phones. User satisfaction was higher on low-end phones than on flagships, which hid a
 local-model regression in the aggregate for a month. Fix: report every quality metric split by

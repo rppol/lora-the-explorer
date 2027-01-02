@@ -219,6 +219,8 @@ stateDiagram-v2
     class CycleFound lossN
 ```
 
+<!-- clip grey-means-still-on-the-path -->
+
 *Reaching `BLACK` means "safe, fully explored"; landing back on a `GRAY` node
 mid-traversal is the exact moment both Kahn's final length check and DFS's
 3-color check are designed to catch.*
@@ -468,6 +470,8 @@ def topo_sort_broken(num_nodes, edges):
 
     return order  # BUG: this is REVERSE topological order
 ```
+
+<!-- clip last-finished-goes-first -->
 
 **Trace the bug** on the chain `0 -> 1 -> 2` (0 must come before 1, 1 before 2):
 

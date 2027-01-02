@@ -453,6 +453,8 @@ Given four arrays `A, B, C, D`, you want to count tuples `(a,b,c,d)` where `a+b+
 **Short:** A hashmap from value to array index makes finding a value's position O(1), which is what lets delete swap-with-last-and-pop in O(1) instead of O(n).
 Maintain a dynamic array (`list`) for O(1) random access (`getRandom` picks `random.choice` by index) and a hashmap `value -> index_in_array`. Insert: append to the array, record its index in the hashmap, O(1). Delete: look up the index of the value to delete, swap it with the *last* element in the array (update the swapped element's index in the hashmap), pop the last element, remove from hashmap — all O(1). The hashmap is what makes "find the index of an arbitrary value" O(1) instead of O(n), enabling the swap-and-pop deletion.
 
+<!-- clip last-one-fills-the-hole -->
+
 **Q: Why might an interviewer ask you to solve Two Sum without extra space (O(1))? Is that possible?**
 **Short:** Yes, at a price in time: two nested loops keep the indices in O(n^2), and an in-place sort with two pointers takes O(n log n) but loses the indices.
 Two nested loops compare every pair, keep the original indices, and need only two counters: O(1) space, O(n^2) time. If the interviewer allows **sorting** and doesn't need the original indices, an in-place sort such as heapsort, followed by two pointers, takes O(n log n) time and O(1) extra space. The hashmap buys O(n) time with O(n) space. So the question is about this trade: ask whether the indices must survive, then name the time you pay.

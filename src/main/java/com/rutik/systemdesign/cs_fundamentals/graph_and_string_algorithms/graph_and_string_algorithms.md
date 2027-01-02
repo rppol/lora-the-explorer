@@ -281,6 +281,8 @@ Search "ABCABCABCABD" for pattern:
 
 The fail[] value at each index is the length of the longest prefix-that-is-also-a-suffix seen so far — kept as a column-aligned value table on purpose, since character alignment is the information Mermaid cannot draw. The search trace beneath it shows the payoff: on the mismatch at position 8 the pointer jumps straight to fail[7]=5 instead of restarting at 0, skipping 5 redundant comparisons.
 
+<!-- clip word-measures-itself -->
+
 <!-- clip slide-the-word-not-the-text -->
 
 **What the formula is telling you.** "`fail[i]` answers one question: *if I have matched the pattern up to
@@ -823,6 +825,8 @@ character is `h = 31^(3-1) = 961`:
   versus O(m) to rehash the window from scratch.
 ```
 
+<!-- clip one-letter-out-one-letter-in -->
+
 **Why the `mod` is both necessary and the source of the worst case.** Without it, a 1,000-character window
 would need a 5,000-bit integer and every arithmetic step would become slow; with it, the hash is a
 collision-prone fingerprint rather than an identity. Two different windows can share a hash, which is why
@@ -956,6 +960,8 @@ def z_search(text: str, pattern: str) -> List[int]:
 def route_with_negative_weights(edges, n, source):
     return bellman_ford(edges, n, source)  # handles negatives, returns None on neg cycle
 ```
+
+<!-- clip minus-road-comes-too-late -->
 
 ### Pitfall 2 — BFS without visited set (infinite loop on cycles)
 
@@ -1172,6 +1178,8 @@ For a 2D text (T × R matrix) and 2D pattern (t × r matrix): compute rolling ha
 **Q18: Explain why A* is faster than Dijkstra for grid pathfinding and what makes a heuristic admissible.**
 **Short:** A* orders exploration by dist[v]+h(v) instead of dist[v] alone; an admissible heuristic never overestimates, so the shortest path is still found.
 A* extends Dijkstra by adding a heuristic h(v) that estimates the remaining distance from v to the target. The priority key becomes f(v) = dist[v] + h(v) instead of dist[v]. A* explores nodes in order of estimated total path cost — nodes that are closer to the target on the heuristic get explored first, pruning large regions of the graph. Admissibility: h(v) ≤ true remaining distance. If h ever overestimates, A* may miss the shortest path. Consistency (monotone): h(u) ≤ cost(u,v) + h(v) for all edges (u,v) — ensures each node is finalised at most once (same as Dijkstra's invariant, extended with the heuristic). Manhattan distance on a grid is admissible and consistent.
+
+<!-- clip the-guess-pulls-the-search -->
 
 **Q19: Is Dijkstra's algorithm optimal for single-source shortest paths?**
 **Short:** Only when the output must list vertices in distance order; for distances alone, Duan et al. (2025) beat it with deterministic O(m log^(2/3) n) on directed graphs.

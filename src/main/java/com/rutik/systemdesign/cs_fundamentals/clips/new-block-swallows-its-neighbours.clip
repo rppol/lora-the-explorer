@@ -1,0 +1,67 @@
+# How does a new block slip into a sorted list?
+writer cs_fundamentals-z8
+page cs_fundamentals/dsa_patterns/merge_intervals.md
+stage 36 23 10
+example 0..10 the time line of the drawing
+A plot 18,9.6 w=300 h=2 x=0..10 y=0..1 tick=1
+t1 text 6,11 "1"
+t2 text 9,11 "2"
+t3 text 12,11 "3"
+t5 text 18,11 "5"
+t6 text 21,11 "6"
+t9 text 30,11 "9"
+n cells 13.5,3 orange hidden "2-5" side=86 tall=24
+a cells 9,7 blue "1-3" side=56 tall=24
+b cells 25.5,7 blue "6-9" side=86 tall=24
+g cells 12,3 orange hidden "1-5" side=116 tall=24
+M cells 9,14.6 gold hidden "end=3" side=60 tall=20
+c text 18,18.6 ""
+l1 text 1.2,21 left "blue: in the list, orange: the new block"
+
+> The list is sorted and no two blocks overlap. Now 2 to 5 must go in.
+quote given a sorted, non-overlapping list of intervals and a new interval
+quote `intervals = [[1,3],[6,9]]`, `new_interval = [2,5]`
+show n
+expect 2 a+b blue
+expect 1 n orange "2-5"
+
+> First, copy each block that ends before 2. The block 1-3 ends at 3: none does.
+quote intervals[0] = [1,3]. is 3 < 2? NO.
+then show M
+set c "does 3 come before 2? No"
+
+> Next, 1-3 starts by 5, so they overlap: the new block takes it in, 1 to 5.
+quote intervals[0] = [1,3]. is 1 <= 5? YES.
+quote new_end   = max(5, 3) = 5
+set c "does 1 come at or before 5? Yes"
+hide M
+then move a 9,3
+move n 12,3
+then hide a+n
+show g
+expect 1 g orange "1-5"
+
+> 6-9 starts after 5. No more overlap, so the new block goes into the result.
+quote intervals[1] = [6,9]. is 6 <= 5? NO.
+set M[0] "start=6"
+move M 21,14.6
+then show M
+set c "does 6 come at or before 5? No"
+then move g 12,7
+then paint g green
+set l1 "blue: not copied yet, green: in the result"
+expect 1 g green "1-5"
+
+> All blocks after it are copied as they are.
+quote Phase 3: while i < n:
+hide M
+set c ""
+then paint b green
+expect 2 g+b green
+
+> One pass and no sort, because the list was sorted before.
+quote The single pass correctly identified that `[1,3]` overlaps `[2,5]`
+quote no sort needed, since the input is already sorted
+set c "result: 1-5 and 6-9"
+set l1 "green: in the result, each old block looked at once"
+expect 2 g+b green

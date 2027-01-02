@@ -1,0 +1,95 @@
+# Batch API: a retry that sends the batch again
+writer mlops-z7
+page mlops/ml_pipelines_and_orchestration/ml_pipelines_and_orchestration.md
+stage 3 9 40
+p1 server 0.95,1.7 blue h=36 "step" ""
+p2 server 0.95,1.7 orange h=36 hidden "retry" ""
+api server 2.95,1.7 purple h=36 "batch API" ""
+mem cells 0.95,3.6 grey "_" side=56 tall=30 "its memory"
+bat cells 2.95,3.9 grey "_|_" side=56 tall=30 "batches"
+out cells 1.967,6.2 grey "_" side=56 tall=30 "stored output"
+bill text 2,7.8 ""
+n text 2,8.6 ""
+
+> A step sends 2 million requests as one batch and gets an id for it.
+quote A step submitted a provider batch
+quote the same 2 million requests again
+send p1 api "2M requests"
+then set bat[0] "A"
+paint bat[0] gold
+then send api p1 "id A" gold
+then set mem[0] "A"
+paint mem[0] gold
+
+> The step keeps asking: is batch A done? It holds the id only in memory.
+quote then crashed while polling
+send p1 api "A done?"
+then send api p1 "not yet"
+
+> The step crashes while it waits. Its memory, and the id in it, are gone.
+quote then crashed while polling
+fail p1
+then set mem[0] ""
+paint mem[0] grey
+expect 0 mem gold
+
+> The retry knows of no batch, so it sends the same 2 million again.
+quote The retry submitted the same 2 million requests again.
+hide p1
+show p2
+then send p2 api "2M requests" orange
+then set bat[1] "B"
+paint bat[1] red
+
+> Both batches finish, and both are billed: double the cost.
+quote Both batches completed and the bill doubled.
+set bat[0] "A ok"
+set bat[1] "B ok"
+then set bill "bill: for two batches"
+paint bill red
+
+> Start again. This time the step writes the id to its output right away.
+quote write the batch id to the step's output location immediately after submit
+hide p2
+set bill ""
+set bat[0] ""
+set bat[1] ""
+paint bat[0..1] grey
+heal p1 blue
+show p1
+then send p1 api "2M requests"
+then set bat[0] "A"
+paint bat[0] gold
+then send api p1 "id A" gold
+then set mem[0] "A"
+paint mem[0] gold
+then send p1 out "id A" gold
+then set out[0] "A"
+paint out[0] gold
+
+> It crashes again. The memory is lost, but the stored id is still there.
+quote write the batch id to the step's output location immediately after submit
+fail p1
+then set mem[0] ""
+paint mem[0] grey
+expect 1 out gold
+
+> The retry reads the id and asks about batch A. It sends nothing new.
+quote a retry polls the existing id
+hide p1
+show p2
+then send out p2 "id A" gold
+then set mem[0] "A"
+paint mem[0] gold
+then send p2 api "A done?" orange
+expect 1 bat gold
+
+> Batch A is done. The retry takes its result, and the bill is for one batch.
+quote a retry polls the existing id
+set bat[0] "A ok"
+paint bat[0] green
+then send api p2 "result" green
+then set bill "bill: for one batch"
+paint bill green
+set n "a retry polls the stored id"
+expect 1 bat green

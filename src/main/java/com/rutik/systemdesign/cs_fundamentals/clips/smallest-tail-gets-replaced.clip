@@ -1,0 +1,55 @@
+# Longest increasing subsequence: why overwrite a card with a smaller one?
+writer cs_fundamentals-z7
+page cs_fundamentals/dsa_patterns/dynamic_programming.md
+stage 3.6 3 100
+example 4 7 5 2 6 the cards of this small example
+example 1 2 3 the row lengths
+t text 2.3,0.7 "cards in order"
+h text 2.3,1.7 "smallest end for each length"
+s cells 2.3,2.1 grey "_ _ _" side=46 tall=32
+c4 cells 1.1,1.1 blue "4" side=40 tall=28
+c7 cells 1.7,1.1 blue "7" side=40 tall=28
+c5 cells 2.3,1.1 blue "5" side=40 tall=28
+c2 cells 2.9,1.1 blue "2" side=40 tall=28
+c6 cells 3.5,1.1 blue "6" side=40 tall=28
+l1 text 1.8,2.44 "1 long"
+l2 text 2.3,2.44 "2 long"
+l3 text 2.8,2.44 "3 long"
+r text 2.3,2.9 ""
+r2 text 2.3,3.3 ""
+
+> Find the longest rising row in 4, 7, 5, 2, 6. Cards may be left out.
+quote increasing subsequences
+expect 5 c4+c7+c5+c2+c6 blue
+
+> 4 starts a row of length 1. 7 is larger, so a row of length 2 ends in 7.
+quote if pos == len(tails):
+move c4 s[0]
+then move c7 s[1]
+set r "best end for 2 long: 7"
+
+> 5 is not larger than 7. It takes the place of 7: a lower end leaves more room.
+quote the **smallest possible tail value**
+dim c7
+then move c7 3.6,2.1
+then move c5 s[1]
+set r "row 4, 5 ends lower than row 4, 7"
+
+> 2 takes the place of 4: a row of one card can now end as low as 2.
+quote the **smallest possible tail value**
+dim c4
+then move c4 1,2.1
+then move c2 s[0]
+set r "best end for 1 long: 2"
+
+> 6 is larger than 5, so a row of length 3 now exists. It ends in 6.
+quote tails.append(num)
+move c6 s[2]
+then set r "3 places filled: the answer is 3"
+
+> The kept ends 2, 5, 6 are not a real row: 2 came after 5. The row is 4, 5, 6.
+quote it doesn't even look like it's tracking actual
+paint c2[0] red
+set r "2 5 6 is no row of the cards"
+set r2 "real row: 4 5 6, length 3"
+expect 2 c5+c6 blue

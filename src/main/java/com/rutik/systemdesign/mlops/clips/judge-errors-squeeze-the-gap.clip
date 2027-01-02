@@ -1,0 +1,61 @@
+# An imperfect judge: why do two models look closer?
+writer mlops-z6
+page mlops/evaluation_gates_and_eval_sets/statistics_of_release_gates.md
+example 70 67 good answers in 100, true shares of this drawing
+example 4 the right end of the gap scale in points
+example 100 72.5 70.2 answers, and the two seen shares rounded
+stage 3.6 4.5 100
+J gear 2.3,1.0 purple h=32 "judge" ""
+A server 1.0,1.0 blue h=32 "old" ""
+B server 3.6,1.0 orange h=32 "new" ""
+a bar 2.25,2.1 blue w=150 0 "old good" ""
+b bar 2.25,2.45 orange w=150 0 "new good" ""
+t bar 2.25,3.0 grey w=150 0 "true gap" ""
+j bar 2.25,3.35 purple w=150 0 "seen gap" ""
+s text 2.3,3.9 ""
+s2 text 2.3,4.3 ""
+
+> The old model is good on 70 of 100 answers, the new one on 67: 3 points worse.
+quote A true 3-point regression shows up as 2.33 points.
+fill a 0.70
+fill b 0.67
+fill t 3/4
+then set a "70%"
+set b "67%"
+set t "3 points"
+math 70 - 67 = 3
+
+> The judge is not perfect. It passes 958 of 1,000 good answers, not all.
+quote With the parent page's calibration matrix
+quote Se 412/430 = 0.958
+math 0.958 * 1000 = 958
+send A J "good" blue
+then send J A "a few: bad" red
+
+> And it passes some bad answers: 182 of 1,000. The worse model has more bad ones.
+quote Sp 139/170 = 0.818
+math 1 - 0.818 = 0.182
+math 0.182 * 1000 = 182
+send B J "bad" orange
+then send J B "some: good" green
+
+> So the judge sees 72.5% and 70.2%. The gap shrinks to 2.33 points.
+quote A true 3-point regression shows up as 2.33 points.
+math 0.958 * 70 + 0.182 * 30 = 72.52
+math 0.958 * 67 + 0.182 * 33 = 70.19
+fill a 0.725
+fill b 0.702
+then set a "72.5%"
+set b "70.2%"
+then fill j 2.33/4
+then set j "2.33"
+
+> So a limit of 3 points seen lets a true drop of 3.87 points pass.
+quote A margin written as "3 points" on the judged scale allows a 3.87-point true regression.
+fill t 3.87/4
+fill j 3/4
+then set t "3.87"
+set j "3: passes"
+then set s "the limit is 3 points on the judge's scale"
+set s2 "seen = true x 0.776"
+quote `J = 0.776`. A true

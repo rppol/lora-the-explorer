@@ -1,0 +1,90 @@
+# Why is the first wave that reaches the goal the shortest way?
+writer cs_fundamentals-z8
+page cs_fundamentals/dsa_patterns/matrix_traversal.md
+stage 36 25 10
+example 0..5 the wave numbers of the trace
+g cells 18,9 blue "S _ _ _|_ _ _ _|_ _ _ T" side=48 tall=44
+d1 dot g[0,0] gold hidden
+d2 dot g[0,0] gold hidden
+w text 18,18 ""
+l1 text 1.2,20.8 left "purple: wall, teal: reached by the wave"
+l2 text 1.2,23 left ""
+
+> Find the shortest way from S to T. Purple cells are walls.
+quote BFS from `S` at `(0,0)` to `T` at `(2,3)`
+quote `#` is a wall.
+paint g[1,0]+g[1,1] purple
+set w "3 rows, 4 columns, 2 walls"
+expect 2 g purple
+
+> Wave 1: one step from S. Only one neighbour is free.
+quote (0,0)      0   up:OOB  down:(1,0)=#
+set w "wave 1"
+show d1
+then move d1 g[0,1]
+then set g[0,1] "1"
+paint g[0,1] teal
+hide d1
+
+> Wave 2 goes one step on. The wall below keeps it in the top row.
+quote (0,1)      1   up:OOB  down:(1,1)=#
+set w "wave 2"
+move d1 g[0,1]
+then show d1
+then move d1 g[0,2]
+then set g[0,2] "2"
+paint g[0,2] teal
+hide d1
+
+> Wave 3 splits: one cell below and one to the right, at the same time.
+quote (0,2)      2   up:OOB  down:(1,2) OK
+set w "wave 3"
+move d1 g[0,2]
+move d2 g[0,2]
+then show d1+d2
+then move d1 g[1,2]
+move d2 g[0,3]
+then set g[1,2]+g[0,3] "3"
+paint g[1,2]+g[0,3] teal
+hide d1+d2
+expect 2 g teal "3"
+
+> Wave 4: both arms take one step. A cell is taken only once.
+quote The `visited` guard admits each cell to the queue at
+set w "wave 4"
+move d1 g[1,2]
+move d2 g[0,3]
+then show d1+d2
+then move d1 g[2,2]
+move d2 g[1,3]
+then set g[2,2]+g[1,3] "4"
+paint g[2,2]+g[1,3] teal
+hide d1+d2
+expect 2 g teal "4"
+
+> Wave 5 reaches T. No earlier wave did, so no way has fewer than 5 moves.
+quote right:(2,3) = T, OK
+quote TARGET REACHED -> return 5
+set w "wave 5"
+move d1 g[2,2]
+move d2 g[2,2]
+then show d1+d2
+then move d1 g[2,1]
+move d2 g[2,3]
+then set g[2,1] "5"
+set g[2,3] "T=5"
+paint g[2,1] teal
+paint g[2,3] gold
+hide d1+d2
+
+> Walk back by falling numbers, 4 3 2 1 and S. This is one shortest way.
+quote shortest path: (0,0) -> (0,1) -> (0,2) -> (1,2) -> (2,2) -> (2,3) = 5 moves
+then paint g[2,2] gold
+then paint g[1,2] gold
+then paint g[0,2] gold
+then paint g[0,1] gold
+then paint g[0,0] gold
+set w "5 moves"
+set l1 "purple: wall, teal: reached, gold: the way back"
+set l2 "one step in all directions: first arrival is shortest"
+expect 6 g gold

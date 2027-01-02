@@ -1,0 +1,103 @@
+# llama-server -np: a long prompt stops fitting
+writer mlops-z7
+page mlops/inference_engine_operations_and_benchmarking/inference_engine_operations_and_benchmarking.md
+stage 6 7 40
+cmd text 3.5,0.9 "-c 32768"
+u user 1.5,2 orange h=34 "long chat" ""
+v user 3.5,2 blue h=34 "3 short" ""
+p1 cells 1.6,4.3 grey "_ _" side=34
+p2 cells 2.867,4.3 grey "_ _" side=34
+p3 cells 4.133,4.3 grey "_ _" side=34
+p4 cells 5.4,4.3 grey "_ _" side=34
+a cells 1.9167,4.3 orange "A A A" side=34 hidden
+b cells 3.183,4.3 blue "B" side=34 hidden
+c cells 3.817,4.3 blue "C" side=34 hidden
+d cells 4.45,4.3 blue "D" side=34 hidden
+s1 text 1.3,5.1 ""
+s2 text 2.767,5.1 ""
+s3 text 4.233,5.1 ""
+s4 text 5.7,5.1 ""
+k text 3.5,5.9 "each block = 4,096 tokens"
+r text 3.5,6.6 ""
+
+> llama-server keeps one pool of 32,768 tokens for its 4 chat places (slots).
+quote -c 32768 (np auto)
+quote One unified buffer, 4 slots
+quote resolves to 4 slots with a unified KV
+math 8 * 4096 = 32768
+math 32768 / 8 = 4096
+expect 8 p1+p2+p3+p4 grey
+
+> A long chat takes 12,000 tokens, three short ones little. All of them fit.
+quote Up to 32,768 each, shared pool
+example 12000 a long chat picked for this clip
+show a from u
+then show b from v
+then show c from v
+then show d from v
+set r "long chat: 12,000 tokens, 3 blocks"
+expect 3 a orange
+
+> Restart with -np 4, the same number of places. Walls now cut the pool in 4.
+quote passing any explicit -np turns it off unless --kv-unified is also
+quote -c 32768 -np 4
+hide a+b+c+d
+set r ""
+set cmd "-c 32768 -np 4"
+then move p1 1.3,4.3
+move p2 2.767,4.3
+move p3 4.233,4.3
+move p4 5.7,4.3
+then set s1 "8,192"
+set s2 "8,192"
+set s3 "8,192"
+set s4 "8,192"
+math 32768 / 4 = 8192
+
+> The short chats come back. Each one gets its own part of 8,192 tokens.
+quote -c 32768 -np 4
+show b from v
+then move b 2.45,4.3
+show c from v
+then move c 3.917,4.3
+show d from v
+then move d 5.383,4.3
+expect 1 b blue
+
+> The long chat needs 3 blocks and a part has 2: rejected, with 5 blocks free.
+quote Prompts over 8,192 tokens rejected
+math 8 - 3 = 5
+math 8 / 4 = 2
+show a from u
+then move a 1.533,3.2
+then paint a red
+set r "long chat: 12,000 > 8,192, rejected"
+expect 3 a red
+
+> Start again, with --kv-unified too. The walls go away: one pool.
+quote unless --kv-unified is also
+hide a+b+c+d
+set r ""
+paint a orange
+set cmd "-c 32768 -np 4 --kv-unified"
+then set s1 ""
+set s2 ""
+set s3 ""
+set s4 ""
+move p1 1.6,4.3
+move p2 2.867,4.3
+move p3 4.133,4.3
+move p4 5.4,4.3
+
+> Now the long chat fits next to the three short ones, like before.
+quote passing any explicit -np turns it off unless --kv-unified is also
+move a 1.9167,4.3
+move b 3.183,4.3
+move c 3.817,4.3
+move d 4.45,4.3
+then show a from u
+then show b from v
+then show c from v
+then show d from v
+set r "4 places, one pool: 12,000 fits"
+expect 3 a orange

@@ -1,0 +1,67 @@
+# GPU: you add shared memory. Why do only 2 blocks fit, not 3?
+writer cuda-z4
+page cuda/gpu_hardware_architecture/gpu_hardware_architecture.md
+stage 3.6 4.1 100
+example 0 1 2 3 the numbers of the blocks and an empty start
+qt text 0.8,0.75 left "blocks waiting"
+S1 cells 1.3,3.25 grey "_" side=76 tall=34
+S2 cells 2.3,3.25 grey "_" side=76 tall=34
+S3 cells 3.3,3.25 grey "_" side=76 tall=34
+b1 value 2.2,0.75 blue "block 1"
+b2 value 2.95,0.75 blue "block 2"
+b3 value 3.7,0.75 blue "block 3"
+st text 0.8,1.35 left "one GPU processor (SM)"
+s bar 2.4,1.9 blue w=104 0 "shared memory" "0 of 64 KB"
+g bar 2.4,2.4 purple w=104 0 "registers" "0 of 65,536"
+th text 2.3,3.8 "threads on the SM: 0 of 2,048"
+r text 2.3,4.3 ""
+
+> A block needs 64 KB of shared memory and 25,600 registers to move in.
+quote whole blocks of 256
+quote `kTileBytes = 64 * 1024;`
+math 256 * 100 = 25600
+move b1 S1[0]
+then fill s 1
+fill g 25600/65536
+then set s "64 of 64 KB"
+set g "25,600 of 65,536"
+set th "threads on the SM: 256 of 2,048"
+
+> Block 2 has enough registers, but no shared memory is left. It waits.
+quote With a 64 KB carveout only 1 block/SM fits
+move b2 2.3,2.7
+then paint b2 orange
+set r "limit now: shared memory, 12.5%"
+math 256 / 2048 * 100 = 12.5
+
+> The team asks for all 228 KB of shared memory. Now there is room.
+quote ask for the maximum
+quote shared-memory carveout so the full 228 KB pool
+fill s 64/228
+then set s "64 of 228 KB"
+set r ""
+
+> Block 2 moves in.
+quote three blocks can be resident at once
+paint b2 blue
+move b2 S2[0]
+then fill s 128/228
+fill g 51200/65536
+math 64 + 64 = 128
+math 25600 + 25600 = 51200
+then set s "128 of 228 KB"
+set g "51,200 of 65,536"
+set th "threads on the SM: 512 of 2,048"
+
+> Block 3 would find shared memory, but too few registers are left. It waits.
+quote at which point the 25% REGISTER ceiling becomes binding
+math 65536 - 51200 = 14336
+move b3 3.3,2.7
+then paint b3 orange
+paint g red
+set r "limit now: registers, 25%, 14,336 left"
+math 512 / 2048 * 100 = 25
+
+> 2 blocks, not 3. To fit more, the kernel must use fewer registers per thread.
+quote going further now means cutting registers, not shared memory
+set r "12.5% to 25%. Next step: fewer registers"

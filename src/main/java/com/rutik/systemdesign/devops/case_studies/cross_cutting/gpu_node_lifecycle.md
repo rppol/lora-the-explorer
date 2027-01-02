@@ -199,6 +199,8 @@ DCGM exports health signals to Prometheus; an alert + a remediation controller c
 
 NVIDIA's GPU Operator can run a **node health check** (`validator`) on a schedule; combined with the above, a controller (or a simple `kubectl` runbook) cordons and drains the node, and Karpenter replaces it.
 
+<!-- clip ready-node-bad-card -->
+
 Both disruption triggers converge on one pipeline:
 
 ```mermaid

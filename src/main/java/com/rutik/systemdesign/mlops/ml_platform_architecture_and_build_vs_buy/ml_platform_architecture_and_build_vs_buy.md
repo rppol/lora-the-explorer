@@ -471,6 +471,8 @@ Fleet utilization measurement is in
 
 ### 6.4 Broken then fixed: vendor calls in feature code
 
+<!-- clip alias-moves-the-model-and-no-service-changes -->
+
 The commonest lock-in is not the platform. It is product code calling the platform's SDK
 directly, with endpoint names baked in.
 
@@ -701,6 +703,8 @@ Istio, Kueue, MLflow, Argo Workflows, a vector database and an observability sta
 three people. A Knative and Istio upgrade broke KServe scale-from-zero for two days, during
 which every serving change was frozen. Fix: count components against on-call capacity; with
 three people, buy serving and keep only the scheduler and registry wrapper.
+
+<!-- clip one-endpoint-per-model-pools-into-shared-replicas -->
 
 **One endpoint per model.** A bank moved 40 classic models to managed real-time endpoints,
 one per model, each with 2 instances for availability. Measured GPU utilization was 8% on

@@ -1,0 +1,78 @@
+# 8 weights in one word: which end comes first?
+writer cuda-z2
+page cuda/case_studies/run_llm_inference_on_apple_silicon.md
+stage 3.6 4.2 100
+example 0 1 2 3 4 5 6 7 8 numbers of the weights and inputs
+math 8 * 4 = 32
+h text 2.3,0.65 "one 32 bit word, 8 weights. w0: low end"
+w0 value 0.83,1.15 blue "w0"
+w1 value 1.25,1.15 blue "w1"
+w2 value 1.67,1.15 blue "w2"
+w3 value 2.09,1.15 blue "w3"
+w4 value 2.51,1.15 blue "w4"
+w5 value 2.93,1.15 blue "w5"
+w6 value 3.35,1.15 blue "w6"
+w7 value 3.77,1.15 blue "w7"
+X cells 2.3,2.3 teal "x0 x1 x2 x3 x4 x5 x6 x7" side=38 tall=30 "inputs"
+s cells 2.3,3.6 grey "sum" side=90 tall=30
+r1 text 2.3,3.95 ""
+r2 text 2.3,4.1 ""
+
+> Each weight must be multiplied by its own input: w0 by x0, w1 by x1.
+quote float q = float((word >> (28 - 4 * i)) & 0xFu);
+send w0 X[0] "" green
+send w1 X[1] "" green
+
+> The broken code starts at the high end of the word: w7 meets x0.
+quote wrong end of the word
+move w7 0.83,2.95
+then paint w7 red
+
+> Then w6 meets x1, and so on. Each weight gets the wrong input.
+quote Every weight inside a word is paired with the wrong activation.
+move w6 1.25,2.95
+move w5 1.67,2.95
+move w4 2.09,2.95
+move w3 2.51,2.95
+move w2 2.93,2.95
+move w1 3.35,2.95
+move w0 3.77,2.95
+then paint w0+w1+w2+w3+w4+w5+w6 red
+
+> No error appears. The sum has a normal size, and the model writes nonsense.
+quote returns finite numbers of the right magnitude
+send X s "" red
+then set s[0] "wrong"
+paint s red
+then set r1 "high end first: fast, and wrong"
+
+> Start again and read from the low end first.
+quote FIX: least-significant nibble first
+set s[0] "sum"
+paint s grey
+set r1 ""
+set r2 "before: high end first, wrong sum"
+move w0 0.83,1.15
+move w1 1.25,1.15
+move w2 1.67,1.15
+move w3 2.09,1.15
+move w4 2.51,1.15
+move w5 2.93,1.15
+move w6 3.35,1.15
+move w7 3.77,1.15
+paint w0+w1+w2+w3+w4+w5+w6+w7 blue
+
+> Each weight finds its own input, and the sum is right.
+quote least-significant nibble first
+move w0 0.83,2.95
+move w1 1.25,2.95
+move w2 1.67,2.95
+move w3 2.09,2.95
+move w4 2.51,2.95
+move w5 2.93,2.95
+move w6 3.35,2.95
+move w7 3.77,2.95
+then paint w0+w1+w2+w3+w4+w5+w6+w7 green
+then send X s "" green
+then set s[0] "right"
+paint s green

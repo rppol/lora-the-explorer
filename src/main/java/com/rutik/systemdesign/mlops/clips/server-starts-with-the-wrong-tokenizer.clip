@@ -1,0 +1,64 @@
+# Weights copied without their tokenizer
+writer mlops-z7
+page mlops/model_registry_and_packaging/model_registry_and_packaging.md
+stage 3 10 40
+h text 0.9,0.9 "tuned model"
+w value 1,1.8 blue "weights"
+tok value 1,3.1 orange "tokenizer +12"
+gt text 2.2,0.9 "sync copies *.safetensors"
+srv server 3.05,2.2 teal h=36 "prod server" ""
+cache value 1.9,4.4 grey "base tokenizer"
+old value 2.1,3 grey hidden "base"
+new value 2.1,3 orange hidden "+12"
+u user 3.05,6.4 teal h=34 "user" ""
+rp cells 2,8.3 grey "_ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _" side=20 hidden "25 replies"
+n text 2,9.6 ""
+
+> A fine-tuned model is weights plus a tokenizer with 12 new tokens.
+quote The fine-tune had added 12 special tokens
+paint tok orange
+
+> The copy job takes only weight files, so the tokenizer stays behind.
+quote copied only *.safetensors into the prod
+quote their sync job filtered on extension
+move w 2.1,2.2
+then paint tok red
+
+> The server finds no tokenizer and uses the base model's from a cache. No error.
+quote The server fell back to
+quote the base model's tokenizer from a cache.
+show old from cache
+set n "starts without an error"
+
+> About 4% of replies now hold raw pieces: 1 of these 25.
+quote included raw token fragments in about 4% of replies
+math 25 * 4 / 100 = 1
+set n ""
+send srv u "reply" teal
+then show rp
+then paint rp[7] red
+set n "raw token pieces in replies"
+expect 1 rp red
+
+> Start again. The server now refuses to start if the tokenizer file is missing.
+quote have the server refuse to start when tokenizer_config.json is missing
+hide rp+old
+set n ""
+move w 1,1.8
+paint tok orange
+then move w 2.1,2.2
+then fail srv
+then set n "no tokenizer: refuses to start"
+paint n red
+
+> The fix: weights and tokenizer travel as one package, and replies are clean.
+quote package the full inference contract
+set n ""
+move w 1,1.8
+then move w 2.1,2.2
+move tok 2.1,3
+then heal srv teal
+then send srv u "clean reply" green
+set gt "sync copies the package"
+set n "one package: weights + tokenizer"
+paint n green

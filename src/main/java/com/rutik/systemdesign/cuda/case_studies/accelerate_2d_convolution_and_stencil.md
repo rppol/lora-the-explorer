@@ -421,6 +421,8 @@ a subtly wrong pixel instead of a crash (Section 9's war story). See
 [`debugging_correctness_and_numerics`](../debugging_correctness_and_numerics/debugging_correctness_and_numerics.md) for
 the general compute-sanitizer workflow this bug should be caught by in CI.
 
+<!-- clip clamp-one-row-too-far -->
+
 **Bank-conflict caution on this exact tile shape.** With a `16x16` thread block, a warp (32
 lanes) spans **two** `ty` rows (`ty=0` and `ty=1`, 16 lanes each), and `SHARED_DIM = 20` is
 not a multiple of 32. For `fr=0`, lanes with `ty=0` read shared addresses `tx` (0..15,

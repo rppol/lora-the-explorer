@@ -99,6 +99,8 @@ rule against the champion; it is a second comparison against a frozen anchor.
 8. **Anchor against drift.** Compare with a frozen reference bundle as well as the current
    champion, so a sequence of small passes cannot add up to a large loss.
 
+<!-- clip ten-slices-ten-chances-to-block -->
+
 ---
 
 ## 4. Types / Architectures / Strategies
@@ -407,6 +409,8 @@ With the parent page's calibration matrix (Se 412/430 = 0.958, Sp 139/170 = 0.81
 - An absolute rate can be corrected (Rogan-Gladen): `p = (p_obs + Sp - 1) / J`. An observed
   70% pass rate is a true 66.7%.
 
+<!-- clip judge-errors-squeeze-the-gap -->
+
 A stochastic judge adds a second cost. If two calls of the judge on identical input disagree on
 a fraction r of items, then even identical outputs show discordance of about r, which adds
 directly to psi in §6.2. A generative judge with r 5% turns a 3% discordance change into an 8%
@@ -516,6 +520,8 @@ standard error by `sqrt(1 + (k - 1) * rho)`, where rho is the intra-item correla
 rho 0.6 the design effect is 3.4 and the true standard error is 1.84 times the naive one. Compute
 the per-item mean first, then treat items as the unit; or use clustered standard errors with
 the item as the cluster. The same applies to items drawn from one conversation or one document.
+
+<!-- clip five-samples-are-not-five-items -->
 
 Ratio metrics need the same care. Cost per successful task is total cost over total successes,
 not a mean of per-item ratios, and its interval comes from a paired bootstrap over items:

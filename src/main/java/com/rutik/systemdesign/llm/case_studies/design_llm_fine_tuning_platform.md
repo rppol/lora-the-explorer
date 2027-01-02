@@ -795,6 +795,8 @@ Fair scheduling across tenants:
     Starvation prevention: no tenant waits more than 30 minutes if GPUs are available
 ```
 
+<!-- clip lowest-clock-tenant-goes-next -->
+
 The shared-infrastructure, isolated-data model and the BYOK option follow [Tenant Isolation Patterns](./cross_cutting/tenant_isolation_patterns.md); the per-job checkpoint and resume contract is in [Training Loop Internals](./cross_cutting/training_loop_internals.md).
 
 ### 4.7 Cost Tracking and Billing
@@ -956,6 +958,8 @@ Symptom: `gate_decision=FAIL` on every job iteration; tenant reports "model is w
 ## 9. Common Pitfalls & War Stories
 
 **Gradient-accumulation loss normalization.** In October 2024 Unsloth showed that Hugging Face Transformers' gradient accumulation did not match full-batch training: each micro-batch's cross-entropy was averaged over its own non-padded token count and then summed, so batches with uneven sequence lengths over-weighted short examples. Transformers shipped a fix in 4.46. Platform impact in this design's terms: every job with `gradient_accumulation_steps > 1` and mixed-length data trains on a subtly different objective. A 2-week window of 9,000 jobs at an average $12 is $108K of compute to re-run for tenants who ask. Prevention: pin the trainer version per job, record it in lineage, and keep a regression test that compares accumulated and full-batch loss on a fixed mixed-length batch to 1e-4.
+
+<!-- clip short-example-outweighs-long-in-accumulation -->
 
 **Chat template mismatch between training and serving.** A tenant trains with the Llama 3 chat template and the serving stack applies ChatML. The adapter sees token sequences it never trained on, and golden-set exact match drops from 78% to 41% in production while offline eval, which used the training template, still reads 78%. Impact: 3 days of degraded answers on a support bot at 40K queries/day before the tenant noticed. Prevention: store the exact template string and tokenizer hash in `training_config.json` and have the serving loader refuse an adapter whose template hash differs.
 

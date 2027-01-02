@@ -93,6 +93,8 @@ Shape 3 — Two separate sequences, merge-style
   i reaching len(s) means s is a subsequence of t.
 ```
 
+<!-- clip one-letter-waits-for-its-match -->
+
 The invariant that makes two pointers correct: **monotonicity**. Moving `L` right never lowers the sum/value under consideration; moving `R` left never raises it. Because the search space is sorted (or the relation is monotonic), you can safely discard the one element that *cannot* be part of a better answer, so each comparison removes an element. This is what gives you O(n) instead of O(n^2).
 
 ---
@@ -276,6 +278,8 @@ The two pointers start `3` apart and every step closes that gap by at least `1`,
 - **Container / area maximization** — opposite ends, but the move rule is "always move the pointer at the *shorter* boundary" because that's the only one that could improve the area ([Container With Most Water (LC 11)](https://leetcode.com/problems/container-with-most-water/))
 - **Two-sequence merge** — merge sorted arrays/lists, subsequence check, string comparison with backspaces ([Backspace String Compare (LC 844)](https://leetcode.com/problems/backspace-string-compare/) — often easier with two pointers from the *back*)
 - **Trapping rain water** — two pointers from both ends tracking `left_max` / `right_max` ([Trapping Rain Water (LC 42)](https://leetcode.com/problems/trapping-rain-water/))
+
+<!-- clip the-shorter-wall-moves -->
 
 ---
 

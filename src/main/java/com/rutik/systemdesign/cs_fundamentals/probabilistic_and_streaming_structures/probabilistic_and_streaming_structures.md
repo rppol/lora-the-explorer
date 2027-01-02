@@ -136,6 +136,8 @@ A cuckoo filter is also **not cleanly mergeable** — two fingerprint tables can
 two bitmaps can, because a fingerprint's bucket placement depends on the *specific* insertion
 history (which evictions happened, in which order).
 
+<!-- clip guest-moves-to-his-other-room -->
+
 **Quotient filter.** Also stores per-element fingerprints, but in a single open-addressed array
 rather than a two-bucket cuckoo table: a fingerprint is split into a `q`-bit **quotient** (which
 selects a home slot) and an `r`-bit **remainder** (stored in that slot), with three metadata
@@ -251,6 +253,8 @@ smaller, more dynamic node sets, while consistent hashing favors large clusters 
 `O(log n)` ring lookup matters. **Deployment of both — where they sit in a sharding scheme, how
 a caching layer picks between them — belongs to [`hld/`](../../hld/README.md); this module owns
 only the math above.**
+
+<!-- clip every-server-bids-for-the-key -->
 
 | Structure | Question it answers | Space | Error type | Delete? | Mergeable? |
 |-----------|---------------------|-------|------------|---------|------------|
@@ -720,6 +724,8 @@ a manufactured false negative, and a plain Bloom filter's only hard guarantee is
 negatives cannot happen. The fix is a **counting Bloom filter** (a small counter per slot instead
 of one bit, decrement instead of clear), a **cuckoo filter**, or a **quotient filter** — whose
 fingerprints share no bits, so the fingerprint of an inserted element can be deleted directly.
+
+<!-- clip clear-alice-and-user1-is-gone -->
 
 ### Pitfall 2: merging sketches built with different hash seeds
 

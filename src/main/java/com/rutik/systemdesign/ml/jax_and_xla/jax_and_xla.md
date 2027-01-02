@@ -575,6 +575,8 @@ def forward(stacked: Params, h: jax.Array) -> jax.Array:
 
 A Python loop over 48 layers puts 48 copies of the block into the jaxpr, and compile time grows with depth. `lax.scan` over stacked weights compiles the block once. `jax.checkpoint` (also called remat) drops activations in the forward pass and recomputes them in the backward pass. The policy `dots_with_no_batch_dims_saveable` keeps matmul outputs that have no batch dimension and recomputes the rest, a common middle ground. Activation memory falls and step time rises by roughly one extra forward pass in the worst case (full remat).
 
+<!-- clip scan-compiles-the-block-once -->
+
 ### 6.12 Numerics defaults that surprise newcomers
 
 | Default | What happens | Override |
@@ -723,6 +725,8 @@ return TrainState(new_params, opt_state, key), loss
 <!-- clip thrown-away-branch-poisons-the-gradient -->
 
 **Pitfall 6 - Surprise all-gather in Auto mode.** A model sharded with FSDP ran out of memory at a layer norm because the compiler chose to gather the full activation on every device to compute the statistics. Grepping the compiled HLO for `all-gather` found a gather of a `[batch, seq, hidden]` tensor. A `with_sharding_constraint` on the activation, or switching that part of the model to Explicit mode where the ambiguity becomes a trace-time error, fixed it.
+
+<!-- clip compiler-gathers-what-you-did-not-ask -->
 
 **Pitfall 7 - Static arguments that change.** `@partial(jax.jit, static_argnums=(2,))` on a function whose third argument was the current learning rate compiled a new program every time the schedule moved. Static arguments are hashed into the cache key. Use static only for values with few distinct settings that change the program structure (number of layers, activation name, `training: bool`).
 

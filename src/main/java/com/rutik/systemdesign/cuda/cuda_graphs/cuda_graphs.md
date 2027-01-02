@@ -869,6 +869,8 @@ CUDA_CHECK(cudaGraphDestroy(newGraph));
   tools that expect a CPU round trip per kernel behave differently inside a
   graph — debug the eager (pre-capture) version of the code first.
 
+<!-- clip graph-keeps-the-old-address -->
+
 ---
 
 ## 11. Technologies & Tools

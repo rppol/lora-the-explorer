@@ -964,6 +964,8 @@ Scenario: tenant ACME pushes adapter version v4 while 80 in-flight requests are 
 
 Prevention: versioned S3 keys — each adapter upload gets a unique version suffix (`acme_adapter/v3/...`, `acme_adapter/v4/...`). Requests always reference an immutable version URI. The adapter registry maintains the `latest` alias separately; requests specifying `adapter_id=acme` resolve to `latest` at request time and the resolved version is logged in the billing event for auditability. Version transitions are atomic: the `latest` pointer is updated in Redis only after S3 upload completes and SHA-256 checksum is verified.
 
+<!-- clip new-adapter-written-over-the-old-key -->
+
 **Model Weight Corruption on NVMe** (impact: one node of the 410-H100 fleet returned wrong arithmetic on every request it served for up to 7 days before the weekly eval caught it)
 
 Scenario: after 38 months of continuous operation, an NVMe drive develops bit-rot (silent data corruption). The Llama-70B shard 3 of 8 on one node has a 4-byte corruption in a weight tensor. The model loads without error (no checksum at load time), but all inferences on that pod produce subtly wrong outputs — off-by-one errors in arithmetic reasoning tasks, detected only by the weekly eval pipeline.

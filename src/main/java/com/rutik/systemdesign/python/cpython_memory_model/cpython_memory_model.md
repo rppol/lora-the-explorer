@@ -1355,6 +1355,8 @@ worker, but it shares nothing. Practical guidance: call `gc.disable()` early in 
 `gc.freeze()` right before the fork, and `gc.enable()` early in each worker, for example in
 `post_fork`.
 
+<!-- clip frozen-pages-stay-shared-after-the-fork -->
+
 **Q12: How does the GIL interact with reference counting?**
 **Short:** The GIL keeps `Py_INCREF`/`Py_DECREF` safe since those C integer operations aren't atomic.
 The Global Interpreter Lock ensures that only one thread executes Python bytecode at a
@@ -1573,6 +1575,8 @@ refcount from reaching zero. The cyclic GC cannot help because there are no cycl
 references are straight strong refs from the module-level dict.
 
 **Step 4: Fix with `weakref.WeakValueDictionary`**
+
+<!-- clip weak-registry-lets-the-result-go -->
 
 ```python
 # app/services/summarizer.py  (FIX version)

@@ -1,0 +1,83 @@
+# A scan slice is stored as red, green or blue. What does a colour change do?
+writer ml-z7
+page ml/computer_vision/self_supervised_vision.md
+stage 36 35 10
+example 100 0 1 2 3 a bright spot of value 100 in the middle of three slices
+example 59 12 92 0.8 a saturation factor of 0.8, inside the range of the page
+example 120 1.2 a brightness factor of 1.2, as an example
+s1 cells 6,5 grey "_ _ _|_ 0 _|_ _ _" side=28 tall=18
+s2 cells 6,13 grey "_ _ _|_ 100 _|_ _ _" side=28 tall=18
+s3 cells 6,21 grey "_ _ _|_ 0 _|_ _ _" side=28 tall=18
+n1 text 1.1,9 left "slice 1"
+n2 text 1.1,17 left "slice 2"
+n3 text 1.1,25 left "slice 3"
+r cells 30,5 grey hidden "_ _ _|_ 0 _|_ _ _" side=28 tall=18
+g cells 30,13 grey hidden "_ _ _|_ 100 _|_ _ _" side=28 tall=18
+b cells 30,21 grey hidden "_ _ _|_ 0 _|_ _ _" side=28 tall=18
+c1 text 30,9 hidden "red layer"
+c2 text 30,17 hidden "green layer"
+c3 text 30,25 hidden "blue layer"
+mix cells 18,13 purple hidden "grey" side=48 tall=24
+br cells 16,13 purple hidden "x1.2" side=48 tall=24
+l1 text 1.1,29 left "gold: the spot"
+t1 text 1.1,31.4 left ""
+t2 text 1.1,33.8 left ""
+
+> Three thin slices of a lung, one above the other. A spot is only in the middle.
+quote CT slices as 2D images, 3 channel = slice-1 / slice / slice+1
+paint s2[1,1] gold
+then set t1 "spot: in 1 slice"
+expect 1 s1+s2+s3 gold
+
+> The model takes three colour layers. So the slices become red, green and blue.
+quote three adjacent CT slices stacked as RGB channels
+show r from s1
+show g from s2
+show b from s3
+show c1+c2+c3
+then paint g[1,1] gold
+
+> A random colour change first makes a grey value, mostly from green.
+quote saturation blends each channel toward a weighted mean of the three
+show mix
+then send r mix "0" purple
+send g mix "100" purple
+send b mix "0" purple
+then set mix[0] "59"
+set t1 "less colour: each layer moves towards the grey 59"
+
+> So the spot flows up and down. The model now sees it in three slices.
+quote both mix ADJACENT SLICES, so the 3D context the stack encodes is corrupted
+math 0.8 * 100 + 0.2 * 59 = 91.8
+math 0.2 * 59 = 11.8
+send mix r "12" gold
+then set r[1,1] "12"
+paint r[1,1] gold
+send mix g "92" gold
+then set g[1,1] "92"
+send mix b "12" gold
+then set b[1,1] "12"
+paint b[1,1] gold
+set t1 "spot: in 3 slices, with 0.8 of the colour"
+expect 3 r+g+b gold
+
+> Start again. One brightness change hits all three layers in the same way.
+quote identically for all three slices
+set r[1,1] "0"
+set g[1,1] "100"
+set b[1,1] "0"
+paint r[1,1]+b[1,1] grey
+set t1 ""
+hide mix
+then show br
+then send br r "" purple
+send br g "" purple
+send br b "" purple
+
+> The spot gets lighter, but it stays in its slice.
+quote no slice leaks into its neighbour
+math 100 * 1.2 = 120
+set g[1,1] "120"
+then set t1 "same change for all: spot stays in 1 slice"
+set t2 "the fix jitters the scan's own window this way"
+expect 1 r+g+b gold

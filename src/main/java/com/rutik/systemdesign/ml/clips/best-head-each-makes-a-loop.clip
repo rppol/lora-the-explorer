@@ -1,0 +1,56 @@
+# Parsing: what if each word just picks its best head?
+writer ml-z13
+page ml/natural_language_processing/syntactic_parsing.md
+stage 36 31 10
+example 4 1 2 four words, each with one head
+example 9 5 made-up scores of one head choice
+lead text 1.1,1.7 left "arrow: from a word to its head"
+R cells 13,6 teal "ROOT" side=60 tall=26
+a cells 4,18 blue "word_1" side=48 tall=26
+b cells 13,18 blue "word_2" side=48 tall=26
+d cells 23,24 blue "word_3" side=48 tall=26
+c cells 33,18 blue "word_4" side=48 tall=26
+D dot 23,22 red hidden
+info text 1.1,28 left ""
+info2 text 1.1,30 left ""
+
+> 4 words and a root. In a tree, each word has 1 head and all lead to the root.
+quote a single-root, cycle-free tree
+expect 4 a+b+c+d blue
+
+> Each word alone picks the head with its best score. The arrows come out.
+quote Taking `head[j] = argmax_i s(i, j)` independently per token
+link a R gold
+then link b d gold
+then link d c gold
+then link c b gold
+
+> Words 2, 3 and 4 picked each other in turn. They form a circle.
+quote "A's head is B, B's head is A"
+example 2 3 4 the three words of the circle
+paint b+c+d red
+set info "red: a circle"
+expect 3 b+c+d red
+
+> Follow the arrows from word 3: to 4, to 2, back to 3. Never to the root.
+quote can create cycles
+example 2 3 4 the three words of the circle
+show D
+then move D 33,20
+then move D 13,20
+then move D 23,22
+
+> A tree finder weighs all scores together and breaks the circle cheaply.
+quote Always run a spanning-tree decoder (Chu-Liu/Edmonds) or Eisner
+hide D
+set info "cutting the arrow 2 to 3 loses the least score"
+unlink b d
+then paint b+c+d blue
+
+> Word 2 takes another head, word 1. Now all lead to the root.
+quote which enforce a single-root, cycle-free tree
+link b a green
+then paint a+b+c+d blue
+set info "each word alone: circle"
+set info2 "all scores together: one tree"
+expect 4 a+b+c+d blue

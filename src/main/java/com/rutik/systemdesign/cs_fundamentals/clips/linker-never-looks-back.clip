@@ -1,0 +1,67 @@
+# gcc -static: -lm before main.c fails, after it works. Why?
+writer cs_fundamentals-z5
+page cs_fundamentals/how_code_runs_compilers_and_interpreters/abis_linking_and_wasm.md
+stage 36 36 10
+h text 18,2 "the linker reads the line left to right"
+lm value 10,7 purple "libm.a (sqrt)"
+mo value 26,7 blue "main.o"
+G gear 3.5,11.5 teal h=30
+ml text 18,19 "names still missing"
+M cells 18,22.5 grey "_" side=130 tall=30
+pt text 18,27 "the program"
+P cells 18,30.5 grey "_ _" side=110 tall=30
+s value 26,7 orange hidden "sqrt?"
+q value 10,7 green hidden "sqrt code"
+r text 18,34.5 ""
+
+> With -static, libm is libm.a, a box of parts. Here it stands before main.o.
+quote A `.a` archive is just `ar` glueing object files together with an index.
+quote gcc -static -lm main.c -o prog
+expect 1 lm purple
+
+> At libm nothing is missing yet, so the linker takes nothing from it.
+quote At the moment the linker processed `libm`, nothing was undefined yet
+move G 10,11.5
+then set r "nothing missing: take nothing"
+
+> main.o calls sqrt. The name goes onto the list of missing names.
+quote it pulls in **only** those members that define a symbol which is **currently undefined**
+set r ""
+move G 26,11.5
+then set P[0] "main.o"
+show s
+then move s 18,22.5
+expect 1 s orange
+
+> The line ends and libm lies behind. The linker never goes back: link error.
+quote By the time `sqrt` became undefined, the archive was behind it.
+move G 33,11.5
+then paint s red
+set r "undefined reference to sqrt"
+expect 1 s red
+
+> Start again with main.o first. sqrt goes onto the missing list.
+quote **FIX** — dependencies go to the right of the things that use them
+hide s
+set r "before: -lm came first, and the link failed"
+set P[0] ""
+move lm 26,7
+move mo 10,7
+move G 3.5,11.5
+then move G 10,11.5
+then set P[0] "main.o"
+paint s orange
+move s 10,7
+then show s
+then move s 18,22.5
+expect 1 s orange
+
+> Now libm comes. The part with sqrt goes into the program, the other parts stay.
+quote it pulls in **only** those members that define a symbol which is **currently undefined**, and it never looks back
+move G 26,11.5
+then move q 26,7
+then show q
+then move q 23.5,30.5
+then hide s
+set r "put a static library after its users"
+expect 1 q green "sqrt code"

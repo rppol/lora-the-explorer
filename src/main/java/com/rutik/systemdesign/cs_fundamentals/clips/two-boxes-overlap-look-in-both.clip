@@ -1,0 +1,75 @@
+# R-tree: why can one search have to look into two boxes?
+writer cs_fundamentals-z6
+page cs_fundamentals/spatial_and_persistent_data_structures/spatial_and_persistent_data_structures.md
+example 1 2 boxes opened and shops in this small map of eight shops
+stage 3.6 3.6 100
+A cells 1.6,1.5 grey "_" side=150 tall=120
+B cells 2.5,1.8 grey "_" side=150 tall=120
+C cells 1.5,3.05 grey "_" side=100 tall=46
+A2 cells 1.4,1.45 grey hidden "_" side=88 tall=100
+B2 cells 2.5,1.8 grey hidden "_" side=112 tall=110
+la text 1.1,0.78 "box A"
+lb text 3,1.06 "box B"
+lc text 2.3,3.05 "box C"
+la2 text 1.2,0.78 hidden "box A"
+lb2 text 2.8,1.1 hidden "box B"
+q cells 1.5,1.5 gold hidden "_" side=24 tall=24
+s1 dot 1.1,1.2 blue "" 
+s2 dot 1.3,1.8 blue "" 
+s3 dot 1.6,1.2 blue "" 
+s4 dot 2.1,1.7 blue "" 
+s5 dot 2.9,2.2 blue "" 
+s6 dot 2.7,1.4 blue "" 
+s7 dot 1.2,3 blue "" 
+s8 dot 1.7,3.1 blue "" 
+r text 2.3,3.55 ""
+r2 text 2.3,3.8 ""
+
+> Shops are grouped in three boxes. The boxes A and B overlap.
+quote keys are **minimum bounding rectangles (MBRs)**
+expect 8 s1+s2+s3+s4+s5+s6+s7+s8 blue
+
+> A search field that touches only box A: only A is opened and its shops checked.
+quote A search descends into **every** child whose MBR intersects the query
+show q
+then paint A[0] gold
+then paint s1+s2+s3 gold
+set r "the field touches A only: 1 box opened"
+
+> Now the field sits where A and B overlap. The search must open both.
+quote A search descends into **every** child whose MBR intersects the query
+paint A[0] grey
+paint s1+s2+s3 blue
+set r ""
+then move q 2.1,1.7
+then paint A[0]+B[0] gold
+set r "the field touches A and B: 2 boxes opened"
+expect 1 A gold
+expect 1 B gold
+
+> All shops in both are checked. The shop in the field belongs to B.
+quote overlapping MBRs cost extra paths
+paint s1+s2+s3+s4+s5+s6 gold
+then paint s1+s2+s3+s5+s6 grey
+then paint s4 green
+set r2 "the look into A found nothing"
+
+> Box C does not touch the field, so nothing inside C is read.
+quote every** child whose MBR intersects the query
+set r2 "box C stays closed: 2 shops never read"
+expect 2 s7+s8 blue
+
+> Start again with tight boxes that do not overlap. The same field, one box.
+quote nearly no overlap
+set r ""
+set r2 ""
+paint s1+s2+s3+s4+s5+s6 blue
+hide A+B+la+lb
+then show A2+B2+la2+lb2
+then paint B2[0] gold
+then paint s4+s5+s6 gold
+then paint s4 green
+then paint s5+s6 grey
+set r "no overlap: 1 box opened, not 2"
+expect 1 B2 gold
+expect 3 s1+s2+s3 blue

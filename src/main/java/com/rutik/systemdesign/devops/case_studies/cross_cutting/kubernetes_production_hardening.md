@@ -207,6 +207,8 @@ xychart-beta
 
 **OOMKill mechanics.** Each container's memory limit becomes a cgroup `memory.max` (cgroup v2) / `memory.limit_in_bytes` (v1). When the container's resident memory exceeds the limit, the kernel's OOM killer fires *inside that cgroup* and kills the largest process — usually PID 1 — producing exit code 137 (128 + SIGKILL 9). This is per-container and unrelated to node pressure. Separately, when the *node* runs low on allocatable memory, the kubelet evicts whole pods by whether they exceed their requests, then by priority, then by usage relative to requests. A Guaranteed pod can still be OOMKilled if its own process exceeds its own limit.
 
+<!-- clip two-kill-paths-for-memory -->
+
 ```yaml
 apiVersion: apps/v1
 kind: Deployment

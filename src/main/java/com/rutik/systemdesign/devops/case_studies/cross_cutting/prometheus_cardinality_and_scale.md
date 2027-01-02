@@ -356,6 +356,8 @@ groups:
 
 Dashboards then query `job:http_requests:rate5m` (a few hundred series) instead of `rate(http_requests_total[5m])` (potentially millions), turning a 4-second query into a 40-millisecond one.
 
+<!-- clip recording-rule-queries-the-small-series -->
+
 **Enforcing limits:**
 
 ```yaml
@@ -370,6 +372,8 @@ scrape_configs:
 ```
 
 When `sample_limit` is exceeded, the entire scrape is dropped and `up{job="api"}=0` with `scrape_samples_post_metric_relabeling` flagged — a misbehaving target fails loudly instead of silently OOMing the server.
+
+<!-- clip sample-limit-fails-the-whole-scrape -->
 
 **TSDB head and WAL internals in numbers.** The head holds an open chunk per series; a chunk is sealed (made immutable, mmap'd) after ~120 samples or 2 hours, whichever comes first. At a 15s scrape, 120 samples is exactly 30 minutes, so each series cycles through ~4 chunks per 2h block. The WAL is segmented into 128 MB files under `wal/`; on restart Prometheus replays the WAL to rebuild the head, and replay time scales with active series — a 5M-series head can take several minutes to replay, which is downtime for alerting. This is why an OOM kill is doubly painful: you lose the unpersisted head data AND pay a long replay before alerting comes back.
 

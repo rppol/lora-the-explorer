@@ -78,6 +78,8 @@ PointNet sees each point alone and then the global max, so it misses local struc
 
 **VoxelNet** split space into 3D voxels, encoded the points in each voxel with a small PointNet, and ran 3D convolutions. 3D convolutions were slow. **PointPillars** (Lang et al., 2019) uses vertical columns (pillars) with no split along height. Each pillar's points are encoded by a PointNet into one feature vector, which is scattered into a 2D pseudo-image, and a standard 2D CNN detector runs on it. The paper reports detection that beat the state of the art on KITTI at 62 Hz, with a faster version at 105 Hz. **Sparse 3D convolution** backbones, which compute only at occupied voxels, are the other main line.
 
+<!-- clip pillars-flatten-into-a-picture -->
+
 ### D. Camera BEV perception
 
 Planning happens in a top-down map, but cameras see in perspective. Camera BEV methods move image features into a BEV grid.
@@ -340,6 +342,8 @@ if __name__ == "__main__":
         b = net(pts[:, torch.randperm(1024)])
     print(a.shape, torch.allclose(a, b, atol=1e-5))  # torch.Size([2, 40]) True
 ```
+
+<!-- clip shuffle-the-points-same-max -->
 
 The permutation test in `__main__` is the unit test every point network needs. Any operation that mixes points by index (a flatten, a positional embedding, a 1D convolution with kernel size above 1 along the point axis) breaks it.
 
@@ -655,6 +659,8 @@ Classical pipelines detect features, match them and run bundle adjustment, which
 4. Measurements are taken in the viewer by picking two surface points.
 
 **BROKEN -> FIX: scaling the Gaussian positions but not their sizes.** The first scale step multiplied only the Gaussian centres by the marker-derived factor. COLMAP had reconstructed the first room at about 0.31 units per metre, so the factor was about 3.2. After scaling, the centres were in the right metric places, but each Gaussian kept its old size. The room rendered as a sparse cloud of small dots with gaps between them, because every splat was 3.2 times too small for its new spacing. Measurements were correct, which is why the bug passed the first measurement test and was found only when a client opened the viewer.
+
+<!-- clip splats-stay-small-after-rescale -->
 
 ```python
 # BROKEN

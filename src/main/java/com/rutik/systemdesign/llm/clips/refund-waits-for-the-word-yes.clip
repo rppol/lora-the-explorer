@@ -1,0 +1,71 @@
+# Support bot: a refund waits until the customer says yes
+writer llm-z10
+page llm/case_studies/design_customer_support_bot.md
+stage 3.6 4.5 100
+example 30 days of the audit in the section
+M robot 0.9,1.4 purple h=36 "model"
+G gate 2.15,1.4 teal hidden h=36 "gate"
+S server 3.55,1.4 blue h=36 "shop"
+ord value 3.55,2.3 green "order $89.99"
+U user 1.75,3.2 orange h=34 "customer"
+U2 user 1.75,3.2 gold hidden h=34 "next customer"
+pend value 2.15,0.7 orange hidden "pending"
+pay value 3.55,2.3 green hidden "$89.99"
+t text 2.3,4.4 ""
+
+> A customer only asks: what would happen if I cancel?
+quote asked exploratory questions like "what would happen if I cancel?"
+quote cancel order #12345 for $89.99
+send U M "if I cancel?" orange
+
+> The model takes it as an order. The call runs, and the money goes back.
+quote approximately 15 unintended refunds/day were processed
+send M S "cancel" red
+then set ord "cancelled"
+paint ord red
+show pay
+then move pay 1.75,2.5
+set t "nobody wanted that"
+
+> Start again with a gate in code between model and shop. The call is held.
+quote if risk == ToolRiskLevel.WRITE_IRREVERSIBLE and not confirmed:
+set ord "order $89.99"
+paint ord green
+hide pay
+set t ""
+then show G
+then send U M "if I cancel?" orange
+then send M G "cancel" red
+then show pend
+expect 1 pend orange
+
+> The gate asks the customer first: cancel the order for $89.99?
+quote cancel order #12345 for $89.99. Reply 'yes, cancel' to proceed.
+send G U "cancel?" teal
+
+> The customer says no. The held call goes away, and the order stays.
+quote data={"pending_confirmation": True, "params": params}
+send U G "no" orange
+then hide pend
+set t "nothing happened"
+
+> Another customer wants it: the call is held, then she answers yes, cancel.
+quote Reply 'yes, cancel' to proceed.
+set t ""
+hide U
+show U2
+then send U2 M "cancel" gold
+then send M G "cancel" red
+then show pend
+then send G U2 "cancel?" teal
+then send U2 G "yes" green
+
+> Now the gate opens, and the call runs once.
+quote With the gate, unintended irreversible actions reached 0
+hide pend
+send G S "cancel" green
+then set ord "cancelled"
+paint ord gold
+show pay
+then move pay 1.75,2.5
+set t "no gate: ~15 unwanted a day. gate: 0 in 30 days"

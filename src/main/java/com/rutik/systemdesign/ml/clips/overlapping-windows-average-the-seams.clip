@@ -1,0 +1,99 @@
+# A huge picture is read in tiles. Why do seams show, and how do they go?
+writer ml-z6
+page ml/computer_vision/image_segmentation.md
+stage 36 36 10
+example 0.9 0.3 0.6 4 12 2 3 5 a strip of 12 places, tiles of 4, made-up answers
+I cells 18,4 grey "_ _ _ _ _ _ _ _ _ _ _ _" side=24 tall=20
+gpu text 1.1,1.2 left "GPU memory holds 4 places at once"
+W cells 6.8,4 gold hidden "_ _ _ _" side=24 tall=20
+V cells 6.8,18 gold hidden "_ _ _ _" side=24 tall=20
+m brain 18,14.5 purple h=30
+ml text 22,14.5 left "model"
+A cells 18,18 grey hidden "_ _ _ _ _ _ _ _ _ _ _ _" side=24 tall=20
+s1 text 1.1,22.8 left ""
+v1 value 13.4,26 green hidden "0.9"
+v2 value 18.4,26 grey hidden "0.3"
+av value 30,14.5 green hidden "0.6"
+R1 cells 6.8,22.8 gold hidden "_ _ _ _" side=24 tall=8
+R2 cells 12.4,24.0 gold hidden "_ _ _ _" side=24 tall=8
+R3 cells 18,25.2 gold hidden "_ _ _ _" side=24 tall=8
+R4 cells 23.6,26.4 gold hidden "_ _ _ _" side=24 tall=8
+R5 cells 29.2,27.6 gold hidden "_ _ _ _" side=24 tall=8
+r text 1.1,30.5 left ""
+r2 text 1.1,32.8 left ""
+l1 text 1.1,35 left "green: the model says yes, red: it says no"
+wc text 1.1,16.5 left ""
+
+> The picture is too large for the memory of the GPU. It cannot go in whole.
+quote a single full-resolution forward pass often exceeds GPU memory
+show W
+then move W 29.2,4
+set r "memory holds 4 places, the picture has 12"
+
+> So it is cut into tiles side by side. Each tile goes through the model alone.
+quote Sliding-window inference runs the model on overlapping crops of a large image and stitches the outputs
+hide W
+set r ""
+show A
+move W 6.8,4
+then show W
+then send W[1] m "tile 1" gold
+then paint A[2..3] green
+then hide W
+set s1 "tile 1 run"
+move W 18,4
+then show W
+then send W[1] m "tile 2" gold
+then set s1 "tiles 1 and 2 run"
+then hide W
+move W 29.2,4
+then show W
+then send W[1] m "tile 3" gold
+then set s1 "3 tiles, 3 runs of the model"
+set wc ""
+expect 2 A green
+
+> At a tile border the model sees only half of the object. A seam shows.
+quote to avoid seams and inconsistent patch boundaries
+set s1 "left tile says yes, right tile says no"
+paint A[4..5] red
+then set r "red: the object goes on here, but the tile says no"
+
+> Start again. The window moves on by only half of its width.
+quote A typical setup uses 50% overlap
+hide A
+set r ""
+set s1 ""
+hide W
+then move W 6.8,4
+then show W
+then move W 12.4,4
+then set s1 "moved 2 places, half of the 4 places"
+
+> Most places are now read twice. At the border one window has both sides.
+quote each pixel is processed several times
+show V from W
+then move V 12.4,18
+then show v1+v2
+set s1 "place 5: 0.9 from this window, 0.3 from tile 2"
+
+> The two answers are averaged, and the seam is gone. The price: more runs.
+quote averages predictions in the overlapping regions to avoid seams
+math ( 0.9 + 0.3 ) / 2 = 0.6
+math ( 12 - 4 ) / 2 + 1 = 5
+move v1 30,14.5
+move v2 30,14.5
+then hide v1+v2
+show av
+hide V
+set s1 ""
+then show A
+paint A[2..5] green
+expect 4 A green
+set r "average 0.6: yes, no seam"
+then show R1
+then show R2
+then show R3
+then show R4
+then show R5
+then set r2 "price: 5 windows, so 5 runs, not 3"

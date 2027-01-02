@@ -1,0 +1,90 @@
+# Two networks must agree. What is the easiest way to agree?
+writer ml-z6
+page ml/computer_vision/self_supervised_vision.md
+stage 36 40 10
+example 1 2 4 two networks, two views each, 4 answers
+example 0 error at the collapsed point
+A brain 7,5 blue h=30
+B brain 27,5 purple h=30
+An text 7,8.6 "network 1"
+Bn text 27,8.6 "network 2"
+g text 27,10.8 hidden "slow copy of 1"
+G cells 16.6,9.8 gold hidden "guess" side=50 tall=22
+ph1 cells 17,2 orange hidden "dog" side=34 tall=20
+ph2 cells 17,8.4 green hidden "car" side=34 tall=20
+d1 dot 6,16 orange hidden
+d2 dot 14,19 orange hidden
+c1 dot 28,18 green hidden
+c2 dot 22,23 green hidden
+d1l text 6,14 hidden "dog"
+c1l text 30,16 hidden "car"
+e text 1.1,28 left ""
+bar bar 16,31 red hidden w=140 90/100 "error" ""
+l1 text 1.1,34.4 left "orange: views of a dog, green: views of a car"
+r text 1.1,36.6 left ""
+r2 text 1.1,38.8 left ""
+
+> Two views of each photo go into two networks. Only closeness is asked.
+quote if both networks emit the same constant vector for every image
+show ph1+ph2
+then send ph1 A "" orange
+send ph1 B "" orange
+send ph2 A "" green
+send ph2 B "" green
+then show d1+c1 from A
+show d2+c2 from B
+then show d1l+c1l+bar
+set e "the map: where each answer lies"
+
+> Nothing pushes different photos apart. The two answers of a pair move together.
+quote Without negatives, the trivial solution is for both networks to output a constant
+hide ph1+ph2
+move d1 9.5,18
+move d2 14.5,18
+move c1 25.5,21
+move c2 20.5,21
+hide d1l+c1l
+then fill bar 50/100
+
+> But all pairs also drift towards each other. The error keeps falling.
+quote `cos = 1` and the loss is `0.0`
+move d1 15,20
+move d2 17,20
+move c1 20.5,21
+move c2 18.5,21
+fill bar 20/100
+
+> All lie on one point. The error is 0, and dog and car look the same.
+quote a perfect score for a useless model
+move d1 17.5,20
+move d2 17.5,20
+move c1 17.5,20
+move c2 17.5,20
+fill bar 0/1
+then set r "collapse: all 4 answers on this one point"
+
+> Start again. Only network 1 learns, with a guess part. Network 2 is a slow copy.
+quote the extra predictor MLP exists only on the online side, and `stopgrad` means the target cannot chase
+move d1 6,16
+move d2 14,19
+move c1 28,18
+move c2 22,23
+fill bar 90/100
+set r ""
+show G+g
+then send A G "" gold
+then send G B "match" gold
+then send A B "slow copy" purple
+
+> In practice the pairs come together and the two groups stay apart.
+quote What forbids it is the asymmetry
+move d1 7,17.5
+move d2 8.5,17.5
+move c1 27,21.5
+move c2 25.5,21.5
+fill bar 15/100
+move c1l 26.2,19.5
+move d1l 7.8,15.6
+then show d1l+c1l
+set r "no network was told to push anything apart"
+set r2 "the one-way copy holds the groups open"

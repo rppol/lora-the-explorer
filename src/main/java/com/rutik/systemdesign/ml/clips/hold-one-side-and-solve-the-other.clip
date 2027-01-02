@@ -1,0 +1,52 @@
+# ALS: how do you find two unknown sides?
+writer ml-z14
+page ml/recommender_systems/collaborative_filtering.md
+stage 36 34 10
+example 1 2 3 made-up users and films
+lead text 1.1,1.7 left "user A (blue) watched the films a (gold)"
+u1 dot 5,24 blue "A"
+u2 dot 32,7 blue "B"
+u3 dot 22,28 blue "C"
+f1 dot 25,25 gold "b"
+f2 dot 8,6 gold "a"
+f3 dot 17,14 gold "a"
+f4 dot 4,17 gold "c"
+info text 1.1,31 left ""
+
+> Users and films are points. At the start they lie anywhere.
+quote Init U, V — small random
+expect 3 u1+u2+u3 blue
+
+> Nobody can solve both sides at once. So one side stands still.
+quote ALS freezes one factor matrix
+set info "films stand still"
+
+> Each user moves to fit the films watched.
+quote solves the other in closed form
+move u1 12,11
+move u2 27,21
+move u3 8,20
+
+> Now the users stand still, and each film moves to fit its users.
+quote then swaps: each user and each item update
+set info "users stand still"
+then move f1 30,18
+move f2 10,7.5
+move f3 16,12
+move f4 5,18.5
+
+> They keep taking turns. Each time the steps get smaller.
+quote Convergence typically takes 10-20 alternations
+set info "films stand still"
+move u1 13,9.8
+move u2 29,19.5
+move u3 6.5,21.5
+then set info "users stand still"
+then move f1 30.5,17
+move f2 11,8
+move f3 15.5,11.5
+move f4 5,19
+
+> After about 10-20 turns little moves: users and films now fit each other.
+quote Convergence typically takes 10-20 alternations
+set info "a high score (dot product): likely to watch"

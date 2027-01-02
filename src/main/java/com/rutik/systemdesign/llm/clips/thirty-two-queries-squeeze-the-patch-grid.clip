@@ -1,0 +1,54 @@
+# BLIP-2: why is it weak at where things are?
+writer llm-z21
+page llm/vision_language_models/vision_language_models.md
+stage 3.6 47.5 10
+example 1..4 things in the example image
+I cells 1.6,10.5 blue "cup _ _ plate|_ dog _ _|lawn lawn lawn lawn" side=48 tall=34 "image: 256 patches"
+Q cells 2.3,24.5 purple "_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _" side=34 tall=20 below "32 query tokens"
+L robot 2.3,39 grey h=40 "frozen LLM"
+k1 value 1.9,10.5 blue hidden "dog"
+k2 value 1.9,13.9 blue hidden "lawn"
+k3 value 0.88,7.1 blue hidden "cup"
+k4 value 2.32,7.1 blue hidden "plate"
+a text 2.3,45.5 ""
+
+> The image is cut into 256 patches. That is much for a language model to read.
+quote compressing 256 image patches (224 px, patch size 14) into 32 query tokens
+set a "each square stands for many patches"
+expect 12 I blue
+
+> 32 query tokens look at all patches. Each takes what fits it.
+quote The query tokens attend to image patch embeddings via cross-attention
+set a ""
+show k1
+then move k1 Q[0,1]
+then show k2
+then move k2 Q[1,4]
+then show k3
+then move k3 Q[2,6]
+then show k4
+move k4 Q[3,2]
+expect 4 k1+k2+k3+k4 blue
+
+> Only these 32 go on to the language model, which was frozen during training.
+quote These 32 query outputs then feed into a frozen LLM
+send Q L "32 vectors" purple
+then dim I
+expect 32 Q purple
+
+> It can tell what is in the image: a dog on a lawn, a cup and a plate.
+quote extract a compressed, fixed-length visual feature vector
+example 2 words the model could answer in this drawing
+set a "caption: a dog on a lawn, a cup, a plate"
+expect 4 k1+k2+k3+k4 blue
+
+> Is the cup left of the plate? The places are squeezed, so it may answer wrong.
+quote loses spatial detail
+set a "where is the cup? not sure"
+paint k3+k4 red
+expect 2 k3+k4 red
+
+> A short input costs little, but the model loses where things are.
+quote compressing 256 image patches (224 px, patch size 14) into 32 query tokens
+set a "256 patches in, 32 out: places get lost"
+expect 2 k3+k4 red

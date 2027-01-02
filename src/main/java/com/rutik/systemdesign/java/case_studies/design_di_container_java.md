@@ -343,6 +343,8 @@ public class CircularDependencyException extends RuntimeException {
 }
 ```
 
+<!-- clip deepest-part-is-built-first -->
+
 ---
 
 ### 4.4 `Injector` — the built container

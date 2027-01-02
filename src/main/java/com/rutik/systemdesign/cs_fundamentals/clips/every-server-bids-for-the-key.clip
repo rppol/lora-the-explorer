@@ -1,0 +1,113 @@
+# Rendezvous hashing: which server owns a key, with no ring?
+writer cs_fundamentals-z6
+page cs_fundamentals/probabilistic_and_streaming_structures/probabilistic_and_streaming_structures.md
+stage 3.6 3.4 100
+example 31 87 54 90 12 45 20 33 77 scores chosen for this example, a real hash gives big numbers
+example 1 3 one of the three keys moved
+L server 2.3,0.8 orange h=34 beside "lookup"
+A server 1.1,2.4 blue h=36 "server A"
+B server 2.3,2.4 blue h=36 "server B"
+C server 3.5,2.4 blue h=36 "server C"
+sa cells 1.1,1.8 grey "_" side=56 tall=24
+sb cells 2.3,1.8 grey "_" side=56 tall=24
+sc cells 3.5,1.8 grey "_" side=56 tall=24
+k1 cells 3.4,0.8 purple hidden "k1" side=40 tall=20
+k2 cells 3.4,0.8 purple hidden "k2" side=40 tall=20
+k3 cells 3.4,0.8 purple hidden "k3" side=40 tall=20
+m text 1,0.8 "scores"
+r text 2.3,3.68 ""
+
+> A key arrives. Which of three servers should own it?
+quote answering the same placement question
+show k1
+
+> The key is hashed with each server's name: one score for each server.
+quote compute `weight(key, node) = hash(key, node)` against **every** node
+send L sa
+send L sb
+send L sc
+then set sa[0] "31"
+set sb[0] "87"
+set sc[0] "54"
+set m "scores for k1"
+
+> The highest score wins. B scored 87, so k1 goes to B.
+quote key to whichever node scores highest
+paint sb[0] green
+then move k1 2.3,3.08
+expect 1 sb green
+
+> Each key gets its own scores. k2 scores highest on A, so it goes there.
+quote computed fresh, per key, per node
+set sa[0] ""
+set sb[0] ""
+set sc[0] ""
+paint sb[0] grey
+show k2
+then send L sa
+send L sb
+send L sc
+then set sa[0] "90"
+set sb[0] "12"
+set sc[0] "45"
+set m "scores for k2"
+then paint sa[0] green
+then move k2 1.1,3.08
+
+> And k3 scores highest on C.
+quote computed fresh, per key, per node
+set sa[0] ""
+set sb[0] ""
+set sc[0] ""
+paint sa[0] grey
+show k3
+then send L sa
+send L sb
+send L sc
+then set sa[0] "20"
+set sb[0] "33"
+set sc[0] "77"
+set m "scores for k3"
+then paint sc[0] green
+then move k3 3.5,3.08
+
+> Server B leaves. Only the keys on B need a new home: here that is k1.
+quote changes the winner only for the keys where that node was involved
+set sa[0] ""
+set sb[0] ""
+set sc[0] ""
+paint sc[0] grey
+set m ""
+fail B
+then hide sb
+dim k1
+
+> For k1 the next best score wins: 54 beats 31, so k1 moves to C.
+quote key to whichever node scores highest
+show k1
+set sa[0] "31"
+set sc[0] "54"
+set m "scores for k1"
+then paint sc[0] green
+then move k1 3.5,3.35
+
+> k2 and k3 already sit on their best server. They do not move.
+quote changes the winner only for the keys where that node was involved
+set sa[0] "90"
+set sc[0] "45"
+paint sc[0] grey
+paint sa[0] green
+set m "scores for k2"
+then paint k2[0] green
+then set sa[0] "20"
+set sc[0] "77"
+paint sa[0] grey
+paint sc[0] green
+set m "scores for k3"
+then paint k3[0] green
+then set sa[0] ""
+set sc[0] ""
+paint sc[0] grey
+set m ""
+set r "B left: 1 key moved (k1), k2 and k3 stayed"
+expect 2 k2+k3 green

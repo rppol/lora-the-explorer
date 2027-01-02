@@ -1,0 +1,91 @@
+# GPU barrier: what if you announce too few bytes?
+writer cuda-z1
+page cuda/async_data_movement_and_warp_specialization/async_data_movement_and_warp_specialization.md
+stage 3.6 4.7 100
+example 0 the count that opens the gate
+math 32 * 64 * 2 = 4096
+math 128 * 64 * 2 = 16384
+math 4096 + 16384 = 20480
+math 20480 - 16384 = 4096
+math 4096 - 16384 = -12288
+math 16384 + 16384 = 32768
+mA value 1.3,0.7 blue "A"
+mB value 3.3,0.7 blue "B"
+A cells 1.3,1.95 grey "_|_|_|_" side=110 tall=22 below "slot A: 128 rows"
+B cells 3.3,1.95 grey "_" side=110 tall=88 below "slot B"
+K cells 2.3,3.15 grey "_" side=120 tall=34 below "barrier: bytes to come"
+P value 0.95,3.85 purple "P"
+G cells 2.9,3.9 red "closed" side=70 tall=30 below "gate"
+C value 3.8,3.9 teal "C"
+l text 2.3,4.35 "P: producer. C: consumer, gold: waits"
+r text 2.3,4.58 ""
+
+> Last row band: only 32 of the 128 rows of tile A lie inside the matrix.
+quote A kernel computed the expected bytes for an edge tile from the valid rows only.
+send mA A[0] "" blue
+then set A[0] "32 real rows"
+paint A[0] blue
+
+> P announces only the real rows: 4,096 bytes of A plus 16,384 of B.
+quote The barrier expected 4096 + 16384 = 20480 bytes
+send P K "" purple
+then set K[0] "20,480"
+then send C G "" teal
+then paint C gold
+
+> TMA, the copy unit, writes the full box of A. Rows outside come as zeros.
+quote TMA writes the full box, zero-filling the out-of-bounds part
+send mA A "" blue
+then set A[1] "zeros"
+set A[2] "zeros"
+set A[3] "zeros"
+set K[0] "4,096"
+
+> B lands with 16,384 bytes. The count jumps past 0 to -12,288.
+quote The first completion of 16384 left 4096 and the second one left -12288.
+send mB B "" blue
+then set B[0] "landed"
+paint B blue
+set K[0] "-12,288"
+paint K red
+
+> The gate opens only at exactly 0. It stays closed, and C spins forever.
+quote The tx-count was never zero, so the phase never completed.
+send C G "" gold
+then send G C "no" red
+then set r "-12,288 is not 0: hang"
+
+> Start again. P announces the full box of both tiles: 32,768.
+quote FIX: the box is always full, so the byte count is a constant
+set A[0] ""
+set A[1] ""
+set A[2] ""
+set A[3] ""
+paint A[0] grey
+set B[0] ""
+paint B grey
+set K[0] ""
+paint K grey
+set r ""
+then send P K "" purple
+then set K[0] "32,768"
+
+> A lands: 16,384 to come. B lands: 0. The gate opens for C.
+quote STAGE_BYTES = (128 * 64 + 64 * 128) * sizeof(__half);   // 32768
+send mA A "" blue
+then set K[0] "16,384"
+set A[0] "32 real rows"
+set A[1] "zeros"
+set A[2] "zeros"
+set A[3] "zeros"
+paint A[0] blue
+then send mB B "" blue
+then set B[0] "landed"
+paint B blue
+set K[0] "0"
+paint K green
+then set G[0] "open"
+paint G green
+then send G C "yes" green
+then paint C teal
+set r "full box: ends at 0. before: -12,288"

@@ -1,0 +1,38 @@
+# The first value is True. Why does reduce() still read all?
+writer python-z4
+page python/functional_programming/functional_programming.md
+example 8 1 a small row of eight values, only the first is True
+example 1000000 a large row, an example
+stage 3.6 36 10
+h text 2.3,2.5 "a small row of 8 values"
+V cells 2.3,14 blue "T F F F F F F F" side=38 tall=30
+a mark V[0] green "any"
+r mark V[0] purple hidden "reduce"
+o text 2.3,24 ""
+o2 text 2.3,28 ""
+o3 text 2.3,32 ""
+
+> any() reads the first value. It is True, so any() stops and answers.
+quote has_even = any(x % 2 == 0 for x in numbers)
+paint V[0] green
+then set o "any: True, after 1 look"
+
+> reduce() starts at the same place, and carries True along.
+quote reduce(lambda acc, x: acc or x % 2 == 0, numbers, False)
+show r
+then move r V[1]
+then move r V[2]
+then move r V[3]
+set o2 "reduce carries: True"
+
+> It goes on to the last value, although the answer cannot change now.
+quote also loses the ability to stop early
+move r V[4]
+then move r V[5]
+then move r V[6]
+then move r V[7]
+then set o2 "reduce: True, after 8 looks"
+
+> With 1,000,000 values: 1 look for any(), 1,000,000 for reduce().
+quote also loses the ability to stop early
+set o3 "1,000,000 values: 1 look vs 1,000,000"

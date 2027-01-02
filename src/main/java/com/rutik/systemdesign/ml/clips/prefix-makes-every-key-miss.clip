@@ -1,0 +1,50 @@
+# PyTorch: how can a load succeed and load nothing?
+writer ml-z14
+page ml/pytorch_deep_dive/pytorch_deep_dive.md
+stage 36 30 10
+example 0 2 count of keys that match
+lead text 1.1,1.7 left "left: saved file, from a model on many GPUs"
+s1 cells 8,11 blue "module.lin.weight" side=130 tall=28
+s2 cells 8,18 blue "module.lin.bias" side=130 tall=28
+fm text 1.1,5 left "right: fresh model, slots with random values"
+t1 cells 28,11 grey "lin.weight:random" side=130 tall=28
+t2 cells 28,18 grey "lin.bias:random" side=130 tall=28
+info text 1.1,24 left ""
+info2 text 1.1,27 left ""
+
+> Saving a wrapped (DDP) model puts "module." in front of each name.
+quote carried a `module.` prefix on every key
+expect 2 s1+s2 blue
+
+> The names are compared. No saved name fits any slot, so none goes in.
+quote matched **zero** keys
+send s1 t1 "?" blue lost
+send s2 t2 "?" blue lost
+then paint s1[0]+s2[0] red
+set info "matched keys: 0"
+
+> With strict=False nothing is raised. The slots still hold random values.
+quote raised nothing, and produced a model at chance accuracy
+set info "strict=False: no error"
+paint t1[0]+t2[0] red
+set info2 "accuracy: chance level"
+
+> Fix: strip the word "module." from each saved name.
+quote strip the prefix when loading a legacy file
+set info ""
+set info2 ""
+paint t1[0]+t2[0] grey
+paint s1[0]+s2[0] blue
+then set s1[0] "lin.weight"
+set s2[0] "lin.bias"
+
+> Now each saved weight finds its slot, and the model knows what it learned.
+quote never call `strict=False` without asserting
+send s1 t1 "" green
+send s2 t2 "" green
+then set t1[0] "lin.weight:saved"
+set t2[0] "lin.bias:saved"
+paint t1[0]+t2[0] green
+set info "matched keys: 2"
+set info2 "check missing_keys and unexpected_keys"
+expect 2 t1+t2 green

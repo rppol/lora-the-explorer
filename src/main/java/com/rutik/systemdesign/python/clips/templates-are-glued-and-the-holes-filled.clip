@@ -1,0 +1,51 @@
+# How does CPython's JIT build machine code so fast?
+writer python-z4
+page python/performance_and_profiling/the_modern_cpython_runtime.md
+example 1 2 3 three micro-operations of a small loop
+example 7 16 values that fill two holes
+stage 3.6 48 10
+h text 2.3,3 "hot loop as micro-operations"
+U cells 2.3,8 blue "load check check add" side=72 tall=28 below "micro-ops"
+S cells 2.3,21 purple "load:[?] check:[?] add:[?]" side=100 tall=30
+M cells 2.3,36 grey "_ _ _" side=100 tall=30 below "machine code" 
+t text 2.3,17 "templates, built with CPython"
+o text 2.3,45 ""
+
+> A loop gets hot. Its bytecode becomes a row of small steps, micro-ops.
+quote When a loop or a path is hot
+set o "one check is done twice"
+
+> A pass removes the second check: the first one proved it already.
+quote remove a guard that
+quote an earlier guard already proved
+paint U[2] red
+then set U[2] ""
+paint U[2] grey
+set o "the extra check is gone"
+
+> The JIT copies the ready template of each step, one after the other.
+quote The JIT **copies** the templates one after the other
+set o ""
+send S[0] M[0] "copy"
+then set M[0] "load:[?]"
+paint M[0] purple
+then send S[1] M[1] "copy"
+then set M[1] "check:[?]"
+paint M[1] purple
+then send S[2] M[2] "copy"
+then set M[2] "add:[?]"
+paint M[2] purple
+
+> Then it fills each hole with the real value: a constant, a target, an offset.
+quote **patches** the real operands
+quote a constant, a jump target, a cached attribute offset
+set M[0] "load:[7]"
+paint M[0] green
+then set M[1] "check:[L2]"
+paint M[1] green
+then set M[2] "add:[16]"
+paint M[2] green
+
+> No compiler runs now, it only copies and fills. So it is fast to build.
+quote no compiler backend such as LLVM runs while your program runs
+set o "copy and patch: no compiler at run time"

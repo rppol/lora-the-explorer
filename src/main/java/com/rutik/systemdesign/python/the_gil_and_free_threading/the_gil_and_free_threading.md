@@ -866,6 +866,8 @@ static PyObject* fixed_compute(PyObject* self, PyObject* args) {
    All C-level shared state needs its own synchronisation primitive. */
 ```
 
+<!-- clip return-reads-the-count-after-the-unlock -->
+
 ### Pitfall 4: Forgetting that asyncio still needs ProcessPoolExecutor for CPU work
 
 ```python

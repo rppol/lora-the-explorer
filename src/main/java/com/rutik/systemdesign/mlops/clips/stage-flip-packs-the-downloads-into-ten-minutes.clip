@@ -1,0 +1,75 @@
+# All phones download at midnight: what goes wrong?
+writer mlops-z4
+page mlops/case_studies/design_an_on_device_model_delivery_system.md
+example 3 5 phones of this drawing, 3 of 5 for 61%
+example 40 90 waits chosen here, each longer than the one before
+example 1 2 3 4 5 the turns of the slots in this drawing
+stage 3.6 4.2 100
+S server 2.3,0.98 blue h=34 "CDN" ""
+T clock 3.6,0.98 gold h=30 "00:00" ""
+P cells 2.3,2.5 grey "_ _ _ _ _" side=38 tall=38 below "5 phones"
+s text 2.3,3.4 ""
+s2 text 2.3,3.8 ""
+
+> A release opens at 00:00, and every phone of a region asks at once.
+quote A base wave started at 00:00 UTC with download on fetch.
+send P S "" blue
+then paint P blue
+
+> The CDN is full. It refuses 61% of the requests with "429, too many".
+quote the CDN returned 429 to 61% of chunk
+send S P[0..2] "" red
+then paint P[0..2] red
+set s "about 3 of 5 refused"
+
+> Each refused phone waits the same 30 s, then all hit again as one wave.
+quote Phones retried with a fixed 30 s delay
+name T "30 s"
+then send P[0..2] S "" red
+set s "the same wave again"
+
+> And again, every 30 s, for two hours.
+quote re-created the spike every 30 s for two
+send S P[0..2] "" red
+then send P[0..2] S "" red
+name T "2 h"
+set s "a spike every 30 s"
+
+> Start again. One fix: each phone has its own slot in its charging hours.
+quote Fix: stable slots in local charging windows
+paint P grey
+set s ""
+name T "slots"
+send P[0] S "" blue
+then paint P[0] green
+send P[1] S "" blue
+then paint P[1] green
+
+> The others follow in turn, so the CDN stays below its limit.
+quote stable slots in local charging windows
+send P[2] S "" blue
+then paint P[2] green
+send P[3] S "" blue
+then paint P[3] green
+
+> A phone that is still refused does not retry at once. It waits.
+quote and exponential backoff
+send P[4] S "" blue
+then send S P[4] "429" red
+then paint P[4] gold
+name T "40 s"
+set s "refused: wait 40 s"
+
+> Refused again, it waits longer than before, by a random amount.
+quote and exponential backoff
+send P[4] S "" blue
+then send S P[4] "429" red
+then name T "90 s"
+set s "refused again: wait 90 s"
+
+> Then it gets in. The phones are spread out over time.
+quote stable slots in local charging windows
+send P[4] S "" blue
+then paint P[4] green
+set s "the fifth phone is in"
+set s2 "spread out. Before: 61% refused, 2 hours"

@@ -1,0 +1,97 @@
+# On-device chat: why does the app die in a long talk?
+writer llm-z21
+page llm/small_language_models_and_edge_ai/small_language_models_and_edge_ai.md
+stage 3.6 43 10
+example 1..5 the turns of the chat in this drawing
+example 2.7 3.5 3.9 4.3 sums of the page's model, activations and cache in GB
+example 1024 one turn holds this many tokens in this drawing
+example 0..4 the scale of the memory bar in GB
+P phone 2.3,5.5 blue h=44 "4 GB phone" "Phi-3 Mini"
+m bar 2.25,14.5 blue w=190 0 "in use" ""
+k text 2.3,18 "the full bar is 4 GB"
+S cells 2.3,24.5 orange "_ _ _ _" side=60 tall=40 below "KV cache: the memory of the chat"
+t1 value 1.1,33.5 orange hidden "turn 1"
+t2 value 1.9,33.5 orange hidden "turn 2"
+t3 value 2.7,33.5 orange hidden "turn 3"
+t4 value 3.5,33.5 orange hidden "turn 4"
+t5 value 3.5,33.5 green hidden "turn 3"
+e text 2.3,39 ""
+f text 2.3,42 ""
+
+> The model takes 2.4 GB and its working values 300 MB. They do not grow.
+quote model weights (~2.4 GB) and activations (~300 MB)
+quote causing OOM kills on 4 GB RAM devices
+math 2.4 + 0.3 = 2.7
+fill m 2.7/4
+then set m "2.7 GB"
+expect 1 P blue
+
+> Each token adds to the cache. At 2,048 tokens it is about 805 MB.
+quote MAX_CONTEXT_TOKENS = 2048  # ~805 MB of KV cache for Phi-3 Mini
+math 2.7 + 0.8 = 3.5
+show t1
+then move t1 S[0]
+then show t2
+then move t2 S[1]
+then fill m 3.5/4
+then set m "3.5 GB"
+paint m orange
+expect 2 t1+t2 orange
+
+> At 4,096 tokens the cache is about 1.6 GB. The total would be 4.3 GB.
+quote At 4,096 tokens of context, the KV cache for Phi-3 Mini consumes ~1.6 GB
+quote total RAM usage is about 4.3 GB
+math 2.7 + 1.6 = 4.3
+show t3
+then move t3 S[2]
+then show t4
+then move t4 S[3]
+then fill m 4/4
+then set m "4.3 GB"
+paint m red
+expect 4 t1+t2+t3+t4 orange
+
+> The phone has only 4 GB, so the system kills the app. The chat is gone.
+quote causing OOM kills on 4 GB RAM devices
+paint P red
+then set e "app killed: out of memory"
+then dim S+t1+t2+t3+t4
+expect 1 P red
+
+> Start again with a cap of 2,048 tokens. Here 2 turns fill it.
+quote cap context length and inform the user
+quote MAX_CONTEXT_TOKENS = 2048
+example 2 turns fill the cap in this drawing
+paint P blue
+set e ""
+hide t1+t2+t3+t4
+fill m 2.7/4
+then set m "2.7 GB"
+paint m blue
+show S
+then paint S[2..3] grey
+move t1 1.1,33.5
+move t2 1.9,33.5
+then show t1
+show t2
+then move t1 S[0]
+move t2 S[1]
+then fill m 3.5/4
+then set m "3.5 GB"
+set f "cap: 2,048 tokens"
+expect 2 t1+t2 orange
+
+> A new turn comes. The oldest one leaves, and the bar stays where it is.
+quote keep the newest turns that fit the budget and fold the rest into a running summary
+show t5
+then move t1 1.1,33.5
+then hide t1
+move t2 S[0]
+then move t5 S[1]
+then set e "the cap stops the growth"
+expect 1 t5 green
+
+> 3.5 GB is still too much for a real 4 GB phone. Use a smaller model there.
+quote If RAM < 4.5 GB available: load the smaller fallback model
+set e "on a 4 GB phone: load a smaller model"
+paint m red

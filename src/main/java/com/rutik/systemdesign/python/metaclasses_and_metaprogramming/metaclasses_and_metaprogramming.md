@@ -730,6 +730,8 @@ FastAPI inspects function signatures using `inspect.signature` and `typing.get_t
 
 ### Pitfall 1 — BROKEN: `__getattribute__` infinite recursion
 
+<!-- clip hook-reads-its-own-name-and-calls-itself -->
+
 ```python
 # BROKEN
 class BadProxy:

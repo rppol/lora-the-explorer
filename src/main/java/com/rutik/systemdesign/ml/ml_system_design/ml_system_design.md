@@ -646,7 +646,9 @@ flowchart TD
   rather than rebuilding it from scratch.
 ```
 
-**Where the floor comes from, and why it is not arbitrary.** Labels arrive roughly an hour late because the click attribution window has to close first. So even at `T = 1h` the serving model was trained on data that is itself about an hour old, and pushing `T` to 15 minutes buys nothing — there is no fresher label to train on. The refresh cadence is bounded below by label latency, not by compute. This is the general shape of the tradeoff: shorten `T` until it hits the label-availability floor, then stop, and spend the remaining effort on shrinking that floor instead.
+**Where the floor comes from, and why it is not arbitrary.** Labels arrive roughly an hour late because the click attribution window has to close first. So even at `T = 1h` the serving model was trained on data that is itself about an hour old, and pushing `T` to 15 minutes only trims the `T` part: the newest label is still about 1h old, so data age never drops below that. The refresh cadence is bounded below by label latency, not by compute. This is the general shape of the tradeoff: shorten `T` until it hits the label-availability floor, then stop, and spend the remaining effort on shrinking that floor instead.
+
+<!-- clip model-age-saws-up-until-the-swap -->
 
 LightGBM offline AUC = 0.78, log-loss = 0.39, calibration error < 2%. Serving p99 = 2ms (ONNX, batch of 1); the arrival rate of 5M/hr is ~1,400 req/s in aggregate, which one single-threaded worker at 2ms cannot absorb alone — see the fleet sizing below. Online AUC tracked on labels that arrive ~1 hour after impression (click attribution window).
 

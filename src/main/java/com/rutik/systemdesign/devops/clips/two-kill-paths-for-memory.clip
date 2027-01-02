@@ -1,0 +1,89 @@
+# Kubernetes memory: who kills a container, and who evicts a pod?
+writer devops-z1
+page devops/case_studies/cross_cutting/kubernetes_production_hardening.md
+stage 36 44 10
+math 1 + 2 + 3 = 6
+math 0 + 2 + 3 = 5
+math 1.5 + 6 + 4 = 11.5
+math 2 + 2 + 3 = 7
+math 0.5 + 2 + 3 = 5.5
+math 1.5 + 10 + 4 = 15.5
+example 1 2 3 6 7 8 10 15.5 the memory in use, chosen for this clip
+example 137 0 the exit code and an empty bar
+K gear 6,4 purple h=34 hidden
+Kt text 6,7.4 hidden "kernel"
+L gear 34,15.5 blue h=28 hidden
+Lt text 33,12 hidden "kubelet"
+a bar 17,15 blue w=150 1/16 "pod A" "1 GiB"
+b bar 17,20 purple w=150 2/16 "pod B" "2 GiB"
+c bar 17,25 green w=150 3/16 "pod C" "3 GiB"
+n bar 17,31 grey w=150 6/16 "node" "6 of 16"
+aq text 18,17.4 "asked 0.5 GiB, limit 2 GiB"
+bq text 18,22.4 "asked 1 GiB, no limit"
+cq text 18,27.4 "asked 4 GiB, limit 4 GiB"
+o1 text 18,35 ""
+o2 text 18,37 ""
+lg text 1.2,40 left "each bar: memory in use, full bar = 16 GiB"
+lg2 text 1.2,42 left "gold: more than asked, red: stopped"
+
+> 3 pods share a node of 16 GiB. Each asked for some memory, 2 have a limit.
+quote Node: 16 GiB allocatable
+
+> Pod A needs more than its limit of 2 GiB. The kernel kills this one container.
+quote the kernel's OOM killer fires *inside that cgroup*
+quote producing exit code 137
+fill a 2/16
+set a "2 GiB"
+fill n 7/16
+set n "7 of 16"
+then show K+Kt
+then send K a "kill" red
+then paint a red
+fill a 0
+set a "exit 137"
+fill n 5/16
+set n "5 of 16"
+
+> The container of pod A starts again. Pods B and C did not notice.
+quote OOMKilled<br/>restart per restartPolicy
+paint a blue
+fill a 0.5/16
+set a "0.5 GiB"
+fill n 5.5/16
+set n "5.5 of 16"
+
+> Start again. Every pod stays under its limit, but together they fill the node.
+quote Separately, when the *node* runs low on allocatable memory
+hide K+Kt
+fill a 1.5/16
+set a "1.5 GiB"
+fill b 6/16
+set b "6 GiB"
+fill c 4/16
+set c "4 GiB"
+fill n 11.5/16
+set n "11.5 of 16"
+then fill b 10/16
+set b "10 GiB"
+fill n 15.5/16
+set n "15.5 of 16"
+
+> The kubelet looks for pods that use more than they asked for: A and B.
+quote the kubelet evicts whole pods by whether they exceed their requests
+show L+Lt
+then then paint a gold
+then move L 34,20
+then paint b gold
+then move L 34,25
+
+> All have one priority here, and B is furthest over. The whole pod B goes.
+quote then by priority, then by usage relative to requests
+move L 34,20
+then paint b red
+then fill b 0
+set b "evicted"
+fill n 5.5/16
+set n "5.5 of 16"
+set bq ""
+then set o1 "own limit: the kernel kills 1 container"
+set o2 "full node: the kubelet evicts a whole pod"

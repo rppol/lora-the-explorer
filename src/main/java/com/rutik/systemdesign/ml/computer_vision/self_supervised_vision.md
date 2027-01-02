@@ -139,6 +139,8 @@ MAE applies to ViT exclusively:
 
 At downstream fine-tuning, the decoder is discarded and only the encoder is used. The high mask ratio (75%) forces the encoder to understand the global image structure — simply copying nearby pixel values is insufficient when 3 of every 4 patches are missing.
 
+<!-- clip neighbours-can-no-longer-fill-the-hole -->
+
 ### Non-Contrastive: BYOL
 
 BYOL (Bootstrap Your Own Latent) removes negative pairs entirely:
@@ -174,6 +176,8 @@ Written out, the loss is `L = || p(z_online) - stopgrad(z_target) ||^2` with bot
 Note what the collapsed solution looks like here: if both networks emit the same constant vector for every image, `cos = 1` and the loss is `0.0` — a perfect score for a useless model. Nothing in the loss forbids it. What forbids it is the asymmetry: the extra predictor MLP exists only on the online side, and `stopgrad` means the target cannot chase the online net back down into the constant. Delete the predictor, or delete the `stopgrad`, and the model finds that `0.0` within a few hundred steps.
 
 Without negatives, the trivial solution is for both networks to output a constant. Collapse is prevented by the asymmetry: the predictor on the online side must predict the target, but the target has no corresponding predictor and is updated only via EMA. Batch statistics are not required: BYOL with group normalization and weight standardization in place of BatchNorm reaches 73.9% against 74.3% (arXiv 2010.10241).
+
+<!-- clip all-outputs-slide-to-one-point -->
 
 ---
 
@@ -1042,6 +1046,8 @@ broken_aug = v2.ColorJitter(brightness=0.4, contrast=0.4, saturation=0.2, hue=0.
 # saturation blends each channel toward a weighted mean of the three (grayscale), hue rotates the channels into
 # each other: both mix ADJACENT SLICES, so the 3D context the stack encodes is corrupted
 ```
+
+<!-- clip colour-jitter-mixes-the-slices -->
 
 ```python
 import torch

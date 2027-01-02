@@ -158,6 +158,8 @@ flowchart LR
 - **PAT** (Parallel Aggregated Trees, NCCL 2.23+): a Bruck-style algorithm for `ncclAllGather` and `ncclReduceScatter` that takes a logarithmic number of network steps instead of the ring's `N-1`, so small messages at large scale stop paying one latency per rank. NCCL 2.23 ran it only with one GPU per node, the shape where every ring hop crosses the network; NCCL 2.31 adds a hierarchical variant (NVLS inside the node, PAT across nodes) that is off by default and enabled with `NCCL_ALGO=PAT`.
 - NCCL auto-selects per call based on message size, GPU count, and detected topology; you almost never choose manually.
 
+<!-- clip switch-adds-the-chunks-on-the-way -->
+
 ```mermaid
 flowchart LR
     classDef io      fill:#61afef,stroke:#2e86c1,color:#1a1a1a,font-weight:bold
@@ -1019,6 +1021,8 @@ if (myRank == 0) {
 ```
 
 NCCL collectives are synchronization barriers across every rank in the communicator; if even one rank issues a different collective, a different count of collectives, or the same collective on a mismatched buffer size, every rank that *did* call it blocks indefinitely waiting for a peer that will never show up. This is the single most common "my multi-GPU job just hangs" bug, and it produces no error — only silence.
+
+<!-- clip one-extra-call-hangs-the-job -->
 
 ```cpp
 // FIX -- every rank calls the exact same sequence of collectives, unconditionally

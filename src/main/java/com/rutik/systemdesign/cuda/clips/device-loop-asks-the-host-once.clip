@@ -1,0 +1,86 @@
+# GPU: who decides to make one more token, the CPU or the GPU?
+writer cuda-z3
+page cuda/cuda_graphs/conditional_nodes_and_device_graph_launch.md
+stage 3.6 3.6 100
+example 0 1 2 the token numbers, the start counts and the flag values
+C cpu 1,1.5 grey h=36 "CPU"
+gt text 2.2,0.72 "GPU"
+K cells 3.25,1.5 blue "decode" side=104 tall=34
+d text 3.25,1.08 "makes one token"
+Q cells 3.25,2.55 grey hidden "stop?" side=84 tall=34
+F cells 1.75,2.55 grey hidden "1" side=50 tall=34
+fl text 1.75,2.92 hidden "flag"
+tk value 3.25,1.5 orange hidden "token"
+n text 0.75,3.35 left "starts by the CPU: 0"
+m text 0.75,3.6 left "token copies to the CPU: 0"
+lg text 0.75,3.92 left "orange: a token or a wait"
+
+> The CPU starts the graph, a recorded set of GPU steps. The GPU makes token 1.
+quote the host issues one `cudaGraphLaunch` per generated token
+send C K "start" grey
+then set n "starts by the CPU: 1"
+set d "makes token 1"
+
+> Token 1 goes back to the CPU, which checks: is it the end? The GPU waits.
+quote the EOS condition on the host after copying the sampled token back
+paint K orange
+set d "waits"
+send K C "token 1" orange
+then set m "token copies to the CPU: 1"
+set C "end? no"
+
+> Not the end, so the CPU starts the graph again. This repeats for each token.
+quote 1 host round trip
+send C K "start" grey
+then paint K blue
+set n "starts by the CPU: 2"
+set d "makes token 2"
+set C ""
+then paint K orange
+set d "waits"
+send K C "token 2" orange
+then set m "token copies to the CPU: 2"
+
+> For 150 tokens that is 150 starts and 150 copies, all work for the CPU.
+quote 150-token response: 150 cudaGraphLaunch calls, 150 D2H copies,
+set n "starts by the CPU: 150"
+set m "token copies to the CPU: 150"
+
+> Start again. A WHILE node puts the loop and the end check into the graph.
+quote wrap the entire per-token decode step in a WHILE conditional
+paint K blue
+set d "makes tokens"
+set n "starts by the CPU: 0"
+set m "token copies to the CPU: 0"
+show Q+F+fl
+then send C K "start" grey
+then set n "starts by the CPU: 1"
+
+> A small check kernel reads each token and writes 1 to a flag: run again.
+quote a stop-check
+quote kernel that reads the sampled token and writes the loop's handle
+set d "makes token 1"
+show tk
+then move tk Q[0]
+then hide tk
+send Q F "1" green
+then send F K "again" green
+then set d "makes token 2"
+
+> At the end token the check writes 0, and the loop stops on the GPU.
+quote checkStopKernel writes `handle` = 0 the moment EOS is sampled
+set d "makes the end token"
+show tk from K
+then move tk Q[0]
+then hide tk
+send Q F "0" red
+then set F[0] "0"
+paint F[0] red
+set d "loop stopped"
+
+> One answer goes home. For 150 tokens the CPU started the graph only once.
+quote 150-token response: 1 cudaGraphLaunch call, 1 final sync
+send K C "done" green
+then set m "token copies to the CPU: 0"
+set n "starts by the CPU: 1, for 150 tokens"
+set C ""

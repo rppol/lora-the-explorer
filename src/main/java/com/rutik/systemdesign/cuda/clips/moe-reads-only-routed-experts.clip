@@ -1,0 +1,49 @@
+# Expert models: what is read, what must stay?
+writer cuda-z2
+page cuda/case_studies/run_llm_inference_on_apple_silicon.md
+stage 3.6 4.4 100
+math 10 * 1.69 = 16.9
+example 0 30 an empty counter and the size of the expert model
+example 1 2 3 numbers of the tokens
+D value 2.3,0.8 blue "dense model, 18 GB"
+E cells 2.3,0.9 teal hidden "_ _ _ _ _ _ _ _ _ _" side=28 tall=34 "the experts, in ten parts"
+g value 2.3,2.4 purple "GPU"
+a bar 2.3,3.1 blue w=150 1 "in memory" "18 GB"
+b bar 2.3,3.5 orange w=150 0 "read" "0 GB"
+r1 text 2.3,3.95 ""
+r2 text 2.3,4.2 ""
+
+> A dense model: for one token, all 18 GB of weights go through to the GPU.
+quote 32B dense, 4-bit g64 : 32.0e9 x 4.5 / 8 = 18.0 GB
+send D g "" orange
+then fill b 1
+then set b "18 GB"
+
+> The next token reads all of it again: the memory pipe sets the speed.
+quote 18.0 + 1.07 = 19.07 GB per token
+fill b 0
+then set b "0 GB"
+send D g "" orange
+then fill b 1
+then set b "18 GB"
+
+> A 30B expert model: 16.9 GB of weights, here drawn as ten parts.
+quote every expert must be in memory
+hide D
+fill b 0
+then set b "0 GB"
+then show E
+fill a 16.9/18
+then set a "16.9 GB"
+
+> A token picks experts, and only their weights are read: 1.69 GB.
+quote only routed experts are read
+send E[2] g "" orange
+then fill b 1.69/18
+then set b "1.69 GB"
+
+> The next token picks others, so every expert has to stay in memory.
+quote every expert must be in memory
+send E[7] g "" orange
+then set r1 "read per token: 1.69 GB, not 18 GB"
+set r2 "in memory: 16.9 GB, about as full as 18 GB"

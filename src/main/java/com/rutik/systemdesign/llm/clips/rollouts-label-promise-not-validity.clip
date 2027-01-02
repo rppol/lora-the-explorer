@@ -1,0 +1,62 @@
+# Process reward: what does a step's mark measure?
+writer llm-z21
+page llm/reasoning_models/reasoning_models.md
+stage 3.6 43 10
+example 1..8 places of the eight rollouts in this drawing
+example 7 6 2 counts of right endings chosen for this drawing
+s1 value 1.1,9.5 blue "step 2"
+s1l text 1.1,12.5 "good step"
+s2 value 1.1,21.5 orange "step 2"
+s2l text 1.1,24.5 "a logic fault"
+s3 value 1.1,33.5 purple "step 2"
+s3l text 1.1,36.5 "right, hard after"
+E cells 3.05,9.5 grey "_ _ _ _ _ _ _ _" side=18 tall=28 below "8 endings"
+F cells 3.05,21.5 grey "_ _ _ _ _ _ _ _" side=18 tall=28 below "8 endings"
+H cells 3.05,33.5 grey "_ _ _ _ _ _ _ _" side=18 tall=28 below "8 endings"
+m1 text 2.3,15.7 ""
+m2 text 2.3,27.7 ""
+m3 text 2.3,39.7 ""
+e text 2.3,42.7 ""
+
+> Is this step good? No person is there to mark it.
+quote No annotators at all
+expect 1 s1 blue
+
+> So the model goes on from the step 8 times, and each run ends right or wrong.
+quote samples k independent rollouts from
+example 8 the number of rollouts k in this drawing
+send s1 E[0] blue
+then paint E[0..3] green
+then paint E[4..6] green
+paint E[7] red
+expect 7 E green
+
+> 7 of the 8 reach the gold answer. The step gets the mark 7/8.
+quote the fraction of those k rollouts that landed correct
+set m1 "mark 7/8 = share of runs that end right"
+expect 7 E green
+
+> This step has a logic fault. The runs go around it, and 6 still end right.
+quote A step that is logically invalid but easy to recover from
+quote scores high, because the completer routes around it
+send s2 F[0] orange
+then paint F[0..3] green
+then paint F[4..5] green
+paint F[6..7] red
+then set m2 "mark 6/8: a high mark for a faulty step"
+expect 6 F green
+
+> A third step is right, but hard work follows. Only 2 runs arrive: a low mark.
+quote A step that is perfectly valid but leads into
+quote scores low, because the completer fails downstream
+send s3 H[0] purple
+then paint H[0..1] green
+then paint H[2..3] red
+paint H[4..7] red
+then set m3 "mark 2/8: a low mark for a right step"
+expect 2 H green
+
+> The mark says how likely the goal is from here, not if the step is right.
+quote So an MC-trained PRM learns *promise*, and a human-trained PRM learns
+set e "promise, not validity"
+expect 7 E green

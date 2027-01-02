@@ -1,0 +1,53 @@
+# Fair share: how does a heavy user get back in front?
+writer mlops-z6
+page mlops/gpu_cluster_scheduling_and_quotas/gpu_cluster_scheduling_and_quotas.md
+example 3000 2000 GPU-hours of team B, its start and its work each week
+math 3000 / 2 + 2000 = 3500
+math 3500 / 2 + 2000 = 3750
+math 10000 / 2 = 5000
+math 5000 / 2 = 2500
+stage 3.6 4.4 100
+S gear 2.3,1.0 purple h=32 "scheduler" ""
+A user 1.0,1.0 blue h=32 "team A" ""
+B user 3.6,1.0 teal h=32 "team B" ""
+a bar 2.25,2.3 blue w=150 0 "A used" ""
+b bar 2.25,2.7 teal w=150 0 "B used" ""
+s text 2.3,3.4 ""
+s2 text 2.3,3.85 ""
+
+> Team A ran a big job: 10,000 GPU-hours. Team B used far less.
+quote a team that burned 10,000 GPU-hours
+fill a 1
+fill b 0.3
+then set a "10,000"
+set b "3,000"
+
+> Both ask for free cards. B goes first, for it has used less.
+quote fair share decides only who gets the
+send A S "cards?" blue
+send B S "cards?" teal
+then send S B "B first" green
+
+> A week passes, so old hours count half. B works on and adds new hours.
+quote carries 5,000 "effective" hours today and 2,500 next week
+fill a 0.5
+fill b 0.35
+then set a "5,000"
+set b "3,500"
+
+> Another week: half again. Now A counts less than B.
+quote 2,500 next week
+fill a 0.25
+fill b 0.375
+then set a "2,500"
+set b "3,750"
+
+> Both ask again, and this time A goes first.
+quote fair share decides only who gets the
+send A S "cards?" blue
+send B S "cards?" teal
+then send S A "A first" green
+set s "past use fades, half each 7 days"
+quote With H = 7 days
+set s2 "each team's floor is not touched"
+quote capacity above the floors

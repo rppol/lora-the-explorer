@@ -299,6 +299,8 @@ Kruskal's MST from seconds into hours. Also note "amortised" is doing real work 
 is fine for batch algorithms like Kruskal and connected components but is *not* a per-call latency bound
 for a real-time system.
 
+<!-- clip the-shorter-tree-goes-under -->
+
 ### Segment Tree for array [2, 3, 1, 5, 4]
 
 ```mermaid

@@ -1,0 +1,69 @@
+# Why does a quantum computer that does not exist yet already matter?
+writer cs_fundamentals-z6
+page cs_fundamentals/theory_of_computation/quantum_and_randomized_complexity.md
+stage 3.6 3.6 100
+example 0 3 7 10 the years of this example, nobody knows when such a machine comes
+P browser 0.9,0.8 blue h=34 "phone"
+S server 3.7,0.8 blue h=32 "server"
+E eye 2.3,1.8 orange h=30 beside "listener" 
+d cells 2.3,2.4 purple hidden "copy" side=64 tall=28
+k1 cells 1.7,2.85 grey hidden "X25519" side=84 tall=26
+k2 cells 2.9,2.85 grey hidden "ML-KEM" side=84 tall=26
+y bar 2.3,3.25 purple w=200 0 "secret years" ""
+yv text 2.3,3.55 "year 0 of 10"
+r text 2.3,3.9 ""
+Q cpu 0.9,2.3 red h=34 hidden "quantum" "computer"
+
+> A phone and a server agree on a key with X25519 and send secret data.
+quote traffic captured today is decryptable when a machine exists
+link P S
+send P S "locked data" purple
+then set r "the lock: X25519 key exchange"
+
+> A listener cannot read it today. So he only stores a copy.
+quote traffic captured today is decryptable when a machine exists
+send S E "copy" purple
+then show E
+then show d from E
+set r "stored, not readable today"
+
+> The data must stay secret for 10 years. The copy just waits.
+quote anything that must stay secret for a decade
+unlink P S
+fill y 7/10
+count yv 0..7 "year # of 10"
+set r ""
+
+> Say a large quantum computer exists in year 7. It works out the X25519 key.
+quote Traffic captured today is decryptable whenever a sufficient machine exists
+show Q
+then send Q d "X25519 key" red
+then paint d[0] red
+set r "the copy opens in year 7: 3 years too early"
+
+> Start again with a hybrid lock: X25519 and also ML-KEM, made for this threat.
+quote hybrid** group such as `X25519MLKEM768`, which is secure if *either* component holds
+set r ""
+hide Q
+fill y 0
+set yv "year 0 of 10"
+paint d[0] purple
+then show k1+k2
+set r "the same copy now has two locks"
+
+> The same machine opens the X25519 part. The ML-KEM part still holds.
+quote secure if *either* component holds
+fill y 7/10
+count yv 0..7 "year # of 10"
+then show Q
+then send Q k1 red
+then paint k1[0] red
+then send Q k2 red
+then paint k2[0] green
+set r "one lock holds, so the copy stays closed"
+
+> Data that must stay secret for long needs the hybrid exchange now.
+quote anything that must stay secret for a decade needs post-quantum key exchange **now**
+set r "recorded today, still closed: hybrid from today"
+expect 1 d purple
+expect 1 k2 green

@@ -1,0 +1,70 @@
+# Workers share memory. Why does the garbage collector undo it?
+writer python-z3
+page python/cpython_memory_model/cpython_memory_model.md
+example 3 6 9 three pages of objects and two workers, an example
+math 3 + 3 + 3 = 9
+example 1 2 the two workers
+stage 3.6 44 10
+W1 gear 0.95,13 blue h=30 "worker 1" ""
+W2 gear 0.95,29 blue h=30 "worker 2" ""
+A cells 2.75,8 orange "_ _ _" side=56 tall=30 below "copy of worker 1" hidden
+P cells 2.75,21 teal "obj obj obj" side=56 tall=30
+pl text 3.05,26 "parent's 3 pages"
+B cells 2.75,34 orange "_ _ _" side=56 tall=30 below "copy of worker 2" hidden
+g1 value 0.95,13 purple hidden "gc"
+g2 value 0.95,29 purple hidden "gc"
+o text 2.3,41 ""
+
+> The parent loads the app and forks two workers. Both use the same pages.
+quote master before the first worker is forked
+link W1 P "" blue
+link W2 P "" blue
+set o "pages in memory: 3"
+
+> Worker 1 runs its garbage collector. It writes a note into each object.
+quote A GC pass writes to the GC header
+quote writes to the GC header of each object that it visits
+send W1 P[0] "" orange
+then send W1 P[1] "" orange
+then send W1 P[2] "" orange
+
+> A page that is written gets copied first. Worker 1 now has its own 3 pages.
+quote that write makes the worker copy
+show A
+then set A[0..2] "obj"
+unlink W1 P
+link W1 A "" orange
+set o "pages in memory: 6"
+
+> Worker 2 does the same: its collector writes into each object.
+quote writes to the GC header of each object that it visits
+send W2 P[0] "" orange
+then send W2 P[1] "" orange
+then send W2 P[2] "" orange
+
+> Its 3 pages get copied too. Now the memory holds 9 pages.
+quote that write makes the worker copy
+show B
+then set B[0..2] "obj"
+unlink W2 P
+link W2 B "" orange
+set o "pages in memory: 9"
+
+> Start again. The parent calls gc.freeze() before it forks.
+quote the freeze must run in the parent before the fork
+unlink W1 A
+unlink W2 B
+hide A+B
+set o ""
+then paint P green
+set P[0..2] "frozen"
+then link W1 P "" blue
+link W2 P "" blue
+set o "pages in memory: 3"
+
+> Each collector now stops short of the frozen objects and writes nothing.
+quote Frozen objects are not visited
+show g1+g2
+then move g1 1.35,19
+move g2 1.35,23.5
+then set o "pages in memory: 3, still shared. Use can still copy."

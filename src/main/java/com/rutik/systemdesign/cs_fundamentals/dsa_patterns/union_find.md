@@ -305,6 +305,8 @@ degenerates into a linked list and `find` becomes a linear scan. With them,
 the same structure collapses into a two-level star and `find` becomes a
 pointer dereference."
 
+<!-- clip the-shorter-tree-goes-under -->
+
 | Symbol | What it is |
 |---|---|
 | `O(n)` | Naive: worst-case chain, `find` walks every node |

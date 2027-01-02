@@ -1,0 +1,61 @@
+# Why did one app use gigabytes of mobile data?
+writer mlops-z5
+page mlops/edge_and_on_device_deployment/edge_and_on_device_deployment.md
+example 2.4 two downloads of 1.2 GB
+example 5 the right end of the data scale in GB
+stage 3.6 4.4 100
+S server 1.0,0.95 blue h=34 "server" ""
+O gear 3.6,0.95 grey h=34 "system" ""
+K cells 1.4,2.3 gold "_" side=100 tall=36 below "Library/Caches"
+k text 1.4,2.3 "empty"
+A cells 3.2,2.3 grey "_" side=120 tall=36 below "Application Support"
+a text 3.2,2.3 "empty"
+d bar 2.5,3.4 red w=150 0 "mobile data" ""
+s text 2.3,3.9 ""
+s2 text 2.3,4.25 ""
+
+> An app loads its 1.2 GB model and puts it into the cache folder.
+quote An iOS app stored its 1.2 GB model in `Library/Caches`.
+send S K "1.2 GB" blue
+then set k "model"
+
+> The disk gets full, and the system empties the cache folder.
+quote low storage the system purged it
+send O K "purge" red
+then set k "empty"
+
+> The app starts, misses the model, and loads it again over mobile data.
+quote the app re-downloaded it on cellular
+send S K "1.2 GB" red
+then set k "model"
+fill d 1.2/5
+then set d "1.2 GB"
+
+> The disk fills again, and so on. The data used climbs.
+quote the system purged it
+send O K "purge" red
+then set k "empty"
+then send S K "1.2 GB" red
+then set k "model"
+fill d 2.4/5
+then set d "2.4 GB"
+math 2 * 1.2 = 2.4
+
+> Start again: the model goes into a folder that the system does not empty.
+quote The model moved to
+quote `Application Support` with backup exclusion
+set k "empty"
+fill d 0
+then set d ""
+then send S A "1.2 GB, Wi-Fi" blue
+then set a "model"
+paint A green
+set s "Wi-Fi only, unless the user opts in"
+quote downloads require Wi-Fi unless the user opts in
+
+> The system purges the cache again. The model stays, and no data is used.
+quote The model moved to
+send O K "purge" red
+then set s "the model stays: no new download"
+then set s2 "in Caches: gigabytes a week"
+quote Users on 64 GB phones saw gigabytes of cellular use in a week

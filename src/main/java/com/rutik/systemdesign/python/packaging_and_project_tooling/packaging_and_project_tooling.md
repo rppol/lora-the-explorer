@@ -909,7 +909,7 @@ Now `mypy --strict consumer_code/` sees the library's type annotations and catch
 
 ### Other Common Pitfalls
 
-**Flat layout vs. src layout confusion**: Without `src/`, `import myservice` in tests may resolve to the local directory instead of the installed package, hiding import errors that only appear in production. Always use the `src/` layout.
+**Flat layout vs. src layout confusion**: Without `src/`, `import myservice` in tests may resolve to the local directory instead of the installed package, hiding import errors that only appear in production. Always use the `src/` layout, and test the built wheel in CI to catch missing package data.
 
 **Platform-specific wheels in a multi-arch Docker environment**: Building a wheel on `x86_64` and copying it into an `arm64` container image fails at import time for C extensions. Use multi-platform builds or install from the lock file in the final container stage.
 
@@ -1008,9 +1008,11 @@ A library (published to PyPI) is consumed by many different applications, each w
 Declare direct dependencies with `uv add` (which updates `pyproject.toml` and re-locks in the same step) or hand-edit `[project.dependencies]` with loose lower bounds. Run `uv lock` to (re)write `uv.lock`, a fully pinned, cross-platform, SHA-256-hashed lock file resolved by uv's own SAT solver, and commit it to the repository. In CI, run `uv sync --locked`, which reads `pyproject.toml` and `uv.lock`, fails if the lock is stale, and makes the environment match exactly, adding and removing packages as needed rather than just layering installs on top of whatever was already there; it installs the `dev` dependency group by default, and `uv sync --locked --no-dev` gives a production environment with runtime dependencies only. To hand a lock to a tool outside the uv ecosystem as a `requirements.txt`-shaped artifact, use the pip-compatible interface: `uv pip compile pyproject.toml --generate-hashes -o requirements.lock`, then `uv pip install --require-hashes -r requirements.lock` to install with hash verification and block supply-chain tampering.
 
 **Q11: What is the src layout and why is it preferred over a flat layout?**
-**Short:** The src layout keeps the local directory off sys.path during tests, forcing an installed package so tests match production.
+**Short:** The src layout stops tests from importing the project folder, so the package must be installed before tests can run.
 
-The src layout places package source under `src/mypackage/` rather than directly in the project root. Without the src layout, running `pytest` from the project root makes `import mypackage` resolve to the local directory (not the installed package), hiding import errors that would appear in production (e.g., missing `__init__.py`, incorrect package data). With the src layout, the local directory is never on `sys.path` during tests — you must install the package (even as editable) before tests run, making the test environment match production more closely.
+The src layout places package source under `src/mypackage/` rather than directly in the project root. Without the src layout, running `pytest` from the project root makes `import mypackage` resolve to the local directory (not the installed package), hiding import errors that would appear in production (e.g., missing `__init__.py`, incorrect package data). With the src layout, the project root holds no importable package — you must install the package before tests run, making the test environment match production more closely. An editable install still reads the files in `src/`, so install the built wheel (non-editable) in CI to catch missing package data.
+
+<!-- clip tests-import-the-folder-not-the-package -->
 
 **Q12: How do you publish a package to PyPI in a CI/CD pipeline?**
 **Short:** Trusted publishing exchanges a CI job's OIDC identity for a 15-minute PyPI token, with no long-lived secret in the pipeline.

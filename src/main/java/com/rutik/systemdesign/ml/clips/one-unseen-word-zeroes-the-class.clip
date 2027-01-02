@@ -1,0 +1,75 @@
+# One new word, and the spam score is zero. Why?
+writer ml-z15
+page ml/supervised_learning/bayesian_methods.md
+stage 36 33 10
+mt text 2,2 left "the words of one mail"
+w1 cells 5,5 grey "free" side=60 tall=22
+w2 cells 12,5 grey "winner" side=60 tall=22
+w3 cells 19,5 grey "prize" side=60 tall=22
+w4 cells 28,5 grey "unprecedented" side=104 tall=22
+St text 2,12 left "score for spam"
+Ht text 2,17 left "score for not spam"
+S bar 18,14 orange w=300 0.9 "" ""
+H bar 18,19 blue w=300 0.9 "" ""
+l1 text 2,24 left ""
+l2 text 2,27 left ""
+v text 2,30.5 left ""
+math 1.0 * 100 = 100
+example 1 3 the number of words read and the free count
+example 0.9 bar lengths that only show which class is ahead
+
+> Naive Bayes multiplies the score of each class by one chance per word.
+quote Entire document probability = 0
+quote multiply many small probabilities
+paint w1 gold
+fill S 0.8
+fill H 0.55
+then paint w1 grey
+paint w2 gold
+fill S 0.7
+fill H 0.35
+then paint w2 grey
+paint w3 gold
+fill S 0.65
+fill H 0.2
+set l1 "after 3 words, spam is far ahead"
+
+> Now "unprecedented". In the training, no spam mail had this word.
+quote P("unprecedented" | spam) = 0/N = 0
+paint w3 grey
+paint w4 red
+set l1 "0 of the 5,000 words in spam were this word"
+quote = 1 / (5000 + 50000)
+example 0 5000 the five thousand is the spam word count of the page
+
+> The spam score is multiplied by 0. All the other words are wiped out.
+quote one unseen word kills everything
+fill S 0
+fill H 0.1
+set l2 "score x 0 = 0"
+
+> So the mail counts as "not spam", with full sureness.
+quote as "not spam" with probability 1.0
+set v "answer: not spam, 100%"
+
+> Start again. Give each word of the dictionary 1 free count in each class.
+quote Without smoothing (alpha=0):          With Laplace smoothing (alpha=1):
+set v ""
+set l2 ""
+paint w4 grey
+set l1 "every count starts at 1, not 0"
+fill S 0.65
+fill H 0.2
+
+> The word now has chance 1 in 55,000 in spam: tiny, but not zero.
+quote = 1 / (5000 + 50000)
+math 5000 + 50000 = 55000
+paint w4 gold
+set l2 "spam: (0 + 1) / (5,000 + 50,000)"
+
+> Both scores take a small factor for it, and "spam" stays ahead.
+quote log(0.0000182) = -10.9   (finite, usable)
+fill S 0.4
+fill H 0.1
+set v "answer: spam"
+set l1 "without smoothing: score 0, not spam"

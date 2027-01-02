@@ -1,0 +1,76 @@
+# Agent identity: one shared key ties 40 agents together
+writer llm-z17
+page llm/llm_security/agent_identity_and_authorization.md
+example 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 the numbers of the 40 agents
+example 0 1 2 3 4 5 the minutes left on the last token
+math 40 - 1 = 39
+stage 3.6 30 10
+S server 2.81,5 blue h=36 "service" ""
+lg cells 1.25,5.3 grey "_ _ _" side=34 "log: who called"
+a cells 2.3,15.7 blue "1 2 3 4 5 6 7 8 9 10|11 12 13 14 15 16 17 18 19 20|21 22 23 24 25 26 27 28 29 30|31 32 33 34 35 36 37 38 39 40" side=30 tall=22 below "40 agents"
+x text 2.3,23.6 ""
+tk bar 2.7,25.5 gold w=120 1 "7's last token" "5 min" hidden
+y text 2.3,28.8 ""
+
+> 40 agents call one service. All of them use the same key.
+quote shared across all 40 instances
+send a[0,4] S "key"
+send a[0,8] S "key"
+set x "one key for all 40"
+
+> Number 7 is taken over. In the log its calls look like all the others.
+quote no way to tell which instance's logs
+paint a[0,6] red
+then send a[0,4] S "key"
+send a[0,6] S "key" red
+send a[0,8] S "key"
+then set lg[0]+lg[1]+lg[2] "key"
+
+> To stop it, the team pulls the key. 39 healthy agents stand still too.
+quote no way to revoke #17 without killing #1 through #40
+set x "key pulled: 40 of 40 stopped"
+dim a
+
+> Start again. Each agent has its own identity and gets its own short tokens.
+quote a distinct identity per instance, minted through a workload identity system
+set x "one identity for each agent"
+set lg[0]+lg[1]+lg[2] ""
+show a
+paint a[0,6] blue
+then send a[0,4] S "own"
+send a[0,8] S "own"
+
+> 7 turns bad again. Its calls carry its own name, so the log shows who.
+quote stops only #17's future token exchanges
+paint a[0,6] red
+then send a[0,4] S "5"
+send a[0,6] S "7" red
+send a[0,8] S "9"
+then set lg[0] "5"
+set lg[1] "7"
+set lg[2] "9"
+paint lg[1] red
+
+> Its identity is switched off: no new token. The last one still works.
+quote its agent identity is disabled at the IdP
+quote 5-minute task tokens is a common default
+show tk
+set y "identity of 7: off"
+then send a[0,6] S "7" red
+
+> That last token runs out in 5 minutes. Then 7 can call no more.
+quote 5-minute task tokens is a common default
+fill tk 3/5
+then set tk "3 min"
+then fill tk 1/5
+then set tk "1 min"
+then fill tk 0
+then set tk "0 min"
+then dim a[0,6]
+
+> Only 7 is out. The other 39 work on.
+quote The other 39 instances are unaffected
+send a[0,4] S "own" green
+send a[0,8] S "own" green
+set x "39 work, 1 is out"
+set y "shared key: 40 stopped. Own identity: 1."

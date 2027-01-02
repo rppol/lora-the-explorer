@@ -645,6 +645,8 @@ same recursion level** (same `start`) — it does NOT prevent using duplicates
 at *different* levels (i.e., `[2, 2]` as a subset is still generated, just
 only once).
 
+<!-- clip same-value-twice-at-one-level -->
+
 **Q: Permutations: `used[]` array vs. swapping elements in place — what's the
 tradeoff?**
 **Short:** `used[]` is more intuitive and supports duplicate-skipping directly; in-place swapping drops the extra O(n) arrays but complicates handling duplicates.

@@ -313,6 +313,8 @@ stopword-heavy text, which is why subsampling improves rare-word vectors instead
 cheaper. Raise `t` to `1e-3` (gensim's default) and the pruning gets much gentler — "the" keeps 14.1% of its
 occurrences instead of 1.4%, and anything below `f = 1e-3` is never touched; set `t` to `0` and it is off.
 
+<!-- clip dropped-the-widens-the-window -->
+
 **CBOW (Continuous Bag of Words).** The mirror image of skip-gram: average the context word vectors and
 predict the center word. It trains ~faster (one prediction per window vs `2c`) and is better on frequent
 words, but skip-gram gives better rare-word and small-corpus vectors because each context word becomes its
@@ -1301,3 +1303,5 @@ GloVe's coordinates, and the rescale puts the filled-in vectors at GloVe's typic
 partly repair an unaligned init, but with 8,000 labels and a 1e-4 embedding learning rate it starts the
 29% jargon rows from noise relative to the rest; check the alignment by testing whether a held-out shared
 word's rotated fastText vector has its GloVe vector among its nearest neighbours.
+
+<!-- clip one-space-rotates-onto-the-other -->

@@ -1,0 +1,62 @@
+# Hopper warpgroups: who gets the registers?
+writer cuda-z1
+page cuda/async_data_movement_and_warp_specialization/async_data_movement_and_warp_specialization.md
+stage 3.6 4 100
+example 1 2 names of the consumer groups
+math 384 * 168 = 64512
+math 65536 - 64512 = 1024
+math 232 - 168 = 64
+math 168 - 40 = 128
+math 1024 + 128 * 128 = 17408
+math 17408 - 128 * 64 = 9216
+math 9216 - 128 * 64 = 1024
+math 128 * 40 + 256 * 232 = 64512
+pool cells 2.3,1.05 grey "65,536" side=120 tall=36 below "free registers in the block"
+P value 1.1,2.5 purple "producer"
+A value 2.3,2.5 teal "C1"
+B value 3.5,2.5 teal "C2"
+p text 1.1,2.9 ""
+a text 2.3,2.9 ""
+b text 3.5,2.9 ""
+l text 2.3,3.25 "each group has 128 threads. gold: waits"
+r1 text 2.3,3.55 ""
+r2 text 2.3,3.8 ""
+
+> At launch on Hopper, each of the 384 threads gets a budget of 168 registers.
+quote With `__launch_bounds__(384, 1)` the budget is 65536 / 384 = 170.7 registers, rounded down to a multiple of 8, so 168 per thread
+send pool P "" blue
+send pool A "" blue
+send pool B "" blue
+then set p "168 each"
+set a "168 each"
+set b "168 each"
+set pool[0] "1,024"
+
+> C1 wants 232 for a big result tile. 1,024 free registers are too few: it waits.
+quote That is why consumers need about 232 registers.
+send A pool "" teal late
+then paint A gold
+
+> The producer needs only 40. It gives 128 per thread back to the free pool.
+quote The producer gives registers back, the consumers take them.
+send P pool "" purple
+then set p "40 each"
+set pool[0] "17,408"
+
+> Now there is enough. C1 takes 64 more per thread and has 232.
+quote the split is 128 x 40 + 256 x 232 = 64512 registers
+arrive A pool
+then send pool A "" teal
+then paint A teal
+set a "232 each"
+set pool[0] "9,216"
+
+> C2 does the same. Now both have room for the big tile, in the same block.
+quote asm volatile("setmaxnreg.inc.sync.aligned.u32 232;");
+quote 128 x 40 + 256 x 232 = 64512 registers, the same total
+send B pool "" teal
+then send pool B "" teal
+then set b "232 each"
+set pool[0] "1,024"
+then set r1 "used: 64,512 of 65,536"
+set r2 "P 40, C1 232, C2 232. before: 168 each"

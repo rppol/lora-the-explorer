@@ -306,6 +306,8 @@ Progressive disclosure:
   4. Related questions: compute async, show after main answer
 ```
 
+<!-- clip answer-starts-before-the-slow-pages-arrive -->
+
 ### 4.6 Caching Strategy
 
 Cache-layer fundamentals (exact vs semantic caching, TTL policy): [LLM Caching](../llm_caching/llm_caching.md).

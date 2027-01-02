@@ -802,6 +802,8 @@ W -= lr * grad
 
 **Pitfall 3 — Not centering data before PCA**: PCA via SVD on un-centered data computes the first principal component as roughly the mean direction, not the direction of maximum variance. A data pipeline skipped `X -= X.mean(axis=0)` because the features "looked small." The top principal component was uninformative, and models trained on the components performed no better than random on the validation set.
 
+<!-- clip uncentred-axis-points-at-the-mean -->
+
 **Pitfall 4 - A bias that grows a batch axis through broadcasting**: For a bias `b` of shape `(out_features,)`, the gradient `dL/db = dL_dout.sum(axis=0)` must sum over the batch axis. Without the sum, `dL_db` has shape `(batch, out_features)`. The in-place form `b -= lr * dL_db` raises a `ValueError` at once, because NumPy does not grow an in-place target. The form `b = b - lr * dL_db` runs without an error: `b` now has shape `(batch, out_features)`, each row of the batch gets its own bias, and training goes on until a batch of another size, often the last one, fails with a shape error.
 
 ---

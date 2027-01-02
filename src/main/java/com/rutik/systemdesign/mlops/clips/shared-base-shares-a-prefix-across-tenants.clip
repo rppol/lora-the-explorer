@@ -1,0 +1,84 @@
+# Shared prefix cache: a fast answer gives away another tenant's text
+writer mlops-z7
+page mlops/lora_adapter_serving_and_lifecycle/lora_adapter_serving_and_lifecycle.md
+stage 3 8 40
+a user 0.85,1.5 teal h=34 "tenant A" ""
+b user 3.15,1.5 orange h=34 "tenant B" ""
+s server 2,1.5 blue h=34 "model server" ""
+c cells 2,3.6 grey "_ _ _" side=40 "kept blocks (prefix cache)"
+t bar 2,5.4 grey w=190 0 "wait" ""
+n text 2,6.4 ""
+m text 2,7.2 ""
+
+> Two tenants share a model. The server keeps blocks of read text to reuse them.
+quote For tenants that share an
+quote KV blocks computed under one adapter are not reused
+send a s "secret text" teal
+then paint c[0..2] teal
+set c[0] "A1"
+set c[1] "A2"
+set c[2] "A3"
+expect 3 c teal
+
+> Tenant B guesses a text. Nothing kept matches it, so the first word is slow.
+quote so one tenant cannot probe another's cached prefixes by timing
+send b s "guess X" orange
+then fill t 0.95
+then set t "slow"
+then send s b "answer"
+
+> B guesses again, and the start matches A's blocks. The first word comes fast.
+quote probe another's cached prefixes by timing
+fill t 0
+set t ""
+then send b s "guess Y" orange
+then paint c[0..2] gold
+then fill t 0.12
+then set t "fast"
+then send s b "answer"
+expect 3 c gold
+
+> B has never seen A's text. The speed alone tells B that the guess was right.
+quote probe another's cached prefixes by timing
+send s b "fast = match" gold
+then set n "B now knows what A sent"
+paint b red
+
+> Start again. One fix: each tenant sends its own salt (cache_salt).
+quote the request field cache_salt adds a per-tenant key to the first
+set n ""
+paint b orange
+fill t 0
+set t ""
+paint c[0..2] grey
+set c[0] ""
+set c[1] ""
+set c[2] ""
+then send a s "text + salt A" teal
+then paint c[0..2] teal
+set c[0] "A1"
+set c[1] "A2"
+set c[2] "A3"
+set n "salt A is part of the first block's hash"
+
+> B sends the right guess with salt B. Another hash, no match: slow, as any miss.
+quote adds a per-tenant key to the first
+send b s "guess Y + salt B" orange
+then fill t 0.95
+then set t "slow"
+set n "salt B: no match with A's blocks"
+then send s b "answer"
+expect 3 c teal
+
+> A sends its own text again, with salt A: a match, and still fast.
+quote For tenants that share an
+fill t 0
+set t ""
+set n ""
+then send a s "text + salt A" teal
+then paint c[0..2] gold
+then fill t 0.12
+then set t "fast"
+then send s a "answer"
+set m "B's timing no longer shows A's text"
+expect 3 c gold

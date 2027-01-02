@@ -1,0 +1,58 @@
+# You only look up a key. Why does the dict grow?
+writer python-z3
+page python/collections_and_data_structures/collections_and_data_structures.md
+example 1 one saved number for user_1
+example 2 3 the count of keys after each read
+stage 3.6 36 10
+P gear 2.3,4 blue h=34 "your code" ""
+K cells 2.3,17 blue "user_1 _ _" side=104 tall=30 below "keys of a defaultdict(list)"
+V cells 2.3,24 blue "[1] _ _" side=104 tall=30 below "values"
+o text 2.3,31 ""
+o2 text 2.3,34 ""
+
+> A defaultdict holds one user, user_1, with its data.
+quote cache: defaultdict[str, list[int]] = defaultdict(list)
+set o "1 key"
+
+> The code only asks: is there data for user_42? The key is not there.
+quote checking if a user has data
+send P K[1] "user_42?"
+then set o "cache[user_id]: no such key"
+
+> The dict then makes an empty list and stores it under user_42.
+quote this CREATES cache["user_42"] = [] even if absent
+set K[1] "user_42"
+paint K[1] orange
+then set V[1] "[]"
+paint V[1] orange
+then send K[1] P "[]"
+then set o "answer: no data. But now there are 2 keys"
+
+> Asking about user_43 adds one more empty key.
+quote Now cache has a spurious empty entry
+send P K[2] "user_43?"
+then set K[2] "user_43"
+paint K[2] orange
+set V[2] "[]"
+paint V[2] orange
+then set o "3 keys, and only 1 was saved by you"
+
+> A loop over the keys now meets two users that nobody saved.
+quote will include keys that were never intentionally written
+send K[0] P "user_1"
+then send K[1] P "user_42"
+then send K[2] P "user_43"
+then set o2 "orange: keys that a read created"
+
+> Start again and ask with get(). The answer is None, the dict stays as it was.
+quote use `.get()` for read-only access
+set K[1..2] ""
+paint K[1..2] blue
+set V[1..2] ""
+paint V[1..2] blue
+set o ""
+set o2 ""
+then send P K[1] "get?"
+then send K[1] P "None"
+then set o "get(): still 1 key"
+set o2 "before: a read made new keys"

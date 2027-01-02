@@ -744,6 +744,8 @@ The single most useful picture of the lineage in §4.1b is not the instruction s
 whole story: on Blackwell a non-matmul step is no longer a few instructions on data you
 already hold, it is an explicit round trip out of Tensor Memory and back.*
 
+<!-- clip softmax-leaves-tensor-memory-and-comes-back -->
+
 You do not hand-write these. `wgmma` and `tcgen05` are PTX-level instructions whose
 per-thread operand layouts are architecture-specific, so the practical interface is a
 library that names the combination for you. In CUTLASS the choice is encoded in the

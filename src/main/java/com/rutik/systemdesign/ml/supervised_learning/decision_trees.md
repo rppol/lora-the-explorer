@@ -685,6 +685,8 @@ A team analyzed a tree model and reported that `user_id` (unique per user, 100,0
 **Pitfall 3 — Using decision trees for extrapolation in time-series**
 A decision tree trained to forecast electricity demand predicted September demand using August training data. A heat wave in September pushed temperatures above the maximum value seen in August. The tree's prediction was the leaf mean from the hottest training examples — a gross underestimate. Decision trees cannot extrapolate beyond the training range. Fix: use linear regression for extrapolation, or add lag features and use gradient boosting (which has the same limitation but handles it better with more training data).
 
+<!-- clip forecast-stays-flat-past-the-last-leaf -->
+
 **Pitfall 4 — Ignoring class imbalance**
 A fraud detection decision tree trained on 99% non-fraud / 1% fraud data always predicted "not fraud" — a leaf node covering 99% of training samples. Gini impurity of that leaf = 1 - (0.99^2 + 0.01^2) = 0.0198, already very low, so the tree never gained enough to split further. Fix: set class_weight="balanced", or oversample the minority class before training, or use a threshold other than 0.5 on predict_proba.
 

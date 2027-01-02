@@ -642,6 +642,8 @@ Every trigger resolves its inputs to snapshot ids before the run starts and writ
 
 **Retrying OOM.** A fine-tune step had `num_retries=5`. A data change raised the max sequence length, the step hit CUDA OOM at step 40, and the orchestrator retried five times with backoff. Six attempts on 8 H100s burned 9 GPU-hours to produce the same error. Fix: the step catches OOM, NaN loss and schema errors and reports them as a `failed` status output, so `set_retry` sees only infrastructure failures.
 
+<!-- clip pod-per-case-is-mostly-model-loading -->
+
 **Pod per row.** An eval pipeline fanned out one task per eval case, 3,200 pods. Each loaded a 16 GB judge model. The run took 4 hours, of which about 40 minutes was judging, and the Argo Workflow object hit the etcd size limit on the larger eval set. Fix: 8 slices of 400 cases, one model load per slice; the run took 35 minutes.
 
 **Batch inference through the live endpoint.** A nightly Airflow DAG labeled 1.5 million listings by calling the production LLM endpoint with 64 concurrent workers. At p50 of 1.1 s per request it ran about 7 hours and crept into European morning traffic, where p99 latency for users doubled. Fix: Ray Data LLM on a separate GPU pool; 56 minutes, no shared capacity.
@@ -649,6 +651,8 @@ Every trigger resolves its inputs to snapshot ids before the run starts and writ
 **Eval cached across a judge upgrade.** The eval step's key included the candidate and eval set but not the judge model. After the judge was upgraded, old candidates kept their cached scores and new candidates were scored by the new judge, and a regression of 3 points was hidden by the judge shift. Fix: the judge version is an input to the eval step; a judge change re-scores the champion.
 
 **Mutable embedding-model reference.** An index-build pipeline passed `embedder:prod`. A different team re-tagged `prod` to a new model with the same dimension. Half the shards in one run used each model; recall@10 fell from 0.81 to 0.52 on the next eval. Fix: model digest as the pipeline parameter and as part of the per-document cache key.
+
+<!-- clip resubmit-doubles-the-batch-bill -->
 
 **Batch API resubmitted on retry.** A step submitted a provider batch and then crashed while polling. The retry submitted the same 2 million requests again. Both batches completed and the bill doubled. Fix: write the batch id to the step's output location immediately after submit; a retry polls the existing id.
 

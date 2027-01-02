@@ -1,0 +1,76 @@
+# AI search: start the answer before the last page arrives
+writer llm-z9
+page llm/case_studies/design_ai_search_engine.md
+stage 3.6 4.6 100
+s cells 2.3,1 teal "site1 site2 site3 site4 site5" side=62 tall=34 "5 sites, one slow"
+k clock 2.9,1.8 grey h=28 beside
+now value 3.55,1.8 grey "200 ms"
+b cells 2.3,2.65 grey "_ _ _ _ _" side=62 tall=34 "system: pages that are in"
+U user 0.8,3.9 blue h=34 "you"
+M robot 3.5,3.9 purple h=38 "model"
+p1 value 1.06,1 orange hidden "page"
+p2 value 1.68,1 orange hidden "page"
+p3 value 2.3,1 orange hidden "page"
+p4 value 2.92,1 orange hidden "page"
+p5 value 3.54,1 red hidden "late"
+w value 3.5,3.9 green hidden "word"
+t text 2.3,4.55 ""
+
+> A question comes. At 200 ms the system asks five sites for pages at once.
+quote T=200ms: Content fetching starts (5 URLs in parallel)
+send U b "question" blue
+then send b s "get 5 pages" blue
+expect 5 s teal
+
+> The fast sites answer first. By 600 ms their pages are in.
+quote T=600ms: 3-4 URLs fetched and parsed (fastest ones)
+show p1+p2+p3+p4
+then move p1 1.06,2.65
+move p2 1.68,2.65
+move p3 2.3,2.65
+move p4 2.92,2.65
+set now "600 ms"
+expect 4 p1+p2+p3+p4 orange
+
+> One way: wait for all. The last page is in at 1,200 ms, so it starts later.
+quote T=1200ms: Remaining URLs arrive (slower servers)
+set t "the model waits"
+paint M orange
+set now "..."
+then show p5
+move p5 3.54,2.65
+set now "1,200 ms"
+then set t "now the pages are ranked"
+then send b M "5 pages" orange
+then paint M purple
+set t "wait for all: model starts after 1,200 ms"
+
+> Go back. The 4 pages are ranked, and at 850 ms the model starts with them.
+quote T=850ms: LLM synthesis starts with available context
+quote T=800ms: Reranking complete on available passages
+hide p5
+set now "800 ms"
+set t "ranked: best page first"
+then move p1 1.68,2.65
+move p2 1.06,2.65
+then set now "850 ms"
+set t ""
+then send b M "4 pages" green
+then paint M green
+set t "at work since 850 ms"
+
+> The slow page lands later. The model has started, so it is not added.
+quote add late-arriving
+quote content only if LLM hasn't started yet
+show p5
+then move p5 3.54,2.65
+set now "1,200 ms"
+set t "late page: not added to this answer"
+expect 1 p5 red
+
+> At 1,650 ms the first word is on your screen.
+quote T=1,650ms: FIRST TOKEN streamed to user (800ms model TTFT)
+set now "1,650 ms"
+show w
+then move w 1.45,3.9
+set t "start at 850 ms, not after 1,200 ms"

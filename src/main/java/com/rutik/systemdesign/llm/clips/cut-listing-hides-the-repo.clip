@@ -1,0 +1,95 @@
+# Agent tools: a long file list is cut, and the agent sees a part
+writer llm-z9
+page llm/case_studies/design_autonomous_swe_agent.md
+stage 3.6 5.4 100
+example 0 the counts and bars start at nothing
+repo cells 2.3,0.75 grey "aaa_ api core web zzz" side=62 tall=34 "repo: 200,000 files, the needed one is in web" below
+T server 2.3,1.95 blue h=34 "tool"
+o bar 2.3,4.65 orange w=240 0 "output" ""
+A robot 0.85,3.55 purple h=36 "agent"
+map cells 2.6,3.85 grey "_ _ _ _ _" side=54 tall=34 "what the agent knows"
+t text 2.3,5.15 ""
+a1 value 1.52,2.55 green hidden "aaa_"
+a2 value 2.06,2.55 green hidden "api"
+a3 value 2.6,2.55 green hidden "core"
+a4 value 3.14,2.55 green hidden "web"
+a5 value 3.68,2.55 green hidden "zzz"
+
+> An agent asks for all files of a big project, folder by folder.
+quote used `ls -R /workspace/repo` as its first tool call
+quote deployed against a 200,000-file monorepo
+send A T "ls -R" purple
+then send T repo "all files" blue
+
+> The list is 4 MB long. It comes to the tool, sorted by name.
+quote generating 4 MB of output
+quote alphabetically sorted
+send repo T "file names" orange
+then fill o 1
+set o "4 MB"
+
+> The tool cuts at 50 KB, a small slice. Only names that start with aaa_ pass.
+quote returned the first 50 KB of file paths
+quote all starting with `aaa_*`
+fill o 1/80
+set o "50 KB"
+paint o red
+then show a1
+then move a1 1.52,3.85
+then hide a1
+set map[0] "aaa_"
+paint map[0] green
+set t "the cut is not told"
+expect 1 map green "aaa_"
+
+> To the agent this is the whole project. It finds nothing there.
+quote The agent then concluded the entire repo consisted of files starting with `aaa_`
+send A map "search" purple
+then paint A red
+paint repo[3] red
+set t "the needed file is behind the cut"
+
+> Start again. Ask only for the top two levels. That list is short.
+quote replace `ls -R` with a hierarchical tree walk capped at 2 levels deep
+set map[0] ""
+paint map[0] grey
+move a1 1.52,2.55
+fill o 0
+set o ""
+paint o orange
+paint A purple
+paint repo[3] grey
+set t ""
+then send A T "2 levels" purple
+then send repo T "folders" orange
+then fill o 1/80
+set o "short"
+
+> It comes through whole. The agent now sees all the big folders.
+quote capped at 2 levels deep for the initial survey
+show a1+a2+a3+a4+a5
+then move a1 1.52,3.85
+move a2 2.06,3.85
+move a3 2.6,3.85
+move a4 3.14,3.85
+move a5 3.68,3.85
+then hide a1+a2+a3+a4+a5
+set map[0] "aaa_"
+paint map[0] green
+set map[1] "api"
+paint map[1] green
+set map[2] "core"
+paint map[2] green
+set map[3] "web"
+paint map[3] green
+set map[4] "zzz"
+paint map[4] green
+expect 5 map green
+
+> Then a search by meaning leads it to the right file.
+quote use embedding search for file discovery, not filesystem enumeration
+send A map purple
+set t "search by meaning"
+then paint map[3] gold
+paint repo[3] gold
+then set t "cut list: aaa_ only. 2 levels: all folders"

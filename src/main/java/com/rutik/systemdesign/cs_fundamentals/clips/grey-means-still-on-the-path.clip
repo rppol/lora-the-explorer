@@ -1,0 +1,75 @@
+# Cycle check: why are two marks not enough?
+writer cs_fundamentals-z9
+page cs_fundamentals/dsa_patterns/topological_sort.md
+stage 36 31 10
+example 4 the four nodes of this example
+A cells 18,3 blue "A" side=34 tall=28
+B cells 7,11 blue "B" side=34 tall=28
+C cells 29,11 blue "C" side=34 tall=28
+D cells 18,19 blue "D" side=34 tall=28
+link A B
+link A C
+link B D
+link C D
+w dot 15.4,3 purple hidden
+c text 18,23 ""
+l1 text 1.2,25.6 left "blue: not seen, gold: open, green: finished"
+l2 text 1.2,27.8 left ""
+l3 text 1.2,29.8 left ""
+
+> Each arrow says: this before that. A walk in depth looks for a ring.
+quote a back edge to a live ancestor
+expect 4 A+B+C+D blue
+
+> A, B, then D. Each stays open, gold, while the walk is below it.
+quote currently on the stack
+show w
+paint A gold
+then move w 4.4,11
+then paint B gold
+then move w 15.4,19
+then paint D gold
+expect 3 A+B+D gold
+
+> D has no way on: finished, green. Then B is finished too.
+quote already finished
+paint D green
+then move w 4.4,11
+then paint B green
+then move w 15.4,3
+expect 2 B+D green
+
+> C opens and points at D. D is finished: no ring. It is just a second way to D.
+quote it can't distinguish
+then move w 31.6,11
+then paint C gold
+move w 15.4,19
+then show w
+set c "D is green: fine"
+set l2 "with only seen or not seen, D would look like a ring"
+expect 1 D green
+
+> Start again, with one more arrow from D back to A. A, B and D are open.
+quote An edge that lands on a node still `GRAY`
+hide w
+paint A+B+C+D blue
+set c ""
+set l2 ""
+then link D A
+then move w 15.4,3
+then show w
+paint A gold
+then move w 4.4,11
+then paint B gold
+then move w 15.4,19
+then paint D gold
+expect 3 A+B+D gold
+
+> D points at A, and A is still open: the walk came from A. That is a ring.
+quote An edge that lands on a node still `GRAY` is a back edge to a live ancestor
+then move w 15.4,3
+then paint A+B+D red
+set c "A is open: ring"
+set l1 "gold: open, green: finished, red: the ring"
+set l3 "an arrow to an open node closes a ring"
+expect 3 A+B+D red

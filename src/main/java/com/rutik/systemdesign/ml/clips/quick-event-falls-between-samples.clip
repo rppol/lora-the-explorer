@@ -1,0 +1,83 @@
+# A slip takes half a second. Can a model that sees 8 pictures miss it?
+writer ml-z7
+page ml/computer_vision/video_understanding.md
+stage 36 34 10
+example 20 0.5 a strip of 20 boxes, half a second each; the slip is drawn in one box
+example 5 7 8 4 where 8 pictures, the slip and the slow action are drawn
+hd text 1.1,2 left "a video of 10 s, one box is 0.5 s"
+v cells 18,6 grey "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=12 tall=30
+sl text 14,10 hidden "slip"
+d0 dot 4.2,14 blue hidden
+d1 dot 8.2,14 blue hidden
+d2 dot 12.2,14 blue hidden
+d3 dot 16.2,14 blue hidden
+d4 dot 20.2,14 blue hidden
+d5 dot 24.2,14 blue hidden
+d6 dot 28.2,14 blue hidden
+d7 dot 32.2,14 blue hidden
+win cells 24.6,8.4 gold hidden "_" side=9 tall=10
+short text 1.1,18 left ""
+r text 1.1,21 left ""
+r2 text 1.1,24 left ""
+r3 text 1.1,27 left ""
+l1 text 1.1,31.5 left "red: the slip, dots: pictures the model takes"
+
+> A video of 10 seconds as a long strip. Somebody slips for half a second.
+quote Eight frames sampled from a 10-second clip
+paint v[7] red
+show sl
+expect 1 v red
+
+> The model takes only 8 pictures, spread evenly, 1.25 seconds apart.
+quote Eight frames sampled from a 10-second clip are about 1.25 seconds apart.
+show d0
+then show d1
+then show d2
+then show d3
+then show d4
+then show d5
+then show d6
+then show d7
+set r "8 pictures, about 1.25 s apart"
+expect 8 d0+d1+d2+d3+d4+d5+d6+d7
+
+> The slip lies between two pictures. The model sees standing, then standing.
+quote A fast motion (a punch, a slip) can fall between two samples.
+paint d2 gold
+paint d3 gold
+then set r2 "the slip falls between the two gold pictures"
+
+> Take 8 pictures in a row instead. They cover only 0.27 s.
+quote Eight consecutive frames at 30 fps span 0.27 seconds and miss the start and end of a slow action.
+paint d2 blue
+paint d3 blue
+set r ""
+set r2 ""
+then move d0 24.6,8.4
+move d1 24.6,8.4
+move d2 24.6,8.4
+move d3 24.6,8.4
+move d4 24.6,8.4
+move d5 24.6,8.4
+move d6 24.6,8.4
+move d7 24.6,8.4
+then hide d0+d1+d2+d3+d4+d5+d6+d7
+show win
+then set r "gold: 8 pictures in a row, 0.27 s"
+
+> A slow action, like getting up, starts and ends outside such a run.
+quote miss the start and end of a slow action
+paint v[10..17] purple
+then set r2 "purple: getting up. Its start and end are not seen"
+
+> So the event decides. One choice: slide the short window over the strip.
+quote The sampling rule is a receptive field choice.
+set r ""
+set r2 ""
+paint v[10..17] grey
+set hd "one choice: short windows, each with 8 close pictures"
+move win 3.8,8.4
+then move win 7.8,8.4
+then move win 14.2,8.4
+then set r "the window lands on the slip: it is seen"
+set r3 "the sampling rule sets what a model can see"

@@ -1,0 +1,58 @@
+# BERT fills a blank from both sides
+writer ml-z12
+page ml/natural_language_processing/bert_and_pretrained_models.md
+stage 36 36 10
+example 1 2 the two kinds of model compared
+h text 1.1,1.4 left "the sentence, with one word covered"
+s1 cells 4,7 grey "cover" side=46 tall=26
+s2 cells 9.5,7 grey "future" side=46 tall=26
+q cells 15,7 gold "?" side=46 tall=26
+s3 cells 20.5,7 grey "like" side=46 tall=26
+s4 cells 25.5,7 grey "fines" side=46 tall=26
+s5 cells 31.5,7 grey "penalties" side=62 tall=26
+m value 16,19 blue hidden "model"
+w1 value 9,25 orange hidden "losses"
+w2 value 23,25 purple hidden "bonuses"
+r text 1.1,29.5 left ""
+r2 text 1.1,32 left ""
+r3 text 1.1,34.5 left ""
+
+> A sentence has a hole. Two words could fit: losses or bonuses.
+quote Both "losses" and "bonuses" are plausible
+show w1+w2
+set r "cover future ?, ..."
+
+> A model that reads only from the left gets to the hole. Both still fit.
+quote if you only read left-to-right
+dim s3+s4+s5
+show m
+then send s1 m
+send s2 m
+then set r "left only: losses or bonuses, no way to tell"
+
+> BERT also looks at the words on the right of the hole.
+quote BERT sees the full bidirectional context at every position
+show s3+s4+s5
+set r ""
+then send s1 m
+send s2 m
+send s3 m
+send s4 m
+send s5 m
+
+> "fines and penalties" are on the right. They make losses the clear answer.
+quote the context makes "losses" the clear answer
+paint s4[0] orange
+paint s5[0] orange
+dim w2
+then set q[0] "losses"
+paint q[0] orange
+set r "right side: one pays fines, so losses"
+
+> BERT learns like this: 15% of words are masked and guessed from both sides.
+quote Randomly mask 15% of input tokens
+set q[0] "?"
+paint q[0] gold
+set r "training: 15% of tokens are hidden"
+set r2 "it guesses them from left and right"
+set r3 "left only could not choose between the two"

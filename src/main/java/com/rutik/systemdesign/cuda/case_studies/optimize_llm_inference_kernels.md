@@ -418,6 +418,8 @@ BROKEN: dequantize-then-GEMV as two separate kernel launches
               library without touching the kernel itself.
 ```
 
+<!-- clip dequant-to-a-buffer-moves-five-times-the-bytes -->
+
 ```cuda
 // FIX: dequant-fused INT8 weight-only GEMV. Weights read as INT8 (1 byte/elem,
 // half the FP16 footprint); dequantized in registers via per-channel scale

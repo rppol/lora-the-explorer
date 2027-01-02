@@ -1,0 +1,51 @@
+# The parse failed. Why does the caller see a good result?
+writer python-z3
+page python/context_managers_and_exceptions/context_managers_and_exceptions.md
+example 2 the two runs of this clip
+stage 3.6 42 10
+C value 2.3,4 blue "caller of load_config"
+F value 2.3,19 gold "finally: return {}"
+P value 2.3,34 blue "parse()"
+o text 1.1,11 ""
+o2 text 1.1,26.5 ""
+o3 text 2.3,39.5 ""
+
+> The caller asks load_config for a config file. parse() gets the job.
+quote return parse(open(path).read())
+send C F "load"
+then send F P "parse"
+
+> The file is bad. A ValueError starts on its way up, and reaches finally.
+quote raises ValueError on malformed input
+send P F "ValueError" red
+then paint P red
+set o2 "error going up"
+
+> finally says return {}. That return throws the error away.
+quote this return DISCARDS the in-flight exception
+set o2 "ValueError: gone"
+paint F red
+then send F C "{}"
+
+> The caller sees a good call with an empty config. Nothing is logged.
+quote The caller sees a successful call returning `{}`, monitoring records no error
+set o "got {}: looks ok"
+
+> Start again. Now finally only cleans up, and has no return.
+quote let finally do cleanup only, and never transfer control out of it
+set o ""
+set o2 ""
+paint P blue
+paint F green
+set F "finally: clean up"
+then send C F "load"
+then send F P "parse"
+
+> The ValueError passes through finally and reaches the caller.
+quote deliberate, visible, and re-raised
+send P F "ValueError" red
+then paint P red
+then send F C "ValueError" red
+then paint C red
+set o "caller sees it"
+set o3 "a return in finally drops errors"

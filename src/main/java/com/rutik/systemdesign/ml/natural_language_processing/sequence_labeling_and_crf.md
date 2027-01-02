@@ -667,6 +667,8 @@ Note also that `I-PER` has the *best* future (`beta = -1.0`, the largest of the 
 up least likely, because its past is so poor. Neither pass alone is a confidence score; only their
 sum, normalized, is.
 
+<!-- clip past-times-future-gives-one-token-its-odds -->
+
 ### 6.3 CRF partition function and NLL loss (log-space)
 
 ```python

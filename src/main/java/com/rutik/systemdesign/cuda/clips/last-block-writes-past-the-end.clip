@@ -1,0 +1,83 @@
+# CUDA: 10 items, 12 threads. Where do the 2 extra ones write?
+writer cuda-z3
+page cuda/debugging_correctness_and_numerics/debugging_correctness_and_numerics.md
+stage 3.6 3.9 100
+example 0 1 2 3 4 5 6 7 8 9 10 11 12 an example of 10 items in blocks of 4 threads
+t1 cells 1.18,1.25 blue "0 1 2 3" side=25 tall=28 "block 1"
+t2 cells 2.3,1.25 orange hidden "4 5 6 7" side=25 tall=28 "block 2"
+t3 cells 3.42,1.25 purple hidden "8 9 10 11" side=25 tall=28 "block 3"
+a cells 2.02,2.7 grey "_ _ _ _ _ _ _ _ _ _" side=25 tall=30
+x cells 3.74,2.7 grey "_ _" side=25 tall=30
+xl text 3.71,3.08 "not yours"
+al text 2.03,3.08 "your array: 10 items"
+n text 2.3,3.5 ""
+r text 2.3,3.85 ""
+s text 2.3,4.2 ""
+
+> Threads come in whole blocks. 10 items in blocks of 4 need 3 blocks: 12 threads.
+quote int blocks = (n + threads - 1) / threads;
+math 3 * 4 = 12
+show t2+t3
+set n "3 blocks x 4 = 12 threads, 10 items"
+
+> Blocks 1 and 2 each write 4 items of the array.
+quote data[idx] *= k;
+send t1[0] a[0] "" blue
+send t1[1] a[1] "" blue
+send t1[2] a[2] "" blue
+send t1[3] a[3] "" blue
+send t2[0] a[4] "" orange
+send t2[1] a[5] "" orange
+send t2[2] a[6] "" orange
+send t2[3] a[7] "" orange
+then paint a[0..3] blue
+paint a[4..7] orange
+
+> Block 3 has 4 threads but only 2 items. Threads 10 and 11 write anyway.
+quote NO bounds check -- idx can exceed n-1
+send t3[0] a[8] "" purple
+send t3[1] a[9] "" purple
+send t3[2] x[0] "" red
+send t3[3] x[1] "" red
+then paint a[8..9] purple
+paint x[0..1] red
+set n "2 writes landed past the end"
+expect 2 x red
+
+> Often no error. Memory that is not yours changed, and it may hold another array.
+quote often reports cudaSuccess anyway
+set r "no error; it may hold another array"
+
+> Start again with a check before the write: is my number smaller than n, 10?
+quote guard: only valid indices touch memory
+paint a[0..9] grey
+paint x[0..1] grey
+set r ""
+set n "if (idx < 10)"
+
+> Threads 0 to 9 pass and write. Threads 10 and 11 fail the check and do nothing.
+quote if (idx < n) {
+send t1[0] a[0] "" blue
+send t1[1] a[1] "" blue
+send t1[2] a[2] "" blue
+send t1[3] a[3] "" blue
+send t2[0] a[4] "" orange
+send t2[1] a[5] "" orange
+send t2[2] a[6] "" orange
+send t2[3] a[7] "" orange
+send t3[0] a[8] "" purple
+send t3[1] a[9] "" purple
+paint t3[2..3] grey
+then paint a[0..3] blue
+paint a[4..7] orange
+paint a[8..9] purple
+set n "10 writes, the other 2 stopped"
+
+> Without the check, 1,000,000 items in blocks of 256 write 768 bytes too far.
+quote overshoot = 192 threads with idx >= n
+example 1000000 256 the array length and block size of the worked numbers on the page
+math 3907 * 256 = 1000192
+math 1000192 - 1000000 = 192
+math 192 * 4 = 768
+set r "n = 1,000,000: 3,907 blocks of 256"
+set s "without the check: 768 bytes past the end"

@@ -545,6 +545,8 @@ if __name__ == "__main__":
 In a $1,000 week the forced migration goes first, seven feature runs follow, and two wait rather
 than eat into the $150 reserve. A held release shows "held: budget" in its status, not a stall.
 
+<!-- clip forced-migration-jumps-the-budget-queue -->
+
 **Judge mix.** 80% of rubric checks are yes/no or label checks (format, policy, groundedness
 label) that a decision-model judge answers from input tokens alone, at $3.60 per 9,000 checks.
 The other 20% need a written rationale for the reviewer and stay on a generative judge. The
@@ -878,6 +880,8 @@ old rubric. Three good releases were rejected (each candidate looked about 3 poi
 it was), and two engineers spent a week tuning prompts against a phantom regression. Fix: §4.3
 cache key with judge and scorer version; a judge change schedules a rebaseline.
 
+<!-- clip old-champion-scores-meet-a-new-judge -->
+
 **Flat 20% shadow on the largest feature.** The first shadow allocator mirrored 20% for 48 h by
 default. On a 3M-a-day feature that is 1.2 million mirrored requests, $14,400, to answer a
 question the rounded 0.9% share answers with 54,000 requests for $648. The ten shadows a week on the four largest features
@@ -896,6 +900,8 @@ passed. It had served 600 requests; a doubling of a 0.5% error rate needs about 
 `z = 4`. The release reached 100% and the error rate doubled for every user for 2 days. Fix: the
 planner computes the canary duration from `requests_to_detect` (§4.5) and the feature's traffic,
 and small features get a larger canary share or a longer minimum.
+
+<!-- clip canary-passes-because-it-saw-too-little -->
 
 **Knight Capital, August 1, 2012 (public).** According to the SEC's order, a technician did not
 copy new code to one of eight servers, and the new code repurposed a flag that had activated the

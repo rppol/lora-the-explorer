@@ -1095,6 +1095,8 @@ fused_bias_activation<<<grid, 256, kTileBytes>>>(out, in, bias, n);
 // 12.3% -> 24.5%, and going further now means cutting registers, not shared memory.
 ```
 
+<!-- clip lifting-one-ceiling-hands-the-limit-to-the-next -->
+
 **What the formula is telling you.** "Two ceilings were computed from the same launch, one
 said 25% and one said 12.5%, and the kernel got the smaller one." The team read the
 register ceiling, found nothing alarming, and stopped — but the `min()` from §6 never

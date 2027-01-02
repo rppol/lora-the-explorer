@@ -1,0 +1,92 @@
+# Vulkan: a command buffer waits for its fence
+writer cuda-z6
+page cuda/vulkan_compute_fundamentals/vulkan_compute_fundamentals.md
+stage 3.6 4.1 100
+example 1 2 3 the frame numbers
+h text 2.3,0.65 "one command buffer"
+A cells 2.15,1.4 grey "_ _ _ _" side=32 tall=30
+B cells 2.15,2.5 grey hidden "_ _ _ _" side=32 tall=30
+C value 0.75,1.4 blue "CPU"
+G value 3.6,1.4 purple "GPU"
+a text 2.15,1.85 ""
+b text 2.15,2.95 ""
+s text 2.3,3.5 ""
+r text 2.3,3.85 ""
+
+> The CPU records the commands for frame 1 into a buffer and submits it.
+quote Re-recording `cmd` for frame N+1 while frame N's submit is still running
+set A[0] "f1"
+set A[1] "f1"
+set A[2] "f1"
+set A[3] "f1"
+paint A blue
+then send G A "run" purple
+then set a "the GPU reads it"
+
+> The GPU is still reading it, and the CPU records frame 2 over it: undefined.
+quote is undefined behavior
+set A[2] "f2"
+set A[3] "f2"
+paint A[2..3] red
+set s "a half old, half new list of commands"
+expect 2 A red
+
+> Start again with two buffers in a ring. Each one has its own fence.
+quote two or three command buffers in a ring, each guarded by its own fence
+set h "two command buffers"
+set s ""
+set a "fence A: not signalled"
+set A[0] ""
+set A[1] ""
+set A[2] ""
+set A[3] ""
+paint A grey
+show B
+set b "fence B: not signalled"
+
+> The CPU records frame 1 into A and submits it. The GPU starts on A.
+quote each guarded by its own fence or timeline value
+set A[0] "f1"
+set A[1] "f1"
+set A[2] "f1"
+set A[3] "f1"
+paint A blue
+then send G A "run" purple
+then paint A purple
+
+> While the GPU runs A, the CPU is not idle: it records frame 2 into B.
+quote double-buffering CUDA streams
+move C 0.75,2.5
+then set B[0] "f2"
+set B[1] "f2"
+set B[2] "f2"
+set B[3] "f2"
+paint B blue
+expect 4 B blue
+
+> For frame 3 the CPU wants A again, but fence A is not signalled: it waits.
+quote each guarded by its own fence
+move C 0.75,1.4
+then paint C gold
+set s "gold: the CPU waits for fence A"
+
+> The GPU finishes A, signals fence A, and goes on to buffer B.
+quote each guarded by its own fence
+set a "fence A: signalled"
+paint A green
+paint C blue
+set s ""
+then move G 3.6,2.5
+then send G B "run" purple
+then paint B purple
+
+> Now the CPU may record frame 3 into A, while the GPU runs B.
+quote The fix is two or three command buffers in a ring
+set a "fence A: reset"
+then set A[0] "f3"
+set A[1] "f3"
+set A[2] "f3"
+set A[3] "f3"
+paint A blue
+set r "reuse a buffer only after its fence"
+expect 4 A blue

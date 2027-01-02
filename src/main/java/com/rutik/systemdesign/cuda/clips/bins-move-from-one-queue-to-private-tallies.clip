@@ -1,0 +1,118 @@
+# GPU histogram: count in the block first, then add the sums
+writer cuda-z5
+page cuda/parallel_patterns_reduction_scan_histogram/parallel_patterns_reduction_scan_histogram.md
+stage 3.6 4.45 100
+example 0 1 2 3 4 8 threads, bins and counts drawn small
+example 1080 a 1080p frame of the page
+a text 1.6,0.65 "shared bin A"
+b text 3.0,0.65 "shared bin B"
+GA value 1.6,1.0 teal "total 0"
+GB value 3.0,1.0 teal "total 0"
+t0 dot 1.6,2.6 blue "A"
+t1 dot 3.0,2.6 blue "B"
+t2 dot 1.6,2.95 blue "A"
+t3 dot 3.0,2.95 blue "B"
+t4 dot 1.6,3.3 orange "A"
+t5 dot 3.0,3.3 orange "B"
+t6 dot 1.6,3.65 orange "A"
+t7 dot 3.0,3.65 orange "B"
+PA value 0.95,2.3 blue hidden "A: 0"
+PB value 1.75,2.3 blue hidden "B: 0"
+QA value 2.85,2.3 orange hidden "A: 0"
+QB value 3.65,2.3 orange hidden "B: 0"
+u0 dot 0.95,3.0 blue hidden "A"
+u1 dot 1.75,3.0 blue hidden "B"
+u2 dot 0.95,3.3 blue hidden "A"
+u3 dot 1.75,3.3 blue hidden "B"
+u4 dot 2.85,3.0 orange hidden "A"
+u5 dot 3.65,3.0 orange hidden "B"
+u6 dot 2.85,3.3 orange hidden "A"
+u7 dot 3.65,3.3 orange hidden "B"
+k text 1.35,3.95 "blue: block 1"
+m text 3.25,3.95 "orange: block 2"
+s text 2.3,4.25 ""
+r text 2.3,4.5 ""
+
+> 8 threads, one pixel each, want to add 1 to a bin. All share the same 2 bins.
+quote every thread contends directly on 256 global-memory counters
+math 4 + 4 = 8
+expect 8 t0+t1+t2+t3+t4+t5+t6+t7
+
+> At one bin the adds happen one at a time, so the threads stand in line.
+quote Instead of every thread in the grid queueing at the same 256
+move t0 1.6,1.4
+then move t1 3.0,1.4
+then move t2 1.6,1.75
+then move t3 3.0,1.75
+then move t4 1.6,2.1
+then move t5 3.0,2.1
+then move t6 1.6,2.45
+then move t7 3.0,2.45
+
+> Each waits its turn: 8 threads make 8 adds to the shared bins.
+quote global atomics issued      = n
+hide t0+t1
+set GA "total 1"
+set GB "total 1"
+then hide t2+t3
+set GA "total 2"
+set GB "total 2"
+then hide t4+t5
+set GA "total 3"
+set GB "total 3"
+then hide t6+t7
+set GA "total 4"
+set GB "total 4"
+then set s "one shared queue per bin: 8 shared adds"
+
+> Start again. Each block now gets bins of its own in fast on-chip memory.
+quote per-block shared-memory sub-histogram
+set GA "total 0"
+set GB "total 0"
+set s ""
+show PA+PB+QA+QB
+show u0+u1+u2+u3+u4+u5+u6+u7
+
+> The threads count in their own block. The two blocks work at the same time.
+quote each block tallies privately and then posts one summary line per bin
+move u0 0.95,2.6
+move u1 1.75,2.6
+move u4 2.85,2.6
+move u5 3.65,2.6
+then hide u0+u1+u4+u5
+set PA "A: 1"
+set PB "B: 1"
+set QA "A: 1"
+set QB "B: 1"
+then move u2 0.95,2.6
+move u3 1.75,2.6
+move u6 2.85,2.6
+move u7 3.65,2.6
+then hide u2+u3+u6+u7
+set PA "A: 2"
+set PB "B: 2"
+set QA "A: 2"
+set QB "B: 2"
+
+> Then each block adds one sum per bin to the shared bins: 4 adds, not 8.
+quote 256 merges/block, not n
+math 2 * 2 = 4
+link PA GA
+link PB GB
+link QA GA
+link QB GB
+then send PA GA blue
+then set GA "total 2"
+then send PB GB blue
+then set GB "total 2"
+then send QA GA orange
+then set GA "total 4"
+then send QB GB orange
+then set GB "total 4"
+set s "drawn: 4 shared adds in place of 8"
+
+> On a 1080p frame: 262,144 shared adds in place of 2,073,600, about 7.91x fewer.
+quote global atomics (merge)     = 1,024 blocks x 256   =   262,144
+quote global-atomic traffic cut  = 2,073,600 / 262,144 = 7.91x fewer
+math 1024 * 256 = 262144
+set r "1080p: 262,144 in place of 2,073,600"

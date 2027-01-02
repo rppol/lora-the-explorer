@@ -327,6 +327,8 @@ print(merge_intervals_broken(intervals))
 
 The problem: when input is `[[3,5],[1,2],[2,4]]`, the algorithm starts with `[3,5]` as the running interval. It then sees `[1,2]`, and the check `curr[0] <= last[1]` passes (1 <= 5), so it "merges" by extending `last[1]` to `max(5, 2) = 5` — the running interval is still `[3,5]`. Then `[2,4]`: 2 <= 5, extend to `max(5, 4) = 5`. Output `[[3,5]]`, which has lost the range 1..3 entirely. The scan only ever pushes the *end* rightwards; it has no way to pull the start leftwards, and sorting is what guarantees it never has to.
 
+<!-- clip unsorted-list-loses-a-stretch -->
+
 A second failure mode, where the output has the wrong *number* of intervals rather than the wrong bounds: `[[1,2],[5,7],[3,4]]`. Without sorting:
 - Start with `[1,2]`.
 - `[5,7]`: 5 > 2, no overlap, append. Result so far: `[[1,2],[5,7]]`.

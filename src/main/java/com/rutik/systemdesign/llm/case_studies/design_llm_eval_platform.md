@@ -998,6 +998,8 @@ An NLP team prompt-engineered against their LLM-judge rubric over 6 weeks. Judge
 
 A RAG system's golden dataset was created from a Q1 knowledge base version. By Q3, the KB had been updated with 2024 regulatory changes — but "expected" answers still referenced pre-2024 regulations. The model's correct citations of updated regulations showed as a 22% eval regression. Engineering spent 3 weeks diagnosing what they thought was a real regression, wasting 6 engineering weeks and delaying a major release. Fix: `DatasetDriftDetector` monthly; human review of examples where candidate and "expected" diverge before declaring regression; dataset expiry warnings in CI gate output.
 
+<!-- clip new-facts-score-as-a-regression -->
+
 **Eval Cost Explosion After Sampling Rate Misconfiguration (YC startup, 2024)**
 
 A 4-engineer team set `online_eval_sampling_rate = 1.0` during development. After a Product Hunt launch, LLM calls grew from 4,000/day to 360,000/day. At $0.01/eval (flagship judge), eval costs hit $3,600/day — roughly 3x total inference cost — which is $108,000 in a 30-day month. The startup nearly ran out of runway due to eval costs alone. Fix: platform default of 2% max sampling; a mini-tier default judge (85% cost reduction); hard cap of $100/hour per project with immediate alert.

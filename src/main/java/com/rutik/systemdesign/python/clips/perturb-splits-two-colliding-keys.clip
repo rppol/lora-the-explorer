@@ -1,0 +1,68 @@
+# Two keys want the same dict slot. How do they find other ways?
+writer python-z3
+page python/collections_and_data_structures/collections_and_data_structures.md
+example 3 35 67 three keys with the same low bits, an int is its own hash
+example 0 1 2 3 4 5 6 7 the slot numbers of a table of 8
+math 3 * 5 + 1 + 1 = 17
+math 3 * 5 + 1 + 2 = 18
+math 3 * 5 + 1 = 16
+example 1 2 3 35 67 the slots and high bits of the two keys
+example 8 the size of the table
+stage 3.6 36 10
+N cells 2.3,17 grey "0 1 2 3 4 5 6 7" side=38 tall=18 below "slot number"
+T cells 2.3,13 grey "_ _ _ _ _ _ _ _" side=38 tall=30
+k3 value T[3] blue "3"
+k35 value 2.3,3 orange hidden "35"
+k67 value 2.3,3 purple hidden "67"
+h text 2.3,25 ""
+o text 2.3,29 ""
+o2 text 2.3,33 ""
+
+> A table has 8 slots. Key 3 sits in slot 3, its value mod 8.
+quote next_slot = (5 * slot + 1 + perturb) % size
+set h "first slot of a key: key mod 8"
+
+> Key 35 comes. 35 mod 8 is 3 too, and that slot is taken.
+quote two keys that agree on the low bits
+show k35
+then move k35 2.09,8
+then set o "35 mod 8 = 3: taken"
+
+> Without perturb, the next slot is 5 x slot + 1. That gives slot 0.
+quote next_slot = (5 * slot + 1 + perturb) % size
+move k35 0.83,8
+then move k35 T[0]
+then set o "(5 x 3 + 1) mod 8 = 0"
+
+> Key 67 hits slot 3, goes to 0, then to 1. All such keys walk one path.
+quote the perturbation bounds how *correlated* two colliding keys' probe runs are
+show k67
+then move k67 2.09,8
+then move k67 0.83,8
+then move k67 T[1]
+set o "without perturb: 3, then 0, then 1"
+
+> Start again with perturb: the high bits, hash >> 5, are added to the sum.
+quote mixing high bits of the hash into the probe
+hide k35+k67
+set o ""
+set h "next = 5 x slot + 1 + (key >> 5), mod 8"
+then move k35 2.3,3
+move k67 2.3,3
+
+> Key 35: 35 >> 5 is 1. Slot 3 is taken, so it goes to slot 1.
+quote two keys that agree on the low bits
+show k35
+then move k35 2.09,8
+then move k35 1.25,8
+then move k35 T[1]
+set o "35: (5 x 3 + 1 + 1) mod 8 = 1"
+
+> Key 67: 67 >> 5 is 2. From slot 3 it goes to slot 2: its own way.
+quote still diverge immediately
+show k67
+then move k67 2.09,8
+then move k67 1.67,8
+then move k67 T[2]
+set o2 "67: (5 x 3 + 1 + 2) mod 8 = 2"
+set h "same low bits, but each key gets its own path"

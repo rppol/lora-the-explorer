@@ -1,0 +1,103 @@
+# How do three marks find the next ugly number?
+writer cs_fundamentals-z8
+page cs_fundamentals/dsa_patterns/k_way_merge.md
+stage 36 23 10
+example 1..10 the numbers of the row and the offers of the three marks
+math 1 * 2 = 2
+math 1 * 3 = 3
+math 1 * 5 = 5
+math 2 * 2 = 4
+math 2 * 3 = 6
+math 3 * 2 = 6
+math 2 * 5 = 10
+math 4 * 2 = 8
+math 3 * 3 = 9
+a cells 16,3.2 blue "1 _ _ _ _ _" side=34 tall=28
+m2 cells 6.5,9.4 orange hidden "x2" side=30 tall=22
+m3 cells 6.5,12.6 purple hidden "x3" side=30 tall=22
+m5 cells 6.5,15.8 teal hidden "x5" side=30 tall=22
+h text 31.8,6.6 "offers"
+o2 cells 31.8,9.4 orange hidden "2" side=34 tall=22
+o3 cells 31.8,12.6 purple hidden "3" side=34 tall=22
+o5 cells 31.8,15.8 teal hidden "5" side=34 tall=22
+f1 cells 31.8,9.4 green hidden "2" side=30 tall=24
+f2 cells 31.8,12.6 green hidden "3" side=30 tall=24
+f3 cells 31.8,9.4 green hidden "4" side=30 tall=24
+f4 cells 31.8,15.8 green hidden "5" side=30 tall=24
+f5 cells 31.8,9.4 green hidden "6" side=30 tall=24
+l1 text 1.2,19 left ""
+l2 text 1.2,21.4 left ""
+
+> Ugly numbers have no prime factor but 2, 3 and 5. The row starts with 1.
+quote growing `result` array
+quote There is no input array
+math 6 * 1 = 6
+expect 1 a blue "1"
+
+> Three marks stand on the 1. Each offers its number times 2, 3 or 5.
+quote Maintain three pointers `p2, p3, p5`
+then show m2+m3+m5
+then show o2
+show o3
+show o5
+set l1 "each mark: the number above it, times its factor"
+
+> The smallest offer is 2. It joins the row, and the x2 mark moves one on.
+quote the next ugly number is `min(result[p2]*2, result[p3]*3, result[p5]*5)`
+quote Whichever pointer(s) produced that minimum advance by one.
+set l1 ""
+show f1
+then move f1 a[1]
+then set a[1] "2"
+hide f1
+then move m2 10.3,9.4
+set o2[0] "4"
+
+> Offers 4, 3 and 5. The 3 is smallest: it joins, and the x3 mark moves.
+quote Whichever pointer(s) produced that minimum advance by one.
+show f2
+then move f2 a[2]
+then set a[2] "3"
+hide f2
+then move m3 10.3,12.6
+set o3[0] "6"
+
+> Offers 4, 6 and 5: the 4 joins. The x2 mark moves on to the 3 and offers 6.
+quote the next ugly number is `min(result[p2]*2, result[p3]*3, result[p5]*5)`
+show f3
+then move f3 a[3]
+then set a[3] "4"
+hide f3
+then move m2 14.1,9.4
+set o2[0] "6"
+
+> Offers 6, 6 and 5: the 5 joins, and the x5 mark moves to the 2.
+quote a k=3 merge with no pre-built input
+show f4
+then move f4 a[4]
+then set a[4] "5"
+hide f4
+then move m5 10.3,15.8
+set o5[0] "10"
+
+> Two marks offer 6. It joins once, and both move, so 6 is not added twice.
+quote Whichever pointer(s) produced that minimum advance by one.
+paint o2 gold
+paint o3 gold
+show f5
+then move f5 a[5]
+then set a[5] "6"
+hide f5
+then move m2 17.9,9.4
+move m3 14.1,12.6
+set o2[0] "8"
+set o3[0] "9"
+paint o2 orange
+paint o3 purple
+
+> 1 to 6 in order, and no number was tested and thrown away.
+quote each stream's "next element" is computed lazily
+paint a[0..5] green
+set l1 "the row feeds itself: 3 marks, 3 offers"
+set l2 "each new number costs one smallest of three"
+expect 6 a green

@@ -1,0 +1,78 @@
+# MoE: what does one popular expert cost?
+writer cuda-z2
+page cuda/case_studies/optimize_moe_expert_parallel_dispatch.md
+stage 3.6 4.8 100
+example 1 2 3 4 GPUs drawn and units of work
+math 1 + 1.5 = 2.5
+math 3 / 2 = 1.5
+a value 0.8,0.8 blue "GPU 1"
+b value 0.8,1.55 blue "GPU 2"
+c value 0.8,2.3 blue "GPU 3"
+d value 0.8,3.05 blue "GPU 4"
+u bar 2.7,0.8 blue w=130 0 "" ""
+v bar 2.7,1.55 orange w=130 0 "" ""
+x bar 2.7,2.3 blue w=130 0 "" ""
+y bar 2.7,3.05 blue w=130 0 "" ""
+x2 bar 2.808,2.3 orange hidden w=65 0 "" ""
+g cells 2.3,3.8 grey "closed" side=90 tall=30 below "exchange: needs all 4 GPUs"
+l text 2.3,4.35 "short bar: 1 unit. gold: waits. orange: expert 2"
+r text 2.3,4.6 ""
+
+> Each GPU hosts one expert. With equal load all 4 finish together and exchange.
+quote the layer ends with a collective
+fill u 1/3
+fill v 1/3
+fill x 1/3
+fill y 1/3
+then set g[0] "open"
+paint g green
+
+> Next layer: expert 2 gets 3x the tokens. GPUs 1, 3 and 4 finish and wait.
+quote one expert gets 3x the tokens
+set g[0] "closed"
+paint g grey
+fill u 0
+fill v 0
+fill x 0
+fill y 0
+then fill u 1/3
+fill x 1/3
+fill y 1/3
+fill v 1/3
+then paint a+c+d gold
+then fill v 1
+then set v "3 units"
+
+> Only when GPU 2 is done does the exchange start. The slowest sets the time.
+quote The step time is set by the slowest
+set g[0] "open"
+paint g green
+paint a+c+d blue
+then set r "step time: 3 units, set by GPU 2"
+
+> One fix: a copy of expert 2 on GPU 3. The two share its tokens.
+quote replicating hot experts across ranks
+set g[0] "closed"
+paint g grey
+set r ""
+fill u 0
+fill v 0
+fill x 0
+fill y 0
+then set v ""
+then show x2
+then fill u 1/3
+fill y 1/3
+fill v 1/2
+fill x 1/3
+fill x2 1
+then set v "1.5"
+set x "2.5"
+
+> The slowest GPU now needs 2.5 units, not 3. The others wait less.
+quote replicating hot experts across ranks
+paint a+b+d gold
+then set g[0] "open"
+paint g green
+paint a+b+d blue
+set r "step time: 2.5 units. before: 3"

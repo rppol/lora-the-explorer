@@ -908,6 +908,8 @@ vkCmdDispatch(cmd, rows, 1, 1);
 
 The production pattern: the bug passes every test on a small input, where dispatch A finishes before B is scheduled, and corrupts a fraction of rows at full size, where the two dispatches overlap. The validation layer's synchronization validation (enable it in `vkconfig`) reports this hazard as a read-after-write on the buffer; run it in CI.
 
+<!-- clip small-input-hides-the-missing-barrier -->
+
 ### 10.2 `barrier()` used for storage-buffer communication
 
 **BROKEN**: invocation 0 writes a per-workgroup scale into an SSBO and the rest read it after `barrier()`.
@@ -988,6 +990,8 @@ VK_CHECK(vkInvalidateMappedMemoryRanges(dev, 1, &r));
 float v = static_cast<float*>(mapped)[0];
 ```
 
+<!-- clip fence-passes-but-the-cpu-reads-old-bytes -->
+
 ### 10.5 Limits copied from the developer's GPU
 
 A tile sized for the RTX 4090's 48 KB of shared memory fails `vkCreateComputePipelines` on the AMD Windows driver (32 KB) and on Apple Silicon under KosmicKrisp (32 KB). A 2 GiB weight allocation succeeds on the RTX 4090 and fails on the Adreno phone (1 GiB `maxMemoryAllocationSize`). A 200 MiB storage-buffer binding works everywhere except the phone (128 MiB `maxStorageBufferRange`). The production pattern: one developer machine, one vendor, a "Vulkan is portable" assumption, and the first bug report arrives from the device class nobody tested. Keep a CI matrix with at least one device at or near the spec minimums, or test against a Vulkan profile that encodes them.
@@ -995,6 +999,8 @@ A tile sized for the RTX 4090's 48 KB of shared memory fails `vkCreateComputePip
 ### 10.6 Re-recording a command buffer that is still pending
 
 Re-recording `cmd` for frame N+1 while frame N's submit is still running is undefined behavior; on some drivers it works, on others it corrupts the in-flight commands. The fix is two or three command buffers in a ring, each guarded by its own fence or timeline value, which is the same idea as double-buffering CUDA streams.
+
+<!-- clip ring-slot-waits-for-its-fence -->
 
 ### 10.7 Raw timestamp ticks reported as nanoseconds
 

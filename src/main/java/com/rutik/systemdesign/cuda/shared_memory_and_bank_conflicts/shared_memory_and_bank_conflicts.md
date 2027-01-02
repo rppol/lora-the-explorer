@@ -234,6 +234,8 @@ Result: 32 threads, 1 bank -> a 32-way conflict. The hardware serializes the sin
         transaction: ~32x the cycles for that one line of code.
 ```
 
+<!-- clip thirty-two-lanes-queue-at-one-bank-until-the-stride-turns-odd -->
+
 ### Bank-conflict grid — padded `tile[32][33]`, same column access, conflict-free
 
 Adding one unused column changes the row stride from 32 to 33. Since `33 mod 32 = 1`, the
@@ -729,6 +731,8 @@ at shared-memory-class latency, never touching L2 or HBM at all. This is what le
 2-block cluster cooperate on a logical tile up to roughly double one block's 228 KB Hopper
 ceiling — the same class of problem padding solves for one block's bank layout, one level up
 the memory hierarchy.
+
+<!-- clip peer-tile-is-read-between-two-cluster-syncs -->
 
 **The constraint list** — every one of these is a correctness requirement, not a tuning
 knob:

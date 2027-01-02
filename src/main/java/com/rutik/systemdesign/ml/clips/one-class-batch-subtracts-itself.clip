@@ -1,0 +1,89 @@
+# BatchNorm left in train mode erases the class
+writer ml-z11
+page ml/meta_learning_and_few_shot/meta_learning_and_few_shot.md
+stage 36 34 10
+example 5 the photos of one class that are drawn
+h text 1.1,1.4 left "each dot: one photo as the network sees it"
+z text 13,22.4 "centre"
+l0 dot 28,16 blue hidden
+l1 dot 30,18 blue hidden
+l2 dot 26,18 blue hidden
+l3 dot 28,20 blue hidden
+l4 dot 28,18 blue hidden
+b0 dot 12.6,5 orange hidden
+b1 dot 15.4,5 orange hidden
+b2 dot 12.6,7.8 orange hidden
+b3 dot 15.4,7.8 orange hidden
+b4 dot 14,6.4 orange hidden
+nl text 28,23 ""
+nb text 23,6.4 ""
+n dot 3,28 green hidden
+r text 1.1,28.5 left ""
+r2 text 1.1,31 left ""
+r3 text 1.1,33.4 left ""
+
+> A new class gets its place from the mean of 5 photos: here lamps and bags.
+quote a support batch of five images of one micro-category
+show l0+l1+l2+l3+l4+b0+b1+b2+b3+b4
+set nl "5 lamps"
+set nb "5 bags"
+
+> But the network is in train mode: a layer subtracts the mean of the batch.
+quote In train mode a Conv-4 or ResNet-12 BatchNorm layer normalises with the batch statistics
+set r "train mode: minus the mean of THIS batch"
+
+> The 5 lamps go in. Their mean is "lamp". Subtract it: they slide to the centre.
+quote has, by construction, that category's mean
+set nl ""
+move l0 14,16
+move l1 16,18
+move l2 12,18
+move l3 14,20
+move l4 14,18
+
+> The 5 bags go in. Their mean is "bag", and they slide to the same centre.
+quote subtracting it pushes every new prototype toward the same point
+set nb ""
+move b0 12.6,16.6
+move b1 15.4,16.6
+move b2 12.6,19.4
+move b3 15.4,19.4
+move b4 15,18
+
+> A new photo cannot be given to one class, and no error appears.
+quote nearest-prototype routing degrades toward chance without any error
+show n
+then move n 18.6,18
+set r2 "lamp or bag? Both sit at the centre. No error."
+
+> Start again in eval mode: one mean, learned earlier, is taken from every photo.
+quote BatchNorm uses the running statistics learned in meta-training
+hide n
+set r "eval mode: minus one fixed mean"
+set r2 ""
+move l0 28,16
+move l1 30,18
+move l2 26,18
+move l3 28,20
+move l4 28,18
+move b0 12.6,5
+move b1 15.4,5
+move b2 12.6,7.8
+move b3 15.4,7.8
+move b4 14,6.4
+
+> All photos shift by the same amount, so lamps and bags stay apart.
+quote BatchNorm uses the running statistics learned in meta-training
+move l0 25,18
+move l1 27,20
+move l2 23,20
+move l3 25,22
+move l4 25,20
+move b0 9.6,7
+move b1 12.4,7
+move b2 9.6,9.8
+move b3 12.4,9.8
+move b4 11,8.4
+then set nl "lamps"
+set nb "bags"
+set r3 "train mode: both classes landed on one spot"

@@ -1,0 +1,73 @@
+# GPU: why does the last add step need a loop on a narrow chip?
+writer cuda-z3
+page cuda/cross_vendor_gpu_concept_map/cross_vendor_gpu_concept_map.md
+stage 3.6 3.9 100
+example 0 1 2 3 4 16 the row layout, the start total and each thread holding the value 1
+h text 2.3,0.72 "256 threads, each one holds a 1"
+P cells 2.3,1.35 blue "32 32 32 32 32 32 32 32" side=38 tall=28 "part sums, one for each group"
+W0 cells 2.3,1.25 blue hidden "16 16 16 16 16 16 16 16" side=36 tall=24
+W1 cells 2.3,1.6 blue hidden "16 16 16 16 16 16 16 16" side=36 tall=24
+wl text 2.3,0.98 hidden "each box: 4 part sums of 4, so 16"
+G cells 2.3,2.85 grey "_" side=200 tall=34
+g text 2.3,3.22 "last step: one group of 32 threads"
+tot text 2.3,3.6 "total: 0"
+lg text 2.3,3.95 "blue: not added yet, gold: added"
+r text 2.3,4.22 ""
+
+> Threads work in groups. With width 32, each of 8 groups adds its own values.
+quote group size / width` partials always fit in one bundle: 256 / 32 = 8
+math 256 / 32 = 8
+expect 8 P blue "32"
+
+> One group of 32 has room for all 8 part sums. It adds them at once: 256.
+quote CUDA, HIP and MSL can let the first bundle reduce the partials
+math 8 * 32 = 256
+send P[0..7] G "" gold
+then paint P[0..7] gold
+set G[0] "256"
+paint G[0] green
+set tot "total: 256, right"
+
+> Start again. In Vulkan the width is not fixed. With width 4 there are 64 sums.
+quote With a 4-wide subgroup the same workgroup produces 64 partials
+math 256 / 4 = 64
+math 4 * 4 = 16
+math 16 * 4 = 64
+hide P
+show W0+W1+wl
+set G[0] ""
+paint G[0] grey
+set g "last step: one group of 4 threads"
+set tot "total: 0"
+
+> The same last step takes only one box, 4 sums. 60 are left: total 16.
+quote which do not fit in one 4-wide subgroup
+math 64 - 4 = 60
+send W1[3] G "" gold
+then paint W1[3] gold
+set G[0] "16"
+paint G[0] red
+set tot "total: 16, too small"
+set r "60 part sums were not read"
+expect 1 W1 gold "16"
+
+> Do the last step again: one thread walks over all 64 sums in a loop.
+quote The single-thread loop (or a second tree level) is correct for every legal subgroup size.
+paint W1[3] blue
+set G[0] ""
+paint G[0] grey
+set tot "total: 0"
+set r ""
+set g "last step: 1 thread, in a loop"
+math 8 * 16 = 128
+then paint W0[0..7] gold
+set tot "total: 128"
+then paint W1[0..7] gold
+set tot "total: 256"
+then set G[0] "256"
+paint G[0] green
+set tot "total: 256, right"
+
+> A loop reads every part sum, so the total is right at each group width.
+quote correct for every legal subgroup size
+set r "width 4: one loop adds all 64 part sums"

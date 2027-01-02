@@ -1,0 +1,88 @@
+# Why did keyword search take over after a model change?
+writer mlops-z4
+page mlops/case_studies/design_an_embedding_model_migration.md
+example 20 90 10 30 55 60 68 80 scores of the three hits in this drawing
+example 1 2 3 places in a ranked list
+example 61 62 63 place plus the constant 60 of rank fusion
+example 0 1 the two ends of the score scale
+example 0.51 the score 0.506 rounded
+stage 3.6 4.5 100
+h text 2.3,0.65 "meaning score, 0 to 1"
+ax cells 2.3,1.4 grey "_" side=280 tall=6
+A dot 3.42,1.1 green "R"
+B dot 1.74,1.1 orange "W"
+C dot 2.58,1.1 grey "x"
+k text 2.3,1.75 "R right hit, W same words, x other"
+f text 2.3,2.05 "total = 0.7 meaning + 0.3 words"
+a bar 2.5,2.4 green w=150 0 "R" ""
+b bar 2.5,2.75 orange w=150 0 "W" ""
+c bar 2.5,3.1 grey w=150 0 "x" ""
+s text 2.3,3.7 ""
+s2 text 2.3,4.1 ""
+
+> Each hit has a meaning score and a word score. Meaning weighs 0.7.
+quote Hybrid search combined `0.7 x cosine + 0.3 x bm25_norm`.
+set s "word scores: R 0.20, W 0.90, x 0.10"
+
+> The old model spreads meaning from 0.30 to 0.90. The right hit wins.
+quote versus 0.30 to 0.90
+math 0.7 * 0.90 + 0.3 * 0.20 = 0.69
+math 0.7 * 0.30 + 0.3 * 0.90 = 0.48
+math 0.7 * 0.60 + 0.3 * 0.10 = 0.45
+fill a 0.69
+fill b 0.48
+fill c 0.45
+then set a "0.69"
+set b "0.48"
+set c "0.45"
+
+> A new model gives only 0.55 to 0.80. The dots slide close together.
+quote narrower band (0.55 to 0.80 versus 0.30 to 0.90)
+fill a 0
+fill b 0
+fill c 0
+then set a ""
+set b ""
+set c ""
+move A 3.14,1.1
+move B 2.44,1.1
+move C 2.8,1.1
+
+> Word scores are the same as before. Now W, the wrong meaning, wins.
+quote BM25 decided most rankings
+math 0.7 * 0.80 + 0.3 * 0.20 = 0.62
+math 0.7 * 0.55 + 0.3 * 0.90 = 0.655
+math 0.7 * 0.68 + 0.3 * 0.10 = 0.506
+fill a 0.62
+fill b 0.655
+fill c 0.506
+then set a "0.62"
+set b "0.655"
+set c "0.51"
+then paint B red
+
+> One fix, rank fusion: use only each hit's place in the two lists.
+quote Switching the manifest to RRF removed the
+fill a 0
+fill b 0
+fill c 0
+then set a ""
+set b ""
+set c ""
+paint B orange
+set s "meaning places: R 1st, x 2nd, W 3rd"
+set s2 "word places: W 1st, R 2nd, x 3rd"
+
+> Points are 1 over (60 + place). R is on top again, whatever the spread.
+quote dependence on score scale
+math 1 / 61 + 1 / 62 = 0.0325
+math 1 / 63 + 1 / 61 = 0.0323
+math 1 / 62 + 1 / 63 = 0.032
+fill a 0.9
+fill b 0.89
+fill c 0.88
+then set a "0.0325"
+set b "0.0323"
+set c "0.0320"
+then paint A gold
+set s "weighted sum: W won. By places: R wins"

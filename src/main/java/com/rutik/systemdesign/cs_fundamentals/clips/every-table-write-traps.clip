@@ -1,0 +1,84 @@
+# Shadow page tables: why did each table change stop the virtual machine?
+writer cs_fundamentals-z6
+page cs_fundamentals/virtualization_and_containers_from_first_principles/virtualization_and_containers_from_first_principles.md
+stage 3.6 3.6 100
+example 5 6 42 77 places chosen for this example
+example 8 9 50 two more lines of the guest table and a real place
+example 0 1 2 3 4 page and stop numbers of this example
+gl text 1.4,0.7 "guest table (page: place)"
+g1 cells 1.4,1.1 blue "1:5" side=80 tall=26
+g2 cells 1.4,1.46 blue hidden "2:6" side=80 tall=26
+ml text 3.2,0.7 "hypervisor knows"
+m1 cells 3.2,1.1 orange "5=42" side=80 tall=26
+m2 cells 3.2,1.46 orange "6=77" side=80 tall=26
+g3 cells 1.4,1.82 blue hidden "3:8" side=80 tall=26
+m3 cells 3.2,1.82 orange "8=50" side=80 tall=26
+s3 cells 2.3,3.22 grey hidden "3:50" side=80 tall=26
+sl text 2.3,2.2 "shadow table (page: real place)"
+s1 cells 2.3,2.5 grey hidden "1:42" side=80 tall=26
+s2 cells 2.3,2.86 grey hidden "2:77" side=80 tall=26
+C cpu 2.3,3.6 orange h=30 beside "CPU"
+w cells 1.4,2.3 purple hidden "2:6" side=60 tall=22
+w2 cells 1.4,2.3 purple hidden "4:9" side=80 tall=26
+wf cells 1.4,2.3 purple hidden "3:8" side=60 tall=22
+lock cells 1.4,1.46 red hidden "locked" side=96 tall=30
+r text 2.3,4 ""
+
+> The guest maps page 1 to place 5, and thinks place 5 is real memory.
+quote guest-physical addresses are themselves virtual from the host's point of view
+expect 1 g1 blue
+
+> Place 5 is really place 42. So the hypervisor builds a shadow table.
+quote shadow page tables** (guest-virtual straight to host-physical)
+paint m1[0] gold
+then show s1
+then paint m1[0] orange
+
+> The CPU reads only the shadow table. That is as fast as with no VM.
+quote The real MMU walks a shadow table the hypervisor builds
+send s1 C "1 is at 42"
+
+> The guest tables are write-protected. A new line hits the lock.
+quote the hypervisor marks guest page-table pages read-only and handles a fault on every write
+show lock+w
+then move w 1.4,1.75
+then set r "guest writes 2:6 -> stop"
+
+> The VM exits. The hypervisor writes the guest line and the shadow line.
+quote trapping every guest page-table write to keep them in sync
+hide lock+w
+show g2
+then paint m2[0] gold
+then show s2
+then paint m2[0] orange
+set r "page 2: guest 6, shadow 77. Exits: 1"
+
+> A fork writes very many lines, and each write stops like this one.
+quote Process-heavy guests (builds, forking servers) generated enormous numbers of these traps
+move lock 1.4,1.82
+then show wf+lock
+then move wf 1.4,1.82
+then set r "guest writes 3:8 -> stop"
+then hide wf+lock
+show g3
+then paint m3[0] gold
+then show s3
+then paint m3[0] orange
+set r "page 3: guest 8, shadow 50. Exits: 2, and so on"
+
+> With EPT the CPU reads the guest table and the second table itself.
+quote EPT/NPT moved the composition into the hardware page walker
+hide s1+s2+s3+sl
+set r ""
+then set ml "second table (EPT)"
+then link C g3
+link C m3
+
+> No lock, no shadow copy: a guest write goes straight in, with no exit.
+quote Guest page-table writes no longer trap
+unlink C g3
+unlink C m3
+show w2
+then move w2 1.4,2.18
+then set r "table writes with EPT: 0 exits"
+expect 1 g2 blue

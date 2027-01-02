@@ -228,6 +228,10 @@ def floyd_warshall(n: int, edges: list[tuple[int, int, int]]) -> list[list[float
     return dist
 ```
 
+<!-- clip two-ends-of-one-queue -->
+
+<!-- clip one-more-middle-place-at-a-time -->
+
 ---
 
 ## 4. Annotated Walkthrough
@@ -441,6 +445,8 @@ path is allowed. Two correct approaches: **(1)** Bellman-Ford limited to
 `K + 1` rounds of relaxation (each round = one more allowed edge), or **(2)**
 Dijkstra where the heap state is `(cost, node, stops_used)` and a node can be
 popped multiple times with different `stops_used` values.
+
+<!-- clip one-round-one-more-flight -->
 
 **Path with Maximum Probability** ([LC 1514](https://leetcode.com/problems/path-with-maximum-probability/)):
 "shortest path" becomes "path that **maximizes the product** of edge

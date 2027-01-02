@@ -691,6 +691,8 @@ an address that was not RoCEv2. Collectives worked inside a rack and failed with
 spine. Fix: set `NCCL_IB_GID_INDEX` to the RoCEv2 IPv4 GID shown by `show_gids`, or move to NCCL
 2.32, where the default is `AUTO`.
 
+<!-- clip roce-sent-on-the-lossy-class -->
+
 **Lossless class mismatch.** The switches had PFC on traffic class 3 and the NICs sent RoCE on class
 0. Under load, packets dropped, the transport retried, and all-reduce bandwidth swung between full
 rate and a fraction of it. Fix: align `NCCL_IB_TC` and the NIC's QoS settings with the switch

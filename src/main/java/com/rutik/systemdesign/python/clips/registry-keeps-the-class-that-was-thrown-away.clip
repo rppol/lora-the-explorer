@@ -1,0 +1,50 @@
+# The registry has Handler. Why is it not the Handler you use?
+writer python-z3
+page python/dataclasses_enums_and_data_modeling/dataclasses_enums_and_data_modeling.md
+example 1 2 the first class and the second class
+stage 3.6 49 10
+N value 2.3,4 blue "name: Handler"
+A value 1.15,21 blue hidden "class 1"
+B value 3.4,21 purple hidden "class 2, slots"
+R value 2.3,35 gold "registry['Handler']"
+o text 2.3,42 ""
+o2 text 2.3,46 ""
+
+> Python builds the class Handler. Call it class 1.
+quote class Handler:
+show A
+then link N A "" blue
+
+> The lower decorator, register, runs first. It stores class 1.
+quote runs BEFORE slots is applied
+link R A "stores" gold
+
+> dataclass(slots=True) above it builds a second class, and the name moves.
+quote Returns a New Class
+show B from A
+then unlink N A
+link N B "" purple
+
+> The registry still holds class 1. Your code gets class 2.
+quote the registry holds the un-slotted class
+set o "registry['Handler'] is Handler: False"
+paint A red
+
+> Start again with register on top. dataclass runs first and makes class 2.
+quote put the decorator that registers on top, so that it runs last
+unlink R A
+unlink N B
+hide B
+paint A blue
+set o ""
+then link N A "" blue
+then show B from A
+then unlink N A
+link N B "" purple
+
+> register runs last and stores class 2. Both now point to one class.
+quote print(_registry["Handler2"] is Handler2) # True
+link R B "stores" gold
+then set o "registry['Handler'] is Handler: True"
+set o2 "the decorator that stores goes on top"
+dim A

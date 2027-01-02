@@ -355,6 +355,8 @@ def fine_tune_sbert_with_hard_negatives(
     return model
 ```
 
+<!-- clip keyword-lookalike-is-pushed-away -->
+
 ### 4.5 Incremental Index Updates
 
 ```python

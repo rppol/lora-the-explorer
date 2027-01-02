@@ -1,0 +1,66 @@
+# Coin change: why can taking the biggest coin be wrong?
+writer cs_fundamentals-z7
+page cs_fundamentals/dsa_patterns/greedy.md
+stage 3.6 3 100
+example 1 2 3 4 5 the coins counted
+example 0 7 10 11 12 13 14 the amounts paid so far in this example
+t text 2.3,0.7 "coins: 10, 7, 1. pay 14"
+p bar 2.3,1.4 blue w=250 0 "paid" ""
+pv text 2.3,1.8 "paid 0 of 14"
+c1 cells 1.1,2.4 orange hidden "10" side=40 tall=30
+a1 cells 1.7,2.4 blue hidden "1" side=34 tall=30
+a2 cells 2.2,2.4 blue hidden "1" side=34 tall=30
+a3 cells 2.7,2.4 blue hidden "1" side=34 tall=30
+a4 cells 3.2,2.4 blue hidden "1" side=34 tall=30
+s1 cells 1.1,2.4 green hidden "7" side=40 tall=30
+s2 cells 1.7,2.4 green hidden "7" side=40 tall=30
+r text 2.3,3.1 ""
+
+> Greedy takes the largest coin that still fits. Pay 14 with 10, 7 and 1.
+quote Coins `{1, 7, 10}`, amount `14`
+expect 1 p blue
+
+> The 10 fits, so it goes in first. 4 are missing.
+quote take 10  -> remaining 4
+show c1
+then fill p 10/14
+set pv "paid 10 of 14"
+
+> 7 and 10 are too big now. Only 1s fit: four of them.
+quote 10 too big, 7 too big -> take 1
+show a1
+then fill p 11/14
+set pv "paid 11 of 14"
+then show a2
+then fill p 12/14
+set pv "paid 12 of 14"
+then show a3
+then fill p 13/14
+set pv "paid 13 of 14"
+then show a4
+then fill p 14/14
+set pv "paid 14 of 14"
+set r "greedy: 5 coins"
+expect 1 c1 orange
+
+> Start again and leave the 10 out.
+quote passing over `7` twice would have
+hide c1+a1+a2+a3+a4
+set t "coins: 7, 1. pay 14"
+fill p 0
+set pv "paid 0 of 14"
+set r ""
+
+> One 7, then another 7: 14 is paid with 2 coins.
+quote take 7  -> remaining 0
+show s1
+then fill p 7/14
+set pv "paid 7 of 14"
+then show s2
+then fill p 14/14
+set pv "paid 14 of 14"
+expect 1 s2 green
+
+> The biggest first move blocked the better way. It depends on the coin set.
+quote it strands the remainder at `4`
+set r "2 coins here, greedy needed 5"

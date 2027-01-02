@@ -19,7 +19,9 @@ The key innovation: BERT reads the full sequence left-to-right AND right-to-left
 
 One-line analogy: BERT is like a reader who reads an entire paragraph before answering any question about it — versus a reader who can only see words to the left and must predict each next word.
 
-Mental model: Imagine fill-in-the-blank questions. "The bank can guarantee deposits will eventually cover future ___." Both "losses" and "bonuses" are plausible if you only read left-to-right. But if you also see "...will eventually cover future fines and penalties," the context makes "losses" the clear answer. BERT sees the full bidirectional context at every position, making it far better at understanding than predicting.
+Mental model: Imagine fill-in-the-blank questions. "The bank can guarantee deposits will eventually cover future ___." Both "losses" and "bonuses" are plausible if you only read left-to-right. But if the sentence goes on "..., such as fines and penalties," the context makes "losses" the clear answer. BERT sees the full bidirectional context at every position, making it far better at understanding than predicting.
+
+<!-- clip masked-word-reads-both-sides -->
 
 Why it matters: Bidirectionality enables better representations for understanding tasks — classification, NER, question answering — where the full context is available at inference time.
 
@@ -573,7 +575,9 @@ Both lines are one-liners that quietly decide whether your retrieval system work
   cosine(correct, naive) =  0.8363
 ```
 
-That last number is the damage: one forgotten mask moved the sentence vector 0.16 cosine away from where it belonged, and it moved it *toward whatever garbage sat in the padding slots* — which is shared across the batch, so every short sentence drifts toward the same wrong place and they all start looking similar to each other. Once vectors are unit-length, cosine similarity and the dot product are the same operation, which is why every vector database asks for normalized input: it can then use fast inner-product search and skip the division entirely.
+That last number is the damage: one forgotten mask moved the sentence vector 0.16 cosine away from where it belonged, and it moved it *toward whatever the model wrote into the padding slots*. Every padding slot takes the same pad token as input and carries no word of its own, so the more padding a sentence has, the more of its mean comes from these vectors, and short sentences can start to look similar to each other. Once vectors are unit-length, cosine similarity and the dot product are the same operation, which is why every vector database asks for normalized input: it can then use fast inner-product search and skip the division entirely.
+
+<!-- clip padding-drags-the-sentence-vector -->
 
 ### Token Classification (NER)
 

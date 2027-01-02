@@ -1,0 +1,72 @@
+# CUDA: a barrier inside an if can hang the block
+writer cuda-z6
+page cuda/synchronization_and_atomics/synchronization_and_atomics.md
+stage 3.6 4.3 100
+example 0 1 2 3 4 7 8 11 12 15 16 19 20 23 24 27 28 31 32 thread numbers, a block of 32 as an example
+h text 2.3,0.65 "one dot is 4 threads"
+W cells 2.37,2.3 grey "_ _ _ _ _ _ _ _" side=38 tall=46
+d0 dot 0.97,1.1 blue "0"
+d1 dot 1.37,1.1 blue "4"
+d2 dot 1.77,1.1 blue "8"
+d3 dot 2.17,1.1 blue "12"
+d4 dot 2.57,1.1 blue "16"
+d5 dot 2.97,1.1 blue "20"
+d6 dot 3.37,1.1 blue "24"
+d7 dot 3.77,1.1 blue "28"
+g text 1.57,2.72 "__syncthreads()"
+c text 2.3,3.15 "arrived: 0 of 32"
+s text 2.3,3.8 ""
+r text 2.3,4.1 ""
+
+> __syncthreads() is a barrier: it holds threads until the whole block is there.
+quote the block-wide barrier
+math 8 * 4 = 32
+
+> An if sends only threads 0 to 15 to the barrier. They arrive and wait.
+quote only 16 of the block's threads ever reach this call
+move d0 0.97,2.3
+move d1 1.37,2.3
+move d2 1.77,2.3
+move d3 2.17,2.3
+then paint d0+d1+d2+d3 gold
+set c "arrived: 16 of 32"
+set s "gold: waits"
+expect 4 d0+d1+d2+d3 gold
+
+> The other 16 threads take the other path and never call it.
+quote the other threads proceed without ever calling __syncthreads()
+math 32 - 16 = 16
+move d4 2.57,1.65
+move d5 2.97,1.65
+move d6 3.37,1.65
+move d7 3.77,1.65
+
+> So 16 wait for arrivals that never come. The block can hang.
+quote are now waiting for arrivals that will never come
+set s "gold waits for ever: the block can hang"
+
+> Start again. Take the barrier out of the if, so that every thread calls it.
+quote the block-wide barrier
+paint d0+d1+d2+d3 blue
+set s ""
+set c "arrived: 0 of 32"
+move d0 0.97,1.1
+move d1 1.37,1.1
+move d2 1.77,1.1
+move d3 2.17,1.1
+then set g "__syncthreads() after the if"
+
+> All 32 arrive, the count is full, and the barrier lets the block go on.
+quote waiting for arrivals
+move d0 0.97,2.3
+move d1 1.37,2.3
+move d2 1.77,2.3
+move d3 2.17,2.3
+move d4 2.57,2.3
+move d5 2.97,2.3
+move d6 3.37,2.3
+move d7 3.77,2.3
+then set c "arrived: 32 of 32"
+then paint W green
+set r "work that differs goes before or after the barrier"
+expect 8 W green

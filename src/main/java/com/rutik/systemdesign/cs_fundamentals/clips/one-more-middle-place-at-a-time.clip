@@ -1,0 +1,90 @@
+# Why must the middle place be the outer loop in Floyd-Warshall?
+writer cs_fundamentals-z8
+page cs_fundamentals/dsa_patterns/shortest_path.md
+stage 36 29 10
+example 1..3 the costs along the chain of this example
+math 1 + 1 = 2
+math 1 + 2 = 3
+A cells 5,5 blue "A" side=34 tall=28
+D cells 14,5 blue "D" side=34 tall=28
+C cells 23,5 blue "C" side=34 tall=28
+B cells 32,5 blue "B" side=34 tall=28
+link A D
+link D C
+link C B
+w1 text 9.5,3.6 "1"
+w2 text 18.5,3.6 "1"
+w3 text 27.5,3.6 "1"
+h text 1.2,9.4 left "shortest known way:"
+kAC text 1.2,12 left "A to C: ?"
+kDB text 1.2,14.6 left "D to B: ?"
+kAB text 1.2,17.2 left "A to B: ?"
+m text 18,21.4 ""
+p1 dot B[0] gold hidden
+p2 dot C[0] gold hidden
+p3 dot D[0] gold hidden
+l1 text 1.2,24.6 left ""
+l2 text 1.2,27 left ""
+
+> A chain of one-way roads, each of cost 1. At first only the roads are known.
+quote intermediate node -- MUST be outermost loop
+expect 4 A+D+C+B blue
+
+> The outer loop opens one place for passing through. B first: nothing is new.
+quote for k in range(n):          # intermediate node
+paint B gold
+set m "through B: no road leaves B"
+set l1 "gold: the place that is open for passing"
+
+> Then C: D to C and C to B join to a way of cost 2 from D to B.
+quote dist[i][j] = dist[i][k] + dist[k][j]
+paint B blue
+paint C gold
+set m "through C: 1 + 1 = 2"
+show p3
+then move p3 C[0]
+then move p3 B[0]
+then set kDB "D to B: 2"
+hide p3
+
+> Then D: A to D joins the known ways. A to C is 2, and A to B is 1 + 2 = 3.
+quote if dist[i][k] + dist[k][j] < dist[i][j]:
+paint C blue
+paint D gold
+set m "through D: A to C = 2, A to B = 3"
+show p3
+move p3 A[0]
+then move p3 D[0]
+then move p3 B[0]
+then set kAC "A to C: 2"
+set kAB "A to B: 3"
+hide p3
+
+> Start again with the middle place as the inner loop. A to B is asked first.
+quote intermediate node -- MUST be outermost loop
+paint D blue
+set m ""
+set kAC "A to C: ?"
+set kDB "D to B: ?"
+set kAB "A to B: ?"
+set l1 "wrong order: for each pair, try all middle places"
+move p1 A[0]
+then show p1
+then move p1 D[0]
+then hide p1
+set m "via D? D to B is not known yet"
+paint kAB red
+
+> D to B is found later. But A to B is never asked again: it stays unknown.
+quote MUST be outermost loop
+paint kAB red
+set m "later: D to B = 2"
+move p3 D[0]
+then show p3
+then move p3 C[0]
+then move p3 B[0]
+then hide p3
+set kDB "D to B: 2"
+set kAC "A to C: 2"
+set l2 "A to B is 3: only the outer loop finds it"
+expect 4 A+D+C+B blue

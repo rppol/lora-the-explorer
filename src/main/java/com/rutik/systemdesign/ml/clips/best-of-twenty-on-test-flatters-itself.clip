@@ -1,0 +1,95 @@
+# Best of 20 models on test: partly luck
+writer ml-z12
+page ml/model_evaluation_and_selection/model_evaluation_and_selection.md
+stage 36 36 10
+example 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 scores chosen for this drawing
+h text 1.1,1.4 left "20 models, all equally good"
+P plot 19,13 w=270 h=180 x=0..21 y=0..10 "model" "score"
+T curve P green "0,5 21,5"
+p1 dot P:1,5.8 blue hidden
+p2 dot P:2,4.1 blue hidden
+p3 dot P:3,5.3 blue hidden
+p4 dot P:4,3.6 blue hidden
+p5 dot P:5,6.4 blue hidden
+p6 dot P:6,4.7 blue hidden
+p7 dot P:7,5.5 blue hidden
+p8 dot P:8,4.3 blue hidden
+p9 dot P:9,6.1 blue hidden
+p10 dot P:10,5 blue hidden
+p11 dot P:11,3.9 blue hidden
+p12 dot P:12,5.9 blue hidden
+p13 dot P:13,8.2 blue hidden
+p14 dot P:14,4.5 blue hidden
+p15 dot P:15,5.2 blue hidden
+p16 dot P:16,6.6 blue hidden
+p17 dot P:17,3.3 blue hidden
+p18 dot P:18,4.9 blue hidden
+p19 dot P:19,5.6 blue hidden
+p20 dot P:20,4.4 blue hidden
+q1 dot P:1,4.6 purple hidden
+q2 dot P:2,5.4 purple hidden
+q3 dot P:3,4.2 purple hidden
+q4 dot P:4,5.8 purple hidden
+q5 dot P:5,3.8 purple hidden
+q6 dot P:6,4.9 purple hidden
+q7 dot P:7,7.6 purple hidden
+q8 dot P:8,5.1 purple hidden
+q9 dot P:9,4.4 purple hidden
+q10 dot P:10,6.2 purple hidden
+q11 dot P:11,5.3 purple hidden
+q12 dot P:12,3.5 purple hidden
+q13 dot P:13,5.6 purple hidden
+q14 dot P:14,4.7 purple hidden
+q15 dot P:15,6.5 purple hidden
+q16 dot P:16,4.1 purple hidden
+q17 dot P:17,5.9 purple hidden
+q18 dot P:18,3.9 purple hidden
+q19 dot P:19,5 purple hidden
+q20 dot P:20,4.8 purple hidden
+r text 1.1,27 left ""
+r2 text 1.1,30 left ""
+r3 text 1.1,33 left ""
+
+> 20 models are equally good. The green line is the true score of each.
+quote If you use the test set to compare 20 models and report the best
+set r "green line: true score"
+
+> Each is tried on the same test rows. By chance, dots fall above or below.
+quote The reported metric is the maximum of 20 noisy estimates
+show p1+p2+p3+p4+p5+p6+p7+p8+p9+p10+p11+p12+p13+p14+p15+p16+p17+p18+p19+p20
+set r "each dot: one measured test score"
+
+> We take the highest dot and report its score.
+quote report the best, you have introduced selection bias
+paint p13 gold
+set r2 "gold: the reported winner"
+
+> New rows come. The winner is measured again and falls back near the line.
+quote it overestimates true performance
+move p13 P:13,5.2
+set r "the winner did not get worse"
+
+> Its first score had luck in it: the top of 20 noisy scores sits too high.
+quote rather than an unbiased estimate of the winner's true performance
+set r2 "first score = skill + luck"
+
+> Start again. Choose the winner with other rows, such as by cross-validation.
+quote use cross-validation on the training set for all model comparison decisions
+hide p1+p2+p3+p4+p5+p6+p7+p8+p9+p10+p11+p12+p13+p14+p15+p16+p17+p18+p19+p20
+set r ""
+set r2 ""
+then show q1+q2+q3+q4+q5+q6+q7+q8+q9+q10+q11+q12+q13+q14+q15+q16+q17+q18+q19+q20
+set r "purple: scores on other rows"
+then paint q7 gold
+set r2 "gold: chosen there"
+
+> Open the test rows once, for that one model. Its score is honest.
+quote reserve the test set for a single final evaluation after all decisions are made
+hide q1+q2+q3+q4+q5+q6+q8+q9+q10+q11+q12+q13+q14+q15+q16+q17+q18+q19+q20
+paint q7 purple
+move p7 P:7,5.3
+then show p7
+then paint p7 gold
+set r "purple: chosen with. gold: tested once"
+set r2 "one model, one test: near the true score"
+set r3 "before: best of 20 read far above the line"

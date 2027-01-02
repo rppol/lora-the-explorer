@@ -940,6 +940,8 @@ At 500K paying users generating an average of 15 images/day × 5MB = 75MB/user/d
 
 During a traffic spike at 14:00 UTC (US East Coast lunch break peak), 60 concurrent users with different LoRA adapters submitted 512px generation requests to the same A10G worker node. The node's LoRA cache had 8 HBM slots and 40GB NVMe. Normal operation: 8 adapters in HBM, 200 adapters on NVMe, rest fetched from S3. Under the spike, 60 simultaneous S3 fetches (200MB each, 12GB total) competed for NVMe write bandwidth (3.5GB/s rated). The NVMe write queue thrashed: the full 12GB took 45 seconds to land, ~0.27 GB/s on average, so the slowest fetch took 45 seconds (vs normal 2.1s). The fetches that landed within the 10s async timeout served 20 users; the other 40 got generation failures. Fix: (1) Limit concurrent S3→NVMe writes to 4 per node (semaphore). (2) Pre-warm NVMe cache proactively using hourly usage predictions. (3) For cache misses, route to a node that already has the adapter on NVMe (adapter-affinity routing, similar to KV-cache affinity in LLM platforms). Subsequent incidents reduced from 40 failures to 0 under equivalent load.
 
+<!-- clip sixty-cold-adapters-share-one-disk -->
+
 ---
 
 ## 10. Capacity Planning

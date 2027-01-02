@@ -1,0 +1,103 @@
+# One pod per eval case: the run is mostly model loading
+writer mlops-z7
+page mlops/ml_pipelines_and_orchestration/ml_pipelines_and_orchestration.md
+stage 3 10 40
+st server 0.85,1.4 purple h=34 "model store" ""
+q value 2.95,1.4 blue "3,200 cases"
+p pod 2,3.2 teal h=36 hidden "one case's pod" ""
+p2 pod 2,3.2 teal h=36 hidden "next pod" ""
+p3 pod 2,3.2 teal h=36 hidden "next pod" ""
+j value 2,4.6 purple hidden "judge 16 GB"
+cs value 2.95,3.2 blue hidden "a case"
+x1 pod 0.875,3.1 teal h=28 hidden "" ""
+x2 pod 1.625,3.1 teal h=28 hidden "" ""
+x3 pod 2.375,3.1 teal h=28 hidden "" ""
+x4 pod 3.125,3.1 teal h=28 hidden "" ""
+x5 pod 0.875,5.5 teal h=28 hidden "" ""
+x6 pod 1.625,5.5 teal h=28 hidden "" ""
+x7 pod 2.375,5.5 teal h=28 hidden "" ""
+x8 pod 3.125,5.5 teal h=28 hidden "" ""
+m1 value 0.875,3.9 purple hidden "16 GB"
+m2 value 1.625,3.9 purple hidden "16 GB"
+m3 value 2.375,3.9 purple hidden "16 GB"
+m4 value 3.125,3.9 purple hidden "16 GB"
+m5 value 0.875,6.3 purple hidden "16 GB"
+m6 value 1.625,6.3 purple hidden "16 GB"
+m7 value 2.375,6.3 purple hidden "16 GB"
+m8 value 3.125,6.3 purple hidden "16 GB"
+c1 text 0.875,4.6 ""
+c2 text 1.625,4.6 ""
+c3 text 2.375,4.6 ""
+c4 text 3.125,4.6 ""
+c5 text 0.875,7.1 ""
+c6 text 1.625,7.1 ""
+c7 text 2.375,7.1 ""
+c8 text 3.125,7.1 ""
+b1 bar 2,8.3 green w=180 hidden 0 "before" ""
+b2 bar 2,9.4 green w=180 hidden 0 "8 pods" ""
+
+> An eval has 3,200 cases, and the pipeline starts one pod for each case.
+quote An eval pipeline fanned out one task per eval case, 3,200 pods.
+show p from q
+
+> The pod first loads the judge model, 16 GB. Then it scores its one case.
+quote Each loaded a 16 GB judge model.
+send st p "16 GB" purple
+then show j from st
+then show cs from q
+then move cs 2,1.9
+
+> The pod ends and the judge goes with it. The next pod loads the same 16 GB.
+quote Each loaded a 16 GB judge model.
+hide p+j+cs
+then show p2 from q
+then send st p2 "16 GB" purple
+then show j from st
+
+> And the next one again, 3,200 times in all.
+quote fanned out one task per eval case, 3,200 pods.
+hide p2+j
+then show p3 from q
+then send st p3 "16 GB" purple
+then show j from st
+
+> The run took 4 hours. Only about 40 minutes of it was judging.
+quote The run took 4 hours, of which about 40 minutes was judging
+math 4 * 60 = 240
+hide p3+j
+show b1
+then fill b1 1
+then set b1 "4 h"
+
+> Start again with 8 pods. Each one loads the judge once.
+quote Fix: 8 slices of 400 cases, one model load per slice
+show x1+x2+x3+x4+x5+x6+x7+x8 from q
+then show m1 from st
+show m2 from st
+show m3 from st
+show m4 from st
+show m5 from st
+show m6 from st
+show m7 from st
+show m8 from st
+expect 8 m1+m2+m3+m4+m5+m6+m7+m8 purple
+
+> Each pod keeps its judge and scores 400 cases, one after the other.
+quote 8 slices of 400 cases, one model load per slice
+math 8 * 400 = 3200
+set c1 "400 cases"
+set c2 "400 cases"
+set c3 "400 cases"
+set c4 "400 cases"
+set c5 "400 cases"
+set c6 "400 cases"
+set c7 "400 cases"
+set c8 "400 cases"
+set q "8 x 400 cases"
+
+> The run now takes 35 minutes, down from 4 hours: the model loads 8 times.
+quote the run took 35 minutes
+quote one model load per slice
+show b2
+then fill b2 35/240
+then set b2 "35 min in all"

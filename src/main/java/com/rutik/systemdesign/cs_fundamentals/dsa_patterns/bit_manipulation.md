@@ -421,6 +421,8 @@ Every duplicated value still lands in the same group as its twin (they agree
 on every bit, including `diff`), so it cancels inside that group exactly
 like plain Single Number — only `a` and `b` survive, one per group.
 
+<!-- clip one-bit-splits-the-two-singles -->
+
 **2. Counting / parity-with-modulus family** — when XOR's "cancel pairs"
 isn't enough (every-other-value appears `k > 2` times):
 - [Single Number II (LC 137)](https://leetcode.com/problems/single-number-ii/) — others appear 3 times; count bits mod 3 (template above, and the BROKEN->FIX in §8)
@@ -632,6 +634,8 @@ return result = 1   <-- WRONG (expected 3)
 The three `2`s reduce to `2 ^ 2 ^ 2 = 2 = 010`, and `010 ^ 011 (the 3) = 001`.
 The "extra" copy of `2` pollutes the result — XOR has no concept of "every
 THIRD occurrence cancels."
+
+<!-- clip each-column-counts-to-three -->
 
 **The fix** — count, per bit position, how many of the 32 bits across all
 numbers are set. If three copies of every "noise" value contribute a multiple

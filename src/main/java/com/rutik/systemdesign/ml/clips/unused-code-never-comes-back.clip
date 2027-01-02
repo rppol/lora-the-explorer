@@ -1,0 +1,77 @@
+# Why can a code word die and never come back?
+writer ml-z15
+page ml/recommender_systems/generative_recommenders.md
+stage 36 30 10
+example 1 2 3 4 four code words are an example
+a1 dot 4,5 grey
+a2 dot 7,2 grey
+a3 dot 10,5 grey
+a4 dot 5,9 grey
+a5 dot 5,12.5 grey
+b1 dot 20,3.5 grey
+b2 dot 24,4 grey
+b3 dot 26,9 grey
+c1 dot 5,20 grey
+c2 dot 9,21 grey
+c3 dot 6,23 grey
+K1 cells 13,11 blue "1" side=22 tall=20
+K2 cells 18,9 orange "2" side=22 tall=20
+K3 cells 13,15 teal "3" side=22 tall=20
+K4 cells 29,20 purple "4" side=22 tall=20
+l1 text 2,26 left "dots: items. squares: code words"
+l2 text 2,28.5 left ""
+
+> Each item goes to its nearest code word, which then stands for it.
+quote K-means assigns every point to its nearest centroid
+link a1 K1
+link a2 K1
+link a3 K1
+link a4 K1
+link a5 K1
+link b1 K2
+link b2 K2
+link b3 K2
+link c1 K3
+link c2 K3
+link c3 K3
+paint a1+a2+a3+a4+a5 blue
+paint b1+b2+b3 orange
+paint c1+c2+c3 teal
+
+> Word 4 stands far away. Not one item picks it.
+quote entry goes dead when the encoder stops routing to it
+paint K4 red
+set l2 "red: no item picks this word"
+
+> In a learned codebook (RQ-VAE), a word learns from its own items only.
+quote no gradient brings it back
+unlink a1 K1
+unlink a2 K1
+unlink a3 K1
+unlink a4 K1
+unlink a5 K1
+unlink b1 K2
+unlink c1 K3
+unlink b2 K2
+unlink c2 K3
+unlink b3 K2
+unlink c3 K3
+move K1 6.2,6.7
+move K2 22.3,5
+move K3 6.7,21.3
+
+> Nothing pulls word 4. Round after round it stays far off, and is dead.
+quote RQ-VAE codebook entry goes dead
+set l2 "3 words do the work of 4"
+
+> K-means, as in OneRec, can re-seed an empty word on a crowded group.
+quote centroids follow the data and an empty cluster can be re-seeded directly
+move K4 9,8
+paint K4 purple
+
+> Items near it go over to it. All 4 words have items again.
+quote centroids follow the data
+move K1 5,10.75
+move K4 7,4
+then paint a1+a2+a3 purple
+then set l2 "4 words in use (before: 3)"

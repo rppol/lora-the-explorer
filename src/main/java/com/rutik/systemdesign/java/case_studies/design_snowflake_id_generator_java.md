@@ -646,6 +646,8 @@ private long waitForNextMs(long lastTs) {
 `Thread.sleep` works equally well, but `nextId()` must then handle its `InterruptedException`. Better still, use `StripedSnowflakeIdGenerator` so
 sequence exhaustion is rare enough that the wait path is not hot.
 
+<!-- clip spinning-wait-keeps-the-carrier -->
+
 ---
 
 **Pitfall 5: K-Ordering Violated by Out-of-Order Insertion (distributed batch)**

@@ -333,6 +333,8 @@ Achieved GFLOP/s             = 94e9 * 0.25 FLOP/byte / 1e9 = ~23.5 GFLOP/s
 Measured (M=N=K=4096, H100 SXM5): ~24 GFLOP/s  -> 0.036% of the 67 TFLOP/s FP32 peak
 ```
 
+<!-- clip warp-walks-down-a-column -->
+
 ### 4.2 Rung 2 — Coalesced Access (the FIX)
 
 The fix swaps nothing about the math — only which thread index feeds which output dimension, so
@@ -509,6 +511,8 @@ __global__ void sgemm_regblock(int M, int N, int K, float alpha,
         }
 }
 ```
+
+<!-- clip each-value-read-once-for-64-sums -->
 
 **Roofline reading**: the block's *output* tile has grown from 32x32 (rung 3) to 64x64, which is
 what actually drives arithmetic intensity — AI = (BM*BN)/(2*(BM+BN)) = (64*64)/(2*128) =

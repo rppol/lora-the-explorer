@@ -1,0 +1,102 @@
+# DAWG: how does a word tree share equal endings?
+writer cs_fundamentals-z2
+page cs_fundamentals/case_studies/autocomplete_and_string_search.md
+stage 36 27 10
+example 5..10 letter nodes of the words talk, talks, walk and walks, counted by hand
+h text 18,1.6 "talk, talks, walk, walks"
+R cells 2.5,12 grey "•" side=20 tall=26
+t1 cells 9,6 blue "t" side=20 tall=26
+a1 cells 15,6 blue "a" side=20 tall=26
+l1 cells 21,6 blue "l" side=20 tall=26
+k1 cells 27,6 green "k" side=20 tall=26
+s1 cells 33,6 green "s" side=20 tall=26
+w2 cells 9,18 blue "w" side=20 tall=26
+a2 cells 15,18 blue "a" side=20 tall=26
+l2 cells 21,18 blue "l" side=20 tall=26
+k2 cells 27,18 green "k" side=20 tall=26
+s2 cells 33,18 green "s" side=20 tall=26
+link R t1
+link t1 a1
+link a1 l1
+link l1 k1
+link k1 s1
+link R w2
+link w2 a2
+link a2 l2
+link l2 k2
+link k2 s2
+W dot 3,9 gold hidden
+n text 18,22 "letter nodes: 10"
+m text 18,25 "green: a word ends here"
+
+> A trie shares only equal starts. These words start apart, so all is kept twice.
+quote A DAWG (also called a minimal automaton or CDAWG) merges not only common prefixes
+then
+
+> Both last s end a word and have nothing after them. Keep one.
+quote Two nodes that have identical subtrees are collapsed into one.
+set m ""
+unlink k1 s1
+unlink k2 s2
+move s1 33,12
+move s2 33,12
+then hide s2
+then link k1 s1
+link k2 s1
+set n "letter nodes: 9"
+
+> Now both k lead to that same s, and both end a word. Keep one k.
+quote Two nodes that have identical subtrees are collapsed into one.
+unlink l1 k1
+unlink k1 s1
+unlink l2 k2
+unlink k2 s1
+move k1 27,12
+move k2 27,12
+then hide k2
+then link l1 k1
+link l2 k1
+link k1 s1
+set n "letter nodes: 8"
+
+> Then the two l are equal, for the same reason.
+quote Two nodes that have identical subtrees are collapsed into one.
+unlink a1 l1
+unlink l1 k1
+unlink a2 l2
+unlink l2 k1
+move l1 21,12
+move l2 21,12
+then hide l2
+then link a1 l1
+link a2 l1
+link l1 k1
+set n "letter nodes: 7"
+
+> Then the two a. The words still start apart, at t and at w.
+quote merges not only common prefixes (like a trie) but also common suffixes
+unlink t1 a1
+unlink a1 l1
+unlink w2 a2
+unlink a2 l1
+move a1 15,12
+move a2 15,12
+then hide a2
+then link t1 a1
+link w2 a1
+link a1 l1
+set n "letter nodes: 6"
+
+> Looking up walks still takes the same steps: w, a, l, k, s.
+quote lookup is the same O(L)
+show W
+then move W 9,15
+then move W 15,9
+then move W 21,9
+then move W 27,9
+then move W 33,9
+
+> 6 nodes in place of 10. An English word list can get 10 to 20 times smaller.
+quote For a dictionary of English words, the DAWG can be 10–20x smaller than the equivalent trie
+set n "letter nodes: 6, before: 10"
+set m "equal endings are stored once"

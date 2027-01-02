@@ -1,0 +1,70 @@
+# A coupon raises spend. Why does the model say it does almost nothing?
+writer ml-z6
+page ml/causal_inference_and_ml/causal_inference_and_ml.md
+stage 36 32 10
+example 1 9 10 ten shares of credit, drawn for this example
+cp cells 5,5 blue "coupon" side=64 tall=26
+vs cells 18,5 orange "visits" side=64 tall=26
+mo cells 31,5 green "spend" side=56 tall=26
+ml text 1.1,11.2 left hidden "the model's columns"
+c1 cells 7,14 blue hidden "coupon" side=64 tall=26
+c2 cells 22,14 orange hidden "visits" side=64 tall=26
+day cells 15,22 purple hidden "_" side=3 tall=70
+dl text 15,27 hidden "coupon day"
+vb cells 8,22 orange hidden "before" side=56 tall=26
+va cells 24,22 orange hidden "after" side=56 tall=26
+m1 cells 24,8 gold hidden "$ $ $ $ $|$ $ $ $" side=14 tall=18
+m2 cells 34,8 gold hidden "$" side=14 tall=18
+r text 1.1,29.2 left ""
+r2 text 1.1,31.2 left ""
+
+> A coupon brings the customer back more often, and then he spends more.
+quote `sessions_after_coupon` is partly caused by the coupon
+link cp vs
+link vs mo
+then send cp vs "" gold
+send vs mo "" gold
+
+> A model gets two columns: coupon, and visits after it. It must share the credit.
+quote so it carries part of the treatment effect
+quote sessions_after_coupon"]]      # the coupon changes this one
+show ml
+show c1 from cp
+show c2 from vs
+set r "gold $: credit for the money spent"
+
+> The credit flows back from the money. Most stops at visits, which stand nearer.
+quote the model credits that part to the session feature instead of to `t`
+show m1+m2
+then move m1 22,17.8
+then move m2 7,17.8
+then set r "9 parts go to visits, 1 part to the coupon"
+expect 10 m1+m2 gold
+
+> So the report says: the coupon does almost nothing. No error, no warning.
+quote The estimated effect shrinks toward zero with no error and no warning.
+set r "report: coupon effect almost zero"
+then set r2 "the fit looks better, so nobody asks"
+then paint c1 red
+
+> Start again. A line marks coupon day. Columns from after it are taken out.
+quote use only pre-treatment covariates (features measured before the treatment decision)
+hide m1+m2+c2
+set r ""
+set r2 ""
+paint c1 blue
+show day+dl+vb+va
+then paint va red
+then dim va
+set r2 "visits after the coupon: out. Visits before: stay"
+
+> Now all the credit flows back to the coupon, its true cause.
+quote drop any that are known only after assignment
+move m1 24,8
+move m2 34,8
+then show m1+m2
+then move m1 7,17.8
+then move m2 10.6,18.9
+then set r "all 10 parts go to the coupon"
+set r2 "rule: only columns known before the coupon"
+expect 10 m1+m2 gold

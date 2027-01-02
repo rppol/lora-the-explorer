@@ -59,6 +59,8 @@ Those 25200 candidates are exactly what NMS has to sift through on every frame, 
 
 **Why the scales must match your data.** Anchors only train the boxes they overlap: an anchor that never reaches IoU 0.5 with any ground-truth box is labelled background forever and its regression head gets no gradient. Ship COCO's 32px-and-up anchors onto 8–20px drones (Pitfall 2 in Section 10) and every one of the 25200 anchors is a negative — the model trains cleanly to a loss that never detects anything.
 
+<!-- clip small-anchors-never-match-never-learn -->
+
 **Feature Pyramid Network (FPN)**: combines features from multiple CNN stages at different resolutions via lateral connections and top-down pathways. Small objects are detected from high-resolution early features; large objects from low-resolution deep features. Used in Faster R-CNN + FPN, YOLOv5/8, RetinaNet.
 
 **IoU (Intersection over Union)**: the standard overlap metric.
@@ -147,6 +149,8 @@ At `0.45`, K does not remove B3 (0.2195), but the kept B2 does (0.5656). At `0.3
 ```
 
 Nothing is destroyed, so a real object hidden behind a confident neighbour can still clear the final score threshold. The cost is that duplicates never fully disappear — they sink, and you now tune a score cutoff instead of an IoU cutoff. That trade is why Soft-NMS wins on crowded benchmarks and is usually unnecessary on sparse ones. The run does not stop after `K`: `B3` (0.51) is kept next and overlaps `B2` by 0.5656, so `B2` falls to 0.19 and stays only with a score cutoff below that.
+
+<!-- clip soft-nms-turns-the-score-down -->
 
 **mAP**: see Section 6 for full calculation.
 

@@ -1,0 +1,65 @@
+# Futex: why is taking a free lock so cheap?
+writer cs_fundamentals-z3
+page cs_fundamentals/processes_threads_and_context_switching/async_io_and_event_loops.md
+stage 36 28 10
+example 0..2 a count of calls into the kernel in this story
+h text 18,1.6 "your program"
+A cells 5,7 purple "A" side=40 tall=30
+L cells 18,7 grey "free" side=90 tall=30 "lock word"
+B cells 31,7 teal "B" side=40 tall=30
+Z cells 18,21 grey "kernel" side=90 tall=40
+n text 18,26.6 "calls into the kernel: 0"
+m text 18,10.2 ""
+
+> A lock is one word in your program. Thread A wants it, thread B comes later.
+quote Acquiring an uncontended lock is a single userspace atomic compare-and-swap
+then
+
+> It is free: one CPU instruction swaps free for taken. No kernel call.
+quote a single userspace atomic compare-and-swap
+send A L "swap" purple
+then set L[0] "taken"
+paint L[0] purple
+set m "free lock: tens of nanoseconds"
+
+> A gives it back, then takes it again. Still nothing goes down to the kernel.
+quote no syscall at all, on the order of tens of nanoseconds
+send A L "give" purple
+then set L[0] "free"
+paint L[0] grey
+then send A L "swap" purple
+then set L[0] "taken"
+paint L[0] purple
+
+> B comes while A holds the lock. Its swap finds "taken" and fails.
+quote Only when the lock is already held does the thread fall to the slow path
+set m ""
+send B L "swap" red
+then send L B "taken!" red
+
+> B marks that it waits, then asks the kernel to put it to sleep.
+quote calling `futex(uaddr, FUTEX_WAIT, ...)` to actually block in the kernel
+send B L "I wait" teal
+then set L[0] "contended"
+then send B Z "sleep" teal
+then paint B gold
+set n "calls into the kernel: 1"
+set m "B sleeps: a full context switch"
+
+> A gives back, sees the mark, and asks the kernel to wake one sleeper.
+quote which the unlocking thread later wakes with `FUTEX_WAKE`
+set m ""
+send A L "give" purple
+then set L[0] "free"
+paint L[0] grey
+then send A Z "wake" purple
+set n "calls into the kernel: 2"
+then send Z B "wake" gold
+
+> B wakes and takes the lock. Only this contended case cost kernel calls.
+quote one is an instruction, the other is a full context switch
+paint B teal
+then send B L "swap" teal
+then set L[0] "taken"
+paint L[0] teal
+set m "free lock: 1 instruction. busy lock: kernel"

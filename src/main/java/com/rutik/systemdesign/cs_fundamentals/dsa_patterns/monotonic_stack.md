@@ -299,6 +299,8 @@ Index `6` triggers three pops in one outer iteration — the scary-looking case.
 - **Greedy digit removal** — maintain an increasing (or decreasing) stack of digits, popping when a smaller digit arrives and removals remain ([Remove K Digits (LC 402)](https://leetcode.com/problems/remove-k-digits/))
 - **Circular array variants** — "next greater element II" iterates `2*n` times (mod `n`) to handle wraparound ([Next Greater Element II (LC 503)](https://leetcode.com/problems/next-greater-element-ii/))
 
+<!-- clip big-digits-fall-while-removals-last -->
+
 ---
 
 ## 7. Problem Bank

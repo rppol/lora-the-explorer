@@ -357,6 +357,9 @@ What this produces:
 - The exporter attaches `pod="vllm-70b-7c9f"` to each GPU series, and Prometheus adds its own
   target label `pod="nvidia-dcgm-exporter-x2k4p"`. With `honorLabels: false` the workload label is
   renamed `exported_pod`, and every join on `pod` silently matches the exporter, not the model.
+
+<!-- clip two-pod-labels-collide-and-the-join-empties -->
+
 - Alerts on `DCGM_FI_DEV_XID_ERROR == 79` miss a fall-off-the-bus event if any other XID, or a
   reset to 0, lands before the next scrape.
 
@@ -527,6 +530,8 @@ different workloads, which points at the card.
 On A100, H100 and later, HBM uses row remapping instead of page retirement. A correctable or
 uncorrectable error on a row marks it for remap; the remap takes effect at the next GPU reset.
 Each memory bank has a small number of spare rows.
+
+<!-- clip spare-rows-run-out -->
 
 | Signal | Meaning | Action |
 |---|---|---|

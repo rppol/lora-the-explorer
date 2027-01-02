@@ -1,0 +1,77 @@
+# A registry keeps every result. How does it let them go?
+writer python-z3
+page python/cpython_memory_model/cpython_memory_model.md
+example 1 2 3 three requests stand for thousands of them
+math 312.4 - 18.7 = 293.7
+example 312 19 the two memory sizes, rounded
+stage 3.6 44 10
+R cells 2.3,27 gold "_ _ _" side=100 tall=30 below "_result_registry"
+q value 2.3,3 blue hidden "request"
+r1 value 1.26,15 teal hidden "result 1"
+r2 value 2.3,15 teal hidden "result 2"
+r3 value 3.34,15 teal hidden "result 3"
+m bar 2.5,39 orange w=150 0 "memory" "low"
+o text 2.3,34 ""
+o2 text 2.3,43 ""
+
+> A request makes a result. The registry keeps a strong link to it.
+quote STRONG ref stored here
+show q
+then show r1
+then link q r1 "" blue
+then link R[0] r1 "strong" gold
+then unlink q r1
+hide q
+
+> The request is over, but that link keeps the result alive.
+quote straight strong refs from the module-level dict
+paint r1 orange
+set o "orange: done, but not freed"
+
+> Each request leaves one more result. Memory only grows.
+quote it retains every SummaryResult forever
+set m "growing"
+show r2
+then link R[1] r2 "strong" gold
+paint r2 orange
+fill m 1/8
+then show r3
+then link R[2] r3 "strong" gold
+paint r3 orange
+fill m 1/4
+
+> After 5,000 requests the service traces 312.4 MB of memory.
+quote run 5,000 requests through the service
+quote "current_mb": 312.4
+fill m 1
+then set m "312 MB"
+
+> Start again with a WeakValueDictionary. Its link does not hold the result.
+quote Use WeakValueDictionary so the registry does not extend object lifetimes
+unlink R[0] r1
+unlink R[1] r2
+unlink R[2] r3
+hide r1+r2+r3
+set o ""
+fill m 0
+then set m "low"
+then show q
+then show r1
+then paint r1 teal
+link q r1 "strong" blue
+then link R[0] r1 "weak" grey
+
+> The request ends and lets go. The result is freed, and its entry goes too.
+quote the entry is automatically removed from the registry
+unlink q r1
+hide q
+then hide r1
+unlink R[0] r1
+then set o "freed at once, entry removed"
+
+> After the same 5,000 requests it is 18.7 MB, not 312.4 MB.
+quote Run the same 5,000-request load test
+quote "current_mb": 18.7
+fill m 0.06
+then set m "19 MB"
+set o2 "before: 312 MB with strong links"

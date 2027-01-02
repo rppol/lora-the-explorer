@@ -1,0 +1,89 @@
+# Can one click follow a dog through a whole video?
+writer ml-z6
+page ml/computer_vision/open_vocabulary_and_vision_foundation.md
+stage 36 30 10
+example 1 2 3 4 four frames stand for a whole video
+f0 cells 5,7 grey "_" side=78 tall=72
+t0 text 5,1.6 "frame 1"
+f1 cells 13.6,7 grey "_" side=78 tall=72
+t1 text 13.6,1.6 "frame 2"
+f2 cells 22.2,7 grey "_" side=78 tall=72
+t2 text 22.2,1.6 "frame 3"
+f3 cells 30.8,7 grey "_" side=78 tall=72
+t3 text 30.8,1.6 "frame 4"
+d0 cells 4.2,8.5 orange "dog" side=54 tall=22
+d1 cells 12.8,6 orange "dog" side=54 tall=22
+d2 cells 22.4,8 orange "dog" side=54 tall=22
+d3 cells 31,6 orange "dog" side=54 tall=22
+c0 dot 2.6,3.4 gold hidden
+c1 dot 11.2,3.4 gold hidden
+c2 dot 20.8,3.4 gold hidden
+c3 dot 29.4,3.4 gold hidden
+ml text 2.5,17.5 left hidden "memory"
+M cells 17.5,21 grey hidden "_" side=300 tall=40
+k0 cells 7,21 purple hidden "card-1" side=58 tall=22
+k1 cells 14,21 purple hidden "card-2" side=58 tall=22
+k2 cells 21,21 purple hidden "card-3" side=58 tall=22
+k3 cells 28,21 purple hidden "card-4" side=58 tall=22
+r text 1.1,25.6 left ""
+r2 text 1.1,28 left ""
+
+> A video of a dog. A model for single pictures needs a click in each frame.
+quote rather than requiring a fresh prompt on every frame as a naive per-frame SAM application would
+show c0
+then move c0 6.5,8.5
+then paint d0 green
+show c1
+then move c1 15.1,6
+then paint d1 green
+show c2
+then move c2 24.7,8
+then paint d2 green
+show c3
+then move c3 33.3,6
+then paint d3 green
+set r "4 frames, 4 clicks"
+expect 4 d0+d1+d2+d3 green
+
+> Start again. One click on the dog in frame 1, and the model colours it.
+quote a single prompt on frame 1 (a click, a box) can propagate a mask through an entire video
+hide c0+c1+c2+c3
+set r ""
+paint d0+d1+d2+d3 orange
+set c0 ""
+move c0 2.6,3.4
+then show c0
+then move c0 6.5,8.5
+then paint d0 green
+set r "1 click"
+expect 1 d0+d1+d2+d3 green
+
+> What it saw goes into a memory: a card with the look and place of the dog.
+quote a memory encoder stores features from previously prompted or predicted frames in a memory bank
+show ml+M
+then show k0 from d0
+hide c0
+set r "card: how the dog looks and where it is"
+
+> Frame 2 comes. The model reads the card, finds the dog and adds a new card.
+quote a memory attention module conditions each new frame's mask prediction on that bank
+send M f1 "" purple
+then paint d1 green
+then show k1 from d1
+set r "no second click"
+
+> Later frames read the cards in memory, and each frame adds its own card.
+quote a memory attention module conditions each new frame's mask prediction on that bank
+send M f2 "" purple
+then paint d2 green
+then show k2 from d2
+then send M f3 "" purple
+then paint d3 green
+then show k3 from d3
+expect 4 d0+d1+d2+d3 green
+
+> The memory holds the cards, the first one with the click too. One click did it.
+quote a single prompt on frame 1 (a click, a box) can propagate a mask through an entire video
+paint k0 gold
+set r "gold: the card made from the click"
+set r2 "1 click, not 4"

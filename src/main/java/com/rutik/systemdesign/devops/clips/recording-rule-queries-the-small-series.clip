@@ -1,0 +1,72 @@
+# Prometheus: why does a recording rule make a dashboard fast?
+writer devops-z1
+page devops/case_studies/cross_cutting/prometheus_cardinality_and_scale.md
+stage 36 44 10
+example 1 2 3 three people open the dashboard
+ft text 18,2 "one series per pod and route: up to millions"
+F0 cells 18,5.4 grey "_ _ _ _ _ _ _ _" side=28 tall=18
+F1 cells 18,7.6 grey "_ _ _ _ _ _ _ _" side=28 tall=18
+F2 cells 18,9.8 grey "_ _ _ _ _ _ _ _" side=28 tall=18
+F3 cells 18,12 grey "_ _ _ _ _ _ _ _" side=28 tall=18
+R gear 7,22 purple h=34 hidden
+Rt text 7,25.4 hidden "rule, each 30 s"
+S cells 23,22 grey hidden "sum sum sum" side=50 tall=30 "a few hundred sums"
+u1 user 6,33 blue h=32
+u2 user 18,33 blue h=32
+u3 user 30,33 blue h=32
+t1 text 6,36.4 ""
+t2 text 18,36.4 ""
+t3 text 30,36.4 ""
+o1 text 18,39.4 ""
+lg text 1.2,42 left "gold: series that are being read"
+
+> Prometheus holds one series for each pod and route. That can be millions.
+quote instead of `rate(http_requests_total[5m])` (potentially millions)
+
+> A dashboard asks. The query walks through all series, and that takes 4 s.
+quote turning a 4-second query into a 40-millisecond one
+send u1 F3[0] "query" blue
+then paint F0[0..7] gold
+then paint F1[0..7] gold
+then paint F2[0..7] gold
+then paint F3[0..7] gold
+then set t1 "4 s"
+
+> 2 more people open it. For each of them the same walk starts again.
+quote Dashboards then query
+paint F0[0..7]+F1[0..7]+F2[0..7]+F3[0..7] grey
+then send u2 F3[3] "query" blue
+then paint F0[0..7]+F1[0..7]+F2[0..7]+F3[0..7] gold
+then set t2 "4 s"
+paint F0[0..7]+F1[0..7]+F2[0..7]+F3[0..7] grey
+then send u3 F3[7] "query" blue
+then paint F0[0..7]+F1[0..7]+F2[0..7]+F3[0..7] gold
+then set t3 "4 s"
+
+> Start again with a rule. Each 30 s it walks the series once and keeps the sums.
+quote interval: 30s
+paint F0[0..7]+F1[0..7]+F2[0..7]+F3[0..7] grey
+set t1 ""
+set t2 ""
+set t3 ""
+then show R+Rt
+then send R F3[0] "read" purple
+then paint F0[0..7]+F1[0..7]+F2[0..7]+F3[0..7] gold
+then show S from R
+then paint F0[0..7]+F1[0..7]+F2[0..7]+F3[0..7] grey
+
+> The dashboard asks for the sums. The answer is there in 40 ms.
+quote Dashboards then query `job:http_requests:rate5m` (a few hundred series)
+send u1 S "query" blue
+then send S u1 "sums" green
+then set t1 "40 ms"
+
+> The other 2 read the same sums. Nobody walks all the series for them.
+quote compute it once per evaluation interval
+send u2 S "" blue
+send u3 S "" blue
+then send S u2 "" green
+send S u3 "" green
+then set t2 "40 ms"
+set t3 "40 ms"
+set o1 "without a rule: 4 s each. With: 40 ms"

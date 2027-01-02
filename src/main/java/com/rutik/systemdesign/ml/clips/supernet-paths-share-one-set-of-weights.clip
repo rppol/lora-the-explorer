@@ -1,0 +1,60 @@
+# NAS supernet: candidates share the same weights
+writer ml-z12
+page ml/model_evaluation_and_selection/automl_and_nas.md
+stage 36 40 10
+example 1 2 3 three layers with two blocks to choose from
+h text 1.1,1.4 left "one big net: 3 layers, 2 blocks to pick in each"
+a1 cells 7,6 blue "a1" side=46 tall=28
+a2 cells 7,11 blue "a2" side=46 tall=28
+b1 cells 18,8.5 blue "b1" side=46 tall=28
+c1 cells 29,6 blue "c1" side=46 tall=28
+c2 cells 29,11 blue "c2" side=46 tall=28
+b2 cells 18,14 blue "b2" side=46 tall=28
+A bar 19,22 w=150 green 0 "way A" ""
+B bar 19,25 w=150 orange 0 "way B" ""
+d dot 2,6 green hidden
+r text 1.1,31 left ""
+r2 text 1.1,34 left ""
+r3 text 1.1,37 left ""
+
+> A candidate is one way through the big net. A is a1, b1, c1. B is a2, b1, c2.
+quote one over-parameterized network; every sub-architecture inherits shared weights
+set r "way A: a1 b1 c1. way B: a2 b1 c2."
+fill A 1/3
+fill B 1/4
+set r2 "bars: score of each way"
+
+> Way A is trained. The blocks on its way change their weights.
+quote shared weights
+show d
+then move d 10.8,6
+then paint a1[0] gold
+then move d 21.8,8.5
+then paint b1[0] gold
+then move d 32.8,6
+then paint c1[0] gold
+then fill A 3/5
+
+> Way B uses b1 too. B was not trained now, and still its score moves.
+quote every sub-architecture inherits shared weights
+hide d
+fill B 2/5
+set r "b1 is shared, so B moved as well"
+
+> No way needs its own training from zero, so the search is far cheaper.
+quote Two-to-three orders of magnitude cheaper; introduces rank noise.
+set r2 "scored with shared weights: cheap but noisy"
+
+> But the order can be wrong. Here A leads the list.
+quote the supernet ranking can correlate poorly with true stand-alone accuracy
+set r "list from the big net: A first, B second"
+
+> Take the best few and train each one alone. Now B is ahead.
+quote or retrain the top-k candidates standalone before choosing
+paint a1[0] blue
+paint b1[0] blue
+paint c1[0] blue
+set r "trained alone, each from scratch (example)"
+fill A 3/5
+fill B 4/5
+set r3 "before, shared weights: A led"

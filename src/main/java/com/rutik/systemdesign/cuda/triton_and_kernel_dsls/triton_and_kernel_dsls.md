@@ -623,10 +623,10 @@ picture: the CUDA version needs an explicit `__shared__` tile and
 
 ### 6.2 Fused softmax — where fusion pays off
 
-A naive PyTorch softmax (`exp`, `sum`, `div` as three separate kernel launches)
-round-trips the full tensor through HBM three times. A **fused** Triton kernel
-loads each row once, computes max/sum/normalize entirely in registers, and
-stores once — one HBM round trip instead of three to five.
+A naive softmax (`max`, `exp`, `sum`, `div` as four separate kernel launches)
+moves the full tensor across the HBM bus six times: all four read it, and `exp` and
+`div` also write it. A **fused** Triton kernel loads each row once, computes
+max/sum/normalize entirely in registers, and stores once, so the tensor crosses twice.
 
 ```python
 import torch
@@ -674,8 +674,8 @@ and
 you never write a `__shfl_down_sync` call, but the instruction is still there
 in the generated SASS.
 
-**The idea behind it.** "Three kernel launches means the tensor crosses the HBM bus
-three times in each direction; fusing them means it crosses once." Softmax does almost
+**The idea behind it.** "Four kernel launches read the tensor four times and write
+it twice; fusing them means one read and one write." Softmax does almost
 no arithmetic per byte, so the byte count *is* the runtime.
 
 The FLOP count barely changes between the two versions — one `exp` and one divide per
@@ -685,8 +685,8 @@ is what the clock measures.
 | Symbol | What it is |
 |--------|------------|
 | `bytes_per_pass` | `rows x cols x 2` for FP16 — the size of the tensor in bytes, moved once per read or write |
-| `passes` | Number of separate kernel launches; each launch is one read + one write of HBM |
-| `traffic` | `2 x bytes_per_pass x passes` — the total HBM bytes the operation costs |
+| `passes` | Full reads plus full writes of the tensor; `max` and `sum` write only one number per row, which is not counted |
+| `traffic` | `bytes_per_pass x passes` — the total HBM bytes the operation costs |
 | HBM bandwidth | A100 measured ceiling, `2039 GB/s` — the divisor that turns bytes into time |
 | `t = traffic / bandwidth` | Lower bound on kernel time for a bandwidth-bound op |
 
@@ -695,12 +695,12 @@ is what the clock measures.
 ```
   tensor bytes = 8192 x 3800 x 2 = 62,259,200 B  = 62.26 MB
 
-  unfused (exp, sum, div = 3 launches, each reads + writes):
-    traffic = 62.26 MB x 2 x 3 = 373.56 MB
+  unfused (4 launches: max reads, exp reads + writes, sum reads, div reads + writes):
+    traffic = 62.26 MB x 6 = 373.56 MB
     time    = 373.56 MB / 2039 GB/s = 183.2 us
 
   fused (one launch: read once, write once):
-    traffic = 62.26 MB x 2 x 1 = 124.52 MB
+    traffic = 62.26 MB x 2 = 124.52 MB
     time    = 124.52 MB / 2039 GB/s =  61.1 us
 
   traffic ratio = 373.56 / 124.52 = 3.00x less
@@ -1399,8 +1399,8 @@ A: CuTe DSL is a Python DSL layered over CUTLASS's CuTe layout algebra — it ex
 **Scenario**: A team is fine-tuning a decoder-only transformer and profiles the
 training step with Nsight Systems (see
 [profiling_and_performance_analysis](../profiling_and_performance_analysis/profiling_and_performance_analysis.md)).
-The softmax inside attention shows up as three separate kernel launches
-(`exp`, `sum`-reduce, `div`) with visible gaps between them — each gap is the
+The softmax inside attention shows up as four separate kernel launches
+(`max`-reduce, `exp`, `sum`-reduce, `div`) with visible gaps between them — each gap is the
 softmax tensor round-tripping through HBM. The team decides to fuse it into a
 single Triton kernel rather than write a CUDA C++ kernel, because the model's
 sequence length changes across experiments and they want to re-tune in minutes,
@@ -1460,11 +1460,11 @@ the padding value isn't naturally a no-op under the reduction.
 
 ### Result
 
-| Version | HBM round trips per softmax | Measured kernel time (8192-row, avg 3800-col batch, A100) |
+| Version | Full-tensor HBM passes per softmax | Measured kernel time (8192-row, avg 3800-col batch, A100) |
 |---|---|---|
-| Unfused PyTorch-eager (`exp`, `sum`, `div`) | 3 | 1.00× (baseline) |
-| Fused Triton, broken (no mask) | 1 | crashes / wrong output on non-power-of-2 rows |
-| Fused Triton, fixed + `triton.autotune` over `BLOCK_SIZE` | 1 | 0.35× (≈2.9× faster than baseline) |
+| Unfused (`max`, `exp`, `sum`, `div`) | 6 | 1.00× (baseline) |
+| Fused Triton, broken (no mask) | 2 | crashes / wrong output on non-power-of-2 rows |
+| Fused Triton, fixed + `triton.autotune` over `BLOCK_SIZE` | 2 | 0.35× (≈2.9× faster than baseline) |
 
 **Stated plainly.** `BLOCK_SIZE = next_power_of_2(n_cols)` says: "round the row width up
 to the next power of two so one program can hold the whole row" — and every unit of that
@@ -1504,11 +1504,11 @@ Now check the speedup against the traffic bound derived in Section 6.2:
 
 ```
   measured   : 0.35x baseline  ->  1 / 0.35 = 2.86x faster
-  traffic bound (3 round trips -> 1)         = 3.00x faster
+  traffic bound (6 passes -> 2)              = 3.00x faster
   efficiency : 2.86 / 3.00                   = 95.2% of the theoretical ceiling
 ```
 
-The fusion itself (three HBM round trips down to one) delivers the bulk of the
+The fusion itself (six full-tensor HBM passes down to two) delivers the bulk of the
 speedup; the mask fix is what makes the kernel *correct* on real, non-power-of-2
 sequence lengths rather than only on the padded test shapes. This mirrors the
 exact "must fix boundary handling before it's production-safe" lesson in §10,
@@ -1516,7 +1516,7 @@ scaled up from a toy vector-add to the kernel this team now ships.
 
 ### Discussion Questions
 
-1. Why does fusing three kernel launches into one save wall-clock time even
+1. Why does fusing four kernel launches into one save wall-clock time even
    though the total FLOP count is nearly unchanged? (Answer: softmax is
    memory-bandwidth-bound, not compute-bound — see the roofline framing in
    [occupancy_and_launch_configuration](../occupancy_and_launch_configuration/occupancy_and_launch_configuration.md)

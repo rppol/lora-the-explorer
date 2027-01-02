@@ -74,6 +74,8 @@ Clipping is the answer to the most obvious way to cheat a precision metric: prec
 
 Without clipping, the score goes from 0.40 to a perfect 1.00 for output that says nothing. Clipping and the brevity penalty close the two independent cheats — repeat a common word, or emit one short high-precision word — which is why BLEU needs both.
 
+<!-- clip repeated-word-is-credited-only-twice -->
+
 **Brevity penalty:** BLEU's brevity penalty (BP) penalizes outputs shorter than the reference. `BP = exp(1 - r/c)` where r=reference length, c=candidate length. If c >= r, BP = 1 (no penalty). This prevents trivial cheating by generating a single common word with high precision.
 
 **What this actually says.** "Precision never punishes you for leaving things out, so charge a separate fine for being too short — and make the fine grow fast as the output shrinks."

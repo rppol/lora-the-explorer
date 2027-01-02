@@ -979,6 +979,8 @@ safely.
 
 ### Pitfall 4: `slots=True` Returns a New Class — Stale References Persist
 
+<!-- clip registry-keeps-the-class-that-was-thrown-away -->
+
 ```python
 from dataclasses import dataclass
 

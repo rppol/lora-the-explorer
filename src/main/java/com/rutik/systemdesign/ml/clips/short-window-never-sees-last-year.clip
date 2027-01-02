@@ -1,0 +1,57 @@
+# Three years go in. Why is December gone?
+writer ml-z16
+page ml/time_series_forecasting/time_series_foundation_models.md
+stage 36 34 10
+yl text 2,2 left "daily sales: 3 years, 1,095 points"
+P plot 18,12 w=320 h=140 x=0..48 y=0..10 tick=48 "" ""
+s curve P blue "0,3 9,3.2 11,8 13,3 21,3.2 23,8 25,3 33,3.2 35,8 36,5"
+f curve P orange hidden "36,4 48,4"
+n curve P green hidden "36,4 45,3.5 47,8 48,5"
+W cells 20.4,21 teal hidden "window" side=112 tall=16
+A cells 14,21 teal hidden "window" side=240 tall=16
+cut cells 8.4,21 grey hidden "unread" side=126 tall=16
+m text 2,24.5 left ""
+l1 text 2,27.5 left ""
+l2 text 2,30 left ""
+l3 text 2,32.5 left ""
+math 3 * 365 = 1095
+example 0..48 months drawn on the axis
+
+> Sales peak each December. Three years of days go into the model.
+quote A team fed three years of daily data
+set l1 "blue: sales, with 3 yearly peaks"
+
+> This model can hold 512 days only: it is laid on the newest end.
+quote Chronos-T5's context is 512 steps, about 1.4 years of
+show W
+set m "512 days = about 1.4 years"
+
+> All that is older is cut off, with no warning and no error.
+quote everything earlier was silently truncated, with no warning and no error
+show cut
+set l1 "grey: never reaches the model"
+
+> Only 1.4 yearly cycles are in view: the forecast has no December peak.
+quote the model saw less than one and a half annual cycles
+trace f
+then set l2 "orange: a flat forecast that looks plausible"
+
+> Start again. Add 7 days up into 1 point: 3 years are now 156 points.
+quote 3 years of weekly data is 156
+hide W+cut+f
+set m "1,095 days become 156 weeks"
+set yl "weekly sales, 156 points"
+set l1 ""
+set l2 ""
+math 156 * 7 = 1092
+
+> All 3 years now fit in the window, with room to spare.
+quote points and fits in 512 where 1,095 daily points do not
+show A
+set l1 "156 points of 512 are used"
+
+> So the model sees each yearly peak, and the next December returns.
+quote confirming the model reproduces it
+trace n
+set l2 "green: the peak is back in the forecast"
+set l3 "before, with days: flat"

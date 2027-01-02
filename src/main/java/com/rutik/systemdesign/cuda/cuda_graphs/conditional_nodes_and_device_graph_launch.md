@@ -655,6 +655,8 @@ struct GraphDrivenDecodeLoop {
 };
 ```
 
+<!-- clip device-loop-asks-the-host-once -->
+
 ### Metrics: before vs. after, 150-token response, illustrative figures for this scenario
 
 | Metric | Host-driven loop (BROKEN) | WHILE-conditional graph (FIX) |

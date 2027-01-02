@@ -1,0 +1,85 @@
+# One node has a slow disk. Why do 31 ready groups wait for it?
+writer mlops-z3
+page mlops/case_studies/design_a_model_weight_distribution_system.md
+stage 3.6 3.5 100
+G cells 2.3,0.9 grey "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=17 tall=22 below "32 groups, one square each"
+X cells 2.3,1.6 grey hidden "_ _" side=17 tall=22
+xt text 3.2,1.6 ""
+a bar 2.1,2.15 blue w=150 0 "healthy" ""
+b bar 2.1,2.55 gold w=150 0 "slow disk" ""
+r text 2.3,3.0 "groups ready: 0"
+s text 2.3,3.35 ""
+
+> All 32 groups must be ready. Each group is 2 nodes, each loads 515 GB.
+quote One node with a degraded NVMe stripe (6 GB/s write instead of 20)
+quote takes 171 s to fetch 515 GB on the cold path
+quote one replica = 2 nodes x 8 GPUs = 16 ranks
+quote scale to 32 once 32 groups are Ready
+paint G blue
+example 0 no group is ready at the start
+
+> 31 groups are ready after about 121 s. One node writes 6 GB/s, not 20.
+quote Ready arrives after about 121 s
+quote 6 GB/s write instead of 20
+math 32 - 1 = 31
+paint G[13] gold
+fill a 121/240
+fill b 121/240
+then set a "121 s"
+set b "6 GB/s, loading"
+paint G[0..12] green
+paint G[14..31] green
+set r "groups ready: 31"
+expect 31 G green
+
+> All 31 wait. The slow group is ready only at about 240 s: it sets the time.
+quote and its group is Ready at about 240 s
+fill b 1
+then set b "240 s"
+paint G[13] green
+set r "groups ready: 32"
+set s "service complete at about 240 s"
+
+> Start again with 34 groups: 2 spares from the start, on 4 spare nodes.
+quote replicas: 34 # 32 needed + 2 hedge groups during a scale-out
+quote using the 4 spare nodes per region
+paint G blue
+fill a 0
+fill b 0
+then set a ""
+set b ""
+set r "groups ready: 0"
+set s ""
+show X
+paint X blue
+set xt "2 spares"
+
+> The healthy ones finish at about 121 s. That is more than the 32 needed.
+quote keeps the first 32 that reach Ready
+paint G[13] gold
+fill a 121/240
+fill b 121/240
+then set a "121 s"
+set b "6 GB/s, loading"
+paint G[0..12] green
+paint G[14..31] green
+then paint X[0..1] green
+math 31 + 2 = 33
+set r "groups ready: 33, needed: 32"
+expect 31 G green
+expect 2 X green
+
+> The service is complete. It does not wait for the slow group.
+quote keeps the first 32 that reach Ready
+set s "service complete at about 121 s"
+set b "not waited for"
+
+> The 2 groups not among the first 32, the slow one and one extra, are deleted.
+quote and deletes the remaining two
+dim X[1]
+dim G[13]
+dim b
+set b "deleted"
+set r "groups kept: 32"
+set xt "1 spare deleted"
+set s "121 s with 2 spares, 240 s without"

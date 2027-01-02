@@ -1,0 +1,72 @@
+# Why must the weights of a network not start equal?
+writer ml-z14
+page ml/neural_network_fundamentals/neural_network_fundamentals.md
+stage 36 34 10
+example 1 2 3 three neurons, each with one weight on a line
+lead text 1.1,1.7 left "3 neurons, one weight each"
+in cells 3,16 teal "input" side=50 tall=28
+n1 cells 13,8 blue "neuron_1" side=70 tall=26
+n2 cells 13,16 blue "neuron_2" side=70 tall=26
+n3 cells 13,24 blue "neuron_3" side=70 tall=26
+hd text 23,4.4 left "weight (low to high)"
+x1 cells 28,8 grey "_" side=120 tall=4
+x2 cells 28,16 grey "_" side=120 tall=4
+x3 cells 28,24 grey "_" side=120 tall=4
+loss cells 3,27 orange "loss" side=50 tall=28
+w1 dot 25,8 gold
+w2 dot 25,16 gold
+w3 dot 25,24 gold
+info text 1.1,30.4 left ""
+info2 text 1.1,32.8 left ""
+
+> All 3 weights start at the same value.
+quote A team initialized all linear layer weights to zero
+expect 3 w1+w2+w3 gold
+
+> The same input reaches all 3, so all 3 give the same output.
+quote all neurons in each layer produce the same output
+send in n1 "" teal
+send in n2 "" teal
+send in n3 "" teal
+then set info "outputs: equal"
+
+> So each gets the same correction, and all 3 marks move by the same step.
+quote all neurons receive identical gradients
+set info "corrections: equal"
+send loss n1 "" orange
+send loss n2 "" orange
+send loss n3 "" orange
+then move w1 27,8
+move w2 27,16
+move w3 27,24
+
+> Again and again they move as one. The layer works like a single neuron.
+quote The network never breaks symmetry and remains effectively a single neuron.
+move w1 29,8
+move w2 29,16
+move w3 29,24
+then move w1 30,8
+move w2 30,16
+move w3 30,24
+set info "3 neurons, 1 behaviour"
+
+> Start again with small random values: the 3 marks begin apart.
+quote Fix: use `kaiming_normal_` or `xavier_uniform_`
+set info "random start"
+move w1 25,8
+move w2 28,16
+move w3 23,24
+
+> Now the outputs and corrections differ, and each neuron learns its own thing.
+quote all neurons receive identical gradients
+send in n1 "" teal
+send in n2 "" teal
+send in n3 "" teal
+then send loss n1 "" orange
+send loss n2 "" orange
+send loss n3 "" orange
+then move w1 23,8
+move w2 32,16
+move w3 28,24
+set info "3 neurons, 3 behaviours"
+set info2 "equal start: they stay twins for ever"

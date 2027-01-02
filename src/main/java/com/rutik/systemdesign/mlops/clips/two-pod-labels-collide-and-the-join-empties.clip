@@ -1,0 +1,49 @@
+# Why is the GPU-per-token panel empty?
+writer mlops-z6
+page mlops/gpu_observability_and_fleet_health/gpu_observability_and_fleet_health.md
+stage 3.6 4.5 100
+X pod 1.0,1.0 blue h=34 "exporter" ""
+P gear 3.6,1.0 purple h=34 "Prometheus" ""
+a value 1.2,2.2 green "pod: the model"
+b value 3.3,2.2 purple hidden "pod: exporter"
+t value 1.2,3.5 teal "tokens, pod: model"
+s text 2.3,4.2 ""
+
+> A GPU exporter reports a value with the label of the pod that uses the GPU.
+quote With `honorLabels: false` the workload label is
+send X a "GPU value" green
+
+> Prometheus collects it and adds its own pod label: the exporter's pod.
+quote target label `pod="nvidia-dcgm-exporter-x2k4p"`
+show b
+then send P b "adds" purple
+
+> Two labels with one name: with honorLabels false, yours is renamed.
+quote With `honorLabels: false` the workload label is
+quote renamed `exported_pod`
+set a "exported_pod"
+paint a gold
+then move b 1.2,2.65
+
+> A join on "pod" now meets the exporter, not the model. The panel is empty.
+quote every join on `pod` silently matches the exporter, not the model.
+send t b "same pod?" teal
+then send b t "no" red
+then paint t red
+set s "empty, and no error"
+
+> Start again with honorLabels true: the exporter's own label wins.
+quote honorLabels: false
+set s ""
+paint t teal
+hide b
+send P a "keeps it" green
+then set a "pod: the model"
+paint a green
+
+> Now the join finds its partner, and the value shows.
+quote every join on `pod` silently matches
+send t a "same pod?" teal
+then send a t "yes" green
+then paint t green
+set s "value per token shows"

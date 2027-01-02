@@ -1,0 +1,100 @@
+# virtio: why do packets in a VM not need an exit each?
+writer cs_fundamentals-z6
+page cs_fundamentals/virtualization_and_containers_from_first_principles/virtualization_and_containers_from_first_principles.md
+stage 3.6 3.6 100
+example 0 1 2 3 4 5 6 exits counted in this drawing, packets and register writes drawn small, the page says dozens of writes per packet and a batch of 64
+gt text 2.3,0.7 "guest (the VM)"
+wall cells 2.3,2.1 grey "_" side=340 tall=5
+ht text 2.3,3.5 "host"
+G pod 1.1,1.1 blue h=30 beside "driver"
+H server 1.1,3.05 orange h=30 beside "device"
+ring cells 2.7,2.1 grey hidden "_ _ _ _" side=34 tall=28
+rl text 2.7,2.55 hidden "shared ring"
+p1 cells 2.3,1.1 purple hidden "P1" side=30 tall=22
+p2 cells 2.7,1.1 purple hidden "P2" side=30 tall=22
+p3 cells 3.1,1.1 purple hidden "P3" side=30 tall=22
+p4 cells 3.5,1.1 purple hidden "P4" side=30 tall=22
+d dot 2.1,1.3 red hidden ""
+n text 2.3,3.9 "exits: 0"
+r text 3.2,3.1 ""
+
+> A VM sends packets. An emulated card makes it write several card registers.
+quote Emulating a real device
+quote trapping on every register access
+show p1
+then show d
+
+> Each write traps: the CPU leaves the VM, the host handles it, and returns.
+quote trapping on every register access
+move d 2.1,3
+set n "exits: 1"
+then move d 2.1,1.3
+then move d 2.1,3
+set n "exits: 2"
+then move d 2.1,1.3
+then move d 2.1,3
+set n "exits: 3"
+then move d 2.1,1.3
+then hide p1
+set r "P1 sent"
+
+> The next packet pays again. An emulated card traps dozens of times a packet.
+quote instead of dozens of trapped register accesses per packet with an emulated NIC
+set r ""
+show p2
+then move d 2.1,3
+set n "exits: 4"
+then move d 2.1,1.3
+then move d 2.1,3
+set n "exits: 5"
+then move d 2.1,1.3
+then move d 2.1,3
+set n "exits: 6"
+then move d 2.1,1.3
+then hide p2
+set r "3 exits drawn per packet"
+
+> Start again with virtio: a ring in memory that guest and host both see.
+quote replace register-level emulation with shared-memory ring buffers
+set r ""
+set n "exits: 0"
+hide d
+then show ring+rl
+show p1+p2+p3+p4
+
+> The guest only writes 4 packets into the ring. Nothing crosses the wall.
+quote the guest driver writes descriptors, publishes them in the "available" ring
+then move p1 ring[0]
+then move p2 ring[1]
+then move p3 ring[2]
+then move p4 ring[3]
+expect 4 p1+p2+p3+p4 purple
+set r "exits so far: none"
+
+> Then it kicks once: one register write, one exit, for the whole batch.
+quote **kicks** the device with one register write (one VM exit)
+set r ""
+show d
+then move d 2.1,3
+set n "exits: 1"
+
+> The host takes every packet from the ring and marks it used.
+quote processes many descriptors and marks them in the "used" ring
+hide d
+link H ring[0] "reads"
+then paint p1 green
+then paint p2 green
+then paint p3 green
+then paint p4 green
+expect 4 p1+p2+p3+p4 green
+
+> One interrupt tells the guest that all are done.
+quote then injects one interrupt
+unlink H ring[0]
+send H G "interrupt" green
+then set n "exits: 1, interrupts: 1"
+
+> A batch of 64 packets costs the same: about one exit and one interrupt.
+quote A batch of 64 packets therefore costs about one exit and one interrupt
+set n "64 packets: about 1 exit, 1 interrupt"
+set r "emulated: dozens per packet"

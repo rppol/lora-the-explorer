@@ -1,0 +1,71 @@
+# GPU copy ring: why does the very first lap hang?
+writer cuda-z1
+page cuda/async_data_movement_and_warp_specialization/async_data_movement_and_warp_specialization.md
+stage 3.6 4.2 100
+example 0 1 4 numbers of tiles, slots and phases in this drawing
+E cells 1.25,1 grey "done no" side=56 tall=30 "empty[0]: before, phase 0"
+F cells 3.35,1 grey "done no" side=56 tall=30 "full[0]: before, phase 0"
+P value 0.9,2.1 purple "P"
+C1 value 3.0,2.1 teal "C1"
+C2 value 3.9,2.1 teal "C2"
+S cells 2.3,3.0 grey "_ _ _ _" side=60 tall=26 below "4 slots"
+l1 text 2.3,3.6 "P: producer. C1, C2: consumers. gold: waits"
+l2 text 2.3,3.83 "empty[0]: slot read. full[0]: tile landed"
+r text 2.3,4.1 ""
+o text 1.4,2.85 ""
+
+> C1 and C2 ask full[0]: has tile 0 landed, is phase 0 done? No. They wait.
+quote A producer that waits for "phase 0 of empty[s] complete" waits for consumers who are waiting for the producer
+send C1 F[1] "" teal
+send C2 F[1] "" teal
+then send F[1] C1 "no" red
+send F[1] C2 "no" red
+then paint C1+C2 gold
+
+> P asks empty[0]: is phase 0 done, has someone read slot 0? No. P waits too.
+quote BROKEN: deadlock on the first lap
+send P E[1] "" purple
+then send E[1] P "no" red
+then paint P gold
+
+> Only C1 and C2 can finish empty[0], and they wait for P. The kernel hangs.
+quote The kernel hangs on the first stage, with every warp spinning in `try_wait`.
+send P E[1] "" gold
+send C1 F[1] "" gold
+then send E[1] P "no" red
+send F[1] C1 "no" red
+then set r "each side waits for the other: nothing moves"
+
+> Start again. The fix: P asks for the phase before phase 0. It counts as done.
+quote which try_wait.parity treats as complete
+paint P purple
+paint C1+C2 teal
+set r ""
+then send P E[0] "" purple
+then paint E[0] green
+then send E[0] P "yes" green
+
+> So P passes, copies tile 0 into slot 0, and full[0] is done.
+quote so the first S waits pass at once
+send P S[0] "" blue
+then set S[0] "tile 0"
+paint S[0] blue
+then set F[1] "done"
+paint F[1] green
+
+> P goes on to slot 1 without a wait: that barrier's phase before is done too.
+quote the first S waits pass at once
+send P S[1] "" blue
+then set S[1] "tile 1"
+paint S[1] blue
+
+> C1 and C2 read tile 0 and arrive at empty[0]. Now its phase 0 is done.
+quote waits for consumers who are waiting for the producer
+send o C1 "" blue
+send o C2 "" blue
+then send C1 E[1] "" teal
+send C2 E[1] "" teal
+then set E[1] "done"
+paint E[1] green
+then set r "first lap: P must ask for the phase before"
+expect 2 E green "done"

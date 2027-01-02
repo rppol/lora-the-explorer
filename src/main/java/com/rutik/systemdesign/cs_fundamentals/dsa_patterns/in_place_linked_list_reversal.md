@@ -160,6 +160,8 @@ Reversing a SUB-RANGE [left, right] (e.g., reverse positions 2-4 of a 5-node lis
   Result: dummy -> 1 -> 4 -> 3 -> 2 -> 5 -> None
 ```
 
+<!-- clip turn-the-middle-then-two-joins -->
+
 ---
 
 ## 3. The Template

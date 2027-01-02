@@ -1,0 +1,50 @@
+# The file was there at the check. Why does the open still fail?
+writer python-z2
+page python/core_language_idioms/core_language_idioms.md
+stage 3.6 34 10
+P gear 1.1,5 blue h=36 "program" ""
+X gear 3.5,5 grey h=36 "other program" ""
+F cells 2.3,17 blue "app.conf" side=110 tall=34 below "the disk"
+o text 2.3,26 ""
+o2 text 2.3,30 ""
+
+> The program first asks the disk: is the file there? The answer is yes.
+quote if os.path.exists(path): # check
+send P F "exists?"
+then send F P "yes" green
+then set o "check: yes, the file is there"
+
+> Between check and open, another program deletes the file.
+quote file could be deleted between check and open
+send X F "delete" red
+then set F[0] ""
+paint F[0] grey
+
+> The program opens it anyway: FileNotFoundError, and it crashes.
+quote file could be deleted between check and open
+set o ""
+send P F "open"
+then send F P "no file" red
+then paint P red
+set o "crash: FileNotFoundError"
+
+> Start again. No question first: the program just opens the file, in one step.
+quote EAFP — attempt then handle (no race condition window)
+paint P blue
+set o ""
+then set F[0] "app.conf"
+paint F[0] blue
+then send P F "open"
+then send F P "text" green
+then set o "one step: got the text"
+
+> Deleted first? Then open fails, except returns "". No gap is left.
+quote except FileNotFoundError: return ""
+set o ""
+send X F "delete" red
+then set F[0] ""
+paint F[0] grey
+then send P F "open"
+then send F P "no file" red
+then set o "except: returns an empty text, no crash"
+then set o2 "ask, then open: a gap. Just open: no gap."

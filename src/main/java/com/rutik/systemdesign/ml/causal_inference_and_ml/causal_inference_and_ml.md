@@ -128,6 +128,8 @@ That is the true ATE recovered exactly, from the same data whose naive compariso
 
 **Why trimming exists and what breaks without it.** Weights are `1/e`, so as `e` approaches 0 or 1 they explode — a treated unit with `e = 0.01` gets weight 100 and single-handedly dominates `mu1`, making the estimate a high-variance function of one person's outcome. Worse, an `e` near 0 means that covariate profile essentially never gets treated, so there is no comparable data and the estimator is silently extrapolating. Trimming to `[0.05, 0.95]` caps weights at 20 and is really a positivity check in disguise: if trimming discards a large share of your sample, the honest conclusion is that the ATE is not identified for those units, not that you should widen the threshold.
 
+<!-- clip one-rare-unit-carries-weight-100 -->
+
 **Meta-learners (CATE estimation):**
 
 | Learner | Description | Best For |
@@ -179,7 +181,11 @@ Compare pre/post change in outcomes for treated vs. control groups. Assumes para
 
 Both naive numbers are more than double the truth, and each is wrong for a different reason. The post-only comparison inherits the pre-existing 4.0-point gap between the markets — the treated market was simply better before anything happened. The pre/post comparison inherits the +6.0 secular trend that lifted the control market too. DiD is the cheapest way to subtract both at once, which is why it is the default when randomization is off the table.
 
+<!-- clip second-subtraction-removes-the-season -->
+
 **What breaks without parallel trends.** The assumption is doing all the work, and it is untestable in the post period by construction. Suppose the treated market was already accelerating and would have gained +8.0 on its own: the true effect is +1.0, DiD still reports +3.0, and no amount of extra data corrects it. This is why the standard practice is an event-study plot of several pre-periods — if the two lines were already diverging before treatment, DiD is measuring the divergence, not the treatment.
+
+<!-- clip lines-already-diverge-before-launch -->
 
 **Staggered adoption: why plain two-way fixed effects fails.** Most product rollouts do not have one treated group and one date. Markets, stores, or user cohorts switch on at different times. The usual regression, two-way fixed effects (TWFE) `Y_it = a_i + l_t + b * D_it + e_it`, looks like the natural generalization, but Goodman-Bacon (Journal of Econometrics, 2021) showed that its `b` is a weighted average of every 2x2 DiD in the panel, including "forbidden" comparisons that use already-treated units as controls. When the effect grows over time, the already-treated control is still rising from its own treatment, and that rise is subtracted from the later cohort's effect. Weights can be negative, and the sign of `b` can flip.
 
@@ -243,6 +249,8 @@ Two-stage least squares: (1) regress T on Z to get T_hat, (2) regress Y on T_hat
 ```
 
 The numerator on its own — 0.08 — is the intention-to-treat effect, and it is *correct* but answers a different question ("what does sending the email do?"). Dividing by 0.40 rescales it to "what does enrolling do, for the people the email actually moved."
+
+<!-- clip nudge-divided-by-take-up -->
 
 **Why a weak instrument is dangerous rather than merely imprecise.** The denominator is a divisor, so it multiplies every error in the numerator. Keep the same 0.20 effect but shrink take-up to 24% versus 20%: the denominator becomes 0.04, the numerator 0.008, and `0.008/0.04 = 0.20` still — except now sampling noise in the numerator is amplified 25× instead of 2.5×. Any residual violation of the exclusion restriction is amplified by the same factor, so a weak instrument turns a tiny bias into a large one. The conventional screen is a first-stage F-statistic above 10, and it is a floor rather than a target.
 
@@ -843,6 +851,8 @@ cate = s_learner.predict(X.assign(t=1)) - s_learner.predict(X.assign(t=0))
 ```
 
 The broken model fits better, which is why nobody questions it. `sessions_after_coupon` is partly caused by the coupon, so it carries part of the treatment effect, and the model credits that part to the session feature instead of to `t`. The estimated effect shrinks toward zero with no error and no warning. Tag every feature with the time it becomes known and drop any that are known only after assignment.
+
+<!-- clip effect-hides-in-an-after-treatment-feature -->
 
 ---
 

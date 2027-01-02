@@ -404,6 +404,8 @@ __global__ void reduce4_firstAddDuringLoad(const float* __restrict__ g_idata,
 
 **The defect this removes.** In rung 3, the very first tree level (`s = blockDim.x/2`) only ever uses **half** of the launched threads to do useful work — the other half did nothing but load one element into shared memory and then sit idle for the rest of the kernel. That is not a divergence problem (all threads that load are doing the *same* instruction), it is a **launch-efficiency** problem: half of every block's threads are dead weight from the first tree level onward. Rung 4 fixes this at the source — configure the grid with **half as many blocks**, and have each thread load *two* elements and add them together as part of the initial shared-memory write. Every thread that survives to the tree phase has already done one useful addition, and the launch itself needed half as many blocks (and, for a fixed total thread budget, half as many idle post-level-1 threads).
 
+<!-- clip second-element-added-on-the-way-in -->
+
 **Measured (A100, N = 2^24, blocks halved to 32,768):**
 
 | Metric | Rung 3 | Rung 4 | Improvement |

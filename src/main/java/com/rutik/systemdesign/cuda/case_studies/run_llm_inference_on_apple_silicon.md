@@ -91,6 +91,8 @@ weights_bytes = params x bpw / 8
       read/token:  3.0e9 x 4.5 / 8 = 1.69 GB   (only routed experts are read)
 ```
 
+<!-- clip moe-reads-only-routed-experts -->
+
 Apple's M5 post is a useful cross-check: it reports 5.61 GB of memory in use for `Qwen3-8B-MLX-4bit` and 17.46 GB for `Qwen3-8B-MLX-bf16` with a 4,096-token prompt and 128 generated tokens. Weights plus KV cache plus activations land close to the arithmetic above.
 
 ### KV cache per token
@@ -423,6 +425,8 @@ QMV_BODY_BROKEN = """
 # full speed, returns finite numbers of the right magnitude, and the model produces
 # fluent nonsense. Only a comparison against mx.quantized_matmul catches it.
 ```
+
+<!-- clip wrong-nibble-first -->
 
 ```python
 # FIX: least-significant nibble first, plus a test against the built-in kernel
@@ -765,6 +769,8 @@ A CI machine with 64 GB or more hides every capacity bug in §9, which is why th
 ## 9. Common Pitfalls & War Stories
 
 **The model that fit on paper (illustrative incident).** A beta build sized models against `memory_size`, as in the §4.1 BROKEN code. On 32 GB M6 machines the 32B model at 32K context (26.6 GB of weights and KV) passed the check. Decode, whose ceiling at that context is 170 / 26.6 = 6.4 tok/s, fell below 1 tok/s once the editor and a browser were open, because pages were evicted and re-read every token. About 30% of beta testers on 32 GB machines filed "assistant is frozen" reports in the first week. The fix was the working-set planner plus a hard gate of 48 GB for the 32B model.
+
+<!-- clip model-passes-the-ram-check-then-pages -->
 
 **Dequantize-at-load (illustrative incident).** A refactor replaced `nn.QuantizedLinear` with a plain `Linear` initialised from `mx.dequantize(...)`, to make a debugging hook easier. Resident memory for the 8B model went from 4.5 GB to 16 GB (3.56x), the 16 GB tier began to swap, and decode on 24 GB machines dropped by the same 3.56x. Nothing failed in CI because the CI machine had 64 GB. The fix added a test that asserts every `Linear` in the served model is quantized, and a CI job on a 16 GB machine.
 

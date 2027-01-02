@@ -1,0 +1,66 @@
+# Why did a good new release look 3 points worse?
+writer mlops-z4
+page mlops/case_studies/design_an_ai_release_pipeline.md
+stage 3.6 4.0 100
+L server 0.95,0.9 blue h=32 "live" ""
+N server 3.65,0.9 green h=32 "new" ""
+J gear 2.3,1.6 purple h=34 "judge" "mild"
+D cells 2.3,2.6 grey "_" side=190 tall=34 below "cache of marks"
+d text 2.3,2.6 "empty"
+x bar 2.0,3.35 blue w=140 0 "live" ""
+y bar 2.0,3.65 green w=140 0 "new" ""
+s text 2.3,3.95 ""
+
+> A judge marks the answers of the live model. The marks are saved for reuse.
+quote The champion's per-case scores do not change between two candidates
+send L J "answers" blue
+then send J D "marks" blue
+then set d "mild judge's marks"
+paint D blue
+
+> Later the judge is made stricter.
+quote The refunds rubric was tightened
+set J "strict"
+paint J red
+
+> A new release comes. Its answers go to the strict judge.
+quote so 22 releases over 9 days were compared with champion scores
+send N J "answers" green
+then fill y 0.72
+example 72 the share of the bar that stands for the score of the new model
+
+> The cache key does not name the judge, so the live marks come from the cache.
+quote did not include the judge
+send D J "live: old marks" gold
+then fill x 0.82
+then set x "mild marks"
+set y "strict marks"
+
+> Side by side the new one looks about 3 points worse. It is refused.
+quote each candidate looked about 3 points worse than it was
+set s "looks 3 points worse: refused"
+send J N "refused" red
+then paint N red
+
+> Start again. The judge and the scorer are now part of the cache key.
+quote judge pin and scorer code version are part of the identity of a score
+paint N green
+set s ""
+fill x 0
+fill y 0
+then set x ""
+set y ""
+set d "key says: mild judge"
+send J D "strict?" purple
+then send D J "no match" purple
+
+> So the strict judge marks both. The two bars are level: the release passes.
+quote a judge change schedules a rebaseline
+send L J "answers" blue
+send N J "answers" green
+then fill x 0.72
+fill y 0.72
+then set x "strict marks"
+set y "strict marks"
+then send J N "passes" green
+set s "same judge for both. Before: 3 points off"

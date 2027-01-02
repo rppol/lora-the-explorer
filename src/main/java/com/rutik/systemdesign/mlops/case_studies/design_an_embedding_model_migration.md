@@ -267,6 +267,8 @@ Backfill is global (one job over the whole snapshot), but every later state is p
 tenant whose stratum fails the gate stays in Shadow while others move on, so one bad language
 or one bad connector does not block 9,000 tenants.
 
+<!-- clip tenants-cross-over-one-wave-at-a-time -->
+
 ---
 
 ## 4. Component Deep Dives
@@ -881,6 +883,8 @@ term stopped dominating and BM25 decided most rankings. Shadow nDCG on keyword-h
 fine, on paraphrase-heavy cohorts it dropped 3 points. Switching the manifest to RRF removed the
 dependence on score scale.
 
+<!-- clip narrow-cosine-band-hands-ranking-to-bm25 -->
+
 **ACL patch reached only v1.** A connector team shipped a permission-sync fix that wrote ACL
 patches through a direct client for v1 instead of through the CDC log. 18,000 chunks in one
 tenant kept a wider ACL in v2. The canary probe did not catch it (canaries were not in that
@@ -899,6 +903,8 @@ restarted it three times, and other large-tenant tasks restarted as well.
 first 2 days of wave 1, 22% of queries from cut-over tenants were served from cached v1 answers,
 which diluted the canary signal to near zero. Adding the space id to the key (§4.6) restored a
 clean canary.
+
+<!-- clip cached-old-answers-blank-the-canary -->
 
 **Eval set holding erased documents.** 140 golden queries pointed at documents erased since the
 eval set was built. They scored zero on v2 (where the documents were never written) and full

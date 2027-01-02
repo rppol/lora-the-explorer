@@ -624,6 +624,8 @@ void price_portfolio_pipelined(const std::vector<GpuOptionParams>& book,
 }
 ```
 
+<!-- clip next-shard-loads-while-this-one-computes -->
+
 ---
 
 ## 5. Design Decisions & Tradeoffs
@@ -867,6 +869,8 @@ GPUs) without PCIe becoming the new bottleneck this case study just
 eliminated -- see ../multi_gpu_programming_and_nccl/multi_gpu_programming_and_nccl.md
 for the mechanics.
 ```
+
+<!-- clip serial-tail-stays-when-the-rest-shrinks -->
 
 ### GPU Choice Sensitivity
 

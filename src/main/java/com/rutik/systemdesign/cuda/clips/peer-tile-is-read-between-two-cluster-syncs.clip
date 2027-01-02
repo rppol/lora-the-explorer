@@ -1,0 +1,115 @@
+# Hopper DSMEM: two cluster syncs around a peer read
+writer cuda-z5
+page cuda/shared_memory_and_bank_conflicts/shared_memory_and_bank_conflicts.md
+stage 3.6 3.6 100
+example 4 256 values drawn for each tile
+ha text 1.1,0.6 "block A: its tile"
+hb text 3.5,0.6 "block B: its tile"
+TA cells 1.25,0.95 grey "_ _ _ _" side=30 tall=26
+TB cells 3.35,0.95 grey "_ _ _ _" side=30 tall=26
+G value 2.3,1.9 grey "sync"
+A value 0.8,1.9 blue "A"
+B value 3.8,1.9 orange "B"
+g text 3.5,2.55 "B has read:"
+R cells 3.3,2.9 grey "_ _ _ _" side=30 tall=26
+s text 2.3,3.4 ""
+r text 2.3,3.7 "4 values drawn for 256"
+
+> Two blocks of one cluster each fill a tile in their own shared memory.
+quote localTile[tid] = in[blockIdx.x * blockDim.x + tid];
+set TA[0] "a"
+set TA[1] "a"
+paint TA[0..1] blue
+then set TA[2] "a"
+set TA[3] "a"
+paint TA[2..3] blue
+set TB[0] "b"
+set TB[1] "b"
+paint TB[0..1] orange
+
+> A is faster. It goes to the meeting point, cluster.sync, and waits for B.
+quote REQUIRED before reading a peer's shared
+move A 1.8,1.9
+then paint A gold
+set s "gold: waits at the sync"
+expect 1 A gold
+
+> B is done and comes too. Both pass, and now both tiles are full for sure.
+quote guarantees the peer's write above
+set TB[2] "b"
+set TB[3] "b"
+paint TB[2..3] orange
+then move B 2.8,1.9
+then paint G green
+paint A blue
+set s "both tiles are full"
+expect 4 TB orange
+
+> Now each reads the other's tile on the chip, with no trip to GPU memory.
+quote direct SM-to-SM transfer over the GPC interconnect
+paint G grey
+set s ""
+move A 0.8,1.9
+move B 3.8,1.9
+then send TB A "read" orange
+send TA B "read" blue
+then set R[0] "a"
+set R[1] "a"
+paint R[0..1] blue
+
+> With no second sync, A would refill its tile while B still reads: a mix.
+quote otherwise the peer's still-in-flight read races the next iteration's write
+set TA[0] "new"
+set TA[1] "new"
+set TA[2] "new"
+set TA[3] "new"
+paint TA red
+then send TA B "read" red
+then set R[2] "new"
+set R[3] "new"
+paint R[2..3] red
+set s "B got a a new new: wrong"
+expect 2 R red
+
+> Start again with the second sync. A is done, so it waits before it refills.
+quote REQUIRED again before either block may overwrite localTile for reuse
+set TA[0] "a"
+set TA[1] "a"
+set TA[2] "a"
+set TA[3] "a"
+paint TA blue
+set R[2] ""
+set R[3] ""
+paint R[2..3] grey
+set s "A waits, its tile stays"
+move A 1.8,1.9
+then paint A gold
+expect 4 TA blue
+
+> B reads the last values. They are all still the old ones.
+quote guarantees the peer's write above
+send TA B "read" blue
+then set R[2] "a"
+set R[3] "a"
+paint R[2..3] blue
+expect 4 R blue
+
+> Only then does B come to the sync, and both pass it.
+quote REQUIRED again before either block may overwrite localTile for reuse
+move B 2.8,1.9
+then paint G green
+paint A blue
+set s "both have read"
+expect 4 R blue
+
+> Only now may A fill its tile again. One sync before the read, one after.
+quote mandatory **again** before that peer block may
+paint G grey
+move A 0.8,1.9
+move B 3.8,1.9
+set TA[0] "new"
+set TA[1] "new"
+set TA[2] "new"
+set TA[3] "new"
+paint TA purple
+set s "sync, read the peer, sync, then refill"

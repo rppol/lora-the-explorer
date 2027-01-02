@@ -1,0 +1,68 @@
+# The photo shows a dress. Why does the search give back a coat?
+writer ml-z7
+page ml/computer_vision/vision_transformers.md
+stage 36 40 10
+example 62 35 20 angles and lengths of the arrows, drawn for this example
+O dot 3,31 grey
+Q cells 26.8,14.4 gold hidden "you" side=34 tall=22
+C cells 15.4,7.6 orange hidden "coat" side=40 tall=22
+D cells 12.4,27.6 blue hidden "dress" side=46 tall=22
+b1 bar 18,34 orange hidden w=170 0/1 "to coat" ""
+b2 bar 18,36.4 blue hidden w=170 0/1 "to dress" ""
+hd text 1.1,2 left "each photo is an arrow from one point"
+r text 1.1,39 left ""
+
+> Photos in a shop are arrows. Arrows in one direction show one kind of thing.
+quote CLIP is trained on cosine similarity, so the index has to compare directions
+show C+D
+then link O C
+link O D
+then set r "coat and dress point in different directions"
+
+> A user sends a photo of a dress. His arrow points the right way, but is long.
+quote a user photo with an unusually large embedding norm
+set r ""
+show Q
+then link O Q
+set r "your arrow points nearly as the dress does"
+
+> A distance search takes the nearest arrow tip. That is the coat.
+quote neighbours now depend on vector NORM (lighting, crop, background), not only direction
+show b1+b2
+then fill b1 133/220
+fill b2 196/220
+then paint C red
+set r "shorter bar = nearer tip. The coat wins"
+
+> The right dress has a short arrow. Its tip is far, though the direction fits.
+quote match catalog items with large norms rather than the same product
+send D Q "far" blue
+set r "long arrows win, not the same kind of thing"
+
+> Every arrow, the shop's too, is set to one length: short grow, long shrink.
+quote normalizing queries alone does not fix stored vectors
+set r ""
+paint C orange
+paint D blue
+hide b1+b2
+unlink O C
+unlink O D
+unlink O Q
+then move Q 21,18.4
+move C 13.3,11.6
+move D 23.7,23.5
+then link O Q
+link O C
+link O D
+set r "all tips now lie at the same distance"
+
+> Now the nearest tip is the one with the same direction: the dress.
+quote unit-normalize, then inner product == cosine; queries get the same normalization
+set b1 ""
+fill b1 0
+fill b2 0
+show b1+b2
+then fill b1 103/220
+fill b2 58/220
+then paint D green
+set r "the dress is nearest: direction decides"

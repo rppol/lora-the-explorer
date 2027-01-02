@@ -517,6 +517,8 @@ This prefers merging pieces that occur together more often than chance would pre
 
 **Why probabilities, and not just counts.** Because Unigram carries a real distribution over segmentations, it can *sample* from it rather than always taking the argmax — that is subword regularization, and it is impossible for BPE and WordPiece, which have only a deterministic rule and no notion of "the second-best split is 62.5x less likely." The same distribution is what makes pruning principled: the loss above is measured in nats of corpus likelihood, a comparable currency across every candidate piece.
 
+<!-- clip pieces-are-pruned-when-the-split-survives-without-them -->
+
 ### Using a production tokenizer
 
 ```python

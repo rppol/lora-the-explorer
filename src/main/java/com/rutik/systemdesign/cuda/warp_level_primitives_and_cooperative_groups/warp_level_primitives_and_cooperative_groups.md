@@ -423,6 +423,8 @@ lane accumulates, so only lane 0 ends up correct. XOR is an involution — `(i X
 m == i` — which makes the exchange mutual. Same 5 shuffles, and no sixth broadcast
 instruction afterward.
 
+<!-- clip xor-pairs-double-what-lane-five-has-heard -->
+
 | Symbol | What it is |
 |--------|------------|
 | `mask` (the XOR operand) | Bit distance to the partner lane: `16, 8, 4, 2, 1` |
@@ -502,6 +504,8 @@ Lane 5 finishes early because its answer only needs 6 elements; lane 31 uses all
 rounds. Every lane still *issues* all five shuffle instructions though — that is the
 `O(n log n)` work of Hillis-Steele showing up as wasted lane-slots rather than wasted
 time, since the idle lanes cost nothing extra in a SIMT warp.
+
+<!-- clip lane-five-stops-adding-after-three-rounds -->
 
 ### 6.4 Vote functions: `__ballot_sync`, `__any_sync`, `__all_sync`, `__activemask`
 
@@ -1214,6 +1218,8 @@ same kernel *uniformly random* bins instead and the expectation is
 `256 x (1 - (255/256)^32) = 30.1` distinct bins per warp — a 1.06x collapse, i.e. nothing.
 The technique is worth reaching for exactly when many lanes agree, which is why §13 says to
 profile the contention before adopting it rather than adding the ballot on faith.
+
+<!-- clip lanes-with-the-same-bin-share-one-atomic -->
 
 **Discussion Questions:**
 1. Why does `__match_any_sync` outperform a manual `__ballot_sync` + equality-check loop here?

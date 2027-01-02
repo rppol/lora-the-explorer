@@ -791,6 +791,8 @@ The general pattern: any GPU-side duration must be measured with GPU-side marker
 forcing the host to wait for device completion, measures launch overhead at best and
 nothing meaningful at worst.
 
+<!-- clip host-clock-stops-before-the-kernel-does -->
+
 **BROKEN — "optimizing" a memory-bound kernel by adding more math:**
 
 ```cpp

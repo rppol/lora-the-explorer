@@ -780,6 +780,8 @@ Every critical point looks identical to a first-order optimizer: gradient zero, 
   has an escape route along y that costs nothing to find -- if you look.
 ```
 
+<!-- clip saddle-looks-flat-until-you-step-sideways -->
+
 **Why dimension count decides which one you meet.** A critical point is a minimum only if *all* its curvatures are positive. Treating each sign as a coin flip gives a rough sense of scale:
 
 ```

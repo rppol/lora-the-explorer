@@ -1,0 +1,98 @@
+# Why can one program too many make all programs stand still?
+writer cs_fundamentals-z5
+page cs_fundamentals/memory_management_and_virtual_memory/memory_management_and_virtual_memory.md
+stage 36 36 10
+example 6 pages of the three programs
+example 4 places in memory
+example 1 2 3 three programs with two pages each
+h text 18,2 "memory: 4 places"
+M cells 18,7 grey "_ _ _ _" side=70 tall=36
+dk text 4,33 "disk"
+D cells 18,33 grey "_" side=200 tall=30
+p1 value 7,14 blue "program 1: a b"
+p2 value 18,19 purple "program 2: c d"
+p3 value 29,14 orange hidden "program 3: e f"
+x value 18,33 orange hidden "e"
+y value 18,33 blue hidden "a"
+z value 18,33 orange hidden "f"
+w value 18,33 blue hidden "b"
+w2 value 18,33 purple hidden "c"
+s text 18,23 ""
+u text 18,26 ""
+
+> Programs 1 and 2 use two pages each, in turns. All 4 stay in memory.
+quote If a process's working set exceeds available RAM
+set M[0] "a"
+set M[1] "b"
+set M[2] "c"
+set M[3] "d"
+paint M[0..1] blue
+paint M[2..3] purple
+then set s "no disk reads: fast"
+expect 2 M blue
+
+> A third program starts and also needs 2 pages. Memory is full.
+quote Writing to swap (eviction): ~100 µs.
+show p3
+set s "6 pages in use, 4 places"
+
+> Its page e comes from disk and pushes out page a, the oldest one.
+quote Reading from SSD swap: ~100 µs.
+show x
+move x 6,7
+set y "a"
+move y 6,7
+then show y
+then move y 18,33
+then set M[0] "e"
+then paint M[0] orange
+hide x+y
+set s "a out, e in: about 100 µs each way"
+expect 1 M orange
+
+> Program 3 pushes out b for f. Then program 1 needs a again, and c must go.
+quote the OS continuously evicts and re-loads pages
+set s ""
+show z
+move z 13,7
+then set M[1] "f"
+paint M[1] orange
+hide z
+then show y
+move y 18,33
+then move y 20,7
+then set M[2] "a"
+paint M[2] blue
+hide y
+
+> Each page read in throws out one that is needed next. The disk is never idle.
+quote "thrashing" — causing order-of-magnitude slowdowns
+move w 18,33
+then show w
+then move w 29,7
+then set M[3] "b"
+paint M[3] blue
+hide w
+move w2 18,33
+then show w2
+then move w2 7,7
+then set M[0] "c"
+paint M[0] purple
+hide w2
+then set M[1] "d"
+paint M[1] purple
+set s "every use of a page now waits for the disk"
+
+> The programs mostly wait. This is thrashing: many times slower.
+quote causing order-of-magnitude slowdowns
+dim p1+p2+p3
+set u "waiting for the disk, little work done"
+
+> Stop one program, and the other 4 pages fit again: no more disk traffic.
+quote If a process's working set exceeds available RAM, the OS continuously evicts
+show p1+p2
+dim p3
+set s "4 pages in 4 places: fast again"
+set u "before: 6 pages in 4 places, thrashing"
+expect 2 M blue
+expect 2 M purple

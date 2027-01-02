@@ -1,0 +1,68 @@
+# A model teaches itself to be sure. How can it go wrong?
+writer ml-z16
+page ml/transfer_learning_and_domain_adaptation/transfer_learning_and_domain_adaptation.md
+stage 36 35 10
+ot text 2,2 left "inputs arrive, with no labels"
+i1 cells 5,5 blue "cat" side=54 tall=22
+i2 cells 11,5 orange "dog" side=54 tall=22
+i3 cells 17,5 blue "cat" side=54 tall=22
+i4 cells 23,5 orange "dog" side=54 tall=22
+M cells 14,13 purple "model" side=100 tall=30
+ct text 2,21 left "how often it answers cat"
+C bar 18,24 blue w=300 0.5 "" ""
+A text 27,10 ""
+mon cells 29,16 red hidden "monitor" side=76 tall=22
+l1 text 2,28 left ""
+l2 text 2,31 left ""
+l3 text 2,33.5 left ""
+example 0.5 0.75 0.9 1 bar lengths for the share of cat answers
+
+> A model in use adapts to its inputs. Its one rule: be more sure.
+quote Entropy minimization on a stream
+set l1 "sure = low entropy"
+
+> With large mixed batches this works. It stays fair to both classes.
+quote Use batches of 64 where possible, shuffle across the stream
+send i1+i2+i3+i4 M "" purple
+set l1 "a good batch: 64 mixed inputs"
+set l2 "here 4 of them are drawn"
+
+> Now batches hold 4 inputs, and all 4 are cats.
+quote batch size 4 and bursts of a single class
+set i2[0] "cat"
+set i4[0] "cat"
+paint i2+i4 blue
+set l1 "a batch of 4, all one class"
+set l2 ""
+
+> Each such batch pulls the model toward "cat". The rule is satisfied.
+quote drove predictions toward that class
+send i1+i2+i3+i4 M "" blue
+then fill C 0.75
+then send i1+i2+i3+i4 M "" blue
+then fill C 0.9
+set l2 "more sure after each batch"
+
+> Then a dog comes. The model says "cat", with full sureness.
+quote once a model assigns the same label to everything
+set i1[0] "dog"
+paint i1 orange
+hide i2+i3+i4
+then send i1 M "" orange
+then fill C 1
+set A "answers: cat"
+paint A red
+
+> The rule cannot stop this: one answer for all is the surest there is.
+quote entropy is minimal and the loss rewards the collapse
+set l1 "collapsed: every input gets cat"
+set l2 ""
+
+> A monitor on the answers must see it, and reset the model to its start.
+quote keep `Tent.reset()` wired to an entropy or prediction-histogram monitor
+show mon
+set l3 "the monitor sees: only cat answers"
+then send mon M "reset" red
+then fill C 0.5
+set A ""
+set l1 "back to its start: fair again"

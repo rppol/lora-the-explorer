@@ -1,0 +1,94 @@
+# Cheapest flight with K stops: why K + 1 rounds?
+writer cs_fundamentals-z2
+page cs_fundamentals/case_studies/graph_traversal_and_shortest_path.md
+stage 36 25 10
+example 0..500 fares of 4 cities in an example, A to D direct costs 500
+math 100 + 100 = 200
+math 200 + 100 = 300
+math 2 + 1 = 3
+h text 18,1.6 "fares: A to D, at most 2 stops"
+A cells 4,13 green "0" side=38 tall=28 "city A"
+B cells 12,6 grey "?" side=38 tall=28 "city B"
+C cells 24,6 grey "?" side=38 tall=28 "city C"
+D cells 32,13 grey "?" side=38 tall=28 "city D"
+link A B
+link B C
+link C D
+link A D
+l1 text 4.5,6.2 "100"
+l2 text 18,4.4 "100"
+l3 text 31.5,6.2 "100"
+l4 text 18,14.8 "500"
+r text 18,19 "rounds run: 0"
+m text 18,21.5 "2 stops allow 2 + 1 = 3 flights"
+k text 18,24 ""
+
+> Find the cheapest fare from A to D with at most 2 stops, that is 3 flights.
+quote K *stops* means at most K+1 *flights*
+then
+
+> Round 1 takes every fare one flight further: B gets 100, D gets 500.
+quote Bellman-Ford with exactly K+1 relaxation rounds
+send A B "100" orange
+send A D "500" orange
+then set B[0] "100"
+set D[0] "500"
+paint B[0]+D[0] orange
+set r "rounds run: 1, up to 1 flight"
+
+> Round 2 moves on from B: C gets 100 + 100 = 200. D is still 500.
+quote K *stops* means at most K+1 *flights*
+send B C "200" orange
+then set C[0] "200"
+paint C[0] orange
+set r "rounds run: 2, up to 2 flights"
+
+> Round 3 reaches D over 3 flights: 300 beats 500. With 2 stops, 300 is right.
+quote Bellman-Ford with exactly K+1 relaxation rounds
+send C D "300" green
+then set D[0] "300"
+paint D[0] green
+set r "rounds run: 3, up to 3 flights"
+
+> Start again with one round per stop, only 2: D stays at 500. Too high.
+quote running only K rounds is the classic off-by-one, which quotes a fare that is too high
+set B[0] "?"
+set C[0] "?"
+set D[0] "?"
+paint B[0]+C[0]+D[0] grey
+set r "2 rounds"
+then send A B "100" orange
+send A D "500" orange
+then set B[0] "100"
+set D[0] "500"
+then send B C "200" orange
+then set C[0] "200"
+paint B[0]+C[0] orange
+paint D[0] red
+set r "2 rounds: D = 500, wrong"
+
+> Start again. Each round must read only the prices of the round before.
+quote K *stops* means at most K+1 *flights*
+set B[0] "?"
+set C[0] "?"
+set D[0] "?"
+paint B[0]+C[0]+D[0] grey
+set r "round 1, reading the new prices"
+set m "broken: one round reads its own news"
+then send A B "100" red
+then set B[0] "100"
+then send B C "200" red
+then set C[0] "200"
+then send C D "300" red
+then set D[0] "300"
+paint B[0]+C[0]+D[0] red
+set r "1 round took 3 flights: the limit is lost"
+
+> So copy the prices each round, and run K + 1 rounds: 300.
+quote exactly K+1 relaxation rounds
+set B[0] "100"
+set C[0] "200"
+paint B[0]+C[0] orange
+paint D[0] green
+set r "3 rounds, each from a copy: D = 300"
+set m "K stops = K + 1 rounds"

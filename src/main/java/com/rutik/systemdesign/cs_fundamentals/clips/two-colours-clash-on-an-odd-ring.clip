@@ -1,0 +1,76 @@
+# Two colours: why does a ring of five points always clash?
+writer cs_fundamentals-z4
+page cs_fundamentals/discrete_math_for_engineers/discrete_math_for_engineers.md
+stage 36 39 10
+math 4 + 1 = 5
+h text 18,1.5 "a ring of 4 points"
+a value 12,5 grey "A"
+b value 24,5 grey "B"
+c value 24,12 grey "C"
+d value 12,12 grey "D"
+r1 text 18,15 ""
+i text 18,18 "a ring of 5 points"
+p value 18,21 grey "P"
+q value 31,26 grey "Q"
+s value 26,34 grey "R"
+t value 10,34 grey "S"
+u value 5,26 grey "T"
+r2 text 18,37.5 ""
+
+> Give a ring of four points two colours. Neighbours must differ. A starts blue.
+quote | odd cycle | The one obstruction to 2-coloring. Alternating colors around it always clashes |
+link a b
+link b c
+link c d
+link d a
+then paint a blue
+expect 1 a blue
+
+> A tells B and D to be orange. B and D tell C to be blue.
+quote | bipartite | Vertices split into two sides with no edge inside a side |
+send a b blue
+send a d blue
+then paint b+d orange
+then send b c orange
+then send d c orange
+then paint c blue
+expect 2 b+d orange
+
+> The ring closes, and no line joins two of the same colour. An even ring works.
+quote Vertices split into two sides with no edge inside a side
+set r1 "4 points: 2 colours are enough"
+
+> Now five points. P starts blue, its two neighbours turn orange.
+quote The one obstruction to 2-coloring.
+link p q
+link q s
+link s t
+link t u
+link u p
+then paint p blue
+then send p q blue
+then send p u blue
+then paint q+u orange
+expect 2 q+u orange
+
+> Q and T pass the turn on, so R and S both have to be blue.
+quote Alternating colors around it always clashes
+send q s orange
+send u t orange
+then paint s+t blue
+expect 2 s+t blue
+
+> But R and S are neighbours: blue meets blue on the last line. That is a clash.
+quote Alternating colors around it always clashes
+send s t blue
+send t s blue
+then paint s+t red
+set r2 "the last line has the same colour at both ends"
+expect 2 s+t red
+
+> Turns need pairs, and 5 is odd. From any start an odd ring needs a third colour.
+quote The one obstruction to 2-coloring. Alternating colors around it always clashes
+paint t green
+paint s blue
+set r2 "5 points: needs a third colour. 4 points: 2 are enough"
+expect 1 t green

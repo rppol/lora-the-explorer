@@ -1,0 +1,58 @@
+# You wrote 14 bytes into a BytesIO. Why does read() return nothing?
+writer python-z2
+page python/file_io_and_serialization/file_io_and_serialization.md
+stage 3.6 30 10
+math 9 + 1 + 4 = 14
+math 5 + 5 + 4 = 14
+example 0 the start of the buffer
+B cells 2.3,8 blue "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=19 tall=28
+m mark B[0] orange "pos"
+h text 2.3,2 ""
+out text 2.3,21 "content: not read yet"
+o text 2.3,27 ""
+
+> A new buffer is empty. It has one position, and it starts at byte 0.
+quote buf = io.BytesIO()
+set h "buffer: one pos for write and for read"
+expect 1 m orange
+
+> write() puts in 14 bytes, and the position moves along to the end.
+quote buf.write(b"important data")
+set B[0] "i"
+set B[1] "m"
+set B[2] "p"
+set B[3] "o"
+set B[4] "r"
+move m B[5]
+then set B[5] "t"
+set B[6] "a"
+set B[7] "n"
+set B[8] "t"
+set B[9] "␣"
+move m B[10]
+then set B[10] "d"
+set B[11] "a"
+set B[12] "t"
+set B[13] "a"
+move m B[14]
+
+> read() starts at the position, not at byte 0. Nothing is there: b''.
+quote writes data then reads from current position (EOF)
+send m out "nothing" red
+then set out "content = b''"
+paint out red
+
+> Start again after the write: seek(0) moves the position back to byte 0.
+quote buf.seek(0) content = buf.read()
+set out "content: not read yet"
+paint out grey
+then move m B[0]
+then set o "seek(0): position back at the start"
+
+> Now read() goes from 0 to the end and returns all 14 bytes.
+quote content = buf.read() # b"important data"
+send B[7] out "14 bytes" green
+move m B[14]
+then set out "content = b'important data'"
+paint out green
+then set o "after a write: seek(0), then read()"

@@ -1,0 +1,88 @@
+# TCP TIME_WAIT: why does a closed port stay blocked for 60 s?
+writer cs_fundamentals-z5
+page cs_fundamentals/networking_fundamentals/networking_fundamentals.md
+stage 36 36 10
+example 1 2 one data packet and its copy
+example 5000 an example port
+C user 4,6 blue h=34
+ct text 4,10 "client"
+S server 32,6 purple h=34
+st text 32,10 "server"
+po value 5,13 teal "port 5000"
+old value 5,17 orange hidden "data 1"
+again value 5,17 orange hidden "data 1"
+new value 5,17 green hidden "new call"
+fin value 5,17 grey hidden "FIN"
+fin2 value 32,21 grey hidden "FIN"
+sl text 18,28.5 "a slow road"
+k bar 20,21 gold hidden w=120 "TIME_WAIT" "60 s"
+s text 18,32 ""
+u text 18,34.8 ""
+
+> A client on port 5000 talks to a server. One packet takes a slow road.
+quote The initiator enters TIME_WAIT to absorb delayed duplicates.
+quote delayed duplicates from the closed connection
+show old from po
+then move old 18,25.5
+expect 1 old orange
+
+> It is slow, so the client sends it again, and this copy arrives.
+quote delayed duplicates
+show again from po
+then move again 32,13
+then hide again
+
+> Both sides close the connection. The slow packet is still on the way.
+quote **4-way FIN teardown (connection close)**
+show fin from po
+then move fin 32,13
+then hide fin
+show fin2 from S
+then move fin2 5,17
+then hide fin2
+set s "closed, but 1 old packet still travels"
+
+> Suppose no wait: a new connection takes port 5000 at once.
+quote a new connection reusing the same 5-tuple
+set s "suppose the client did not wait"
+show new from po
+then move new 32,13
+then paint new green
+expect 1 new green
+
+> Now the old packet arrives: same addresses, so it can land in the new data.
+quote TIME_WAIT ensures delayed duplicates from the closed connection don't corrupt a new connection
+move old 32,17
+then paint old red
+then paint new red
+set s "old data can mix into the new connection"
+expect 2 old+new red
+
+> Start again. The side that closed first keeps port 5000 blocked for 60 s.
+quote The initiator enters TIME_WAIT to absorb delayed duplicates.
+quote Linux holds it for a hardcoded 60 s
+hide new+old
+set s "before: the old packet hit a new connection"
+move old 18,25.5
+paint old orange
+then show old
+show k
+then paint po red
+set u "port 5000 is blocked on the client"
+expect 1 po red
+
+> The old packet arrives inside that time. No connection is there: thrown away.
+quote to absorb delayed duplicates
+fill k 1/2
+then move old 32,13
+then dim old
+then set s "old packet thrown away"
+expect 0 old red
+
+> After 60 s the port is free again, and no old packet is left to do harm.
+quote Linux instead fixes it at **60 s**
+fill k 1
+then hide old
+then paint po teal
+set u "wait first, then reuse the port"
+expect 1 po teal

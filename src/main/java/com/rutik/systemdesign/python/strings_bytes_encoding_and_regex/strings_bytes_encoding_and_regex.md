@@ -503,6 +503,8 @@ len(composed), len(decomposed)            # (4, 5)
 unicodedata.normalize("NFC", decomposed) == composed   # True
 ```
 
+<!-- clip two-spellings-of-one-letter -->
+
 There are four normalization forms, along two independent axes:
 
 | Form | Composition | Compatibility folding | Use it for |

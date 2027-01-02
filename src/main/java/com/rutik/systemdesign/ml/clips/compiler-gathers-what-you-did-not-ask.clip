@@ -1,0 +1,85 @@
+# Auto sharding: a gather nobody asked for
+writer ml-z11
+page ml/jax_and_xla/jax_and_xla.md
+stage 36 34 10
+example 1 2 3 4 four devices and four parts in this drawing
+h text 1.1,1.2 left "one big activation table, split over 4 devices"
+d1 server 5,6.4
+n1 text 5,10.4 "device 1"
+d2 server 13.6,6.4
+n2 text 13.6,10.4 "device 2"
+d3 server 22.4,6.4
+n3 text 22.4,10.4 "device 3"
+d4 server 31,6.4
+n4 text 31,10.4 "device 4"
+m1 cells 5,17.4 grey "A|_|_|_" side=34 tall=24
+m2 cells 13.6,17.4 grey "_|B|_|_" side=34 tall=24
+m3 cells 22.4,17.4 grey "_|_|C|_" side=34 tall=24
+m4 cells 31,17.4 grey "_|_|_|D" side=34 tall=24
+a2 cells m1[0,0] orange hidden "A" side=34 tall=24
+a3 cells m1[0,0] orange hidden "A" side=34 tall=24
+a4 cells m1[0,0] orange hidden "A" side=34 tall=24
+b1 cells m2[1,0] orange hidden "B" side=34 tall=24
+b3 cells m2[1,0] orange hidden "B" side=34 tall=24
+b4 cells m2[1,0] orange hidden "B" side=34 tall=24
+c1 cells m3[2,0] orange hidden "C" side=34 tall=24
+c2 cells m3[2,0] orange hidden "C" side=34 tall=24
+c4 cells m3[2,0] orange hidden "C" side=34 tall=24
+g1 cells m4[3,0] orange hidden "D" side=34 tall=24
+g2 cells m4[3,0] orange hidden "D" side=34 tall=24
+g3 cells m4[3,0] orange hidden "D" side=34 tall=24
+r text 1.1,27 left ""
+r2 text 1.1,29.6 left ""
+r3 text 1.1,32.2 left ""
+
+> Four devices each hold one part of a big table. Each part fits well.
+quote A model sharded with FSDP
+paint m1[0,0] blue
+paint m2[1,0] blue
+paint m3[2,0] blue
+paint m4[3,0] blue
+set r "each column: the memory of one device"
+
+> Next comes a layer norm. It needs the mean and spread of the values.
+quote ran out of memory at a layer norm
+set r2 "next step in the code: layer norm"
+
+> In Auto mode the compiler decides how: every part goes to every device.
+quote the compiler chose to gather the full activation on every device to compute the statistics
+show a2+a3+a4+b1+b3+b4+c1+c2+c4+g1+g2+g3
+then move a2 m2[0,0]
+move a3 m3[0,0]
+move a4 m4[0,0]
+move b1 m1[1,0]
+move b3 m3[1,0]
+move b4 m4[1,0]
+move c1 m1[2,0]
+move c2 m2[2,0]
+move c4 m4[2,0]
+move g1 m1[3,0]
+move g2 m2[3,0]
+move g3 m3[3,0]
+
+> Each device now holds the whole table. Memory runs out and the program stops.
+quote ran out of memory
+fail d1+d2+d3+d4
+set r "orange: an extra copy. Out of memory."
+
+> No line of code asked for this. The compiled program shows it as all-gather.
+quote Grepping the compiled HLO for `all-gather` found a gather
+set r2 "compiled program (HLO): all-gather"
+
+> Start again with one fix: mark the table as "stays split" at this point.
+quote A `with_sharding_constraint` on the activation
+hide a2+a3+a4+b1+b3+b4+c1+c2+c4+g1+g2+g3
+heal d1+d2+d3+d4
+set r "each column: the memory of one device"
+set r2 "fix: with_sharding_constraint on the table"
+
+> Each part stays on its device, and the step runs.
+quote A `with_sharding_constraint` on the activation, or switching
+paint m1[0,0] green
+paint m2[1,0] green
+paint m3[2,0] green
+paint m4[3,0] green
+set r3 "before: 4 parts on every device, out of memory"

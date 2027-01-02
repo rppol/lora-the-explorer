@@ -250,6 +250,8 @@ struct b { long l; char c; char d; };   /* sizeof == 16 */
 
 Both hold the same three fields. `struct a` costs 8 more bytes because the compiler must insert 7 padding bytes after `c` to align `l` to 8, then pad the tail to a multiple of the strictest member's alignment. A C compiler is **forbidden** from reordering fields, so the layout is exactly what the declaration order implies — and that layout, including the padding, is frozen into every caller compiled against the header.
 
+<!-- clip gaps-between-small-fields -->
+
 The consequence is the nastiest bug in this whole page:
 
 ```c
@@ -315,16 +317,18 @@ An object file is a container of sections plus a symbol table plus relocations �
 **BROKEN** — the library comes before the code that needs it:
 
 ```
-$ gcc -lm main.c -o prog
+$ gcc -static -lm main.c -o prog
 /usr/bin/ld: /tmp/ccXXXX.o: undefined reference to `sqrt'
 ```
 
 At the moment the linker processed `libm`, nothing was undefined yet — `main.o` had not been read — so it took no members. By the time `sqrt` became undefined, the archive was behind it.
 
+<!-- clip linker-never-looks-back -->
+
 **FIX** — dependencies go to the right of the things that use them:
 
 ```
-$ gcc main.c -lm -o prog
+$ gcc -static main.c -lm -o prog
 ```
 
 For genuinely circular static dependencies (`liba.a` needs `libb.a` needs `liba.a`), repeating one library works but is fragile; the tools provide an explicit form:
@@ -332,7 +336,7 @@ For genuinely circular static dependencies (`liba.a` needs `libb.a` needs `liba.
 ```
 $ gcc main.c -Wl,--start-group -la -lb -Wl,--end-group -o prog
 ```
-which re-scans the group until no new members are pulled in. **For a shared object the rule depends on a flag.** By default the linker records every `.so` on the link line, whatever its position. With `--as-needed`, which many distributions turn on, it keeps a `.so` only if the library satisfies an undefined symbol at that point in the link. So `gcc -lm main.c` can also fail with the shared `libm`, and "it built on my machine" tracks the distribution and the package flavour.
+which re-scans the group until no new members are pulled in. **For a shared object the rule depends on a flag.** By default the linker records every `.so` on the link line, whatever its position. With `--as-needed`, which many distributions turn on, it keeps a `.so` only if the library satisfies an undefined symbol at that point in the link. So `gcc -lm main.c`, without `-static`, can also fail with the shared `libm`, and "it built on my machine" tracks the distribution and the package flavour.
 
 ### 6.5 Dynamic linking: three names for one library
 
@@ -428,6 +432,8 @@ mallocs: 218
 ```
 
 `RTLD_NEXT` means "the next definition after mine in the search order" — without it you get infinite recursion. This same mechanism is how `jemalloc` replaces the allocator, how `fakeroot` and `faketime` work, and how a mis-scoped symbol in your own library can silently hijack a libc function of the same name in every process that loads it. Interposition does not check types.
+
+<!-- clip first-malloc-in-the-line-wins -->
 
 **Symbol versioning** is the escape hatch that lets one library change a function's behaviour without breaking existing binaries. glibc has kept the same `libc.so.6` soname since 1997 not because nothing ever changed, but because incompatible changes ship as a *new version* of the same symbol name:
 
@@ -584,7 +590,7 @@ The two "yes, silent" rows containing C++ are the argument for `abidiff` in CI. 
 
 ## 10. Common Pitfalls
 
-**Pitfall 1 — link order for static libraries.** Covered in §6.4: `gcc -lm main.c` fails, `gcc main.c -lm` works, and the difference is that an archive contributes only members satisfying *currently* undefined symbols. Build systems that assemble `LDFLAGS` before `SOURCES` reproduce this endlessly. Fix by putting libraries last, and use `-Wl,--start-group ... -Wl,--end-group` for genuinely circular sets rather than repeating a `-l` flag and hoping.
+**Pitfall 1 — link order for static libraries.** Covered in §6.4: `gcc -static -lm main.c` fails, `gcc -static main.c -lm` works, and the difference is that an archive contributes only members satisfying *currently* undefined symbols. Build systems that assemble `LDFLAGS` before `SOURCES` reproduce this endlessly. Fix by putting libraries last, and use `-Wl,--start-group ... -Wl,--end-group` for genuinely circular sets rather than repeating a `-l` flag and hoping.
 
 **Pitfall 2 — the C++ dual ABI.** Covered in §6.3. The tell is `std::__cxx11` appearing in an `undefined reference`. Rebuild the dependency, or as a stopgap build everything with `-D_GLIBCXX_USE_CXX11_ABI=0`. The permanent fix is an `extern "C"` boundary that carries no standard-library types.
 
@@ -647,7 +653,7 @@ Also note that `RTLD_LAZY` defers symbol resolution to first call, so a plugin m
 
 An API break changes something the compiler checks — a signature, a name, a type — so every caller fails to build and the compiler tells you exactly where. An ABI break changes something no tool in the normal build path checks: a struct's field offsets, its size, a calling convention, an enum's numeric values. The header still declares the same function, the linker still resolves the same symbol, and the process reads field B where the caller wrote field A. The failure surfaces as corrupted data or a crash in unrelated code, often hours later and on a machine you do not own. That is why ABI stability has to be an explicit discipline — sonames, symbol versioning, opaque handles, `abidiff` in CI — rather than something you notice.
 
-**Q: Why does `gcc -lm main.c` fail while `gcc main.c -lm` succeeds?**
+**Q: Why does `gcc -static -lm main.c` fail while `gcc -static main.c -lm` succeeds?**
 **Short:** The linker takes from a library only what is undefined at the moment it reaches it, and it never looks back.
 
 The linker processes its inputs strictly left to right. When it reaches `libm.a`, nothing is undefined yet — `main.o` has not been read — so it takes no members and moves on. `main.o` then makes `sqrt` undefined, but the archive is behind it and is never rescanned, so the link fails with `undefined reference to 'sqrt'`. The rule is that libraries go to the right of the objects that use them, and for genuinely circular static dependencies use `-Wl,--start-group ... -Wl,--end-group`, which rescans until nothing new is pulled in. A shared `libm.so` can fail in the same way: with `--as-needed`, which many distributions turn on, the linker keeps a `.so` only if it satisfies an undefined symbol at that point.

@@ -217,6 +217,8 @@ public PooledConnection acquire(long timeout, TimeUnit unit) throws InterruptedE
 
 **Why CAS instead of `synchronized`**: the creation slot is a single integer increment. CAS handles it in ~5 ns; a `synchronized` block adds monitor-enter/exit overhead and OS scheduling if contended. For pool creation (rare path) the difference is small but the CAS version is simpler to reason about — no lock ordering issues.
 
+<!-- clip two-threads-race-for-the-last-slot -->
+
 ### 4.2 Validate-on-borrow
 
 BROKEN — the pool hands out a dead socket because it skips validation:
@@ -472,6 +474,8 @@ try (PooledConnection conn = pool.acquire()) {
     }
 }  // conn.close() -> pool.release(conn) -> back to available queue
 ```
+
+<!-- clip health-check-takes-all-connections-off-the-shelf -->
 
 ---
 

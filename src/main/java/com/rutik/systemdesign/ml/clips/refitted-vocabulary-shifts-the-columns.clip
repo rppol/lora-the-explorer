@@ -1,0 +1,87 @@
+# A new word list each night. Whose count is it now?
+writer ml-z16
+page ml/supervised_learning/bayesian_methods.md
+stage 36 31 10
+example 4811 4812 4813 three neighbour columns, and the middle one is the column of the code of the page
+example 2 5 9 30 35 counts of mails, chosen for the picture
+h1 text 4.8,2 "column 4,811"
+h2 text 13.6,2 "column 4,812"
+h3 text 22.4,2 "column 4,813"
+h4 text 31.2,2 hidden "new column"
+wl text 1.5,6 left hidden "word"
+h cells 4.8,8 grey "hotel" side=82 tall=22
+a cells 13.6,8 teal "invoice" side=82 tall=22
+b cells 22.4,8 orange "lottery" side=82 tall=22
+c cells 22.4,5 purple hidden "meeting" side=82 tall=20
+z cells 31.2,8 grey hidden "zoom" side=82 tall=22
+cl text 1.5,12 left "count the model has"
+k1 cells 4.8,15 grey "9" side=82 tall=22
+k2 cells 13.6,15 grey "30" side=82 tall=22
+k3 cells 22.4,15 grey "2" side=82 tall=22
+add cells 13.6,22 orange hidden "+5" side=60 tall=22
+zt text 31.2,11 ""
+l1 text 1.5,26 left ""
+l2 text 1.5,29 left ""
+
+> A table of counts. Each column belongs to one word. 4,812 is "invoice".
+quote column 4,812 was "invoice" yesterday, "lottery" today
+quote `partial_fit` accumulates per-class feature counts by column index
+set l1 "30 mails so far had invoice"
+
+> At night the list is made anew. An early word drops out, a new one enters.
+quote BROKEN: a new vocabulary every night, the same model updated with partial_fit
+quote on a night it happens
+set l1 "the list has the same size as before"
+dim h
+then show c
+
+> So the later words move left by one. The counts stay where they are.
+quote today's counts are added onto yesterday's columns for different words
+hide h
+move a 4.8,8
+then move b 13.6,8
+then move c 22.4,8
+
+> Column 4,812 now means "lottery", with the old count of "invoice" in it.
+quote column 4,812 was "invoice" yesterday, "lottery" today
+paint k2[0] red
+set l1 "red: the count of another word"
+
+> Today's lottery count is added on top. It mixes two words, with no error.
+quote with no error
+math 30 + 5 = 35
+show add
+then move add 13.6,15
+then hide add
+set k2[0] "35"
+set l2 "35 = 30 invoice + 5 lottery"
+
+> Start again with a fixed rule: a hash turns each word into its column number.
+quote FIX: a stateless vectorizer, so a word maps to the same column forever
+hide a+b+c
+set k2[0] "30"
+paint k2[0] grey
+set l1 "the same word always gives the same number"
+set l2 ""
+then move h 4.8,8
+move a 13.6,8
+move b 22.4,8
+then show h+a+b
+
+> Each night "invoice" goes to column 4,812. A new word moves nobody.
+quote hashing guarantees that without storing anything
+show z+h4
+set l1 "a new word gets its own number"
+set zt "new word"
+
+> So each count keeps its word, night after night.
+quote so the index-to-word mapping must never change for the life of the model
+show add
+set add[0] "+3"
+paint add teal
+then move add 13.6,15
+then hide add
+set k2[0] "33"
+paint k2[0] green
+set l2 "invoice: 30 + 3 = 33"
+math 30 + 3 = 33

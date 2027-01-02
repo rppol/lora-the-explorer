@@ -1,0 +1,84 @@
+# Replicas apply the same entry. Why do they keep different values?
+writer cs_fundamentals-z4
+page cs_fundamentals/distributed_systems_theory/distributed_systems_theory.md
+stage 36 33 10
+example 10 0 01 05 2 the clock times plus 1 h, and copy 2
+example 9 1 5 clock times at which each copy applies the entry
+L server 6,6 blue h=34
+M server 18,6 blue h=34
+N server 30,6 blue h=34
+lt text 6,9.5 "leader"
+mt text 18,9.5 "copy 1"
+nt text 30,9.5 "copy 2"
+el value 6,13 orange hidden "now + 1 h"
+em value 6,13 orange hidden "now + 1 h"
+en value 6,13 orange hidden "now + 1 h"
+cl value 6,17 teal hidden "clock 9:00"
+cm value 18,17 teal hidden "clock 9:01"
+cn value 30,17 teal hidden "clock 9:05"
+vl value 6,21.5 purple hidden "run 10:00"
+vm value 18,21.5 purple hidden "run 10:01"
+vn value 30,21.5 purple hidden "run 10:05"
+s text 18,26 ""
+u text 18,29.5 ""
+
+> The log entry says "next run = now + 1 h". It goes to all three copies.
+quote A replicated job scheduler stores `next_run = now() + interval` inside its state machine.
+show el
+show em+en from el
+then move em 18,13
+move en 30,13
+expect 3 el+em+en orange
+
+> Each copy applies it a bit later than the one before and reads its own clock.
+quote Each replica applies the same log entry at a slightly different wall-clock time
+show cl
+then show cm
+then show cn
+
+> Same entry, three different values. No copy notices any error.
+quote so replicas disagree on `next_run`
+show vl from cl
+then show vm from cm
+then show vn from cn
+then set s "10:00, 10:01, 10:05: the copies disagree"
+expect 3 vl+vm+vn purple
+
+> The leader dies and copy 2 takes over. The job now runs at 10:05, not 10:00.
+quote and a failover changes the schedule
+fail L
+dim el+cl+vl
+then set nt "new leader"
+then paint vn red
+set s "the schedule moved from 10:00 to 10:05"
+expect 1 vn red
+
+> Start again: the leader reads its clock once and writes 10:00 into the entry.
+quote Fix: the leader computes `next_run` once and puts the value in the log entry.
+heal L
+set nt "copy 2"
+set s "before: each copy read its own clock"
+hide el+em+en+cm+cn+vl+vm+vn
+show cl
+set el "run 10:00"
+set em "run 10:00"
+set en "run 10:00"
+move em 6,13
+move en 6,13
+paint vn purple
+set vl "run 10:00"
+set vm "run 10:00"
+set vn "run 10:00"
+then show el from cl
+expect 1 el orange
+
+> The copies get the finished value. They only store it and read no clock.
+quote the leader computes `next_run` once and puts the value in the log entry
+show em+en from el
+then move em 18,13
+move en 30,13
+then show vl from el
+show vm from em
+show vn from en
+then set u "all three hold 10:00, also after a failover"
+expect 3 vl+vm+vn purple "run 10:00"

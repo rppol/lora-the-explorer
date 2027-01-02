@@ -991,6 +991,8 @@ tool-server release took its tool-error rate from 0.4% to 7% in the first canary
 back. A new judge snapshot ran beside the pinned one for a week, raised kappa on the canary set from
 0.71 to 0.76, and the switch was annotated on every SLO chart.
 
+<!-- clip alert-grouped-by-the-alias-never-sees-the-move -->
+
 The `response_model` alert worked only after a fix. The first rule grouped by the model the app
 requests, which is the alias, so it stayed silent when the provider moved the alias:
 

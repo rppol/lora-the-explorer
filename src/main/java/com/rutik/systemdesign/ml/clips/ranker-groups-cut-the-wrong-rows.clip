@@ -1,0 +1,69 @@
+# LambdaRank finds each search by position only
+writer ml-z11
+page ml/ml_system_design/design_framework.md
+stage 36 34 10
+example 1 2 3 4 5 9 three searches with nine rows in this drawing
+h text 1.1,1.4 left "rows in time order. Letter: which search"
+x0 cells 4,7 blue "A" side=30
+x1 cells 7.5,7 purple "C" side=30
+x2 cells 11,7 orange "B" side=30
+x3 cells 14.5,7 blue "A" side=30
+x4 cells 18,7 purple "C" side=30
+x5 cells 21.5,7 orange "B" side=30
+x6 cells 25,7 purple "C" side=30
+x7 cells 28.5,7 blue "A" side=30
+x8 cells 32,7 purple "C" side=30
+k1 cells 12.75,7 gold hidden "_" side=2 tall=54
+k2 cells 19.75,7 gold hidden "_" side=2 tall=54
+s text 1.1,26 left ""
+tr server 18,20
+trt text 18,23.6 "trainer"
+r text 1.1,28.6 left ""
+r2 text 1.1,30.8 left ""
+r3 text 1.1,33.4 left ""
+
+> Rows from three searches, A, B and C, lie mixed in the order of time.
+quote impressions in log (timestamp) order
+set r "9 rows"
+
+> The group sizes are counted by search: A has 3 rows, B has 2, C has 4.
+quote sizes ordered by request_id
+set s "group sizes: 3, 2, 4"
+math 3 + 2 + 4 = 9
+
+> The trainer gets only rows and sizes. It cuts after 3 rows, then 2 more.
+quote LightGBM cuts the ROWS into consecutive chunks of those sizes
+show k1
+then show k2
+set r "it assumes: 3 rows = one search, next 2 = next"
+
+> The first piece holds A, C and B. It compares rows that never shared a list.
+quote mixes impressions from unrelated requests and the pairwise gradients compare strangers
+send x0 tr "A" blue
+send x1 tr "C" purple
+then send x2 tr "B" orange
+
+> The sizes add up to the row count, so nothing raises an error.
+quote Nothing errors in the broken version as long as the sizes sum to the row count
+set r "3 + 2 + 4 = 9 rows: no error, only a poor score"
+
+> Start again. Sort first, so each search slides together.
+quote rows contiguous per request, sizes in the same order
+hide k1+k2
+set r "sorted by search"
+move x0 4,7
+move x3 7.5,7
+move x7 11,7
+move x2 14.5,7
+move x5 18,7
+move x1 21.5,7
+move x4 25,7
+move x6 28.5,7
+move x8 32,7
+
+> Now each cut falls between two searches, and only rows of one list are compared.
+quote df = df.sort_values(["request_id", "position"], kind="stable")
+show k1+k2
+then send x0+x3+x7 tr "A" blue
+set r2 "pieces: AAA, BB, CCCC"
+set r3 "before: ACB, AC, BCAC"

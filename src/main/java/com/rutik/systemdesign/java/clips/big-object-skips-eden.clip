@@ -1,0 +1,84 @@
+# G1: why does a 2.3 MB object skip the young generation?
+writer java-z1
+page java/case_studies/cross_cutting/jvm_tuning_and_gc_for_services.md
+stage 36 42 10
+math 4 / 2 = 2
+math 16 / 2 = 8
+app gear 5,4.5 blue h=30
+at text 5,7.5 "app threads"
+G gear 18,4.5 gold h=30
+gt text 18,7.5 "G1"
+rt text 2,11 left "Eden (young): regions of 4 MB"
+E cells 12.6,14.5 blue "_ _ _ _" side=44 tall=40
+F cells 12.6,14.5 blue hidden "_" side=176 tall=40
+ot text 2,19 left "Old Gen (old objects)"
+O cells 12.6,22.5 grey "_ _ _ _" side=44 tall=40
+s1 dot 5,4.5 teal hidden
+s2 dot 5,4.5 teal hidden
+s3 dot 5,4.5 teal hidden
+big cells 30,4.5 red hidden "2.3MB" side=50 tall=30
+O2 cells 12.6,22.5 grey hidden "_" side=176 tall=40
+h bar 19,28.5 gold w=160 0 "half a region" ""
+o bar 19,32 red w=160 0 "the object" ""
+t1 text 2,36.5 left ""
+t2 text 2,39 left ""
+
+> G1 cuts the heap into regions. Small new objects go into Eden, the young part.
+quote G1 Evacuation Pause
+show s1+s2+s3 from app
+then move s1 E[0]
+move s2 E[1]
+move s3 E[2]
+
+> A 2.3 MB response object comes. G1 compares it with half a region: 2 MB.
+quote objects (~2.3 MB) were crossing the 50%-of-region humongous
+quote threshold at 4m (2m) but not at 16m (8m)
+show big from app
+then move big 24,7
+then fill h 2/8
+set h "2 MB"
+fill o 23/80
+set o "2.3 MB"
+
+> It is over half, so it is "humongous": it goes past Eden, straight to Old Gen.
+quote Humongous regions: objects > 50% of region size are allocated directly in Old Gen
+move big O[0]
+then set t1 "over half a region: Old Gen"
+
+> With the heap filled past a set mark, this also starts a young pause: all stop.
+quote G1 checks its marking threshold (IHOP) at each humongous
+paint O[0..3] gold
+set ot "Old Gen: filled past the mark (IHOP)"
+then send G app "stop all" red
+then paint app orange
+set at "all stopped"
+
+> Start again with 16 MB regions. Half a region is now 8 MB.
+quote -XX:G1HeapRegionSize=16m
+paint app blue
+set at "app threads"
+hide big+s1+s2+s3+E+O
+show O2
+set ot "Old Gen: 16 MB regions too"
+set t1 ""
+fill o 0
+set o ""
+then show F
+set rt "Eden (young): regions of 16 MB"
+fill h 8/8
+set h "8 MB"
+then move big 30,4.5
+
+> The same object is under half now. So it goes into Eden like all others.
+quote crossing the 50%-of-region humongous
+show big from app
+then move big 24,7
+then fill o 23/80
+set o "2.3 MB"
+then move big F[0]
+then paint big[0] teal
+set t1 "under half a region: Eden, no extra pause"
+
+> In the real system, humongous allocations fell from 340 to 4 an hour.
+quote Humongous allocations/hr:  340     ->  4
+set t2 "humongous per hour: 4, before: 340"

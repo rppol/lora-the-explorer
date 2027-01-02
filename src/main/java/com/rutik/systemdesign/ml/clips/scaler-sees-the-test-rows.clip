@@ -1,0 +1,100 @@
+# Scaling before the split leaks the test rows
+writer ml-z11
+page ml/ml_system_design/training_pipeline_design.md
+stage 36 34 10
+example 1 2 3 4 9 11 six row values drawn as dots
+h text 1.1,1.4 left "one feature, each dot is a row"
+d1 dot 4,12 grey
+d2 dot 7.5,12 grey
+d3 dot 11,12 grey
+d4 dot 14.5,12 grey
+d5 dot 27,12 grey
+d6 dot 32.5,12 grey
+v1 text 4,14.4 "1"
+v2 text 7.5,14.4 "2"
+v3 text 11,14.4 "3"
+v4 text 14.5,14.4 "4"
+v5 text 27,14.4 "9"
+v6 text 32.5,14.4 "11"
+m value 18,6 orange hidden "mean 5"
+m2 value 9.25,6 green hidden "mean 2.5"
+w1 text 4,17.4 ""
+w2 text 7.5,17.4 ""
+w3 text 11,17.4 ""
+w4 text 14.5,17.4 ""
+w5 text 27,17.4 ""
+w6 text 32.5,17.4 ""
+r text 1.1,23 left ""
+r2 text 1.1,26 left ""
+r3 text 1.1,29 left ""
+
+> Six rows. Four are meant for training, and two far ones for the test.
+quote X_tr, X_te, y_tr, y_te = train_test_split
+set r "4 training rows, 2 test rows"
+
+> The broken code takes the mean of all rows first. The test rows pull it right.
+quote BROKEN: fit the scaler on every row, then split
+show m
+send d1+d2+d3+d4+d5+d6 m
+math 1 + 2 + 3 + 4 + 9 + 11 = 30
+math 30 / 6 = 5
+
+> Every row is measured from this mean. Only then are the rows split.
+quote X_scaled = StandardScaler().fit_transform(X)
+set w1 "-4"
+set w2 "-3"
+set w3 "-2"
+set w4 "-1"
+set w5 "+4"
+set w6 "+6"
+then paint d1+d2+d3+d4 blue
+paint d5+d6 purple
+set r "blue: training. purple: test"
+math 5 - 1 = 4
+math 5 - 2 = 3
+math 5 - 3 = 2
+math 5 - 4 = 1
+math 1 - 5 = -4
+math 2 - 5 = -3
+math 3 - 5 = -2
+math 4 - 5 = -1
+math 9 - 5 = 4
+math 11 - 5 = 6
+
+> So training rows carry a trace of the test rows. No error, and a rosy score.
+quote The broken version raises nothing, and the inflated score is the one that goes into the launch review
+set r2 "the test rows moved the ruler of training"
+
+> Start again and split first: the mean comes from training rows only.
+quote split first; a Pipeline fits every preprocessing step on training rows only
+hide m
+set w1 ""
+set w2 ""
+set w3 ""
+set w4 ""
+set w5 ""
+set w6 ""
+set r2 ""
+then show m2
+send d1+d2+d3+d4 m2
+math 1 + 2 + 3 + 4 = 10
+math 10 / 4 = 2.5
+
+> The test rows are measured with that same mean, and they change nothing in it.
+quote pipe = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000)).fit(X_tr, y_tr)
+set w1 "-1.5"
+set w2 "-0.5"
+set w3 "+0.5"
+set w4 "+1.5"
+then set w5 "+6.5"
+set w6 "+8.5"
+set r2 "mean 2.5 is fixed before the test is seen"
+set r3 "before: mean 5, moved by the test rows"
+math 2.5 - 1 = 1.5
+math 2.5 - 2 = 0.5
+math 1 - 2.5 = -1.5
+math 2 - 2.5 = -0.5
+math 3 - 2.5 = 0.5
+math 4 - 2.5 = 1.5
+math 9 - 2.5 = 6.5
+math 11 - 2.5 = 8.5

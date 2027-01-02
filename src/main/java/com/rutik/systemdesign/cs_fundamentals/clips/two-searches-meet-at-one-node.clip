@@ -1,0 +1,76 @@
+# Lowest common parent: how does the answer find itself?
+writer cs_fundamentals-z9
+page cs_fundamentals/dsa_patterns/tree_dfs.md
+stage 36 31 10
+example 1..5 the names of the five nodes
+n1 cells 18,4 blue "1" side=30 tall=26
+n2 cells 10,12 blue "2" side=30 tall=26
+n3 cells 28,12 blue "3" side=30 tall=26
+n4 cells 5,21 blue "4" side=30 tall=26
+n5 cells 15,21 blue "5" side=30 tall=26
+link n1 n2 plain
+link n1 n3 plain
+link n2 n4 plain
+link n2 n5 plain
+r4 cells 5,21 orange hidden "4" side=24 tall=20
+r5 cells 15,21 orange hidden "5" side=24 tall=20
+r2 cells 10,12 orange hidden "2" side=24 tall=20
+no dot 28,12 grey hidden
+c text 18,25 ""
+l1 text 1.2,27.6 left "gold: a node that was looked for"
+l2 text 1.2,29.8 left "orange: a report on its way up, grey: nothing"
+
+> Find the lowest node that has both 4 and 5 below it.
+quote LCA of p and q in a (not necessarily BST) binary tree.
+paint n4+n5 gold
+expect 2 n4+n5 gold
+
+> Each part of the tree reports up. 4 reports itself, and so does 5.
+quote if root is None or root is p or root is q:
+show r4+r5
+then move r4 7.4,16.5
+move r5 12.6,16.5
+then move r4 7,12
+move r5 13,12
+set c "2 hears from both sides"
+
+> A report from both sides: 2 is the answer, and it reports itself.
+quote if left and right:        # p and q found in DIFFERENT subtrees -> root is LCA
+hide r4+r5
+paint n2 green
+then show r2
+set c "left: 4, right: 5"
+then move r2 12,6.5
+expect 1 n2 green
+
+> 3 has nothing. So 1 gets one report only, and passes 2 on.
+quote return left or right       # both in one subtree -> bubble up that result
+show no
+then move no 22.5,8
+then hide no
+then move r2 18,8
+set c "1 passes on: 2"
+
+> Again with 2 and 4. 2 is one of them: it reports at once and looks no lower.
+quote root is p or root is q
+hide r2
+paint n2+n4+n5 blue
+set c ""
+then paint n2+n4 gold
+then show r2
+move r2 10,12
+set c "2 reports itself"
+then move r2 12,6.5
+expect 2 n2+n4 gold
+expect 1 n5 blue
+
+> Nobody else reports, so 2 is the answer. It is above 4, and it is 2 itself.
+quote return left or right
+show no
+then move no 22.5,8
+then hide no
+then move r2 18,1.4
+paint n2 green
+set c "answer: 2"
+set l2 "both nodes must be in the tree"
+expect 1 n2 green

@@ -108,6 +108,8 @@ The `x` slots are the only bits that carry the code point; the prefix bits are p
 
 **Why the prefixes buy self-synchronization.** Because a continuation byte always starts `10` and no lead byte ever does, any byte in a UTF-8 stream self-identifies as "start" or "middle" with zero context. Drop a reader at a random offset and it walks backward at most 3 bytes to find the lead byte — the property Shift-JIS lacks, where the same byte value can be a first half or a second half depending on how many characters preceded it.
 
+<!-- clip jump-in-and-walk-back -->
+
 Three properties explain why UTF-8 has become the dominant encoding (W3Techs surveys have shown it used by roughly 98% of all web pages for years):
 
 1. **ASCII-superset.** Every ASCII byte (0x00–0x7F) is *already* valid UTF-8 for the identical character — a pure-ASCII file is byte-for-byte identical whether you call it ASCII or UTF-8. Decades of C string handling (NUL-terminated, byte-oriented) keep working unmodified.
@@ -513,6 +515,8 @@ The famous "160-character SMS limit" is a derived number, not a defined one. Cha
   150 chars + one emoji            ->  150 + 2 = 152 units, 67 per part
                                        ceil(152 / 67) = 3 parts         = 3 billed
 ```
+
+<!-- clip one-smile-makes-three-messages -->
 
 **Why one character can triple the bill.** The alphabet switch is all-or-nothing across the *entire* message — there is no "mostly GSM-7 with one wide character." A single curly apostrophe pasted from a word processor (`U+2019`, not in GSM-7) does the same damage as an emoji: capacity drops from 160 to 70 (a factor of `160 / 70 = 2.29`), and at that point a message that was one segment becomes three. Sanitizing smart quotes back to ASCII before sending is the cheapest cost optimization in bulk SMS.
 

@@ -782,6 +782,8 @@ cb.commit()
 This bug is invisible in a debugger, because breakpoints give the GPU time to finish. It shows
 up in production as results that are right "most of the time".
 
+<!-- clip cpu-reads-while-the-gpu-still-writes -->
+
 ### 10.2 A barrier inside divergent control flow
 
 ```metal

@@ -1,0 +1,57 @@
+# No readiness probe: requests beat the model
+writer ml-z12
+page ml/model_serving_and_inference/model_serving_and_inference.md
+stage 36 40 10
+example 1 2 one old pod and one new pod
+S3 server 5,6
+s3t text 5,10 "S3 store"
+new pod 23,6
+nt text 23,10 "new pod"
+k server 7,22
+kt text 7,26 "Kubernetes"
+old pod 23,33.6 green
+ot text 23,37.4 "old pod"
+dl bar 8,32 w=90 gold 0 "" ""
+dlt text 8,34.4 "model.onnx loading"
+sign cells 23,16 red hidden "/ready:503" side=100 tall=26
+r text 1.1,39.4 left ""
+r2 text 1.1,39.2 left ""
+
+> A new pod starts and begins to fetch its model file from the store.
+quote before `model.onnx` was downloaded from S3
+send S3 new "model" gold
+fill dl 1/5
+
+> Kubernetes sees a running pod and sends it requests at once.
+quote Kubernetes sent live traffic to a pod
+send k new "user" blue
+fill dl 2/5
+
+> The file is still on the way: requests get error 500, for 15 seconds.
+quote 15 seconds of 500 errors on every deploy
+send new k "500" red
+fill dl 3/5
+then set r "15 seconds of errors on every deploy"
+
+> Start again. The pod now answers /ready with 503 until the model is loaded.
+quote added `/ready` endpoint that returns 503 until session is initialized
+set r ""
+fill dl 1/5
+show sign
+
+> Kubernetes asks /ready, gets 503 and holds requests back. Old pods serve.
+quote configured readiness probe in Kubernetes deployment spec
+send k new "ready?" blue
+then send new k "503" orange
+then send k old "user" blue
+fill dl 3/5
+
+> The model is loaded. /ready says OK, and the first request gets an answer.
+quote until the pod is genuinely ready
+fill dl 1
+then set sign[0] "/ready:OK"
+paint sign[0] green
+then send new k "OK" green
+then send k new "user" blue
+then send new k "answer" green
+set r2 "before: no probe, 500 errors for 15 s"

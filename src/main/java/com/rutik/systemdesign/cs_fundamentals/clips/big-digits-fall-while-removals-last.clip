@@ -1,0 +1,75 @@
+# Remove 3 digits for the smallest number: which ones go?
+writer cs_fundamentals-z8
+page cs_fundamentals/dsa_patterns/monotonic_stack.md
+stage 36 24 10
+example 1432219 the input number of this example
+example 1219 the result of the traced walk
+math 3 - 1 = 2
+math 2 - 1 = 1
+math 1 - 1 = 0
+example 0..9 the digits of the example number
+d0 cells 6,3.4 blue "1" side=28 tall=24
+d1 cells 10,3.4 blue "4" side=28 tall=24
+d2 cells 14,3.4 blue "3" side=28 tall=24
+d3 cells 18,3.4 blue "2" side=28 tall=24
+d4 cells 22,3.4 blue "2" side=28 tall=24
+d5 cells 26,3.4 blue "1" side=28 tall=24
+d6 cells 30,3.4 blue "9" side=28 tall=24
+s text 1.2,6.8 left "kept:"
+x text 1.2,14.4 left "thrown away:"
+k text 18,19.4 "3 removals left"
+l1 text 1.2,21.6 left "blue: waiting, teal: kept, red: thrown away"
+l2 text 1.2,23.4 left ""
+
+> Take out 3 digits of 1432219. The number that stays must be as small as can be.
+quote To form the smallest possible number by removing `k` digits
+expect 7 d0+d1+d2+d3+d4+d5+d6 blue
+
+> 1 goes in, then 4. A larger digit behind a smaller one does no harm yet.
+quote Push the new digit.
+then move d0 6,10
+then paint d0 teal
+then move d1 10,10
+then paint d1 teal
+expect 2 d0+d1 teal
+
+> 3 comes. The 4 before it is larger: 4 is thrown away, and 3 takes its place.
+quote while the stack's top digit is *greater* than the new digit AND `k > 0`
+then move d1 6,16.4
+paint d1 red
+set k "2 removals left"
+then move d2 10,10
+then paint d2 teal
+expect 1 d1 red "4"
+
+> 2 comes: 3 is larger and falls. A small digit in a front place counts most.
+quote greedily maintain an increasing stack of digits
+then move d2 10,16.4
+paint d2 red
+set k "1 removal left"
+then move d3 10,10
+then paint d3 teal
+expect 2 d1+d2 red
+
+> The next 2 is not larger than the 2 before it, so nothing falls. It goes in.
+quote while the stack's top digit is *greater* than the new digit
+then move d4 14,10
+then paint d4 teal
+expect 3 d0+d3+d4 teal
+
+> 1 comes: the last 2 is larger and falls. Now no removal is left.
+quote pop the top (this is a "removal") and decrement `k`
+then move d4 14,16.4
+paint d4 red
+set k "0 removals left"
+then move d5 14,10
+then paint d5 teal
+expect 3 d1+d2+d4 red
+
+> 9 goes in at the end. The result is 1219.
+quote This greedily ensures the most significant digits are as small as possible.
+then move d6 18,10
+then paint d6 teal
+set k "result: 1219"
+set l2 "if removals are left at the end, cut from the back"
+expect 4 d0+d3+d5+d6 teal

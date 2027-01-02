@@ -355,6 +355,8 @@ one loop for each type, because then each loop has its own instruction.
 
 ### 6.4 Copy-and-Patch, Explained Properly
 
+<!-- clip templates-are-glued-and-the-holes-filled -->
+
 The experimental JIT (PEP 744) works in three steps:
 
 1. When a loop or a path is hot, CPython translates its specialized bytecode into **micro-operations**.

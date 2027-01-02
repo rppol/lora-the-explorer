@@ -1,0 +1,80 @@
+# Aho-Corasick: how does one pass find many words?
+writer cs_fundamentals-z2
+page cs_fundamentals/case_studies/autocomplete_and_string_search.md
+stage 36 27 10
+example 0..3 three words he, she and hers in a text of the letters ushers
+h text 7,2 "text"
+T cells 18,2 grey "u s h e r s" side=28 tall=26
+R cells 3,12.5 grey "•" side=30 tall=26 below "start"
+a cells 10,8.5 blue "h" side=30 tall=26
+b cells 17,8.5 blue "e" side=30 tall=26
+c cells 24,8.5 blue "r" side=30 tall=26
+d cells 31,8.5 blue "s" side=30 tall=26
+s cells 10,18 blue "s" side=30 tall=26
+e cells 17,18 blue "h" side=30 tall=26
+f cells 24,18 blue "e" side=30 tall=26
+link R a
+link a b
+link b c
+link c d
+link R s
+link s e
+link e f
+W dot 3,9.8 gold
+wa text 13.8,6 "he"
+ws text 28.8,18 "she"
+wh text 31,11.5 "hers"
+n text 18,23 "words: he, she, hers"
+m text 18,25.6 ""
+
+> One tree holds all three words. Words with the same start share a branch.
+quote Build a trie from all patterns
+then
+
+> Arrows going back are jumps: to the longest word start a path also ends with.
+quote points to the longest proper suffix of the current node's string that is also a prefix of some pattern
+link f b
+link e a "jump"
+link d s
+
+> u: no branch starts with u, so the mark stays at the start.
+quote follows trie edges on matches and failure links on mismatches
+paint T[0] gold
+then paint T[0] grey
+
+> s, h, e: the mark walks down to she. Found!
+quote One left-to-right scan of the text follows trie edges
+paint T[1] gold
+move W 10,20.8
+then paint T[1] grey
+paint T[2] gold
+then move W 17,20.8
+then paint T[2] grey
+paint T[3] gold
+then move W 24,20.8
+then paint f[0] green
+set n "found: she"
+
+> Its jump link leads to he: a second word found, at the same letter.
+quote visits all pattern nodes reachable from each text position
+send f b "" gold
+then paint b[0] green
+set n "found: she, he"
+
+> r: she has no r branch. So take the jump to he, then go on with r.
+quote failure links on mismatches, exactly like KMP
+paint T[3] grey
+paint T[4] gold
+then move W 17,5.8
+then move W 24,5.8
+
+> s: on to hers. Found! No letter of the text was read twice.
+quote One left-to-right scan of the text
+paint T[4] grey
+paint T[5] gold
+then move W 31,5.8
+then paint d[0] green
+set n "found: she, he, hers"
+then paint T[0..5] green
+set m "1 pass"
+expect 6 T green

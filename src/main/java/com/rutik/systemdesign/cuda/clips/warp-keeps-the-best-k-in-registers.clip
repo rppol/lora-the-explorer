@@ -1,0 +1,78 @@
+# Top-k on a GPU: how are most values dropped?
+writer cuda-z1
+page cuda/case_studies/implement_gpu_radix_sort_and_top_k.md
+stage 3.6 4.0 100
+example 91 80 72 60 41 35 75 20 66 68 scores, higher is better
+example 4 2 the sizes of the kept list and the queue drawn
+m cells 2.3,0.95 gold "60" side=60 tall=32 below "limit: worst kept"
+K cells 1.6,2.15 green "91 80 72 60" side=42 tall=32 below "kept: best 4"
+Q cells 3.4,2.15 grey "_ _" side=42 tall=32 below "queue"
+T trash 3.4,3.15 grey h=26 "out" ""
+a value 3.8,0.95 blue hidden "41"
+b value 3.8,0.95 blue hidden "35"
+c value 3.8,0.95 blue hidden "75"
+d value 3.8,0.95 blue hidden "20"
+e value 3.8,0.95 blue hidden "66"
+f value 3.8,0.95 blue hidden "68"
+x value K[3] green hidden "60"
+r1 text 1.7,3.55 ""
+r2 text 2.3,3.8 ""
+
+> A warp keeps the best 4 scores here. The worst of them, 60, is the limit.
+quote Each warp keeps the best `k`
+send K[3] m "" gold
+then set r1 "higher is better"
+
+> 41 is below the limit: one comparison and it is gone. 35 too.
+quote rejected with one comparison and never
+show a
+then move a 3,0.95
+then paint a red
+then move a T
+then hide a
+then show b
+then move b 3,0.95
+then paint b red
+then move b T
+then hide b
+
+> 75 beats the limit. It does not go into the list yet: it waits in the queue.
+quote plus a small per-lane queue of new candidates
+show c
+then move c 3,0.95
+then move c Q[0]
+
+> 20 is out at once. 66 beats 60, and now the queue is full.
+quote When any lane's queue is full
+show d
+then move d 3,0.95
+then paint d red
+then move d T
+then hide d
+then show e
+then move e 3,0.95
+then move e Q[1]
+
+> A full queue is sorted together with the list, and the best 4 stay.
+quote the warp merges the queues into the kept set with a bitonic
+show x
+then move x T
+then set K[3] "72"
+then move c K[2]
+then hide c
+set K[2] "75"
+then move e T
+hide x
+then hide e
+expect 1 K green "75"
+
+> The limit is now 72. So 68, which would have passed before, is rejected.
+quote A candidate worse than the current k-th value is rejected
+send K[3] m "" gold
+then set m[0] "72"
+then show f
+then move f 3,0.95
+then paint f red
+then move f T
+then hide f
+then set r2 "limit 60, now 72: fewer values get in"

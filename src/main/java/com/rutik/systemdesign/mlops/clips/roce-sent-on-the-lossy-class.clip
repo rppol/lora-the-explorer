@@ -1,0 +1,62 @@
+# RoCE: why do packets drop when the switch has PFC?
+writer mlops-z2
+page mlops/ai_networking_and_storage_fabric/ai_networking_and_storage_fabric.md
+stage 3.6 4.4 100
+example 0 3 the two traffic classes of the page
+example 5 the five places of a drawn queue
+N server 0.8,2.3 blue h=38 "sender"
+i3 text 1.5,1.5 ""
+i0 text 1.5,3.1 ""
+q3 cells 2.75,1.5 grey "_ _ _ _ _" side=30 tall=30 "class 3: may say wait"
+q0 cells 2.75,3.1 grey "_ _ _ _ _" side=30 tall=30 "class 0: may not"
+w text 2.3,0.75 "the queues in one switch"
+o text 2.3,3.75 ""
+o2 text 2.3,4.15 ""
+
+> A switch has lanes. Here PFC, its wait signal, is on for class 3 only.
+quote The switches had PFC on traffic class 3
+set o "PFC: the switch tells the sender to pause"
+
+> The network card sends the GPU data in class 0.
+quote the NICs sent RoCE on class
+set o ""
+send N q0[0] "data" orange
+then paint q0[0] orange
+
+> At low load all is well: the switch passes packets on as fast as they come.
+quote Under load, packets dropped
+then send N q0[0] "data" orange
+then paint q0[0] grey
+
+> Load rises and queue 0 fills. No wait is sent, so more packets fall out.
+quote Under load, packets dropped, the transport retried
+send N q0[0] "data" orange
+then paint q0[0..4] orange
+then send N q0 "data" red lost
+then set o "queue full: the packet is dropped"
+
+> The transport sends it again later. The all-reduce, the GPU sum step, waits.
+quote all-reduce bandwidth swung between full
+paint q0[4] grey
+then send N q0[0] "again" red
+then paint q0[4] orange
+set o "dropped, sent again, GPUs wait"
+
+> Start again with the card set to class 3, and let the same load come.
+quote Fix: align `NCCL_IB_TC` and the NIC's QoS settings with the switch
+set o ""
+paint q0[0..4] grey
+then send N q3[0] "data" orange
+then paint q3[0..3] orange
+
+> Before it overflows, the switch says wait. The sender stops, nothing is lost.
+quote alert on PFC pause and drop counters
+send q3 N "wait" gold
+then paint N gold
+name N "paused"
+then paint q3[2..3] grey
+then send q3 N "go" green
+then paint N blue
+name N "sender"
+set o "class 3: a short pause, no loss"
+set o2 "class 0 before: packets dropped"

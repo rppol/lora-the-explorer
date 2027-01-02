@@ -1,0 +1,65 @@
+# You deleted a 50 GB log file. Why is the disk still full?
+writer cs_fundamentals-z4
+page cs_fundamentals/file_systems_and_persistent_storage/file_systems_and_persistent_storage.md
+stage 36 34 10
+example 1 0 the counts of names and open files
+n value 6,6 blue "app.log"
+nt text 6,3 "name in a folder"
+P gear 30,6 orange h=34
+pt text 30,10 "a program"
+it text 30.5,15 "inode"
+I cells 18,15 purple "names:1|open:0" side=100 tall=26
+D cells 18,25 teal "data" side=180 tall=40
+dt text 18,28.8 "50 GB of blocks on the disk"
+w value 30,6 orange hidden "line"
+ls value 6,15 grey hidden "ls: nothing"
+s text 18,31.8 ""
+
+> The inode is the file. A name only points at it, and the inode counts names.
+quote A directory is a special file whose contents are `(name, inode number)` entries.
+link n I
+link I D
+expect 1 I purple "names:1"
+
+> A program opens the file. The inode counts that too, and the program writes.
+quote the link count and the count of open file descriptors
+link P I
+then set I[1] "open:1"
+then show w from P
+then move w 18,25
+then hide w
+expect 1 I purple "open:1"
+
+> You delete app.log. That removes the name only: names drops to 0.
+quote `unlink` removes a name and decrements the link count
+unlink n I
+dim n
+then set I[0] "names:0"
+expect 1 I purple "names:0"
+
+> The blocks stay, because open is still 1. The program writes on into them.
+quote the kernel frees the inode and blocks only when no names and no open descriptors remain
+show ls
+set w "line"
+move w 30,6
+then show w
+then move w 18,25
+then hide w
+set s "deleted, but the 50 GB are still used"
+expect 1 I purple "open:1"
+
+> Only when the program closes the file does open drop to 0.
+quote That is why deleting a 50 GB log file a daemon still holds open frees nothing until the daemon closes it
+set s ""
+unlink P I
+then set I[1] "open:0"
+expect 1 I purple "open:0"
+
+> Names 0 and open 0: now the blocks are free. Delete alone was not enough.
+quote the blocks are freed only when the link count and the count of open file descriptors both reach zero
+unlink I D
+then set D[0] "free"
+then paint D green
+set dt "the 50 GB are free again"
+set s "space comes back when names = 0 and open = 0"
+expect 1 D green "free"

@@ -1,0 +1,45 @@
+# MIG slices: why is the bill seven times too high?
+writer mlops-z6
+page mlops/gpu_cluster_scheduling_and_quotas/gpu_cluster_scheduling_and_quotas.md
+stage 3.6 4.9 100
+k value 2.3,0.8 blue "GPUs: 8"
+W cells 2.3,2.0 blue "_ _ _ _ _ _ _ _" side=22 tall=128 below "one column is one card"
+C cells 2.3,2.0 blue hidden "_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _" side=22 tall=16 below "one column is one card"
+a bar 2.25,3.6 red w=150 0 "billed" ""
+b bar 2.25,4.0 green w=150 0 "used" ""
+s text 2.3,4.5 ""
+
+> A node has 8 cards, and it reports 8 GPUs.
+quote An 8-GPU node advertises 56
+
+> Each card is cut into 7 slices. Each slice calls itself one GPU.
+quote Under the single strategy each slice is advertised as nvidia.com/gpu
+hide W
+show C
+then paint C teal
+then set k "GPUs: 56"
+math 8 * 7 = 56
+
+> A team takes 7 slices. Together they are one card.
+quote A `1g.10gb` slice is counted as one "GPU".
+paint C[0]+C[8]+C[16]+C[24]+C[32]+C[40]+C[48] gold
+then fill b 1/8
+then set b "1 card"
+
+> The bill counts 7 GPUs at the price of whole cards: 7 times too much.
+quote charge seven times the hardware
+fill a 7/8
+then set a "7 cards"
+
+> Start again: the slices get their own resource name and their own price.
+quote Each profile is its own resource.
+fill a 0
+then set a ""
+set k "slices: 56"
+paint k teal
+
+> Now 7 slices cost as much as one card.
+quote charge seven times the hardware
+fill a 1/8
+then set a "1 card"
+set s "price the slice, not a whole GPU"

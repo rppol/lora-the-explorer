@@ -1,0 +1,74 @@
+# Top-p sampling: the set of words adapts
+writer ml-z12
+page ml/natural_language_processing/attention_and_seq2seq.md
+stage 36 36 10
+example 1 2 the two steps of the worked example
+example 40 25 15 8 5 4 3 65 80 88 90 93 95 7 shares and running totals of the worked example
+h text 1.1,1.4 left "words A to G and their shares, step 1"
+A cells 4,6 blue "A:40%" side=44 tall=26
+B cells 9,6 blue "B:25%" side=44 tall=26
+C cells 13.7,6 blue "C:15%" side=44 tall=26
+D cells 18.4,6 blue "D:8%" side=44 tall=26
+E cells 23.1,6 blue "E:5%" side=44 tall=26
+F cells 27.8,6 blue "F:4%" side=44 tall=26
+G cells 32.5,6 blue "G:3%" side=44 tall=26
+P cells 4,6 blue hidden "A:95%" side=44 tall=26
+PB cells 9,6 blue hidden "B:2%" side=44 tall=26
+PC cells 13.7,6 blue hidden "C:1%" side=44 tall=26
+PD cells 18.4,6 blue hidden "D:1%" side=44 tall=26
+PE cells 23.1,6 blue hidden "E:1%" side=44 tall=26
+g bar 19,18 w=220 green 0 "glass" ""
+line cells 28,18 gold "_" side=2 tall=30
+lt text 28,21.5 "p = 0.9"
+r text 1.1,26 left ""
+r2 text 1.1,29 left ""
+r3 text 1.1,32 left ""
+
+> The model is unsure: its best word has a share of only 40%.
+quote FLAT step -- model is unsure
+set r "7 candidate words"
+
+> Words drop into a glass, largest first. It must be filled to 90%, p = 0.9.
+quote The same `p = 0.9` applied to a flat distribution and a peaked one
+move A 4,12
+then fill g 40/100
+then set g "40%"
+then move B 9,12
+then fill g 65/100
+then set g "65%"
+then move C 13.7,12
+then fill g 80/100
+then set g "80%"
+then move D 18.4,12
+then fill g 88/100
+then set g "88%"
+
+> The fifth word passes the line. One of these 5 words is drawn.
+quote kept: A..E, surviving mass = 0.93
+move E 23.1,12
+then fill g 93/100
+then set g "93%"
+dim F+G
+set r "5 in the glass, F and G stay out"
+
+> Next word. Now the model is sure: one word has 95%.
+quote PEAKED step -- model is certain
+hide A+B+C+D+E+F+G
+set g ""
+then fill g 0
+set h "words A to E and their shares, step 2"
+then set r "the top 5 of thousands of words are listed"
+set r2 "A 95%, B 2%, C 1%, D 1%, E 1%"
+show P+PB+PC+PD+PE
+
+> That word alone fills the glass over the line. All others stay outside.
+quote kept: A only  -> 1 live option
+move P 4,12
+then fill g 95/100
+then set g "95%"
+then dim PB+PC+PD+PE
+then set r "1 word in the glass: the same p, 5 became 1"
+
+> A fixed rule like "best 50 words" would let 49 poor words in here.
+quote A fixed `k = 50` would have dragged 49 junk tokens
+set r3 "best 50 here: 1 good word + 49 poor ones"

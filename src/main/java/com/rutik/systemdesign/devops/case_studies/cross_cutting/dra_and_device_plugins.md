@@ -408,7 +408,11 @@ spec:
 ```
 Upgrade the plugin in place with a rolling update; never scale it to zero on a node with running GPU Pods.
 
+<!-- clip plugin-gone-count-zero-pods-still-hold -->
+
 **Pitfall 2: the checkpoint file fails to restore and the node lies.** If `kubelet_internal_checkpoint` cannot be read at kubelet start — disk full during the write, a corrupted file, an upgrade that changed its shape — the kubelet logs a warning, continues, and leaves the device manager's maps **empty**. It does **not** drop allocatable capacity to zero. The scheduler keeps sending GPU Pods to the node. A Pod admitted before the plugin registers again gets no device and no `/dev/nvidia*`. After it registers, the kubelet counts every card as free and can give a new Pod a card that a running Pod holds. Alert on the kubelet log lines `Failed to write checkpoint file` and `Continue after failing to read checkpoint file`; the recovery is to drain the node and restart the kubelet with the stale checkpoint removed.
+
+<!-- clip lost-checkpoint-node-still-offers-gpus -->
 
 **Pitfall 3: node reboot ordering.** The chain is driver → container toolkit (containerd config) → device plugin → DCGM. If the plugin's DaemonSet starts before the toolkit has rewritten `/etc/containerd/config.toml`, `Allocate` returns device nodes containerd cannot inject, and Pods fail with `failed to create shim`. The GPU Operator sequences this with node labels and validator pods; if you assemble the stack by hand, gate the plugin on a driver-ready label rather than on the node being `Ready`.
 

@@ -1,0 +1,102 @@
+# Two heaps: what does a forgotten minus sign do?
+writer cs_fundamentals-z9
+page cs_fundamentals/dsa_patterns/two_heaps.md
+stage 36 31 10
+example 1..10 the three numbers of the stream
+math 1 + 1 = 2
+t1 text 9,3 "low half"
+t2 text 27,3 "high half"
+t3 text 9,5.2 "stored with minus"
+L cells 9,11 grey "_" side=140 tall=70
+H cells 27,11 grey "_" side=140 tall=70
+x10 cells 18,8 blue hidden "10" side=34 tall=22
+x1 cells 18,8 blue hidden "1" side=34 tall=22
+x2 cells 18,8 blue hidden "2" side=34 tall=22
+c text 18,17.6 ""
+m text 18,21 ""
+l1 text 1.2,25 left ""
+l2 text 1.2,27.4 left ""
+l3 text 1.2,29.8 left ""
+
+> Low numbers go left, high ones right. The left heap stores them with a minus.
+quote BROKEN -- compares num directly to self.left[0], which is NEGATED
+expect 2 L+H grey
+
+> 10 comes first. The left side is empty, so it goes there, stored as -10.
+quote left empty -> push -10.
+math 0 - 10 = -10
+math 0 - 2 = -2
+math 0 - 1 = -1
+show x10
+then move x10 9,9
+then set x10[0] "-10"
+
+> 1 comes. The test asks: is 1 at most -10? No, so 1 goes to the high side: wrong.
+quote Is 1 <= -10?  NO
+show x1
+set c "is 1 <= -10? no"
+then move x1 23,9
+then paint x1 red
+set l1 "red: on the wrong side"
+expect 1 x1 red
+
+> 2 comes: the same test, the same mistake.
+quote Is 2 <= -10?  NO
+set c "is 2 <= -10? no"
+show x2
+then move x2 31,9
+then paint x2 red
+expect 2 x1+x2 red
+
+> The right side is now larger, so its smallest, 1, moves to the left.
+quote pop right's root (1) -> push -1 to left
+set c "sizes: left 1, right 2"
+then move x1 9,13
+then set x1[0] "-1"
+paint x1 blue
+then set c ""
+
+> The left side's largest is 10, so the broken code says the middle is 10.
+quote Result: `10`. Correct answer: `2`.
+paint x10 red
+set m "middle = 10, wrong: it is 2"
+expect 1 x10 red
+
+> Start again and turn the sign back in the test: is 1 at most 10? Yes.
+quote if not self.left or num <= -self.left[0]:
+hide x1+x2
+set x10[0] "-10"
+set m ""
+set l1 "the test reads the real value: -(-10) = 10"
+math 0 - -10 = 10
+paint x10 blue
+set x1[0] "1"
+move x1 18,8
+then show x1
+set c "is 1 <= 10? yes"
+then move x1 9,13
+then set x1[0] "-1"
+
+> Left now holds two, right none: the largest, 10, moves to the high side.
+quote val = -heapq.heappop(self.left)
+set c "sizes: left 2, right 0"
+then move x10 23,9
+then set x10[0] "10"
+set c ""
+
+> 2 comes: is 2 at most 1? No, it goes right. Then 2 moves left: the middle.
+quote len(self.right) > len(self.left)
+set x2[0] "2"
+paint x2 blue
+move x2 18,8
+then show x2
+set c "is 2 <= 1? no"
+then move x2 31,9
+then set c "sizes: left 1, right 2"
+then move x2 9,9
+then set x2[0] "-2"
+paint x2 green
+set c ""
+set m "middle = 2: correct"
+set l2 "compare with -left[0], the real largest"
+expect 1 x2 green

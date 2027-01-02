@@ -431,6 +431,8 @@ void onOrder(OrderPlaced e) {
 
 `ScopedValue` fits this better than `ThreadLocal` for two structural reasons, not just style. First, it is immutable for its bound extent — `ScopedValue.where(...).run(...)` installs the binding, runs exactly that code, and unbinds automatically on exit, so there is no `MDC.remove()` to forget and no leaked context bleeding into the next task on a pooled thread. Second, propagating it into `postAsync`'s lambda is one explicit `where()` call at the one place dispatch actually crosses a thread boundary — with `ThreadLocal` the equivalent fix is a wrapping `Runnable` that manually reads-then-sets-then-clears the value on the target thread, repeated at every async boundary in the codebase, which is exactly the kind of easy-to-forget plumbing that produced the broken example above.
 
+<!-- clip trace-id-stays-on-the-first-thread -->
+
 The regression test this fix needs is not "does the handler run" — it is "does the value cross the actual thread boundary," which a same-thread assertion cannot prove:
 
 ```java

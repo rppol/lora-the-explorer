@@ -1,0 +1,119 @@
+# Vulkan: a small input hides a missing barrier
+writer cuda-z6
+page cuda/vulkan_compute_fundamentals/vulkan_compute_fundamentals.md
+stage 3.6 4.35 100
+example 1 2 3 4 5 6 7 8 rows, 2 and 8 as an example
+A value 2.3,0.75 blue "job A writes"
+k text 2.3,1.2 "small input: 2 rows"
+S cells 2.3,1.55 grey "old old" side=34 tall=28
+L cells 2.3,1.55 grey hidden "old old old old old old old old" side=34 tall=28
+F value 2.3,2.15 purple hidden "barrier"
+B value 2.3,2.75 orange "job B reads"
+SO cells 2.3,3.3 grey "_ _" side=34 tall=28
+LO cells 2.3,3.3 grey hidden "_ _ _ _ _ _ _ _" side=34 tall=28
+o text 2.3,3.7 "what B got"
+s text 2.3,4.1 ""
+
+> Job A writes rows into a buffer, job B reads them. No barrier is between them.
+quote a normalization pass writes `tmp`, a scale pass reads it, recorded back to back.
+expect 2 S grey
+
+> Small input: A has written both rows before the GPU even starts B.
+quote dispatch A finishes before B is scheduled
+set S[0] "new"
+set S[1] "new"
+paint S[0..1] blue
+then set SO[0] "new"
+set SO[1] "new"
+paint SO[0..1] green
+set s "right by luck: every test passes"
+expect 2 SO green
+
+> Big input: B may now start while A is still busy. A has written 4 rows of 8.
+quote where the two dispatches overlap
+hide S+SO
+set k "big input: 8 rows"
+set s ""
+show L+LO
+then set L[0] "new"
+set L[1] "new"
+set L[2] "new"
+set L[3] "new"
+paint L[0..3] blue
+expect 4 L blue
+
+> B reads rows 1 to 4, then runs ahead of A. Rows 5 and 6 are still old.
+quote the queue may overlap these dispatches and B may read stale
+set LO[0] "new"
+set LO[1] "new"
+set LO[2] "new"
+set LO[3] "new"
+paint LO[0..3] green
+then set LO[4] "old"
+set LO[5] "old"
+paint LO[4..5] red
+expect 2 LO red
+
+> A finishes too late. Some rows of the result are wrong, and no error shows.
+quote corrupts a fraction of rows at full size
+set L[4] "new"
+set L[5] "new"
+set L[6] "new"
+set L[7] "new"
+paint L[4..7] blue
+then set LO[6] "new"
+set LO[7] "new"
+paint LO[6..7] green
+set s "2 rows wrong, silently"
+
+> Start again with a barrier between the jobs. B must stop in front of it.
+quote insert the compute-to-compute barrier
+set L[0] "old"
+set LO[0] ""
+set L[1] "old"
+set LO[1] ""
+set L[2] "old"
+set LO[2] ""
+set L[3] "old"
+set LO[3] ""
+set L[4] "old"
+set LO[4] ""
+set L[5] "old"
+set LO[5] ""
+set L[6] "old"
+set LO[6] ""
+set L[7] "old"
+set LO[7] ""
+paint L grey
+paint LO grey
+set s ""
+show F
+then paint B gold
+set s "gold: B waits"
+
+> A writes the last row, the barrier opens, and only now B reads all 8 rows.
+quote execution + memory dependency between producer and consumer
+set L[0] "new"
+set L[1] "new"
+set L[2] "new"
+set L[3] "new"
+paint L[0..3] blue
+then set L[4] "new"
+set L[5] "new"
+set L[6] "new"
+set L[7] "new"
+paint L[4..7] blue
+then paint F green
+paint B orange
+set s ""
+then set LO[0] "new"
+set LO[1] "new"
+set LO[2] "new"
+set LO[3] "new"
+set LO[4] "new"
+set LO[5] "new"
+set LO[6] "new"
+set LO[7] "new"
+paint LO[0..7] green
+set s "with a barrier: right at every size"
+expect 8 LO green

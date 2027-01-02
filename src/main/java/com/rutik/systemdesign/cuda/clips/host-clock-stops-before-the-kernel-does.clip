@@ -1,0 +1,78 @@
+# CUDA timing: the CPU clock stops before the kernel ends
+writer cuda-z5
+page cuda/profiling_and_performance_analysis/profiling_and_performance_analysis.md
+stage 3.6 3.35 100
+example 1 2 the numbers of the two marks
+cpu value 1.0,0.75 teal "CPU"
+h text 2.7,0.75 "host clock: off"
+Q cells 2.3,1.6 grey "_ _ _" side=84 tall=34
+q text 2.3,2.0 "GPU stream: work runs in this order"
+k value 1.0,0.75 blue hidden "kernel"
+m1 value 1.0,0.75 purple hidden "mark 1"
+m2 value 1.0,0.75 purple hidden "mark 2"
+run bar 2.3,2.45 blue w=220 0/8
+rl text 2.3,2.72 "kernel running on the GPU"
+g1 text 1.25,2.95 ""
+g2 text 3.35,2.95 ""
+s text 2.3,3.3 ""
+
+> The CPU starts its own clock, just before it launches a kernel on the GPU.
+quote clock_t t0 = clock();
+set h "host clock: running"
+
+> The launch only puts the kernel in the GPU's line. The CPU goes on at once.
+quote returns to host almost immediately
+show k
+move k 2.3,1.6
+then paint Q[1] blue
+fill run 1/8
+expect 1 k blue
+
+> So the clock stops now: it timed the launch, and the kernel is not finished.
+quote the time to ENQUEUE the launch, not the time the
+set h "host clock: a few microseconds"
+fill run 2/8
+set s "CPU timed only the launch"
+
+> The GPU is still running it after the clock has stopped.
+quote The kernel may still be executing when
+fill run 5/8
+then fill run 6/8
+then set s "the host clock missed this"
+
+> Start again. The CPU puts a mark into the line before and after the kernel.
+quote cudaEventRecord(start);
+quote cudaEventRecord(stop);
+set h "no host clock this time"
+set s ""
+fill run 0/8
+hide k
+paint Q[1] grey
+show m1
+move m1 1.46,1.6
+then show k
+move k 2.3,1.6
+then show m2
+move m2 3.14,1.6
+expect 2 m1+m2 purple
+
+> The CPU waits for mark 2. The GPU reaches mark 1 and notes the time.
+quote block until the GPU actually reaches 'stop'
+paint cpu gold
+set h "gold: the CPU waits"
+then paint m1 green
+set g1 "time 1 noted"
+
+> The GPU runs the kernel, then reaches mark 2 and notes the time again.
+quote any GPU-side duration must be measured with GPU-side markers
+fill run 4/8
+then fill run 8/8
+then paint m2 green
+set g2 "time 2 noted"
+expect 2 m1+m2 green
+
+> The wait ends. Time 2 minus time 1 is the kernel's real run on the GPU.
+quote now measures actual GPU execution time
+paint cpu teal
+set h "the CPU goes on"
+set s "kernel time = time 2 - time 1"

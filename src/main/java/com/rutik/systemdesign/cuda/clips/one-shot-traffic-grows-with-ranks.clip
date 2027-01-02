@@ -1,0 +1,59 @@
+# GPUs: send all data to all, or only slices? Count the traffic.
+writer cuda-z4
+page cuda/multi_gpu_programming_and_nccl/device_initiated_communication.md
+stage 3.6 3.9 100
+example 0 1 2 3 4 5 6 a drawing with 4 GPUs and buffers of 4 slices
+h text 2.3,0.72 "GPU 0's buffer, 4 slices"
+S cells 2.3,1.1 blue "s0 s1 s2 s3" side=44 tall=30
+d1 cells 0.95,2.5 grey "GPU1" side=70 tall=32
+d2 cells 2.3,2.5 grey "GPU2" side=70 tall=32
+d3 cells 3.65,2.5 grey "GPU3" side=70 tall=32
+n text 2.3,3.1 "slices sent by GPU 0: 0"
+m text 2.3,3.55 ""
+r text 2.3,4.0 ""
+
+> 4 GPUs each hold a buffer. All of them need the sum of all four buffers.
+quote all-reducing a `size = 256 KB` activation tensor
+paint S[0..3] blue
+
+> One shot: GPU 0 sends its full buffer to each of the other 3 GPUs: 12 slices.
+quote ONE-SHOT: every rank writes its full contribution to every OTHER rank
+math 3 * 4 = 12
+send S d1 "4 slices" orange
+send S d2 "4 slices" orange
+send S d3 "4 slices" orange
+then set n "slices sent by GPU 0: 12"
+
+> Then each GPU adds all it got. One step, but much traffic.
+quote bytes per rank = (N - 1) x size
+paint d1[0]+d2[0]+d3[0] orange
+set m "one shot: one step, 12 slices from each GPU"
+
+> Start again in two shots: GPU 0 gives each other GPU only one slice.
+quote TWO-SHOT: reduce-scatter (N-1 hops of size/N) + all-gather
+paint d1[0]+d2[0]+d3[0] grey
+set n "slices sent by GPU 0: 0"
+set m ""
+then send S[1] d1 "s1" green
+send S[2] d2 "s2" green
+send S[3] d3 "s3" green
+then set n "slices sent by GPU 0: 3"
+
+> Each GPU adds up just its own slice, and GPU 0 adds up slice s0.
+quote reduce-scatter (N-1 hops of size/N)
+paint S[0] green
+paint d1[0]+d2[0]+d3[0] green
+
+> Then each GPU sends its finished slice to the others: 3 slices more.
+quote all-gather (N-1 hops of size/N)
+math 3 + 3 = 6
+send S[0] d1 "s0" purple
+send S[0] d2 "s0" purple
+send S[0] d3 "s0" purple
+then set n "slices sent by GPU 0: 6"
+
+> 6, not 12. With 64 GPUs and a 256 KB buffer: 504 KB, not 16,128 KB.
+quote one-shot: (64 - 1) x 256 KB                              = 16,128 KB
+quote two-shot: 2 x 63/64 x 256 KB                              =    504 KB
+set m "two shots: 6 slices. One shot: 12"
+set r "64 GPUs, 256 KB: 504 KB, not 16,128 KB"

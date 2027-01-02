@@ -1,0 +1,99 @@
+# A laser scan has no order. How can a network give the same answer anyway?
+writer ml-z7
+page ml/computer_vision/three_d_vision_and_neural_rendering.md
+stage 36 40 10
+example 1 2 3 4 5 6 7 8 9 numbers in the rows, drawn for this example
+example 4 3 four points with three numbers each
+hd text 1.1,2 left "points in memory: one row for each point"
+p1 cells 7,6 blue "1 4 2" side=24 tall=20
+p2 cells 7,9.5 orange "3 1 5" side=24 tall=20
+p3 cells 7,13 green "6 2 1" side=24 tall=20
+p4 cells 7,16.5 purple "2 5 3" side=24 tall=20
+net cells 18.5,11 gold hidden "shared" side=56 tall=26
+o1 cells 30,6 blue hidden "2 7 1" side=24 tall=20
+o2 cells 30,9.5 orange hidden "9 3 4" side=24 tall=20
+o3 cells 30,13 green hidden "5 8 2" side=24 tall=20
+o4 cells 30,16.5 purple hidden "1 6 6" side=24 tall=20
+m1 cells 27.2,23 gold hidden "9" side=24 tall=20
+m2 cells 30,23 gold hidden "8" side=24 tall=20
+m3 cells 32.8,23 gold hidden "6" side=24 tall=20
+bn cells 18.5,30.5 grey hidden "normal" side=56 tall=26
+ml text 8,23 left hidden "highest in each column"
+ans value 18.5,34.5 grey hidden "answer A"
+r text 1.1,36.8 left ""
+r2 text 1.1,38.6 left ""
+
+> A laser gives a pile of points. In memory they are rows, in some order.
+quote applies the same MLP to every point independently
+set r "a row is a point: 3 numbers"
+show p1
+then show p2
+then show p3
+then show p4
+expect 12 p1+p2+p3+p4
+
+> A normal network glues the rows into one long line, and reads it in order.
+quote same result for any point order
+set r ""
+move p1 4.5,23
+move p2 13.5,23
+move p3 22.5,23
+move p4 31.5,23
+show bn
+then send p1+p2+p3+p4 bn "" grey
+then show ans
+set r "this order: answer A"
+
+> The same points in another order give another line, and another answer.
+quote same result for any point order
+move p1 13.5,23
+move p2 4.5,23
+then send p1+p2+p3+p4 bn "" grey
+then set ans "answer B"
+set r "same points, other order: another answer"
+
+> Start again. Each point goes alone through the same small network.
+quote the same MLP applied to every point
+hide ans+bn
+set r ""
+move p1 7,6
+move p2 7,9.5
+move p3 7,13
+move p4 7,16.5
+then show net
+then send p1 net "" blue
+then show o1 from net
+then send p2 net "" orange
+then show o2 from net
+then send p3 net "" green
+then show o3 from net
+then send p4 net "" purple
+then show o4 from net
+
+> From each column only the highest number drops down. It sums up the cloud.
+quote then max-pools across points to a single global feature
+show ml
+then show m1 from o2
+then show m2 from o3
+then show m3 from o4
+set r "9 from row 2, 8 from row 3, 6 from row 4"
+expect 3 m1+m2+m3 gold
+
+> Now the rows change places. The highest number of each column drops again.
+quote Max is symmetric, so point order does not matter
+hide m1+m2+m3
+set r ""
+move o1 30,16.5
+move o4 30,6
+move o2 30,13
+move o3 30,9.5
+move p1 7,16.5
+move p4 7,6
+move p2 7,13
+move p3 7,9.5
+then show m1 from o2
+then show m2 from o3
+then show m3 from o4
+then set r "same 3 numbers: 9 8 6"
+set r2 "the order of the points does not matter"
+expect 3 m1+m2+m3 gold

@@ -585,6 +585,8 @@ has, and `c` cancels everything above it:
     two-rounding: relative error = 100%   (returned 0.0 for a nonzero answer)
 ```
 
+<!-- clip fused-add-keeps-the-lost-bit -->
+
 A 100% relative error from one extra correctly-rounded operation is the point: the fused
 path is both faster *and* more accurate, so a mismatch against a CPU reference here means
 the CPU is the less accurate side. That inverts the usual triage instinct — reach for
@@ -708,6 +710,8 @@ __global__ void scaleFixed(float* data, float k, int n) {
 // compute-sanitizer --tool memcheck ./app now reports zero errors, and the
 // result no longer depends on what happens to sit past the array's end.
 ```
+
+<!-- clip last-block-writes-past-the-end -->
 
 **Stated plainly.** `blocks = ceil(n / threads)` guarantees you launch *at least* `n`
 threads — and therefore, whenever `n` is not an exact multiple, strictly more than `n`.

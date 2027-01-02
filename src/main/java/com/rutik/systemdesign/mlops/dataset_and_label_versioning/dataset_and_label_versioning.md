@@ -597,6 +597,8 @@ The dataset card is the human-readable view of the same facts: intended use, sou
 
 **Snapshot expiry ate the audit.** A lending team ran Iceberg with the default 5-day snapshot expiry. A regulator asked for the exact training data of a model trained 11 weeks earlier. The snapshot id was in the manifest; the snapshot was gone. Fix: every training run creates an Iceberg tag with `RETAIN` set to the audit window, and a weekly job asserts that every model in the registry has a resolvable tag.
 
+<!-- clip expiry-takes-every-untagged-snapshot -->
+
 **Guideline change without a schema bump.** A trust-and-safety team clarified that sarcastic threats count as `threat`. The guideline doc changed; the schema version did not. Kappa on `threat` fell from 0.78 to 0.55 over two weeks as annotators split on old and new readings, and the next model's precision on `threat` dropped 11 points. Fix: guideline wording is part of the schema file; any edit bumps at least the minor version; the dashboard shows kappa per schema version.
 
 <!-- clip guideline-edit-splits-the-annotators -->

@@ -1,0 +1,56 @@
+# The failed region is back: why not move all chats home?
+writer mlops-z5
+page mlops/deployment_targets_and_serving_patterns/multi_region_and_multi_tenant_serving.md
+example 1 2 3 4 chats of this drawing
+stage 3.6 4.4 100
+G gateway 2.3,0.95 purple h=34 "gateway" ""
+Wn server 1.2,2.1 blue h=32 "eu-west" ""
+Cn server 3.4,2.1 green h=32 "centre" ""
+w cells 1.2,3.0 grey "_ _ _ _" side=28 tall=28 below "stored here"
+c cells 3.4,3.0 green "c1 c2 c3 c4" side=28 tall=28 below "stored here"
+s text 2.3,3.75 ""
+s2 text 2.3,4.15 ""
+
+> After the failure, west chats run in the centre, which has stored their text.
+quote After `eu-west` recovered
+quote moved all sessions back at once
+send G Cn "west chats" green
+
+> eu-west is back, with an empty memory. The gateway sends all chats home.
+quote the gateway moved all sessions back at once
+send G Wn "all 4 chats" red
+then dim c
+
+> Each chat is read in full a second time, and answers are late for 15 minutes.
+quote moved session paid a second cold prefill and `eu-west` TTFT spiked for 15 minutes
+set s "eu-west reads every prompt again"
+paint Wn red
+then set w[0] "c1"
+then set w[1] "c2"
+then set w[2] "c3"
+then set w[3] "c4"
+then set s2 "slow first tokens for 15 minutes"
+
+> Start again. One fix: the old chats stay in the centre, where their text is.
+quote Fix: fail back
+quote new sessions first, and let existing sessions finish where they are
+set s ""
+set s2 ""
+paint Wn blue
+set w[0..3] ""
+show c
+send G Cn "old chats" green
+
+> Only new chats start in the west, and they fill its memory bit by bit.
+quote new sessions first
+send G Wn "new chat n1" blue
+then set w[0] "n1"
+send G Wn "new chat n2" blue
+then set w[1] "n2"
+
+> The old chats end where they are, and the centre empties with no rush.
+quote let existing sessions finish where they are
+dim c[0..1]
+then dim c[2..3]
+set s "nothing is read twice"
+set s2 "all at once: 15 slow minutes"

@@ -1,0 +1,77 @@
+# Order up to the middle forecast. How often is it empty?
+writer ml-z16
+page ml/time_series_forecasting/time_series_foundation_models.md
+stage 36 33 10
+dt text 2,2 left "forecast of demand, in units"
+q5 text 16,5 "half below 40"
+q9 text 26.5,7.5 "9 of 10 below 70"
+ax cells 18,17 grey "_" side=320 tall=4
+z text 2,19.5 "0"
+t4 text 16,19.5 "40"
+t7 text 26.5,19.5 "70"
+d1 dot 6.2,10 blue hidden
+d2 dot 9.7,10 blue hidden
+d3 dot 11.8,10 blue hidden
+d4 dot 13.55,10 blue hidden
+d5 dot 15.3,10 blue hidden
+d6 dot 17.75,10 blue hidden
+d7 dot 20.2,10 blue hidden
+d8 dot 22.3,10 blue hidden
+d9 dot 25.1,10 blue hidden
+d10 dot 29.3,10 blue hidden
+L cells 16,14.5 purple hidden "_" side=2 tall=90
+st text 2,22.5 left ""
+o text 2,25 left ""
+l1 text 2,28 left ""
+l2 text 2,30.5 left ""
+example 0 10 ten periods, and a demand of zero at the left end of the line
+math 10 / 2 = 5
+
+> The forecast is a spread: half the time demand is under 40, mostly under 70.
+quote 13-week horizon demand for one tail SKU, summed: p50 = 40 units, p90 = 70 units
+math 70 - 40 = 30
+set st "on the shelf: 20 units"
+
+> The program orders up to the middle value: 20 more, so the shelf holds 40.
+quote BROKEN: the median ignores the 9:1 cost of a stockout versus a week of overstock
+math 20 + 20 = 40
+show L
+set o "order 20: stock 20 + 20 = 40"
+
+> Ten periods, one dot each for the demand. About half land above 40.
+quote which by construction is about half the time
+show d1+d2+d3+d4+d5+d6+d7+d8+d9+d10
+then move d1 6.2,15
+move d2 9.7,15
+move d3 11.8,15
+move d4 13.55,15
+move d5 15.3,15
+then move d6 17.75,15
+then paint d6 red
+then move d7 20.2,15
+then paint d7 red
+then move d8 22.3,15
+then paint d8 red
+then move d9 25.1,15
+then paint d9 red
+then move d10 29.3,15
+then paint d10 red
+set l1 "red: demand above stock, sold out. 5 of 10"
+
+> Here an empty shelf costs 9 times as much as a unit left over.
+quote the 9:1 cost of a stockout
+set l2 "so running out in half the periods is dear"
+
+> Start again and order up to 70: that is 50 more units.
+quote ordering 50 stocks out only when demand exceeds 70, about one horizon in ten
+math 20 + 50 = 70
+paint d6+d7+d8+d9+d10 blue
+set l1 ""
+set l2 ""
+move L 26.5,14.5
+set o "order 50: stock 20 + 50 = 70"
+
+> The same ten dots: only about one lies above the line now.
+quote about one horizon in ten
+paint d10 red
+set l1 "red: sold out. 1 of 10 (before: 5 of 10)"

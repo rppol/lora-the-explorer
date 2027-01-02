@@ -964,6 +964,8 @@ __global__ void spmvCsrVector(const int* rowPtr, const int* colIdx,
 
 The remaining divergence in the fixed kernel — some warps process a 2,000-nonzero row while others process an 8-nonzero row — is now a **load-imbalance** problem between warps (solvable with row-length binning so warps are grouped by similar row length, launching separate kernels per bin) rather than an **intra-warp SIMT divergence** problem, and those are different fixes at different layers.
 
+<!-- clip one-warp-strides-through-one-row -->
+
 **Discussion questions:**
 1. Why does moving from one-thread-per-row to one-warp-per-row change this from a "divergence" problem into a "load imbalance" problem — and why are those genuinely different things to fix?
 2. The fixed kernel still has warps that finish in a handful of cycles (short rows) sitting idle while a warp assigned to a 2,000-nonzero row keeps running. Is this itself a divergence issue, an occupancy issue, or neither — and what would you check in Nsight Compute to tell the difference?

@@ -1,0 +1,82 @@
+# Unified memory: why does the GPU kernel keep stopping?
+writer cuda-z4
+page cuda/memory_management_and_data_transfer/memory_management_and_data_transfer.md
+stage 3.6 3.8 100
+example 0 1 2 3 4 5 6 the numbers of the 6 pages drawn here
+ct text 2.3,0.72 "CPU memory above, GPU memory below"
+C cells 2.3,1.15 blue "p1 p2 p3 p4 p5 p6" side=42 tall=30
+Gm cells 2.3,2.4 grey "_ _ _ _ _ _" side=42 tall=30
+K value 2.3,3.3 green "kernel runs"
+n text 2.3,3.75 "stops: 0"
+r text 2.3,4.1 ""
+
+> The data lies in CPU memory. A GPU kernel starts and needs page p1.
+quote first device access to an unmigrated page
+send K Gm[0] "" grey
+expect 1 K green
+
+> The page is not there: a page fault. The kernel stops while the driver moves it.
+quote triggers a page fault, the driver migrates that page
+paint K orange
+set n "stops: 1"
+then send C[0] Gm[0] "" blue
+then set Gm[0] "p1"
+paint Gm[0] blue
+dim C[0]
+then paint K green
+
+> The next page: the same stop, again and again.
+quote you pay a fault round-trip for every single page
+send K Gm[1] "" grey
+then paint K orange
+set n "stops: 2"
+then send C[1] Gm[1] "" blue
+then set Gm[1] "p2"
+paint Gm[1] blue
+dim C[1]
+then paint K green
+then send K Gm[2] "" grey
+then paint K orange
+set n "stops: 3"
+then send C[2] Gm[2] "" blue
+then set Gm[2] "p3"
+paint Gm[2] blue
+dim C[2]
+then paint K green
+
+> Start again. A prefetch call moves all the pages before the kernel starts.
+quote moves pages to a target *before* the kernel needs them
+set Gm[0] ""
+set Gm[1] ""
+set Gm[2] ""
+paint Gm[0..2] grey
+show C[0..2]
+set n "stops: 0"
+paint K grey
+set K "not started"
+then send C[0] Gm[0] "" blue
+send C[1] Gm[1] "" blue
+send C[2] Gm[2] "" blue
+send C[3] Gm[3] "" blue
+send C[4] Gm[4] "" blue
+send C[5] Gm[5] "" blue
+then set Gm[0] "p1"
+set Gm[1] "p2"
+set Gm[2] "p3"
+set Gm[3] "p4"
+set Gm[4] "p5"
+set Gm[5] "p6"
+paint Gm[0..5] blue
+dim C[0..5]
+
+> Now the kernel starts and finds each page in its place. No stop.
+quote converting unpredictable fault stalls into a scheduled
+paint K green
+set K "kernel runs"
+then send K Gm[0..5] "" green
+set r "every page is there: stops 0"
+
+> For 1 GB in 2 MB pages: 512 stops and about 50 ms, or none and 40 ms.
+quote so the 2 MB case is about 50 ms against 40 ms
+quote pages       = 1 GB / 2 MB                        =     512 pages
+set r "1 GB: 512 stops, ~50 ms. Prefetch: ~40 ms"

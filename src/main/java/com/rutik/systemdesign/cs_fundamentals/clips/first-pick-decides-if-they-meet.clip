@@ -1,0 +1,87 @@
+# Quicksort: when are two numbers ever compared?
+writer cs_fundamentals-z4
+page cs_fundamentals/discrete_math_for_engineers/discrete_math_for_engineers.md
+stage 36 30 10
+example 1 2 3 4 5 five ranks chosen as in the page walk
+math 2 / 5 = 0.4
+a value 6,8 blue "1"
+b value 12,8 grey "2"
+c value 18,8 grey "3"
+d value 24,8 grey "4"
+e value 30,8 blue "5"
+h text 18,1.5 "sorted ranks 1 to 5: do 1 and 5 ever meet?"
+lt text 7,18 "smaller side"
+rt text 29,18 "larger side"
+P cells 18,23 grey "1 2 3 4 5" side=44 tall=30 hidden
+pt text 18,20 hidden "which first pivot makes 1 and 5 meet?"
+r text 18,27 ""
+bar bar 18,14 green hidden w=200 "chance" "2/100"
+
+> Will 1 and 5 ever be compared? Only a pivot is compared with other numbers.
+quote take ranks i and j with d = j - i, so d+1 elements sit in [i..j]
+paint a blue
+
+> 3 is the first pivot. The others meet only 3, then go to one side of it.
+quote it is anything between -> they are split apart, never compared
+paint c gold
+move b 15,8
+then move b 9,14
+then move a 15,8
+then move a 5,14
+then move d 21,8
+then move d 27,14
+then move e 21,8
+then move e 31,14
+then set r "1 and 5 are on two sides: they never meet"
+
+> Start again: 1 is the first pivot. Each other number is held against it, 5 too.
+quote it is i or j        -> they get compared
+set r ""
+move a 6,8
+move b 12,8
+move d 24,8
+move e 30,8
+paint c grey
+paint a gold
+then move b 9,8
+then move b 19,14
+then move c 9,8
+then move c 23,14
+then move d 9,8
+then move d 27,14
+then move e 9,8
+then move e 31,14
+then set r "1 was compared with 5"
+
+> 5 first pivots are possible. 2 of them, 1 or 5, bring the pair together: 2/5.
+quote d = 4                   -> P = 2/5   = 0.40
+show P+pt
+paint P[0] green
+paint P[4] green
+set r "d = 4: chance 2/5 = 0.40"
+expect 2 P green
+
+> Neighbours 2 and 3 have nothing between them, so one of the two comes first.
+quote adjacent ranks   d = 1  -> P = 2/2   = 1.00   always compared
+hide a+d+e+lt+rt
+set h "sorted ranks 2 and 3"
+move b 12,8
+move c 18,8
+paint a grey
+set pt "which first pivot makes 2 and 3 meet?"
+paint P[0] grey
+paint P[4] grey
+hide P[0]
+hide P[3..4]
+paint P[1..2] green
+set r "d = 1: chance 2/2 = 1.00, always compared"
+expect 2 P green
+
+> Far apart is rare: with 100 in the stretch, only 2 picks bring the two together.
+quote far apart  d = 99       -> P = 2/100 = 0.02   almost never compared
+hide b+c+P+pt
+set h "a stretch of 100 ranks"
+then set r "near pairs meet, far pairs rarely: d = 99 gives 2/100"
+show bar
+fill bar 2/100
+expect 0 P

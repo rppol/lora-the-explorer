@@ -1,0 +1,76 @@
+# GPU GEMM: how does one read serve many sums?
+writer cuda-z2
+page cuda/case_studies/optimize_matrix_multiplication_kernel.md
+stage 3.6 4.6 100
+example 0 1 2 3 4 16 reads and steps in a 4 x 4 drawing
+math 4 + 4 = 8
+math 4 * 4 = 16
+math 8 + 4 = 12
+math 8 / 16 = 0.5
+math 16 / 64 = 0.25
+mem value 1.2,0.75 blue "shared memory"
+B cells 2.5,1.5 grey "_ _ _ _" side=40 tall=30 "B"
+A cells 1.1,2.6 grey "_|_|_|_" side=40 tall=30 below "A"
+G cells 2.5,2.6 grey "_ _ _ _|_ _ _ _|_ _ _ _|_ _ _ _" side=40 tall=30 below "results in registers"
+n cells 1.2,3.9 grey "0" side=60 tall=30 below "reads"
+s cells 3.4,3.9 grey "0" side=60 tall=30 below "sum steps"
+r text 2.3,4.4 ""
+
+> A thread with one result reads one a and one b for one step of the sum.
+quote read once per FMA
+send mem A[0] "" blue
+send mem B[0] "" blue
+then set A[0] "a"
+set B[0] "b"
+set n[0] "2"
+then paint G[0,0] green
+set s[0] "1"
+
+> The next result needs two reads again: 2 reads for each step.
+quote read once per FMA
+send mem A[0] "" blue
+send mem B[1] "" blue
+then set B[1] "b"
+set n[0] "4"
+then paint G[0,1] green
+set s[0] "2"
+
+> Start again: one thread owns a square of results, here 4 x 4, in registers.
+quote Making each thread own a `TM x TN` micro-tile
+paint G grey
+set A[0] ""
+set B[0] ""
+set B[1] ""
+set n[0] "0"
+set s[0] "0"
+set r "before: 2 reads for each step"
+
+> It reads 4 values of A and keeps them at the side: 4 reads.
+quote lets a single shared-memory read feed many FMAs
+send mem A "" blue
+then set A[0] "a0"
+set A[1] "a1"
+set A[2] "a2"
+set A[3] "a3"
+set n[0] "4"
+
+> Then 4 values of B on top: 8 reads in all.
+quote lets a single shared-memory read feed many FMAs
+send mem B "" blue
+then set B[0] "b0"
+set B[1] "b1"
+set B[2] "b2"
+set B[3] "b3"
+set n[0] "8"
+
+> Each a serves its whole row, each b its column: 16 steps from 8 reads.
+quote lets a single shared-memory read feed many FMAs
+paint G[0,0]+G[0,1]+G[0,2]+G[0,3] green
+set s[0] "4"
+then paint G[1,0]+G[1,1]+G[1,2]+G[1,3] green
+set s[0] "8"
+then paint G[2,0]+G[2,1]+G[2,2]+G[2,3] green
+set s[0] "12"
+then paint G[3,0]+G[3,1]+G[3,2]+G[3,3] green
+set s[0] "16"
+then set r "0.5 reads per step. the page's 8 x 8: 0.25"

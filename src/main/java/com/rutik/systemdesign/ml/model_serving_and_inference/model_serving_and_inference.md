@@ -759,6 +759,8 @@ torch.onnx.export(
 
 **War story 4: No readiness probe; traffic before model loaded.** Kubernetes sent live traffic to a pod before `model.onnx` was downloaded from S3 (15 seconds). Result: 15 seconds of 500 errors on every deploy. Fix: added `/ready` endpoint that returns 503 until session is initialized; configured readiness probe in Kubernetes deployment spec.
 
+<!-- clip traffic-arrives-before-the-model-is-loaded -->
+
 ---
 
 ## 11. Technologies & Tools

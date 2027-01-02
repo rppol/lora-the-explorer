@@ -1,0 +1,87 @@
+# Sparse matrix times vector: one warp per row
+writer cuda-z6
+page cuda/warps_and_simt_execution/warps_and_simt_execution.md
+stage 3.6 4.5 100
+example 0 1 2 31 32 33 lane and item numbers, 8 of 32 lanes drawn
+example 5 a short row of the page, which has 5 to 20 nonzeros
+h text 2.3,0.65 "8 of 32 lanes drawn"
+n text 2.3,0.95 "lane 0 to lane 31, one row each"
+L cells 2.3,1.35 grey "8 6 2,100 9 5 6 7 2,050" side=38 tall=30
+c text 2.3,3.15 ""
+R value 2.3,2.6 purple hidden "one row: 2,100 items"
+S value 2.3,2.05 green hidden "row sum"
+s text 2.3,3.9 ""
+r text 2.3,4.25 ""
+
+> One thread per row: each lane loops over its own row. Two rows are very long.
+quote BROKEN: one thread per row
+quote row lengths: [8]  [6]  [2100][9] ... [7]  [2050]
+paint L blue
+expect 8 L blue
+
+> After about 9 steps the short rows are done. Their lanes sit masked.
+quote finish after ~6-9 iterations and sit MASKED
+paint L[0..1] grey
+paint L[3..6] grey
+set c "about 9 steps"
+set s "grey: done, and it must wait"
+expect 2 L blue
+
+> Two lanes work on for about 2,000 more steps. The other 30 of 32 wait.
+quote Lane 2 and lane 31 loop ~2000+ times
+quote short rows finish is 30/32 wasted lane-cycles.
+set c "about 2,100 steps"
+set s "11% of the warp does useful work"
+quote | Warp execution efficiency (Nsight Compute) | 11% | 89% |
+
+> Start again: one warp for each row. All 32 lanes share the one long row.
+quote one WARP per row. All 32 lanes stride across
+set c ""
+set s ""
+set n "the items that each lane starts with"
+set L[0] "0"
+set L[1] "1"
+set L[2] "2"
+set L[3] "3"
+set L[4] "4"
+set L[5] "5"
+set L[6] "6"
+set L[7] "31"
+paint L grey
+show R
+then send R L[0..7] purple
+then paint L blue
+expect 8 L blue
+
+> Each lane jumps 32 items: lane 0 takes 0, then 32, lane 1 takes 1, then 33.
+quote for (int i = rowStart + lane; i < rowEnd; i += warpSize)
+math 1 + 32 = 33
+set L[0] "32"
+set L[1] "33"
+set n "the second item of each lane"
+set L[2] "34"
+set L[3] "35"
+set L[4] "36"
+set L[5] "37"
+set L[6] "38"
+set L[7] "63"
+math 2+32 = 34
+math 3+32 = 35
+math 4+32 = 36
+math 5+32 = 37
+math 6+32 = 38
+math 31+32 = 63
+
+> So 2,100 items take about 66 steps, and no lane waits on a longer row.
+quote All 32 lanes stride across the row
+math 2100 / 32 = 65.625
+example 66 the quotient rounded up to whole steps
+set c "about 66 steps"
+
+> At the end the part sums are folded into one row sum, and lane 0 stores it.
+quote Warp-shuffle reduction: every lane converges on the row's total sum.
+hide R
+show S
+then send L[0..7] S green
+then set s "warp efficiency: 11% before, 89% now"
+set r "one warp per row: the lanes share the work"

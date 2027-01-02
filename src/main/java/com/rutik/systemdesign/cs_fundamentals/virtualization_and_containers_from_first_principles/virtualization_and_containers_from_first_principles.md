@@ -52,6 +52,8 @@ They classify instructions: **privileged** (trap if executed in user mode), **co
 
 **Memory needs a second translation.** A guest kernel manages guest-virtual to guest-physical mappings, but guest-physical addresses are themselves virtual from the host's point of view. Early hypervisors maintained **shadow page tables** (guest-virtual straight to host-physical), trapping every guest page-table write to keep them in sync. **Second Level Address Translation** (Intel EPT from Nehalem, AMD RVI/NPT from the third-generation Opteron "Barcelona") lets the MMU walk both tables in hardware. The cost is a **two-dimensional page walk**: with 4-level guest and 4-level host tables, a TLB miss can take up to 24 memory references instead of 4.
 
+<!-- clip every-table-write-traps -->
+
 **I/O is the expensive part.** Emulating a real device (an Intel e1000 NIC, an IDE disk) means trapping on every register access. **Paravirtual devices** (virtio, standardised by OASIS) replace register-level emulation with shared-memory ring buffers and a single notification per batch. **Device passthrough** (VFIO with an IOMMU, SR-IOV virtual functions) gives the guest a real device and removes the hypervisor from the data path.
 
 **Containers are processes with three restrictions.**
@@ -365,6 +367,8 @@ Each virtual CPU is an ordinary host thread blocked in `KVM_RUN`, so the host sc
 
 A virtio device is a set of **virtqueues**: rings in guest memory holding descriptors (guest-physical address, length, flags). To send a packet, the guest driver writes descriptors, publishes them in the "available" ring, and **kicks** the device with one register write (one VM exit). The device back end (in the VMM, in the host kernel via vhost, or in a user-space switch via vhost-user) processes many descriptors and marks them in the "used" ring, then injects one interrupt. A batch of 64 packets therefore costs about one exit and one interrupt instead of dozens of trapped register accesses per packet with an emulated NIC. Firecracker exposes only virtio-net, virtio-block and virtio-vsock plus a serial console and a minimal keyboard controller, five devices in total, which is a large part of its small attack surface.
 
+<!-- clip one-kick-for-a-whole-batch -->
+
 ### Namespaces in practice
 
 Python exposes the Linux namespace system calls directly (`os.unshare`, Linux only, Python 3.12+). This must run as root, or inside a new user namespace:
@@ -578,6 +582,8 @@ A JVM container with `memory.max` of 2 GiB and `-Xmx2g` is OOM-killed under load
 ### Pitfall 6: nested virtualization in production
 
 Running Kata Containers or Firecracker inside cloud VMs requires nested virtualization: a guest hypervisor on top of the cloud's hypervisor. Each guest VM exit becomes an exit to L0, emulation of the L1 hypervisor, and re-entry, so exit-heavy workloads slow sharply. Use bare-metal instances for microVM fleets, or gVisor where nested virtualization is unavailable.
+
+<!-- clip one-exit-becomes-several -->
 
 ### Pitfall 7: assuming a 4 KiB host page size under VMs
 

@@ -863,6 +863,8 @@ compute-sanitizer --tool racecheck python bench_ann.py --index custom_graph --ba
   centers, 100 MB, about 30 us, for every single query, before the 9 us scan starts. Batching
   even 16 queries reads the centers once for all 16 and cuts that step's cost per query 16x.
 
+<!-- clip one-read-of-the-centers-serves-the-batch -->
+
 - **PCIe-bound refine.** The 1-GPU IVF-PQ design keeps the 153.6 GB of originals in host memory.
   At batch 10,000 the 614 MB of refine reads take about 10 ms over PCIe Gen5, longer than the scan
   of the same batch. The kernel looks idle in `nsys` while the copy engine runs. Pinned memory,

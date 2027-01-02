@@ -391,6 +391,8 @@ This is the property `CompletableFuture.allOf()` composition does not give you f
 nesting two levels of `allOf`/`anyOf` requires manually wiring cancellation from the outer
 composite into the inner one, or it silently does not happen.
 
+<!-- clip stop-signal-goes-down-the-tree -->
+
 ### 4.7 The `ScopedValue` leak this design avoids
 
 ```java
@@ -601,6 +603,8 @@ while `run()` is still active: only `StructuredTaskScope.fork()` passes bindings
 `TENANT.get()` there threw `NoSuchElementException`. **Lesson:** `ScopedValue` bindings are
 scoped to the *call*, not to "the request" as a concept — a detached `submit()` needs the
 binding re-established explicitly at its own entry point.
+
+<!-- clip binding-gone-when-the-late-task-runs -->
 
 **War story 6 — a hedge that raced against itself instead of a real alternative.** A team
 implementing §4.3's hedged-read pattern pointed both forked `Callable`s at the same replica

@@ -504,6 +504,8 @@ output tile stages 128 x 8192 x 2 B = 2.1 MB of B, so over 2,048 tiles the reque
 8.6 GB to 4.3 GB. The B matrix itself is 134 MB, and L2 serves the repeats, so the gain is less L2
 traffic, which matters most when several GEMMs run concurrently.
 
+<!-- clip one-fetch-lands-in-both-blocks -->
+
 `ab_producer.tail()` is not optional bookkeeping. A producer that exits the loop and returns while
 stages are still in flight leaves consumers waiting on barriers whose producer is gone.
 

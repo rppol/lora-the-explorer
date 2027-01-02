@@ -400,6 +400,8 @@ Build with `hipcc -O3 ar.cpp -lrccl -lmpi`. Three points are specific to AMD:
 
 Halving the group from 8 to 4 GPUs sends fewer bytes per GPU but doubles the time, because the link count falls faster than the byte count.
 
+<!-- clip smaller-group-sends-less-and-takes-longer -->
+
 ### 6.4 PyTorch on ROCm
 
 ```python
@@ -802,6 +804,8 @@ flowchart LR
 ### Investigation and fix
 
 The library is healthy, because rccl-tests uses one process per GPU (`mpirun -np 8 ... -g 1`) and reaches the expected bandwidth. The application differs in one way: a single process issues every GPU's collective kernels. AMD's tuning guide names this exact cause, ROCm serializing kernel launches on multiple GPUs from one process. Every all-gather starts on GPU 0, then GPU 1, and so on, and each collective waits for its slowest participant.
+
+<!-- clip one-process-starts-the-collectives-in-turn -->
 
 ```python
 # BROKEN -- one process, eight GPUs, one thread per GPU.

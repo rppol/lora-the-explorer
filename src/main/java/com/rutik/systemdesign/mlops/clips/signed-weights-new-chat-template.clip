@@ -1,0 +1,83 @@
+# Signed weights, unsigned chat template
+writer mlops-z7
+page mlops/ml_supply_chain_security/ml_supply_chain_security.md
+stage 3 10 40
+reg server 1,1.4 blue h=34 "our registry" ""
+hub server 3.05,1.4 orange h=34 "public hub" ""
+gate value 1,3.9 gold "signature check"
+pd pod 2,5.4 teal h=40 "pod" ""
+u user 2,8.2 teal h=34 "user" ""
+w value 1,2.4 blue hidden "weights"
+tp value 3.05,2.5 orange hidden "template"
+tp2 value 3.05,2.5 red hidden "edited"
+f value 1,2.4 blue hidden "weights+template"
+blk text 3.05,3.6 ""
+n text 2,9.4 ""
+
+> The weights are signed. The signature check at the door passes them in.
+quote The weights were signed
+show w from reg
+then move w 1,3.1
+then paint gate green
+then move w 1.45,5.4
+
+> At start the pod also fetches the chat template from a public hub. No check.
+quote the serving container
+quote fetched tokenizer_config.json from the hub at start
+show tp from hub
+then move tp 2.55,5.4
+expect 1 tp orange
+
+> The template builds the prompt. With the good one, the answers are good.
+quote a hub-side template change altered
+send u pd "question"
+then send pd u "good answer" green
+
+> Someone changes the template on the hub.
+quote a hub-side template change altered
+show tp2 from hub
+paint hub red
+
+> The pod restarts. Weights pass the check; the edited template has none.
+quote outputs with no signature failure
+hide w+tp
+paint gate gold
+fail pd
+then heal pd teal
+show w from reg
+then move w 1,3.1
+then paint gate green
+then move w 1.45,5.4
+move tp2 2.55,5.4
+
+> The answers change, and no signature alarm rings.
+quote outputs with no signature failure
+send u pd "question"
+then send pd u "other answer" red
+then set n "no signature failed"
+
+> Start again. Sign the whole folder, and block the pod's way to the hub.
+quote Fix: sign the whole directory and block hub egress from
+set n ""
+hide w+tp2
+paint gate gold
+set blk "hub blocked"
+paint blk red
+then send hub pd "" lost
+then show f from reg
+then move f 1,3.1
+then paint gate green
+then move f 1.1,5.4
+
+> A changed template now breaks the signature, and the pod does not start.
+quote sign the whole directory
+hide f
+paint gate gold
+fail pd
+then show f from reg
+then set f "edited folder"
+paint f red
+then move f 1.2,2.9
+then paint gate red
+then set n "not started: signature fails"
+paint n red

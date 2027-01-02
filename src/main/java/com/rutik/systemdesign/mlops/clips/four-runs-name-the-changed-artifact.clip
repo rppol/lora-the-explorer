@@ -1,0 +1,79 @@
+# Two things changed overnight: which one cost the score?
+writer mlops-z7
+page mlops/mlops_foundations_and_the_ai_lifecycle/mlops_foundations_and_the_ai_lifecycle.md
+stage 3 10 40
+ix value 1.25,1.2 blue "index 10-13"
+tl value 2.75,1.2 blue "tools 2.3.0"
+r bar 2,3 blue w=190 0 "passed" ""
+h1 text 1.75,4.4 "idx 10-13"
+h2 text 2.7,4.4 "idx 10-14"
+v1 text 0.85,5.4 "tools 2.3.0"
+v2 text 0.85,6.4 "tools 2.4.0"
+t cells 2.225,5.9 grey "_ _|_ _" side=100 tall=34
+n text 2,8 ""
+m text 2,8.9 ""
+
+> Yesterday, the old search index and old tool server passed 91.6% of the cases.
+quote | 10-13 | 2.3.0 | 91.6% |
+fill r 91.6/100
+then set r "91.6%"
+then set t[0] "91.6%"
+paint t[0] blue
+
+> Today both are new and the score is 86.4%. Which change did it?
+quote | 10-14 | 2.4.0 | 86.4% |
+set ix "index 10-14"
+paint ix orange
+set tl "tools 2.4.0"
+paint tl orange
+then fill r 86.4/100
+then set r "86.4%"
+then set t[3] "86.4%"
+paint t[3] blue
+
+> Change one thing only: new index, old tool server. The score is 91.1%.
+quote | 10-14 | 2.3.0 | 91.1% |
+set tl "tools 2.3.0"
+paint tl blue
+then fill r 91.1/100
+then set r "91.1%"
+then set t[1] "91.1%"
+paint t[1] blue
+
+> Now the other way round: old index, new tool server. The score is 86.9%.
+quote | 10-13 | 2.4.0 | 86.9% |
+set ix "index 10-13"
+paint ix blue
+set tl "tools 2.4.0"
+paint tl orange
+then fill r 86.9/100
+then set r "86.9%"
+then set t[2] "86.9%"
+paint t[2] blue
+
+> The new index costs 0.5 points, inside the noise of 1.5. The index is fine.
+quote The index change was within noise (±1.5 points at n=1,200).
+math 91.6 - 91.1 = 0.5
+example -0.5 -4.7 the differences written with a minus sign
+paint t[0..1] green
+set n "index: -0.5, noise is ±1.5"
+
+> Both runs with tool server 2.4.0 are far lower. It is the cause.
+quote The tool server change accounted for
+math 91.6 - 86.9 = 4.7
+math 91.1 - 86.4 = 4.7
+paint t[2..3] red
+set m "tools 2.4.0: -4.7 points"
+paint m red
+expect 2 t red
+
+> Roll the tool server back and keep the new index: 91.1% again.
+quote Payments rolled refunds-mcp back to 2.3.0
+set ix "index 10-14"
+paint ix blue
+set tl "tools 2.3.0"
+paint tl blue
+then fill r 91.1/100
+then set r "91.1%"
+then paint r green
+expect 2 t green

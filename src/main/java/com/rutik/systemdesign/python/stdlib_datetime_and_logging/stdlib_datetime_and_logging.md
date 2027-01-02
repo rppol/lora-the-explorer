@@ -648,6 +648,8 @@ but the request stalls on a full queue; or use an unbounded `queue.Queue()` and 
 listener which permanently falls behind grows memory without limit. Which one is correct depends
 on whether the service can tolerate losing a log line more than it can tolerate a stalled request.
 
+<!-- clip listener-not-stopped-loses-the-queued-lines -->
+
 <!-- clip full-log-queue-drops-the-oldest -->
 
 ---
@@ -813,7 +815,7 @@ aware datetimes from Python.
 import subprocess
 
 def list_directory(user_input: str) -> str:
-    # user_input = "; rm -rf /" --> deletes the filesystem
+    # user_input = "; rm -rf ~" --> runs rm as a second command, which deletes the home folder
     result = subprocess.run(
         f"ls {user_input}",
         shell=True,
@@ -840,6 +842,8 @@ def list_directory(target: str) -> str:
 
 The shell is never invoked. Even if `target` contains spaces, semicolons, or backticks,
 they are passed verbatim as the third argument to `ls`.
+
+<!-- clip shell-reads-the-name-as-a-second-command -->
 
 ---
 
@@ -972,6 +976,8 @@ surfaces later, whenever something needs to know *which* timezone those numbers 
 `datetime.now(UTC)` and `utcfromtimestamp(ts)` with `datetime.fromtimestamp(ts, UTC)` — both
 return aware datetimes that carry their own timezone instead of relying on the caller to
 remember it.
+
+<!-- clip utc-numbers-get-a-local-label -->
 
 ### Pitfall 7 - BROKEN: `strptime` with a day but no year
 

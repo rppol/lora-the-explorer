@@ -516,6 +516,8 @@ def counter_demo() -> None:
     print(counter.value)    # 4000
 ```
 
+<!-- clip copy-through-the-pipe-against-one-shared-block -->
+
 ### 6.8 Pickling Cost — Concrete Numbers
 
 ```python
@@ -1013,6 +1015,8 @@ Python 3.8+ set macOS's default start method to `spawn`; Windows has only ever s
 **Q16: Python 3.14 changed the default `multiprocessing` start method on Linux from `fork` to `forkserver`. What can this break, and how do you fix it?**
 **Short:** forkserver forks from a clean server process instead of the caller, so code relying on inherited caller-process state at fork time breaks.
 Code that assumed `fork` semantics — reading module-level globals or open file descriptors that were set up in the *calling* process just before `Pool()` was created — can silently see stale or missing state under `forkserver`, because workers are forked from a separate, early-started server process rather than from the process that called `Pool()`. Symptoms: a worker missing a database connection or config value the main process set right before spawning workers, or a worker that can no longer see a file descriptor the parent opened afterward. The fix is not to fight the new default: pass required state explicitly as function arguments (which get pickled and delivered to every start method) rather than relying on inherited process globals. If you have already audited the code as single-threaded and fork-safe and need the old behavior, request it explicitly with `multiprocessing.get_context("fork")`.
+
+<!-- clip forkserver-child-misses-the-late-setting -->
 
 **Q17: How do you choose between `ThreadPoolExecutor`, `ProcessPoolExecutor`, `InterpreterPoolExecutor`, and a free-threaded build?**
 **Short:** Pick by bottleneck and isolation needs: I/O favors threads, CPU-bound favors processes or interpreters, true shared-memory CPU parallelism favors free-threading.

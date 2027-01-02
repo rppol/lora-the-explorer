@@ -228,6 +228,8 @@ dereference. The fault rows count fault handling, and the bytes still have to cr
 link, so the 2 MB case is about 50 ms against 40 ms. `cudaMemPrefetchAsync` wins because
 it skips the fault handling and its cost is predictable and schedulable.
 
+<!-- clip page-faults-move-one-page-at-a-time -->
+
 ### 4.5 PCIe-Attached vs. Coherent (NVLink-C2C) Unified Memory
 
 Everything above describes the **PCIe-attached** case: host and device sit in genuinely

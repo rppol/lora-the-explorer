@@ -488,6 +488,8 @@ class LRUCacheBROKEN:
 
 In a multi-threaded environment, concurrent `put` calls can corrupt the linked list. The classic failure mode is a partial pointer update leaving a node with `prev` and `next` pointing to inconsistent locations, causing phantom entries or infinite loops during traversal.
 
+<!-- clip two-readers-tie-a-loop -->
+
 ```python
 # ============================================================
 # BROKEN: Thread-unsafe — concurrent put() corrupts the list

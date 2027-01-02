@@ -620,6 +620,8 @@ def coin_change_count(coins: list[int], amount: int) -> int:
 
 ### Longest Increasing Subsequence (LIS)
 
+<!-- clip smallest-tail-gets-replaced -->
+
 ```python
 def lis_n2(nums: list[int]) -> int:
     """O(n^2) DP: dp[i] = LIS ending at index i."""

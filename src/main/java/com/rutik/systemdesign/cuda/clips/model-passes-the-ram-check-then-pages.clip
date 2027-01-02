@@ -1,0 +1,85 @@
+# The model fits in RAM: why is it frozen?
+writer cuda-z2
+page cuda/case_studies/run_llm_inference_on_apple_silicon.md
+stage 3.6 4.6 100
+example 8 2 4 the memory drawn as 8 boxes, not to scale
+example 1 one token per second
+k cells 2.3,0.9 grey "fits?" side=200 tall=32 "the check before loading"
+M cells 2.3,1.9 grey "_ _ _ _ _ _ _ _" side=40 tall=40 "32 GB of memory"
+D cells 2.3,3.15 grey "_ _" side=60 tall=34 below "disk"
+l text 2.3,3.8 "m: a piece of the model. app: another program"
+r1 text 2.3,4.1 ""
+r2 text 2.3,4.35 ""
+
+> In the page's example the model needs 26.6 GB of 32 GB. The check says: fits.
+quote A beta build sized models against `memory_size`, as in the
+quote 32B model at 32K context (26.6 GB of weights and KV) passed the check
+set k[0] "26.6 < 32: yes"
+paint k green
+
+> So the model loads and takes most of the memory.
+quote passed the check
+set M[0] "m"
+set M[1] "m"
+set M[2] "m"
+set M[3] "m"
+set M[4] "m"
+set M[5] "m"
+paint M[0..5] blue
+
+> The system, an editor and a browser need room: model pieces go to disk.
+quote once the editor and a browser were open
+set M[6] "app"
+set M[7] "app"
+paint M[6..7] purple
+then send M[4] D[0] "" blue
+send M[5] D[1] "" blue
+then set D[0] "m"
+set D[1] "m"
+paint D blue
+set M[4] "app"
+set M[5] "app"
+paint M[4..5] purple
+
+> The next token needs all weights: they come back, and other pieces must go.
+quote because pages were evicted and re-read every token
+send M[0] D[0] "" blue
+send M[1] D[1] "" blue
+then set M[0] ""
+set M[1] ""
+then send D[0] M[0] "" blue
+send D[1] M[1] "" blue
+then set M[0] "m"
+set M[1] "m"
+
+> All in memory: 6.4 tokens a second at best. With these disk reads: below 1.
+quote 170 / 26.6 = 6.4 tok/s, fell below 1 tok/s
+send M[2] D[0] "" blue
+send M[3] D[1] "" blue
+then set M[2] ""
+set M[3] ""
+then send D[0] M[2] "" blue
+send D[1] M[3] "" blue
+then set M[2] "m"
+set M[3] "m"
+then set r1 "read from disk again: under 1 token/s"
+
+> Start again: check what the GPU may hold, 24 GB here. 26.6 does not fit.
+quote 32 GB    24.0 GB
+quote 26.6 GB of weights and KV
+set r1 ""
+set r2 "before: checked against 32 GB, froze"
+set D[0] ""
+set D[1] ""
+paint D grey
+set M[0] ""
+set M[1] ""
+set M[2] ""
+set M[3] ""
+paint M[0..3] grey
+then set k[0] "26.6 > 24: no"
+paint k red
+then set r1 "load a smaller model instead"
+set M[0] "m"
+set M[1] "m"
+paint M[0..1] green
